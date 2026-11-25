@@ -141,7 +141,7 @@ if (!exists(".jl_value", mode = "function")) {
 # Returns a list(name=<gllvm name>, value=<numeric, possibly vector>).
 # ---------------------------------------------------------------------------------
 # Read a dispersion field from a Julia fit. Row-effect fits (RowEffectFit,
-# RowRandomFit) have no `r` / `φ` / `α` field: they store the value in `dispersion`.
+# RowRandomFit) have no `r` / `r_group` / `φ` / `α` field: they store the value in `dispersion`.
 .disp_field <- function(julia_fit, field) {
   v <- tryCatch(julia_fit[[field]], error = function(e) NULL)
   if (is.null(v)) v <- julia_fit[["dispersion"]]
@@ -153,7 +153,7 @@ if (!exists(".jl_value", mode = "function")) {
     # NB2: gllvm phi (Var = mu + mu^2 * phi); Julia r (size, Var = mu + mu^2/r).
     # Bridge rule: phi = 1 / r  (also applies to ZINB / Hurdle-NB / grouped-NB).
     nb2 = {
-      r <- if (grouped) as.numeric(.jl_value(julia_fit$r_group)) else .disp_field(julia_fit, "r")
+      r <- .disp_field(julia_fit, if (grouped) "r_group" else "r")
       list(name = "phi", value = 1 / r)                       # r = 1/phi  <=>  phi = 1/r
     },
     # NB1: gllvm phi (Var = mu + mu*phi); Julia phi (Var = mu*(1+phi)). Identity map.
@@ -169,7 +169,7 @@ if (!exists(".jl_value", mode = "function")) {
     },
     # Beta: precision phi identical in both. Identity.
     beta = {
-      v <- if (grouped) as.numeric(.jl_value(julia_fit[["φ"]])) else as.numeric(.jl_value(julia_fit[["φ"]]))
+      v <- .disp_field(julia_fit, "φ")
       list(name = "phi", value = v)                           # identity
     },
     # Tweedie: power and phi both identity; we also surface the power.
