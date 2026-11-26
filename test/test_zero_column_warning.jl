@@ -1,7 +1,8 @@
 # All-zero count column warning on the Poisson and ZIP fitters.
 # A species whose observed cells are all zero has no finite maximum-likelihood intercept; the
-# fit used to report `converged = true` with no message. The warning is the only change: it
-# names the column, and sparse columns (one or a few non-zero cells) stay silent.
+# fit used to report `converged = true` with no message. The warning is the only Poisson change;
+# ZIP (and ZINB in test_issue_1464) also set `converged = false`. Estimates stay unchanged.
+# Sparse columns (one or a few non-zero cells) stay silent.
 using Test, GLLVModels, Distributions, Random, SparseArrays, Logging
 
 _zc_pattern = r"species column\(s\) \[(\d+(, \d+)*)\] have no non-zero count in any observed cell"
@@ -86,6 +87,7 @@ end
         za, _ = _zc_warnings(() -> fit_zip_gllvm(Yz; K = 1))
         zb = fit_zip_gllvm(Yz; K = 1, _warn_zero_columns = false)
         @test za.loglik == zb.loglik && za.βc == zb.βc && za.βz == zb.βz && za.Λc == zb.Λc
+        @test !za.converged
     end
 end
 
