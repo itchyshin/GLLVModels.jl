@@ -1,4 +1,10 @@
+2026-11-27: #1533 `simulate(COMPoissonFit, n)`. Julia 1.10+:
+`julia --project=. --startup-file=no -e 'include("test/test_simulate_compoisson.jl")'`.
+Internal `_compoisson_sample` (inversion on truncated pmf); `simulate(fit::COMPoissonFit, n; rng)`.
+No new exports. See after-task `2026-11-27-simulate-compoisson-1533.md`.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
+
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
