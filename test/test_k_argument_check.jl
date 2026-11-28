@@ -1,7 +1,8 @@
 # refs #730: `K` (or `num_lv`) that is negative or not an integer is an ArgumentError
 # naming `K` at the two public entry points, `fit_gllvm` and `gllvm`. Before, `K = -1`
 # surfaced as "invalid Array dimensions" from inside the fitter and `K = 1.0` as a
-# TypeError on the fitter's keyword. `K = 0` (a GLM fit) and `K > p` are not touched here.
+# TypeError on the fitter's keyword. `K = 0` is refused at the entry points (refs #1146);
+# `K > p` is not touched here.
 using Test, GLLVModels, Random, Distributions
 
 @testset "K argument check at fit_gllvm and gllvm" begin
@@ -57,7 +58,6 @@ using Test, GLLVModels, Random, Distributions
     end
 
     @testset "legal K is unchanged" begin
-        @test isfinite(fit_gllvm(Yc; family = Poisson(), K = 0).loglik)     # GLM fit, not an error
         @test isfinite(fit_gllvm(Yc; family = Poisson(), K = 1).loglik)
         @test isfinite(fit_gllvm(Yc; family = Poisson(), num_lv = 1).loglik)
         # K > p keeps the range message of the packing layer
