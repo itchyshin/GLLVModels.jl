@@ -785,13 +785,63 @@ StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelih
     bic(fit, Y; mask = nothing) -> Float64
 
 Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
-observation count (pass [`nobs`](@ref) explicitly if a non-default count is
-wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
-cell-count convention, not the number of sites.
+observation count (typically [`nobs`](@ref) under RULE A). The `bic(fit, Y)`
+form uses the RULE A *effective* `n` (positive-weight cells or summed binomial
+trials), which may differ from `nobs(fit, Y)` when weights or `N` are non-trivial.
 """
-StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
-StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
-    StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * _loglik_for_bic(fit)
+
+function _loglik_for_bic(fit::PoissonFit)
+    return fit.loglik
+end
+_loglik_for_bic(fit::AnyGllvmFit) = StatsAPI.loglikelihood(fit)
+
+function _nobs_cell_count(Y::AbstractMatrix; mask = nothing)
+    mask !== nothing && return count(mask)
+    Missing <: eltype(Y) && return count(!ismissing, Y)
+    return length(Y)
+end
+
+function _cell_contributes(Y::AbstractMatrix, i::Int, j::Int; mask = nothing)
+    mask !== nothing && return mask[i, j]
+    Missing <: eltype(Y) && return !ismissing(@inbounds Y[i, j])
+    return true
+end
+
+"""Effective sample size for BIC under maintainer RULE A (refs #1538, #1553, #1616)."""
+function _bic_effective_n(Y::AbstractMatrix; mask = nothing, weights = nothing, N = nothing)
+    p, n = size(Y)
+    if weights !== nothing
+        cnt = 0
+        @inbounds for j in 1:n, i in 1:p
+            _cell_contributes(Y, i, j; mask) || continue
+            @inbounds weights[i, j] > 0 && (cnt += 1)
+        end
+        return cnt
+    elseif N !== nothing
+        s = 0.0
+        @inbounds for j in 1:n, i in 1:p
+            _cell_contributes(Y, i, j; mask) || continue
+            @inbounds s += N[i, j]
+        end
+        return s
+    else
+        return _nobs_cell_count(Y; mask)
+    end
+end
+
+function _bic_effective_n_for_fit(fit::AnyGllvmFit, Y::AbstractMatrix;
+                                  mask = nothing, weights = nothing, N = nothing)
+    w = weights
+    w === nothing && fit isa PoissonFit && (w = fit.weights)
+    return _bic_effective_n(Y; mask, weights = w, N)
+end
+
+function StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing,
+                      weights = nothing, N = nothing)
+    n_eff = _bic_effective_n_for_fit(fit, Y; mask, weights, N)
+    return StatsAPI.dof(fit) * log(n_eff) - 2 * _loglik_for_bic(fit)
+end
 
 """
     nobs(fit, [Y]; mask = nothing) -> Integer
@@ -816,34 +866,19 @@ matrix (e.g. two-level, random-slope, SPDE), `nobs(fit)` returns the
 cell-count analogue (`p` times the stored unit count) so the convention holds
 without requiring `Y`.
 
-Weighted Poisson fits and trial-structured binomial counts (`N`) do not have
-a maintainer-set grouped-nobs policy yet (refs #1538, #1553): pass `weights=`
-or `N=` to refuse with `ArgumentError`, as does `nobs` on a weighted
-`PoissonFit` (use `bic(fit, n)` with an explicit `n`, or refit without weights).
+**RULE A (maintainer 2026-11-28, refs #1538, #1553, #1616):** `nobs` counts
+every response cell in `Y`, including cells with observation weight zero; zero
+weights still contribute to `nobs`. `bic(fit, Y)` uses an *effective* `n` for
+the `log(n)` penalty: cells with positive weight (Poisson `weights`) or the sum
+of trial counts `N` over observed cells (binomial). Pass `weights=` or `N=` when
+they are not stored on the fit (binomial fits do not retain `N`).
 """
-const _NOBS_GROUPED_POLICY_MSG =
-    "the grouped-nobs policy is not set yet: nobs cannot choose an observation " *
-    "count for weighted fits or trial-structured N (refs #1538, #1553). Pass an " *
-    "explicit integer n to bic(fit, n), or refit without weights / with unit trials " *
-    "for the ordinary p·n cell count."
-
-function _nobs_refuse_weighted_or_grouped!(fit; weights = nothing, N = nothing)
-    weights !== nothing && throw(ArgumentError(
-        "nobs(fit, Y; weights=...): " * _NOBS_GROUPED_POLICY_MSG))
-    N !== nothing && throw(ArgumentError(
-        "nobs(fit, Y; N=...): " * _NOBS_GROUPED_POLICY_MSG))
-    fit isa PoissonFit && fit.weights !== nothing &&
-        throw(ArgumentError("nobs(fit, Y) on a weighted Poisson fit: " * _NOBS_GROUPED_POLICY_MSG))
-    return nothing
-end
-
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix;
                        mask = nothing, weights = nothing,
                        N = nothing)
-    _nobs_refuse_weighted_or_grouped!(fit; weights, N)
-    mask !== nothing && return count(mask)
-    Missing <: eltype(Y) && return count(!ismissing, Y)
-    return length(Y)
+    # `weights` / `N` are accepted for signature parity with `bic`; nobs is always
+    # the RULE A cell count (zero-weight cells included).
+    return _nobs_cell_count(Y; mask)
 end
 # Fits made from a response VECTOR (`fit_phylo_gaussian`, `fit_branch_re`, `fit_branch_re_dense`,
 # a length-n `fit_multinomial_gllvm`): the fallback error below tells the user to call
