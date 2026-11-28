@@ -225,6 +225,23 @@ fit = fit_quadratic_gllvm(Y; family = Poisson(), K = 2)
 fit.D            # estimated quadratic (optimum/tolerance) coefficients, p×K
 ```
 """
+# Decision #1244 A: nested linear GLLVM (D = 0) has the same or higher maximum likelihood;
+# a quadratic fit that ends below it is not convergence (detection only — no refit).
+function _quadratic_veto_converged_below_nested(loglik::Real, nested_loglik::Real, converged::Bool)
+    converged && isfinite(nested_loglik) && isfinite(loglik) && loglik < nested_loglik &&
+        return false
+    return converged
+end
+
+function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, link::Link,
+        N; g_tol::Real, iterations::Integer, newton_maxiter::Integer, newton_tol::Real)
+    kwargs = (; family = family, K = K, link = link, g_tol = g_tol, iterations = iterations,
+              newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+              _warn_zero_columns = false)
+    nf = N === nothing ? fit_gllvm(Y; kwargs...) : fit_gllvm(Y; N = N, kwargs...)
+    return nf.loglik
+end
+
 function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poisson(),
         K::Integer, link::Union{Nothing, Link} = nothing,
         N::Union{Nothing, AbstractMatrix} = nothing,
@@ -275,5 +292,15 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
-    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res)...)
+    loglik, conv, iters = _fit_verdict(res)
+    nested_ll = try
+        _quadratic_nested_linear_loglik(Y, family, K, lk, N; g_tol = g_tol,
+                                        iterations = iterations,
+                                        newton_maxiter = newton_maxiter,
+                                        newton_tol = newton_tol)
+    catch
+        NaN
+    end
+    conv = _quadratic_veto_converged_below_nested(loglik, nested_ll, conv)
+    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, loglik, conv, iters)
 end
