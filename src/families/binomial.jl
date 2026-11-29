@@ -458,6 +458,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     end
 
     msk = _resolve_obs_mask(mask, Y)                  # NA handling
+    X_lv_fit !== nothing && _check_finite_X_lv(X_lv_fit, "fit_binomial_gllvm"; obs = msk)
     _check_response_support(:binomial, Y, msk; caller = "fit_binomial_gllvm", N = Nm)
     Yc  = Integer.(_sanitize_unobserved(Y, msk, 0))
 

@@ -618,6 +618,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
     elseif alpha_lv_init !== nothing
         throw(ArgumentError("alpha_lv_init requires X_lv"))
     end
+    X_lv_fit !== nothing && _check_finite_X_lv(X_lv_fit, "fit_ordinal_gllvm"; obs = obs)
     # Sanitise masked cells to a valid category for the warm starts only.
     Ys = mask === nothing ? Y : [obs[t, i] ? Int(Y[t, i]) : 1 for t in 1:p, i in 1:n]
 
