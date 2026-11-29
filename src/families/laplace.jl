@@ -390,11 +390,10 @@ _glm_weight_matches_observed(family, link::Link) = false
 
 Which curvature the log-det uses when the caller does not choose.
 
-Currently `:fisher` — preserving shipped behaviour exactly. Flipping this to
-`:observed` is a separate, deliberate change that must land together with the
-coupled analytic-gradient paths in `src/laplace_grad.jl` (NB2 `:156`, Gamma
-`:221-222`, Beta `:302-303`); otherwise those gradients stop being the gradient
-of the objective and degrade SILENTLY rather than erroring.
+The generic fallback is `:fisher`. Most shipped families override it to
+`:observed` (see each fitter's docstring); changing the default for a family is
+a deliberate change that must land together with any coupled analytic-gradient
+paths in `src/laplace_grad.jl`.
 """
 _default_hessian(family, link::Link) = :fisher
 
