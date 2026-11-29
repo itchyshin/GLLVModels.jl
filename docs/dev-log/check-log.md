@@ -1,3 +1,5 @@
+2026-11-28: #1434 parity table Gaussian dof note (refs #1444). cursor-cloud-1128.
+
 2026-11-26: Zero-mean Gaussian contract (#1419, #1434) + masked Pearson NaN docs (#1415).
 Shinichi approved 26 Nov 2026 9:41 AM MT (relayed Brian): document zero-mean
 contract, warn when |mean|/sd > 3 on `fit_gaussian_gllvm` without X (no silent
@@ -7,6 +9,8 @@ Julia 1.10.x, `julia --project=. --startup-file=no -e
 'include("test/test_zero_mean_contract.jl")'`: 9 passed, 0 failed, 0 errored
 (Julia 1.13.4, ~43s). Full `Pkg.test()` not run. After-task
 `2026-11-26-zero-mean-contract-1419.md`.
+
+2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
