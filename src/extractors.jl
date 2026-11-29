@@ -343,7 +343,7 @@ shared and total tiers coincide exactly and `c²_t` degenerates to `1.0` for
 every trait, matching `gllvmTMB` for the same model structure.
 
 `level = :total` returns the total-variance estimand
-(forwards to [`communality`](@ref)): shared / `sigma_y_site(fit)`, i.e.
+(forwards to `communality(fit; denominator = :site)`): shared / `sigma_y_site(fit)`, i.e.
 every non-phylo tier the fit carries plus `σ_eps²`. The two estimands agree
 only when `σ_eps == 0` and there is no W-tier.
 
@@ -351,7 +351,7 @@ With `has_diag = true` and `K_W == 0`, the data identify only the sum
 `σ²_B + σ²_W + σ_eps²` of the diagonal terms (one unit per column of `y`),
 and R fits that whole sum as the unit-tier unique part. The `:unit` value
 therefore uses the identified denominator `sigma_y_site(fit)` and equals
-[`communality`](@ref) (#701); `level = :unit_obs` carries no separate tier in
+`communality(fit)` (#701); `level = :unit_obs` carries no separate tier in
 that case. With `K_W > 0`, a `GllvmFit` does not identify the split between
 the `:unit` and `:unit_obs` tiers, so the tier-scoped value depends on the
 starting values; see [`extract_Sigma(::GllvmFit)`](@ref). With `K_W > 0` this
@@ -359,7 +359,7 @@ holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
 """
 function extract_communality(fit::GllvmFit; level::Symbol = :unit)
     lvl = _validate_communality_level(level)
-    lvl === :total && return communality(fit)
+    lvl === :total && return communality(fit; denominator = :site)
     shared = diag(_r_tier_shared(fit, lvl))
     total = diag(_r_tier_total(fit, lvl))
     return [(isfinite(t) && t > 0) ? s / t : NaN for (s, t) in zip(shared, total)]
@@ -572,7 +572,7 @@ denominator) — those components/level are not part of this alignment slice.
 
 With `has_diag = true` and `K_W == 0`, the denominator is the identified
 `sigma_y_site(fit)` diagonal and the `:shared` value equals
-[`communality`](@ref) (#701); the diagonal W tier is already inside it. With
+`communality(fit)` (#701); the diagonal W tier is already inside it. With
 `K_W > 0`, a `GllvmFit` does not identify the split between the `:unit` and
 `:unit_obs` tiers (one unit per column of `y`), so the tier-scoped value
 depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
