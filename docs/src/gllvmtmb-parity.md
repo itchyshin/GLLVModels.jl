@@ -328,11 +328,12 @@ available.
 
 ### Missing responses and predictions
 
-Missing responses are supported only for one-part non-Gaussian bridge fits
-without covariates, through an explicit `mask` (`true = observed`). Complete
-R-to-Julia calls have been tested for Poisson, Bernoulli Binomial, NB2, NB1,
-Beta, Gamma, and Ordinal-probit. Gaussian response masks remain unsupported
-through the bridge.
+Missing responses are supported for one-part bridge fits without covariates,
+through an explicit `mask` (`true = observed`). Complete R-to-Julia calls have
+been tested for Poisson, Bernoulli Binomial, NB2, NB1, Beta, Gamma,
+Ordinal-probit, and Gaussian on the plain no-`X` route (#912). Masked Gaussian
+with `X`, `X_lv`, `reml = true`, or non-`none` `ci_method` still raises
+`ArgumentError`.
 
 Ordinal-probit comparisons check fitting, observation counts, masks, and links.
 Julia returns per-trait cutpoints and category counts, but the R implementation
