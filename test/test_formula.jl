@@ -162,4 +162,17 @@ using GLLVModels, Test, Random, Distributions, Statistics, StatsModels
                                          family = ZIB(Ntr), K = K, iterations = 20)
     end
 
+    @testset "numeric:categorical interaction matches x * g (refs #1236)" begin
+        Random.seed!(1)
+        p, n = 5, 45
+        x = randn(n)
+        g = shuffle(MersenneTwister(1), repeat(["a", "b", "c"], div(n, 3)))
+        Y = [rand(Poisson(exp(0.5 + 0.3 * x[s] * (g[s] == "b")))) for t in 1:p, s in 1:n]
+        D = (x = x, g = g)
+        f_amp = gllvm(@formula(y ~ 1 + g + x & g), Y, D; family = Poisson(), K = 1, iterations = 80)
+        f_star = gllvm(@formula(y ~ 1 + x * g), Y, D; family = Poisson(), K = 1, iterations = 80)
+        @test length(f_amp.γ) == length(f_star.γ)
+        @test loglikelihood(f_amp) ≈ loglikelihood(f_star) atol = 1e-3
+    end
+
 end

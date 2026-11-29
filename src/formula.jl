@@ -112,11 +112,16 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
     rhs_term = length(non_const) == 1 ? non_const[1] : Tuple(non_const)
     f_cov = FormulaTerm(ConstantTerm(0), rhs_term)
     sch = StatsModels.schema(f_cov, cols, contrasts)
-    applied = StatsModels.apply_schema(f_cov, sch)
-    mm = StatsModels.modelmatrix(applied.rhs, cols)
+    # Apply in the StatisticalModel context (as `_pervar_formula_design` does) so
+    # interaction rank rules match R/gllvmTMB; species intercepts are separate.
+    applied = StatsModels.apply_schema(f_cov, sch, StatsModels.StatisticalModel)
+    mm = Matrix{Float64}(StatsModels.modelmatrix(applied.rhs, cols))
     cnames = StatsModels.coefnames(applied.rhs)
     cnames_vec = cnames isa AbstractVector ? string.(cnames) : [string(cnames)]
-    return Matrix{Float64}(mm), cnames_vec
+    keep = findall(!=("(Intercept)"), cnames_vec)
+    mm = mm[:, keep]
+    cnames_vec = cnames_vec[keep]
+    return mm, cnames_vec
 end
 
 # The per-variance Gaussian fitter treats X as the complete mean design. Use
