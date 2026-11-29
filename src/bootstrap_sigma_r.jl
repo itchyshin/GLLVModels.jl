@@ -262,8 +262,11 @@ function _bsig_setup(fit::GllvmFit, n_boot::Int, y, n_sites, X, _refit; sufficie
     # phylo fits (a relative f_tol stopped those early); a phylogenetic GllvmFit is refused in v1, and the
     # PrecisionMultivariateFit refit also keeps the default controls.
     # DEVIATION from the pinned-R behaviour (optimizer settings), see the PR description.
+    # On some Linux Julia 1.10 builds the stock 2000 cap can stop ~1e-4 below the R
+    # optimum on flat has_diag ridges (testset 25, bsig_c_s101_b65); 3000 + 1e-14 still
+    # follows the same relative-f objective stop used since 2026-11-01.
     refit_opts = (_refit === nothing && (m.has_diag || m.K_W > 0)) ?
-        (iterations = 2000, f_tol = 1e-12) : NamedTuple()
+        (iterations = 3000, f_tol = 1e-14) : NamedTuple()
     # Sufficient-statistic objective for the built-in refit only (a user `_refit` is never touched): the
     # same profile likelihood, evaluated through p x p cross products instead of p x n Dual temporaries
     # (`gaussian_profile_nll(...; suff)`); the reported logLik is still the stock form. Same function to
