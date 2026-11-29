@@ -120,4 +120,22 @@ predict(fitb, Yb)               # fitted probabilities
 residuals(fitb, Yb)             # Dunn–Smyth (set rng to reproduce)
 ```
 
-See also: [Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md).
+## Communality and correlation denominators
+
+[`communality`](@ref) and [`correlation`](@ref) use the **full per-trait marginal
+variance** [`sigma_y_site`](@ref)`(fit)[t, t]` as the denominator (unit-tier
+loadings, optional W-tier, residual `σ_eps²`, and any diagonal terms the fit
+carries). That is the `level = :total` estimand and matches
+[`extract_communality(fit; level = :total)`](@ref).
+
+For the tier-local quantity R reports with `extract_communality(level = "unit")`,
+use [`extract_communality(fit; level = :unit)`](@ref) instead. On the usual
+`has_diag = true` fits with one observation per site, `:unit` and
+[`communality`](@ref) agree with gllvmTMB's `level = "unit"` output; multi-tier
+designs and the `:total` route are discussed in issue
+[#131](https://github.com/itchyshin/GLLVModels.jl/issues/131) and
+[#701](https://github.com/itchyshin/GLLVModels.jl/issues/701).
+
+## See also
+
+[Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md)
