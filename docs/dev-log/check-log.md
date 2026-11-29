@@ -1,3 +1,6 @@
+2026-11-28: #1487 working-with-a-fit ordination pairing repair (refs #1491).
+cursor-cloud-1128.
+
 2026-11-26: #1487 ordination vs loading rotation docs. Julia 1.10.14,
 `JULIA_NUM_THREADS=1`, `julia --project=. --startup-file=no -e
 'include("test/test_ordination.jl")'`: 39 passed, 0 failed, ~45s. Docs-only
