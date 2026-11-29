@@ -198,25 +198,64 @@ function sigma_y_site(fit::GllvmFit)
     return (A + A') ./ 2
 end
 
-"""
-    communality(fit::GllvmFit) -> Vector
+# Denominator of the unit-tier communality for trait t (issue #131).
+#   :full_site  — Σ_y_site[t,t]: every non-phylo tier the fit carries plus σ_eps².
+#   :tier_local — gllvmTMB's convention: the unit tier alone, (Λ_B Λ_B')[t,t] + σ²_B[t],
+#                 with no σ_eps² and no W tier. When has_diag = true and K_W == 0
+#                 only the SUM σ²_B + σ²_W + σ_eps² is identified (R fits it as the
+#                 unit-tier unique part), so the identified total Σ_y_site[t,t] is used
+#                 (#701; same rule as `extract_communality(level = :unit)`).
+# AD-friendly: shared by `communality` and `_communality_packed`.
+function _communality_denominator(u::NamedTuple, spec::NamedTuple, t::Integer,
+                                  denominator::Symbol)
+    if denominator === :full_site || (spec.has_diag && spec.K_W == 0)
+        return _sigma_y_site_from_unpacked(u, spec)[t, t]
+    elseif denominator === :tier_local
+        v = zero(eltype(u.Λ_B))
+        @inbounds for k in 1:size(u.Λ_B, 2)
+            v += u.Λ_B[t, k]^2
+        end
+        if spec.has_diag && u.σ²_B !== nothing
+            v += u.σ²_B[t]
+        end
+        return v
+    end
+    throw(ArgumentError(
+        "denominator must be :tier_local or :full_site; got $(repr(denominator))"))
+end
 
-Per-trait communality `c²[t] = (Λ_B Λ_B')[t, t] / Σ_y_site[t, t]`. This
-is the fraction of the per-site trait variance explained by the unit-tier
-latent factors `Λ_B`. Values are in [0, 1]. The W-tier block `Λ_W Λ_W'` is
-also shared across traits (#135) but is not counted here.
+"""
+    communality(fit::GllvmFit; denominator::Symbol = :tier_local) -> Vector
+
+Per-trait unit-tier communality `c²[t] = (Λ_B Λ_B')[t, t] / D[t]`, the fraction
+of trait variance explained by the unit-tier latent factors `Λ_B`. Values are
+in [0, 1]. `denominator` selects `D[t]`:
+
+  - `:tier_local` (default, as in gllvmTMB's `extract_communality(level = "unit")`):
+    the unit tier alone, `(Λ_B Λ_B')[t, t] + σ²_B[t]`. The Gaussian residual
+    `σ²_eps` and the W tier are not part of it. On a fit without a diagonal term
+    this is exactly 1 for every trait. With `has_diag = true` and `K_W = 0` the
+    data identify only the sum `σ²_B + σ²_W + σ²_eps`, so that identified total
+    is used and the two options agree (#701).
+  - `:full_site`: `Σ_y_site[t, t]`, the full per-site variance (every non-phylo
+    tier plus `σ²_eps`), see [`sigma_y_site`](@ref). This was the only
+    behaviour before the default changed (#131).
 
 With `K_W > 0`, each column of `y` is one unit observed once, so the data
 identify only `Λ_B Λ_B' + Λ_W Λ_W'`, not how it splits between the tiers.
-This value then depends on the starting values and should not be
+The value then depends on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 """
-function communality(fit::GllvmFit)
+function communality(fit::GllvmFit; denominator::Symbol = :tier_local)
     spec = _derived_spec(fit)
-    Λ_B = fit.pars.Λ
-    ΛΛt = Λ_B * Λ_B'
-    Σ = sigma_y_site(fit)
-    return [ΛΛt[t, t] / Σ[t, t] for t in 1:spec.p]
+    u = (β = fit.pars.β, σ_eps = fit.pars.σ_eps,
+         σ²_B = fit.pars.σ²_B, σ²_W = fit.pars.σ²_W,
+         Λ_B = fit.pars.Λ, Λ_W = fit.pars.Λ_W,
+         σ_phy = fit.pars.σ_phy, Λ_phy = fit.pars.Λ_phy)
+    ΛΛt = fit.pars.Λ * fit.pars.Λ'
+    Σ = (denominator === :full_site) ? sigma_y_site(fit) : nothing
+    return [ΛΛt[t, t] / (Σ === nothing ? _communality_denominator(u, spec, t, denominator) :
+                                         Σ[t, t]) for t in 1:spec.p]
 end
 
 """
@@ -236,7 +275,7 @@ shares within each sum depend on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 
 `component` can be:
-  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality)
+  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality(fit; denominator = :full_site))
   - `:unique_W`  — `(Λ_W Λ_W')[t,t] / Σ_y_site[t,t]`
   - `:unique_B`  — `σ²_B[t] / Σ_y_site[t,t]`            (J2-A-WD path)
   - `:unique_Wd` — `σ²_W[t] / Σ_y_site[t,t]`            (J2-A-WD path)
@@ -373,15 +412,15 @@ function _sigma_y_site_packed(θ::AbstractVector, spec::NamedTuple)
     return _sigma_y_site_from_unpacked(u, spec)
 end
 
-function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer)
+function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer;
+                             denominator::Symbol = :tier_local)
     u = _derived_unpack(θ, spec)
     Λ_B = u.Λ_B
     ΛΛt_tt = zero(eltype(Λ_B))
     @inbounds for k in 1:size(Λ_B, 2)
         ΛΛt_tt += Λ_B[t, k]^2
     end
-    Σ = _sigma_y_site_from_unpacked(u, spec)
-    return ΛΛt_tt / Σ[t, t]
+    return ΛΛt_tt / _communality_denominator(u, spec, t, denominator)
 end
 
 # Wrapper that bundles spec for use as a generic derived_fn closure.

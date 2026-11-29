@@ -343,7 +343,7 @@ shared and total tiers coincide exactly and `c²_t` degenerates to `1.0` for
 every trait, matching `gllvmTMB` for the same model structure.
 
 `level = :total` returns the total-variance estimand
-(forwards to [`communality`](@ref)): shared / `sigma_y_site(fit)`, i.e.
+(forwards to `communality(fit; denominator = :full_site)`): shared / `sigma_y_site(fit)`, i.e.
 every non-phylo tier the fit carries plus `σ_eps²`. The two estimands agree
 only when `σ_eps == 0` and there is no W-tier.
 
@@ -359,7 +359,7 @@ holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
 """
 function extract_communality(fit::GllvmFit; level::Symbol = :unit)
     lvl = _validate_communality_level(level)
-    lvl === :total && return communality(fit)
+    lvl === :total && return communality(fit; denominator = :full_site)
     shared = diag(_r_tier_shared(fit, lvl))
     total = diag(_r_tier_total(fit, lvl))
     return [(isfinite(t) && t > 0) ? s / t : NaN for (s, t) in zip(shared, total)]
