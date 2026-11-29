@@ -7,8 +7,8 @@ using Test, GLLVModels, Random, LinearAlgebra
     p = phy.n_leaves
     n = 30
     Σ = Matrix(sigma_phy_dense(phy; σ²_phy = 1.0))
-    Y = 0.8 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(3), p)) .+
-        0.5 .* randn(MersenneTwister(4), p, n)
+    Y = 0.8 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(1), p)) .+
+        0.5 .* randn(MersenneTwister(2), p, n)
     fit = fit_phylo_dep_gllvm(Y, phy)
     @test_throws ArgumentError confint(fit, Y)
     @test_throws ArgumentError GLLVModels.StatsAPI.vcov(fit, Y)
