@@ -7,6 +7,8 @@ lines vs `Pkg.test(coverage=true)` on main): `re_sd.jl` 76.7%→100%,
 `simulate_fit.jl` 82.2%→96.8%, `spde_latent_postfit.jl` 90.5%→97.6%,
 `takahashi_selinv.jl` +1 line. See after-task `2026-11-27-coverage-pz-1127.md`.
 
+2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
+
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
 `.github/workflows/{CI,Documenter,parity-p1-twin,true-parity-check,wrong-close-guard,TagBot}.yml`:
