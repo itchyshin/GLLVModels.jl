@@ -496,8 +496,10 @@ only `Normal()` takes one.
 `weights` multiplies each observed cell's conditional log-density by its weight, as
 gllvmTMB's `weights` argument does (a weight of 0 drops the cell; fractional weights are
 allowed). The fit then maximises a weighted objective; the fit's `loglik` field holds it,
-and `loglikelihood` / `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's
-`logLik()` does for non-unit weights. Accepted:
+and `loglikelihood` / `aic` / `confint` refuse a weighted fit, as gllvmTMB's
+`logLik()` does for non-unit weights; [`bic`](@ref) uses the weighted objective with
+effective ``n`` = the count of cells with weight ``> 0``, while [`nobs`](@ref) still
+counts every response cell. Accepted:
 
 - `nothing` (the default): unweighted, bit-identical to a call without the keyword;
 - a real scalar, applied to every cell;

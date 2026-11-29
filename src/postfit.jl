@@ -801,8 +801,51 @@ Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
 cell-count convention, not the number of sites.
+
+On a weighted [`PoissonFit`](@ref), `nobs` still counts every response cell
+(including zero-weight cells); `bic` alone uses the effective count of cells
+with weight ``> 0`` (prior weights, not frequency weights) and the fit's stored
+weighted objective in `fit.loglik`, matching the twin-package ruling on
+effective ``n`` for BIC.
 """
+function _observation_cell_mask(Y::AbstractMatrix; mask = nothing)
+    mask !== nothing && return BitMatrix(mask)
+    Missing <: eltype(Y) && return BitMatrix(.!ismissing.(Y))
+    return trues(size(Y)...)
+end
+
+function _bic_effective_weight_n(fit::PoissonFit, Y::AbstractMatrix; mask = nothing)
+    W = fit.weights
+    W === nothing && return nothing
+    obs = _observation_cell_mask(Y; mask)
+    size(obs) == size(W) ||
+        throw(DimensionMismatch("bic: size(Y) $(size(Y)) must match the fit weights $(size(W))"))
+    n_eff = count((W .> 0) .& obs)
+    n_eff > 0 || throw(ArgumentError(
+        "bic on a weighted Poisson fit requires at least one observed cell with positive weight"))
+    return n_eff
+end
+
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
+StatsAPI.bic(fit::PoissonFit, n::Integer) =
+    fit.weights === nothing ? (StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)) :
+        (StatsAPI.dof(fit) * log(n) - 2 * fit.loglik)
+StatsAPI.bic(fit::PoissonFit, Y::AbstractMatrix; mask = nothing) =
+    if fit.weights === nothing
+        StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+    else
+        n_eff = _bic_effective_weight_n(fit, Y; mask)
+        StatsAPI.dof(fit) * log(n_eff) - 2 * fit.loglik
+    end
+StatsAPI.bic(fit::PoissonFit) =
+    if fit.weights === nothing
+        throw(MethodError(StatsAPI.bic, (fit,)))
+    else
+        n_eff = count(fit.weights .> 0)
+        n_eff > 0 || throw(ArgumentError(
+            "bic on a weighted Poisson fit requires at least one cell with positive weight"))
+        StatsAPI.dof(fit) * log(n_eff) - 2 * fit.loglik
+    end
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
@@ -1048,13 +1091,13 @@ Base.show(io::IO, fit::GllvmFit) =
 
 _loadings(fit::PoissonFit) = fit.Λ
 # A weighted fit maximises a weighted objective, not a likelihood: as gllvmTMB's logLik()
-# (which aborts for non-unit weights), loglikelihood / aic / bic refuse it. The objective
-# itself stays in `fit.loglik`.
+# (which aborts for non-unit weights), loglikelihood / aic refuse it; `bic` uses the stored
+# weighted objective with an effective-n penalty (cells with weight > 0).
 function _loglik(fit::PoissonFit)
     fit.weights === nothing || throw(ArgumentError(
         "the log-likelihood is undefined for a fit with observation weights: it maximised a " *
         "weighted objective, not an ordinary likelihood (fit.loglik holds that objective). " *
-        "Refit without weights for likelihood-based comparison (loglikelihood, aic, bic)."))
+        "Refit without weights for likelihood-based comparison (loglikelihood, aic)."))
     return fit.loglik
 end
 

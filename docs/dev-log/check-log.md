@@ -1,3 +1,5 @@
+2026-11-29: Weighted Poisson BIC effective n (cursor-cloud-1129). `julia --project=. --startup-file=no -e 'include("test/test_weights.jl"); include("test/test_bic_effn_weights.jl")'`: 64 pass / 0 fail (weights 52/52, bic_effn 12/12). `nobs` unchanged at p·n with zero weights; `bic` uses `dof*log(n_pos) - 2*fit.loglik`. refs #1538.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
