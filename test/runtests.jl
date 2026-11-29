@@ -87,7 +87,8 @@ _register_shard_table!(4, (
         "test_bridge_ci_seed_1246.jl",
         "test_bridge_capabilities.jl", "test_phylo_eta_realized.jl", "test_bridge_missing_mask.jl",
         "test_known_sentinel_defects.jl", "test_edge_incidence_solveQ.jl", "test_branch_re_convergence.jl",
-        "test_family11_p1_boundary.jl", "test_ordinal_link_input.jl", "test_em_phylo.jl",
+        "test_family11_p1_boundary.jl", "test_family11_public_bridge_receipt_937.jl",
+        "test_ordinal_link_input.jl", "test_em_phylo.jl",
         "test_em_squarem.jl", "test_em_squarem_safety.jl", "test_relaxed_clock_estep_clade.jl",
         "test_loading_profile_stage0.jl", "test_loading_profile_stage1_harness.jl", "test_loading_profile_confirmatory.jl",
         "test_derived_ci_surfaces.jl", "test_extractors.jl", "test_namespace_numeric_p1_twin_b.jl",
@@ -386,7 +387,8 @@ _register_shard_table!(8, (
         "test_weights_byte_identity.jl", "test_confint_offset.jl", "test_predict_offset_grouped.jl",
         "test_confint_bootstrap_verdict_tweedie.jl", "test_second_order_multinomial_ci.jl", "test_nobs_pn_convention.jl",
         "test_covariates.jl", "test_saturation_health.jl", "test_known_sentinel_defects.jl",
-        "test_phylo_contrasts.jl", "test_family11_p1_boundary.jl", "test_parity_trial_inputs.jl",
+        "test_phylo_contrasts.jl", "test_family11_p1_boundary.jl",
+        "test_family11_public_bridge_receipt_937.jl", "test_parity_trial_inputs.jl",
         "test_relaxed_clock.jl", "test_cv_unsupported_773.jl", "test_loading_profile_confirmatory.jl",
         "test_predict_delta_shared_820.jl", "test_postfit_communality_confint_default_parity.jl", "test_temporal_helpers.jl",
         "test_temporal_composed.jl", "test_temporal_composed_receipts.jl", "test_convergence_sweep.jl",
@@ -1090,6 +1092,7 @@ println(_SHARD === nothing ?
     _shard_include("test_branch_re_marginal_fallback.jl")
     _shard_include("test_core070_receipts.jl")
     _shard_include("test_family11_p1_boundary.jl")
+    _shard_include("test_family11_public_bridge_receipt_937.jl")
     _shard_include("test_core070_interface_registry.jl")
     _shard_include("test_core070_shape_boundaries.jl")
     _shard_include("test_ordinal_link_input.jl")
