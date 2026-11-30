@@ -38,7 +38,7 @@ end
 
 """
     _gaussian_gllvm_convergence_verdict(model, pars, y, X, Σ_phy, res, g_tol)
-        -> (converged::Bool, stopping_reason::Symbol)
+        -> (converged::Bool, status::Symbol)
 
 Shinichi convergence rule for Gaussian GLLVM fits with `K_phy > 0`. Failure
 reasons are chosen in order: `:not_converged`, `:boundary`, `:degenerate`
@@ -58,7 +58,7 @@ function _gaussian_gllvm_convergence_verdict(model::GllvmModel, pars::NamedTuple
         return (false, :boundary)
     end
     fit_stub = GllvmFit(model, pars, loglik, Optim.iterations(res), false, res,
-                        0.0, nothing, nothing, :unknown)
+                        0.0, nothing, nothing, _fit_unavailable_convergence(loglik))
     # Wald covariance is not admitted on the X_lv path (confint refuses it), so
     # the SE-based :degenerate and Newton-step checks cannot run there.
     _has_lv_predictor(fit_stub) && return (true, :converged)
@@ -71,4 +71,22 @@ function _gaussian_gllvm_convergence_verdict(model::GllvmModel, pars::NamedTuple
         return (false, :not_converged)
     end
     return (true, :converged)
+end
+
+"""
+    _gaussian_phylo_fit_convergence(status, loglik, res, pars) -> FitConvergence
+
+Wrap the verdict `status` of `_gaussian_gllvm_convergence_verdict` in the shared
+`FitConvergence` record (one verdict path; SHINICHI-1753-1118 fields). Gradient
+and Hessian evidence the verdict already used is summarised from the Optim result;
+`:boundary` names `Λ_phy`.
+"""
+function _gaussian_phylo_fit_convergence(status::Symbol, loglik::Real, res, pars::NamedTuple)
+    obj = Float64(-loglik)
+    gres = Optim.g_residual(res)
+    rel = isfinite(gres) ? gres / max(1.0, abs(obj)) : Inf
+    boundary = status === :boundary ? ["Λ_phy"] : String[]
+    pd = status in (:converged, :boundary)
+    return FitConvergence(status, Optim.converged(res), rel, rel, pd, false, obj,
+        Float64(loglik), 0.0, pd, String[], :ml, true, boundary)
 end

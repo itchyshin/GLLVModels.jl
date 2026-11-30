@@ -18,6 +18,6 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     @test norm(f.pars.Λ_phy) < 1e-5
     @test f.logLik ≈ f0.logLik atol = 1e-8
     @test !f.converged
-    @test f.stopping_reason === :boundary
-    @test f.stopping_reason !== :converged
+    @test f.convergence.status === :boundary
+    @test f.convergence.status !== :converged
 end

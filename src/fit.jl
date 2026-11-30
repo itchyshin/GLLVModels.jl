@@ -60,17 +60,32 @@ struct GllvmFit
     cputime::Float64
     integration::Union{Nothing,AbstractIntegrationInfo}
     optimizer_info::Union{Nothing,OptimizerRecord}
-    stopping_reason::Symbol
+    convergence::FitConvergence
 end
+GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
+        integration, optimizer_info) =
+    GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
+        integration, optimizer_info, _fit_unavailable_convergence(logLik))
 GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime)=
-    GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime, nothing,
-             nothing, converged ? :converged : :not_converged)
+    GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime,nothing,nothing)
 GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime,integration)=
-    GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime, integration,
-             nothing, converged ? :converged : :not_converged)
-GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime,integration,optimizer_info)=
-    GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime, integration,
-             optimizer_info, converged ? :converged : :not_converged)
+    GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime,integration,nothing)
+
+function Base.getproperty(f::GllvmFit, name::Symbol)
+    name === :convergence && return getfield(f, :convergence)
+    if name === :prior_metadata
+        pars = getfield(f, :pars)
+        return hasproperty(pars, :prior_metadata) ? getproperty(pars, :prior_metadata) : nothing
+    end
+    name in _GLLVM_CONVERGENCE_PROPERTIES &&
+        return getproperty(getfield(f, :convergence), name)
+    return getfield(f, name)
+end
+
+function Base.propertynames(::GllvmFit, private::Bool = false)
+    fields = fieldnames(GllvmFit)
+    return (fields..., :prior_metadata, _GLLVM_CONVERGENCE_PROPERTIES...)
+end
 
 # Warn once per Julia session per key: refits inside bootstrap and profile
 # loops call the fitter many times and must not repeat the message.
@@ -545,10 +560,11 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                    Σ_phy = Σ_phy,
                    θ_packed = θ_packed_lv)
         loglik_lv = _fit_verdict(res)[1]
-        conv_lv, reason_lv = if K_phy > 0
-            _gaussian_gllvm_convergence_verdict(model_lv, pars_lv, y, X, Σ_phy, res, g_tol)
+        conv_lv, convergence_lv = if K_phy > 0
+            ok, st = _gaussian_gllvm_convergence_verdict(model_lv, pars_lv, y, X, Σ_phy, res, g_tol)
+            (ok, _gaussian_phylo_fit_convergence(st, loglik_lv, res, pars_lv))
         else
-            (_fit_verdict(res)[2], _fit_verdict(res)[2] ? :converged : :not_converged)
+            (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik_lv))
         end
 
         return GllvmFit(
@@ -562,7 +578,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             nothing,
             _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                               actual = outer_optimizer),
-            reason_lv,
+            convergence_lv,
         )
     end
 
@@ -736,11 +752,11 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 σ_phy = rec.σ_phy,
                 θ_packed = θ_packed_legacy)
     loglik = rec.logLik
-    conv, reason = if K_phy > 0 && isfinite(loglik)
-        _gaussian_gllvm_convergence_verdict(model, pars_out, y, X, Σ_phy, res, g_tol)
+    conv, convergence = if K_phy > 0 && isfinite(loglik)
+        ok, st = _gaussian_gllvm_convergence_verdict(model, pars_out, y, X, Σ_phy, res, g_tol)
+        (ok, _gaussian_phylo_fit_convergence(st, loglik, res, pars_out))
     else
-        base_conv = _fit_verdict(res)[2]
-        (base_conv, base_conv ? :converged : :not_converged)
+        (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik))
     end
 
     return GllvmFit(
@@ -754,6 +770,6 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         nothing,
         _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                           actual = outer_optimizer),
-        reason,
+        convergence,
     )
 end

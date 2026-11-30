@@ -52,7 +52,7 @@ using GLLVModels, Test, LinearAlgebra, Random, Statistics
     # Null kernel is degenerate (zero-information cross block): SHINICHI-1338-1129
     # rules the verdict is :not_converged, not converged.
     @test !fit_0.converged
-    @test fit_0.stopping_reason === :not_converged
+    @test fit_0.convergence.status === :not_converged
 
     # (a) the fit carries phylo loadings of the right shape
     @test size(fit_x.pars.Λ_phy) == (p, K_phy)
