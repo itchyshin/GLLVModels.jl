@@ -1,3 +1,15 @@
+2026-11-29: #1623 phylo xlv sentinel cliff. Option A (Shinichi, 29 Nov): a
+1e-6 probe of the objective Optim used that lands on the 1e12 failure
+sentinel vetoes `:converged` to `:not_converged` (18 Nov rule; not
+`:boundary`). Shared by binomial, NB2, and Gamma xlv point fitters.
+Julia 1.10.14, `JULIA_NUM_THREADS=1`.
+`julia --project=. --startup-file=no -e 'include("test/test_phylo_xlv_verdict.jl")'`:
+99 passed, 0 failed, 0 errored, 40s. Seeds 145 and 235 (`sigma2_init = 1e8`,
+`:nb`) are in that tally (6 assertions). Before the independent-copy probe,
+seed 145 stayed `converged = true` / `:converged` while coordinate 9 minus
+1e-6 returned 1e12. Full `Pkg.test`, JET, and Aqua were not run. See
+after-task `2026-11-29-phylo-xlv-sentinel-1623.md`.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:

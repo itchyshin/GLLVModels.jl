@@ -323,13 +323,18 @@ end
 # a loose relative bound, not the optimiser's own `g_tol`). A gradient at or near the 1e12
 # failure value (a finite-difference step landing on the objective sentinel) is its own
 # reason, not a generic "gradient not small".
-function _phylo_xlv_verdict(res, g_tol::Real)
+function _phylo_xlv_verdict(res, g_tol::Real; sentinel_cliff::Bool = false)
     loglik, optim_converged, iterations = _fit_verdict(res)
     gres = Optim.g_residual(res)
+    # A step that lands on the 1e12 sentinel is not a finished optimum, even when
+    # Optim's stored residual (a smaller finite-difference step) looks small (#1623).
+    # 18 Nov converged rule: that failure is `not_converged`, ahead of any boundary.
     reason = if !isfinite(loglik)
         :objective_failure
     elseif !isfinite(gres) || gres >= _NLL_FAIL_THRESHOLD
         :gradient_at_failure_value
+    elseif sentinel_cliff
+        :not_converged
     elseif !_phylo_g_met(res, g_tol)
         :gradient_not_small
     elseif !optim_converged
@@ -339,6 +344,30 @@ function _phylo_xlv_verdict(res, g_tol::Real)
     end
     return (loglik = loglik, converged = reason === :converged,
             iterations = iterations, reason = reason)
+end
+
+# Cheap probe of the objective Optim used. `h` matches the central step that
+# reported |g| ~ 5e17 on the #1623 seed (a loading coordinate straddling the sentinel).
+function _phylo_xlv_sentinel_cliff(nll, theta; h::Float64 = 1e-6)
+    _nll_failed(nll(theta)) && return true
+    base = collect(Float64, theta)
+    # Set the coordinate from `base`, do not step twice: a ±h cliff can be one
+    # ulp wide (#1623, loading coordinate 9).
+    for i in eachindex(base)
+        for s in (h, -h)
+            step = copy(base)
+            step[i] = base[i] + s
+            _nll_failed(nll(step)) && return true
+        end
+    end
+    return false
+end
+
+function _phylo_xlv_verdict_checked(res, g_tol, nll, theta)
+    verdict = _phylo_xlv_verdict(res, g_tol)
+    verdict.reason === :converged || return verdict
+    _phylo_xlv_sentinel_cliff(nll, theta) || return verdict
+    return _phylo_xlv_verdict(res, g_tol; sentinel_cliff = true)
 end
 
 """
@@ -378,7 +407,7 @@ function _fit_phylo_binomial_xlv(Y::AbstractMatrix, N::AbstractMatrix,
     theta_hat = Optim.minimizer(res)
     beta_hat, Lambda_hat, alpha_hat, sigma2_hat =
         _phylo_binomial_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    verdict = _phylo_xlv_verdict(res, g_tol)
+    verdict = _phylo_xlv_verdict_checked(res, g_tol, nll, theta_hat)
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), sigma2_phy = sigma2_hat,
             loglik = verdict.loglik, converged = verdict.converged,

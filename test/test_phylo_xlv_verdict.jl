@@ -142,6 +142,31 @@ end
     @test !vp.converged
     @test vp.loglik == -Inf
     @test vp.reason === :objective_failure
+
+    # A smooth optimum stays :converged until a sentinel-cliff probe says otherwise (#1623).
+    smooth = Optim.optimize(x -> sum(abs2, x), [0.2], Optim.LBFGS(),
+                            Optim.Options(g_tol = 1e-8, iterations = 50); autodiff = :finite)
+    vs = GLLVModels._phylo_xlv_verdict(smooth, 1e-6)
+    @test vs.reason === :converged
+    vc = GLLVModels._phylo_xlv_verdict(smooth, 1e-6; sentinel_cliff = true)
+    @test !vc.converged
+    @test vc.reason === :not_converged
+    cliff = th -> abs(th[1] - 1.0) < 5e-6 ? 1e12 : sum(abs2, th)
+    @test GLLVModels._phylo_xlv_sentinel_cliff(cliff, [1.0, 0.0])
+    @test !GLLVModels._phylo_xlv_sentinel_cliff(cliff, [0.2, 0.0])
+end
+
+@testset "phylo NB xlv: sentinel cliff is not converged (#1623)" begin
+    # Seeds 145 and 235, sigma2_init = 1e8: Optim reports :converged while a 1e-6
+    # step on a loading hits the 1e12 sentinel. Status is not_converged (18 Nov rule).
+    phy = GLLVModels.augmented_phy(_XLV_V_TREE)
+    for seed in (145, 235)
+        d = _xlv_v_data(:nb, MersenneTwister(1000 * seed), 30)
+        fit, nll = _xlv_v_fit(:nb, d, phy; sigma2_init = 1e8)
+        @test GLLVModels._phylo_xlv_sentinel_cliff(nll, fit.theta_packed)
+        @test fit.converged == false
+        @test fit.stop_reason === :not_converged
+    end
 end
 
 @testset "phylo xlv Gamma and NB2 mode search flags a maxiter exit (#747)" for family in (:gamma, :nb)
