@@ -213,7 +213,7 @@ not establish agreement for its uncertainty or for other family combinations.
 | `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`) |
 | `residuals` (Dunn–Smyth + Pearson) | ✅ | all families |
 | `simulate` (parametric draw from a fit) | ✅ selected non-Gaussian | `simulate(fit, n)` for scalar-mean GLM-style fits and Tweedie; `simulate(fit, X)` for covariate fits. Two-part bootstrap CIs use internal samplers, but public `simulate` methods are not universal. |
-| `aic` / `bic` / `show` | ✅ | all families |
+| `aic` / `bic` / `show` | ✅ | all families; direct [`fit_gaussian_gllvm`](@ref) without `X` omits `p` trait intercepts from `dof` (ΔAIC = `2p` vs gllvmTMB at matched logLik — [#1434](https://github.com/itchyshin/GLLVModels.jl/issues/1434), [`fit_gllvm(Normal())`](@ref) route counts them) |
 | Σ_y / communality / correlation / phylo signal H² | ✅ Gaussian | report-ready extractors |
 | Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped dispersion · 🔨 per-trait ordinal | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma, the two-part families, and shared-cutpoint ordinal via `confint(fit, Y; method=…)`; per-trait ordinal-cutpoint CI endpoints are follow-ups; bootstrap is thread-parallel |
 | Ordination biplot | ✅ | |
