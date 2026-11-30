@@ -337,6 +337,7 @@ function _fit_gllvm_per_column(Y, family::AbstractVector; K, num_lv, row_eff, di
         K = num_lv
     end
     K === nothing && throw(ArgumentError("fit_gllvm: K (or num_lv) is required"))
+    _check_K_argument(K, "fit_gllvm")
     kw = NamedTuple(kwargs)
     # `offset = nothing` means no offset, as on the single-family routes.
     haskey(kw, :offset) && kw.offset === nothing &&
@@ -344,17 +345,20 @@ function _fit_gllvm_per_column(Y, family::AbstractVector; K, num_lv, row_eff, di
     return fit_mixed_gllvm(Y; families = family, K = K, kw...)
 end
 
-# `K` (or `num_lv`) must be an integer. Below zero it used to surface as "invalid Array
+# `K` (or `num_lv`) must be an integer ≥ 1. Below zero it used to surface as "invalid Array
 # dimensions" from inside a fitter, and a non-integer as a `TypeError` on the fitter's
-# keyword. `K = 0` is a valid GLM fit and is not touched here; `K > p` keeps the
-# range message of the fitter (`_check_lambda_rank`). A negative Gaussian `K` is left to
-# the Gaussian fitter, whose message already states its own range (`1:p`). Multinomial
-# refuses any `K` other than 0 with its own message, which says why, so it is skipped too.
+# keyword. `K = 0` (a no-latent GLM) is refused here (refs #1146); the only public route
+# with no latent block is `family = Multinomial()`, which is skipped below. `K > p` keeps
+# the range message of the fitter (`_check_lambda_rank`). A negative Gaussian `K` is left
+# to the Gaussian fitter, whose message already states its own range (`1:p`). Multinomial
+# refuses any positive `K` with its own message, which says why, so it is skipped too.
 function _check_K_argument(K, caller::AbstractString; family = nothing)
     K === nothing && return nothing
     family isa Multinomial && return nothing
     K isa Integer || throw(ArgumentError(
         "$caller: K must be a non-negative integer (got K = $K of type $(typeof(K)))"))
+    K == 0 && throw(ArgumentError(
+        "$caller: K must be >= 1 (got K = 0); use family = Multinomial() for a no-latent softmax fit"))
     (K >= 0 || family isa Normal) || throw(ArgumentError(
         "$caller: K must be a non-negative integer (got K = $K)"))
     return nothing
@@ -449,8 +453,9 @@ Nested and other family routes reject explicit selection.
   other markers, `ZIB` carries the shared trials count, so `N` travels on the family
   instance rather than as a keyword argument.
 
-`K` is the latent dimension; the gllvm-style alias `num_lv` is accepted as a synonym
-for `K` (gllvm uses `num.lv`). On the default family route you may omit `K`: the
+`K` is the latent dimension (must be ≥ 1; `K = 0` is not supported — refs #1146);
+the gllvm-style alias `num_lv` is accepted as a synonym for `K` (gllvm uses `num.lv`).
+On the default family route you may omit `K`: the
 dispatcher then sweeps `K = 1:Kmax` through [`select_lv`](@ref) (failed, unconverged,
 and runaway fits are skipped) and returns the chosen fit. `Kmax` defaults to
 `min(5, p - 1)` when omitted; it cannot be combined with an explicit `K`. Estimating

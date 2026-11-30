@@ -1,3 +1,5 @@
+2026-11-28: #1146 refuse K=0 at public entry points (cursor-cloud-1128). `julia --project=. --startup-file=no -e 'include("test/test_k0_refusal_1146.jl")'`: 16 passed, 0 failed. `_check_K_argument` on `fit_gllvm`, `gllvm`, and `fit_gaussian_gllvm`; Multinomial unchanged.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
