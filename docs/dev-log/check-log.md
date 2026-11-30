@@ -1,3 +1,10 @@
+2026-11-27: Coverage lane w6 (`cursor/1127cov-GLLVModels.jl-w6`). Tests only:
+`test/test_coverage_1127cov_w6.jl` + `runtests.jl` wire-up. Targets
+`families/quadratic.jl`, `families/tweedie.jl`, `families/gamma.jl`.
+Isolated run 9/9 pass, ~10 s. Baseline from in-flight
+`Pkg.test(coverage=true)` on `02a4fdfa9`. See
+`docs/dev-log/after-task/2026-11-27-coverage-1127cov-w6.md`.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
