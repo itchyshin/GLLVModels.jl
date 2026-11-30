@@ -49,6 +49,7 @@ end
 _register_shard_table!(4, (
     (
         "test_package_rename_alias.jl", "test_none_dep.jl", "test_phylo_dep.jl",
+        "test_structured_postfit_phylo_dep_1164.jl",
         "test_kernel_indep.jl", "test_kernel_dep.jl", "test_kernel_latent.jl",
         "test_gaussian_K_bounds.jl", "test_unidentified_tier_warning.jl", "test_signed_sigma_phy.jl",
         "test_destination_b_grouping_invariance.jl", "test_destination_b_grouping_interval_matrix.jl", "test_grouped_profile_refit.jl",
@@ -569,6 +570,7 @@ println(_SHARD === nothing ?
     _shard_include("test_packing.jl")
     _shard_include("test_none_dep.jl")
     _shard_include("test_phylo_dep.jl")
+    _shard_include("test_structured_postfit_phylo_dep_1164.jl")
     _shard_include("test_animal_dep.jl")
     _shard_include("test_docstring_animal_dep_twin.jl")
     _shard_include("test_animal_latent.jl")

@@ -373,6 +373,16 @@ new analysis, first decide whether the covariance belongs to rows or source
 groups, then start with a small fixed, complete Gaussian example and inspect
 the convergence and gradient diagnostics before extending the model.
 
+### Post-fit (`fit_phylo_dep_gllvm` pilot)
+
+[`fit_phylo_dep_gllvm`](@ref) returns a [`GllvmFit`](@ref) with a row-phylogeny
+block. For tips × sites Gaussian data, `predict`, `fitted`, `residuals`, `getLV`,
+`loglikelihood`, `aic`, `coef`, and `confint(fit, Y)` follow the ordinary
+`GllvmFit` call patterns. Public [`simulate`](@ref) refuses fits with an active
+phylogenetic loading block. When `K_phy > 0`, supply `Σ_phy` again for `vcov` and
+`stderror` (see issue [#1178](https://github.com/itchyshin/GLLVModels.jl/issues/1178)).
+Other structured fitters are listed in [#1164](https://github.com/itchyshin/GLLVModels.jl/issues/1164).
+
 ```@docs
 SourceCovariance
 GaussianSourcesFit
