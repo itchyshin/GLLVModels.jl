@@ -15,28 +15,28 @@ fit = fit_gaussian_gllvm(Y; K = K)
 
 ## Ordination: latent scores and loadings
 
-`getLV` returns the conditional latent-variable scores (the site ordination);
-`getLoadings` the species loadings. Both come back in a canonical, reproducible
-rotation by default:
+[`ordination`](@ref) rotates centred site scores and loadings together for biplots.
+[`getLV`](@ref), [`getLoadings`](@ref), and [`rotation`](@ref) share the
+**loading SVD** rotation instead. Pair like with like:
 
 ```julia
-Z = getLV(fit, Y)         # n×K site scores
-L = getLoadings(fit)      # p×K species loadings
-R = rotation(fit)         # K×K canonical rotation (Z and L share it)
+o = ordination(fit, Y)      # o.sites with o.species (same R)
+Z = getLV(fit, Y)           # n×K site scores (loading rotation)
+L = getLoadings(fit)        # p×K species loadings (same R as Z)
+R = rotation(fit)           # K×K loading SVD rotation
 ```
 
-Latent factors are identified only up to rotation, so the canonical orientation
-(principal-axis SVD, signs fixed) makes the ordination reproducible — and `Λ Λᵀ`,
-hence every covariance summary, is unchanged by it. Pass `rotate = false` for the
-raw fitted loadings.
+With default `rotate = true`, `ordination(...).sites` is not generally equal to
+`getLV(fit, Y)`; do not mix `ordination(...).sites` with `getLoadings(fit)` in a
+biplot. Pass `rotate = false` on either path for the raw fitted orientation.
 
-Plotting the site scores against the (scaled) loadings gives the model-based
-ordination biplot — sites as points, species as labeled vectors:
+Plotting matched site scores and loadings gives the model-based ordination biplot
+— sites as points, species as labeled vectors:
 
 ![Model-based ordination biplot](assets/ordination_biplot.png)
 
-*Simulated two-block data, two-factor Gaussian GLLVM. Species loading on the same
-latent factor point the same way; the grey cloud is the site scores `getLV(fit, Y)`.*
+*Simulated two-block data, two-factor Gaussian GLLVM. The figure uses
+`getLV(fit, Y)` with `getLoadings(fit)` (loading rotation).*
 
 For supported one-part non-Gaussian fits, `ordination_uncertainty` gives per-site
 score intervals for that point cloud:
