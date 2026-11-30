@@ -1,3 +1,7 @@
+2026-11-28: #1244 A veto `converged` when `fit_quadratic_gllvm` loglik is below nested linear (`fit_gllvm` at D=0; detection only). `julia --project=. --startup-file=no -e 'include("test/test_quadratic_nested_converged_1244.jl")'`: 6 passed, 0 failed, 11.0s. PR note: Shinichi sign-off needed before merge (convergence/estimand).
+
+2026-11-28: #1146 refuse K=0 at public entry points. `julia --project=. --startup-file=no -e 'include("test/test_k0_refusal_1146.jl")'`: pass tally recorded in cursor-cloud-1128. `fit_gllvm` / `gllvm` / `fit_gaussian_gllvm` via `_check_K_argument`; Multinomial unchanged.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
