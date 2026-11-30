@@ -830,7 +830,11 @@ cell-count analogue (`p` times the stored unit count) so the convention holds
 without requiring `Y`.
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    if mask !== nothing
+        size(mask) == size(Y) || throw(DimensionMismatch(
+            "mask must have the same size as Y, $(size(Y)); got $(size(mask)) (#1629)"))
+        return count(mask)
+    end
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
@@ -839,7 +843,7 @@ end
 # `nobs(fit, Y)`, and a vector `y` has no such method (#1164). Count it as the single column
 # it is; same rule as the matrix method (mask, then `missing`, then `length`).
 StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector;
-              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask)
+              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask === nothing ? nothing : reshape(mask, :, 1))
 StatsAPI.nobs(fit::TwoLevelFit) = size(fit.Λ_B, 1) * fit.nindiv
 StatsAPI.nobs(fit::GaussianRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
 StatsAPI.nobs(fit::PoissonRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels

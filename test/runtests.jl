@@ -1010,6 +1010,7 @@ println(_SHARD === nothing ?
     _shard_include("test_se_machinery.jl")
     _shard_include("test_nobs_pn_convention.jl")
     _shard_include("test_nobs_vector_y_1164.jl")
+    _shard_include("test_nobs_mask_size_1629.jl")
     _shard_include("test_newick_input_messages_1165.jl")
     _shard_include("test_beta_grouped_ci_y_clamp_1155.jl")
     _shard_include("test_beta_speciescov_start_1200.jl")
