@@ -60,6 +60,50 @@ and can be overridden with `link = ...` (`LogitLink`, `ProbitLink`,
 `CLogLogLink`, `LogLink`, `IdentityLink`). For ordered categories the cumulative
 link can be switched to probit: `fit_ordinal_gllvm(Yo; K = 2, link = ProbitLink())`.
 
+For Binomial covariate fits, a table can combine a named response-coefficient
+prior with the existing blanket loading ridge. Formula terms supply the
+coefficient names, and `scale = "link"` states that Normal and Student-t
+densities apply on the model's link scale. With `lambda = 4`, the loading
+penalty remains `0.5 * lambda * sum(abs2, Lambda)`:
+
+```@example prior-table
+using GLLVModels, Random, Distributions
+using StatsModels: @formula
+
+rng = Random.MersenneTwister(42)
+Y_prior = Int.(rand(rng, 4, 40) .< 0.35)
+x_prior = randn(rng, 40)
+prior_data = (temperature = x_prior,)
+response_names = ["species_a", "species_b", "species_c", "species_d"]
+priors = (;
+    prior = ["normal(0,2.5)", "normal(0,1.5)", "ridge(4)"],
+    class = ["fixef", "fixef", "loading"],
+    coef = ["temperature", "species_a", "all"],
+    dpar = ["mu", "mu", "mu"],
+    scale = ["link", "link", "loading_coef"])
+prior_fit = gllvm(@formula(y ~ 1 + temperature), Y_prior, prior_data;
+                  family = Binomial(), K = 1, priors = priors,
+                  response_names = response_names,
+                  iterations = 120, newton_maxiter = 100)
+prior_fit.prior_metadata.resolved_targets
+prior_fit.prior_metadata.fixed_effect_penalty
+prior_fit.prior_metadata.loading_penalty
+prior_fit.prior_metadata.total_objective
+```
+
+`student_t(location, scale, df)` is also available for named coefficients. A
+`fixef` selector can name either a shared covariate coefficient or a
+response-specific intercept. For wide matrices, pass `response_names` in row
+order; direct calls default to `trait_1`, …, `trait_p`. The long-format formula
+method uses its sorted species levels. This table route is currently limited to
+Binomial Laplace fits; `fit_gllvm_cov` accepts the same table and explicit
+`coefficient_names` and `response_names` vectors. Prior fits retain the
+unpenalized data `loglik` separately from the
+penalties. `confint` refuses these fits because their penalized curvature is
+not calibrated uncertainty; refit without priors for ordinary likelihood
+intervals. Other families and fitting routes reject the table rather than
+ignoring it.
+
 For binomial counts that are **over-dispersed** relative to `Binomial(N, μ)`, the
 beta-binomial lets the per-trial success probability itself vary
 (`p ~ Beta(μφ, (1−μ)φ)`), jointly estimating the Beta precision `φ`:
@@ -544,6 +588,36 @@ fit_gllvm_speciescov(Y; family = Poisson(), X = X, K = 2).B
 fit_roweffect_gllvm(Y; family = Poisson(), K = 2).ρ
 ```
 
+Row effects and species-specific slopes cannot be requested in one call
+(`fit_roweffect_gllvm` takes no `X`, and `fit_gllvm_speciescov` has no row effects). The
+same model, which R `gllvm` fits with `row.eff = "fixed"` plus `X` and `formula = ~ x1`,
+can be fitted by block-expanding the covariate array for `fit_gllvm_cov`: one slope
+column per species, then one dummy column per site after the first (site 1 is the
+reference, as in `fit_roweffect_gllvm`).
+
+```julia
+# Y is p x n, x is a length-n covariate
+p, n = size(Y); q = p + n - 1
+XX = zeros(p, n, q)
+for t in 1:p, s in 1:n; XX[t, s, t] = x[s]; end              # slope of x for species t
+for s in 2:n, t in 1:p; XX[t, s, p + s - 1] = 1.0; end       # row effect of site s
+fit = fit_gllvm_cov(Y; family = Poisson(), X = XX, K = 1)
+fit.γ[1:p]            # species-specific slopes
+fit.γ[(p + 1):end]    # row effects of sites 2, ..., n
+```
+
+On a Poisson example (6 species, 40 sites, `K = 1`) this gives a log-likelihood of
+-416.6651113227 and `gllvm` -416.6651113273, with the same parameter count (57). The
+average of the species slopes is not separate from the row effects: the Julia and
+`gllvm` slopes differ by one constant (0.3563 for all six species) with the same
+log-likelihood, so compare log-likelihoods and differences between slopes, not the
+slopes themselves. The fit has `p + n - 1` shared coefficients, so the number of
+parameters grows with `n` and the fit takes longer as `n` grows (timed here only on the
+6 species by 40 sites cell). For Poisson, Binomial, NB2, Beta, Gamma and Exponential
+responses `fit_gllvm_cov` uses an exact gradient (ForwardDiff through the implicit
+Newton step), falling back to a central finite difference at any point where that is
+unavailable; for NB1 it uses finite differences throughout.
+
 Row effects can instead be treated as **random** (gllvm's `row.eff = "random"`),
 `ρ_s ~ N(0, σ_row²)`, which shrinks the per-site intercepts and estimates a single
 row-effect SD rather than `n − 1` free intercepts:
@@ -588,8 +662,15 @@ getLV(fr, X)       # n×K deterministic site scores z_s = B' x_s
 
 For a familiar R-`gllvmTMB`-style interface, the `@formula` front end maps a
 formula plus a site-level data table onto the engine (v1: an intercept +
-continuous main effects; dispatches to `fit_gaussian_gllvm` for `Normal()` and
-`fit_gllvm_cov` otherwise):
+continuous main effects). It dispatches to `fit_gaussian_gllvm` for `Normal()`,
+to `fit_gllvm_cov` for Poisson and Binomial (shared dispersion + X where the
+family has one), and to the per-trait `fit_*_gllvm_grouped_cov` routes for
+NB2, Beta, Gamma, and NB1 under X — **not** to `fit_gllvm_cov` for those
+families. For Gamma + site covariates, prefer
+`gllvm(@formula(y ~ 1 + x), …; family = Gamma())` or
+`fit_gamma_gllvm_grouped_cov` rather than
+`fit_gllvm_cov(Y; family = Gamma(), X = X, …)` (shared shape φ; different
+log-likelihood on the same data when `p > 1`).
 
 ```julia
 gllvm(@formula(y ~ 1 + temp + depth), Y, site_data; family = Poisson(), K = 2)
@@ -735,6 +816,15 @@ the variational (`fit_*_gllvm_va`) drivers optimise an ELBO instead — slower b
 steadier; see [Response families](response-families.md). A `missing` cell is
 handled as on the Laplace fitters: the observation mask is derived, the cell is
 dropped from the ELBO, and the fitter reports that once.
+
+The variational drivers use a Gaussian posterior with a **diagonal** covariance for
+each site, `q(z_s) = N(m_s, diag(v_s))`. R `gllvm`'s default is a full covariance per
+site (`control.va = list(Lambda.struc = "unstructured")`). With `K = 1` the two are the
+same model. With `K ≥ 2` a Julia VA fit matches `gllvm(...; method = "VA")` only when
+`gllvm` is given `control.va = list(Lambda.struc = "diagonal")`. In one Poisson example
+(8 species, 150 sites, `K = 2`) the Julia VA objective is -2364.223 and so is `gllvm`'s with
+`"diagonal"`, while `gllvm`'s default gives -2345.541 and loadings close to the Laplace fit
+(`ΛΛᵀ` within 1 percent), where the Julia VA loadings are 33 percent away.
 
 See also: [Get started](quickstart.md) · [Working with a fit](working-with-a-fit.md) ·
 [Response families](response-families.md) · [Structured dependence](structured-dependence.md) ·
