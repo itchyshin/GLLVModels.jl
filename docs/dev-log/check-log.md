@@ -1,3 +1,9 @@
+2026-11-26: #1496/#1497 grouped NB2 post-fit. `fit_nb_gllvm_grouped` without `group`
+throws `ArgumentError` naming `group` (no default). `NBGroupedFit` joins
+`_NonGaussianLatentFit` (`communality`, `extract_communality`, `correlation`,
+`extract_correlations`). `julia --project=. test/test_nb_grouped_1496_1497.jl`:
+13/13 pass (Julia 1.13.4).
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
