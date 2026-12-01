@@ -22398,3 +22398,10 @@ Production and test source are unchanged; the current changelog branch has not
 yet run its own GitHub checks. The issue/parity ledger, R bridge, and Rose
 release signoffs remain open. No Julia General submission, tag, or GitHub
 Release has been made.
+
+2026-12-01: Release changelog review found that the v0.3.0 root entry did not
+explicitly include Normal or Student-t priors on named Gaussian source-model
+mean coefficients. Added this clarification, consistent with the existing
+prior guide. Production and test source are unchanged. The corrected local
+Documenter preview is pending because the release candidate's full
+Julia 1.12.6 package test is currently running; no push or release action.

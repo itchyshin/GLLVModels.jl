@@ -7,6 +7,8 @@ All notable changes to GLLVModels.jl are documented here.
 - **Gaussian source-model priors:** the prior table accepts Gamma priors for
   named source-specific unique SDs (`Psi`). The density is on the natural SD
   scale, with finite mean greater than zero and finite shape greater than one.
+  Explicit Gaussian source fits also accept Normal or Student-t priors on
+  named mean coefficients, including with the Gamma unique-SD priors.
   This route requires fixed residual SD and returns a penalized estimate, not
   posterior samples; confidence-interval helpers refuse it because uncertainty
   calibration is not established. Other source-model prior combinations remain
