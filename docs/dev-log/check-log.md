@@ -22403,5 +22403,6 @@ Release has been made.
 explicitly include Normal or Student-t priors on named Gaussian source-model
 mean coefficients. Added this clarification, consistent with the existing
 prior guide. Production and test source are unchanged. The corrected local
-Documenter preview is pending because the release candidate's full
-Julia 1.12.6 package test is currently running; no push or release action.
+DocumenterVitepress preview on Julia 1.12.6 exited 0; all pages rendered.
+Local-deploy, default package.json, and chunk-size notices remain warnings.
+Production and test source are unchanged; no tag or release action.

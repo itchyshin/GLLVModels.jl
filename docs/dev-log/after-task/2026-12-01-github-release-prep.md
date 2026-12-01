@@ -63,14 +63,17 @@ N/A for this release-note-only change. The package-wide R bridge parity programm
 
 No tests changed. The prior-table runtime and derivative checks are source-bound
 to earlier validated implementation commits, not to this documentation-only
-release branch. Current-head documentation validation remains pending.
+release branch. Exact-candidate DocumenterVitepress validation passed locally;
+the issue ledger, R bridge parity, and release audit remain open.
 
 ## 7a. Issue Ledger
 
 - Fixed locally: the root changelog now explicitly documents Normal or
   Student-t priors on named source mean coefficients together with Gamma
   unique-SD priors.
-- Open: exact-candidate Documenter preview and its check log.
+- Exact-candidate DocumenterVitepress preview on Julia 1.12.6: PASS, exit 0.
+  Local-deploy, default package.json, and chunk-size notices remain warnings;
+  VitePress rendered all pages successfully.
 - Open release gates: current capability issue ledger, R bridge parity
   reconciliation, documentation review, and final Rose audit.
 
