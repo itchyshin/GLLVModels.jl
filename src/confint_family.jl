@@ -2988,6 +2988,8 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
                     N::Union{Nothing, AbstractMatrix} = nothing,
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+    fit.prior_metadata === nothing || throw(ArgumentError(
+        "confint is not calibrated for prior-penalized GllvmCovFit estimates; refit without priors for ordinary ML intervals"))
     _ci_refuse_mask(fit, mask, Y)
     X === nothing && throw(ArgumentError("confint on a GllvmCovFit needs the design `X` (the same array passed to fit_gllvm_cov): confint(fit, Y; method=…, X=X)"))
     p, K = size(fit.Λ); n = size(Y, 2); q_full = length(fit.γ); rr = rr_theta_len(p, K)
@@ -3709,6 +3711,13 @@ confint(fit, Y; method = :profile, parm = "beta[1]")
 confint(fit, Y; method = :bootstrap, n_boot = 500, parallel = true)
 ```
 """
+function confint(fit::_CIFit; y, kwargs...)
+    throw(ArgumentError(
+        "confint for Laplace and family GLLVM fits takes the response matrix as the second " *
+        "positional argument (confint(fit, Y)), not the keyword y used on Gaussian GllvmFit " *
+        "(confint(fit; y = y))."))
+end
+
 function confint(fit::_CIFit, Y::AbstractMatrix;
                  method::Symbol = :wald,
                  level::Real = 0.95,

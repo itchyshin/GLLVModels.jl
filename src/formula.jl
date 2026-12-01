@@ -222,8 +222,14 @@ beta-binomial route also threads a binomial-style `N` trial-count kwarg), to
 shared site-X), to [`fit_zip_gllvm_cov`](@ref) for `ZIPoisson()` (separate
 `γz`/`γc`, `Λz=0`; Julia-forward), to [`fit_zinb_gllvm_cov`](@ref) for
 `ZINegBin()` (separate `γz`/`γc`, `Λz=0`, shared scalar `r`; Julia-forward),
-and to [`fit_gllvm_cov`](@ref) for the other non-Gaussian families (shared
-dispersion + X). Returns that fitter's result.
+and to [`fit_gllvm_cov`](@ref) for the other non-Gaussian families with
+covariates (Poisson, Binomial, … — **shared** dispersion + X where applicable).
+With covariates, `Gamma()`, `Beta()`, `NegativeBinomial()`, `NB1()`, and
+beta-binomial **do not** use `fit_gllvm_cov`; they use the grouped covariate
+fitters above (per-trait φ/α/`r` + shared `γ`). A direct matrix call
+`fit_gllvm_cov(Y; family = Gamma(), X = X, …)` keeps one shared Gamma shape and
+is a different estimand — compare `loglik` only within the same route. Returns
+that fitter's result.
 For `Normal()`, `pervar=true` instead selects
 [`fit_gaussian_pervar_gllvm`](@ref). This route constructs the complete mean:
 `y ~ 1 + x` (or `y ~ x`) has trait-specific intercepts and a shared slope;
@@ -349,6 +355,27 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     end
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
     q = size(mm, 2)
+    prior_controls = nothing
+    if get(kwargs, :priors, nothing) !== nothing
+        if family isa Binomial
+            prior_controls = _gllv_prior_table_controls(kwargs[:priors])
+        elseif family isa Normal
+            prior_controls = _resolve_gaussian_intercept_prior_table(
+                kwargs[:priors], p; response_names=get(kwargs, :response_names, nothing))
+        else
+            throw(ArgumentError(
+                "GLLVModels prior tables currently support Binomial Laplace and intercept-only Gaussian K=0 fits"))
+        end
+    elseif haskey(kwargs, :response_names)
+        throw(ArgumentError("response_names is available only with `priors`"))
+    end
+    if family isa Normal && prior_controls !== nothing &&
+       (q > 0 || K != 0 || StatsModels.omitsintercept(formula.rhs))
+        throw(ArgumentError(
+            "Gaussian prior tables currently require an intercept-only formula with K=0"))
+    end
+    haskey(kwargs, :coefficient_names) && throw(ArgumentError(
+        "gllvm(formula, data) derives coefficient_names from the formula; do not supply them"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing && q > 0 &&
        !(family isa Normal)
         _refuse_optimizer(kwargs[:optimizer], "gllvm", "non-Gaussian covariate formula fits")
@@ -357,8 +384,22 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     _default_route_no_intercept_error(formula, family)
 
     if q == 0
+        if family isa Normal && prior_controls !== nothing
+            unsupported = filter(k -> !(k in (:priors, :response_names, :g_tol, :iterations, :optimizer)), keys(kwargs))
+            isempty(unsupported) || throw(ArgumentError(
+                "gllvm: the Gaussian intercept-only prior route does not accept: $(join(string.(unsupported), ", "))"))
+            return _fit_gaussian_intercept_prior_table(Y, prior_controls;
+                g_tol=get(kwargs, :g_tol, 1e-6),
+                iterations=get(kwargs, :iterations, 500),
+                optimizer=get(kwargs, :optimizer, nothing))
+        end
         weights === nothing || family isa Poisson ||
             _refuse_weights("gllvm", "family $(nameof(typeof(family)))")
+        if prior_controls !== nothing && !isempty(prior_controls.coefficient_priors)
+            X0 = zeros(Float64, p, n, 0)
+            return fit_gllvm_cov(Y; family = family, X = X0, K = K,
+                coefficient_names = String[], kwargs...)
+        end
         # The Gaussian and zero-inflated fitters below are called directly, not through
         # `fit_gllvm`, so they get the same offset rules here (a scalar broadcasts, a shape
         # that cannot be broadcast or a non-finite value is refused). Every other family goes
@@ -433,7 +474,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             "ZIB+X formula / bridge admission is still OWED"))
     else
         _check_cov_route_family_and_keywords(family, kwargs)
-        return fit_gllvm_cov(Y; family = family, X = X, K = K, kwargs...)
+        return fit_gllvm_cov(Y; family = family, X = X, K = K,
+                             coefficient_names = cnames, kwargs...)
     end
 end
 
@@ -490,6 +532,14 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
                K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
                species::Symbol = :species, site::Symbol = :site,
                contrasts::AbstractDict = Dict{Symbol, Any}(), kwargs...)
+    if long_data isa AbstractMatrix
+        throw(ArgumentError(
+            "a wide species×sites response matrix was passed to the long-format " *
+            "`gllvm(formula, long_data)` entry point; long data must be a table with " *
+            "response, species, and site columns. For a wide matrix `Y`, use " *
+            "`fit_gllvm(Y; ...)` or supply a site table as the third argument, e.g. " *
+            "`gllvm(formula, Y, (site = collect(1:size(Y, 2)),; ...)`."))
+    end
     cols = Tables.columntable(long_data)
     formula.lhs isa Term || throw(ArgumentError(
         "long-format gllvm needs a single response column on the formula LHS; got $(formula.lhs)"))
@@ -548,7 +598,13 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
     end
 
     if K === _FORMULA_K_UNSET
+        if haskey(kwargs, :priors) && !haskey(kwargs, :response_names)
+            kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
+        end
         return gllvm(formula, Y, site_data; family=family, contrasts=contrasts, kwargs...)
+    end
+    if haskey(kwargs, :priors) && !haskey(kwargs, :response_names)
+        kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
     end
     return gllvm(formula, Y, site_data; family=family, K=K,
         contrasts=contrasts, kwargs...)

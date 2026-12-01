@@ -136,6 +136,35 @@ fit = fit_gllvm(Yb; family = Binomial(), K = 2, N = trials)        # binomial co
 fit = fit_gllvm(Yb; family = Binomial(), K = 2, link = ProbitLink())
 ```
 
+The Binomial covariate Laplace route accepts named Normal or Student-t priors
+on shared covariate coefficients and response-specific intercepts, optionally
+with one blanket loading ridge. Supply `response_names` in the row order of a
+wide `Y` matrix to target intercepts; direct calls default to `trait_1`, …,
+`trait_p`. The long-format formula route uses its sorted species levels. Here
+`lambda` is the coefficient of `0.5 * sum(abs2, Lambda)`, so `ridge(4)`
+corresponds to the legacy `loading_ridge = 0.5` control:
+
+```julia
+priors = (;
+    prior = ["normal(0,2.5)", "ridge(4)"],
+    class = ["fixef", "loading"],
+    coef = ["temperature", "all"],
+    dpar = ["mu", "mu"],
+    scale = ["link", "loading_coef"])
+fit = gllvm(@formula(y ~ 1 + temperature), Yb, site_data;
+            family = Binomial(), K = 2, priors = priors)
+fit.prior_metadata.resolved_targets
+fit.prior_metadata.fixed_effect_penalty
+fit.prior_metadata.loading_penalty
+fit.prior_metadata.total_objective
+```
+
+The returned `loglik` is the data-only marginal likelihood at the penalized
+estimate. The fit metadata stores the resolved named targets and separate
+penalties. `confint` refuses prior-penalized fits because their curvature is
+not calibrated uncertainty; refit without priors for ordinary likelihood
+intervals. Other families and fitting routes reject these table rows.
+
 For binary responses (Bernoulli), `Y` is a `p × n` integer matrix of 0/1.
 For binomial *counts*, pass the trial counts as `N` — a `p × n` integer matrix;
 the default is all-ones (Bernoulli). Link choices: `LogitLink()` (default),
@@ -541,12 +570,21 @@ For positive-continuous data with Var = μ²/α (constant coefficient of variati
 the no-X public default remains shared-shape [`fit_gamma_gllvm`](@ref) /
 `fit_gllvm(...; family = Gamma())`. With shared site covariates, the public /
 bridge default is [`fit_gamma_gllvm_grouped_cov`](@ref) (per-trait shape `α` +
-shared `γ`; twin API B). Shared-α + X remains the opt-in
-[`fit_gllvm_cov`](@ref). Per-species shape without X is available via
+shared `γ`; twin API B) — including the [`gllvm`](@ref) `@formula` route with
+covariates. Shared-α + X remains the opt-in
+[`fit_gllvm_cov`](@ref) (one scalar `φ` in `GllvmCovFit.dispersion`). Those two
++X routes estimate different numbers of dispersion parameters (`1` vs `p` when
+each species has its own group); both can converge on the same `Y` and `X` but
+report different `loglik`. Per-species shape without X is available via
 [`fit_gamma_gllvm_grouped`](@ref) / `disp_group`.
 
 ```julia
 fit = fit_gllvm(Yp; family = Gamma(), K = 2)   # Yp > 0; shared α (no-X)
+
+# +X: per-trait α (default) vs shared φ (opt-in)
+fit_trait  = fit_gamma_gllvm_grouped_cov(Yp; X = X, K = 2)   # length(fit_trait.α) == p
+fit_shared = fit_gllvm_cov(Yp; family = Gamma(), X = X, K = 2)   # single fit_shared.dispersion
+gllvm(@formula(y ~ 1 + temp), Yp, (temp = temp,); family = Gamma(), K = 2)  # same estimand as fit_trait
 ```
 
 !!! warning "Cloglog fits can saturate the Laplace approximation (diagnostic added 2026-08-28)"
