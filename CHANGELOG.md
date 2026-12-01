@@ -2,8 +2,22 @@
 
 All notable changes to GLLVModels.jl are documented here.
 
-## Unreleased
+## GLLVModels.jl v0.3.0
 
+- **Gaussian source-model priors:** the prior table accepts Gamma priors for
+  named source-specific unique SDs (`Psi`). The density is on the natural SD
+  scale, with finite mean greater than zero and finite shape greater than one.
+  This route requires fixed residual SD and returns a penalized estimate, not
+  posterior samples; confidence-interval helpers refuse it because uncertainty
+  calibration is not established. Other source-model prior combinations remain
+  unsupported.
+
+- **Infrastructure: `test/runtests.jl` now says that a test needing Julia threads must not go in `test/auto/` (refs #1265).** Auto-discovered files bypass `_shard_include`, so the `_THREADED_FILES` thread check does not cover them; such a test is listed in the include list as before. Comment only, no change to which tests run.
+- **Seven Gaussian fitters that take no `mask` refuse `missing` in `Y` with an `ArgumentError`, and `em_fa` also refuses NaN and Inf (refs #1147).** `em_fa`, `fit_gaussian_reml`, `fit_twolevel_gaussian`, `fit_gaussian_random_slope`, `em_fit_phylo`, `em_fit_phylo_squarem` and `fit_coevolution_gaussian` already accept any `AbstractMatrix`, so a `Matrix{Union{Missing,T}}` reached the body and failed there with a `MethodError` from a `convert`. A `missing` cell is now an `ArgumentError` naming the fitter, the count and the first cell. `em_fa` returned an all-NaN result (`loglik = NaN`, `converged = false`) for NaN or Inf in `Y`; it now throws. No signature changes and no new methods: the check runs inside the existing methods. A `Union{Missing,T}` matrix with no missing cell still fits on six of the seven (`fit_gaussian_reml` raises a `MethodError` for that element type, as before); `em_fa` and `fit_coevolution_gaussian` convert it to the plain element type once, after the check, so that the result equals the plain-matrix result bit for bit (on Julia 1.10 the Union element type took a slower matrix-product path and differed in the last digits, about 1e-14 relative). Not covered: `fit_gaussian_sources` and `fit_phylo_latent_gllvm` are typed `AbstractMatrix{<:Real}` and still raise a `MethodError` for `missing`, because a typed error there needs a new method that accepts `Union{Missing,T}`; that widening is held for the maintainer. `fit_precision_multivariate`, `fit_joint_phylo_grouped_gaussian`, `fit_grouped_gaussian`, `fit_lognormal_gllvm` and `fit_delta_lognormal_gllvm` refuse `missing` with a typed error through the mask-route refusal (refs #1217), and `fit_gaussian_reml` uses that check with the same message. `fit_gaussian_gllvm` and `fit_gaussian_pervar_gllvm` still derive a mask from `missing` (#1107). Complete data is unchanged. Behaviour change (error type).
+- **Binomial covariate fits accept named Normal and Student-t priors on shared coefficients and response-specific intercepts, with an optional loading ridge.** Supply `response_names` in the row order of a wide response matrix; long-format formula fits use their sorted species levels. Prior metadata records the resolved response target and separates the data likelihood, normalized coefficient penalties, loading penalty, and combined objective. The prior-fit `confint` route refuses uncalibrated penalized curvature. Other families and fitting routes remain unsupported. <!-- slop-ok: GLLVModels NEWS fragments require a bold first-line label -->
+- **`fit_ordinal_gllvm_pertrait` (and so `fit_gllvm(Ordinal())`, the covariate-free route of `bridge_fit` for `ordinal` and `ordinal_probit`, and the Laplace start of the AGHQ ordinal fit): `converged` now also requires the gradient test scalar NB1 uses (refs #498, #505, #1050). Behaviour change: the flag, and everything that reads it (`select_lv`, `sanity_multi`, bootstrap `confint`).** The fitter took `converged` from `Optim.converged`, which also fires when the line search makes a zero-length step (`NoObjectiveChange`, `NoXChange`) far from a stationary point. It now needs `Optim.converged(res)` and the scale-aware test `_nb1_grouped_g_met` (gradient residual at most `max(g_tol, g_tol * |negative log-likelihood|)`, so about 1e-2 on these data) with the same `g_tol = 1e-5`. No new keyword and no new threshold; estimates, log-likelihood, iterations and the runaway-loading warning are unchanged bit for bit (20 ordinary fits compared with main). On the 22 ordinal cells of the R-versus-Julia grid (19 fits that stopped below gllvmTMB with `converged = true`, 3 controls), 15 change from `converged = true` to `false` (all 15 stopped on a zero-length step with gradient residuals of 0.025 to 10.8, 2 to 880 times the test scale); the other 4 short stops (already on the gradient rule) and the 3 controls stay `true`. A `false` here is a statement about the stopping point, not a promise that this fitter can do better: on 5 of the 15 cells a longer run (3000 iterations) stops at the same point and 3 seeded restarts found a higher log-likelihood on only one (by 0.07), while gllvmTMB's log-likelihood is 1.7 to 35.5 higher on all 15 (its own solutions have runaway loadings). None of the 15 matches gllvmTMB's value. Downstream: `confint(...; method = :bootstrap)` drops non-converged refits, so on such data more bootstrap replicates are dropped (measured: on one pinned short stop, 60 sites x 10 traits, 29 of 50 refits kept instead of 50, and some endpoints move, for example the lower bound of the runaway loading from -15.7 to -8.5; on an ordinary 100 x 10 data set 50 of 50 kept with identical endpoints), `summary` and `show` print NOT CONVERGED, and `sanity_multi` reports the fit as not passing. `select_lv` for ordinal data prefers converged fits, so it can now choose a smaller K or, when no K has a converged fit, stop with an error where it used to return a selection (30 simulated ordinary data sets, `Kmax = 3`, default arguments: 4 differ from before; 2 chose K = 1 where they chose K = 2, 1 stopped with an error, 1 kept the same K but reports a different `converged` column; the error is `select_lv: no accepted K in 1:3 has a finite bic_sites among converged fits; attempts: ...`, an ordinary error message that does not say the flag now includes a gradient test; `require_converged = true` also changes which K are kept). The AGHQ ordinal fit keeps its own flag and estimates when its Laplace start now says `false`; when AGHQ retains the Laplace fit, it reports the Laplace flag. Not changed here: `fit_ordinal_gllvm` (shared cutpoints, including `X_lv`), `fit_ordinal_gllvm_pertrait_cov` and the phylogenetic ordinal `X_lv` route still use `Optim.converged` alone.
+- **Infrastructure: news fragments and auto-discovered test files.** A change now adds one file `news/<slug>.md` instead of editing the top of `CHANGELOG.md`, and a new test file goes in `test/auto/` instead of a line in `test/runtests.jl`; neither edit touches a line another PR touches (see `news/README.md`). `tools/fold_news.py` folds the fragments into `## Unreleased` at release time. Files listed in `test/runtests.jl` keep their shard.
+- **Post-fit temporal helpers name the marker the user called, not always `temporal_latent()` (refs #1286).** For a `temporal_indep()` or `temporal_dep()` fit, `predict(fit, newdata)`, `confint`, `bootstrap_ci` and `ordination_uncertainty` now say "not available for `temporal_indep()` fits" (or `temporal_dep()`), and the closing action line of the `forecast_temporal`, `bootstrap_temporal` and `profile_temporal` refusals reads "See `temporal_indep()` for the admitted temporal workflow." The `temporal_latent()` texts are unchanged byte for byte. Wording only: no rule, error kind or fit result changes. Not covered: `compare_temporal` (several fits) keeps the default action line, and the parser refusals are in #1288. The R twin (gllvmTMB #1812) is still open, so indep and dep wording differs from R until it lands.
 - **`bridge_fit`: `ci_seed` must be an integer.** A fractional, NaN or string seed used to die with `InexactError` or `MethodError` inside `Int(...)`; it now throws `ArgumentError: bridge_fit: ci_seed must be an integer (got ...)`, including when `ci_method` is `"none"`. Integral `Float64` values such as `2.0` are still accepted (refs #1246).
 - **`link_residual`, `communality`, `sigma_y_site` and `correlation`: a (family, link) pair with no link-implicit residual variance throws an `ArgumentError` (refs #1161).** A fit that converged with Beta and probit or cloglog, or Poisson and identity, used to stop these extractors with `MethodError: no method matching _link_residual_one(...)`, which names an internal function. They now throw an `ArgumentError` naming the family and the link, as the Binomial path already did. Defined pairs return the same numbers as before; only the error type and message change for pairs that had no value.
 - **`temporal_indep()` and `temporal_dep()` refusals name the marker the user called (refs #1286).** The shared parser (`_parse_temporal_term`) and the three marker constructors in `src/temporal.jl` hard-coded `temporal_latent()`, so a two-trait `temporal_indep()` fit was told `` `temporal_latent()` requires at least three traits. `` Now every refusal in the parser and in the constructors names the marker of the term in hand: the four messages that said `temporal_latent()` in their first or action line (complete Gaussian response, the `0 + trait | series` bar form, the one trait-intercept block with its long-form hint, the three-trait rule) and the default closing line `See ...()` of all the others (one temporal term only, missing column, `time` checks, identifiers, three ordered occasions, the `replicate` checks, panel checks, and the constructor argument checks). A `temporal_latent()` call gets the same text as before, byte for byte. It is message only: the same inputs are refused in the same order, the three-trait rule still applies to all three markers (whether `temporal_indep()` / `temporal_dep()` should keep it is a separate design question), and error types are unchanged. Still naming `temporal_latent()`: the rank-one check (`d = 1`), which only `temporal_latent()` can reach; the `predict(fit; newdata)` refusal and the iid-inference refusal in `src/temporal_methods.jl`, which say `temporal_latent()` for any temporal fit. The post-fit helper refusals in `src/temporal_methods.jl` (`forecast_temporal`, `bootstrap_temporal`, `profile_temporal`, `compare_temporal`) also still close with the default `See `temporal_latent()` ...` line for any temporal fit. The unit / unit_obs helper refusals outside the parser carry their own action lines and name no marker. The cross-source refusal keeps its own text, which recommends `temporal_indep() + ...` cells to every marker. The R twin, gllvmTMB issue 1812, is still open, so the indep and dep wording now differs from R until it lands. `test/test_temporal_refusal_marker_name.jl` pins it.
@@ -1164,7 +1178,7 @@ All notable changes to GLLVModels.jl are documented here.
   (`9539352f66f2db2cc26b1c393e67212a359b60c9`).** The two were classed
   `semantic_divergence` in the P1 case map on name match alone; a line-by-line read
   showed the R functions are, by their own header, "a direct, faithful port" of these
-  two GLLVModels.jl functions — identical Self & Liang (1987)/Stram & Lee (1994)
+  two GLLVModels.jl functions; identical Self & Liang (1987)/Stram & Lee (1994)
   chi-bar-square mixture weights, identical scope note, identical argument names.
   `test/test_chibar2_variance_lrt_p1_twin.jl` checks both against a literal fixture
   (`test/parity/fixtures/chibar2_p1_fixture.toml`, sha256-guarded, generated by
@@ -1222,7 +1236,7 @@ All notable changes to GLLVModels.jl are documented here.
   `:total` and `:innovation` are structurally identical for it and passing
   `component` would raise `MethodError`). Fit types whose `getLV` needs an
   extra required positional argument (`GllvmCovFit`, `ZIPCovFit`,
-  `ConstrainedOrdinationFit`, `FourthCornerFit`, and others — see
+  `ConstrainedOrdinationFit`, `FourthCornerFit`, and others; see
   `src/extract_latent_scores.jl`) raise a named `ArgumentError` pointing at
   the `getLV` call to make directly, rather than silently misrouting it.
   `RRRFit` raises its own, differently-worded `ArgumentError`: its
@@ -1238,15 +1252,15 @@ All notable changes to GLLVModels.jl are documented here.
   Verified against a live P1 R fit at each side's own fitted `Λ`/`β`
   (isolating the shared posterior-mean/mode definition from optimiser-path
   differences) for three families: Gaussian (test tolerance `1e-8`, measured
-  `5.6e-15` — machine precision), Poisson (test tolerance `1e-6`, measured
-  `7.2e-11` — Laplace-mode Newton tolerance), and NB2 per-trait dispersion via
+  `5.6e-15`; machine precision), Poisson (test tolerance `1e-6`, measured
+  `7.2e-11`; Laplace-mode Newton tolerance), and NB2 per-trait dispersion via
   `NBGroupedFit` (test tolerance `1e-6`, measured `5.7e-11`, on a fit where
-  3 of 6 traits' dispersion is boundary-hugging — irrelevant to this
+  3 of 6 traits' dispersion is boundary-hugging; irrelevant to this
   identity, which holds at whatever parameters R fitted, not at the truth).
   `level = :unit_obs` always returns `nothing`: R's within-unit `z_W` tier
   belongs to gllvmTMB's two-tier `latent(0 + trait | site, d)` trait-table
   formula grammar (unbalanced replication per unit), which this package's
-  single-tier wide-format `Y` GLLVM engine does not implement at all — not a
+  single-tier wide-format `Y` GLLVM engine does not implement at all; not a
   per-fit "this model happens to lack that tier" check.
   `extract_latent_scores.gllvmTMB_site_trait_sim` and
   `extract_latent_scores.gllvmTMB_va` are excluded from this twin per the P1
@@ -1443,7 +1457,7 @@ All notable changes to GLLVModels.jl are documented here.
 - **`chibar2_pvalue`/`variance_lrt` silently returned a p-value of 1.0 for a `NaN`
   `LRT` or log-likelihood instead of refusing it.** `LRT > 0` is `false` for `NaN`, so
   a missing or non-finite input fell through to the "no evidence against the reduced
-  model" branch unnoticed — a silent p = 1 is exactly the failure class this repo
+  model" branch unnoticed; a silent p = 1 is exactly the failure class this repo
   exists to catch, and gllvmTMB's `R/chibar.R` already refuses this input (classed
   errors `gllvmTMB_chibar2_bad_LRT` / `gllvmTMB_variance_lrt_bad_loglik`; see the P1
   twin above). `chibar2_pvalue` now throws `ArgumentError` for a `NaN` `LRT`, and
@@ -1484,14 +1498,14 @@ All notable changes to GLLVModels.jl are documented here.
   that test is non-regular and needs a parametric bootstrap.
 - **Conway-Maxwell-Poisson fits no longer report a value from a diverged inner
   search (#503).** `_compoisson_mode` (`src/families/com_poisson.jl`, this
-  family's own per-site Laplace mode search — it shares no code with the
+  family's own per-site Laplace mode search; it shares no code with the
   generic `_laplace_mode` core) ran an undamped Newton step every iteration
   and returned whatever `z` it held at `maxiter`, converged or not, the same
   defect class as #479/#480/#484/#500/#507/#509: measured 7/266 non-mode
   stress-probe sites. A step that lowers the per-site log-posterior is now
   halved, and "converged" requires both the proposed step and the
   log-posterior gradient itself to be small (mirrors the Student-t grouped
-  fix, #509 — a large, well-conditioned curvature can solve for a tiny step
+  fix, #509; a large, well-conditioned curvature can solve for a tiny step
   while the gradient is still far from zero). `_compoisson_loglik_site` now
   returns `-Inf` when a site cannot certify a stationary point, so the
   fitter's `1e12` sentinel fires instead of a garbage finite value; a
@@ -1501,7 +1515,7 @@ All notable changes to GLLVModels.jl are documented here.
   **Not covered by this fix:** a separate, unconfirmed anomaly noted by a
   sibling audit (2/10 fits showing an enormous outer finite-difference
   gradient, no better restart) is documented in this PR's body rather than
-  fixed — restart evidence does not support a missed optimum, and the
+  fixed; restart evidence does not support a missed optimum, and the
   `compoisson_logz` branch switch this fix's PR re-checked directly is
   continuous in value and derivative across the crossover, so the
   suspected mechanism is this same class of undamped-search sensitivity,
@@ -1565,7 +1579,7 @@ All notable changes to GLLVModels.jl are documented here.
   silently failed inner refit.** `_family_profile_refit` and `_family_bootstrap`
   (`src/confint_family.jl`) judged a refit's success only by `isfinite` on its
   objective or parameter vector, never checking `Optim.converged` or the refit's
-  own convergence flag — so a constrained refit that landed on the package's
+  own convergence flag; so a constrained refit that landed on the package's
   `1e12` failure sentinel (whose finite-difference gradient is exactly flat, so
   `Optim.converged` reports `true` at iteration 0 regardless) was counted as a
   success, and likewise for a bootstrap replicate (#504). `_family_profile_refit`
@@ -1596,7 +1610,7 @@ All notable changes to GLLVModels.jl are documented here.
   probe). On every healthy site the returned log-likelihood is unchanged to
   1.6e-9 under this PR's own probe (Lambda scale up to 3x and a beta/phi
   perturbation varied separately); this figure is specific to that probe's
-  conditions, not a general bound — the same reviewer's harsher probe, which
+  conditions, not a general bound; the same reviewer's harsher probe, which
   stacks a 3x Lambda scale together with a ±50% perturbation on every parameter,
   measured up to 8.5e-7 (#503, #507).
 - **Beta grouped kernel (`fit_beta_gllvm_grouped`, the default route for
@@ -1799,15 +1813,15 @@ All notable changes to GLLVModels.jl are documented here.
   sites (about 18%), the same defect class as #479/#480/#484. The search now halves
   any step that lowers the per-site log-posterior and requires the log-posterior
   gradient itself to be small before declaring convergence (this family's Fisher
-  weight is a constant, so a step-size-only test — the rule every other grouped
-  kernel uses — is not sufficient here); a site that still cannot certify a
+  weight is a constant, so a step-size-only test; the rule every other grouped
+  kernel uses; is not sufficient here); a site that still cannot certify a
   stationary point within a 20x-widened iteration budget returns `-Inf`, so the
   fitter's failure sentinel fires. Values at sites where the old search's own 100-
   iteration convergence test already fired are unchanged (max 9.1e-9 on a 500-site
   stress probe). **Residual, not covered by this fix:** the per-site Student-t
   log-posterior is not globally concave (a heavy-tailed outlier can create more than
   one local mode), and about 25/500 stress-probe sites converge to a genuine but
-  non-global local mode rather than the site a from-scratch restart would find — a
+  non-global local mode rather than the site a from-scratch restart would find; a
   real but far milder issue than the silent divergence this fix closes (differences
   of a few log-posterior units, not the astronomic finite-garbage values #479
   measured). The nu-boundary honesty guard in `fit_studentt_gllvm` (`nu_boundary`) is
@@ -1818,7 +1832,7 @@ All notable changes to GLLVModels.jl are documented here.
   stress-probe sites non-mode on the same audit).
 - **BetaBinomial fits no longer report convergence from a diverged inner search
   (#503).** `_beta_binomial_mode` (the single per-site Laplace mode search shared by
-  every `BetaBinom` route — `fit_beta_binomial_gllvm`, its grouped and grouped+X
+  every `BetaBinom` route; `fit_beta_binomial_gllvm`, its grouped and grouped+X
   variants, and their `getLV`/`predict`) ran an undamped Newton loop on the clamped
   observed curvature (`_bb_score_weight` floors the weight to keep `Λ'WΛ + I` SPD, but
   does not keep any step a descent step) with no convergence flag, so a non-mode site
@@ -2095,7 +2109,7 @@ All notable changes to GLLVModels.jl are documented here.
 ### Changed
 - **Breaking (default change):** `fit_delta_lognormal_gllvm` / `fit_delta_gamma_gllvm`
   (and `fit_gllvm(...; family = DeltaLogNormal()/DeltaGamma())`) now default to
-  `disp_group = :species` — **one dispersion per trait**, matching R gllvmTMB's
+  `disp_group = :species`; **one dispersion per trait**, matching R gllvmTMB's
   per-trait dispersion, instead of one scalar shared across all traits.
   **Existing delta fits that omitted `disp_group` will see `fit.σ` / `fit.α`
   change from a scalar to a length-`p` vector.** Pass `disp_group = :shared`
@@ -2109,7 +2123,7 @@ All notable changes to GLLVModels.jl are documented here.
   fits a confirmatory ordinary J1 Gaussian model with the numeric entries of a
   `p × K` pin matrix `M` (`NaN` = free) held fixed, mirroring R gllvmTMB's
   `lambda_constraint`. `loading_profile(fit; y, ...)` now profiles the free
-  entries of such a confirmatory fit on a grid — the confirmatory mirror of
+  entries of such a confirmatory fit on a grid; the confirmatory mirror of
   R's `loading_profile()`, distinct from the existing exploratory
   `loading_profile_exploratory`. Stage 1 scope only (`X = nothing`, no W/diag/
   phylo blocks, no `aghq`); this is a Stage 1 receipt, not full R grid parity.
@@ -2182,15 +2196,15 @@ All notable changes to GLLVModels.jl are documented here.
   selector (unpark Slice 0/1, 2026-08-28)**: `aghq_stage1a_loglik_site`
   (`src/families/aghq_grid.jl`, internal, no public `aghq=` surface) gains a
   `hessian::Symbol = _default_hessian(family, link)` keyword, mirroring the
-  role-separation contract in `laplace_loglik_site`/`covariates.jl` exactly —
+  role-separation contract in `laplace_loglik_site`/`covariates.jl` exactly,
   the Newton mode search stays Fisher-scored; only the adaptation curvature
   (the log-det AND the per-site Cholesky reused across every quadrature node)
   is selectable. Previously the site evaluator computed an unconditional
   Fisher weight for both roles, which had silently diverged from the same
   family's own default Laplace fitter for every family whose
   `_default_hessian` is `:observed` (Beta, Gamma, NegativeBinomial, NB1,
-  StudentT, Exponential, TruncatedNegBin2, and — since the 2026-08-28
-  curvature-flip decision batch — TweedieED and Binomial-probit): the AGHQ
+  StudentT, Exponential, TruncatedNegBin2, and; since the 2026-08-28
+  curvature-flip decision batch; TweedieED and Binomial-probit): the AGHQ
   `k=1` template no longer equaled that family's own Laplace golden once its
   default flipped. `hessian = :fisher` pinned reproduces the pre-fix value
   bit-for-bit (verified against an independent copy of the pre-change
@@ -2199,7 +2213,7 @@ All notable changes to GLLVModels.jl are documented here.
   affected families (new cross-check in `test/test_aghq_grid.jl`). A PD guard
   keyed on the weight's sign (matching `laplace.jl`) was added so a negative
   observed weight (Beta/Student-t) fails to `-Inf` rather than throwing out of
-  `cholesky`. The module remains internal and FENCED — this closes only the
+  `cholesky`. The module remains internal and FENCED; this closes only the
   AGHQ instance of the Fisher-vs-observed fault class, not the class
   generally (`docs/design/capability-status.md`). No ledger row promoted.
 - **`confint`/bootstrap now rebuild the fit's own objective** (the
@@ -2207,7 +2221,7 @@ All notable changes to GLLVModels.jl are documented here.
   one-part fit struct records the `hessian` its objective used, and the CI
   adapters thread `fit.hessian` into both the rebuilt marginal and the
   bootstrap refit. Previously an explicit `hessian = :fisher` fit received
-  default-curvature CIs silently — the ":fisher restores previous behaviour"
+  default-curvature CIs silently; the ":fisher restores previous behaviour"
   claim was true at fit time only; it is now true through `confint`.
   Positional fit-struct construction stays source-compatible (a compat
   constructor defaults the new field to the family default). **Closed
@@ -2217,17 +2231,17 @@ All notable changes to GLLVModels.jl are documented here.
   `_family_ci` adapters thread it the same way; TweedieGroupedFit and
   BetaBinomialGroupedFit/BetaBinomialGroupedCovFit have no `hessian`
   selector on their underlying kernel at all (unconditional Fisher weight),
-  so their field is fixed at `:fisher` by construction — there is nothing to
+  so their field is fixed at `:fisher` by construction; there is nothing to
   thread. Residual: Student-t has no confint adapter at all (pre-existing
   gap, now recorded).
 - **Beta, NB1 and Student-t Laplace log-determinants now use the observed
-  conditional curvature, completing decision A (2026-08-27)** — with Gamma,
+  conditional curvature, completing decision A (2026-08-27)**; with Gamma,
   NB2 and Exponential, every one-part family except Tweedie and GP-1 now
   matches TMB's log-det. The evidence (900-cell adjudication campaign): the
   observed curvature's *estimates* land closer to the exact-marginal optimum
   in 90–100% of medium/strong cells for all three; its *reported loglik* is
   measurably more biased for them (Beta |err| 0.50→1.22; NB1 0.54→1.09;
-  Student-t 1.60→2.08) — that cost was accepted explicitly for TMB parity and
+  Student-t 1.60→2.08); that cost was accepted explicitly for TMB parity and
   estimator quality. Reported logliks, AIC/BIC and Wald SEs change for these
   families; `hessian = :fisher` restores the previous objective at fit time.
   Beta's analytic gradient log-det weight moved in the same commit; the
@@ -2240,14 +2254,14 @@ All notable changes to GLLVModels.jl are documented here.
   with the shipped default. The `:observed` route also re-routed through the
   generic Laplace core, retiring a grouped-kernel detour whose undamped
   per-site Newton loop produced garbage marginals at moderate parameters
-  (measured: −5.0e23 against an exact −1717.6) — the cause of runaway
+  (measured: −5.0e23 against an exact −1717.6); the cause of runaway
   `‖Λ̂‖ ~ 10³` fits that still reported `converged = true`.
 - **NB2's Laplace log-determinant now uses the observed conditional curvature
   `μ·r·(r+y)/(r+μ)²`, matching TMB / `gllvmTMB`** (previously the Fisher weight
   `μr/(r+μ)`). This **changes reported `loglik` values for
   `fit_nb_gllvm` / shared-route NB2 fits** and anything Hessian-derived (Wald
   SEs); point estimates move little. Evidence: the 900-cell curvature-
-  adjudication campaign (2026-08-27) — observed's estimates land closer to the
+  adjudication campaign (2026-08-27); observed's estimates land closer to the
   exact-marginal optimum in 100% of medium/strong cells *and* its objective
   value approximates the exact marginal better in 87% of cells; NB2 and Gamma
   are the two families where both metrics agree. The analytic gradient's
@@ -2261,11 +2275,11 @@ All notable changes to GLLVModels.jl are documented here.
   estimates move very little, since the conditional mode is score-determined.
   Measured 12/12 closer to numerical quadrature with 20–60× smaller error.
   `hessian = :fisher` restores the previous behaviour. Other families are
-  unchanged — this was a per-family decision on per-family evidence, not a
+  unchanged; this was a per-family decision on per-family evidence, not a
   global switch.
 - **TweedieED (shared route) and Binomial/probit Laplace log-determinants now
   use the observed conditional curvature, matching TMB / `gllvmTMB`**
-  (maintainer decision batch, 2026-08-28 — TMB structurally differentiates the
+  (maintainer decision batch, 2026-08-28; TMB structurally differentiates the
   joint negative log-likelihood, so its log-det is observed for every family
   it ships). This **changes reported `loglik`, AIC/BIC and Wald SEs** for
   `fit_tweedie_gllvm` and `fit_binomial_gllvm(...; link = ProbitLink())`;
@@ -2279,7 +2293,7 @@ All notable changes to GLLVModels.jl are documented here.
     Always non-negative.
   - Binomial/probit: `η·φ(η)·(y−nμ)/(μ(1−μ)) + φ(η)²·[y/μ²+(n−y)/(1−μ)²]`,
     μ = Φ(η). Provably non-negative for every cell (the probit binomial
-    log-likelihood is globally concave in η, Pratt 1981 *JASA*) — unlike
+    log-likelihood is globally concave in η, Pratt 1981 *JASA*); unlike
     Beta/Student-t, the PD guard is not expected to fire here. No
     analytic-gradient coupling was needed either: `binomial_laplace_grad` is
     hardcoded to `LogitLink()` in its mode solve, so a probit fit was already
@@ -2291,7 +2305,7 @@ All notable changes to GLLVModels.jl are documented here.
     diagnostic, not a reason to keep Fisher as the default.
   - **Recorded, not fixed:** the Tweedie **grouped** route
     (`fit_tweedie_gllvm_grouped`) has no `hessian` selector at all
-    (unconditional Fisher) — with `G = 1` it no longer matches the shared
+    (unconditional Fisher); with `G = 1` it no longer matches the shared
     route's new default, only `hessian = :fisher` on the shared route. Fenced
     in `docs/src/response-families.md` and `docs/src/gllvmtmb-parity.md`
     rather than aligned; out of scope for this change.
@@ -2401,10 +2415,10 @@ All notable changes to GLLVModels.jl are documented here.
   two-trait fixtures: `test/parity/isdm_unique_cases.jl`.
 - **`predictor::Symbol = :separate | :shared` on `fit_delta_lognormal_gllvm` /
   `fit_delta_gamma_gllvm`** (2026-08-28, maintainer decision "Twin identity
-  MODE" — `docs/dev-log/decisions/2026-08-28-arc-decision-batch.md` gate 4):
+  MODE"; `docs/dev-log/decisions/2026-08-28-arc-decision-batch.md` gate 4):
   `:shared` reproduces gllvmTMB's delta-family design where ONE linear
   predictor drives both the occurrence and positive-value components
-  (`gllvmTMB.cpp:2816-2844`) — `βz ≡ βc`, `Λz ≡ Λc`, optimised over the
+  (`gllvmTMB.cpp:2816-2844`); `βz ≡ βc`, `Λz ≡ Λc`, optimised over the
   smaller `[β; vec(Λ); log dispersion]`. Offset threads to both parts
   symmetrically under `:shared`, matching the twin's single shared `eta`
   construction (`gllvmTMB.cpp:1401`). `:separate` (default) is unchanged and
@@ -2417,7 +2431,7 @@ All notable changes to GLLVModels.jl are documented here.
   selector** (`fit_delta_lognormal_gllvm`, `fit_hurdle_poisson_gllvm`,
   `fit_hurdle_nb_gllvm`, `fit_zip_gllvm`, `fit_zinb_gllvm`, `fit_zib_gllvm`,
   `fit_beta_hurdle_gllvm`, and the covariate variants `fit_zip_gllvm_cov`,
-  `fit_zinb_gllvm_cov`, `fit_zib_gllvm_cov`; DeltaGamma already had it) —
+  `fit_zinb_gllvm_cov`, `fit_zib_gllvm_cov`; DeltaGamma already had it),
   kwarg validation and threading to the two-part Laplace kernel, default
   `:observed` (bit-identical to the previous behaviour; proven by test for
   an invalid selector and the `:fisher ≡ :observed` identity on all-ten
@@ -2427,7 +2441,7 @@ All notable changes to GLLVModels.jl are documented here.
   weights land (the recorded two-part curvature gap); each docstring and the
   response-families page state this. The exposure is the measurement
   prerequisite for closing that gap.
-- **`confint_lv_effects(fit, Y, X_lv; method = :wald | :bootstrap)`** — Wald
+- **`confint_lv_effects(fit, Y, X_lv; method = :wald | :bootstrap)`**; Wald
   (delta-method) and parametric-bootstrap confidence intervals for the
   predictor-informed latent-score trait-effect matrix `B_lv = Λ·α'`, for Gaussian
   and the five GLM families (Poisson / Binomial logit·probit·cloglog / NB2 / Gamma /
@@ -2454,7 +2468,7 @@ All notable changes to GLLVModels.jl are documented here.
   `:wald` is tested. The bootstrap route accepts non-converged replicates (#504),
   and the per-trait fitter can stop at an inferior interior optimum (#499).
 
-## v0.3.0 — broad gllvmTMB-targeted capability build-out (2026-06-07)
+### Broad gllvmTMB-targeted capability build-out (2026-06-07)
 
 Expanded toward R `gllvm` / `gllvmTMB` coverage with a broad response-family
 surface, per-species dispersion across all five dispersion families plus Gaussian
@@ -2467,38 +2481,38 @@ capability/bridge matrix; every promoted numerical addition is gated by
 deterministic tests (machine-precision `Λ=0`/limit reductions,
 gradient-vs-finite-difference checks), validated on Linux/macOS/Windows.
 
-- **Phylogenetic GLM** (`fit_phylo_glm` / `PhyloGLMFit`) — a per-species
+- **Phylogenetic GLM** (`fit_phylo_glm` / `PhyloGLMFit`); a per-species
   phylogenetic random intercept for the non-Gaussian families (Poisson / NB /
   Binomial, with a dispersion parameter for the dispersion families) via an
-  augmented-state joint Laplace over the sparse phylogenetic precision — the
+  augmented-state joint Laplace over the sparse phylogenetic precision; the
   internal fast phylogenetic-Poisson path (issue #61).
-- **Zero-inflated binomial (ZIB)** (`fit_zib_gllvm` / `ZIBFit`) — structural-zero
+- **Zero-inflated binomial (ZIB)** (`fit_zib_gllvm` / `ZIBFit`); structural-zero
   × Binomial two-part family, with Wald / profile / parametric-bootstrap
   confidence intervals.
-- **Negative-binomial type-1 (NB1)** (`fit_nb1_gllvm`) — linear variance
+- **Negative-binomial type-1 (NB1)** (`fit_nb1_gllvm`); linear variance
   `Var = μ(1+φ)`, alongside the existing NB2 (`Var = μ + μ²/r`).
-- **Beta-binomial** (`fit_beta_binomial_gllvm` / `BetaBinomialFit`) — overdispersed
+- **Beta-binomial** (`fit_beta_binomial_gllvm` / `BetaBinomialFit`); overdispersed
   binomial `BetaBinomial(N, μφ, (1−μ)φ)`, matching gllvm family 15 (`φ→∞ ⇒ Binomial`).
-- **Conway–Maxwell–Poisson** (`fit_compoisson_gllvm` / `COMPoissonFit`) — counts with
+- **Conway–Maxwell–Poisson** (`fit_compoisson_gllvm` / `COMPoissonFit`); counts with
   **under- or over-dispersion** (`ν>1`/`ν<1`; `ν=1 ⇒ Poisson`), a family beyond gllvmTMB.
 - **Per-species / grouped dispersion** (`disp.group`) for all five dispersion
-  families — `fit_{nb,beta,gamma,nb1,tweedie}_gllvm_grouped(Y; K, group)`; reduces
+  families; `fit_{nb,beta,gamma,nb1,tweedie}_gllvm_grouped(Y; K, group)`; reduces
   exactly to the shared-dispersion fit at one group. Matches gllvm's per-species default.
 - **Gaussian per-species (heteroscedastic) variance** (`fit_gaussian_pervar_gllvm`)
-  — `Var_j = φ_j²`, gllvm's Gaussian default; reuses the low-rank Woodbury Cholesky.
+ ; `Var_j = φ_j²`, gllvm's Gaussian default; reuses the low-rank Woodbury Cholesky.
 - **Ordinal cumulative-probit link** (`fit_ordinal_gllvm(...; link=ProbitLink())`)
   alongside logit (gllvm's default ordinal); convention verified `P(y≤c)=F(τ_c−η)`.
-- **Random row effects** (`fit_row_random_gllvm` / `RowRandomFit`) — per-site
+- **Random row effects** (`fit_row_random_gllvm` / `RowRandomFit`); per-site
   `ρ_s ~ N(0, σ_row²)` integrated out (gllvm `row.eff="random"`), alongside the
   existing fixed row effects.
-- **Unified `fit_gllvm` dispatch** — `row_eff` / `disp_group` / `pervar` / `num_lv`
+- **Unified `fit_gllvm` dispatch**; `row_eff` / `disp_group` / `pervar` / `num_lv`
   keywords route to the right fitter (the call target for the JuliaConnectoR bridge).
 - **Confidence intervals** extended to ZIB, beta-binomial, and random-row fits;
   **aic/bic** for all the new fit types.
 - **JuliaConnectoR R-bridge scaffold** (`r/gllvmtmb_julia.R`, `r/parity_check.R`)
   mapping gllvmTMB-style calls to GLLVModels.jl with the documented parameterization
   conversions (NB `r=1/φ`, …) + an R-vs-Julia parity harness.
-- **Performance** — strictly bit-exact allocation reductions in the Laplace and
+- **Performance**; strictly bit-exact allocation reductions in the Laplace and
   two-part mode-finders and the Poisson/NB fit objective (no result change; the
   suite's machine-precision anchors are the guard); a `bench/` speed harness and
   a literature-backed speed roadmap (`bench/SPEED_NOTES.md`).
