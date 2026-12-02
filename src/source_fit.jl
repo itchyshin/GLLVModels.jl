@@ -322,6 +322,7 @@ function fit_gaussian_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
         g_tol::Real=1e-6,iterations::Integer=500,optimizer=nothing,
         psi_sd_priors=nothing,priors=nothing,trait_names=nothing)
     selected_optimizer = _optimizer_method(optimizer, Optim.LBFGS(); route = "fit_gaussian_sources")
+    _refuse_na_response("fit_gaussian_sources", Y; nan = true)
     p,n=size(Y)
     p>0 && n>=2 || throw(ArgumentError("source fitting needs at least one trait and two units"))
     all(isfinite,Y) || throw(ArgumentError("source fitting requires finite complete responses"))
