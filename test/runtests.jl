@@ -1287,6 +1287,8 @@ println(_SHARD === nothing ?
     # link_residual on undefined (family, link) pairs throws ArgumentError (refs #1161).
     # Appended last so no existing file changes shard (pinned to shard 4 in the table above).
     _shard_include("test_link_residual_undefined_link.jl")
+    # Base.summary matches short show NOT CONVERGED tag on Laplace fits (refs #1582).
+    _shard_include("test_issue_1582_summary_converged.jl")
     _shard_include("test_issue_1161_link_check.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
