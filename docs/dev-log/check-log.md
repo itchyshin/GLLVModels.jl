@@ -22408,3 +22408,19 @@ prior guide. Production and test source are unchanged. The corrected local
 DocumenterVitepress preview on Julia 1.12.6 exited 0; all pages rendered.
 Local-deploy, default package.json, and chunk-size notices remain warnings.
 Production and test source are unchanged; no tag or release action.
+
+## 2026-12-01: changelog structure test accepts the v0.3.0 release heading
+
+The release-note edit changed the root heading from `## Unreleased` to
+`## GLLVModels.jl v0.3.0`, but the changelog structure test still matched only
+`## v0.3.0` and assumed one Unreleased or Development section above it. Updated
+the test to accept either v0.3.0 heading form, allow zero or one prior
+Unreleased/Development section, and avoid index arithmetic when the heading is
+missing. No package source or documented behavior changed.
+
+On the prior PR head `2c85c2e`, GitHub Actions run `46807358954` passed seven
+Julia shards and failed shard 4 on the heading assertion, followed by a
+`nothing - 1` error. The P1 parity checks passed. Julia 1.13.4 reproduced both
+diagnostics before the edit. After the edit, the focused changelog test passed
+4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
+its full GitHub checks.
