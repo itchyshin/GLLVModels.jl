@@ -158,7 +158,7 @@ _register_shard_table!(4, (
         "test_W_and_diag.jl", "test_phy.jl", "test_phylo_precision.jl",
         "test_grouped_profile_foundation.jl", "test_joint_phylo_grouped_gaussian.jl", "test_joint_covariance_dense_gram.jl",
         "test_joint_phylo_grouped_interior.jl", "test_destination_b_precision_public.jl", "test_ppca_init.jl",
-        "test_em_fa.jl", "test_confint.jl", "test_confint_profile.jl",
+        "test_em_fa.jl", "test_confint.jl", "test_confint_missing_X_1293.jl", "test_confint_profile.jl",
         "test_profile_rootfind.jl", "test_em_louis.jl", "test_em_sparse_estep_default.jl",
         "test_node_gradient.jl", "test_families.jl", "test_binomial_laplace.jl",
         "test_aghq_adapt.jl", "test_aghq_poisson.jl", "test_aghq_binomial.jl",
@@ -615,6 +615,7 @@ println(_SHARD === nothing ?
     _shard_include("test_em_fa.jl")
     _shard_include("test_lowrank_cholesky.jl")
     _shard_include("test_confint.jl")
+    _shard_include("test_confint_missing_X_1293.jl")
     _shard_include("test_confint_profile.jl")
     _shard_include("test_profile_sigma_phy_identity.jl")
     _shard_include("test_profile_rootfind.jl")
