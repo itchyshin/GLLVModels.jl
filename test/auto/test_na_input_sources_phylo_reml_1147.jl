@@ -1,5 +1,6 @@
 using Test, GLLVModels, Random, LinearAlgebra
 
+# Coverage for #1147 (sources / phylo_latent / reml NA refusal).
 # `fit_gaussian_sources`, `fit_phylo_latent_gllvm` and `fit_gaussian_reml` used to stop with a
 # MethodError on `Union{Missing,T}` (the first two at dispatch; reml on a Union eltype with
 # nothing missing). Missing/NaN is now an ArgumentError naming the fitter and the first cell;
