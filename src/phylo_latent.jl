@@ -319,7 +319,7 @@ already `<= g_tol` (#822). The fitter never reports `converged = true` when
 function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVector;
         d::Integer = 1, tree = nothing, vcv = nothing, A = nothing, Ainv = nothing,
         tip_labels = nothing, species_levels = nothing, unique::Bool = false,
-        rho::Real = 1, X = nothing, start = nothing,         g_tol::Real = 1e-5,
+        rho::Real = 1, X = nothing, start = nothing, g_tol::Real = 1e-5,
         iterations::Integer = 400)
     _refuse_na_response("fit_phylo_latent_gllvm", Y; nan = true)
     rho == 1 || _phylo_latent_refuse(
