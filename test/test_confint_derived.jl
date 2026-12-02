@@ -35,7 +35,7 @@ end
         y = Λ_true * randn(K, n) + 0.4 * randn(p, n)
         fit = fit_gaussian_gllvm(y; K = K)
 
-        c2 = GLLVModels.communality(fit)
+        c2 = GLLVModels.communality(fit; denominator = :site)
         @test length(c2) == p
         @test all(0.0 .≤ c2 .≤ 1.0)
         # Independently verify against the explicit formula
@@ -104,7 +104,7 @@ end
         ΛΛt_true = Λ_true * Λ_true'
         c2_truth = ΛΛt_true[1, 1] / (ΛΛt_true[1, 1] + σ_true^2)
 
-        ci = GLLVModels.bootstrap_ci_derived(fit, fb -> GLLVModels.communality(fb)[1];
+        ci = GLLVModels.bootstrap_ci_derived(fit, fb -> GLLVModels.communality(fb; denominator = :site)[1];
                                         y = y, n_boot = 200, seed = 11)
         @info "communality[1] bootstrap CI" lower=ci.lower estimate=ci.estimate upper=ci.upper truth=c2_truth n_converged=ci.n_converged n_valid=ci.n_valid
         @test isfinite(ci.lower) && isfinite(ci.upper)
