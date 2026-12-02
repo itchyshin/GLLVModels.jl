@@ -235,6 +235,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
     end
 
     msk = _resolve_obs_mask(mask, Y)                  # NA handling
+    X_lv_fit !== nothing && _check_finite_X_lv(X_lv_fit, "fit_gamma_gllvm"; obs = msk)
     _check_response_support(:positive, Y, msk; caller = "fit_gamma_gllvm")
     Yc  = _sanitize_unobserved(Y, msk, 1.0)           # positive placeholder
 

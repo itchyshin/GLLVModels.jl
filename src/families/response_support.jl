@@ -167,6 +167,12 @@ function _check_finite_covariates(X::AbstractArray, caller::AbstractString;
         "Covariates must be finite; NaN, `missing` and Inf are not accepted. " * hint))
 end
 
+# Finite `X_lv` (n×q) for the six Laplace fitters that accept predictor-informed
+# latent scores (#1250).
+function _check_finite_X_lv(X_lv::AbstractMatrix, caller::AbstractString; obs = nothing)
+    _check_finite_covariates(X_lv, caller; obs = obs, unit = :site, name = "X_lv")
+end
+
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
 # large negative value and still reports `converged = true`. The Poisson and ZIP fitters call

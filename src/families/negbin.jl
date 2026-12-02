@@ -284,6 +284,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
 
     # NA handling: observation mask + sanitized counts (see fit_poisson_gllvm).
     msk = _resolve_obs_mask(mask, Y)
+    X_lv_fit !== nothing && _check_finite_X_lv(X_lv_fit, "fit_nb_gllvm"; obs = msk)
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
 
     Zemp = [linkfun(link, max(Yc[t, i] + 0.5, 1e-4)) for t in 1:p, i in 1:n]

@@ -267,6 +267,7 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
     end
 
     msk = _resolve_obs_mask(mask, Y)                  # NA handling
+    X_lv_fit !== nothing && _check_finite_X_lv(X_lv_fit, "fit_beta_gllvm"; obs = msk)
     _check_response_support(:beta, Y, msk; caller = "fit_beta_gllvm")
     Yc  = _sanitize_unobserved(Y, msk, 0.5)           # in-(0,1) placeholder
 
