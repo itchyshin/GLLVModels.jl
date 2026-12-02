@@ -21,7 +21,7 @@ const AnyGllvmFit = Union{
     ZIPFit, ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, ZIBCovFit,
     NBGroupedFit, NBGroupedCovFit, BetaGroupedFit, BetaGroupedCovFit,
     GammaGroupedFit, GammaGroupedCovFit, NB1GroupedFit, NB1GroupedCovFit,
-    TweedieGroupedFit, TweediePerTraitPowerFit
+    TweedieGroupedFit, TweediePerTraitPowerFit, OrderedBetaFit
 }
 
 # Loadings accessor — dispatches over the fitted types.

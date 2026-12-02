@@ -343,12 +343,35 @@ the (0,1) interior*, not the unconditional `E[y]` over the full zero/interior/on
 mixture (which would weight by the point-mass probabilities).
 """
 function predict(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :mean)
+    type === :response && return predict(fit, Y; type = :mean)
     type in (:link, :mean) ||
-        throw(ArgumentError("type must be :link or :mean; got :$type"))
+        throw(ArgumentError("type must be :link, :mean, or :response; got :$type"))
     Z = getLV(fit, Y; rotate = false)                 # n×K
     η = fit.β .+ fit.Λ * Z'                            # p×n
     type === :link && return η
     return _ob_logistic.(_clamp_eta.(η))
+end
+
+"""
+    residuals(fit::OrderedBetaFit, Y; type=:pearson) -> p×n matrix
+
+Pearson residuals `(Y − μ) / √(μ(1−μ))` with `μ` the in-sample interior Beta
+means from [`predict`](@ref) (`type = :mean`).
+"""
+function StatsAPI.residuals(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :pearson)
+    type === :pearson || throw(ArgumentError("type must be :pearson; got :$type"))
+    μ = predict(fit, Y; type = :mean)
+    return (Y .- μ) ./ sqrt.(max.(μ .* (1 .- μ), 1e-12))
+end
+
+function _ob_sample(y, η, c0, c1, φ, rng::Random.AbstractRNG)
+    u = rand(rng)
+    π0 = _ob_logistic(c0 - η)
+    u < π0 && return zero(y)
+    π1 = _ob_logistic(η - c1)
+    u < π0 + π1 && return one(y)
+    μ = clamp(_ob_logistic(η), _OB_MU_LO, _OB_MU_HI)
+    return rand(rng, Beta(μ * φ, (1 - μ) * φ))
 end
 
 function Base.show(io::IO, f::OrderedBetaFit)

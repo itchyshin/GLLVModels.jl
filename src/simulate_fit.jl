@@ -338,6 +338,26 @@ function simulate(fit::LognormalFit, n::Integer; rng::AbstractRNG = default_rng(
 end
 
 """
+    simulate(fit::OrderedBetaFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Draw a fresh `p×n` ordered-beta response matrix: per site, draw `z ~ N(0,I_K)`,
+form `η = β + Λ z`, then sample each trait's `0`, interior `Beta`, or `1` mass
+from the fitted cutpoints and precision.
+"""
+function simulate(fit::OrderedBetaFit, n::Integer; rng::AbstractRNG = default_rng())
+    p, K = size(fit.Λ)
+    Y = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n
+        z = randn(rng, K)
+        η = fit.β .+ fit.Λ * z
+        for t in 1:p
+            Y[t, s] = _ob_sample(1.0, η[t], fit.c0, fit.c1, fit.φ, rng)
+        end
+    end
+    return Y
+end
+
+"""
     simulate(fit::DeltaLogNormalFit, n; rng=Random.default_rng()) -> p×n matrix
 """
 function simulate(fit::DeltaLogNormalFit, n::Integer; rng::AbstractRNG = default_rng())
