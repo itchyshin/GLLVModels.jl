@@ -319,8 +319,9 @@ already `<= g_tol` (#822). The fitter never reports `converged = true` when
 function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVector;
         d::Integer = 1, tree = nothing, vcv = nothing, A = nothing, Ainv = nothing,
         tip_labels = nothing, species_levels = nothing, unique::Bool = false,
-        rho::Real = 1, X = nothing, start = nothing, g_tol::Real = 1e-5,
+        rho::Real = 1, X = nothing, start = nothing,         g_tol::Real = 1e-5,
         iterations::Integer = 400)
+    _refuse_na_response("fit_phylo_latent_gllvm", Y; nan = true)
     rho == 1 || _phylo_latent_refuse(
         "rho is outside the A14/A15 scope of the Julia twin; fit rho = 1 or use R.",
         "GJL-GATE-PHYLO-LATENT-RHO")
@@ -500,4 +501,11 @@ function _phylo_latent_accept_rounding_floor(fit::PrecisionMultivariateFit, g_to
         fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
         :rounding_floor, fit.response, fit.mean_design, fit.response_shape,
         fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
+end
+
+# `AbstractMatrix{<:Real}` does not accept `Union{Missing,T}`. Missing/NaN is refused;
+# a Union eltype with nothing missing is converted and passed to the Real method (#1147).
+function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, species::AbstractVector;
+        kwargs...)
+    return fit_phylo_latent_gllvm(_complete_response("fit_phylo_latent_gllvm", Y), species; kwargs...)
 end
