@@ -561,8 +561,8 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                    θ_packed = θ_packed_lv)
         loglik_lv = _fit_verdict(res)[1]
         conv_lv, convergence_lv = if K_phy > 0
-            ok, st = _gaussian_gllvm_convergence_verdict(model_lv, pars_lv, y, X, Σ_phy, res, g_tol)
-            (ok, _gaussian_phylo_fit_convergence(st, loglik_lv, res, pars_lv))
+            ok, st, pdh = _gaussian_gllvm_convergence_verdict(model_lv, pars_lv, y, X, Σ_phy, res, g_tol)
+            (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik_lv, res, pars_lv))
         else
             (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik_lv))
         end
@@ -753,8 +753,8 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 θ_packed = θ_packed_legacy)
     loglik = rec.logLik
     conv, convergence = if K_phy > 0 && isfinite(loglik)
-        ok, st = _gaussian_gllvm_convergence_verdict(model, pars_out, y, X, Σ_phy, res, g_tol)
-        (ok, _gaussian_phylo_fit_convergence(st, loglik, res, pars_out))
+        ok, st, pdh = _gaussian_gllvm_convergence_verdict(model, pars_out, y, X, Σ_phy, res, g_tol)
+        (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik, res, pars_out))
     else
         (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik))
     end

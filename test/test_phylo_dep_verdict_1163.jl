@@ -15,9 +15,11 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
         0.5 .* randn(MersenneTwister(ds + 10), p, 20)
     f = fit_phylo_dep_gllvm(Y, phy)
     f0 = fit_gaussian_gllvm(Y; K = 1)
-    @test norm(f.pars.Λ_phy) < 1e-5
+    @test GLLVModels._gaussian_lambda_phy_at_boundary(f.pars)
     @test f.logLik ≈ f0.logLik atol = 1e-8
     @test !f.converged
     @test f.convergence.status === :boundary
     @test f.convergence.status !== :converged
+    # PD flag is the measured one: the boundary verdict returns before the Hessian is evaluated.
+    @test !f.convergence.pd_hessian
 end
