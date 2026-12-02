@@ -45,7 +45,7 @@ function _gaussian_newton_se_max(fit::GllvmFit, y,
     return m
 end
 
-"""
+#=
     _gaussian_gllvm_convergence_verdict(model, pars, y, X, Σ_phy, res, g_tol)
         -> (converged::Bool, status::Symbol, pd_hessian::Bool)
 
@@ -55,7 +55,7 @@ reasons are chosen in order: `:not_converged`, `:boundary`, `:degenerate`
 flag; it is `false` when the verdict returned before the Hessian was evaluated
 (`:not_converged` on the gradient check, `:boundary`) or cannot be (the `X_lv` path,
 where Wald covariance is not admitted).
-"""
+=#
 function _gaussian_gllvm_convergence_verdict(model::GllvmModel, pars::NamedTuple,
         y::AbstractMatrix, X, Σ_phy, res, g_tol::Real)
     loglik, _, _ = _fit_verdict(res)
@@ -84,14 +84,14 @@ function _gaussian_gllvm_convergence_verdict(model::GllvmModel, pars::NamedTuple
     return (true, :converged, pd)
 end
 
-"""
+#=
     _gaussian_phylo_fit_convergence(status, pd_hessian, loglik, res, pars) -> FitConvergence
 
 Wrap the verdict `status` of `_gaussian_gllvm_convergence_verdict` in the shared
 `FitConvergence` record (one verdict path; SHINICHI-1753-1118 fields). Gradient
 and Hessian evidence the verdict already used is summarised from the Optim result;
 `:boundary` names `Λ_phy`.
-"""
+=#
 function _gaussian_phylo_fit_convergence(status::Symbol, pd::Bool, loglik::Real, res, pars::NamedTuple)
     obj = Float64(-loglik)
     gres = Optim.g_residual(res)
