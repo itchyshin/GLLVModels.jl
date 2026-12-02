@@ -374,6 +374,7 @@ function _gaussian_record_confint(f,Y;method=:wald,level=.95,parm=nothing,X=noth
     sel=_confint_select_indices(parm,ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     result=if method===:wald
+        _require_converged_for_wald!(f, "confint")
         _family_wald(ad,sel,level;hessian=ForwardDiff.hessian(ad.nll,ad.θ))
     elseif method===:profile
         _family_profile(ad,sel,level;profile_iterations=profile_iterations,profile_g_tol=profile_g_tol,
@@ -386,6 +387,7 @@ function _gaussian_record_confint(f,Y;method=:wald,level=.95,parm=nothing,X=noth
     return merge(result,(objective=f.integration.actual,gradient_kind=_is_gaussian_aghq(f) ? :frozen_surrogate : :exact_marginal,))
 end
 function _gaussian_record_vcov(f,Y;kwargs...)
+    _require_converged_for_wald!(f, "vcov")
     ad=_gaussian_record_ci(f,Y;kwargs...)
     H=ForwardDiff.hessian(ad.nll,ad.θ);m=length(ad.θ)
     F=try

@@ -3526,6 +3526,13 @@ end
 # ---------------------------------------------------------------------------
 # Argument validation and `_FamilyCI` adapter construction shared by
 # `confint(fit::_CIFit, Y)` and `vcov(fit::_CIFit, Y)`.
+
+function _require_converged_for_wald!(fit, context::AbstractString)
+    hasproperty(fit, :converged) && !fit.converged &&
+        throw(ArgumentError(
+            "$context: the supplied fit did not converge (fit.converged = false); " *
+            "Wald intervals and vcov are not defined at a non-stationary point"))
+end
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
                                offset = nothing)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
@@ -3744,6 +3751,7 @@ function confint(fit::_CIFit, Y::AbstractMatrix;
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     if method === :wald
+        _require_converged_for_wald!(fit, "confint")
         result=_family_wald(ad,sel,level;hessian=is_aghq ? ForwardDiff.hessian(ad.nll,ad.θ) : nothing)
         return is_aghq ? merge(result,(objective=:aghq,gradient_kind=:frozen_surrogate,)) : result
     elseif method === :profile
@@ -3787,6 +3795,7 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
+    _require_converged_for_wald!(fit, "vcov")
     return _family_wald(ad, sel, level; hessian = is_aghq ? ForwardDiff.hessian(ad.nll, ad.θ) : nothing,
                         covariance = true).covariance
 end

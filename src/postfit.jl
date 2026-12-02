@@ -947,6 +947,7 @@ function _gaussian_legacy_vcov(fit::GllvmFit, y::AbstractMatrix;
                                parm::Union{Nothing, AbstractString, Symbol, AbstractVector} = nothing,
                                X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                Σ_phy::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
+    _require_converged_for_wald!(fit, "vcov")
     isempty(kwargs) || throw(ArgumentError("extra inference controls require retained Gaussian integration data"))
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     _, terms, _, V, _, _ = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
