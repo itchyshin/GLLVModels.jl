@@ -1110,6 +1110,8 @@ println(_SHARD === nothing ?
     _shard_include("test_cv_species_binomial_trials.jl")
     _shard_include("test_cv_grouped_dispersion_1211.jl")
     _shard_include("test_gaussian_intercept.jl")
+    # #1631: `link = IdentityLink()` on the Gaussian routes is accepted and stripped; other links error.
+    _shard_include("test_gaussian_normal_link.jl")
     _shard_include("test_gaussian_formula_covariates.jl")
     _RUN_QUALITY && include("test_quality.jl")
     _shard_include("test_loading_profile_stage0.jl")

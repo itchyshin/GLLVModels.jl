@@ -3,6 +3,17 @@
 const _MASKED_GAUSSIAN_POLISH_RESTARTS=5
 _masked_gaussian_g_met(res,g_tol)=(g=Optim.g_residual(res);isfinite(g)&&g<=g_tol)
 
+# `fit_gllvm(Y; family = Normal(), link = …)` and direct `fit_gaussian_gllvm(...; link = …)`
+# used to forward `link` into `_fit_gaussian_gllvm_exact`, which does not admit it (#1631).
+function _peel_gaussian_link(kwargs)
+    link = get(kwargs, :link, nothing)
+    link === nothing && return kwargs
+    link isa IdentityLink || throw(ArgumentError(
+        "fit_gaussian_gllvm: Gaussian responses use the identity link (IdentityLink()); " *
+        "got $(nameof(typeof(link))). Pass link = IdentityLink() or omit link."))
+    return Base.structdiff((; kwargs...), NamedTuple{(:link,)})
+end
+
 """
     fit_gaussian_gllvm(Y; K, aghq=false, aghq_control=(;), mask=nothing,
                        offset=nothing, hessian=:observed,
@@ -116,6 +127,7 @@ latter a documented extra, not yet a verified twin).
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,kwargs...)
+    kwargs = _peel_gaussian_link(kwargs)
     requested_optimizer = get(kwargs, :optimizer, nothing)
     _optimizer_method(requested_optimizer, Optim.LBFGS(); route = "fit_gaussian_gllvm")
     lambda_constraint === nothing || _refuse_optimizer(requested_optimizer,
