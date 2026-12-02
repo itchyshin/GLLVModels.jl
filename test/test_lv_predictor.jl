@@ -68,4 +68,37 @@ using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff
         @test phy.pars.Λ_phy !== nothing
         @test size(extract_lv_effects(phy)) == (4, 1)
     end
+
+    @testset "non-finite X_lv entries fail up front" begin
+        rng = MersenneTwister(7303)
+        p, K, n, q_lv = 4, 1, 30, 2
+        y = randn(rng, p, n)
+        X_lv = randn(rng, n, q_lv)
+
+        X_nan = copy(X_lv)
+        X_nan[3, 2] = NaN
+        @test_throws ArgumentError fit_gaussian_gllvm(y; K = K, X_lv = X_nan, iterations = 300)
+        err_nan = try
+            fit_gaussian_gllvm(y; K = K, X_lv = X_nan, iterations = 300)
+            nothing
+        catch e
+            e
+        end
+        @test err_nan isa ArgumentError && occursin("X_lv", err_nan.msg) &&
+              occursin("3", err_nan.msg) && occursin("2", err_nan.msg) &&
+              occursin("NaN", err_nan.msg)
+
+        X_inf = copy(X_lv)
+        X_inf[5, 1] = Inf
+        @test_throws ArgumentError fit_gaussian_gllvm(y; K = K, X_lv = X_inf, iterations = 300)
+        err_inf = try
+            fit_gaussian_gllvm(y; K = K, X_lv = X_inf, iterations = 300)
+            nothing
+        catch e
+            e
+        end
+        @test err_inf isa ArgumentError && occursin("X_lv", err_inf.msg) &&
+              occursin("5", err_inf.msg) && occursin("1", err_inf.msg) &&
+              occursin("Inf", err_inf.msg)
+    end
 end
