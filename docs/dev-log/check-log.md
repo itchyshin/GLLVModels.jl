@@ -1,4 +1,6 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
@@ -22406,3 +22408,19 @@ prior guide. Production and test source are unchanged. The corrected local
 DocumenterVitepress preview on Julia 1.12.6 exited 0; all pages rendered.
 Local-deploy, default package.json, and chunk-size notices remain warnings.
 Production and test source are unchanged; no tag or release action.
+
+## 2026-12-01: changelog structure test accepts the v0.3.0 release heading
+
+The release-note edit changed the root heading from `## Unreleased` to
+`## GLLVModels.jl v0.3.0`, but the changelog structure test still matched only
+`## v0.3.0` and assumed one Unreleased or Development section above it. Updated
+the test to accept either v0.3.0 heading form, allow zero or one prior
+Unreleased/Development section, and avoid index arithmetic when the heading is
+missing. No package source or documented behavior changed.
+
+On the prior PR head `2c85c2e`, GitHub Actions run `46807358954` passed seven
+Julia shards and failed shard 4 on the heading assertion, followed by a
+`nothing - 1` error. The P1 parity checks passed. Julia 1.13.4 reproduced both
+diagnostics before the edit. After the edit, the focused changelog test passed
+4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
+its full GitHub checks.
