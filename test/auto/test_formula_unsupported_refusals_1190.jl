@@ -1,4 +1,10 @@
 using GLLVModels, Test, Random, Distributions, StatsModels
+import Statistics: scale
+
+# Caller-local names so `@formula` can parse R-style terms; `gllvm` refuses them in
+# `_check_unsupported_formula_terms` (they are not exported from GLLVModels).
+offset(x...) = x
+poly(x...) = x
 
 # Unsupported formula terms, family markers and a misspelled keyword on the
 # covariate formula route used to stop with a raw UndefVarError or MethodError

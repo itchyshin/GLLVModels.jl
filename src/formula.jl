@@ -34,28 +34,8 @@ import Tables
 struct _FormulaKUnset end
 const _FORMULA_K_UNSET = _FormulaKUnset()
 
-# R-style `offset()` / `poly()` are not formula terms here (`offset` is a keyword;
-# polynomial columns are computed first). `@formula` looks them up in the caller,
-# so without these bindings the error is `UndefVarError: offset not defined in Main`
-# (#1190). They exist so `using GLLVModels` makes the names resolvable; `gllvm`
-# then refuses the term by name before StatsModels evaluates it.
-"""
-    offset(x...)
-
-Not supported as a `gllvm` formula term. Pass the `offset` keyword instead of
-writing `@formula(y ~ 1 + offset(x))`.
-"""
-offset(x...) = throw(ArgumentError(
-    "gllvm: `offset()` is not supported as a formula term; pass `offset = ...` as a keyword instead"))
-
-"""
-    poly(x...)
-
-Not supported as a `gllvm` formula term. Compute the polynomial columns first
-and use those names in the formula, rather than writing `@formula(y ~ 1 + poly(x, 2))`.
-"""
-poly(x...) = throw(ArgumentError(
-    "gllvm: `poly()` is not supported as a formula term; compute the polynomial columns first and use those names in the formula"))
+# R-style `offset()` / `scale()` / `poly()` are refused in `_check_unsupported_formula_terms`
+# before StatsModels evaluates the term (`offset` as a fit keyword is separate).
 
 function _walk_function_terms(term, acc = FunctionTerm[])
     if term isa FunctionTerm
@@ -75,12 +55,16 @@ function _walk_function_terms(term, acc = FunctionTerm[])
     return acc
 end
 
-# `scale(x)` is found (Statistics.scale) and then fails with `MethodError: scale(::Float64)`.
-# `offset` / `poly` are the stubs above; refuse them here so the message names the term
-# before StatsModels applies the function to a column.
+# Refuse `offset()`, `scale()` and `poly()` by name before StatsModels applies them
+# (e.g. `scale(x)` would otherwise resolve to `Statistics.scale` and fail with MethodError).
 function _check_unsupported_formula_terms(rhs)
     for t in _walk_function_terms(rhs)
-        n = try nameof(t.f) catch; nothing end
+        n = try
+            nameof(t.f)
+        catch e
+            e isa InterruptException && rethrow()
+            nothing
+        end
         n === :offset && throw(ArgumentError(
             "gllvm: `offset()` is not supported as a formula term; pass `offset = ...` as a keyword instead"))
         n === :scale && throw(ArgumentError(
