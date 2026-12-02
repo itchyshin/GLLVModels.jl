@@ -328,12 +328,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
         X_lv_fit = Matrix{Float64}(X_lv)
-        if !all(isfinite, X_lv_fit)
-            bad = findfirst(!isfinite, X_lv_fit)::CartesianIndex{2}
-            r, c = Tuple(bad)
-            throw(ArgumentError(
-                "X_lv entries must be finite; got X_lv[$r, $c] = $(X_lv_fit[r, c]) (row $r, column $c)"))
-        end
+        _check_finite_X_lv(X_lv_fit)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
                 throw(ArgumentError(

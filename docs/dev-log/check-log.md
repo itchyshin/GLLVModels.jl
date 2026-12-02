@@ -1,4 +1,5 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-02: #1638 round 2 (non-finite `X_lv`). Shared `_check_finite_X_lv` in `src/na_input.jl`, called by `fit_gaussian_gllvm`, the Beta/Binomial/Gamma/NB/Ordinal/Poisson `X_lv` fitters, the six phylo `*_xlv` marginals and private fit wrappers, and the six `X_lv` branches of `bridge_fit`. Finite input unchanged. New parametrised testset in `test/test_lv_predictor.jl` (NaN and Inf at `[3, 2]` on seven families, exact substring `X_lv[3, 2] = NaN`). Local run not possible in the job sandbox (environment not instantiated); the harness runs `test_lv_predictor.jl`.
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
