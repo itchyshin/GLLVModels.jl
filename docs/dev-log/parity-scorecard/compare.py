@@ -62,6 +62,19 @@ def cmp_row(r, j, rrule, jrule):
     return worst, n, det, skipped_ll, skipped_df
 
 out = []; detail = []
+# KNOWN_GAP (Shinichi, 3 Dec 4:58 PM): rows listed in known_gaps.tsv that come out FAIL are relabelled KNOWN_GAP,
+# with the one-line reason prefixed to the notes. Scorecard label only: no tolerance, driver or package change.
+# A listed row that is not FAIL keeps its own status (so a gap that closes shows up as PASS, not as a stale label).
+def load_known_gaps():
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "known_gaps.tsv")
+    if not os.path.exists(f): return {}
+    return {l.split("\t")[0]: l.rstrip("\n").split("\t", 1)[1] for l in list(open(f))[1:] if "\t" in l}
+KNOWN_GAPS = load_known_gaps()
+def apply_known_gap(rec):
+    if rec["status"] == "FAIL" and rec["row_id"] in KNOWN_GAPS:
+        rec["status"] = "KNOWN_GAP"; rec["notes"] = "KNOWN_GAP: " + KNOWN_GAPS[rec["row_id"]] + (" ; " + rec["notes"] if rec["notes"] else "")
+    return rec
+
 for row in csv.DictReader(open(rows_f), delimiter="\t"):
     rid = row["row_id"]; kind = row["kind"]
     rec = {c: "" for c in COLS}
@@ -144,6 +157,7 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         # Same definition as DRModels.jl #1689: the row only checks that the feature runs; no value is compared.
         rec["status"] = "EXISTS_ONLY"; rec["quantity"] = "exists"; rec["max_rel_diff"] = ""
     rec["notes"] = "; ".join(n for n in notes if n)
+    apply_known_gap(rec)
     out.append(rec)
 with open(out_csv, "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=COLS); w.writeheader(); w.writerows(out)
