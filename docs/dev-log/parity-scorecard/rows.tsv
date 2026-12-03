@@ -15,7 +15,7 @@ fam_gamma_log	Gamma	log, per-trait shape	fit	Gamma(link='log')	fit_gllvm(Y;famil
 fam_lognormal	lognormal	closed form	fit	lognormal()	fit_gllvm(Y;family=GLLVModels.Lognormal())	
 fam_student_fixed_df	student	fixed df=4, per-trait scale	fit	student(df=4)	fit_gllvm(Y;family=StudentTFamily(4.0),disp_group=:species)	
 fam_student_est_df	student	estimated df, per-trait scale	fit	student()	fit_gllvm(Y;family=StudentTFamily(),disp_group=:species)	known flat-likelihood case at large df
-fam_tweedie	tweedie	per-trait phi and power	fit	tweedie()	fit_tweedie_gllvm_grouped(Y;power_group=:species)	
+fam_tweedie	tweedie	per-trait phi, conditional on power (pinned 1.5)	fit	tweedie(p = 1.5)	fit_tweedie_gllvm_grouped(Y;power=1.5)	
 fam_ordinal_probit	ordinal_probit	per-trait cutpoints	fit	ordinal_probit()	fit_ordinal_gllvm_pertrait(Y;link=ProbitLink())	
 fam_ordinal_logit	ordinal_logit	per-trait cutpoints	fit	ordinal_logit()	fit_ordinal_gllvm_pertrait(Y;link=LogitLink())	
 fam_betabinomial	betabinomial	per-trait phi, N=10	fit	betabinomial(), weights=N	fit_gllvm(Y;family=BetaBinom(),N=N)	
@@ -26,8 +26,8 @@ fam_delta_gamma	delta_gamma	hurdle Bernoulli x Gamma	fit	delta_gamma()	fit_delta
 fam_delta_lognormal	delta_lognormal	hurdle Bernoulli x lognormal	fit	delta_lognormal()	fit_delta_lognormal_gllvm(Y;predictor=:shared,disp_group=:species)	
 fam_delta_beta	delta_beta	hurdle Bernoulli x Beta	fit	delta_beta()	fit_beta_hurdle_gllvm(Y)	R refuses delta_beta in this version if error shown
 fam_zi_poisson	zi_poisson	zero-inflated Poisson	fit	zi_poisson()	fit_zip_gllvm(Y)	
-fam_zi_nbinom2	zi_nbinom2	zero-inflated NB2	fit	zi_nbinom2()	fit_zinb_gllvm(Y)	
-fam_zi_binomial	zi_binomial	zero-inflated binomial N=10	fit	zi_binomial()	fit_zib_gllvm(Y;N=10)	
+fam_zi_nbinom2	zi_nbinom2	zero-inflated NB2	fit	zi_nbinom2()	fit_zi_gllvm(Y;family=zi_nbinom2())	
+fam_zi_binomial	zi_binomial	zero-inflated binomial N=10	fit	zi_binomial()	fit_zi_gllvm(Y;family=zi_binomial(),trials=N)	
 cov_gaussian_x	gaussian	shared covariate x1	fit	~0+trait+x1+latent(...)	fit_gaussian_gllvm(Y;K=1,X=[trait dummies,x1])	
 cov_poisson_x	poisson	shared covariate x1	fit	~0+trait+x1	fit_gllvm_cov(Y;family=Poisson(),X)	
 cov_binomial_x	binomial	shared covariate x1	fit	~0+trait+x1	fit_gllvm_cov(Y;family=Binomial(),X)	

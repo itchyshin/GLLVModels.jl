@@ -87,9 +87,11 @@ JROW["fam_student_est_df"] = fitrow("student"; fam = StudentTFamily(), K = 1, kw
     disp = f -> merge(vecd("sigma", f.σ), vecd("df", f.ν)))
 JROW["fam_tweedie"] = function (DATADIR)
     W = rdata(DATADIR, "tweedie"); Y = Ymat(W)
-    f = fit_tweedie_gllvm_grouped(Y; K = 1, power = nothing, power_group = :species)
+    # conditional on power: power pinned at 1.5 (the simulation truth), matching R tweedie(p = 1.5)
+    # (logit_p_tweedie mapped out), so SEs are like-for-like (neither side carries power in the Hessian)
+    f = fit_tweedie_gllvm_grouped(Y; K = 1, power = 1.5)
     o = std_out(f, Y; se = true)
-    merge!(o, vecd("phi", f.φ), vecd("power", f.power)); o[".rule"] = "Laplace"; o
+    merge!(o, vecd("phi", f.φ)); o[".rule"] = "Laplace"; o
 end
 JROW["fam_ordinal_probit"] = function (DATADIR)
     W = rdata(DATADIR, "ord_probit"); Y = ints(Ymat(W))
@@ -127,12 +129,15 @@ JROW["fam_zi_poisson"] = function (DATADIR)
     o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"; o
 end
 JROW["fam_zi_nbinom2"] = function (DATADIR)
-    W = rdata(DATADIR, "zinb"); Y = Ymat(W); f = fit_zinb_gllvm(Y; K = 1)
-    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz))), vecd("phi", f.r)); o[".rule"] = "Laplace"; o
+    # R-twin route: per-trait phi, observed-curvature Laplace (matches gllvmTMB zi_nbinom2()); no SE on this route
+    W = rdata(DATADIR, "zinb"); Y = Ymat(W); f = fit_zi_gllvm(Y; family = zi_nbinom2(), K = 1)
+    o = std_out(f, Y; se = false); merge!(o, vecd("zi", f.zi), vecd("phi", f.phi)); o[".rule"] = "Laplace"; o
 end
 JROW["fam_zi_binomial"] = function (DATADIR)
-    W = rdata(DATADIR, "zib"); Y = Ymat(W); f = fit_zib_gllvm(Y; K = 1, N = 10)
-    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"; o
+    W = rdata(DATADIR, "zib"); Y = Ymat(W)
+    Nm = haskey(W, "N") ? Int.(round.(permutedims(repeat(W["N"], 1, size(Y, 1))))) : fill(10, size(Y)...)   # per-row N (traits x units)
+    f = fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = Nm)
+    o = std_out(f, Y; se = false); merge!(o, vecd("zi", f.zi)); o[".rule"] = "Laplace"; o
 end
 
 function xrow(id; fam, K = 1, fn = nothing, kw = (;), N = nothing, disp = nothing, rule = "Laplace", mask = false)
