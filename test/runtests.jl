@@ -1052,6 +1052,7 @@ println(_SHARD === nothing ?
     _shard_include("test_twolevel.jl")
     _shard_include("test_random_slopes_poisson.jl")
     _shard_include("test_bridge_ci.jl")
+    _shard_include("test_bridge_ci_lambda_basis.jl")
     _shard_include("test_bridge_ci_nan_note_1157.jl")
     _shard_include("test_bridge_ci_nboot.jl")
     _shard_include("test_bridge_ci_seed_1246.jl")
