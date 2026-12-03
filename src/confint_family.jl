@@ -790,11 +790,9 @@ function _family_ci(fit::CensoredPoissonFit, Y::AbstractMatrix;
     θ = vcat(fit.β, pack_lambda(fit.Λ))
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
-        v = try
+        v = _family_catch_or(1e12) do
             -censored_poisson_marginal_loglik_laplace(Yc, Nc, Λ, β, link;
                 mask = M, offset = offset, maxiter = newton_maxiter, tol = newton_tol)
-        catch
-            return 1e12
         end
         return isfinite(v) ? v : 1e12
     end
@@ -816,11 +814,10 @@ function _family_ci(fit::CensoredPoissonFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try
+        fb = _family_catch_or(nothing) do
             fit_censored_poisson_gllvm(Yb; K = K, censored = cens_design, mask = M, offset = offset)
-        catch
-            return nothing
         end
+        fb === nothing && return nothing
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)

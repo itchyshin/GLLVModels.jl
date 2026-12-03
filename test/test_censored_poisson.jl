@@ -293,7 +293,8 @@ end
         @test tab.method == :wald
         @test all(isfinite.(tab.se))
         @test all(tab.se .> 0)
-        # Objective round-trip: Wald nll at θ̂ matches the stored loglik.
         @test isfinite(tab.pd_hessian)
+        ad = GLLVModels._family_ci(fit, Y)
+        @test isapprox(ad.nll(ad.θ), -fit.loglik; atol = 1e-8)
     end
 end
