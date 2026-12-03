@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """compare.py <rows.tsv> <outdir> <scorecard.csv> [linked.tsv] -- compare R vs Julia per-row TSVs.
 Tolerance: |a-b| <= 1e-6 + 1e-4*max(|a|,|b|) for coefficients, SEs, covariance entries, dispersions;
-logLik: 1e-6 + 1e-6*max(|a|,|b|) and ONLY when both sides report the same integration rule."""
+logLik: 1e-6 + 1e-6*max(|a|,|b|) and ONLY when both sides report the same integration rule.
+3 Dec PM decisions (scorecard only, approved by Shinichi): (1) non-logLik quantities with max(|a|,|b|) < 0.05 get an absolute
+floor of 1e-4 (so a near-zero entry is not failed on relative noise); (2) d.df.* quantities above ~1e3 on either side are
+SKIPPED (flat likelihood at the Gaussian limit: df is not identified), recorded in the row notes; not a package skip."""
 import sys, os, csv, math, re
 rows_f, outdir, out_csv = sys.argv[1:4]
 linked = {}
@@ -37,21 +40,26 @@ def grp(k):
     if k.startswith("d."): return "dispersion"
     return "other"
 
+ABS_FLOOR, ABS_FLOOR_BELOW, DF_SKIP = 1e-4, 0.05, 1e3  # 3 Dec PM decisions 1 and 2 (scorecard only)
+
 def cmp_row(r, j, rrule, jrule):
-    worst = (-1.0, "", 0.0); n = 0; det = []; skipped_ll = False
+    worst = (-1.0, "", 0.0); n = 0; det = []; skipped_ll = False; skipped_df = []
     for k in sorted(set(r) & set(j)):
         if k == "conv" or k.startswith("x."): continue
         a, b = r[k], j[k]
         if math.isnan(a) and math.isnan(b): continue
         if k == "ll" and (rrule != jrule): skipped_ll = True; continue
-        ar, br = 1e-6, (1e-6 if k == "ll" else 1e-4)
         diff = abs(a - b) if not (math.isnan(a) or math.isnan(b)) else float("inf")
         scale = max(abs(a), abs(b))
+        if k.startswith("d.df") and scale > DF_SKIP:
+            skipped_df.append(k); continue
+        ar, br = 1e-6, (1e-6 if k == "ll" else 1e-4)
+        if k != "ll" and scale < ABS_FLOOR_BELOW: ar = ABS_FLOOR
         ratio = diff / (ar + br * scale)
         rel = diff / max(scale, 1e-6)
         n += 1; det.append((k, a, b, rel, ratio <= 1))
         if ratio > worst[0]: worst = (ratio, grp(k) + ":" + k, rel)
-    return worst, n, det, skipped_ll
+    return worst, n, det, skipped_ll, skipped_df
 
 out = []; detail = []
 for row in csv.DictReader(open(rows_f), delimiter="\t"):
@@ -104,8 +112,9 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         rrule, jrule = rm.get("rule", ""), jm.get("rule", "")
         rec["rule"] = rrule if rrule == jrule else f"R:{rrule}/Julia:{jrule}"
         rec["r_loglik"] = r.get("ll", ""); rec["julia_loglik"] = j.get("ll", "")
-        worst, n, det, skipped_ll = cmp_row(r, j, rrule, jrule)
+        worst, n, det, skipped_ll, skipped_df = cmp_row(r, j, rrule, jrule)
         if skipped_ll: notes.append("logLik not compared: integration rules differ")
+        if skipped_df: notes.append("documented skip (3 Dec PM decision): " + ",".join(skipped_df) + " above 1e3 not compared (flat likelihood at the Gaussian limit; scorecard skip, not a package skip)")
         for k, a, b, rel, ok in det: detail.append((rid, k, a, b, rel, ok))
         # one-sided SE availability is a gap
         rse = {k for k in r if k.startswith("se.")}; jse = {k for k in j if k.startswith("se.")}

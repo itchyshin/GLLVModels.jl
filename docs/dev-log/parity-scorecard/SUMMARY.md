@@ -1,17 +1,17 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 39 (28.7% of all rows; 69.6% among the 56 PASS+FAIL rows). EXISTS_ONLY rows (20) only check that the feature runs, compare no values and are not counted as PASS.
+Pair `gllvm`; 136 rows; PASS = 44 (32.4% of all rows; 78.6% among the 56 PASS+FAIL rows). EXISTS_ONLY rows (20) only check that the feature runs, compare no values and are not counted as PASS.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 39 |
+| PASS | 44 |
 | NOT_RUN | 21 |
 | EXISTS_ONLY | 20 |
-| FAIL | 17 |
 | MISSING_IN_JULIA | 17 |
 | MISSING_IN_R | 16 |
+| FAIL | 12 |
 | HARNESS_ERROR | 4 |
 | ERROR_R | 1 |
 | REFUSED_BOTH | 1 |
@@ -25,6 +25,7 @@ Many FAILs here are a near-zero intercept or covariance entry that differs by 1e
 A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coefficient, dispersion or covariance entry that the other side did not (same rule as the DRModels.jl scorecard, `coefset`); every quantity both sides reported was within tolerance. These rows were PASS in an earlier version of this scorecard that silently skipped one-sided keys.
 `EXISTS_ONLY` = the row only checks that the feature runs; no value is compared, so it is not a PASS (same definition as the DRModels.jl scorecard). `HARNESS_ERROR` = the Julia call raised a MethodError/UndefVarError, or was audited by hand as a wrong call shape (e.g. a method that needs a confirmatory fit): a defect in this scorecard's driver to triage, never a stated Julia refusal.
 `NOT_RUN` rows are documented R exports that have a Julia counterpart but for which no numeric driver was written within the job window (existence only, NOT evidence of parity). `MISSING_IN_JULIA` / `MISSING_IN_R` are based on reading the NAMESPACE/pkgdown reference and Julia exports.
+3 Dec PM decisions (approved by Shinichi, scorecard only, no package change): (1) coefficients, SEs, covariance entries and dispersions with max(|a|,|b|) < 0.05 get an absolute tolerance floor of 1e-4, so a near-zero entry is not failed on relative noise; logLik is unchanged. (2) Documented skip: `d.df.*` quantities above about 1e3 on either side are not compared (`fam_student_est_df`: at the Gaussian limit the likelihood is flat in the degrees of freedom, so df is not identified; R gives 5.9e7, Julia 1.8e10). This is a scorecard skip recorded in the row notes, not a package skip. The row's other quantities are still compared; it stays FAIL because Julia reports no SE for an estimated nu (`se_missing`), a reason the old df mismatch had hidden.
 `linked` holds keyword-matched OPEN issues/PRs (candidates, not verified; no issue was filed).
 
 ## Top red rows by user impact
@@ -32,15 +33,15 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | # | row | status | quantity | max_rel_diff | note |
 |---|---|---|---|---|---|
 | 1 | `fam_zi_nbinom2` (zero-inflated NB2) | FAIL | dispersion:d.phi.1 | 0.909 |  |
-| 2 | `fam_student_est_df` (estimated df, per-trait scale) | FAIL | dispersion:d.df.1 | 0.997 | known flat-likelihood case at large df |
-| 3 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | no Julia equivalent found: no exported multi-trait non-Gaussian phylo_latent fitter (phylo_poisson_xlv.jl is a |
-| 4 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
-| 5 | `fam_gaussian_missing_cells` (missing response cells (8% NA)) | FAIL | coef:b.t2 | 0.00107 |  |
-| 6 | `fam_binomial_probit` (probit, Bernoulli) | FAIL | coef:b.t4 | 0.000549 |  |
-| 7 | `fam_binomial_trials` (logit, N=10 trials (weights)) | FAIL | coef:b.t3 | 0.00188 |  |
-| 8 | `cov_binomial_x` (shared covariate x1) | FAIL | coef:b.t4 | 0.000319 | Julia note:  GllvmCovFit |
-| 9 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
-| 10 | `cov_ordinal_x` (shared covariate x1) | FAIL | coef:b.t1 | 0.000124 | Julia note:  OrdinalPerTraitCovFit |
+| 2 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | no Julia equivalent found |
+| 3 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
+| 4 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
+| 5 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
+| 6 | `str_phylo_dep` (phylo_dep) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 1.36e-05 | Julia kernel_dep on the phylogenetic vcv; fit_phylo_dep_gllvm is a row-relatedness model |
+| 7 | `str_phylo_indep` (phylo_indep) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.12e-06 | Julia kernel_indep on the phylogenetic vcv |
+| 8 | `str_phylo_latent_d1` (phylo_latent d=1 (tree)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 3.64e-06 |  |
+| 9 | `str_phylo_latent_unique` (phylo_latent d=1 unique=TRUE) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 2.07e-05 |  |
+| 10 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['b.t1', 'b.t2', 'b.t3', 'b.t4'];J-only=[]) | 6.41e-06 |  |
 
 ## How to re-run
 
