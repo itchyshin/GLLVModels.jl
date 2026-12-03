@@ -2,13 +2,15 @@
 """compare.py <rows.tsv> <outdir> <scorecard.csv> [linked.tsv] -- compare R vs Julia per-row TSVs.
 Tolerance: |a-b| <= 1e-6 + 1e-4*max(|a|,|b|) for coefficients, SEs, covariance entries, dispersions;
 logLik: 1e-6 + 1e-6*max(|a|,|b|) and ONLY when both sides report the same integration rule."""
-import sys, os, csv, math
+import sys, os, csv, math, re
 rows_f, outdir, out_csv = sys.argv[1:4]
 linked = {}
 if len(sys.argv) > 4 and os.path.exists(sys.argv[4]):
     for l in open(sys.argv[4]):
         p = l.rstrip("\n").split("\t")
         if len(p) >= 2: linked[p[0]] = p[1]
+# Rows whose Julia error is a verified wrong-call-shape defect that is not a MethodError (here: needs a confirmatory fit).
+HARNESS_CALL_SHAPE = {"ext_flag_unreliable_loadings"}
 COLS = "pair,row_id,family,feature,r_call,julia_call,status,quantity,max_rel_diff,r_loglik,julia_loglik,rule,linked,notes".split(",")
 
 def load(path):
@@ -90,6 +92,12 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         rec["status"] = "REFUSED_BOTH"; notes.append("R: " + re_[:110] + " | Julia: " + je_[:110])
     elif re_:
         rec["status"] = "ERROR_R"; notes.append(re_[:200])
+    elif je_ and (re.search(r"MethodError|UndefVarError", je_) or rid in HARNESS_CALL_SHAPE):
+        # Same rule as DRModels.jl #1689: a MethodError/UndefVarError (or a hand-audited wrong-fit-type call) is a
+        # call-shape defect in this scorecard's driver, not a stated Julia refusal and not a Julia bug.
+        rec["status"] = "HARNESS_ERROR"
+        notes = [n for n in notes if not n.startswith("behaviour-only")]
+        notes.append("Julia call raised an error from a wrong call shape in the driver (triage the call; not a stated refusal): " + je_[:200])
     elif je_:
         rec["status"] = "ERROR_JULIA"; notes.append(je_[:200])
     else:
@@ -123,7 +131,9 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
             rec["status"] = "PASS"; rec["quantity"] = f"{n} quantities"; rec["max_rel_diff"] = f"{max(d[3] for d in det):.3g}"
         if rm.get("note"): notes.append("R note: " + rm["note"][:100])
         if jm.get("note") and "SE_FAILED" not in jm["note"]: notes.append("Julia note: " + jm["note"][:100])
-    if rec["status"] == "MISSING_IN_JULIA" and kind == "fit" and False: pass
+    if rec["status"] == "PASS" and row["notes"].startswith("behaviour-only"):
+        # Same definition as DRModels.jl #1689: the row only checks that the feature runs; no value is compared.
+        rec["status"] = "EXISTS_ONLY"; rec["quantity"] = "exists"; rec["max_rel_diff"] = ""
     rec["notes"] = "; ".join(n for n in notes if n)
     out.append(rec)
 with open(out_csv, "w", newline="") as f:

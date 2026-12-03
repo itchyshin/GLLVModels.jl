@@ -1,17 +1,18 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 59 (43.4% of all rows; 72.0% of the 82 rows that ran a numeric comparison).
+Pair `gllvm`; 136 rows; PASS = 39 (28.7% of all rows; 69.6% among the 56 PASS+FAIL rows). EXISTS_ONLY rows (20) only check that the feature runs, compare no values and are not counted as PASS.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 59 |
+| PASS | 39 |
 | NOT_RUN | 21 |
+| EXISTS_ONLY | 20 |
 | FAIL | 17 |
 | MISSING_IN_JULIA | 17 |
 | MISSING_IN_R | 16 |
-| ERROR_JULIA | 4 |
+| HARNESS_ERROR | 4 |
 | ERROR_R | 1 |
 | REFUSED_BOTH | 1 |
 
@@ -22,6 +23,7 @@ Factor-analytic latent variables are identified only up to rotation and sign, so
 Tolerance: |a-b| <= 1e-6 + 1e-4*max(|a|,|b|) for coefficients, SEs, covariance entries and dispersions; logLik uses 1e-6 + 1e-6*max(|a|,|b|). `max_rel_diff` is the largest relative difference over the compared quantities; `quantity` names the worst one for a FAIL.
 Many FAILs here are a near-zero intercept or covariance entry that differs by 1e-4 to 1e-3 (relative) while logLik agrees to 1e-9 or better, i.e. optimiser-tolerance noise on a flat likelihood, not a different model. Treat `max_rel_diff` < 2e-3 with matching logLik as low severity.
 A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coefficient, dispersion or covariance entry that the other side did not (same rule as the DRModels.jl scorecard, `coefset`); every quantity both sides reported was within tolerance. These rows were PASS in an earlier version of this scorecard that silently skipped one-sided keys.
+`EXISTS_ONLY` = the row only checks that the feature runs; no value is compared, so it is not a PASS (same definition as the DRModels.jl scorecard). `HARNESS_ERROR` = the Julia call raised a MethodError/UndefVarError, or was audited by hand as a wrong call shape (e.g. a method that needs a confirmatory fit): a defect in this scorecard's driver to triage, never a stated Julia refusal.
 `NOT_RUN` rows are documented R exports that have a Julia counterpart but for which no numeric driver was written within the job window (existence only, NOT evidence of parity). `MISSING_IN_JULIA` / `MISSING_IN_R` are based on reading the NAMESPACE/pkgdown reference and Julia exports.
 `linked` holds keyword-matched OPEN issues/PRs (candidates, not verified; no issue was filed).
 
@@ -34,11 +36,11 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | 3 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | no Julia equivalent found: no exported multi-trait non-Gaussian phylo_latent fitter (phylo_poisson_xlv.jl is a |
 | 4 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
 | 5 | `fam_gaussian_missing_cells` (missing response cells (8% NA)) | FAIL | coef:b.t2 | 0.00107 |  |
-| 6 | `ext_extract_Sigma` (extract_Sigma) | ERROR_JULIA |  |  | MethodError: no method matching extract_Sigma(::PoissonFit) The function `extract_Sigma` exists, but no method |
-| 7 | `ext_flag_unreliable_loadings` (flag_unreliable_loadings) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; ArgumentError: flag_unreliable_load |
-| 8 | `ext_ordination_uncertainty` (ordination_uncertainty) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; MethodError: no method matching ord |
-| 9 | `ext_update` (update) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; MethodError: no method matching upd |
-| 10 | `fam_binomial_probit` (probit, Bernoulli) | FAIL | coef:b.t4 | 0.000549 |  |
+| 6 | `fam_binomial_probit` (probit, Bernoulli) | FAIL | coef:b.t4 | 0.000549 |  |
+| 7 | `fam_binomial_trials` (logit, N=10 trials (weights)) | FAIL | coef:b.t3 | 0.00188 |  |
+| 8 | `cov_binomial_x` (shared covariate x1) | FAIL | coef:b.t4 | 0.000319 | Julia note:  GllvmCovFit |
+| 9 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
+| 10 | `cov_ordinal_x` (shared covariate x1) | FAIL | coef:b.t1 | 0.000124 | Julia note:  OrdinalPerTraitCovFit |
 
 ## How to re-run
 
