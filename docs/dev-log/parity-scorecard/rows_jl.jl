@@ -217,9 +217,9 @@ function phy_jrow(id; unique = false, mode = :latent)
 end
 JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
 JROW["str_phylo_latent_unique"] = phy_jrow("phylo"; unique = true)
-JROW["str_phylo_latent_poisson"] = function (DATADIR)
-    error("no Julia fitter for a non-Gaussian phylogenetic latent GLLVM with this call shape (fit_phylo_glm / phylo xLV helpers are internal or single-trait)")
-end
+# str_phylo_latent_poisson: deliberately no JROW. Julia has no exported multi-trait non-Gaussian phylo_latent fitter
+# (phylo_poisson_xlv.jl is an internal S1 proof; fit_phylo_glm is a per-species intercept, a different model),
+# so jl_driver raises NO_JULIA_ROW_DEFINED and compare.py classes the row MISSING_IN_JULIA, not ERROR_JULIA.
 JROW["str_kernel_latent"] = function (DATADIR)
     W = rdata(DATADIR, "animal"); Y = Ymat(W); n = size(Y, 2)
     A = readlines(joinpath(DATADIR, "animal_A.csv"))[2:end]; K = permutedims(reduce(hcat, [parse.(Float64, split(l, ',')) for l in A]))

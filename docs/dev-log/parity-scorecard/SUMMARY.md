@@ -1,6 +1,6 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 59 (43.4% of all rows; 71.1% of the 83 rows that ran a numeric comparison).
+Pair `gllvm`; 136 rows; PASS = 59 (43.4% of all rows; 72.0% of the 82 rows that ran a numeric comparison).
 
 ## Status counts
 
@@ -9,9 +9,9 @@ Pair `gllvm`; 136 rows; PASS = 59 (43.4% of all rows; 71.1% of the 83 rows that 
 | PASS | 59 |
 | NOT_RUN | 21 |
 | FAIL | 17 |
-| MISSING_IN_JULIA | 16 |
+| MISSING_IN_JULIA | 17 |
 | MISSING_IN_R | 16 |
-| ERROR_JULIA | 5 |
+| ERROR_JULIA | 4 |
 | ERROR_R | 1 |
 | REFUSED_BOTH | 1 |
 
@@ -31,7 +31,7 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 |---|---|---|---|---|---|
 | 1 | `fam_zi_nbinom2` (zero-inflated NB2) | FAIL | dispersion:d.phi.1 | 0.909 |  |
 | 2 | `fam_student_est_df` (estimated df, per-trait scale) | FAIL | dispersion:d.df.1 | 0.997 | known flat-likelihood case at large df |
-| 3 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | ERROR_JULIA |  |  | no Julia fitter for a non-Gaussian phylogenetic latent GLLVM with this call shape (fit_phylo_glm / phylo xLV h |
+| 3 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | no Julia equivalent found: no exported multi-trait non-Gaussian phylo_latent fitter (phylo_poisson_xlv.jl is a |
 | 4 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
 | 5 | `fam_gaussian_missing_cells` (missing response cells (8% NA)) | FAIL | coef:b.t2 | 0.00107 |  |
 | 6 | `ext_extract_Sigma` (extract_Sigma) | ERROR_JULIA |  |  | MethodError: no method matching extract_Sigma(::PoissonFit) The function `extract_Sigma` exists, but no method |
