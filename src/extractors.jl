@@ -190,6 +190,79 @@ function extract_Sigma(fit::TwoLevelFit; level::Symbol = :unit, part::Symbol = :
     end
 end
 
+function _nongaussian_latent_sigma_parts(Λ::AbstractMatrix, σ²_d::AbstractVector,
+                                        level::Symbol, part::Symbol)
+    lvl = _canonical_level(level)
+    lvl === :unit || throw(ArgumentError(
+        "single-tier non-Gaussian fits only support level = :unit (got :$lvl); " *
+        "use a Gaussian or structured fit for other tiers"))
+    if part === :shared
+        return (Sigma = Matrix(Λ * Λ'), level = lvl, part = part)
+    elseif part === :unique
+        return (s = collect(Float64, σ²_d), level = lvl, part = part)
+    elseif part === :total
+        Σ = _latent_sigma(Λ, σ²_d)
+        return (Sigma = Σ, R = _cov2cor(Σ), level = lvl, part = part)
+    else
+        throw(ArgumentError("part must be one of :total, :shared, :unique; got $(part)"))
+    end
+end
+
+"""
+    extract_Sigma(fit::_NonGaussianLatentFit, Y; level=:unit, part=:total) -> NamedTuple
+
+Latent-scale implied trait covariance for a fitted one-part non-Gaussian GLLVM
+(`PoissonFit`, `NBFit`, `BetaFit`, `GammaFit`), mirroring gllvmTMB
+`extract_Sigma(..., link_residual = "auto")` at the single `:unit` tier. The
+response matrix `Y` must be the matrix the fit was computed on (the fits do not
+store the data). See [`sigma_y_site`](@ref).
+"""
+function extract_Sigma(fit::_NonGaussianLatentFit, Y::AbstractMatrix;
+        level::Symbol = :unit, part::Symbol = :total, mask = nothing)
+    σ²_d = link_residual(fit, Y; mask = mask)
+    return _nongaussian_latent_sigma_parts(fit.Λ, σ²_d, level, part)
+end
+
+"""
+    extract_Sigma(fit::PoissonFit; level=:unit, part=:total, Y=nothing) -> NamedTuple
+
+`PoissonFit` twin of [`extract_Sigma(::GllvmFit)`](@ref) at the latent scale. When
+`Y` is omitted, uses the per-trait mean fitted response stored at fit time
+(`trait_mean_response`), matching gllvmTMB's use of the model's training data
+inside `extract_Sigma()` without an explicit `Y` argument. Pass `Y` to override
+or for fits that lack stored means (e.g. from an old deserialization path).
+"""
+function extract_Sigma(fit::PoissonFit; level::Symbol = :unit, part::Symbol = :total,
+        Y::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
+    σ²_d = if Y !== nothing
+        link_residual(fit, Y; mask = mask)
+    elseif fit.trait_mean_response !== nothing
+        [Float64(_link_residual_one(Poisson(), fit.link, fit.trait_mean_response[t], nothing))
+         for t in eachindex(fit.trait_mean_response)]
+    else
+        throw(ArgumentError(
+            "extract_Sigma(::PoissonFit) requires keyword Y = the p×n response matrix " *
+            "unless the fit stores trait_mean_response from fitting (refit with the " *
+            "current package version)."))
+    end
+    return _nongaussian_latent_sigma_parts(fit.Λ, σ²_d, level, part)
+end
+
+extract_Sigma(fit::PoissonFit, Y::AbstractMatrix; kwargs...) = extract_Sigma(fit; Y = Y, kwargs...)
+
+"""
+    extract_Sigma(fit::BinomialFit, Y; N=nothing, level=:unit, part=:total) -> NamedTuple
+
+`BinomialFit` latent-scale twin; `level` must be `:unit`. Trial counts `N` default
+to ones when omitted.
+"""
+function extract_Sigma(fit::BinomialFit, Y::AbstractMatrix;
+        N::Union{Nothing, AbstractMatrix} = nothing,
+        level::Symbol = :unit, part::Symbol = :total, mask = nothing)
+    σ²_d = link_residual(fit, Y; N = N, mask = mask)
+    return _nongaussian_latent_sigma_parts(fit.Λ, σ²_d, level, part)
+end
+
 """
     extract_Sigma_table(fit; level::Symbol = :unit, part::Symbol = :total)
         -> Vector{<:NamedTuple}
