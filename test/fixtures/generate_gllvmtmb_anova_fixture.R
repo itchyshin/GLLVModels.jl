@@ -38,6 +38,17 @@ suppressPackageStartupMessages({
   library(gllvmTMB)
   library(jsonlite)
 })
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "p1_gllvmtmb_guard.R")
+  } else if (file.exists("p1_gllvmtmb_guard.R")) {
+    "p1_gllvmtmb_guard.R"
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
 
 set.seed(20260927L)
 n_site  <- 25L
@@ -120,7 +131,7 @@ for (i in seq_len(n_site)) {
 
 out <- list(
   meta = list(
-    gllvmtmb_pin = "9539352f66f2db2cc26b1c393e67212a359b60c9",
+    gllvmtmb_pin = p1_commit,
     r_version = R.version.string,
     gllvmtmb_version = as.character(utils::packageVersion("gllvmTMB")),
     seed = 20260927L,

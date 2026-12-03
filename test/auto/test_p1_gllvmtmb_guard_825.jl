@@ -10,6 +10,7 @@ using TOML
     p1 = pins["P1"]
     expected_ver = p1["version"]
     expected_sha = p1["reference_commit"]
+    @test expected_sha == "9539352f66f2db2cc26b1c393e67212a359b60c9"
 
     @test isfile(guard_file)
     guard_src = read(guard_file, String)
@@ -22,59 +23,102 @@ using TOML
     @test occursin("\"GLLVMTMB_P1_COMMIT\"", guard_src)
     @test occursin("invisible(commit)", guard_src)
 
-    expected_generators = [
-        "gen_select_lv_p1.R",
-        "gen_namespace_numeric_p1.R",
-        "gen_namespace_numeric_p1_b.R",
-        "gen_postfit_twins_p1.R",
-        "gen_mc_simulate_p1.R",
-        "gen_variance_decomp_p1.R",
-        "gen_animal_scalar_p1.R",
-        "gen_cross_lineage_p1.R",
-        "gen_namespace_gaussian_w1_p1.R",
-        "gen_confint_inspect_p1.R",
-        "gen_predict_missing_p1.R",
-        "gen_diagnostics_p1.R",
-        "gen_data_twins_p1.R",
-        "gen_predict_offset_twin_p1.R",
-        "gen_off_predict_twin_p1.R",
-        "gen_data_twins_2_p1.R",
-        "gen_off_all_count_twin_p1.R",
-        "gen_off_mixed_twin_p1.R",
-        "gen_weights_twins_p1.R",
-        "gen_cov_ord_latent_p1.R",
-        "gen_cov_phylo_twins_p1.R",
-        joinpath("aghq_p1", "gen_aghq_p1.R"),
-        joinpath("temporal_p1", "generate_temporal_p1.R"),
-        joinpath("temporal_p1", "generate_temporal_p1_slice2.R"),
-    ]
+    ver_esc = replace(expected_ver, "." => "\\.")
+    ver_pat = Regex("(?:gllvmTMB|packageVersion|version)[^\\n]{0,80}" * ver_esc, "i")
+    load_pat = r"\b(?:library|require|requireNamespace)\s*\(\s*[\"']?gllvmTMB[\"']?\s*[,)]"
+    p1_path_pat = r"(?:^|[/._-])p1(?:[/._-]|$)"i
 
-    old_guard_line = "stopifnot(as.character(packageVersion(\"gllvmTMB\")) == \"0.7.1\")"
+    function is_p1_generator(rel::AbstractString, src::AbstractString)
+        rel == "p1_gllvmtmb_guard.R" && return false
+        loads_gllvmtmb = occursin(load_pat, src) || occursin("gllvmTMB::", src)
+        loads_gllvmtmb || return false
+        is_p1_path = occursin(p1_path_pat, rel)
+        mentions_p1_sha = occursin(expected_sha[1:9], src)
+        mentions_p1_tag = occursin(r"gllvm-parity-tag:\s*P1\b", src) ||
+            occursin("p1_gllvmtmb_guard.R", src)
+        # Version 0.7.1 alone is not enough: historical twin receipts can
+        # mention that version while pinning a different commit (for example
+        # gen_wtier_crosscov_twin.R pins 8010cfd4c).
+        cites_foreign_commit = any(begin
+            h = m.match
+            !(startswith(expected_sha, h) || startswith(h, expected_sha[1:9]))
+        end for m in eachmatch(r"\b[0-9a-f]{9,40}\b", src))
+        is_p1_src = mentions_p1_sha || mentions_p1_tag ||
+            (occursin(ver_pat, src) && !cites_foreign_commit)
+        return is_p1_path || is_p1_src
+    end
 
-    for rel in expected_generators
-        path = joinpath(fixtures_dir, rel)
-        @test isfile(path)
-        src = read(path, String)
-        @test !occursin(old_guard_line, src)
-        @test occursin("p1_gllvmtmb_guard.R", src)
-        @test occursin("p1_commit <- p1_assert_gllvmtmb()", src)
-        @test !occursin("gllvmtmb_commit = \\\"$expected_sha\\\"", src)
-        @test !occursin("tstr(\"$expected_sha\")", src)
+    function discover_p1_generators(dir::AbstractString)
+        found = String[]
+        for (root, _, files) in walkdir(dir)
+            for f in files
+                endswith(f, ".R") || continue
+                full = joinpath(root, f)
+                rel = replace(relpath(full, dir), '\\' => '/')
+                src = read(full, String)
+                if is_p1_generator(rel, src)
+                    push!(found, rel)
+                end
+            end
+        end
+        sort!(found)
+        return found
+    end
+
+    # Discovery unit check: selects P1 gllvmTMB generators by path or content,
+    # excludes the helper itself, non-gllvmTMB scripts, and non-P1 scripts.
+    mktempdir() do tmp
+        write(joinpath(tmp, "p1_gllvmtmb_guard.R"), "library(gllvmTMB)\n# $expected_sha\n")
+        write(joinpath(tmp, "gen_new_p1.R"), "library(gllvmTMB)\n")
+        mkdir(joinpath(tmp, "sub"))
+        write(joinpath(tmp, "sub", "export_other.R"),
+              "# gllvm-parity-tag: P1\nsuppressPackageStartupMessages(library(gllvmTMB))\n")
+        write(joinpath(tmp, "plain_helper.R"), "x <- 1 + 1\n")
+        write(joinpath(tmp, "gen_p0.R"), "library(gllvmTMB)\n# 0.7.0 b4d5fee6\n")
+        write(joinpath(tmp, "gen_other_commit.R"),
+              "library(gllvmTMB)\n# Produced with installed gllvmTMB $expected_ver (twin at 8010cfd4c)\n")
+        @test discover_p1_generators(tmp) == ["gen_new_p1.R", "sub/export_other.R"]
     end
 
     # Across test/fixtures, only gen_bridge_readback_p1.R (which checks build$reference_commit
-    # and is sha256-pinned in bridge_readback.json) retains the bare packageVersion stopifnot.
+    # and is sha256-pinned in bridge_readback.json) is exempt from p1_gllvmtmb_guard.R.
+    exceptions = ["gen_bridge_readback_p1.R"]
+    discovered = discover_p1_generators(fixtures_dir)
+    @test exceptions == ["gen_bridge_readback_p1.R"]
+    @test issubset(exceptions, discovered)
+
+    guarded_generators = [rel for rel in discovered if !(rel in exceptions)]
+    @test length(guarded_generators) >= 31
+
+    old_guard_line = "stopifnot(as.character(packageVersion(\"gllvmTMB\")) == \"0.7.1\")"
+
+    for rel in guarded_generators
+        @testset "$rel" begin
+            path = joinpath(fixtures_dir, split(rel, '/')...)
+            @test isfile(path)
+            src = read(path, String)
+            @test !occursin(old_guard_line, src)
+            @test occursin("source(", src)
+            @test occursin("p1_gllvmtmb_guard.R", src)
+            @test occursin("p1_assert_gllvmtmb()", src)
+            @test !occursin("gllvmtmb_commit = \\\"$expected_sha\\\"", src)
+            @test !occursin("gllvmtmb_pin = \"$expected_sha\"", src)
+            @test !occursin("P1_SHA <- \"$expected_sha\"", src)
+            @test !occursin("tstr(\"$expected_sha\")", src)
+        end
+    end
+
     remaining_bare = String[]
     for (root, _, files) in walkdir(fixtures_dir)
         for f in files
             endswith(f, ".R") || continue
             full = joinpath(root, f)
             if occursin(old_guard_line, read(full, String))
-                push!(remaining_bare, relpath(full, fixtures_dir))
+                push!(remaining_bare, replace(relpath(full, fixtures_dir), '\\' => '/'))
             end
         end
     end
-    @test remaining_bare == ["gen_bridge_readback_p1.R"]
+    @test remaining_bare == exceptions
 
     rscript = Sys.which("Rscript")
     if rscript !== nothing && success(`$rscript --vanilla -e "1+1"`)
@@ -138,7 +182,7 @@ writeLines(P1_GLLVMTMB_COMMIT, marker)
 expect_err(p1_assert_gllvmtmb(pkg_dir = td, installed_version = "0.7.0"), "packageVersion")
 expect_err(p1_assert_gllvmtmb(pkg_dir = "", installed_version = "0.7.1"), "not installed")
 """)
-            cmd = `$rscript --vanilla $check_r $fixtures_dir $guard_file $expected_generators`
+            cmd = `$rscript --vanilla $check_r $fixtures_dir $guard_file $guarded_generators`
             @test (run(cmd); true)
         end
     end
