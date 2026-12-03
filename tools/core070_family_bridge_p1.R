@@ -58,6 +58,8 @@ if (length(args) == 2L && identical(args[[1]], "--family11-boundary")) {
   suppressPackageStartupMessages(library(gllvmTMB, lib.loc = rlib))
   stopifnot(normalizePath(find.package("gllvmTMB")) == normalizePath(file.path(rlib, "gllvmTMB")),
             as.character(packageVersion("gllvmTMB")) == "0.7.1")
+  source(file.path(root, "test/fixtures/p1_gllvmtmb_guard.R"))
+  p1_assert_gllvmtmb()
   source(file.path(root, "tools/core070_source_pin.R"))
   source_pin <- core070_source_pin(root, rlib, "P1", P1)
   jlenv <- Sys.getenv("GLLVM_BRIDGE_JLENV")
@@ -154,6 +156,8 @@ suppressPackageStartupMessages(library(gllvmTMB, lib.loc = rlib))
 stopifnot(normalizePath(find.package("gllvmTMB")) == normalizePath(file.path(rlib, "gllvmTMB")),
           as.character(packageVersion("gllvmTMB")) == "0.7.1")
 root <- normalizePath(".")
+source(file.path(root, "test/fixtures/p1_gllvmtmb_guard.R"))
+p1_assert_gllvmtmb()
 source(file.path(root, "tools/core070_source_pin.R"))
 source_pin <- core070_source_pin(root, rlib, "P1", P1)
 jlenv <- Sys.getenv("GLLVM_BRIDGE_JLENV")
