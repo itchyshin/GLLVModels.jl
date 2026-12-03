@@ -260,7 +260,9 @@ against `μ = exp(η)`.
 
 `CensoredPoisson` is **Julia-forward**: the twin `gllvmTMB` exposes a
 constructor for it but has no working density behind it, so there is no
-twin-parity claim for this family. `CensoredPoissonFit` is not among the fit
+twin-parity claim for this family. `CensoredPoissonFit` supports Wald/profile/bootstrap
+intervals via [`confint`](@ref) (censor design retained on the fit as `Yc`/`Nc`).
+`CensoredPoissonFit` is not among the fit
 types handled by the package's Wald confidence-interval dispatch, and there
 is no R-bridge route for it.
 

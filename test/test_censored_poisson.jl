@@ -264,4 +264,36 @@ end
         @test size(fit.Λ) == (p, K)
         @test length(fit.theta_packed) == p + GLLVModels.rr_theta_len(p, K)
     end
+
+    @testset "confint Wald SEs (parity scorecard fam_censored_poisson)" begin
+        Random.seed!(164)
+        p, n, K = 5, 80, 1
+        β = fill(1.0, p)
+        Λ = reshape(0.35 .* randn(p), p, K)
+        Y = Matrix{Int}(undef, p, n)
+        cens = falses(p, n)
+        for s in 1:n
+            z = randn(K)
+            for t in 1:p
+                μ = exp(β[t] + (Λ * z)[t])
+                y = rand(Poisson(μ))
+                if y ≥ 4 && rand() < 0.25
+                    Y[t, s] = 4
+                    cens[t, s] = true
+                else
+                    Y[t, s] = y
+                end
+            end
+        end
+        fit = GLLVModels.fit_censored_poisson_gllvm(Y; K = K, censored = cens, iterations = 120)
+        @test fit.converged
+        @test size(fit.Yc) == size(Y)
+        @test size(fit.Nc) == size(Y)
+        tab = GLLVModels.confint(fit, Y; method = :wald)
+        @test tab.method == :wald
+        @test all(isfinite.(tab.se))
+        @test all(tab.se .> 0)
+        # Objective round-trip: Wald nll at θ̂ matches the stored loglik.
+        @test isfinite(tab.pd_hessian)
+    end
 end

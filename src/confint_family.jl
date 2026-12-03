@@ -30,7 +30,7 @@ using Random: AbstractRNG, MersenneTwister, randn
 # Families handled by this layer (single latent block, optional scalar dispersion).
 const _FamilyFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit, ExponentialFit,
                          TweedieFit, BetaBinomialFit, RowRandomFit, LognormalFit, TruncatedPoissonFit,
-                         TruncatedNegBin2Fit, StudentTFit}
+                         TruncatedNegBin2Fit, StudentTFit, CensoredPoissonFit}
 
 # Two-part families ([βz; βc; pack_lambda(Λc); (log-dispersion)] layout).
 const _TwoPartFit = Union{DeltaLogNormalFit, DeltaGammaFit, HurdlePoissonFit,
@@ -166,7 +166,8 @@ end
 # than ignored.
 const _OffsetCIFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit,
                            ExponentialFit, TruncatedPoissonFit, TruncatedNegBin2Fit,
-                           TruncatedNegBin2PerTraitFit, NBGroupedFit, NB1GroupedFit,
+                           TruncatedNegBin2PerTraitFit, CensoredPoissonFit,
+                           NBGroupedFit, NB1GroupedFit,
                            BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit,
                            TweediePerTraitPowerFit, DeltaLogNormalFit, DeltaGammaFit,
                            HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit}
@@ -768,6 +769,58 @@ function _family_ci(fit::TruncatedPoissonFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try fit_truncated_poisson_gllvm(Yb; K = K, link = link, mask = M, offset = offset) catch; return nothing end
+        return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
+    end
+    return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
+end
+
+# Right-censored Poisson: packing [β; pack(Λ)]; censor design is stored on the fit (`Yc`, `Nc`).
+function _family_ci(fit::CensoredPoissonFit, Y::AbstractMatrix;
+                    offset = nothing,
+                    mask = nothing,
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+    fit.link isa LogLink || throw(ArgumentError(
+        "confint for CensoredPoissonFit supports LogLink only (Identity lock on censored η-derivatives)"))
+    p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
+    size(Y) == size(fit.Yc) || throw(ArgumentError(
+        "confint: Y must have size $(size(fit.Yc)); got $(size(Y))"))
+    M = _ci_mask(mask, Y)
+    cens_design = BitMatrix(fit.Nc .!= 0)
+    Yc, Nc = fit.Yc, fit.Nc
+    θ = vcat(fit.β, pack_lambda(fit.Λ))
+    nll = function (θv)
+        β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
+        v = try
+            -censored_poisson_marginal_loglik_laplace(Yc, Nc, Λ, β, link;
+                mask = M, offset = offset, maxiter = newton_maxiter, tol = newton_tol)
+        catch
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    simulate = function (rng)
+        Yb = Matrix{Int}(undef, p, n)
+        @inbounds for s in 1:n
+            η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
+            for t in 1:p
+                μ = max(exp(_clamp_eta(η[t])), 1e-12)
+                y = rand(Poisson(μ))
+                if Nc[t, s] > 0
+                    C = Nc[t, s]
+                    Yb[t, s] = y >= C ? C : y
+                else
+                    Yb[t, s] = y
+                end
+            end
+        end
+        return Yb
+    end
+    refit = function (Yb)
+        fb = try
+            fit_censored_poisson_gllvm(Yb; K = K, censored = cens_design, mask = M, offset = offset)
+        catch
+            return nothing
+        end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
@@ -3590,7 +3643,7 @@ end
 Confidence intervals for a non-Gaussian family GLLVM fit — the scalar-μ GLM
 families (`PoissonFit`, `BinomialFit`, `NBFit`, `BetaFit`, `GammaFit`,
 `TweedieFit`, `BetaBinomialFit`, `LognormalFit`, `TruncatedPoissonFit`,
-`TruncatedNegBin2Fit`, fixed-ν `StudentTFit`), shared-cutpoint `OrdinalFit`, per-trait
+`TruncatedNegBin2Fit`, `CensoredPoissonFit`, fixed-ν `StudentTFit`), shared-cutpoint `OrdinalFit`, per-trait
 cutpoint `OrdinalPerTraitFit` / `OrdinalPerTraitCovFit` (free `tau[t,c]` for
 `c≥2`; `τ₁=0` fixed; CovFit needs `X`), FE softmax `MultinomialFit`
 (contrast `beta[k]` / `gamma[k,j]` for categories `k≥2`; `η₁≡0`; n×p `X` when

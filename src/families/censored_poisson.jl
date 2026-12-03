@@ -157,6 +157,10 @@ end
 
 Result of [`fit_censored_poisson_gllvm`](@ref). Packing is Poisson-identical:
 `θ = [β; pack(Λ)]` — no dispersion; censor limits are data, not parameters.
+
+`Yc` and `Nc` are the Laplace-slot encoding used for the fit (see
+[`censored_poisson_marginal_loglik_laplace`](@ref)); [`confint`](@ref) rebuilds the
+objective from these slots so callers need not resupply the censor design.
 """
 struct CensoredPoissonFit
     β::Vector{Float64}
@@ -166,6 +170,8 @@ struct CensoredPoissonFit
     converged::Bool
     iterations::Int
     theta_packed::Vector{Float64}
+    Yc::Matrix{Int}
+    Nc::Matrix{Int}
 end
 
 function Base.show(io::IO, f::CensoredPoissonFit)
@@ -300,5 +306,5 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk,
                             caller = "fit_censored_poisson_gllvm")   # #869
-    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂))
+    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂), Yc, Nc)
 end
