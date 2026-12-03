@@ -79,16 +79,15 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
     re_, je_ = err(rm), err(jm)
     if r is None: rec["status"] = "NOT_RUN"; notes.append("R output missing"); rec["notes"] = "; ".join(notes); out.append(rec); continue
     if j is None: rec["status"] = "NOT_RUN"; notes.append("Julia output missing"); rec["notes"] = "; ".join(notes); out.append(rec); continue
-    if (je_ and ("NO_JULIA_ROW_DEFINED" in je_ or je_.startswith("not attempted"))) or (re_ and ("NO_R_ROW_DEFINED" in re_ or re_.startswith("not attempted"))):
+    if (je_ and je_.startswith("not attempted")) or (re_ and re_.startswith("not attempted")):
         rec["status"] = "NOT_RUN"; notes.append("driver for one side not written within job window; " + (("R: " + re_[:100]) if re_ else "R ran") + "; " + ("Julia: " + je_[:60] if je_ else "Julia ran"))
+    elif je_ and "NO_JULIA_ROW_DEFINED" in je_:
+        # same precedence as DRModels.jl #1689: no code on one side is MISSING_IN_<side>, even if the other side also refused
+        rec["status"] = "MISSING_IN_JULIA"; notes.append("no Julia equivalent found" + ("; R call also failed: " + re_[:110] if re_ else ""))
     elif re_ and "NO_R_ROW_DEFINED" in re_:
-        rec["status"] = "MISSING_IN_R"; notes.append("no R equivalent found")
+        rec["status"] = "MISSING_IN_R"; notes.append("no R equivalent found" + ("; Julia call also failed: " + je_[:110] if je_ else ""))
     elif re_ and je_:
         rec["status"] = "REFUSED_BOTH"; notes.append("R: " + re_[:110] + " | Julia: " + je_[:110])
-    elif je_ and "NO_JULIA_ROW_DEFINED" in je_:
-        rec["status"] = "MISSING_IN_JULIA"; notes.append("no Julia equivalent found")
-    elif re_ and "NO_R_ROW_DEFINED" in re_:
-        rec["status"] = "MISSING_IN_R"; notes.append("no R equivalent found")
     elif re_:
         rec["status"] = "ERROR_R"; notes.append(re_[:200])
     elif je_:
@@ -106,10 +105,16 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         if rse and not jse: miss.append("Julia SE unavailable" + (" (" + jm.get("note", "")[:80] + ")" if "note" in jm else ""))
         if jse and not rse: miss.append("R SE unavailable")
         extra = sorted((set(r) ^ set(j)) - {k for k in set(r) ^ set(j) if k.startswith("se.") or k.startswith("#")})
-        for k in extra: pass
+        extra = [k for k in extra if k != "conv" and not k.startswith("x.")]
+        # one-sided non-SE keys: a coefficient/dispersion/covariance entry that only one side reports is a FAIL
+        # (same as DRModels.jl #1689 "coefset"); it is not silently dropped
+        ur_ = [k for k in extra if k in r]; uj_ = [k for k in extra if k in j]
         if n == 0: rec["status"] = "NOT_RUN"; notes.append("no comparable quantities")
         elif worst[0] > 1:
             rec["status"] = "FAIL"; rec["quantity"] = worst[1]; rec["max_rel_diff"] = f"{worst[2]:.3g}"
+        elif extra:
+            rec["status"] = "FAIL"; rec["quantity"] = f"keyset(R-only={ur_[:4]};J-only={uj_[:4]})"
+            if worst[0] > 0: rec["max_rel_diff"] = f"{worst[2]:.3g}"
         elif miss and ("SE_FAILED" in jm.get("note", "") or "R SE unavailable" in miss):
             rec["status"] = "FAIL"; rec["quantity"] = "se_missing"; notes.extend(miss)
         elif miss:

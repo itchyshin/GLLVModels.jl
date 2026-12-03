@@ -2,6 +2,13 @@
 args <- commandArgs(TRUE); ROWID <- args[1]; DATADIR <- args[2]; OUTDIR <- args[3]
 dir.create(OUTDIR, showWarnings = FALSE, recursive = TRUE)
 suppressPackageStartupMessages(library(gllvmTMB))
+# Pin: the scorecard is only valid against gllvmTMB at this commit. Fail loudly if the installed build differs.
+PIN_SHA <- "c6a2bce"
+prov <- file.path(find.package("gllvmTMB"), "build-provenance.dcf")
+got <- if (file.exists(prov)) tryCatch(read.dcf(prov, fields = "GitSHA")[1, 1], error = function(e) NA_character_) else NA_character_
+if (is.na(got) || !startsWith(got, PIN_SHA))
+  stop(sprintf("gllvmTMB pin mismatch: need commit %s, installed build at %s reports %s (see install_gllvmtmb.sh)",
+               PIN_SHA, find.package("gllvmTMB"), if (is.na(got)) "no build-provenance.dcf" else got), call. = FALSE)
 here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]))
 source(file.path(here, "rows_r.R"))
 out_file <- file.path(OUTDIR, paste0(ROWID, ".R.tsv"))

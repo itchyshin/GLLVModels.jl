@@ -1,16 +1,16 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 65 (47.8% of all rows; 78.3% of the 83 rows that ran a numeric comparison).
+Pair `gllvm`; 136 rows; PASS = 59 (43.4% of all rows; 71.1% of the 83 rows that ran a numeric comparison).
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 65 |
-| NOT_RUN | 22 |
+| PASS | 59 |
+| NOT_RUN | 21 |
+| FAIL | 17 |
+| MISSING_IN_JULIA | 16 |
 | MISSING_IN_R | 16 |
-| MISSING_IN_JULIA | 15 |
-| FAIL | 11 |
 | ERROR_JULIA | 5 |
 | ERROR_R | 1 |
 | REFUSED_BOTH | 1 |
@@ -21,6 +21,7 @@ Each `fit` row simulates ONE dataset in R with a fixed seed (`sim_data.R`), writ
 Factor-analytic latent variables are identified only up to rotation and sign, so loadings are NEVER compared directly: only rotation-invariant quantities (implied covariance/correlation matrices LL'+Psi, communalities, fixed effects, logLik) are.
 Tolerance: |a-b| <= 1e-6 + 1e-4*max(|a|,|b|) for coefficients, SEs, covariance entries and dispersions; logLik uses 1e-6 + 1e-6*max(|a|,|b|). `max_rel_diff` is the largest relative difference over the compared quantities; `quantity` names the worst one for a FAIL.
 Many FAILs here are a near-zero intercept or covariance entry that differs by 1e-4 to 1e-3 (relative) while logLik agrees to 1e-9 or better, i.e. optimiser-tolerance noise on a flat likelihood, not a different model. Treat `max_rel_diff` < 2e-3 with matching logLik as low severity.
+A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coefficient, dispersion or covariance entry that the other side did not (same rule as the DRModels.jl scorecard, `coefset`); every quantity both sides reported was within tolerance. These rows were PASS in an earlier version of this scorecard that silently skipped one-sided keys.
 `NOT_RUN` rows are documented R exports that have a Julia counterpart but for which no numeric driver was written within the job window (existence only, NOT evidence of parity). `MISSING_IN_JULIA` / `MISSING_IN_R` are based on reading the NAMESPACE/pkgdown reference and Julia exports.
 `linked` holds keyword-matched OPEN issues/PRs (candidates, not verified; no issue was filed).
 
@@ -28,16 +29,16 @@ Many FAILs here are a near-zero intercept or covariance entry that differs by 1e
 
 | # | row | status | quantity | max_rel_diff | note |
 |---|---|---|---|---|---|
-| 1 | `fam_zi_binomial` (zero-inflated binomial N=10) | FAIL | dispersion:d.zi.1 | 0.11 |  |
-| 2 | `fam_zi_nbinom2` (zero-inflated NB2) | FAIL | dispersion:d.phi.1 | 1 |  |
-| 3 | `fam_student_est_df` (estimated df, per-trait scale) | FAIL | dispersion:d.df.1 | 0.997 | known flat-likelihood case at large df |
-| 4 | `fam_tweedie` (per-trait phi and power) | FAIL | se:se.b.t1 | 0.0498 |  |
-| 5 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | ERROR_JULIA |  |  | no Julia fitter for a non-Gaussian phylogenetic latent GLLVM with this call shape (fit_phylo_glm / phylo xLV h |
-| 6 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
-| 7 | `fam_gaussian_missing_cells` (missing response cells (8% NA)) | FAIL | coef:b.t2 | 0.00107 |  |
-| 8 | `ext_extract_Sigma` (extract_Sigma) | ERROR_JULIA |  |  | MethodError: no method matching extract_Sigma(::PoissonFit) The function `extract_Sigma` exists, but no method |
-| 9 | `ext_flag_unreliable_loadings` (flag_unreliable_loadings) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; ArgumentError: flag_unreliable_load |
-| 10 | `ext_ordination_uncertainty` (ordination_uncertainty) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; MethodError: no method matching ord |
+| 1 | `fam_zi_nbinom2` (zero-inflated NB2) | FAIL | dispersion:d.phi.1 | 0.909 |  |
+| 2 | `fam_student_est_df` (estimated df, per-trait scale) | FAIL | dispersion:d.df.1 | 0.997 | known flat-likelihood case at large df |
+| 3 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | ERROR_JULIA |  |  | no Julia fitter for a non-Gaussian phylogenetic latent GLLVM with this call shape (fit_phylo_glm / phylo xLV h |
+| 4 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
+| 5 | `fam_gaussian_missing_cells` (missing response cells (8% NA)) | FAIL | coef:b.t2 | 0.00107 |  |
+| 6 | `ext_extract_Sigma` (extract_Sigma) | ERROR_JULIA |  |  | MethodError: no method matching extract_Sigma(::PoissonFit) The function `extract_Sigma` exists, but no method |
+| 7 | `ext_flag_unreliable_loadings` (flag_unreliable_loadings) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; ArgumentError: flag_unreliable_load |
+| 8 | `ext_ordination_uncertainty` (ordination_uncertainty) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; MethodError: no method matching ord |
+| 9 | `ext_update` (update) | ERROR_JULIA |  |  | behaviour-only: both sides run without error; numeric output not compared; MethodError: no method matching upd |
+| 10 | `fam_binomial_probit` (probit, Bernoulli) | FAIL | coef:b.t4 | 0.000549 |  |
 
 ## How to re-run
 
