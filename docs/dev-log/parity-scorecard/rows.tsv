@@ -1,0 +1,137 @@
+row_id	family	feature	kind	r_call	julia_call	notes
+fam_gaussian_identity	gaussian	latent d=1 identity	fit	gllvmTMB(value~0+trait+latent(0+trait|site,d=1,unique=FALSE),family=gaussian())	fit_gllvm(Y;family=Normal(),K=1)	
+fam_gaussian_k2	gaussian	latent d=2	fit	latent(...,d=2,unique=FALSE)	fit_gllvm(Y;family=Normal(),K=2)	
+fam_gaussian_missing_cells	gaussian	missing response cells (8% NA)	fit	gllvmTMB(...) with NA rows dropped	fit_gllvm(Y0;family=Normal(),K=1,mask=mask)	
+fam_poisson_log	poisson	log link d=1	fit	family=poisson()	fit_gllvm(Y;family=Poisson(),K=1)	
+fam_poisson_log_k2	poisson	log link d=2	fit	family=poisson(), d=2	fit_gllvm(Y;family=Poisson(),K=2)	
+fam_binomial_logit	binomial	logit, Bernoulli	fit	family=binomial('logit')	fit_gllvm(Y;family=Binomial(),link=LogitLink())	
+fam_binomial_probit	binomial	probit, Bernoulli	fit	family=binomial('probit')	fit_gllvm(...;link=ProbitLink())	
+fam_binomial_cloglog	binomial	cloglog, Bernoulli	fit	family=binomial('cloglog')	fit_gllvm(...;link=CLogLogLink())	
+fam_binomial_trials	binomial	logit, N=10 trials (weights)	fit	family=binomial(), weights=N	fit_gllvm(Y;family=Binomial(),N=N)	
+fam_nbinom2	nbinom2	per-trait phi	fit	nbinom2()	fit_gllvm(Y;family=NegativeBinomial(),disp_group=:species)	Julia default is a SHARED r; per-trait needs disp_group=:species
+fam_nbinom1	nbinom1	per-trait phi	fit	nbinom1()	fit_gllvm(Y;family=NB1())	
+fam_beta_logit	Beta	logit, per-trait phi	fit	Beta()	fit_gllvm(Y;family=GLLVModels.Beta())	
+fam_gamma_log	Gamma	log, per-trait shape	fit	Gamma(link='log')	fit_gllvm(Y;family=Gamma(),disp_group=:species)	Julia default is a shared shape; per-trait needs disp_group=:species
+fam_lognormal	lognormal	closed form	fit	lognormal()	fit_gllvm(Y;family=GLLVModels.Lognormal())	
+fam_student_fixed_df	student	fixed df=4, per-trait scale	fit	student(df=4)	fit_gllvm(Y;family=StudentTFamily(4.0),disp_group=:species)	
+fam_student_est_df	student	estimated df, per-trait scale	fit	student()	fit_gllvm(Y;family=StudentTFamily(),disp_group=:species)	known flat-likelihood case at large df
+fam_tweedie	tweedie	per-trait phi and power	fit	tweedie()	fit_tweedie_gllvm_grouped(Y;power_group=:species)	
+fam_ordinal_probit	ordinal_probit	per-trait cutpoints	fit	ordinal_probit()	fit_ordinal_gllvm_pertrait(Y;link=ProbitLink())	
+fam_ordinal_logit	ordinal_logit	per-trait cutpoints	fit	ordinal_logit()	fit_ordinal_gllvm_pertrait(Y;link=LogitLink())	
+fam_betabinomial	betabinomial	per-trait phi, N=10	fit	betabinomial(), weights=N	fit_gllvm(Y;family=BetaBinom(),N=N)	
+fam_truncated_poisson	truncated_poisson	zero-truncated	fit	truncated_poisson()	fit_gllvm(Y;family=TruncatedPoisson())	
+fam_truncated_nbinom2	truncated_nbinom2	zero-truncated NB2 per-trait	fit	truncated_nbinom2()	fit_gllvm(Y;family=TruncatedNegBin2(),disp_group=:species)	
+fam_censored_poisson	censored_poisson	right-censored	fit	cbind(y,cens)~..., censored_poisson()	fit_censored_poisson_gllvm(Y;censored=C)	
+fam_delta_gamma	delta_gamma	hurdle Bernoulli x Gamma	fit	delta_gamma()	fit_delta_gamma_gllvm(Y;predictor=:shared,disp_group=:species)	
+fam_delta_lognormal	delta_lognormal	hurdle Bernoulli x lognormal	fit	delta_lognormal()	fit_delta_lognormal_gllvm(Y;predictor=:shared,disp_group=:species)	
+fam_delta_beta	delta_beta	hurdle Bernoulli x Beta	fit	delta_beta()	fit_beta_hurdle_gllvm(Y)	R refuses delta_beta in this version if error shown
+fam_zi_poisson	zi_poisson	zero-inflated Poisson	fit	zi_poisson()	fit_zip_gllvm(Y)	
+fam_zi_nbinom2	zi_nbinom2	zero-inflated NB2	fit	zi_nbinom2()	fit_zinb_gllvm(Y)	
+fam_zi_binomial	zi_binomial	zero-inflated binomial N=10	fit	zi_binomial()	fit_zib_gllvm(Y;N=10)	
+cov_gaussian_x	gaussian	shared covariate x1	fit	~0+trait+x1+latent(...)	fit_gaussian_gllvm(Y;K=1,X=[trait dummies,x1])	
+cov_poisson_x	poisson	shared covariate x1	fit	~0+trait+x1	fit_gllvm_cov(Y;family=Poisson(),X)	
+cov_binomial_x	binomial	shared covariate x1	fit	~0+trait+x1	fit_gllvm_cov(Y;family=Binomial(),X)	
+cov_nbinom2_x	nbinom2	shared covariate x1	fit	~0+trait+x1, nbinom2()	fit_nb_gllvm_grouped_cov(Y;X)	
+cov_ordinal_x	ordinal_probit	shared covariate x1	fit	~0+trait+x1, ordinal_probit()	fit_ordinal_gllvm_pertrait_cov(Y;X)	
+cov_gaussian_pertrait_slope	gaussian	per-trait slopes (0+trait):x1	fit	(0+trait):x1	(not attempted: no per-trait slope design wired in this driver)	
+cov_gaussian_weights	gaussian	likelihood weights	fit	weights=	fit_gllvm(...;weights=)	R refuses logLik for non-unit weights
+cov_poisson_offset	poisson	offset(0.3*x1)	fit	offset(off)	fit_gllvm(Y;offset=O)	R refuses offsets on gaussian traits, so Poisson is used
+str_repeatability_twolevel	gaussian	repeatability (two-level)	fit	extract_repeatability()	repeatability(fit_twolevel_gaussian)	
+str_phylo_latent_d1	gaussian	phylo_latent d=1 (tree)	fit	phylo_latent(species,d=1,tree=tree,unique=FALSE)	fit_phylo_latent_gllvm(Y,species;d=1,tree=newick)	
+str_phylo_latent_unique	gaussian	phylo_latent d=1 unique=TRUE	fit	phylo_latent(...,unique=TRUE)	fit_phylo_latent_gllvm(...;unique=true)	
+str_phylo_indep	gaussian	phylo_indep	fit	phylo_indep(0+trait|species,tree=tree)	fit_kernel_indep_gllvm(Y,vcv,groups)	Julia kernel_indep on the phylogenetic vcv
+str_phylo_dep	gaussian	phylo_dep	fit	phylo_dep(0+trait|species,tree=tree)	fit_kernel_dep_gllvm(Y,vcv,groups)	Julia kernel_dep on the phylogenetic vcv; fit_phylo_dep_gllvm is a row-relatedness model
+str_phylo_latent_poisson	poisson	phylo_latent non-Gaussian	fit	phylo_latent(...),family=poisson()	(no multi-trait non-Gaussian phylo-latent fitter exported)	
+str_animal_latent	gaussian	animal_latent (pedigree A)	fit	animal_latent(individual,d=1,pedigree=ped)	fit_kernel_latent_gllvm(Y,A,groups,1)	Julia fit_animal_latent_gllvm is a different (row-relatedness) model
+str_kernel_latent	gaussian	kernel_latent	fit	kernel_latent(individual,K=A,d=1)	fit_kernel_latent_gllvm(Y,K,groups,1)	
+str_twolevel_gaussian	gaussian	between + within tiers (unique at both)	fit	latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)	fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)	
+str_dep_unit_gaussian	gaussian	dep (unstructured) unit tier	not_run	dep(0+trait|unit)	(no model-matched Julia call)	NOT_RUN: fit_twolevel_gaussian fixes reduced-rank+diag at both tiers; fit_dep_gllvm has no replicated-data tier interface that matches R
+str_indep_unit_gaussian	gaussian	indep unit tier	not_run	indep(0+trait|unit)	(no model-matched Julia call)	NOT_RUN: same reason as str_dep_unit_gaussian
+str_latent_unique_unit_gaussian	gaussian	latent + unique (Psi)	not_run	latent(...,unique=TRUE)	fit_gaussian_gllvm(has_diag=true)	NOT_RUN: with one tier Julia documents that only the sum of tiers is identified; no matching call
+ext_logLik_AIC_BIC	-	logLik/AIC/BIC/nobs/deviance	fit	logLik(),AIC(),BIC(),nobs(),deviance()	loglikelihood(),aic(),bic(),nobs(),deviance()	
+ext_coef_tidy	-	coef/tidy/summary	fit	coef(),tidy(),summary()	coef(),tidy(),coeftable()	behaviour-only: both sides run without error; numeric output not compared
+ext_vcov	-	vcov	fit	vcov(fit)	vcov(fit;y=Y)	
+ext_standard_errors	-	standard_errors	fit	standard_errors(fit)	standard_errors(fit,Y)	
+ext_fitted	-	fitted	fit	fitted(fit)	fitted(fit)	
+ext_predict	-	predict	fit	predict(fit,newdata)	predict(fit,...)	
+ext_residuals	-	residuals	fit	residuals(fit)	residuals(fit,Y)	
+ext_simulate	-	simulate	fit	simulate(fit,nsim)	simulate(fit,...)	
+ext_update	-	update	fit	update(fit)	update(fit)	behaviour-only: both sides run without error; numeric output not compared
+ext_confint_wald	-	confint wald	fit	confint(fit,method='wald')	confint(fit,Y;method=:wald)	
+ext_confint_profile	-	confint profile	fit	confint(fit,method='profile')	confint(fit,Y;method=:profile)	
+ext_confint_bootstrap	-	parametric bootstrap CI	fit	confint(fit,method='bootstrap')	confint(...;method=:bootstrap)/bootstrap_ci	behaviour-only: both sides run without error; numeric output not compared
+ext_bootstrap_Sigma	-	bootstrap_Sigma	fit	bootstrap_Sigma()	bootstrap_Sigma()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_Sigma	-	extract_Sigma	fit	extract_Sigma()	extract_Sigma()	
+ext_extract_Sigma_table	-	extract_Sigma_table	fit	extract_Sigma_table()	extract_Sigma_table()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_communality	-	extract_communality	fit	extract_communality()	extract_communality()/communality()	
+ext_extract_correlations	-	extract_correlations	fit	extract_correlations()	extract_correlations()	
+ext_extract_cross_correlations	-	extract_cross_correlations	not_run	extract_cross_correlations()	extract_cross_correlations()	needs a two-source cross-lineage fit (make_cross_kernel); not simulated in this window
+ext_extract_residual_cov_cor	-	extract_residual_cov/cor, getResidualCov/Cor	fit	extract_residual_cov()	extract_residual_cov()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_repeatability	-	extract_repeatability / ICC_site	not_run	extract_repeatability()	extract_repeatability()	covered by str_repeatability_twolevel
+ext_extract_phylo_signal	-	extract_phylo_signal	fit	extract_phylo_signal()	extract_phylo_signal()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_proportions	-	extract_proportions	fit	extract_proportions()	extract_proportions()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_ordination_getLV	-	extract_ordination/getLV/getLoadings	fit	extract_ordination(),getLV()	extract_ordination(),getLV()	
+ext_extract_latent_scores	-	extract_latent_scores	fit	extract_latent_scores()	extract_latent_scores()	behaviour-only: both sides run without error; numeric output not compared
+ext_ordination_uncertainty	-	ordination_uncertainty	fit	ordination_uncertainty()	ordination_uncertainty()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_loadings	-	extract_loadings/getLoadings	fit	extract_loadings()	extract_loadings()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_lv_effects	-	extract_lv_effects	not_run	extract_lv_effects()	extract_lv_effects()	needs a fit with latent-variable predictors (X_lv); not simulated
+ext_getREsd	-	getREsd	fit	getREsd()	getREsd()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_Omega	-	extract_Omega	not_run	extract_Omega()	extract_Omega()	needs a multi-source (phylo+unit) fit; not simulated
+ext_extract_Gamma	-	extract_Gamma (coevolution)	not_run	extract_Gamma()	extract_Gamma()	needs a coevolution / two-kernel fit; not simulated
+ext_extract_coevolution_modules	-	extract_coevolution_modules	not_run	extract_coevolution_modules()	extract_coevolution_modules()	needs a coevolution fit; not simulated
+ext_predict_cross_covariance	-	predict_cross_covariance	not_run	predict_cross_covariance()	predict_cross_covariance()	needs a coevolution fit; not simulated
+ext_extract_cutpoints	-	extract_cutpoints	fit	extract_cutpoints()	extract_cutpoints()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_rotated_loadings_table	-	extract_rotated_loadings_table / rotate_loadings	fit	rotate_loadings()	rotate_loadings()	behaviour-only: both sides run without error; numeric output not compared
+ext_loading_ci	-	loading_ci	fit	loading_ci()	loading_ci()	behaviour-only: both sides run without error; numeric output not compared
+ext_loading_profile	-	loading_profile	not_run	loading_profile()	loading_profile()	profile loading intervals need a confirmatory-lambda fit; not set up
+ext_flag_unreliable_loadings	-	flag_unreliable_loadings	fit	flag_unreliable_loadings()	flag_unreliable_loadings()	behaviour-only: both sides run without error; numeric output not compared
+ext_slope_sd_ci	-	slope_sd_ci	not_run	slope_sd_ci()	slope_sd_ci()	needs a random-slope fit; not simulated
+ext_select_lv	-	select_lv	fit	select_lv()	select_lv()	behaviour-only: both sides run without error; numeric output not compared
+ext_anova_lrt	-	anova / variance_lrt / chibar2_pvalue	fit	anova(),variance_lrt(),chibar2_pvalue()	gllvm_anova(),variance_lrt(),chibar2_pvalue()	
+ext_profile_targets_tmbprofile	-	profile_targets / tmbprofile_wrapper	fit	profile_targets(),tmbprofile_wrapper()	profile_targets(),tmbprofile_wrapper()	behaviour-only: both sides run without error; numeric output not compared
+ext_profile_phylo_signal	-	profile_phylo_signal / profile_ci_phylo_signal / profile_ci_total_variance	not_run	profile_ci_*()	profile_ci_*()	needs a phylogenetic fit with unique variance; not run (extract_phylo_signal is covered by ext_extract_phylo_signal)
+ext_profile_cross_rho	-	profile_cross_rho(_ci)	not_run	profile_cross_rho()	profile_cross_rho()	needs a cross-lineage kernel fit; not simulated
+ext_diagnostics	-	gllvmTMB_diagnose / check_gllvmTMB / sanity_multi / gllvmTMB_check_consistency / check_auto_residual / diagnostic_table	fit	gllvmTMB_diagnose()...	gllvmTMB_diagnose()...	behaviour-only: both sides run without error; numeric output not compared
+ext_predictive_check	-	predictive_check	fit	predictive_check()	predictive_check()	behaviour-only: both sides run without error; numeric output not compared
+ext_confint_inspect	-	confint_inspect	fit	confint_inspect()	confint_inspect()	behaviour-only: both sides run without error; numeric output not compared
+ext_compare_Sigma_table	-	compare_Sigma_table / compare_dep_vs_two_psi / compare_indep_vs_two_psi / compare_loadings	not_run	compare_*()	compare_*()	needs two comparable fits (dep vs two-psi); not set up
+ext_diagnose_kernel_separability	-	diagnose_kernel_separability	not_run	diagnose_kernel_separability()	diagnose_kernel_separability()	needs a kernel fit with two sources; not simulated
+ext_make_cross_kernel	-	make_cross_kernel	not_run	make_cross_kernel()	make_cross_kernel()	pure helper that needs two trees/matrices; not set up
+ext_simulate_unit_trait	-	simulate_unit_trait / simulate_site_trait	fit	simulate_unit_trait()	simulate_unit_trait()	behaviour-only: both sides run without error; numeric output not compared
+ext_predict_missing_imputed	-	predict_missing / imputed	not_run	predict_missing(),imputed()	predict_missing(),imputed()	needs a modelled-missing-predictor fit (impute_model); not simulated
+ext_temporal	-	temporal_indep/dep/latent, extract_temporal, forecast_temporal, profile_temporal, bootstrap_temporal, compare_temporal	not_run	temporal_*()	temporal_*(),fit_temporal_gllvm()	needs longitudinal data and temporal_* terms; fit_temporal_gllvm takes a different long-data interface, not wired
+ext_isdm	-	isdm_source / isdm_sources (integrated SDM)	not_run	isdm_source()	isdm_source(),fit_isdm_gllvm()	needs multi-source presence/abundance data; not simulated
+ext_ordiplot	-	ordiplot	fit	ordiplot()	ordiplot()	behaviour-only: both sides run without error; numeric output not compared
+ext_gllvm_julia_bridge	-	gllvm_julia_fit / engine='julia' bridge	not_run	gllvmTMB(engine='julia')	bridge_fit()	requires JuliaCall inside R; the bridge is not exercised by this scorecard
+fam_truncated_nbinom1	truncated_nbinom1	zero-truncated NB1	fit	truncated_nbinom1()	(none)	no Julia family; R call refused/unsupported in this version
+miss_plot_Sigma	-	plot_Sigma_table/plot_Sigma_heatmap/plot_Sigma_comparison/plot_correlations/plot_anisotropy/plot_anisotropy2/plot_loadings_confidence_eye/plot_rotated_loadings/plot() methods	static_missing_jl	plot_Sigma_table/plot_Sigma_heatmap/plot_Sigma_comparison/plot_correlations/plot_anisotropy/plot_anisotropy2/plot_loadings_confidence_eye/plot_rotated_loadings/plot()	(none)	plotting
+miss_screen	-	screen_gllvmTMB / screen_control / screen_table (pre-fit screening)	static_missing_jl	screen_gllvmTMB	(none)	no Julia export
+miss_ridge_path	-	ridge_path	static_missing_jl	ridge_path	(none)	no Julia export
+miss_fixed_effect_priors	-	fixed_effect_priors / gllvmTMBcontrol priors	static_missing_jl	fixed_effect_priors	(none)	Julia has fit_gllvm(priors=) prior tables for limited routes
+miss_miss_control	-	miss_control / impute_model / phylo_signal_mi (modelled missing predictors)	static_missing_jl	miss_control	(none)	Julia has fit_gllvm_mi* (different API)
+miss_make_mesh	-	make_mesh / get_crs / add_utm_columns (SPDE mesh helpers)	static_missing_jl	make_mesh	(none)	Julia has spde_mesh_grid/delaunay; no add_utm/get_crs
+miss_pedigree	-	pedigree_to_A / pedigree_to_Ainv_sparse	static_missing_jl	pedigree_to_A	(none)	no Julia export
+miss_meta_V	-	meta_V / block_V / meta_known_V / meta (known sampling covariance)	static_missing_jl	meta_V	(none)	no Julia export found
+miss_confirmatory_lambda	-	confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint	static_missing_jl	confirmatory_lambda	(none)	Julia has loading_profile confirmatory internals only
+miss_gllvmTMB_wide	-	gllvmTMB_wide / traits() wide-format interface	static_missing_jl	gllvmTMB_wide	(none)	Julia gllvm(@formula,Y,data) is a different front end
+miss_column_coef	-	column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...	static_missing_jl	column_coef	(none)	no Julia export found
+miss_spatial	-	spatial_latent/indep/dep/scalar (SPDE spatial terms through formula)	static_missing_jl	spatial_latent/indep/dep/scalar	(none)	Julia has fit_spde_latent_gllvm(mesh) - different interface; fit_spatial_dep_gllvm not implemented
+miss_family_gengamma	-	gengamma / delta_gengamma / gamma_mix / lognormal_mix / nbinom2_mix / delta_*_mix / delta_poisson_link_* / delta_truncated_nbinom1/2	static_missing_jl	gengamma	(none)	no Julia family
+miss_categorical	-	categorical / cumulative_logit / multinomial predictor-model families	static_missing_jl	categorical	(none)	Julia Multinomial has no latent variables
+miss_VP_gr	-	VP / gr / phylo_rr / spde deprecated aliases	static_missing_jl	VP	(none)	aliases
+jonly_compoisson	-	Conway-Maxwell-Poisson	static_missing_r	(none)	fit_gllvm(Y;family=COMPoisson())	Julia-only exported feature
+jonly_hurdle	-	Hurdle Poisson/NB, Beta-hurdle	static_missing_r	(none)	fit_hurdle_poisson_gllvm/fit_hurdle_nb_gllvm	Julia-only exported feature
+jonly_ordered_beta	-	OrderedBeta	static_missing_r	(none)	fit_ordered_beta_gllvm	Julia-only exported feature
+jonly_exponential	-	Exponential family	static_missing_r	(none)	fit_exponential_gllvm	Julia-only exported feature
+jonly_va	-	variational fits (VA) Poisson/Binomial/NB/Gamma/Beta/Exponential	static_missing_r	(none)	fit_poisson_gllvm_va, ...	Julia-only exported feature
+jonly_quadratic	-	quadratic (unimodal) GLLVM	static_missing_r	(none)	fit_quadratic_gllvm	Julia-only exported feature
+jonly_rrr_constrained	-	reduced-rank regression / concurrent (constrained) ordination	static_missing_r	(none)	fit_rrr_gllvm, fit_constrained_gllvm	Julia-only exported feature
+jonly_fourthcorner	-	fourth-corner model	static_missing_r	(none)	fit_fourthcorner_gllvm	Julia-only exported feature
+jonly_row_effects	-	row effects fixed/random	static_missing_r	(none)	fit_roweffect_gllvm, fit_row_random_gllvm	Julia-only exported feature
+jonly_cv	-	cross-validation	static_missing_r	(none)	cv_gllvm	Julia-only exported feature
+jonly_relaxed_clock	-	relaxed clock / branch RE / EM phylogeny	static_missing_r	(none)	fit_relaxed_clock, fit_branch_re, fit_em_phylo	Julia-only exported feature
+jonly_felsenstein	-	Felsenstein contrasts	static_missing_r	(none)	felsenstein_contrasts	Julia-only exported feature
+jonly_gp1	-	generalized Poisson	static_missing_r	(none)	fit_gp1_gllvm	Julia-only exported feature
+jonly_pervar_gaussian	-	Gaussian per-variable residual variance (pervar)	static_missing_r	(none)	fit_gaussian_pervar_gllvm	Julia-only exported feature
+jonly_em_fa_ppca	-	EM factor analysis / PPCA init	static_missing_r	(none)	em_fa, ppca_init	Julia-only exported feature
+jonly_aghq	-	adaptive Gauss-Hermite integration (aghq=)	static_missing_r	(none)	fit_gllvm(...;aghq=)	Julia-only exported feature

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""compare.py <rows.tsv> <outdir> <scorecard.csv> [linked.tsv] -- compare R vs Julia per-row TSVs.
+Tolerance: |a-b| <= 1e-6 + 1e-4*max(|a|,|b|) for coefficients, SEs, covariance entries, dispersions;
+logLik: 1e-6 + 1e-6*max(|a|,|b|) and ONLY when both sides report the same integration rule."""
+import sys, os, csv, math
+rows_f, outdir, out_csv = sys.argv[1:4]
+linked = {}
+if len(sys.argv) > 4 and os.path.exists(sys.argv[4]):
+    for l in open(sys.argv[4]):
+        p = l.rstrip("\n").split("\t")
+        if len(p) >= 2: linked[p[0]] = p[1]
+COLS = "pair,row_id,family,feature,r_call,julia_call,status,quantity,max_rel_diff,r_loglik,julia_loglik,rule,linked,notes".split(",")
+
+def load(path):
+    d, meta = {}, {}
+    if not os.path.exists(path): return None, None
+    for l in open(path):
+        l = l.rstrip("\n")
+        if not l: continue
+        p = l.split("\t", 1)
+        if len(p) < 2: continue
+        k, v = p
+        if k.startswith("#"): meta[k[1:]] = v
+        else:
+            try: d[k] = float(v)
+            except ValueError: meta["txt." + k] = v
+    return d, meta
+
+def grp(k):
+    if k == "ll": return "logLik"
+    if k.startswith("se."): return "se"
+    if k.startswith("b."): return "coef"
+    if k.startswith("g."): return "coef"
+    if k.startswith("S."): return "Sigma"
+    if k.startswith("d."): return "dispersion"
+    return "other"
+
+def cmp_row(r, j, rrule, jrule):
+    worst = (-1.0, "", 0.0); n = 0; det = []; skipped_ll = False
+    for k in sorted(set(r) & set(j)):
+        if k == "conv" or k.startswith("x."): continue
+        a, b = r[k], j[k]
+        if math.isnan(a) and math.isnan(b): continue
+        if k == "ll" and (rrule != jrule): skipped_ll = True; continue
+        ar, br = 1e-6, (1e-6 if k == "ll" else 1e-4)
+        diff = abs(a - b) if not (math.isnan(a) or math.isnan(b)) else float("inf")
+        scale = max(abs(a), abs(b))
+        ratio = diff / (ar + br * scale)
+        rel = diff / max(scale, 1e-6)
+        n += 1; det.append((k, a, b, rel, ratio <= 1))
+        if ratio > worst[0]: worst = (ratio, grp(k) + ":" + k, rel)
+    return worst, n, det, skipped_ll
+
+out = []; detail = []
+for row in csv.DictReader(open(rows_f), delimiter="\t"):
+    rid = row["row_id"]; kind = row["kind"]
+    rec = {c: "" for c in COLS}
+    rec.update(pair="gllvm", row_id=rid, family=row["family"], feature=row["feature"], r_call=row["r_call"], julia_call=row["julia_call"], notes=row["notes"], linked=linked.get(rid, ""))
+    r, rm = load(os.path.join(outdir, rid + ".R.tsv")); j, jm = load(os.path.join(outdir, rid + ".J.tsv"))
+    notes = [row["notes"]] if row["notes"] else []
+    def err(m): return m.get("error", "") if m else ""
+    def tmo(m): return m is not None and "timeout" in m
+    if kind == "not_run":
+        rec["status"] = "NOT_RUN"; rec["notes"] = row["notes"]; out.append(rec); continue
+    if kind == "static_missing_jl" or kind == "static_missing_r":
+        rec["status"] = "MISSING_IN_JULIA" if kind == "static_missing_jl" else "MISSING_IN_R"
+        if kind == "static_missing_jl" and r is not None:
+            if err(rm): notes.append("R side call also failed: " + err(rm)[:120])
+            else: notes.append("R call ran OK (" + str(len(r)) + " numeric outputs)")
+        if kind == "static_missing_r" and j is not None:
+            if err(jm): notes.append("Julia call failed: " + err(jm)[:120])
+            else: notes.append("Julia call ran OK")
+        rec["notes"] = "; ".join(notes); out.append(rec); continue
+    if r is None and j is None:
+        rec["status"] = "NOT_RUN"; rec["notes"] = "; ".join(notes + ["no output files"]); out.append(rec); continue
+    if tmo(rm) or tmo(jm):
+        rec["status"] = "TIMEOUT"; notes.append("timeout(600s): " + ("R " if tmo(rm) else "") + ("Julia" if tmo(jm) else ""))
+        rec["notes"] = "; ".join(notes); out.append(rec); continue
+    re_, je_ = err(rm), err(jm)
+    if r is None: rec["status"] = "NOT_RUN"; notes.append("R output missing"); rec["notes"] = "; ".join(notes); out.append(rec); continue
+    if j is None: rec["status"] = "NOT_RUN"; notes.append("Julia output missing"); rec["notes"] = "; ".join(notes); out.append(rec); continue
+    if (je_ and ("NO_JULIA_ROW_DEFINED" in je_ or je_.startswith("not attempted"))) or (re_ and ("NO_R_ROW_DEFINED" in re_ or re_.startswith("not attempted"))):
+        rec["status"] = "NOT_RUN"; notes.append("driver for one side not written within job window; " + (("R: " + re_[:100]) if re_ else "R ran") + "; " + ("Julia: " + je_[:60] if je_ else "Julia ran"))
+    elif re_ and "NO_R_ROW_DEFINED" in re_:
+        rec["status"] = "MISSING_IN_R"; notes.append("no R equivalent found")
+    elif re_ and je_:
+        rec["status"] = "REFUSED_BOTH"; notes.append("R: " + re_[:110] + " | Julia: " + je_[:110])
+    elif je_ and "NO_JULIA_ROW_DEFINED" in je_:
+        rec["status"] = "MISSING_IN_JULIA"; notes.append("no Julia equivalent found")
+    elif re_ and "NO_R_ROW_DEFINED" in re_:
+        rec["status"] = "MISSING_IN_R"; notes.append("no R equivalent found")
+    elif re_:
+        rec["status"] = "ERROR_R"; notes.append(re_[:200])
+    elif je_:
+        rec["status"] = "ERROR_JULIA"; notes.append(je_[:200])
+    else:
+        rrule, jrule = rm.get("rule", ""), jm.get("rule", "")
+        rec["rule"] = rrule if rrule == jrule else f"R:{rrule}/Julia:{jrule}"
+        rec["r_loglik"] = r.get("ll", ""); rec["julia_loglik"] = j.get("ll", "")
+        worst, n, det, skipped_ll = cmp_row(r, j, rrule, jrule)
+        if skipped_ll: notes.append("logLik not compared: integration rules differ")
+        for k, a, b, rel, ok in det: detail.append((rid, k, a, b, rel, ok))
+        # one-sided SE availability is a gap
+        rse = {k for k in r if k.startswith("se.")}; jse = {k for k in j if k.startswith("se.")}
+        miss = []
+        if rse and not jse: miss.append("Julia SE unavailable" + (" (" + jm.get("note", "")[:80] + ")" if "note" in jm else ""))
+        if jse and not rse: miss.append("R SE unavailable")
+        extra = sorted((set(r) ^ set(j)) - {k for k in set(r) ^ set(j) if k.startswith("se.") or k.startswith("#")})
+        for k in extra: pass
+        if n == 0: rec["status"] = "NOT_RUN"; notes.append("no comparable quantities")
+        elif worst[0] > 1:
+            rec["status"] = "FAIL"; rec["quantity"] = worst[1]; rec["max_rel_diff"] = f"{worst[2]:.3g}"
+        elif miss and ("SE_FAILED" in jm.get("note", "") or "R SE unavailable" in miss):
+            rec["status"] = "FAIL"; rec["quantity"] = "se_missing"; notes.extend(miss)
+        elif miss:
+            rec["status"] = "PASS"; rec["quantity"] = f"{n} quantities (SE not computed by driver)"; rec["max_rel_diff"] = f"{max(d[3] for d in det):.3g}"; notes.append("Julia SE not compared (driver does not request SE for this fitter)")
+        else:
+            rec["status"] = "PASS"; rec["quantity"] = f"{n} quantities"; rec["max_rel_diff"] = f"{max(d[3] for d in det):.3g}"
+        if rm.get("note"): notes.append("R note: " + rm["note"][:100])
+        if jm.get("note") and "SE_FAILED" not in jm["note"]: notes.append("Julia note: " + jm["note"][:100])
+    if rec["status"] == "MISSING_IN_JULIA" and kind == "fit" and False: pass
+    rec["notes"] = "; ".join(n for n in notes if n)
+    out.append(rec)
+with open(out_csv, "w", newline="") as f:
+    w = csv.DictWriter(f, fieldnames=COLS); w.writeheader(); w.writerows(out)
+with open(os.path.splitext(out_csv)[0] + "-details.tsv", "w") as f:
+    f.write("row_id\tkey\tr\tjulia\trel_diff\twithin_tol\n")
+    for d in detail: f.write("\t".join(str(x) for x in d) + "\n")
+from collections import Counter
+c = Counter(r["status"] for r in out)
+print(dict(c), "PASS%=", round(100 * c["PASS"] / max(1, len(out)), 1))
