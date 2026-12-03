@@ -71,7 +71,7 @@ end
 function _poisson_trait_mean_response(β, Λ, link, Y, offset, alpha_lv, weights, mask)
     tmp = PoissonFit(β, Λ, link, 0.0, true, 0, alpha_lv, Float64[], :observed,
                      nothing, offset, weights, nothing, nothing)
-    Yi = Y isa AbstractMatrix{<:Integer} ? Y : round.(Int, Y)
+    Yi = Integer.(_sanitize_unobserved(Y, mask, 0))
     return _trait_mean_fitted(tmp, Yi; mask = mask)
 end
 
