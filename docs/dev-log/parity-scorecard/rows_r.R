@@ -250,3 +250,114 @@ ROW[["str_repeatability_twolevel"]] <- function(DATADIR) {
 
 ROW[["cov_gaussian_weights"]] <- fitrow("gauss", gaussian(), 1, rule = "exact", weights_fn = function(df, W) rep(c(1, 2), length.out = nrow(df)))
 ROW[["ext_extract_phylo_signal"]] <- function(DATADIR) { L <- phylo_long(DATADIR); fit <- gllvmTMB(value ~ 0 + trait + phylo_latent(species, d = 1, tree = L$tree, unique = TRUE), data = L$df, trait = "trait", unit = "species", cluster = "species"); x <- extract_phylo_signal(fit); list(beh.ok = 1, x.class = class(x)[1]) }
+
+## numeric drivers (4 Dec, antigravity)
+ROW[["ext_coef_tidy"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); cf <- as.numeric(coef(f)); td <- tidy(f)
+  o <- list()
+  for (j in seq_along(cf)) o[[paste0("b.t", j)]] <- cf[j]
+  for (i in seq_len(nrow(td))) {
+    tm <- td$term[i]
+    if (grepl("^traitt[0-9]+$", tm)) o[[paste0("se.", sub("^trait", "b.", tm))]] <- td$std.error[i]
+  }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_extract_Sigma_table"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); tb <- extract_Sigma_table(f); o <- list()
+  for (k in seq_len(nrow(tb))) {
+    ii <- as.integer(tb$i[k]); jj <- as.integer(tb$j[k])
+    if (ii <= jj) o[[sprintf("S.%d.%d", ii, jj)]] <- tb$estimate[k]
+  }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_extract_residual_cov_cor"]] <- function(DATADIR) {
+  f <- gbase(DATADIR)
+  c(Smat(extract_residual_cov(f), "S"), Smat(extract_residual_cor(f), "R"), list(.rule = "exact"))
+}
+ROW[["ext_extract_proportions"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); pr <- extract_proportions(f)
+  sh <- pr[as.character(pr$component) == "shared_unit", , drop = FALSE]
+  o <- list()
+  for (k in seq_len(nrow(sh))) {
+    j <- as.integer(sub("^t", "", as.character(sh$trait[k])))
+    o[[sprintf("prop.shared.%d", j)]] <- sh$proportion[k]
+  }
+  o$x.n_rows <- as.numeric(nrow(pr)); o$.rule <- "exact"; o
+}
+ROW[["ext_extract_loadings"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); L <- as.matrix(extract_loadings(f))
+  c(Smat(L %*% t(L), "LL"), list(.rule = "exact"))
+}
+ROW[["ext_extract_latent_scores"]] <- function(DATADIR) {
+  f <- gbase(DATADIR)
+  Z <- as.matrix(extract_latent_scores(f)); L <- as.matrix(extract_loadings(f))
+  P <- Z %*% t(L); o <- list(x.n_units = as.numeric(nrow(Z)))
+  for (u in 1:3) for (j in 1:5) o[[sprintf("ZL.%d.%d", u, j)]] <- P[u, j]
+  o$.rule <- "exact"; o
+}
+ROW[["ext_extract_rotated_loadings_table"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); tb <- extract_rotated_loadings_table(f)
+  o <- list(axvar = tb$axis_variance[1], axshare = tb$axis_share[1])
+  for (k in seq_len(nrow(tb))) {
+    j <- as.integer(sub("^t", "", as.character(tb$trait[k])))
+    o[[sprintf("AL.%d", j)]] <- tb$abs_loading[k]
+  }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_profile_targets_tmbprofile"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); pt <- profile_targets(f)
+  o <- list(n.targets = as.numeric(nrow(pt)),
+            ls.sigma_eps = pt$link_estimate[pt$parm == "sigma_eps"][1])
+  for (i in 1:5) o[[paste0("b.t", i)]] <- pt$estimate[pt$parm == sprintf("b_fix[%d]", i)][1]
+  o$.rule <- "exact"; o
+}
+ROW[["ext_diagnostics"]] <- function(DATADIR) {
+  f <- gbase(DATADIR)
+  d <- gllvmTMB_diagnose(f); chk <- check_gllvmTMB(f); sanity_multi(f)
+  s <- d$sanity
+  list(pass.conv = as.numeric(isTRUE(s$converged)),
+       pd.hessian = as.numeric(isTRUE(s$pd_hessian)),
+       rr_B_min_loading = as.numeric(s$rr_B_min_loading),
+       x.max_gradient = as.numeric(s$max_gradient),
+       x.max_se = as.numeric(s$max_se),
+       x.sdreport_ok = as.numeric(isTRUE(s$sdreport_ok)),
+       x.check_rows = as.numeric(nrow(chk)),
+       .rule = "exact")
+}
+ROW[["ext_select_lv"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "gauss"); df <- longify(W)
+  s <- select_lv(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
+                 data = df, d_max = 2, unit = "site", trait = "trait")
+  tb <- s$table
+  list(ll.K1 = tb$logLik[tb$d == 1][1], ll.K2 = tb$logLik[tb$d == 2][1],
+       nsel = as.numeric(s$selected_d),
+       x.aic.K1 = tb$aic[tb$d == 1][1], x.aic.K2 = tb$aic[tb$d == 2][1],
+       x.bic.K1 = tb$bic[tb$d == 1][1], x.bic.K2 = tb$bic[tb$d == 2][1],
+       .rule = "exact")
+}
+ROW[["ext_extract_cutpoints"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "ord_probit"); df <- longify(W)
+  g <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
+                data = df, unit = "site", trait = "trait", family = ordinal_probit(),
+                control = gllvmTMBcontrol(n_init = 1L))
+  cp <- extract_cutpoints(g); o <- list()
+  for (r in seq_len(nrow(cp))) {
+    t_idx <- as.integer(sub("^t", "", as.character(cp$trait[r])))
+    k_idx <- as.integer(cp$cutpoint_index[r])
+    o[[sprintf("cp.%d.%d", t_idx, k_idx)]] <- cp$tau_estimate[r]
+  }
+  o$.rule <- "Laplace"; o
+}
+ROW[["ext_confint_inspect"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); o <- list()
+  for (j in 1:5) {
+    b <- confint_inspect(f, parm = sprintf("b_fix[%d]", j))$bounds
+    o[[paste0("wl.b.t", j)]] <- b$wald_lower_natural[1]
+    o[[paste0("wu.b.t", j)]] <- b$wald_upper_natural[1]
+    o[[paste0("pl.b.t", j)]] <- b$lower_natural[1]
+    o[[paste0("pu.b.t", j)]] <- b$upper_natural[1]
+    o[[paste0("disagree.b.t", j)]] <- as.numeric(isTRUE(b$wald_profile_disagree_lower[1]) ||
+                                                 isTRUE(b$wald_profile_disagree_upper[1]))
+  }
+  o$.rule <- "exact"; o
+}

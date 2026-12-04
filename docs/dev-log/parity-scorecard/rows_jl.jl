@@ -391,3 +391,110 @@ JROW["ext_extract_phylo_signal"] = function (DATADIR)
     W = rdata(DATADIR, "phylo"); Y = Ymat(W); sp = ["sp$(Int(u))" for u in W["unit"]]; nwk = strip(read(joinpath(DATADIR, "phylo.nwk"), String))
     f = fit_phylo_latent_gllvm(Y, sp; d = 1, tree = nwk, unique = true); extract_phylo_signal(f); Dict{String, Any}("beh.ok" => 1.0)
 end
+
+## numeric drivers (4 Dec, antigravity)
+JROW["ext_coef_tidy"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR); cf = coef(f); td = tidy(f, Y)
+    o = Dict{String, Any}(".rule" => "exact")
+    for (j, v) in enumerate(cf); o["b.t$j"] = v; end
+    for r in td
+        m = match(r"^beta\[(\d+)\]$", r.term)
+        m !== nothing && (o["se.b.t$(m.captures[1])"] = r.std_error)
+    end
+    o
+end
+JROW["ext_extract_Sigma_table"] = function (DATADIR)
+    f, _ = gbase_j(DATADIR); tb = extract_Sigma_table(f)
+    o = Dict{String, Any}(".rule" => "exact")
+    for r in tb
+        r.trait_i <= r.trait_j && (o["S.$(r.trait_i).$(r.trait_j)"] = r.value)
+    end
+    o
+end
+JROW["ext_extract_residual_cov_cor"] = function (DATADIR)
+    f, _ = gbase_j(DATADIR)
+    o = Dict{String, Any}(".rule" => "exact")
+    smat!(o, extract_residual_cov(f), "S")
+    smat!(o, extract_residual_cor(f), "R")
+    o
+end
+JROW["ext_extract_proportions"] = function (DATADIR)
+    f, _ = gbase_j(DATADIR); pr = extract_proportions(f; level = :total)
+    o = Dict{String, Any}(".rule" => "exact")
+    for (j, v) in enumerate(pr); o["prop.shared.$j"] = v; end
+    o
+end
+JROW["ext_extract_loadings"] = function (DATADIR)
+    f, _ = gbase_j(DATADIR); L = extract_loadings(f)
+    o = Dict{String, Any}(".rule" => "exact")
+    smat!(o, L * L', "LL")
+    o
+end
+JROW["ext_extract_latent_scores"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR)
+    Z = extract_latent_scores(f, Y); L = extract_loadings(f; rotate = false)
+    P = Z * L'; o = Dict{String, Any}("x.n_units" => Float64(size(Z, 1)), ".rule" => "exact")
+    for u in 1:3, j in 1:5; o["ZL.$u.$j"] = P[u, j]; end
+    o
+end
+JROW["ext_extract_rotated_loadings_table"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR); tb = extract_rotated_loadings_table(f, Y)
+    o = Dict{String, Any}("axvar" => tb.axis_variance[1], "axshare" => tb.axis_share[1], ".rule" => "exact")
+    for (j, v) in zip(tb.trait, tb.abs_loading); o["AL.$j"] = v; end
+    o
+end
+JROW["ext_profile_targets_tmbprofile"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR); pt = profile_targets(f; y = Y)
+    o = Dict{String, Any}("n.targets" => Float64(length(pt)),
+                          "ls.sigma_eps" => pt["sigma_eps"].estimate, ".rule" => "exact")
+    for i in 1:5; o["b.t$i"] = pt["beta[$i]"].estimate; end
+    o
+end
+JROW["ext_diagnostics"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR)
+    d = gllvmTMB_diagnose(f; y = Y); c = check_gllvmTMB(f; y = Y); s = sanity_multi(f; y = Y)
+    Dict{String, Any}("pass.conv" => s.converged ? 1.0 : 0.0,
+                      "pd.hessian" => s.pd_hessian ? 1.0 : 0.0,
+                      "rr_B_min_loading" => Float64(s.rr_B_min_loading),
+                      "x.max_gradient" => Float64(s.max_gradient),
+                      "x.max_se" => Float64(s.max_se),
+                      "x.sdreport_ok" => s.sdreport_ok ? 1.0 : 0.0,
+                      "x.diagnose_pass" => d.pass ? 1.0 : 0.0,
+                      "x.check_pass" => c.pass ? 1.0 : 0.0,
+                      ".rule" => "exact")
+end
+JROW["ext_select_lv"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss"); Y = Ymat(W)
+    s = select_lv(Y; family = Normal(), Kmax = 2, criterion = :bic)
+    i1 = findfirst(==(1), s.K); i2 = findfirst(==(2), s.K)
+    Dict{String, Any}("ll.K1" => s.loglik[i1], "ll.K2" => s.loglik[i2],
+                      "nsel" => Float64(s.best_k),
+                      "x.nsel_bic_sites" => Float64(s.K[argmin(s.bic_sites)]),
+                      "x.aic.K1" => s.aic[i1], "x.aic.K2" => s.aic[i2],
+                      "x.bic.K1" => s.bic[i1], "x.bic.K2" => s.bic[i2],
+                      ".rule" => "exact")
+end
+JROW["ext_extract_cutpoints"] = function (DATADIR)
+    W = rdata(DATADIR, "ord_probit"); Y = ints(Ymat(W))
+    f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = ProbitLink())
+    cp = extract_cutpoints(f)
+    o = Dict{String, Any}(".rule" => "Laplace")
+    for t in 1:size(cp.τ, 1), k in 2:(cp.C[t] - 1)
+        o["cp.$t.$k"] = cp.τ[t, k]
+    end
+    o
+end
+JROW["ext_confint_inspect"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR); ci = confint_inspect(f, Y)
+    o = Dict{String, Any}(".rule" => "exact")
+    for (k, t) in enumerate(ci.term)
+        m = match(r"^beta\[(\d+)\]$", t); m === nothing && continue
+        j = m.captures[1]
+        o["wl.b.t$j"] = ci.wald_lower[k]
+        o["wu.b.t$j"] = ci.wald_upper[k]
+        o["pl.b.t$j"] = ci.profile_lower[k]
+        o["pu.b.t$j"] = ci.profile_upper[k]
+        o["disagree.b.t$j"] = ci.disagree[k] ? 1.0 : 0.0
+    end
+    o
+end
