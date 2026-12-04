@@ -166,6 +166,9 @@ NUM_NOTES.update({
  "ext_profile_cross_rho": "numeric: compares logLik (pll.k), delta_deviance (pdd.k) and best_rho of a 5-point rho sweep refitting a one-axis kernel_latent model on K* (24+16 nodes)",
  "ext_extract_Gamma": "numeric: compares the Gamma block (rows t1,t2; cols t3,t4) of the Lambda Lambda' shared covariance (G.i.j) and logLik of a one-axis kernel_latent fit on K* (rho=0.5; 24+16 nodes)",
  "ext_extract_coevolution_modules": "numeric: compares module_1 singular value, squared share, sign-oriented row/column axis loadings and the standardised cross block R from the same fit as ext_extract_Gamma (rank-1 block, so module_2 is numerically zero and not compared)",
+ "ext_predict_missing_imputed": "numeric (imputed() half only): Gaussian one-axis fit with a site-level predictor x missing at 30/150 sites, x ~ N(mu_x, s_x^2); compares logLik, intercepts, slope bx, mux, sdx, sigma_eps and the conditional mode of x at every site (xhat.k) from imputed(rows='all') vs fit_gaussian_mi_fiml + imputed(). predict_missing() is NOT compared here: Julia needs a caller-supplied mask and supports only some routes, R reads the response NAs from the fit",
+ "ext_temporal": "numeric: AR1 temporal_indep and temporal_latent(d=1, unique=TRUE) on one 40-series x 12-occasion x 3-trait panel; compares logLik, trait means, AR1 phi, the implied temporal covariance Sigma_T (rotation free) and sigma_eps. forecast/profile/bootstrap/compare_temporal not compared",
+ "ext_isdm": "numeric: 3-source iSDM (gbif, lit Poisson-log; survey Bernoulli-cloglog), 4 traits x 80 cells, latent(d=1, unique=FALSE) with trait:env and trait:source reporting terms; compares logLik, the 16 fixed coefficients and Lambda Lambda' (rotation free). Both sides Laplace",
 })
 for rid, ft, rc, jc in feat:
     if rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")

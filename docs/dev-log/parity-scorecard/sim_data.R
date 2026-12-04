@@ -178,3 +178,38 @@ Ycr <- sapply(1:4, function(j) c(0.2, -0.1, 0.3, 0)[j] + Lcr[j] * zcr + rnorm(nc
 dcr <- data.frame(unit = 1:ncr); for (j in 1:4) dcr[[paste0("y", j)]] <- Ycr[, j]
 write.csv(dcr, file.path(outdir, "cross.csv"), row.names = FALSE)
 cat("wrote 4 Dec fixtures\n")
+
+## ---- 4 Dec fixtures, lane C (appended; earlier datasets are unchanged) ---------------------------------
+## mi: Gaussian one-axis fit with ONE site-level predictor x (slope b_x shared by all traits) modelled x ~ N(mu_x, s_x^2), 20% of x missing
+## (ext_predict_missing_imputed). y_s = a + b_x x_s 1 + Lambda z_s + eps.
+set.seed(404); nmi <- 150; pmi <- 5
+Lmi <- c(0.8, 0.6, -0.5, 0.4, 0.7); ami <- c(0.3, -0.2, 0.1, 0, 0.2); xmi <- 0.5 + 0.8 * rnorm(nmi); zmi <- rnorm(nmi)
+Ymi <- sapply(1:pmi, function(j) ami[j] + 0.9 * xmi + Lmi[j] * zmi + rnorm(nmi, 0, 0.4))
+xmi_obs <- xmi; xmi_obs[sample(nmi, 30)] <- NA
+dmi <- data.frame(unit = 1:nmi, x = xmi_obs); for (j in 1:pmi) dmi[[paste0("y", j)]] <- Ymi[, j]
+write.csv(dmi, file.path(outdir, "mi.csv"), row.names = FALSE, na = "NA")
+cat("wrote lane-C fixtures\n")
+## temporal: AR1 panel, 40 series x 12 occasions x 3 traits (ext_temporal). x_{s,t} = phi x_{s,t-1} + sqrt(1-phi^2) e_t, e_t ~ N(0, Lambda Lambda' + diag(Psi)),
+## y = b + x + N(0, sigma_eps^2). Wide csv (series, occasion, y1..y3); each side builds its own long form.
+set.seed(405); ns_t <- 40; nt_t <- 12; phi_t <- 0.6; Lt <- c(0.8, 0.5, -0.6); Pt <- c(0.3, 0.2, 0.25); bt <- c(0.2, -0.1, 0.3)
+St <- tcrossprod(Lt) + diag(Pt); Rt <- chol(St)
+rows_t <- lapply(seq_len(ns_t), function(s) {
+  X <- matrix(0, nt_t, 3); X[1, ] <- rnorm(3) %*% Rt
+  for (t in 2:nt_t) X[t, ] <- phi_t * X[t - 1, ] + sqrt(1 - phi_t^2) * (rnorm(3) %*% Rt)
+  Y <- sweep(X, 2, bt, "+") + matrix(rnorm(nt_t * 3, 0, 0.4), nt_t, 3)
+  data.frame(series = s, occasion = seq_len(nt_t), y1 = Y[, 1], y2 = Y[, 2], y3 = Y[, 3])
+})
+write.csv(do.call(rbind, rows_t), file.path(outdir, "temporal.csv"), row.names = FALSE)
+cat("wrote temporal fixture\n")
+## isdm: integrated SDM, 3 sources (gbif, lit = Poisson-log counts; survey = Bernoulli-cloglog detection) x 4 traits x 80 cells (ext_isdm).
+## eta = alpha_t + beta_t env + src_shift + lambda_t z_cell; count rows ~ Poisson(support exp(eta)), survey rows ~ Bernoulli(1 - exp(-support exp(eta))).
+## long csv, all numeric: cell, trait (1..4), src (1 gbif, 2 lit, 3 survey), support, env, value.
+set.seed(406); nis <- 80; pis <- 4
+env_i <- as.numeric(scale(runif(nis))); z_i <- rnorm(nis); al_i <- c(-0.2, 0.1, 0.3, -0.1); be_i <- c(0.4, -0.3, 0.2, 0.3); la_i <- c(0.7, 0.5, -0.6, 0.4)
+sh_i <- c(0, -0.4, 0.2); sup_i <- c(1.5, 1.2, 0.9)
+disd <- do.call(rbind, lapply(1:3, function(s) { d <- expand.grid(cell = 1:nis, trait = 1:pis)
+  eta <- al_i[d$trait] + be_i[d$trait] * env_i[d$cell] + sh_i[s] + la_i[d$trait] * z_i[d$cell]
+  d$src <- s; d$support <- sup_i[s]; d$env <- env_i[d$cell]
+  d$value <- if (s < 3) rpois(nrow(d), sup_i[s] * exp(eta)) else rbinom(nrow(d), 1, -expm1(-sup_i[s] * exp(eta))); d }))
+write.csv(disd, file.path(outdir, "isdm.csv"), row.names = FALSE)
+cat("wrote isdm fixture\n")
