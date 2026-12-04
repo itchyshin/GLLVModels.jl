@@ -254,6 +254,7 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
         X_lv_fit = Matrix{Float64}(X_lv)
+        _check_finite_X_lv(X_lv_fit)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
                 throw(ArgumentError(
