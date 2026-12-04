@@ -44,7 +44,7 @@ str_phylo_dep	gaussian	phylo_dep	fit	phylo_dep(0+trait|species,tree=tree)	fit_ke
 str_phylo_latent_poisson	poisson	phylo_latent non-Gaussian	fit	phylo_latent(...),family=poisson()	(no multi-trait non-Gaussian phylo-latent fitter exported)	
 str_animal_latent	gaussian	animal_latent (pedigree A)	fit	animal_latent(individual,d=1,pedigree=ped)	fit_kernel_latent_gllvm(Y,A,groups,1)	Julia fit_animal_latent_gllvm is a different (row-relatedness) model
 str_kernel_latent	gaussian	kernel_latent	fit	kernel_latent(individual,K=A,d=1)	fit_kernel_latent_gllvm(Y,K,groups,1)	
-str_twolevel_gaussian	gaussian	between + within tiers (unique at both)	fit	latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)	fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)	
+str_twolevel_gaussian	gaussian	between + within tiers (unique at both)	fit	latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)	fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)	model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; not identified apart from the within-tier unique variance) while Julia fit_twolevel_gaussian fixes it at 0; everything else agrees
 str_dep_unit_gaussian	gaussian	dep (unstructured) unit tier	not_run	dep(0+trait|unit)	(no model-matched Julia call)	NOT_RUN: fit_twolevel_gaussian fixes reduced-rank+diag at both tiers; fit_dep_gllvm has no replicated-data tier interface that matches R
 str_indep_unit_gaussian	gaussian	indep unit tier	not_run	indep(0+trait|unit)	(no model-matched Julia call)	NOT_RUN: same reason as str_dep_unit_gaussian
 str_latent_unique_unit_gaussian	gaussian	latent + unique (Psi)	not_run	latent(...,unique=TRUE)	fit_gaussian_gllvm(has_diag=true)	NOT_RUN: with one tier Julia documents that only the sum of tiers is identified; no matching call
@@ -56,7 +56,7 @@ ext_fitted	-	fitted	fit	fitted(fit)	fitted(fit)
 ext_predict	-	predict	fit	predict(fit,newdata)	predict(fit,...)	
 ext_residuals	-	residuals	fit	residuals(fit)	residuals(fit,Y)	
 ext_simulate	-	simulate	fit	simulate(fit,nsim)	simulate(fit,...)	
-ext_update	-	update	static_missing_jl	update(fit)	update(fit)	Julia update() is defined only for TemporalGaussianFit (no method for GllvmFit or the family fits); 4 Dec 2026
+ext_update	-	update	fit	update(fit)	update(fit)	no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row defined, same precedent as str_phylo_latent_poisson)
 ext_confint_wald	-	confint wald	fit	confint(fit,method='wald')	confint(fit,Y;method=:wald)	
 ext_confint_profile	-	confint profile	fit	confint(fit,method='profile')	confint(fit,Y;method=:profile)	
 ext_confint_bootstrap	-	parametric bootstrap CI	fit	confint(fit,method='bootstrap')	confint(...;method=:bootstrap)/bootstrap_ci	behaviour-only: both sides run without error; numeric output not compared

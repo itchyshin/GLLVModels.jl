@@ -50,7 +50,7 @@ fits = [
  ("str_phylo_latent_poisson","poisson","phylo_latent non-Gaussian","phylo_latent(...),family=poisson()","(no multi-trait non-Gaussian phylo-latent fitter exported)",""),
  ("str_animal_latent","gaussian","animal_latent (pedigree A)","animal_latent(individual,d=1,pedigree=ped)","fit_kernel_latent_gllvm(Y,A,groups,1)","Julia fit_animal_latent_gllvm is a different (row-relatedness) model"),
  ("str_kernel_latent","gaussian","kernel_latent","kernel_latent(individual,K=A,d=1)","fit_kernel_latent_gllvm(Y,K,groups,1)",""),
- ("str_twolevel_gaussian","gaussian","between + within tiers (unique at both)","latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)","fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)",""),
+ ("str_twolevel_gaussian","gaussian","between + within tiers (unique at both)","latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)","fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)","model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; not identified apart from the within-tier unique variance) while Julia fit_twolevel_gaussian fixes it at 0; everything else agrees"),
  ("str_dep_unit_gaussian","gaussian","dep (unstructured) unit tier","dep(0+trait|unit)","(no model-matched Julia call)","NOT_RUN: fit_twolevel_gaussian fixes reduced-rank+diag at both tiers; fit_dep_gllvm has no replicated-data tier interface that matches R"),
  ("str_indep_unit_gaussian","gaussian","indep unit tier","indep(0+trait|unit)","(no model-matched Julia call)","NOT_RUN: same reason as str_dep_unit_gaussian"),
  ("str_latent_unique_unit_gaussian","gaussian","latent + unique (Psi)","latent(...,unique=TRUE)","fit_gaussian_gllvm(has_diag=true)","NOT_RUN: with one tier Julia documents that only the sum of tiers is identified; no matching call"),
@@ -140,9 +140,9 @@ WHY = {
  "ext_extract_ordination_getLV": "",
 }
 for rid, ft, rc, jc in feat:
-    if rid == "ext_update": add(rid, "-", ft, "static_missing_jl", rc, jc, "Julia update() is defined only for TemporalGaussianFit (no method for GllvmFit or the family fits); 4 Dec 2026")
-    elif rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")
+    if rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")
     elif rid in RUN: add(rid, "-", ft, "fit", rc, jc, "")
+    elif rid == "ext_update": add(rid, "-", ft, "fit", rc, jc, "no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row defined, same precedent as str_phylo_latent_poisson)")
     elif rid in BEH: add(rid, "-", ft, "fit", rc, jc, "behaviour-only: both sides run without error; numeric output not compared")
     else: add(rid, "-", ft, "not_run", rc, jc, WHY.get(rid, NR))
 # ---- R features with no Julia equivalent ----
