@@ -140,7 +140,9 @@ WHY = {
  "ext_extract_ordination_getLV": "",
 }
 for rid, ft, rc, jc in feat:
-    if rid in RUN: add(rid, "-", ft, "fit", rc, jc, "")
+    if rid == "ext_update": add(rid, "-", ft, "static_missing_jl", rc, jc, "Julia update() is defined only for TemporalGaussianFit (no method for GllvmFit or the family fits); 4 Dec 2026")
+    elif rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")
+    elif rid in RUN: add(rid, "-", ft, "fit", rc, jc, "")
     elif rid in BEH: add(rid, "-", ft, "fit", rc, jc, "behaviour-only: both sides run without error; numeric output not compared")
     else: add(rid, "-", ft, "not_run", rc, jc, WHY.get(rid, NR))
 # ---- R features with no Julia equivalent ----

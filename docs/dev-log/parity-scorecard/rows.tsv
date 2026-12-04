@@ -56,12 +56,12 @@ ext_fitted	-	fitted	fit	fitted(fit)	fitted(fit)
 ext_predict	-	predict	fit	predict(fit,newdata)	predict(fit,...)	
 ext_residuals	-	residuals	fit	residuals(fit)	residuals(fit,Y)	
 ext_simulate	-	simulate	fit	simulate(fit,nsim)	simulate(fit,...)	
-ext_update	-	update	fit	update(fit)	update(fit)	behaviour-only: both sides run without error; numeric output not compared
+ext_update	-	update	static_missing_jl	update(fit)	update(fit)	Julia update() is defined only for TemporalGaussianFit (no method for GllvmFit or the family fits); 4 Dec 2026
 ext_confint_wald	-	confint wald	fit	confint(fit,method='wald')	confint(fit,Y;method=:wald)	
 ext_confint_profile	-	confint profile	fit	confint(fit,method='profile')	confint(fit,Y;method=:profile)	
 ext_confint_bootstrap	-	parametric bootstrap CI	fit	confint(fit,method='bootstrap')	confint(...;method=:bootstrap)/bootstrap_ci	behaviour-only: both sides run without error; numeric output not compared
 ext_bootstrap_Sigma	-	bootstrap_Sigma	fit	bootstrap_Sigma()	bootstrap_Sigma()	behaviour-only: both sides run without error; numeric output not compared
-ext_extract_Sigma	-	extract_Sigma	fit	extract_Sigma()	extract_Sigma()	
+ext_extract_Sigma	-	extract_Sigma	fit	extract_Sigma()	extract_Sigma()	Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)
 ext_extract_Sigma_table	-	extract_Sigma_table	fit	extract_Sigma_table()	extract_Sigma_table()	behaviour-only: both sides run without error; numeric output not compared
 ext_extract_communality	-	extract_communality	fit	extract_communality()	extract_communality()/communality()	
 ext_extract_correlations	-	extract_correlations	fit	extract_correlations()	extract_correlations()	
