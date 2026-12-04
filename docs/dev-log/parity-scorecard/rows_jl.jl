@@ -498,3 +498,63 @@ JROW["ext_confint_inspect"] = function (DATADIR)
     end
     o
 end
+
+## numeric drivers (4 Dec, claude-lead2-1204)
+JROW["ext_extract_phylo_signal"] = function (DATADIR)
+    W = rdata(DATADIR, "phylo"); Y = Ymat(W); sp = ["sp$(Int(u))" for u in W["unit"]]; nwk = strip(read(joinpath(DATADIR, "phylo.nwk"), String))
+    f = fit_phylo_latent_gllvm(Y, sp; d = 1, tree = nwk, unique = true); x = extract_phylo_signal(f)
+    o = Dict{String, Any}(".rule" => "exact")
+    for k in eachindex(x.H2); o["H2.$k"] = x.H2[k]; o["C2non.$k"] = x.C2_non[k]; o["Psi.$k"] = x.Psi[k]; o["Veta.$k"] = x.V_eta[k]; end
+    o
+end
+function cross_mats_j(DATADIR)
+    rm_(f) = (ls = readlines(joinpath(DATADIR, f))[2:end]; permutedims(reduce(hcat, [parse.(Float64, split(l, ',')) for l in ls])))
+    (AH = rm_("cross_AH.csv"), AP = rm_("cross_AP.csv"), W = rm_("cross_W.csv"))
+end
+JROW["ext_make_cross_kernel"] = function (DATADIR)
+    m = cross_mats_j(DATADIR); o = Dict{String, Any}(".rule" => "exact")
+    smat!(o, make_cross_kernel(m.AH, m.AP, m.W; rho = 0.5), "K")
+    smat!(o, make_cross_kernel(m.AH, m.AP, m.W; rho = -0.3), "Kn")
+    o
+end
+JROW["ext_extract_lv_effects"] = function (DATADIR)
+    W = rdata(DATADIR, "lvx"); Y = Ymat(W); Xlv = reshape(W["x1"], :, 1)
+    f = fit_gaussian_gllvm(Y; K = 1, X_lv = Xlv)   # zero-mean Gaussian X_lv fit (data are centred); fit_gllvm would add trait intercepts, which confint_lv_effects refuses
+    ci = confint_lv_effects(f, Y, Xlv); B = extract_lv_effects(f; type = :trait_effect)
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for t in 1:size(B, 1); o["B_lv.$t"] = B[t, 1]; o["se.B_lv.$t"] = ci.se[t]; end
+    o
+end
+conf_fit_j(DATADIR) = (W = rdata(DATADIR, "conf"); Y = Ymat(W); M = fill(NaN, 5, 1); M[5, 1] = 0.0; (fit_gaussian_gllvm(Y; K = 1, lambda_constraint = M), Y))
+JROW["ext_loading_ci"] = function (DATADIR)
+    f, Y = conf_fit_j(DATADIR); ci = loading_ci(f, Y; level = :unit, method = :wald)
+    s = ci[1].estimate < 0 ? -1.0 : 1.0
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for (k, r) in enumerate(ci)
+        o["lc.est.$k"] = s * r.estimate; o["lc.se.$k"] = r.se
+        o["lc.lo.$k"] = s > 0 ? r.lower : -r.upper; o["lc.hi.$k"] = s > 0 ? r.upper : -r.lower
+    end
+    o
+end
+JROW["ext_loading_profile"] = function (DATADIR)
+    f, Y = conf_fit_j(DATADIR)
+    pf = loading_profile(f; entries = reshape([2, 1], 1, 2), n_grid = 7, grid_extent = 3.0, y = Y)   # Julia grid_extent is the half-width in SEs; R's 6 is the total width
+    est = pf.table[1].estimate; s = est < 0 ? -1.0 : 1.0
+    ord = sortperm([s * r.profile_value for r in pf.table])
+    o = Dict{String, Any}("est.2" => s * est, ".rule" => "exact")
+    for (k, i) in enumerate(ord); o["pv.$k"] = s * pf.table[i].profile_value; o["dd.$k"] = pf.table[i].delta_deviance; end
+    o
+end
+JROW["ext_compare_Sigma_table"] = function (DATADIR)
+    f1, _ = gbase_j(DATADIR; id = "gauss"); f2, _ = gbase_j(DATADIR; id = "gauss_x")
+    c = compare_fits_Sigma_table(f1, f2)
+    Dict{String, Any}("frobenius" => c.frobenius_norm, "max_abs" => c.max_abs_diff, ".rule" => "exact")
+end
+JROW["ext_profile_cross_rho"] = function (DATADIR)
+    m = cross_mats_j(DATADIR); W = rdata(DATADIR, "cross"); Y = Ymat(W); n = size(Y, 2)
+    refit = (K, rho) -> fit_kernel_latent_gllvm(Y, Matrix(K) + 1e-8I, collect(1:n), 1; name = :g)
+    pr = profile_cross_rho(m.AH, m.AP, m.W, refit; rho_grid = [-0.6, -0.3, 0.0, 0.3, 0.6])
+    o = Dict{String, Any}("best_rho" => pr.best_rho, ".rule" => "exact")
+    for k in eachindex(pr.table.rho); o["pll.$k"] = pr.table.logLik[k]; o["pdd.$k"] = pr.table.delta_deviance[k]; end
+    o
+end

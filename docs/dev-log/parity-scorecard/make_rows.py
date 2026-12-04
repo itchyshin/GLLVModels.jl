@@ -119,18 +119,18 @@ feat = [
 BEH = ['ext_coef_tidy', 'ext_update', 'ext_confint_bootstrap', 'ext_bootstrap_Sigma', 'ext_extract_Sigma_table', 'ext_extract_residual_cov_cor', 'ext_extract_proportions', 'ext_extract_latent_scores', 'ext_ordination_uncertainty', 'ext_extract_loadings', 'ext_getREsd', 'ext_extract_rotated_loadings_table', 'ext_loading_ci', 'ext_flag_unreliable_loadings', 'ext_profile_targets_tmbprofile', 'ext_diagnostics', 'ext_predictive_check', 'ext_confint_inspect', 'ext_ordiplot', 'ext_select_lv', 'ext_simulate_unit_trait', 'ext_extract_cutpoints', 'ext_extract_phylo_signal']
 RUN = ['ext_logLik_AIC_BIC', 'ext_vcov', 'ext_standard_errors', 'ext_fitted', 'ext_predict', 'ext_residuals', 'ext_simulate', 'ext_confint_wald', 'ext_confint_profile', 'ext_extract_Sigma', 'ext_extract_correlations', 'ext_extract_communality', 'ext_extract_ordination_getLV', 'ext_anova_lrt']
 WHY = {
- "ext_extract_cross_correlations": "needs a two-source cross-lineage fit (make_cross_kernel); not simulated in this window",
+ "ext_extract_cross_correlations": "NOT COMPARABLE: R extract_cross_correlations() needs a multinomial trait and returns a multiple-R of the nominal block against each partner trait; Julia has no multinomial family and returns a positional submatrix of the correlation matrix. Different estimands; needs a comparison rule (see DECISIONS.md)",
  "ext_extract_lv_effects": "needs a fit with latent-variable predictors (X_lv); not simulated",
  "ext_extract_Omega": "needs a multi-source (phylo+unit) fit; not simulated",
  "ext_extract_Gamma": "needs a coevolution / two-kernel fit; not simulated",
  "ext_extract_coevolution_modules": "needs a coevolution fit; not simulated",
  "ext_predict_cross_covariance": "needs a coevolution fit; not simulated",
  "ext_loading_profile": "profile loading intervals need a confirmatory-lambda fit; not set up",
- "ext_slope_sd_ci": "needs a random-slope fit; not simulated",
+ "ext_slope_sd_ci": "NOT COMPARABLE: R slope_sd_ci() summarises per-trait random-slope SDs (diag_B_slope: one intercept and one slope SD per trait); Julia slope_sd_ci() is defined for GaussianRandomSlopeFit, whose group effect b_g ~ N(0, Sigma_b) is shared by all traits. Different models, so no common fit exists; needs a comparison rule (see DECISIONS.md)",
  "ext_profile_phylo_signal": "needs a phylogenetic fit with unique variance; not run (extract_phylo_signal is covered by ext_extract_phylo_signal)",
  "ext_profile_cross_rho": "needs a cross-lineage kernel fit; not simulated",
  "ext_compare_Sigma_table": "needs two comparable fits (dep vs two-psi); not set up",
- "ext_diagnose_kernel_separability": "needs a kernel fit with two sources; not simulated",
+ "ext_diagnose_kernel_separability": "NOT COMPARABLE: R takes two or more fixed kernel matrices and returns a Frobenius-style similarity; Julia takes a fit and returns the smallest principal angle between the B-tier and W-tier loading spaces (and says it is not identified for GllvmFit). Different estimands; needs a comparison rule (see DECISIONS.md)",
  "ext_make_cross_kernel": "pure helper that needs two trees/matrices; not set up",
  "ext_predict_missing_imputed": "needs a modelled-missing-predictor fit (impute_model); not simulated",
  "ext_temporal": "needs longitudinal data and temporal_* terms; fit_temporal_gllvm takes a different long-data interface, not wired",
@@ -153,6 +153,16 @@ NUM_NOTES = {
  "ext_extract_cutpoints": "numeric: compares free ordinal-probit cutpoints cp.t.k (t=1..5, k=2..3) from extract_cutpoints()",
  "ext_confint_inspect": "numeric: compares Wald and profile bounds (wl/wu/pl/pu.b.t1..5) and disagreement flags (disagree.b.t1..5) from confint_inspect()",
 }
+
+NUM_NOTES.update({
+ "ext_extract_phylo_signal": "numeric: compares H2, C2_non, Psi and V_eta per trait from extract_phylo_signal() on a phylo_latent(d=1, unique=TRUE) fit (H2=1 by construction there; V_eta is the informative quantity)",
+ "ext_make_cross_kernel": "numeric: compares every upper-triangle entry of K* = make_cross_kernel(A_H, A_P, W, rho) at rho=0.5 (K.i.j) and rho=-0.3 (Kn.i.j) on a 24+16 node fixture",
+ "ext_extract_lv_effects": "numeric: compares trait-scale B_lv = Lambda alpha' (B_lv.t) and its Wald SE from extract_lv_effects(type=trait_effect) on a centred X_lv fit (Julia fit_gaussian_gllvm(X_lv=), zero mean; R latent(lv = ~ x1))",
+ "ext_loading_ci": "numeric: compares Wald loading estimates, SEs and bounds (lc.est/se/lo/hi.t) of a confirmatory one-axis fit with trait 5 pinned to 0; signs oriented so trait 1 is positive (centred data: Julia confirmatory fits are zero-mean)",
+ "ext_loading_profile": "numeric: compares the 7-point profile grid (pv.k) and delta_deviance (dd.k) for the trait-2 loading of the confirmatory fit; Julia grid_extent=3 (half-width in SEs) matches R grid_extent=6 (total width)",
+ "ext_compare_Sigma_table": "numeric: Frobenius norm and max abs difference between the implied covariance of two Gaussian fits (R compare_Sigma_table(fit1, truth = Sigma(fit2), entries='all') vs Julia compare_fits_Sigma_table(fit1, fit2); Julia's compare_Sigma_table is a deprecated alias with the two-fit signature; R side adds sigma_eps^2 to the diagonal of both Sigma tables because R's unique=FALSE Sigma excludes the observation residual that Julia's sigma_y_site includes). compare_dep_vs_two_psi / compare_indep_vs_two_psi / compare_loadings are NOT covered (compare_loadings returns different summaries in R and Julia)",
+ "ext_profile_cross_rho": "numeric: compares logLik (pll.k), delta_deviance (pdd.k) and best_rho of a 5-point rho sweep refitting a one-axis kernel_latent model on K* (24+16 nodes)",
+})
 for rid, ft, rc, jc in feat:
     if rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")
     elif rid in RUN: add(rid, "-", ft, "fit", rc, jc, "")

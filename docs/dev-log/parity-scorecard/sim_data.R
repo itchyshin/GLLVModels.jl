@@ -150,3 +150,31 @@ Yan <- sapply(1:p, function(j) b[j] + Lam[j] * za + rnorm(na, 0, 0.3))
 dan <- data.frame(unit = 1:na, animal = 1:na); for (j in 1:p) dan[[paste0("y", j)]] <- Yan[, j]
 write.csv(dan, file.path(outdir, "animal.csv"), row.names = FALSE)
 cat("wrote structured datasets\n")
+
+## ---- 4 Dec fixtures for numeric ext_* rows (appended; earlier datasets are unchanged) -------------------
+## lvx: Gaussian latent fit whose latent score has a predictor, u_s = z_s + alpha * x1_s (ext_extract_lv_effects)
+set.seed(401); nlv <- 200; plv <- 5
+Lv <- c(0.9, 0.7, -0.5, 0.6, 0.4); xlv <- rnorm(nlv); zlv <- rnorm(nlv) + 0.8 * xlv
+Ylv <- sapply(1:plv, function(j) c(-0.2, 0.1, 0.3, 0, 0.2)[j] + Lv[j] * zlv + rnorm(nlv, 0, 0.5))
+Ylv <- scale(Ylv, scale = FALSE); xlv <- xlv - mean(xlv)   # centred: the Julia X_lv / confirmatory fits are zero-mean (no intercept), R estimates intercepts
+dlv <- data.frame(unit = 1:nlv, x1 = xlv); for (j in 1:plv) dlv[[paste0("y", j)]] <- Ylv[, j]
+write.csv(dlv, file.path(outdir, "lvx.csv"), row.names = FALSE)
+## conf: Gaussian one-axis fit with trait 5 truly unrelated to the axis (confirmatory loading rows)
+set.seed(402); ncf <- 200; Lcf <- c(0.9, 0.7, 0.5, 0.6, 0); zcf <- rnorm(ncf)
+Ycf <- sapply(1:5, function(j) c(0.1, -0.1, 0.2, 0, 0.3)[j] + Lcf[j] * zcf + rnorm(ncf, 0, 0.4))
+Ycf <- scale(Ycf, scale = FALSE)   # centred (see lvx)
+dcf <- data.frame(unit = 1:ncf); for (j in 1:5) dcf[[paste0("y", j)]] <- Ycf[, j]
+write.csv(dcf, file.path(outdir, "conf.csv"), row.names = FALSE)
+## cross: host and partner lineages (24 + 16 nodes) with a bipartite association matrix W (ext_make_cross_kernel, ext_profile_cross_rho)
+set.seed(403); nH <- 24; nP <- 16
+trH <- rcoal(nH, tip.label = paste0("h", 1:nH)); trP <- rcoal(nP, tip.label = paste0("q", 1:nP))
+AH <- cov2cor(vcv(trH)[paste0("h", 1:nH), paste0("h", 1:nH)]); AP <- cov2cor(vcv(trP)[paste0("q", 1:nP), paste0("q", 1:nP)])
+Wc <- matrix(rbinom(nH * nP, 1, 0.25), nH, nP); Wc[cbind(1:nH, ((0:(nH - 1)) %% nP) + 1)] <- 1
+write.csv(AH, file.path(outdir, "cross_AH.csv"), row.names = FALSE); write.csv(AP, file.path(outdir, "cross_AP.csv"), row.names = FALSE)
+write.csv(Wc, file.path(outdir, "cross_W.csv"), row.names = FALSE)
+Kc <- gllvmTMB::make_cross_kernel(AH, AP, Wc, rho = 0.5)
+ncr <- nH + nP; zcr <- as.vector(t(chol(Kc + 1e-8 * diag(ncr))) %*% rnorm(ncr)); Lcr <- c(0.9, -0.6, 0.7, 0.5)
+Ycr <- sapply(1:4, function(j) c(0.2, -0.1, 0.3, 0)[j] + Lcr[j] * zcr + rnorm(ncr, 0, 0.3))
+dcr <- data.frame(unit = 1:ncr); for (j in 1:4) dcr[[paste0("y", j)]] <- Ycr[, j]
+write.csv(dcr, file.path(outdir, "cross.csv"), row.names = FALSE)
+cat("wrote 4 Dec fixtures\n")

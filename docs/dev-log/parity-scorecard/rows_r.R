@@ -361,3 +361,72 @@ ROW[["ext_confint_inspect"]] <- function(DATADIR) {
   }
   o$.rule <- "exact"; o
 }
+
+## numeric drivers (4 Dec, claude-lead2-1204)
+sgn_fix <- function(v) if (v[1] < 0) -1 else 1   # one-axis loadings are sign-ambiguous: orient so trait 1 is positive on both sides
+ROW[["ext_extract_phylo_signal"]] <- function(DATADIR) {
+  L <- phylo_long(DATADIR)
+  fit <- gllvmTMB(value ~ 0 + trait + phylo_latent(species, d = 1, tree = L$tree, unique = TRUE), data = L$df, trait = "trait", unit = "species", cluster = "species")
+  x <- extract_phylo_signal(fit); o <- list()
+  for (k in seq_len(nrow(x))) { o[[sprintf("H2.%d", k)]] <- x$H2[k]; o[[sprintf("C2non.%d", k)]] <- x$C2_non[k]; o[[sprintf("Psi.%d", k)]] <- x$Psi[k]; o[[sprintf("Veta.%d", k)]] <- x$V_eta[k] }
+  o$.rule <- "exact"; o
+}
+cross_mats <- function(DATADIR) {
+  rm_ <- function(f) as.matrix(read.csv(file.path(DATADIR, f), check.names = FALSE))
+  AH <- rm_("cross_AH.csv"); AP <- rm_("cross_AP.csv"); W <- unname(rm_("cross_W.csv"))
+  rownames(AH) <- colnames(AH); rownames(AP) <- colnames(AP); dimnames(W) <- list(rownames(AH), rownames(AP))
+  list(AH = AH, AP = AP, W = W)
+}
+ROW[["ext_make_cross_kernel"]] <- function(DATADIR) {
+  AH <- cross_mats(DATADIR)$AH; AP <- cross_mats(DATADIR)$AP; W <- cross_mats(DATADIR)$W
+  c(Smat(make_cross_kernel(AH, AP, W, rho = 0.5), "K"), Smat(make_cross_kernel(AH, AP, W, rho = -0.3), "Kn"), list(.rule = "exact"))
+}
+ROW[["ext_extract_lv_effects"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "lvx"); df <- longify(W, "x1")
+  fit <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE, lv = ~ x1), data = df, unit = "site", trait = "trait", control = gllvmTMBcontrol(n_init = 1L))
+  ef <- extract_lv_effects(fit, type = "trait_effect"); o <- list(ll = as.numeric(logLik(fit)))
+  for (k in seq_len(nrow(ef))) { o[[sprintf("B_lv.%d", k)]] <- ef$estimate[k]; o[[sprintf("se.B_lv.%d", k)]] <- ef$std.error[k] }
+  o$.rule <- "exact"; o
+}
+conf_fit <- function(DATADIR) {
+  W <- rd(DATADIR, "conf"); df <- longify(W, character(0))
+  gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE), data = df, unit = "site", trait = "trait",
+           lambda_constraint = list(unit = matrix(c(NA, NA, NA, NA, 0), ncol = 1)), control = gllvmTMBcontrol(n_init = 1L))
+}
+ROW[["ext_loading_ci"]] <- function(DATADIR) {
+  f <- conf_fit(DATADIR); ci <- loading_ci(f, level = "unit", method = "wald")
+  s <- sgn_fix(ci$estimate); lo <- if (s > 0) ci$lower else -ci$upper; hi <- if (s > 0) ci$upper else -ci$lower
+  o <- list(ll = as.numeric(logLik(f)))
+  for (k in seq_len(nrow(ci))) { o[[sprintf("lc.est.%d", k)]] <- s * ci$estimate[k]; o[[sprintf("lc.se.%d", k)]] <- ci$se[k]; o[[sprintf("lc.lo.%d", k)]] <- lo[k]; o[[sprintf("lc.hi.%d", k)]] <- hi[k] }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_loading_profile"]] <- function(DATADIR) {
+  f <- conf_fit(DATADIR); pf <- loading_profile(f, level = "unit", entries = cbind(2, 1), n_grid = 7)
+  est <- pf$estimate[1]; s <- if (est < 0) -1 else 1; ord <- order(s * pf$profile_value)
+  o <- list(est.2 = s * est)
+  for (k in seq_along(ord)) { o[[sprintf("pv.%d", k)]] <- s * pf$profile_value[ord[k]]; o[[sprintf("dd.%d", k)]] <- pf$delta_deviance[ord[k]] }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_compare_Sigma_table"]] <- function(DATADIR) {
+  # Julia compare_fits_Sigma_table compares the implied Sigma_y = Lambda Lambda' + sigma_eps^2 I of two fits; R's extract_Sigma(part = "total")
+  # for this unique = FALSE fit is Lambda Lambda' without the observation residual, so add sigma_eps^2 on the diagonal of both sides (x may be a Sigma table data frame).
+  f1 <- gbase(DATADIR, "gauss"); f2 <- gbase(DATADIR, "gauss_x")
+  tb <- extract_Sigma_table(f1, level = "unit", part = "total", measure = "covariance", entries = "all")
+  tb$estimate <- tb$estimate + ifelse(as.character(tb$trait_i) == as.character(tb$trait_j), f1$report$sigma_eps^2, 0)
+  S2 <- extract_Sigma(f2, level = "unit", part = "total")$Sigma
+  truth <- S2 + diag(f2$report$sigma_eps^2, nrow(S2))
+  cmp <- compare_Sigma_table(tb, truth, measure = "covariance", entries = "all")
+  list(frobenius = sqrt(sum(cmp$error^2)), max_abs = max(cmp$abs_error), .rule = "exact")
+}
+ROW[["ext_profile_cross_rho"]] <- function(DATADIR) {
+  AH <- cross_mats(DATADIR)$AH; AP <- cross_mats(DATADIR)$AP; W <- cross_mats(DATADIR)$W
+  Wd <- rd(DATADIR, "cross"); df <- longify(Wd, character(0)); df$node <- df$site
+  refit <- function(K, rho, ...) {
+    rownames(K) <- colnames(K) <- levels(df$node)
+    gllvmTMB(value ~ 0 + trait + kernel_latent(node, K = K, d = 1, name = "g", unique = FALSE), data = df, trait = "trait", unit = "node", cluster = "node")
+  }
+  pr <- profile_cross_rho(AH, AP, W, rho = c(-0.6, -0.3, 0, 0.3, 0.6), refit = refit)
+  o <- list()
+  for (k in seq_len(nrow(pr))) { o[[sprintf("pll.%d", k)]] <- pr$logLik[k]; o[[sprintf("pdd.%d", k)]] <- pr$delta_deviance[k] }
+  o$best_rho <- attr(pr, "best_rho"); o$.rule <- "exact"; o
+}
