@@ -96,12 +96,12 @@ end
 JROW["fam_ordinal_probit"] = function (DATADIR)
     W = rdata(DATADIR, "ord_probit"); Y = ints(Ymat(W))
     f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = ProbitLink())
-    o = std_out(f, Y; se = true); o["#txt.tau"] = string(f.τ); o[".rule"] = "Laplace"; o
+    o = std_out(f, Y; se = true); o["#txt.tau"] = string(f.τ); merge!(o, vecd("cut", vec(permutedims(f.τ[:, 2:end])))); o[".rule"] = "Laplace"; o
 end
 JROW["fam_ordinal_logit"] = function (DATADIR)
     W = rdata(DATADIR, "ord_logit"); Y = ints(Ymat(W))
     f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = LogitLink())
-    o = std_out(f, Y; se = true); o["#txt.tau"] = string(f.τ); o[".rule"] = "Laplace"; o
+    o = std_out(f, Y; se = true); o["#txt.tau"] = string(f.τ); merge!(o, vecd("cut", vec(permutedims(f.τ[:, 2:end])))); o[".rule"] = "Laplace"; o
 end
 JROW["fam_betabinomial"] = fitrow("betabin"; fam = BetaBinom(), K = 1, N = (W, Y) -> fill(10, size(Y)...), disp = f -> vecd("phi", f.φ))
 JROW["fam_truncated_poisson"] = fitrow("trpois"; fam = TruncatedPoisson(), K = 1)
@@ -198,6 +198,7 @@ function gen_extract(f; level = nothing)
         S isa NamedTuple && (S = S.Sigma)
         smat!(o, S)
     catch e; o["#txt.sigma_err"] = first(sprint(showerror, e), 150); end
+    hasproperty(f, :sigma_eps) && f.sigma_eps isa Real && (o["d.sigma_eps"] = f.sigma_eps)
     o["#txt.fields"] = string(fieldnames(typeof(f)))
     hasproperty(f, :converged) && (o["conv"] = f.converged ? 1.0 : 0.0)
     o
@@ -212,7 +213,7 @@ function phy_jrow(id; unique = false, mode = :latent)
         else
             error("mode not implemented")
         end
-        o = gen_extract(f; level = :phy); o[".rule"] = "exact"; o
+        o = gen_extract(f; level = :phy); o["d.sigma_eps"] = sqrt(f.residual_variance[1]); o[".rule"] = "exact"; o
     end
 end
 JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
@@ -231,6 +232,7 @@ JROW["str_twolevel_gaussian"] = function (DATADIR)
     W = rdata(DATADIR, "gauss_rep"); Y = Ymat(W); ind = Int.(W["unit"])
     f = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)
     o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0)
+    for j in 1:size(Y, 1); o["b.t$j"] = mean(Y[j, :]); end   # fit_twolevel_gaussian centres on the trait means (no beta field)
     smat!(o, f.Σ_B, "SB"); smat!(o, f.Σ_W, "SW")
     o[".rule"] = "exact"; o
 end
@@ -276,7 +278,7 @@ end
 JROW["ext_confint_wald"] = DATADIR -> (f_Y = base_j(DATADIR); ci_pick(confint(f_Y[1], Float64.(f_Y[2]); method = :wald), Dict{String, Any}()))
 JROW["ext_confint_profile"] = DATADIR -> (f_Y = base_j(DATADIR); ci_pick(confint(f_Y[1], Float64.(f_Y[2]); method = :profile, parm = "beta[1]"), Dict{String, Any}()))
 JROW["ext_extract_Sigma"] = function (DATADIR)
-    f, Y = base_j(DATADIR); S = extract_Sigma(f).Sigma; smat!(Dict{String, Any}(), S)
+    f, Y = base_j(DATADIR); S = sigma_y_site(f, Y); smat!(Dict{String, Any}(), S)   # PoissonFit has no extract_Sigma method; sigma_y_site = Lambda Lambda' + diag(link residual)
 end
 JROW["ext_extract_correlations"] = function (DATADIR)
     f, Y = base_j(DATADIR); C = correlation(f, Y); C = C isa NamedTuple ? first(values(C)) : C; smat!(Dict{String, Any}(), C, "R")
@@ -318,12 +320,21 @@ JROW["ext_extract_Sigma_table"] = behj(extract_Sigma_table)
 JROW["ext_extract_residual_cov_cor"] = function (DATADIR); f, Y = gbase_j(DATADIR); callany(extract_residual_cov, f, Y); callany(extract_residual_cor, f, Y); Dict{String, Any}("beh.ok" => 1.0); end
 JROW["ext_extract_proportions"] = behj(extract_proportions)
 JROW["ext_extract_latent_scores"] = behj(extract_latent_scores)
-JROW["ext_ordination_uncertainty"] = behj(ordination_uncertainty; n_boot = 20)
+JROW["ext_ordination_uncertainty"] = function (DATADIR)   # Julia method is defined for Poisson/NB/Beta/Gamma/Exponential/Binomial fits, not GllvmFit
+    f, Y = base_j(DATADIR); r = ordination_uncertainty(f, Y; n_boot = 20, rng = MersenneTwister(1))
+    Dict{String, Any}("beh.ok" => 1.0, "x.class" => string(typeof(r)), ".note" => "run on the Poisson base fit: Julia ordination_uncertainty has no Gaussian (GllvmFit) method")
+end
 JROW["ext_extract_loadings"] = behj(extract_loadings)
 JROW["ext_getREsd"] = behj(getREsd)
 JROW["ext_extract_rotated_loadings_table"] = behj(extract_rotated_loadings_table)
 JROW["ext_loading_ci"] = behj(loading_ci)
-JROW["ext_flag_unreliable_loadings"] = behj(flag_unreliable_loadings)
+JROW["ext_flag_unreliable_loadings"] = function (DATADIR)   # needs a confirmatory fit (like R, refuses an unpinned Lambda)
+    W = rdata(DATADIR, "gauss"); Y = Ymat(W); Yc = Y .- mean(Y, dims = 2)
+    M = fill(NaN, size(Y, 1), 1); M[1, 1] = 1.0
+    f = fit_gaussian_gllvm(Yc; K = 1, lambda_constraint = M)
+    r = flag_unreliable_loadings(f, Yc)
+    Dict{String, Any}("beh.ok" => 1.0, "x.class" => string(typeof(r)))
+end
 JROW["ext_profile_targets_tmbprofile"] = behj(profile_targets)
 JROW["ext_diagnostics"] = function (DATADIR); f, Y = gbase_j(DATADIR); callany(gllvmTMB_diagnose, f, Y); callany(check_gllvmTMB, f, Y); callany(sanity_multi, f, Y); Dict{String, Any}("beh.ok" => 1.0); end
 JROW["ext_predictive_check"] = behj(predictive_check)

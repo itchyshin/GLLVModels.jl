@@ -34,7 +34,8 @@ std_out <- function(fit, p, sigma = TRUE) {
   o
 }
 fitrow <- function(id, fam, K = 1, rhs = "", xcols = c("x1", "x2", "N", "g"), weights_fn = NULL,
-                   disp = NULL, rule = "Laplace", data_fix = NULL, extra_args = list(), lhs = "value") {
+                   disp = NULL, rule = "Laplace", data_fix = NULL, extra_args = list(), lhs = "value",
+                   ctl = gllvmTMBcontrol(n_init = 1L)) {
   force(id); force(fam); force(K)
   function(DATADIR) {
     W <- rd(DATADIR, id); if (!is.null(data_fix)) W <- data_fix(W)
@@ -43,7 +44,7 @@ fitrow <- function(id, fam, K = 1, rhs = "", xcols = c("x1", "x2", "N", "g"), we
     wt <- if (!is.null(weights_fn)) weights_fn(df, W) else NULL
     f <- paste0(lhs, " ~ 0 + trait", rhs, " + latent(0 + trait | site, d = ", K, ", unique = FALSE)")
     args <- c(list(formula = as.formula(f), data = df, unit = "site", trait = "trait", family = fam,
-                   control = gllvmTMBcontrol(n_init = 1L)), if (!is.null(wt)) list(weights = wt), extra_args)
+                   control = ctl), if (!is.null(wt)) list(weights = wt), extra_args)
     fit <- do.call(gllvmTMB, args)
     o <- std_out(fit, p)
     if (!is.null(disp)) o <- c(o, disp(fit))
@@ -77,7 +78,10 @@ ROW[["fam_student_fixed_df"]] <- fitrow("student", student(df = 4), 1, disp = fu
 ROW[["fam_student_est_df"]] <- fitrow("student", student(), 1, disp = function(f) c(rep_(f$report$sigma_student, "d.sigma"), rep_(f$report$df_student, "d.df")))
 ROW[["fam_tweedie"]] <- fitrow("tweedie", tweedie(p = 1.5), 1, disp = function(f) rep_(f$report$phi_tweedie, "d.phi"))   # power pinned (logit_p_tweedie mapped out)
 ROW[["fam_ordinal_probit"]] <- fitrow("ord_probit", ordinal_probit(), 1, disp = function(f) rep_(f$report$ordinal_cutpoints, "d.cut"))
-ROW[["fam_ordinal_logit"]] <- fitrow("ord_logit", ordinal_logit(), 1, disp = function(f) rep_(f$report$ordinal_cutpoints, "d.cut"))
+# nlminb default rel.tol stops ~1.5e-8 short of the optimum on this flat ordinal-logit likelihood (S.1.2 off by 1.5e-4 relative);
+# convergence setting only (R now reaches the same optimum as Julia at g_tol 1e-9); the comparison tolerance is untouched.
+ROW[["fam_ordinal_logit"]] <- fitrow("ord_logit", ordinal_logit(), 1, disp = function(f) rep_(f$report$ordinal_cutpoints, "d.cut"),
+  ctl = gllvmTMBcontrol(n_init = 1L, optArgs = list(control = list(rel.tol = 1e-14, eval.max = 2000, iter.max = 2000))))
 ROW[["fam_betabinomial"]] <- fitrow("betabin", betabinomial(), 1, weights_fn = function(df, W) df$N, disp = function(f) rep_(f$report$phi_betabinom, "d.phi"))
 ROW[["fam_truncated_poisson"]] <- fitrow("trpois", truncated_poisson(), 1)
 ROW[["fam_truncated_nbinom2"]] <- fitrow("trnb2", truncated_nbinom2(), 1, disp = function(f) rep_(f$report$phi_truncnb2, "d.phi"))

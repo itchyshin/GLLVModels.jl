@@ -1,21 +1,21 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 44 (32.4% of all rows; 80.0% among the 55 PASS+FAIL rows). EXISTS_ONLY rows (20) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 136 rows; PASS = 53 (39.0% of all rows; 94.6% among the 56 PASS+FAIL rows). EXISTS_ONLY rows (22) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 44 |
+| PASS | 53 |
+| EXISTS_ONLY | 22 |
 | NOT_RUN | 21 |
-| EXISTS_ONLY | 20 |
 | MISSING_IN_JULIA | 17 |
 | MISSING_IN_R | 16 |
-| FAIL | 11 |
-| HARNESS_ERROR | 4 |
+| FAIL | 3 |
 | ERROR_R | 1 |
 | KNOWN_GAP | 1 |
 | REFUSED_BOTH | 1 |
+| HARNESS_ERROR | 1 |
 
 ## Method
 
@@ -38,12 +38,12 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | 2 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
 | 3 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
 | 4 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
-| 5 | `str_phylo_dep` (phylo_dep) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 1.36e-05 | Julia kernel_dep on the phylogenetic vcv; fit_phylo_dep_gllvm is a row-relatedness model |
-| 6 | `str_phylo_indep` (phylo_indep) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.12e-06 | Julia kernel_indep on the phylogenetic vcv |
-| 7 | `str_phylo_latent_d1` (phylo_latent d=1 (tree)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 3.64e-06 |  |
-| 8 | `str_phylo_latent_unique` (phylo_latent d=1 unique=TRUE) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 2.07e-05 |  |
-| 9 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['b.t1', 'b.t2', 'b.t3', 'b.t4'];J-only=[]) | 6.41e-06 |  |
-| 10 | `fam_ordinal_logit` (per-trait cutpoints) | FAIL | Sigma:S.1.2 | 0.000152 |  |
+| 5 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 |  |
+| 6 | `ext_update` (update) | HARNESS_ERROR |  |  | Julia call raised an error from a wrong call shape in the driver (triage the call; not a stated refusal): Meth |
+| 7 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | aliases |
+| 8 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | Julia Multinomial has no latent variables |
+| 9 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
+| 10 | `miss_confirmatory_lambda` (confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint) | MISSING_IN_JULIA |  |  | Julia has loading_profile confirmatory internals only |
 
 ## KNOWN_GAP rows
 
