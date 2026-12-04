@@ -558,3 +558,19 @@ JROW["ext_profile_cross_rho"] = function (DATADIR)
     for k in eachindex(pr.table.rho); o["pll.$k"] = pr.table.logLik[k]; o["pdd.$k"] = pr.table.delta_deviance[k]; end
     o
 end
+
+## numeric drivers (4 Dec, gllvm-mij-1204 lane A)
+JROW["ext_flag_unreliable_loadings"] = function (DATADIR)
+    f, Y = conf_fit_j(DATADIR); r = flag_unreliable_loadings(f, Y; null_region = (-0.5, 0.5))
+    s = r[1].estimate < 0 ? -1.0 : 1.0
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for (k, x) in enumerate(r)
+        o["fl.est.$k"] = s * x.estimate; o["fl.se.$k"] = x.se
+        o["fl.lo.$k"] = s > 0 ? x.lower : -x.upper; o["fl.hi.$k"] = s > 0 ? x.upper : -x.lower
+        o["fl.unrel.$k"] = ismissing(x.unreliable) ? -1.0 : (x.unreliable ? 1.0 : 0.0)   # -1 = NA (pinned entry)
+    end
+    o
+end
+JROW["ext_extract_Omega"] = function (DATADIR)   # single unit tier: Julia extract_Omega has no method for the phylo_latent fit type (PrecisionMultivariateFit)
+    f, _ = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact"); smat!(o, extract_Omega(f), "Om"); o
+end

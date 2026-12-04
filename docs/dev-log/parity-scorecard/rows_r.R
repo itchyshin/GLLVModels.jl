@@ -430,3 +430,19 @@ ROW[["ext_profile_cross_rho"]] <- function(DATADIR) {
   for (k in seq_len(nrow(pr))) { o[[sprintf("pll.%d", k)]] <- pr$logLik[k]; o[[sprintf("pdd.%d", k)]] <- pr$delta_deviance[k] }
   o$best_rho <- attr(pr, "best_rho"); o$.rule <- "exact"; o
 }
+
+## numeric drivers (4 Dec, gllvm-mij-1204 lane A)
+ROW[["ext_flag_unreliable_loadings"]] <- function(DATADIR) {
+  f <- conf_fit(DATADIR); fl <- flag_unreliable_loadings(f, null_region = c(-0.5, 0.5), level = "unit", method = "wald")
+  s <- sgn_fix(fl$estimate); lo <- if (s > 0) fl$lower else -fl$upper; hi <- if (s > 0) fl$upper else -fl$lower
+  o <- list(ll = as.numeric(logLik(f)))
+  for (k in seq_len(nrow(fl))) {
+    o[[sprintf("fl.est.%d", k)]] <- s * fl$estimate[k]; o[[sprintf("fl.se.%d", k)]] <- fl$se[k]
+    o[[sprintf("fl.lo.%d", k)]] <- lo[k]; o[[sprintf("fl.hi.%d", k)]] <- hi[k]
+    o[[sprintf("fl.unrel.%d", k)]] <- if (is.na(fl$unreliable[k])) -1 else as.numeric(fl$unreliable[k])   # -1 = NA (pinned entry)
+  }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_extract_Omega"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); o <- c(list(ll = as.numeric(logLik(f))), Smat(extract_Omega(f)$Omega, "Om")); o$.rule <- "exact"; o
+}
