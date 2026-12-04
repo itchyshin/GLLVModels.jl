@@ -9,13 +9,12 @@ Pair `gllvm`; 136 rows; PASS = 53 (39.0% of all rows; 94.6% among the 56 PASS+FA
 | PASS | 53 |
 | EXISTS_ONLY | 22 |
 | NOT_RUN | 21 |
-| MISSING_IN_JULIA | 17 |
+| MISSING_IN_JULIA | 18 |
 | MISSING_IN_R | 16 |
 | FAIL | 3 |
 | ERROR_R | 1 |
 | KNOWN_GAP | 1 |
 | REFUSED_BOTH | 1 |
-| HARNESS_ERROR | 1 |
 
 ## Method
 
@@ -39,7 +38,7 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | 3 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
 | 4 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
 | 5 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 |  |
-| 6 | `ext_update` (update) | HARNESS_ERROR |  |  | Julia call raised an error from a wrong call shape in the driver (triage the call; not a stated refusal): Meth |
+| 6 | `ext_update` (update) | MISSING_IN_JULIA |  |  | Julia update() is defined only for TemporalGaussianFit (no method for GllvmFit or the family fits); 4 Dec 2026 |
 | 7 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | aliases |
 | 8 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | Julia Multinomial has no latent variables |
 | 9 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
