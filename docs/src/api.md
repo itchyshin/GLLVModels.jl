@@ -40,6 +40,13 @@ is not currently available through the public R bridge.
 `1e-8` ridge (`Ainv` is inverted first, as R's keyword does), one shared
 residual, and R's refusals. `rho != 1` is refused by a labelled Julia scope fence.
 
+`fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
+`phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
+a separate function, so the Gaussian signature is unchanged. Log link only, tree source
+only, no covariates, no unique term; the phylogenetic fields are integrated out by a joint
+Laplace approximation over the augmented tree nodes. Compare with R on `loglik`, `beta`
+and the rotation-free `Sigma_phy = Lambda * Lambda'`.
+
 ```@docs
 fit_gllvm
 gllvm
@@ -47,6 +54,8 @@ fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
+fit_phylo_latent_poisson_gllvm
+PhyloLatentPoissonFit
 fit_animal_dep_gllvm
 fit_animal_latent_gllvm
 fit_spatial_dep_gllvm
