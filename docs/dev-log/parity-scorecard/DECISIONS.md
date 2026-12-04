@@ -48,3 +48,13 @@ Row is `EXISTS_ONLY` on a Poisson base fit. Real asymmetry: R `ordination_uncert
 ## Earlier decisions already in the repo (for reference)
 - `fam_zi_nbinom2` is `KNOWN_GAP` (3 Dec 4:58 PM): see `known_gaps.tsv`.
 - Absolute floor 1e-4 below 0.05, and a documented skip of `d.df` above 1e3 (3 Dec PM decisions): see `compare.py`.
+
+## 4 Dec (gllvm-mij-1204, batch 2): numeric drivers added for 7 ext_* rows
+
+Converted to numeric comparison (all PASS on Totoro, 72 -> 78 PASS): ext_flag_unreliable_loadings, ext_extract_Omega (unit tier only; Julia has no extract_Omega method for the phylo_latent fit type), ext_extract_Gamma, ext_extract_coevolution_modules, ext_predict_missing_imputed, ext_temporal. ext_predict_cross_covariance stays unconverted: Julia takes a GllvmFit, R takes a kernel fit (different estimand).
+
+### Q1. ext_isdm FAIL at the absolute floor: widen the floor for this row, or leave FAIL? (rec: leave FAIL, record as optimiser precision)
+logLik agrees to 7e-12 and every Lambda Lambda' entry to <1e-5. Two fixed coefficients differ by 1.8e-4 (b.traitsp1_srcsurvey) and 1.1e-4 (sp4 srcsurvey) against the 1e-4 absolute floor. The likelihood is flat in those directions (identical to 7e-12), so this is optimiser stopping precision, not a model difference. No tolerance was changed in code.
+
+### Q2. str_phylo_latent_poisson scope (rec: v1 = Poisson log link only, separate function)
+Implemented as `fit_phylo_latent_poisson_gllvm` on branch claude/gllvm-mij-str_phylo_latent_poisson-1204 (separate PR, off main); the Gaussian `fit_phylo_latent_gllvm` is untouched. Matches R |dlogLik| 1.4e-8 on the scorecard data. The row flips from MISSING_IN_JULIA once that PR merges and the driver is added; not counted in the 78 above.

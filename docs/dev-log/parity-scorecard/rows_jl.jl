@@ -573,6 +573,7 @@ JROW["ext_flag_unreliable_loadings"] = function (DATADIR)
 end
 JROW["ext_extract_Omega"] = function (DATADIR)   # single unit tier: Julia extract_Omega has no method for the phylo_latent fit type (PrecisionMultivariateFit)
     f, _ = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact"); smat!(o, extract_Omega(f), "Om"); o
+end
 ## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
 function cross_fit_j(DATADIR)
     m = cross_mats_j(DATADIR); W = rdata(DATADIR, "cross"); Y = Ymat(W); n = size(Y, 2)
@@ -591,6 +592,8 @@ JROW["ext_extract_coevolution_modules"] = function (DATADIR)
     o = Dict{String, Any}("sv.1" => M.modules.singular_value[1], "share.1" => M.modules.squared_share[1], ".rule" => "exact")
     for k in 1:2; o["row.$k"] = s * M.row_axes.loading[k]; o["col.$k"] = s * M.col_axes.loading[k]; end
     for i in 1:2, j in 1:2; o["R.$i.$j"] = s * 0 + M.R[i, j]; end
+    o
+end
 ## numeric drivers (4 Dec, lane C)
 JROW["ext_predict_missing_imputed"] = function (DATADIR)
     W = rdata(DATADIR, "mi"); Y = Ymat(W); x = W["x"]   # NaN = missing x

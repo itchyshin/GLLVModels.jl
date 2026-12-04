@@ -445,6 +445,7 @@ ROW[["ext_flag_unreliable_loadings"]] <- function(DATADIR) {
 }
 ROW[["ext_extract_Omega"]] <- function(DATADIR) {
   f <- gbase(DATADIR); o <- c(list(ll = as.numeric(logLik(f))), Smat(extract_Omega(f)$Omega, "Om")); o$.rule <- "exact"; o
+}
 ## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
 cross_fit <- function(DATADIR) {
   m <- cross_mats(DATADIR); df <- longify(rd(DATADIR, "cross"), character(0)); df$node <- df$site
@@ -464,6 +465,7 @@ ROW[["ext_extract_coevolution_modules"]] <- function(DATADIR) {
   for (k in 1:2) { o[[sprintf("row.%d", k)]] <- s * ra[k]; o[[sprintf("col.%d", k)]] <- s * ca[k] }
   for (i in 1:2) for (j in 1:2) o[[sprintf("R.%d.%d", i, j)]] <- M$R[i, j]
   o$.rule <- "exact"; o
+}
 ## numeric drivers (4 Dec, lane C)
 ROW[["ext_predict_missing_imputed"]] <- function(DATADIR) {
   # imputed(): Gaussian x ~ N(mu_x, s_x^2) covariate model, x missing at 30/150 sites; compares logLik, response intercepts, slope b_x, covariate-model
