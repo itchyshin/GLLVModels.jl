@@ -311,7 +311,8 @@ behj(fn; kw...) = function (DATADIR)
     Dict{String, Any}("beh.ok" => 1.0, "x.class" => string(typeof(r)))
 end
 JROW["ext_coef_tidy"] = function (DATADIR); f, Y = gbase_j(DATADIR); callany(tidy, f, Y); coef(f); Dict{String, Any}("beh.ok" => 1.0); end
-JROW["ext_update"] = behj(update)
+# ext_update: deliberately no JROW. GLLVModels.jl defines update only for TemporalGaussianFit (no update(::GllvmFit)),
+# so jl_driver raises NO_JULIA_ROW_DEFINED and compare.py classes the row MISSING_IN_JULIA (same precedent as str_phylo_latent_poisson).
 JROW["ext_confint_bootstrap"] = function (DATADIR)
     f, Y = gbase_j(DATADIR); r = confint(f; y = Y, method = :bootstrap, n_boot = 20, seed = 1); Dict{String, Any}("beh.ok" => 1.0)
 end
