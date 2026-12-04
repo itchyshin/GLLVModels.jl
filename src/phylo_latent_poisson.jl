@@ -1,0 +1,231 @@
+# `fit_phylo_latent_poisson_gllvm`: multi-trait Poisson phylogenetic latent-factor
+# model, the Julia twin of gllvmTMB's `phylo_latent(species, d = K, unique = FALSE)`
+# with `family = poisson()` (scorecard row `str_phylo_latent_poisson`).
+#
+# Model (traits t = 1..T, observations o with species label sp(o)):
+#
+#     g_k        ~ N(0, A)   independently over k = 1..K, A the unit-height
+#                            (correlation-form) tree covariance over tips
+#     eta[t, o]  = beta[t] + sum_k Lambda[t, k] * g_k[sp(o)]
+#     Y[t, o]    ~ Poisson(exp(eta[t, o]))
+#
+# The phylogenetic scale is absorbed by `Lambda` (as in R), so the identified
+# summary is the rotation-free trait covariance `Sigma_phy = Lambda * Lambda'`
+# (implied covariance `Sigma_phy (x) A`). The fields g_k are integrated out by a
+# joint Laplace approximation over the augmented, root-dropped tree nodes with the
+# same sparse precision `Q` the Gaussian twin uses (`_phylo_latent_tree_precision`):
+#
+#     log p(Y) ~= q(g_hat) + (K/2) logdet Q - (1/2) logdet H,
+#     q(g)  = -(1/2) sum_k g_k' Q g_k + sum_{t,o} log Pois(Y[t,o]; exp(eta[t,o])),
+#     H     = I_K (x) Q + data Fisher blocks (exact: the log link is canonical).
+#
+# v1 scope: Poisson, log link only; no X_lv, no unique term, no covariates, no
+# missing cells. This is distinct from the internal S1 proof in
+# `phylo_poisson_xlv.jl`, whose phylogenetic term is a per-row random intercept.
+
+using LinearAlgebra
+using SparseArrays
+
+"""
+    PhyloLatentPoissonFit
+
+Result of [`fit_phylo_latent_poisson_gllvm`](@ref). Fields: `beta` (length-`T`
+trait intercepts), `Lambda` (`T x d` lower-triangular loadings, signed diagonal),
+`Sigma_phy = Lambda * Lambda'` (rotation- and sign-free), `loglik` (Laplace
+marginal), `converged`, `iterations`, `d`, `parameters` (packed
+`[beta; pack_lambda(Lambda)]`), `species` (observation labels) and `tip_labels`.
+"""
+struct PhyloLatentPoissonFit
+    beta::Vector{Float64}
+    Lambda::Matrix{Float64}
+    Sigma_phy::Matrix{Float64}
+    loglik::Float64
+    converged::Bool
+    iterations::Int
+    d::Int
+    parameters::Vector{Float64}
+    species::Vector{String}
+    tip_labels::Vector{String}
+end
+
+# Joint log posterior q(g) (up to the constant absorbed by the Laplace formula).
+function _plp_logpost(Y, beta, Lambda, QK, node_of_obs, g)
+    T, n = size(Y)
+    K = size(Lambda, 2)
+    q = -0.5 * dot(g, QK * g)
+    @inbounds for o in 1:n
+        base = (node_of_obs[o] - 1) * K
+        for t in 1:T
+            eta = beta[t]
+            for k in 1:K
+                eta += Lambda[t, k] * g[base + k]
+            end
+            q += _glm_logpdf(Poisson(), exp(_clamp_eta(eta)), 1, Y[t, o])
+        end
+    end
+    return q
+end
+
+# Gradient and Hessian of -q... returned as (score of q, Hessian of -q).
+function _plp_grad_hessian(Y, beta, Lambda, QK, node_of_obs, g)
+    T, n = size(Y)
+    K = size(Lambda, 2)
+    grad = -(QK * g)
+    I_ = Int[]; J_ = Int[]; V_ = Float64[]
+    block = zeros(K, K)
+    @inbounds for o in 1:n
+        base = (node_of_obs[o] - 1) * K
+        fill!(block, 0.0)
+        for t in 1:T
+            eta = beta[t]
+            for k in 1:K
+                eta += Lambda[t, k] * g[base + k]
+            end
+            mu = exp(_clamp_eta(eta))
+            score = Y[t, o] - mu
+            for k in 1:K
+                grad[base + k] += Lambda[t, k] * score
+                for j in 1:K
+                    block[k, j] += mu * Lambda[t, k] * Lambda[t, j]
+                end
+            end
+        end
+        for k in 1:K, j in 1:K
+            push!(I_, base + k); push!(J_, base + j); push!(V_, block[k, j])
+        end
+    end
+    m = length(g)
+    H = QK + sparse(I_, J_, V_, m, m)
+    return grad, H
+end
+
+function _plp_mode(Y, beta, Lambda, QK, node_of_obs; maxiter::Integer = 100,
+        tol::Real = 1e-10)
+    m = size(QK, 1)
+    g = zeros(Float64, m)
+    for _ in 1:maxiter
+        grad, H = _plp_grad_hessian(Y, beta, Lambda, QK, node_of_obs, g)
+        F = cholesky(Symmetric(H); check = false)
+        issuccess(F) || return nothing, nothing
+        delta = F \ grad
+        all(isfinite, delta) || return nothing, nothing
+        q0 = _plp_logpost(Y, beta, Lambda, QK, node_of_obs, g)
+        step = 1.0
+        accepted = false
+        for _half in 1:30
+            g_trial = g .+ step .* delta
+            q1 = _plp_logpost(Y, beta, Lambda, QK, node_of_obs, g_trial)
+            if isfinite(q1) && q1 >= q0
+                g = g_trial
+                accepted = true
+                break
+            end
+            step *= 0.5
+        end
+        accepted || return nothing, nothing
+        if step * maximum(abs, delta) < tol
+            _, H = _plp_grad_hessian(Y, beta, Lambda, QK, node_of_obs, g)
+            F = cholesky(Symmetric(H); check = false)
+            issuccess(F) || return nothing, nothing
+            return g, F
+        end
+    end
+    return nothing, nothing   # not at the mode: a Laplace value would depend on maxiter
+end
+
+# Laplace marginal log-likelihood at (beta, Lambda). `Q` is the unit-height tree
+# precision over the root-dropped augmented nodes; `node_of_obs[o]` is the
+# augmented index of observation o's tip.
+function _plp_marginal_loglik(Y, beta, Lambda, Q, logdetQ, node_of_obs;
+        maxiter::Integer = 100, tol::Real = 1e-10)
+    K = size(Lambda, 2)
+    QK = kron(Q, sparse(1.0I, K, K))
+    g, F = _plp_mode(Y, beta, Lambda, QK, node_of_obs; maxiter = maxiter, tol = tol)
+    g === nothing && return -Inf
+    q = _plp_logpost(Y, beta, Lambda, QK, node_of_obs, g)
+    return q + 0.5 * K * logdetQ - 0.5 * logdet(F)
+end
+
+function _plp_unpack(theta::AbstractVector, T::Integer, d::Integer)
+    return theta[1:T], unpack_lambda(@view(theta[(T + 1):end]), T, d)
+end
+
+"""
+    fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree, start = nothing,
+                                   g_tol = 1e-5, iterations = 400) -> PhyloLatentPoissonFit
+
+Fit the multi-trait Poisson phylogenetic latent-factor model of gllvmTMB's
+`phylo_latent(species, d = d, tree = tree, unique = FALSE)` with
+`family = poisson()`:
+
+    Y[t, o] ~ Poisson(exp(beta[t] + sum_k Lambda[t, k] * g_k[species(o)])),
+    g_k ~ N(0, A) independently over k,
+
+with `A` the unit-height phylogenetic correlation matrix of `tree` (a Newick
+string or an `AugmentedPhy`; ultrametric, as for [`fit_phylo_latent_gllvm`](@ref)).
+`Y` is traits x observations of non-negative integer counts and `species[o]`
+labels observation `o`; species are matched to tips by label. The fields `g_k`
+are integrated out by a joint Laplace approximation over the augmented tree
+nodes (sparse Cholesky). Only the rotation-free `Sigma_phy = Lambda * Lambda'`
+is identified (the loading signs and, for `d > 1`, the lower-triangular
+convention fix the parametrisation); compare fits on `loglik`, `beta` and
+`Sigma_phy`.
+
+This is the Poisson, log-link, no-covariate, no-unique-term v1: it is a separate
+function from the Gaussian [`fit_phylo_latent_gllvm`](@ref) (whose signature is
+unchanged). Optimisation uses L-BFGS with finite-difference gradients, because
+the sparse Cholesky does not accept automatic-differentiation numbers.
+"""
+function fit_phylo_latent_poisson_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVector;
+        d::Integer = 1, tree = nothing, start = nothing, g_tol::Real = 1e-5,
+        iterations::Integer = 400, newton_maxiter::Integer = 100,
+        newton_tol::Real = 1e-10)
+    tree === nothing && throw(ArgumentError(
+        "fit_phylo_latent_poisson_gllvm needs tree = (Newick string or AugmentedPhy)."))
+    T, n = size(Y)
+    d >= 1 || throw(ArgumentError("d must be a positive integer"))
+    d <= T || throw(ArgumentError(
+        "d = $d exceeds the number of traits ($T); the latent rank must satisfy d <= n_traits."))
+    length(species) == n || throw(DimensionMismatch(
+        "species has length $(length(species)); Y has $n observations (columns)"))
+    isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
+    _check_response_support(:count, Y, nothing; caller = "fit_phylo_latent_poisson_gllvm")
+    Yc = Matrix{Float64}(Y)
+
+    obs_labels = String[string(s) for s in species]
+    observed = sort(Base.unique(obs_labels))
+    phy, tip_names = _phylo_latent_tree_precision(tree)
+    _phylo_latent_coverage(observed, tip_names, observed, "phylo_tree tip labels")
+    tip_position = Dict(l => i for (i, l) in enumerate(tip_names))
+    node_of_obs = [phy.species_aug_id[tip_position[l]] for l in obs_labels]
+    Q = phy.Q
+    cholQ = cholesky(Symmetric(Q))
+    logdetQ = logdet(cholQ)
+
+    theta0 = if start === nothing
+        beta0 = [log(max(sum(@view Yc[t, :]) / n + 0.25, 1e-4)) for t in 1:T]
+        vcat(beta0, init_theta_rr(T, d))
+    else
+        collect(Float64, start)
+    end
+    length(theta0) == T + rr_theta_len(T, d) || throw(ArgumentError(
+        "start must have length $(T + rr_theta_len(T, d)) = T + rr_theta_len(T, d)"))
+
+    nll = function (theta)
+        beta, Lambda = _plp_unpack(theta, T, d)
+        ll = _plp_marginal_loglik(Yc, beta, Lambda, Q, logdetQ, node_of_obs;
+                                  maxiter = newton_maxiter, tol = newton_tol)
+        return isfinite(ll) ? -ll : 1e12
+    end
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+    res = Optim.optimize(nll, theta0, ls,
+                         Optim.Options(g_tol = g_tol, iterations = iterations);
+                         autodiff = :finite)
+    theta_hat = collect(Optim.minimizer(res))
+    beta_hat, Lambda_hat = _plp_unpack(theta_hat, T, d)
+    verdict = _fit_verdict(res)
+    Lambda_m = Matrix{Float64}(Lambda_hat)
+    return PhyloLatentPoissonFit(collect(Float64, beta_hat), Lambda_m,
+        Lambda_m * transpose(Lambda_m), verdict[1], verdict[2], verdict[3], Int(d),
+        theta_hat, obs_labels, tip_names)
+end
