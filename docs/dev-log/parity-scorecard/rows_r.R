@@ -445,4 +445,23 @@ ROW[["ext_flag_unreliable_loadings"]] <- function(DATADIR) {
 }
 ROW[["ext_extract_Omega"]] <- function(DATADIR) {
   f <- gbase(DATADIR); o <- c(list(ll = as.numeric(logLik(f))), Smat(extract_Omega(f)$Omega, "Om")); o$.rule <- "exact"; o
+## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
+cross_fit <- function(DATADIR) {
+  m <- cross_mats(DATADIR); df <- longify(rd(DATADIR, "cross"), character(0)); df$node <- df$site
+  K <- make_cross_kernel(m$AH, m$AP, m$W, rho = 0.5); rownames(K) <- colnames(K) <- levels(df$node)
+  gllvmTMB(value ~ 0 + trait + kernel_latent(node, K = K, d = 1, name = "g", unique = FALSE), data = df, trait = "trait", unit = "node", cluster = "node")
+}
+ROW[["ext_extract_Gamma"]] <- function(DATADIR) {
+  f <- cross_fit(DATADIR); G <- extract_Gamma(f, level = "g", row_traits = c("t1", "t2"), col_traits = c("t3", "t4"))
+  o <- list(ll = as.numeric(logLik(f)))
+  for (i in 1:2) for (j in 1:2) o[[sprintf("G.%d.%d", i, j)]] <- G[i, j]
+  o$.rule <- "exact"; o
+}
+ROW[["ext_extract_coevolution_modules"]] <- function(DATADIR) {
+  f <- cross_fit(DATADIR); M <- extract_coevolution_modules(f, level = "g", row_traits = c("t1", "t2"), col_traits = c("t3", "t4"), n_modules = 1)
+  ra <- M$row_axes$loading; ca <- M$col_axes$loading; s <- if (ra[1] < 0) -1 else 1   # (U, V) axis pair is sign-ambiguous: orient so the first row loading is positive
+  o <- list(sv.1 = M$modules$singular_value[1], share.1 = M$modules$squared_share[1])
+  for (k in 1:2) { o[[sprintf("row.%d", k)]] <- s * ra[k]; o[[sprintf("col.%d", k)]] <- s * ca[k] }
+  for (i in 1:2) for (j in 1:2) o[[sprintf("R.%d.%d", i, j)]] <- M$R[i, j]
+  o$.rule <- "exact"; o
 }

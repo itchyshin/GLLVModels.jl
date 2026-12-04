@@ -124,7 +124,7 @@ WHY = {
  "ext_extract_Omega": "needs a multi-source (phylo+unit) fit; not simulated",
  "ext_extract_Gamma": "needs a coevolution / two-kernel fit; not simulated",
  "ext_extract_coevolution_modules": "needs a coevolution fit; not simulated",
- "ext_predict_cross_covariance": "needs a coevolution fit; not simulated",
+ "ext_predict_cross_covariance": "NOT COMPARABLE: R predict_cross_covariance() takes a kernel_latent fit (traits = rows of Y, kernel over units); Julia predict_cross_covariance() has only a GllvmFit method, whose Lambda_phy is on the stacked-entity (animal/phylo Hadamard) orientation, and no method for the GaussianSourcesFit that fit_kernel_latent_gllvm returns. Different estimands, so no common fit exists; Gamma itself is compared in ext_extract_Gamma",
  "ext_loading_profile": "profile loading intervals need a confirmatory-lambda fit; not set up",
  "ext_slope_sd_ci": "NOT COMPARABLE: R slope_sd_ci() summarises per-trait random-slope SDs (diag_B_slope: one intercept and one slope SD per trait); Julia slope_sd_ci() is defined for GaussianRandomSlopeFit, whose group effect b_g ~ N(0, Sigma_b) is shared by all traits. Different models, so no common fit exists; needs a comparison rule (see DECISIONS.md)",
  "ext_profile_phylo_signal": "needs a phylogenetic fit with unique variance; not run (extract_phylo_signal is covered by ext_extract_phylo_signal)",
@@ -164,6 +164,8 @@ NUM_NOTES.update({
  "ext_flag_unreliable_loadings": "numeric: compares estimate, Wald SE, bounds and the unreliable flag (null region +-0.5, widened from the default so trait 3 straddles it; -1 = NA for the pinned entry) per loading of the confirmatory one-axis fit (trait 5 pinned to 0; signs oriented so trait 1 is positive)",
  "ext_extract_Omega": "numeric: compares every upper-triangle entry of extract_Omega() on the one-axis unit-tier Gaussian fit (Omega = Lambda Lambda', no link residual). NOT covered: the multi-source (phylo+unit) sum, because Julia extract_Omega is defined only for GllvmFit and the phylo_latent fit type (PrecisionMultivariateFit) has no method; the GllvmFit K_phy route is a different phylogenetic parametrisation from R phylo_latent",
  "ext_profile_cross_rho": "numeric: compares logLik (pll.k), delta_deviance (pdd.k) and best_rho of a 5-point rho sweep refitting a one-axis kernel_latent model on K* (24+16 nodes)",
+ "ext_extract_Gamma": "numeric: compares the Gamma block (rows t1,t2; cols t3,t4) of the Lambda Lambda' shared covariance (G.i.j) and logLik of a one-axis kernel_latent fit on K* (rho=0.5; 24+16 nodes)",
+ "ext_extract_coevolution_modules": "numeric: compares module_1 singular value, squared share, sign-oriented row/column axis loadings and the standardised cross block R from the same fit as ext_extract_Gamma (rank-1 block, so module_2 is numerically zero and not compared)",
 })
 for rid, ft, rc, jc in feat:
     if rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")

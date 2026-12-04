@@ -573,4 +573,23 @@ JROW["ext_flag_unreliable_loadings"] = function (DATADIR)
 end
 JROW["ext_extract_Omega"] = function (DATADIR)   # single unit tier: Julia extract_Omega has no method for the phylo_latent fit type (PrecisionMultivariateFit)
     f, _ = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact"); smat!(o, extract_Omega(f), "Om"); o
+## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
+function cross_fit_j(DATADIR)
+    m = cross_mats_j(DATADIR); W = rdata(DATADIR, "cross"); Y = Ymat(W); n = size(Y, 2)
+    K = make_cross_kernel(m.AH, m.AP, m.W; rho = 0.5)
+    fit_kernel_latent_gllvm(Y, Matrix(K) + 1e-8I, collect(1:n), 1; name = :g)
+end
+JROW["ext_extract_Gamma"] = function (DATADIR)
+    f = cross_fit_j(DATADIR); G = extract_Gamma(f; level = :g, row_traits = [1, 2], col_traits = [3, 4])
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for i in 1:2, j in 1:2; o["G.$i.$j"] = G[i, j]; end   # Lambda Lambda' block: rotation- and sign-invariant
+    o
+end
+JROW["ext_extract_coevolution_modules"] = function (DATADIR)
+    f = cross_fit_j(DATADIR); M = extract_coevolution_modules(f; level = :g, row_traits = [1, 2], col_traits = [3, 4], n_modules = 1)
+    s = M.row_axes.loading[1] < 0 ? -1.0 : 1.0   # the (U, V) axis pair is sign-ambiguous: orient so the first row loading is positive
+    o = Dict{String, Any}("sv.1" => M.modules.singular_value[1], "share.1" => M.modules.squared_share[1], ".rule" => "exact")
+    for k in 1:2; o["row.$k"] = s * M.row_axes.loading[k]; o["col.$k"] = s * M.col_axes.loading[k]; end
+    for i in 1:2, j in 1:2; o["R.$i.$j"] = s * 0 + M.R[i, j]; end
+    o
 end
