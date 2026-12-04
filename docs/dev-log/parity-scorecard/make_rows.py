@@ -139,10 +139,25 @@ WHY = {
  "ext_extract_repeatability": "covered by str_repeatability_twolevel",
  "ext_extract_ordination_getLV": "",
 }
+NUM_NOTES = {
+ "ext_coef_tidy": "numeric: compares trait intercepts b.t1..5 from coef() and SEs se.b.t1..5 from tidy()",
+ "ext_extract_Sigma_table": "numeric: compares upper-triangle covariance entries S.i.j (i<=j) from extract_Sigma_table()",
+ "ext_extract_residual_cov_cor": "numeric: compares upper-triangle covariance S.i.j and correlation R.i.j from extract_residual_cov/cor()",
+ "ext_extract_proportions": "numeric: compares shared_unit proportions prop.shared.1..5 (Julia level=:total includes sigma_eps^2 to match R shared_unit/residual split; Julia default level=:unit returns 1.0)",
+ "ext_extract_loadings": "numeric: compares rotation-invariant LL.i.j (Lambda Lambda', i<=j) from extract_loadings()",
+ "ext_extract_latent_scores": "numeric: compares rotation-invariant ZL.u.j (u=1..3, j=1..5) from extract_latent_scores() and extract_loadings()",
+ "ext_extract_rotated_loadings_table": "numeric: compares abs_loading AL.1..5, axis_variance axvar, and axis_share axshare from extract_rotated_loadings_table()",
+ "ext_profile_targets_tmbprofile": "numeric: compares fixed-effect estimates b.t1..5, log sigma_eps ls.sigma_eps, and target count n.targets from profile_targets()",
+ "ext_diagnostics": "numeric: compares pass.conv, pd.hessian, and rr_B_min_loading from gllvmTMB_diagnose()/sanity_multi()",
+ "ext_select_lv": "numeric: compares logLik ll.K1..K2 and selected rank nsel under BIC (Julia passes criterion=:bic to match R log(p*n); default :bic_sites also selects K=1 here)",
+ "ext_extract_cutpoints": "numeric: compares free ordinal-probit cutpoints cp.t.k (t=1..5, k=2..3) from extract_cutpoints()",
+ "ext_confint_inspect": "numeric: compares Wald and profile bounds (wl/wu/pl/pu.b.t1..5) and disagreement flags (disagree.b.t1..5) from confint_inspect()",
+}
 for rid, ft, rc, jc in feat:
     if rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")
     elif rid in RUN: add(rid, "-", ft, "fit", rc, jc, "")
     elif rid == "ext_update": add(rid, "-", ft, "fit", rc, jc, "no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row defined, same precedent as str_phylo_latent_poisson)")
+    elif rid in NUM_NOTES: add(rid, "-", ft, "fit", rc, jc, NUM_NOTES[rid])
     elif rid in BEH: add(rid, "-", ft, "fit", rc, jc, "behaviour-only: both sides run without error; numeric output not compared")
     else: add(rid, "-", ft, "not_run", rc, jc, WHY.get(rid, NR))
 # ---- R features with no Julia equivalent ----

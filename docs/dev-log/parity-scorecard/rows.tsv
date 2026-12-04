@@ -49,7 +49,7 @@ str_dep_unit_gaussian	gaussian	dep (unstructured) unit tier	not_run	dep(0+trait|
 str_indep_unit_gaussian	gaussian	indep unit tier	not_run	indep(0+trait|unit)	(no model-matched Julia call)	NOT_RUN: same reason as str_dep_unit_gaussian
 str_latent_unique_unit_gaussian	gaussian	latent + unique (Psi)	not_run	latent(...,unique=TRUE)	fit_gaussian_gllvm(has_diag=true)	NOT_RUN: with one tier Julia documents that only the sum of tiers is identified; no matching call
 ext_logLik_AIC_BIC	-	logLik/AIC/BIC/nobs/deviance	fit	logLik(),AIC(),BIC(),nobs(),deviance()	loglikelihood(),aic(),bic(),nobs(),deviance()	
-ext_coef_tidy	-	coef/tidy/summary	fit	coef(),tidy(),summary()	coef(),tidy(),coeftable()	behaviour-only: both sides run without error; numeric output not compared
+ext_coef_tidy	-	coef/tidy/summary	fit	coef(),tidy(),summary()	coef(),tidy(),coeftable()	numeric: compares trait intercepts b.t1..5 from coef() and SEs se.b.t1..5 from tidy()
 ext_vcov	-	vcov	fit	vcov(fit)	vcov(fit;y=Y)	
 ext_standard_errors	-	standard_errors	fit	standard_errors(fit)	standard_errors(fit,Y)	
 ext_fitted	-	fitted	fit	fitted(fit)	fitted(fit)	
@@ -62,38 +62,38 @@ ext_confint_profile	-	confint profile	fit	confint(fit,method='profile')	confint(
 ext_confint_bootstrap	-	parametric bootstrap CI	fit	confint(fit,method='bootstrap')	confint(...;method=:bootstrap)/bootstrap_ci	behaviour-only: both sides run without error; numeric output not compared
 ext_bootstrap_Sigma	-	bootstrap_Sigma	fit	bootstrap_Sigma()	bootstrap_Sigma()	behaviour-only: both sides run without error; numeric output not compared
 ext_extract_Sigma	-	extract_Sigma	fit	extract_Sigma()	extract_Sigma()	Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)
-ext_extract_Sigma_table	-	extract_Sigma_table	fit	extract_Sigma_table()	extract_Sigma_table()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_Sigma_table	-	extract_Sigma_table	fit	extract_Sigma_table()	extract_Sigma_table()	numeric: compares upper-triangle covariance entries S.i.j (i<=j) from extract_Sigma_table()
 ext_extract_communality	-	extract_communality	fit	extract_communality()	extract_communality()/communality()	
 ext_extract_correlations	-	extract_correlations	fit	extract_correlations()	extract_correlations()	
 ext_extract_cross_correlations	-	extract_cross_correlations	not_run	extract_cross_correlations()	extract_cross_correlations()	needs a two-source cross-lineage fit (make_cross_kernel); not simulated in this window
-ext_extract_residual_cov_cor	-	extract_residual_cov/cor, getResidualCov/Cor	fit	extract_residual_cov()	extract_residual_cov()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_residual_cov_cor	-	extract_residual_cov/cor, getResidualCov/Cor	fit	extract_residual_cov()	extract_residual_cov()	numeric: compares upper-triangle covariance S.i.j and correlation R.i.j from extract_residual_cov/cor()
 ext_extract_repeatability	-	extract_repeatability / ICC_site	not_run	extract_repeatability()	extract_repeatability()	covered by str_repeatability_twolevel
 ext_extract_phylo_signal	-	extract_phylo_signal	fit	extract_phylo_signal()	extract_phylo_signal()	behaviour-only: both sides run without error; numeric output not compared
-ext_extract_proportions	-	extract_proportions	fit	extract_proportions()	extract_proportions()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_proportions	-	extract_proportions	fit	extract_proportions()	extract_proportions()	numeric: compares shared_unit proportions prop.shared.1..5 (Julia level=:total includes sigma_eps^2 to match R shared_unit/residual split; Julia default level=:unit returns 1.0)
 ext_extract_ordination_getLV	-	extract_ordination/getLV/getLoadings	fit	extract_ordination(),getLV()	extract_ordination(),getLV()	
-ext_extract_latent_scores	-	extract_latent_scores	fit	extract_latent_scores()	extract_latent_scores()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_latent_scores	-	extract_latent_scores	fit	extract_latent_scores()	extract_latent_scores()	numeric: compares rotation-invariant ZL.u.j (u=1..3, j=1..5) from extract_latent_scores() and extract_loadings()
 ext_ordination_uncertainty	-	ordination_uncertainty	fit	ordination_uncertainty()	ordination_uncertainty()	behaviour-only: both sides run without error; numeric output not compared
-ext_extract_loadings	-	extract_loadings/getLoadings	fit	extract_loadings()	extract_loadings()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_loadings	-	extract_loadings/getLoadings	fit	extract_loadings()	extract_loadings()	numeric: compares rotation-invariant LL.i.j (Lambda Lambda', i<=j) from extract_loadings()
 ext_extract_lv_effects	-	extract_lv_effects	not_run	extract_lv_effects()	extract_lv_effects()	needs a fit with latent-variable predictors (X_lv); not simulated
 ext_getREsd	-	getREsd	fit	getREsd()	getREsd()	behaviour-only: both sides run without error; numeric output not compared
 ext_extract_Omega	-	extract_Omega	not_run	extract_Omega()	extract_Omega()	needs a multi-source (phylo+unit) fit; not simulated
 ext_extract_Gamma	-	extract_Gamma (coevolution)	not_run	extract_Gamma()	extract_Gamma()	needs a coevolution / two-kernel fit; not simulated
 ext_extract_coevolution_modules	-	extract_coevolution_modules	not_run	extract_coevolution_modules()	extract_coevolution_modules()	needs a coevolution fit; not simulated
 ext_predict_cross_covariance	-	predict_cross_covariance	not_run	predict_cross_covariance()	predict_cross_covariance()	needs a coevolution fit; not simulated
-ext_extract_cutpoints	-	extract_cutpoints	fit	extract_cutpoints()	extract_cutpoints()	behaviour-only: both sides run without error; numeric output not compared
-ext_extract_rotated_loadings_table	-	extract_rotated_loadings_table / rotate_loadings	fit	rotate_loadings()	rotate_loadings()	behaviour-only: both sides run without error; numeric output not compared
+ext_extract_cutpoints	-	extract_cutpoints	fit	extract_cutpoints()	extract_cutpoints()	numeric: compares free ordinal-probit cutpoints cp.t.k (t=1..5, k=2..3) from extract_cutpoints()
+ext_extract_rotated_loadings_table	-	extract_rotated_loadings_table / rotate_loadings	fit	rotate_loadings()	rotate_loadings()	numeric: compares abs_loading AL.1..5, axis_variance axvar, and axis_share axshare from extract_rotated_loadings_table()
 ext_loading_ci	-	loading_ci	fit	loading_ci()	loading_ci()	behaviour-only: both sides run without error; numeric output not compared
 ext_loading_profile	-	loading_profile	not_run	loading_profile()	loading_profile()	profile loading intervals need a confirmatory-lambda fit; not set up
 ext_flag_unreliable_loadings	-	flag_unreliable_loadings	fit	flag_unreliable_loadings()	flag_unreliable_loadings()	behaviour-only: both sides run without error; numeric output not compared
 ext_slope_sd_ci	-	slope_sd_ci	not_run	slope_sd_ci()	slope_sd_ci()	needs a random-slope fit; not simulated
-ext_select_lv	-	select_lv	fit	select_lv()	select_lv()	behaviour-only: both sides run without error; numeric output not compared
+ext_select_lv	-	select_lv	fit	select_lv()	select_lv()	numeric: compares logLik ll.K1..K2 and selected rank nsel under BIC (Julia passes criterion=:bic to match R log(p*n); default :bic_sites also selects K=1 here)
 ext_anova_lrt	-	anova / variance_lrt / chibar2_pvalue	fit	anova(),variance_lrt(),chibar2_pvalue()	gllvm_anova(),variance_lrt(),chibar2_pvalue()	
-ext_profile_targets_tmbprofile	-	profile_targets / tmbprofile_wrapper	fit	profile_targets(),tmbprofile_wrapper()	profile_targets(),tmbprofile_wrapper()	behaviour-only: both sides run without error; numeric output not compared
+ext_profile_targets_tmbprofile	-	profile_targets / tmbprofile_wrapper	fit	profile_targets(),tmbprofile_wrapper()	profile_targets(),tmbprofile_wrapper()	numeric: compares fixed-effect estimates b.t1..5, log sigma_eps ls.sigma_eps, and target count n.targets from profile_targets()
 ext_profile_phylo_signal	-	profile_phylo_signal / profile_ci_phylo_signal / profile_ci_total_variance	not_run	profile_ci_*()	profile_ci_*()	needs a phylogenetic fit with unique variance; not run (extract_phylo_signal is covered by ext_extract_phylo_signal)
 ext_profile_cross_rho	-	profile_cross_rho(_ci)	not_run	profile_cross_rho()	profile_cross_rho()	needs a cross-lineage kernel fit; not simulated
-ext_diagnostics	-	gllvmTMB_diagnose / check_gllvmTMB / sanity_multi / gllvmTMB_check_consistency / check_auto_residual / diagnostic_table	fit	gllvmTMB_diagnose()...	gllvmTMB_diagnose()...	behaviour-only: both sides run without error; numeric output not compared
+ext_diagnostics	-	gllvmTMB_diagnose / check_gllvmTMB / sanity_multi / gllvmTMB_check_consistency / check_auto_residual / diagnostic_table	fit	gllvmTMB_diagnose()...	gllvmTMB_diagnose()...	numeric: compares pass.conv, pd.hessian, and rr_B_min_loading from gllvmTMB_diagnose()/sanity_multi()
 ext_predictive_check	-	predictive_check	fit	predictive_check()	predictive_check()	behaviour-only: both sides run without error; numeric output not compared
-ext_confint_inspect	-	confint_inspect	fit	confint_inspect()	confint_inspect()	behaviour-only: both sides run without error; numeric output not compared
+ext_confint_inspect	-	confint_inspect	fit	confint_inspect()	confint_inspect()	numeric: compares Wald and profile bounds (wl/wu/pl/pu.b.t1..5) and disagreement flags (disagree.b.t1..5) from confint_inspect()
 ext_compare_Sigma_table	-	compare_Sigma_table / compare_dep_vs_two_psi / compare_indep_vs_two_psi / compare_loadings	not_run	compare_*()	compare_*()	needs two comparable fits (dep vs two-psi); not set up
 ext_diagnose_kernel_separability	-	diagnose_kernel_separability	not_run	diagnose_kernel_separability()	diagnose_kernel_separability()	needs a kernel fit with two sources; not simulated
 ext_make_cross_kernel	-	make_cross_kernel	not_run	make_cross_kernel()	make_cross_kernel()	pure helper that needs two trees/matrices; not set up
