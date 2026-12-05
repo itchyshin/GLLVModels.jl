@@ -1,0 +1,3 @@
+trait,component,estimate,lower,upper,method
+t1,total,0.699319125123928,0.473389382596645,1.03307606115195,wald_log_scale_adreport
+t2,total,0.54683739250518,0.363978599614209,0.821562405478828,wald_log_scale_adreport
