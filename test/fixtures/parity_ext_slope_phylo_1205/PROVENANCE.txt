@@ -1,0 +1,23 @@
+PROVENANCE
+generated 2026-12-05 12:42:03 UTC
+R R version 4.3.3 (2024-02-29)
+gllvmTMB 0.9.0
+gllvmTMB_git c6a2bced70daa1b8cdf2e1fa7679a5ec3fe4d4d9
+ape 5.7.1
+TMB 1.9.10
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+TMB::openmp(1) after library(gllvmTMB), before any fit
+slope seed 12051; n_ind=16 n_traits=2 n_rep=4; d=1 unique=FALSE
+slope formula: value ~ 0 + trait + (0 + trait):x + latent(0 + trait + (0 + trait):x | individual, d = 1, unique = FALSE)
+slope unit=individual unit_obs=session_id trait=trait n_init=1 se=TRUE
+slope logLik -91.509382484386094
+slope convergence 0 pdHess TRUE
+phylo seed 1205; n_sp=8 n_site=4 n_trait=2
+phylo sd_phy=0.70,0.45 sd_non=0.35,0.55 sigma_eps=0.30 alpha=0.2,-0.1
+phylo unit=site cluster=species n_init=1 se=TRUE
+wald logLik -33.101671567193307 pdHess TRUE
+profile logLik -32.776979409742914 pdHess FALSE
+Fixtures are generated numeric outputs and the data that produced them.
+No gllvmTMB source is copied into this directory.
+command: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript generate.R
+generator: test/fixtures/parity_ext_slope_phylo_1205/generate.R

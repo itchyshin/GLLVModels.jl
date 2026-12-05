@@ -1,0 +1,5 @@
+formula,trait,H2,lower,upper,method
+wald_indep,t1,4.15604800419424e-17,0,2.81794288001106e-06,wald(numeric)
+wald_indep,t2,0.999999996220618,0.999886807459338,1,wald(numeric)
+profile_latent_unique,t1,7.10737075990159e-18,3.95795265757863e-27,1.27632539266034e-08,profile
+profile_latent_unique,t2,0.999999997985282,0,1,profile
