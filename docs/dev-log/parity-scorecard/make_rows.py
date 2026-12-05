@@ -51,11 +51,11 @@ fits = [
  ("str_animal_latent","gaussian","animal_latent (pedigree A)","animal_latent(individual,d=1,pedigree=ped)","fit_kernel_latent_gllvm(Y,A,groups,1)","Julia fit_animal_latent_gllvm is a different (row-relatedness) model"),
  ("str_kernel_latent","gaussian","kernel_latent","kernel_latent(individual,K=A,d=1)","fit_kernel_latent_gllvm(Y,K,groups,1)",""),
  ("str_twolevel_gaussian","gaussian","between + within tiers (unique at both)","latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)","fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)","model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; not identified apart from the within-tier unique variance) while Julia fit_twolevel_gaussian fixes it at 0; everything else agrees"),
- ("str_dep_unit_gaussian","gaussian","dep (unstructured) unit tier","dep(0+trait|unit)","(no model-matched Julia call)","NOT_RUN: fit_twolevel_gaussian fixes reduced-rank+diag at both tiers; fit_dep_gllvm has no replicated-data tier interface that matches R"),
- ("str_indep_unit_gaussian","gaussian","indep unit tier","indep(0+trait|unit)","(no model-matched Julia call)","NOT_RUN: same reason as str_dep_unit_gaussian"),
- ("str_latent_unique_unit_gaussian","gaussian","latent + unique (Psi)","latent(...,unique=TRUE)","fit_gaussian_gllvm(has_diag=true)","NOT_RUN: with one tier Julia documents that only the sum of tiers is identified; no matching call"),
+ ("str_dep_unit_gaussian","gaussian","dep (unstructured) unit tier","dep(0+trait|unit)","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:dep)],unit=ind)","numeric: Julia explicit-grouping Gaussian fit (one :unit term + one shared residual SD) matches R dep(0+trait|unit) + sigma_eps; compares ll, b.t, SB, d.sigma_eps"),
+ ("str_indep_unit_gaussian","gaussian","indep unit tier","indep(0+trait|unit)","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:indep)],unit=ind)","numeric: as str_dep_unit_gaussian with mode=:indep"),
+ ("str_latent_unique_unit_gaussian","gaussian","latent + unique (Psi)","latent(...,unique=TRUE)","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:latent,rank=1,unique=true)],unit=ind)","numeric: as str_dep_unit_gaussian with mode=:latent,rank=1,unique=true; Psi and sigma_eps are separated by the 4 replicates per unit"),
 ]
-NOTRUN = {"str_dep_unit_gaussian", "str_indep_unit_gaussian", "str_latent_unique_unit_gaussian"}
+NOTRUN = set()
 for f in fits: add(f[0], f[1], f[2], "not_run" if f[0] in NOTRUN else F, f[3], f[4], f[5])
 # ---- documented R features with a Julia equivalent but no numeric driver run ----
 NR = "feature exists in both; no numeric driver written within the job window"

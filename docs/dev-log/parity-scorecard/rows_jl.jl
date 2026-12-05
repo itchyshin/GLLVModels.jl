@@ -236,9 +236,19 @@ JROW["str_twolevel_gaussian"] = function (DATADIR)
     smat!(o, f.Σ_B, "SB"); smat!(o, f.Σ_W, "SW")
     o[".rule"] = "exact"; o
 end
-JROW["str_dep_unit_gaussian"] = function (DATADIR)
-    error("not attempted: no single Julia entry point with R's dep(0+trait|unit) + observation-level sigma_eps on replicated data identified")
+# unit-tier rows: R dep/indep/latent(unique) on unitf + shared observation-level sigma_eps
+# == Julia explicit-grouping Gaussian fit (one GroupingTerm on :unit, one shared residual SD).
+function unit_grouped_j(DATADIR, term)
+    W = rdata(DATADIR, "gauss_rep"); Y = Ymat(W); ind = Int.(W["unit"])
+    f = fit_gllvm(Y; family = Normal(), grouping = [term], unit = ind)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0)
+    for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
+    smat!(o, f.term_covariances[1], "SB"); o["d.sigma_eps"] = f.sigma_eps
+    o[".rule"] = "exact"; o
 end
+JROW["str_dep_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :dep))
+JROW["str_indep_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :indep))
+JROW["str_latent_unique_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :latent, rank = 1, unique = true))
 
 ## ---- feature rows ---------------------------------------------------------------------------------
 function base_j(DATADIR; id = "pois", K = 1)
