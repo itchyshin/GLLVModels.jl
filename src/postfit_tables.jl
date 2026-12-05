@@ -118,10 +118,14 @@ end
         -> NamedTuple of vectors
 
 Cross-lineage predicted covariance table `covariance = kernel_value * gamma_shape`
-for every combination of `(row_level, col_level, row_trait, col_trait)`, one row
-per combination (nested loop order: `row_levels` outer, `col_levels`, `row_traits`,
-`col_traits` inner). Mirrors `gllvmTMB::predict_cross_covariance`
+for every combination of `(row_level, col_level, row_trait, col_trait)`, one row per combination in `expand.grid` order (row_level fastest; col_trait slowest;
+matching `gllvmTMB::predict_cross_covariance`). Mirrors `gllvmTMB::predict_cross_covariance`
 (`extract-sigma.R:1837-1957`), point estimates only.
+
+Also defined for [`GaussianSourcesFit`](@ref) (kernel_latent / [`fit_kernel_latent_gllvm`](@ref)
+fits): `level` names the source tier and [`extract_Gamma`](@ref) slices the fitted
+trait covariance; `K` is still supplied explicitly (for example the species-level kernel
+matrix).
 
 `K` is the `n × n` cross-lineage kernel (e.g. from [`make_cross_kernel`](@ref));
 `row_levels`/`col_levels` are 1-based integer indices into `K`. `gamma_shape`
@@ -161,7 +165,55 @@ function predict_cross_covariance(fit::GllvmFit, K::AbstractMatrix;
     covariance = Vector{Float64}(undef, n)
 
     idx = 0
-    for rl in row_levels, cl in col_levels, (ti, rt) in enumerate(row_traits), (tj, ct) in enumerate(col_traits)
+    # Match gllvmTMB expand.grid(row_level, col_level, row_trait, col_trait): row_level
+    # varies fastest; col_trait varies slowest (see R docs / predict_cross_covariance).
+    for (tj, ct) in enumerate(col_traits), (ti, rt) in enumerate(row_traits),
+        cl in col_levels, rl in row_levels
+        idx += 1
+        kv = Float64(K[rl, cl])
+        gs = Γ[ti, tj]
+        row_level[idx] = rl
+        col_level[idx] = cl
+        row_trait[idx] = rt
+        col_trait[idx] = ct
+        kernel_value[idx] = kv
+        gamma_shape[idx] = gs
+        covariance[idx] = kv * gs
+    end
+
+    return (row_level = row_level, col_level = col_level,
+            row_trait = row_trait, col_trait = col_trait,
+            kernel_value = kernel_value, gamma_shape = gamma_shape,
+            covariance = covariance)
+end
+
+function predict_cross_covariance(fit::GaussianSourcesFit, K::AbstractMatrix;
+                                  level, row_levels::AbstractVector{<:Integer},
+                                  col_levels::AbstractVector{<:Integer},
+                                  row_traits::AbstractVector{<:Integer},
+                                  col_traits::AbstractVector{<:Integer},
+                                  trait_names = nothing)
+    nK1, nK2 = size(K)
+    all(l -> 1 <= l <= nK1, row_levels) ||
+        throw(ArgumentError("row_levels must index 1:$nK1 (rows of K)."))
+    all(l -> 1 <= l <= nK2, col_levels) ||
+        throw(ArgumentError("col_levels must index 1:$nK2 (columns of K)."))
+
+    Γ = extract_Gamma(fit; level = level, row_traits = row_traits, col_traits = col_traits,
+                      trait_names = trait_names)
+
+    n = length(row_levels) * length(col_levels) * length(row_traits) * length(col_traits)
+    row_level = Vector{Int}(undef, n)
+    col_level = Vector{Int}(undef, n)
+    row_trait = Vector{Int}(undef, n)
+    col_trait = Vector{Int}(undef, n)
+    kernel_value = Vector{Float64}(undef, n)
+    gamma_shape = Vector{Float64}(undef, n)
+    covariance = Vector{Float64}(undef, n)
+
+    idx = 0
+    for (tj, ct) in enumerate(col_traits), (ti, rt) in enumerate(row_traits),
+        cl in col_levels, rl in row_levels
         idx += 1
         kv = Float64(K[rl, cl])
         gs = Γ[ti, tj]
