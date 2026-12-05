@@ -48,3 +48,23 @@ Row is `EXISTS_ONLY` on a Poisson base fit. Real asymmetry: R `ordination_uncert
 ## Earlier decisions already in the repo (for reference)
 - `fam_zi_nbinom2` is `KNOWN_GAP` (3 Dec 4:58 PM): see `known_gaps.tsv`.
 - Absolute floor 1e-4 below 0.05, and a documented skip of `d.df` above 1e3 (3 Dec PM decisions): see `compare.py`.
+
+## 4 Dec (gllvm-mij-1204, batch 2): numeric drivers added for 7 ext_* rows
+
+Converted to numeric comparison (all PASS on Totoro, 72 -> 78 PASS): ext_flag_unreliable_loadings, ext_extract_Omega (unit tier only; Julia has no extract_Omega method for the phylo_latent fit type), ext_extract_Gamma, ext_extract_coevolution_modules, ext_predict_missing_imputed, ext_temporal. ext_predict_cross_covariance stays unconverted: Julia takes a GllvmFit, R takes a kernel fit (different estimand).
+
+### Q1. ext_isdm FAIL at the absolute floor: widen the floor for this row, or leave FAIL? (rec: leave FAIL, record as optimiser precision)
+logLik agrees to 7e-12 and every Lambda Lambda' entry to <1e-5. Two fixed coefficients differ by 1.8e-4 (b.traitsp1_srcsurvey) and 1.1e-4 (sp4 srcsurvey) against the 1e-4 absolute floor. The likelihood is flat in those directions (identical to 7e-12), so this is optimiser stopping precision, not a model difference. No tolerance was changed in code.
+
+### Q2. str_phylo_latent_poisson scope (rec: v1 = Poisson log link only, separate function)
+Implemented as `fit_phylo_latent_poisson_gllvm` on branch claude/gllvm-mij-str_phylo_latent_poisson-1204 (separate PR, off main); the Gaussian `fit_phylo_latent_gllvm` is untouched. Matches R |dlogLik| 1.4e-8 on the scorecard data. The row flips from MISSING_IN_JULIA once that PR merges and the driver is added; not counted in the 78 above.
+
+## 5 Dec (gllvm-red2-1205d): numeric drivers for the three str_*_unit_gaussian rows (NOT_RUN -> PASS)
+
+The old NOT_RUN reason ("no model-matched Julia call") is out of date. Julia main exports the explicit-grouping Gaussian route `fit_gllvm(Y; family = Normal(), grouping = [GroupingTerm(:unit; mode = ...)], unit = ind)`, which fits one random covariance on the unit tier plus ONE shared observation-level residual SD. That is the R model `0 + trait + dep|indep|latent(0 + trait | unitf, ...)` with gllvmTMB's scalar `sigma_eps`. With 4 replicates per unit, sigma_eps is identified apart from the unit-tier unique variances, so `d.sigma_eps` is compared too (unlike str_twolevel_gaussian, where it is not identified).
+
+- str_dep_unit_gaussian: `mode = :dep`. PASS, max rel diff 2.0e-5, logLik -980.9434956 both sides.
+- str_indep_unit_gaussian: `mode = :indep`. PASS, max rel diff 3.4e-5.
+- str_latent_unique_unit_gaussian: `mode = :latent, rank = 1, unique = true`. PASS, max rel diff 9.2e-8.
+
+Each compares 16 quantities (ll, b.t1..4, the 10 unique SB entries, d.sigma_eps). Julia defaults (`g_tol = 1e-5`, `iterations = 100`) were used; no driver optimiser setting, tolerance, skip or package code was changed. Julia SEs are not requested (the grouped fit reports curvature diagnostics, not a coefficient SE table). Full rescore on Totoro at this head: PASS 79 -> 82; no other row changed status.

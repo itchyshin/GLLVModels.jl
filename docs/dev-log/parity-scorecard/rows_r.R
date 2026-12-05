@@ -430,3 +430,105 @@ ROW[["ext_profile_cross_rho"]] <- function(DATADIR) {
   for (k in seq_len(nrow(pr))) { o[[sprintf("pll.%d", k)]] <- pr$logLik[k]; o[[sprintf("pdd.%d", k)]] <- pr$delta_deviance[k] }
   o$best_rho <- attr(pr, "best_rho"); o$.rule <- "exact"; o
 }
+
+## numeric drivers (4 Dec, gllvm-mij-1204 lane A)
+ROW[["ext_flag_unreliable_loadings"]] <- function(DATADIR) {
+  f <- conf_fit(DATADIR); fl <- flag_unreliable_loadings(f, null_region = c(-0.5, 0.5), level = "unit", method = "wald")
+  s <- sgn_fix(fl$estimate); lo <- if (s > 0) fl$lower else -fl$upper; hi <- if (s > 0) fl$upper else -fl$lower
+  o <- list(ll = as.numeric(logLik(f)))
+  for (k in seq_len(nrow(fl))) {
+    o[[sprintf("fl.est.%d", k)]] <- s * fl$estimate[k]; o[[sprintf("fl.se.%d", k)]] <- fl$se[k]
+    o[[sprintf("fl.lo.%d", k)]] <- lo[k]; o[[sprintf("fl.hi.%d", k)]] <- hi[k]
+    o[[sprintf("fl.unrel.%d", k)]] <- if (is.na(fl$unreliable[k])) -1 else as.numeric(fl$unreliable[k])   # -1 = NA (pinned entry)
+  }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_extract_Omega"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); o <- c(list(ll = as.numeric(logLik(f))), Smat(extract_Omega(f)$Omega, "Om")); o$.rule <- "exact"; o
+}
+## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
+cross_fit <- function(DATADIR) {
+  m <- cross_mats(DATADIR); df <- longify(rd(DATADIR, "cross"), character(0)); df$node <- df$site
+  K <- make_cross_kernel(m$AH, m$AP, m$W, rho = 0.5); rownames(K) <- colnames(K) <- levels(df$node)
+  gllvmTMB(value ~ 0 + trait + kernel_latent(node, K = K, d = 1, name = "g", unique = FALSE), data = df, trait = "trait", unit = "node", cluster = "node")
+}
+ROW[["ext_extract_Gamma"]] <- function(DATADIR) {
+  f <- cross_fit(DATADIR); G <- extract_Gamma(f, level = "g", row_traits = c("t1", "t2"), col_traits = c("t3", "t4"))
+  o <- list(ll = as.numeric(logLik(f)))
+  for (i in 1:2) for (j in 1:2) o[[sprintf("G.%d.%d", i, j)]] <- G[i, j]
+  o$.rule <- "exact"; o
+}
+ROW[["ext_extract_coevolution_modules"]] <- function(DATADIR) {
+  f <- cross_fit(DATADIR); M <- extract_coevolution_modules(f, level = "g", row_traits = c("t1", "t2"), col_traits = c("t3", "t4"), n_modules = 1)
+  ra <- M$row_axes$loading; ca <- M$col_axes$loading; s <- if (ra[1] < 0) -1 else 1   # (U, V) axis pair is sign-ambiguous: orient so the first row loading is positive
+  o <- list(sv.1 = M$modules$singular_value[1], share.1 = M$modules$squared_share[1])
+  for (k in 1:2) { o[[sprintf("row.%d", k)]] <- s * ra[k]; o[[sprintf("col.%d", k)]] <- s * ca[k] }
+  for (i in 1:2) for (j in 1:2) o[[sprintf("R.%d.%d", i, j)]] <- M$R[i, j]
+  o$.rule <- "exact"; o
+}
+## numeric drivers (4 Dec, lane C)
+ROW[["ext_predict_missing_imputed"]] <- function(DATADIR) {
+  # imputed(): Gaussian x ~ N(mu_x, s_x^2) covariate model, x missing at 30/150 sites; compares logLik, response intercepts, slope b_x, covariate-model
+  # mean/sd, residual sd and the conditional mode of x at EVERY site (observed sites return the observed value) from imputed(fit, rows = "all").
+  W <- rd(DATADIR, "mi"); df <- longify(W, "x")
+  fit <- gllvmTMB(value ~ 0 + trait + mi(x) + latent(0 + trait | site, d = 1, unique = FALSE), data = df, unit = "site", trait = "trait",
+                  family = gaussian(), impute = list(x = x ~ 1), missing = miss_control(predictor = "model"), control = gllvmTMBcontrol(n_init = 1L))
+  td <- tidy(fit); o <- list(ll = as.numeric(logLik(fit)))
+  for (i in 1:5) { o[[sprintf("b.t%d", i)]] <- td$estimate[td$term == paste0("traitt", i)] }
+  o$bx <- td$estimate[td$term == "x"]
+  o$mux <- as.numeric(fit$report$beta_mi)[1]; o$sdx <- as.numeric(fit$report$sigma_mi)[1]; o$sigeps <- as.numeric(fit$report$sigma_eps)
+  im <- imputed(fit, rows = "all")
+  for (k in seq_len(nrow(im))) o[[sprintf("xhat.%d", k)]] <- im$estimate[k]
+  o$.rule <- "exact"; o
+}
+ROW[["ext_temporal"]] <- function(DATADIR) {
+  # AR1 temporal_indep and temporal_latent(d = 1, unique = TRUE) on the same 40 x 12 x 3 panel; compares logLik, trait means, AR1 phi (extract_temporal),
+  # the implied per-trait temporal covariance Sigma_T (indep: diag(var); latent: Lambda Lambda' + diag(Psi), rotation free) and sigma_eps.
+  W <- rd(DATADIR, "temporal"); tn <- paste0("t", 1:3)
+  df <- data.frame(series = factor(rep(W$series, times = 3)), occasion = rep(W$occasion, times = 3), trait = factor(rep(tn, each = nrow(W)), levels = tn),
+                   value = c(W$y1, W$y2, W$y3))
+  o <- list()
+  for (m in c("indep", "latent")) {
+    pre <- substr(m, 1, 3)
+    term <- if (m == "indep") "temporal_indep(0 + trait | series, time = occasion)" else "temporal_latent(0 + trait | series, time = occasion, d = 1, unique = TRUE)"
+    fit <- gllvmTMB(as.formula(paste("value ~ 0 + trait +", term)), data = df, unit = "series", family = gaussian(), silent = TRUE)
+    ex <- extract_temporal(fit); td <- tidy(fit)
+    o[[paste0(pre, ".ll")]] <- as.numeric(logLik(fit))
+    for (i in 1:3) o[[sprintf("%s.b.t%d", pre, i)]] <- td$estimate[td$term == paste0("traitt", i)]
+    o[[paste0(pre, ".phi")]] <- ex$time$value
+    S <- if (m == "indep") diag(ex$variance$value) else tcrossprod(ex$loadings) + diag(ex$variance$value)
+    for (i in 1:3) for (j in i:3) o[[sprintf("%s.S.%d.%d", pre, i, j)]] <- S[i, j]
+    o[[paste0(pre, ".sigeps")]] <- as.numeric(fit$report$sigma_eps)
+    if (m == "latent") o$ll <- as.numeric(logLik(fit))
+  }
+  o$.rule <- "exact"; o
+}
+ROW[["ext_isdm"]] <- function(DATADIR) {
+  # isdm_sources(gbif = poisson, lit = poisson, survey = binomial(cloglog)); value ~ 0 + trait + trait:env + trait:src + offset(log_support) + latent(d = 1);
+  # compares logLik, the fixed coefficients (by name) and the rotation-free trait covariance Lambda Lambda'.
+  W <- rd(DATADIR, "isdm"); tn <- paste0("sp", 1:4); sn <- c("gbif", "lit", "survey")
+  df <- data.frame(cell_id = factor(paste0("c", W$cell)), trait = factor(tn[W$trait], levels = tn), isdm_source = sn[W$src],
+                   src = factor(sn[W$src], levels = sn), env = W$env, log_support = log(W$support), value = W$value)
+  fam <- isdm_sources(gbif = poisson(), lit = poisson(), survey = binomial(link = "cloglog"))
+  fit <- suppressMessages(gllvmTMB(value ~ 0 + trait + trait:env + trait:src + offset(log_support) + latent(0 + trait | cell_id, d = 1, unique = FALSE),
+                                   data = df, trait = "trait", unit = "cell_id", family = fam, silent = TRUE))
+  o <- list(ll = as.numeric(logLik(fit)))
+  bf <- as.numeric(fit$opt$par[names(fit$opt$par) == "b_fix"]); nm <- fit$X_fix_names; o$nfix <- length(bf)
+  for (i in seq_along(bf)) o[[paste0("b.", gsub("[^A-Za-z0-9]+", "_", nm[i]))]] <- bf[i]
+  L <- fit$report$Lambda_B; S <- tcrossprod(L)
+  for (i in 1:4) for (j in i:4) o[[sprintf("S.%d.%d", i, j)]] <- S[i, j]
+  o$conv <- as.numeric(fit$opt$convergence == 0)
+  o$.rule <- "Laplace"; o
+}
+## numeric driver (5 Dec, gllvm-red-1205d): the R-to-Julia bridge. gllvm_julia_fit() runs GLLVModels.jl through JuliaCall;
+## the Julia side fits the same data natively, so this row checks the bridge marshalling (Y orientation, family, outputs).
+ROW[["ext_gllvm_julia_bridge"]] <- function(DATADIR) {
+  jl <- Sys.getenv("GLLVMODELS_JL_PATH"); if (nzchar(jl)) options(gllvmTMB.GLLVModels.jl.path = jl)
+  W <- rd(DATADIR, "pois"); Y <- t(as.matrix(W[, ycols(W)]))   # traits x units
+  res <- gllvm_julia_fit(Y, family = "poisson", num.lv = 1L)
+  o <- list(ll = res$loglik)
+  for (j in seq_along(res$alpha)) o[[sprintf("b.t%d", j)]] <- unname(res$alpha[j])
+  S <- tcrossprod(res$loadings)   # Lambda Lambda' (res$Sigma also carries a link-scale residual on the diagonal)
+  for (i in seq_len(nrow(S))) for (j in i:ncol(S)) o[[sprintf("S.%d.%d", i, j)]] <- S[i, j]
+  o$conv <- as.numeric(isTRUE(res$converged)); o$.rule <- "Laplace"; o
+}

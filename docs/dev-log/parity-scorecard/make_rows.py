@@ -51,11 +51,11 @@ fits = [
  ("str_animal_latent","gaussian","animal_latent (pedigree A)","animal_latent(individual,d=1,pedigree=ped)","fit_kernel_latent_gllvm(Y,A,groups,1)","Julia fit_animal_latent_gllvm is a different (row-relatedness) model"),
  ("str_kernel_latent","gaussian","kernel_latent","kernel_latent(individual,K=A,d=1)","fit_kernel_latent_gllvm(Y,K,groups,1)",""),
  ("str_twolevel_gaussian","gaussian","between + within tiers (unique at both)","latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)","fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)","model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; not identified apart from the within-tier unique variance) while Julia fit_twolevel_gaussian fixes it at 0; everything else agrees"),
- ("str_dep_unit_gaussian","gaussian","dep (unstructured) unit tier","dep(0+trait|unit)","(no model-matched Julia call)","NOT_RUN: fit_twolevel_gaussian fixes reduced-rank+diag at both tiers; fit_dep_gllvm has no replicated-data tier interface that matches R"),
- ("str_indep_unit_gaussian","gaussian","indep unit tier","indep(0+trait|unit)","(no model-matched Julia call)","NOT_RUN: same reason as str_dep_unit_gaussian"),
- ("str_latent_unique_unit_gaussian","gaussian","latent + unique (Psi)","latent(...,unique=TRUE)","fit_gaussian_gllvm(has_diag=true)","NOT_RUN: with one tier Julia documents that only the sum of tiers is identified; no matching call"),
+ ("str_dep_unit_gaussian","gaussian","dep (unstructured) unit tier","dep(0+trait|unit)","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:dep)],unit=ind)","numeric: Julia explicit-grouping Gaussian fit (one :unit term + one shared residual SD) matches R dep(0+trait|unit) + sigma_eps; compares ll, b.t, SB, d.sigma_eps"),
+ ("str_indep_unit_gaussian","gaussian","indep unit tier","indep(0+trait|unit)","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:indep)],unit=ind)","numeric: as str_dep_unit_gaussian with mode=:indep"),
+ ("str_latent_unique_unit_gaussian","gaussian","latent + unique (Psi)","latent(...,unique=TRUE)","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:latent,rank=1,unique=true)],unit=ind)","numeric: as str_dep_unit_gaussian with mode=:latent,rank=1,unique=true; Psi and sigma_eps are separated by the 4 replicates per unit"),
 ]
-NOTRUN = {"str_dep_unit_gaussian", "str_indep_unit_gaussian", "str_latent_unique_unit_gaussian"}
+NOTRUN = set()
 for f in fits: add(f[0], f[1], f[2], "not_run" if f[0] in NOTRUN else F, f[3], f[4], f[5])
 # ---- documented R features with a Julia equivalent but no numeric driver run ----
 NR = "feature exists in both; no numeric driver written within the job window"
@@ -114,7 +114,7 @@ feat = [
  ("ext_temporal","temporal_indep/dep/latent, extract_temporal, forecast_temporal, profile_temporal, bootstrap_temporal, compare_temporal","temporal_*()","temporal_*(),fit_temporal_gllvm()"),
  ("ext_isdm","isdm_source / isdm_sources (integrated SDM)","isdm_source()","isdm_source(),fit_isdm_gllvm()"),
  ("ext_ordiplot","ordiplot","ordiplot()","ordiplot()"),
- ("ext_gllvm_julia_bridge","gllvm_julia_fit / engine='julia' bridge","gllvmTMB(engine='julia')","bridge_fit()"),
+ ("ext_gllvm_julia_bridge","gllvm_julia_fit / engine='julia' bridge","gllvm_julia_fit(Y, family='poisson', num.lv=1)","fit_gllvm(Y;family=Poisson(),K=1)"),
 ]
 BEH = ['ext_coef_tidy', 'ext_update', 'ext_confint_bootstrap', 'ext_bootstrap_Sigma', 'ext_extract_Sigma_table', 'ext_extract_residual_cov_cor', 'ext_extract_proportions', 'ext_extract_latent_scores', 'ext_ordination_uncertainty', 'ext_extract_loadings', 'ext_getREsd', 'ext_extract_rotated_loadings_table', 'ext_loading_ci', 'ext_flag_unreliable_loadings', 'ext_profile_targets_tmbprofile', 'ext_diagnostics', 'ext_predictive_check', 'ext_confint_inspect', 'ext_ordiplot', 'ext_select_lv', 'ext_simulate_unit_trait', 'ext_extract_cutpoints', 'ext_extract_phylo_signal']
 RUN = ['ext_logLik_AIC_BIC', 'ext_vcov', 'ext_standard_errors', 'ext_fitted', 'ext_predict', 'ext_residuals', 'ext_simulate', 'ext_confint_wald', 'ext_confint_profile', 'ext_extract_Sigma', 'ext_extract_correlations', 'ext_extract_communality', 'ext_extract_ordination_getLV', 'ext_anova_lrt']
@@ -124,7 +124,7 @@ WHY = {
  "ext_extract_Omega": "needs a multi-source (phylo+unit) fit; not simulated",
  "ext_extract_Gamma": "needs a coevolution / two-kernel fit; not simulated",
  "ext_extract_coevolution_modules": "needs a coevolution fit; not simulated",
- "ext_predict_cross_covariance": "needs a coevolution fit; not simulated",
+ "ext_predict_cross_covariance": "NOT COMPARABLE: R predict_cross_covariance() takes a kernel_latent fit (traits = rows of Y, kernel over units); Julia predict_cross_covariance() has only a GllvmFit method, whose Lambda_phy is on the stacked-entity (animal/phylo Hadamard) orientation, and no method for the GaussianSourcesFit that fit_kernel_latent_gllvm returns. Different estimands, so no common fit exists; Gamma itself is compared in ext_extract_Gamma",
  "ext_loading_profile": "profile loading intervals need a confirmatory-lambda fit; not set up",
  "ext_slope_sd_ci": "NOT COMPARABLE: R slope_sd_ci() summarises per-trait random-slope SDs (diag_B_slope: one intercept and one slope SD per trait); Julia slope_sd_ci() is defined for GaussianRandomSlopeFit, whose group effect b_g ~ N(0, Sigma_b) is shared by all traits. Different models, so no common fit exists; needs a comparison rule (see DECISIONS.md)",
  "ext_profile_phylo_signal": "needs a phylogenetic fit with unique variance; not run (extract_phylo_signal is covered by ext_extract_phylo_signal)",
@@ -161,7 +161,15 @@ NUM_NOTES.update({
  "ext_loading_ci": "numeric: compares Wald loading estimates, SEs and bounds (lc.est/se/lo/hi.t) of a confirmatory one-axis fit with trait 5 pinned to 0; signs oriented so trait 1 is positive (centred data: Julia confirmatory fits are zero-mean)",
  "ext_loading_profile": "numeric: compares the 7-point profile grid (pv.k) and delta_deviance (dd.k) for the trait-2 loading of the confirmatory fit; Julia grid_extent=3 (half-width in SEs) matches R grid_extent=6 (total width)",
  "ext_compare_Sigma_table": "numeric: Frobenius norm and max abs difference between the implied covariance of two Gaussian fits (R compare_Sigma_table(fit1, truth = Sigma(fit2), entries='all') vs Julia compare_fits_Sigma_table(fit1, fit2); Julia's compare_Sigma_table is a deprecated alias with the two-fit signature; R side adds sigma_eps^2 to the diagonal of both Sigma tables because R's unique=FALSE Sigma excludes the observation residual that Julia's sigma_y_site includes). compare_dep_vs_two_psi / compare_indep_vs_two_psi / compare_loadings are NOT covered (compare_loadings returns different summaries in R and Julia)",
+ "ext_flag_unreliable_loadings": "numeric: compares estimate, Wald SE, bounds and the unreliable flag (null region +-0.5, widened from the default so trait 3 straddles it; -1 = NA for the pinned entry) per loading of the confirmatory one-axis fit (trait 5 pinned to 0; signs oriented so trait 1 is positive)",
+ "ext_extract_Omega": "numeric: compares every upper-triangle entry of extract_Omega() on the one-axis unit-tier Gaussian fit (Omega = Lambda Lambda', no link residual). NOT covered: the multi-source (phylo+unit) sum, because Julia extract_Omega is defined only for GllvmFit and the phylo_latent fit type (PrecisionMultivariateFit) has no method; the GllvmFit K_phy route is a different phylogenetic parametrisation from R phylo_latent",
  "ext_profile_cross_rho": "numeric: compares logLik (pll.k), delta_deviance (pdd.k) and best_rho of a 5-point rho sweep refitting a one-axis kernel_latent model on K* (24+16 nodes)",
+ "ext_extract_Gamma": "numeric: compares the Gamma block (rows t1,t2; cols t3,t4) of the Lambda Lambda' shared covariance (G.i.j) and logLik of a one-axis kernel_latent fit on K* (rho=0.5; 24+16 nodes)",
+ "ext_extract_coevolution_modules": "numeric: compares module_1 singular value, squared share, sign-oriented row/column axis loadings and the standardised cross block R from the same fit as ext_extract_Gamma (rank-1 block, so module_2 is numerically zero and not compared)",
+ "ext_predict_missing_imputed": "numeric (imputed() half only): Gaussian one-axis fit with a site-level predictor x missing at 30/150 sites, x ~ N(mu_x, s_x^2); compares logLik, intercepts, slope bx, mux, sdx, sigma_eps and the conditional mode of x at every site (xhat.k) from imputed(rows='all') vs fit_gaussian_mi_fiml + imputed(). predict_missing() is NOT compared here: Julia needs a caller-supplied mask and supports only some routes, R reads the response NAs from the fit",
+ "ext_temporal": "numeric: AR1 temporal_indep and temporal_latent(d=1, unique=TRUE) on one 40-series x 12-occasion x 3-trait panel; compares logLik, trait means, AR1 phi, the implied temporal covariance Sigma_T (rotation free) and sigma_eps. forecast/profile/bootstrap/compare_temporal not compared",
+ "ext_gllvm_julia_bridge": "numeric: R gllvm_julia_fit(Y, family='poisson', num.lv=1) through JuliaCall (the R-to-Julia bridge) vs native Julia fit_gllvm(Y; family=Poisson(), K=1) on the same 5-trait x 150-unit Poisson data; compares logLik, intercepts and Lambda Lambda' (rotation free). Tests the bridge marshalling, not R gllvmTMB's own engine. Needs JuliaCall in R; run_one.sh sets JULIA_HOME, GLLVMODELS_JL_PATH and LD_PRELOAD (libunwind) for this row only",
+ "ext_isdm": "numeric: 3-source iSDM (gbif, lit Poisson-log; survey Bernoulli-cloglog), 4 traits x 80 cells, latent(d=1, unique=FALSE) with trait:env and trait:source reporting terms; compares logLik, the 16 fixed coefficients and Lambda Lambda' (rotation free). Both sides Laplace",
 })
 for rid, ft, rc, jc in feat:
     if rid == "ext_extract_Sigma": add(rid, "-", ft, "fit", rc, jc, "Julia uses sigma_y_site as the substitute for extract_Sigma (the Julia fit has no extract_Sigma method)")

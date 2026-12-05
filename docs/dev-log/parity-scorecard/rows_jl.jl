@@ -236,9 +236,19 @@ JROW["str_twolevel_gaussian"] = function (DATADIR)
     smat!(o, f.Σ_B, "SB"); smat!(o, f.Σ_W, "SW")
     o[".rule"] = "exact"; o
 end
-JROW["str_dep_unit_gaussian"] = function (DATADIR)
-    error("not attempted: no single Julia entry point with R's dep(0+trait|unit) + observation-level sigma_eps on replicated data identified")
+# unit-tier rows: R dep/indep/latent(unique) on unitf + shared observation-level sigma_eps
+# == Julia explicit-grouping Gaussian fit (one GroupingTerm on :unit, one shared residual SD).
+function unit_grouped_j(DATADIR, term)
+    W = rdata(DATADIR, "gauss_rep"); Y = Ymat(W); ind = Int.(W["unit"])
+    f = fit_gllvm(Y; family = Normal(), grouping = [term], unit = ind)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0)
+    for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
+    smat!(o, f.term_covariances[1], "SB"); o["d.sigma_eps"] = f.sigma_eps
+    o[".rule"] = "exact"; o
 end
+JROW["str_dep_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :dep))
+JROW["str_indep_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :indep))
+JROW["str_latent_unique_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :latent, rank = 1, unique = true))
 
 ## ---- feature rows ---------------------------------------------------------------------------------
 function base_j(DATADIR; id = "pois", K = 1)
@@ -557,4 +567,90 @@ JROW["ext_profile_cross_rho"] = function (DATADIR)
     o = Dict{String, Any}("best_rho" => pr.best_rho, ".rule" => "exact")
     for k in eachindex(pr.table.rho); o["pll.$k"] = pr.table.logLik[k]; o["pdd.$k"] = pr.table.delta_deviance[k]; end
     o
+end
+
+## numeric drivers (4 Dec, gllvm-mij-1204 lane A)
+JROW["ext_flag_unreliable_loadings"] = function (DATADIR)
+    f, Y = conf_fit_j(DATADIR); r = flag_unreliable_loadings(f, Y; null_region = (-0.5, 0.5))
+    s = r[1].estimate < 0 ? -1.0 : 1.0
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for (k, x) in enumerate(r)
+        o["fl.est.$k"] = s * x.estimate; o["fl.se.$k"] = x.se
+        o["fl.lo.$k"] = s > 0 ? x.lower : -x.upper; o["fl.hi.$k"] = s > 0 ? x.upper : -x.lower
+        o["fl.unrel.$k"] = ismissing(x.unreliable) ? -1.0 : (x.unreliable ? 1.0 : 0.0)   # -1 = NA (pinned entry)
+    end
+    o
+end
+JROW["ext_extract_Omega"] = function (DATADIR)   # single unit tier: Julia extract_Omega has no method for the phylo_latent fit type (PrecisionMultivariateFit)
+    f, _ = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact"); smat!(o, extract_Omega(f), "Om"); o
+end
+## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
+function cross_fit_j(DATADIR)
+    m = cross_mats_j(DATADIR); W = rdata(DATADIR, "cross"); Y = Ymat(W); n = size(Y, 2)
+    K = make_cross_kernel(m.AH, m.AP, m.W; rho = 0.5)
+    fit_kernel_latent_gllvm(Y, Matrix(K) + 1e-8I, collect(1:n), 1; name = :g)
+end
+JROW["ext_extract_Gamma"] = function (DATADIR)
+    f = cross_fit_j(DATADIR); G = extract_Gamma(f; level = :g, row_traits = [1, 2], col_traits = [3, 4])
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for i in 1:2, j in 1:2; o["G.$i.$j"] = G[i, j]; end   # Lambda Lambda' block: rotation- and sign-invariant
+    o
+end
+JROW["ext_extract_coevolution_modules"] = function (DATADIR)
+    f = cross_fit_j(DATADIR); M = extract_coevolution_modules(f; level = :g, row_traits = [1, 2], col_traits = [3, 4], n_modules = 1)
+    s = M.row_axes.loading[1] < 0 ? -1.0 : 1.0   # the (U, V) axis pair is sign-ambiguous: orient so the first row loading is positive
+    o = Dict{String, Any}("sv.1" => M.modules.singular_value[1], "share.1" => M.modules.squared_share[1], ".rule" => "exact")
+    for k in 1:2; o["row.$k"] = s * M.row_axes.loading[k]; o["col.$k"] = s * M.col_axes.loading[k]; end
+    for i in 1:2, j in 1:2; o["R.$i.$j"] = s * 0 + M.R[i, j]; end
+    o
+end
+## numeric drivers (4 Dec, lane C)
+JROW["ext_predict_missing_imputed"] = function (DATADIR)
+    W = rdata(DATADIR, "mi"); Y = Ymat(W); x = W["x"]   # NaN = missing x
+    r = fit_gaussian_mi_fiml(Y, x; K = 1)
+    im = imputed(r, x)
+    o = Dict{String, Any}("ll" => r.logLik, "bx" => r.b_x, "mux" => r.μ_x, "sdx" => r.σ_x, "sigeps" => r.σ_eps, ".rule" => "exact")
+    for (j, v) in enumerate(r.a); o["b.t$j"] = v; end
+    for (k, v) in enumerate(im.estimate); o["xhat.$k"] = v; end
+    o
+end
+JROW["ext_temporal"] = function (DATADIR)
+    W = rdata(DATADIR, "temporal"); n = length(W["series"]); tn = ["t1", "t2", "t3"]
+    tbl = (series = repeat(string.(Int.(W["series"])), 3), occasion = repeat(W["occasion"], 3), trait = repeat(tn, inner = n),
+           value = vcat(W["y1"], W["y2"], W["y3"]))
+    o = Dict{String, Any}(".rule" => "exact")
+    for (m, term) in (("indep", temporal_indep(:(0 + trait | series), :occasion)),
+                      ("latent", temporal_latent(:(0 + trait | series), :occasion; d = 1, unique = true)))
+        pre = m[1:3]
+        f = fit_temporal_gllvm(tbl; formula = @formula(value ~ 0 + trait), temporal = term)
+        ex = extract_temporal(f)
+        o["$pre.ll"] = f.loglik
+        for (i, v) in enumerate(f.beta); o["$pre.b.t$i"] = v; end
+        o["$pre.phi"] = ex.time.value
+        S = m == "indep" ? Matrix(Diagonal(ex.variance.value)) : ex.loadings * ex.loadings' + Diagonal(ex.variance.value)
+        for i in 1:3, j in i:3; o["$pre.S.$i.$j"] = S[i, j]; end
+        o["$pre.sigeps"] = f.sigma_eps
+        m == "latent" && (o["ll"] = f.loglik)
+    end
+    o
+end
+JROW["ext_isdm"] = function (DATADIR)
+    W = rdata(DATADIR, "isdm"); tn = ["sp1", "sp2", "sp3", "sp4"]; sn = ["gbif", "lit", "survey"]
+    dat = (cell_id = ["c$(Int(c))" for c in W["cell"]], trait = tn[Int.(W["trait"])], isdm_source = sn[Int.(W["src"])],
+           srclit = Float64.(W["src"] .== 2), srcsurvey = Float64.(W["src"] .== 3),
+           env = W["env"], log_support = log.(W["support"]), value = W["value"])
+    fam = isdm_sources(gbif = Poisson(), lit = Poisson(), survey = (Binomial(), CLogLogLink()))
+    f = fit_isdm_gllvm(:(value ~ 0 + trait + trait & env + trait & srclit + trait & srcsurvey + offset(log_support) + latent(0 + trait | cell_id, d = 1, unique = false)),
+                       dat; family = fam, trait = :trait, unit = :cell_id)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0, "nfix" => Float64(length(f.b_fix)), ".rule" => "Laplace")
+    for (n, v) in zip(f.b_names, f.b_fix); o["b." * replace(n, r"[^A-Za-z0-9]+" => "_")] = v; end
+    S = f.Λ * f.Λ'
+    for i in 1:4, j in i:4; o["S.$i.$j"] = S[i, j]; end
+    o
+end
+## numeric driver (5 Dec, gllvm-red-1205d): native counterpart of R gllvm_julia_fit(Y, family = "poisson", num.lv = 1) (the R-to-Julia bridge)
+JROW["ext_gllvm_julia_bridge"] = function (DATADIR)
+    Y = Ymat(rdata(DATADIR, "pois"))
+    f = fit_gllvm(Y; family = Poisson(), K = 1)
+    o = std_out(f, Y; se = false); o[".rule"] = "Laplace"; o
 end
