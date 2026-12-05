@@ -244,7 +244,8 @@ _register_shard_table!(4, (
         "test_core070_link_boundaries.jl", "test_sparse_phy_identities.jl", "test_relaxed_clock.jl",
         "test_relaxed_clock_boundary_876.jl", "test_gaussian_formula_covariates.jl", "test_postfit_tables.jl",
         "test_docs_snippets_734_738.jl", "test_postfit_communality_confint_default_parity.jl", "test_animal_scalar_p1.jl",
-        "test_cross_lineage_p1.jl", "test_cross_lineage_extract_internals.jl", "test_bridge_readback_p1.jl",
+        "test_cross_lineage_p1.jl", "test_cross_lineage_extract_internals.jl",
+        "parity/test_scorecard_ext_cross_corr_cov.jl", "test_bridge_readback_p1.jl",
         "test_predict_missing_p1.jl", "test_parity_binomial_gaussian_fixtures.jl", "test_data_twins_2_p1.jl",
         "test_cov_ord_latent_p1.jl", "test_cov_phylo_twins_p1.jl", "test_totoro_323_track_a_harness.jl",
         "test_temporal_oracles.jl", "test_temporal_fit_receipts.jl", "test_temporal_composed_receipts.jl",
@@ -1138,6 +1139,7 @@ println(_SHARD === nothing ?
     # P1 numeric twins of the gllvmTMB namespace rows extract_Gamma and extract_coevolution_modules (cross-lineage kernel tier, Gaussian).
     _shard_include("test_cross_lineage_p1.jl")
     _shard_include("test_cross_lineage_extract_internals.jl")
+    _shard_include("parity/test_scorecard_ext_cross_corr_cov.jl")
     # P1 bridge readback: gllvmTMB_julia coef/fitted/logLik/predict/residuals/summary and gllvm_julia_fit, recorded live through JuliaCall.
     _shard_include("test_bridge_readback_p1.jl")
     # P1 numeric twins of the gllvmTMB namespace rows gllvmTMB_wide, ordiplot.gllvmTMB_multi and flag_unreliable_loadings (one shared Gaussian fixture).
