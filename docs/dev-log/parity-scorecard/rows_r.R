@@ -226,6 +226,72 @@ BEH_R <- list(
 )
 for (nm in names(BEH_R)) ROW[[nm]] <- beh_r(BEH_R[[nm]])
 
+## ---- seed-averaged Monte Carlo drivers (5 Dec, antigravity-1205-mc; rule approved by Shinichi 5 Dec 5:40 AM) --------------------
+## RULE: a Monte Carlo row runs a FIXED seed set; per seed it computes a statistic; the seed-average must land within MC_Z (=4) Monte Carlo
+## standard errors (sd across seeds / sqrt(#seeds)) of a deterministic target both engines can compute. The result is emitted as a 1/0 flag
+## (mc.ok.*) so the unchanged compare.py can compare R and Julia; the seed-averaged mean and its SE go in x.* keys (ignored by compare.py).
+MC_Z <- 4
+mc_ok <- function(v, target) { m <- mean(v); se <- stats::sd(v) / sqrt(length(v)); list(ok = as.numeric(abs(m - target) <= MC_Z * se), mean = m, se = se) }
+## ext_predictive_check: R stat_grouped (replicate-mean summary, condition_on_RE = FALSE = marginal replicates, like Julia's simulate(fit, n)); 10 seeds x 200 replicates
+ROW[["ext_predictive_check"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); n <- nrow(rd(DATADIR, "gauss")); a <- as.numeric(coef(f))
+  tot <- diag(extract_Sigma(f, level = "unit", part = "total")$Sigma) + f$report$sigma_eps^2   # total trait variance Sigma_tt
+  seeds <- 1:10; cen <- spr <- matrix(NA_real_, length(seeds), 5); obs <- NULL
+  for (k in seq_along(seeds)) {
+    r <- suppressMessages(predictive_check(f, type = "stat_grouped", stat = "mean", nsim = 200, seed = seeds[k], condition_on_RE = FALSE)); d <- r@data
+    cen[k, ] <- d$sim_median; spr[k, ] <- (d$sim_high - d$sim_low) / (2 * qnorm(0.975)); obs <- d$observed
+  }
+  th_sd <- sqrt(tot / n); o <- list(obs = obs, th.cen = a, th.sd = th_sd)
+  for (t in 1:5) { c1 <- mc_ok(cen[, t], a[t]); c2 <- mc_ok(spr[, t], th_sd[t])
+    o[[sprintf("mc.ok.cen.%d", t)]] <- c1$ok; o[[sprintf("mc.ok.sd.%d", t)]] <- c2$ok
+    o[[sprintf("x.cen.mean.%d", t)]] <- c1$mean; o[[sprintf("x.cen.se.%d", t)]] <- c1$se; o[[sprintf("x.sd.mean.%d", t)]] <- c2$mean; o[[sprintf("x.sd.se.%d", t)]] <- c2$se }
+  o$.rule <- "exact"; o
+}
+## ext_simulate_unit_trait: fully specified two-tier truth (so R and Julia defaults do not enter); 30 seeds; targets from the returned truth
+ROW[["ext_simulate_unit_trait"]] <- function(DATADIR) {
+  nu <- 60L; m <- 3L; p <- 3L; al <- c(0.5, -0.3, 0.2); LB <- matrix(c(0.8, 0.6, 0.4), p, 1); LW <- matrix(c(0.5, -0.4, 0.3), p, 1)
+  pB <- c(0.3, 0.2, 0.4); pW <- c(0.25, 0.3, 0.2); s2 <- 0.5; seeds <- 1:30
+  est <- lapply(seeds, function(s) {
+    r <- simulate_unit_trait(n_units = nu, n_obs_per_unit = m, n_traits = p, alpha = al, Lambda_B = LB, Lambda_W = LW, psi_B = pB, psi_W = pW, sigma2_eps = s2, seed = s)
+    A <- array(r$data$value, dim = c(p, m, nu)); yb <- apply(A, c(1, 3), mean)
+    Wm <- matrix(0, p, p); for (u in 1:nu) for (oo in 1:m) { d <- A[, oo, u] - yb[, u]; Wm <- Wm + d %o% d }; Wm <- Wm / (nu * (m - 1))
+    list(alpha = rowMeans(yb), SW = Wm, SB = stats::cov(t(yb)) - Wm / m, truth = r$truth) })
+  tr <- est[[1]]$truth; SBt <- tr$Lambda_B %*% t(tr$Lambda_B) + diag(tr$psi_B); SWt <- tr$Lambda_W %*% t(tr$Lambda_W) + diag(tr$psi_W + tr$sigma2_eps)
+  o <- list(th.alpha = tr$alpha)
+  for (t in 1:p) { c1 <- mc_ok(sapply(est, function(e) e$alpha[t]), tr$alpha[t]); o[[sprintf("mc.ok.alpha.%d", t)]] <- c1$ok; o[[sprintf("x.alpha.mean.%d", t)]] <- c1$mean; o[[sprintf("x.alpha.se.%d", t)]] <- c1$se }
+  for (i in 1:p) for (j in i:p) for (nm in c("B", "W")) {
+    Tt <- if (nm == "B") SBt else SWt; v <- sapply(est, function(e) (if (nm == "B") e$SB else e$SW)[i, j]); c1 <- mc_ok(v, Tt[i, j])
+    o[[sprintf("th.S%s.%d.%d", nm, i, j)]] <- Tt[i, j]; o[[sprintf("mc.ok.S%s.%d.%d", nm, i, j)]] <- c1$ok
+    o[[sprintf("x.S%s.mean.%d.%d", nm, i, j)]] <- c1$mean; o[[sprintf("x.S%s.se.%d.%d", nm, i, j)]] <- c1$se }
+  o$.rule <- "exact"; o
+}
+## ext_ordiplot: ordiplot() has no random element, so the seed set is a single deterministic evaluation; compares the rotation-invariant
+## site-score x loading products Z L' (rows 1..3), like ext_extract_latent_scores
+ROW[["ext_ordiplot"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); pdf(NULL); on.exit(dev.off()); od <- ordiplot(f); P <- as.matrix(od$scores) %*% t(as.matrix(od$loadings)); o <- list()
+  for (u in 1:3) for (j in 1:5) o[[sprintf("ZL.%d.%d", u, j)]] <- P[u, j]
+  o$n.sites <- nrow(od$scores); o$.rule <- "exact"; o
+}
+## ext_bootstrap_Sigma: bootstrap_Sigma(level = "unit"); 10 seeds x 40 replicates; off-diagonal Sigma entries (the diagonal differs by the observation
+## variance, which R's latent-only Sigma excludes and Julia's sigma_y_site includes); percentile-CI centre must sit within the band around the estimate
+ROW[["ext_bootstrap_Sigma"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); seeds <- 1:10; res <- lapply(seeds, function(s) suppressWarnings(suppressMessages(bootstrap_Sigma(f, n_boot = 40, level = "unit", what = "Sigma", seed = s, progress = FALSE))))
+  o <- list()
+  for (i in 1:4) for (j in (i + 1):5) { ctr <- sapply(res, function(b) (b$ci_lower$Sigma_B[i, j] + b$ci_upper$Sigma_B[i, j]) / 2); est <- res[[1]]$point_est$Sigma_B[i, j]
+    lo <- sapply(res, function(b) b$ci_lower$Sigma_B[i, j]); hi <- sapply(res, function(b) b$ci_upper$Sigma_B[i, j]); c1 <- mc_ok(ctr, est)
+    o[[sprintf("est.%d.%d", i, j)]] <- est; o[[sprintf("mc.ok.ctr.%d.%d", i, j)]] <- c1$ok; o[[sprintf("in.ci.%d.%d", i, j)]] <- as.numeric(mean(lo) <= est && est <= mean(hi))
+    o[[sprintf("x.ctr.mean.%d.%d", i, j)]] <- c1$mean; o[[sprintf("x.ctr.se.%d.%d", i, j)]] <- c1$se; o[[sprintf("x.lo.mean.%d.%d", i, j)]] <- mean(lo); o[[sprintf("x.hi.mean.%d.%d", i, j)]] <- mean(hi) }
+  o$.rule <- "exact"; o
+}
+## ext_confint_bootstrap: at the pinned build R's confint(method = "bootstrap") on fixed effects is NOT a bootstrap (it informs "Bootstrap on fixed
+## effects is not implemented; falling back to wald"), so the R interval IS the Wald interval and mc.ok records that it equals the Wald target
+ROW[["ext_confint_bootstrap"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); ci <- suppressMessages(confint(f, method = "bootstrap", nsim = 100, seed = 1)); w <- suppressMessages(confint(f, method = "wald")); o <- list()
+  for (t in 1:5) { o[[sprintf("lo.%d", t)]] <- ci[t, 1]; o[[sprintf("hi.%d", t)]] <- ci[t, 2]
+    o[[sprintf("mc.ok.lo.%d", t)]] <- as.numeric(abs(ci[t, 1] - w[t, 1]) <= 1e-8); o[[sprintf("mc.ok.hi.%d", t)]] <- as.numeric(abs(ci[t, 2] - w[t, 2]) <= 1e-8) }
+  o$.rule <- "exact"; o$.note <- "R falls back to Wald for fixed-effect bootstrap"; o
+}
+
 ## ---- per-trait slopes, weights, Poisson offset ---------------------------------------------------------
 ROW[["cov_gaussian_pertrait_slope"]] <- function(DATADIR) {
   W <- rd(DATADIR, "gauss_x"); df <- longify(W)

@@ -155,6 +155,13 @@ NUM_NOTES = {
 }
 
 NUM_NOTES.update({
+ "ext_confint_bootstrap": "numeric, seed-averaged Monte Carlo (10 seeds x 100 replicates, band 4 MC SE): Julia confint(method=:bootstrap) bounds of the 5 trait intercepts must sit within the band of the Wald bounds; R's fixed-effect confint(method='bootstrap') is not a bootstrap at the pinned build (it falls back to Wald), so the R flag records equality with Wald; compares lo/hi.t and mc.ok.lo/hi.t",
+ "ext_bootstrap_Sigma": "numeric, seed-averaged Monte Carlo (10 seeds x 40 replicates, band 4 MC SE): off-diagonal Sigma estimates est.i.j and the flags that the percentile-CI centre sits within the band of the estimate (mc.ok.ctr) and the estimate lies inside the seed-averaged CI (in.ci); the diagonal is skipped because R's latent-only Sigma excludes the observation variance that Julia sigma_y_site includes",
+ "ext_predictive_check": "numeric, seed-averaged Monte Carlo (10 seeds x 200 replicates, band 4 MC SE): R predictive_check(type='stat_grouped', condition_on_RE=FALSE) vs Julia predictive_check; replicate-mean centre vs the fitted intercept and replicate-mean spread vs sqrt(Sigma_tt/n); compares obs, th.cen, th.sd and the flags mc.ok.cen/sd.t (R spread from the 2.5/97.5 percent quantiles)",
+ "ext_simulate_unit_trait": "numeric, seed-averaged Monte Carlo (30 seeds, 60 units x 3 obs x 3 traits, band 4 MC SE): fully specified two-tier truth; seed-averaged trait means, within-unit covariance and between-unit covariance must sit within the band of the truth (th.alpha, th.SB/SW.i.j; flags mc.ok.alpha/SB/SW)",
+ "ext_ordiplot": "numeric: ordiplot() has no random element, so one deterministic evaluation; compares rotation-invariant ZL.u.j = site scores x loadings (u=1..3, j=1..5) and the site count",
+})
+NUM_NOTES.update({
  "ext_extract_phylo_signal": "numeric: compares H2, C2_non, Psi and V_eta per trait from extract_phylo_signal() on a phylo_latent(d=1, unique=TRUE) fit (H2=1 by construction there; V_eta is the informative quantity)",
  "ext_make_cross_kernel": "numeric: compares every upper-triangle entry of K* = make_cross_kernel(A_H, A_P, W, rho) at rho=0.5 (K.i.j) and rho=-0.3 (Kn.i.j) on a 24+16 node fixture",
  "ext_extract_lv_effects": "numeric: compares trait-scale B_lv = Lambda alpha' (B_lv.t) and its Wald SE from extract_lv_effects(type=trait_effect) on a centred X_lv fit (Julia fit_gaussian_gllvm(X_lv=), zero mean; R latent(lv = ~ x1))",

@@ -347,6 +347,74 @@ JROW["ext_extract_cutpoints"] = function (DATADIR)
     W = rdata(DATADIR, "ord_probit"); Y = ints(Ymat(W)); f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = ProbitLink()); extract_cutpoints(f); Dict{String, Any}("beh.ok" => 1.0)
 end
 
+## ---- seed-averaged Monte Carlo drivers (5 Dec, antigravity-1205-mc; rule approved by Shinichi 5 Dec 5:40 AM) --------------------
+## Same rule as rows_r.R: fixed seed set, per-seed statistic, seed-average within MC_Z = 4 Monte Carlo standard errors (sd across seeds / sqrt(#seeds))
+## of a deterministic target; emitted as 1/0 flags mc.ok.* (compared) with the seed-averaged mean and SE in x.* keys (ignored by compare.py).
+const MC_Z = 4.0
+mc_ok(v, target) = (m = mean(v); se = std(v) / sqrt(length(v)); (ok = abs(m - target) <= MC_Z * se ? 1.0 : 0.0, mean = m, se = se))
+JROW["ext_predictive_check"] = function (DATADIR)    # 10 seeds x 200 replicates; replicate-mean centre (sim_mean) and spread (sim_sd) per trait
+    f, Y = gbase_j(DATADIR); p, n = size(Y); a = betaof(f); Sg = sigma_y_site(f); th_sd = sqrt.(diag(Sg) ./ n); seeds = 1:10
+    cen = zeros(length(seeds), p); spr = zeros(length(seeds), p); obs = zeros(p)
+    for (k, s) in enumerate(seeds)
+        r = predictive_check(f, Y; nsim = 200, rng = MersenneTwister(s)); im = findall(==("mean"), r.stat)
+        cen[k, :] = r.sim_mean[im]; ids = findall(==("sd"), r.stat); obs = r.observed[im]; spr[k, :] = r.sim_sd[im]
+    end
+    o = Dict{String, Any}("obs" => obs, "th.cen" => a, "th.sd" => th_sd, ".rule" => "exact")
+    for t in 1:p
+        c1 = mc_ok(cen[:, t], a[t]); c2 = mc_ok(spr[:, t], th_sd[t])
+        o["mc.ok.cen.$t"] = c1.ok; o["mc.ok.sd.$t"] = c2.ok
+        o["x.cen.mean.$t"] = c1.mean; o["x.cen.se.$t"] = c1.se; o["x.sd.mean.$t"] = c2.mean; o["x.sd.se.$t"] = c2.se
+    end
+    o
+end
+JROW["ext_simulate_unit_trait"] = function (DATADIR)   # fully specified two-tier truth; 30 seeds; targets from the returned truth
+    nu, m, p = 60, 3, 3; al = [0.5, -0.3, 0.2]; LB = reshape([0.8, 0.6, 0.4], p, 1); LW = reshape([0.5, -0.4, 0.3], p, 1)
+    pB = [0.3, 0.2, 0.4]; pW = [0.25, 0.3, 0.2]; s2 = 0.5; seeds = 1:30; ests = []; tr = nothing
+    for s in seeds
+        r = simulate_unit_trait(MersenneTwister(s); n_units = nu, n_obs_per_unit = m, n_traits = p, alpha = al, Lambda_B = LB, Lambda_W = LW, psi_B = pB, psi_W = pW, sigma2_eps = s2)
+        tr = r.truth; A = reshape(r.Y, p, m, nu); yb = dropdims(mean(A; dims = 2); dims = 2)
+        Wm = zeros(p, p); for u in 1:nu, oo in 1:m; d = A[:, oo, u] .- yb[:, u]; Wm .+= d * d'; end; Wm ./= (nu * (m - 1))
+        push!(ests, (alpha = vec(mean(yb; dims = 2)), SW = Wm, SB = cov(yb') .- Wm ./ m))
+    end
+    o = Dict{String, Any}("th.alpha" => tr.alpha, ".rule" => "exact")
+    for t in 1:p
+        c1 = mc_ok([e.alpha[t] for e in ests], tr.alpha[t]); o["mc.ok.alpha.$t"] = c1.ok; o["x.alpha.mean.$t"] = c1.mean; o["x.alpha.se.$t"] = c1.se
+    end
+    for i in 1:p, j in i:p, nm in ("B", "W")
+        Tt = nm == "B" ? tr.Sigma_B : tr.Sigma_W; c1 = mc_ok([(nm == "B" ? e.SB : e.SW)[i, j] for e in ests], Tt[i, j])
+        o["th.S$nm.$i.$j"] = Tt[i, j]; o["mc.ok.S$nm.$i.$j"] = c1.ok; o["x.S$nm.mean.$i.$j"] = c1.mean; o["x.S$nm.se.$i.$j"] = c1.se
+    end
+    o
+end
+JROW["ext_ordiplot"] = function (DATADIR)    # no random element: one deterministic evaluation of Z L' (rows 1..3)
+    f, Y = gbase_j(DATADIR); od = ordiplot(f, Y); P = od.sites * od.species'; o = Dict{String, Any}(".rule" => "exact", "n.sites" => size(od.sites, 1))
+    for u in 1:3, j in 1:5; o["ZL.$u.$j"] = P[u, j]; end
+    o
+end
+JROW["ext_bootstrap_Sigma"] = function (DATADIR)    # 10 seeds x 40 replicates; off-diagonal Sigma entries; CI centre within the band around the estimate
+    f, Y = gbase_j(DATADIR); seeds = 1:10; res = [bootstrap_Sigma(f; y = Y, n_boot = 40, seed = s) for s in seeds]; o = Dict{String, Any}(".rule" => "exact")
+    for i in 1:4, j in (i + 1):5
+        idx = findfirst(k -> res[1].i[k] == i && res[1].j[k] == j, eachindex(res[1].i)); est = res[1].estimate[idx]
+        lo = [r.lower[idx] for r in res]; hi = [r.upper[idx] for r in res]; c1 = mc_ok((lo .+ hi) ./ 2, est)
+        o["est.$i.$j"] = est; o["mc.ok.ctr.$i.$j"] = c1.ok; o["in.ci.$i.$j"] = (mean(lo) <= est <= mean(hi)) ? 1.0 : 0.0
+        o["x.ctr.mean.$i.$j"] = c1.mean; o["x.ctr.se.$i.$j"] = c1.se; o["x.lo.mean.$i.$j"] = mean(lo); o["x.hi.mean.$i.$j"] = mean(hi)
+    end
+    o
+end
+JROW["ext_confint_bootstrap"] = function (DATADIR)    # 10 seeds x 100 replicates; bootstrap bounds of the 5 trait intercepts vs the Wald bounds (R's fixed-effect "bootstrap" returns Wald)
+    f, Y = gbase_j(DATADIR); w = confint(f; y = Y); seeds = 1:10; bl = zeros(length(seeds), 5); bu = zeros(length(seeds), 5)
+    for (k, s) in enumerate(seeds)
+        r = confint(f; y = Y, method = :bootstrap, n_boot = 100, seed = s); bl[k, :] = r.lower[1:5]; bu[k, :] = r.upper[1:5]
+    end
+    o = Dict{String, Any}(".rule" => "exact")
+    for t in 1:5
+        c1 = mc_ok(bl[:, t], w.lower[t]); c2 = mc_ok(bu[:, t], w.upper[t])
+        o["lo.$t"] = w.lower[t]; o["hi.$t"] = w.upper[t]; o["mc.ok.lo.$t"] = c1.ok; o["mc.ok.hi.$t"] = c2.ok
+        o["x.boot.lo.mean.$t"] = c1.mean; o["x.boot.lo.se.$t"] = c1.se; o["x.boot.hi.mean.$t"] = c2.mean; o["x.boot.hi.se.$t"] = c2.se
+    end
+    o
+end
+
 ## ---- per-trait slopes, weights, offset, kernel dep/indep for phylo, repeatability ------------------------
 JROW["cov_gaussian_pertrait_slope"] = function (DATADIR)
     W = rdata(DATADIR, "gauss_x"); Y = Ymat(W); p, n = size(Y)
