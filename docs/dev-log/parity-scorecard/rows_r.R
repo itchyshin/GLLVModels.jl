@@ -203,8 +203,6 @@ gbase <- function(DATADIR, id = "gauss") { W <- rd(DATADIR, id); df <- longify(W
 beh_r <- function(expr_fn) function(DATADIR) { f <- gbase(DATADIR); r <- expr_fn(f, DATADIR); list(beh.ok = 1, x.class = class(r)[1]) }
 BEH_R <- list(
  ext_coef_tidy = function(f, D) { tidy(f); coef(f) }, ext_update = function(f, D) update(f),
- ext_confint_bootstrap = function(f, D) confint(f, method = "bootstrap", nsim = 20, seed = 1),
- ext_bootstrap_Sigma = function(f, D) bootstrap_Sigma(f, n_boot = 20, seed = 1),
  ext_extract_Sigma_table = function(f, D) extract_Sigma_table(f),
  ext_extract_residual_cov_cor = function(f, D) { extract_residual_cov(f); extract_residual_cor(f) },
  ext_extract_proportions = function(f, D) extract_proportions(f),
@@ -217,11 +215,8 @@ BEH_R <- list(
  ext_flag_unreliable_loadings = function(f, D) flag_unreliable_loadings(f),
  ext_profile_targets_tmbprofile = function(f, D) profile_targets(f),
  ext_diagnostics = function(f, D) { gllvmTMB_diagnose(f); check_gllvmTMB(f); sanity_multi(f) },
- ext_predictive_check = function(f, D) predictive_check(f),
  ext_confint_inspect = function(f, D) confint_inspect(f),
- ext_ordiplot = function(f, D) { pdf(NULL); ordiplot(f) },
  ext_select_lv = function(f, D) { W <- rd(D, "gauss"); df <- longify(W); select_lv(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE), data = df, d_max = 2, unit = "site", trait = "trait") },
- ext_simulate_unit_trait = function(f, D) simulate_unit_trait(n_units = 30, n_obs_per_unit = 2, n_traits = 3, seed = 1),
  ext_extract_cutpoints = function(f, D) { W <- rd(D, "ord_probit"); df <- longify(W); g <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE), data = df, unit = "site", trait = "trait", family = ordinal_probit()); extract_cutpoints(g) }
 )
 for (nm in names(BEH_R)) ROW[[nm]] <- beh_r(BEH_R[[nm]])
@@ -230,7 +225,10 @@ for (nm in names(BEH_R)) ROW[[nm]] <- beh_r(BEH_R[[nm]])
 ## RULE: a Monte Carlo row runs a FIXED seed set; per seed it computes a statistic; the seed-average must land within MC_Z (=4) Monte Carlo
 ## standard errors (sd across seeds / sqrt(#seeds)) of a deterministic target both engines can compute. The result is emitted as a 1/0 flag
 ## (mc.ok.*) so the unchanged compare.py can compare R and Julia; the seed-averaged mean and its SE go in x.* keys (ignored by compare.py).
-MC_Z <- 4
+MC_Z <- 4   # THE multiplier k (provisional, awaits Shinichi's approval): used for the band around a deterministic target AND for the R-vs-Julia |z| test
+## Cross-engine test: z = (mean_R - mean_J) / sqrt(se_R^2 + se_J^2) must satisfy |z| <= MC_Z for every seed-averaged quantity (the x.<name>.mean.<idx> / x.<name>.se.<idx> pairs).
+## R cannot see Julia's numbers (the two run as separate processes), so the Julia driver reads this R output file and emits the flag; R emits 1 under the same key.
+mc_zflags <- function(o) { for (k in grep("^x\\..*\\.mean\\.", names(o), value = TRUE)) o[[sub("^x\\.(.*)\\.mean\\.(.*)$", "mc.zok.\\1.\\2", k)]] <- 1; o }
 mc_ok <- function(v, target) { m <- mean(v); se <- stats::sd(v) / sqrt(length(v)); list(ok = as.numeric(abs(m - target) <= MC_Z * se), mean = m, se = se) }
 ## ext_predictive_check: R stat_grouped (replicate-mean summary, condition_on_RE = FALSE = marginal replicates, like Julia's simulate(fit, n)); 10 seeds x 200 replicates
 ROW[["ext_predictive_check"]] <- function(DATADIR) {
@@ -245,7 +243,7 @@ ROW[["ext_predictive_check"]] <- function(DATADIR) {
   for (t in 1:5) { c1 <- mc_ok(cen[, t], a[t]); c2 <- mc_ok(spr[, t], th_sd[t])
     o[[sprintf("mc.ok.cen.%d", t)]] <- c1$ok; o[[sprintf("mc.ok.sd.%d", t)]] <- c2$ok
     o[[sprintf("x.cen.mean.%d", t)]] <- c1$mean; o[[sprintf("x.cen.se.%d", t)]] <- c1$se; o[[sprintf("x.sd.mean.%d", t)]] <- c2$mean; o[[sprintf("x.sd.se.%d", t)]] <- c2$se }
-  o$.rule <- "exact"; o
+  o <- mc_zflags(o); o$.rule <- "exact"; o
 }
 ## ext_simulate_unit_trait: fully specified two-tier truth (so R and Julia defaults do not enter); 30 seeds; targets from the returned truth
 ROW[["ext_simulate_unit_trait"]] <- function(DATADIR) {
@@ -263,7 +261,7 @@ ROW[["ext_simulate_unit_trait"]] <- function(DATADIR) {
     Tt <- if (nm == "B") SBt else SWt; v <- sapply(est, function(e) (if (nm == "B") e$SB else e$SW)[i, j]); c1 <- mc_ok(v, Tt[i, j])
     o[[sprintf("th.S%s.%d.%d", nm, i, j)]] <- Tt[i, j]; o[[sprintf("mc.ok.S%s.%d.%d", nm, i, j)]] <- c1$ok
     o[[sprintf("x.S%s.mean.%d.%d", nm, i, j)]] <- c1$mean; o[[sprintf("x.S%s.se.%d.%d", nm, i, j)]] <- c1$se }
-  o$.rule <- "exact"; o
+  o <- mc_zflags(o); o$.rule <- "exact"; o
 }
 ## ext_ordiplot: ordiplot() has no random element, so the seed set is a single deterministic evaluation; compares the rotation-invariant
 ## site-score x loading products Z L' (rows 1..3), like ext_extract_latent_scores
@@ -280,16 +278,19 @@ ROW[["ext_bootstrap_Sigma"]] <- function(DATADIR) {
   for (i in 1:4) for (j in (i + 1):5) { ctr <- sapply(res, function(b) (b$ci_lower$Sigma_B[i, j] + b$ci_upper$Sigma_B[i, j]) / 2); est <- res[[1]]$point_est$Sigma_B[i, j]
     lo <- sapply(res, function(b) b$ci_lower$Sigma_B[i, j]); hi <- sapply(res, function(b) b$ci_upper$Sigma_B[i, j]); c1 <- mc_ok(ctr, est)
     o[[sprintf("est.%d.%d", i, j)]] <- est; o[[sprintf("mc.ok.ctr.%d.%d", i, j)]] <- c1$ok; o[[sprintf("in.ci.%d.%d", i, j)]] <- as.numeric(mean(lo) <= est && est <= mean(hi))
-    o[[sprintf("x.ctr.mean.%d.%d", i, j)]] <- c1$mean; o[[sprintf("x.ctr.se.%d.%d", i, j)]] <- c1$se; o[[sprintf("x.lo.mean.%d.%d", i, j)]] <- mean(lo); o[[sprintf("x.hi.mean.%d.%d", i, j)]] <- mean(hi) }
-  o$.rule <- "exact"; o
+    o[[sprintf("x.ctr.mean.%d.%d", i, j)]] <- c1$mean; o[[sprintf("x.ctr.se.%d.%d", i, j)]] <- c1$se; o[[sprintf("x.lo.mean.%d.%d", i, j)]] <- mean(lo); o[[sprintf("x.lo.se.%d.%d", i, j)]] <- sd(lo) / sqrt(length(lo)); o[[sprintf("x.hi.mean.%d.%d", i, j)]] <- mean(hi); o[[sprintf("x.hi.se.%d.%d", i, j)]] <- sd(hi) / sqrt(length(hi)) }
+  o <- mc_zflags(o); o$.rule <- "exact"; o
 }
-## ext_confint_bootstrap: at the pinned build R's confint(method = "bootstrap") on fixed effects is NOT a bootstrap (it informs "Bootstrap on fixed
-## effects is not implemented; falling back to wald"), so the R interval IS the Wald interval and mc.ok records that it equals the Wald target
+## ext_confint_bootstrap: at the pinned build R's confint(method = "bootstrap") on FIXED effects is not a bootstrap: it informs "Bootstrap on fixed effects is not
+## implemented; falling back to wald" and returns the Wald interval. The row therefore compares one thing: is the interval a real bootstrap (1) or the Wald fallback (0)?
+## R detects the fallback from the message and from equality with the Wald interval; Julia's confint(method = :bootstrap) is a real bootstrap. The row FAILs on that
+## key and is listed in known_gaps.tsv (KNOWN_GAP, on hold pending Shinichi). No Wald-vs-Wald numbers are compared.
 ROW[["ext_confint_bootstrap"]] <- function(DATADIR) {
-  f <- gbase(DATADIR); ci <- suppressMessages(confint(f, method = "bootstrap", nsim = 100, seed = 1)); w <- suppressMessages(confint(f, method = "wald")); o <- list()
-  for (t in 1:5) { o[[sprintf("lo.%d", t)]] <- ci[t, 1]; o[[sprintf("hi.%d", t)]] <- ci[t, 2]
-    o[[sprintf("mc.ok.lo.%d", t)]] <- as.numeric(abs(ci[t, 1] - w[t, 1]) <= 1e-8); o[[sprintf("mc.ok.hi.%d", t)]] <- as.numeric(abs(ci[t, 2] - w[t, 2]) <= 1e-8) }
-  o$.rule <- "exact"; o$.note <- "R falls back to Wald for fixed-effect bootstrap"; o
+  f <- gbase(DATADIR); msgs <- character(0)
+  ci <- withCallingHandlers(confint(f, method = "bootstrap", nsim = 100, seed = 1), message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") })
+  w <- suppressMessages(confint(f, method = "wald")); dmax <- max(abs(ci - w))
+  fell_back <- any(grepl("falling back", msgs)) || dmax <= 1e-8
+  list(real_bootstrap = as.numeric(!fell_back), x.max_abs_diff_vs_wald = dmax, .note = if (fell_back) "R fixed-effect bootstrap falls back to Wald" else "R fixed-effect bootstrap ran", .rule = "exact")
 }
 
 ## ---- per-trait slopes, weights, Poisson offset ---------------------------------------------------------

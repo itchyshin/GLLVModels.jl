@@ -313,10 +313,6 @@ end
 JROW["ext_coef_tidy"] = function (DATADIR); f, Y = gbase_j(DATADIR); callany(tidy, f, Y); coef(f); Dict{String, Any}("beh.ok" => 1.0); end
 # ext_update: deliberately no JROW. GLLVModels.jl defines update only for TemporalGaussianFit (no update(::GllvmFit)),
 # so jl_driver raises NO_JULIA_ROW_DEFINED and compare.py classes the row MISSING_IN_JULIA (same precedent as str_phylo_latent_poisson).
-JROW["ext_confint_bootstrap"] = function (DATADIR)
-    f, Y = gbase_j(DATADIR); r = confint(f; y = Y, method = :bootstrap, n_boot = 20, seed = 1); Dict{String, Any}("beh.ok" => 1.0)
-end
-JROW["ext_bootstrap_Sigma"] = behj(bootstrap_Sigma; n_boot = 20, seed = 1)
 JROW["ext_extract_Sigma_table"] = behj(extract_Sigma_table)
 JROW["ext_extract_residual_cov_cor"] = function (DATADIR); f, Y = gbase_j(DATADIR); callany(extract_residual_cov, f, Y); callany(extract_residual_cor, f, Y); Dict{String, Any}("beh.ok" => 1.0); end
 JROW["ext_extract_proportions"] = behj(extract_proportions)
@@ -338,11 +334,8 @@ JROW["ext_flag_unreliable_loadings"] = function (DATADIR)   # needs a confirmato
 end
 JROW["ext_profile_targets_tmbprofile"] = behj(profile_targets)
 JROW["ext_diagnostics"] = function (DATADIR); f, Y = gbase_j(DATADIR); callany(gllvmTMB_diagnose, f, Y); callany(check_gllvmTMB, f, Y); callany(sanity_multi, f, Y); Dict{String, Any}("beh.ok" => 1.0); end
-JROW["ext_predictive_check"] = behj(predictive_check)
 JROW["ext_confint_inspect"] = behj(confint_inspect)
-JROW["ext_ordiplot"] = behj(ordiplot)
 JROW["ext_select_lv"] = function (DATADIR); W = rdata(DATADIR, "gauss"); Y = Ymat(W); select_lv(Y; family = Normal(), Kmax = 2); Dict{String, Any}("beh.ok" => 1.0); end
-JROW["ext_simulate_unit_trait"] = function (DATADIR); simulate_unit_trait(MersenneTwister(1); n_units = 30, n_obs_per_unit = 2, n_traits = 3); Dict{String, Any}("beh.ok" => 1.0); end
 JROW["ext_extract_cutpoints"] = function (DATADIR)
     W = rdata(DATADIR, "ord_probit"); Y = ints(Ymat(W)); f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = ProbitLink()); extract_cutpoints(f); Dict{String, Any}("beh.ok" => 1.0)
 end
@@ -350,7 +343,26 @@ end
 ## ---- seed-averaged Monte Carlo drivers (5 Dec, antigravity-1205-mc; rule approved by Shinichi 5 Dec 5:40 AM) --------------------
 ## Same rule as rows_r.R: fixed seed set, per-seed statistic, seed-average within MC_Z = 4 Monte Carlo standard errors (sd across seeds / sqrt(#seeds))
 ## of a deterministic target; emitted as 1/0 flags mc.ok.* (compared) with the seed-averaged mean and SE in x.* keys (ignored by compare.py).
-const MC_Z = 4.0
+const MC_Z = 4.0   # THE multiplier k (provisional, awaits Shinichi's approval): used for the band around a deterministic target AND for the R-vs-Julia |z| test
+## Cross-engine test: z = (mean_R - mean_J) / sqrt(se_R^2 + se_J^2), |z| <= MC_Z for every seed-averaged quantity (x.<name>.mean.<idx> / x.<name>.se.<idx> pairs).
+## R and Julia run as separate processes, so this driver waits (up to 420 s) for R's output file in OUTDIR, reads R's seed-averages and emits mc.zok.<name>.<idx>
+## (1 when |z| <= MC_Z); R emits 1 under the same keys. The z values themselves go in x.z.* (ignored by compare.py).
+function mc_cross!(o)
+    rf = joinpath(OUTDIR, "$ROWID.R.tsv"); dn = joinpath(OUTDIR, "$ROWID.R.done"); t0 = time()
+    while !isfile(dn) && time() - t0 < 420; sleep(2); end
+    isfile(dn) && isfile(rf) || error("R output for $ROWID not available within 420 s (the cross-engine z test needs it)")
+    R = Dict{String, Float64}()
+    for l in eachline(rf); startswith(l, "#") && continue; kv = split(l, '\t'); length(kv) == 2 && (R[kv[1]] = parse(Float64, kv[2])); end
+    any(startswith("x."), keys(R)) || error("R output for $ROWID has no seed-averaged x.* keys (R errored?)")
+    for k in collect(keys(o))
+        m = match(r"^x\.(.*)\.mean\.(.*)$", k); m === nothing && continue
+        ks = "x.$(m[1]).se.$(m[2])"
+        (haskey(R, k) && haskey(R, ks)) || error("R is missing $k or $ks")
+        z = (R[k] - o[k]) / sqrt(R[ks]^2 + o[ks]^2)
+        o["mc.zok.$(m[1]).$(m[2])"] = abs(z) <= MC_Z ? 1.0 : 0.0; o["x.z.$(m[1]).$(m[2])"] = z
+    end
+    o
+end
 mc_ok(v, target) = (m = mean(v); se = std(v) / sqrt(length(v)); (ok = abs(m - target) <= MC_Z * se ? 1.0 : 0.0, mean = m, se = se))
 JROW["ext_predictive_check"] = function (DATADIR)    # 10 seeds x 200 replicates; replicate-mean centre (sim_mean) and spread (sim_sd) per trait
     f, Y = gbase_j(DATADIR); p, n = size(Y); a = betaof(f); Sg = sigma_y_site(f); th_sd = sqrt.(diag(Sg) ./ n); seeds = 1:10
@@ -365,7 +377,7 @@ JROW["ext_predictive_check"] = function (DATADIR)    # 10 seeds x 200 replicates
         o["mc.ok.cen.$t"] = c1.ok; o["mc.ok.sd.$t"] = c2.ok
         o["x.cen.mean.$t"] = c1.mean; o["x.cen.se.$t"] = c1.se; o["x.sd.mean.$t"] = c2.mean; o["x.sd.se.$t"] = c2.se
     end
-    o
+    mc_cross!(o)
 end
 JROW["ext_simulate_unit_trait"] = function (DATADIR)   # fully specified two-tier truth; 30 seeds; targets from the returned truth
     nu, m, p = 60, 3, 3; al = [0.5, -0.3, 0.2]; LB = reshape([0.8, 0.6, 0.4], p, 1); LW = reshape([0.5, -0.4, 0.3], p, 1)
@@ -384,7 +396,7 @@ JROW["ext_simulate_unit_trait"] = function (DATADIR)   # fully specified two-tie
         Tt = nm == "B" ? tr.Sigma_B : tr.Sigma_W; c1 = mc_ok([(nm == "B" ? e.SB : e.SW)[i, j] for e in ests], Tt[i, j])
         o["th.S$nm.$i.$j"] = Tt[i, j]; o["mc.ok.S$nm.$i.$j"] = c1.ok; o["x.S$nm.mean.$i.$j"] = c1.mean; o["x.S$nm.se.$i.$j"] = c1.se
     end
-    o
+    mc_cross!(o)
 end
 JROW["ext_ordiplot"] = function (DATADIR)    # no random element: one deterministic evaluation of Z L' (rows 1..3)
     f, Y = gbase_j(DATADIR); od = ordiplot(f, Y); P = od.sites * od.species'; o = Dict{String, Any}(".rule" => "exact", "n.sites" => size(od.sites, 1))
@@ -397,20 +409,23 @@ JROW["ext_bootstrap_Sigma"] = function (DATADIR)    # 10 seeds x 40 replicates; 
         idx = findfirst(k -> res[1].i[k] == i && res[1].j[k] == j, eachindex(res[1].i)); est = res[1].estimate[idx]
         lo = [r.lower[idx] for r in res]; hi = [r.upper[idx] for r in res]; c1 = mc_ok((lo .+ hi) ./ 2, est)
         o["est.$i.$j"] = est; o["mc.ok.ctr.$i.$j"] = c1.ok; o["in.ci.$i.$j"] = (mean(lo) <= est <= mean(hi)) ? 1.0 : 0.0
-        o["x.ctr.mean.$i.$j"] = c1.mean; o["x.ctr.se.$i.$j"] = c1.se; o["x.lo.mean.$i.$j"] = mean(lo); o["x.hi.mean.$i.$j"] = mean(hi)
+        o["x.ctr.mean.$i.$j"] = c1.mean; o["x.ctr.se.$i.$j"] = c1.se; o["x.lo.mean.$i.$j"] = mean(lo); o["x.lo.se.$i.$j"] = std(lo) / sqrt(length(lo)); o["x.hi.mean.$i.$j"] = mean(hi); o["x.hi.se.$i.$j"] = std(hi) / sqrt(length(hi))
     end
-    o
+    mc_cross!(o)
 end
-JROW["ext_confint_bootstrap"] = function (DATADIR)    # 10 seeds x 100 replicates; bootstrap bounds of the 5 trait intercepts vs the Wald bounds (R's fixed-effect "bootstrap" returns Wald)
-    f, Y = gbase_j(DATADIR); w = confint(f; y = Y); seeds = 1:10; bl = zeros(length(seeds), 5); bu = zeros(length(seeds), 5)
+JROW["ext_confint_bootstrap"] = function (DATADIR)
+    # Compared key: real_bootstrap. R's fixed-effect confint(method = "bootstrap") falls back to Wald at the pinned build (rows_r.R), Julia's is a real bootstrap, so the row
+    # FAILs on this key and is KNOWN_GAP (known_gaps.tsv). Julia's own check stays as evidence: 10 seeds x 100 replicates, bootstrap bounds of the 5 intercepts vs the Wald bounds.
+    f, Y = gbase_j(DATADIR); w = confint(f; y = Y); seeds = 1:10; bl = zeros(length(seeds), 5); bu = zeros(length(seeds), 5); real = true
     for (k, s) in enumerate(seeds)
         r = confint(f; y = Y, method = :bootstrap, n_boot = 100, seed = s); bl[k, :] = r.lower[1:5]; bu[k, :] = r.upper[1:5]
+        real &= r.method == :bootstrap && all(r.n_converged .> 0)
     end
-    o = Dict{String, Any}(".rule" => "exact")
+    real &= max(maximum(abs.(bl .- w.lower[1:5]')), maximum(abs.(bu .- w.upper[1:5]'))) > 1e-8
+    o = Dict{String, Any}(".rule" => "exact", "real_bootstrap" => real ? 1.0 : 0.0)
     for t in 1:5
         c1 = mc_ok(bl[:, t], w.lower[t]); c2 = mc_ok(bu[:, t], w.upper[t])
-        o["lo.$t"] = w.lower[t]; o["hi.$t"] = w.upper[t]; o["mc.ok.lo.$t"] = c1.ok; o["mc.ok.hi.$t"] = c2.ok
-        o["x.boot.lo.mean.$t"] = c1.mean; o["x.boot.lo.se.$t"] = c1.se; o["x.boot.hi.mean.$t"] = c2.mean; o["x.boot.hi.se.$t"] = c2.se
+        o["x.bootvswald.ok.lo.$t"] = c1.ok; o["x.bootvswald.ok.hi.$t"] = c2.ok; o["x.boot.lo.$t"] = c1.mean; o["x.boot.lo.se.$t"] = c1.se; o["x.boot.hi.$t"] = c2.mean; o["x.boot.hi.se.$t"] = c2.se
     end
     o
 end

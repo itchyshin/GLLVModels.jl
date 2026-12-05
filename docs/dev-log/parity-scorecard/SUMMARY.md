@@ -1,19 +1,19 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 72 (52.9% of all rows; 96.0% among the 75 PASS+FAIL rows). EXISTS_ONLY rows (8) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 136 rows; PASS = 76 (55.9% of all rows; 96.2% among the 79 PASS+FAIL rows). EXISTS_ONLY rows (3) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (2) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 72 |
+| PASS | 76 |
 | MISSING_IN_JULIA | 18 |
 | NOT_RUN | 16 |
 | MISSING_IN_R | 16 |
-| EXISTS_ONLY | 8 |
 | FAIL | 3 |
+| EXISTS_ONLY | 3 |
+| KNOWN_GAP | 2 |
 | ERROR_R | 1 |
-| KNOWN_GAP | 1 |
 | REFUSED_BOTH | 1 |
 
 ## Method
@@ -51,6 +51,7 @@ Known, accepted gaps (Shinichi, 3 Dec 4:58 PM): not chased further, not red, not
 | row | quantity | max_rel_diff | reason |
 |---|---|---|---|
 | `fam_zi_nbinom2` | dispersion:d.phi.1 | 0.909 | phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree |
+| `ext_confint_bootstrap` | other:real_bootstrap | 1 | HELD pending Shinichi (5 Dec, Code Reviewer): at the pinned gllvmTMB build confint(method="bootstrap") on fixed effects silently falls back to the Wald interval (no bootstrap runs), while Julia confint(method=:bootstrap) is a real bootstrap, so the two do not compute the same thing; gllvmTMB issue #2073 |
 
 ## How to re-run
 
