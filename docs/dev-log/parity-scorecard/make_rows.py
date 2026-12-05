@@ -116,7 +116,7 @@ feat = [
  ("ext_ordiplot","ordiplot","ordiplot()","ordiplot()"),
  ("ext_gllvm_julia_bridge","gllvm_julia_fit / engine='julia' bridge","gllvmTMB(engine='julia')","bridge_fit()"),
 ]
-BEH = ['ext_coef_tidy', 'ext_update', 'ext_confint_bootstrap', 'ext_bootstrap_Sigma', 'ext_extract_Sigma_table', 'ext_extract_residual_cov_cor', 'ext_extract_proportions', 'ext_extract_latent_scores', 'ext_ordination_uncertainty', 'ext_extract_loadings', 'ext_getREsd', 'ext_extract_rotated_loadings_table', 'ext_loading_ci', 'ext_flag_unreliable_loadings', 'ext_profile_targets_tmbprofile', 'ext_diagnostics', 'ext_predictive_check', 'ext_confint_inspect', 'ext_ordiplot', 'ext_select_lv', 'ext_simulate_unit_trait', 'ext_extract_cutpoints', 'ext_extract_phylo_signal']
+BEH = ['ext_coef_tidy', 'ext_update', 'ext_extract_Sigma_table', 'ext_extract_residual_cov_cor', 'ext_extract_proportions', 'ext_extract_latent_scores', 'ext_ordination_uncertainty', 'ext_extract_loadings', 'ext_getREsd', 'ext_extract_rotated_loadings_table', 'ext_loading_ci', 'ext_flag_unreliable_loadings', 'ext_profile_targets_tmbprofile', 'ext_diagnostics', 'ext_confint_inspect', 'ext_select_lv', 'ext_extract_cutpoints', 'ext_extract_phylo_signal']
 RUN = ['ext_logLik_AIC_BIC', 'ext_vcov', 'ext_standard_errors', 'ext_fitted', 'ext_predict', 'ext_residuals', 'ext_simulate', 'ext_confint_wald', 'ext_confint_profile', 'ext_extract_Sigma', 'ext_extract_correlations', 'ext_extract_communality', 'ext_extract_ordination_getLV', 'ext_anova_lrt']
 WHY = {
  "ext_extract_cross_correlations": "NOT COMPARABLE: R extract_cross_correlations() needs a multinomial trait and returns a multiple-R of the nominal block against each partner trait; Julia has no multinomial family and returns a positional submatrix of the correlation matrix. Different estimands; needs a comparison rule (see DECISIONS.md)",
@@ -154,6 +154,13 @@ NUM_NOTES = {
  "ext_confint_inspect": "numeric: compares Wald and profile bounds (wl/wu/pl/pu.b.t1..5) and disagreement flags (disagree.b.t1..5) from confint_inspect()",
 }
 
+NUM_NOTES.update({
+ "ext_confint_bootstrap": "KNOWN_GAP candidate (held, pending Shinichi): compares only real_bootstrap (1 = a real bootstrap, 0 = Wald fallback). At the pinned gllvmTMB build confint(method='bootstrap') on fixed effects is not a bootstrap (message: falling back to wald; R=0) while Julia confint(method=:bootstrap) is (Julia=1), so the row FAILs on real_bootstrap; no Wald-vs-Wald numbers are compared. Julia's own check (10 seeds x 100 replicates, bounds within 4 MC SE of the Wald bounds) is evidence in x.* keys",
+ "ext_bootstrap_Sigma": "numeric, seed-averaged Monte Carlo (10 seeds x 40 replicates, k=4 MC SE): off-diagonal Sigma estimates est.i.j, flags that the percentile-CI centre is within k MC SE of the estimate (mc.ok.ctr) and the estimate lies inside the seed-averaged CI (in.ci), and the R-vs-Julia |z|<=k test on the seed-averaged CI centre and both bounds (mc.zok.*); the diagonal is skipped because R's latent-only Sigma excludes the observation variance that Julia sigma_y_site includes",
+ "ext_predictive_check": "numeric, seed-averaged Monte Carlo (10 seeds x 200 replicates, k=4 MC SE): R predictive_check(type='stat_grouped', condition_on_RE=FALSE) vs Julia predictive_check; compares obs, th.cen, th.sd, flags that the replicate-mean centre/spread are within k MC SE of the fitted intercept and sqrt(Sigma_tt/n) (mc.ok.cen/sd), and the R-vs-Julia |z|<=k test on the seed-averaged centre and spread (mc.zok.*); R spread from the 2.5/97.5 percent quantiles",
+ "ext_simulate_unit_trait": "numeric, seed-averaged Monte Carlo (30 seeds, 60 units x 3 obs x 3 traits, k=4 MC SE): fully specified two-tier truth; compares th.alpha, th.SB/SW.i.j, flags that the seed-averaged means, within-unit and between-unit covariances are within k MC SE of the truth (mc.ok.alpha/SB/SW), and the R-vs-Julia |z|<=k test on each seed-averaged quantity (mc.zok.*)",
+ "ext_ordiplot": "numeric: ordiplot() has no random element, so one deterministic evaluation; compares rotation-invariant ZL.u.j = site scores x loadings (u=1..3, j=1..5) and the site count",
+})
 NUM_NOTES.update({
  "ext_extract_phylo_signal": "numeric: compares H2, C2_non, Psi and V_eta per trait from extract_phylo_signal() on a phylo_latent(d=1, unique=TRUE) fit (H2=1 by construction there; V_eta is the informative quantity)",
  "ext_make_cross_kernel": "numeric: compares every upper-triangle entry of K* = make_cross_kernel(A_H, A_P, W, rho) at rho=0.5 (K.i.j) and rho=-0.3 (Kn.i.j) on a 24+16 node fixture",
