@@ -520,3 +520,15 @@ ROW[["ext_isdm"]] <- function(DATADIR) {
   o$conv <- as.numeric(fit$opt$convergence == 0)
   o$.rule <- "Laplace"; o
 }
+## numeric driver (5 Dec, gllvm-red-1205d): the R-to-Julia bridge. gllvm_julia_fit() runs GLLVModels.jl through JuliaCall;
+## the Julia side fits the same data natively, so this row checks the bridge marshalling (Y orientation, family, outputs).
+ROW[["ext_gllvm_julia_bridge"]] <- function(DATADIR) {
+  jl <- Sys.getenv("GLLVMODELS_JL_PATH"); if (nzchar(jl)) options(gllvmTMB.GLLVModels.jl.path = jl)
+  W <- rd(DATADIR, "pois"); Y <- t(as.matrix(W[, ycols(W)]))   # traits x units
+  res <- gllvm_julia_fit(Y, family = "poisson", num.lv = 1L)
+  o <- list(ll = res$loglik)
+  for (j in seq_along(res$alpha)) o[[sprintf("b.t%d", j)]] <- unname(res$alpha[j])
+  S <- tcrossprod(res$loadings)   # Lambda Lambda' (res$Sigma also carries a link-scale residual on the diagonal)
+  for (i in seq_len(nrow(S))) for (j in i:ncol(S)) o[[sprintf("S.%d.%d", i, j)]] <- S[i, j]
+  o$conv <- as.numeric(isTRUE(res$converged)); o$.rule <- "Laplace"; o
+}

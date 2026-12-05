@@ -638,3 +638,9 @@ JROW["ext_isdm"] = function (DATADIR)
     for i in 1:4, j in i:4; o["S.$i.$j"] = S[i, j]; end
     o
 end
+## numeric driver (5 Dec, gllvm-red-1205d): native counterpart of R gllvm_julia_fit(Y, family = "poisson", num.lv = 1) (the R-to-Julia bridge)
+JROW["ext_gllvm_julia_bridge"] = function (DATADIR)
+    Y = Ymat(rdata(DATADIR, "pois"))
+    f = fit_gllvm(Y; family = Poisson(), K = 1)
+    o = std_out(f, Y; se = false); o[".rule"] = "Laplace"; o
+end
