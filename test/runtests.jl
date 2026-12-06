@@ -258,6 +258,7 @@ _register_shard_table!(4, (
         "test_predictive_check_binomial.jl", "test_kernel_latent_unique_bridge.jl", "test_destination_b_a4_s4_receipts.jl",
         "test_core070_covariance_registry.jl", "test_core070_covariance_formula_registry.jl",
         "parity/test_core070_pin.jl",
+        "parity/test_scorecard_miss_make_mesh.jl",
         "test_na_input_maskless_gaussian.jl",
     ),
 ))
@@ -1265,6 +1266,7 @@ println(_SHARD === nothing ?
     # subprocesses). Lives under test/parity/ but needs none of the R runner, so it
     # was orphaned: runparity.jl never included it. 69/69 on Julia 1.13.3, 35 s.
     _shard_include("parity/test_core070_pin.jl")
+    _shard_include("parity/test_scorecard_miss_make_mesh.jl")
     # All-zero count column warning on the Poisson and ZIP fitters (shard 1, with test_poisson_fit.jl).
     _shard_include("test_zero_column_warning.jl")
     # Formula covariate columns typed Union{Missing,T} (refs #1190).
