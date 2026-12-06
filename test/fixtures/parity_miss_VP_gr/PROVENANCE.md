@@ -13,3 +13,14 @@ Cases:
 3. **vp_twolevel** — `VP()` variance shares on a small two-level Gaussian fit (`rr_B`, `diag_B`, `rr_W`, `diag_W` columns).
 
 Numeric values live in `parity_miss_VP_gr.json`. No GPL source from gllvmTMB is committed — only serialized outputs and this provenance note.
+
+## Studio run (Antigravity, 6 Dec 2026)
+
+- Machine: Mac Studio, R 4.6.0 (2026-04-24), gllvmTMB 0.9.1 at `1763c294b` (the PR pin `79f276a56` differs only in docs/release-test cleanup; no src/R fitting change).
+- Seed: `20261206`
+- Environment: `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `TMB::openmp(1)` after `library(gllvmTMB)`
+- Two independent runs of `generate_parity_miss_VP_gr.R` produced byte-identical JSON.
+- The generator was repaired so it runs on current gllvmTMB (openmp after load; `Lambda %*% g`; `gllvmTMBcontrol(n_init = 1L)` in place of non-existent `map`/`start`; `simulate_unit_trait` + `unit_obs = "unit_observation"`; `toJSON(..., digits = 16)`).
+- `parity_miss_VP_gr.toml` is the same numbers as the JSON, for the Julia test arm.
+- VP() column names on this fit were `rr_B`, `diag_W`, `residual` (not `rr_B`, `diag_B`, `rr_W`, `diag_W`).
+

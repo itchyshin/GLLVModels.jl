@@ -1,0 +1,18 @@
+# Generated from generate_parity_miss_VP_gr.R (same numbers as parity_miss_VP_gr.json)
+[provenance]
+seed = 20261206
+gllvmTMB_sha = "1763c294b874ef2eb55dac73383d157d5200b7f5"
+r_version = "4.6.0"
+
+[phylo_latent_twin]
+loglik_latent = -18.21315617124054
+loglik_rr = -18.21315617124054
+coef_latent = [0.3558463890068948, -0.01993711795191416, 0.5112906293424334]
+
+[gr_twin]
+loglik_gr = -19.86300525917278
+loglik_phylo_indep = -19.86300525917278
+
+[vp_twolevel]
+colnames = ["rr_B", "diag_W", "residual"]
+shares = [0.04992045663790521, 0.03037575785749122, 0.2979730086053312, 0.950076754594032, 0.9696233093173289, 0.702025700676862, 2.788768062981822e-06, 9.328251799444923e-07, 1.290717806979237e-06]
