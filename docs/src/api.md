@@ -274,8 +274,10 @@ coevolution_gamma
 
 `block_V` builds the block-diagonal sampling matrix gllvmTMB calls `V`.
 `meta_V` and `meta_known_V` are the formula markers. The Gaussian marginal
-`σ² I + V` (with gllvmTMB's `1e-8` diagonal ridge) is fit internally and
-is not exported. `@formula` does not desugar `meta_V`.
+`σ² I + V` (with gllvmTMB's `1e-8` diagonal ridge), the Poisson log-link
+Laplace fit (the same ridge, `V` on the linear predictor), and the
+`known_sigma_eps = 0` paired-kernel marginal are fit internally and are
+not exported. `@formula` does not desugar `meta_V`.
 
 ```@docs
 block_V

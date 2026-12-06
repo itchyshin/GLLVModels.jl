@@ -2,10 +2,11 @@
 #
 # gllvmTMB (R/two-stage.R, R/brms-sugar.R at 1763c294): `block_V` builds the
 # n × n sampling matrix; `meta_V` / `meta_known_V` are formula markers. The
-# matrix is supplied separately as `known_V` and enters the Gaussian marginal
-# as an `equalto` term (residual σ is still estimated). The ML fit of that
-# marginal lives in meta_v_fit.jl and is not exported. This file is the
-# matrix builder and the markers only.
+# matrix is supplied separately as `known_V` and enters the linear predictor
+# as an `equalto` term. The unexported fits live in meta_v_fit.jl (Gaussian
+# σ² still estimated) and meta_v_extra.jl (Poisson log-link Laplace, and the
+# known_sigma_eps == 0 paired-kernel marginal). This file is the matrix
+# builder and the markers only.
 
 """
     MetaVTerm
@@ -13,7 +14,8 @@
 Marker returned by [`meta_V`](@ref) and [`meta_known_V`](@ref). `type` is
 `"exact"`. The known matrix is not stored on the marker.
 
-**Experimental.** The unexported `_fit_gaussian_known_v` consumes this marker.
+**Experimental.** Unexported fits consume this marker: `_fit_gaussian_known_v`,
+`_fit_poisson_known_v`, and `_fit_gaussian_exact_pair`.
 """
 struct MetaVTerm
     type::String
@@ -53,7 +55,8 @@ without checking; the check lives in the parser. Julia has no `meta_V`
 formula desugarer yet, so the constructor applies that parser check.
 
 **Experimental.** The marker does not store `V` and does not fit a model.
-The internal ML fit is the unexported `_fit_gaussian_known_v`.
+Internal ML fits (`_fit_gaussian_known_v`, `_fit_poisson_known_v`,
+`_fit_gaussian_exact_pair`) are not exported.
 
 See also [`meta_known_V`](@ref), [`block_V`](@ref).
 """
@@ -202,8 +205,8 @@ value per study level via a `NamedTuple`, `Dict`, or vector of pairs.
 A block of `m > 1` rows is positive definite only when
 `rho_within > -1/(m - 1)`; the bound is refused.
 
-**Experimental.** Building `V` does not fit a model. The Gaussian
-`known_V` marginal is the unexported `_fit_gaussian_known_v`.
+**Experimental.** Building `V` does not fit a model. The known-V fits
+are unexported.
 
 ```julia
 study = ["s1", "s1", "s2", "s2"]

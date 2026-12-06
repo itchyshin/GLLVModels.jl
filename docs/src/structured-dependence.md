@@ -181,7 +181,9 @@ the sampling standard deviations, and different studies are independent.
 [`meta_V`](@ref) is the marker for that matrix (`meta_known_V` is the
 deprecated alias). gllvmTMB passes the matrix as `known_V` and adds it to
 the Gaussian marginal (`equalto`). This package builds `V` and the marker.
-The same marginal is available as an unexported ML fit. There is no
+Unexported ML fits cover the Gaussian marginal, the Poisson log-link
+Laplace model (`V` on the linear predictor), and the paired-kernel
+Gaussian marginal with the observation SD fixed at 0. There is no
 `@formula` route.
 
 ---
