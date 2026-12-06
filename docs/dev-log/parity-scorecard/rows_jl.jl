@@ -463,6 +463,7 @@ JROW["ext_extract_residual_cov_cor"] = function (DATADIR)
     o = Dict{String, Any}(".rule" => "exact")
     smat!(o, extract_residual_cov(f), "S")
     smat!(o, extract_residual_cor(f), "R")
+    smat!(o, getResidualCov(f), "gS"); smat!(o, getResidualCor(f), "gR")   # gllvm-style aliases (6 Dec PM)
     o
 end
 JROW["ext_extract_proportions"] = function (DATADIR)
@@ -925,6 +926,7 @@ JROW["ext_temporal_methods"] = function (DATADIR)
     pt = profile_temporal(fi); o["pr.est"] = pt.estimate; o["pr.lo"] = pt.lower; o["pr.hi"] = pt.upper
     ct = compare_temporal(indep = fi, latent = fl)
     for k in 1:2; o["cmp.ll.$k"] = ct.logLik[k]; o["cmp.df.$k"] = ct.df[k]; o["cmp.aic.$k"] = ct.AIC[k]; end
+    eo = extract_ordination(fl); for i in 1:3; o["ord.L.$i"] = eo.loadings[i, 1]; end; for i in 1:10; o["ord.z.$i"] = eo.scores[i, 1]; end
     o
 end
 

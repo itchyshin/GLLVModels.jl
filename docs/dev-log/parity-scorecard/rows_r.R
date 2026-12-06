@@ -285,7 +285,7 @@ ROW[["ext_extract_Sigma_table"]] <- function(DATADIR) {
 }
 ROW[["ext_extract_residual_cov_cor"]] <- function(DATADIR) {
   f <- gbase(DATADIR)
-  c(Smat(extract_residual_cov(f), "S"), Smat(extract_residual_cor(f), "R"), list(.rule = "exact"))
+  c(Smat(extract_residual_cov(f), "S"), Smat(extract_residual_cor(f), "R"), Smat(getResidualCov(f), "gS"), Smat(getResidualCor(f), "gR"), list(.rule = "exact"))   # gS/gR: gllvm-style aliases (6 Dec PM)
 }
 ROW[["ext_extract_proportions"]] <- function(DATADIR) {
   f <- gbase(DATADIR); pr <- extract_proportions(f)
@@ -812,6 +812,7 @@ ROW[["ext_temporal_methods"]] <- function(DATADIR) {
   pt <- profile_temporal(fi); o$pr.est <- pt[["estimate"]]; o$pr.lo <- pt[["lower"]]; o$pr.hi <- pt[["upper"]]
   ct <- compare_temporal(indep = fi, latent = fl)
   for (k in 1:2) { o[[sprintf("cmp.ll.%d", k)]] <- ct$logLik[k]; o[[sprintf("cmp.df.%d", k)]] <- ct$df[k]; o[[sprintf("cmp.aic.%d", k)]] <- ct$AIC[k] }
+  eo <- extract_ordination(fl); for (i in 1:3) o[[sprintf("ord.L.%d", i)]] <- eo$loadings[i, 1]; for (i in 1:10) o[[sprintf("ord.z.%d", i)]] <- eo$scores[i, 1]
   o$.rule <- "exact"; o
 }
 
