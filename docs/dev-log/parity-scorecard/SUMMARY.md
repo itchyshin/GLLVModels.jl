@@ -40,7 +40,7 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | 5 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
 | 6 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
 | 7 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | aliases |
-| 8 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | Julia Multinomial has no latent variables |
+| 8 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | numeric (one missing 3-level predictor, Gaussian response, no latent): hab = cut(x1) on gauss_x, missing at 15 |
 | 9 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
 | 10 | `miss_confirmatory_lambda` (confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint) | MISSING_IN_JULIA |  |  | Julia has loading_profile confirmatory internals only |
 

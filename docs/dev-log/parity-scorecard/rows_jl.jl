@@ -807,3 +807,35 @@ if isdefined(GLLVModels, :plot_Sigma_heatmap)
         o
     end
 end
+# miss_categorical: draft #1681
+if isdefined(GLLVModels, :fit_mi_discrete_gllvm)
+    # miss_categorical: same data as the R driver (gauss_x; hab = cut(x1, (-0.5, 0.5)) -> a/b/c; missing at unit % 10 == 5).
+    function mi_discrete_row(DATADIR, predictor)
+        W = rdata(DATADIR, "gauss_x"); Y = Ymat(W); p, n = size(Y)
+        x1 = W["x1"]; x2 = W["x2"]; units = Int.(W["unit"])
+        lab(v) = v < -0.5 ? "a" : v < 0.5 ? "b" : "c"
+        x = Union{Missing,String}[u % 10 == 5 ? missing : lab(v) for (u, v) in zip(units, x1)]
+        Z = reshape(x2, :, 1)
+        Xx = predictor === :categorical ? hcat(ones(n), x2) : reshape(x2, :, 1)
+        f = fit_mi_discrete_gllvm(Y, x, Z, Xx; predictor = predictor, levels = ["a", "b", "c"])
+        o = Dict{String, Any}("ll" => f.loglik)
+        for j in 1:p; o["b.t$j"] = f.intercepts[j]; o["g.t$j"] = f.slopes[j, 1]; end
+        o["g.habb"] = f.gamma[1]; o["g.habc"] = f.gamma[2]; o["d.sigma_eps"] = f.sigma
+        if predictor === :categorical
+            for (k, l) in enumerate(["b", "c"]), j in 1:2; o["d.beta_x.$l.$j"] = f.beta_x[j, k]; end
+        else
+            o["d.cutpoint.1"] = f.cutpoints[1]; o["d.cutpoint.2"] = f.cutpoints[2]; o["d.beta_x.1"] = f.beta_x[1]
+        end
+        o["conv"] = f.converged ? 1.0 : 0.0; o[".rule"] = "exact"; o
+    end
+    function mi_ord_rename(k)
+        k == "ll" && return "m.ord_ll"
+        occursin(r"^[bgd]\.", k) && return replace(k, r"^([bgd])\." => s"\1.ord_")
+        return nothing
+    end
+    JROW["miss_categorical"] = function (DATADIR)
+        o = mi_discrete_row(DATADIR, :categorical); q = mi_discrete_row(DATADIR, :cumulative_logit)
+        for (k, v) in q; nk = mi_ord_rename(k); nk === nothing || (o[nk] = v); end
+        o["conv"] = min(o["conv"], q["conv"]); o
+    end
+end

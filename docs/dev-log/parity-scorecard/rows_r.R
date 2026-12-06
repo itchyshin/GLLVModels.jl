@@ -684,3 +684,41 @@ ROW[["miss_plot_Sigma"]] <- function(DATADIR) {
   o$.rule <- "plot data"
   o
 }
+# miss_categorical: draft #1681 (fit_mi_discrete_gllvm; categorical + cumulative_logit, Gaussian, no latent)
+## miss_categorical: ONE missing unordered 3-level predictor, categorical() softmax model, 5 Gaussian traits, no latent axes.
+## Data built identically on the Julia side from the harness dataset gauss_x: hab = cut(x1, c(-Inf, -0.5, 0.5, Inf)) -> a/b/c,
+## missing at the 15 sites with unit %% 10 == 5. Response: trait intercepts + trait-specific slopes on x2 + mi(hab) contrasts.
+## Predictor model: hab ~ x2 (softmax, baseline a). Treatment-contrast level effects g.habb, g.habc are shared across traits.
+mi_discrete_row <- function(DATADIR, family, ordered_x) {
+  W <- rd(DATADIR, "gauss_x"); df <- longify(W, c("x1", "x2")); p <- length(ycols(W))
+  hab <- cut(W$x1, c(-Inf, -0.5, 0.5, Inf), labels = c("a", "b", "c"), ordered_result = ordered_x)
+  hab[W$unit %% 10 == 5] <- NA
+  df$hab <- rep(hab, each = p)
+  f <- gllvmTMB(value ~ 0 + trait + (0 + trait):x2 + mi(hab), data = df, unit = "site", trait = "trait", family = gaussian(),
+                impute = list(hab = impute_model(hab ~ x2, family = family)), missing = miss_control(predictor = "model"),
+                control = gllvmTMBcontrol(n_init = 1L, se = FALSE,
+                                          optArgs = list(control = list(rel.tol = 1e-14, eval.max = 5000, iter.max = 5000)), optimizer_passes = 3L))
+  # Driver control (not a package default): nlminb defaults stop at max |grad| 2.5e-3 here (beta_x 1.3e-4 off); tightened 1.7e-5.
+  par <- f$tmb_obj$env$parList(f$opt$par); bf <- unname(par$b_fix); nm <- colnames(f$tmb_data$X_fix)
+  cx <- grep("^hab", nm)
+  eff <- as.vector((if (ordered_x) contr.poly(3) else contr.treatment(3)) %*% bf[cx])   # level effects; ordered uses contr.poly -> back to treatment form
+  o <- list(ll = as.numeric(logLik(f)))
+  for (j in seq_len(p)) { o[[paste0("b.t", j)]] <- bf[match(paste0("traitt", j), nm)] + eff[1]; o[[paste0("g.t", j)]] <- bf[match(paste0("traitt", j, ":x2"), nm)] }
+  o$g.habb <- eff[2] - eff[1]; o$g.habc <- eff[3] - eff[1]
+  o$d.sigma_eps <- exp(par$log_sigma_eps[1])
+  if (ordered_x) {
+    th <- as.numeric(par$theta_ord); o$d.cutpoint.1 <- th[1]; o$d.cutpoint.2 <- th[1] + exp(th[2])
+    o$d.beta_x.1 <- as.numeric(par$beta_mi)[1]
+  } else {
+    bm <- matrix(par$beta_mi, nrow = 2, ncol = 2)   # rows: intercept, x2; columns: level b, level c
+    for (k in 1:2) for (j in 1:2) o[[sprintf("d.beta_x.%s.%d", c("b", "c")[k], j)]] <- bm[j, k]
+  }
+  o$conv <- as.numeric(f$opt$convergence == 0); o$.rule <- "exact"; o
+}
+# One row covers both families: the cumulative_logit fit's keys are renamed (b.t1 -> b.ord_t1, ll -> m.ord_ll, ...).
+mi_ord_rename <- function(k) if (k == "ll") "m.ord_ll" else if (grepl("^[bgd]\\.", k)) sub("^([bgd])\\.", "\\1.ord_", k) else NA_character_
+ROW[["miss_categorical"]] <- function(DATADIR) {
+  o <- mi_discrete_row(DATADIR, categorical(), FALSE); q <- mi_discrete_row(DATADIR, cumulative_logit(), TRUE)
+  for (k in names(q)) { nk <- mi_ord_rename(k); if (!is.na(nk)) o[[nk]] <- q[[k]] }
+  o$conv <- min(o$conv, q$conv); o
+}

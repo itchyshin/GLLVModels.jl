@@ -112,3 +112,10 @@ Rescore on Totoro, using the 6 Dec outputs with these four rows re-run (scorecar
 - Each row's Julia run against its draft: 93 PASS. Only these four rows changed.
 
 No tolerance, skip or package default was changed.
+
+### 6 Dec (gllvm-build-1206), second push: miss_categorical (draft #1681)
+- `fit_mi_discrete_gllvm` covers one missing 3-level predictor, a Gaussian response and no latent axes. The data are gauss_x with hab = cut(x1) at -0.5 and 0.5, missing at the 15 sites with unit %% 10 == 5.
+- The row reports both predictor models: categorical() softmax, and cumulative_logit() with keys renamed *.ord_*. It compares logLik, intercepts, x2 slopes, the level effects (in treatment form; R's ordered factor uses contr.poly), sigma_eps, the predictor-model coefficients and the cutpoints.
+- Same R driver control as str_phylo_latent_poisson: nlminb defaults stop at max |grad| 2.5e-3, and beta_x is then 1.3e-4 off, a FAIL. With the tightened control, |grad| is 1.7e-5.
+- PASS with the draft installed: 35 quantities, max rel diff 7.3e-6. Main view: 89 PASS, unchanged. All five drafts installed: 94 PASS.
+- Same question as above: (rec) keep the tightened R driver control.
