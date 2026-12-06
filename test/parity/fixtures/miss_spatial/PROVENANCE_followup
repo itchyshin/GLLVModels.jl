@@ -1,0 +1,16 @@
+PROVENANCE follow-up
+tool: Rscript test/parity/fixtures/miss_spatial/generate_miss_spatial_followup.R
+R: 4.3.3
+gllvmTMB: 0.9.1
+gllvmTMB_sha: 79f276a56ed3c2c48fadc38c96e6e0feb514a668
+TMB: 1.9.25
+fmesher: 0.8.0
+gaussian lattice: seed 1205, same Y.csv as generate_miss_spatial.R
+wide formula: traits(t1, t2, t3) ~ 1 + spatial_indep(1 | coords), mesh built on the stacked long data
+spatial_indep(..., unique = TRUE) is an unused argument on gllvmTMB 0.9.1 (long and wide)
+augmented 1 + x | coords and spatial_latent(..., unique = TRUE) are recorded and not asserted
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TMB::openmp(1)
+control unless noted: gllvmTMBcontrol(se=FALSE)
+poisson saved: TRUE
+poisson codes: pois_dep_m4_p2_s7=0; pois_dep_m4_p2_s11=0; pois_dep_m5_p2_s21=0; pois_dep_m4_p3_s1207=0; pois_dep_m6_p2_s3=0
+Generated values are numeric outputs only. No gllvmTMB source is copied into this fixture.

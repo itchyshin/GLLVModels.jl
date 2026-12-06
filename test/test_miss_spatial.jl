@@ -132,6 +132,10 @@ end
         :(spatial_scalar(0 + trait | coords, common = true)), :spatial_scalar)
     @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
         :(spatial_indep(0 + trait | coords, d = 1)), :spatial_indep)
+    # gllvmTMB 0.9.1 spatial_indep has no unique argument (match.call
+    # unused argument). The wide traits() form without it is a separate pin.
+    @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
+        :(spatial_indep(0 + trait | coords, unique = true)), :spatial_indep)
     @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
         :(spatial_dep(0 + trait | coords, d = 3)), :spatial_dep)
 
@@ -139,6 +143,8 @@ end
     nodes = zeros(1, 2)
     tris = zeros(Int, 1, 3)
     locs = zeros(1, 2)
+    @test_throws ArgumentError spatial_indep(
+        :(spatial_indep(0 + trait | coords, unique = true)), Y, nodes, tris, locs)
     @test_throws ArgumentError spatial_indep(Y, nodes, tris, locs; rho = 0.5)
     @test_throws ArgumentError spatial_indep(Y, nodes, tris, locs; family = Poisson())
     @test_throws ArgumentError spatial_indep(:(spatial_indep(0 + trait | coords, common = true)),
@@ -285,5 +291,85 @@ end
     Sr = Lr * Lr'
     for j in 1:3, i in j:3
         _miss_spatial_check("dep", "gram_$(i)_$(j)", Sj[i, j], Sr[i, j])
+    end
+end
+
+@testset "miss_spatial wide traits spatial_indep vs gllvmTMB" begin
+    # traits(t1, t2, t3) ~ 1 + spatial_indep(1 | coords) on one row per
+    # site, mesh built on the stacked rows. R's estimates match the long
+    # spatial_indep fixture on every stored quantity. tau_3 stays
+    # unasserted for the same flat direction as the long pin.
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_indep_wide.csv"))
+    Rlong = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_indep.csv"))
+    for key in ("loglik", "kappa", "sigma2", "sigma_eps", "beta_1", "beta_2", "beta_3",
+                "tau_1", "tau_2", "tau_3")
+        @test R[key] == Rlong[key]
+    end
+    nodes = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "nodes.csv"), ',', Float64)
+    tris = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "tris.csv"), ',', Int)
+    locs = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "locs.csv"), ',', Float64)
+    Y = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "Y.csv"), ',', Float64)
+
+    fit = spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
+    @test fit.converged
+    pairs = [
+        ("loglik", fit.loglik, R["loglik"]),
+        ("kappa", fit.κ, R["kappa"]),
+        ("sigma2", fit.σ2, R["sigma2"]),
+        ("sigma_eps", sqrt(fit.σ2), R["sigma_eps"]),
+        ("beta_1", fit.β[1], R["beta_1"]),
+        ("beta_2", fit.β[2], R["beta_2"]),
+        ("beta_3", fit.β[3], R["beta_3"]),
+        ("tau_1", fit.τ[1], R["tau_1"]),
+        ("tau_2", fit.τ[2], R["tau_2"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("indep_wide", name, julia, r)
+    end
+end
+
+@testset "miss_spatial Poisson spatial_dep vs gllvmTMB" begin
+    # 4×4 lattice, p = 2, seed 7. nlminb convergence 0. Poisson has no
+    # residual variance; R's report stores sigma_eps = 1 and Julia's
+    # dispersion is NaN, so that slot is not compared.
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_dep_pois.csv"))
+    @test R["convergence"] == 0
+    nodes = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "nodes_pois.csv"), ',', Float64)
+    tris = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "tris_pois.csv"), ',', Int)
+    locs = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "locs_pois.csv"), ',', Float64)
+    Y = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "Y_pois.csv"), ',', Float64)
+
+    fit = spatial_dep(:(spatial_dep(0 + trait | coords)), Y, nodes, tris, locs;
+                      family = Poisson())
+    @test fit isa SPDELatentFit
+    @test fit.family isa Poisson
+    @test size(fit.Λ) == (2, 2)
+    @test fit.converged
+    @test isnan(fit.dispersion)
+
+    pairs = [
+        ("loglik", fit.loglik, R["loglik"]),
+        ("kappa", fit.κ, R["kappa"]),
+        ("beta_1", fit.β[1], R["beta_1"]),
+        ("beta_2", fit.β[2], R["beta_2"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("dep_pois", name, julia, r)
+    end
+
+    lam = fit.Λ ./ fit.τ
+    for k in 1:size(lam, 2)
+        if lam[k, k] * R["lambda_$(k)_$(k)"] < 0
+            lam[:, k] .*= -1
+        end
+    end
+    for j in 1:2, i in 1:2
+        _miss_spatial_check("dep_pois", "lambda_$(i)_$(j)", lam[i, j], R["lambda_$(i)_$(j)"])
+    end
+    Lr = [R["lambda_$(i)_$(j)"] for i in 1:2, j in 1:2]
+    Sj = lam * lam'
+    Sr = Lr * Lr'
+    for j in 1:2, i in j:2
+        _miss_spatial_check("dep_pois", "gram_$(i)_$(j)", Sj[i, j], Sr[i, j])
     end
 end

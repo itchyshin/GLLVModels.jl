@@ -1,0 +1,6 @@
+m 4
+p 2
+seed 7
+family poisson
+formula value ~ 0 + trait + spatial_dep(0 + trait | coords)
+control gllvmTMBcontrol(se=FALSE)
