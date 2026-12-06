@@ -1,0 +1,95 @@
+# scorecard row miss_ridge_path — ridge_path() vs gllvmTMB oracle (refs #1649).
+using GLLVModels, Test, DelimitedFiles
+
+const _FIX = joinpath(@__DIR__, "fixtures")
+const _τ_GRID = [0.5, 2.0, 8.0, Inf]
+
+function _parity_close(a::Real, b::Real)
+    abs(a - b) <= 1e-6 + 1e-4 * max(abs(a), abs(b))
+end
+
+function _parse_oracle_csv(path::AbstractString)
+    lines = readlines(path)
+    isempty(lines) && error("empty oracle $path")
+    cols = [Symbol(replace(strip(h), "\"" => "")) for h in split(lines[1], ',')]
+    rows = NamedTuple[]
+    for line in lines[2:end]
+        isempty(strip(line)) && continue
+        vals = strip.(split(line, ','))
+        length(vals) == length(cols) || error("oracle column mismatch at: $line")
+        nt = NamedTuple{Tuple(cols)}(map(_parse_oracle_field, vals))
+        push!(rows, nt)
+    end
+    return rows
+end
+
+function _parse_oracle_field(s::AbstractString)
+    s == "NA" && return missing
+    x = tryparse(Float64, s)
+    x === nothing || return x
+    return s
+end
+
+function _oracle_float(x)
+    x === missing && return missing
+    x isa Real && return Float64(x)
+    return missing
+end
+
+@testset "miss_ridge_path: ridge_path vs gllvmTMB oracle" begin
+    y = readdlm(joinpath(_FIX, "ridge_path_gaussian_y_p1.csv"), ',', Float64)
+    traits = ["t1", "t2", "t3", "t4", "t5"]
+    oracle_path = joinpath(_FIX, "ridge_path_miss_ridge_path_oracle.csv")
+    isfile(oracle_path) || error("missing oracle — run test/fixtures/gen_ridge_path_miss_ridge_path_p1.R")
+    oracle = _parse_oracle_csv(oracle_path)
+    jl = ridge_path(y; K = 2, tau = _τ_GRID, trait_names = traits,
+        iterations = 500, g_tol = 1e-6, x_tol = 1e-8)
+
+    @test length(jl.tau) == length(oracle)
+    Δml = 0.0
+    Δcm = 0.0
+    Δll = 0.0
+
+    for row in oracle
+        τ = Float64(row.tau)
+        tr = string(row.trait)
+        j = findfirst(k -> jl.tau[k] ≈ τ && jl.trait[k] == tr, eachindex(jl.tau))
+        @test j !== nothing
+        rv = _oracle_float(row.max_loading)
+        if rv === missing
+            @test ismissing(jl.max_loading[j])
+        else
+            jvf = Float64(jl.max_loading[j])
+            Δml = max(Δml, abs(jvf - rv))
+            @test _parity_close(jvf, rv)
+        end
+        rv = _oracle_float(row.communality)
+        if rv === missing
+            @test ismissing(jl.communality[j])
+        else
+            jvf = Float64(jl.communality[j])
+            Δcm = max(Δcm, abs(jvf - rv))
+            @test _parity_close(jvf, rv)
+        end
+        rv = _oracle_float(row.logLik_at_map)
+        if rv === missing
+            @test ismissing(jl.logLik_at_map[j])
+        else
+            jvf = Float64(jl.logLik_at_map[j])
+            Δll = max(Δll, abs(jvf - rv))
+            @test _parity_close(jvf, rv)
+        end
+        rc = row.convergence
+        jc = jl.convergence[j]
+        if rc === missing
+            @test ismissing(jc)
+        else
+            @test jc == Int(rc)
+        end
+    end
+
+    println("── miss_ridge_path max |Δ| ──")
+    println("  max_loading: ", Δml)
+    println("  communality: ", Δcm)
+    println("  logLik_at_map: ", Δll)
+end
