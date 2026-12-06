@@ -34,3 +34,11 @@ Numeric values live in `parity_miss_VP_gr.json`. No GPL source from gllvmTMB is 
 - Optional `spde_pair`: `spde(coords, trait)` is rejected (`spde()` argument must be of the form `lhs | group`). The pair was saved using `spde(coords | trait)` vs `spatial_indep(0 + trait | coords)` (responses, lon/lat, both logLiks). The two logLiks matched.
 - `parity_miss_VP_gr.toml` is written by the generator and carries the same numbers as the JSON.
 
+## Julia pins (2026-12-06)
+
+`test/auto/test_parity_miss_VP_gr.jl` compares Julia fits on the saved responses to this fixture under `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`.
+
+Pinned: `phylo_latent` logLik and fixed-effect coefficients; `gr` / `phylo_indep(common = TRUE)` logLik on the same responses and `Cphy`; two-level logLik; `rr_B` shares; the sum of `diag_W` and `residual` shares.
+
+Not pinned: phylogenetic loadings and residual variance (not stored); the separate `diag_W` versus `residual` split (both are observation-level diagonal terms); `VP(::TwoLevelFit)` (different component set); `spde_pair` logLik and parameters (Julia per-trait `fit_spde_gaussian` on the saved lon/lat does not meet the comparator, and the fixture has no mesh or SPDE parameters).
+
