@@ -14,6 +14,11 @@ function _parity_vectors_close(va, vb)
     return all(_parity_close(va[i], vb[i]) for i in eachindex(va))
 end
 
+function _parity_matrices_close(A, B)
+    size(A) == size(B) || return false
+    return all(_parity_close(A[i], B[i]) for i in eachindex(A))
+end
+
 @testset "parity miss_VP_gr deprecated aliases" begin
     @testset "phylo_rr marker matches phylo_latent fit" begin
         rng = MersenneTwister(20261206)
@@ -143,8 +148,8 @@ end
                 C = _toml_matrix(pl["Cphy"])
                 fit = fit_phylo_latent_gllvm(Y, tips; d = 2, vcv = C, tip_labels = tips)
                 @test _parity_close(fit.loglik, pl["loglik_latent"])
-                # Fixed effects. Loadings and the shared residual variance are
-                # not in the fixture, so those variance components are not asserted.
+                # Fixed effects. The loading rotation is not identified; the
+                # next testset compares Lambda * Lambda' and sigma_eps.
                 @test _parity_vectors_close(fit.beta, coef_latent)
                 # Same responses and Cphy as the R `gr` / `phylo_indep` twin.
                 fit_gr = fit_kernel_indep_gllvm(Y, C, collect(1:length(tips)); common = true)
@@ -185,10 +190,70 @@ end
                     share_col["diag_W"] .+ share_col["residual"])
             end
 
-            # `spde_pair` is not asserted. Per-trait `fit_spde_gaussian` on the
-            # saved lon/lat does not meet the scorecard comparator against
-            # `loglik_spatial_indep`, and the fixture stores no mesh or SPDE
-            # parameters to match.
+            @testset "Julia phylo variance components versus R Lambda and sigma_eps" begin
+                # Comparable quantities are Lambda * Lambda' and the shared residual SD.
+                tips = String.(pl["tip_label"])
+                Y = _wide_responses(pl["trait"], pl["species"], pl["value"],
+                    ["t1", "t2", "t3"], tips)
+                C = _toml_matrix(pl["Cphy"])
+                fit = fit_phylo_latent_gllvm(Y, tips; d = 2, vcv = C, tip_labels = tips)
+                gram = fit.loading * fit.loading'
+                for key in ("Lambda_latent", "Lambda_rr")
+                    Λ = _toml_matrix(pl[key])
+                    @test _parity_matrices_close(gram, Λ * Λ')
+                end
+                σ = sqrt(fit.residual_variance[1])
+                @test _parity_close(σ, pl["sigma_eps_latent"])
+                @test _parity_close(σ, pl["sigma_eps_rr"])
+                @test _parity_close(fit.residual_variance[1], pl["sigma2_eps_latent"])
+                @test _parity_close(fit.residual_variance[1], pl["sigma2_eps_rr"])
+            end
+
+            @testset "Julia SPDE logLik at R parameters on the saved mesh" begin
+                sp = data["spde_pair"]
+                # R's stored precision omits τ: Q = κ^4 M0 + 2 κ^2 M1 + M2.
+                # `spde_precision` is that combination times τ^2. Each trait has
+                # its own field (`spatial_indep`), so the joint logLik is the sum
+                # of three Gaussian marginals. σ² = sigma_eps^2 and μ = b_fix,
+                # in trait-level order t1, t2, t3.
+                κ = Float64(sp["kappa"])
+                τ = Float64.(sp["tau"])
+                μs = Float64.(sp["b_fix"])
+                σ2 = Float64(sp["sigma_eps"])^2
+                @test length(τ) == 3 && length(μs) == 3
+                M0 = _toml_matrix(sp["M0"])
+                M1 = _toml_matrix(sp["M1"])
+                M2 = _toml_matrix(sp["M2"])
+                A = _toml_matrix(sp["A"])
+                nodes = _toml_matrix(sp["nodes"])
+                tris = Matrix{Int}(reduce(hcat, (Int.(row) for row in sp["tris"]))')
+                @test size(nodes) == (44, 2)
+                @test size(tris) == (58, 3)
+                @test size(M0) == (44, 44) && size(M1) == size(M0) && size(M2) == size(M0)
+                @test size(A) == (48, 44)
+                Qbase = κ^4 .* M0 .+ 2 * κ^2 .* M1 .+ M2
+                traits = String.(sp["trait"])
+                values = Float64.(sp["value"])
+                Cdiag, G = spde_fem(nodes, tris)
+                ll_saved = 0.0
+                ll_mesh = 0.0
+                for ti in 1:3
+                    rows = findall(==("t$ti"), traits)
+                    @test length(rows) == 16
+                    y = values[rows]
+                    At = A[rows, :]
+                    ll_saved += spde_gaussian_marginal_loglik(y, At, (τ[ti]^2) .* Qbase,
+                        σ2; μ = μs[ti])
+                    ll_mesh += spde_gaussian_marginal_loglik(y, At,
+                        spde_precision(Cdiag, G, κ, τ[ti]), σ2; μ = μs[ti])
+                end
+                @test _parity_close(ll_saved, sp["loglik_spde"])
+                @test _parity_close(ll_saved, sp["loglik_spatial_indep"])
+                @test _parity_close(ll_mesh, sp["loglik_spde"])
+                # `fit_spde_gaussian` is not asserted. It estimates a separate κ
+                # and σ² for each trait, and trait 3's τ is not identified once
+                # the spatial variance is near zero. Recorded under DECISIONS.
+            end
         end
     else
         @test_skip "R fixture $(basename(_toml_path)) not generated yet (run generate_parity_miss_VP_gr.R)"

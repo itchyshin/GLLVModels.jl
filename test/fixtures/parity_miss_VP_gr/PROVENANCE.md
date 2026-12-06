@@ -38,9 +38,9 @@ Numeric values live in `parity_miss_VP_gr.json`. No GPL source from gllvmTMB is 
 
 `test/auto/test_parity_miss_VP_gr.jl` compares Julia fits on the saved responses to this fixture under `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`.
 
-Pinned: `phylo_latent` logLik and fixed-effect coefficients; `gr` / `phylo_indep(common = TRUE)` logLik on the same responses and `Cphy`; two-level logLik; `rr_B` shares; the sum of `diag_W` and `residual` shares.
+Pinned: `phylo_latent` logLik and fixed-effect coefficients; `gr` / `phylo_indep(common = TRUE)` logLik on the same responses and `Cphy`; two-level logLik; `rr_B` shares; the sum of `diag_W` and `residual` shares; `Lambda * Lambda'` and shared `sigma_eps` (rotation-invariant; raw loadings are not compared); SPDE joint logLik at the stored κ, τ, `sigma_eps`, and `b_fix`, using `Q = τ² (κ⁴ M0 + 2 κ² M1 + M2)` and `spde_precision` on the saved mesh.
 
-Not pinned: phylogenetic loadings and residual variance (not stored); the separate `diag_W` versus `residual` split (both are observation-level diagonal terms); `VP(::TwoLevelFit)` (different component set); `spde_pair` logLik and parameters (Julia per-trait `fit_spde_gaussian` on the saved lon/lat does not meet the comparator, and the fixture has no mesh or SPDE parameters).
+Not pinned: the separate `diag_W` versus `residual` split (both are observation-level diagonal terms); `VP(::TwoLevelFit)` (different component set); a from-scratch `fit_spde_gaussian` (separate κ and σ² per trait; trait-3 τ is not identified once the spatial variance is near zero).
 
 ## Studio follow-up (Antigravity, 6 Dec 2026, Cursor request 4:05 PM MT)
 
