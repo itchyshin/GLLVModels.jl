@@ -3,11 +3,17 @@
 #
 # Usage (repo root):
 #   export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-#   export R_LIBS_USER="${R_LIBS_USER:-$HOME/R/library}"
-#   export GLLVM_TMB_ROOT="${GLLVM_TMB_ROOT:-/path/to/gllvmTMB}"
+#   export GLLVM_TMB_ROOT=/path/to/gllvmTMB
+#   export GLLVMTMB_RLIB=/path/to/isolated-rlib   # optional, prepended
 #   Rscript test/fixtures/parity_miss_VP_gr/generate_parity_miss_VP_gr.R
 
-.libPaths(c(Sys.getenv("R_LIBS_USER", unset = ""), .libPaths()))
+extra_lib <- Sys.getenv("GLLVMTMB_RLIB", unset = "")
+if (!nzchar(extra_lib)) extra_lib <- Sys.getenv("R_LIBS", unset = "")
+r_user <- Sys.getenv("R_LIBS_USER", unset = "")
+pref <- unique(c(extra_lib, r_user))
+pref <- pref[nzchar(pref)]
+if (length(pref)) .libPaths(c(pref, .libPaths()))
+
 if (!requireNamespace("gllvmTMB", quietly = TRUE)) {
   root <- Sys.getenv("GLLVM_TMB_ROOT", unset = "")
   if (!nzchar(root)) {
@@ -16,14 +22,13 @@ if (!requireNamespace("gllvmTMB", quietly = TRUE)) {
   devtools::load_all(root, quiet = TRUE)
 }
 if (!requireNamespace("jsonlite", quietly = TRUE)) {
-  install.packages("jsonlite", repos = "https://cloud.r-project.org",
-                   lib = Sys.getenv("R_LIBS_USER", unset = .libPaths()[1]))
+  stop("The jsonlite package is required.", call. = FALSE)
 }
 suppressPackageStartupMessages({
   library(gllvmTMB)
   library(jsonlite)
 })
-if (requireNamespace("TMB", quietly = TRUE)) TMB::openmp(1)
+TMB::openmp(1)
 
 sha_gllvm <- tryCatch(
   system(sprintf("git -C %s rev-parse HEAD",
@@ -36,8 +41,7 @@ set.seed(20261206L)
 
 ## --- phylo_rr vs phylo_latent (dense vcv, 8 tips) ---
 if (!requireNamespace("ape", quietly = TRUE)) {
-  install.packages("ape", repos = "https://cloud.r-project.org",
-                   lib = Sys.getenv("R_LIBS_USER", unset = .libPaths()[1]))
+  stop("The ape package is required.", call. = FALSE)
 }
 tree <- ape::rcoal(8)
 tree$tip.label <- paste0("sp", seq_len(8))
@@ -72,7 +76,13 @@ suppressWarnings({
 phylo_case <- list(
   loglik_latent = as.numeric(logLik(fit_latent)),
   loglik_rr = as.numeric(logLik(fit_rr)),
-  coef_latent = as.numeric(coef(fit_latent))
+  coef_latent = as.numeric(coef(fit_latent)),
+  coef_names = names(coef(fit_latent)),
+  value = df$value,
+  trait = as.character(df$trait),
+  species = as.character(df$species),
+  tip_label = tree$tip.label,
+  Cphy = Cphy
 )
 
 ## --- gr vs phylo_indep(common) on proportional phylogenetic term ---
@@ -114,7 +124,13 @@ Mvp <- VP(fit_tl)
 
 vp_case <- list(
   colnames = colnames(Mvp),
-  shares = as.vector(Mvp)
+  rownames = rownames(Mvp),
+  shares = as.vector(Mvp),
+  loglik = as.numeric(logLik(fit_tl)),
+  value = dfw$value,
+  trait = as.character(dfw$trait),
+  unit = as.character(dfw$unit),
+  unit_observation = as.character(dfw$unit_observation)
 )
 
 out <- list(
@@ -128,9 +144,131 @@ out <- list(
   vp_twolevel = vp_case
 )
 
-out_path <- file.path(
-  dirname(normalizePath(
-    sub("--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE), fixed = TRUE))),
-  "parity_miss_VP_gr.json")
-write(toJSON(out, auto_unbox = TRUE, pretty = TRUE, digits = 16), file = out_path)
-message("Wrote ", out_path)
+## --- optional: spde(coords, trait) vs spatial_indep(0 + trait | coords) ---
+spde_note <- NULL
+spde_pair <- tryCatch({
+  set.seed(20261206L)
+  p <- n_traits
+  n_sites <- 16L
+  grid <- expand.grid(
+    lon = seq(0, 1, length.out = 4L),
+    lat = seq(0, 1, length.out = 4L)
+  )
+  beta_s <- c(0.3, -0.2, 0.5)
+  z <- sin(2 * pi * grid$lon) + 0.5 * cos(2 * pi * grid$lat)
+  lambda_s <- c(1.1, -0.6, 0.4)
+  Ys <- matrix(NA_real_, p, n_sites)
+  for (t in seq_len(p)) {
+    Ys[t, ] <- beta_s[t] + lambda_s[t] * z + rnorm(n_sites, sd = 0.35)
+  }
+  traits <- paste0("t", seq_len(p))
+  sites <- paste0("s", seq_len(n_sites))
+  dfs <- data.frame(
+    value = as.vector(Ys),
+    trait = factor(rep(traits, times = n_sites), levels = traits),
+    site = factor(rep(sites, each = p), levels = sites),
+    lon = rep(grid$lon, each = p),
+    lat = rep(grid$lat, each = p)
+  )
+  # fmesher mesh on the lattice, same pattern as the miss_spatial pin
+  fm <- fmesher::fm_rcdt_2d_inla(
+    loc = as.matrix(grid), cutoff = 0, extend = list(), refine = list()
+  )
+  mesh <- gllvmTMB::make_mesh(dfs, c("lon", "lat"), mesh = fm)
+  ctl <- gllvmTMBcontrol(se = FALSE, n_init = 1L)
+  fit_spde <- gllvmTMB(
+    # spde(coords, trait) is rejected ('must be of the form lhs | group');
+    # use the documented alias form spde(coords | trait).
+    value ~ 0 + trait + spde(coords | trait),
+    data = dfs, trait = "trait", unit = "site",
+    family = gaussian(), mesh = mesh, control = ctl, silent = TRUE
+  )
+  fit_si <- gllvmTMB(
+    value ~ 0 + trait + spatial_indep(0 + trait | coords),
+    data = dfs, trait = "trait", unit = "site",
+    family = gaussian(), mesh = mesh, control = ctl, silent = TRUE
+  )
+  list(
+    loglik_spde = as.numeric(logLik(fit_spde)),
+    loglik_spatial_indep = as.numeric(logLik(fit_si)),
+    value = dfs$value,
+    trait = as.character(dfs$trait),
+    unit = as.character(dfs$site),
+    lon = as.numeric(dfs$lon),
+    lat = as.numeric(dfs$lat)
+  )
+}, error = function(e) {
+  spde_note <<- paste0("skipped: ", conditionMessage(e))
+  NULL
+})
+if (!is.null(spde_pair)) {
+  out$spde_pair <- spde_pair
+} else {
+  message("optional spde pair ", spde_note)
+}
+
+toml_string <- function(x) {
+  paste0('"', gsub("\\\\", "\\\\\\\\", gsub("\"", "\\\\\"", as.character(x), fixed = TRUE), fixed = TRUE), '"')
+}
+toml_num <- function(x) {
+  if (length(x) != 1L) stop("toml_num expects a scalar")
+  if (is.na(x) && !is.nan(x)) return("nan")
+  if (is.nan(x)) return("nan")
+  sprintf("%.16g", as.numeric(x))
+}
+toml_array_num <- function(xs) {
+  paste0("[", paste(vapply(as.numeric(xs), toml_num, character(1)), collapse = ", "), "]")
+}
+toml_array_string <- function(xs) {
+  paste0("[", paste(vapply(as.character(xs), toml_string, character(1)), collapse = ", "), "]")
+}
+toml_matrix <- function(M) {
+  rows <- vapply(seq_len(nrow(M)), function(i) toml_array_num(M[i, ]), character(1))
+  paste0("[\n  ", paste(rows, collapse = ",\n  "), "\n]")
+}
+
+write_toml <- function(obj, path) {
+  con <- file(path, open = "wt")
+  on.exit(close(con), add = TRUE)
+  cat("# Generated from generate_parity_miss_VP_gr.R (same numbers as parity_miss_VP_gr.json)\n\n",
+      file = con)
+  write_section <- function(name, lst) {
+    cat("[", name, "]\n", sep = "", file = con)
+    for (key in names(lst)) {
+      val <- lst[[key]]
+      if (is.null(val)) next
+      if (is.matrix(val)) {
+        cat(key, " = ", toml_matrix(val), "\n", sep = "", file = con)
+      } else if (is.character(val) && length(val) != 1L) {
+        cat(key, " = ", toml_array_string(val), "\n", sep = "", file = con)
+      } else if (is.character(val) && length(val) == 1L) {
+        cat(key, " = ", toml_string(val), "\n", sep = "", file = con)
+      } else if (is.numeric(val) && length(val) != 1L) {
+        cat(key, " = ", toml_array_num(val), "\n", sep = "", file = con)
+      } else if (is.numeric(val) || is.integer(val)) {
+        cat(key, " = ", toml_num(val), "\n", sep = "", file = con)
+      } else if (is.logical(val) && length(val) == 1L) {
+        cat(key, " = ", if (isTRUE(val)) "true" else "false", "\n", sep = "", file = con)
+      } else {
+        stop("unhandled toml field ", name, "$", key)
+      }
+    }
+    cat("\n", file = con)
+  }
+  write_section("provenance", obj$provenance)
+  write_section("phylo_latent_twin", obj$phylo_latent_twin)
+  write_section("gr_twin", obj$gr_twin)
+  write_section("vp_twolevel", obj$vp_twolevel)
+  if (!is.null(obj$spde_pair)) write_section("spde_pair", obj$spde_pair)
+}
+
+script_dir <- dirname(normalizePath(
+  sub("--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE),
+      fixed = TRUE)))
+out_json <- file.path(script_dir, "parity_miss_VP_gr.json")
+out_toml <- file.path(script_dir, "parity_miss_VP_gr.toml")
+write(toJSON(out, auto_unbox = TRUE, pretty = TRUE, digits = 16), file = out_json)
+write_toml(out, out_toml)
+message("Wrote ", out_json)
+message("Wrote ", out_toml)
+if (!is.null(spde_note)) message("spde_pair ", spde_note)

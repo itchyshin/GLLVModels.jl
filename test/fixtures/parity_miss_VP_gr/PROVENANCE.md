@@ -24,3 +24,13 @@ Numeric values live in `parity_miss_VP_gr.json`. No GPL source from gllvmTMB is 
 - `parity_miss_VP_gr.toml` is the same numbers as the JSON, for the Julia test arm.
 - VP() column names on this fit were `rr_B`, `diag_W`, `residual` (not `rr_B`, `diag_B`, `rr_W`, `diag_W`).
 
+## Studio follow-up (Antigravity, 6 Dec 2026, Cursor request 2:50 PM MT)
+
+- Same isolated install: gllvmTMB 0.9.1 at `1763c294b`, R 4.6.0, TMB 1.9.21, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `TMB::openmp(1)` after `library(gllvmTMB)`, `set.seed(20261206L)`.
+- Two independent runs produced byte-identical JSON and TOML.
+- Existing pins kept: `loglik_latent`, `loglik_rr`, `coef_latent`, `gr`/`phylo_indep` logLiks, VP `colnames` and `shares` (unchanged from the earlier Studio run).
+- Appended to `phylo_latent_twin`: `coef_names`, `value`, `trait`, `species`, `tip_label`, `Cphy`.
+- Appended to `vp_twolevel`: `rownames`, `loglik`, `value`, `trait`, `unit`, `unit_observation`.
+- Optional `spde_pair`: `spde(coords, trait)` is rejected (`spde()` argument must be of the form `lhs | group`). The pair was saved using `spde(coords | trait)` vs `spatial_indep(0 + trait | coords)` (responses, lon/lat, both logLiks). The two logLiks matched.
+- `parity_miss_VP_gr.toml` is written by the generator and carries the same numbers as the JSON.
+
