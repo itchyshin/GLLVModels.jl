@@ -1151,6 +1151,8 @@ println(_SHARD === nothing ?
     # P1 fit-level twins of core070 data rows (six bind; see tools/core070_data_p1_receipts.py) (offset and missing-response handling).
     _shard_include("test_data_twins_p1.jl")
     _shard_include("test_parity_binomial_gaussian_fixtures.jl")
+    # refs #1649 — scorecard row ext_update (update(::GllvmFit) replay).
+    _shard_include("parity/test_scorecard_ext_update.jl")
     _shard_include("test_predict_offset_twin_p1.jl")
     # P1 fit-level twin of data/DATA-OFF-PREDICT (training units, new offset, training modes kept; ruling D-319).
     _shard_include("test_off_predict_twin_p1.jl")

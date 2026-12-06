@@ -83,6 +83,7 @@ include("families/binomial.jl")          # Binomial family pieces + fit (Phase 3
 include("families/aghq_gaussian.jl")
 include("families/aghq_gaussian_fit.jl")
 include("gaussian_intercept.jl")             # per-trait intercepts for fit_gllvm(...; family = Normal())
+include("update_fit.jl")                     # update(::GllvmFit) replay for public Gaussian route
 include("families/aghq_binomial.jl")      # Checked normalized three-link binomial adapter
 include("families/poisson.jl")           # Poisson family pieces (Phase 3)
 include("families/aghq_poisson.jl")      # Internal checked-mode Poisson AGHQ adapter
