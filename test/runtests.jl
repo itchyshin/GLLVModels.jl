@@ -846,6 +846,7 @@ println(_SHARD === nothing ?
     # extract_latent_scores refusal vs gllvmTMB R/aghq-report.R and R/extract-latent-scores.R.
     _shard_include("test_c1_behaviour_p1.jl")
     _shard_include("test_structured_cov.jl")
+    _shard_include("test_parity_miss_pedigree.jl")
     _shard_include("test_cross_kernel.jl")
     _shard_include("test_extract_gamma.jl")
     _shard_include("test_cross_kernel_fit.jl")
