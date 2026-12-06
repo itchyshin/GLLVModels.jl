@@ -64,7 +64,7 @@ function _family_support_kind(family)
     (family isa Poisson || family isa NegativeBinomial || family isa NB1) && return :count
     family isa Binomial && return :binomial
     family isa Beta && return :beta
-    (family isa Gamma || family isa Exponential) && return :positive
+    (family isa Gamma || family isa Exponential || family isa GenGamma) && return :positive
     return nothing
 end
 

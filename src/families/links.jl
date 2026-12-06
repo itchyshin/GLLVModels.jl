@@ -18,6 +18,8 @@ struct CLogLogLink  <: Link end
 struct IdentityLink <: Link end
 """Log link: `g(μ) = log(μ)`, inverse `g⁻¹(η) = exp(η)`. Canonical link for `Poisson`. Default (not canonical) for `Gamma` and `NegativeBinomial`."""
 struct LogLink      <: Link end
+"""Inverse link: `g(μ) = 1/μ`, inverse `g⁻¹(η) = 1/η`. A documented `gengamma` link, with the log link."""
+struct InverseLink  <: Link end
 
 """
     linkinv(link, η) -> μ
@@ -29,6 +31,7 @@ linkinv(::ProbitLink, η)   = cdf(Normal(), η)
 linkinv(::CLogLogLink, η)  = -expm1(-exp(η))
 linkinv(::IdentityLink, η) = η
 linkinv(::LogLink, η)      = exp(η)
+linkinv(::InverseLink, η)  = inv(η)
 
 """
     mu_eta(link, η) -> dμ/dη
@@ -41,6 +44,7 @@ mu_eta(::ProbitLink, η)   = pdf(Normal(), η)
 mu_eta(::CLogLogLink, η)  = exp(η - exp(η))
 mu_eta(::IdentityLink, η) = one(η)
 mu_eta(::LogLink, η)      = exp(η)
+mu_eta(::InverseLink, η)  = -inv(η)^2
 
 """
     linkfun(link, μ) -> η
@@ -52,6 +56,7 @@ linkfun(::ProbitLink, μ)   = quantile(Normal(), μ)
 linkfun(::CLogLogLink, μ)  = log(-log1p(-μ))
 linkfun(::IdentityLink, μ) = μ
 linkfun(::LogLink, μ)      = log(μ)
+linkfun(::InverseLink, μ)  = inv(μ)
 
 """
     default_link(family) -> Link
