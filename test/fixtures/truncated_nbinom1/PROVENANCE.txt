@@ -1,0 +1,6 @@
+tool: R base stats (dnbinom, optim, optimHess)
+R: R version 4.3.3 (2024-02-29)
+seed: set.seed(1205)
+command: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript gen_truncated_nbinom1_fixture.R
+gllvmTMB: not used; truncated_nbinom1() is refused by the fitter (see header)
+reference source: itchyshin/gllvmTMB main 1763c294 (R/families.R, src/gllvmTMB.cpp)
