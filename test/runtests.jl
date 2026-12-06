@@ -1007,6 +1007,7 @@ println(_SHARD === nothing ?
     _shard_include("test_second_order_studentt_ci.jl")
     _shard_include("test_second_order_r_libs.jl")
     _shard_include("test_diagnostics.jl")
+    _shard_include("test_screen_gllvmtmb.jl")
     _shard_include("test_se_machinery.jl")
     _shard_include("test_nobs_pn_convention.jl")
     _shard_include("test_nobs_vector_y_1164.jl")

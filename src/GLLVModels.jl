@@ -215,6 +215,7 @@ include("joint_phylo_grouped_fit.jl") # private joint optimizer and marginal int
 include("joint_phylo_grouped_postfit.jl") # explicit population mean and source-labelled extraction
 include("bootstrap_sigma_r.jl")        # bootstrap_Sigma_r: pinned-R bootstrap_Sigma behaviour driver. AFTER extractors.jl, confint_derived.jl, twolevel.jl, precision_multivariate_fit.jl + destination_b_postfit.jl (PrecisionMultivariateFit tier :phy) and joint_phylo_grouped_fit.jl + joint_phylo_grouped_postfit.jl + joint_covariance_identification.jl (JointPhyloGroupedGaussianFit tier :phy).
 include("diagnostics.jl")                # check_gllvmTMB / gllvmTMB_diagnose / predictive_check / sanity_multi / compare_* / confint_inspect (core070 diagnostics/compare cluster)
+include("screen.jl")                     # screen_gllvmtmb / screen_control / screen_table (pre-fit binomial screen)
 include("summary_table.jl")              # coef_table: tidy Wald inference table
 include("postfit_tables.jl")             # final missing-surface cluster (core070 §1): deviance, cross-rho profiles,
                                           # predict_cross_covariance, predict_missing, rotate_loadings, tidy, summary, imputed
@@ -410,6 +411,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        predict, fitted, residuals, aic, bic, simulate,
        bridge_fit, bridge_capabilities,
        gllvmTMB_check_consistency, gllvmTMB_diagnose, check_gllvmTMB,
+       screen_control, screen_gllvmtmb, screen_gllvmTMB, screen_table,
        check_auto_residual, sanity_multi, fit_diagnostic_table, diagnostic_table,
        diagnose_kernel_separability, compare_fits_Sigma_table, compare_Sigma_table,
        compare_fits_dep_vs_two_psi, compare_dep_vs_two_psi,
