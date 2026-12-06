@@ -925,3 +925,12 @@ JROW["ext_temporal_methods"] = function (DATADIR)
     for k in 1:2; o["cmp.ll.$k"] = ct.logLik[k]; o["cmp.df.$k"] = ct.df[k]; o["cmp.aic.$k"] = ct.AIC[k]; end
     o
 end
+
+JROW["ext_tmbprofile_wrapper"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for k in 1:2
+        tp = tmbprofile_wrapper(f, "beta[$k]"; y = Y); o["b$k.est"] = tp.estimate; o["b$k.lo"] = tp.lower; o["b$k.hi"] = tp.upper
+    end
+    ts = tmbprofile_wrapper(f, "sigma_eps"; y = Y); o["sig.lo"] = ts.lower; o["sig.hi"] = ts.upper
+    o
+end

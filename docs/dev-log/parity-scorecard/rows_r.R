@@ -814,3 +814,13 @@ ROW[["ext_temporal_methods"]] <- function(DATADIR) {
   for (k in 1:2) { o[[sprintf("cmp.ll.%d", k)]] <- ct$logLik[k]; o[[sprintf("cmp.df.%d", k)]] <- ct$df[k]; o[[sprintf("cmp.aic.%d", k)]] <- ct$AIC[k] }
   o$.rule <- "exact"; o
 }
+
+## tmbprofile_wrapper (6 Dec PM, parity-ext2-1206): profile CI of b_fix[1], b_fix[2] (estimate, lower, upper) and of sigma_eps on the natural
+## scale (R transform = exp; Julia reports the sigma_eps bounds on the natural scale). The Julia sigma_eps estimate is on the log scale, so not compared.
+ROW[["ext_tmbprofile_wrapper"]] <- function(DATADIR) {
+  f <- gbase(DATADIR); o <- list(ll = as.numeric(logLik(f)))
+  for (k in 1:2) { tp <- tmbprofile_wrapper(f, name = "b_fix", which = k)
+    o[[sprintf("b%d.est", k)]] <- tp[["estimate"]]; o[[sprintf("b%d.lo", k)]] <- tp[["lower"]]; o[[sprintf("b%d.hi", k)]] <- tp[["upper"]] }
+  ts <- tmbprofile_wrapper(f, name = "log_sigma_eps", which = 1L, transform = exp); o$sig.lo <- ts[["lower"]]; o$sig.hi <- ts[["upper"]]
+  o$.rule <- "exact"; o
+}
