@@ -25,7 +25,7 @@ fam_censored_poisson	censored_poisson	right-censored	fit	cbind(y,cens)~..., cens
 fam_delta_gamma	delta_gamma	hurdle Bernoulli x Gamma	fit	delta_gamma()	fit_delta_gamma_gllvm(Y;predictor=:shared,disp_group=:species)	
 fam_delta_lognormal	delta_lognormal	hurdle Bernoulli x lognormal	fit	delta_lognormal()	fit_delta_lognormal_gllvm(Y;predictor=:shared,disp_group=:species)	
 fam_delta_beta	delta_beta	hurdle Bernoulli x Beta	fit	delta_beta()	fit_beta_hurdle_gllvm(Y)	R refuses delta_beta in this version if error shown
-fam_zi_poisson	zi_poisson	zero-inflated Poisson	fit	zi_poisson()	fit_zip_gllvm(Y)	
+fam_zi_poisson	zi_poisson	zero-inflated Poisson	fit	zi_poisson()	fit_zip_gllvm(Y)	count-intercept SEs compared: Julia confint terms betac[j] mapped to se.b.t<j> (6 Dec PM)
 fam_zi_nbinom2	zi_nbinom2	zero-inflated NB2	fit	zi_nbinom2()	fit_zi_gllvm(Y;family=zi_nbinom2())	
 fam_zi_binomial	zi_binomial	zero-inflated binomial N=10	fit	zi_binomial()	fit_zi_gllvm(Y;family=zi_binomial(),trials=N)	
 cov_gaussian_x	gaussian	shared covariate x1	fit	~0+trait+x1+latent(...)	fit_gaussian_gllvm(Y;K=1,X=[trait dummies,x1])	

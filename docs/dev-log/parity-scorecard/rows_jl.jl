@@ -126,7 +126,10 @@ JROW["fam_delta_beta"] = function (DATADIR)
 end
 JROW["fam_zi_poisson"] = function (DATADIR)
     W = rdata(DATADIR, "zip"); Y = Ymat(W); f = fit_zip_gllvm(Y; K = 1)
-    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"; o
+    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"
+    # ZIPFit confint names the count intercepts betac[j] (std_out matches beta[j] only): map them to se.b.t<j> (6 Dec PM, parity-ext2-1206)
+    for (k, v) in collect(o); m = match(r"^#se_raw\.betac\[(\d+)\]$", k); m === nothing || (o["se.b.t$(m.captures[1])"] = v); end
+    o
 end
 JROW["fam_zi_nbinom2"] = function (DATADIR)
     # R-twin route: per-trait phi, observed-curvature Laplace (matches gllvmTMB zi_nbinom2()); no SE on this route
