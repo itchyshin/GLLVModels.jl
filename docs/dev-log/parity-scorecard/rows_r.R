@@ -126,8 +126,13 @@ ROW[["str_phylo_indep"]] <- phy_row("phylo", "phylo_indep(0 + trait | species, t
 ROW[["str_phylo_dep"]] <- phy_row("phylo", "phylo_dep(0 + trait | species, tree = tree)")
 ROW[["str_phylo_latent_poisson"]] <- function(DATADIR) {
   L <- phylo_long(DATADIR, "phylo_pois"); df <- L$df; tree <- L$tree
-  fit <- gllvmTMB(value ~ 0 + trait + phylo_latent(species, d = 1, tree = tree, unique = FALSE), data = df, family = poisson(), trait = "trait", unit = "species", cluster = "species")
-  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "phy", part = "total")$Sigma)); o$.rule <- "Laplace"; o
+  fit <- gllvmTMB(value ~ 0 + trait + phylo_latent(species, d = 1, tree = tree, unique = FALSE), data = df, family = poisson(), trait = "trait", unit = "species", cluster = "species",
+                 control = gllvmTMBcontrol(optArgs = list(control = list(rel.tol = 1e-14, eval.max = 5000, iter.max = 5000)), optimizer_passes = 3L))
+  # Driver control (not a package default): nlminb defaults stop at max |grad| 6.6e-4 on this fixture, leaving
+  # S.1.2 1.8e-4 relative from the optimum; the tightened run reaches |grad| 1.4e-6 (gllvm-build-1206, 6 Dec).
+  # S = Lambda Lambda' (key convention, line 3): part = "shared". For poisson() part = "total" adds the link residual
+  # to the diagonal (gllvm-build-1206, 6 Dec; this row had no Julia twin before draft #1658, so it was never compared).
+  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "phy", part = "shared")$Sigma)); o$.rule <- "Laplace"; o
 }
 animal_long <- function(DATADIR) {
   W <- rd(DATADIR, "animal"); ped <- read.csv(file.path(DATADIR, "ped.csv"))
@@ -609,3 +614,73 @@ ROW[["jonly_pervar_gaussian"]] <- function(DATADIR) {
 }
 ROW[["jonly_aghq"]] <- fitrow("pois", poisson(), 1, rule = "AGHQ9",
   ctl = gllvmTMBcontrol(n_init = 1L, aghq = 9L, aghq_ridge = Inf))   # unpenalised 9-node adaptive GH, matches Julia (no ridge)
+
+# ---- miss rows with a Julia twin on a draft GLLVModels.jl PR (gllvm-build-1206, 6 Dec): #1677 priors, #1678 screen ----
+ROW[["miss_fixed_effect_priors"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "bin_x"); df <- longify(W, "x1"); p <- length(ycols(W)); tn <- paste0("t", seq_len(p))
+  pri <- fixed_effect_priors("logit", paste0("trait", tn), "x1", standardized = TRUE,
+                             intercept_scale = 2, slope_scale = 0.5, additional_variance = 0.7)
+  fit <- gllvmTMB(value ~ 0 + trait + x1 + latent(0 + trait | site, d = 1, unique = FALSE), data = df,
+                  unit = "site", trait = "trait", family = binomial(link = "logit"),
+                  control = gllvmTMBcontrol(fixed_effect_priors = pri, se = FALSE, n_init = 1L))
+  oc <- fit$objective_components
+  b <- fit$opt$par[names(fit$opt$par) == "b_fix"]       # MAP coefficients: p trait intercepts, then x1
+  o <- list(ll = -oc$optimization_nll)                    # penalised (MAP) log-likelihood
+  for (j in seq_len(p)) o[[paste0("b.t", j)]] <- b[[j]]
+  o[["g.x1"]] <- b[[p + 1]]
+  o$d.prior_nll <- oc$fixed_effect_prior_nll; o$d.sd_intercept <- pri$sd[1]; o$d.sd_slope <- pri$sd[p + 1]
+  o$conv <- as.numeric(fit$opt$convergence == 0)
+  o$.rule <- "Laplace"; o
+}
+ROW[["miss_screen"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "bin_logit"); n <- nrow(W)
+  Yw <- as.data.frame(W[, ycols(W), drop = FALSE])            # y1..y6, 0/1 (bin_logit, nsize = 1)
+  Yw$y7 <- Yw$y1; Yw$y8 <- 1 - Yw$y2; Yw$y9 <- as.numeric(seq_len(n) <= 3)   # duplicate, complement, rare
+  p <- ncol(Yw)
+  for (j in seq_len(p)) for (i in seq_len(n)) if ((i * 7 + j * 13) %% 23 == 0) Yw[i, j] <- NA
+  df <- cbind(unit = factor(seq_len(n)), Yw)
+  f <- as.formula(paste0("traits(", paste(names(Yw), collapse = ", "), ") ~ 1 + latent(1 | unit, d = 1)"))
+  scr <- suppressWarnings(screen_gllvmTMB(f, data = df, unit = "unit", family = binomial()))
+  tr <- screen_table(scr, "traits"); pr <- screen_table(scr, "pairs")
+  sev <- c(none = 0, imbalance = 1, extreme_imbalance = 2, moderate = 3, strong = 4, constant = 5, invalid = 6,
+           association = 7, strong_association = 8, duplicate = 9, complement = 10, no_overlap = 11)
+  o <- list()
+  put <- function(k, v) if (length(v) == 1 && is.finite(v)) o[[k]] <<- as.numeric(v)
+  for (j in seq_len(p)) {
+    r <- tr[match(names(Yw)[j], tr$trait), ]
+    put(paste0("q.prev.t", j), r$prevalence); put(paste0("q.nsucc.t", j), r$n_success)
+    put(paste0("q.minority.t", j), r$minority_count); put(paste0("q.nobs.t", j), r$n_obs)
+    put(paste0("q.sev.t", j), sev[[r$severity]])
+  }
+  for (i in 1:(p - 1)) for (j in (i + 1):p) {
+    r <- pr[pr$trait_i == names(Yw)[i] & pr$trait_j == names(Yw)[j], ]
+    k <- paste0(i, ".", j)
+    put(paste0("q.phi.", k), r$phi); put(paste0("q.disc.", k), r$discordant_n)
+    put(paste0("q.ham.", k), r$hamming_rate); put(paste0("q.npair.", k), r$n_pair)
+    put(paste0("q.psev.", k), sev[[r$severity]])
+  }
+  o$.rule <- "exact"; o
+}
+# miss_plot_Sigma: draft #1680 (plot data, gllvmTMB_data attribute)
+# miss_plot_Sigma (R side). Data behind plot_Sigma_table / plot_Sigma_heatmap / plot_correlations
+# on the gauss_k2 Gaussian latent(d = 2) fit. Keys: q.tab.<k> estimates in plotted order,
+# q.tabpair.<k> = 10 * i + j of the k-th plotted row (checks the sort), q.hm.<i>.<j> heatmap cells (correlation),
+# q.cor.<k> plot_correlations estimates in plotted order.
+ROW[["miss_plot_Sigma"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "gauss_k2"); df <- longify(W)
+  fit <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 2, unique = FALSE), data = df,
+                  unit = "site", trait = "trait", family = gaussian(), control = gllvmTMBcontrol(n_init = 1L))
+  tab <- attr(plot_Sigma_table(fit), "gllvmTMB_data")
+  hm <- attr(plot_Sigma_heatmap(fit), "gllvmTMB_data")
+  cr <- attr(plot_correlations(fit, tier = "unit"), "gllvmTMB_data")
+  trn <- function(x) as.integer(sub("^t", "", as.character(x)))
+  o <- list()
+  for (k in seq_len(nrow(tab))) {
+    o[[sprintf("q.tab.%d", k)]] <- tab$estimate[k]
+    o[[sprintf("q.tabpair.%d", k)]] <- 10 * trn(tab$trait_i[k]) + trn(tab$trait_j[k])
+  }
+  for (k in seq_len(nrow(hm))) o[[sprintf("q.hm.%d.%d", trn(hm$trait_i[k]), trn(hm$trait_j[k]))]] <- hm$estimate[k]
+  for (k in seq_len(nrow(cr))) o[[sprintf("q.cor.%d", k)]] <- cr$correlation[k]
+  o$.rule <- "plot data"
+  o
+}

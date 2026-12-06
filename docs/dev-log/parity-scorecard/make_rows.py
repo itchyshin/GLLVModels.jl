@@ -47,7 +47,7 @@ fits = [
  ("str_phylo_latent_unique","gaussian","phylo_latent d=1 unique=TRUE","phylo_latent(...,unique=TRUE)","fit_phylo_latent_gllvm(...;unique=true)",""),
  ("str_phylo_indep","gaussian","phylo_indep","phylo_indep(0+trait|species,tree=tree)","fit_kernel_indep_gllvm(Y,vcv,groups)","Julia kernel_indep on the phylogenetic vcv"),
  ("str_phylo_dep","gaussian","phylo_dep","phylo_dep(0+trait|species,tree=tree)","fit_kernel_dep_gllvm(Y,vcv,groups)","Julia kernel_dep on the phylogenetic vcv; fit_phylo_dep_gllvm is a row-relatedness model"),
- ("str_phylo_latent_poisson","poisson","phylo_latent non-Gaussian","phylo_latent(...),family=poisson()","(no multi-trait non-Gaussian phylo-latent fitter exported)",""),
+ ("str_phylo_latent_poisson","poisson","phylo_latent non-Gaussian","phylo_latent(...),family=poisson()","fit_phylo_latent_poisson_gllvm(Y,sp;d=1,tree) (draft #1658; not on main)","numeric when draft #1658 is installed (JROW defined only if the function exists; on main MISSING_IN_JULIA): logLik, intercepts and Sigma_phy = Lambda Lambda' (R part=shared; R driver uses tightened nlminb control)"),
  ("str_animal_latent","gaussian","animal_latent (pedigree A)","animal_latent(individual,d=1,pedigree=ped)","fit_kernel_latent_gllvm(Y,A,groups,1)","Julia fit_animal_latent_gllvm is a different (row-relatedness) model"),
  ("str_kernel_latent","gaussian","kernel_latent","kernel_latent(individual,K=A,d=1)","fit_kernel_latent_gllvm(Y,K,groups,1)",""),
  ("str_twolevel_gaussian","gaussian","between + within tiers (unique at both)","latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)","fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)","model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; not identified apart from the within-tier unique variance) while Julia fit_twolevel_gaussian fixes it at 0; everything else agrees"),
@@ -197,7 +197,22 @@ mj = [
  ("miss_VP_gr","VP / gr / phylo_rr / spde deprecated aliases","aliases"),
 ]
 add("fam_truncated_nbinom1","truncated_nbinom1","zero-truncated NB1","fit","truncated_nbinom1()","(none)","no Julia family; R call refused/unsupported in this version")
-for rid, ft, n in mj: add(rid, "-", ft, "static_missing_jl", ft.split(" ")[0], "(none)", n)
+# miss rows with a Julia twin on a draft GLLVModels.jl PR (6 Dec, gllvm-build-1206). The JROW is defined only when the
+# Julia function exists, so on main the row stays MISSING_IN_JULIA (NO_JULIA_ROW_DEFINED); with the draft PR it is scored.
+MJ_NUM = {
+ "miss_fixed_effect_priors": ("fixed_effect_priors('logit',...); gllvmTMBcontrol(fixed_effect_priors=pri), binomial()",
+   "fixed_effect_priors(\"logit\";...); fit_gllvm_cov(Y;family=Binomial(),X,K=1,priors=pri) (draft #1677)",
+   "numeric (Binomial logit only; Julia priors= route is fit_gllvm_cov): MAP fit of 0+trait+x1+latent(d=1) on bin_x with intercept_scale=2, slope_scale=0.5, additional_variance=0.7; compares penalised logLik, intercepts, x1 slope, prior nll and the two prior SDs. No probit/Gaussian fit, no loading-ridge or interval parity"),
+ "miss_plot_Sigma": ("attr(plot_Sigma_table/plot_Sigma_heatmap/plot_correlations(fit), 'gllvmTMB_data')",
+   "plot_Sigma_table/plot_Sigma_heatmap/plot_correlations(fit).data (draft #1680)",
+   "numeric (plot data only, Gaussian latent d=2 on gauss_k2): the rows R stores in attr(p,'gllvmTMB_data') for the three covariance-table plots; compares table estimates and pair labels in plotted order, heatmap cells and unit-tier correlations. plot_Sigma_comparison, plot_anisotropy(2), loadings plots, plot() methods, drawing/eye arguments and non-Gaussian fits are not covered"),
+ "miss_screen": ("screen_gllvmTMB(traits(...)~1+latent(1|unit,d=1),family=binomial()); screen_table(traits/pairs)",
+   "screen_gllvm(Y;family=Binomial()); screen_table(s,:traits/:pairs) (draft #1678)",
+   "numeric (binomial trait/pair core only): bin_logit plus a duplicate, a complement and a rare trait with scattered NAs; compares per-trait prevalence, counts and severity, and per-pair phi, discordant count, Hamming rate, n and severity. separation, known_groups/affine certificates, weights, missing, design/units tables are not covered"),
+}
+for rid, ft, n in mj:
+    if rid in MJ_NUM: rc_, jc_, nt = MJ_NUM[rid]; add(rid, "-", ft, "fit", rc_, jc_, nt)
+    else: add(rid, "-", ft, "static_missing_jl", ft.split(" ")[0], "(none)", n)
 # ---- Julia-only exported features ----
 jo = [
  ("jonly_compoisson","Conway-Maxwell-Poisson","fit_gllvm(Y;family=COMPoisson())"),

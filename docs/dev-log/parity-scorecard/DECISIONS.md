@@ -93,3 +93,22 @@ Second set (same lane, triaged against gllvmTMB c6a2bce; no codex PR):
 - jonly_exponential: no R twin. gllvmTMB c6a2bce has no exponential family and no way to fix the Gamma shape (no map or fix control; gengamma is rejected). Stays MISSING_IN_R.
 
 Rescore on Totoro (the 36e2f4b outputs plus these six rows, all re-run): PASS 83 -> 89 of 136 (65.4%), MISSING_IN_R 16 -> 10. No other row changed status or value. No tolerance, skip, default or package code changed. Not converted: jonly_hurdle (the two-part mapping in gllvmTMB #2068 awaits its own decision), jonly_quadratic (KNOWN_GAP rec in the codex lane), jonly_row_effects (codex holds it as new R code, #2060), and compoisson, ordered_beta, cv, gp1, felsenstein and relaxed_clock (no R twin; codex triage).
+
+## 6 Dec (gllvm-build-1206): drivers for four MISSING_IN_JULIA rows whose Julia twin is on a draft PR
+
+The Julia code is on four draft GLLVModels.jl PRs that are not merged: #1658 (`fit_phylo_latent_poisson_gllvm`), #1677 (`fixed_effect_priors`), #1678 (`screen_control`, `screen_gllvm`, `screen_table`) and #1680 (`plot_Sigma_table`, `plot_Sigma_heatmap`, `plot_correlations`). Each JROW is defined only when its Julia function exists (`isdefined(GLLVModels, ...)`). On main, jl_driver therefore still raises NO_JULIA_ROW_DEFINED, and the row stays MISSING_IN_JULIA. The official scorecard is unchanged at 89 PASS. With a draft installed, the row is scored.
+
+- str_phylo_latent_poisson (#1658 head 80e7c855): logLik, intercepts and Sigma_phy = Lambda Lambda'. PASS with the draft installed, max rel diff 3.8e-7; logLik -310.140336 on both sides. Two R driver changes, neither a package default:
+  - (a) S now uses `extract_Sigma(part = "shared")`. Key convention line 3 defines S as Lambda Lambda', and the family rows already use `shared`. For poisson(), `part = "total"` adds the link residual (about 0.26 to 0.32) to the diagonal. This row had no Julia twin before, so it had never been compared.
+  - (b) The R fit uses a tightened nlminb control (`rel.tol = 1e-14`, `optimizer_passes = 3`). With the defaults, R stops at max |grad| 6.6e-4, and S.1.2 sits 1.8e-4 relative from the optimum, which fails rel 1e-4. The tightened run reaches |grad| 1.4e-6. This follows the jonly_aghq `aghq_ridge = Inf` precedent.
+  - Question: (rec) keep both. Alternative: keep `total` and add the Poisson link residual on the Julia side. Julia does not report that residual.
+- miss_fixed_effect_priors (#1677): MAP fit of `0 + trait + x1 + latent(d = 1)`, binomial logit, on bin_x with intercept_scale = 2, slope_scale = 0.5 and additional_variance = 0.7. Compares penalised logLik, intercepts, the x1 slope, the prior nll and both prior SDs. PASS with the draft installed, max rel diff 2.2e-4, on b.t4 = -0.026, which is under the existing 1e-4 absolute floor. Logit only, because the Julia `priors=` route is `fit_gllvm_cov` (Binomial).
+- miss_screen (#1678): the binomial trait and pair core. The data are bin_logit plus a duplicate, a complement and a rare trait, with scattered NAs. 225 quantities: per-trait prevalence, counts and severity; per-pair phi, discordant count, Hamming rate, n and severity. PASS with the draft installed, max rel diff 3.9e-15. Separation, known_groups and the affine certificates, weights, missing, and the design and units tables are not covered.
+
+- miss_plot_Sigma (#1680): plot data only. Julia `plot_Sigma_table`, `plot_Sigma_heatmap` and `plot_correlations` return the rows R stores in `attr(p, "gllvmTMB_data")`, with no plotting dependency (the `ordiplot` precedent). The fit is Gaussian latent(d = 2) on gauss_k2. Compares table estimates and pair labels in plotted order, heatmap cells and unit-tier correlations. PASS with the draft installed: 81 quantities, max rel diff 1.4e-4, on a near-zero correlation under the absolute floor. Not covered: plot_Sigma_comparison, plot_anisotropy(2), the loadings plots, plot() methods, drawing and eye arguments, and non-Gaussian fits.
+
+Rescore on Totoro, using the 6 Dec outputs with these four rows re-run (scorecard-2026-12-06.csv is the main view; scorecard-2026-12-06-with-drafts.csv is the draft view):
+- Main Julia project: 89 PASS, unchanged; no row changed.
+- Each row's Julia run against its draft: 93 PASS. Only these four rows changed.
+
+No tolerance, skip or package default was changed.

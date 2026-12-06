@@ -33,7 +33,7 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 
 | # | row | status | quantity | max_rel_diff | note |
 |---|---|---|---|---|---|
-| 1 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | no Julia equivalent found |
+| 1 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | numeric when draft #1658 is installed (JROW defined only if the function exists; on main MISSING_IN_JULIA): lo |
 | 2 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
 | 3 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
 | 4 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |

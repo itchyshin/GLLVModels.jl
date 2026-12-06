@@ -218,9 +218,24 @@ function phy_jrow(id; unique = false, mode = :latent)
 end
 JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
 JROW["str_phylo_latent_unique"] = phy_jrow("phylo"; unique = true)
-# str_phylo_latent_poisson: deliberately no JROW. Julia has no exported multi-trait non-Gaussian phylo_latent fitter
-# (phylo_poisson_xlv.jl is an internal S1 proof; fit_phylo_glm is a per-species intercept, a different model),
-# so jl_driver raises NO_JULIA_ROW_DEFINED and compare.py classes the row MISSING_IN_JULIA, not ERROR_JULIA.
+# str_phylo_latent_poisson: Julia main has no exported multi-trait non-Gaussian phylo_latent fitter
+# (phylo_poisson_xlv.jl is an internal S1 proof; fit_phylo_glm is a per-species intercept, a different model).
+# Draft PR #1658 adds fit_phylo_latent_poisson_gllvm (Poisson, log link, d, tree, unique = FALSE). The JROW is
+# defined only when that function exists, so on main jl_driver still raises NO_JULIA_ROW_DEFINED and compare.py
+# keeps the row MISSING_IN_JULIA; with #1658 installed the row is scored (gllvm-build-1206, 6 Dec).
+if isdefined(GLLVModels, :fit_phylo_latent_poisson_gllvm)
+    JROW["str_phylo_latent_poisson"] = function (DATADIR)
+        W = rdata(DATADIR, "phylo_pois"); Y = Ymat(W)
+        sp = ["sp$(Int(u))" for u in W["unit"]]
+        nwk = strip(read(joinpath(DATADIR, "phylo.nwk"), String))
+        f = GLLVModels.fit_phylo_latent_poisson_gllvm(Y, sp; d = 1, tree = nwk)
+        o = Dict{String, Any}("ll" => f.loglik)
+        for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
+        smat!(o, f.Sigma_phy)
+        o["conv"] = f.converged ? 1.0 : 0.0
+        o[".rule"] = "Laplace"; o
+    end
+end
 JROW["str_kernel_latent"] = function (DATADIR)
     W = rdata(DATADIR, "animal"); Y = Ymat(W); n = size(Y, 2)
     A = readlines(joinpath(DATADIR, "animal_A.csv"))[2:end]; K = permutedims(reduce(hcat, [parse.(Float64, split(l, ',')) for l in A]))
@@ -715,3 +730,80 @@ JROW["jonly_pervar_gaussian"] = function (DATADIR)
     o
 end
 JROW["jonly_aghq"] = fitrow("pois"; fam = Poisson(), K = 1, rule = "AGHQ9", kw = (; aghq = 9))
+
+# ---- miss rows with a Julia twin on a draft GLLVModels.jl PR (gllvm-build-1206, 6 Dec) ----
+# Defined only when the Julia function exists: on main jl_driver raises NO_JULIA_ROW_DEFINED -> MISSING_IN_JULIA.
+# miss_fixed_effect_priors: draft #1677; miss_screen: draft #1678.
+if isdefined(GLLVModels, :fixed_effect_priors)
+    JROW["miss_fixed_effect_priors"] = function (DATADIR)
+        W = rdata(DATADIR, "bin_x"); Y = Ymat(W); p, n = size(Y); tn = ["t$j" for j in 1:p]
+        X = zeros(p, n, 1); for j in 1:p, i in 1:n; X[j, i, 1] = W["x1"][i]; end
+        pri = fixed_effect_priors("logit"; intercepts = tn .* "::(Intercept)", slopes = ["x1"],
+            standardized = true, intercept_scale = 2, slope_scale = 0.5, additional_variance = 0.7)
+        f = fit_gllvm_cov(Y; family = Binomial(), X = X, K = 1, priors = pri,
+            coefficient_names = ["x1"], response_names = tn)
+        md = f.prior_metadata
+        o = Dict{String, Any}("ll" => md.penalized_loglik)    # penalised (MAP) log-likelihood
+        for j in 1:p; o["b.t$j"] = f.β[j]; end
+        o["g.x1"] = only(f.γ)
+        o["d.prior_nll"] = md.fixed_effect_penalty; o["d.sd_intercept"] = pri.sd[1]; o["d.sd_slope"] = pri.sd[end]
+        o["conv"] = f.converged ? 1.0 : 0.0
+        o[".rule"] = "Laplace"; o
+    end
+end
+if isdefined(GLLVModels, :screen_gllvm)
+    JROW["miss_screen"] = function (DATADIR)
+        W = rdata(DATADIR, "bin_logit"); Y0 = Ymat(W); n = size(Y0, 2)       # p x n, 0/1
+        Y = Matrix{Union{Missing,Float64}}(vcat(Y0, Y0[1:1, :], 1 .- Y0[2:2, :], reshape(Float64.((1:n) .<= 3), 1, :)))
+        p = size(Y, 1)                                                       # y7 = y1, y8 = 1 - y2, y9 rare
+        for j in 1:p, i in 1:n
+            (i * 7 + j * 13) % 23 == 0 && (Y[j, i] = missing)
+        end
+        s = screen_gllvm(Y; family = Binomial(), trait_names = ["y$j" for j in 1:p])
+        tr = screen_table(s, :traits); pr = screen_table(s, :pairs)
+        sev = Dict("none" => 0, "imbalance" => 1, "extreme_imbalance" => 2, "moderate" => 3, "strong" => 4, "constant" => 5,
+                   "invalid" => 6, "association" => 7, "strong_association" => 8, "duplicate" => 9, "complement" => 10, "no_overlap" => 11)
+        o = Dict{String,Any}()
+        put(k, v) = (!ismissing(v) && isfinite(v)) && (o[k] = Float64(v))
+        for j in 1:p
+            r = tr[j]
+            put("q.prev.t$j", r.prevalence); put("q.nsucc.t$j", r.n_success)
+            put("q.minority.t$j", r.minority_count); put("q.nobs.t$j", r.n_obs)
+            put("q.sev.t$j", sev[r.severity])
+        end
+        for r in pr
+            i = parse(Int, r.trait_i[2:end]); j = parse(Int, r.trait_j[2:end]); k = "$i.$j"
+            put("q.phi.$k", r.phi); put("q.disc.$k", r.discordant_n)
+            put("q.ham.$k", r.hamming_rate); put("q.npair.$k", r.n_pair)
+            put("q.psev.$k", sev[r.severity])
+        end
+        o[".rule"] = "exact"
+        o
+    end
+end
+# miss_plot_Sigma: draft #1680 (plot data, no plotting dependency; ordiplot precedent)
+if isdefined(GLLVModels, :plot_Sigma_heatmap)
+    # miss_plot_Sigma (Julia side); same keys as the R row.
+    JROW["miss_plot_Sigma"] = function (DATADIR)
+        W = rdata(DATADIR, "gauss_k2"); Y = Ymat(W)
+        f = fit_gllvm(Y; family = Normal(), K = 2)
+        tn = ["t$k" for k in 1:size(Y, 1)]
+        trn(s) = parse(Int, s[2:end])
+        tab = plot_Sigma_table(f; trait_names = tn).data
+        hm = plot_Sigma_heatmap(f; trait_names = tn).data
+        cr = plot_correlations(f; tier = :unit, trait_names = tn).data
+        o = Dict{String, Any}()
+        for (k, r) in enumerate(tab)
+            o["q.tab.$k"] = r.estimate
+            o["q.tabpair.$k"] = 10 * trn(r.trait_i) + trn(r.trait_j)
+        end
+        for r in hm
+            o["q.hm.$(trn(r.trait_i)).$(trn(r.trait_j))"] = r.estimate
+        end
+        for (k, r) in enumerate(cr)
+            o["q.cor.$k"] = r.correlation
+        end
+        o[".rule"] = "plot data"
+        o
+    end
+end
