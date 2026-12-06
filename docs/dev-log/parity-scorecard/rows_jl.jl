@@ -213,7 +213,11 @@ function phy_jrow(id; unique = false, mode = :latent)
         else
             error("mode not implemented")
         end
-        o = gen_extract(f; level = :phy); o["d.sigma_eps"] = sqrt(f.residual_variance[1]); o[".rule"] = "exact"; o
+        o = gen_extract(f; level = :phy); o["d.sigma_eps"] = sqrt(f.residual_variance[1]); o[".rule"] = "exact"
+        try   # beta block first (6 Dec PM, parity-ext2-1206); unique-Psi fits refuse vcov (invalid_curvature): SE left uncompared
+            V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+        catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
+        o
     end
 end
 JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
@@ -259,6 +263,9 @@ function unit_grouped_j(DATADIR, term)
     o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0)
     for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
     smat!(o, f.term_covariances[1], "SB"); o["d.sigma_eps"] = f.sigma_eps
+    try   # beta block first (6 Dec PM, parity-ext2-1206); unique-Psi fits refuse vcov (invalid_curvature): SE left uncompared
+        V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+    catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
     o[".rule"] = "exact"; o
 end
 JROW["str_dep_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :dep))
@@ -391,7 +398,10 @@ JROW["cov_poisson_offset"] = function (DATADIR)
     W = rdata(DATADIR, "pois_x"); Y = Ymat(W); p, n = size(Y)
     O = [0.3 * W["x1"][i] for j in 1:p, i in 1:n]
     f = fit_gllvm(Y; family = Poisson(), K = 1, offset = O)
-    o = std_out(f, Y; se = false); o[".rule"] = "Laplace"; o
+    o = std_out(f, Y; se = false); o[".rule"] = "Laplace"
+    t = confint(f, Y; offset = O)   # Wald SEs with the same offset (6 Dec PM, parity-ext2-1206)
+    for (tm, s) in zip(t.term, t.se); m = match(r"^beta\[(\d+)\]$", tm); m === nothing || (o["se.b.t$(m.captures[1])"] = s); end
+    o
 end
 function kern_phy(DATADIR, fn)
     W = rdata(DATADIR, "phylo"); Y = Ymat(W); m = size(Y, 2)
