@@ -1,0 +1,7 @@
+name,value
+nquad,21
+loglik_true,-92.231733552189056
+loglik_hat,-83.11696362865041
+loglik_reduction_gengamma,-92.359121045534792
+loglik_reduction_dgamma,-92.35912104553482
+converged,1

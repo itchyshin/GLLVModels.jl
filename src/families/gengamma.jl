@@ -4,7 +4,8 @@
 # Prentice (1974) parameterisation: shape `gengamma_Q`, with the lognormal
 # as the limit Q → 0. The multivariate fitter rejects the family (FAM-19,
 # constructor-only). This slice evaluates the density and fits independent
-# traits (no latent variable). Mixture and delta variants are not here.
+# traits (no latent variable). Delta, mixture, and K=1 checks live in
+# gengamma_extensions.jl and are not exported.
 #
 # Mean parameterisation. The linear predictor is the mean μ = E[y] > 0
 # through the link (`log` default; also `identity` and `inverse`). Scale
@@ -48,8 +49,8 @@ and `"inverse"` (or [`LogLink`](@ref), [`IdentityLink`](@ref),
 [`InverseLink`](@ref)). The returned value is a [`GenGamma`](@ref).
 
 This export is experimental. `fit_gllvm` does not fit it; use
-[`fit_gengamma_independent`](@ref) for the no-latent model. Latent-variable,
-mixture, and delta-gengamma fits are not in this slice.
+[`fit_gengamma_independent`](@ref) for the no-latent model. Delta,
+mixture, and latent checks are unexported and are not a public fit.
 
 ```julia
 gengamma()
@@ -251,3 +252,5 @@ function fit_gengamma_independent(Y::AbstractMatrix{<:Union{Missing,Real}}; kwar
         "fit_gengamma_independent: missing values are not supported in this slice; " *
         "Y must be a matrix of positive reals"))
 end
+
+include("gengamma_extensions.jl")

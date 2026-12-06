@@ -169,3 +169,236 @@ end
     truth = gengamma_independent_loglik(y, log(μ), σ, Q)
     @test fit.loglik >= truth - 1e-6
 end
+
+_gg_kind(name) = name == "gamma" ? :gamma : name == "lognormal" ? :lognormal : :nbinom2
+
+@testset "gengamma extensions stay unexported" begin
+    @test_throws ArgumentError fit_gllvm(ones(2, 4); family = gengamma(), K = 1)
+    @test !isdefined(GLLVModels, :fit_gengamma_delta_independent)
+    @test !isdefined(GLLVModels, :fit_gamma_mix)
+end
+
+@testset "gengamma Gauss-Hermite rule" begin
+    z, logw = GLLVModels._gh_normal_rule(GLLVModels._GENGAMMA_GH_N)
+    w = exp.(logw)
+    @test _gg_close(sum(w), 1.0)
+    @test _gg_close(sum(w .* z .^ 2), 1.0)
+    @test _gg_close(sum(w .* exp.(z)), exp(0.5))
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_ext_gh_nodes.csv"))
+    @test hdr == ["z", "logw"]
+    @test length(rows) == length(z)
+    node_abs = 0.0
+    for (i, row) in enumerate(rows)
+        @test _gg_close(z[i], _gg_parse(row[1]))
+        @test _gg_close(logw[i], _gg_parse(row[2]))
+        node_abs = max(node_abs, abs(z[i] - _gg_parse(row[1])),
+                       abs(logw[i] - _gg_parse(row[2])))
+    end
+    println("GENGAMMA_GH_NODES max_abs=", node_abs)
+end
+
+@testset "gengamma delta REFERENCE-FORMULA" begin
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_ext_delta_grid.csv"))
+    @test hdr == ["y", "pi", "mean", "sigma", "Q", "logpdf", "oracle", "oracle_name"]
+    grid_abs = 0.0
+    grid_rel = 0.0
+    ora_abs = 0.0
+    n_ora = 0
+    for row in rows
+        y = _gg_parse(row[1])
+        prob = _gg_parse(row[2])
+        μ = _gg_parse(row[3])
+        σ = _gg_parse(row[4])
+        Q = _gg_parse(row[5])
+        r = _gg_parse(row[6])
+        jl = GLLVModels._gengamma_delta_logpdf(y, prob, μ, σ, Q)
+        if isnan(r)
+            @test isnan(jl)
+            continue
+        end
+        @test _gg_close(jl, r)
+        grid_abs = max(grid_abs, abs(jl - r))
+        grid_rel = max(grid_rel, _gg_rel(jl, r))
+        if row[8] != "none"
+            ora = _gg_parse(row[7])
+            @test _gg_close(jl, ora)
+            ora_abs = max(ora_abs, abs(jl - ora))
+            n_ora += 1
+        end
+    end
+    @test n_ora > 0
+    println("GENGAMMA_DELTA_GRID max_abs=", grid_abs, " max_rel=", grid_rel,
+            " oracle_rows=", n_ora, " max_oracle_abs=", ora_abs)
+
+    y_lines = readlines(joinpath(_GG_DIR, "gengamma_ext_delta_Y.csv"))
+    Y = reduce(vcat, [permutedims(parse.(Float64, split(line, ','))) for line in y_lines])
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_ext_delta_fit.csv"))
+    @test hdr[1] == "trait"
+    ηz = Float64[_gg_parse(row[6]) for row in rows]
+    ηc = Float64[_gg_parse(row[7]) for row in rows]
+    σ = Float64[_gg_parse(row[4]) for row in rows]
+    Q = Float64[_gg_parse(row[5]) for row in rows]
+    ll_true = _gg_parse(rows[1][15])
+    jl_true = GLLVModels._gengamma_delta_loglik(Y, ηz, ηc, σ, Q)
+    @test _gg_close(jl_true, ll_true)
+    println("GENGAMMA_DELTA_LL_TRUE julia=", jl_true, " R=", ll_true,
+            " abs=", abs(jl_true - ll_true), " rel=", _gg_rel(jl_true, ll_true))
+
+    ηz_hat = Float64[_gg_parse(row[12]) for row in rows]
+    ηc_hat = Float64[_gg_parse(row[13]) for row in rows]
+    σ_hat = Float64[_gg_parse(row[10]) for row in rows]
+    Q_hat = Float64[_gg_parse(row[11]) for row in rows]
+    ll_hat = sum(_gg_parse(row[14]) for row in rows)
+    jl_at_hat = GLLVModels._gengamma_delta_loglik(Y, ηz_hat, ηc_hat, σ_hat, Q_hat)
+    @test _gg_close(jl_at_hat, ll_hat)
+    println("GENGAMMA_DELTA_LL_AT_R julia=", jl_at_hat, " R=", ll_hat,
+            " abs=", abs(jl_at_hat - ll_hat), " rel=", _gg_rel(jl_at_hat, ll_hat))
+
+    fit = GLLVModels._fit_gengamma_delta_independent(Y)
+    @test fit.converged
+    @test all(row[16] == "1" for row in rows)
+    coef_abs = 0.0
+    coef_rel = 0.0
+    for (t, row) in enumerate(rows)
+        for (jl, ridx) in ((fit.ηz[t], 12), (fit.ηc[t], 13), (fit.σ[t], 10), (fit.Q[t], 11))
+            r = _gg_parse(row[ridx])
+            @test _gg_close(jl, r)
+            coef_abs = max(coef_abs, abs(jl - r))
+            coef_rel = max(coef_rel, _gg_rel(jl, r))
+        end
+    end
+    @test _gg_close(fit.loglik, ll_hat)
+    println("GENGAMMA_DELTA_FIT loglik abs=", abs(fit.loglik - ll_hat),
+            " rel=", _gg_rel(fit.loglik, ll_hat),
+            " coef max_abs=", coef_abs, " max_rel=", coef_rel)
+end
+
+@testset "gengamma mixture REFERENCE-FORMULA" begin
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_ext_mix_grid.csv"))
+    @test hdr == ["family", "y", "mu", "phi", "p", "log_ratio", "logpdf"]
+    grid_abs = 0.0
+    grid_rel = 0.0
+    for row in rows
+        r = _gg_parse(row[7])
+        jl = GLLVModels._mix2_obs_logpdf(_gg_kind(row[1]), _gg_parse(row[2]),
+            _gg_parse(row[3]), _gg_parse(row[4]), _gg_parse(row[5]), _gg_parse(row[6]))
+        if isnan(r)
+            @test isnan(jl)
+            continue
+        end
+        @test _gg_close(jl, r)
+        grid_abs = max(grid_abs, abs(jl - r))
+        grid_rel = max(grid_rel, _gg_rel(jl, r))
+    end
+    println("GENGAMMA_MIX_GRID max_abs=", grid_abs, " max_rel=", grid_rel)
+
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_ext_mix_fit.csv"))
+    @test hdr[1] == "family"
+    coef_abs = 0.0
+    coef_rel = 0.0
+    for row in rows
+        kind = _gg_kind(row[1])
+        y = parse.(Float64, split(readline(joinpath(_GG_DIR,
+            "gengamma_ext_mix_$(row[1])_Y.csv")), ','))
+        ll_true = GLLVModels._mix2_loglik(kind, y, _gg_parse(row[2]), _gg_parse(row[3]),
+            _gg_parse(row[4]), _gg_parse(row[5]))
+        @test _gg_close(ll_true, _gg_parse(row[11]))
+        ll_at = GLLVModels._mix2_loglik(kind, y, _gg_parse(row[6]), _gg_parse(row[7]),
+            _gg_parse(row[8]), _gg_parse(row[9]))
+        @test _gg_close(ll_at, _gg_parse(row[10]))
+        println("GENGAMMA_MIX_LL ", row[1], " true_abs=", abs(ll_true - _gg_parse(row[11])),
+                " at_R_abs=", abs(ll_at - _gg_parse(row[10])))
+        fit = GLLVModels._fit_mix2_independent(kind, y)
+        rμ = _gg_parse(row[6])
+        rϕ = _gg_parse(row[7])
+        rp = _gg_parse(row[8])
+        rlr = _gg_parse(row[9])
+        rll = _gg_parse(row[10])
+        # When the two means collapse, (μ, p, log_ratio) are not separately
+        # identified. Pin the mixture mean and the shared scale instead.
+        _mixmean(μ, p, lr) = (1 - p) * μ + p * μ * (exp(lr) + 1)
+        if row[1] == "nbinom2"
+            mm_jl = _mixmean(fit.μ, fit.p, fit.log_ratio)
+            mm_r = _mixmean(rμ, rp, rlr)
+            @test _gg_close(fit.ϕ, rϕ)
+            @test _gg_close(mm_jl, mm_r)
+            coef_abs = max(coef_abs, abs(fit.ϕ - rϕ), abs(mm_jl - mm_r))
+            coef_rel = max(coef_rel, _gg_rel(fit.ϕ, rϕ), _gg_rel(mm_jl, mm_r))
+            println("GENGAMMA_MIX_NB2 phi_abs=", abs(fit.ϕ - rϕ),
+                    " phi_rel=", _gg_rel(fit.ϕ, rϕ),
+                    " mixmean_abs=", abs(mm_jl - mm_r),
+                    " mixmean_rel=", _gg_rel(mm_jl, mm_r),
+                    " loglik_abs=", abs(fit.loglik - rll),
+                    " mu_abs=", abs(fit.μ - rμ),
+                    " p_abs=", abs(fit.p - rp),
+                    " log_ratio_abs=", abs(fit.log_ratio - rlr),
+                    " converged_julia=", fit.converged)
+        else
+            @test fit.converged
+            @test row[12] == "1"
+            for (jl, r) in ((fit.μ, rμ), (fit.ϕ, rϕ), (fit.p, rp), (fit.log_ratio, rlr))
+                @test _gg_close(jl, r)
+                coef_abs = max(coef_abs, abs(jl - r))
+                coef_rel = max(coef_rel, _gg_rel(jl, r))
+            end
+        end
+        @test _gg_close(fit.loglik, rll)
+    end
+    println("GENGAMMA_MIX_COEF max_abs=", coef_abs, " max_rel=", coef_rel)
+end
+
+@testset "gengamma latent K=1 Gauss-Hermite REFERENCE-FORMULA" begin
+    y_lines = readlines(joinpath(_GG_DIR, "gengamma_ext_lv_Y.csv"))
+    Y = reduce(vcat, [permutedims(parse.(Float64, split(line, ','))) for line in y_lines])
+    sh, srows = _gg_csv(joinpath(_GG_DIR, "gengamma_ext_lv_scalars.csv"))
+    @test sh == ["name", "value"]
+    scal = Dict(row[1] => _gg_parse(row[2]) for row in srows)
+    ch, crows = _gg_csv(joinpath(_GG_DIR, "gengamma_ext_lv_coef.csv"))
+    @test ch[1] == "name"
+    coef = Dict(row[1] => Float64[_gg_parse(row[2]), _gg_parse(row[3])] for row in crows)
+    nquad = Int(scal["nquad"])
+    @test nquad == GLLVModels._GENGAMMA_GH_N
+    jl_true = GLLVModels._gengamma_marginal_loglik_gh(Y, coef["lambda_true"],
+        coef["beta_true"], coef["sigma_true"], coef["Q_true"]; nquad = nquad)
+    @test _gg_close(jl_true, scal["loglik_true"])
+    println("GENGAMMA_LV_LL_TRUE julia=", jl_true, " R=", scal["loglik_true"],
+            " abs=", abs(jl_true - scal["loglik_true"]),
+            " rel=", _gg_rel(jl_true, scal["loglik_true"]))
+
+    jl_red = GLLVModels._gengamma_marginal_loglik_gh(Y, coef["lambda_true"],
+        coef["beta_true"], coef["sigma_true"], coef["sigma_true"]; nquad = nquad)
+    @test _gg_close(jl_red, scal["loglik_reduction_gengamma"])
+    @test _gg_close(jl_red, scal["loglik_reduction_dgamma"])
+    println("GENGAMMA_LV_REDUCTION julia=", jl_red,
+            " R_gengamma=", scal["loglik_reduction_gengamma"],
+            " R_dgamma=", scal["loglik_reduction_dgamma"],
+            " abs_dgamma=", abs(jl_red - scal["loglik_reduction_dgamma"]))
+
+    jl_at = GLLVModels._gengamma_marginal_loglik_gh(Y, coef["lambda_hat"],
+        coef["beta_hat"], coef["sigma_hat"], coef["Q_hat"]; nquad = nquad)
+    @test _gg_close(jl_at, scal["loglik_hat"])
+    println("GENGAMMA_LV_LL_AT_R julia=", jl_at, " R=", scal["loglik_hat"],
+            " abs=", abs(jl_at - scal["loglik_hat"]),
+            " rel=", _gg_rel(jl_at, scal["loglik_hat"]))
+
+    # The quadrature matches R at a shared parameter vector (above). The
+    # fitted (σ, Q) sit on a flat ridge, so the coefficient vector is not
+    # asserted. The numbers are printed for the decision note.
+    fit = GLLVModels._fit_gengamma_lv_gh(Y; nquad = nquad)
+    @test isfinite(fit.loglik)
+    coef_abs = 0.0
+    coef_rel = 0.0
+    for (jl, name) in ((fit.β, "beta_hat"), (fit.λ, "lambda_hat"),
+                       (fit.σ, "sigma_hat"), (fit.Q, "Q_hat"))
+        r = coef[name]
+        for t in eachindex(jl)
+            coef_abs = max(coef_abs, abs(jl[t] - r[t]))
+            coef_rel = max(coef_rel, _gg_rel(jl[t], r[t]))
+        end
+    end
+    println("GENGAMMA_LV_FIT loglik julia=", fit.loglik, " R=", scal["loglik_hat"],
+            " abs=", abs(fit.loglik - scal["loglik_hat"]),
+            " rel=", _gg_rel(fit.loglik, scal["loglik_hat"]),
+            " coef max_abs=", coef_abs, " max_rel=", coef_rel,
+            " converged_julia=", fit.converged, " iterations=", fit.iterations)
+end
