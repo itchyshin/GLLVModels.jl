@@ -1,0 +1,5 @@
+This fit has no diag_unit random-effect block.
+ℹ `block = "diag_unit"` reads the s_B TMB parameter, which this fit did not
+  use.
+→ Refit with {.fn indep} / {.fn diag} on the unit ({.field {fit$unit_col}})
+  grouping in the formula to get this block.
