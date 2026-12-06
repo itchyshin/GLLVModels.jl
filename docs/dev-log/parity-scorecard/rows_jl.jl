@@ -285,7 +285,9 @@ JROW["ext_vcov"] = function (DATADIR)
     for i in 1:5; o["V.$i.$i"] = V[i, i]; end; o["V.1.2"] = V[1, 2]; o
 end
 JROW["ext_standard_errors"] = function (DATADIR)
-    f, Y = base_j(DATADIR); t = confint(f, Float64.(Y)); Dict{String, Any}("x.n_rows" => length(t.term), "n.fixed" => count(s -> startswith(s, "beta["), t.term))
+    f, Y = base_j(DATADIR); t = confint(f, Float64.(Y)); o = Dict{String, Any}("x.n_rows" => length(t.term), "n.fixed" => count(s -> startswith(s, "beta["), t.term))
+    for (tm, s) in zip(t.term, t.se); m = match(r"^beta\[(\d+)\]$", tm); m === nothing || (o["se.b.t$(m.captures[1])"] = s); end   # 6 Dec PM
+    o
 end
 JROW["ext_fitted"] = function (DATADIR)
     f, Y = base_j(DATADIR); v = vec(fitted(f, Y)); o = Dict{String, Any}("n.cells" => length(v)); for i in 1:10; o["f.$i"] = v[i]; end; o

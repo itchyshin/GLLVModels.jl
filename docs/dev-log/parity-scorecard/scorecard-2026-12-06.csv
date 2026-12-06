@@ -51,7 +51,7 @@ gllvm,str_latent_unique_unit_gaussian,gaussian,latent + unique (Psi),"latent(...
 gllvm,ext_logLik_AIC_BIC,-,logLik/AIC/BIC/nobs/deviance,"logLik(),AIC(),BIC(),nobs(),deviance()","loglikelihood(),aic(),bic(),nobs(),deviance()",PASS,5 quantities,1.84e-11,-1537.36462206865,-1537.3646220403768,Laplace,,
 gllvm,ext_coef_tidy,-,coef/tidy/summary,"coef(),tidy(),summary()","coef(),tidy(),coeftable()",PASS,10 quantities,7.21e-06,,,exact,,numeric: compares trait intercepts b.t1..5 from coef() and SEs se.b.t1..5 from tidy()
 gllvm,ext_vcov,-,vcov,vcov(fit),vcov(fit;y=Y),PASS,6 quantities,1.78e-05,,,,,
-gllvm,ext_standard_errors,-,standard_errors,standard_errors(fit),"standard_errors(fit,Y)",PASS,1 quantities,0,,,,,
+gllvm,ext_standard_errors,-,standard_errors,standard_errors(fit),"standard_errors(fit,Y)",PASS,6 quantities,8.92e-06,,,,,"compares the five trait-intercept SEs (R tidy std.error vs Julia confint se), 6 Dec PM"
 gllvm,ext_fitted,-,fitted,fitted(fit),fitted(fit),PASS,11 quantities,5.67e-06,,,,,
 gllvm,ext_predict,-,predict,"predict(fit,newdata)","predict(fit,...)",PASS,11 quantities,5.67e-06,,,,,
 gllvm,ext_residuals,-,residuals,residuals(fit),"residuals(fit,Y)",PASS,1 quantities,0,,,,,

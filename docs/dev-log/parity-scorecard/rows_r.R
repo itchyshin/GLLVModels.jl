@@ -189,7 +189,7 @@ ci_tab <- function(ci) {
 }
 ROW[["ext_logLik_AIC_BIC"]] <- function(DATADIR) { f <- base_fit(DATADIR); list(ll = as.numeric(logLik(f)), aic = AIC(f), bic = BIC(f), nobs = nobs(f), df = attr(logLik(f), "df"), .rule = "Laplace") }
 ROW[["ext_vcov"]] <- function(DATADIR) { f <- base_fit(DATADIR); V <- vcov(f); o <- list(); for (i in 1:5) o[[paste0("V.", i, ".", i)]] <- V[i, i]; o$V.1.2 <- V[1, 2]; o }
-ROW[["ext_standard_errors"]] <- function(DATADIR) { f <- base_fit(DATADIR); td <- tidy(f); o <- list(x.n_rows = nrow(td), n.fixed = sum(grepl("^traitt", td$term))); o }
+ROW[["ext_standard_errors"]] <- function(DATADIR) { f <- base_fit(DATADIR); td <- tidy(f); o <- list(x.n_rows = nrow(td), n.fixed = sum(grepl("^traitt", td$term))); c(o, tidy_b(f)[grepl("^se\\.", names(tidy_b(f)))]) }
 ROW[["ext_fitted"]] <- function(DATADIR) { f <- base_fit(DATADIR); v <- as.numeric(fitted(f)$est); o <- list(n.cells = length(v)); for (i in 1:10) o[[paste0("f.", i)]] <- v[i]; o }
 ROW[["ext_predict"]] <- function(DATADIR) { f <- base_fit(DATADIR); pr <- predict(f, type = "response"); v <- as.numeric(pr$est); o <- list(n.cells = length(v)); for (i in 1:10) o[[paste0("p.", i)]] <- v[i]; o }
 ROW[["ext_residuals"]] <- function(DATADIR) { f <- base_fit(DATADIR); v <- residuals(f)$residual; list(n.cells = length(v), x.mean = mean(v)) }

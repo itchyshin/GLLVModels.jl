@@ -51,7 +51,7 @@ str_latent_unique_unit_gaussian	gaussian	latent + unique (Psi)	fit	latent(...,un
 ext_logLik_AIC_BIC	-	logLik/AIC/BIC/nobs/deviance	fit	logLik(),AIC(),BIC(),nobs(),deviance()	loglikelihood(),aic(),bic(),nobs(),deviance()	
 ext_coef_tidy	-	coef/tidy/summary	fit	coef(),tidy(),summary()	coef(),tidy(),coeftable()	numeric: compares trait intercepts b.t1..5 from coef() and SEs se.b.t1..5 from tidy()
 ext_vcov	-	vcov	fit	vcov(fit)	vcov(fit;y=Y)	
-ext_standard_errors	-	standard_errors	fit	standard_errors(fit)	standard_errors(fit,Y)	
+ext_standard_errors	-	standard_errors	fit	standard_errors(fit)	standard_errors(fit,Y)	compares the five trait-intercept SEs (R tidy std.error vs Julia confint se), 6 Dec PM
 ext_fitted	-	fitted	fit	fitted(fit)	fitted(fit)	
 ext_predict	-	predict	fit	predict(fit,newdata)	predict(fit,...)	
 ext_residuals	-	residuals	fit	residuals(fit)	residuals(fit,Y)	
