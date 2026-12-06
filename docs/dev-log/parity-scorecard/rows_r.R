@@ -722,3 +722,40 @@ ROW[["miss_categorical"]] <- function(DATADIR) {
   for (k in names(q)) { nk <- mi_ord_rename(k); if (!is.na(nk)) o[[nk]] <- q[[k]] }
   o$conv <- min(o$conv, q$conv); o
 }
+
+## ---- prior-table MAP routes that exist on GLLVModels.jl main (6 Dec, parity-ext-1206) -----------------------
+## Both sides take the same brms-style prior table (prior/class/coef/dpar/scale); R names a trait intercept
+## "traitt<j>", Julia "t<j>::(Intercept)". ll is the penalised (MAP) log-likelihood; d.prior_nll the prior part.
+ROW[["ext_prior_table_probit"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "bin_probit"); df <- longify(W); p <- length(ycols(W))
+  pt <- data.frame(prior = c("normal(0, 2)", "student_t(0, 1.5, 4)"), class = "fixef", coef = c("traitt1", "traitt3"),
+                   dpar = "mu", scale = "link", stringsAsFactors = FALSE)
+  fit <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE), data = df,
+                  unit = "site", trait = "trait", family = binomial(link = "probit"),
+                  control = gllvmTMBcontrol(priors = pt, se = FALSE, n_init = 1L))
+  oc <- fit$objective_components
+  b <- fit$opt$par[names(fit$opt$par) == "b_fix"]
+  o <- list(ll = -oc$optimization_nll)
+  for (j in seq_len(p)) o[[paste0("b.t", j)]] <- b[[j]]
+  S <- extract_Sigma(fit, level = "unit", part = "shared")$Sigma
+  for (i in seq_len(nrow(S))) for (j in i:ncol(S)) o[[sprintf("S.%d.%d", i, j)]] <- S[i, j]
+  o$d.prior_nll <- oc$fixed_effect_prior_nll
+  o$conv <- as.numeric(fit$opt$convergence == 0)
+  o$.rule <- "Laplace"; o
+}
+ROW[["ext_prior_table_gaussian"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "gauss"); df <- longify(W); p <- length(ycols(W))
+  pt <- data.frame(prior = c("normal(0, 2)", "gamma(0.8, 2)"), class = c("fixef", "residual_sd"),
+                   coef = c("traitt1", "(Intercept)"), dpar = c("mu", "sigma"), scale = c("link", "natural_sd"),
+                   stringsAsFactors = FALSE)
+  fit <- gllvmTMB(value ~ 0 + trait, data = df, unit = "site", trait = "trait", family = gaussian(),
+                  control = gllvmTMBcontrol(priors = pt, se = FALSE, n_init = 1L))
+  oc <- fit$objective_components
+  b <- fit$opt$par[names(fit$opt$par) == "b_fix"]
+  o <- list(ll = -oc$optimization_nll)
+  for (j in seq_len(p)) o[[paste0("b.t", j)]] <- b[[j]]
+  o$d.sigma_eps <- fit$report$sigma_eps
+  o$d.prior_nll <- sum(unlist(oc[grepl("prior_nll$", names(oc))]))
+  o$conv <- as.numeric(fit$opt$convergence == 0)
+  o$.rule <- "exact"; o
+}

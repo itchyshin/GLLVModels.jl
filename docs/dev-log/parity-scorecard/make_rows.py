@@ -114,6 +114,8 @@ feat = [
  ("ext_temporal","temporal_indep/dep/latent, extract_temporal, forecast_temporal, profile_temporal, bootstrap_temporal, compare_temporal","temporal_*()","temporal_*(),fit_temporal_gllvm()"),
  ("ext_isdm","isdm_source / isdm_sources (integrated SDM)","isdm_source()","isdm_source(),fit_isdm_gllvm()"),
  ("ext_ordiplot","ordiplot","ordiplot()","ordiplot()"),
+ ("ext_prior_table_probit","gllvmTMBcontrol(priors=) prior table, Binomial probit","gllvmTMBcontrol(priors=pt), binomial('probit')","fit_gllvm(Y;family=Binomial(),link=ProbitLink(),K=1,priors=pt)"),
+ ("ext_prior_table_gaussian","gllvmTMBcontrol(priors=) prior table, Gaussian intercept-only","gllvmTMBcontrol(priors=pt), gaussian(), value~0+trait","fit_gllvm(Y;family=Normal(),K=0,priors=pt)"),
  ("ext_gllvm_julia_bridge","gllvm_julia_fit / engine='julia' bridge","gllvm_julia_fit(Y, family='poisson', num.lv=1)","fit_gllvm(Y;family=Poisson(),K=1)"),
 ]
 BEH = ['ext_coef_tidy', 'ext_update', 'ext_confint_bootstrap', 'ext_bootstrap_Sigma', 'ext_extract_Sigma_table', 'ext_extract_residual_cov_cor', 'ext_extract_proportions', 'ext_extract_latent_scores', 'ext_ordination_uncertainty', 'ext_extract_loadings', 'ext_getREsd', 'ext_extract_rotated_loadings_table', 'ext_loading_ci', 'ext_flag_unreliable_loadings', 'ext_profile_targets_tmbprofile', 'ext_diagnostics', 'ext_predictive_check', 'ext_confint_inspect', 'ext_ordiplot', 'ext_select_lv', 'ext_simulate_unit_trait', 'ext_extract_cutpoints', 'ext_extract_phylo_signal']
@@ -154,6 +156,8 @@ NUM_NOTES = {
 }
 
 NUM_NOTES.update({
+ "ext_prior_table_probit": "numeric (MAP, prior-table route on GLLVModels.jl main): bin_probit, 0+trait+latent(d=1), prior table normal(0, 2) on the t1 intercept and student_t(0, 1.5, 4) on the t3 intercept (link scale); compares penalised logLik, intercepts, Lambda Lambda' (S.i.j) and the prior nll. Loading ridge, slopes and SEs not compared",
+ "ext_prior_table_gaussian": "numeric (MAP, prior-table route on GLLVModels.jl main): gauss, intercept-only 0+trait (Julia K=0, the only Gaussian prior-table route on main), normal(0, 2) on the t1 intercept and gamma(0.8, 2) on residual_sd (natural SD); compares penalised logLik, intercepts, sigma_eps and the summed prior nll. Gaussian fits with latent axes are not covered (no Julia route on main)",
  "ext_extract_phylo_signal": "numeric: compares H2, C2_non, Psi and V_eta per trait from extract_phylo_signal() on a phylo_latent(d=1, unique=TRUE) fit (H2=1 by construction there; V_eta is the informative quantity)",
  "ext_make_cross_kernel": "numeric: compares every upper-triangle entry of K* = make_cross_kernel(A_H, A_P, W, rho) at rho=0.5 (K.i.j) and rho=-0.3 (Kn.i.j) on a 24+16 node fixture",
  "ext_extract_lv_effects": "numeric: compares trait-scale B_lv = Lambda alpha' (B_lv.t) and its Wald SE from extract_lv_effects(type=trait_effect) on a centred X_lv fit (Julia fit_gaussian_gllvm(X_lv=), zero mean; R latent(lv = ~ x1))",

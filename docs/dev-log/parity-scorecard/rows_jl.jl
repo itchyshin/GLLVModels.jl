@@ -839,3 +839,29 @@ if isdefined(GLLVModels, :fit_mi_discrete_gllvm)
         o["conv"] = min(o["conv"], q["conv"]); o
     end
 end
+
+## ---- prior-table MAP routes on main (6 Dec, parity-ext-1206): fit_gllvm(Y; priors = table) ------------------
+JROW["ext_prior_table_probit"] = function (DATADIR)
+    W = rdata(DATADIR, "bin_probit"); Y = Ymat(W); p = size(Y, 1); tn = ["t$j" for j in 1:p]
+    pt = (prior = ["normal(0, 2)", "student_t(0, 1.5, 4)"], class = ["fixef", "fixef"],
+          coef = ["t1::(Intercept)", "t3::(Intercept)"], dpar = ["mu", "mu"], scale = ["link", "link"])
+    f = fit_gllvm(Y; family = Binomial(), K = 1, link = ProbitLink(), priors = pt, response_names = tn)
+    o = Dict{String, Any}("ll" => f.convergence.objective)   # objective = penalised (MAP) log-likelihood
+    for j in 1:p; o["b.t$j"] = f.β[j]; end
+    S = f.Λ * f.Λ'; for i in 1:p, j in i:p; o["S.$i.$j"] = S[i, j]; end
+    o["d.prior_nll"] = -f.convergence.log_prior
+    o["conv"] = f.converged ? 1.0 : 0.0
+    o[".rule"] = "Laplace"; o
+end
+JROW["ext_prior_table_gaussian"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss"); Y = Ymat(W); p = size(Y, 1); tn = ["t$j" for j in 1:p]
+    pt = (prior = ["normal(0, 2)", "gamma(0.8, 2)"], class = ["fixef", "residual_sd"],
+          coef = ["t1::(Intercept)", "(Intercept)"], dpar = ["mu", "sigma"], scale = ["link", "natural_sd"])
+    f = fit_gllvm(Y; family = Normal(), K = 0, priors = pt, response_names = tn)
+    o = Dict{String, Any}("ll" => f.convergence.objective)   # objective = penalised (MAP) log-likelihood
+    for (j, v) in enumerate(betaof(f)); o["b.t$j"] = v; end
+    o["d.sigma_eps"] = f.pars.σ_eps
+    o["d.prior_nll"] = -f.convergence.log_prior
+    o["conv"] = f.converged ? 1.0 : 0.0
+    o[".rule"] = "exact"; o
+end
