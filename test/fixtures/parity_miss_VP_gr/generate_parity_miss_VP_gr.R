@@ -82,7 +82,13 @@ phylo_case <- list(
   trait = as.character(df$trait),
   species = as.character(df$species),
   tip_label = tree$tip.label,
-  Cphy = Cphy
+  Cphy = Cphy,
+  Lambda_latent = as.matrix(fit_latent$report$Lambda_phy),
+  Lambda_rr = as.matrix(fit_rr$report$Lambda_phy),
+  sigma_eps_latent = as.numeric(fit_latent$report$sigma_eps),
+  sigma_eps_rr = as.numeric(fit_rr$report$sigma_eps),
+  sigma2_eps_latent = as.numeric(fit_latent$report$sigma_eps)^2,
+  sigma2_eps_rr = as.numeric(fit_rr$report$sigma_eps)^2
 )
 
 ## --- gr vs phylo_indep(common) on proportional phylogenetic term ---
@@ -188,6 +194,18 @@ spde_pair <- tryCatch({
     data = dfs, trait = "trait", unit = "site",
     family = gaussian(), mesh = mesh, control = ctl, silent = TRUE
   )
+  # Dense copies of the TMB precision pieces. Julia can rebuild
+  # Q = kappa^4 * M0 + 2 * kappa^2 * M1 + M2 (gllvmTMB simulate path).
+  # M0=c0, M1=g1, M2=g2 from fmesher / make_mesh; A is the 48 x 44 projector.
+  nodes <- as.matrix(fm$loc[, 1:2, drop = FALSE])
+  tris <- as.matrix(fm$graph$tv)
+  td <- fit_spde$tmb_data
+  kappa <- as.numeric(fit_spde$report$kappa)
+  log_tau <- as.numeric(fit_spde$report$log_tau_spde)
+  tau <- exp(log_tau)
+  range <- sqrt(8) / kappa
+  # extract_Sigma spatial-indep scale: exp(-2 * log_tau_spde) = 1/tau^2
+  tau_scale_variance <- exp(-2 * log_tau)
   list(
     loglik_spde = as.numeric(logLik(fit_spde)),
     loglik_spatial_indep = as.numeric(logLik(fit_si)),
@@ -195,7 +213,22 @@ spde_pair <- tryCatch({
     trait = as.character(dfs$trait),
     unit = as.character(dfs$site),
     lon = as.numeric(dfs$lon),
-    lat = as.numeric(dfs$lat)
+    lat = as.numeric(dfs$lat),
+    nodes = nodes,
+    tris = tris,
+    kappa = kappa,
+    log_kappa_spde = as.numeric(fit_spde$opt$par[["log_kappa_spde"]]),
+    range = range,
+    log_tau_spde = log_tau,
+    tau = tau,
+    tau_scale_variance = tau_scale_variance,
+    sigma_eps = as.numeric(fit_spde$report$sigma_eps),
+    b_fix = unname(fit_spde$opt$par[names(fit_spde$opt$par) == "b_fix"]),
+    Q_formula = "kappa^4 * M0 + 2 * kappa^2 * M1 + M2",
+    M0 = as.matrix(td$spde_M0),
+    M1 = as.matrix(td$spde_M1),
+    M2 = as.matrix(td$spde_M2),
+    A = as.matrix(td$A_proj)
   )
 }, error = function(e) {
   spde_note <<- paste0("skipped: ", conditionMessage(e))

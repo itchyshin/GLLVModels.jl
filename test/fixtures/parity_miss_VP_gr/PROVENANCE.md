@@ -42,3 +42,10 @@ Pinned: `phylo_latent` logLik and fixed-effect coefficients; `gr` / `phylo_indep
 
 Not pinned: phylogenetic loadings and residual variance (not stored); the separate `diag_W` versus `residual` split (both are observation-level diagonal terms); `VP(::TwoLevelFit)` (different component set); `spde_pair` logLik and parameters (Julia per-trait `fit_spde_gaussian` on the saved lon/lat does not meet the comparator, and the fixture has no mesh or SPDE parameters).
 
+## Studio follow-up (Antigravity, 6 Dec 2026, Cursor request 4:05 PM MT)
+
+- Same isolated install: gllvmTMB 0.9.1 at `1763c294b`, R 4.6.0, TMB 1.9.21, fmesher 0.8.0, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `TMB::openmp(1)` after `library(gllvmTMB)`, `set.seed(20261206L)`.
+- Two independent runs produced byte-identical JSON and TOML. Existing pins (logLiks, coef_latent, colnames, shares, responses, Cphy, lon/lat) are unchanged.
+- `phylo_latent_twin` now also stores `Lambda_latent` and `Lambda_rr` (3 x 2, from `report$Lambda_phy`) and residual SDs / variances (`sigma_eps_*`, `sigma2_eps_*`).
+- `spde_pair` now also stores the fmesher mesh (`nodes` 44 x 2, `tris` 58 x 3, 1-based), the TMB precision pieces `M0`/`M1`/`M2` (44 x 44; equal to fmesher `c0`/`g1`/`g2`) and projector `A` (48 x 44), and the fitted SPDE parameters: shared `kappa` / `log_kappa_spde` / practical `range = sqrt(8)/kappa`, per-trait `log_tau_spde` / `tau` / `tau_scale_variance = exp(-2*log_tau_spde)`, plus `sigma_eps` and `b_fix`. Precision: `Q = kappa^4 * M0 + 2 * kappa^2 * M1 + M2`.
+
