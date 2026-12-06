@@ -200,7 +200,7 @@ ROW[["ext_extract_Sigma"]] <- function(DATADIR) { f <- base_fit(DATADIR); Smat(e
 ROW[["ext_extract_correlations"]] <- function(DATADIR) { f <- base_fit(DATADIR); S <- extract_Sigma(f, level = "unit", part = "total")$Sigma; C <- cov2cor(S); Smat(C, "R") }
 ROW[["ext_extract_communality"]] <- function(DATADIR) { f <- base_fit(DATADIR); x <- extract_communality(f, level = "unit"); v <- as.numeric(if (is.data.frame(x)) x[[grep("comm|est|value", names(x))[1]]] else x); setNames(as.list(v), paste0("c.", seq_along(v))) }
 ROW[["ext_extract_ordination_getLV"]] <- function(DATADIR) { f <- base_fit(DATADIR); Z <- as.matrix(getLV(f)); L <- as.matrix(getLoadings(f)); P <- Z %*% t(L); o <- list(); for (i in 1:2) for (j in 1:5) o[[sprintf("ZL.%d.%d", i, j)]] <- P[i, j]; o }
-ROW[["ext_anova_lrt"]] <- function(DATADIR) { f1 <- base_fit(DATADIR, K = 1); f2 <- base_fit(DATADIR, K = 2); a <- anova(f1, f2); a <- as.data.frame(a); list(n.rows = nrow(a), ll1 = as.numeric(logLik(f1)), ll2 = as.numeric(logLik(f2))) }
+ROW[["ext_anova_lrt"]] <- function(DATADIR) { f1 <- base_fit(DATADIR, K = 1); f2 <- base_fit(DATADIR, K = 2); a <- anova(f1, f2); a <- as.data.frame(a); list(n.rows = nrow(a), ll1 = as.numeric(logLik(f1)), ll2 = as.numeric(logLik(f2)), npar.1 = a$npar[1], npar.2 = a$npar[2], dev.1 = a$deviance[1], dev.2 = a$deviance[2], df.2 = a$df[2], lrt = a$LRT[2], lrt.p = a$p.value[2]) }
 
 ## ---- behaviour rows on a Gaussian base fit (both sides must run; numeric output not compared) -------
 gbase <- function(DATADIR, id = "gauss") { W <- rd(DATADIR, id); df <- longify(W)
@@ -441,7 +441,9 @@ ROW[["ext_profile_cross_rho"]] <- function(DATADIR) {
   pr <- profile_cross_rho(AH, AP, W, rho = c(-0.6, -0.3, 0, 0.3, 0.6), refit = refit)
   o <- list()
   for (k in seq_len(nrow(pr))) { o[[sprintf("pll.%d", k)]] <- pr$logLik[k]; o[[sprintf("pdd.%d", k)]] <- pr$delta_deviance[k] }
-  o$best_rho <- attr(pr, "best_rho"); o$.rule <- "exact"; o
+  o$best_rho <- attr(pr, "best_rho")
+  ci <- profile_cross_rho_ci(pr); o$ci.est <- ci$estimate; o$ci.lo <- ci$lower; o$ci.hi <- ci$upper
+  o$.rule <- "exact"; o
 }
 
 ## numeric drivers (4 Dec, gllvm-mij-1204 lane A)
@@ -757,5 +759,58 @@ ROW[["ext_prior_table_gaussian"]] <- function(DATADIR) {
   o$d.sigma_eps <- fit$report$sigma_eps
   o$d.prior_nll <- sum(unlist(oc[grepl("prior_nll$", names(oc))]))
   o$conv <- as.numeric(fit$opt$convergence == 0)
+  o$.rule <- "exact"; o
+}
+
+## ---- parity-ext2-1206 (6 Dec PM): boundary LRT, compare_loadings, rotate_loadings, temporal methods ------------
+## chibar2_pvalue/variance_lrt are pure functions: a fixed grid plus the LRT between each side's own K=1 and K=2 fits.
+ROW[["ext_boundary_lrt"]] <- function(DATADIR) {
+  o <- list()
+  for (q in 1:3) for (s in c(0.5, 2, 5, 11)) o[[sprintf("p.q%d.%g", q, s)]] <- chibar2_pvalue(s, q)
+  f1 <- base_fit(DATADIR, K = 1); f2 <- base_fit(DATADIR, K = 2)
+  v <- variance_lrt(as.numeric(logLik(f2)), as.numeric(logLik(f1)), n_boundary = 2L)
+  o$lrt <- v$LRT; o$lrt.p <- v$pvalue; o$.rule <- "Laplace"; o
+}
+## compare_loadings(Lambda_a, Lambda_b): orthogonal Procrustes of fixed matrices (no fit), so values are exact.
+ROW[["ext_compare_loadings"]] <- function(DATADIR) {
+  A <- matrix(c(0.9, 0.7, 0.2, -0.3, 0.5, 0.1, 0.4, 0.8, 0.6, -0.2), 5, 2)
+  th <- 0.6; Rt <- matrix(c(cos(th), sin(th), -sin(th), cos(th)), 2, 2)
+  B <- A %*% Rt + matrix(c(0.05, -0.02, 0.03, 0, 0.01, -0.04, 0.02, 0, 0.03, -0.01), 5, 2)
+  cl <- compare_loadings(A, B); o <- list(fro = cl$frobenius)
+  for (k in 1:2) o[[sprintf("cor.%d", k)]] <- cl$cor_per_factor[k]
+  for (i in 1:2) for (j in 1:2) o[[sprintf("R.%d.%d", i, j)]] <- cl$R[i, j]
+  for (i in 1:5) for (k in 1:2) o[[sprintf("Ar.%d.%d", i, k)]] <- cl$Lambda_a_rot[i, k]
+  o$.rule <- "exact"; o
+}
+## rotate_loadings(fit): varimax and promax of the unit-level loadings of the Gaussian K=2 fit (order_axes, sign_anchor auto).
+ROW[["ext_rotate_loadings"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "gauss_k2"); df <- longify(W)
+  f <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 2, unique = FALSE), data = df, unit = "site", trait = "trait", control = gllvmTMBcontrol(n_init = 1L))
+  o <- list(ll = as.numeric(logLik(f)))
+  for (m in c("varimax", "promax")) {
+    rl <- rotate_loadings(f, method = m); L <- as.matrix(rl$Lambda)
+    for (i in seq_len(nrow(L))) for (k in 1:2) o[[sprintf("%s.L.%d.%d", substr(m, 1, 3), i, k)]] <- L[i, k]
+  }
+  o$.rule <- "exact"; o
+}
+## Temporal methods on the ext_temporal panel (40 series x 12 occasions x 3 traits): temporal_dep fit (logLik, phi, Lambda Lambda'),
+## forecast_temporal (est, se.fit) for series 1-2 at occasions 13-14, profile_temporal CI of phi, compare_temporal logLik/df/AIC.
+ROW[["ext_temporal_methods"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "temporal"); tn <- paste0("t", 1:3)
+  df <- data.frame(series = factor(rep(W$series, times = 3)), occasion = rep(W$occasion, times = 3), trait = factor(rep(tn, each = nrow(W)), levels = tn),
+                   value = c(W$y1, W$y2, W$y3))
+  ft <- function(term) gllvmTMB(as.formula(paste("value ~ 0 + trait +", term)), data = df, unit = "series", family = gaussian(), silent = TRUE)
+  fi <- ft("temporal_indep(0 + trait | series, time = occasion)")
+  fl <- ft("temporal_latent(0 + trait | series, time = occasion, d = 1, unique = TRUE)")
+  fd <- ft("temporal_dep(0 + trait | series, time = occasion)")
+  o <- list(ll = as.numeric(logLik(fd)))
+  ex <- extract_temporal(fd); o$dep.phi <- ex$time$value; S <- tcrossprod(ex$loadings)
+  for (i in 1:3) for (j in i:3) o[[sprintf("dep.S.%d.%d", i, j)]] <- S[i, j]
+  nd <- expand.grid(trait = factor(tn, levels = tn), occasion = 13:14, series = factor(c("1", "2"), levels = levels(df$series)))
+  fc <- forecast_temporal(fi, nd, se.fit = TRUE)
+  for (k in seq_len(nrow(fc))) { o[[sprintf("fc.est.%d", k)]] <- fc$est[k]; o[[sprintf("fc.se.%d", k)]] <- fc$se.fit[k] }
+  pt <- profile_temporal(fi); o$pr.est <- pt[["estimate"]]; o$pr.lo <- pt[["lower"]]; o$pr.hi <- pt[["upper"]]
+  ct <- compare_temporal(indep = fi, latent = fl)
+  for (k in 1:2) { o[[sprintf("cmp.ll.%d", k)]] <- ct$logLik[k]; o[[sprintf("cmp.df.%d", k)]] <- ct$df[k]; o[[sprintf("cmp.aic.%d", k)]] <- ct$AIC[k] }
   o$.rule <- "exact"; o
 }

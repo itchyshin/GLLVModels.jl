@@ -319,7 +319,8 @@ JROW["ext_extract_ordination_getLV"] = function (DATADIR)
 end
 JROW["ext_anova_lrt"] = function (DATADIR)
     f1, Y = base_j(DATADIR; K = 1); f2, _ = base_j(DATADIR; K = 2); a = gllvm_anova(f1, f2)
-    Dict{String, Any}("n.rows" => 2, "ll1" => loglikelihood(f1), "ll2" => loglikelihood(f2))
+    Dict{String, Any}("n.rows" => 2, "ll1" => loglikelihood(f1), "ll2" => loglikelihood(f2), "npar.1" => a.npar[1], "npar.2" => a.npar[2],
+        "dev.1" => a.deviance[1], "dev.2" => a.deviance[2], "df.2" => a.df[2], "lrt" => a.LRT[2], "lrt.p" => a.pvalue[2])
 end
 
 ## ---- behaviour rows (Gaussian base) -----------------------------------------------------------------
@@ -590,6 +591,7 @@ JROW["ext_profile_cross_rho"] = function (DATADIR)
     pr = profile_cross_rho(m.AH, m.AP, m.W, refit; rho_grid = [-0.6, -0.3, 0.0, 0.3, 0.6])
     o = Dict{String, Any}("best_rho" => pr.best_rho, ".rule" => "exact")
     for k in eachindex(pr.table.rho); o["pll.$k"] = pr.table.logLik[k]; o["pdd.$k"] = pr.table.delta_deviance[k]; end
+    ci = profile_cross_rho_ci(pr.table.rho, pr.table.delta_deviance); o["ci.est"] = ci.estimate; o["ci.lo"] = ci.lower; o["ci.hi"] = ci.upper
     o
 end
 
@@ -864,4 +866,52 @@ JROW["ext_prior_table_gaussian"] = function (DATADIR)
     o["d.prior_nll"] = -f.convergence.log_prior
     o["conv"] = f.converged ? 1.0 : 0.0
     o[".rule"] = "exact"; o
+end
+
+## ---- parity-ext2-1206 (6 Dec PM): boundary LRT, compare_loadings, rotate_loadings, temporal methods ------------
+JROW["ext_boundary_lrt"] = function (DATADIR)
+    o = Dict{String, Any}()
+    for q in 1:3, s in (0.5, 2.0, 5.0, 11.0); o["p.q$q.$(s == round(s) ? Int(s) : s)"] = chibar2_pvalue(s, q); end
+    f1, _ = base_j(DATADIR; K = 1); f2, _ = base_j(DATADIR; K = 2)
+    v = variance_lrt(loglikelihood(f2), loglikelihood(f1); n_boundary = 2)
+    o["lrt"] = v.LRT; o["lrt.p"] = v.pvalue; o[".rule"] = "Laplace"; o
+end
+JROW["ext_compare_loadings"] = function (DATADIR)
+    A = reshape([0.9, 0.7, 0.2, -0.3, 0.5, 0.1, 0.4, 0.8, 0.6, -0.2], 5, 2)
+    th = 0.6; Rt = [cos(th) -sin(th); sin(th) cos(th)]
+    B = A * Rt + reshape([0.05, -0.02, 0.03, 0, 0.01, -0.04, 0.02, 0, 0.03, -0.01], 5, 2)
+    cl = compare_loadings(A, B); o = Dict{String, Any}("fro" => cl.frobenius)
+    for k in 1:2; o["cor.$k"] = cl.cor_per_factor[k]; end
+    for i in 1:2, j in 1:2; o["R.$i.$j"] = cl.R[i, j]; end
+    for i in 1:5, k in 1:2; o["Ar.$i.$k"] = cl.Lambda_a_rot[i, k]; end
+    o[".rule"] = "exact"; o
+end
+JROW["ext_rotate_loadings"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss_k2"); Y = Ymat(W)
+    f = fit_gllvm(Y; family = Normal(), K = 2)
+    o = Dict{String, Any}("ll" => llof(f))
+    for m in (:varimax, :promax)
+        L = rotate_loadings(f, Y; method = m).Lambda
+        for i in 1:size(L, 1), k in 1:2; o["$(string(m)[1:3]).L.$i.$k"] = L[i, k]; end
+    end
+    o[".rule"] = "exact"; o
+end
+JROW["ext_temporal_methods"] = function (DATADIR)
+    W = rdata(DATADIR, "temporal"); n = length(W["series"]); tn = ["t1", "t2", "t3"]
+    tbl = (series = repeat(string.(Int.(W["series"])), 3), occasion = repeat(W["occasion"], 3), trait = repeat(tn, inner = n),
+           value = vcat(W["y1"], W["y2"], W["y3"]))
+    ft(term) = fit_temporal_gllvm(tbl; formula = @formula(value ~ 0 + trait), temporal = term)
+    fi = ft(temporal_indep(:(0 + trait | series), :occasion))
+    fl = ft(temporal_latent(:(0 + trait | series), :occasion; d = 1, unique = true))
+    fd = ft(temporal_dep(:(0 + trait | series), :occasion))
+    o = Dict{String, Any}("ll" => fd.loglik, ".rule" => "exact")
+    ex = extract_temporal(fd); o["dep.phi"] = ex.time.value; S = ex.loadings * ex.loadings'
+    for i in 1:3, j in i:3; o["dep.S.$i.$j"] = S[i, j]; end
+    nd = (trait = repeat(tn, 4), occasion = repeat([13.0, 13, 13, 14, 14, 14], 2), series = repeat(["1", "2"], inner = 6))
+    fc = forecast_temporal(fi, nd; se_fit = true)
+    for k in eachindex(fc.est); o["fc.est.$k"] = fc.est[k]; o["fc.se.$k"] = fc.se_fit[k]; end
+    pt = profile_temporal(fi); o["pr.est"] = pt.estimate; o["pr.lo"] = pt.lower; o["pr.hi"] = pt.upper
+    ct = compare_temporal(indep = fi, latent = fl)
+    for k in 1:2; o["cmp.ll.$k"] = ct.logLik[k]; o["cmp.df.$k"] = ct.df[k]; o["cmp.aic.$k"] = ct.AIC[k]; end
+    o
 end
