@@ -5,7 +5,9 @@
 # as the limit Q → 0. The multivariate fitter rejects the family (FAM-19,
 # constructor-only). This slice evaluates the density and fits independent
 # traits (no latent variable). Delta, mixture, and K=1 checks live in
-# gengamma_extensions.jl and are not exported.
+# gengamma_extensions.jl. Poisson-link delta gengamma, delta mixtures, and
+# delta-truncated NB live in gengamma_delta_variants.jl. None of those
+# checks are exported.
 #
 # Mean parameterisation. The linear predictor is the mean μ = E[y] > 0
 # through the link (`log` default; also `identity` and `inverse`). Scale
@@ -254,3 +256,4 @@ function fit_gengamma_independent(Y::AbstractMatrix{<:Union{Missing,Real}}; kwar
 end
 
 include("gengamma_extensions.jl")
+include("gengamma_delta_variants.jl")

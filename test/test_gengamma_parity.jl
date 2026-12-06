@@ -402,3 +402,236 @@ end
             " coef max_abs=", coef_abs, " max_rel=", coef_rel,
             " converged_julia=", fit.converged, " iterations=", fit.iterations)
 end
+
+function _gg_track(acc, jl, r)
+    isfinite(jl) && isfinite(r) || return acc
+    return (abs = max(acc.abs, abs(jl - r)), rel = max(acc.rel, _gg_rel(jl, r)))
+end
+
+@testset "poisson-link map identity" begin
+    for n in (1e-8, 1e-3, 0.2, 1.0, 4.0)
+        enc = GLLVModels._poisson_link_encounter(n)
+        @test abs(log1p(-enc.p) + n) <= 1e-12
+        w = 1.7
+        μ = n * w / enc.p
+        @test abs(enc.p * μ - n * w) <= 1e-10 * max(1.0, n * w)
+        @test _gg_close(GLLVModels._gengamma_poisson_link_delta_logpdf(0.0, n, w, 0.4, 0.5), -n)
+    end
+    @test :_gengamma_poisson_link_delta_logpdf ∉ names(GLLVModels)
+    @test :_fit_delta_trunc_nbinom_independent ∉ names(GLLVModels)
+    @test :_fit_delta_mix_independent ∉ names(GLLVModels)
+end
+
+@testset "poisson-link delta gengamma REFERENCE-FORMULA" begin
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_plink_grid.csv"))
+    @test hdr == ["y", "n", "w", "sigma", "Q", "logpdf", "oracle", "oracle_name"]
+    grid = (abs = 0.0, rel = 0.0)
+    ora = (abs = 0.0, rel = 0.0)
+    for row in rows
+        jl = GLLVModels._gengamma_poisson_link_delta_logpdf(
+            _gg_parse(row[1]), _gg_parse(row[2]), _gg_parse(row[3]),
+            _gg_parse(row[4]), _gg_parse(row[5]))
+        r = _gg_parse(row[6])
+        if isnan(r)
+            @test isnan(jl)
+            continue
+        end
+        @test _gg_close(jl, r)
+        grid = _gg_track(grid, jl, r)
+        o = _gg_parse(row[7])
+        if !isnan(o)
+            @test _gg_close(jl, o)
+            ora = _gg_track(ora, jl, o)
+        end
+    end
+    println("GENGAMMA_PLINK_GRID max_abs=", grid.abs, " max_rel=", grid.rel,
+            " oracle_abs=", ora.abs, " oracle_rel=", ora.rel)
+
+    y_lines = readlines(joinpath(_GG_DIR, "gengamma_var_plink_Y.csv"))
+    Y = reduce(vcat, [permutedims(parse.(Float64, split(line, ','))) for line in y_lines])
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_plink_fit.csv"))
+    @test hdr[1] == "trait"
+    n_true = Float64[_gg_parse(row[2]) for row in rows]
+    w_true = Float64[_gg_parse(row[3]) for row in rows]
+    σ_true = Float64[_gg_parse(row[4]) for row in rows]
+    Q_true = Float64[_gg_parse(row[5]) for row in rows]
+    η1_hat = Float64[_gg_parse(row[12]) for row in rows]
+    η2_hat = Float64[_gg_parse(row[13]) for row in rows]
+    σ_hat = Float64[_gg_parse(row[10]) for row in rows]
+    Q_hat = Float64[_gg_parse(row[11]) for row in rows]
+    ll_hat = sum(_gg_parse(row[14]) for row in rows)
+    ll_true = _gg_parse(rows[1][15])
+    jl_true = GLLVModels._gengamma_poisson_link_delta_loglik(
+        Y, log.(n_true), log.(w_true), σ_true, Q_true)
+    jl_at = GLLVModels._gengamma_poisson_link_delta_loglik(Y, η1_hat, η2_hat, σ_hat, Q_hat)
+    @test _gg_close(jl_true, ll_true)
+    @test _gg_close(jl_at, ll_hat)
+    println("GENGAMMA_PLINK_LL true_abs=", abs(jl_true - ll_true),
+            " true_rel=", _gg_rel(jl_true, ll_true),
+            " at_R_abs=", abs(jl_at - ll_hat), " at_R_rel=", _gg_rel(jl_at, ll_hat))
+
+    fit = GLLVModels._fit_gengamma_poisson_link_delta_independent(Y)
+    @test fit.converged
+    @test all(row[16] == "1" for row in rows)
+    coef = (abs = 0.0, rel = 0.0)
+    for (t, row) in enumerate(rows)
+        for (jl, ridx) in ((fit.η1[t], 12), (fit.η2[t], 13), (fit.σ[t], 10), (fit.Q[t], 11))
+            r = _gg_parse(row[ridx])
+            @test _gg_close(jl, r)
+            coef = _gg_track(coef, jl, r)
+        end
+    end
+    @test _gg_close(fit.loglik, ll_hat)
+    println("GENGAMMA_PLINK_FIT loglik_abs=", abs(fit.loglik - ll_hat),
+            " loglik_rel=", _gg_rel(fit.loglik, ll_hat),
+            " coef_abs=", coef.abs, " coef_rel=", coef.rel)
+end
+
+@testset "delta mixture REFERENCE-FORMULA" begin
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_dmix_grid.csv"))
+    @test hdr == ["family", "y", "pi", "mu", "phi", "p", "log_ratio", "logpdf", "oracle", "oracle_name"]
+    grid = (abs = 0.0, rel = 0.0)
+    for row in rows
+        jl = GLLVModels._delta_mix_obs_logpdf(_gg_kind(row[1]), _gg_parse(row[2]),
+            _gg_parse(row[3]), _gg_parse(row[4]), _gg_parse(row[5]),
+            _gg_parse(row[6]), _gg_parse(row[7]))
+        r = _gg_parse(row[8])
+        if isnan(r)
+            @test isnan(jl)
+            continue
+        end
+        @test _gg_close(jl, r)
+        grid = _gg_track(grid, jl, r)
+        o = _gg_parse(row[9])
+        isnan(o) || @test _gg_close(jl, o)
+    end
+    println("GENGAMMA_DMIX_GRID max_abs=", grid.abs, " max_rel=", grid.rel)
+
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_dmix_fit.csv"))
+    @test hdr[1] == "family"
+    coef = (abs = 0.0, rel = 0.0)
+    for row in rows
+        kind = _gg_kind(row[1])
+        y = parse.(Float64, split(readline(joinpath(_GG_DIR,
+            "gengamma_var_dmix_$(row[1])_Y.csv")), ','))
+        ll_true = GLLVModels._delta_mix_loglik(kind, y, _gg_parse(row[2]),
+            _gg_parse(row[3]), _gg_parse(row[4]), _gg_parse(row[5]), _gg_parse(row[6]))
+        @test _gg_close(ll_true, _gg_parse(row[14]))
+        ll_at = GLLVModels._delta_mix_loglik(kind, y, inv(1 + exp(-_gg_parse(row[12]))),
+            _gg_parse(row[8]), _gg_parse(row[9]), _gg_parse(row[10]), _gg_parse(row[11]))
+        @test _gg_close(ll_at, _gg_parse(row[13]))
+        println("GENGAMMA_DMIX_LL ", row[1], " true_abs=", abs(ll_true - _gg_parse(row[14])),
+                " at_R_abs=", abs(ll_at - _gg_parse(row[13])))
+        fit = GLLVModels._fit_delta_mix_independent(kind, y)
+        @test fit.converged
+        @test row[15] == "1"
+        for (jl, ridx) in ((fit.ηz, 12), (fit.μ, 8), (fit.ϕ, 9), (fit.p, 10), (fit.log_ratio, 11))
+            r = _gg_parse(row[ridx])
+            @test _gg_close(jl, r)
+            coef = _gg_track(coef, jl, r)
+        end
+        @test _gg_close(fit.loglik, _gg_parse(row[13]))
+    end
+    println("GENGAMMA_DMIX_COEF max_abs=", coef.abs, " max_rel=", coef.rel)
+end
+
+@testset "poisson-link delta lognormal mix REFERENCE-FORMULA" begin
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_dmix_plink_grid.csv"))
+    @test hdr == ["y", "n", "w", "phi", "p", "log_ratio", "logpdf", "oracle", "oracle_name"]
+    grid = (abs = 0.0, rel = 0.0)
+    for row in rows
+        jl = GLLVModels._delta_lognormal_mix_poisson_link_logpdf(
+            _gg_parse(row[1]), _gg_parse(row[2]), _gg_parse(row[3]),
+            _gg_parse(row[4]), _gg_parse(row[5]), _gg_parse(row[6]))
+        r = _gg_parse(row[7])
+        if isnan(r)
+            @test isnan(jl)
+            continue
+        end
+        @test _gg_close(jl, r)
+        grid = _gg_track(grid, jl, r)
+    end
+    println("GENGAMMA_DMIX_PLINK_GRID max_abs=", grid.abs, " max_rel=", grid.rel)
+
+    y = parse.(Float64, split(readline(joinpath(_GG_DIR, "gengamma_var_dmix_plink_Y.csv")), ','))
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_dmix_plink_fit.csv"))
+    row = only(rows)
+    ll_true = GLLVModels._delta_lognormal_mix_poisson_link_loglik(y,
+        _gg_parse(row[6]), _gg_parse(row[7]), _gg_parse(row[3]),
+        _gg_parse(row[4]), _gg_parse(row[5]))
+    @test _gg_close(ll_true, _gg_parse(row[16]))
+    ll_at = GLLVModels._delta_lognormal_mix_poisson_link_loglik(y,
+        _gg_parse(row[13]), _gg_parse(row[14]), _gg_parse(row[10]),
+        _gg_parse(row[11]), _gg_parse(row[12]))
+    @test _gg_close(ll_at, _gg_parse(row[15]))
+    println("GENGAMMA_DMIX_PLINK_LL true_abs=", abs(ll_true - _gg_parse(row[16])),
+            " at_R_abs=", abs(ll_at - _gg_parse(row[15])))
+    fit = GLLVModels._fit_delta_lognormal_mix_poisson_link(y)
+    @test fit.converged
+    @test row[17] == "1"
+    coef = (abs = 0.0, rel = 0.0)
+    for (jl, ridx) in ((fit.η1, 13), (fit.η2, 14), (fit.ϕ, 10), (fit.p, 11), (fit.log_ratio, 12))
+        r = _gg_parse(row[ridx])
+        @test _gg_close(jl, r)
+        coef = _gg_track(coef, jl, r)
+    end
+    @test _gg_close(fit.loglik, _gg_parse(row[15]))
+    println("GENGAMMA_DMIX_PLINK_FIT coef_abs=", coef.abs, " coef_rel=", coef.rel,
+            " loglik_abs=", abs(fit.loglik - _gg_parse(row[15])))
+end
+
+@testset "delta truncated NB REFERENCE-FORMULA" begin
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_trunc_grid.csv"))
+    @test hdr == ["family", "y", "pi", "mu", "phi", "logpdf", "oracle", "oracle_name"]
+    grid = (abs = 0.0, rel = 0.0)
+    kernel = (abs = 0.0, rel = 0.0)
+    for row in rows
+        kind = row[1] == "nbinom1" ? :nbinom1 : :nbinom2
+        y = _gg_parse(row[2])
+        prob = _gg_parse(row[3])
+        μ = _gg_parse(row[4])
+        ϕ = _gg_parse(row[5])
+        jl = GLLVModels._delta_trunc_nbinom_logpdf(kind, y, prob, μ, ϕ)
+        r = _gg_parse(row[6])
+        if isnan(r)
+            @test isnan(jl)
+            continue
+        end
+        @test _gg_close(jl, r)
+        grid = _gg_track(grid, jl, r)
+        if kind === :nbinom2 && y >= 1
+            pos = GLLVModels._glm_logpdf(TruncatedNegBin2(ϕ), μ, 1, y)
+            @test _gg_close(jl - log(prob), pos)
+            kernel = _gg_track(kernel, jl - log(prob), pos)
+        end
+    end
+    println("GENGAMMA_TRUNC_GRID max_abs=", grid.abs, " max_rel=", grid.rel,
+            " nb2_kernel_abs=", kernel.abs, " nb2_kernel_rel=", kernel.rel)
+
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_trunc_fit.csv"))
+    @test hdr[1] == "family"
+    coef = (abs = 0.0, rel = 0.0)
+    for row in rows
+        kind = row[1] == "nbinom1" ? :nbinom1 : :nbinom2
+        y = parse.(Float64, split(readline(joinpath(_GG_DIR,
+            "gengamma_var_trunc_$(row[1])_Y.csv")), ','))
+        ll_true = GLLVModels._delta_trunc_nbinom_loglik(kind, y, _gg_parse(row[2]),
+            _gg_parse(row[3]), _gg_parse(row[4]))
+        @test _gg_close(ll_true, _gg_parse(row[10]))
+        ll_at = GLLVModels._delta_trunc_nbinom_loglik(kind, y,
+            inv(1 + exp(-_gg_parse(row[8]))), _gg_parse(row[6]), _gg_parse(row[7]))
+        @test _gg_close(ll_at, _gg_parse(row[9]))
+        println("GENGAMMA_TRUNC_LL ", row[1], " true_abs=", abs(ll_true - _gg_parse(row[10])),
+                " at_R_abs=", abs(ll_at - _gg_parse(row[9])))
+        fit = GLLVModels._fit_delta_trunc_nbinom_independent(kind, y)
+        @test fit.converged
+        @test row[11] == "1"
+        for (jl, ridx) in ((fit.ηz, 8), (fit.μ, 6), (fit.ϕ, 7))
+            r = _gg_parse(row[ridx])
+            @test _gg_close(jl, r)
+            coef = _gg_track(coef, jl, r)
+        end
+        @test _gg_close(fit.loglik, _gg_parse(row[9]))
+    end
+    println("GENGAMMA_TRUNC_COEF max_abs=", coef.abs, " max_rel=", coef.rel)
+end

@@ -13,7 +13,8 @@
 # Positive mean μ = exp(ηc). A zero contributes log(1-π). A positive y
 # contributes log(π) + gengamma_logpdf(y, μ, σ, Q). The positive part is
 # not renormalised: a continuous law has no atom at zero, which is the
-# same split DeltaGamma uses. Poisson-link delta is not this formula.
+# same split DeltaGamma uses. The poisson-link map is a different formula
+# and lives in gengamma_delta_variants.jl.
 #
 # Mixture (Thorson, Stewart & Punt 2011, as named by the constructors).
 # Two components share a scale. p is the probability of the larger mean.

@@ -1,0 +1,16 @@
+PROVENANCE delta variants
+generator: test/parity/fixtures/gengamma/generate_gengamma_delta_variants.R
+R: R version 4.3.3 (2024-02-29)
+BLAS: /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0
+LAPACK: /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0
+seeds: 20261209 poisson-link gengamma, 20261210 delta mixtures, 20261211 poisson-link lognormal mix, 20261212 delta truncated NB
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+label: REFERENCE-FORMULA
+gllvmTMB: not called. main 79f276a56ed3c2c48fadc38c96e6e0feb514a668. src/gllvmTMB.cpp has no gengamma, gamma_mix, lognormal_mix, or delta_truncated case. truncated_nbinom2 there is the one-part family (fid 11), not the delta hurdle.
+poisson-link: Thorson 2018, area swept = 1. n = exp(eta1), w = exp(eta2), p = 1-exp(-n), positive mean = n*w/p. Zero contribution -n. Oracle log1p(-p), and dgamma/dlnorm when the positive law reduces.
+delta_gamma_mix and delta_lognormal_mix: standard hurdle. Positive part is the two-component mixture (p on the larger mean, ratio = exp(log_ratio)+1). Oracles: stats::dgamma and stats::dlnorm.
+delta_lognormal_mix type poisson-link: the mixture mean equals n*w/p. Smaller mean = mixture mean / (1 + p_extreme*exp(log_ratio)).
+delta_truncated_nbinom1/2: standard hurdle. Positive density is dnbinom minus log(1-P0). NB2 size = phi. NB1 size = mu/phi. mu is the untruncated mean, matching truncated_nbinom* linkinv.
+fits: stats::optim BFGS, maxit 300, reltol 1e-12. No TMB::openmp call because gllvmTMB is not loaded.
+plink gengamma loglik truth/fitted: -252.50259909266808 / -249.42380095610389
+plink lognormal mix loglik truth/fitted: -154.35421301303253 / -149.99994350203477
