@@ -594,3 +594,18 @@ ROW[["jonly_em_fa_ppca"]] <- function(DATADIR) {
   o$d.ppca_sigma <- as.numeric(pp$report$sigma_eps)
   o$conv <- as.numeric(fa$opt$convergence == 0 && pp$opt$convergence == 0); o$.rule <- "exact"; o
 }
+
+## numeric drivers (6 Dec, gllvm-day-1206, second set): pervar Gaussian and unpenalised 9-node AGHQ.
+ROW[["jonly_pervar_gaussian"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "gauss"); df <- longify(W)
+  fit <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = TRUE), data = df,
+                  unit = "site", trait = "trait", control = gllvmTMBcontrol(n_init = 1L))
+  o <- std_out(fit, length(ycols(W)))
+  # per-trait residual variance phi2_t = unique variance sd_B^2 + fixed Gaussian floor sigma_eps^2 (floor ~ sd(y)/1000)
+  v <- as.numeric(fit$report$sd_B)^2 + fit$report$sigma_eps^2
+  o <- c(o, rep_(v, "d.phi2"))
+  o$.rule <- "exact"
+  o
+}
+ROW[["jonly_aghq"]] <- fitrow("pois", poisson(), 1, rule = "AGHQ9",
+  ctl = gllvmTMBcontrol(n_init = 1L, aghq = 9L, aghq_ridge = Inf))   # unpenalised 9-node adaptive GH, matches Julia (no ridge)

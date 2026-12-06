@@ -704,3 +704,14 @@ JROW["jonly_em_fa_ppca"] = function (DATADIR)
     o["m.ppca_ll"] = mvn_ll(Λp * Λp' + σ^2 * I); Skeys!(o, Λp * Λp'; pre = "m.ppca_S"); o["d.ppca_sigma"] = σ
     o
 end
+
+## numeric drivers (6 Dec, gllvm-day-1206, second set): pervar Gaussian and unpenalised 9-node AGHQ.
+JROW["jonly_pervar_gaussian"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss"); Y = Ymat(W)
+    f = fit_gaussian_pervar_gllvm(Y; K = 1)
+    o = std_out(f, Y; se = false)     # se=false: standard_errors(f, Y) is GllvmFit-only (R side SEs are not matched here)
+    merge!(o, vecd("phi2", f.φ²))
+    o[".rule"] = "exact"
+    o
+end
+JROW["jonly_aghq"] = fitrow("pois"; fam = Poisson(), K = 1, rule = "AGHQ9", kw = (; aghq = 9))

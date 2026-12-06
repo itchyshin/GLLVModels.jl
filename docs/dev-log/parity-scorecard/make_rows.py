@@ -225,6 +225,10 @@ JO_NUM = {
    "numeric: fourth corner as per-trait intercepts + x1:tr1 + x2:tr1 (fixed species trait tr1 = -1,-0.5,0,0.5,1) + latent(d=1) on pois_x; compares logLik, intercepts, the two C coefficients and Lambda Lambda'"),
  "jonly_rrr_constrained": ("latent(0+trait|site,d=1,unique=FALSE,lv=~x1); ~0+trait+trait:x1", "fit_constrained_gllvm(Y;X=x1,K=1); fit_rrr_gllvm(Y;X=x1,K=1)",
    "numeric: constrained ordination latent(d=1, lv=~x1) vs fit_constrained_gllvm (logLik, per-trait x1 effects Lambda B', Lambda Lambda') and full-rank RRR (K=q=1) vs the per-trait Poisson GLM 0+trait+trait:x1 (m.rrr_ll, intercepts, slopes) on pois_x. Rank-deficient RRR (K<q) has no R twin and is not compared"),
+ "jonly_pervar_gaussian": ("latent(0+trait|site,d=1,unique=TRUE), gaussian()", "fit_gaussian_pervar_gllvm(Y;K=1)",
+   "numeric: Gaussian latent(d=1, unique=TRUE) vs fit_gaussian_pervar_gllvm(K=1) on gauss; compares logLik (exact), intercepts, Lambda Lambda' and per-trait residual variance d.phi2 (R unique variance sd_B^2 plus its fixed sigma_eps^2 floor, about 8e-7; only the sum is identified). SEs not compared"),
+ "jonly_aghq": ("gllvmTMBcontrol(aghq=9L, aghq_ridge=Inf)", "fit_gllvm(Y;family=Poisson(),K=1,aghq=9)",
+   "numeric: unpenalised 9-node adaptive Gauss-Hermite on both sides (rule AGHQ9; R aghq_ridge=Inf because the R default ridge 2 penalises the loadings and Julia's AGHQ is unpenalised) on pois; compares logLik, intercepts, SEs and Lambda Lambda'"),
  "jonly_em_fa_ppca": ("latent(0+trait|site,d=1,unique=TRUE/FALSE), gaussian()", "em_fa(Yc,1); ppca_init(Yc,1)",
    "numeric: em_fa(Yc,1) vs Gaussian latent(d=1, unique=TRUE) (logLik, Lambda Lambda', unique variances psi = diag(total)-diag(shared)) and ppca_init(Yc,1) vs latent(d=1, unique=FALSE) (m.ppca_ll, Lambda Lambda', sigma_eps) on gauss. Julia centres the traits; R's ML intercepts are the trait means, so log-likelihoods are comparable. R keeps a small fixed residual floor that the centred FA model lacks (see gllvmTMB #2072)"),
 }
