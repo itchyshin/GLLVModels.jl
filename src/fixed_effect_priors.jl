@@ -1,7 +1,8 @@
 # Experimental twin of gllvmTMB::fixed_effect_priors and the prior-carrying
-# fields of gllvmTMBcontrol. The Gaussian intercept-only fit reuses
-# `_resolve_gaussian_intercept_prior_table` / `_fit_gaussian_intercept_prior_table`
-# rather than a second penalty.
+# fields of gllvmTMBcontrol. Finite-SD rows become the existing prior table:
+# Gaussian intercept-only fits reuse `_fit_gaussian_intercept_prior_table`,
+# and Binomial fits reuse the Laplace prior route (intercepts, and shared
+# covariate slopes when the formula already builds that design).
 
 """
     FixedEffectPriorTable
@@ -176,12 +177,17 @@ Experimental twin of the prior fields on R's `gllvmTMBcontrol()`.
 `fixed_effect_priors` is a [`fixed_effect_priors`](@ref) table, or any
 Tables.jl table with `coefficient`, `mean`, and `sd` columns. Optional
 `distribution` and `df` columns follow the R generalised table (`normal`,
-`student_t`, `ridge`). `Inf` in `sd` drops that row. Pass the control to
-[`fit_gllvm`](@ref) as `control=`. On this slice a `fixed_effect_priors` fit
-is the Gaussian intercept-only model (`family=Normal()`, `K=0`): each named
-coefficient is a response intercept (`name` or `name::(Intercept)`), and the
-penalty is the same normal or Student-t density already used by
-`fit_gllvm(priors=)`. `ridge` rows are rejected on this slice.
+`student_t`, `ridge`). `Inf` in `sd` drops that row. Pass the control to [`fit_gllvm`](@ref) as
+`control=`, or pass the same keyword to [`gllvm`](@ref). A fit is either the
+Gaussian intercept-only model (`family=Normal()`, `K=0`) or a Binomial Laplace
+model. A response name and `name::(Intercept)` both select that response's
+intercept. Any other coefficient name is left for the Binomial design to
+resolve, including a shared formula slope such as `x` on
+`gllvm(@formula(y ~ 1 + x))`. The penalty is the normal or Student-t density
+already used by `fit_gllvm(priors=)`. `ridge` rows are rejected. `loglik`
+stays the unpenalised likelihood at the penalised point. `confint` on a
+penalised Binomial fit stays refused: inverse penalised curvature is not a
+calibrated sampling interval.
 
 `priors` is the existing `fit_gllvm` prior table and is forwarded unchanged.
 The two arguments cannot both be set. Other `gllvmTMBcontrol` fields
@@ -218,8 +224,8 @@ function _apply_gllvm_tmb_control(priors, response_names, kwargs; p::Integer, fa
     if fixed !== nothing
         priors !== nothing && throw(ArgumentError(
             "prior table and fixed_effect_priors cannot both supply fixed-effect targets"))
-        family isa Normal || throw(ArgumentError(
-            "fixed_effect_priors fits currently support the Gaussian intercept-only route (family = Normal(), K = 0)"))
+        family isa Union{Normal, Binomial} || throw(ArgumentError(
+            "fixed_effect_priors fits currently support the Gaussian intercept-only route (family = Normal(), K = 0) and Binomial Laplace fits"))
         priors = _fixed_effect_priors_as_gaussian_table(fixed, response_names, p)
     end
     keep = Tuple(key for key in keys(nt) if key !== :control && key !== :fixed_effect_priors)
@@ -311,15 +317,15 @@ function _fixed_effect_prior_records(spec)
     return records
 end
 
-function _gaussian_intercept_target(coefficient::AbstractString, names::AbstractVector{<:AbstractString})
+function _fixed_effect_prior_coef(coefficient::AbstractString, names::AbstractVector{<:AbstractString})
     for name in names
         if coefficient == name || coefficient == string(name, "::(Intercept)")
             return string(name, "::(Intercept)")
         end
     end
-    expected = join((string(name, " or ", name, "::(Intercept)") for name in names), ", ")
-    throw(ArgumentError(
-        "fixed_effect_priors coefficient `$coefficient` is not a Gaussian intercept column; expected $expected"))
+    # Shared Binomial slopes keep the model-matrix name. The intercept-only
+    # resolvers reject a name that is not one of their columns.
+    return String(coefficient)
 end
 
 function _fixed_effect_priors_as_gaussian_table(spec, response_names, p::Integer)
@@ -334,9 +340,9 @@ function _fixed_effect_priors_as_gaussian_table(spec, response_names, p::Integer
         isfinite(row.sd) || continue
         if row.distribution == "ridge"
             throw(ArgumentError(
-                "fixed_effect_priors ridge rows are not on the Gaussian intercept-only slice; use normal or student_t"))
+                "fixed_effect_priors ridge rows are not fitted on this route; use normal or student_t"))
         end
-        target = _gaussian_intercept_target(row.coefficient, names)
+        target = _fixed_effect_prior_coef(row.coefficient, names)
         expression = if row.distribution == "normal"
             "normal($(row.mean), $(row.sd))"
         else

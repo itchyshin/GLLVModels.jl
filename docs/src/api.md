@@ -191,11 +191,13 @@ GLLVModels.LowRankPlusDiagChol
 [`fixed_effect_priors`](@ref) builds the same link-aware normal prior table as
 R's `fixed_effect_priors()` (logit or probit latent-variance reference SDs).
 It does not fit a model. [`gllvmTMBcontrol`](@ref) carries that table, or the
-existing `priors` table, into [`fit_gllvm`](@ref). A `fixed_effect_priors` fit
-on this slice is Gaussian and intercept-only (`family = Normal()`, `K = 0`):
-the penalty is the normal or Student-t density already used by the Gaussian
-prior table, and `loglik` stays the unpenalized likelihood. Ridge rows, latent
-rank, covariates, and the rest of `gllvmTMBcontrol` are outside this slice.
+existing `priors` table, into [`fit_gllvm`](@ref) and [`gllvm`](@ref). Finite-SD
+rows become that prior table. Gaussian fits remain intercept-only
+(`family = Normal()`, `K = 0`). Binomial Laplace fits accept the same rows,
+including a shared slope on `@formula(y ~ 1 + x)`. `loglik` stays the
+unpenalized likelihood at the penalized point. Ridge rows, Gaussian latent
+rank, Gaussian covariates, and the rest of `gllvmTMBcontrol` are outside this
+slice. `confint` on a penalized Binomial fit stays refused.
 
 ```@docs
 fixed_effect_priors

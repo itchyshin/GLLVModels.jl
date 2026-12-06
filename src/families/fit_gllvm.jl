@@ -467,10 +467,14 @@ remains the unpenalized likelihood evaluated at the penalized estimate.
 
 `control = gllvmTMBcontrol(fixed_effect_priors=..., priors=...)` is the
 experimental twin of those two R control fields. `priors` is forwarded to the
-table above. `fixed_effect_priors` (see [`fixed_effect_priors`](@ref)) is
-fitted only for `family = Normal()` and `K = 0`, by converting each finite-SD
-row into that same Gaussian intercept prior. `loglik` is still the
-unpenalized Gaussian likelihood.
+table above. `fixed_effect_priors` (see [`fixed_effect_priors`](@ref))
+converts each finite-SD row into that table. `family = Normal()` still
+requires `K = 0` and no covariates. `family = Binomial()` uses the Binomial
+Laplace prior route, including `K = 0`. A coefficient that is not a response
+intercept is resolved only when the design names it, which for a shared slope
+is the formula path [`gllvm`](@ref) (`@formula(y ~ 1 + x)`); this dispatcher
+still rejects `X` on a prior-table fit. `loglik` is still the unpenalized
+likelihood at the penalized point.
 
 `offset` is the known additive term in `η = β + offset + Λz` (for example log-exposure);
 `β` is the offset-free intercept, so a constant offset is absorbed by the intercepts (same

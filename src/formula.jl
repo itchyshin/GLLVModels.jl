@@ -265,6 +265,12 @@ route refuses them with an `ArgumentError`.
 value at an observed cell throws an `ArgumentError`). With covariates in the formula only
 `family = Normal()` takes an offset; the other covariate routes, explicit `sources` and the
 families `fit_gllvm` lists as taking none refuse it with an `ArgumentError`.
+
+`fixed_effect_priors` and `control = gllvmTMBcontrol(...)` use the same
+experimental prior fields as [`fit_gllvm`](@ref). They are translated into
+the existing `priors` table before the formula is fitted. A Binomial formula
+may name a shared slope (`@formula(y ~ 1 + x)`). A Gaussian prior formula
+remains intercept-only with `K = 0`.
 """
 function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                family = Normal(), K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
@@ -343,6 +349,16 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     end
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
     q = size(mm, 2)
+    priors_kw = get(kwargs, :priors, nothing)
+    response_names_kw = get(kwargs, :response_names, nothing)
+    priors_kw, response_names_kw, kwargs = _apply_gllvm_tmb_control(
+        priors_kw, response_names_kw, kwargs; p=p, family=family)
+    if response_names_kw !== get(kwargs, :response_names, nothing)
+        kwargs = merge(kwargs, (; response_names=response_names_kw))
+    end
+    if priors_kw !== get(kwargs, :priors, nothing)
+        kwargs = merge(kwargs, (; priors=priors_kw))
+    end
     prior_controls = nothing
     if get(kwargs, :priors, nothing) !== nothing
         if family isa Binomial
@@ -559,13 +575,15 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
         NamedTuple{Tuple(syms)}(Tuple(vecs))
     end
 
+    prior_names = haskey(kwargs, :priors) || haskey(kwargs, :fixed_effect_priors) ||
+        haskey(kwargs, :control)
     if K === _FORMULA_K_UNSET
-        if haskey(kwargs, :priors) && !haskey(kwargs, :response_names)
+        if prior_names && !haskey(kwargs, :response_names)
             kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
         end
         return gllvm(formula, Y, site_data; family=family, contrasts=contrasts, kwargs...)
     end
-    if haskey(kwargs, :priors) && !haskey(kwargs, :response_names)
+    if prior_names && !haskey(kwargs, :response_names)
         kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
     end
     return gllvm(formula, Y, site_data; family=family, K=K,

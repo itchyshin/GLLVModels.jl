@@ -25,3 +25,7 @@ There is no `API_STABLE` / `API_EXPERIMENTAL` constant in this repo. Experimenta
 ## Out of this slice
 
 Binomial logit/probit Laplace fits, latent rank `K > 0`, covariate slopes that are actually fitted, ridge coefficient rows, loading ridge, AGHQ, REML, formula `gllvm()` control wiring, and the rest of `gllvmTMBcontrol`. Standard errors are not compared: R withholds calibrated sampling intervals for these penalised fits.
+
+## Follow-up on the same branch (2026-12-06, still a recommendation)
+
+Binomial `K = 0` logit and probit, and a shared binomial slope through the existing `gllvm(@formula(y ~ 1 + x))` path, are now fitted by translating `fixed_effect_priors` into the prior table that already existed. No new export. `confint` on those fits still throws. The pinned standard errors are the local posterior SDs from the penalised Hessian, the quantity R's `vcov()` returns, not a calibrated interval. Gaussian `K > 0` and species-specific `trait:x` slopes are still not fitted: the prior table rejects Gaussian `K > 0`, and `fit_gllvm` still rejects `X` on a prior-table fit.
