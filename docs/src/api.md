@@ -240,6 +240,7 @@ confint_fourthcorner
 confint_rrr
 confint_constrained
 confint_lv_effects
+fixed_effect_priors
 bridge_fit
 bridge_capabilities
 ```

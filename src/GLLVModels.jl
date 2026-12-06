@@ -35,6 +35,7 @@ include("na_input.jl")                   # typed ArgumentError for missing / NaN
 include("profile.jl")                    # σ_eps profile-out (used by fit)
 include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficients
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
+include("fixed_effect_priors.jl")        # fixed_effect_priors(): link-aware normal prior table constructor (twin of gllvmTMB)
 include("fit.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
@@ -249,7 +250,7 @@ Alias of [`ConstrainedOrdinationFit`](@ref), the result type of
 const ConcurrentOrdinationFit = ConstrainedOrdinationFit
 
 # Public API
-export OptimizerStage, OptimizerRecord, optimizer_info,
+export OptimizerStage, OptimizerRecord, optimizer_info, fixed_effect_priors,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
        fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi,
        spatial_cov, relatedness_cov,
