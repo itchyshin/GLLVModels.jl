@@ -107,8 +107,8 @@ _mi_fiml_nll(params, y, xobs, isobs, p::Int, n::Int, K::Int) =
     _mi_fiml_nll(params, y, xobs, isobs, nothing, p, n, K, 0)
 
 """
-    fit_gaussian_mi_fiml(y, x; K, Z=nothing, g_tol=1e-8, iterations=1000)
-        -> NamedTuple
+    fit_gaussian_mi_fiml(y, x; K, Z=nothing, g_tol=1e-8, iterations=1000,
+                         missing=nothing, impute=nothing) -> NamedTuple
 
 Fit a Gaussian GLLVM with one site-level continuous predictor `x` whose missing
 entries are integrated out by full-information maximum likelihood. `y` is `p × n`
@@ -122,6 +122,13 @@ trait needs at least one observed response. The predictor enters the response me
 where `Z` is an optional `n × q` matrix of auxiliary site-level predictors for
 the covariate (imputation) model (`Z = nothing` ⇒ intercept-only).
 
+`missing` and `impute` are the gllvmTMB front end. Omit both to keep the
+historical call. Pass `missing = miss_control(predictor = "model")` and,
+optionally, `impute = impute_model(@formula(x ~ z))` (or the bare formula, which
+is Gaussian sugar). `Z` then has one column per right-hand-side covariate, in
+that order, and no intercept column. `predictor = "fail"` raises `ArgumentError`.
+`response = "drop"` and `"include"` share this observed-data likelihood.
+
 Returns a NamedTuple with `b_x`, the per-trait intercepts `a`, covariate-model
 params `μ_x`, `γ` (length `q`), `σ_x`, residual `σ_eps`, loadings `Λ` (`p × K`),
 the conditional modes `eblup_x` (length `n`; observed values at observed sites,
@@ -133,7 +140,11 @@ closed-form FIML is exact for the all-Gaussian case — no imputation, no Laplac
 """
 function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
                               Z::Union{Nothing,AbstractMatrix} = nothing,
-                              g_tol::Real = 1e-8, iterations::Integer = 1000)
+                              g_tol::Real = 1e-8, iterations::Integer = 1000,
+                              missing::Union{Nothing,MissControl} = nothing,
+                              impute = nothing)
+    imp = _standardize_impute(impute)
+    _check_mi_front_end(missing, imp, x, Z)
     p, n = size(y)
     yobs = [!(ismissing(v) || (v isa Real && isnan(v))) for v in y]
     all(any(view(yobs, t, :)) for t in 1:p) ||
