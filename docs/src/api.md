@@ -114,6 +114,9 @@ fit_ordinal_gllvm_pertrait
 fit_ordinal_gllvm_pertrait_cov
 fit_ordered_beta_gllvm
 fit_multinomial_gllvm
+fit_multinomial_gllvm_latent
+multinomial_latent_marginal_loglik
+MultinomialLatentFit
 ```
 
 ### Two-Part & Zero-Inflated Fitters

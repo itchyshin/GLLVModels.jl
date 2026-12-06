@@ -442,8 +442,9 @@ Nested and other family routes reject explicit selection.
   This is the opposite of `StudentTFamily(ν)` (structural pin) and of Ordinal's
   `τ₁ = 0` pin.
 - `Multinomial()` → [`fit_multinomial_gllvm`](@ref) — fixed-effect softmax
-  (twin fid 16; v1, no LV). `K` / `num_lv` must be omitted or 0. Not a
-  capability-table admit; ledger stays `missing`.
+  (twin fid 16; v1, no LV). `K` / `num_lv` must be omitted or 0. A separate
+  EXPERIMENTAL d = 1 Laplace route is [`fit_multinomial_gllvm_latent`](@ref).
+  Not a capability-table admit; ledger stays `missing`.
 - `GeneralizedPoisson1(α)` → [`fit_gp1_gllvm`](@ref) — Laplace marginal (GP-1 counts, signed dispersion)
 - `ZIB(N)` → [`fit_zib_gllvm`](@ref) — zero-inflated binomial (Julia-forward). Unlike the
   other markers, `ZIB` carries the shared trials count, so `N` travels on the family
@@ -845,7 +846,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
             "fit_gllvm: Multinomial v1 is fixed-effects softmax only — pervar is not supported"))
         (K !== nothing && K != 0) && throw(ArgumentError(
             "fit_gllvm: Multinomial v1 is fixed-effects softmax only — no LV " *
-            "(got K=$K). Leave K / num_lv unset."))
+            "(got K=$K). Leave K / num_lv unset. " *
+            "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
         return fit_multinomial_gllvm(Y; kwargs...)
     end
 
