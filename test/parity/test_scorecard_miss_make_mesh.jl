@@ -51,5 +51,6 @@ end
     # Vertex count: documented under DECISIONS (Julia lattice 36 vs fmesher 35).
     @test mesh.n == 36
     n_r = Int(ox["spatial_cutoff"]["n_vertices_r"])
-    @test mesh.n != n_r
+    # fmesher 35 vs lattice 36 DECISION: the counts differ by construction.
+    @test_broken mesh.n == n_r
 end
