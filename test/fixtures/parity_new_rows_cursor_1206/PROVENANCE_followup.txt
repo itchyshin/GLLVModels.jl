@@ -1,0 +1,14 @@
+PROVENANCE follow-up
+tool: Rscript generate_followup.R
+R: R version 4.3.3 (2024-02-29)
+gllvmTMB: 0.9.1
+TMB: 1.9.25
+gllvmTMB git: 79f276a56ed3c2c48fadc38c96e6e0feb514a668
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TMB::openmp(1)
+extract_Sigma_B/W: refit of Y_twolevel.csv (seed 7 data from generate.R)
+link_residual: gllvmTMB:::link_residual_per_trait on one-row family/link objects
+REML: seed 12061, latent(0+trait|obs, d=1, unique=FALSE), REML=TRUE
+twolevel conv: 0
+reml conv: 0
+data: simulated or reread in this script; no gllvmTMB source copied
+generated_utc: 2026-12-06 22:05:27 UTC
