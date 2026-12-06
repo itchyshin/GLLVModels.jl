@@ -68,3 +68,12 @@ The old NOT_RUN reason ("no model-matched Julia call") is out of date. Julia mai
 - str_latent_unique_unit_gaussian: `mode = :latent, rank = 1, unique = true`. PASS, max rel diff 9.2e-8.
 
 Each compares 16 quantities (ll, b.t1..4, the 10 unique SB entries, d.sigma_eps). Julia defaults (`g_tol = 1e-5`, `iterations = 100`) were used; no driver optimiser setting, tolerance, skip or package code was changed. Julia SEs are not requested (the grouped fit reports curvature diagnostics, not a coefficient SE table). Full rescore on Totoro at this head: PASS 79 -> 82; no other row changed status.
+
+## 5 Dec night (night-1205n): numeric driver for ext_extract_repeatability (NOT_RUN -> PASS)
+
+The row was NOT_RUN as "covered by str_repeatability_twolevel". It now has its own driver on the same fixture (`gauss_rep`, two-level Gaussian, `latent(d = 1, unique = TRUE)` at both tiers): R `extract_repeatability(fit)` and `extract_ICC_site(fit)`; Julia `extract_repeatability(f)` and `extract_ICC_site(f)` on `fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)`. Compares logLik, rep.1..4 and icc.1..4 (point estimates only; Julia gives no CI columns).
+
+- PASS, max rel diff 2.7e-6; logLik -971.92982 both sides (2e-10 relative).
+- On a two-level fit the unit ICC and the repeatability coincide on both sides (R adds its boundary sigma_eps^2, about 7e-7, to v_W; not visible at this precision).
+- Rescore on Totoro (6dc7053 outputs plus this row): PASS 82 -> 83, NOT_RUN 6 -> 5; no other row changed status or value.
+- No tolerance, skip, default or package code changed.

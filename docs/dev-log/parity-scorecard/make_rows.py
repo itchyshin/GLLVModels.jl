@@ -136,7 +136,6 @@ WHY = {
  "ext_temporal": "needs longitudinal data and temporal_* terms; fit_temporal_gllvm takes a different long-data interface, not wired",
  "ext_isdm": "needs multi-source presence/abundance data; not simulated",
  "ext_gllvm_julia_bridge": "requires JuliaCall inside R; the bridge is not exercised by this scorecard",
- "ext_extract_repeatability": "covered by str_repeatability_twolevel",
  "ext_extract_ordination_getLV": "",
 }
 NUM_NOTES = {
@@ -169,6 +168,7 @@ NUM_NOTES.update({
  "ext_predict_missing_imputed": "numeric (imputed() half only): Gaussian one-axis fit with a site-level predictor x missing at 30/150 sites, x ~ N(mu_x, s_x^2); compares logLik, intercepts, slope bx, mux, sdx, sigma_eps and the conditional mode of x at every site (xhat.k) from imputed(rows='all') vs fit_gaussian_mi_fiml + imputed(). predict_missing() is NOT compared here: Julia needs a caller-supplied mask and supports only some routes, R reads the response NAs from the fit",
  "ext_temporal": "numeric: AR1 temporal_indep and temporal_latent(d=1, unique=TRUE) on one 40-series x 12-occasion x 3-trait panel; compares logLik, trait means, AR1 phi, the implied temporal covariance Sigma_T (rotation free) and sigma_eps. forecast/profile/bootstrap/compare_temporal not compared",
  "ext_gllvm_julia_bridge": "numeric: R gllvm_julia_fit(Y, family='poisson', num.lv=1) through JuliaCall (the R-to-Julia bridge) vs native Julia fit_gllvm(Y; family=Poisson(), K=1) on the same 5-trait x 150-unit Poisson data; compares logLik, intercepts and Lambda Lambda' (rotation free). Tests the bridge marshalling, not R gllvmTMB's own engine. Needs JuliaCall in R; run_one.sh sets JULIA_HOME, GLLVMODELS_JL_PATH and LD_PRELOAD (libunwind) for this row only",
+ "ext_extract_repeatability": "numeric: compares per-trait extract_repeatability() point estimates (rep.t) and extract_ICC_site() (icc.t) plus logLik on the str_repeatability_twolevel fixture (two-level Gaussian, latent d=1 + unique at both tiers). Julia extract_repeatability/extract_ICC_site on fit_twolevel_gaussian(K_B=1,K_W=1); point estimates only (Julia gives no CI columns). R ICC adds its observation residual sigma_eps^2 to v_W (boundary ~8e-4, see str_twolevel_gaussian), negligible here",
  "ext_isdm": "numeric: 3-source iSDM (gbif, lit Poisson-log; survey Bernoulli-cloglog), 4 traits x 80 cells, latent(d=1, unique=FALSE) with trait:env and trait:source reporting terms; compares logLik, the 16 fixed coefficients and Lambda Lambda' (rotation free). Both sides Laplace",
 })
 for rid, ft, rc, jc in feat:

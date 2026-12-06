@@ -391,6 +391,15 @@ JROW["str_repeatability_twolevel"] = function (DATADIR)
     o = Dict{String, Any}("ll" => f.loglik, ".rule" => "exact"); for (i, x) in enumerate(vec(v)); o["rep.$i"] = x; end; o
 end
 
+JROW["ext_extract_repeatability"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss_rep"); Y = Ymat(W); ind = Int.(W["unit"])
+    f = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)
+    o = Dict{String, Any}("ll" => f.loglik, ".rule" => "exact")
+    for (i, x) in enumerate(vec(extract_repeatability(f))); o["rep.$i"] = x; end
+    for (i, x) in enumerate(vec(extract_ICC_site(f))); o["icc.$i"] = x; end
+    o
+end
+
 JROW["cov_gaussian_weights"] = function (DATADIR)
     W = rdata(DATADIR, "gauss"); Y = Ymat(W); p, n = size(Y)
     wts = [isodd(j + (i - 1) * p) ? 1.0 : 2.0 for j in 1:p, i in 1:n]

@@ -248,6 +248,14 @@ ROW[["str_repeatability_twolevel"]] <- function(DATADIR) {
   c(setNames(as.list(v), paste0("rep.", seq_along(v))), list(ll = as.numeric(logLik(fit)), .rule = "exact"))
 }
 
+ROW[["ext_extract_repeatability"]] <- function(DATADIR) {
+  dr <- rep_long(DATADIR)
+  fit <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | unitf, d = 1, unique = TRUE) + latent(0 + trait | obsf, d = 1, unique = TRUE), data = dr, unit = "unitf", unit_obs = "obsf", trait = "trait")
+  x <- extract_repeatability(fit); v <- as.numeric(if (is.data.frame(x)) x[[grep("repeat|est|R", names(x))[1]]] else x)
+  icc <- as.numeric(extract_ICC_site(fit))
+  c(setNames(as.list(v), paste0("rep.", seq_along(v))), setNames(as.list(icc), paste0("icc.", seq_along(icc))), list(ll = as.numeric(logLik(fit)), .rule = "exact"))
+}
+
 ROW[["cov_gaussian_weights"]] <- fitrow("gauss", gaussian(), 1, rule = "exact", weights_fn = function(df, W) rep(c(1, 2), length.out = nrow(df)))
 ROW[["ext_extract_phylo_signal"]] <- function(DATADIR) { L <- phylo_long(DATADIR); fit <- gllvmTMB(value ~ 0 + trait + phylo_latent(species, d = 1, tree = L$tree, unique = TRUE), data = L$df, trait = "trait", unit = "species", cluster = "species"); x <- extract_phylo_signal(fit); list(beh.ok = 1, x.class = class(x)[1]) }
 
