@@ -58,6 +58,7 @@ function fitrow(id; fam, K = 1, N = nothing, disp = nothing, rule = "Laplace", k
         o = std_out(f, Y; N = Nm, se = se)
         disp === nothing || merge!(o, disp(f))
         try o["npar"] = Float64(dof(f)) catch e; o["#txt.npar_err"] = first(sprint(showerror, e), 100) end   # kept only for NPAR_ROWS
+        try Yf = all(isinteger, Y) ? Int.(Y) : Y; v = vec(Nm === nothing ? fitted(f, Yf) : fitted(f, Yf; N = Nm)); for i in 1:6; o["fv.$i"] = v[i]; end catch e; o["#txt.fv_err"] = first(sprint(showerror, e), 100) end   # kept only for FV_ROWS
         o[".rule"] = rule
         o
     end
@@ -946,7 +947,11 @@ end
 
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
 const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
+const FV_ROWS = Set(["fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log"])   # fitted values fv.1-6, 6 Dec PM
 for nm in collect(keys(JROW))
-    nm in NPAR_ROWS && continue
-    let g = JROW[nm]; JROW[nm] = DATADIR -> (o = g(DATADIR); o isa AbstractDict && delete!(o, "npar"); o); end
+    keep_np = nm in NPAR_ROWS; keep_fv = nm in FV_ROWS
+    (keep_np && keep_fv) && continue
+    let g = JROW[nm], keep_np = keep_np, keep_fv = keep_fv
+        JROW[nm] = DATADIR -> (o = g(DATADIR); if o isa AbstractDict; keep_np || delete!(o, "npar"); keep_fv || filter!(kv -> !startswith(kv.first, "fv."), o); end; o)
+    end
 end

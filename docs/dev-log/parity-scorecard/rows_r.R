@@ -49,6 +49,7 @@ fitrow <- function(id, fam, K = 1, rhs = "", xcols = c("x1", "x2", "N", "g"), we
     o <- std_out(fit, p)
     if (!is.null(disp)) o <- c(o, disp(fit))
     o$npar <- attr(logLik(fit), "df")   # kept only for NPAR_ROWS (end of file)
+    fv <- tryCatch(as.numeric(fitted(fit)$est)[1:6], error = function(e) NULL); if (!is.null(fv)) for (i in 1:6) o[[paste0("fv.", i)]] <- fv[i]   # kept only for FV_ROWS
     o$.rule <- rule
     o
   }
@@ -830,4 +831,6 @@ ROW[["ext_tmbprofile_wrapper"]] <- function(DATADIR) {
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): npar = attr(logLik, "df") vs Julia dof(fit), compared only on rows where both
 ## sides use the generic fitrow helper; every other row drops the key so no one-sided key appears.
 NPAR_ROWS <- c("cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson")
-for (nm_npar in setdiff(names(ROW), NPAR_ROWS)) ROW[[nm_npar]] <- local({ g <- ROW[[nm_npar]]; function(DATADIR) { o <- g(DATADIR); if (is.list(o)) o$npar <- NULL; o } })   # own loop name: beh_r() rows read the global nm lazily
+FV_ROWS <- c("fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log")   # fitted values fv.1-6 (first six cells), 6 Dec PM
+for (nm_npar in names(ROW)) ROW[[nm_npar]] <- local({ g <- ROW[[nm_npar]]; keep_np <- nm_npar %in% NPAR_ROWS; keep_fv <- nm_npar %in% FV_ROWS
+  function(DATADIR) { o <- g(DATADIR); if (is.list(o)) { if (!keep_np) o$npar <- NULL; if (!keep_fv) o[grepl("^fv\\.", names(o))] <- NULL }; o } })   # own loop name: beh_r() rows read the global nm lazily
