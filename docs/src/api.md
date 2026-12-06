@@ -194,6 +194,9 @@ getLoadings
 rotation
 ordination
 ordiplot
+plot_Sigma_table
+plot_Sigma_heatmap
+plot_correlations
 ordination_uncertainty
 extract_latent_scores
 select_lv

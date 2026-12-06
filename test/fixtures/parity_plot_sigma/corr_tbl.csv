@@ -1,0 +1,6 @@
+"tier","trait_i","trait_j","correlation","lower","upper","method",".estimate",".lower",".upper",".has_interval",".draw_interval",".facet",".pair_label",".sign",".row_key",".y",".has_confidence_eye",".has_uncertainty_display"
+"unit","a","c",-0.2,-0.35,-0.04,"fisher-z",-0.2,-0.35,-0.04,TRUE,TRUE,"unit","a - c","negative","1__a - c",5,FALSE,TRUE
+"unit","a","b",0.45,0.3,0.58,"fisher-z",0.45,0.3,0.58,TRUE,TRUE,"unit","a - b","positive","2__a - b",4,FALSE,TRUE
+"unit","b","c",0.61,0.5,0.7,"fisher-z",0.61,0.5,0.7,TRUE,TRUE,"unit","b - c","positive","3__b - c",3,FALSE,TRUE
+"unit_obs","b","c",-0.74,-0.8,-0.66,"wald",-0.74,-0.8,-0.66,TRUE,TRUE,"unit_obs","b - c","negative","4__b - c",2,FALSE,TRUE
+"unit_obs","a","b",0.12,NA,NA,"none",0.12,NA,NA,FALSE,FALSE,"unit_obs","a - b","positive","5__a - b",1,FALSE,FALSE
