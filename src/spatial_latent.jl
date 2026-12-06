@@ -4,8 +4,9 @@
 # R's `spatial_latent` is an inert formula marker. The engine twin already in
 # this package is `fit_spde_latent_gllvm`. This file is the public name and
 # the quoted-term parser for the low-rank path only (`unique = false`,
-# `rho = 1`, LHS `0 + trait`). `spatial_indep`, `spatial_dep`, and
-# `spatial_scalar` are not in this slice.
+# `rho = 1`, LHS `0 + trait`). The other three scorecard names live in
+# `spatial_modes.jl`: `spatial_dep` is this fitter at full rank, and
+# `spatial_indep` / `spatial_scalar` sum the Gaussian SPDE marginal.
 #
 # API status: EXPERIMENTAL. The repo has no API_STABLE / API_EXPERIMENTAL list.
 

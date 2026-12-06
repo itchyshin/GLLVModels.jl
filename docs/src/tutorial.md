@@ -713,6 +713,17 @@ fit = spatial_latent(:(spatial_latent(0 + trait | coords, d = 1)),
                      Y, nodes, tris, locs; family = Normal())
 ```
 
+`spatial_dep(0 + trait | coords)` is that same fit at full rank (`K` equal to the
+number of traits). `spatial_indep` fits independent per-trait Matérn fields with
+a shared range, summing [`spde_gaussian_marginal_loglik`](@ref); pass
+`common = true`, or call `spatial_scalar`, when every trait shares one precision
+scale. Both are Gaussian. `rho` other than 1 is refused.
+
+```julia
+spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
+spatial_dep(:(spatial_dep(0 + trait | coords)), Y, nodes, tris, locs; family = Normal())
+```
+
 The headline capability is **kriging** to new, unobserved locations:
 `predict_spatial` finds the field mode from the training data, then interpolates
 the fitted Matérn field to `new_locs`:

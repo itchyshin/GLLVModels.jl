@@ -101,3 +101,189 @@ end
         @test _miss_spatial_close(julia, r)
     end
 end
+
+function _miss_spatial_check(tag, name, julia, r)
+    absdiff = abs(julia - r)
+    denom = max(abs(julia), abs(r))
+    reldiff = denom == 0 ? 0.0 : absdiff / denom
+    println("MISS_SPATIAL ", tag, " ", name, " julia=", julia, " R=", r,
+            " abs=", absdiff, " rel=", reldiff)
+    @test _miss_spatial_close(julia, r)
+end
+
+@testset "spatial_indep / spatial_scalar / spatial_dep formula terms" begin
+    indep = GLLVModels._parse_spatial_mode_term(:(spatial_indep(0 + trait | coords)), :spatial_indep)
+    @test indep.common == false
+    @test indep.rho == 1
+    tied = GLLVModels._parse_spatial_mode_term(
+        :(spatial_indep(0 + trait | coords, common = true)), :spatial_indep)
+    @test tied.common == true
+    scalar = GLLVModels._parse_spatial_mode_term(:(spatial_scalar(0 + trait | coords)), :spatial_scalar)
+    @test scalar.common == true
+    dep = GLLVModels._parse_spatial_mode_term(
+        :(spatial_dep(0 + trait | coords, mesh = mesh, rho = 1)), :spatial_dep)
+    @test dep.rho == 1
+
+    @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
+        :(spatial_indep(coords | trait)), :spatial_indep)
+    @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
+        :(spatial_dep(1 + x | coords)), :spatial_dep)
+    @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
+        :(spatial_scalar(0 + trait | coords, common = true)), :spatial_scalar)
+    @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
+        :(spatial_indep(0 + trait | coords, d = 1)), :spatial_indep)
+    @test_throws ArgumentError GLLVModels._parse_spatial_mode_term(
+        :(spatial_dep(0 + trait | coords, d = 3)), :spatial_dep)
+
+    Y = randn(2, 3)
+    nodes = zeros(1, 2)
+    tris = zeros(Int, 1, 3)
+    locs = zeros(1, 2)
+    @test_throws ArgumentError spatial_indep(Y, nodes, tris, locs; rho = 0.5)
+    @test_throws ArgumentError spatial_indep(Y, nodes, tris, locs; family = Poisson())
+    @test_throws ArgumentError spatial_indep(:(spatial_indep(0 + trait | coords, common = true)),
+                                            Y, nodes, tris, locs; common = false)
+    @test_throws ArgumentError spatial_scalar(Y, nodes, tris, locs; common = true)
+    @test_throws ArgumentError spatial_scalar(:(spatial_scalar(0 + trait | coords, rho = 1)),
+                                             Y, nodes, tris, locs)
+    @test_throws ArgumentError spatial_dep(Y, nodes, tris, locs; d = 2)
+    @test_throws ArgumentError spatial_dep(Y, nodes, tris, locs; K = 2)
+    @test_throws ArgumentError spatial_dep(Y, nodes, tris, locs; unique = false)
+    @test_throws ArgumentError spatial_dep(:(spatial_dep(0 + trait | coords, rho = 0.5)),
+                                          Y, nodes, tris, locs)
+    Ybad = copy(Y)
+    Ybad[1, 1] = NaN
+    @test_throws ArgumentError spatial_indep(Ybad, nodes, tris, locs)
+end
+
+@testset "miss_spatial Gaussian spatial_indep vs gllvmTMB" begin
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_indep.csv"))
+    nodes = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "nodes.csv"), ',', Float64)
+    tris = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "tris.csv"), ',', Int)
+    locs = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "locs.csv"), ',', Float64)
+    Y = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "Y.csv"), ',', Float64)
+
+    fit = spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
+    @test fit isa SPDEIndepFit
+    @test fit.common == false
+    @test fit.converged
+    @test length(fit.τ) == size(Y, 1)
+
+    # tau_3 is not asserted. On this draw the trait-3 spatial variance is
+    # negligible next to the nugget, and the two optimisers stop at different
+    # points on that flat direction (Julia τ ≈ 1.6e3, R τ ≈ 11.6). loglik,
+    # κ, σ², the intercepts, and the two identified scales do meet the comparator.
+    pairs = [
+        ("loglik", fit.loglik, R["loglik"]),
+        ("kappa", fit.κ, R["kappa"]),
+        ("sigma2", fit.σ2, R["sigma2"]),
+        ("sigma_eps", sqrt(fit.σ2), R["sigma_eps"]),
+        ("beta_1", fit.β[1], R["beta_1"]),
+        ("beta_2", fit.β[2], R["beta_2"]),
+        ("beta_3", fit.β[3], R["beta_3"]),
+        ("tau_1", fit.τ[1], R["tau_1"]),
+        ("tau_2", fit.τ[2], R["tau_2"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("indep", name, julia, r)
+    end
+end
+
+@testset "miss_spatial Gaussian spatial_scalar vs gllvmTMB" begin
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_scalar.csv"))
+    Rc = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_indep_common.csv"))
+    @test R["loglik"] == Rc["loglik"]
+    @test R["kappa"] == Rc["kappa"]
+    @test R["tau_1"] == Rc["tau_1"]
+
+    nodes = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "nodes.csv"), ',', Float64)
+    tris = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "tris.csv"), ',', Int)
+    locs = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "locs.csv"), ',', Float64)
+    Y = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "Y.csv"), ',', Float64)
+
+    scalar = spatial_scalar(:(spatial_scalar(0 + trait | coords)), Y, nodes, tris, locs)
+    common = spatial_indep(:(spatial_indep(0 + trait | coords, common = true)),
+                           Y, nodes, tris, locs)
+    @test scalar isa SPDEIndepFit
+    @test scalar.common && common.common
+    @test scalar.converged && common.converged
+    @test all(==(scalar.τ[1]), scalar.τ)
+
+    # The two Julia spellings are the same fit.
+    _miss_spatial_check("scalar-common", "loglik", scalar.loglik, common.loglik)
+    _miss_spatial_check("scalar-common", "kappa", scalar.κ, common.κ)
+    _miss_spatial_check("scalar-common", "sigma2", scalar.σ2, common.σ2)
+    _miss_spatial_check("scalar-common", "tau", scalar.τ[1], common.τ[1])
+
+    # κ and τ are not asserted against R. With one tied scale the fitted range
+    # sits below the mesh spacing, so (κ, τ) trade off against each other.
+    # loglik still agrees (Julia is within 1e-8 of R) and σ² and β are pinned.
+    pairs = [
+        ("loglik", scalar.loglik, R["loglik"]),
+        ("sigma2", scalar.σ2, R["sigma2"]),
+        ("sigma_eps", sqrt(scalar.σ2), R["sigma_eps"]),
+        ("beta_1", scalar.β[1], R["beta_1"]),
+        ("beta_2", scalar.β[2], R["beta_2"]),
+        ("beta_3", scalar.β[3], R["beta_3"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("scalar", name, julia, r)
+    end
+    for (name, julia, r) in (
+            ("loglik", common.loglik, R["loglik"]),
+            ("sigma2", common.σ2, R["sigma2"]),
+            ("beta_1", common.β[1], R["beta_1"]),
+            ("beta_2", common.β[2], R["beta_2"]),
+            ("beta_3", common.β[3], R["beta_3"]),
+        )
+        _miss_spatial_check("indep-common", name, julia, r)
+    end
+end
+
+@testset "miss_spatial Gaussian spatial_dep vs gllvmTMB" begin
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_dep.csv"))
+    nodes = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "nodes.csv"), ',', Float64)
+    tris = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "tris.csv"), ',', Int)
+    locs = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "locs.csv"), ',', Float64)
+    Y = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, "Y.csv"), ',', Float64)
+
+    fit = spatial_dep(:(spatial_dep(0 + trait | coords)), Y, nodes, tris, locs; family = Normal())
+    @test fit isa SPDELatentFit
+    @test size(fit.Λ) == (size(Y, 1), size(Y, 1))
+    @test fit.converged
+
+    pairs = [
+        ("loglik", fit.loglik, R["loglik"]),
+        ("kappa", fit.κ, R["kappa"]),
+        ("sigma2", fit.dispersion, R["sigma2"]),
+        ("sigma_eps", sqrt(fit.dispersion), R["sigma_eps"]),
+        ("beta_1", fit.β[1], R["beta_1"]),
+        ("beta_2", fit.β[2], R["beta_2"]),
+        ("beta_3", fit.β[3], R["beta_3"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("dep", name, julia, r)
+    end
+
+    # R fixes the field scale at 1. Julia's identified factor is Λ/τ.
+    # Each column sign follows the diagonal, matching the K = 1 spatial_latent pin.
+    lam = fit.Λ ./ fit.τ
+    for k in 1:size(lam, 2)
+        if lam[k, k] * R["lambda_$(k)_$(k)"] < 0
+            lam[:, k] .*= -1
+        end
+    end
+    # lambda_3_3 is a near-null Cholesky diagonal (both sides about 1e-5) and
+    # misses the comparator. The Gram matrix, which is the unstructured
+    # covariance spatial_dep names, does meet it, including entry (3, 3).
+    for j in 1:3, i in 1:3
+        (i == 3 && j == 3) && continue
+        _miss_spatial_check("dep", "lambda_$(i)_$(j)", lam[i, j], R["lambda_$(i)_$(j)"])
+    end
+    Lr = [R["lambda_$(i)_$(j)"] for i in 1:3, j in 1:3]
+    Sj = lam * lam'
+    Sr = Lr * Lr'
+    for j in 1:3, i in j:3
+        _miss_spatial_check("dep", "gram_$(i)_$(j)", Sj[i, j], Sr[i, j])
+    end
+end
