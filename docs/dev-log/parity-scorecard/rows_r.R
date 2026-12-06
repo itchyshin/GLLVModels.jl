@@ -48,6 +48,7 @@ fitrow <- function(id, fam, K = 1, rhs = "", xcols = c("x1", "x2", "N", "g"), we
     fit <- do.call(gllvmTMB, args)
     o <- std_out(fit, p)
     if (!is.null(disp)) o <- c(o, disp(fit))
+    o$npar <- attr(logLik(fit), "df")   # kept only for NPAR_ROWS (end of file)
     o$.rule <- rule
     o
   }
@@ -825,3 +826,8 @@ ROW[["ext_tmbprofile_wrapper"]] <- function(DATADIR) {
   ts <- tmbprofile_wrapper(f, name = "log_sigma_eps", which = 1L, transform = exp); o$sig.lo <- ts[["lower"]]; o$sig.hi <- ts[["upper"]]
   o$.rule <- "exact"; o
 }
+
+## ---- parameter count (6 Dec PM, parity-ext2-1206): npar = attr(logLik, "df") vs Julia dof(fit), compared only on rows where both
+## sides use the generic fitrow helper; every other row drops the key so no one-sided key appears.
+NPAR_ROWS <- c("fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson")
+for (nm_npar in setdiff(names(ROW), NPAR_ROWS)) ROW[[nm_npar]] <- local({ g <- ROW[[nm_npar]]; function(DATADIR) { o <- g(DATADIR); if (is.list(o)) o$npar <- NULL; o } })   # own loop name: beh_r() rows read the global nm lazily
