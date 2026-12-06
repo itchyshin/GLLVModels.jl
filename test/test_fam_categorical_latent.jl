@@ -68,6 +68,7 @@ end
             fit_gllvm(reshape(y, 1, :); family = GLLVModels.Multinomial(), K = 1)
             nothing
         catch err
+            err isa InterruptException && rethrow()
             err
         end
         @test e isa ArgumentError

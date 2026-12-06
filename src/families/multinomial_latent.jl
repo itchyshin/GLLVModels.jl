@@ -206,7 +206,8 @@ function fit_multinomial_gllvm_latent(y::AbstractVector; site::AbstractVector,
         λ = @view θ[(nfree + 1):(2 * nfree)]
         v = try
             -multinomial_latent_marginal_loglik(yi, site, β, λ; n_categories = ncat)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
