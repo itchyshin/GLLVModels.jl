@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **gengamma remaining delta variants (2026-12-06, draft #1670 follow-up).** Unexported REFERENCE-FORMULA checks in `src/families/gengamma_delta_variants.jl`: poisson-link `delta_gengamma`, standard `delta_gamma_mix` and `delta_lognormal_mix`, poisson-link `delta_lognormal_mix`, and `delta_truncated_nbinom1/2`. gllvmTMB `79f276a` still has no density for these constructors. Nothing new is exported. `fit_gllvm` still refuses `gengamma()`. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-gengamma-delta-variants.md`.
+
 - **gengamma delta / mixture / K=1 follow-up (2026-12-06, draft #1670).** Unexported checks in `src/families/gengamma_extensions.jl`. Standard delta hurdle and separated gamma/lognormal mixtures are pinned to a base-R formula. The K=1 21-node Gauss–Hermite marginal matches that formula at a shared parameter vector; the fitted `(σ, Q)` ridge is not pinned. `fit_gllvm` still refuses `gengamma()`. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-gengamma-delta-mix-lv.md`.
 
 - **gengamma first slice (2026-12-06, draft).** Scorecard row `miss_family_gengamma` was `MISSING_IN_JULIA`. This slice adds the Prentice mean-parameterised density and a K=0 independent-trait fit, pinned to an R fixture. Latent, mixture, and delta variants are not in the slice. `fit_gllvm` refuses the family and names `fit_gengamma_independent`. No API stability list in the repo; the new exports are documented as experimental. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-gengamma-first-slice.md`.
