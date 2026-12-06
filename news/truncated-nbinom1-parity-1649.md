@@ -1,0 +1,1 @@
+- **Zero-truncated NB1: `TruncatedNegBin1()` and `fit_truncated_nbinom1_gllvm` (refs #1649).** Experimental, shared `φ`, log link, `y ≥ 1`, matching the semantics of gllvmTMB's `truncated_nbinom1()` constructor, whose fitter still refuses it. Density, `P(Y = 0)` and mean are pinned to an R reference (`test/fixtures/truncated_nbinom1/`).
