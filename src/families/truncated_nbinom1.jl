@@ -227,7 +227,8 @@ function fit_truncated_nbinom1_gllvm(Y::AbstractMatrix; K::Integer,
             -truncated_nbinom1_marginal_loglik_laplace(Yc, Λ, β, φ; link = link,
                     mask = msk, offset = offset, hessian = hessian,
                     maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
