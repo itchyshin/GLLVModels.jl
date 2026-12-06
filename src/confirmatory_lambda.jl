@@ -5,8 +5,9 @@
 #
 # Free cells are `NaN`, which is what `fit_gaussian_gllvm(...; lambda_constraint = M)`
 # already treats as "estimate this loading" (R stores `NA` in the same cells).
-# A finite number is a pin. The fit itself is the existing
-# `lambda_constraint` keyword; these functions only build the matrix.
+# A finite number is a pin. The public return is that matrix. The fitter is
+# the existing `lambda_constraint` keyword. `profile_retention` refits
+# internally; it does not add a new fitting function.
 
 const _SLC_CONVENTIONS = (
     :lower_triangular, :pin_top_one, :none,
@@ -237,7 +238,8 @@ _anchor_is_blank(sp) = sp === nothing || sp === missing || (sp isa AbstractStrin
         sigma_d2 = nothing, site = nothing, unit = nothing)
         -> @NamedTuple{constraint::Matrix{Float64}, convention::String, d::Int,
                        n_pins::Int, note::String, usage_hint::String}
-    suggest_lambda_constraint(fit::GllvmFit; trait_names = nothing, kwargs...)
+    suggest_lambda_constraint(fit::GllvmFit; trait_names = nothing, y = nothing,
+        kwargs...)
 
 Suggest an identification scaffold for the reduced-rank loadings, the Julia
 counterpart of gllvmTMB's `suggest_lambda_constraint()` for the three
@@ -261,12 +263,25 @@ scaffold either way. [`fit_gaussian_gllvm`](@ref) accepts
 `lambda_constraint` on the unit tier only, so a `:unit_obs` matrix cannot yet
 be fitted.
 
-`:varimax_threshold`, `:wald_retention` and `:profile_retention` are the R
-conventions that prune loadings from a fitted rotation or from per-entry
-refits. They are not in this slice and raise `ArgumentError`. `sigma_d2`,
-when passed, warns and is ignored, as in R since gllvmTMB 0.6.0. `site` warns
-and is the deprecated alias of `unit`; neither changes the matrix once `d`
-and the trait names are known (there is no gllvmTMB formula object to parse).
+`:varimax_threshold`, `:wald_retention` and `:profile_retention` prune
+loadings from a fitted rotation or from per-entry refits. They need the
+[`GllvmFit`](@ref); trait names and `d` alone raise `ArgumentError`, as R
+does for a formula. On a fit, pass `y` (the same matrix passed to
+[`fit_gaussian_gllvm`](@ref)) for `:wald_retention` and `:profile_retention`.
+`:varimax_threshold` reads `Λ` and standardizes by `sqrt(diag(ΛΛ'))`, which
+is gllvmTMB's `extract_Sigma(part = "total")` when `unique = FALSE` (the
+observation residual is not in that matrix). It does not need `y`.
+
+This slice runs those three on an ordinary Gaussian fit at `level = :unit`:
+no within-unit block, no per-trait diagonal, no phylogenetic term, and, for
+`:profile_retention`, no `lambda_constraint` and no covariates. Anything else
+raises `ArgumentError`. The default of [`suggest_lambda_constraints`](@ref)
+stays the three scaffolds.
+
+`sigma_d2`, when passed, warns and is ignored, as in R since gllvmTMB 0.6.0.
+`site` warns and is the deprecated alias of `unit`; neither changes the matrix
+once `d` and the trait names are known (there is no gllvmTMB formula object
+to parse).
 """
 function suggest_lambda_constraint(trait_names::AbstractVector{<:AbstractString},
                                   d::Real;
@@ -294,7 +309,8 @@ function suggest_lambda_constraint(fit::GllvmFit;
                                   retention_prob::Real = 0.90,
                                   sigma_d2 = nothing,
                                   site = nothing,
-                                  unit = nothing)
+                                  unit = nothing,
+                                  y = nothing)
     _slc_sigma_site!(sigma_d2, site)
     level_sym = _slc_level(level)
     p = fit.model.p
@@ -316,8 +332,15 @@ function suggest_lambda_constraint(fit::GllvmFit;
     end
     length(names) == p || throw(ArgumentError(
         "trait_names must have length $(p) (one per trait); got $(length(names))"))
+    conv = _slc_convention_name(convention)
+    _slc_check_retention_args(conv, threshold, retention_prob)
+    if conv in (:varimax_threshold, :wald_retention, :profile_retention)
+        return _suggest_lambda_retention(fit, names, K;
+            y = y, convention = conv, level = level_sym,
+            threshold = threshold, retention_prob = retention_prob)
+    end
     return _suggest_lambda_matrix(names, K;
-        convention = convention, level = level_sym,
+        convention = conv, level = level_sym,
         threshold = threshold, retention_prob = retention_prob)
 end
 
@@ -343,29 +366,25 @@ function _slc_level(level)
     end
 end
 
-function _slc_convention(convention)
+function _slc_convention_name(convention)
     key = convention isa Symbol ? convention : Symbol(String(convention))
     key in _SLC_CONVENTIONS || throw(ArgumentError(
         "convention must be one of $(join(string.(_SLC_CONVENTIONS), ", ")); got $(convention)"))
+    return key
+end
+
+function _slc_convention(convention)
+    key = _slc_convention_name(convention)
     if key ∉ _SLC_IMPLEMENTED
         throw(ArgumentError(
-            "suggest_lambda_constraint: convention = $(key) is not in this slice. " *
-            "Implemented now: lower_triangular, pin_top_one, none. " *
-            "varimax_threshold, wald_retention and profile_retention prune loadings from a " *
-            "fitted rotation or from one refit per entry; they are left for a later slice."))
+            "suggest_lambda_constraint: convention = $(key) needs a fitted model " *
+            "(pass the GllvmFit, and y for wald_retention and profile_retention). " *
+            "Trait names and d alone cannot prune loadings."))
     end
     return key
 end
 
-function _suggest_lambda_matrix(trait_names::Vector{String}, K::Int;
-                               convention = :lower_triangular,
-                               level::Symbol = :unit,
-                               threshold::Real = 0.30,
-                               retention_prob::Real = 0.90)
-    n_traits = length(trait_names)
-    K > n_traits && throw(ArgumentError(
-        "Number of factors K = $K exceeds number of traits T = $n_traits. A T x K loadings matrix requires K <= T."))
-    conv = _slc_convention(convention)
+function _slc_check_retention_args(conv::Symbol, threshold, retention_prob)
     if conv in (:varimax_threshold, :wald_retention)
         (threshold isa Real && isfinite(threshold) && 0 <= threshold < 1) ||
             throw(ArgumentError(
@@ -376,6 +395,20 @@ function _suggest_lambda_matrix(trait_names::Vector{String}, K::Int;
             throw(ArgumentError(
                 "retention_prob must be one finite number in (0, 1)"))
     end
+    return nothing
+end
+
+function _suggest_lambda_matrix(trait_names::Vector{String}, K::Int;
+                               convention = :lower_triangular,
+                               level::Symbol = :unit,
+                               threshold::Real = 0.30,
+                               retention_prob::Real = 0.90)
+    n_traits = length(trait_names)
+    K > n_traits && throw(ArgumentError(
+        "Number of factors K = $K exceeds number of traits T = $n_traits. A T x K loadings matrix requires K <= T."))
+    conv = convention isa Symbol ? convention : _slc_convention_name(convention)
+    _slc_check_retention_args(conv, threshold, retention_prob)
+    conv = _slc_convention(conv)
     M = fill(NaN, n_traits, K)
     n_pins = 0
     note = ""
@@ -416,12 +449,11 @@ The return value has `summary` (one named tuple per method: `method`,
 above `wald_retention`, then `varimax_threshold`, `lower_triangular`,
 `pin_top_one`, `none`) and `recommended`.
 
-This slice's default `methods` are the three scaffolds that do not refit
+The default `methods` stay the three scaffolds that do not refit
 (`lower_triangular`, `pin_top_one`, `none`). R's default is
-`c("varimax_threshold", "wald_retention")`. Those two, and
-`profile_retention`, raise `ArgumentError` until the rotated-loading retention
-rules are ported. Other keywords are forwarded to
-[`suggest_lambda_constraint`](@ref).
+`c("varimax_threshold", "wald_retention")`. Pass those names, and `y` for the
+Wald and profile conventions, to compare them on a fitted model. Other
+keywords are forwarded to [`suggest_lambda_constraint`](@ref).
 """
 function suggest_lambda_constraints(trait_names::AbstractVector{<:AbstractString},
                                    d::Real;
@@ -493,4 +525,236 @@ function _slc_decision_cost(method::Symbol)
     method === :wald_retention && return "no refit; needs PD Hessian"
     method === :profile_retention && return "one refit per testable loading"
     return ""
+end
+
+# ---------------------------------------------------------------------------
+# Data-driven retention. These follow gllvmTMB's suggest_lambda_constraint
+# conventions varimax_threshold, wald_retention and profile_retention
+# (R/suggest-lambda-constraint.R). The varimax step is stats::varimax
+# (normalize = TRUE, eps = 1e-5), then the same axis-order and sign-anchor
+# post-processing as rotate_loadings. The rotation matrix is held fixed in
+# the Wald delta, matching .loading_delta_at_mle(..., T_mat = rot$T).
+# ---------------------------------------------------------------------------
+
+function _slc_fixed(x::Real, digits::Int)
+    scale = 10^digits
+    scaled = round(Int, abs(Float64(x)) * scale)
+    ip, fp = divrem(scaled, scale)
+    body = string(ip) * "." * lpad(string(fp), digits, '0')
+    return (Float64(x) < 0 && scaled != 0) ? "-" * body : body
+end
+
+function _slc_ordinary_unit!(fit::GllvmFit, level::Symbol)
+    level === :unit || throw(ArgumentError(
+        "varimax_threshold, wald_retention and profile_retention are implemented " *
+        "for level = :unit on an ordinary Gaussian fit. level = :unit_obs is not in this slice."))
+    m = fit.model
+    (m.K_W == 0 && !m.has_diag && m.K_phy == 0 && !m.has_phy_unique) || throw(ArgumentError(
+        "varimax_threshold, wald_retention and profile_retention are implemented for an " *
+        "ordinary Gaussian fit (no within-unit block, no per-trait diagonal, no phylogenetic term)."))
+    return nothing
+end
+
+function _slc_require_y(y, fit::GllvmFit, conv::Symbol)
+    y === nothing && throw(ArgumentError(
+        "suggest_lambda_constraint(convention = :$(conv)) needs y, the same response " *
+        "matrix passed to fit_gaussian_gllvm"))
+    y isa AbstractMatrix{<:Real} || throw(ArgumentError(
+        "y must be the traits × sites response matrix"))
+    size(y, 1) == fit.model.p || throw(ArgumentError(
+        "y must have $(fit.model.p) trait rows; got $(size(y, 1))"))
+    return y
+end
+
+# stats::varimax (R factanal.R): Kaiser normalization, eps = 1e-5, 1000 iterations.
+# Returns the orthogonal rotmat TT. Λ_rot = Λ * TT before axis order and signs.
+function _slc_stats_varimax(Λ::AbstractMatrix)
+    p, k = size(Λ)
+    T = Matrix{Float64}(I, k, k)
+    k < 2 && return T
+    h = sqrt.(vec(sum(abs2, Λ; dims = 2)))
+    X = Λ ./ h
+    d = 0.0
+    for _ in 1:1000
+        z = X * T
+        colsq = vec(sum(abs2, z; dims = 1)) ./ p
+        B = X' * (z .^ 3 .- z * Diagonal(colsq))
+        F = svd(B)
+        T = F.U * F.Vt
+        dpast = d
+        d = sum(F.S)
+        d < dpast * (1 + 1e-5) && break
+    end
+    return T
+end
+
+# Λ_rot and T with Λ_rot = Λ * T, after decreasing colSums(Λ²) order and a
+# positive anchor (the largest-|loading| trait on each returned axis).
+function _slc_ordered_varimax(Λ::AbstractMatrix)
+    K = size(Λ, 2)
+    if K <= 1
+        return Matrix{Float64}(Λ), Matrix{Float64}(I, K, K)
+    end
+    T = _slc_stats_varimax(Λ)
+    Λrot = Λ * T
+    order = sortperm(vec(sum(abs2, Λrot; dims = 1)); rev = true)
+    Λrot = Λrot[:, order]
+    T = T[:, order]
+    for k in 1:K
+        at = argmax(abs.(view(Λrot, :, k)))
+        if Λrot[at, k] < 0
+            Λrot[:, k] .*= -1
+            T[:, k] .*= -1
+        end
+    end
+    return Λrot, T
+end
+
+# rho[t, k] = (Λ(θ) * T)[t, k] / sqrt((ΛΛ')[t, t]). T is fixed.
+# gllvmTMB's extract_Sigma(part = "total") on unique = FALSE is ΛΛ', not
+# ΛΛ' + σ²I. Dividing by the row norm cancels a scale that sits on a
+# structurally one-nonzero row, so those standardized SEs are zero.
+function _slc_rho_rotated(θ::AbstractVector, spec::NamedTuple, T::AbstractMatrix)
+    Λ = _derived_unpack(θ, spec).Λ_B
+    den = sqrt.(diag(Λ * Λ'))
+    return (Λ * T) ./ den
+end
+
+function _slc_salience_prob(rho::AbstractVecOrMat, se::AbstractVecOrMat, threshold::Real)
+    ε = eps(Float64)
+    zc = atanh(Float64(threshold))
+    prob = similar(rho, Float64)
+    for i in eachindex(rho, se, prob)
+        if se[i] == 0
+            prob[i] = abs(rho[i]) > threshold ? 1.0 : 0.0
+        else
+            ρ = clamp(rho[i], -1 + ε, 1 - ε)
+            se_z = se[i] / max(1 - ρ^2, ε)
+            z = atanh(ρ)
+            prob[i] = 1 - cdf(Normal(), (zc - z) / se_z) + cdf(Normal(), (-zc - z) / se_z)
+        end
+    end
+    return prob
+end
+
+function _slc_wald_numbers(fit::GllvmFit, y::AbstractMatrix, threshold::Real)
+    Λ = Matrix{Float64}(fit.pars.Λ)
+    K = size(Λ, 2)
+    T = K == 1 ? Matrix{Float64}(I, 1, 1) : _slc_ordered_varimax(Λ)[2]
+    spec = _derived_spec(fit)
+    θ̂ = fit.pars.θ_packed
+    rho = _slc_rho_rotated(θ̂, spec, T)
+    Σθ, pd = _tw_sigma_from_hessian(fit, y, nothing, nothing)
+    (Σθ === nothing || !pd) && throw(ArgumentError(
+        "wald_retention needs a positive-definite observed information. This fit's Hessian is not positive definite."))
+    J = ForwardDiff.jacobian(θ -> vec(_slc_rho_rotated(θ, spec, T)), θ̂)
+    se = reshape(sqrt.(max.(diag(J * Σθ * J'), 0.0)), size(Λ))
+    prob = _slc_salience_prob(rho, se, threshold)
+    return (; rho = rho, se = se, prob = prob)
+end
+
+# Per-entry 2 ΔlogLik against a zero pin. NaN marks an engine upper-triangle
+# pin or a refit that did not converge with a positive-definite Hessian.
+function _slc_profile_numbers(fit::GllvmFit, y::AbstractMatrix, retention_prob::Real)
+    n_traits, K = size(fit.pars.Λ)
+    _, pd0 = _tw_sigma_from_hessian(fit, y, nothing, nothing)
+    pd0 || @warn "Baseline exploratory fit has a non-PD Hessian. Profile retention does not use that Hessian for the test, but the baseline fit itself may need fewer free parameters."
+    ll_full = fit.logLik
+    crit = quantile(Chisq(1), retention_prob)
+    LR = fill(NaN, n_traits, K)
+    n_tested = 0
+    n_skipped = 0
+    for i in 1:n_traits, j in 1:K
+        j > i && continue
+        M_test = fill(NaN, n_traits, K)
+        M_test[i, j] = 0.0
+        fit_test = fit_gaussian_gllvm(y; K = K, lambda_constraint = M_test)
+        ok = fit_test.converged
+        if ok
+            _, pd = _tw_sigma_from_hessian(fit_test, y, nothing, nothing)
+            ok = pd
+        end
+        if !ok
+            n_skipped += 1
+            continue
+        end
+        LR[i, j] = 2 * (ll_full - fit_test.logLik)
+        n_tested += 1
+    end
+    return (; LR = LR, n_tested = n_tested, n_skipped = n_skipped, crit = crit)
+end
+
+function _slc_result(M::Matrix{Float64}, conv::Symbol, K::Int, n_pins::Int,
+                     note::AbstractString, level::Symbol)
+    arg = level === :unit ? "unit" : "unit_obs"
+    usage_hint = "fit_gaussian_gllvm(Y; K = $(K), lambda_constraint = result.constraint)  # R: lambda_constraint = list($(arg) = result\$constraint). The fitter accepts the unit tier only."
+    return (; constraint = M, convention = String(conv), d = K,
+            n_pins = n_pins, note = String(note), usage_hint = usage_hint)
+end
+
+function _suggest_lambda_retention(fit::GllvmFit, trait_names::Vector{String}, K::Int;
+                                  y = nothing,
+                                  convention::Symbol,
+                                  level::Symbol,
+                                  threshold::Real,
+                                  retention_prob::Real)
+    n_traits = length(trait_names)
+    K > n_traits && throw(ArgumentError(
+        "Number of factors K = $K exceeds number of traits T = $n_traits. A T x K loadings matrix requires K <= T."))
+    _slc_ordinary_unit!(fit, level)
+    Λ = Matrix{Float64}(fit.pars.Λ)
+    size(Λ) == (n_traits, K) || throw(ArgumentError(
+        "fit.pars.Λ is $(size(Λ)); retention at level unit expects $(n_traits) × $(K)"))
+    M = fill(NaN, n_traits, K)
+    if convention === :varimax_threshold
+        if K == 1
+            note = "K = 1: no rotational ambiguity exists for a single factor, so varimax_threshold returns an all-NA matrix."
+            return _slc_result(M, convention, K, 0, note, level)
+        end
+        _, T = _slc_ordered_varimax(Λ)
+        spec = _derived_spec(fit)
+        rho = _slc_rho_rotated(fit.pars.θ_packed, spec, T)
+        all(v -> isfinite(v), rho) || throw(ArgumentError(
+            "Cannot standardize loadings because at least one trait has non-positive total variance."))
+        mask = abs.(rho) .< threshold
+        M[mask] .= 0.0
+        n_pins = count(mask)
+        note = "varimax_threshold: rotated Lambda to varimax, standardised each row by sqrt(Sigma_total[t,t]), and pinned $(n_pins) entries with |rho| < $(_slc_fixed(threshold, 2)). Hard cutoff; no uncertainty. Use 'wald_retention' for the uncertainty-aware version."
+        return _slc_result(M, convention, K, n_pins, note, level)
+    elseif convention === :wald_retention
+        y = _slc_require_y(y, fit, convention)
+        numbers = _slc_wald_numbers(fit, y, threshold)
+        mask = numbers.prob .< retention_prob
+        M[mask] .= 0.0
+        n_pins = count(mask)
+        which_rot = K > 1 ? "varimax-rotated loadings;" : "unrotated loadings (K=1);"
+        note = "wald_retention: $(which_rot) pinned $(n_pins) entries where Pr(|rho| > $(_slc_fixed(threshold, 2))) < $(_slc_fixed(retention_prob, 2)) under the joint-delta Fisher-z approximation. Each rho uses sqrt(Sigma_total[t,t]); the fitted rotation matrix is treated as fixed. Use profile_retention when you want raw-Lambda likelihood-ratio refits for higher-order curvature checks."
+        return _slc_result(M, convention, K, n_pins, note, level)
+    else
+        y = _slc_require_y(y, fit, convention)
+        if haskey(fit.pars, :lambda_constraint)
+            M0 = fit.pars.lambda_constraint
+            if M0 !== nothing && any(x -> x isa Real && isfinite(x), M0)
+                throw(ArgumentError(
+                    "profile_retention starts from the exploratory fit. Refit without lambda_constraint, then pass that fit."))
+            end
+        end
+        # Trait intercepts live in pars.β even when X is omitted. A non-empty
+        # β_fixed mask means a covariate design, which the refit does not rebuild.
+        β_fixed = haskey(fit.pars, :β_fixed) ? fit.pars.β_fixed : Bool[]
+        if β_fixed isa AbstractVector && !isempty(β_fixed)
+            throw(ArgumentError(
+                "profile_retention refits with fit_gaussian_gllvm and no covariate design. This fit has a β block."))
+        end
+        α = haskey(fit.pars, :alpha_lv) ? fit.pars.alpha_lv : nothing
+        α === nothing || throw(ArgumentError(
+            "profile_retention refits with fit_gaussian_gllvm and no predictor-informed latents. This fit has alpha_lv."))
+        numbers = _slc_profile_numbers(fit, y, retention_prob)
+        for i in 1:n_traits, j in 1:K
+            isfinite(numbers.LR[i, j]) && numbers.LR[i, j] <= numbers.crit && (M[i, j] = 0.0)
+        end
+        n_pins = count(!isnan, M)
+        note = "profile_retention: per-entry LRT against H0:Lambda = 0 (retention_prob = $(_slc_fixed(retention_prob, 2)) => alpha = $(_slc_fixed(1 - retention_prob, 2)), chi^2_1 critical = $(_slc_fixed(numbers.crit, 3))). Tested $(numbers.n_tested) entries; $(numbers.n_skipped) skipped (non-converged or non-PD test refit, kept free for safety); pinned $(n_pins) entries where the data did not reject the null. Lower-triangular parameterisation (not varimax-rotated). Robust to non-PD Hessians in baseline and test refits."
+        return _slc_result(M, convention, K, n_pins, note, level)
+    end
 end

@@ -238,9 +238,10 @@ free cells are `NaN`). The default applies no `+1` anchor. `anchors = nothing`
 auto-picks a lower-triangle `+1` the way gllvmTMB's `anchors = NULL` does.
 [`suggest_lambda_constraint`](@ref) and
 [`suggest_lambda_constraints`](@ref) build the identification scaffolds
-`:lower_triangular`, `:pin_top_one`, and `:none`. The data-driven conventions
-(`:varimax_threshold`, `:wald_retention`, `:profile_retention`) are not in
-this slice.
+`:lower_triangular`, `:pin_top_one`, and `:none`. On an ordinary Gaussian
+fit, the same functions also build `:varimax_threshold`, `:wald_retention`,
+and `:profile_retention` (pass `y` for the Wald and profile conventions).
+The comparison helper's default `methods` stay the three scaffolds.
 
 ```julia
 M = confirmatory_lambda(species, group, 2; loads_on = (A = 1, B = 2))

@@ -240,3 +240,109 @@ end
     sug = suggest_lambda_constraint(fit; trait_names = species, convention = :lower_triangular)
     @test sug.d == 2 && size(sug.constraint) == (p, 2) && sug.n_pins == 1
 end
+
+# Centre traits the same way the constrained pin does: one complete row per
+# unit, so the trait-mean MLE is the sample mean and the centred Gaussian
+# marginal matches gllvmTMB's intercept model.
+function _cl_centre(Y)
+    return Y .- sum(Y; dims = 2) ./ size(Y, 2)
+end
+
+function _cl_slack(a, b)
+    return abs(a - b) - (1e-6 + 1e-4 * max(abs(a), abs(b)))
+end
+
+function _cl_maxslack(A, B)
+    return maximum(_cl_slack(A[i], B[i]) for i in eachindex(A, B))
+end
+
+@testset "retention conventions vs gllvmTMB (miss_confirmatory_lambda)" begin
+    fx = _cl_json(joinpath(_CL_DIR, "confirmatory_lambda_retention_1649.json"))
+    @test fx["provenance"]["gllvmtmb_commit"] == "79f276a56ed3c2c48fadc38c96e6e0feb514a668"
+    block = fx["d2"]
+    species = String.(block["species"])
+    Y = _cl_centre(readdlm(joinpath(_CL_DIR, "confirmatory_lambda_1649_Y.csv"), ',', Float64))
+    fit = fit_gaussian_gllvm(Y; K = 2)
+    @test fit.converged
+    @test _cl_slack(fit.logLik, Float64(block["loglik"])) <= 0
+    @test _cl_slack(fit.pars.σ_eps, Float64(block["sigma_eps"])) <= 0
+    rL = _cl_matrix(block["lambda"])
+    L = copy(fit.pars.Λ)
+    for k in 1:2
+        dot(L[:, k], rL[:, k]) < 0 && (L[:, k] .*= -1)
+    end
+    @test _cl_maxslack(L, rL) <= 0
+
+    # The default comparison stays the three scaffolds. R's default is the
+    # two data-driven conventions; that switch is a decision, not this change.
+    scaffolds = suggest_lambda_constraints(fit)
+    @test [row.method for row in scaffolds.summary] ==
+          ["lower_triangular", "pin_top_one", "none"]
+
+    for key in ("varimax_threshold", "wald_retention", "profile_retention")
+        sug = suggest_lambda_constraint(fit; convention = key, y = Y, trait_names = species)
+        R = block[key]
+        @test sug.convention == R["convention"]
+        @test sug.d == R["d"]
+        @test sug.n_pins == R["n_pins"]
+        @test sug.note == R["note"]
+        RM = _cl_matrix(R["constraint"])
+        @test all(_cl_same_pin(sug.constraint[i, k], RM[i, k])
+                  for i in 1:6, k in 1:2)
+    end
+
+    rho = GLLVModels._slc_rho_rotated(
+        fit.pars.θ_packed, GLLVModels._derived_spec(fit),
+        GLLVModels._slc_ordered_varimax(fit.pars.Λ)[2])
+    @test _cl_maxslack(rho, _cl_matrix(block["varimax_rho"])) <= 0
+    wald = GLLVModels._slc_wald_numbers(fit, Y, 0.30)
+    @test _cl_maxslack(wald.rho, _cl_matrix(block["wald_rho"])) <= 0
+    @test _cl_maxslack(wald.se, _cl_matrix(block["wald_se"])) <= 0
+    @test _cl_maxslack(wald.prob, _cl_matrix(block["salience"])) <= 0
+    prof = GLLVModels._slc_profile_numbers(fit, Y, 0.90)
+    @test prof.n_tested == block["profile_n_tested"]
+    @test prof.n_skipped == block["profile_n_skipped"]
+    rLR = _cl_matrix(block["profile_lr"])
+    @test all(isnan(prof.LR[i, k]) == isnan(rLR[i, k]) for i in 1:6, k in 1:2)
+    finite = findall(isfinite, rLR)
+    @test _cl_maxslack(prof.LR[finite], rLR[finite]) <= 0
+
+    cmp = suggest_lambda_constraints(
+        fit; methods = ("varimax_threshold", "wald_retention"), y = Y)
+    @test cmp.recommended_method == "wald_retention"
+    @test cmp.summary[1].decision_basis == "standardized varimax point threshold"
+    @test cmp.summary[2].cost == "no refit; needs PD Hessian"
+
+    # K = 1: varimax pins nothing; wald is the unrotated salience filter.
+    b1 = fx["d1"]
+    Y1 = _cl_centre(_cl_matrix(b1["responses"]))
+    fit1 = fit_gaussian_gllvm(Y1; K = 1)
+    @test fit1.converged
+    @test _cl_slack(fit1.logLik, Float64(b1["loglik"])) <= 0
+    v1 = suggest_lambda_constraint(fit1; convention = :varimax_threshold)
+    @test v1.n_pins == 0 && all(isnan, v1.constraint)
+    @test v1.note == b1["varimax_threshold"]["note"]
+    w1 = suggest_lambda_constraint(fit1; convention = :wald_retention, y = Y1)
+    @test w1.note == b1["wald_retention"]["note"]
+    @test w1.n_pins == b1["wald_retention"]["n_pins"]
+    @test all(_cl_same_pin(w1.constraint[i, 1], _cl_matrix(b1["wald_retention"]["constraint"])[i, 1])
+              for i in 1:3)
+    p1 = suggest_lambda_constraint(fit1; convention = :profile_retention, y = Y1)
+    @test p1.note == b1["profile_retention"]["note"]
+    @test all(_cl_same_pin(p1.constraint[i, 1], _cl_matrix(b1["profile_retention"]["constraint"])[i, 1])
+              for i in 1:3)
+    wald1 = GLLVModels._slc_wald_numbers(fit1, Y1, 0.30)
+    # K = 1 has no upper-triangle pin, so the column sign is free. Salience
+    # depends on |rho|; the reported rho is aligned to the fixture's sign.
+    rrho1 = _cl_matrix(b1["wald_rho"])
+    rho1 = copy(wald1.rho)
+    dot(rho1, rrho1) < 0 && (rho1 .*= -1)
+    @test _cl_maxslack(rho1, rrho1) <= 0
+    @test _cl_maxslack(wald1.se, _cl_matrix(b1["wald_se"])) <= 0
+    @test _cl_maxslack(wald1.prob, _cl_matrix(b1["salience"])) <= 0
+
+    @test_throws ArgumentError suggest_lambda_constraint(
+        fit; convention = :varimax_threshold, threshold = 1.5)
+    @test_throws ArgumentError suggest_lambda_constraint(
+        fit; convention = :profile_retention, level = :unit_obs, y = Y)
+end
