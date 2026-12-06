@@ -1,0 +1,242 @@
+using Test
+using GLLVModels
+using Distributions: Binomial, Poisson, Normal
+
+const _SCR_FIX = joinpath(@__DIR__, "..", "fixtures", "parity_screen")
+
+# Minimal CSV reader: double-quoted fields may contain commas (R write.csv style).
+function _scr_split(line)
+    out, buf, inq = String[], IOBuffer(), false
+    for ch in line
+        if ch == '"'
+            inq = !inq
+        elseif ch == ',' && !inq
+            push!(out, String(take!(buf)))
+        else
+            write(buf, ch)
+        end
+    end
+    push!(out, String(take!(buf)))
+    return out
+end
+
+function _scr_read(path)
+    lines = readlines(path)
+    hdr = _scr_split(lines[1])
+    rows = [_scr_split(l) for l in lines[2:end]]
+    foreach(r -> @assert(length(r) == length(hdr)), rows)
+    return hdr, rows
+end
+
+function _scr_data(case)
+    hdr, rows = _scr_read(joinpath(_SCR_FIX, "case$(case)_data.csv"))
+    Y = Matrix{Union{Missing,Float64}}(missing, length(hdr), length(rows))
+    for (j, r) in enumerate(rows), (i, c) in enumerate(r)
+        c == "NA" || (Y[i, j] = parse(Float64, c))
+    end
+    return Y, hdr
+end
+
+function _scr_same(jv, rv::AbstractString)
+    rv == "NA" && return ismissing(jv)
+    jv isa AbstractString && return jv == rv
+    ismissing(jv) && return false
+    return isapprox(Float64(jv), parse(Float64, rv); rtol = 1e-12, atol = 1e-14)
+end
+
+function _scr_compare(jrows, case, table; filter_scope = nothing)
+    hdr, rrows = _scr_read(joinpath(_SCR_FIX, "case$(case)_$(table).csv"))
+    if filter_scope !== nothing
+        si = findfirst(==("scope"), hdr)
+        rrows = [r for r in rrows if r[si] in filter_scope]
+    end
+    length(jrows) == length(rrows) || return false
+    ok = true
+    for (jr, rr) in zip(jrows, rrows)
+        Set(keys(jr)) == Set(Symbol.(hdr)) || return false
+        for (k, h) in enumerate(hdr)
+            ok &= _scr_same(jr[Symbol(h)], rr[k])
+        end
+    end
+    return ok
+end
+
+@testset "screen_control" begin
+    c = screen_control()
+    @test c isa ScreenControl
+    @test (c.rare_warn_n, c.rare_strong_n) == (10, 5)
+    @test c.prevalence_warn == (0.05, 0.95) && c.prevalence_strong == (0.02, 0.98)
+    @test (c.phi_warn, c.phi_strong, c.hamming_rate_warn) == (0.90, 0.95, 0.01)
+    @test (c.discordant_warn_n, c.discordant_strong_n) == (10, 5)
+    @test_throws ArgumentError screen_control(rare_warn_n = -1)
+    @test_throws ArgumentError screen_control(phi_warn = 1.5)
+    @test_throws ArgumentError screen_control(prevalence_warn = (0.9, 0.1))
+    @test_throws ArgumentError screen_control(prevalence_strong = (0.1,))
+    @test_throws ArgumentError screen_control(module_ = :gaussian)
+    @test screen_control(; var"module" = "binomial") isa ScreenControl
+    @test_throws ArgumentError screen_control(; var"module" = :gaussian)
+    @test_throws ArgumentError screen_control(separation = "fixed")
+    @test_throws ArgumentError screen_control(separation_tolerance = 1e-4)
+    @test_throws ArgumentError screen_control(bogus = 1)
+end
+
+@testset "screen_gllvm trait status branches" begin
+    n = 1000
+    pick(k) = [i <= k ? 1 : 0 for i in 1:n]
+    Y = permutedims(hcat(
+        zeros(Int, n),      # constant (all failures)
+        ones(Int, n),       # constant (all successes)
+        pick(3),            # minority 3 < 5: strong
+        pick(7),            # 5 <= 7 < 10: moderate
+        pick(15),           # prevalence 0.015 < 0.02: extreme_imbalance
+        pick(30),           # prevalence 0.03: imbalance
+        pick(980),          # prevalence 0.98, minority 20: not extreme (0.98 !> 0.98), imbalance
+        pick(500)))         # pass
+    s = screen_gllvm(Y; trait_names = ["c0", "c1", "strong", "moderate", "extreme", "imb", "hi", "ok"])
+    t = screen_table(s, :traits)
+    got = [(r.status, r.severity, r.action) for r in t]
+    @test got == [
+        ("FAIL", "constant", "exclude_from_latent_block"),
+        ("FAIL", "constant", "exclude_from_latent_block"),
+        ("WARN", "strong", "inspect"),
+        ("WARN", "moderate", "inspect"),
+        ("INFO", "extreme_imbalance", "keep"),
+        ("INFO", "imbalance", "keep"),
+        ("INFO", "imbalance", "keep"),
+        ("PASS", "none", "keep")]
+    @test t[3].minority_count == 3 && t[3].n_success == 3 && t[3].n_failure == 997
+    @test t[3].prevalence == 0.003 && t[8].info_fraction == 1.0
+    @test t[1].n_obs == n && t[1].n_units == n && t[1].invalid_n == 0
+    # custom thresholds change the verdict
+    s2 = screen_gllvm(Y; control = screen_control(rare_warn_n = 40), trait_names = string.(1:8))
+    @test screen_table(s2, "traits")[6].severity == "moderate"
+    # R string table access and recommendations drop PASS rows
+    recs = screen_table(s, :recommendations)
+    @test all(r.status != "PASS" for r in recs)
+    @test count(r -> r.scope == "trait", recs) == 7
+end
+
+@testset "screen_gllvm invalid and empty traits" begin
+    Y = Union{Missing,Float64}[1 0 1 0 2 1 0 1 0 1;
+                               missing missing missing missing missing missing missing missing missing missing]
+    t = screen_table(screen_gllvm(Y), :traits)
+    @test (t[1].status, t[1].severity, t[1].action, t[1].invalid_n) == ("FAIL", "invalid", "unsupported", 1)
+    @test t[1].message == "invalid binomial values were found"
+    @test t[2].message == "no usable binomial denominator was available"
+    @test t[2].n_obs == 0 && ismissing(t[2].prevalence) && ismissing(t[2].minority_rate)
+    p = screen_table(screen_gllvm(Y), :pairs)
+    @test length(p) == 1 && p[1].status == "NOT_CHECKED" && ismissing(p[1].trait_i)
+    @test p[1].message == "pairwise duplicate screening is implemented for Bernoulli rows only"
+    # NaN counts as unobserved
+    Yn = Float64[1 0 1 0 NaN; 0 1 0 1 1]
+    @test screen_table(screen_gllvm(Yn), :traits)[1].n_obs == 4
+end
+
+@testset "screen_gllvm pair status branches" begin
+    n = 600
+    x = [isodd(i) ? 1 : 0 for i in 1:n]
+    flipk(k) = [i <= k ? 1 - x[i] : x[i] for i in 1:n]
+    Y = permutedims(hcat(x, x, 1 .- x, flipk(3), flipk(8), flipk(10), flipk(20), flipk(100)))
+    nm = ["x", "dup", "comp", "k3", "k8", "k10", "k20", "k100"]
+    p = screen_table(screen_gllvm(Y; trait_names = nm), :pairs)
+    pr(a, b) = only(r for r in p if r.trait_i == a && r.trait_j == b)
+    @test length(p) == 28
+    @test (pr("x", "dup").status, pr("x", "dup").severity) == ("FAIL", "duplicate")
+    @test pr("x", "dup").action == "collapse_or_recode"
+    @test (pr("x", "comp").status, pr("x", "comp").severity) == ("FAIL", "complement")
+    @test (pr("x", "k3").status, pr("x", "k3").severity) == ("WARN", "strong")        # 3 < 5
+    @test (pr("x", "k8").status, pr("x", "k8").severity) == ("WARN", "moderate")      # 8 < 10
+    @test (pr("x", "k10").status, pr("x", "k10").severity) == ("WARN", "strong_association")
+    @test (pr("x", "k20").status, pr("x", "k20").severity) == ("WARN", "association")
+    @test (pr("x", "k100").status, pr("x", "k100").severity) == ("PASS", "none")
+    r = pr("x", "k10")
+    @test r.n_pair == n && r.discordant_n == 10 && r.hamming_rate == 10 / n
+    @test r.n_00 + r.n_01 + r.n_10 + r.n_11 == n
+    @test isapprox(r.phi, 1 - 2 * 10 / n; atol = 1e-12)
+    # hamming-rate rule: few-enough discordant is not required when the rate is low
+    nbig = 5000
+    xb = [isodd(i) ? 1 : 0 for i in 1:nbig]
+    yb = [i <= 20 ? 1 - xb[i] : xb[i] for i in 1:nbig]    # 20 discordant, rate 0.004
+    pb = screen_table(screen_gllvm(permutedims(hcat(xb, yb))), :pairs)
+    @test (pb[1].severity, pb[1].message) == ("moderate", "the two traits are near-duplicates on paired rows")
+    # single trait: empty pair table
+    @test isempty(screen_table(screen_gllvm(reshape(x, 1, :)), :pairs))
+end
+
+@testset "screen_gllvm jaccard branch and constant-pair phi" begin
+    n = 400
+    a = [i <= 100 ? 1 : 0 for i in 1:n]
+    b = [i <= 100 ? 1 : 0 for i in 1:n]
+    b[101] = 1; b[102] = 1; b[103] = 1; b[104] = 1; b[105] = 1; b[106] = 1; b[107] = 1; b[108] = 1; b[109] = 1; b[110] = 1; b[111] = 1; b[112] = 1
+    r = screen_table(screen_gllvm(permutedims(hcat(a, b))), :pairs)[1]
+    @test r.discordant_n == 12 && r.jaccard == 100 / 112
+    # a constant trait gives phi = missing and is still screened by discordant count
+    z = zeros(Int, n)
+    rz = screen_table(screen_gllvm(permutedims(hcat(a, z))), :pairs)[1]
+    @test ismissing(rz.phi) && rz.jaccard == 0.0 && rz.status == "PASS"
+end
+
+@testset "screen_gllvm not-checked path and links" begin
+    Y = Float64[1 0 1 0 1 0 1 1 0 0; 0 1 1 0 0 1 1 0 0 1]
+    for fam in (Poisson(), Normal())
+        s = screen_gllvm(Y; family = fam)
+        t = screen_table(s, :traits)
+        @test all(r.status == "NOT_CHECKED" && r.severity == "not_checked" && r.action == "unsupported" for r in t)
+        @test all(r.message == "only binomial(logit/probit/cloglog) is screened in v1" for r in t)
+        @test isempty(screen_table(s, :pairs))
+        @test all(r.scope == "trait" && r.status == "NOT_CHECKED" for r in screen_table(s, :recommendations))
+    end
+    for lk in (GLLVModels.LogitLink(), GLLVModels.ProbitLink(), GLLVModels.CLogLogLink())
+        @test screen_table(screen_gllvm(Y; link = lk), :traits)[1].status == "WARN"  # minority 4 of 10
+    end
+    @test screen_table(screen_gllvm(Y; link = GLLVModels.ProbitLink()), :settings)[1].link == "probit"
+    @test screen_table(screen_gllvm(Y; link = GLLVModels.LogLink()), :traits)[1].status == "NOT_CHECKED"
+end
+
+@testset "screen_gllvm refusals and argument checks" begin
+    Y = Float64[1 0 1 0; 0 1 0 1]
+    for kw in (:separation, :known_groups, :weights, :missing, :formula, :data, :Xcoef_fixed)
+        err = try screen_gllvm(Y; NamedTuple{(kw,)}((nothing,))...); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("`$kw`", err.msg)
+    end
+    @test_throws ArgumentError screen_gllvm(Y; bogus = 1)
+    @test_throws ArgumentError screen_gllvm(Y; trait_names = ["a"])
+    @test_throws ArgumentError screen_gllvm(Y; trait_names = ["a", "a"])
+    @test_throws ArgumentError screen_table(screen_gllvm(Y), :summary)
+    @test_throws ArgumentError screen_table(screen_gllvm(Y), :separation)
+    @test screen_table(screen_gllvm(Y; trait_names = [:u, :v]), :traits)[2].trait == "v"
+    s = screen_gllvm(Y)
+    @test sprint(show, MIME"text/plain"(), s) isa String
+end
+
+@testset "screen parity with gllvmTMB c6a2bce (cell by cell)" begin
+    for case in ("A", "B", "C", "D")
+        @testset "case $case" begin
+            Y, names = _scr_data(case)
+            s = screen_gllvm(Y; trait_names = names)
+            @test _scr_compare(screen_table(s, :traits), case, "traits")
+            @test _scr_compare(screen_table(s, :pairs), case, "pairs")
+            @test _scr_compare(screen_table(s, :recommendations), case, "recommendations";
+                               filter_scope = ("trait", "pair"))
+        end
+    end
+    @testset "case E (non-binomial, NOT_CHECKED)" begin
+        Y, names = _scr_data("A")
+        s = screen_gllvm(Y; family = Poisson(), trait_names = names)
+        @test _scr_compare(screen_table(s, :traits), "E", "traits")
+        @test _scr_compare(screen_table(s, :pairs), "E", "pairs")
+        @test _scr_compare(screen_table(s, :recommendations), "E", "recommendations";
+                           filter_scope = ("trait", "pair"))
+    end
+    # fixtures really exercise the branches (guards against a vacuous parity test)
+    sev(case, tb) = begin
+        Y, nm = _scr_data(case)
+        Set(r.severity for r in screen_table(screen_gllvm(Y; trait_names = nm), tb))
+    end
+    @test issubset(["constant", "strong", "duplicate", "complement"], collect(union(sev("A", :traits), sev("A", :pairs))))
+    @test issubset(["extreme_imbalance", "imbalance", "strong_association", "association"],
+                   collect(union(sev("B", :traits), sev("B", :pairs))))
+    @test "no_overlap" in sev("C", :pairs)
+    @test "invalid" in sev("D", :traits)
+end

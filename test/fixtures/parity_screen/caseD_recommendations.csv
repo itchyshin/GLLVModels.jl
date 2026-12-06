@@ -1,0 +1,5 @@
+"scope","status","action","trait","evidence","model_implication"
+"trait","FAIL","unsupported","bad","invalid binomial values were found","inspect coding, missingness, and latent-response inclusion before fitting"
+"pair","NOT_CHECKED","unsupported","NA / NA","pairwise duplicate screening is implemented for Bernoulli rows only","no pairwise pre-fit action"
+"design","NOT_CHECKED","unsupported",NA,"response-dependency screening is implemented for Bernoulli rows only","no design pre-fit action"
+"response_dependency","NOT_CHECKED","unsupported",NA,"response-dependency screening is implemented for Bernoulli rows only","no response-dependency pre-fit action"
