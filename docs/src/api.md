@@ -270,6 +270,19 @@ coevolution_gamma
 
 ## Structured Covariance Builders
 
+### Known sampling covariance (experimental)
+
+`block_V` builds the block-diagonal sampling matrix gllvmTMB calls `V`.
+`meta_V` and `meta_known_V` are the formula markers. No fitter adds that
+matrix to a marginal covariance yet.
+
+```@docs
+block_V
+meta_V
+meta_known_V
+MetaVTerm
+```
+
 ### Spatial & SPDE Models
 
 ```@docs

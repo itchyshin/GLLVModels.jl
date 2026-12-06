@@ -173,6 +173,16 @@ positive-definiteness when two locations are identical or very close.
 
 See [`spatial_cov`](@ref) and [`relatedness_cov`](@ref) for the full signatures.
 
+## Known sampling covariance (experimental)
+
+[`block_V`](@ref) builds the same block-diagonal sampling matrix as
+gllvmTMB's `block_V`: within a study the block is compound symmetric in
+the sampling standard deviations, and different studies are independent.
+[`meta_V`](@ref) is the marker for that matrix (`meta_known_V` is the
+deprecated alias). gllvmTMB passes the matrix as `known_V` and adds it to
+the Gaussian marginal (`equalto`). This package builds `V` and the marker.
+It does not fit that model.
+
 ---
 
 ## Row-structured representations
