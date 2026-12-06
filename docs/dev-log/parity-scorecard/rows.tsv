@@ -22,8 +22,8 @@ fam_betabinomial	betabinomial	per-trait phi, N=10	fit	betabinomial(), weights=N	
 fam_truncated_poisson	truncated_poisson	zero-truncated	fit	truncated_poisson()	fit_gllvm(Y;family=TruncatedPoisson())	
 fam_truncated_nbinom2	truncated_nbinom2	zero-truncated NB2 per-trait	fit	truncated_nbinom2()	fit_gllvm(Y;family=TruncatedNegBin2(),disp_group=:species)	
 fam_censored_poisson	censored_poisson	right-censored	fit	cbind(y,cens)~..., censored_poisson()	fit_censored_poisson_gllvm(Y;censored=C)	
-fam_delta_gamma	delta_gamma	hurdle Bernoulli x Gamma	fit	delta_gamma()	fit_delta_gamma_gllvm(Y;predictor=:shared,disp_group=:species)	
-fam_delta_lognormal	delta_lognormal	hurdle Bernoulli x lognormal	fit	delta_lognormal()	fit_delta_lognormal_gllvm(Y;predictor=:shared,disp_group=:species)	
+fam_delta_gamma	delta_gamma	hurdle Bernoulli x Gamma	fit	delta_gamma()	fit_delta_gamma_gllvm(Y;predictor=:shared,disp_group=:species)	parameter count not compared: R logLik df = 15, Julia dof = 20 (Julia counts the 5 zero-part intercepts betaz; R's fixed vector is b_fix, log_phi, theta) although logLik agrees; CARD-3PM Q-E4 (6 Dec PM)
+fam_delta_lognormal	delta_lognormal	hurdle Bernoulli x lognormal	fit	delta_lognormal()	fit_delta_lognormal_gllvm(Y;predictor=:shared,disp_group=:species)	parameter count not compared: R logLik df = 15, Julia dof = 20 (Julia counts the 5 zero-part intercepts betaz; R's fixed vector is b_fix, log_phi, theta) although logLik agrees; CARD-3PM Q-E4 (6 Dec PM)
 fam_delta_beta	delta_beta	hurdle Bernoulli x Beta	fit	delta_beta()	fit_beta_hurdle_gllvm(Y)	R refuses delta_beta in this version if error shown
 fam_zi_poisson	zi_poisson	zero-inflated Poisson	fit	zi_poisson()	fit_zip_gllvm(Y)	count-intercept SEs compared: Julia confint terms betac[j] mapped to se.b.t<j> (6 Dec PM)
 fam_zi_nbinom2	zi_nbinom2	zero-inflated NB2	fit	zi_nbinom2()	fit_zi_gllvm(Y;family=zi_nbinom2())	

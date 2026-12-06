@@ -47,6 +47,7 @@ function std_out(f, Y; N = nothing, se = true, xnames = String[], sigma = true, 
         end
     end
     o["conv"] = f.converged ? 1.0 : 0.0
+    try o["npar"] = Float64(dof(f)) catch e; o["#txt.npar_err"] = first(sprint(showerror, e), 100) end   # kept only for NPAR_ROWS
     o
 end
 function fitrow(id; fam, K = 1, N = nothing, disp = nothing, rule = "Laplace", kw = (;), se = true)
@@ -944,7 +945,7 @@ JROW["ext_tmbprofile_wrapper"] = function (DATADIR)
 end
 
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
-const NPAR_ROWS = Set(["fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
+const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
 for nm in collect(keys(JROW))
     nm in NPAR_ROWS && continue
     let g = JROW[nm]; JROW[nm] = DATADIR -> (o = g(DATADIR); o isa AbstractDict && delete!(o, "npar"); o); end
