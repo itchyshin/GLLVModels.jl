@@ -77,3 +77,14 @@ The row was NOT_RUN as "covered by str_repeatability_twolevel". It now has its o
 - On a two-level fit the unit ICC and the repeatability coincide on both sides (R adds its boundary sigma_eps^2, about 7e-7, to v_W; not visible at this precision).
 - Rescore on Totoro (6dc7053 outputs plus this row): PASS 82 -> 83, NOT_RUN 6 -> 5; no other row changed status or value.
 - No tolerance, skip, default or package code changed.
+
+## 6 Dec (gllvm-day-1206): numeric drivers for four jonly_* rows (MISSING_IN_R -> PASS)
+
+These rows were static "Julia-only exported feature" entries. The gllvmTMB draft PRs #2069 to #2072 (tests only, no R code) show that gllvmTMB c6a2bce, the pinned build, already fits the same models. The rows now run in both languages on the scorecard fixtures. No gllvmTMB code is involved, and the drivers do not depend on those PRs.
+
+- jonly_va: R `gllvmTMBcontrol(integration = "va")` vs `fit_poisson_gllvm_va(Y; K = 1)` on `pois`. The ELBO is compared under rule `VA-ELBO` on both sides (R `-score$negative_elbo_gh`), together with Lambda Lambda'. PASS, max rel diff 1.5e-6; ELBO -1537.630979 on both sides. Only the Poisson VA fitter is covered; the Binomial, NB, Gamma, Beta and Exponential VA fitters are not.
+- jonly_fourthcorner: `0 + trait + x1:tr1 + x2:tr1 + latent(d = 1)` with a fixed species trait tr1 = (-1, -0.5, 0, 0.5, 1) vs `fit_fourthcorner_gllvm(Y; Xenv = [x1 x2], TR, K = 1)` on `pois_x`. Compares logLik, intercepts, both C coefficients and Lambda Lambda'. PASS, max rel diff 4.5e-5; logLik -1540.522634.
+- jonly_rrr_constrained: `latent(d = 1, unique = FALSE, lv = ~ x1)` vs `fit_constrained_gllvm(Y; X = x1, K = 1)` (logLik, per-trait x1 effects Lambda B', Lambda Lambda'). Full-rank RRR (K = q = 1) is compared against the per-trait Poisson GLM `0 + trait + trait:x1` (m.rrr_ll, intercepts, slopes). PASS, max rel diff 8.5e-6; logLik -1532.869046. Rank-deficient RRR (K < q) has no R twin and is not compared.
+- jonly_em_fa_ppca: `em_fa(Yc, 1)` vs Gaussian `latent(d = 1, unique = TRUE)` (logLik, Lambda Lambda', psi = diag(total) - diag(shared)). `ppca_init(Yc, 1)` vs `latent(d = 1, unique = FALSE)` (m.ppca_ll, Lambda Lambda', sigma_eps). Julia centres the traits; R's ML intercepts are the trait means, so the log-likelihoods are comparable. PASS, max rel diff 7.2e-6; logLik -854.879697.
+
+Rescore on Totoro (the 36e2f4b outputs plus these four rows, all re-run): PASS 83 -> 87 of 136 (64.0%), MISSING_IN_R 16 -> 12. No other row changed status or value. No tolerance, skip, default or package code changed. Not converted: jonly_hurdle (the two-part mapping in gllvmTMB #2068 awaits its own decision), jonly_quadratic (KNOWN_GAP rec in the codex lane), jonly_row_effects (codex holds it as new R code, #2060), and compoisson, ordered_beta, cv, gp1, felsenstein and relaxed_clock (no R twin; codex triage).

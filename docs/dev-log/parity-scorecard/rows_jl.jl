@@ -663,3 +663,44 @@ JROW["ext_gllvm_julia_bridge"] = function (DATADIR)
     f = fit_gllvm(Y; family = Poisson(), K = 1)
     o = std_out(f, Y; se = false); o[".rule"] = "Laplace"; o
 end
+
+## numeric drivers (6 Dec, gllvm-day-1206): Julia-only fitters whose R twin already exists in gllvmTMB c6a2bce (see rows_r.R).
+Skeys!(o, S; pre = "S") = (for i in 1:size(S, 1), j in i:size(S, 2); o["$pre.$i.$j"] = S[i, j]; end; o)
+JROW["jonly_va"] = function (DATADIR)
+    Y = round.(Int, Ymat(rdata(DATADIR, "pois")))
+    f = fit_poisson_gllvm_va(Y; K = 1)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0, ".rule" => "VA-ELBO")
+    Skeys!(o, f.Λ * f.Λ')
+end
+JROW["jonly_fourthcorner"] = function (DATADIR)
+    W = rdata(DATADIR, "pois_x"); Y = round.(Int, Ymat(W))
+    Xenv = hcat(W["x1"], W["x2"]); TR = reshape([-1.0, -0.5, 0.0, 0.5, 1.0], 5, 1)
+    g = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = Xenv, TR = TR, K = 1)
+    C = vec(g.C)
+    o = Dict{String, Any}("ll" => g.loglik, "g.x1_tr1" => C[1], "g.x2_tr1" => C[2], "conv" => g.converged ? 1.0 : 0.0, ".rule" => "Laplace")
+    for (j, v) in enumerate(vec(g.β)); o["b.t$j"] = v; end
+    Skeys!(o, g.Λ * g.Λ')
+end
+JROW["jonly_rrr_constrained"] = function (DATADIR)
+    W = rdata(DATADIR, "pois_x"); Y = round.(Int, Ymat(W)); X = reshape(W["x1"], :, 1)
+    c = fit_constrained_gllvm(Y; family = Poisson(), X = X, K = 1)
+    o = Dict{String, Any}("ll" => c.loglik, ".rule" => "Laplace")
+    for (j, v) in enumerate(vec(c.Λ * c.B')); o["g.lvx1.t$j"] = v; end
+    Skeys!(o, c.Λ * c.Λ')
+    r = fit_rrr_gllvm(Y; family = Poisson(), X = X, K = 1)
+    o["m.rrr_ll"] = r.loglik
+    for (j, v) in enumerate(vec(r.β)); o["m.rrr_b.t$j"] = v; end
+    for (j, v) in enumerate(vec(r.Λ * r.B')); o["m.rrr_slope.t$j"] = v; end
+    o["conv"] = (c.converged && r.converged) ? 1.0 : 0.0
+    o
+end
+JROW["jonly_em_fa_ppca"] = function (DATADIR)
+    Y = Ymat(rdata(DATADIR, "gauss")); Yc = Y .- sum(Y; dims = 2) ./ size(Y, 2); p, n = size(Yc)
+    mvn_ll(S) = (C = cholesky(Symmetric(S)); -0.5 * (n * p * log(2π) + n * logdet(C) + sum(abs2, C.L \ Yc)))
+    Λ, ψ, _, _, conv = em_fa(Yc, 1; tol = 1e-10, max_iter = 20000)
+    o = Dict{String, Any}("ll" => mvn_ll(Λ * Λ' + Diagonal(ψ)), ".rule" => "exact", "conv" => conv ? 1.0 : 0.0)
+    Skeys!(o, Λ * Λ'); for (j, v) in enumerate(ψ); o["d.psi.$j"] = v; end
+    Λp, σ = ppca_init(Yc, 1)
+    o["m.ppca_ll"] = mvn_ll(Λp * Λp' + σ^2 * I); Skeys!(o, Λp * Λp'; pre = "m.ppca_S"); o["d.ppca_sigma"] = σ
+    o
+end

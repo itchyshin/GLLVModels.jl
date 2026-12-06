@@ -217,7 +217,20 @@ jo = [
  ("jonly_em_fa_ppca","EM factor analysis / PPCA init","em_fa, ppca_init"),
  ("jonly_aghq","adaptive Gauss-Hermite integration (aghq=)","fit_gllvm(...;aghq=)"),
 ]
-for rid, ft, jc in jo: add(rid, "-", ft, "static_missing_r", "(none)", jc, "Julia-only exported feature")
+# jonly rows whose R twin already exists in gllvmTMB c6a2bce (6 Dec, gllvm-day-1206; mappings per gllvmTMB draft PRs #2069-#2072)
+JO_NUM = {
+ "jonly_va": ("gllvmTMB(...,family=poisson(),control=gllvmTMBcontrol(integration='va'))", "fit_poisson_gllvm_va(Y;K=1)",
+   "numeric (Poisson VA only): R integration='va' vs Julia fit_poisson_gllvm_va(K=1) on pois; compares the ELBO (R -score$negative_elbo_gh; rule VA-ELBO on both sides) and Lambda Lambda' (rotation free). The Binomial/NB/Gamma/Beta/Exponential VA fitters are not compared"),
+ "jonly_fourthcorner": ("~0+trait+x1:tr1+x2:tr1+latent(d=1)", "fit_fourthcorner_gllvm(Y;family=Poisson(),Xenv=[x1 x2],TR,K=1)",
+   "numeric: fourth corner as per-trait intercepts + x1:tr1 + x2:tr1 (fixed species trait tr1 = -1,-0.5,0,0.5,1) + latent(d=1) on pois_x; compares logLik, intercepts, the two C coefficients and Lambda Lambda'"),
+ "jonly_rrr_constrained": ("latent(0+trait|site,d=1,unique=FALSE,lv=~x1); ~0+trait+trait:x1", "fit_constrained_gllvm(Y;X=x1,K=1); fit_rrr_gllvm(Y;X=x1,K=1)",
+   "numeric: constrained ordination latent(d=1, lv=~x1) vs fit_constrained_gllvm (logLik, per-trait x1 effects Lambda B', Lambda Lambda') and full-rank RRR (K=q=1) vs the per-trait Poisson GLM 0+trait+trait:x1 (m.rrr_ll, intercepts, slopes) on pois_x. Rank-deficient RRR (K<q) has no R twin and is not compared"),
+ "jonly_em_fa_ppca": ("latent(0+trait|site,d=1,unique=TRUE/FALSE), gaussian()", "em_fa(Yc,1); ppca_init(Yc,1)",
+   "numeric: em_fa(Yc,1) vs Gaussian latent(d=1, unique=TRUE) (logLik, Lambda Lambda', unique variances psi = diag(total)-diag(shared)) and ppca_init(Yc,1) vs latent(d=1, unique=FALSE) (m.ppca_ll, Lambda Lambda', sigma_eps) on gauss. Julia centres the traits; R's ML intercepts are the trait means, so log-likelihoods are comparable. R keeps a small fixed residual floor that the centred FA model lacks (see gllvmTMB #2072)"),
+}
+for rid, ft, jc in jo:
+    if rid in JO_NUM: rc_, jc_, nt = JO_NUM[rid]; add(rid, "-", ft, "fit", rc_, jc_, nt)
+    else: add(rid, "-", ft, "static_missing_r", "(none)", jc, "Julia-only exported feature")
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")

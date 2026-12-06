@@ -540,3 +540,57 @@ ROW[["ext_gllvm_julia_bridge"]] <- function(DATADIR) {
   for (i in seq_len(nrow(S))) for (j in i:ncol(S)) o[[sprintf("S.%d.%d", i, j)]] <- S[i, j]
   o$conv <- as.numeric(isTRUE(res$converged)); o$.rule <- "Laplace"; o
 }
+
+## numeric drivers (6 Dec, gllvm-day-1206): jonly_* rows whose R twin already exists in gllvmTMB c6a2bce.
+## Mappings follow the gllvmTMB draft PRs #2069 (VA), #2070 (fourth corner), #2071 (constrained/RRR), #2072 (EM FA/PPCA);
+## no gllvmTMB code is involved. Lambda Lambda' (S.i.j) is compared, never the loadings themselves.
+S_keys <- function(S, o = list(), pre = "S") { for (i in seq_len(nrow(S))) for (j in i:ncol(S)) o[[sprintf("%s.%d.%d", pre, i, j)]] <- S[i, j]; o }
+ROW[["jonly_va"]] <- function(DATADIR) {
+  # Poisson K=1 by variational approximation; Julia loglik is the ELBO, R reports it as -score$negative_elbo_gh
+  df <- longify(rd(DATADIR, "pois"))
+  fit <- suppressMessages(gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE), data = df,
+                                   unit = "site", trait = "trait", family = poisson(), control = gllvmTMBcontrol(integration = "va")))
+  o <- list(ll = -fit[["score"]][["negative_elbo_gh"]])
+  o <- S_keys(tcrossprod(as.matrix(getLoadings(fit))), o)
+  o$conv <- as.numeric(fit$diagnostics$convergence == 0); o$.rule <- "VA-ELBO"; o
+}
+ROW[["jonly_fourthcorner"]] <- function(DATADIR) {
+  # fourth corner = per-trait intercepts + x1:tr1 + x2:tr1 with a fixed species trait tr1, latent d=1
+  df <- longify(rd(DATADIR, "pois_x")); tr1 <- c(t1 = -1, t2 = -0.5, t3 = 0, t4 = 0.5, t5 = 1); df$tr1 <- tr1[as.character(df$trait)]
+  fit <- suppressMessages(gllvmTMB(value ~ 0 + trait + x1:tr1 + x2:tr1 + latent(0 + trait | site, d = 1, unique = FALSE), data = df,
+                                   unit = "site", trait = "trait", family = poisson(), control = gllvmTMBcontrol(n_init = 1L)))
+  cf <- coef(fit); names(cf) <- sub("^tr1:(x[12])$", "\\1:tr1", names(cf))
+  o <- list(ll = as.numeric(logLik(fit)), g.x1_tr1 = unname(cf["x1:tr1"]), g.x2_tr1 = unname(cf["x2:tr1"]))
+  for (j in 1:5) o[[sprintf("b.t%d", j)]] <- unname(cf[paste0("traitt", j)])
+  o <- S_keys(extract_Sigma(fit, level = "unit", part = "shared")$Sigma, o)
+  o$conv <- as.numeric(fit$opt$convergence == 0); o$.rule <- "Laplace"; o
+}
+ROW[["jonly_rrr_constrained"]] <- function(DATADIR) {
+  # constrained ordination: latent(d=1, lv = ~ x1) (main ll); full-rank RRR (K = q = 1) = per-trait Poisson GLM 0 + trait + trait:x1 (m.rrr_*)
+  df <- longify(rd(DATADIR, "pois_x"))
+  fit <- suppressMessages(gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE, lv = ~ x1), data = df,
+                                   unit = "site", trait = "trait", family = poisson(), control = gllvmTMBcontrol(n_init = 1L)))
+  ef <- suppressMessages(extract_lv_effects(fit, type = "trait_effect")); ef <- ef[order(as.character(ef$trait)), , drop = FALSE]
+  o <- list(ll = as.numeric(logLik(fit)))
+  for (j in 1:5) o[[sprintf("g.lvx1.t%d", j)]] <- ef$estimate[j]
+  o <- S_keys(extract_Sigma(fit, level = "unit", part = "shared")$Sigma, o)
+  g <- suppressMessages(gllvmTMB(value ~ 0 + trait + trait:x1, data = df, unit = "site", trait = "trait", family = poisson()))
+  cf <- coef(g); o$m.rrr_ll <- as.numeric(logLik(g))
+  for (j in 1:5) { o[[sprintf("m.rrr_b.t%d", j)]] <- unname(cf[paste0("traitt", j)]); o[[sprintf("m.rrr_slope.t%d", j)]] <- unname(cf[paste0("traitt", j, ":x1")]) }
+  o$conv <- as.numeric(fit$opt$convergence == 0 && g$opt$convergence == 0); o$.rule <- "Laplace"; o
+}
+ROW[["jonly_em_fa_ppca"]] <- function(DATADIR) {
+  # Gaussian K=1: em_fa = latent(unique = TRUE) (main ll, S, psi); ppca_init = latent(unique = FALSE) (m.ppca_*, d.ppca_sigma).
+  # Julia fits centred data; R's ML intercepts are the trait means, so the log-likelihoods are comparable.
+  df <- longify(rd(DATADIR, "gauss"))
+  fa <- suppressMessages(gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = TRUE), data = df,
+                                  unit = "site", trait = "trait", family = gaussian()))
+  Ssh <- extract_Sigma(fa, level = "unit", part = "shared")$Sigma; Sto <- extract_Sigma(fa, level = "unit", part = "total")$Sigma
+  o <- S_keys(Ssh, list(ll = as.numeric(logLik(fa)))); ps <- diag(Sto) - diag(Ssh)
+  for (j in seq_along(ps)) o[[sprintf("d.psi.%d", j)]] <- unname(ps[j])
+  pp <- suppressMessages(gllvmTMB(value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE), data = df,
+                                  unit = "site", trait = "trait", family = gaussian()))
+  o$m.ppca_ll <- as.numeric(logLik(pp)); o <- S_keys(extract_Sigma(pp, level = "unit", part = "shared")$Sigma, o, "m.ppca_S")
+  o$d.ppca_sigma <- as.numeric(pp$report$sigma_eps)
+  o$conv <- as.numeric(fa$opt$convergence == 0 && pp$opt$convergence == 0); o$.rule <- "exact"; o
+}
