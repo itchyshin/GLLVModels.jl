@@ -116,3 +116,89 @@ end
     end
     @test occursin("positive-definite", err)
 end
+
+const _FIT_FIXTURE = joinpath(@__DIR__, "..", "fixtures", "parity_miss_meta_V", "known_v_fit_fixture.toml")
+
+function _vec64(xs)
+    return Float64[Float64(x) for x in xs]
+end
+
+function _fit_known_v_case(case)
+    n = Int(case["n"])
+    q = Int(case["q"])
+    y = _vec64(case["y"])
+    X = reshape(_vec64(case["X"]), n, q)
+    V = reshape(_vec64(case["V"]), n, n)
+    marker = case["marker"] == "meta_known_V" ? meta_known_V(V) : meta_V(V)
+    fit = GLLVModels._fit_gaussian_known_v(y, X, V, marker)
+    return fit, y, X, V
+end
+
+function _quantity_gap(got, expected)
+    d = abs(got - expected)
+    scale = max(abs(got), abs(expected))
+    rel = scale == 0 ? 0.0 : d / scale
+    return d, rel
+end
+
+@testset "miss_meta_V known-V Gaussian fit vs gllvmTMB" begin
+    data = TOML.parsefile(_FIT_FIXTURE)
+    @test data["comparator"] == "abs(a-b) <= 1e-6 + 1e-4*max(abs(a), abs(b))"
+    @test data["ridge"] == 1e-8
+    @test data["estimator"] == "ml"
+    @test data["integration"] == "laplace"
+    worst_abs = 0.0
+    worst_rel = 0.0
+    worst_what = ""
+    for case in data["case"]
+        fit, y, X, V = _fit_known_v_case(case)
+        @test fit.converged
+        @test fit.marker_type == "exact"
+        @test case["pdHess"] == true
+        beta = _vec64(case["beta"])
+        se_beta = _vec64(case["se_beta"])
+        @test length(fit.beta) == length(beta)
+        quantities = Tuple{String,Float64,Float64}[]
+        for j in eachindex(beta)
+            push!(quantities, ("$(case["id"]) beta[$j]", fit.beta[j], beta[j]))
+            push!(quantities, ("$(case["id"]) se_beta[$j]", fit.se_beta[j], se_beta[j]))
+        end
+        push!(quantities, ("$(case["id"]) sigma2", fit.sigma2, Float64(case["sigma2"])))
+        push!(quantities, ("$(case["id"]) se_log_sigma", fit.se_log_sigma, Float64(case["se_log_sigma"])))
+        push!(quantities, ("$(case["id"]) se_sigma2", fit.se_sigma2, Float64(case["se_sigma2"])))
+        push!(quantities, ("$(case["id"]) loglik", fit.loglik, Float64(case["loglik"])))
+        for (label, got, expected) in quantities
+            d, rel = _quantity_gap(got, expected)
+            if d > worst_abs
+                worst_abs = d
+                worst_rel = rel
+                worst_what = label
+            end
+            @test _scorecard_close(got, expected)
+        end
+        # Both markers select the same marginal on identical data.
+        other = case["marker"] == "meta_known_V" ? meta_V(V) : meta_known_V(V)
+        again = GLLVModels._fit_gaussian_known_v(y, X, V, other)
+        @test again.beta == fit.beta
+        @test again.sigma2 == fit.sigma2
+        @test again.loglik == fit.loglik
+    end
+    @info "miss_meta_V known-V fit" worst = worst_what max_abs = worst_abs max_rel = worst_rel
+end
+
+@testset "miss_meta_V known-V fit refusals" begin
+    y = [0.2, -0.1, 0.4]
+    X = [1.0 0.0; 1.0 0.0; 0.0 1.0]
+    V = Matrix{Float64}(I, 3, 3)
+    marker = meta_V(V)
+    @test_throws ArgumentError GLLVModels._fit_gaussian_known_v(y, X, V[1:2, 1:2], marker)
+    @test_throws ArgumentError GLLVModels._fit_gaussian_known_v([0.2, -0.1], X, V, marker)
+    @test_throws ArgumentError GLLVModels._fit_gaussian_known_v([0.2, NaN, 0.4], X, V, marker)
+    bad = copy(V)
+    bad[1, 2] = 0.5
+    @test_throws ArgumentError GLLVModels._fit_gaussian_known_v(y, X, bad, marker)
+    singular = [1.0 0.0; 1.0 0.0]
+    @test_throws ArgumentError GLLVModels._fit_gaussian_known_v(y[1:2], singular, Matrix{Float64}(I, 2, 2), meta_V(V))
+    indefinite = [-1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+    @test_throws ArgumentError GLLVModels._fit_gaussian_known_v(y, X, indefinite, marker)
+end

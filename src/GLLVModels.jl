@@ -46,6 +46,7 @@ include("missing_predictor_fiml.jl")     # fit_gaussian_mi_fiml: closed-form FIM
 include("missing_predictor_phylo.jl")    # fit_gaussian_mi_phylo: phylo missing-predictor FIML (mi() axis, Phase 3)
 include("structured_cov.jl")             # spatial_cov, relatedness_cov builders
 include("meta_v.jl")                     # block_V / meta_V known sampling covariance (experimental)
+include("meta_v_fit.jl")                 # internal Gaussian ML for sigma^2 I + known V (not exported)
 include("cross_kernel.jl")               # make_cross_kernel: cross-lineage coevolution kernel K* (PGLLVM two-lineage, C0)
 include("extract_gamma.jl")              # extract_Gamma: cross-lineage coevolution estimand Γ = Λ_phy Λ_phyᵀ block
 include("coevolution_kronecker.jl")      # fit_coevolution_gaussian: faithful matrix-normal coevolution (Kronecker), recovers Γ

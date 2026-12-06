@@ -273,8 +273,9 @@ coevolution_gamma
 ### Known sampling covariance (experimental)
 
 `block_V` builds the block-diagonal sampling matrix gllvmTMB calls `V`.
-`meta_V` and `meta_known_V` are the formula markers. No fitter adds that
-matrix to a marginal covariance yet.
+`meta_V` and `meta_known_V` are the formula markers. The Gaussian marginal
+`σ² I + V` (with gllvmTMB's `1e-8` diagonal ridge) is fit internally and
+is not exported. `@formula` does not desugar `meta_V`.
 
 ```@docs
 block_V
