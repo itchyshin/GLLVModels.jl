@@ -702,6 +702,17 @@ fs = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Poisson(), K = 1)
 fs.κ, fs.τ                                       # fitted Matérn range / precision params
 ```
 
+`spatial_latent` is the R `spatial_latent(0 + trait | coords, d = K)` name for that
+fit. It calls `fit_spde_latent_gllvm` with `K = d`. Pass the mesh as `nodes`
+and `tris` (the same arguments as the fitter). `unique = true` and `rho != 1`
+are refused in this slice. The rank is `d`, matching R; do not pass `K`.
+A quoted term is accepted as the first argument:
+
+```julia
+fit = spatial_latent(:(spatial_latent(0 + trait | coords, d = 1)),
+                     Y, nodes, tris, locs; family = Normal())
+```
+
 The headline capability is **kriging** to new, unobserved locations:
 `predict_spatial` finds the field mode from the training data, then interpolates
 the fitted Matérn field to `new_locs`:

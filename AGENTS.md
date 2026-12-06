@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **miss_spatial first slice (2026-12-06, draft).** `spatial_latent` is an experimental wrapper around `fit_spde_latent_gllvm` for R's `spatial_latent(0 + trait | coords, d = K)`. A Gaussian shared-mesh pin meets the scorecard comparator after the `Λ/τ` sign alignment. `spatial_indep`, `spatial_dep`, `spatial_scalar`, `unique = true`, and `rho != 1` stay out. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-spatial.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
