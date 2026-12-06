@@ -346,3 +346,98 @@ end
     @test_throws ArgumentError suggest_lambda_constraint(
         fit; convention = :profile_retention, level = :unit_obs, y = Y)
 end
+
+# Repeated-measures Gaussian, unique = TRUE at both tiers. The response CSV
+# is traits × observations. gllvmTMB auto-suppresses sigma_eps; the tier
+# total is ΛΛ' + diag(sd^2). Two quantities are recorded and not asserted:
+# the unit-level standardized SE and salience of trait 2 (both engines put
+# them on a boundary row whose loading carries essentially all of that
+# trait's variance; R's SE is 2.7e-4 and Julia's is 4.6e-7), and the
+# within-unit raw loadings, varimax rho, and Wald SEs. At d = 2 and p = 4
+# the loading-plus-unique parameter count exceeds the unstructured
+# covariance, so those pieces trade off while Σ and the log-likelihood stay
+# inside the comparator. Profile cells where the two PD checks disagree are
+# not asserted either; the cells both engines completed are.
+@testset "two-level unique=TRUE retention vs gllvmTMB" begin
+    fx = _cl_json(joinpath(_CL_DIR, "confirmatory_lambda_retention_extend_1649.json"))
+    @test fx["provenance"]["gllvmtmb_commit"] == "79f276a56ed3c2c48fadc38c96e6e0feb514a668"
+    Y = readdlm(joinpath(_CL_DIR, "confirmatory_lambda_retention_extend_1649_Y.csv"), ',', Float64)
+    individual = vec(readdlm(
+        joinpath(_CL_DIR, "confirmatory_lambda_retention_extend_1649_individual.csv"), ',', Int))
+    fit = fit_twolevel_gaussian(Y, individual; K_B = 1, K_W = 2)
+    @test fit.converged
+    @test _cl_slack(fit.loglik, Float64(fx["loglik"])) <= 0
+
+    function tier_sigma(block, sd_key)
+        L = _cl_matrix(block["lambda"])
+        sd = Float64.(fx[sd_key])
+        return L * L' + Diagonal(sd .^ 2)
+    end
+    @test _cl_maxslack(fit.Σ_B, tier_sigma(fx["unit"], "sd_B")) <= 0
+    @test _cl_maxslack(fit.Σ_W, tier_sigma(fx["unit_obs"], "sd_W")) <= 0
+
+    rLB = _cl_matrix(fx["unit"]["lambda"])
+    LB = copy(fit.Λ_B)
+    dot(LB, rLB) < 0 && (LB .*= -1)
+    @test _cl_maxslack(LB, rLB) <= 0
+
+    scaffolds = suggest_lambda_constraints(fit)
+    @test [row.method for row in scaffolds.summary] ==
+          ["lower_triangular", "pin_top_one", "none"]
+
+    vu = suggest_lambda_constraint(fit; level = :unit, convention = :varimax_threshold)
+    @test vu.note == fx["unit"]["varimax_threshold"]["note"]
+    @test vu.n_pins == 0 && all(isnan, vu.constraint)
+
+    wu = suggest_lambda_constraint(fit; level = :unit, convention = :wald_retention,
+                                   y = Y, individual = individual)
+    @test wu.note == fx["unit"]["wald_retention"]["note"]
+    @test wu.n_pins == 0 && all(isnan, wu.constraint)
+    nu = GLLVModels._slc_twolevel_wald(fit, Y, individual, 0.30, :unit)
+    rrho = _cl_matrix(fx["unit"]["wald_rho"])
+    rho = copy(nu.rho)
+    dot(rho, rrho) < 0 && (rho .*= -1)
+    @test _cl_maxslack(rho, rrho) <= 0
+    # Trait 2 is the boundary row described above.
+    keep = [1, 3, 4]
+    @test _cl_maxslack(nu.se[keep], _cl_matrix(fx["unit"]["wald_se"])[keep]) <= 0
+    @test _cl_maxslack(nu.prob[keep], _cl_matrix(fx["unit"]["salience"])[keep]) <= 0
+
+    pu = suggest_lambda_constraint(fit; level = :unit, convention = :profile_retention,
+                                   y = Y, individual = individual)
+    @test pu.note == fx["unit"]["profile_retention"]["note"]
+    @test pu.n_pins == 0
+    lru = GLLVModels._slc_twolevel_profile(fit, Y, individual, 0.90, :unit)
+    rLRu = _cl_matrix(fx["unit"]["profile_lr"])
+    @test all(isnan(lru.LR[i]) == isnan(rLRu[i]) for i in 1:4)
+    finite_u = findall(isfinite, rLRu)
+    @test _cl_maxslack(lru.LR[finite_u], rLRu[finite_u]) <= 0
+
+    vw = suggest_lambda_constraint(fit; level = :unit_obs, convention = :varimax_threshold,
+                                   threshold = 0.30)
+    Rw = fx["unit_obs"]["varimax_threshold"]
+    @test vw.note == Rw["note"]
+    @test vw.n_pins == Rw["n_pins"]
+    RM = _cl_matrix(Rw["constraint"])
+    @test all(_cl_same_pin(vw.constraint[i, k], RM[i, k]) for i in 1:4, k in 1:2)
+
+    # Both engines completed these within-unit profile cells. (1,1) and (3,1)
+    # are finite in R and skipped here; (4,2) is the other way round.
+    lrw = GLLVModels._slc_twolevel_profile(fit, Y, individual, 0.90, :unit_obs)
+    rLRw = _cl_matrix(fx["unit_obs"]["profile_lr"])
+    overlap = CartesianIndex.([(2, 1), (2, 2), (3, 2), (4, 1)])
+    @test all(isfinite(lrw.LR[ij]) && isfinite(rLRw[ij]) for ij in overlap)
+    @test _cl_maxslack(lrw.LR[overlap], rLRw[overlap]) <= 0
+    pw = suggest_lambda_constraint(fit; level = :unit_obs, convention = :profile_retention,
+                                   y = Y, individual = individual)
+    @test pw.n_pins == 0
+
+    pinned = fit_twolevel_gaussian(Y, individual; K_B = 1, K_W = 2,
+                                   lambda_constraint_W = vw.constraint)
+    @test pinned.converged
+    @test _cl_slack(pinned.loglik, Float64(fx["pinned_loglik"])) <= 0
+    for i in 1:4, k in 1:2
+        vw.constraint[i, k] == 0.0 || continue
+        @test abs(pinned.Λ_W[i, k]) <= 1e-8
+    end
+end

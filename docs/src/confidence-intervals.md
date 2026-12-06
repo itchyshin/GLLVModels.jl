@@ -238,10 +238,17 @@ free cells are `NaN`). The default applies no `+1` anchor. `anchors = nothing`
 auto-picks a lower-triangle `+1` the way gllvmTMB's `anchors = NULL` does.
 [`suggest_lambda_constraint`](@ref) and
 [`suggest_lambda_constraints`](@ref) build the identification scaffolds
-`:lower_triangular`, `:pin_top_one`, and `:none`. On an ordinary Gaussian
-fit, the same functions also build `:varimax_threshold`, `:wald_retention`,
-and `:profile_retention` (pass `y` for the Wald and profile conventions).
-The comparison helper's default `methods` stay the three scaffolds.
+`:lower_triangular`, `:pin_top_one`, and `:none`. On a Gaussian
+[`GllvmFit`](@ref) and on a repeated-measures [`TwoLevelFit`](@ref), the
+same functions also build `:varimax_threshold`, `:wald_retention`, and
+`:profile_retention`. Pass `y` for the Wald and profile conventions, and
+`individual` as well for a two-level fit. `level = :unit_obs` reads the
+within-unit loadings. Standardisation uses
+`sqrt(diag(Σ_total))` at that level, with the unique diagonal included when
+the tier has one, and without the Gaussian observation residual. A
+within-unit matrix is fitted with
+`fit_twolevel_gaussian(...; lambda_constraint_W = M)`. The comparison
+helper's default `methods` stay the three scaffolds.
 
 ```julia
 M = confirmatory_lambda(species, group, 2; loads_on = (A = 1, B = 2))
