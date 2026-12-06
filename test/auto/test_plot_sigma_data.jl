@@ -246,4 +246,20 @@ const _corr_tbl = [(tier = t, trait_i = a, trait_j = b, correlation = c, lower =
         @test length(plot_Sigma_heatmap(fit).data) == 16   # R default: all entries with diagonal
         @test all(r -> r.diagonal ? r.estimate ≈ 1 : true, plot_Sigma_heatmap(fit).data)
     end
+
+    @testset "TwoLevelFit input equals the extractors" begin
+        Random.seed!(5)
+        ind = repeat(1:30, inner = 4)
+        zb = randn(30)[ind]; zw = randn(120)
+        Y = [1.0, 0.7, -0.5, 0.4] .* zb' .+ [0.3, -0.6, 0.5, 0.8] .* zw' .+ 0.4 .* randn(4, 120)
+        tf = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)
+        for (lv, corr) in ((:unit, correlation_B(tf)), (:unit_obs, correlation_W(tf)))
+            c = plot_correlations(tf; tier = lv).data
+            @test length(c) == 6 && all(r -> r.tier == String(lv), c)
+            @test all(r -> r.correlation == corr[parse(Int, r.trait_i[end]), parse(Int, r.trait_j[end])], c)
+            S = extract_Sigma(tf; level = lv).Sigma
+            t = plot_Sigma_table(tf; level = lv, entries = :unique, include_diagonal = true).data
+            @test length(t) == 10 && all(r -> r.estimate == S[r.i, r.j], t)
+        end
+    end
 end
