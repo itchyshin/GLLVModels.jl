@@ -1,0 +1,16 @@
+PROVENANCE
+tool: Rscript generate.R
+R: R version 4.3.3 (2024-02-29)
+gllvmTMB: 0.9.1
+TMB: 1.9.25
+gllvmTMB git: 79f276a56ed3c2c48fadc38c96e6e0feb514a668 (main)
+seeds: 1206 (kernel/animal/phylo), 7 (two-level)
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TMB::openmp(1)
+data: simulated in this script; no gllvmTMB source copied
+kernel_indep conv: 0
+kernel_scalar conv: 0
+kernel_dep conv: 0
+animal_dep conv: 0
+phylo_scalar conv: 0
+twolevel conv: 0
+generated_utc: 2026-12-06 19:56:17 UTC
