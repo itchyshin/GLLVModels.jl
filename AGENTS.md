@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **column_coef IID slice (2026-12-06, draft).** `column_coef` and `fit_gaussian_column_coef` fit the Gaussian IID response-column coefficient model. Estimate, Std.Err, Sigma, sigma_eps, and logLik are pinned to gllvmTMB 0.9.1 (`1763c294`) on one deterministic design. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are not routed onto the existing dependence fitters. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-column-coef.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
