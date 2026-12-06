@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 ## PROVENANCE: gllvmTMB ridge_path oracle for scorecard row miss_ridge_path (refs #1649).
-## Generate: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript test/fixtures/gen_ridge_path_miss_ridge_path_p1.R
+## Generate: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript test/fixtures/gen_ridge_path_miss_ridge_path.R
 ## Requires gllvmTMB from itchyshin/gllvmTMB @ main (same commit recorded in output JSON).
 
 .libPaths(c(Sys.getenv("R_LIBS_USER", "~/R/library"), .libPaths()))
@@ -35,7 +35,7 @@ path <- ridge_path(
 out <- as.data.frame(path)
 out$fit_error <- as.character(out$fit_error)
 meta <- list(
-  provenance = "test/fixtures/gen_ridge_path_miss_ridge_path_p1.R",
+  provenance = "test/fixtures/gen_ridge_path_miss_ridge_path.R",
   seed = 42L,
   p = p,
   n = n,

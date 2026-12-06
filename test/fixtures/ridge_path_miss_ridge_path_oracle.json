@@ -1,6 +1,6 @@
 {
   "meta": {
-    "provenance": "test/fixtures/gen_ridge_path_miss_ridge_path_p1.R",
+    "provenance": "test/fixtures/gen_ridge_path_miss_ridge_path.R",
     "seed": 42,
     "p": 5,
     "n": 80,

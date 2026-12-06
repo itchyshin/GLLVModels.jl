@@ -40,7 +40,7 @@ end
     y = readdlm(joinpath(_FIX, "ridge_path_gaussian_y_p1.csv"), ',', Float64)
     traits = ["t1", "t2", "t3", "t4", "t5"]
     oracle_path = joinpath(_FIX, "ridge_path_miss_ridge_path_oracle.csv")
-    isfile(oracle_path) || error("missing oracle — run test/fixtures/gen_ridge_path_miss_ridge_path_p1.R")
+    isfile(oracle_path) || error("missing oracle — run test/fixtures/gen_ridge_path_miss_ridge_path.R")
     oracle = _parse_oracle_csv(oracle_path)
     jl = ridge_path(y; K = 2, tau = _τ_GRID, trait_names = traits,
         iterations = 500, g_tol = 1e-6, x_tol = 1e-8)
@@ -92,4 +92,41 @@ end
     println("  max_loading: ", Δml)
     println("  communality: ", Δcm)
     println("  logLik_at_map: ", Δll)
+end
+
+@testset "finite loading_ridge refuses non-J1 routes" begin
+    # p × n with n ≥ p, so the refusal is the route gate and not the n < p error.
+    y = [0.2 -0.1 0.4 0.1;
+         -0.3 0.5 0.0 -0.2;
+         0.1 0.2 -0.4 0.3]
+    Σ = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+    X = reshape([1.0, 0.0, -1.0, 0.5, 0.2, -0.4, 0.3, 0.1, -0.2, 0.6, 0.0, 0.4], 3, 4, 1)
+    routes = [
+        (X_lv = ones(4, 1),),
+        (K_phy = 1, Σ_phy = Σ),
+        (has_phy_unique = true, Σ_phy = Σ),
+        (K_W = 1,),
+        (has_diag = true,),
+        (X = X,),
+    ]
+    for kw in routes
+        e = try
+            fit_gaussian_gllvm(y; K = 1, loading_ridge = 1.0, kw...)
+            nothing
+        catch err
+            err isa InterruptException && rethrow()
+            err
+        end
+        @test e isa ArgumentError
+        @test occursin("finite loading_ridge", e.msg)
+        e = try
+            ridge_path(y; K = 1, tau = [1.0], kw...)
+            nothing
+        catch err
+            err isa InterruptException && rethrow()
+            err
+        end
+        @test e isa ArgumentError
+        @test occursin("finite loading_ridge", e.msg)
+    end
 end

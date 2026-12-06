@@ -346,6 +346,16 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
 
     has_phy_block = (K_phy > 0) || has_phy_unique
 
+    # A finite loading_ridge is gllvmTMB's joint (log σ_eps, Λ) MAP on J1 only.
+    # Falling through to the profiled-σ path is not that MAP, so refuse it.
+    j1_route = X_lv_fit === nothing && !has_phy_block && K_W == 0 && !has_diag && q == 0
+    if isfinite(τ_ridge) && !j1_route
+        throw(ArgumentError(
+            "finite loading_ridge is only supported on the closed-form Gaussian J1 route " *
+            "(no X, no X_lv, no phylogenetic block, K_W = 0, has_diag = false). " *
+            "A profiled-σ penalty is not gllvmTMB's MAP."))
+    end
+
     # Build spec for profile NLL
     spec = (q = q, p = Int(p), K_B = Int(K), K_W = Int(K_W),
             has_diag = has_diag, K_phy = Int(K_phy),
@@ -579,8 +589,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
 
     # J1 loading ridge: match gllvmTMB's joint (log σ_eps, Λ) optimisation with
     # the R-level ridge on Λ. Profiling σ_eps out changes the penalised MAP.
-    if isfinite(τ_ridge) && X_lv_fit === nothing && !has_phy_block && K_W == 0 &&
-            !has_diag && q == 0
+    if isfinite(τ_ridge) && j1_route
         θ_rr₀ = isnothing(λ_init) ? init_theta_rr(p, K) : pack_lambda(λ_init)
         params₀ = vcat(log(σ_e₀), θ_rr₀)
         nll = function (params)

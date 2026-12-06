@@ -1,5 +1,5 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
-2026-12-06: miss_ridge_path parity (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_ridge_path.jl`: 101/101; `test/test_gaussian_K_bounds.jl`: 1/1. Oracle from `test/fixtures/gen_ridge_path_miss_ridge_path_p1.R` vs gllvmTMB `1763c294b874ef2eb55dac73383d157d5200b7f5`.
+2026-12-06: miss_ridge_path parity (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_ridge_path.jl`: 101/101; `test/test_gaussian_K_bounds.jl`: 1/1. Oracle from `test/fixtures/gen_ridge_path_miss_ridge_path.R` vs gllvmTMB `1763c294b874ef2eb55dac73383d157d5200b7f5`.
 
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 

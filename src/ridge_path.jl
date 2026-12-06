@@ -59,8 +59,11 @@ warm-start from the previous grid point), matching `gllvmTMB::ridge_path()`.
 `tau = Inf` requests plain ML (`loading_ridge = Inf`). `logLik_at_map` is the
 unpenalised marginal log-likelihood at the penalised (MAP) point.
 
-Only the closed-form Gaussian route (`fit_gaussian_gllvm` with default
-`aghq=false`, no mask/offset/lambda_constraint) is supported in this slice.
+Only the closed-form Gaussian J1 route (`fit_gaussian_gllvm` with default
+`aghq=false`, no mask/offset/lambda_constraint, no `X`, no `X_lv`, no
+phylogenetic block, `K_W = 0`, `has_diag = false`) is supported. A finite
+`tau` on any other route throws `ArgumentError`: the profiled-σ penalty is
+not gllvmTMB's MAP.
 """
 function ridge_path(y::AbstractMatrix; K::Integer,
         tau::AbstractVector{<:Real} = [0.5, 1, 2, 4, 8, Inf],
@@ -85,7 +88,8 @@ function ridge_path(y::AbstractMatrix; K::Integer,
             mload = _max_loading_by_trait(Λ)
             comm = try
                 extract_communality(fit; level = :unit)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 fill(missing, p)
             end
             conv_code = fit.converged ? 0 : 1
@@ -101,6 +105,9 @@ function ridge_path(y::AbstractMatrix; K::Integer,
                 out_err[row] = missing
             end
         catch err
+            err isa InterruptException && rethrow()
+            # A finite ridge on a non-J1 route is a caller error, not a failed grid point.
+            err isa ArgumentError && occursin("finite loading_ridge", err.msg) && rethrow()
             msg = sprint(showerror, err)
             for t in 1:p
                 row += 1
