@@ -10,7 +10,7 @@ Cases:
 
 1. **phylo_latent_twin** — Gaussian `phylo_latent(species, d = 2)` vs deprecated `phylo_rr(species, d = 2)` (same `logLik` and coefficients).
 2. **gr_propto_twin** — `gr(species)` desugar / `propto` path vs `phylo_indep(..., common = TRUE)` kernel indep (`logLik`).
-3. **vp_twolevel** — `VP()` variance shares on a small two-level Gaussian fit (`rr_B`, `diag_B`, `rr_W`, `diag_W` columns).
+3. **vp_twolevel** — `VP()` variance shares on a small two-level Gaussian fit. The Studio run stored columns `rr_B`, `diag_W`, `residual` (column-major `as.vector`, 3 traits). The response table, trait rownames, and `logLik` of that fit are not in the fixture.
 
 Numeric values live in `parity_miss_VP_gr.json`. No GPL source from gllvmTMB is committed — only serialized outputs and this provenance note.
 

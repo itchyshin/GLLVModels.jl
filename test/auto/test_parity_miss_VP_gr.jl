@@ -70,17 +70,52 @@ end
         @test length(props.trait) == p
     end
 
+    # R `as.vector` on a matrix is column-major: column 1 (all traits), then
+    # column 2, and so on. Trait rownames are not in the fixture, so rows stay
+    # in R's `levels(trait)` order.
+    function _r_vp_matrix(vp)
+        names = String.(vp["colnames"])
+        shares = Float64.(vp["shares"])
+        k = length(names)
+        k > 0 || error("VP fixture has no column names")
+        ntrait, rem = divrem(length(shares), k)
+        rem == 0 || error("VP shares length $(length(shares)) is not a multiple of $k columns")
+        return names, reshape(shares, ntrait, k)
+    end
+
     _toml_path = joinpath(_FIXTURE_DIR, "parity_miss_VP_gr.toml")
     if isfile(_toml_path)
         using TOML
         data = TOML.parsefile(_toml_path)
         @testset "R fixture pins ($(basename(_toml_path)))" begin
+            prov = data["provenance"]
+            @test prov["seed"] == 20261206
+            @test String(prov["gllvmTMB_sha"]) == "1763c294b874ef2eb55dac73383d157d5200b7f5"
+            @test String(prov["r_version"]) == "4.6.0"
+
             pl = data["phylo_latent_twin"]
+            @test isfinite(pl["loglik_latent"]) && isfinite(pl["loglik_rr"])
             @test _parity_close(pl["loglik_latent"], pl["loglik_rr"])
+            coef_latent = Float64.(pl["coef_latent"])
+            @test length(coef_latent) == 3
+            @test all(isfinite, coef_latent)
+
             gr = data["gr_twin"]
+            @test isfinite(gr["loglik_gr"]) && isfinite(gr["loglik_phylo_indep"])
             @test _parity_close(gr["loglik_gr"], gr["loglik_phylo_indep"])
+
             vp = data["vp_twolevel"]
-            @test !isempty(vp["shares"])
+            col_names, M = _r_vp_matrix(vp)
+            @test col_names == ["rr_B", "diag_W", "residual"]
+            @test size(M) == (3, 3)
+            for i in 1:size(M, 1)
+                @test all(x -> isfinite(x) && x >= 0, @view M[i, :])
+                @test _parity_close(sum(@view M[i, :]), 1.0)
+            end
+            # Julia `VP(::TwoLevelFit)` has no response data in this fixture and
+            # does not return a `residual` column. Those shares are not asserted
+            # against a different model. `spde` / `spatial_indep` have no numeric
+            # block in this fixture; the marker testset above covers the aliases.
         end
     else
         @test_skip "R fixture $(basename(_toml_path)) not generated yet (run generate_parity_miss_VP_gr.R)"
