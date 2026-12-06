@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **gengamma first slice (2026-12-06, draft).** Scorecard row `miss_family_gengamma` was `MISSING_IN_JULIA`. This slice adds the Prentice mean-parameterised density and a K=0 independent-trait fit, pinned to an R fixture. Latent, mixture, and delta variants are not in the slice. `fit_gllvm` refuses the family and names `fit_gengamma_independent`. No API stability list in the repo; the new exports are documented as experimental. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-gengamma-first-slice.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
