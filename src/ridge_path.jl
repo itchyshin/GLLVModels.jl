@@ -3,7 +3,7 @@
 """
     GllvmRidgePath
 
-Result of [`ridge_path`](@ref): one row per (`tau`, trait) pair with
+EXPERIMENTAL: result of [`ridge_path`](@ref); one row per (`tau`, trait) pair with
 loading-stability diagnostics. Column vectors mirror R's `gllvmTMB_ridge_path`
 data frame (`tau`, `trait`, `max_loading`, `communality`, `logLik_at_map`,
 `convergence`, `fit_error`).
@@ -51,7 +51,7 @@ end
 """
     ridge_path(y; K, tau=..., trait_names=nothing, fit_kw...) -> GllvmRidgePath
 
-Sweep the Gaussian GLLVM loading ridge (`loading_ridge`, R's `tau`) over
+EXPERIMENTAL: sweep the Gaussian GLLVM loading ridge (`loading_ridge`, R's `tau`) over
 `tau` and report per-trait `max|loading|` and unit-tier communality at each
 grid point. Every `tau` is a **cold** refit with default initial values (no
 warm-start from the previous grid point), matching `gllvmTMB::ridge_path()`.
