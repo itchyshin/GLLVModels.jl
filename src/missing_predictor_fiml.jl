@@ -133,8 +133,10 @@ the unit; `eblup_x` then has one entry per retained site. `response = "include"`
 
 Returns a NamedTuple with `b_x`, the per-trait intercepts `a`, covariate-model
 params `μ_x`, `γ` (length `q`), `σ_x`, residual `σ_eps`, loadings `Λ` (`p × K`),
-the conditional modes `eblup_x` (length `n`; observed values at observed sites,
-`E[x_s | y_s]` at missing sites, given the site's observed responses), `logLik`, `converged`,
+the conditional modes `eblup_x` (one entry per retained site; observed values at observed sites,
+`E[x_s | y_s]` at missing sites, given the site's observed responses), `kept_sites`
+(the original site indices of those entries; every input site when `response = "include"`
+or when `missing` is omitted), `logLik`, `converged`,
 `n_missing` (missing `x` entries) and `n_missing_y` (missing response cells).
 
 Faithful to gllvmTMB's `mi()` Phase 2a (continuous site-level predictor). The
@@ -149,8 +151,10 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
     _check_mi_front_end(missing, imp, x, Z)
     p, n = size(y)
     yobs = [!(ismissing(v) || (v isa Real && isnan(v))) for v in y]
+    kept_sites = collect(1:n)
     if missing !== nothing && missing.response == "drop"
         keep = [s for s in 1:n if any(view(yobs, :, s))]
+        kept_sites = keep
         if length(keep) < n
             @info "response = \"drop\": dropped $(n - length(keep)) site(s) with no observed response, " *
                   "including their x and Z rows." maxlog = 1
@@ -258,6 +262,6 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
 
     _ll, _cv, _it = _fit_verdict(res)
     return (b_x = b_x, a = a, μ_x = μ_x, γ = γ, σ_x = σ_x, σ_eps = σ_eps, Λ = Λ,
-            eblup_x = eblup, logLik = _ll,
+            eblup_x = eblup, kept_sites = kept_sites, logLik = _ll,
             converged = _cv, n_missing = n_missing, n_missing_y = n_missing_y)
 end

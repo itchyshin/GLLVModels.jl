@@ -81,6 +81,7 @@ end
         @test fit.converged
         @test fit.n_missing_y == 12
         @test fit.n_missing == 8
+        @test fit.kept_sites == 1:n
         _check_against_r(fit, est)
     end
 
@@ -93,6 +94,9 @@ end
             impute = impute_model(@formula(x ~ z)))
         @test fit.converged
         @test length(fit.eblup_x) == n - 1
+        no_response = findfirst(s -> all(ismissing, view(Y, :, s)), 1:n)
+        @test length(fit.kept_sites) == 39
+        @test no_response ∉ fit.kept_sites
         @test fit.n_missing_y == 9
         _check_against_r(fit, est)
     end
