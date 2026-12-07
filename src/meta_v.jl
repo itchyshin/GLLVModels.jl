@@ -11,10 +11,10 @@
 """
     MetaVTerm
 
-Marker returned by [`meta_V`](@ref) and [`meta_known_V`](@ref). `type` is
+EXPERIMENTAL: marker returned by [`meta_V`](@ref) and [`meta_known_V`](@ref). `type` is
 `"exact"`. The known matrix is not stored on the marker.
 
-**Experimental.** Unexported fits consume this marker: `_fit_gaussian_known_v`,
+Unexported fits consume this marker: `_fit_gaussian_known_v`,
 `_fit_poisson_known_v`, and `_fit_gaussian_exact_pair`.
 """
 struct MetaVTerm
@@ -43,7 +43,7 @@ end
 """
     meta_V(V; type::AbstractString = "exact") -> MetaVTerm
 
-Formula marker for a known sampling covariance. This is the Julia name of
+EXPERIMENTAL: formula marker for a known sampling covariance. This is the Julia name of
 gllvmTMB's `meta_V(V = V)`.
 
 `V` names the marker and is not stored. In gllvmTMB the matrix is passed
@@ -54,9 +54,8 @@ exact. A direct `meta_V(..., type = "proportional")` call in R returns
 without checking; the check lives in the parser. Julia has no `meta_V`
 formula desugarer yet, so the constructor applies that parser check.
 
-**Experimental.** The marker does not store `V` and does not fit a model.
-Internal ML fits (`_fit_gaussian_known_v`, `_fit_poisson_known_v`,
-`_fit_gaussian_exact_pair`) are not exported.
+The marker does not store `V` and does not fit a model. Internal ML fits
+(`_fit_gaussian_known_v`, `_fit_poisson_known_v`, `_fit_gaussian_exact_pair`) are not exported.
 
 See also [`meta_known_V`](@ref), [`block_V`](@ref).
 """
@@ -68,11 +67,9 @@ end
 """
     meta_known_V(V; type::AbstractString = "exact") -> MetaVTerm
 
-Deprecated alias of [`meta_V`](@ref). gllvmTMB soft-deprecates
+EXPERIMENTAL: deprecated alias of [`meta_V`](@ref). gllvmTMB soft-deprecates
 `meta_known_V()` in favour of `meta_V()` as of 0.2.0. A direct call warns
 once per session and returns the same [`MetaVTerm`](@ref).
-
-**Experimental.**
 """
 function meta_known_V(V; type::AbstractString="exact")
     @warn "meta_known_V() was deprecated in gllvmTMB 0.2.0 in favour of meta_V(). Both markers record the same type." maxlog=1
@@ -182,7 +179,7 @@ end
 """
     block_V(study_id, sampling_var; rho_within = 0.5) -> Matrix{Float64}
 
-Build the block-diagonal sampling-variance matrix consumed by [`meta_V`](@ref).
+EXPERIMENTAL: build the block-diagonal sampling-variance matrix consumed by [`meta_V`](@ref).
 
 This matches gllvmTMB's `block_V`. Rows with the same study form one
 compound-symmetric block
@@ -205,8 +202,7 @@ value per study level via a `NamedTuple`, `Dict`, or vector of pairs.
 A block of `m > 1` rows is positive definite only when
 `rho_within > -1/(m - 1)`; the bound is refused.
 
-**Experimental.** Building `V` does not fit a model. The known-V fits
-are unexported.
+Building `V` does not fit a model. The known-V fits are unexported.
 
 ```julia
 study = ["s1", "s1", "s2", "s2"]
