@@ -3,7 +3,7 @@
 # gllvmTMB main 79f276a has no template case for gengamma, delta_gengamma,
 # gamma_mix, lognormal_mix, or nbinom2_mix (constructor-only). This script
 # does not call gllvmTMB(). It writes base-R oracles and independent
-# optim() fits of the formulas in src/families/gengamma_extensions.jl.
+# optim() fits of the formulas in test/helpers/gengamma_extensions.jl.
 #
 # Environment: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1.
 #   Rscript test/parity/fixtures/gengamma/generate_gengamma_extensions.R

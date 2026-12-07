@@ -5,6 +5,9 @@
 using GLLVModels, Test, Random, Statistics, Distributions
 using SpecialFunctions: loggamma
 
+isdefined(@__MODULE__, :GenGammaReference) ||
+    include(joinpath(@__DIR__, "helpers", "gengamma_reference.jl"))
+
 const _GG_ABS = 1e-6
 const _GG_REL = 1e-4
 
@@ -179,7 +182,7 @@ _gg_kind(name) = name == "gamma" ? :gamma : name == "lognormal" ? :lognormal : :
 end
 
 @testset "gengamma Gauss-Hermite rule" begin
-    z, logw = GLLVModels._gh_normal_rule(GLLVModels._GENGAMMA_GH_N)
+    z, logw = GenGammaReference._gh_normal_rule(GenGammaReference._GENGAMMA_GH_N)
     w = exp.(logw)
     @test _gg_close(sum(w), 1.0)
     @test _gg_close(sum(w .* z .^ 2), 1.0)
@@ -211,7 +214,7 @@ end
         σ = _gg_parse(row[4])
         Q = _gg_parse(row[5])
         r = _gg_parse(row[6])
-        jl = GLLVModels._gengamma_delta_logpdf(y, prob, μ, σ, Q)
+        jl = GenGammaReference._gengamma_delta_logpdf(y, prob, μ, σ, Q)
         if isnan(r)
             @test isnan(jl)
             continue
@@ -239,7 +242,7 @@ end
     σ = Float64[_gg_parse(row[4]) for row in rows]
     Q = Float64[_gg_parse(row[5]) for row in rows]
     ll_true = _gg_parse(rows[1][15])
-    jl_true = GLLVModels._gengamma_delta_loglik(Y, ηz, ηc, σ, Q)
+    jl_true = GenGammaReference._gengamma_delta_loglik(Y, ηz, ηc, σ, Q)
     @test _gg_close(jl_true, ll_true)
     println("GENGAMMA_DELTA_LL_TRUE julia=", jl_true, " R=", ll_true,
             " abs=", abs(jl_true - ll_true), " rel=", _gg_rel(jl_true, ll_true))
@@ -249,12 +252,12 @@ end
     σ_hat = Float64[_gg_parse(row[10]) for row in rows]
     Q_hat = Float64[_gg_parse(row[11]) for row in rows]
     ll_hat = sum(_gg_parse(row[14]) for row in rows)
-    jl_at_hat = GLLVModels._gengamma_delta_loglik(Y, ηz_hat, ηc_hat, σ_hat, Q_hat)
+    jl_at_hat = GenGammaReference._gengamma_delta_loglik(Y, ηz_hat, ηc_hat, σ_hat, Q_hat)
     @test _gg_close(jl_at_hat, ll_hat)
     println("GENGAMMA_DELTA_LL_AT_R julia=", jl_at_hat, " R=", ll_hat,
             " abs=", abs(jl_at_hat - ll_hat), " rel=", _gg_rel(jl_at_hat, ll_hat))
 
-    fit = GLLVModels._fit_gengamma_delta_independent(Y)
+    fit = GenGammaReference._fit_gengamma_delta_independent(Y)
     @test fit.converged
     @test all(row[16] == "1" for row in rows)
     coef_abs = 0.0
@@ -280,7 +283,7 @@ end
     grid_rel = 0.0
     for row in rows
         r = _gg_parse(row[7])
-        jl = GLLVModels._mix2_obs_logpdf(_gg_kind(row[1]), _gg_parse(row[2]),
+        jl = GenGammaReference._mix2_obs_logpdf(_gg_kind(row[1]), _gg_parse(row[2]),
             _gg_parse(row[3]), _gg_parse(row[4]), _gg_parse(row[5]), _gg_parse(row[6]))
         if isnan(r)
             @test isnan(jl)
@@ -300,15 +303,15 @@ end
         kind = _gg_kind(row[1])
         y = parse.(Float64, split(readline(joinpath(_GG_DIR,
             "gengamma_ext_mix_$(row[1])_Y.csv")), ','))
-        ll_true = GLLVModels._mix2_loglik(kind, y, _gg_parse(row[2]), _gg_parse(row[3]),
+        ll_true = GenGammaReference._mix2_loglik(kind, y, _gg_parse(row[2]), _gg_parse(row[3]),
             _gg_parse(row[4]), _gg_parse(row[5]))
         @test _gg_close(ll_true, _gg_parse(row[11]))
-        ll_at = GLLVModels._mix2_loglik(kind, y, _gg_parse(row[6]), _gg_parse(row[7]),
+        ll_at = GenGammaReference._mix2_loglik(kind, y, _gg_parse(row[6]), _gg_parse(row[7]),
             _gg_parse(row[8]), _gg_parse(row[9]))
         @test _gg_close(ll_at, _gg_parse(row[10]))
         println("GENGAMMA_MIX_LL ", row[1], " true_abs=", abs(ll_true - _gg_parse(row[11])),
                 " at_R_abs=", abs(ll_at - _gg_parse(row[10])))
-        fit = GLLVModels._fit_mix2_independent(kind, y)
+        fit = GenGammaReference._fit_mix2_independent(kind, y)
         rμ = _gg_parse(row[6])
         rϕ = _gg_parse(row[7])
         rp = _gg_parse(row[8])
@@ -357,15 +360,15 @@ end
     @test ch[1] == "name"
     coef = Dict(row[1] => Float64[_gg_parse(row[2]), _gg_parse(row[3])] for row in crows)
     nquad = Int(scal["nquad"])
-    @test nquad == GLLVModels._GENGAMMA_GH_N
-    jl_true = GLLVModels._gengamma_marginal_loglik_gh(Y, coef["lambda_true"],
+    @test nquad == GenGammaReference._GENGAMMA_GH_N
+    jl_true = GenGammaReference._gengamma_marginal_loglik_gh(Y, coef["lambda_true"],
         coef["beta_true"], coef["sigma_true"], coef["Q_true"]; nquad = nquad)
     @test _gg_close(jl_true, scal["loglik_true"])
     println("GENGAMMA_LV_LL_TRUE julia=", jl_true, " R=", scal["loglik_true"],
             " abs=", abs(jl_true - scal["loglik_true"]),
             " rel=", _gg_rel(jl_true, scal["loglik_true"]))
 
-    jl_red = GLLVModels._gengamma_marginal_loglik_gh(Y, coef["lambda_true"],
+    jl_red = GenGammaReference._gengamma_marginal_loglik_gh(Y, coef["lambda_true"],
         coef["beta_true"], coef["sigma_true"], coef["sigma_true"]; nquad = nquad)
     @test _gg_close(jl_red, scal["loglik_reduction_gengamma"])
     @test _gg_close(jl_red, scal["loglik_reduction_dgamma"])
@@ -374,7 +377,7 @@ end
             " R_dgamma=", scal["loglik_reduction_dgamma"],
             " abs_dgamma=", abs(jl_red - scal["loglik_reduction_dgamma"]))
 
-    jl_at = GLLVModels._gengamma_marginal_loglik_gh(Y, coef["lambda_hat"],
+    jl_at = GenGammaReference._gengamma_marginal_loglik_gh(Y, coef["lambda_hat"],
         coef["beta_hat"], coef["sigma_hat"], coef["Q_hat"]; nquad = nquad)
     @test _gg_close(jl_at, scal["loglik_hat"])
     println("GENGAMMA_LV_LL_AT_R julia=", jl_at, " R=", scal["loglik_hat"],
@@ -384,7 +387,7 @@ end
     # The quadrature matches R at a shared parameter vector (above). The
     # fitted (σ, Q) sit on a flat ridge, so the coefficient vector is not
     # asserted. The numbers are printed for the decision note.
-    fit = GLLVModels._fit_gengamma_lv_gh(Y; nquad = nquad)
+    fit = GenGammaReference._fit_gengamma_lv_gh(Y; nquad = nquad)
     @test isfinite(fit.loglik)
     coef_abs = 0.0
     coef_rel = 0.0
@@ -410,12 +413,12 @@ end
 
 @testset "poisson-link map identity" begin
     for n in (1e-8, 1e-3, 0.2, 1.0, 4.0)
-        enc = GLLVModels._poisson_link_encounter(n)
+        enc = GenGammaReference._poisson_link_encounter(n)
         @test abs(log1p(-enc.p) + n) <= 1e-12
         w = 1.7
         μ = n * w / enc.p
         @test abs(enc.p * μ - n * w) <= 1e-10 * max(1.0, n * w)
-        @test _gg_close(GLLVModels._gengamma_poisson_link_delta_logpdf(0.0, n, w, 0.4, 0.5), -n)
+        @test _gg_close(GenGammaReference._gengamma_poisson_link_delta_logpdf(0.0, n, w, 0.4, 0.5), -n)
     end
     @test :_gengamma_poisson_link_delta_logpdf ∉ names(GLLVModels)
     @test :_fit_delta_trunc_nbinom_independent ∉ names(GLLVModels)
@@ -428,7 +431,7 @@ end
     grid = (abs = 0.0, rel = 0.0)
     ora = (abs = 0.0, rel = 0.0)
     for row in rows
-        jl = GLLVModels._gengamma_poisson_link_delta_logpdf(
+        jl = GenGammaReference._gengamma_poisson_link_delta_logpdf(
             _gg_parse(row[1]), _gg_parse(row[2]), _gg_parse(row[3]),
             _gg_parse(row[4]), _gg_parse(row[5]))
         r = _gg_parse(row[6])
@@ -461,16 +464,16 @@ end
     Q_hat = Float64[_gg_parse(row[11]) for row in rows]
     ll_hat = sum(_gg_parse(row[14]) for row in rows)
     ll_true = _gg_parse(rows[1][15])
-    jl_true = GLLVModels._gengamma_poisson_link_delta_loglik(
+    jl_true = GenGammaReference._gengamma_poisson_link_delta_loglik(
         Y, log.(n_true), log.(w_true), σ_true, Q_true)
-    jl_at = GLLVModels._gengamma_poisson_link_delta_loglik(Y, η1_hat, η2_hat, σ_hat, Q_hat)
+    jl_at = GenGammaReference._gengamma_poisson_link_delta_loglik(Y, η1_hat, η2_hat, σ_hat, Q_hat)
     @test _gg_close(jl_true, ll_true)
     @test _gg_close(jl_at, ll_hat)
     println("GENGAMMA_PLINK_LL true_abs=", abs(jl_true - ll_true),
             " true_rel=", _gg_rel(jl_true, ll_true),
             " at_R_abs=", abs(jl_at - ll_hat), " at_R_rel=", _gg_rel(jl_at, ll_hat))
 
-    fit = GLLVModels._fit_gengamma_poisson_link_delta_independent(Y)
+    fit = GenGammaReference._fit_gengamma_poisson_link_delta_independent(Y)
     @test fit.converged
     @test all(row[16] == "1" for row in rows)
     coef = (abs = 0.0, rel = 0.0)
@@ -492,7 +495,7 @@ end
     @test hdr == ["family", "y", "pi", "mu", "phi", "p", "log_ratio", "logpdf", "oracle", "oracle_name"]
     grid = (abs = 0.0, rel = 0.0)
     for row in rows
-        jl = GLLVModels._delta_mix_obs_logpdf(_gg_kind(row[1]), _gg_parse(row[2]),
+        jl = GenGammaReference._delta_mix_obs_logpdf(_gg_kind(row[1]), _gg_parse(row[2]),
             _gg_parse(row[3]), _gg_parse(row[4]), _gg_parse(row[5]),
             _gg_parse(row[6]), _gg_parse(row[7]))
         r = _gg_parse(row[8])
@@ -514,15 +517,15 @@ end
         kind = _gg_kind(row[1])
         y = parse.(Float64, split(readline(joinpath(_GG_DIR,
             "gengamma_var_dmix_$(row[1])_Y.csv")), ','))
-        ll_true = GLLVModels._delta_mix_loglik(kind, y, _gg_parse(row[2]),
+        ll_true = GenGammaReference._delta_mix_loglik(kind, y, _gg_parse(row[2]),
             _gg_parse(row[3]), _gg_parse(row[4]), _gg_parse(row[5]), _gg_parse(row[6]))
         @test _gg_close(ll_true, _gg_parse(row[14]))
-        ll_at = GLLVModels._delta_mix_loglik(kind, y, inv(1 + exp(-_gg_parse(row[12]))),
+        ll_at = GenGammaReference._delta_mix_loglik(kind, y, inv(1 + exp(-_gg_parse(row[12]))),
             _gg_parse(row[8]), _gg_parse(row[9]), _gg_parse(row[10]), _gg_parse(row[11]))
         @test _gg_close(ll_at, _gg_parse(row[13]))
         println("GENGAMMA_DMIX_LL ", row[1], " true_abs=", abs(ll_true - _gg_parse(row[14])),
                 " at_R_abs=", abs(ll_at - _gg_parse(row[13])))
-        fit = GLLVModels._fit_delta_mix_independent(kind, y)
+        fit = GenGammaReference._fit_delta_mix_independent(kind, y)
         @test fit.converged
         @test row[15] == "1"
         for (jl, ridx) in ((fit.ηz, 12), (fit.μ, 8), (fit.ϕ, 9), (fit.p, 10), (fit.log_ratio, 11))
@@ -540,7 +543,7 @@ end
     @test hdr == ["y", "n", "w", "phi", "p", "log_ratio", "logpdf", "oracle", "oracle_name"]
     grid = (abs = 0.0, rel = 0.0)
     for row in rows
-        jl = GLLVModels._delta_lognormal_mix_poisson_link_logpdf(
+        jl = GenGammaReference._delta_lognormal_mix_poisson_link_logpdf(
             _gg_parse(row[1]), _gg_parse(row[2]), _gg_parse(row[3]),
             _gg_parse(row[4]), _gg_parse(row[5]), _gg_parse(row[6]))
         r = _gg_parse(row[7])
@@ -556,17 +559,17 @@ end
     y = parse.(Float64, split(readline(joinpath(_GG_DIR, "gengamma_var_dmix_plink_Y.csv")), ','))
     hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_var_dmix_plink_fit.csv"))
     row = only(rows)
-    ll_true = GLLVModels._delta_lognormal_mix_poisson_link_loglik(y,
+    ll_true = GenGammaReference._delta_lognormal_mix_poisson_link_loglik(y,
         _gg_parse(row[6]), _gg_parse(row[7]), _gg_parse(row[3]),
         _gg_parse(row[4]), _gg_parse(row[5]))
     @test _gg_close(ll_true, _gg_parse(row[16]))
-    ll_at = GLLVModels._delta_lognormal_mix_poisson_link_loglik(y,
+    ll_at = GenGammaReference._delta_lognormal_mix_poisson_link_loglik(y,
         _gg_parse(row[13]), _gg_parse(row[14]), _gg_parse(row[10]),
         _gg_parse(row[11]), _gg_parse(row[12]))
     @test _gg_close(ll_at, _gg_parse(row[15]))
     println("GENGAMMA_DMIX_PLINK_LL true_abs=", abs(ll_true - _gg_parse(row[16])),
             " at_R_abs=", abs(ll_at - _gg_parse(row[15])))
-    fit = GLLVModels._fit_delta_lognormal_mix_poisson_link(y)
+    fit = GenGammaReference._fit_delta_lognormal_mix_poisson_link(y)
     @test fit.converged
     @test row[17] == "1"
     coef = (abs = 0.0, rel = 0.0)
@@ -591,7 +594,7 @@ end
         prob = _gg_parse(row[3])
         μ = _gg_parse(row[4])
         ϕ = _gg_parse(row[5])
-        jl = GLLVModels._delta_trunc_nbinom_logpdf(kind, y, prob, μ, ϕ)
+        jl = GenGammaReference._delta_trunc_nbinom_logpdf(kind, y, prob, μ, ϕ)
         r = _gg_parse(row[6])
         if isnan(r)
             @test isnan(jl)
@@ -615,15 +618,15 @@ end
         kind = row[1] == "nbinom1" ? :nbinom1 : :nbinom2
         y = parse.(Float64, split(readline(joinpath(_GG_DIR,
             "gengamma_var_trunc_$(row[1])_Y.csv")), ','))
-        ll_true = GLLVModels._delta_trunc_nbinom_loglik(kind, y, _gg_parse(row[2]),
+        ll_true = GenGammaReference._delta_trunc_nbinom_loglik(kind, y, _gg_parse(row[2]),
             _gg_parse(row[3]), _gg_parse(row[4]))
         @test _gg_close(ll_true, _gg_parse(row[10]))
-        ll_at = GLLVModels._delta_trunc_nbinom_loglik(kind, y,
+        ll_at = GenGammaReference._delta_trunc_nbinom_loglik(kind, y,
             inv(1 + exp(-_gg_parse(row[8]))), _gg_parse(row[6]), _gg_parse(row[7]))
         @test _gg_close(ll_at, _gg_parse(row[9]))
         println("GENGAMMA_TRUNC_LL ", row[1], " true_abs=", abs(ll_true - _gg_parse(row[10])),
                 " at_R_abs=", abs(ll_at - _gg_parse(row[9])))
-        fit = GLLVModels._fit_delta_trunc_nbinom_independent(kind, y)
+        fit = GenGammaReference._fit_delta_trunc_nbinom_independent(kind, y)
         @test fit.converged
         @test row[11] == "1"
         for (jl, ridx) in ((fit.ηz, 8), (fit.μ, 6), (fit.ϕ, 7))
@@ -679,7 +682,7 @@ end
     # analytic η-derivatives used by the Laplace mode search
     for (y, η, s, q) in ((1.3, 0.2, 0.45, 0.7), (0.4, -0.3, 0.5, -0.2), (2.0, 0.5, 0.4, 1e-10))
         f(e) = gengamma_logpdf(y, exp(e), s, q)
-        lp, d1, d2 = GLLVModels._gengamma_eta_derivs(y, η, s, q)
+        lp, d1, d2 = GenGammaReference._gengamma_eta_derivs(y, η, s, q)
         h = 1e-3
         @test _gg_close(lp, f(η))
         @test _gg_close(d1, (f(η + h) - f(η - h)) / (2h))
@@ -687,17 +690,17 @@ end
     end
 
     # K = 1 tensor rule equals the first-slice 21-node rule
-    gh1 = GLLVModels._gengamma_marginal_loglik_gh(YA, λA, β, σ, Q; nquad = 21)
-    gh1k = GLLVModels._gengamma_marginal_loglik_gh_k(YA, λA, β, σ, Q; nquad = 21)
+    gh1 = GenGammaReference._gengamma_marginal_loglik_gh(YA, λA, β, σ, Q; nquad = 21)
+    gh1k = GenGammaReference._gengamma_marginal_loglik_gh_k(YA, λA, β, σ, Q; nquad = 21)
     @test _gg_close(gh1, gh1k)
     @test _gg_close(gh1k, scal["A_gh21_true"])
 
     acc = (abs = 0.0, rel = 0.0)
     for (name, jl, key) in (
-            ("A Laplace", GLLVModels._gengamma_marginal_loglik_laplace(YA, λA, β, σ, Q), "A_laplace_true"),
+            ("A Laplace", GenGammaReference._gengamma_marginal_loglik_laplace(YA, λA, β, σ, Q), "A_laplace_true"),
             ("A GH21", gh1k, "A_gh21_true"),
-            ("B Laplace", GLLVModels._gengamma_marginal_loglik_laplace(YB, ΛB, β, σ, Q), "B_laplace_true"),
-            ("B GH15", GLLVModels._gengamma_marginal_loglik_gh_k(YB, ΛB, β, σ, Q; nquad = 15), "B_gh15_true"))
+            ("B Laplace", GenGammaReference._gengamma_marginal_loglik_laplace(YB, ΛB, β, σ, Q), "B_laplace_true"),
+            ("B GH15", GenGammaReference._gengamma_marginal_loglik_gh_k(YB, ΛB, β, σ, Q; nquad = 15), "B_gh15_true"))
         @test _gg_close(jl, scal[key])
         acc = _gg_track(acc, jl, scal[key])
         println("GENGAMMA_LAT_TRUE ", name, " julia=", jl, " R=", scal[key],
@@ -722,12 +725,12 @@ end
         ΛR = hcat([coef[(id, "fixQ_lambda$k")] for k in 1:K]...)
 
         # shared parameter vector: R's fitted values
-        lap_at = GLLVModels._gengamma_marginal_loglik_laplace(Y, ΛR, βR, σR, Q)
-        gh_at = GLLVModels._gengamma_marginal_loglik_gh_k(Y, ΛR, βR, σR, Q; nquad = nq)
+        lap_at = GenGammaReference._gengamma_marginal_loglik_laplace(Y, ΛR, βR, σR, Q)
+        gh_at = GenGammaReference._gengamma_marginal_loglik_gh_k(Y, ΛR, βR, σR, Q; nquad = nq)
         @test _gg_close(lap_at, scal[id * "_fixQ_loglik"])
         @test _gg_close(gh_at, scal[id * "_gh_at_fixQ"])
 
-        fit = GLLVModels._fit_gengamma_latent_laplace(Y, K; fixed_Q = Q)
+        fit = GenGammaReference._fit_gengamma_latent_laplace(Y, K; fixed_Q = Q)
         @test fit.converged
         @test all(k -> fit.Λ[k, k] >= 0, 1:K)
         @test all(k -> all(iszero, fit.Λ[1:(k - 1), k]), 2:K)
@@ -761,16 +764,16 @@ end
     Y = _gg_read_Y("gengamma_lat_A_Y.csv")
     θR = coef[("A", "fixQ_theta")]
     seR = coef[("A", "fixQ_se_theta")]
-    nll = GLLVModels._gengamma_latent_negll(Y, 1, Q)
+    nll = GenGammaReference._gengamma_latent_negll(Y, 1, Q)
 
     # same θ, same Richardson stencil: Julia vs R differ only by arithmetic
-    seJ = GLLVModels._gengamma_wald_se(GLLVModels._gengamma_fd_hessian(nll, θR))
+    seJ = GenGammaReference._gengamma_wald_se(GenGammaReference._gengamma_fd_hessian(nll, θR))
     @test all(i -> _gg_close(seJ[i], seR[i]), eachindex(seR))
     acc_shared = _gg_vec_track((abs = 0.0, rel = 0.0), seJ, seR)
 
     # Julia's own fitted θ̂ against R's SEs at R's θ̂
-    fit = GLLVModels._fit_gengamma_latent_laplace(Y, 1; fixed_Q = Q)
-    seJ2 = GLLVModels._gengamma_wald_se(GLLVModels._gengamma_fd_hessian(nll, fit.θ))
+    fit = GenGammaReference._fit_gengamma_latent_laplace(Y, 1; fixed_Q = Q)
+    seJ2 = GenGammaReference._gengamma_wald_se(GenGammaReference._gengamma_fd_hessian(nll, fit.θ))
     @test all(i -> _gg_close(seJ2[i], seR[i]), eachindex(seR))
     acc_own = _gg_vec_track((abs = 0.0, rel = 0.0), seJ2, seR)
     println("GENGAMMA_LAT_SE_K1 shared max_abs=", acc_shared.abs, " max_rel=", acc_shared.rel,
@@ -785,7 +788,7 @@ end
         t = parse(Int, row[1])
         θ = Float64[_gg_parse(row[2]), _gg_parse(row[3]), _gg_parse(row[4])]
         seRt = Float64[_gg_parse(row[5]), _gg_parse(row[6]), _gg_parse(row[7])]
-        se = GLLVModels._gengamma_independent_se(Y0[t, :], θ)
+        se = GenGammaReference._gengamma_independent_se(Y0[t, :], θ)
         for i in 1:3
             @test _gg_close(se[i], seRt[i])
         end
@@ -797,7 +800,7 @@ end
 @testset "gengamma latent REFERENCE-FORMULA: free-Q K=1 Laplace" begin
     scal, coef = _gg_read_lat()
     Y = _gg_read_Y("gengamma_lat_A_Y.csv")
-    fit = GLLVModels._fit_gengamma_latent_laplace(Y, 1)
+    fit = GenGammaReference._fit_gengamma_latent_laplace(Y, 1)
     @test scal["A_freeQ_converged"] == 1.0
     @test _gg_close(fit.loglik, scal["A_freeQ_loglik"])
     acc = (abs = abs(fit.loglik - scal["A_freeQ_loglik"]),
@@ -824,11 +827,11 @@ end
     @test hdr[1] == "mu_true"
     r = Float64[_gg_parse(x) for x in rows[1]]
     @test r[11] == 1.0
-    ll_true = GLLVModels._mix2_loglik(:nbinom2, y, r[1], r[2], r[3], r[4])
+    ll_true = GenGammaReference._mix2_loglik(:nbinom2, y, r[1], r[2], r[3], r[4])
     @test _gg_close(ll_true, r[10])
-    ll_at = GLLVModels._mix2_loglik(:nbinom2, y, r[5], r[6], r[7], r[8])
+    ll_at = GenGammaReference._mix2_loglik(:nbinom2, y, r[5], r[6], r[7], r[8])
     @test _gg_close(ll_at, r[9])
-    fit = GLLVModels._fit_mix2_independent(:nbinom2, y)
+    fit = GenGammaReference._fit_mix2_independent(:nbinom2, y)
     @test fit.converged
     # components are separated here (log_ratio ≈ 1.79, p ≈ 0.28), unlike the n = 80 sample
     @test fit.log_ratio > log(0.05)

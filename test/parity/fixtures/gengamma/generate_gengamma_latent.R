@@ -3,7 +3,7 @@
 #
 # gllvmTMB main 79f276a has no template case for gengamma or the mixture
 # constructors (constructor-only), so this script does not call gllvmTMB().
-# It evaluates the formulas in src/families/gengamma_latent.jl with base R
+# It evaluates the formulas in test/helpers/gengamma_latent.jl with base R
 # and fits them with stats::optim.
 #
 # Environment: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1.
