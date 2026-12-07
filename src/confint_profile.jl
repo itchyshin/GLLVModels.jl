@@ -665,7 +665,12 @@ function _tmbprofile_curve(fit::GllvmFit, param_index::Integer;
                        profile_g_tol = profile_g_tol,
                        y = y, X = X, Σ_phy = Σ_phy)
 
-    return (theta = theta_sorted, nll = nll_sorted, estimate = θ̂_i,
+    # `estimate` is on the same scale as `lower`/`upper` (card Q-E3): profile_ci
+    # back-transforms `:log_sd` bounds with exp, so the estimate is too.
+    _, kinds = _profile_all_term_names(fit)
+    estimate = kinds[param_index] === :log_sd ? exp(θ̂_i) : θ̂_i
+
+    return (theta = theta_sorted, nll = nll_sorted, estimate = estimate,
             lower = bound.lower, upper = bound.upper, method = bound.method)
 end
 
@@ -687,9 +692,10 @@ Returns a NamedTuple:
     (including `θ̂_i` itself, whose `nll` equals `-fit.logLik`)
   - `nll::Vector{Float64}` — negative log-likelihood at each constrained
     refit, in the same order as `theta`
-  - `estimate::Float64` — `θ̂_i` (the packed value at `param_index`, on the
-    WORKING scale — no `exp` back-transform, unlike `profile_ci`'s `lower`/
-    `upper`, since a raw NLL curve is inherently on the working scale)
+  - `estimate::Float64` — `θ̂_i` on the same scale as `lower` and `upper`:
+    `exp(θ̂_i)` for `:log_sd` terms (e.g. `"sigma_eps"`), the packed value
+    otherwise. `theta` stays on the working scale, so for a `:log_sd` term
+    `log(estimate)` is the point of `theta` at the optimum
   - `lower`, `upper`, `method` — identical to `profile_ci(fit, param_index;
     kwargs...)`, i.e. already back-transformed for `:log_sd` terms
 
