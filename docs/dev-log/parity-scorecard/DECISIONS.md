@@ -151,3 +151,10 @@ No tolerance, skip or package default was changed.
 - Same R and Julia calls as the base rows; the helpers take the dataset and file names instead of fixed ones. All 8 PASS with the default R control. Full Totoro rescore: 176 -> 184 rows, PASS 128 -> 136; no existing row changed status.
 
 No tolerance, skip or package default was changed.
+
+### 6 Dec (night-gllvm-1206n), batch E: method and extractor rows on a second dataset
+- <row>_e2 runs the base row code unchanged on a data directory in which each base dataset (pois, gauss, gauss_k2, gauss_x, pois_x, pois_k2, ord_probit, bin_logit, bin_probit) is a symlink to a copy with the same shape and a new seed (sim_data.R SPEC5, seeds 261-269); every other file is the original. Helpers e2_dir / E2_MAP / E2_ROWS in rows_r.R and rows_jl.jl.
+- 52 PASS ext_*/jonly_* rows were tried (the R-to-Julia bridge row was left out: it needs its own run_one.sh environment). 14 gave the same output as the base row (they read other datasets: phylo, temporal, kernel, fixed matrices), and ext_residuals / ext_simulate compare only a cell count, so those 16 were not added.
+- 36 rows added, all PASS with the default R control (max rel diff up to 8e-5; ext_extract_latent_scores_e2 shows 3.9e-4 relative on a near-zero score, inside the absolute floor). Full Totoro rescore: 184 -> 220 rows, PASS 136 -> 172; no existing row changed status.
+
+No tolerance, skip or package default was changed.

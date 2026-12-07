@@ -194,6 +194,22 @@ local({
 })
 cat("wrote batch-D structured second fixtures (phylo2, gauss_rep_unbal, kern2) to", outdir, "\n")
 
+## ---- second fixtures, batch E (night-gllvm-1206n, 6 Dec): second copies of the base datasets that the method / extractor rows read.
+## Same shape (p, n, K, family, covariate effect) as the base dataset; only the seed differs (261-269).
+SPEC5 <- list(
+  gauss_e2      = modifyList(SPEC$gauss, list(seed = 261)),
+  pois_e2       = modifyList(SPEC$pois, list(seed = 262)),
+  gauss_k2_e2   = modifyList(SPEC$gauss_k2, list(seed = 263)),
+  gauss_x_e2    = modifyList(SPEC$gauss_x, list(seed = 264)),
+  pois_x_e2     = modifyList(SPEC$pois_x, list(seed = 265)),
+  pois_k2_e2    = modifyList(SPEC$pois_k2, list(seed = 266)),
+  ord_probit_e2 = modifyList(SPEC$ord_probit, list(seed = 267)),
+  bin_logit_e2  = modifyList(SPEC$bin_logit, list(seed = 268)),
+  bin_probit_e2 = modifyList(SPEC$bin_probit, list(seed = 269))
+)
+for (id in names(SPEC5)) write.csv(gen(SPEC5[[id]]), file.path(outdir, paste0(id, ".csv")), row.names = FALSE, na = "NA")
+cat("wrote", length(SPEC5), "batch-E second-fixture datasets to", outdir, "\n")
+
 ## ---- structured datasets: phylogeny, spatial, animal/kernel -------------------------------------
 suppressPackageStartupMessages(library(ape))
 set.seed(301); m <- 40; p <- 4

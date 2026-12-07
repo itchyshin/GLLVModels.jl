@@ -314,6 +314,12 @@ S5 = [
  ("str_kernel_latent_s2","gaussian","kernel_latent, spatial exponential kernel (60 points)","kernel_latent(individual,K,d=1) on kern2","fit_kernel_latent_gllvm(Y,K,groups,1)","second fixture of str_kernel_latent (a spatial kernel instead of a pedigree A)"),
 ]
 for r in S5: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
+# ---- second fixtures, batch E (night-gllvm-1206n, 6 Dec): method / extractor rows rerun on the seed-2 copies of their base datasets
+# (rows_r.R E2_MAP / E2_ROWS). Rows that were added to rows.tsv by hand have no tuple here; rows.tsv holds the full list.
+E2 = "ext_logLik_AIC_BIC ext_coef_tidy ext_vcov ext_standard_errors ext_fitted ext_predict ext_confint_wald ext_confint_profile ext_extract_Sigma ext_extract_Sigma_table ext_extract_communality ext_extract_correlations ext_extract_residual_cov_cor ext_extract_proportions ext_extract_ordination_getLV ext_extract_latent_scores ext_extract_loadings ext_extract_Omega ext_extract_cutpoints ext_extract_rotated_loadings_table ext_select_lv ext_anova_lrt ext_profile_targets_tmbprofile ext_diagnostics ext_confint_inspect ext_compare_Sigma_table ext_prior_table_probit ext_prior_table_gaussian jonly_va jonly_rrr_constrained jonly_fourthcorner jonly_pervar_gaussian jonly_em_fa_ppca jonly_aghq ext_boundary_lrt ext_tmbprofile_wrapper".split()
+for rid in E2:
+    b = next((r for r in R if r[0] == rid), None)
+    if b: add(rid + "_e2", b[1], b[2], F, b[4], b[5], "second fixture of %s: same code on the seed-2 copies of its base datasets (E2_MAP)" % rid)
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")

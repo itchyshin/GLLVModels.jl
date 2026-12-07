@@ -909,6 +909,20 @@ ROW[["str_kernel_latent_s2"]] <- function(DATADIR) {
   o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "g", part = "total")$Sigma)); o$d.sigma_eps <- fit$report$sigma_eps; o$.rule <- "exact"; o
 }
 
+## ---- second fixtures, batch E (night-gllvm-1206n, 6 Dec): <row>_e2 runs the base row's own code unchanged on a data directory in which
+## each base dataset (pois, gauss, gauss_k2, gauss_x, pois_x, pois_k2, ord_probit, bin_logit, bin_probit) is an alias of its seed-2 copy
+## (<id>_e2, sim_data.R SPEC5); every other file is the original. Rows whose output did not change, and rows that compare only a cell count, were not added.
+E2_MAP <- c(gauss = "gauss_e2", pois = "pois_e2", gauss_k2 = "gauss_k2_e2", gauss_x = "gauss_x_e2", pois_x = "pois_x_e2",
+            pois_k2 = "pois_k2_e2", ord_probit = "ord_probit_e2", bin_logit = "bin_logit_e2", bin_probit = "bin_probit_e2")
+e2_dir <- function(DATADIR) {
+  src <- normalizePath(DATADIR); d <- tempfile("e2data"); dir.create(d)
+  for (f in list.files(src)) file.symlink(file.path(src, f), file.path(d, f))
+  for (k in names(E2_MAP)) { t <- file.path(d, paste0(k, ".csv")); unlink(t); file.symlink(file.path(src, paste0(E2_MAP[[k]], ".csv")), t) }
+  d
+}
+E2_ROWS <- c("ext_logLik_AIC_BIC", "ext_coef_tidy", "ext_vcov", "ext_standard_errors", "ext_fitted", "ext_predict", "ext_confint_wald", "ext_confint_profile", "ext_extract_Sigma", "ext_extract_Sigma_table", "ext_extract_communality", "ext_extract_correlations", "ext_extract_residual_cov_cor", "ext_extract_proportions", "ext_extract_ordination_getLV", "ext_extract_latent_scores", "ext_extract_loadings", "ext_extract_Omega", "ext_extract_cutpoints", "ext_extract_rotated_loadings_table", "ext_select_lv", "ext_anova_lrt", "ext_profile_targets_tmbprofile", "ext_diagnostics", "ext_confint_inspect", "ext_compare_Sigma_table", "ext_prior_table_probit", "ext_prior_table_gaussian", "jonly_va", "jonly_rrr_constrained", "jonly_fourthcorner", "jonly_pervar_gaussian", "jonly_em_fa_ppca", "jonly_aghq", "ext_boundary_lrt", "ext_tmbprofile_wrapper")
+for (b in E2_ROWS) local({ base <- b; ROW[[paste0(base, "_e2")]] <<- function(DATADIR) ROW[[base]](e2_dir(DATADIR)) })
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): npar = attr(logLik, "df") vs Julia dof(fit), compared only on rows where both
 ## sides use the generic fitrow helper; every other row drops the key so no one-sided key appears.
 NPAR_ROWS <- c("cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson")
