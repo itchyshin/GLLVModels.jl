@@ -7,7 +7,7 @@
 """
     FixedEffectPriorTable
 
-Experimental table of independent coefficient priors with columns
+EXPERIMENTAL: table of independent coefficient priors with columns
 `coefficient`, `mean`, and `sd`. Built by [`fixed_effect_priors`](@ref), or
 accepted from any Tables.jl table with those columns.
 
@@ -47,7 +47,7 @@ end
 """
     GllvmTMBControl
 
-Experimental carrier for the prior fields of R's `gllvmTMBcontrol`.
+EXPERIMENTAL: carrier for the prior fields of R's `gllvmTMBcontrol`.
 This slice stores `fixed_effect_priors` and `priors` only.
 """
 struct GllvmTMBControl
@@ -74,7 +74,7 @@ end
         standardized=false, intercept_scale=1, slope_scale=1,
         additional_variance=0) -> FixedEffectPriorTable
 
-Experimental twin of R's `fixed_effect_priors()`. Builds independent normal
+EXPERIMENTAL: twin of R's `fixed_effect_priors()`. Builds independent normal
 priors for coefficient names that already match the fixed-effects model
 matrix. It does not fit a model, rescale predictors, or choose a posterior
 interval.
@@ -172,7 +172,7 @@ _positive_scalar(x) = x isa Real && isfinite(Float64(x)) && Float64(x) > 0
 """
     gllvmTMBcontrol(; fixed_effect_priors=nothing, priors=nothing) -> GllvmTMBControl
 
-Experimental twin of the prior fields on R's `gllvmTMBcontrol()`.
+EXPERIMENTAL: twin of the prior fields on R's `gllvmTMBcontrol()`.
 
 `fixed_effect_priors` is a [`fixed_effect_priors`](@ref) table, or any
 Tables.jl table with `coefficient`, `mean`, and `sd` columns. Optional
