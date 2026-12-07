@@ -73,7 +73,13 @@ const _CLX_DIR = joinpath(@__DIR__, "..", "fixtures")
          0.3 .* randn(3, n_obs)
     fit2 = fit_twolevel_gaussian(Y2, individual; K_B = 1, K_W = 2)
     @test fit2.converged
-    scaffolds = suggest_lambda_constraints(fit2)
+    # This draw's Hessian is not positive definite, so the fit-method default
+    # (varimax_threshold, wald_retention) throws. The scaffolds are requested
+    # by name. The default call is pinned on the gllvmTMB fixtures.
+    @test_throws ArgumentError suggest_lambda_constraints(
+        fit2; y = Y2, individual = individual)
+    scaffolds = suggest_lambda_constraints(fit2;
+        methods = ("lower_triangular", "pin_top_one", "none"))
     @test [row.method for row in scaffolds.summary] ==
           ["lower_triangular", "pin_top_one", "none"]
     @test scaffolds.recommended_method == "lower_triangular"

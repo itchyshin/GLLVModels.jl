@@ -123,6 +123,28 @@ end
 
 _cl_same_pin(a, b) = (isnan(a) && isnan(b)) || a == b
 
+# gllvmTMB 0.9.1's suggest_lambda_constraints() default is
+# c("varimax_threshold", "wald_retention") at threshold 0.30 and
+# retention_prob 0.90. The fixture stored those two conventions at those
+# defaults, so a default Julia call is the same comparison.
+function _cl_assert_r_default(cmp, block)
+    @test [row.method for row in cmp.summary] ==
+          ["varimax_threshold", "wald_retention"]
+    @test cmp.recommended_method == "wald_retention"
+    for key in ("varimax_threshold", "wald_retention")
+        sug = cmp.suggestions[key]
+        R = block[key]
+        @test sug.convention == R["convention"]
+        @test sug.d == R["d"]
+        @test sug.n_pins == R["n_pins"]
+        @test sug.note == R["note"]
+        RM = _cl_matrix(R["constraint"])
+        @test size(sug.constraint) == size(RM)
+        @test all(_cl_same_pin(sug.constraint[i], RM[i])
+                  for i in eachindex(sug.constraint, RM))
+    end
+end
+
 function _cl_within(a, b)
     return abs(a - b) <= 1e-6 + 1e-4 * max(abs(a), abs(b))
 end
@@ -273,11 +295,11 @@ end
     end
     @test _cl_maxslack(L, rL) <= 0
 
-    # The default comparison stays the three scaffolds. R's default is the
-    # two data-driven conventions; that switch is a decision, not this change.
-    scaffolds = suggest_lambda_constraints(fit)
-    @test [row.method for row in scaffolds.summary] ==
-          ["lower_triangular", "pin_top_one", "none"]
+    # Default methods on a fit: gllvmTMB 0.9.1's
+    # c("varimax_threshold", "wald_retention"). The stored blocks are that
+    # default call's output (threshold 0.30, retention_prob 0.90).
+    default_cmp = suggest_lambda_constraints(fit; y = Y, trait_names = species)
+    _cl_assert_r_default(default_cmp, block)
 
     for key in ("varimax_threshold", "wald_retention", "profile_retention")
         sug = suggest_lambda_constraint(fit; convention = key, y = Y, trait_names = species)
@@ -327,6 +349,8 @@ end
     @test w1.n_pins == b1["wald_retention"]["n_pins"]
     @test all(_cl_same_pin(w1.constraint[i, 1], _cl_matrix(b1["wald_retention"]["constraint"])[i, 1])
               for i in 1:3)
+    d1_default = suggest_lambda_constraints(fit1; y = Y1)
+    _cl_assert_r_default(d1_default, b1)
     p1 = suggest_lambda_constraint(fit1; convention = :profile_retention, y = Y1)
     @test p1.note == b1["profile_retention"]["note"]
     @test all(_cl_same_pin(p1.constraint[i, 1], _cl_matrix(b1["profile_retention"]["constraint"])[i, 1])
@@ -381,9 +405,10 @@ end
     dot(LB, rLB) < 0 && (LB .*= -1)
     @test _cl_maxslack(LB, rLB) <= 0
 
-    scaffolds = suggest_lambda_constraints(fit)
-    @test [row.method for row in scaffolds.summary] ==
-          ["lower_triangular", "pin_top_one", "none"]
+    # Default level is :unit, so this is R's suggest_lambda_constraints(fit)
+    # at the unit tier (threshold 0.30, retention_prob 0.90).
+    default_cmp = suggest_lambda_constraints(fit; y = Y, individual = individual)
+    _cl_assert_r_default(default_cmp, fx["unit"])
 
     vu = suggest_lambda_constraint(fit; level = :unit, convention = :varimax_threshold)
     @test vu.note == fx["unit"]["varimax_threshold"]["note"]

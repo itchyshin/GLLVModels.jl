@@ -25,6 +25,8 @@ const _SLC_EVIDENCE_RANK = Dict{Symbol, Int}(
 )
 
 """
+EXPERIMENTAL: confirmatory loading constraints are experimental.
+
     confirmatory_lambda(species, group, d; loads_on, anchors = missing,
                         axis_labels = nothing) -> Matrix{Float64}
 
@@ -234,6 +236,8 @@ end
 _anchor_is_blank(sp) = sp === nothing || sp === missing || (sp isa AbstractString && isempty(sp))
 
 """
+EXPERIMENTAL: confirmatory loading constraints are experimental.
+
     suggest_lambda_constraint(trait_names, d; convention = :lower_triangular,
         level = :unit, threshold = 0.30, retention_prob = 0.90,
         sigma_d2 = nothing, site = nothing, unit = nothing)
@@ -287,8 +291,12 @@ The three conventions run on an ordinary unit-tier Gaussian fit, on
 `has_diag = true` at `:unit`, on a within-unit block (`K_W > 0`) at
 `:unit_obs`, and on a `TwoLevelFit` at either level. A phylogenetic block
 raises `ArgumentError`. `:profile_retention` still starts from an exploratory
-fit: no `lambda_constraint` and no covariate design. The default of
-[`suggest_lambda_constraints`](@ref) stays the three scaffolds.
+fit: no `lambda_constraint` and no covariate design. On a fitted model,
+[`suggest_lambda_constraints`](@ref) defaults to
+`("varimax_threshold", "wald_retention")`, matching gllvmTMB 0.9.1. Trait
+names and `d` alone still default to the three scaffolds. This function's
+default `convention` stays `:lower_triangular`, which is gllvmTMB's
+`match.arg` default.
 
 `sigma_d2`, when passed, warns and is ignored, as in R since gllvmTMB 0.6.0.
 `site` warns and is the deprecated alias of `unit`; neither changes the matrix
@@ -446,8 +454,11 @@ function _suggest_lambda_matrix(trait_names::Vector{String}, K::Int;
 end
 
 """
+EXPERIMENTAL: confirmatory loading constraints are experimental.
+
     suggest_lambda_constraints(trait_names, d; methods = ("lower_triangular", "pin_top_one", "none"), kwargs...)
-    suggest_lambda_constraints(fit::GllvmFit; methods = ("lower_triangular", "pin_top_one", "none"), kwargs...)
+    suggest_lambda_constraints(fit::GllvmFit; methods = ("varimax_threshold", "wald_retention"), kwargs...)
+    suggest_lambda_constraints(fit::TwoLevelFit; methods = ("varimax_threshold", "wald_retention"), kwargs...)
 
 Run [`suggest_lambda_constraint`](@ref) under several conventions and compare
 them, the Julia counterpart of gllvmTMB's `suggest_lambda_constraints()`.
@@ -459,11 +470,15 @@ The return value has `summary` (one named tuple per method: `method`,
 above `wald_retention`, then `varimax_threshold`, `lower_triangular`,
 `pin_top_one`, `none`) and `recommended`.
 
-The default `methods` stay the three scaffolds that do not refit
-(`lower_triangular`, `pin_top_one`, `none`). R's default is
-`c("varimax_threshold", "wald_retention")`. Pass those names, and `y` for the
-Wald and profile conventions, to compare them on a fitted model. Other
-keywords are forwarded to [`suggest_lambda_constraint`](@ref).
+On a [`GllvmFit`](@ref) or a [`TwoLevelFit`](@ref) the default `methods` are
+`("varimax_threshold", "wald_retention")`, gllvmTMB 0.9.1's default in
+`R/suggest-lambda-constraint.R` at `79f276a`. Pass `y` for a `GllvmFit`, and
+`y` plus `individual` for a `TwoLevelFit`: `wald_retention` reads the response
+the fitter does not store. Trait names and `d` alone keep
+`("lower_triangular", "pin_top_one", "none")`, because those two conventions
+need a fitted model (gllvmTMB refuses them on a formula). Other keywords are
+forwarded to [`suggest_lambda_constraint`](@ref). The singular function's
+default `convention` stays `:lower_triangular`, gllvmTMB's `match.arg` default.
 """
 function suggest_lambda_constraints(trait_names::AbstractVector{<:AbstractString},
                                    d::Real;
@@ -475,7 +490,7 @@ function suggest_lambda_constraints(trait_names::AbstractVector{<:AbstractString
 end
 
 function suggest_lambda_constraints(fit::GllvmFit;
-                                   methods = ("lower_triangular", "pin_top_one", "none"),
+                                   methods = ("varimax_threshold", "wald_retention"),
                                    kwargs...)
     return _suggest_lambda_constraints(methods) do method
         suggest_lambda_constraint(fit; convention = method, kwargs...)
@@ -1010,7 +1025,7 @@ function suggest_lambda_constraint(fit::TwoLevelFit;
 end
 
 function suggest_lambda_constraints(fit::TwoLevelFit;
-                                   methods = ("lower_triangular", "pin_top_one", "none"),
+                                   methods = ("varimax_threshold", "wald_retention"),
                                    kwargs...)
     return _suggest_lambda_constraints(methods) do method
         suggest_lambda_constraint(fit; convention = method, kwargs...)

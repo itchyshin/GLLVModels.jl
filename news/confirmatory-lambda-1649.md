@@ -5,5 +5,6 @@
   within-unit Gaussian block, and on a repeated-measures `TwoLevelFit`.
   Free cells are `NaN`. Pass a unit matrix to `fit_gaussian_gllvm` as
   `lambda_constraint`, and a within-unit matrix to `fit_twolevel_gaussian`
-  as `lambda_constraint_W`. The comparison helper's default stays the three
-  scaffolds.
+  as `lambda_constraint_W`. On a fitted model the comparison helper's
+  default is `varimax_threshold` and `wald_retention`, matching gllvmTMB
+  0.9.1. Trait names and `d` alone still default to the three scaffolds.

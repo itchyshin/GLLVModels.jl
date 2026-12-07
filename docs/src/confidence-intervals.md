@@ -247,8 +247,11 @@ within-unit loadings. Standardisation uses
 `sqrt(diag(Σ_total))` at that level, with the unique diagonal included when
 the tier has one, and without the Gaussian observation residual. A
 within-unit matrix is fitted with
-`fit_twolevel_gaussian(...; lambda_constraint_W = M)`. The comparison
-helper's default `methods` stay the three scaffolds.
+`fit_twolevel_gaussian(...; lambda_constraint_W = M)`. On a fitted model,
+[`suggest_lambda_constraints`](@ref) defaults to
+`("varimax_threshold", "wald_retention")`, matching gllvmTMB 0.9.1. Pass `y`
+for a Gaussian fit and `y` plus `individual` for a two-level fit. Trait names
+and `d` alone still default to the three scaffolds.
 
 ```julia
 M = confirmatory_lambda(species, group, 2; loads_on = (A = 1, B = 2))
