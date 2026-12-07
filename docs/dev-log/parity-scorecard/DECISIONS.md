@@ -183,3 +183,12 @@ No tolerance, skip or package default was changed.
 - Full Totoro rescore on main (scorecard-2026-12-07.csv): see the counts in the #1657 body.
 
 No tolerance, skip or package default was changed.
+
+### 7 Dec evening (eve-gllvm-1207): rulings applied
+Shinichi accepted every (rec) on card Q-N1 to Q-N4, Q-R1 and Q-E2 to Q-E4 (relayed 7 Dec, 4:31 PM MT).
+- Q-N2 (tightened R nlminb control on fam_ordinal_probit_s2, cov_binomial_x_s2, cov_nbinom2_x_s2, fam_binomial_logit_k2, fam_nbinom2_k2): decided, keep the driver control. No gllvmTMB default changes. Nothing to change here.
+- Q-R1 (ext_isdm tightened R driver control): decided, keep. Nothing to change here.
+- Q-N4: fam_truncated_nbinom2_seed2 is now in known_gaps.tsv ("phi to infinity", as fam_zi_nbinom2). scorecard-2026-12-07.csv recomputed by compare.py from the same full Totoro outputs as the morning rescore (no refits): only this row changed, FAIL -> KNOWN_GAP (max rel diff 0.98, unchanged). Counts PASS 191, FAIL 7, KNOWN_GAP 2.
+- Q-N1 (keyword guard reads `fixed_effect_priors` as a keyword): guard fix in its own draft, GLLVModels.jl #1691. This branch needs no change; its guard check should go green on a rerun once the fix is on main.
+
+No tolerance, skip or package default was changed.
