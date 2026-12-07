@@ -112,9 +112,9 @@ end
 """
     multinomial_latent_marginal_loglik(y, site, β, λ; n_categories=nothing) -> Real
 
-Laplace marginal log-likelihood of one unordered categorical trait with a
+EXPERIMENTAL: Laplace marginal log-likelihood of one unordered categorical trait with a
 single standard-normal factor shared inside each `site`. `β` and `λ` each
-have length `K−1` (contrasts against category 1). EXPERIMENTAL.
+have length `K−1` (contrasts against category 1).
 """
 function multinomial_latent_marginal_loglik(y::AbstractVector, site::AbstractVector,
         β::AbstractVector, λ::AbstractVector; n_categories = nothing)
