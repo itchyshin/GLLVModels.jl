@@ -714,12 +714,10 @@ fit = spatial_latent(:(spatial_latent(0 + trait | coords, d = 1)),
 ```
 
 `spatial_dep(0 + trait | coords)` is that same fit at full rank (`K` equal to the
-number of traits). `fit_spatial_dep_gllvm` is the deprecated stub: it still
-throws, and the warning names `spatial_dep`. `spatial_indep` fits independent
-per-trait Matérn fields with a shared range, summing
-[`spde_gaussian_marginal_loglik`](@ref); pass `common = true`, or call
-`spatial_scalar`, when every trait shares one precision scale. Both are
-Gaussian. `rho` other than 1 is refused.
+number of traits). `spatial_indep` fits independent per-trait Matérn fields with
+a shared range, summing [`spde_gaussian_marginal_loglik`](@ref); pass
+`common = true`, or call `spatial_scalar`, when every trait shares one precision
+scale. Both are Gaussian. `rho` other than 1 is refused.
 
 ```julia
 spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
