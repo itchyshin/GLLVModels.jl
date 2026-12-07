@@ -18,11 +18,19 @@
 """
     gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal())
 
-Fit the Gaussian default of R's `gllvmTMB_wide` from a wide response matrix.
+!!! warning "Experimental"
+    EXPERIMENTAL: `gllvm_tmb_wide` is an experimental export. The repository
+    has no `API_STABLE` / `API_EXPERIMENTAL` list. The arguments and the
+    return value of this function can change.
 
-`Y` has one row per unit and one column per trait. That is R's orientation,
-the transpose of the traits × units matrices taken by [`fit_gllvm`](@ref)
-and [`fit_gaussian_pervar_gllvm`](@ref). Column order is trait order.
+!!! warning "Layout follows gllvmTMB"
+    The layout follows gllvmTMB. `Y` has units in rows and traits in columns.
+    GLLVModels' usual matrices are trait × unit: traits in rows, units in
+    columns ([`fit_gllvm`](@ref), [`fit_gaussian_pervar_gllvm`](@ref), and
+    the other fitters). Those two layouts differ. A trait × unit matrix
+    passed here is read backwards. Column order is trait order.
+
+Fit the Gaussian default of R's `gllvmTMB_wide` from a wide response matrix.
 
 The wrapper transposes `Y` and fits the formula `gllvmTMB_wide` builds,
 
@@ -60,9 +68,6 @@ This slice is the complete-data Gaussian call. `X`, weights, `phylo_vcv`,
 formula left-hand side are not accepted: an extra keyword or a non-`Normal`
 family throws `ArgumentError` rather than being ignored. [`gllvm`](@ref)
 with `@formula` is a different front end.
-
-Experimental. The repository has no `API_STABLE` / `API_EXPERIMENTAL` list;
-this export is experimental until that classification is decided.
 """
 function gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal(), kwargs...)
     isempty(kwargs) || throw(ArgumentError(
