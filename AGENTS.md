@@ -93,8 +93,6 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
-- **miss_spatial modes (2026-12-06, draft #1674).** `spatial_indep` and `spatial_scalar` sum the Gaussian SPDE marginal (tied `τ` for the scalar / `common = true` spelling). `spatial_dep` calls `fit_spde_latent_gllvm` at `K = p` and does not change the `fit_spatial_dep_gllvm` stub. Gaussian pins on the shared seed-1205 mesh meet the scorecard comparator for loglik, intercepts, and the identified scales, except flat directions (`spatial_indep` `τ₃`, `spatial_scalar` `κ` and `τ`) and the near-null `spatial_dep` Cholesky diagonal `Λ₃₃`. Poisson `spatial_dep` did not converge in gllvmTMB on the trial draw. `unique = true` and `rho != 1` stay out. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-spatial-modes.md`.
-- **miss_spatial first slice (2026-12-06, draft).** `spatial_latent` is an experimental wrapper around `fit_spde_latent_gllvm` for R's `spatial_latent(0 + trait | coords, d = K)`. A Gaussian shared-mesh pin meets the scorecard comparator after the `Λ/τ` sign alignment. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-spatial.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
