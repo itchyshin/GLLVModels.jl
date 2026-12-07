@@ -149,6 +149,20 @@ local({ d <- gen(list(fam = "binomial", p = 5, n = 150, K = 1, seed = 231, nsize
   d$N <- Nv; write.csv(d, file.path(outdir, "bin_ntv.csv"), row.names = FALSE, na = "NA") })
 cat("wrote", length(SPEC3) + 1, "batch-B second-fixture datasets to", outdir, "\n")
 
+## ---- second fixtures, batch C (night-gllvm-1206n, 6 Dec): own seeds 251-258 (covariate rows, K = 2 rows).
+SPEC4 <- list(
+  pois_x_s2  = list(fam = "poisson", p = 6, n = 180, K = 1, seed = 251, b0 = 0.8, gamma = -0.5),
+  bin_x_s2   = list(fam = "binomial", p = 5, n = 250, K = 1, seed = 252, nsize = 1, lscale = 1.2, gamma = 0.7),
+  nb2_x_s2   = list(fam = "nbinom2", p = 6, n = 200, K = 1, seed = 253, b0 = 1.2, gamma = -0.3),
+  ord_x_s2   = list(fam = "ordinal_probit", p = 6, n = 200, K = 1, seed = 254, gamma = -0.6),
+  gauss_x_s2 = list(fam = "gaussian", p = 6, n = 150, K = 1, seed = 255, gamma = -0.4),
+  bin_k2     = list(fam = "binomial", p = 7, n = 250, K = 2, seed = 256, nsize = 1, lscale = 1.5),
+  nb2_k2     = list(fam = "nbinom2", p = 6, n = 250, K = 2, seed = 257, b0 = 1.0),
+  gamma_k2   = list(fam = "gamma", p = 6, n = 200, K = 2, seed = 258, b0 = 0.5)
+)
+for (id in names(SPEC4)) write.csv(gen(SPEC4[[id]]), file.path(outdir, paste0(id, ".csv")), row.names = FALSE, na = "NA")
+cat("wrote", length(SPEC4), "batch-C second-fixture datasets to", outdir, "\n")
+
 ## ---- structured datasets: phylogeny, spatial, animal/kernel -------------------------------------
 suppressPackageStartupMessages(library(ape))
 set.seed(301); m <- 40; p <- 4

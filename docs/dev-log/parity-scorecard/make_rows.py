@@ -290,6 +290,18 @@ S3 = [
  ("cov_binomial_offset","binomial","cloglog, offset(0.3*x1)","binomial(link='cloglog'), offset(off) on bin_cloglog","fit_gllvm(Y;family=Binomial(),link=CLogLogLink(),offset=O)","second fixture of cov_poisson_offset; R allows binomial offsets with cloglog only; Julia intercept SEs from confint(fit,Y;offset)"),
 ]
 for r in S3: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
+# ---- second fixtures, batch C (night-gllvm-1206n, 6 Dec): sim_data.R SPEC4
+S4 = [
+ ("cov_poisson_x_s2","poisson","shared covariate x1, second dataset (seed 251, gamma -0.5)","~0+trait+x1 on pois_x_s2","fit_gllvm_cov(Y;family=Poisson(),X)","second fixture of cov_poisson_x"),
+ ("cov_binomial_x_s2","binomial","shared covariate x1, second dataset (seed 252, gamma 0.7)","~0+trait+x1 on bin_x_s2","fit_gllvm_cov(Y;family=Binomial(),X)","second fixture of cov_binomial_x"),
+ ("cov_nbinom2_x_s2","nbinom2","shared covariate x1, second dataset (seed 253, gamma -0.3)","~0+trait+x1, nbinom2() on nb2_x_s2","fit_nb_gllvm_grouped_cov(Y;X)","second fixture of cov_nbinom2_x"),
+ ("cov_ordinal_x_s2","ordinal_probit","shared covariate x1, second dataset (seed 254, gamma -0.6)","~0+trait+x1, ordinal_probit() on ord_x_s2","fit_ordinal_gllvm_pertrait_cov(Y;X)","second fixture of cov_ordinal_x"),
+ ("cov_gaussian_x_s2","gaussian","shared covariate x1, second dataset (seed 255, gamma -0.4)","~0+trait+x1 on gauss_x_s2","fit_gaussian_gllvm(Y;K=1,X)","second fixture of cov_gaussian_x"),
+ ("fam_binomial_logit_k2","binomial","logit Bernoulli, latent d=2 (seed 256, p=7, n=250)","latent(...,d=2), binomial() on bin_k2","fit_gllvm(Y;family=Binomial(),K=2)","second fixture of fam_binomial_logit with two latent axes"),
+ ("fam_nbinom2_k2","nbinom2","per-trait phi, latent d=2 (seed 257, p=6, n=250)","latent(...,d=2), nbinom2() on nb2_k2","fit_gllvm(Y;family=NegativeBinomial(),K=2,disp_group=:species)","second fixture of fam_nbinom2 with two latent axes"),
+ ("fam_gamma_log_k2","Gamma","log, per-trait shape, latent d=2 (seed 258, p=6, n=200)","latent(...,d=2), Gamma(link='log') on gamma_k2","fit_gllvm(Y;family=Gamma(),K=2,disp_group=:species)","second fixture of fam_gamma_log with two latent axes"),
+]
+for r in S4: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")

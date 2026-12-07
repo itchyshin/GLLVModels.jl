@@ -136,3 +136,10 @@ No tolerance, skip or package default was changed.
 - All 14 PASS (max rel diff 4.8e-6 to 5.9e-5). Full Totoro rescore: 154 -> 168 rows, PASS 106 -> 120; no existing row changed status. rows.tsv lines appended by hand (S3 block also in make_rows.py).
 
 No tolerance, skip or package default was changed.
+
+### 6 Dec (night-gllvm-1206n), batch C: covariate rows on a second dataset, K = 2 for Binomial, NB2, Gamma
+- cov_{poisson, binomial, nbinom2, ordinal, gaussian}_x_s2 (sim_data.R SPEC4, seeds 251-255, other covariate effects, including negative ones) and fam_{binomial_logit, nbinom2, gamma_log}_k2 (seeds 256-258, two latent axes). Same calls as the base rows.
+- All 8 PASS. Full Totoro rescore: 168 -> 176 rows, PASS 120 -> 128; no existing row changed status.
+- Question (same as fam_ordinal_probit_s2): cov_binomial_x_s2, cov_nbinom2_x_s2, fam_binomial_logit_k2 and fam_nbinom2_k2 use the tightened R nlminb control (CTL_TIGHT). With nlminb defaults all four FAIL narrowly (one quantity 1.1e-4 to 2.6e-4 off) and Julia logLik is higher by 1e-8 to 9e-8, so R stops short; with the control the logLiks agree to 1e-12 and the max rel diff is 2.4e-6 or less (cov_binomial_x_s2 shows 4e-3 relative on b.t3 = -0.00028, an absolute gap of 1e-6, inside the absolute floor). (rec) keep the tightened R driver control. Alt: nlminb defaults and four FAIL rows. Either way, the same R default-convergence gap may sit under other single-dataset PASS rows.
+
+No tolerance, skip or package default was changed.

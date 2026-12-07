@@ -1026,6 +1026,33 @@ end
 JROW["cov_nbinom2_offset"] = offrow_j("nb2_x"; fam = NegativeBinomial(), kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
 JROW["cov_binomial_offset"] = offrow_j("bin_cloglog"; fam = Binomial(), kw = (; link = CLogLogLink()))
 
+## ---- second fixtures, batch C (night-gllvm-1206n, 6 Dec): see rows_r.R.
+JROW["cov_poisson_x_s2"] = xrow("pois_x_s2"; fam = Poisson())
+JROW["cov_binomial_x_s2"] = xrow("bin_x_s2"; fam = Binomial())
+JROW["cov_nbinom2_x_s2"] = xrow("nb2_x_s2"; fam = NegativeBinomial(), fn = (Y, X) -> fit_nb_gllvm_grouped_cov(Y; X = X, K = 1), disp = f -> vecd("phi", f.r_group))
+JROW["cov_ordinal_x_s2"] = xrow("ord_x_s2"; fam = nothing, fn = (Y, X) -> fit_ordinal_gllvm_pertrait_cov(ints(Y); X = X, K = 1, link = ProbitLink()))
+JROW["cov_gaussian_x_s2"] = function (DATADIR)   # as cov_gaussian_x on gauss_x_s2
+    W = rdata(DATADIR, "gauss_x_s2"); Y = Ymat(W); p, n = size(Y)
+    X = zeros(p, n, p + 1); for j in 1:p, i in 1:n; X[j, i, j] = 1.0; X[j, i, p + 1] = W["x1"][i]; end
+    f = fit_gaussian_gllvm(Y; K = 1, X = X)
+    o = Dict{String,Any}("ll" => f.logLik, "d.sigma_eps" => f.pars.σ_eps, "conv" => f.converged ? 1.0 : 0.0)
+    for j in 1:p; o["b.t$j"] = f.pars.β[j]; end
+    o["g.x1"] = f.pars.β[p + 1]
+    L = f.pars.Λ; S = L * L'; for i in 1:p, j in i:p; o["S.$i.$j"] = S[i, j]; end
+    try
+        tab = standard_errors(f, Y; X = X)
+        for (t, s) in zip(tab.term, tab.se)
+            m = match(r"^beta\[(\d+)\]$", t)
+            if m !== nothing; k = parse(Int, m.captures[1]); o[k <= p ? "se.b.t$k" : "se.g.x1"] = s; end
+            o["#se_raw.$t"] = s
+        end
+    catch e; o[".note"] = "SE_FAILED: " * first(sprint(showerror, e), 150); end
+    o[".rule"] = "exact"; o
+end
+JROW["fam_binomial_logit_k2"] = fitrow("bin_k2"; fam = Binomial(), K = 2, kw = (; link = LogitLink()))
+JROW["fam_nbinom2_k2"] = fitrow("nb2_k2"; fam = NegativeBinomial(), K = 2, kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
+JROW["fam_gamma_log_k2"] = fitrow("gamma_k2"; fam = Gamma(), K = 2, kw = (; disp_group = :species), disp = f -> vecd("phi", f.α))
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
 const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
 const FV_ROWS = Set(["fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log"])   # fitted values fv.1-6, 6 Dec PM
@@ -1033,6 +1060,8 @@ union!(NPAR_ROWS, ["fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_nbinom2_s
 union!(FV_ROWS, ["fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2"])
 union!(NPAR_ROWS, ["fam_nbinom1_s2", "fam_tweedie_s2", "fam_lognormal_s2", "fam_truncated_poisson_s2", "fam_betabinomial_s2", "fam_zi_poisson_s2", "fam_student_fixed_df_s2", "fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_ordinal_logit_s2", "fam_poisson_log_k2_s2", "fam_binomial_varying_trials"])   # night-gllvm-1206n batch B
 union!(FV_ROWS, ["fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_poisson_log_k2_s2"])
+union!(NPAR_ROWS, ["cov_poisson_x_s2", "cov_binomial_x_s2", "cov_nbinom2_x_s2", "cov_ordinal_x_s2", "fam_binomial_logit_k2", "fam_nbinom2_k2", "fam_gamma_log_k2"])   # night-gllvm-1206n batch C
+union!(FV_ROWS, ["fam_binomial_logit_k2", "fam_gamma_log_k2"])
 for nm in collect(keys(JROW))
     keep_np = nm in NPAR_ROWS; keep_fv = nm in FV_ROWS
     (keep_np && keep_fv) && continue

@@ -868,6 +868,19 @@ offrow <- function(id, fam, disp = NULL) function(DATADIR) {
 ROW[["cov_nbinom2_offset"]] <- offrow("nb2_x", nbinom2(), disp = function(f) rep_(f$report$phi_nbinom2, "d.phi"))
 ROW[["cov_binomial_offset"]] <- offrow("bin_cloglog", binomial(link = "cloglog"))   # R allows binomial offsets with cloglog only
 
+## ---- second fixtures, batch C (night-gllvm-1206n, 6 Dec): covariate rows on a second dataset (SPEC4), and K = 2 for Binomial, NB2, Gamma.
+## CTL_TIGHT: on four of these fits nlminb defaults stop short (Julia logLik higher by 1e-8 to 9e-8; one quantity 1.1e-4 to 2.6e-4 off).
+## Same convergence setting as fam_ordinal_logit; the comparison tolerance is untouched.
+CTL_TIGHT <- gllvmTMBcontrol(n_init = 1L, optArgs = list(control = list(rel.tol = 1e-14, eval.max = 2000, iter.max = 2000)))
+ROW[["cov_poisson_x_s2"]] <- fitrow("pois_x_s2", poisson(), 1, rhs = " + x1")
+ROW[["cov_binomial_x_s2"]] <- fitrow("bin_x_s2", binomial(), 1, rhs = " + x1", ctl = CTL_TIGHT)
+ROW[["cov_nbinom2_x_s2"]] <- fitrow("nb2_x_s2", nbinom2(), 1, rhs = " + x1", disp = function(f) rep_(f$report$phi_nbinom2, "d.phi"), ctl = CTL_TIGHT)
+ROW[["cov_ordinal_x_s2"]] <- fitrow("ord_x_s2", ordinal_probit(), 1, rhs = " + x1")
+ROW[["cov_gaussian_x_s2"]] <- fitrow("gauss_x_s2", gaussian(), 1, rhs = " + x1", rule = "exact", disp = function(f) list(d.sigma_eps = f$report$sigma_eps))
+ROW[["fam_binomial_logit_k2"]] <- fitrow("bin_k2", binomial(link = "logit"), 2, ctl = CTL_TIGHT)
+ROW[["fam_nbinom2_k2"]] <- fitrow("nb2_k2", nbinom2(), 2, disp = function(f) rep_(f$report$phi_nbinom2, "d.phi"), ctl = CTL_TIGHT)
+ROW[["fam_gamma_log_k2"]] <- fitrow("gamma_k2", Gamma(link = "log"), 2, disp = function(f) rep_(f$report$phi_gamma, "d.phi"))
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): npar = attr(logLik, "df") vs Julia dof(fit), compared only on rows where both
 ## sides use the generic fitrow helper; every other row drops the key so no one-sided key appears.
 NPAR_ROWS <- c("cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson")
@@ -876,5 +889,7 @@ NPAR_ROWS <- c(NPAR_ROWS, "fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_nb
 FV_ROWS <- c(FV_ROWS, "fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2")
 NPAR_ROWS <- c(NPAR_ROWS, "fam_nbinom1_s2", "fam_tweedie_s2", "fam_lognormal_s2", "fam_truncated_poisson_s2", "fam_betabinomial_s2", "fam_zi_poisson_s2", "fam_student_fixed_df_s2", "fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_ordinal_logit_s2", "fam_poisson_log_k2_s2", "fam_binomial_varying_trials")   # night-gllvm-1206n batch B
 FV_ROWS <- c(FV_ROWS, "fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_poisson_log_k2_s2")
+NPAR_ROWS <- c(NPAR_ROWS, "cov_poisson_x_s2", "cov_binomial_x_s2", "cov_nbinom2_x_s2", "cov_ordinal_x_s2", "fam_binomial_logit_k2", "fam_nbinom2_k2", "fam_gamma_log_k2")   # night-gllvm-1206n batch C
+FV_ROWS <- c(FV_ROWS, "fam_binomial_logit_k2", "fam_gamma_log_k2")
 for (nm_npar in names(ROW)) ROW[[nm_npar]] <- local({ g <- ROW[[nm_npar]]; keep_np <- nm_npar %in% NPAR_ROWS; keep_fv <- nm_npar %in% FV_ROWS
   function(DATADIR) { o <- g(DATADIR); if (is.list(o)) { if (!keep_np) o$npar <- NULL; if (!keep_fv) o[grepl("^fv\\.", names(o))] <- NULL }; o } })   # own loop name: beh_r() rows read the global nm lazily
