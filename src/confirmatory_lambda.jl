@@ -773,7 +773,8 @@ function _slc_free_pd(fit::GllvmFit, y::AbstractMatrix, θ::AbstractVector, free
     nll = θv -> gaussian_nll_packed(θv, y; spec = spec)
     H = try
         ForwardDiff.hessian(nll, θ)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return false
     end
     _, pd = _tw_sigma_from_hessian_matrix(H[free_idx, free_idx])
@@ -903,7 +904,8 @@ function _slc_twolevel_wald(fit::TwoLevelFit, y, individual, threshold::Real, le
     nll = θ -> _slc_twolevel_nll(θ, yf, ind_idx, p, K_B, K_W)
     H = try
         ForwardDiff.hessian(nll, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError(
             "wald_retention needs a positive-definite observed information. This fit's Hessian is not positive definite."))
     end
@@ -949,7 +951,8 @@ function _slc_twolevel_profile(fit::TwoLevelFit, y, individual, retention_prob::
             free = setdiff(1:length(θ), pin)
             H = try
                 ForwardDiff.hessian(θv -> _slc_twolevel_nll(θv, yf, ind_idx, p, K_B, K_W), θ)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 H = nothing
             end
             if H === nothing
