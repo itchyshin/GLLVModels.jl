@@ -373,3 +373,94 @@ end
         _miss_spatial_check("dep_pois", "gram_$(i)_$(j)", Sj[i, j], Sr[i, j])
     end
 end
+
+# Identified draw (generate_miss_spatial_ident.R): 6×6 lattice, p = 3, three
+# smooth fields mixed by a full-rank lower-triangular loading, seed 20261207.
+# The quantities left unasserted on the seed-1205 draw (indep τ₃, scalar κ
+# and τ, dep λ₃₃) are interior here and are pinned.
+function _miss_spatial_ident_data()
+    rd(f, T) = readdlm(joinpath(_MISS_SPATIAL_FIXTURE, f), ',', T)
+    return (Y = rd("Y_ident.csv", Float64), nodes = rd("nodes_ident.csv", Float64),
+            tris = rd("tris_ident.csv", Int), locs = rd("locs_ident.csv", Float64))
+end
+
+@testset "miss_spatial identified spatial_indep vs gllvmTMB" begin
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_indep_ident.csv"))
+    @test R["convergence"] == 0
+    d = _miss_spatial_ident_data()
+    fit = spatial_indep(:(spatial_indep(0 + trait | coords)), d.Y, d.nodes, d.tris, d.locs)
+    @test fit.converged
+    pairs = [
+        ("loglik", fit.loglik, R["loglik"]),
+        ("kappa", fit.κ, R["kappa"]),
+        ("sigma2", fit.σ2, R["sigma2"]),
+        ("sigma_eps", sqrt(fit.σ2), R["sigma_eps"]),
+        ("beta_1", fit.β[1], R["beta_1"]),
+        ("beta_2", fit.β[2], R["beta_2"]),
+        ("beta_3", fit.β[3], R["beta_3"]),
+        ("tau_1", fit.τ[1], R["tau_1"]),
+        ("tau_2", fit.τ[2], R["tau_2"]),
+        ("tau_3", fit.τ[3], R["tau_3"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("indep_ident", name, julia, r)
+    end
+end
+
+@testset "miss_spatial identified spatial_scalar vs gllvmTMB" begin
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_scalar_ident.csv"))
+    @test R["convergence"] == 0
+    d = _miss_spatial_ident_data()
+    fit = spatial_scalar(:(spatial_scalar(0 + trait | coords)), d.Y, d.nodes, d.tris, d.locs)
+    @test fit.converged
+    @test all(==(fit.τ[1]), fit.τ)
+    pairs = [
+        ("loglik", fit.loglik, R["loglik"]),
+        ("kappa", fit.κ, R["kappa"]),
+        ("tau", fit.τ[1], R["tau_1"]),
+        ("sigma2", fit.σ2, R["sigma2"]),
+        ("sigma_eps", sqrt(fit.σ2), R["sigma_eps"]),
+        ("beta_1", fit.β[1], R["beta_1"]),
+        ("beta_2", fit.β[2], R["beta_2"]),
+        ("beta_3", fit.β[3], R["beta_3"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("scalar_ident", name, julia, r)
+    end
+end
+
+@testset "miss_spatial identified spatial_dep vs gllvmTMB" begin
+    R = _miss_spatial_read_estimates(joinpath(_MISS_SPATIAL_FIXTURE, "r_estimates_dep_ident.csv"))
+    @test R["convergence"] == 0
+    d = _miss_spatial_ident_data()
+    fit = spatial_dep(:(spatial_dep(0 + trait | coords)), d.Y, d.nodes, d.tris, d.locs;
+                      family = Normal())
+    @test fit.converged
+    pairs = [
+        ("loglik", fit.loglik, R["loglik"]),
+        ("kappa", fit.κ, R["kappa"]),
+        ("sigma2", fit.dispersion, R["sigma2"]),
+        ("sigma_eps", sqrt(fit.dispersion), R["sigma_eps"]),
+        ("beta_1", fit.β[1], R["beta_1"]),
+        ("beta_2", fit.β[2], R["beta_2"]),
+        ("beta_3", fit.β[3], R["beta_3"]),
+    ]
+    for (name, julia, r) in pairs
+        _miss_spatial_check("dep_ident", name, julia, r)
+    end
+    lam = fit.Λ ./ fit.τ
+    for k in 1:size(lam, 2)
+        if lam[k, k] * R["lambda_$(k)_$(k)"] < 0
+            lam[:, k] .*= -1
+        end
+    end
+    for j in 1:3, i in 1:3
+        _miss_spatial_check("dep_ident", "lambda_$(i)_$(j)", lam[i, j], R["lambda_$(i)_$(j)"])
+    end
+    Lr = [R["lambda_$(i)_$(j)"] for i in 1:3, j in 1:3]
+    Sj = lam * lam'
+    Sr = Lr * Lr'
+    for j in 1:3, i in j:3
+        _miss_spatial_check("dep_ident", "gram_$(i)_$(j)", Sj[i, j], Sr[i, j])
+    end
+end
