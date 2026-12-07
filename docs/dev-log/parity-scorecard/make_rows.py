@@ -257,6 +257,21 @@ JO_NUM = {
 for rid, ft, jc in jo:
     if rid in JO_NUM: rc_, jc_, nt = JO_NUM[rid]; add(rid, "-", ft, "fit", rc_, jc_, nt)
     else: add(rid, "-", ft, "static_missing_r", "(none)", jc, "Julia-only exported feature")
+# ---- second fixtures (night-gllvm-1206n, 6 Dec): same calls as the base row on a second dataset (sim_data.R SPEC2)
+S2 = [
+ ("fam_poisson_log_s2","poisson","log link d=1, second dataset (seed 211, p=6, n=120)","family=poisson() on pois_s2","fit_gllvm(Y;family=Poisson(),K=1)","second fixture of fam_poisson_log"),
+ ("fam_binomial_logit_s2","binomial","logit Bernoulli, second dataset (seed 212, p=5, n=250)","binomial(link='logit') on bin_logit_s2","fit_gllvm(Y;family=Binomial(),K=1,link=LogitLink())","second fixture of fam_binomial_logit"),
+ ("fam_nbinom2_s2","nbinom2","per-trait phi, second dataset (seed 213, p=6, n=180)","nbinom2() on nb2_s2","fit_gllvm(Y;family=NegativeBinomial(),disp_group=:species)","second fixture of fam_nbinom2"),
+ ("fam_gamma_log_s2","Gamma","log, per-trait shape, second dataset (seed 214, p=6)","Gamma(link='log') on gamma_s2","fit_gllvm(Y;family=Gamma(),disp_group=:species)","second fixture of fam_gamma_log"),
+ ("fam_beta_logit_s2","beta","logit, per-trait phi, second dataset (seed 215, p=6, n=180)","Beta() on beta_s2","fit_gllvm(Y;family=Beta(),K=1)","second fixture of fam_beta_logit"),
+ ("fam_gaussian_k2_s2","gaussian","latent d=2, second dataset (seed 216, p=5, n=150)","latent(...,d=2,unique=FALSE) on gauss_k2_s2","fit_gllvm(Y;family=Normal(),K=2)","second fixture of fam_gaussian_k2"),
+ ("fam_ordinal_probit_s2","ordinal_probit","per-trait cutpoints, second dataset (seed 217, p=6, n=180)","ordinal_probit() on ord_probit_s2","fit_ordinal_gllvm_pertrait(Y;K=1,link=ProbitLink())","second fixture of fam_ordinal_probit"),
+ ("fam_poisson_missing_cells","poisson","missing response cells (10% NA)","family=poisson(), NA rows dropped (pois_na)","fit_gllvm(Y0;family=Poisson(),K=1,mask=mask)","second fixture: unbalanced cells; Julia SEs from confint(...;mask)"),
+ ("fam_binomial_missing_cells","binomial","logit Bernoulli, missing response cells (10% NA)","binomial(), NA rows dropped (bin_na)","fit_gllvm(Y0;family=Binomial(),K=1,mask=mask)","second fixture: unbalanced cells; Julia SEs from confint(...;mask)"),
+ ("fam_nbinom2_missing_cells","nbinom2","per-trait phi, missing response cells (10% NA)","nbinom2(), NA rows dropped (nb2_na)","fit_gllvm(Y0;family=NegativeBinomial(),disp_group=:species,mask=mask)","second fixture: unbalanced cells; Julia SEs from confint(...;mask)"),
+ ("fam_gamma_missing_cells","Gamma","log, per-trait shape, missing response cells (10% NA)","Gamma(link='log'), NA rows dropped (gamma_na)","fit_gllvm(Y0;family=Gamma(),disp_group=:species,mask=mask)","second fixture: unbalanced cells; Julia SEs from confint(...;mask)"),
+]
+for r in S2: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")

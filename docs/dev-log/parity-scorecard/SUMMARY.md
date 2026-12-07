@@ -1,12 +1,12 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 143 rows; PASS = 95 (66.4% of all rows; 95.0% among the 100 PASS+FAIL rows). EXISTS_ONLY rows (7) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 154 rows; PASS = 106 (68.8% of all rows; 95.5% among the 111 PASS+FAIL rows). EXISTS_ONLY rows (7) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 95 |
+| PASS | 106 |
 | MISSING_IN_JULIA | 18 |
 | MISSING_IN_R | 10 |
 | EXISTS_ONLY | 7 |

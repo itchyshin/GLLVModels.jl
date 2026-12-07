@@ -110,6 +110,24 @@ for (id in names(SPEC)) {
 }
 cat("wrote", length(SPEC), "datasets to", outdir, "\n")
 
+## ---- second fixtures (night-gllvm-1206n, 6 Dec): new seeds / missing cells for rows that passed on one dataset only.
+## Own seeds, so the datasets above are unchanged.
+SPEC2 <- list(
+  pois_s2      = list(fam = "poisson", p = 6, n = 120, K = 1, seed = 211, b0 = 0.8),
+  bin_logit_s2 = list(fam = "binomial", p = 5, n = 250, K = 1, seed = 212, nsize = 1, lscale = 1.2),
+  nb2_s2       = list(fam = "nbinom2", p = 6, n = 180, K = 1, seed = 213, b0 = 1.2),
+  gamma_s2     = list(fam = "gamma", p = 6, n = 150, K = 1, seed = 214, b0 = 0.3),
+  beta_s2      = list(fam = "beta", p = 6, n = 180, K = 1, seed = 215),
+  gauss_k2_s2  = list(fam = "gaussian", p = 5, n = 150, K = 2, seed = 216),
+  ord_probit_s2= list(fam = "ordinal_probit", p = 6, n = 180, K = 1, seed = 217),
+  pois_na      = list(fam = "poisson", p = 5, n = 150, K = 1, seed = 221, b0 = 1.0, na = 0.1),
+  bin_na       = list(fam = "binomial", p = 6, n = 200, K = 1, seed = 222, nsize = 1, lscale = 1.5, na = 0.1),
+  nb2_na       = list(fam = "nbinom2", p = 5, n = 200, K = 1, seed = 223, b0 = 1.0, na = 0.1),
+  gamma_na     = list(fam = "gamma", p = 5, n = 150, K = 1, seed = 224, b0 = 0.5, na = 0.1)
+)
+for (id in names(SPEC2)) write.csv(gen(SPEC2[[id]]), file.path(outdir, paste0(id, ".csv")), row.names = FALSE, na = "NA")
+cat("wrote", length(SPEC2), "second-fixture datasets to", outdir, "\n")
+
 ## ---- structured datasets: phylogeny, spatial, animal/kernel -------------------------------------
 suppressPackageStartupMessages(library(ape))
 set.seed(301); m <- 40; p <- 4

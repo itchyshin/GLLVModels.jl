@@ -828,9 +828,28 @@ ROW[["ext_tmbprofile_wrapper"]] <- function(DATADIR) {
   o$.rule <- "exact"; o
 }
 
+## ---- second fixtures (night-gllvm-1206n, 6 Dec): same fitrow call as the base row, on a second dataset (new seed, or ~10% missing
+## response cells: R drops the NA rows of the long data, Julia passes a mask). Datasets: SPEC2 in sim_data.R.
+ROW[["fam_poisson_log_s2"]] <- fitrow("pois_s2", poisson(), 1)
+ROW[["fam_binomial_logit_s2"]] <- fitrow("bin_logit_s2", binomial(link = "logit"), 1)
+ROW[["fam_nbinom2_s2"]] <- fitrow("nb2_s2", nbinom2(), 1, disp = function(f) rep_(f$report$phi_nbinom2, "d.phi"))
+ROW[["fam_gamma_log_s2"]] <- fitrow("gamma_s2", Gamma(link = "log"), 1, disp = function(f) rep_(f$report$phi_gamma, "d.phi"))
+ROW[["fam_beta_logit_s2"]] <- fitrow("beta_s2", Beta(), 1, disp = function(f) rep_(f$report$phi_beta, "d.phi"))
+ROW[["fam_gaussian_k2_s2"]] <- fitrow("gauss_k2_s2", gaussian(), 2, rule = "exact", disp = function(f) list(d.sigma_eps = f$report$sigma_eps))
+# nlminb default rel.tol stops short on this flat ordinal likelihood (Julia logLik higher by 4e-8, S.1.1 off by 1.2e-4 relative): same
+# tightened convergence setting as fam_ordinal_logit; the comparison tolerance is untouched.
+ROW[["fam_ordinal_probit_s2"]] <- fitrow("ord_probit_s2", ordinal_probit(), 1, disp = function(f) rep_(f$report$ordinal_cutpoints, "d.cut"),
+  ctl = gllvmTMBcontrol(n_init = 1L, optArgs = list(control = list(rel.tol = 1e-14, eval.max = 2000, iter.max = 2000))))
+ROW[["fam_poisson_missing_cells"]] <- fitrow("pois_na", poisson(), 1)
+ROW[["fam_binomial_missing_cells"]] <- fitrow("bin_na", binomial(link = "logit"), 1)
+ROW[["fam_nbinom2_missing_cells"]] <- fitrow("nb2_na", nbinom2(), 1, disp = function(f) rep_(f$report$phi_nbinom2, "d.phi"))
+ROW[["fam_gamma_missing_cells"]] <- fitrow("gamma_na", Gamma(link = "log"), 1, disp = function(f) rep_(f$report$phi_gamma, "d.phi"))
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): npar = attr(logLik, "df") vs Julia dof(fit), compared only on rows where both
 ## sides use the generic fitrow helper; every other row drops the key so no one-sided key appears.
 NPAR_ROWS <- c("cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson")
 FV_ROWS <- c("fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log")   # fitted values fv.1-6 (first six cells), 6 Dec PM
+NPAR_ROWS <- c(NPAR_ROWS, "fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_nbinom2_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2", "fam_ordinal_probit_s2", "fam_poisson_missing_cells", "fam_binomial_missing_cells", "fam_nbinom2_missing_cells", "fam_gamma_missing_cells")   # night-gllvm-1206n second fixtures: base-row lists (missing-cell rows: npar only; R drops NA cells so fv order differs)
+FV_ROWS <- c(FV_ROWS, "fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2")
 for (nm_npar in names(ROW)) ROW[[nm_npar]] <- local({ g <- ROW[[nm_npar]]; keep_np <- nm_npar %in% NPAR_ROWS; keep_fv <- nm_npar %in% FV_ROWS
   function(DATADIR) { o <- g(DATADIR); if (is.list(o)) { if (!keep_np) o$npar <- NULL; if (!keep_fv) o[grepl("^fv\\.", names(o))] <- NULL }; o } })   # own loop name: beh_r() rows read the global nm lazily

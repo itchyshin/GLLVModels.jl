@@ -119,3 +119,12 @@ No tolerance, skip or package default was changed.
 - Same R driver control as str_phylo_latent_poisson: nlminb defaults stop at max |grad| 2.5e-3, and beta_x is then 1.3e-4 off, a FAIL. With the tightened control, |grad| is 1.7e-5.
 - PASS with the draft installed: 35 quantities, max rel diff 7.3e-6. Main view: 89 PASS, unchanged. All five drafts installed: 94 PASS.
 - Same question as above: (rec) keep the tightened R driver control.
+
+### 6 Dec (night-gllvm-1206n): second fixtures for 11 single-dataset PASS rows
+- New rows run the same R and Julia calls as their base row on a second dataset (sim_data.R SPEC2, own seeds 211-224; the existing datasets are byte-identical): fam_{poisson_log, binomial_logit, nbinom2, gamma_log, beta_logit, gaussian_k2, ordinal_probit}_s2 (new seed and shape), and fam_{poisson, binomial, nbinom2, gamma}_missing_cells (about 10% NA cells: R drops the NA rows of the long data, Julia passes mask and takes SEs from confint(...; mask)).
+- All 11 PASS (max rel diff 1.6e-6 to 1.0e-4). Parameter counts are compared on all 11; fitted values only where the base row has them, and not on the missing-cell rows (R drops NA cells, so the first six fitted cells are different cells).
+- Question: fam_ordinal_probit_s2 uses the same tightened R driver control as fam_ordinal_logit. With nlminb defaults R stops short (Julia logLik higher by 4e-8) and S.1.1 is 1.2e-4 off, a FAIL; with the control it is a PASS at 1.6e-6. (rec) keep the tightened R driver control (a convergence setting; the comparison tolerance is untouched). Alt: use nlminb defaults and accept a FAIL.
+- rows.tsv: the 11 rows are appended by hand (the S2 block is also in make_rows.py). Regenerating rows.tsv from make_rows.py drops six ext_* rows and several notes that earlier lanes added by hand, so do not regenerate it until make_rows.py is synced.
+- Full Totoro rescore (main Julia project, dc132ec95): 143 -> 154 rows, PASS 95 -> 106; no existing row changed status. scorecard-2026-12-06-with-drafts.csv was not rerun.
+
+No tolerance, skip or package default was changed.
