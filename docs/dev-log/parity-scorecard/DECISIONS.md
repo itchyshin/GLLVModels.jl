@@ -166,3 +166,12 @@ No tolerance, skip or package default was changed.
 - Full Totoro rescore: 220 -> 235 rows, PASS 172 -> 185, FAIL 5 -> 7; no existing row changed status.
 
 No tolerance, skip or package default was changed.
+
+### 6 Dec (night-gllvm-1206n), batch G: last single-dataset PASS family rows on the seed2 copy
+- <row>_seed2 (batch F mechanism) for fam_gaussian_identity, fam_binomial_trials, fam_truncated_nbinom2, fam_delta_gamma, fam_delta_lognormal, fam_zi_binomial, cov_gaussian_pertrait_slope.
+- 5 PASS. 2 FAIL, logLik equal on both sides (2e-10 or closer):
+  - fam_truncated_nbinom2_seed2: d.phi.3 runs off to infinity in both fits (R 4.2e7, Julia 2.1e9), so it is not identified; the other dispersions, intercepts, SEs and Sigma agree. Same cause as the fam_zi_nbinom2 KNOWN_GAP. Question: (rec) list it in known_gaps.tsv with the same reason ("phi to infinity"). Alt: a scorecard rule that skips d.phi above 1e6 on both sides, as DF_SKIP does for d.df. Not done here (a KNOWN_GAP label is Shinichi's call).
+  - fam_delta_gamma_seed2: estimates agree; the SE of intercept 2 differs by 8.6e-4 relative (0.081104 vs 0.081034); other SEs within 9e-5. Probably related to Julia's 5 extra zero-part intercepts (card Q-E4: R df 15, Julia 20). Not chased further.
+- Full Totoro rescore: 235 -> 242 rows, PASS 185 -> 190, FAIL 7 -> 9; no existing row changed status.
+
+No tolerance, skip or package default was changed.

@@ -326,6 +326,10 @@ SEED2 = "ext_extract_repeatability ext_extract_phylo_signal ext_extract_lv_effec
 for rid in SEED2:
     b = next((r for r in R if r[0] == rid), None)
     if b: add(rid + "_seed2", b[1], b[2], F, b[4], b[5], "second fixture of %s: same code on the seed+1000 copy of every dataset (DATADIR/seed2)" % rid)
+# ---- second fixtures, batch G (night-gllvm-1206n, 6 Dec): <row>_seed2 for the last single-dataset PASS family rows (rows_r.R batch G)
+for rid in "fam_gaussian_identity fam_binomial_trials fam_truncated_nbinom2 fam_delta_gamma fam_delta_lognormal fam_zi_binomial cov_gaussian_pertrait_slope".split():
+    b = next((r for r in R if r[0] == rid), None)
+    if b: add(rid + "_seed2", b[1], b[2], F, b[4], b[5], "second fixture of %s: same code on the seed+1000 copy of every dataset (DATADIR/seed2)" % rid)
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")

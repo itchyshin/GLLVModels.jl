@@ -1118,6 +1118,11 @@ for base in SEED2_ROWS
     JROW[base * "_seed2"] = DATADIR -> JROW[base](seed2_dir(DATADIR))
 end
 
+## ---- second fixtures, batch G (night-gllvm-1206n, 6 Dec): see rows_r.R.
+for base in ["fam_gaussian_identity", "fam_binomial_trials", "fam_truncated_nbinom2", "fam_delta_gamma", "fam_delta_lognormal", "fam_zi_binomial", "cov_gaussian_pertrait_slope"]
+    JROW[base * "_seed2"] = DATADIR -> JROW[base](seed2_dir(DATADIR))
+end
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
 const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
 const FV_ROWS = Set(["fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log"])   # fitted values fv.1-6, 6 Dec PM
