@@ -283,7 +283,7 @@ end
     end
 
     @testset "api guards" begin
-        @test screen_gllvmTMB === screen_gllvmtmb
+        @test GLLVModels.screen_gllvmTMB === screen_gllvmtmb
         @test screen_control().screening_module == "binomial"
         @test screen_control().separation == "none"
         @test_throws ArgumentError screen_control(screening_module = "poisson")

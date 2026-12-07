@@ -14,7 +14,7 @@
 """
     ScreenControl
 
-Thresholds for [`screen_gllvmtmb`](@ref). Construct with [`screen_control`](@ref).
+EXPERIMENTAL: thresholds for [`screen_gllvmtmb`](@ref). Construct with [`screen_control`](@ref).
 """
 struct ScreenControl
     screening_module::String
@@ -34,7 +34,7 @@ end
 """
     GllvmTMBScreen
 
-Result of [`screen_gllvmtmb`](@ref). Read a table with [`screen_table`](@ref).
+EXPERIMENTAL: result of [`screen_gllvmtmb`](@ref). Read a table with [`screen_table`](@ref).
 """
 struct GllvmTMBScreen
     summary::NamedTuple
@@ -105,14 +105,12 @@ end
                    discordant_strong_n=5, hamming_rate_warn=0.01,
                    separation="none", separation_tolerance=1e-4) -> ScreenControl
 
-Thresholds for [`screen_gllvmtmb`](@ref). The defaults match gllvmTMB's
+EXPERIMENTAL: thresholds for [`screen_gllvmtmb`](@ref). The defaults match gllvmTMB's
 `screen_control()`.
 
 The R argument `module` is `screening_module` here, because `module` is a
 Julia keyword. Only `"binomial"` is accepted. `separation = "fixed"` is
 stored but [`screen_gllvmtmb`](@ref) does not yet run that certificate.
-
-Experimental.
 """
 function screen_control(;
     screening_module::AbstractString = "binomial",
@@ -1271,9 +1269,9 @@ end
                     failure=nothing, kwargs...)
     screen_gllvmTMB(...)
 
-Pre-fit binomial screen, the Julia twin of gllvmTMB's `screen_gllvmTMB()`
-for the Bernoulli and binomial tables. `screen_gllvmTMB` is an alias of
-`screen_gllvmtmb`.
+EXPERIMENTAL: pre-fit binomial screen, the Julia twin of gllvmTMB's `screen_gllvmTMB()`
+for the Bernoulli and binomial tables. `GLLVModels.screen_gllvmTMB` is an unexported
+alias of `screen_gllvmtmb` (R spelling).
 
 `Y` is a trait × unit matrix, the same orientation as [`fit_gllvm`](@ref).
 That is the transpose of a gllvmTMB wide data frame, whose rows are units
@@ -1295,8 +1293,6 @@ one-hot block. It does not remove traits.
 
 Not in this slice: a `traits() ~ latent()` formula parser, `known_groups`,
 `Xcoef_fixed`, and `screen_control(separation = "fixed")`.
-
-Experimental.
 
 # Examples
 
@@ -1470,12 +1466,10 @@ end
 """
     screen_table(x::GllvmTMBScreen, table="summary") -> NamedTuple
 
-Extract one table from a pre-fit screen. `table` is one of `"summary"`,
+EXPERIMENTAL: extract one table from a pre-fit screen. `table` is one of `"summary"`,
 `"traits"`, `"pairs"`, `"response_dependencies"`, `"units"`, `"design"`,
 `"separation"`, `"recommendations"`, or `"settings"`. Columns are vectors
 in the same order as gllvmTMB's `screen_table()`.
-
-Experimental.
 """
 function screen_table(x::GllvmTMBScreen, table::Union{Symbol,AbstractString} = :summary)
     x isa GllvmTMBScreen ||
