@@ -272,6 +272,24 @@ S2 = [
  ("fam_gamma_missing_cells","Gamma","log, per-trait shape, missing response cells (10% NA)","Gamma(link='log'), NA rows dropped (gamma_na)","fit_gllvm(Y0;family=Gamma(),disp_group=:species,mask=mask)","second fixture: unbalanced cells; Julia SEs from confint(...;mask)"),
 ]
 for r in S2: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
+# ---- second fixtures, batch B (night-gllvm-1206n, 6 Dec): sim_data.R SPEC3 + bin_ntv; offsets on NB2 and cloglog Binomial
+S3 = [
+ ("fam_nbinom1_s2","nbinom1","per-trait phi, second dataset (seed 232, p=6, n=200)","nbinom1() on nb1_s2","fit_gllvm(Y;family=NB1(),K=1)","second fixture of fam_nbinom1"),
+ ("fam_tweedie_s2","tweedie","per-trait phi, power pinned 1.5, second dataset (seed 233, p=6)","tweedie(p=1.5) on tweedie_s2","fit_tweedie_gllvm_grouped(Y;K=1,power=1.5)","second fixture of fam_tweedie"),
+ ("fam_lognormal_s2","lognormal","closed form, second dataset (seed 234, p=6)","lognormal() on lognormal_s2","fit_gllvm(Y;family=Lognormal(),K=1)","second fixture of fam_lognormal"),
+ ("fam_truncated_poisson_s2","truncated_poisson","zero-truncated, second dataset (seed 235, p=6, n=180)","truncated_poisson() on trpois_s2","fit_gllvm(Y;family=TruncatedPoisson(),K=1)","second fixture of fam_truncated_poisson"),
+ ("fam_betabinomial_s2","betabinomial","per-trait phi, N=10, second dataset (seed 236, p=6)","betabinomial(), weights=N on betabin_s2","fit_gllvm(Y;family=BetaBinom(),K=1,N=10)","second fixture of fam_betabinomial"),
+ ("fam_zi_poisson_s2","zi_poisson","zero-inflated Poisson, second dataset (seed 237, p=6)","zi_poisson() on zip_s2","fit_zip_gllvm(Y;K=1)","second fixture of fam_zi_poisson"),
+ ("fam_student_fixed_df_s2","student","fixed df=4, per-trait scale, second dataset (seed 238, p=6)","student(df=4) on student_s2","fit_gllvm(Y;family=StudentTFamily(4.0),disp_group=:species)","second fixture of fam_student_fixed_df"),
+ ("fam_binomial_probit_s2","binomial","probit Bernoulli, second dataset (seed 239, p=5, n=250)","binomial(link='probit') on bin_probit_s2","fit_gllvm(Y;family=Binomial(),link=ProbitLink())","second fixture of fam_binomial_probit"),
+ ("fam_binomial_cloglog_s2","binomial","cloglog Bernoulli, second dataset (seed 240, p=5, n=250)","binomial(link='cloglog') on bin_cloglog_s2","fit_gllvm(Y;family=Binomial(),link=CLogLogLink())","second fixture of fam_binomial_cloglog"),
+ ("fam_ordinal_logit_s2","ordinal_logit","per-trait cutpoints, second dataset (seed 241, p=6)","ordinal_logit() on ord_logit_s2 (tightened nlminb control as fam_ordinal_logit)","fit_ordinal_gllvm_pertrait(Y;K=1,link=LogitLink())","second fixture of fam_ordinal_logit"),
+ ("fam_poisson_log_k2_s2","poisson","log link d=2, second dataset (seed 242, p=7, n=180)","latent(...,d=2) poisson() on pois_k2_s2","fit_gllvm(Y;family=Poisson(),K=2)","second fixture of fam_poisson_log_k2"),
+ ("fam_binomial_varying_trials","binomial","logit, per-unit trials N in 2..10 (weights)","binomial(), weights=N on bin_ntv","fit_gllvm(Y;family=Binomial(),K=1,N=Nmat)","second fixture of fam_binomial_trials: unequal trials per unit (y thinned hypergeometrically from Bin(10,p), so y ~ Bin(N_i,p))"),
+ ("cov_nbinom2_offset","nbinom2","offset(0.3*x1)","nbinom2(), offset(off) on nb2_x","fit_gllvm(Y;family=NegativeBinomial(),disp_group=:species,offset=O)","second fixture of cov_poisson_offset (count family NB2); Julia intercept SEs from confint(fit,Y;offset)"),
+ ("cov_binomial_offset","binomial","cloglog, offset(0.3*x1)","binomial(link='cloglog'), offset(off) on bin_cloglog","fit_gllvm(Y;family=Binomial(),link=CLogLogLink(),offset=O)","second fixture of cov_poisson_offset; R allows binomial offsets with cloglog only; Julia intercept SEs from confint(fit,Y;offset)"),
+]
+for r in S3: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")

@@ -983,11 +983,56 @@ JROW["fam_binomial_missing_cells"] = narow("bin_na"; fam = Binomial(), int = tru
 JROW["fam_nbinom2_missing_cells"] = narow("nb2_na"; fam = NegativeBinomial(), int = true, kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
 JROW["fam_gamma_missing_cells"] = narow("gamma_na"; fam = Gamma(), fill = 1.0, kw = (; disp_group = :species), disp = f -> vecd("phi", f.α))
 
+## ---- second fixtures, batch B (night-gllvm-1206n, 6 Dec): see rows_r.R.
+JROW["fam_nbinom1_s2"] = fitrow("nb1_s2"; fam = NB1(), K = 1, disp = f -> vecd("phi", f.φ))
+JROW["fam_tweedie_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "tweedie_s2"); Y = Ymat(W)
+    f = fit_tweedie_gllvm_grouped(Y; K = 1, power = 1.5)   # power pinned as in fam_tweedie
+    o = std_out(f, Y; se = true); merge!(o, vecd("phi", f.φ)); o[".rule"] = "Laplace"; o
+end
+JROW["fam_lognormal_s2"] = fitrow("lognormal_s2"; fam = GLLVModels.Lognormal(), K = 1, disp = f -> Dict{String, Any}("d.sigma" => f.σ))
+JROW["fam_truncated_poisson_s2"] = fitrow("trpois_s2"; fam = TruncatedPoisson(), K = 1)
+JROW["fam_betabinomial_s2"] = fitrow("betabin_s2"; fam = BetaBinom(), K = 1, N = (W, Y) -> fill(10, size(Y)...), disp = f -> vecd("phi", f.φ))
+JROW["fam_zi_poisson_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "zip_s2"); Y = Ymat(W); f = fit_zip_gllvm(Y; K = 1)
+    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"
+    for (k, v) in collect(o); m = match(r"^#se_raw\.betac\[(\d+)\]$", k); m === nothing || (o["se.b.t$(m.captures[1])"] = v); end
+    o
+end
+JROW["fam_student_fixed_df_s2"] = fitrow("student_s2"; fam = StudentTFamily(4.0), K = 1, kw = (; disp_group = :species), disp = f -> vecd("sigma", f.σ))
+JROW["fam_binomial_probit_s2"] = fitrow("bin_probit_s2"; fam = Binomial(), K = 1, kw = (; link = ProbitLink()))
+JROW["fam_binomial_cloglog_s2"] = fitrow("bin_cloglog_s2"; fam = Binomial(), K = 1, kw = (; link = CLogLogLink()))
+JROW["fam_ordinal_logit_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "ord_logit_s2"); Y = ints(Ymat(W))
+    f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = LogitLink())
+    o = std_out(f, Y; se = true); o["#txt.tau"] = string(f.τ); merge!(o, vecd("cut", vec(permutedims(f.τ[:, 2:end])))); o[".rule"] = "Laplace"; o
+end
+JROW["fam_poisson_log_k2_s2"] = fitrow("pois_k2_s2"; fam = Poisson(), K = 2)
+JROW["fam_binomial_varying_trials"] = fitrow("bin_ntv"; fam = Binomial(), K = 1,
+    N = (W, Y) -> Int.(round.(permutedims(repeat(W["N"], 1, size(Y, 1))))))   # per-unit N (traits x units)
+function offrow_j(id; fam, kw = (;), disp = nothing)
+    function (DATADIR)
+        W = rdata(DATADIR, id); Y = Ymat(W); p, n = size(Y); Yi = Int.(Y)
+        O = [0.3 * W["x1"][i] for j in 1:p, i in 1:n]
+        f = fit_gllvm(Yi; family = fam, K = 1, offset = O, kw...)
+        o = std_out(f, Yi; se = false); o[".rule"] = "Laplace"
+        try
+            t = confint(f, Yi; offset = O)
+            for (tm, s) in zip(t.term, t.se); m = match(r"^beta\[(\d+)\]$", tm); m === nothing || (o["se.b.t$(m.captures[1])"] = s); end
+        catch e; o[".note"] = "SE_FAILED: " * first(sprint(showerror, e), 150); end
+        disp === nothing || merge!(o, disp(f)); o
+    end
+end
+JROW["cov_nbinom2_offset"] = offrow_j("nb2_x"; fam = NegativeBinomial(), kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
+JROW["cov_binomial_offset"] = offrow_j("bin_cloglog"; fam = Binomial(), kw = (; link = CLogLogLink()))
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
 const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
 const FV_ROWS = Set(["fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log"])   # fitted values fv.1-6, 6 Dec PM
 union!(NPAR_ROWS, ["fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_nbinom2_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2", "fam_ordinal_probit_s2", "fam_poisson_missing_cells", "fam_binomial_missing_cells", "fam_nbinom2_missing_cells", "fam_gamma_missing_cells"])   # night-gllvm-1206n second fixtures (see rows_r.R)
 union!(FV_ROWS, ["fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2"])
+union!(NPAR_ROWS, ["fam_nbinom1_s2", "fam_tweedie_s2", "fam_lognormal_s2", "fam_truncated_poisson_s2", "fam_betabinomial_s2", "fam_zi_poisson_s2", "fam_student_fixed_df_s2", "fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_ordinal_logit_s2", "fam_poisson_log_k2_s2", "fam_binomial_varying_trials"])   # night-gllvm-1206n batch B
+union!(FV_ROWS, ["fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_poisson_log_k2_s2"])
 for nm in collect(keys(JROW))
     keep_np = nm in NPAR_ROWS; keep_fv = nm in FV_ROWS
     (keep_np && keep_fv) && continue

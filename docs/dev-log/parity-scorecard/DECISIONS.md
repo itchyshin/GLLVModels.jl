@@ -128,3 +128,11 @@ No tolerance, skip or package default was changed.
 - Full Totoro rescore (main Julia project, dc132ec95): 143 -> 154 rows, PASS 95 -> 106; no existing row changed status. scorecard-2026-12-06-with-drafts.csv was not rerun.
 
 No tolerance, skip or package default was changed.
+
+### 6 Dec (night-gllvm-1206n), batch B: 14 more second fixtures
+- Same calls as the base row on a second dataset (sim_data.R SPEC3, seeds 232-242): fam_{nbinom1, tweedie, lognormal, truncated_poisson, betabinomial, zi_poisson, student_fixed_df, binomial_probit, binomial_cloglog, ordinal_logit, poisson_log_k2}_s2. fam_ordinal_logit_s2 keeps the base row tightened R control.
+- fam_binomial_varying_trials (bin_ntv, seed 231): trials differ by unit (N in 2..10; y thinned hypergeometrically from Bin(10, p), so y ~ Bin(N_i, p) exactly). R weights = N, Julia per-cell N matrix.
+- cov_nbinom2_offset (nb2_x) and cov_binomial_offset (bin_cloglog, cloglog link: R refuses offsets for logit/probit binomial): offset 0.3 * x1 as in cov_poisson_offset; Julia intercept SEs from confint(fit, Y; offset).
+- All 14 PASS (max rel diff 4.8e-6 to 5.9e-5). Full Totoro rescore: 154 -> 168 rows, PASS 106 -> 120; no existing row changed status. rows.tsv lines appended by hand (S3 block also in make_rows.py).
+
+No tolerance, skip or package default was changed.

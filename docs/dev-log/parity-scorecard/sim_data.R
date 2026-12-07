@@ -128,6 +128,27 @@ SPEC2 <- list(
 for (id in names(SPEC2)) write.csv(gen(SPEC2[[id]]), file.path(outdir, paste0(id, ".csv")), row.names = FALSE, na = "NA")
 cat("wrote", length(SPEC2), "second-fixture datasets to", outdir, "\n")
 
+## ---- second fixtures, batch B (night-gllvm-1206n, 6 Dec): own seeds 231-249.
+SPEC3 <- list(
+  nb1_s2         = list(fam = "nbinom1", p = 6, n = 200, K = 1, seed = 232, b0 = 1.2),
+  tweedie_s2     = list(fam = "tweedie", p = 6, n = 200, K = 1, seed = 233, b0 = 0.3),
+  lognormal_s2   = list(fam = "lognormal", p = 6, n = 150, K = 1, seed = 234),
+  trpois_s2      = list(fam = "trunc_poisson", p = 6, n = 180, K = 1, seed = 235),
+  betabin_s2     = list(fam = "betabinomial", p = 6, n = 180, K = 1, seed = 236, nsize = 10),
+  zip_s2         = list(fam = "zip", p = 6, n = 250, K = 1, seed = 237),
+  student_s2     = list(fam = "student", p = 6, n = 200, K = 1, seed = 238),
+  bin_probit_s2  = list(fam = "bin_probit", p = 5, n = 250, K = 1, seed = 239),
+  bin_cloglog_s2 = list(fam = "bin_cloglog", p = 5, n = 250, K = 1, seed = 240),
+  ord_logit_s2   = list(fam = "ordinal_logit", p = 6, n = 200, K = 1, seed = 241),
+  pois_k2_s2     = list(fam = "poisson", p = 7, n = 180, K = 2, seed = 242, b0 = 1.0)
+)
+for (id in names(SPEC3)) write.csv(gen(SPEC3[[id]]), file.path(outdir, paste0(id, ".csv")), row.names = FALSE, na = "NA")
+## varying trials: y ~ Bin(10, p) thinned to N_i of the 10 trials at random (hypergeometric), so y' ~ Bin(N_i, p) exactly
+local({ d <- gen(list(fam = "binomial", p = 5, n = 150, K = 1, seed = 231, nsize = 10)); set.seed(2311)
+  Nv <- sample(2:10, nrow(d), replace = TRUE); for (j in 1:5) { y <- d[[paste0("y", j)]]; d[[paste0("y", j)]] <- rhyper(nrow(d), y, 10 - y, Nv) }
+  d$N <- Nv; write.csv(d, file.path(outdir, "bin_ntv.csv"), row.names = FALSE, na = "NA") })
+cat("wrote", length(SPEC3) + 1, "batch-B second-fixture datasets to", outdir, "\n")
+
 ## ---- structured datasets: phylogeny, spatial, animal/kernel -------------------------------------
 suppressPackageStartupMessages(library(ape))
 set.seed(301); m <- 40; p <- 4
