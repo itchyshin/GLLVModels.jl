@@ -382,4 +382,43 @@ end
         val_r1 = G.twopart_loglik_site(famR1, yR1, ΛzR1, ΛcR1, βzR1, βcR1)
         @test isfinite(val_r1)          # the natural (z0 = 0) path must also reach this mode
     end
+
+    @testset "Newton stage: a step below the rounding error of q is taken at the relaxed exit" begin
+        # Near the mode the Newton step is ~1e-8 and changes the site log-posterior q by
+        # one or two ulps, so `q1 >= q0` is decided by rounding. When it came out false,
+        # the relaxed exit (max|g| < sqrt(tol)) kept the PREVIOUS iterate, 4e-9 to 4e-8
+        # from the mode, and which way the rounding fell changed with every parameter
+        # perturbation. The log-det term is first order in that error, so the Laplace
+        # objective became jagged at ~1e-9 and the central-difference Hessian behind
+        # confint was off (beta[2] SE 0.081034 vs gllvmTMB 0.081104 on the
+        # fam_delta_gamma_seed2 parity scorecard fixture).
+        #
+        # Site 114 of that fixture at the Julia fit (predictor = :shared, so Λz = Λc != 0;
+        # disp_group = :species). Fisher scoring does not converge here (expected weight
+        # α far below the observed α y / μ at y = 16.3), so the Newton stage finishes.
+        α114 = [1.7827062695053701, 2.808410459332804, 2.5947947207761812,
+                2.8732545805626883, 3.058619453582046]
+        β114 = [-0.2981025162368324, -0.04898398372551023, 0.12688362953248075,
+                0.24996373510616246, 0.4651316204468453]
+        Λ114 = reshape([-0.6520514909158612, -0.6163755872127598, -0.42858774689865653,
+                        -0.3349498115236757, -0.19050864105311427], 5, 1)
+        y114 = [0.0, 16.308223423843, 0.0, 0.0, 0.0]
+        fam114 = G.DeltaGamma.(α114)
+        q114(zz) = G._twopart_logpost(fam114, y114, Λ114, Λ114, β114, β114, false, false, zz)
+
+        z114, ok114 = G._twopart_mode_search(fam114, y114, Λ114, Λ114, β114, β114;
+                                             maxiter = 100, tol = 1e-9)
+        @test ok114
+        @test maximum(abs, ForwardDiff.gradient(q114, z114)) < 1e-10   # main: 1.7e-8
+
+        # The site Laplace value is smooth in beta: the residual of a quartic fit over
+        # +-1.2e-4 is rounding-level (main: 1.6e-9, jumps between neighbouring points).
+        ts = collect(range(-1.2e-4, 1.2e-4; length = 13))
+        vals = map(ts) do t
+            b = copy(β114); b[1] += t
+            G.twopart_loglik_site(fam114, y114, Λ114, Λ114, b, b)
+        end
+        Aq = hcat(ones(13), ts, ts .^ 2, ts .^ 3, ts .^ 4)
+        @test maximum(abs, vals .- Aq * (Aq \ vals)) < 1e-11
+    end
 end

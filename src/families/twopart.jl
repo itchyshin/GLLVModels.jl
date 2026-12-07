@@ -166,6 +166,13 @@ function _twopart_mode_stage(family, y::AbstractVector,
                     # false failures; checking the relaxed exit first, as here, removed
                     # that regression (0 introduced) while still fixing the 35 genuine
                     # R1 sites below (see docstring note on the relaxed tolerance, S1).
+                    # At this point the full step changes q by a few ulps, so `q1 < q0`
+                    # can be rounding alone. Keeping z then leaves the mode ~1e-8 off on
+                    # one side of the rounding and not the other, and the Laplace value
+                    # (first order in that error through the log-det) turns jagged at
+                    # ~1e-9, enough to bias central-difference Hessians. Take the step
+                    # when q fell by no more than its rounding error.
+                    isfinite(q1) && q1 >= q0 - _tp_q_roundoff(q0, length(y)) && return ztrial, true
                     return z, true
                 else
                     # max|g| >= sqrt(tol): the gradient is NOT already close to
@@ -213,6 +220,10 @@ function _twopart_mode_stage(family, y::AbstractVector,
     end
     return z, false
 end
+
+# Rounding error of the site log-posterior q, a sum of p + 1 terms: the slack within which
+# a change in q is not evidence of a descent (used only at the relaxed exit above).
+_tp_q_roundoff(q0, p) = 4 * (p + 1) * eps(max(abs(q0), 1.0))
 
 # Per-site mode search (#484). Returns `(z, converged)`.
 # Fisher scoring runs first, so a site where the old search converged without
