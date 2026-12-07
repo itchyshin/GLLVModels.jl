@@ -222,3 +222,31 @@ end
         @test all(abs.(C_W) .<= 1.0 + 1e-8)
     end
 end
+
+# Boundary restart (night-gllvm-1206n, 6 Dec): small true between-individual unique
+# variances. From the default start the fit used to stop with a σ²_B collapsed to ~0 on the
+# log scale (vanishing gradient) below the maximum. On these data the default fit must now
+# reach the best log-likelihood found from five other starts. (Data with several Heywood
+# solutions can still end below that; the restart does not address them.)
+@testset "two-level fit is not left at a collapsed unique variance" begin
+    rng = MersenneTwister(33)
+    p, L, r = 4, 40, 3
+    ind = repeat(1:L, inner = r)
+    lb = [0.9, 0.7, 0.5, 0.4]; lw = [0.1, -0.2, -0.25, 0.15]
+    sb = [0.01, 0.02, 0.01, 0.01]; sw = [0.3, 0.3, 0.35, 0.5]
+    Y = zeros(p, L * r); c = 0
+    for i in 1:L
+        b = lb .* randn(rng) .+ sqrt.(sb) .* randn(rng, p)
+        for _ in 1:r
+            c += 1
+            Y[:, c] = b .+ lw .* randn(rng) .+ sqrt.(sw) .* randn(rng, p)
+        end
+    end
+    f = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)
+    starts = ((0.05, 0.05), (0.9, 0.1), (0.1, 0.9), (0.01, 0.3), (0.3, 0.01))
+    best = maximum(fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1, σ²_B_init = a, σ²_W_init = b).loglik
+                   for (a, b) in starts)
+    @test f.converged
+    # before the boundary restart this fit stopped 0.44 below best on these data
+    @test f.loglik >= best - 1e-6
+end
