@@ -101,7 +101,8 @@ function _gllvm_tmb_wide_responses(Y::AbstractMatrix)
     end
     Yf = try
         Matrix{Float64}(Y)
-    catch
+    catch e
+        e isa Union{MethodError, ArgumentError, InexactError} || rethrow()
         throw(ArgumentError(
             "gllvm_tmb_wide: Y must be a numeric matrix of responses; got $(typeof(Y))."))
     end
