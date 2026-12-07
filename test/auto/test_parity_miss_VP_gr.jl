@@ -1,5 +1,5 @@
 # Parity row miss_VP_gr: VP / gr / phylo_rr / spde deprecated aliases.
-using Test, LinearAlgebra, Random, GLLVModels
+using Test, LinearAlgebra, Random, Statistics, GLLVModels
 
 const _FIXTURE_DIR = joinpath(@__DIR__, "..", "fixtures", "parity_miss_VP_gr")
 const _JSON_PATH = joinpath(_FIXTURE_DIR, "parity_miss_VP_gr.json")
@@ -253,6 +253,57 @@ end
                 # `fit_spde_gaussian` is not asserted. It estimates a separate κ
                 # and σ² for each trait, and trait 3's τ is not identified once
                 # the spatial variance is near zero. Recorded under DECISIONS.
+            end
+
+            @testset "Julia joint SPDE fit from scratch on R's mesh" begin
+                # R `spatial_indep(0 + trait | coords)`: one κ and one sigma_eps
+                # shared by the traits, a τ and an intercept per trait. Fit from a
+                # data-based start (not R's estimates) on R's nodes and triangles,
+                # with Julia's own FEM matrices and projector.
+                sp = data["spde_pair"]
+                nodes = _toml_matrix(sp["nodes"])
+                tris = Matrix{Int}(reduce(hcat, (Int.(row) for row in sp["tris"]))')
+                locs = hcat(Float64.(sp["lon"]), Float64.(sp["lat"]))
+                traits = String.(sp["trait"])
+                values = Float64.(sp["value"])
+                Cdiag, G = spde_fem(nodes, tris)
+                A = spde_projector(nodes, tris, locs)
+                @test _parity_matrices_close(Matrix(A), _toml_matrix(sp["A"]))
+                rows = [findall(==("t$ti"), traits) for ti in 1:3]
+                ys = [values[r] for r in rows]
+                As = [A[r, :] for r in rows]
+                function joint_negll(θ)
+                    κ = exp(θ[1])
+                    σ2 = exp(θ[5])
+                    s = 0.0
+                    for ti in 1:3
+                        Q = spde_precision(Cdiag, G, κ, exp(θ[1 + ti]))
+                        v = spde_gaussian_marginal_loglik(ys[ti], As[ti], Q, σ2; μ = θ[5 + ti])
+                        isfinite(v) || return Inf
+                        s += v
+                    end
+                    return -s
+                end
+                # Practical range half the data diagonal; τ so that the field
+                # variance 1 / (4π κ² τ²) is half each trait's sample variance.
+                ext = vec(maximum(locs; dims = 1) .- minimum(locs; dims = 1))
+                κ0 = sqrt(8) / (norm(ext) / 2)
+                τ0 = [1 / sqrt(4π * κ0^2 * 0.5 * var(y)) for y in ys]
+                θ0 = [log(κ0); log.(τ0); log(0.5 * mean(var.(ys))); mean.(ys)]
+                res = GLLVModels.Optim.optimize(joint_negll, θ0,
+                    GLLVModels.Optim.LBFGS(
+                        linesearch = GLLVModels.Optim.LineSearches.BackTracking(order = 3)),
+                    GLLVModels.Optim.Options(g_tol = 1e-8, iterations = 2000);
+                    autodiff = :finite)
+                θ̂ = GLLVModels.Optim.minimizer(res)
+                @test _parity_close(-GLLVModels.Optim.minimum(res), sp["loglik_spde"])
+                @test _parity_close(-GLLVModels.Optim.minimum(res), sp["loglik_spatial_indep"])
+                @test _parity_close(exp(θ̂[1]), sp["kappa"])
+                @test _parity_close(exp(θ̂[5] / 2), sp["sigma_eps"])
+                @test _parity_vectors_close(θ̂[6:8], Float64.(sp["b_fix"]))
+                # τ₃ is not identified (trait 3's spatial variance is near zero,
+                # so the fit walks τ₃ upward along a flat ridge) and is not
+                # asserted. τ₁ and τ₂ are reported under DECISIONS, not asserted.
             end
         end
     else
