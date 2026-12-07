@@ -313,3 +313,12 @@ disd <- do.call(rbind, lapply(1:3, function(s) { d <- expand.grid(cell = 1:nis, 
   d$value <- if (s < 3) rpois(nrow(d), sup_i[s] * exp(eta)) else rbinom(nrow(d), 1, -expm1(-sup_i[s] * exp(eta))); d }))
 write.csv(disd, file.path(outdir, "isdm.csv"), row.names = FALSE)
 cat("wrote isdm fixture\n")
+
+## ---- seed-2 copy of every dataset (night-gllvm-1206n, 6 Dec): this script rerun once with every set.seed() seed shifted by 1000,
+## into <outdir>/seed2 (same shapes, new draws). Appended last, so every dataset above is unchanged. Used by the <row>_seed2 rows.
+if (!exists("SEED_SHIFT")) local({
+  e <- new.env(parent = globalenv()); e$SEED_SHIFT <- 1000L
+  e$set.seed <- function(seed, ...) base::set.seed(seed + 1000L, ...)
+  e$commandArgs <- function(...) file.path(outdir, "seed2")
+  sys.source("sim_data.R", envir = e)
+})

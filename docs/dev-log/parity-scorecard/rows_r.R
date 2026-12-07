@@ -923,6 +923,16 @@ e2_dir <- function(DATADIR) {
 E2_ROWS <- c("ext_logLik_AIC_BIC", "ext_coef_tidy", "ext_vcov", "ext_standard_errors", "ext_fitted", "ext_predict", "ext_confint_wald", "ext_confint_profile", "ext_extract_Sigma", "ext_extract_Sigma_table", "ext_extract_communality", "ext_extract_correlations", "ext_extract_residual_cov_cor", "ext_extract_proportions", "ext_extract_ordination_getLV", "ext_extract_latent_scores", "ext_extract_loadings", "ext_extract_Omega", "ext_extract_cutpoints", "ext_extract_rotated_loadings_table", "ext_select_lv", "ext_anova_lrt", "ext_profile_targets_tmbprofile", "ext_diagnostics", "ext_confint_inspect", "ext_compare_Sigma_table", "ext_prior_table_probit", "ext_prior_table_gaussian", "jonly_va", "jonly_rrr_constrained", "jonly_fourthcorner", "jonly_pervar_gaussian", "jonly_em_fa_ppca", "jonly_aghq", "ext_boundary_lrt", "ext_tmbprofile_wrapper")
 for (b in E2_ROWS) local({ base <- b; ROW[[paste0(base, "_e2")]] <<- function(DATADIR) ROW[[base]](e2_dir(DATADIR)) })
 
+## ---- second fixtures, batch F (night-gllvm-1206n, 6 Dec): <row>_seed2 runs the base row code unchanged on a data directory in which every
+## file that sim_data.R also wrote to <DATADIR>/seed2 (the whole script rerun with seeds + 1000) is replaced by that copy.
+seed2_dir <- function(DATADIR) {
+  src <- normalizePath(DATADIR); s2 <- file.path(src, "seed2"); d <- tempfile("seed2data"); dir.create(d)
+  for (f in setdiff(list.files(src), "seed2")) file.symlink(if (file.exists(file.path(s2, f))) file.path(s2, f) else file.path(src, f), file.path(d, f))
+  d
+}
+SEED2_ROWS <- c("ext_extract_repeatability", "ext_extract_phylo_signal", "ext_extract_lv_effects", "ext_extract_Gamma", "ext_extract_coevolution_modules", "ext_loading_ci", "ext_loading_profile", "ext_flag_unreliable_loadings", "ext_profile_cross_rho", "ext_make_cross_kernel", "ext_predict_missing_imputed", "ext_temporal", "ext_temporal_methods", "str_animal_latent", "str_repeatability_twolevel")
+for (b in SEED2_ROWS) local({ base <- b; ROW[[paste0(base, "_seed2")]] <<- function(DATADIR) ROW[[base]](seed2_dir(DATADIR)) })
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): npar = attr(logLik, "df") vs Julia dof(fit), compared only on rows where both
 ## sides use the generic fitrow helper; every other row drops the key so no one-sided key appears.
 NPAR_ROWS <- c("cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson")

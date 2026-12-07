@@ -320,6 +320,12 @@ E2 = "ext_logLik_AIC_BIC ext_coef_tidy ext_vcov ext_standard_errors ext_fitted e
 for rid in E2:
     b = next((r for r in R if r[0] == rid), None)
     if b: add(rid + "_e2", b[1], b[2], F, b[4], b[5], "second fixture of %s: same code on the seed-2 copies of its base datasets (E2_MAP)" % rid)
+# ---- second fixtures, batch F (night-gllvm-1206n, 6 Dec): <row>_seed2 reruns the base row code on DATADIR/seed2 (sim_data.R rerun with
+# every seed + 1000; rows_r.R seed2_dir / SEED2_ROWS). Rows added to rows.tsv by hand have no tuple here; rows.tsv holds the full list.
+SEED2 = "ext_extract_repeatability ext_extract_phylo_signal ext_extract_lv_effects ext_extract_Gamma ext_extract_coevolution_modules ext_loading_ci ext_loading_profile ext_flag_unreliable_loadings ext_profile_cross_rho ext_make_cross_kernel ext_predict_missing_imputed ext_temporal ext_temporal_methods str_animal_latent str_repeatability_twolevel".split()
+for rid in SEED2:
+    b = next((r for r in R if r[0] == rid), None)
+    if b: add(rid + "_seed2", b[1], b[2], F, b[4], b[5], "second fixture of %s: same code on the seed+1000 copy of every dataset (DATADIR/seed2)" % rid)
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")

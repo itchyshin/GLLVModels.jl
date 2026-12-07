@@ -158,3 +158,11 @@ No tolerance, skip or package default was changed.
 - 36 rows added, all PASS with the default R control (max rel diff up to 8e-5; ext_extract_latent_scores_e2 shows 3.9e-4 relative on a near-zero score, inside the absolute floor). Full Totoro rescore: 184 -> 220 rows, PASS 136 -> 172; no existing row changed status.
 
 No tolerance, skip or package default was changed.
+
+### 6 Dec (night-gllvm-1206n), batch F: every dataset with a second seed
+- sim_data.R now ends with one block that reruns the whole script with every set.seed() seed shifted by 1000 into DATADIR/seed2 (99 files, same shapes, new draws). Every dataset above it is unchanged. <row>_seed2 runs the base row code on a data directory in which each file that also exists in seed2/ is replaced by that copy (seed2_dir in rows_r.R and rows_jl.jl).
+- Added for the 13 PASS rows whose output batch E could not change (they read the phylo, temporal, cross-kernel, missing-predictor, lvx and conf fixtures) and for str_animal_latent and str_repeatability_twolevel.
+- 13 PASS. 2 FAIL with a measured cause: str_repeatability_twolevel_seed2 and ext_extract_repeatability_seed2. Julia fit_twolevel_gaussian stops with every between-unit unique variance near 1e-16 (log scale, vanishing gradient) at logLik -986.999, and gllvmTMB reaches -986.895 (R sigma_eps is at its boundary, 9e-4, on both data sets, so this is not the str_twolevel_gaussian model difference). Julia reaches -986.895 from other starts. New draft GLLVModels.jl #1685 reruns from a reset variance; with it both rows PASS (1.3e-6). The rows stay FAIL on main.
+- Full Totoro rescore: 220 -> 235 rows, PASS 172 -> 185, FAIL 5 -> 7; no existing row changed status.
+
+No tolerance, skip or package default was changed.

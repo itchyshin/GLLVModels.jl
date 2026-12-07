@@ -1107,6 +1107,17 @@ for base in E2_ROWS
     JROW[base * "_e2"] = DATADIR -> JROW[base](e2_dir(DATADIR))
 end
 
+## ---- second fixtures, batch F (night-gllvm-1206n, 6 Dec): see rows_r.R (same directory rule, same row list).
+function seed2_dir(DATADIR)
+    src = abspath(DATADIR); s2 = joinpath(src, "seed2"); d = mktempdir()
+    for f in readdir(src); f == "seed2" && continue; symlink(isfile(joinpath(s2, f)) ? joinpath(s2, f) : joinpath(src, f), joinpath(d, f)); end
+    d
+end
+const SEED2_ROWS = ["ext_extract_repeatability", "ext_extract_phylo_signal", "ext_extract_lv_effects", "ext_extract_Gamma", "ext_extract_coevolution_modules", "ext_loading_ci", "ext_loading_profile", "ext_flag_unreliable_loadings", "ext_profile_cross_rho", "ext_make_cross_kernel", "ext_predict_missing_imputed", "ext_temporal", "ext_temporal_methods", "str_animal_latent", "str_repeatability_twolevel"]
+for base in SEED2_ROWS
+    JROW[base * "_seed2"] = DATADIR -> JROW[base](seed2_dir(DATADIR))
+end
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
 const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
 const FV_ROWS = Set(["fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log"])   # fitted values fv.1-6, 6 Dec PM
