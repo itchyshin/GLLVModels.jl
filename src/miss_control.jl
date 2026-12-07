@@ -13,10 +13,10 @@ import StatsModels
 """
     MissControl
 
-Missing-data policy, the Julia twin of the list returned by gllvmTMB's
+EXPERIMENTAL: missing-data policy, the Julia twin of the list returned by gllvmTMB's
 `miss_control()`. Fields are `response` (`"drop"` or `"include"`), `predictor`
 (`"fail"` or `"model"`), and `engine` (`"laplace"`). Construct one with
-[`miss_control`](@ref). Experimental.
+[`miss_control`](@ref).
 """
 struct MissControl
     response::String
@@ -27,7 +27,7 @@ end
 """
     miss_control(; response="drop", predictor="fail", engine="laplace") -> MissControl
 
-Missing-data policy for a modelled predictor, matching gllvmTMB's
+EXPERIMENTAL: missing-data policy for a modelled predictor, matching gllvmTMB's
 `miss_control()`.
 
   * `response`: `"drop"` (default) or `"include"`. In
@@ -43,7 +43,7 @@ Missing-data policy for a modelled predictor, matching gllvmTMB's
 `estimator` is not an argument. Passing it raises `ArgumentError` (use a REML
 fitter for the Gaussian REML pilot). Values must be the full strings above.
 
-Experimental. The Gaussian fixed-effect path is
+The Gaussian fixed-effect path is
 
 ```julia
 fit_gaussian_mi_fiml(Y, x; K = 1, Z = z,
@@ -88,11 +88,11 @@ end
 """
     ImputeModel
 
-Covariate model for one missing predictor, the Julia twin of gllvmTMB's
+EXPERIMENTAL: covariate model for one missing predictor, the Julia twin of gllvmTMB's
 `gllvmTMB_impute_model`. `lhs` is the missing variable, `rhs` the covariate
 names in order (no intercept column), `intercept` is whether the model includes
 `μ_x`, and `family` is `:gaussian` in this slice. Construct one with
-[`impute_model`](@ref). Experimental.
+[`impute_model`](@ref).
 """
 struct ImputeModel
     lhs::Symbol
@@ -141,7 +141,7 @@ end
 """
     impute_model(formula; family=Normal()) -> ImputeModel
 
-Covariate model for one missing predictor, matching gllvmTMB's `impute_model()`.
+EXPERIMENTAL: covariate model for one missing predictor, matching gllvmTMB's `impute_model()`.
 
 `formula` is a two-sided StatsModels formula. The left-hand side names the
 missing predictor (`@formula(x ~ z)`, `@formula(x ~ 1)`). A bare `+` of terms
@@ -151,7 +151,6 @@ bare formula means in gllvmTMB. Other families raise `ArgumentError`.
 The intercept is included unless the formula says `~ 0 + ...`.
 [`fit_gaussian_mi_fiml`](@ref) accepts the intercept form and reads `Z` columns
 in `rhs` order, without an intercept column (`μ_x` is the intercept).
-Experimental.
 
 # Examples
 
