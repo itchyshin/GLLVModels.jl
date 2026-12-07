@@ -13,7 +13,7 @@
 """
     ColumnCoefTerm
 
-Parsed response-column coefficient term. `helper` is `:column_coef`,
+EXPERIMENTAL: parsed response-column coefficient term. `helper` is `:column_coef`,
 `:phylo_coef`, `:animal_coef`, `:kernel_coef`, or `:spatial_coef`. `source`
 is `:iid`, `:phylo`, `:animal`, `:kernel`, or `:spatial`. `correlated` is
 `true` for `|` and `false` for `||`. `basis` is the ordered coefficient
@@ -38,7 +38,7 @@ end
 """
     ColumnCoefTable
 
-Fixed-effect coefficient table for a Gaussian response-column coefficient
+EXPERIMENTAL: fixed-effect coefficient table for a Gaussian response-column coefficient
 fit, with the columns gllvmTMB's `summary` prints: `term`, `Estimate`,
 `Std.Err`, and `status`. `Std.Err` is the observed-information standard
 error of the marginal likelihood. A non-positive-definite Hessian leaves
@@ -54,7 +54,7 @@ end
 """
     GaussianColumnCoefFit
 
-Gaussian IID response-column coefficient fit from
+EXPERIMENTAL: Gaussian IID response-column coefficient fit from
 [`fit_gaussian_column_coef`](@ref). `beta` holds the shared fixed effects,
 `Sigma` the coefficient-basis covariance (rows and columns in `basis`
 order), and `sigma_eps` the residual standard deviation. `loglik` is the
@@ -177,7 +177,7 @@ end
     column_coef(formula::Expr) -> ColumnCoefTerm
     column_coef(fit::GaussianColumnCoefFit) -> ColumnCoefTable
 
-IID response-column coefficients. `formula` is a quoted bar,
+EXPERIMENTAL: IID response-column coefficients. `formula` is a quoted bar,
 `:(0 + x | trait)` or `:(1 + x || trait)`. `|` fits a full covariance across
 the coefficient basis and `||` a diagonal one. The response columns are
 independent (source covariance `I`).
@@ -205,7 +205,7 @@ column_coef(fit::GaussianColumnCoefFit) = fit.table
 """
     phylo_coef(formula::Expr; tree=nothing, vcv=nothing, rho=nothing) -> ColumnCoefTerm
 
-Phylogenetic response-column coefficients. Supply exactly one of `tree` or
+EXPERIMENTAL: phylogenetic response-column coefficients. Supply exactly one of `tree` or
 `vcv`. `rho = nothing` (the default) asks to estimate the source mixture
 `rho * K + (1 - rho) * diag(diag(K))`; a number in `[0, 1]` fixes it.
 
@@ -224,7 +224,7 @@ end
 """
     animal_coef(formula::Expr; pedigree=nothing, A=nothing, Ainv=nothing, rho=1) -> ColumnCoefTerm
 
-Animal response-column coefficients. Supply exactly one of `pedigree`, `A`,
+EXPERIMENTAL: animal response-column coefficients. Supply exactly one of `pedigree`, `A`,
 or `Ainv`. `rho` is one number in `[0, 1]` (default `1`). Estimated `rho`
 is not available.
 
@@ -244,7 +244,7 @@ end
 """
     kernel_coef(formula::Expr, K::AbstractMatrix; name="kernel", rho=nothing) -> ColumnCoefTerm
 
-Dense-kernel response-column coefficients. `K` is the labelled kernel
+EXPERIMENTAL: dense-kernel response-column coefficients. `K` is the labelled kernel
 (stored, not copied into a covariance factor here). `name` is one non-empty
 string. `rho = nothing` estimates the source strength; a number in `[0, 1]`
 fixes it.
@@ -264,7 +264,7 @@ end
 """
     spatial_coef(formula::Expr, mesh; rho=1) -> ColumnCoefTerm
 
-Spatial response-column coefficients on a labelled mesh. This slice accepts
+EXPERIMENTAL: spatial response-column coefficients on a labelled mesh. This slice accepts
 only `rho = 1`.
 
 Parsing only. [`fit_gaussian_column_coef`](@ref) does not fit this source,
@@ -364,7 +364,7 @@ end
         fixed=nothing, fixed_names=nothing, family=Normal(),
         g_tol=1e-8, iterations=400) -> GaussianColumnCoefFit
 
-Fit a Gaussian model with IID response-column coefficients.
+EXPERIMENTAL: fit a Gaussian model with IID response-column coefficients.
 
 `Y` is traits × sites. `predictors` is a length-`n` vector or an `n × r`
 matrix of the row predictors named in `term` (`:(0 + x | trait)` needs the
