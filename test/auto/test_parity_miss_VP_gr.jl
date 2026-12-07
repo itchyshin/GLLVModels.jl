@@ -50,15 +50,16 @@ end
         L = randn(rng, 4, 4)
         K = Matrix(Symmetric(L * L' + 0.5I))
         fit_canon = fit_kernel_indep_gllvm(Y, K, groups; common = true)
-        kw_gr = gr(:species)
+        kw_gr = GLLVModels.gr(:species)
         @test kw_gr == phylo_indep(:species; common = true)
         fit_alias = fit_gr_keyword(Y, K, groups, kw_gr)
         @test fit_canon.loglik ≈ fit_alias.loglik rtol = 0 atol = 1e-12
     end
 
-    @testset "spde marker matches spatial_indep marker kind" begin
-        @test spde(:coords, :trait) isa SpatialIndepKeyword
-        @test spatial_indep() isa SpatialIndepKeyword
+    # `spatial_indep` is owned by #1674. This file only checks the deprecated
+    # `spde` marker, reached as an unexported name.
+    @testset "spde marker" begin
+        @test GLLVModels.spde(:coords, :trait) isa GLLVModels.SpatialIndepKeyword
     end
 
     @testset "VP two-level shares" begin
@@ -67,7 +68,7 @@ end
         p, n = 3, length(indiv)
         Y = randn(rng, p, n)
         fit = fit_twolevel_gaussian(Y, indiv; K_B = 1, K_W = 1)
-        M = VP(fit)
+        M = GLLVModels.VP(fit)
         @test size(M, 1) == p
         @test all(x -> isfinite(x) && x >= 0, M)
         @test all(i -> isapprox(sum(view(M, i, :)), 1.0; atol = 1e-10), 1:p)
