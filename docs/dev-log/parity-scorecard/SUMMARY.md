@@ -1,15 +1,15 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 242 rows; PASS = 190 (78.5% of all rows; 95.5% among the 199 PASS+FAIL rows). EXISTS_ONLY rows (7) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 242 rows; PASS = 191 (78.9% of all rows; 96.0% among the 199 PASS+FAIL rows). EXISTS_ONLY rows (7) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 190 |
+| PASS | 191 |
 | MISSING_IN_JULIA | 18 |
 | MISSING_IN_R | 10 |
-| FAIL | 9 |
+| FAIL | 8 |
 | EXISTS_ONLY | 7 |
 | NOT_RUN | 5 |
 | ERROR_R | 1 |
@@ -41,7 +41,7 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | 6 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
 | 7 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
 | 8 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
-| 9 | `fam_delta_gamma_seed2` (hurdle Bernoulli x Gamma) | FAIL | se:se.b.t2 | 0.00086 | FAIL: SE of intercept 2 differs by 8.6e-4 relative; estimates and logLik agree (see card Q-E4 parameter count) |
+| 9 | `fam_delta_gamma_seed2` (hurdle Bernoulli x Gamma) | FAIL | se:se.b.t2 | 0.00086 | FAIL on main: SE of intercept 2 differs by 8.6e-4 relative; estimates and logLik agree. Cause: the two-part Ne |
 | 10 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | aliases |
 
 ## KNOWN_GAP rows

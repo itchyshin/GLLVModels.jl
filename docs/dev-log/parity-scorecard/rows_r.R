@@ -528,7 +528,12 @@ ROW[["ext_isdm"]] <- function(DATADIR) {
                    src = factor(sn[W$src], levels = sn), env = W$env, log_support = log(W$support), value = W$value)
   fam <- isdm_sources(gbif = poisson(), lit = poisson(), survey = binomial(link = "cloglog"))
   fit <- suppressMessages(gllvmTMB(value ~ 0 + trait + trait:env + trait:src + offset(log_support) + latent(0 + trait | cell_id, d = 1, unique = FALSE),
-                                   data = df, trait = "trait", unit = "cell_id", family = fam, silent = TRUE))
+                                   data = df, trait = "trait", unit = "cell_id", family = fam, silent = TRUE,
+                                   control = gllvmTMBcontrol(optArgs = list(control = list(rel.tol = 1e-14, eval.max = 5000, iter.max = 5000)))))
+  # Driver control (not a package default; same as str_phylo_latent_poisson, card Q-N2): nlminb defaults stop at
+  # max |grad| 6.5e-4 on this fixture, leaving b.traitsp1_srcsurvey 1.8e-4 relative from the optimum (logLik 8e-9 lower).
+  # The tightened run reaches |grad| 7.6e-6 and the Julia value (2.8e-7); Julia does not move with g_tol 1e-6 -> 1e-10
+  # (day-gllvm-red-1207, 7 Dec).
   o <- list(ll = as.numeric(logLik(fit)))
   bf <- as.numeric(fit$opt$par[names(fit$opt$par) == "b_fix"]); nm <- fit$X_fix_names; o$nfix <- length(bf)
   for (i in seq_along(bf)) o[[paste0("b.", gsub("[^A-Za-z0-9]+", "_", nm[i]))]] <- bf[i]

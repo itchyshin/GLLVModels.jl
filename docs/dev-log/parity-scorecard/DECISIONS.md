@@ -175,3 +175,11 @@ No tolerance, skip or package default was changed.
 - Full Totoro rescore: 235 -> 242 rows, PASS 185 -> 190, FAIL 7 -> 9; no existing row changed status.
 
 No tolerance, skip or package default was changed.
+
+### 7 Dec (day-gllvm-red-1207): two FAIL rows traced to a cause
+- ext_isdm (Q1 above): measured, not guessed. gllvmTMB's default nlminb stops at max |grad| 6.5e-4 on this fixture; with rel.tol = 1e-14 R reaches max |grad| 7.6e-6, its logLik rises by 8e-9, and b.traitsp1_srcsurvey moves to within 2.8e-7 of Julia. Julia gives the same answer at g_tol 1e-6, 1e-8 and 1e-10. So R stopped short, as in Q-N2. The R driver now passes the same tightened control as str_phylo_latent_poisson (driver control, not a package default). Row PASS, max rel diff 2.2e-6.
+  - Question: (rec) keep the tightened R driver control for this row, as for the Q-N2 rows. Alt: revert to the default control and keep the row FAIL with this cause in its note.
+- fam_delta_gamma_seed2: not the Q-E4 parameter count. One site (114) is where Fisher scoring does not converge, and the Newton stage's relaxed exit kept the previous iterate whenever a rounding-level step lowered q, so the mode was 4e-9 to 4e-8 off and the Laplace objective jagged at 1.6e-9. The central-difference Hessian in confint picks that up (beta[2] SE 0.081034 vs 0.081104). Julia fix in draft #1686 (head 7aaa62f2c) with a regression test that fails on main. With #1686 the row PASSes (4.3e-5); on main it stays FAIL.
+- Full Totoro rescore on main (scorecard-2026-12-07.csv): see the counts in the #1657 body.
+
+No tolerance, skip or package default was changed.
