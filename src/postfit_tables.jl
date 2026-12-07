@@ -446,8 +446,11 @@ end
 
 # Kaiser-normalized orthogonal varimax (standard SVD-iteration algorithm).
 # Returns (Λ_rotated, T) with T orthogonal, T'T ≈ I.
+# Same iteration and stopping rule as R `stats::varimax` (which gllvmTMB's
+# rotate_loadings calls), including its default `eps = 1e-5`, so both packages
+# stop at the same iterate (card Q-E2).
 function _varimax_rotation(Λ::AbstractMatrix; normalize::Bool = true,
-                           maxit::Integer = 1000, tol::Real = 1e-6)
+                           maxit::Integer = 1000, tol::Real = 1e-5)
     p, k = size(Λ)
     if k <= 1
         return Matrix{Float64}(Λ), Matrix{Float64}(I, k, k)
@@ -480,7 +483,8 @@ function _promax_rotation(Λ::AbstractMatrix; m::Real = 4)
     k <= 1 && return Λv, Tv
     Q = Λv .* abs.(Λv) .^ (m - 1)
     U = (Λv' * Λv) \ (Λv' * Q)
-    dscale = 1.0 ./ diag(U' * U)
+    # Column scaling as in R `stats::promax`: d = diag(solve(U'U)).
+    dscale = diag(inv(U' * U))
     U = U * Diagonal(sqrt.(dscale))
     T = Tv * U
     return Λ * T, T

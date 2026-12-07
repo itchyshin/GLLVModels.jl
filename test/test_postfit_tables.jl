@@ -285,6 +285,43 @@ using Distributions: Normal, quantile
         @test isfinite(out_real.best_rho)
     end
 
+    @testset "1.8 varimax stops where stats::varimax stops (Q-E2)" begin
+        # R 4.x: set.seed(107); L <- matrix(round(rnorm(24), 2), 8, 3);
+        # varimax(L) (default eps = 1e-5). On this matrix eps = 1e-6 moves
+        # the loadings by 0.039, so the stopping rule is what is tested.
+        L = permutedims(reshape([0.02, 0.53, 1.12, 0.01, 1.95, -0.88, -0.98, -0.58,
+            0.31, -0.49, -0.10, 1.37, -0.67, 0.25, 0.36, -0.86, 0.59, 0.03,
+            -1.12, 0.76, -1.32, -0.32, 1.15, -1.51], 3, 8))
+        V5 = permutedims(reshape([-0.13462050788090157, -0.052161367506689676,
+            1.2307950725436472, 0.22379815169728381, 2.1221107157121195,
+            0.1534942916094108, -1.0383623073773756, -0.54791607179682245,
+            -0.12038146404107336, -0.70170431822631718, -0.66719628716196311,
+            1.0906237500530744, -0.70773772785195477, 0.12643690391489701,
+            0.3523081292042064, -0.83034794535420586, 0.59861823975497219,
+            0.20193685319601151, -0.86922449387528555, 1.3992460136463292,
+            -0.92787896438172912, -0.034709101082992605, 1.7439262944376703,
+            -0.8139510783031777], 3, 8))
+        Lv, Tv = GLLVModels._varimax_rotation(L)
+        @test Lv ≈ V5 atol = 1e-10
+        @test Tv' * Tv ≈ Matrix(I, 3, 3) atol = 1e-12
+        # The tighter stopping rule is still available and does move this matrix.
+        Lv6, _ = GLLVModels._varimax_rotation(L; tol = 1e-6)
+        @test maximum(abs, Lv6 .- V5) > 1e-3
+        # promax(L) (m = 4): column scaling d = diag(solve(U'U)) as in R.
+        P5 = permutedims(reshape([0.083891131008847847, 0.45102300366609377,
+            1.362431103633031, 0.34228160277262598, 2.3064760985807484,
+            0.31338326864715643, -1.1028949955230205, -0.81081080314719189,
+            -0.12879646623769717, -0.54477095223447081, -0.35109962203786965,
+            1.1870281759265979, -0.65261130735203521, 0.15240199519158629,
+            0.42842962338860702, -0.78572504868476511, 0.55442600952743137,
+            0.30146165044695072, -0.99779292862142432, 0.89058692888749003,
+            -0.88800864146745218, -0.11218486614205933, 1.4504721502595042,
+            -0.77241184559911491], 3, 8))
+        Lp, Tp = GLLVModels._promax_rotation(L)
+        @test Lp ≈ P5 atol = 1e-10
+        @test Lp ≈ L * Tp atol = 1e-10
+    end
+
     @testset "1.8 rotate_loadings — varimax/promax invariants" begin
         Random.seed!(8)
         p, K, n = 8, 2, 500
