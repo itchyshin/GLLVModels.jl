@@ -25,6 +25,8 @@ Ten new proposed rows, all PASS under the scorecard comparator, in `docs/dev-log
 
 Not asserted: `scalar`, `indep(common=TRUE)` and `unique(common=TRUE)` on the cluster slot. R 0.9.1 keeps three free `theta_diag_species` there (the `common` tie is only applied to `theta_diag_B` / `theta_diag_W` in `fit-multi.R`), so the loglik is -36.21202847614322 (same as non-common). Julia pools, loglik -36.45852872467377. Asserting equality would pin an R behaviour that contradicts the documented meaning of `common = TRUE`.
 
+The R-side finding is tracked in itchyshin/gllvmTMB#2083. No new issue was filed from this repo.
+
 ## 4. Files Touched
 
 `test/auto/test_parity_unit_cluster_cursor_1207.jl`, `test/fixtures/parity_new_rows_cursor_1206/generate_unit_cluster.R` plus its CSV and `PROVENANCE_unit_cluster.txt` outputs, `docs/dev-log/parity-scorecard/proposed-rows-cursor-1207.tsv`, `docs/dev-log/check-log.md`, this report. Existing 1206 pins and fixtures are unchanged.

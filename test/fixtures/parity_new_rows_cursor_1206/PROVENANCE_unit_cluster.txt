@@ -21,3 +21,4 @@ srcuniq kernel_unique conv: 0 has_S: TRUE
 srcuniq animal_unique conv: 0 has_S: TRUE
 srcuniq phylo_unique conv: 0 has_S: TRUE
 generated_utc: 2026-12-07 12:18:41 UTC
+cluster-slot common=TRUE finding: on the cluster slot (unit = "obs", cluster = "unit"), scalar(), indep(common = TRUE) and unique(common = TRUE) keep n_theta_diag_species = 3 free diagonals in gllvmTMB 0.9.1 (loglik -36.21202847614322, equal to the non-common fit); the common tie is applied only to theta_diag_B / theta_diag_W. Julia pools (loglik -36.45852872467377). Not asserted. Reported upstream as itchyshin/gllvmTMB#2083.
