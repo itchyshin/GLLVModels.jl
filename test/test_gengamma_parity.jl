@@ -635,3 +635,210 @@ end
     end
     println("GENGAMMA_TRUNC_COEF max_abs=", coef.abs, " max_rel=", coef.rel)
 end
+
+# --- latent K = 1 and K = 2, Laplace marginal, Wald SEs (REFERENCE-FORMULA) ---
+# Generator: test/parity/fixtures/gengamma/generate_gengamma_latent.R.
+# R evaluates the same formulas with base R and stats::optim. gllvmTMB has no
+# gengamma density, so no gllvmTMB() call is possible.
+
+function _gg_read_Y(file)
+    lines = readlines(joinpath(_GG_DIR, file))
+    return reduce(vcat, [permutedims(parse.(Float64, split(l, ','))) for l in lines])
+end
+
+function _gg_read_lat()
+    sh, srows = _gg_csv(joinpath(_GG_DIR, "gengamma_lat_scalars.csv"))
+    @test sh == ["name", "value"]
+    scal = Dict(r[1] => _gg_parse(r[2]) for r in srows)
+    ch, crows = _gg_csv(joinpath(_GG_DIR, "gengamma_lat_coef.csv"))
+    @test ch == ["dataset", "name", "index", "value"]
+    coef = Dict{Tuple{String,String},Vector{Float64}}()
+    for r in crows
+        push!(get!(coef, (String(r[1]), String(r[2])), Float64[]), _gg_parse(r[4]))
+    end
+    return scal, coef
+end
+
+function _gg_vec_track(acc, jl, r)
+    for i in eachindex(jl)
+        acc = _gg_track(acc, jl[i], r[i])
+    end
+    return acc
+end
+
+@testset "gengamma latent REFERENCE-FORMULA: shared-parameter marginals" begin
+    scal, coef = _gg_read_lat()
+    YA = _gg_read_Y("gengamma_lat_A_Y.csv")
+    YB = _gg_read_Y("gengamma_lat_B_Y.csv")
+    σ = coef[("both", "sigma_true")]
+    Q = coef[("both", "Q_true")]
+    β = coef[("A", "beta_true")]
+    λA = coef[("A", "lambda_true")]
+    ΛB = hcat(coef[("B", "lambda1_true")], coef[("B", "lambda2_true")])
+
+    # analytic η-derivatives used by the Laplace mode search
+    for (y, η, s, q) in ((1.3, 0.2, 0.45, 0.7), (0.4, -0.3, 0.5, -0.2), (2.0, 0.5, 0.4, 1e-10))
+        f(e) = gengamma_logpdf(y, exp(e), s, q)
+        lp, d1, d2 = GLLVModels._gengamma_eta_derivs(y, η, s, q)
+        h = 1e-3
+        @test _gg_close(lp, f(η))
+        @test _gg_close(d1, (f(η + h) - f(η - h)) / (2h))
+        @test _gg_close(d2, (f(η + h) - 2 * f(η) + f(η - h)) / h^2)
+    end
+
+    # K = 1 tensor rule equals the first-slice 21-node rule
+    gh1 = GLLVModels._gengamma_marginal_loglik_gh(YA, λA, β, σ, Q; nquad = 21)
+    gh1k = GLLVModels._gengamma_marginal_loglik_gh_k(YA, λA, β, σ, Q; nquad = 21)
+    @test _gg_close(gh1, gh1k)
+    @test _gg_close(gh1k, scal["A_gh21_true"])
+
+    acc = (abs = 0.0, rel = 0.0)
+    for (name, jl, key) in (
+            ("A Laplace", GLLVModels._gengamma_marginal_loglik_laplace(YA, λA, β, σ, Q), "A_laplace_true"),
+            ("A GH21", gh1k, "A_gh21_true"),
+            ("B Laplace", GLLVModels._gengamma_marginal_loglik_laplace(YB, ΛB, β, σ, Q), "B_laplace_true"),
+            ("B GH15", GLLVModels._gengamma_marginal_loglik_gh_k(YB, ΛB, β, σ, Q; nquad = 15), "B_gh15_true"))
+        @test _gg_close(jl, scal[key])
+        acc = _gg_track(acc, jl, scal[key])
+        println("GENGAMMA_LAT_TRUE ", name, " julia=", jl, " R=", scal[key],
+                " abs=", abs(jl - scal[key]))
+    end
+    println("GENGAMMA_LAT_TRUE max_abs=", acc.abs, " max_rel=", acc.rel)
+    # Laplace is not GH. The gap is information, not a comparison.
+    println("GENGAMMA_LAT_LAPLACE_MINUS_GH A=", scal["A_laplace_true"] - scal["A_gh21_true"],
+            " B=", scal["B_laplace_true"] - scal["B_gh15_true"])
+end
+
+@testset "gengamma latent REFERENCE-FORMULA: fixed-Q Laplace fits (K=1, K=2)" begin
+    scal, coef = _gg_read_lat()
+    Q = coef[("both", "Q_true")]
+    total = (abs = 0.0, rel = 0.0)
+    for (id, file, K, nq) in (("A", "gengamma_lat_A_Y.csv", 1, 21),
+                              ("B", "gengamma_lat_B_Y.csv", 2, 15))
+        Y = _gg_read_Y(file)
+        @test scal[id * "_fixQ_converged"] == 1.0
+        βR = coef[(id, "fixQ_beta")]
+        σR = coef[(id, "fixQ_sigma")]
+        ΛR = hcat([coef[(id, "fixQ_lambda$k")] for k in 1:K]...)
+
+        # shared parameter vector: R's fitted values
+        lap_at = GLLVModels._gengamma_marginal_loglik_laplace(Y, ΛR, βR, σR, Q)
+        gh_at = GLLVModels._gengamma_marginal_loglik_gh_k(Y, ΛR, βR, σR, Q; nquad = nq)
+        @test _gg_close(lap_at, scal[id * "_fixQ_loglik"])
+        @test _gg_close(gh_at, scal[id * "_gh_at_fixQ"])
+
+        fit = GLLVModels._fit_gengamma_latent_laplace(Y, K; fixed_Q = Q)
+        @test fit.converged
+        @test all(k -> fit.Λ[k, k] >= 0, 1:K)
+        @test all(k -> all(iszero, fit.Λ[1:(k - 1), k]), 2:K)
+        @test _gg_close(fit.loglik, scal[id * "_fixQ_loglik"])
+        @test fit.Q == Q
+        acc = (abs = abs(fit.loglik - scal[id * "_fixQ_loglik"]),
+               rel = _gg_rel(fit.loglik, scal[id * "_fixQ_loglik"]))
+        for (jl, r) in ((fit.β, βR), (fit.σ, σR))
+            for i in eachindex(jl)
+                @test _gg_close(jl[i], r[i])
+            end
+            acc = _gg_vec_track(acc, jl, r)
+        end
+        for i in axes(ΛR, 1), k in 1:K
+            @test _gg_close(fit.Λ[i, k], ΛR[i, k])
+            acc = _gg_track(acc, fit.Λ[i, k], ΛR[i, k])
+        end
+        total = (abs = max(total.abs, acc.abs), rel = max(total.rel, acc.rel))
+        println("GENGAMMA_LAT_FIXQ ", id, " K=", K, " loglik julia=", fit.loglik,
+                " R=", scal[id * "_fixQ_loglik"], " coef+ll max_abs=", acc.abs,
+                " max_rel=", acc.rel, " iterations=", fit.iterations,
+                " laplace_at_R_abs=", abs(lap_at - scal[id * "_fixQ_loglik"]),
+                " gh_at_R_abs=", abs(gh_at - scal[id * "_gh_at_fixQ"]))
+    end
+    println("GENGAMMA_LAT_FIXQ max_abs=", total.abs, " max_rel=", total.rel)
+end
+
+@testset "gengamma latent REFERENCE-FORMULA: Wald SEs" begin
+    scal, coef = _gg_read_lat()
+    Q = coef[("both", "Q_true")]
+    Y = _gg_read_Y("gengamma_lat_A_Y.csv")
+    θR = coef[("A", "fixQ_theta")]
+    seR = coef[("A", "fixQ_se_theta")]
+    nll = GLLVModels._gengamma_latent_negll(Y, 1, Q)
+
+    # same θ, same Richardson stencil: Julia vs R differ only by arithmetic
+    seJ = GLLVModels._gengamma_wald_se(GLLVModels._gengamma_fd_hessian(nll, θR))
+    @test all(i -> _gg_close(seJ[i], seR[i]), eachindex(seR))
+    acc_shared = _gg_vec_track((abs = 0.0, rel = 0.0), seJ, seR)
+
+    # Julia's own fitted θ̂ against R's SEs at R's θ̂
+    fit = GLLVModels._fit_gengamma_latent_laplace(Y, 1; fixed_Q = Q)
+    seJ2 = GLLVModels._gengamma_wald_se(GLLVModels._gengamma_fd_hessian(nll, fit.θ))
+    @test all(i -> _gg_close(seJ2[i], seR[i]), eachindex(seR))
+    acc_own = _gg_vec_track((abs = 0.0, rel = 0.0), seJ2, seR)
+    println("GENGAMMA_LAT_SE_K1 shared max_abs=", acc_shared.abs, " max_rel=", acc_shared.rel,
+            " own_fit max_abs=", acc_own.abs, " max_rel=", acc_own.rel)
+
+    # K = 0: automatic differentiation of the exact loglik vs R central differences
+    Y0 = _gg_read_Y("gengamma_independent_Y.csv")
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_lat_se0.csv"))
+    @test hdr == ["trait", "eta", "logsigma", "Q", "se_eta", "se_logsigma", "se_Q"]
+    acc0 = (abs = 0.0, rel = 0.0)
+    for row in rows
+        t = parse(Int, row[1])
+        θ = Float64[_gg_parse(row[2]), _gg_parse(row[3]), _gg_parse(row[4])]
+        seRt = Float64[_gg_parse(row[5]), _gg_parse(row[6]), _gg_parse(row[7])]
+        se = GLLVModels._gengamma_independent_se(Y0[t, :], θ)
+        for i in 1:3
+            @test _gg_close(se[i], seRt[i])
+        end
+        acc0 = _gg_vec_track(acc0, se, seRt)
+    end
+    println("GENGAMMA_LAT_SE_K0 max_abs=", acc0.abs, " max_rel=", acc0.rel)
+end
+
+@testset "gengamma latent REFERENCE-FORMULA: free-Q K=1 Laplace" begin
+    scal, coef = _gg_read_lat()
+    Y = _gg_read_Y("gengamma_lat_A_Y.csv")
+    fit = GLLVModels._fit_gengamma_latent_laplace(Y, 1)
+    @test scal["A_freeQ_converged"] == 1.0
+    @test _gg_close(fit.loglik, scal["A_freeQ_loglik"])
+    acc = (abs = abs(fit.loglik - scal["A_freeQ_loglik"]),
+           rel = _gg_rel(fit.loglik, scal["A_freeQ_loglik"]))
+    for (jl, r) in ((fit.β, coef[("A", "freeQ_beta")]),
+                    (fit.Λ[:, 1], coef[("A", "freeQ_lambda1")]),
+                    (fit.σ, coef[("A", "freeQ_sigma")]))
+        for i in eachindex(jl)
+            @test _gg_close(jl[i], r[i])
+        end
+        acc = _gg_vec_track(acc, jl, r)
+    end
+    # Q on the flat (σ, Q) ridge is reported, not asserted.
+    qacc = _gg_vec_track((abs = 0.0, rel = 0.0), fit.Q, coef[("A", "freeQ_Q")])
+    println("GENGAMMA_LAT_FREEQ loglik julia=", fit.loglik, " R=", scal["A_freeQ_loglik"],
+            " ll+beta+lambda+sigma max_abs=", acc.abs, " max_rel=", acc.rel,
+            " Q max_abs=", qacc.abs, " Q max_rel=", qacc.rel,
+            " converged_julia=", fit.converged, " iterations=", fit.iterations)
+end
+
+@testset "gengamma NB2 mixture REFERENCE-FORMULA: well-separated sample" begin
+    y = parse.(Float64, split(readline(joinpath(_GG_DIR, "gengamma_lat_nb2sep_Y.csv")), ','))
+    hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_lat_nb2sep_fit.csv"))
+    @test hdr[1] == "mu_true"
+    r = Float64[_gg_parse(x) for x in rows[1]]
+    @test r[11] == 1.0
+    ll_true = GLLVModels._mix2_loglik(:nbinom2, y, r[1], r[2], r[3], r[4])
+    @test _gg_close(ll_true, r[10])
+    ll_at = GLLVModels._mix2_loglik(:nbinom2, y, r[5], r[6], r[7], r[8])
+    @test _gg_close(ll_at, r[9])
+    fit = GLLVModels._fit_mix2_independent(:nbinom2, y)
+    @test fit.converged
+    # components are separated here (log_ratio ≈ 1.79, p ≈ 0.28), unlike the n = 80 sample
+    @test fit.log_ratio > log(0.05)
+    acc = (abs = abs(fit.loglik - r[9]), rel = _gg_rel(fit.loglik, r[9]))
+    @test _gg_close(fit.loglik, r[9])
+    for (jl, ri) in ((fit.μ, r[5]), (fit.ϕ, r[6]), (fit.p, r[7]), (fit.log_ratio, r[8]))
+        @test _gg_close(jl, ri)
+        acc = _gg_track(acc, jl, ri)
+    end
+    println("GENGAMMA_NB2SEP true_ll_abs=", abs(ll_true - r[10]), " at_R_abs=", abs(ll_at - r[9]),
+            " fit max_abs=", acc.abs, " max_rel=", acc.rel,
+            " converged=", fit.converged, " iterations=", fit.iterations)
+end

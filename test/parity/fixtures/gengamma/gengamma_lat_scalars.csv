@@ -1,0 +1,13 @@
+name,value
+A_laplace_true,-538.10545570901002
+A_gh21_true,-538.62279303582704
+B_laplace_true,-794.26360316106059
+B_gh15_true,-796.38999378090853
+A_fixQ_loglik,-526.60143980338512
+A_fixQ_converged,1
+A_gh_at_fixQ,-528.01303452017146
+B_fixQ_loglik,-781.24904206011706
+B_fixQ_converged,1
+B_gh_at_fixQ,-782.71196443868507
+A_freeQ_loglik,-524.83952911890992
+A_freeQ_converged,1

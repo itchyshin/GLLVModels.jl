@@ -257,3 +257,4 @@ end
 
 include("gengamma_extensions.jl")
 include("gengamma_delta_variants.jl")
+include("gengamma_latent.jl")
