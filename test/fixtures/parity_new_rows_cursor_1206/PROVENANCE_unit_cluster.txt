@@ -1,0 +1,23 @@
+PROVENANCE (unit-cluster follow-up, 2026-12-07)
+tool: Rscript generate_unit_cluster.R
+R: R version 4.3.3 (2024-02-29)
+gllvmTMB: 0.9.1
+TMB: 1.9.25
+gllvmTMB git: 79f276a56ed3c2c48fadc38c96e6e0feb514a668 (main)
+data: Y_kernel.csv, K.csv, groups_kernel.csv from generate.R (seed 1206)
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TMB::openmp(1)
+no gllvmTMB source copied
+indep conv: 0 n_theta_diag_B: 3
+indep_common conv: 0 n_theta_diag_B: 1
+scalar conv: 0 n_theta_diag_B: 1
+unique conv: 0 n_theta_diag_B: 3
+unique_common conv: 0 n_theta_diag_B: 1
+clslot indep conv: 0 n_theta_diag_species: 3
+clslot indep_common conv: 0 n_theta_diag_species: 3
+clslot scalar conv: 0 n_theta_diag_species: 3
+clslot unique conv: 0 n_theta_diag_species: 3
+clslot unique_common conv: 0 n_theta_diag_species: 3
+srcuniq kernel_unique conv: 0 has_S: TRUE
+srcuniq animal_unique conv: 0 has_S: TRUE
+srcuniq phylo_unique conv: 0 has_S: TRUE
+generated_utc: 2026-12-07 12:18:41 UTC
