@@ -1053,6 +1053,46 @@ JROW["fam_binomial_logit_k2"] = fitrow("bin_k2"; fam = Binomial(), K = 2, kw = (
 JROW["fam_nbinom2_k2"] = fitrow("nb2_k2"; fam = NegativeBinomial(), K = 2, kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
 JROW["fam_gamma_log_k2"] = fitrow("gamma_k2"; fam = Gamma(), K = 2, kw = (; disp_group = :species), disp = f -> vecd("phi", f.α))
 
+## ---- second fixtures, batch D (night-gllvm-1206n, 6 Dec): see rows_r.R.
+readK(path) = permutedims(reduce(hcat, [parse.(Float64, split(l, ',')) for l in readlines(path)[2:end]]))
+function phy_jrow2(id, nwkfile; unique = false)
+    function (DATADIR)
+        W = rdata(DATADIR, id); Y = Ymat(W); sp = ["sp$(Int(u))" for u in W["unit"]]
+        nwk = strip(read(joinpath(DATADIR, nwkfile), String))
+        f = fit_phylo_latent_gllvm(Y, sp; d = 1, tree = nwk, unique = unique)
+        o = gen_extract(f; level = :phy); o["d.sigma_eps"] = sqrt(f.residual_variance[1]); o[".rule"] = "exact"
+        try; V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+        catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
+        o
+    end
+end
+JROW["str_phylo_latent_d1_s2"] = phy_jrow2("phylo2", "phylo2.nwk")
+JROW["str_phylo_latent_unique_s2"] = phy_jrow2("phylo2", "phylo2.nwk"; unique = true)
+function kern_phy2(DATADIR, fn)
+    W = rdata(DATADIR, "phylo2"); Y = Ymat(W); m = size(Y, 2); K = readK(joinpath(DATADIR, "phylo2_vcv.csv"))
+    f = fn(Y, K + 1e-8I, collect(1:m)); o = gen_extract(f; level = :kernel); o[".rule"] = "exact"; o
+end
+JROW["str_phylo_dep_s2"] = DATADIR -> kern_phy2(DATADIR, (Y, K, g) -> fit_kernel_dep_gllvm(Y, K, g; name = :kernel))
+JROW["str_phylo_indep_s2"] = DATADIR -> kern_phy2(DATADIR, (Y, K, g) -> fit_kernel_indep_gllvm(Y, K, g; name = :kernel))
+function unit_grouped_j2(DATADIR, id, term)
+    W = rdata(DATADIR, id); Y = Ymat(W); ind = Int.(W["unit"])
+    f = fit_gllvm(Y; family = Normal(), grouping = [term], unit = ind)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0)
+    for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
+    smat!(o, f.term_covariances[1], "SB"); o["d.sigma_eps"] = f.sigma_eps
+    try; V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+    catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
+    o[".rule"] = "exact"; o
+end
+JROW["str_dep_unit_gaussian_unbal"] = DATADIR -> unit_grouped_j2(DATADIR, "gauss_rep_unbal", GroupingTerm(:unit; mode = :dep))
+JROW["str_indep_unit_gaussian_unbal"] = DATADIR -> unit_grouped_j2(DATADIR, "gauss_rep_unbal", GroupingTerm(:unit; mode = :indep))
+JROW["str_latent_unique_unit_gaussian_unbal"] = DATADIR -> unit_grouped_j2(DATADIR, "gauss_rep_unbal", GroupingTerm(:unit; mode = :latent, rank = 1, unique = true))
+JROW["str_kernel_latent_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "kern2"); Y = Ymat(W); n = size(Y, 2); K = readK(joinpath(DATADIR, "kern2_K.csv"))
+    f = fit_kernel_latent_gllvm(Y, K + 1e-8I, collect(1:n), 1; name = :g)
+    o = gen_extract(f; level = :g); o[".rule"] = "exact"; o
+end
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
 const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
 const FV_ROWS = Set(["fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log"])   # fitted values fv.1-6, 6 Dec PM

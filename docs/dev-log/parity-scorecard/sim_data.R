@@ -163,6 +163,37 @@ SPEC4 <- list(
 for (id in names(SPEC4)) write.csv(gen(SPEC4[[id]]), file.path(outdir, paste0(id, ".csv")), row.names = FALSE, na = "NA")
 cat("wrote", length(SPEC4), "batch-C second-fixture datasets to", outdir, "\n")
 
+## ---- second fixtures, batch D (night-gllvm-1206n, 6 Dec): structured rows. Own seeds 311-313 (set here, so later blocks are unchanged).
+local({
+  suppressPackageStartupMessages(library(ape))
+  ## second tree: 50 species, 5 traits, unit height
+  set.seed(311); m <- 50; p <- 5
+  tr <- rcoal(m, tip.label = paste0("sp", 1:m)); tr$edge.length <- tr$edge.length / max(node.depth.edgelength(tr))
+  write.tree(tr, file.path(outdir, "phylo2.nwk"))
+  Cm <- vcv(tr, corr = FALSE)[paste0("sp", 1:m), paste0("sp", 1:m)]
+  write.csv(Cm, file.path(outdir, "phylo2_vcv.csv"), row.names = FALSE)
+  z <- as.vector(t(chol(Cm)) %*% rnorm(m)); Lam <- c(0.8, -0.5, 0.6, 0.4, -0.7); b <- c(0.1, -0.2, 0.3, 0, 0.2)
+  Y <- sapply(1:p, function(j) b[j] + Lam[j] * z + rnorm(m, 0, 0.35))
+  d <- data.frame(unit = 1:m, species = paste0("sp", 1:m)); for (j in 1:p) d[[paste0("y", j)]] <- Y[, j]
+  write.csv(d, file.path(outdir, "phylo2.csv"), row.names = FALSE)
+  ## unbalanced replicates: 50 units with 1..6 replicates each; unit effects u ~ N(0, L L' + 0.2 I), residual SD 0.5
+  set.seed(312); n <- 50; p <- 4; nrep <- sample(1:6, n, replace = TRUE); unit <- rep(1:n, nrep); N <- length(unit)
+  Lb <- c(0.7, -0.5, 0.6, 0.4); Sb <- tcrossprod(Lb) + diag(0.2, p); bb <- c(0.2, -0.1, 0.3, 0)
+  U <- matrix(rnorm(n * p), n, p) %*% chol(Sb)
+  Yr <- sapply(1:p, function(j) bb[j] + U[unit, j] + rnorm(N, 0, 0.5))
+  d <- data.frame(unit = unit, rep = sequence(nrep)); for (j in 1:p) d[[paste0("y", j)]] <- Yr[, j]
+  write.csv(d, file.path(outdir, "gauss_rep_unbal.csv"), row.names = FALSE)
+  ## kernel_latent with a spatial (exponential) kernel: 60 points, 4 traits
+  set.seed(313); nk <- 60; p <- 4
+  co <- cbind(runif(nk), runif(nk)); Kk <- exp(-as.matrix(dist(co)) / 0.25)
+  write.csv(Kk, file.path(outdir, "kern2_K.csv"), row.names = FALSE)
+  zk <- as.vector(t(chol(Kk + 1e-8 * diag(nk))) %*% rnorm(nk)); Lk <- c(0.9, -0.6, 0.5, 0.7); bk <- c(0, 0.2, -0.1, 0.3)
+  Yk <- sapply(1:p, function(j) bk[j] + Lk[j] * zk + rnorm(nk, 0, 0.3))
+  d <- data.frame(unit = 1:nk); for (j in 1:p) d[[paste0("y", j)]] <- Yk[, j]
+  write.csv(d, file.path(outdir, "kern2.csv"), row.names = FALSE)
+})
+cat("wrote batch-D structured second fixtures (phylo2, gauss_rep_unbal, kern2) to", outdir, "\n")
+
 ## ---- structured datasets: phylogeny, spatial, animal/kernel -------------------------------------
 suppressPackageStartupMessages(library(ape))
 set.seed(301); m <- 40; p <- 4

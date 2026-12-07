@@ -143,3 +143,11 @@ No tolerance, skip or package default was changed.
 - Question (same as fam_ordinal_probit_s2): cov_binomial_x_s2, cov_nbinom2_x_s2, fam_binomial_logit_k2 and fam_nbinom2_k2 use the tightened R nlminb control (CTL_TIGHT). With nlminb defaults all four FAIL narrowly (one quantity 1.1e-4 to 2.6e-4 off) and Julia logLik is higher by 1e-8 to 9e-8, so R stops short; with the control the logLiks agree to 1e-12 and the max rel diff is 2.4e-6 or less (cov_binomial_x_s2 shows 4e-3 relative on b.t3 = -0.00028, an absolute gap of 1e-6, inside the absolute floor). (rec) keep the tightened R driver control. Alt: nlminb defaults and four FAIL rows. Either way, the same R default-convergence gap may sit under other single-dataset PASS rows.
 
 No tolerance, skip or package default was changed.
+
+### 6 Dec (night-gllvm-1206n), batch D: structured rows on a second dataset
+- phylo2 (seed 311): a second coalescent tree, 50 species, 5 traits, unit height. Rows str_phylo_latent_d1_s2, str_phylo_latent_unique_s2, str_phylo_indep_s2, str_phylo_dep_s2.
+- gauss_rep_unbal (seed 312): 50 units with 1 to 6 replicates each (unbalanced groups). Rows str_dep_unit_gaussian_unbal, str_indep_unit_gaussian_unbal, str_latent_unique_unit_gaussian_unbal.
+- kern2 (seed 313): kernel_latent with an exponential spatial kernel on 60 points (the base row uses a pedigree A). Row str_kernel_latent_s2.
+- Same R and Julia calls as the base rows; the helpers take the dataset and file names instead of fixed ones. All 8 PASS with the default R control. Full Totoro rescore: 176 -> 184 rows, PASS 128 -> 136; no existing row changed status.
+
+No tolerance, skip or package default was changed.

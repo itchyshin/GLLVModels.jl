@@ -881,6 +881,34 @@ ROW[["fam_binomial_logit_k2"]] <- fitrow("bin_k2", binomial(link = "logit"), 2, 
 ROW[["fam_nbinom2_k2"]] <- fitrow("nb2_k2", nbinom2(), 2, disp = function(f) rep_(f$report$phi_nbinom2, "d.phi"), ctl = CTL_TIGHT)
 ROW[["fam_gamma_log_k2"]] <- fitrow("gamma_k2", Gamma(link = "log"), 2, disp = function(f) rep_(f$report$phi_gamma, "d.phi"))
 
+## ---- second fixtures, batch D (night-gllvm-1206n, 6 Dec): structured rows on a second dataset. phylo2 (50-species tree), gauss_rep_unbal
+## (1-6 replicates per unit), kern2 (exponential spatial kernel). Same calls as the base rows; helpers take the dataset and file names.
+phy_row2 <- function(id, nwk, rhs, level = "phy") function(DATADIR) {
+  W <- rd(DATADIR, id); tree <- ape::read.tree(file.path(DATADIR, nwk))
+  df <- longify(W); df$species <- factor(W$species[match(df$site, W$unit)], levels = tree$tip.label)
+  fit <- gllvmTMB(as.formula(paste0("value ~ 0 + trait + ", rhs)), data = df, trait = "trait", unit = "species", cluster = "species")
+  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = level, part = "total")$Sigma))
+  o$d.sigma_eps <- fit$report$sigma_eps; o$conv <- as.numeric(fit$opt$convergence == 0); o$.rule <- "exact"; o
+}
+ROW[["str_phylo_latent_d1_s2"]] <- phy_row2("phylo2", "phylo2.nwk", "phylo_latent(species, d = 1, tree = tree, unique = FALSE)")
+ROW[["str_phylo_latent_unique_s2"]] <- phy_row2("phylo2", "phylo2.nwk", "phylo_latent(species, d = 1, tree = tree, unique = TRUE)")
+ROW[["str_phylo_indep_s2"]] <- phy_row2("phylo2", "phylo2.nwk", "phylo_indep(0 + trait | species, tree = tree)")
+ROW[["str_phylo_dep_s2"]] <- phy_row2("phylo2", "phylo2.nwk", "phylo_dep(0 + trait | species, tree = tree)")
+unit_row2 <- function(id, rhs) function(DATADIR) {
+  Wr <- rd(DATADIR, id); dr <- longify(Wr); dr$unitf <- factor(rep(Wr$unit, each = length(ycols(Wr))))
+  fit <- gllvmTMB(as.formula(paste0("value ~ 0 + trait + ", rhs)), data = dr, unit = "unitf", trait = "trait")
+  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "unit", part = "total")$Sigma, "SB")); o$d.sigma_eps <- fit$report$sigma_eps; o$.rule <- "exact"; o
+}
+ROW[["str_dep_unit_gaussian_unbal"]] <- unit_row2("gauss_rep_unbal", "dep(0 + trait | unitf)")
+ROW[["str_indep_unit_gaussian_unbal"]] <- unit_row2("gauss_rep_unbal", "indep(0 + trait | unitf)")
+ROW[["str_latent_unique_unit_gaussian_unbal"]] <- unit_row2("gauss_rep_unbal", "latent(0 + trait | unitf, d = 1, unique = TRUE)")
+ROW[["str_kernel_latent_s2"]] <- function(DATADIR) {
+  W <- rd(DATADIR, "kern2"); K <- as.matrix(read.csv(file.path(DATADIR, "kern2_K.csv"))); lv <- as.character(W$unit)
+  rownames(K) <- colnames(K) <- lv; df <- longify(W); df$individual <- factor(as.character(df$site), levels = lv)
+  fit <- gllvmTMB(value ~ 0 + trait + kernel_latent(individual, K = K, d = 1, name = "g", unique = FALSE), data = df, trait = "trait", unit = "individual", cluster = "individual")
+  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "g", part = "total")$Sigma)); o$d.sigma_eps <- fit$report$sigma_eps; o$.rule <- "exact"; o
+}
+
 ## ---- parameter count (6 Dec PM, parity-ext2-1206): npar = attr(logLik, "df") vs Julia dof(fit), compared only on rows where both
 ## sides use the generic fitrow helper; every other row drops the key so no one-sided key appears.
 NPAR_ROWS <- c("cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson")

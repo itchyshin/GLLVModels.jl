@@ -302,6 +302,18 @@ S4 = [
  ("fam_gamma_log_k2","Gamma","log, per-trait shape, latent d=2 (seed 258, p=6, n=200)","latent(...,d=2), Gamma(link='log') on gamma_k2","fit_gllvm(Y;family=Gamma(),K=2,disp_group=:species)","second fixture of fam_gamma_log with two latent axes"),
 ]
 for r in S4: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
+# ---- second fixtures, batch D (night-gllvm-1206n, 6 Dec): structured rows (sim_data.R batch D: phylo2, gauss_rep_unbal, kern2)
+S5 = [
+ ("str_phylo_latent_d1_s2","gaussian","phylo_latent d=1, second tree (50 species, 5 traits)","phylo_latent(species,d=1,tree) on phylo2","fit_phylo_latent_gllvm(Y,species;d=1,tree=newick)","second fixture of str_phylo_latent_d1"),
+ ("str_phylo_latent_unique_s2","gaussian","phylo_latent d=1 unique=TRUE, second tree","phylo_latent(...,unique=TRUE) on phylo2","fit_phylo_latent_gllvm(...;unique=true)","second fixture of str_phylo_latent_unique"),
+ ("str_phylo_indep_s2","gaussian","phylo_indep, second tree","phylo_indep(0+trait|species,tree) on phylo2","fit_kernel_indep_gllvm(Y,vcv,groups)","second fixture of str_phylo_indep"),
+ ("str_phylo_dep_s2","gaussian","phylo_dep, second tree","phylo_dep(0+trait|species,tree) on phylo2","fit_kernel_dep_gllvm(Y,vcv,groups)","second fixture of str_phylo_dep"),
+ ("str_dep_unit_gaussian_unbal","gaussian","dep unit tier, unbalanced replicates (1-6 per unit)","dep(0+trait|unit) on gauss_rep_unbal","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:dep)],unit=ind)","second fixture of str_dep_unit_gaussian: unbalanced groups"),
+ ("str_indep_unit_gaussian_unbal","gaussian","indep unit tier, unbalanced replicates","indep(0+trait|unit) on gauss_rep_unbal","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:indep)],unit=ind)","second fixture of str_indep_unit_gaussian: unbalanced groups"),
+ ("str_latent_unique_unit_gaussian_unbal","gaussian","latent + unique (Psi), unbalanced replicates","latent(...,unique=TRUE) on gauss_rep_unbal","fit_gllvm(Y;family=Normal(),grouping=[GroupingTerm(:unit;mode=:latent,rank=1,unique=true)],unit=ind)","second fixture of str_latent_unique_unit_gaussian: unbalanced groups"),
+ ("str_kernel_latent_s2","gaussian","kernel_latent, spatial exponential kernel (60 points)","kernel_latent(individual,K,d=1) on kern2","fit_kernel_latent_gllvm(Y,K,groups,1)","second fixture of str_kernel_latent (a spatial kernel instead of a pedigree A)"),
+]
+for r in S5: add(r[0], r[1], r[2], F, r[3], r[4], r[5])
 with open("rows.tsv", "w") as f:
     f.write("row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes\n")
     for r in R: f.write("\t".join(x.replace("\t", " ") for x in r) + "\n")
