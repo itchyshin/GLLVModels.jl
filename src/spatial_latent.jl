@@ -14,6 +14,9 @@
     spatial_latent(Y, nodes, tris, locs; d=1, unique=false, rho=1, kwargs...) -> SPDELatentFit
     spatial_latent(term::Expr, Y, nodes, tris, locs; kwargs...) -> SPDELatentFit
 
+!!! warning "Experimental"
+    This export is experimental.
+
 Reduced-rank spatial latent factors, the Julia name of gllvmTMB's
 `spatial_latent(0 + trait | coords, d = K)`.
 

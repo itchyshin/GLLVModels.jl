@@ -9,8 +9,8 @@
 #   spatial_dep    -> spde(form, .spatial_latent = TRUE, d = n_traits)
 #                     the full-rank spatial_latent engine
 #
-# `spatial_dep` calls `fit_spde_latent_gllvm` with `K = p`. It does not change
-# `fit_spatial_dep_gllvm`, which stays the Arc 0 fail-loud stub.
+# `spatial_dep` calls `fit_spde_latent_gllvm` with `K = p`. `fit_spatial_dep_gllvm`
+# is deprecated in favour of `spatial_dep` and still throws.
 #
 # `spatial_indep` / `spatial_scalar` are Gaussian only. The trait fields are
 # independent, so the joint marginal is the sum of `spde_gaussian_marginal_loglik`
@@ -21,6 +21,9 @@
 
 """
     SPDEIndepFit
+
+!!! warning "Experimental"
+    This export is experimental.
 
 Result of [`spatial_indep`](@ref) and [`spatial_scalar`](@ref).
 
@@ -56,6 +59,9 @@ end
     spatial_indep(Y, nodes, tris, locs; common=false, rho=1, family=Normal(),
                   α=2, κ_init=1, τ_init=1, g_tol=1e-5, iterations=500) -> SPDEIndepFit
     spatial_indep(term::Expr, Y, nodes, tris, locs; kwargs...) -> SPDEIndepFit
+
+!!! warning "Experimental"
+    This export is experimental.
 
 Per-trait independent Matérn fields, the Julia name of gllvmTMB's
 `spatial_indep(0 + trait | coords)`.
@@ -117,6 +123,9 @@ end
     spatial_scalar(Y, nodes, tris, locs; kwargs...) -> SPDEIndepFit
     spatial_scalar(term::Expr, Y, nodes, tris, locs; kwargs...) -> SPDEIndepFit
 
+!!! warning "Experimental"
+    This export is experimental.
+
 One shared spatial-field variance, the Julia name of gllvmTMB's
 `spatial_scalar(0 + trait | coords)`.
 
@@ -153,6 +162,9 @@ end
     spatial_dep(Y, nodes, tris, locs; rho=1, kwargs...) -> SPDELatentFit
     spatial_dep(term::Expr, Y, nodes, tris, locs; kwargs...) -> SPDELatentFit
 
+!!! warning "Experimental"
+    This export is experimental.
+
 Full unstructured spatial trait covariance, the Julia name of gllvmTMB's
 `spatial_dep(0 + trait | coords)`.
 
@@ -169,9 +181,9 @@ R fixes the shared field scale at 1 and stores it in `Λ`. This fitter still
 estimates one `τ` for all factors (issue #1228), so the identified loadings
 are `Λ / τ`, up to a sign on each column.
 
-`rho` other than 1, `unique`, and an augmented LHS are refused. This wrapper
-does not call [`fit_spatial_dep_gllvm`](@ref); that function remains the
-unimplemented Arc 0 entry point.
+`rho` other than 1, `unique`, and an augmented LHS are refused.
+[`fit_spatial_dep_gllvm`](@ref) is deprecated in favour of this function and
+still throws `ArgumentError`.
 """
 function spatial_dep end
 
