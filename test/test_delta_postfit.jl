@@ -153,3 +153,25 @@ end
               occursin("disp_group=:species", s)
     end
 end
+
+# Q-E4: under `predictor = :shared` (gllvmTMB's twin-identity mode) βz === βc, so the
+# intercepts are p free parameters, not 2p. gllvmTMB's `attr(logLik(fit), "df")` for
+# delta_gamma / delta_lognormal counts b_fix (p) + dispersion (p) + theta_rr_B.
+@testset "Delta two-part dof under predictor = :shared counts the intercepts once" begin
+    Random.seed!(171)
+    p, K, n = 4, 1, 150
+    z = randn(n)
+    Y = zeros(p, n)
+    for t in 1:p, s in 1:n
+        e = 0.3 + 0.2 * t - 0.5 + 0.5 * z[s]
+        rand() < inv(1 + exp(-e)) && (Y[t, s] = exp(e + 0.4 * randn()))
+    end
+    for (name, fitter) in (("lognormal", fit_delta_lognormal_gllvm), ("gamma", fit_delta_gamma_gllvm))
+        fs = fitter(Y; K = K, predictor = :shared, disp_group = :species)
+        @test fs.βz == fs.βc
+        @test GLLVModels._nparams(fs) == p + (p * K - div(K * (K - 1), 2)) + p
+        @test GLLVModels.aic(fs) ≈ 2 * GLLVModels._nparams(fs) - 2 * fs.loglik
+        fsep = fitter(Y; K = K, disp_group = :species)
+        @test GLLVModels._nparams(fsep) == 2p + (p * K - div(K * (K - 1), 2)) + p
+    end
+end
