@@ -653,25 +653,38 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
     return _FamilyCI(θ, nll, names, kinds, simulate, refit)
 end
 
-# Student-t fixed-ν only (contract §6 free-ν holdout). Packing matches
-# fit_studentt_gllvm with `nu` pinned: [β; pack(Λ); log σ…] — ν is a plug-in.
-# Free / estimated ν stays OUT (Wald SE pathology at the ν→∞ boundary).
+# Student-t Wald packing matches fit_studentt_gllvm.
+# Fixed ν: [β; pack(Λ); log σ…] with ν a plug-in.
+# Estimated ν: the same block plus log(ν − 1), so the reported standard errors
+# for β, Λ and σ are not conditional on an interior ν. ν itself is not reported
+# (`_studentt_wald_sel`). A component with ν > 1e6 (the fitter's Gaussian-limit
+# flag) is marked `boundary` and conditioned out: the joint Hessian is singular
+# there, and inverting it poisons every other standard error.
 function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
-    fit.estimated_nu && throw(ArgumentError(
-        "StudentTFit Wald CI: estimated ν (free degrees of freedom) is held out of " *
-        "_CIFit until the ν-boundary second-order ruling clears; refit with a finite " *
-        "`nu = …` pin (e.g. fit_studentt_gllvm(Y; nu = 4.0))"))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
-    link = fit.link; hess = fit.hessian; ν = fit.ν
+    link = fit.link; hess = fit.hessian
     shared = fit.disp_group === :shared
     ndisp = shared ? 1 : p
     logσ = shared ? [log(fit.σ)] : log.(fit.σ)
-    θ = vcat(fit.β, pack_lambda(fit.Λ), logσ)
+    estimated = fit.estimated_nu
+    logν = estimated ? (fit.ν isa Real ? [log(float(fit.ν) - 1)] : log.(float.(fit.ν) .- 1)) : Float64[]
+    θ = vcat(fit.β, pack_lambda(fit.Λ), logσ, logν)
+    ν_flat = estimated ? ((fit.ν isa Real ? [fit.ν] : fit.ν) .> 1e6) : Bool[]
+    boundary = vcat(falses(p + rr + ndisp), ν_flat)
+    if estimated
+        @warn "StudentTFit Wald CI: estimated ν is excluded from the reported intervals. Standard errors cover the fixed effects, loadings and scales; ν has no reported standard error. A component with ν > 1e6 is conditioned out of the Hessian (flat Gaussian limit). An interior ν stays in the curvature, so those standard errors are not conditional on it." maxlog=1
+    end
     nll = function (θv)
         β = θv[1:p]
         Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         σ = shared ? exp(θv[p + rr + 1]) : exp.(θv[(p + rr + 1):(p + rr + ndisp)])
+        ν = if estimated
+            shared ? (1.0 + exp(θv[p + rr + ndisp + 1])) :
+                     (1.0 .+ exp.(θv[(p + rr + ndisp + 1):(p + rr + 2 * ndisp)]))
+        else
+            fit.ν
+        end
         v = try
             -studentt_marginal_loglik_laplace(Y, Λ, β, σ; ν = ν, link = link,
                                               hessian = hess,
@@ -688,7 +701,7 @@ function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
             for t in 1:p
                 μ = linkinv(link, _clamp_eta(η[t]))
                 σ_t = shared ? fit.σ : fit.σ[t]
-                ν_t = ν isa Real ? ν : ν[t]
+                ν_t = fit.ν isa Real ? fit.ν : fit.ν[t]
                 Yb[t, s] = μ + σ_t * rand(rng, TDist(ν_t))
             end
         end
@@ -696,19 +709,34 @@ function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_studentt_gllvm(Yb; K = K, nu = ν, link = link, hessian = hess,
+            fit_studentt_gllvm(Yb; K = K, nu = estimated ? nothing : fit.ν,
+                               link = link, hessian = hess,
                                disp_group = fit.disp_group)
         catch
             return nothing
         end
         logσb = shared ? [log(fb.σ)] : log.(fb.σ)
-        return (θ = vcat(fb.β, pack_lambda(fb.Λ), logσb), converged = fb.converged,
+        logνb = estimated ? (fb.ν isa Real ? [log(fb.ν - 1)] : log.(fb.ν .- 1)) : Float64[]
+        return (θ = vcat(fb.β, pack_lambda(fb.Λ), logσb, logνb), converged = fb.converged,
                 loglik = fb.loglik)
     end
     σ_names = shared ? ["sigma"] : ["sigma[$t]" for t in 1:p]
-    names = vcat(_glm_lin_names(p, K), σ_names)
-    kinds = vcat(fill(:linear, p + rr), fill(:log, ndisp))
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    ν_names = estimated ? (shared ? ["nu"] : ["nu[$t]" for t in 1:ndisp]) : String[]
+    names = vcat(_glm_lin_names(p, K), σ_names, ν_names)
+    kinds = vcat(fill(:linear, p + rr), fill(:log, ndisp), fill(:linear, length(ν_names)))
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+end
+
+# Estimated ν is in the Wald curvature (so β / Λ / σ standard errors are not
+# conditional on an interior ν) but is not a reported interval. Profile and
+# bootstrap stay refused: those refits are a different inference claim.
+function _studentt_wald_sel(fit, names::Vector{String}, sel::Vector{Int})
+    (fit isa StudentTFit && fit.estimated_nu) || return sel
+    kept = [i for i in sel if !startswith(names[i], "nu")]
+    isempty(kept) && throw(ArgumentError(
+        "StudentTFit Wald CI: estimated ν is excluded from the reported intervals " *
+        "(no standard error is returned for ν). Select a fixed effect, loading or scale."))
+    return kept
 end
 
 # Exact zero-truncated Poisson draw with no unbounded loop (#782). For μ ≥ 1 the
@@ -3590,7 +3618,7 @@ end
 Confidence intervals for a non-Gaussian family GLLVM fit — the scalar-μ GLM
 families (`PoissonFit`, `BinomialFit`, `NBFit`, `BetaFit`, `GammaFit`,
 `TweedieFit`, `BetaBinomialFit`, `LognormalFit`, `TruncatedPoissonFit`,
-`TruncatedNegBin2Fit`, fixed-ν `StudentTFit`), shared-cutpoint `OrdinalFit`, per-trait
+`TruncatedNegBin2Fit`, `StudentTFit`), shared-cutpoint `OrdinalFit`, per-trait
 cutpoint `OrdinalPerTraitFit` / `OrdinalPerTraitCovFit` (free `tau[t,c]` for
 `c≥2`; `τ₁=0` fixed; CovFit needs `X`), FE softmax `MultinomialFit`
 (contrast `beta[k]` / `gamma[k,j]` for categories `k≥2`; `η₁≡0`; n×p `X` when
@@ -3610,8 +3638,12 @@ with an `ArgumentError` for the fit types whose adapter has no mask route (`Twee
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`, `OrdinalFit`,
 `OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`), rather than ignored; an all-`true` mask
 is the unmasked call.
-`StudentTFit` admits Wald only when `ν` was pinned at fit time
-(`estimated_nu == false`); free / estimated ν remains a contract §6 holdout.
+`StudentTFit` with `ν` pinned at fit time reports Wald intervals for `β`, `Λ`
+and `σ`. When `ν` was estimated, the same intervals are returned and `ν` itself
+is excluded: a component with `ν > 1e6` is conditioned out of the Hessian (flat
+Gaussian limit), and an interior `ν` stays in the curvature so the reported
+standard errors are not conditional on it. Profile and bootstrap intervals are
+still refused for an estimated `ν`.
 
 **Offsets.** A fit made with an `offset` (the known additive term in
 `η = β + offset + Λz`, such as log-exposure) is inferred on that offset: pass the same
@@ -3736,12 +3768,17 @@ function confint(fit::_CIFit, Y::AbstractMatrix;
                  profile_g_tol::Real = 1e-4,
                  profile_max_expand::Integer = 20,
                  profile_max_bisect::Integer = 30)
+    if fit isa StudentTFit && fit.estimated_nu && method !== :wald
+        throw(ArgumentError(
+            "StudentTFit: profile and bootstrap intervals are not available when ν was estimated. " *
+            "Wald intervals cover the fixed effects, loadings and scales; ν is excluded."))
+    end
     method in (:profile, :bootstrap) &&
         _check_optimizer_refit(fit, "confint(method=:$method)")
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
-    sel = _family_select(parm, ad.names)
+    sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     if method === :wald
         result=_family_wald(ad,sel,level;hessian=is_aghq ? ForwardDiff.hessian(ad.nll,ad.θ) : nothing)
@@ -3785,7 +3822,7 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
-    sel = _family_select(parm, ad.names)
+    sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return _family_wald(ad, sel, level; hessian = is_aghq ? ForwardDiff.hessian(ad.nll, ad.θ) : nothing,
                         covariance = true).covariance

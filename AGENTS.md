@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Student-t estimated-ν Wald SEs (2026-12-07, draft).** Scorecard row `fam_student_est_df` was FAIL (`se_missing`) because `confint` on an estimated-ν `StudentTFit` threw before any standard error was returned. Wald now returns standard errors for `β`, `Λ` and `σ`, excludes `ν`, and conditions out only a component with `ν > 1e6`. Profile and bootstrap still throw. The fit default is unchanged. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-07-studentt-est-df-wald-se.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
