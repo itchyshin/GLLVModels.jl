@@ -30,10 +30,11 @@ end
 Missing-data policy for a modelled predictor, matching gllvmTMB's
 `miss_control()`.
 
-  * `response`: `"drop"` (default) or `"include"`. Both policies use the
-    observed-data likelihood already implemented by [`fit_gaussian_mi_fiml`](@ref):
-    an unobserved response cell contributes nothing. gllvmTMB records the same
-    optimum either way; `"include"` keeps the cell for `predict_missing`.
+  * `response`: `"drop"` (default) or `"include"`. In
+    [`fit_gaussian_mi_fiml`](@ref) an unobserved response cell contributes nothing
+    under both. `"drop"` also removes a site with no observed response, together
+    with its observed `x`, as gllvmTMB does; `"include"` keeps that site's
+    covariate density.
   * `predictor`: `"fail"` (default) refuses a missing covariate. `"model"`
     integrates one missing continuous predictor out of the likelihood.
   * `engine`: `"laplace"` is the only supported value. `"em"` and `"profile"`

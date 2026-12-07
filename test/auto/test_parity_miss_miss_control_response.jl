@@ -10,13 +10,10 @@ using StatsModels: @formula
 # Julia: fit_gaussian_mi_fiml(Y, x; K = 1, Z, missing = miss_control(...), impute = ...).
 # Comparator: |a-b| <= 1e-6 + 1e-4*max(|a|,|b|).
 #
-# response = "include" is pinned through the keyword path on all 40 sites.
-# R's response = "drop" removes every row with an NA response before building the
-# unit, so a site with no observed response also loses its observed x. The Julia
-# keyword path does not do that (response = "drop" shares the include likelihood),
-# so the drop fit is pinned on the sites that have at least one observed response,
-# removed in this test. The keyword-path difference is reported in the PR, not
-# asserted here.
+# Both policies are pinned through the keyword path on all 40 sites. R's
+# response = "drop" removes every row with an NA response before building the unit,
+# so a site with no observed response also loses its observed x; fit_gaussian_mi_fiml
+# drops that site itself under response = "drop".
 
 const _FIXTURE = joinpath(@__DIR__, "..", "fixtures", "parity_miss_miss_control")
 
@@ -87,15 +84,15 @@ end
         _check_against_r(fit, est)
     end
 
-    @testset "response = drop (sites with an observed response)" begin
+    @testset "response = drop (keyword path, all sites)" begin
         est = readdlm(joinpath(_FIXTURE, "resp_drop_r_estimates.csv"), ',',
                       header = true)[1]
-        keep = [s for s in 1:n if any(!ismissing, view(Y, :, s))]
-        @test length(keep) == n - 1
-        fit = fit_gaussian_mi_fiml(Y[:, keep], x[keep]; K = 1, Z = Z[keep, :],
+        @test count(s -> all(ismissing, view(Y, :, s)), 1:n) == 1
+        fit = fit_gaussian_mi_fiml(Y, x; K = 1, Z = Z,
             missing = miss_control(response = "drop", predictor = "model"),
             impute = impute_model(@formula(x ~ z)))
         @test fit.converged
+        @test length(fit.eblup_x) == n - 1
         @test fit.n_missing_y == 9
         _check_against_r(fit, est)
     end

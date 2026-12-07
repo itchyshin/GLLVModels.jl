@@ -127,7 +127,9 @@ historical call. Pass `missing = miss_control(predictor = "model")` and,
 optionally, `impute = impute_model(@formula(x ~ z))` (or the bare formula, which
 is Gaussian sugar). `Z` then has one column per right-hand-side covariate, in
 that order, and no intercept column. `predictor = "fail"` raises `ArgumentError`.
-`response = "drop"` and `"include"` share this observed-data likelihood.
+With `response = "drop"` (the `miss_control` default), a site with no observed response is
+removed first, with its `x` and `Z` rows, as gllvmTMB drops NA-response rows before building
+the unit; `eblup_x` then has one entry per retained site. `response = "include"` keeps it.
 
 Returns a NamedTuple with `b_x`, the per-trait intercepts `a`, covariate-model
 params `μ_x`, `γ` (length `q`), `σ_x`, residual `σ_eps`, loadings `Λ` (`p × K`),
@@ -147,6 +149,20 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
     _check_mi_front_end(missing, imp, x, Z)
     p, n = size(y)
     yobs = [!(ismissing(v) || (v isa Real && isnan(v))) for v in y]
+    if missing !== nothing && missing.response == "drop"
+        keep = [s for s in 1:n if any(view(yobs, :, s))]
+        if length(keep) < n
+            @info "response = \"drop\": dropped $(n - length(keep)) site(s) with no observed response, " *
+                  "including their x and Z rows." maxlog = 1
+            length(x) == n ||
+                throw(ArgumentError("length(x) = $(length(x)) must equal n_sites = $n."))
+            Z === nothing || size(Z, 1) == n ||
+                throw(ArgumentError("Z must have n_sites = $n rows; got $(size(Z, 1))."))
+            y, x, yobs = y[:, keep], x[keep], yobs[:, keep]
+            Z === nothing || (Z = Z[keep, :])
+            n = length(keep)
+        end
+    end
     all(any(view(yobs, t, :)) for t in 1:p) ||
         throw(ArgumentError("every trait (row of y) needs at least one observed response."))
     n_missing_y = count(!, yobs)
