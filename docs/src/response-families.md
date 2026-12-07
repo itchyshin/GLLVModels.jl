@@ -259,8 +259,7 @@ before any fitting (`"fit_censored_poisson_gllvm: only LogLink is supported
 against `μ = exp(η)`.
 
 `CensoredPoisson` is **Julia-forward**: the twin `gllvmTMB` has shipped
-[`censored_poisson()`](https://github.com/itchyshin/gllvmTMB/issues/1254) and
-Wald SEs via `confint.gllvmTMB_multi`, but this package does not yet run
+`censored_poisson()` and Wald SEs via `confint.gllvmTMB_multi`, but this package does not yet run
 paired R↔Julia scorecard receipts on that route. `CensoredPoissonFit` supports
 Wald/profile/bootstrap intervals via [`confint`](@ref) (censor design retained on
 the fit as `Yc`/`Nc`). There is no R-bridge route for it in GLLVModels.jl.
