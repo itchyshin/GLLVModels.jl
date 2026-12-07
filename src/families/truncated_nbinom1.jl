@@ -29,7 +29,7 @@ export TruncatedNegBin1, fit_truncated_nbinom1_gllvm, TruncatedNegBin1Fit,
     TruncatedNegBin1(φ)
     TruncatedNegBin1()
 
-Marker for zero-truncated NB1 (support `{1,2,…}`; log link on the *untruncated*
+EXPERIMENTAL: marker for zero-truncated NB1 (support `{1,2,…}`; log link on the *untruncated*
 mean `μ = exp(η)`; linear-variance dispersion `φ` with `Var = μ(1 + φ)` before
 truncation) — the Julia counterpart of gllvmTMB's `truncated_nbinom1()`. The log
 density is `log NB1(y; μ, φ) − log(1 − p0)` with `p0 = (1 + φ)^(−μ/φ)`.
@@ -38,9 +38,9 @@ The `φ` field is a tag payload only: [`fit_truncated_nbinom1_gllvm`](@ref) alwa
 estimates a shared `φ` (start `φ_init`, default 1) and never reads this field.
 Pass the marker to [`fit_gllvm`](@ref) as `family = TruncatedNegBin1()`.
 
-Experimental: the current gllvmTMB fitter refuses `truncated_nbinom1()`, so there is
-no fitted R twin to compare against; the density is pinned to the R constructor's
-`linkinv` and the C++ NB1 / truncated NB2 kernels instead.
+The current gllvmTMB fitter refuses `truncated_nbinom1()`, so there is no fitted R
+twin to compare against; the density is pinned to the R constructor's `linkinv` and
+the C++ NB1 / truncated NB2 kernels instead.
 """
 struct TruncatedNegBin1{T<:Real}
     φ::T
@@ -108,7 +108,7 @@ _glm_obs_weight(f::TruncatedNegBin1, μ, n, me, y, link::LogLink, η) =
     truncated_nbinom1_marginal_loglik_laplace(Y, Λ, β, φ; link=LogLink(),
                                               hessian=:observed, kwargs...) -> Float64
 
-Laplace log-marginal over the `n` sites (columns) of a zero-truncated NB1 GLLVM with
+EXPERIMENTAL: Laplace log-marginal over the `n` sites (columns) of a zero-truncated NB1 GLLVM with
 shared dispersion `φ` (`Var = μ(1+φ)` before truncation) — a thin wrapper over the
 family-generic `marginal_loglik_laplace` with the `TruncatedNegBin1(φ)` marker. `Y` is
 the p×n integer count matrix with every observed cell `≥ 1`; `Λ` p×K; `β` length-p.
@@ -126,7 +126,7 @@ end
 """
     TruncatedNegBin1Fit
 
-Result of [`fit_truncated_nbinom1_gllvm`](@ref): intercepts `β` (length p), loadings
+EXPERIMENTAL: result of [`fit_truncated_nbinom1_gllvm`](@ref); intercepts `β` (length p), loadings
 `Λ` (p×K), the shared dispersion `φ` (`Var = μ(1+φ)` before truncation), the `link`,
 the maximised Laplace `loglik`, the optimiser `converged` flag, `iterations`, the
 Laplace curvature `hessian` the objective used, and the p×n training `offset`
@@ -156,7 +156,7 @@ end
     fit_truncated_nbinom1_gllvm(Y; K, link=LogLink(), mask=nothing, offset=nothing,
                                 hessian=:observed, φ_init=nothing, …) -> TruncatedNegBin1Fit
 
-Fit a zero-truncated NB1 GLLVM by L-BFGS (finite-difference outer gradient) over
+EXPERIMENTAL: fit a zero-truncated NB1 GLLVM by L-BFGS (finite-difference outer gradient) over
 `[β; pack(Λ); log φ]` on the Laplace marginal
 ([`truncated_nbinom1_marginal_loglik_laplace`](@ref)), with one `φ` shared across
 traits. `Y` is a p×n integer matrix (may contain `missing`; masked cells are dropped)
