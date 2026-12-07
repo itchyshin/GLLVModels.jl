@@ -124,7 +124,7 @@ end
 """
     pedigree_to_A(pedigree) -> Matrix{Float64}
 
-Dense numerator-relationship matrix **A** from a three-column pedigree (`id`, `sire`, `dam`),
+EXPERIMENTAL: dense numerator-relationship matrix **A** from a three-column pedigree (`id`, `sire`, `dam`),
 matching gllvmTMB [`pedigree_to_A`](https://github.com/itchyshin/gllvmTMB).
 
 Unknown parents may be `missing`, `""`, or `"0"`. Rows must be ordered so every parent
@@ -346,7 +346,7 @@ end
 """
     pedigree_to_Ainv_sparse(pedigree) -> SparseMatrixCSC{Float64,Int}
 
-Sparse inverse numerator-relationship matrix **A⁻¹** (Henderson/Quaas), matching
+EXPERIMENTAL: sparse inverse numerator-relationship matrix **A⁻¹** (Henderson/Quaas), matching
 gllvmTMB [`pedigree_to_Ainv_sparse`](https://github.com/itchyshin/gllvmTMB).
 
 The pedigree is standardised, topologically reordered (ancestors first), inbreeding
