@@ -88,7 +88,7 @@ extract_phylo_signal
 ## What is not here
 
 `extract_residual_split` exists only for the Gaussian two-level fit
-(`TwoLevelFit`), where σ²_d is zero; the non-Gaussian σ²_d values and the
+(`TwoLevelFit`), where `σ²_d` is zero; the non-Gaussian `σ²_d` values and the
 `GllvmFit` method are not implemented. `extract_coevolution_modules`'s
 companion accessor is not implemented either;
 see [Post-fit tables and prediction](postfit-tables.md) for

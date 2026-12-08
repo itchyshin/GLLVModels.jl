@@ -67,7 +67,7 @@ end
     gaussian_grouped_intercept_loglik(y, grouping, Λ_B, σ_eps, σ_u) -> Real
 
 Marginal log-likelihood of a Gaussian GLLVM with a grouped random intercept: a shared
-effect r_g ~ N(0, σ_u²) for every site in group g (cross-site correlation within a
+effect `r_g` ~ N(0, `σ_u²`) for every site in group g (cross-site correlation within a
 group). `y` is p×n; `grouping` a length-n vector assigning each site to a group. Solved
 per group by the rotation trick + a rank-1 Sherman-Morrison on one shared chol(ΛΛ'+σ²I).
 Serves as the q=1 anchor for [`fit_gaussian_random_slope`](@ref).

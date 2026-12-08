@@ -523,7 +523,7 @@ never rounded.
 Confidence intervals are routed through `options` (all optional):
   - `"ci_method"` ∈ {`"none"` (default), `"wald"`, `"profile"`, `"bootstrap"`}.
     When not `"none"`, the returned tuple gains the `ci_*` keys documented in the
-    file header. These reuse the NATIVE confint / profile_ci / bootstrap_ci
+    file header. These reuse the NATIVE confint / `profile_ci` / bootstrap_ci
     engines on the fit object the bridge already produced (no CI math is
     re-implemented), so bounds are identical to the equivalent native call.
   - `"ci_level"` — nominal coverage (default `0.95`).
@@ -825,8 +825,8 @@ intervals. The `ci_x_*` columns are complete-response one-part fixed-effect-X
 fits. `predictor_informed_lv` marks complete-response one-part X_lv bridge
 routes for Gaussian, Poisson, NB2, Beta, Gamma, and binomial
 logit/probit/cloglog. It does not imply source-specific X_lv, mixed-family X_lv,
-response-mask X_lv, or profile/bootstrap X_lv intervals; Wald B_lv CI payloads
-for admitted X_lv fits are routed by `bridge_fit` but intentionally have no
+response-mask X_lv, or profile/bootstrap `X_lv` intervals; Wald `B_lv` CI payloads
+for admitted `X_lv` fits are routed by `bridge_fit` but intentionally have no
 separate capability column. None of the CI groups imply mixed-family or
 R-bridge parity coverage. Use `status` and `notes` for public claim wording.
 """

@@ -118,7 +118,7 @@ Simulate `n_rep` i.i.d. single-trait BM realisations under the branch random-
 effects model. Increment `z_e ~ N(0, rate_e · ℓ_e)` where `rate_e = σ²` for the
 single-variance truth, or `rate_e = σ²_e[e]` if a per-edge rate vector is
 supplied (planted variable-rate truth, used to test BLUP detection of a fast
-clade). Leaf value = μ + Σ_{e ∈ path} z_e + ε, ε ~ N(0, σ²_eps).
+clade). Leaf value = μ + `Σ_{e ∈ path} z_e` + ε, ε ~ N(0, σ²_eps).
 
 Returns `y :: p × n_rep` and `z_true :: E × n_rep` (the realised increments).
 """
@@ -265,7 +265,7 @@ precision Λ. Numerically unsafe auxiliary systems use an equivalent dense
 marginal covariance with a warning; no parameter-space restriction or ridge
 is imposed. `y` is a length-p single trait.
 
-Uses Σ⁻¹b = σ_eps⁻²b − σ_eps⁻⁴ Z Λ⁻¹ Zᵀb and
+Uses Σ⁻¹b = `σ_eps⁻²b` − `σ_eps⁻⁴` Z Λ⁻¹ Zᵀb and
 log|Σ| = p·log σ²_eps + log|Λ| + (E·log σ² + Σ log ℓ).
 """
 function branch_re_profile_negll(cache::BranchRECache, y::AbstractVector,
@@ -377,8 +377,8 @@ Result of `fit_branch_re`. Fields:
   * `μ`, `σ²`, `σ²_eps` – the THREE ML parameters.
   * `negll`            – profile −log-likelihood at the optimum.
   * `ẑ`                – branch-increment BLUPs (length E).
-  * `std_incr`         – ẑ_e/√ℓ_e (length E).
-  * `rate_e`           – ẑ_e²/ℓ_e per-branch rate read-outs (length E).
+  * `std_incr`         – `ẑ_e`/√ℓ_e (length E).
+  * `rate_e`           – `ẑ_e²`/ℓ_e per-branch rate read-outs (length E).
   * `n_iter`, `converged` – optimiser diagnostics. `converged` is true only
     when the Nelder–Mead simplex is small in both function value and
     parameter space *and* neither variance sits on the stated floor
@@ -603,7 +603,7 @@ end
 """
     fit_branch_re_dense(phy, y; ...) -> BranchREFit
 
-Reference implementation that FORMS the dense p×p Σ = σ²V + σ²_eps·I and solves
+Reference implementation that FORMS the dense p×p Σ = σ²V + `σ²_eps`·I and solves
 it densely (O(p³) factorisation per likelihood evaluation). Used solely to
 contrast scaling against the sparse `fit_branch_re`; the proper formulation
 never densifies. `V = Z diag(ℓ) Zᵀ` is built once.

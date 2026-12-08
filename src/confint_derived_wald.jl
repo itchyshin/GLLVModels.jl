@@ -821,7 +821,7 @@ random-intercept SD; further columns are random-slope SDs.
 
 Bounds are guaranteed positive via the `exp(log θ̂ ± z·SE_log)`
 transformed-Wald convention this repo uses for every other SD parameter
-(σ_eps in `confint.jl`, σ_B/σ_W in `confint.jl`). The observed information
+(`σ_eps` in `confint.jl`, `σ_B`/`σ_W` in `confint.jl`). The observed information
 is the ForwardDiff Hessian of the packed grouped-slope NLL reconstructed
 from `y`, `grouping`, `Z` at `fit`'s converged
 `[vec(Λ); log σ_eps; logCholesky(Σ_b)]` — the same objective

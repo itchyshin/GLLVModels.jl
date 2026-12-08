@@ -314,7 +314,7 @@ temporal_marginal_loglik(theta, y, X, spec; kwargs...) =
 
 Dense marginal covariance of all response rows (row order of the data) at
 `theta`: the temporal block `same_series * K(t, u) * Sigma_T[trait, trait']`,
-plus the ordinary unit, unit_obs and random-intercept blocks when composed,
+plus the ordinary unit, `unit_obs` and random-intercept blocks when composed,
 plus `sigma_eps^2 I`. Used by the helpers and by tests; the likelihood itself
 factors over independent row blocks.
 """

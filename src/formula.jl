@@ -818,7 +818,7 @@ end
     _source_term_covariance(spec::SourceTermSpec, data; kernel_env=NamedTuple())
         -> SourceCovariance
 
-Materialize a [`SourceCovariance`](@ref) (src/source_fit.jl) from a recognized
+Materialize a [`SourceCovariance`](@ref) (`src/source_fit.jl`) from a recognized
 [`SourceTermSpec`](@ref). `data` supplies the grouping column named by
 `spec.group`; its levels (sorted, matching `SourceCovariance(C; groups=...)`'s
 one-based convention) define an identity/kernel covariance over the group

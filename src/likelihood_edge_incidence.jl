@@ -59,7 +59,7 @@ using LinearAlgebra
 
 Closed-form Gaussian marginal log-likelihood using the edge-node incidence
 incidence representation of the phylogenetic precision (`phy::EdgePhy`).
-The phylogenetic covariance Σ_phy is built from the tree topology in B
+The phylogenetic covariance `Σ_phy` is built from the tree topology in B
 and the branch lengths, then plugged into the same rotation-trick path
 the dense `gaussian_marginal_loglik` uses.
 

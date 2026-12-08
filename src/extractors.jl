@@ -222,7 +222,7 @@ end
 """
     extract_loadings(fit; rotate::Bool = true) -> p×K matrix
 
-Canonical snake_case accessor for the fitted species/trait loadings.
+Canonical `snake_case` accessor for the fitted species/trait loadings.
 Forwards to [`getLoadings`](@ref) (`gllvm`-style spelling), mirroring
 `gllvmTMB::extract_loadings()`'s forwarding to `getLoadings()`.
 
@@ -338,7 +338,7 @@ denominator on fits without a diagonal term: `σ_eps²` (the Gaussian
 observation residual) never enters there, because it is not one of R's
 `B`/`W`/`phy` tier components. `level = :unit_obs` is the within-unit (W) twin.
 
-On a fit with no diagonal Ψ_tier component (e.g. `has_diag = false`), the
+On a fit with no diagonal `Ψ_tier` component (e.g. `has_diag = false`), the
 shared and total tiers coincide exactly and `c²_t` degenerates to `1.0` for
 every trait, matching `gllvmTMB` for the same model structure.
 
@@ -518,7 +518,7 @@ getResidualCor(fit::_GllvmOrTwoLevel; level::Symbol = :unit) = extract_residual_
 """
     extract_ordination(fit, Y; rotate::Bool = true, kwargs...) -> (sites, species, rotation)
 
-Canonical snake_case accessor forwarding to [`ordination`](@ref), mirroring
+Canonical `snake_case` accessor forwarding to [`ordination`](@ref), mirroring
 `gllvmTMB::extract_ordination()`. Other keywords (`X`, `N`, ...) are forwarded too.
 """
 extract_ordination(fit, Y::AbstractMatrix; rotate::Bool = true, kwargs...) =

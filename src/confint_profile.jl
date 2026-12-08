@@ -387,7 +387,7 @@ end
 Profile-likelihood CI for the parameter at packed position `param_index`
 in `fit.pars.θ_packed`.
 
-`grid_extent` controls how far (in Wald SEs from θ̂_i, geometrically
+`grid_extent` controls how far (in Wald SEs from `θ̂_i`, geometrically
 expanding) the initial bracket walks before bisection. Larger values
 help for asymmetric likelihoods; the geometric expansion keeps the
 total number of refits at O(log) even at large `grid_extent`.
@@ -405,7 +405,7 @@ be supplied so this function can reconstruct the NLL closure. `X` and
 
 Returns a NamedTuple with fields:
   - `lower::Float64` — lower CI bound on the raw scale for SD-style
-    parameters (σ_eps, σ_B, σ_W, σ_phy), native scale for β / Λ.
+    parameters (`σ_eps`, `σ_B`, `σ_W`, `σ_phy`), native scale for β / Λ.
     `σ_phy` is a signed parameter (#136), so this interval can cross zero.
     When `K_phy = 0`, the sign of each group of rows that `Σ_phy` links can
     flip on its own (for a tree-derived `Σ_phy`, each daughter clade of the

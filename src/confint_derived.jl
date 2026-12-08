@@ -289,7 +289,7 @@ Cross-trait correlation derived from `Σ_y_site`:
 `ρ[i, j] = Σ_y_site[i, j] / sqrt(Σ_y_site[i, i] · Σ_y_site[j, j])`.
 
 Diagonal entries are exactly 1.0. The off-diagonals are the *site-level*
-correlations driven by the loadings Λ_B and, when present, Λ_W. They depend
+correlations driven by the loadings `Λ_B` and, when present, `Λ_W`. They depend
 only on the identified total `Σ_y_site`, so they do not depend on how a
 `K_W > 0` fit splits the covariance between the two tiers.
 
@@ -492,7 +492,7 @@ end
 
 Parametric bootstrap percentile CI for a scalar-valued *derived
 quantity* of a fitted Gaussian GLLVM. Wraps the parametric bootstrap
-in src/confint_bootstrap.jl: simulate y_b ~ N(μ̂, Σ̂_y) for b = 1..n_boot,
+in `src/confint_bootstrap.jl`: simulate `y_b` ~ N(μ̂, `Σ̂_y`) for b = 1..n_boot,
 refit, evaluate `derived_fn` on each replicate, return percentile CIs.
 
 `derived_fn` is called as `derived_fn(fit_b)` first and, if that errors
@@ -1001,7 +1001,7 @@ f_ρ12 = GLLVModels._make_correlation_closure(spec, 1, 2)
 ci    = GLLVModels.profile_ci_derived(fit, f_ρ12; y = y, bounds = (-1, 1))
 ```
 
-Or, for σ²_eps (sanity check vs the parameter profile CI on σ_eps):
+Or, for `σ²_eps` (sanity check vs the parameter profile CI on σ_eps):
 
 ```julia
 f_s2 = θ -> exp(2 * θ[1])    # log_σ_eps is at index 1 when q = 0

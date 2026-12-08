@@ -165,8 +165,8 @@ end
     build_AnB_sparse(Λ_B, σ_eps, σ_phy, phy, n; σ²_phy=1.0, chol_cache=nothing) -> AnBSparseSolver
 
 Factorise the augmented-state representation of `(A + n B)` for the
-phylo_unique model. `phy::AugmentedPhy` supplies the sparse Σ_phy precision;
-`σ²_phy` scales it (Σ_phy = σ²_phy · S Q_cond⁻¹ S').
+`phylo_unique` model. `phy::AugmentedPhy` supplies the sparse `Σ_phy` precision;
+`σ²_phy` scales it (`Σ_phy` = `σ²_phy` · S Q_cond⁻¹ S').
 
 `chol_cache`, when a `Base.RefValue` (see `_em_phylo_cached_cholesky!` above),
 lets `chol_Q_eff` reuse a prior call's CHOLMOD symbolic analysis when the
@@ -275,7 +275,7 @@ end
 
 Ancestral-state BLUP of the phylo random effect on the data scale,
 `μ_z = n B (A + n B)⁻¹ m` with `m = mean_s(y_s)`, computed via the sparse
-augmented-state solve (no dense Σ_phy). `B v = Λ_φ Σ_phy Λ_φ v` is applied
+augmented-state solve (no dense `Σ_phy`). `B v = Λ_φ Σ_phy Λ_φ v` is applied
 through the same augmented machinery.
 """
 function blup_phylo_sparse(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_eps::Real,
@@ -818,11 +818,11 @@ const EM_DEFAULT_TOL = 1e-9
                  phy=nothing, force_dense_estep=false) -> EMPhyloFit
 
 Gradient-free EM fit of the Gaussian phylogenetic row-model GLLVM (signed
-σ_phy): `K_B` site latent factors plus one per-trait phylogenetic random
+`σ_phy`): `K_B` site latent factors plus one per-trait phylogenetic random
 effect with covariance `(σ_phy σ_phy') ∘ Σ_phy`. Matches
 `fit_gaussian_gllvm(y; K = K_B, has_phy_unique = true, Σ_phy = Σ_phy)`.
 
-`y` is (p, n_sites). `Σ_phy` is the fixed (p × p) tree-derived species
+`y` is (p, `n_sites`). `Σ_phy` is the fixed (p × p) tree-derived species
 covariance. Warm-started from PPCA (`ppca_init`) unless `λ_init`/`σ_eps_init`
 are supplied. Returns an `EMPhyloFit` including the ancestral-state BLUPs
 from the final E-step. If an M-step clamps `σ_eps²` to
@@ -1030,8 +1030,8 @@ For `K_B = 1` this matches the strict-lower-triangular packing that
 `gaussian_nll_packed` / `confint` uses, so the standard errors returned
 here are directly comparable to `confint(fit; y = …)`.
 
-CURRENTLY RESTRICTED TO K_B = 1. For K_B > 1 the strict-upper triangle of
-Λ_B is not enforced by EM (the M-step is rotation-equivariant); SEM on the
+CURRENTLY RESTRICTED TO `K_B` = 1. For `K_B` > 1 the strict-upper triangle of
+`Λ_B` is not enforced by EM (the M-step is rotation-equivariant); SEM on the
 raw `vec(Λ_B)` parameterisation gives a singular `I_obs` along the
 rotation directions. A QR-rotation onto the lower-triangular orbit before
 packing would generalise this; postponed.
