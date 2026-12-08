@@ -157,9 +157,17 @@ end
     # phi.t1 and its log-scale SE sit on the Poisson boundary. Julia reports
     # r ≈ 7.9e13 and R reports φ ≈ 1.11e8. The mean parameters, the other two
     # dispersions, and the Laplace logLik meet the comparator. Not asserted.
-    @testset "NB2 per-trait mi()" begin
+    @testset "NB2 per-trait mi() (Poisson-limit draw)" begin
         _pin_species("nb2", NegativeBinomial(), GLLVModels.LogLink();
                      skip = ["phi.t1", "se.log_phi.t1"])
+    end
+
+    # Second NB2 draw (nb2b, seed 1717): larger counts and moderate
+    # overdispersion so every per-trait dispersion is identified and finite
+    # (R φ ≈ 2.53, 3.86, 5.05, all far from the Poisson limit). All three phi
+    # and their SEs are pinned here; nothing is skipped.
+    @testset "NB2 per-trait mi() (finite dispersions)" begin
+        _pin_species("nb2b", NegativeBinomial(), GLLVModels.LogLink())
     end
 
     @testset "integer disp_group shares a dispersion" begin
