@@ -178,9 +178,11 @@ EXPERIMENTAL: twin of the prior fields on R's `gllvmTMBcontrol()`.
 Tables.jl table with `coefficient`, `mean`, and `sd` columns. Optional
 `distribution` and `df` columns follow the R generalised table (`normal`,
 `student_t`, `ridge`). `Inf` in `sd` drops that row. Pass the control to [`fit_gllvm`](@ref) as
-`control=`, or pass the same keyword to [`gllvm`](@ref). A fit is either the
-Gaussian intercept-only model (`family=Normal()`, `K=0`) or a Binomial Laplace
-model. A response name and `name::(Intercept)` both select that response's
+`control=`, or pass the same keyword to [`gllvm`](@ref). A fit is the
+Gaussian intercept-only model (`family=Normal()`, `K=0`), a Binomial Laplace
+model, or an eligible loadings-only Binomial AGHQ model. On that AGHQ fit the
+penalty is added outside the quadrature and `loglik` is the unpenalised AGHQ
+marginal, compared only at the same node count. A response name and `name::(Intercept)` both select that response's
 intercept. Any other coefficient name is left for the Binomial design to
 resolve, including a shared formula slope such as `x` on
 `gllvm(@formula(y ~ 1 + x))`. The penalty is the normal or Student-t density
@@ -225,7 +227,7 @@ function _apply_gllvm_tmb_control(priors, response_names, kwargs; p::Integer, fa
         priors !== nothing && throw(ArgumentError(
             "prior table and fixed_effect_priors cannot both supply fixed-effect targets"))
         family isa Union{Normal, Binomial} || throw(ArgumentError(
-            "fixed_effect_priors fits currently support the Gaussian intercept-only route (family = Normal(), K = 0) and Binomial Laplace fits"))
+            "fixed_effect_priors fits currently support the Gaussian intercept-only route (family = Normal(), K = 0) and Binomial Laplace or eligible Binomial AGHQ fits"))
         priors = _fixed_effect_priors_as_gaussian_table(fixed, response_names, p)
     end
     keep = Tuple(key for key in keys(nt) if key !== :control && key !== :fixed_effect_priors)

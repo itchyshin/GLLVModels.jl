@@ -50,8 +50,26 @@ Generated data and numeric outputs only. No gllvmTMB source is copied here.
 - `*_abs_loading.txt` is `abs(fit$report$Lambda_B)`; `*_sigma.txt` is `exp(log_sigma_eps)` from `fit$opt$par`
 - `bink1`: seed `12071`, `n = 60`, intercepts `c(-0.3, 0.4, 0.8)`, loadings `c(0.9, -0.6, 0.5)`, `family = binomial()`, prior `traitb` mean `1` sd `0.45`, formula `value ~ 0 + trait + latent(...)`
 - `binridge`: the `bink1` data and prior plus `loading_ridge = 0.8`
-- `aghq`: the `bink1` data and prior with `gllvmTMBcontrol(fixed_effect_priors = pri, n_init = 1, svd_start = FALSE, aghq = 9)`. Reference only; Julia refuses priors with AGHQ and the test does not read it
+- `aghq`: the `bink1` data and prior with `gllvmTMBcontrol(fixed_effect_priors = pri, n_init = 1, svd_start = FALSE, aghq = 9)`. That control keeps the package default `aghq_ridge = 2`. The Laplace K=1 test does not read `aghq_coef.csv` or `aghq_loglik.txt`. The AGHQ pin is the later `aghq9_*` section, which sets `aghq_ridge = Inf`
 - `binsp`: seed `12072`, `n = 48`, `x = as.numeric(scale(rnorm(n))) * 0.5`, intercepts `c(-0.2, 0.5, 0.1)`, slopes `c(0.6, -0.4, 1.0)`, formula `value ~ 0 + trait + trait:x`, priors `traitb` mean `1` sd `0.5` and `traita:x` mean `0` sd `0.35`
 - `gk1`: seed `12073`, `n = 40`, intercepts `c(-0.2, 0.5, 0.9)`, loadings `c(0.8, 0.4, -0.5)`, residual SD `0.6`, `family = gaussian()`, prior `traitb` mean `1` sd `0.35`
 - `gsp`: seed `12074`, `n = 36`, `x` as for `binsp`, intercepts `c(0.1, -0.4, 0.6)`, slopes `c(0.5, 1.2, -0.3)`, loadings `c(0.6, -0.5, 0.4)`, residual SD `0.5`, formula `value ~ 0 + trait + trait:x + latent(...)`, priors `traitb` mean `0` sd `0.3` and `traitb:x` mean `1` sd `0.25`
 - `refusal.csv`: condition class from a Gaussian `REML = TRUE` fit and a Binomial `integration = "va"` fit, each with a `fixed_effect_priors` table
+
+## AGHQ fixed-effect prior pin (2026-12-08)
+
+- Generator: `generate_fixed_effect_priors_aghq.R` in this directory
+- Command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 R_LIBS_USER=$HOME/R/library Rscript test/fixtures/fixed_effect_priors/generate_fixed_effect_priors_aghq.R`
+- Data: frozen `bink1_Y.csv` (seed `12071` in the K=1 generator). This script does not rewrite `bink1_*`, `aghq_coef.csv`, or `aghq_loglik.txt`
+- R: 4.3.3 (2024-02-29)
+- gllvmTMB: 0.9.1, git `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (`main`), `R CMD INSTALL` from that checkout into `R_LIBS_USER`. `system.file("GIT")` is empty in the installed package
+- TMB: 1.9.10 (Ubuntu `r-cran-tmb`), with `TMB::openmp(1)` before the fit
+- Matrix: 1.6.5
+- RcppEigen used to compile: system 0.3.4.0.0 (CRAN 0.5 conflicts with TMB's `array` on this toolchain). BH 1.90.0-1 was on the user library
+- Model: the frozen binomial K=1 data, formula `value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE)`, `family = binomial()`, `REML = FALSE`, prior `traitb` mean `1` sd `0.45`
+- Control: `se = TRUE`, `n_init = 1`, `svd_start = FALSE`, `aghq = 9`, `aghq_ridge = Inf`. The default `aghq_ridge = 2` is a separate loading penalty (`0.5 * ||lambda||^2 / tau^2`). Julia refuses a finite loading ridge together with AGHQ, so this pin turns that ridge off. `aghq9_meta.txt` records `ridge_penalty=0`, and `optimization_nll = likelihood_nll + fixed_effect_prior_nll`
+- `aghq9_coef.csv` column `se` is `sqrt(diag(vcov(fit)))` matched to `names(coef(fit))`. `inference_status` is `local_approximate_posterior_curvature`. Loadings in that covariance are `NA`; the test does not pin loading SEs
+- `aghq9_loglik.txt` is `as.numeric(stats::logLik(fit))`, the unpenalised AGHQ marginal at the MAP (`-likelihood_nll`)
+- `aghq9_optimization_nll.txt` is `objective_components$optimization_nll`
+- `aghq9_abs_loading.txt` is `abs(fit$report$Lambda_B)`
+- Julia comparator: `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`, Julia 1.10.14. The `traita` intercept is not asserted (see the test comment)
