@@ -819,6 +819,8 @@ If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 *observed* (the same convention as `fit_*_gllvm(...; mask)`); a fit struct
 does not retain the mask it was fitted with, so pass it explicitly here for a
 masked fit.
+A `mask` whose size differs from `size(Y)` throws a `DimensionMismatch` (so does
+`bic(fit, Y; mask)`).
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
