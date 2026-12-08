@@ -4,8 +4,6 @@ All notable changes to GLLVModels.jl are documented here.
 
 ## GLLVModels.jl v0.3.0
 
-- **`communality`, `link_residual`, `sigma_y_site` and `correlation` now work on `GammaGroupedFit`, `BetaGroupedFit` and `StudentTFit` (refs #1690).** These calls raised a `MethodError` on the default Beta fit and on Gamma with `disp_group = :species`; `StudentTFit` had `link_residual` only. The grouped fits use each trait's own shape or precision (`α[group[t]]`, `φ[group[t]]`), the fit's stored offset and the same Σ = ΛΛᵀ + diag(σ²_d) construction as the ungrouped fits. `link_residual(::StudentTFit, Y)` also accepts `mask` (ignored; σ²_d does not depend on the mean). New methods only: no existing method or value changes. Not covered: the `*GroupedCovFit` types (covariate fits), and NB-family grouped fits (#1497, separate open work).
-
 - **Gaussian source-model priors:** the prior table accepts Gamma priors for
   named source-specific unique SDs (`Psi`). The density is on the natural SD
   scale, with finite mean greater than zero and finite shape greater than one.
