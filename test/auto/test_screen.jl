@@ -240,3 +240,116 @@ end
     @test "no_overlap" in sev("C", :pairs)
     @test "invalid" in sev("D", :traits)
 end
+
+@testset "screen_control argument validation (every argument)" begin
+    msg(f) = try; f(); ""; catch e; e isa ArgumentError ? e.msg : rethrow(); end
+    for (arg, bad) in ((:rare_warn_n, -1), (:rare_warn_n, NaN), (:rare_warn_n, Inf), (:rare_warn_n, true),
+                       (:rare_warn_n, "5"), (:rare_strong_n, -0.5), (:rare_strong_n, nothing),
+                       (:discordant_warn_n, -1), (:discordant_strong_n, -1), (:discordant_strong_n, NaN))
+        @test occursin("`$arg` must be a non-negative finite number", msg(() -> screen_control(; NamedTuple{(arg,)}((bad,))...)))
+    end
+    for (arg, bad) in ((:phi_warn, -0.1), (:phi_warn, NaN), (:phi_warn, true), (:phi_strong, 1.01),
+                       (:phi_strong, "0.9"), (:hamming_rate_warn, 2), (:hamming_rate_warn, -1e-9))
+        @test occursin("`$arg` must be between 0 and 1", msg(() -> screen_control(; NamedTuple{(arg,)}((bad,))...)))
+    end
+    for arg in (:prevalence_warn, :prevalence_strong)
+        for bad in ((0.1, 0.1), (0.5, 0.2), (-0.1, 0.5), (0.5, 1.5), (0.1, 0.5, 0.9), (true, false), 0.5, (0.1, NaN))
+            @test occursin("`$arg` must be a length-two increasing pair", msg(() -> screen_control(; NamedTuple{(arg,)}((bad,))...)))
+        end
+    end
+    @test occursin("unknown keyword `bogus`", msg(() -> screen_control(bogus = 1)))
+    @test occursin("`separation` is not implemented", msg(() -> screen_control(separation = "fixed")))
+    @test occursin("`module` must be :binomial", msg(() -> screen_control(module_ = "gaussian")))
+    # boundary values are accepted; vector pairs are accepted; counts truncate toward zero as R's as.integer
+    c = screen_control(rare_warn_n = 0, phi_warn = 0, phi_strong = 1, hamming_rate_warn = 0,
+                       prevalence_warn = [0.0, 1.0], prevalence_strong = (0.1, 0.2))
+    @test c.rare_warn_n == 0 && c.phi_warn == 0.0 && c.phi_strong == 1.0 && c.hamming_rate_warn == 0.0
+    @test c.prevalence_warn == (0.0, 1.0) && c.prevalence_strong == (0.1, 0.2)
+    c2 = screen_control(rare_warn_n = 7.9, rare_strong_n = 2.5, discordant_warn_n = 12.7, discordant_strong_n = 3.2, module_ = "binomial")
+    @test (c2.rare_warn_n, c2.rare_strong_n, c2.discordant_warn_n, c2.discordant_strong_n) == (7, 2, 12, 3)
+    # every threshold is honoured by the screen (pair x vs x with 20 flips of 600: phi = 0.9333, jaccard ~ 0.935)
+    n = 600
+    x = [isodd(i) ? 1 : 0 for i in 1:n]
+    y = [i <= 20 ? 1 - x[i] : x[i] for i in 1:n]
+    Yp = permutedims(hcat(x, y))
+    sev(ctl) = screen_table(screen_gllvm(Yp; control = ctl), :pairs)[1].severity
+    @test sev(screen_control()) == "association"
+    @test sev(screen_control(phi_warn = 0.95)) == "none"
+    @test sev(screen_control(phi_strong = 0.93)) == "strong_association"
+    @test sev(screen_control(discordant_warn_n = 25)) == "moderate"
+    @test sev(screen_control(discordant_strong_n = 25)) == "strong"
+    @test sev(screen_control(hamming_rate_warn = 0.05)) == "moderate"
+    # trait thresholds: prevalence_warn / prevalence_strong / rare_* change the trait verdict
+    t30 = reshape([i <= 30 ? 1 : 0 for i in 1:1000], 1, :)     # prevalence 0.03, minority 30
+    tsev(ctl) = screen_table(screen_gllvm(t30; control = ctl), :traits)[1].severity
+    @test tsev(screen_control()) == "imbalance"
+    @test tsev(screen_control(prevalence_warn = (0.0, 1.0))) == "none"
+    @test tsev(screen_control(prevalence_strong = (0.04, 0.96))) == "extreme_imbalance"
+    @test tsev(screen_control(rare_warn_n = 31)) == "moderate"
+    @test tsev(screen_control(rare_strong_n = 31, rare_warn_n = 40)) == "strong"
+end
+
+@testset "screen_gllvm pair verdicts via co-presence overlap (jaccard) and missing cells" begin
+    # high co-presence overlap but modest phi (many shared zeros): the jaccard branches
+    function jpair(n11, n10, n01, n00; ctl = screen_control())
+        a = vcat(fill(1, n11), fill(1, n10), fill(0, n01), fill(0, n00))
+        b = vcat(fill(1, n11), fill(0, n10), fill(1, n01), fill(0, n00))
+        return screen_table(screen_gllvm(permutedims(hcat(a, b)); control = ctl), :pairs)[1]
+    end
+    r1 = jpair(950, 12, 13, 25)           # jaccard 0.974, phi ~ 0.65
+    @test r1.phi < 0.9 && r1.jaccard >= 0.95
+    @test (r1.status, r1.severity) == ("WARN", "strong_association")
+    @test r1.message == "the two traits have extremely high co-presence overlap"
+    r2 = jpair(900, 30, 30, 40)           # jaccard 0.9375, phi ~ 0.54
+    @test r2.phi < 0.9 && 0.9 <= r2.jaccard < 0.95
+    @test (r2.status, r2.severity) == ("WARN", "association")
+    @test r2.message == "the two traits have very high co-presence overlap"
+    # missing cells: pairs use only rows observed in both traits; traits use all their own observed rows
+    Y = Union{Missing,Float64}[1 0 1 0 1 0 1 0 1 0 1 0;
+                               1 0 missing 0 1 missing 1 0 1 0 1 0;
+                               missing missing missing missing missing missing 1 0 1 0 1 0]
+    s = screen_gllvm(Y)
+    t = screen_table(s, :traits); p = screen_table(s, :pairs)
+    @test [r.n_obs for r in t] == [12, 10, 6] && [r.n_valid for r in t] == [12, 10, 6]
+    @test [(r.trait_i, r.trait_j, r.n_pair) for r in p] == [("trait1", "trait2", 10), ("trait1", "trait3", 6), ("trait2", "trait3", 6)]
+    @test all(r -> r.status == "FAIL" && r.severity == "duplicate", p)
+    # a pair with no overlapping observed rows is NOT_CHECKED even when the traits are valid
+    Yn = Union{Missing,Float64}[1 0 1 0 missing missing missing missing;
+                                missing missing missing missing 1 0 1 0]
+    pn = screen_table(screen_gllvm(Yn), :pairs)[1]
+    @test (pn.status, pn.severity, pn.n_pair, pn.discordant_n) == ("NOT_CHECKED", "no_overlap", 0, 0)
+    @test ismissing(pn.phi) && ismissing(pn.hamming_rate)
+end
+
+@testset "screen_gllvm edge inputs: single trait, constant trait, settings, show" begin
+    # single trait, all zero: one FAIL row, no pair rows, no pair recommendations
+    s0 = screen_gllvm(zeros(Int, 1, 50))
+    t0 = screen_table(s0, :traits)
+    @test length(t0) == 1 && (t0[1].status, t0[1].severity) == ("FAIL", "constant")
+    @test t0[1].n_success == 0 && t0[1].n_failure == 50 && t0[1].prevalence == 0.0
+    @test isempty(screen_table(s0, :pairs)) && all(r -> r.scope == "trait", screen_table(s0, :recommendations))
+    # single trait, all one
+    t1 = screen_table(screen_gllvm(ones(Int, 1, 50)), :traits)[1]
+    @test (t1.status, t1.severity, t1.prevalence, t1.n_failure) == ("FAIL", "constant", 1.0, 0.0)
+    # a constant trait next to a varying trait: pair is still screened (phi missing)
+    sc = screen_gllvm(Int[1 1 1 1 1 1 1 1 1 1 1 1; 1 0 1 0 1 0 1 0 1 0 1 0])
+    @test ismissing(screen_table(sc, :pairs)[1].phi)
+    # settings table
+    st = screen_table(screen_gllvm(Float64[1 0 1; 0 1 1]), :settings)
+    @test length(st) == 1 && st[1] == (module_ = "binomial", family = "binomial", link = "logit",
+                                         n_traits = 2, n_units = 3, n_cells = 6)
+    sp = screen_table(screen_gllvm(Float64[1 0 1; 0 1 1]; family = Poisson()), :settings)[1]
+    @test sp.family == "Poisson" && ismissing(sp.link)
+    @test screen_table(screen_gllvm(Float64[1 0 1; 0 1 1]; link = GLLVModels.CLogLogLink()), "settings")[1].link == "cloglog"
+    @test_throws ArgumentError screen_table(screen_gllvm(Float64[1 0 1; 0 1 1]), "nope")
+    # show: all-PASS, one recommendation (singular), several (plural)
+    pass = screen_gllvm(Int[1 0 1 0 1 0 1 0 1 0 1 1 0 0 1 0 1 1 0 0;
+                            0 0 1 1 0 1 0 1 0 1 1 0 1 0 0 1 1 0 1 0])
+    sh(s) = sprint(show, MIME"text/plain"(), s)
+    @test occursin("No pre-fit FAIL/WARN recommendations.", sh(pass))
+    @test occursin("GLLVModels pre-fit response screen", sh(pass))
+    one = sh(s0)
+    @test occursin("FAIL 1", one) && occursin("Inspect 1 recommendation;", one)
+    many = sh(sc)
+    @test occursin("FAIL 1 | WARN 2", many) && occursin("Inspect 3 recommendations;", many)
+end
