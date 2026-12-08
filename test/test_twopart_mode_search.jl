@@ -421,4 +421,22 @@ end
         Aq = hcat(ones(13), ts, ts .^ 2, ts .^ 3, ts .^ 4)
         @test maximum(abs, vals .- Aq * (Aq \ vals)) < 1e-11
     end
+
+    @testset "Newton stage: the same rounding-level step is taken for a ZINB site with occurrence loadings" begin
+        # The relaxed exit is shared by every family with Λz != 0, not only DeltaGamma.
+        # Site found by a StableRNG(1208) random search (ZINB(2), p = 5, K = 1, shared
+        # Λz = Λc and βz = βc, y without zeros): main leaves |grad q| = 1.8e-8 at the
+        # returned mode, the rounding-aware exit gives ~1e-15.
+        Λzi = reshape([-0.04038550760059203, -0.4302202835945574, -0.8133683502781468,
+                       0.4968957351672514, 0.2212239101070983], 5, 1)
+        βzi = [0.3218230257961112, -0.8420861477307903, 0.16921099880746548,
+               -0.38971852163790693, 0.3569730995838122]
+        yzi = [9.0, 13.0, 8.0, 7.0, 8.0]
+        famzi = fill(G.ZINB(2.0), 5)
+        zzi, okzi = G._twopart_mode_search(famzi, yzi, Λzi, Λzi, βzi, βzi;
+                                           maxiter = 100, tol = 1e-9)
+        @test okzi
+        @test maximum(abs, ForwardDiff.gradient(
+            zz -> G._twopart_logpost(famzi, yzi, Λzi, Λzi, βzi, βzi, false, false, zz), zzi)) < 1e-10
+    end
 end
