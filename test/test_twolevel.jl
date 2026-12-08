@@ -250,3 +250,31 @@ end
     # before the boundary restart this fit stopped 0.44 below best on these data
     @test f.loglik >= best - 1e-6
 end
+
+# Keep/discard rule of the boundary restart, on a toy objective so each branch is exact.
+# Parameters are [logσ²_B; logσ²_W] for p = 2 traits (no loadings: rrB = rrW = 0).
+@testset "boundary restart: keep only a higher log-likelihood, else return the first run" begin
+    restart = GLLVModels._twolevel_boundary_restart
+    p = 2
+    yf = ones(p, 5)                      # mean square 1 per trait
+    ls = GLLVModels.Optim.LBFGS()
+    opts = GLLVModels.Optim.Options(g_tol = 1e-8, iterations = 200)
+    # (a) collapsed variance, but the rerun cannot do better (convex objective whose
+    # minimum IS the collapsed value): the original result object is returned unchanged.
+    target = [-40.0, 0.0, 0.0, 0.0]
+    nll_flat = th -> sum(abs2, th .- target)
+    res = GLLVModels.Optim.optimize(nll_flat, target .+ 0.0, ls, opts; autodiff = :forward)
+    @test exp(GLLVModels.Optim.minimizer(res)[1]) < 1e-6
+    out = restart(nll_flat, res, ls, yf, p, 0, 0, 1e-8, 200)
+    @test out === res
+    # (b) collapsed variance with a strictly better interior optimum: the rerun is kept.
+    nll_two = th -> (th[1] + 40)^2 * (th[1] - log(0.05))^2 * 1e-3 +
+                    (th[1] > -10 ? -1.0 : 0.0) + sum(abs2, th[2:end])
+    res0 = GLLVModels.Optim.optimize(nll_two, [-40.0, 0.0, 0.0, 0.0], ls, opts; autodiff = :forward)
+    out = restart(nll_two, res0, ls, yf, p, 0, 0, 1e-8, 200)
+    @test GLLVModels.Optim.minimum(out) < GLLVModels.Optim.minimum(res0)
+    # (c) no collapsed variance: not triggered, same object back.
+    ok = [0.0, 0.0, 0.0, 0.0]
+    res_ok = GLLVModels.Optim.optimize(th -> sum(abs2, th), ok .+ 0.1, ls, opts; autodiff = :forward)
+    @test restart(th -> sum(abs2, th), res_ok, ls, yf, p, 0, 0, 1e-8, 200) === res_ok
+end
