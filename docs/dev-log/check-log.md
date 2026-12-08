@@ -1,3 +1,6 @@
+<!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
@@ -22378,3 +22381,46 @@ The prior guide now states the finite, positive mean and shape greater than one
 required for Gamma residual-SD and unique-SD rows. An isolated local-preview
 manual build on unchanged production source exited 0; log SHA-256:
 `30b6ae7230c7c1e05ff4c495e3e2be9a0ed4639e7c5118a11b02289b8bbb6365`.
+
+## 2026-12-01 GitHub release candidate v0.3.0
+
+Prepared the accumulated `news/` fragments under a versioned v0.3.0 changelog
+heading; the existing project version is already 0.3.0. The release is not
+authorized for tagging yet: the project status still requires a current issue
+ledger, R bridge parity reconciliation, documentation review, and Rose signoff.
+
+Checks: fragment fold preview and write completed for 6 files; version and
+heading consistency, no-placeholder scan, and `git diff --check` passed. The
+unchanged current main `ecbe7d85d3e22abb16339a526e24cc51de6baaa9` has successful
+Julia 1.10 and current Julia CI shards plus Documenter. On the exact release
+worktree at that source commit, `julia --project=docs docs/make.jl` exited 0;
+log SHA-256 `31ee9df912a0f5c44512746e8b974843aafc622698afdf21d149b0242e8ff5fb`.
+The preview reported local-deploy, package.json, and chunk-size warnings.
+Production and test source are unchanged; the current changelog branch has not
+yet run its own GitHub checks. The issue/parity ledger, R bridge, and Rose
+release signoffs remain open. No Julia General submission, tag, or GitHub
+Release has been made.
+
+2026-12-01: Release changelog review found that the v0.3.0 root entry did not
+explicitly include Normal or Student-t priors on named Gaussian source-model
+mean coefficients. Added this clarification, consistent with the existing
+prior guide. Production and test source are unchanged. The corrected local
+DocumenterVitepress preview on Julia 1.12.6 exited 0; all pages rendered.
+Local-deploy, default package.json, and chunk-size notices remain warnings.
+Production and test source are unchanged; no tag or release action.
+
+## 2026-12-01: changelog structure test accepts the v0.3.0 release heading
+
+The release-note edit changed the root heading from `## Unreleased` to
+`## GLLVModels.jl v0.3.0`, but the changelog structure test still matched only
+`## v0.3.0` and assumed one Unreleased or Development section above it. Updated
+the test to accept either v0.3.0 heading form, allow zero or one prior
+Unreleased/Development section, and avoid index arithmetic when the heading is
+missing. No package source or documented behavior changed.
+
+On the prior PR head `2c85c2e`, GitHub Actions run `46807358954` passed seven
+Julia shards and failed shard 4 on the heading assertion, followed by a
+`nothing - 1` error. The P1 parity checks passed. Julia 1.13.4 reproduced both
+diagnostics before the edit. After the edit, the focused changelog test passed
+4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
+its full GitHub checks.
