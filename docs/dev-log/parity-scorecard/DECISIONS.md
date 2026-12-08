@@ -205,3 +205,11 @@ Shinichi ruled on Cursor drafts #1673, #1674, #1669, #1671 and #1679 (handed ove
 - Draft view: miss_VP_gr and miss_spatial count as PASS once #1673 and #1674 are installed. This is on the strength of Cursors R-fixture pins in those PRs Julia tests, not a driver in this scorecard. The draft view CSV was not regenerated.
 
 No tolerance, skip or package default was changed.
+
+### 8 Dec morning (day-1208): Q-EV1 staged, not applied
+Shinichi ruled Q-EV1 (7 Dec 7:39 PM, relayed 8 Dec 5:55 AM): mark ext_rotate_loadings KNOWN_GAP, note "varimax eps 1e-5 start sensitivity, loadings within 1.7e-5 absolute", once #1692 lands.
+- #1692 is not merged yet. On main the row fails at 4.6e-2 (promax column scaling), which is a different difference from the accepted gap. Putting the row in known_gaps.tsv now would make compare.py relabel that main FAIL as KNOWN_GAP.
+- So the line is staged in known_gaps_pending.tsv, which compare.py does not read. When #1692 is on main, move the line to known_gaps.tsv (row_id and reason columns) and rerun compare.py on the scorecard outputs. The row then reads KNOWN_GAP (2.05e-4 with #1692), and the counts become PASS 191, FAIL 6, KNOWN_GAP 3.
+- Main view now: unchanged at PASS 191, FAIL 7, KNOWN_GAP 2. No CSV was regenerated.
+
+No tolerance, skip or package default was changed.
