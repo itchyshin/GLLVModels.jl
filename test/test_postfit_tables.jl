@@ -322,6 +322,71 @@ using Distributions: Normal, quantile
         @test Lp ≈ L * Tp atol = 1e-10
     end
 
+    @testset "1.8 varimax/promax vs stats:: on K = 2 and a Kaiser-sensitive K = 3 (Q-E2)" begin
+        # R 4.6.1 (base stats), OPENBLAS_NUM_THREADS=1:
+        #   set.seed(11); L2 <- matrix(round(rnorm(12), 2), 6, 2)
+        #   set.seed(12); L3 <- matrix(round(rnorm(15), 2), 5, 3)
+        #   L3[1, ] <- c(5, 0.1, -0.2)  # one large-norm row: Kaiser scaling matters
+        #   varimax(L)$loadings; promax(L)$loadings   (defaults: eps = 1e-5, m = 4)
+        L2 = [-0.59 1.32; 0.03 0.62; -1.52 -0.05; -1.36 -1.00; 1.18 -0.83; -0.93 -0.35]
+        V2 = [-0.10099919888702986 1.4423242221581726863;
+               0.24101802492900190 0.5720229992398233598;
+              -1.44479216375372821 0.4748427145443224195;
+              -1.62064317117806644 -0.4723512588253592215;
+               0.82335728362042226 -1.1846445810913919239;
+              -0.99363491869913489 -0.0094682808240974924]
+        P2 = [0.27405438473470989 1.4860611201195805808;
+              0.38863721969736909 0.5847652770337189443;
+             -1.31566044643558255 0.5123613231563021175;
+             -1.73684378578169385 -0.4595886430675470424;
+              0.51234224189198907 -1.2326946177260833526;
+             -0.99211260377325550 0.0065301339556935569]
+        Lv2, Tv2 = GLLVModels._varimax_rotation(L2)
+        @test Lv2 ≈ V2 atol = 1e-10
+        @test Tv2' * Tv2 ≈ Matrix(I, 2, 2) atol = 1e-12
+        Lp2, Tp2 = GLLVModels._promax_rotation(L2)
+        @test Lp2 ≈ P2 atol = 1e-10
+        @test Lp2 ≈ L2 * Tp2 atol = 1e-10
+
+        L3 = [5.0 0.1 -0.2; 1.58 -0.32 -1.29; -0.96 -0.63 -0.78;
+              -0.92 -0.11 0.01; -2.0 0.43 -0.15]
+        V3 = [2.00310355152948816 2.845358116836279816 -3.597431493274592551;
+              0.38480700250432148 0.020441160477065842 -2.028399795351496060;
+             -0.25208053596453667 -1.362025246354283903 0.090788940303235727;
+             -0.30750968345182017 -0.593938473705343584 0.641307168239938608;
+             -1.27233642301859429 -0.975928819467952735 1.279110224332578261]
+        P3 = [5.7675691178394191 12.8705577815536110 -12.2562356088981161;
+              1.2625264601897834 3.1049613561802185 -4.3396639617880757;
+             -1.5014457443187808 -4.5696480775232624 3.3314650771920680;
+             -1.0780343600496423 -2.7140980018083787 2.5325878901201260;
+             -2.3828515206912182 -3.2537713928317800 2.9781223398588796]
+        Lv3, _ = GLLVModels._varimax_rotation(L3)
+        @test Lv3 ≈ V3 atol = 1e-10
+        Lp3, _ = GLLVModels._promax_rotation(L3)
+        @test Lp3 ≈ P3 atol = 1e-8
+    end
+
+    @testset "1.8 varimax/promax edge cases: K = 1 and an all-zero row" begin
+        # K = 1: no rotation, identity T (stats::varimax also returns x unchanged).
+        L1 = reshape([0.4, -0.7, 1.1, 0.2], 4, 1)
+        for rot in (GLLVModels._varimax_rotation, GLLVModels._promax_rotation)
+            Lr, Tr = rot(L1)
+            @test Lr == L1
+            @test Tr == Matrix(I, 1, 1)
+        end
+        # All-zero row: the Kaiser norm is floored at 1e-12, so the row stays 0
+        # and nothing is NaN. (R's stats::varimax would give NaN here, so this
+        # pins the Julia guard, not R parity.)
+        Lz = [0.02 0.53 1.12; 0.0 0.0 0.0; 0.31 -0.49 -0.10; 1.95 -0.88 -0.98; -0.67 0.25 0.36]
+        Lvz, Tvz = GLLVModels._varimax_rotation(Lz)
+        @test all(isfinite, Lvz)
+        @test all(iszero, Lvz[2, :])
+        @test Tvz' * Tvz ≈ Matrix(I, 3, 3) atol = 1e-12
+        Lpz, _ = GLLVModels._promax_rotation(Lz)
+        @test all(isfinite, Lpz)
+        @test all(iszero, Lpz[2, :])
+    end
+
     @testset "1.8 rotate_loadings — varimax/promax invariants" begin
         Random.seed!(8)
         p, K, n = 8, 2, 500

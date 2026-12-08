@@ -498,7 +498,12 @@ end
 Rotate a fitted GLLVM's loadings, mirroring `gllvmTMB::rotate_loadings`
 (`rotate-loadings.R:90-217`). `method`: `:varimax` (orthogonal, Kaiser-
 normalized), `:promax` (oblique, `m = 4`), or `:none` (identity — also the
-automatic short-circuit at `d = 1`). `order_axes = true` reorders axes by
+automatic short-circuit at `d = 1`). Both follow R's `stats::varimax` /
+`stats::promax`: the varimax iteration stops when the sum of singular values
+grows by less than a factor `1 + 1e-5` (R's `eps = 1e-5`, `maxit = 1000`), and
+promax uses the varimax start with power `m = 4` and column scaling
+`sqrt(diag(solve(U'U)))`; varimax loadings can therefore differ from R by about
+`1e-5` on start-sensitive fits. `order_axes = true` reorders axes by
 decreasing loading sum-of-squares (`colSums(Λ²)`, computed on the raw
 rotated `Λ` before any standardization); `sign_anchor = :auto` flips each
 axis's sign so its anchor trait (the largest-`|loading|` trait, or
