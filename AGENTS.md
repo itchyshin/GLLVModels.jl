@@ -93,6 +93,13 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Main Documenter deployment correction (2026-12-02, in progress).** Main
+  commit `5af3cdf` built the v0.3.0 documentation successfully, but the
+  `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
+  A focused workflow correction is under review; do not claim the current main
+  site was refreshed until its merge-triggered deployment succeeds. This does
+  not clear the independent issue-ledger, R-bridge-parity, and Rose release
+  gates below.
 - **Draft CI load (Plan A, Shinichi approved 18 Nov 2026).** Draft pull requests run one Julia smoke shard. Ready PRs and pushes to `main` keep the full matrix, coverage input, and Documenter build. Documenter uses a job-level file check, not a workflow `paths` filter, so the check reports skipped rather than missing. Wrong-close guard was not edited. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-11-18-ci-light-drafts.md`.
 - **Gaussian missing-mask derivation (#1107), 2026-11-11.** Shinichi's decision (10 Nov 2026): derive the observation mask from `missing` in `Y` rather than refusing, and emit one `@info` (`maxlog=1`). `fit_gaussian_gllvm`, `fit_gllvm(Normal())`, and `fit_gaussian_pervar_gllvm` do that. `_resolve_obs_mask` / `observed_mask` in `src/families/laplace.jl` are called and not modified (shared with the parallel #1108 lane). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-11-11-fix-1107-gaussian-missing-mask.md`.
 - **VA missing mask (#1108), 2026-11-11.** The seven VA fitters derive an observation mask from `missing` in `Y`, drop those cells from the ELBO, and emit one `@info` (`maxlog = 1`). Complete matrices are unchanged. `Project.toml` stays **`0.3.0`**.
