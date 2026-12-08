@@ -352,6 +352,21 @@ By default `aghq=false` keeps `integration=nothing`. Invalid integration control
 are rejected before optimization. The formula `pervar=true` route forwards these
 options; this does not establish R bridge or interval parity.
 
+`weights` follows gllvmTMB's likelihood-multiplier rule (TMB `weights_i`: the
+conditional observation log-density is multiplied by the weight; the priors on
+the latent factors and the unique effects are not). Shapes match
+[`fit_gllvm`](@ref): `nothing`, a non-negative scalar, a length-`n` vector (one
+weight per unit), or a `p×n` matrix. `nothing` and weights that are all exactly
+1 take the unweighted path above, so the returned fit is the same. Any other
+weight needs `fixed_residual_sd > 0`, because that is the SD of the observation
+density being multiplied; `fixed_residual_sd = 0` has no separate observation
+noise and raises `ArgumentError`. The fit is then L-BFGS on the exact integral
+of that weighted density. `fit.loglik` is the weighted marginal. R reports the
+same number as the negative of the optimised objective (`logLik()` is undefined
+for non-unit weights). A zero weight drops that cell. Missing responses and a
+partial `mask` are not combined
+with non-unit weights.
+
 Warm start: PPCA closed form (Tipping & Bishop 1999) for `Λ` and per-species
 residual variances initialised from the per-trait sample variances of `Y`.
 
@@ -367,7 +382,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
                                    method::Symbol = :em,
                                    g_tol::Real = 1e-5,
                                    em_tol::Real = 1e-8,
-                                   iterations::Integer = 1000)
+                                   iterations::Integer = 1000,
+                                   weights = nothing)
     p, n = size(Y)
     @assert K ≥ 1
     _ledermann_pervar_k_admissible(p, K) || throw(ArgumentError(
@@ -382,6 +398,14 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         throw(ArgumentError("fixed_residual_sd must be finite and nonnegative with a representable square"))
     request = _aghq_request(aghq)
     integration_controls = _aghq_controls(aghq_control)
+    # nothing and exact ones stay on the path below, so the fit is unchanged.
+    W = _pervar_nonunit_weights(weights, p, n)
+    if W !== nothing
+        return _fit_gaussian_pervar_weighted(Y, W; K = K, X = X, mask = mask,
+            c = c, c² = c², request = request,
+            integration_controls = integration_controls,
+            g_tol = g_tol, iterations = iterations)
+    end
 
     # #1107: derive a mask from `missing` before the Float64 copy. An all-true
     # mask (or none) stays on the complete-data path below.
@@ -653,4 +677,263 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         c,
     )
     return _pervar_with_fallback(fit, request, integration_controls)
+end
+
+# Exact ones (scalar, per-unit vector, or a matrix that broadcasts to ones) stay
+# on the unweighted path. Anything else is a p×n matrix, or an error.
+_pervar_weight_is_one(w) = w isa Real && !(w isa Bool) && isfinite(w) && Float64(w) == 1.0
+
+function _pervar_weights_all_one(weights, p, n)
+    weights isa Bool && return false
+    if weights isa Real
+        return _pervar_weight_is_one(weights)
+    elseif weights isa AbstractVector
+        return length(weights) == n && all(_pervar_weight_is_one, weights)
+    elseif weights isa AbstractMatrix
+        r, c = size(weights)
+        ok = (r == p && c == n) || (r == 1 && c == n) || (r == p && c == 1) ||
+             (r == 1 && c == 1)
+        return ok && all(_pervar_weight_is_one, weights)
+    else
+        return false
+    end
+end
+
+function _pervar_nonunit_weights(weights, p, n)
+    weights === nothing && return nothing
+    weights isa Bool && throw(ArgumentError(
+        "fit_gaussian_pervar_gllvm: weights must be numeric; got Bool."))
+    _pervar_weights_all_one(weights, p, n) && return nothing
+    return _normalize_weights(weights, p, n; caller = "fit_gaussian_pervar_gllvm")
+end
+
+# One site of the weighted Gaussian marginal. The observation density is
+# Normal(η, c²), multiplied by the weight; the N(0, ψ²) unique effect and the
+# N(0, I) factor are not. `nrm` does not depend on the residual, `τ` is the
+# marginal precision after the unique effect is integrated, and `F` factors
+# I + Λ' diag(τ) Λ.
+function _pervar_weighted_site(Λ, ψ², wcol, c²)
+    p, K = size(Λ)
+    T = promote_type(eltype(Λ), eltype(ψ²), eltype(wcol), typeof(c²))
+    τ = Vector{T}(undef, p)
+    nrm = zero(T)
+    log2π = log(convert(T, 2π))
+    @inbounds for t in 1:p
+        w = convert(T, wcol[t])
+        if w == 0
+            τ[t] = zero(T)
+            continue
+        end
+        v = c² + w * ψ²[t]
+        τ[t] = w / v
+        nrm -= convert(T, 0.5) * (w * log2π + (w - 1) * log(c²) + log(v))
+    end
+    H = Matrix{T}(I, K, K)
+    @inbounds for t in 1:p
+        τt = τ[t]
+        iszero(τt) && continue
+        for a in 1:K
+            λa = Λ[t, a]
+            for b in 1:K
+                H[a, b] += τt * λa * Λ[t, b]
+            end
+        end
+    end
+    return τ, nrm, cholesky(Symmetric(H))
+end
+
+function _pervar_apply_precision(Λ, τ, F, r)
+    tr = τ .* r
+    return tr .- τ .* (Λ * (F \ (Λ' * tr)))
+end
+
+function _pervar_weighted_quad(Λ, τ, F, e)
+    te = τ .* e
+    z = Λ' * te
+    return dot(e, te) - dot(z, F \ z)
+end
+
+function _pervar_weighted_marginal_loglik(Y, Λ, ψ², W, c², X, β)
+    p, n = size(Y)
+    q = size(X, 3)
+    T = promote_type(eltype(Λ), eltype(ψ²), eltype(Y), eltype(β))
+    acc = zero(T)
+    for s in 1:n
+        τ, nrm, F = _pervar_weighted_site(Λ, ψ², view(W, :, s), c²)
+        e = Vector{T}(undef, p)
+        @inbounds for t in 1:p
+            μ = zero(T)
+            for j in 1:q
+                μ += X[t, s, j] * β[j]
+            end
+            e[t] = Y[t, s] - μ
+        end
+        acc += nrm - convert(T, 0.5) * logdet(F) - convert(T, 0.5) *
+               _pervar_weighted_quad(Λ, τ, F, e)
+    end
+    return acc
+end
+
+function _pervar_weighted_profile_beta(Λ, ψ², Y, W, c², X)
+    q = size(X, 3)
+    T = promote_type(eltype(Λ), eltype(ψ²))
+    q == 0 && return T[]
+    p, n = size(Y)
+    A = zeros(T, q, q)
+    b = zeros(T, q)
+    for s in 1:n
+        τ, _, F = _pervar_weighted_site(Λ, ψ², view(W, :, s), c²)
+        Xi = X[:, s, :]
+        PXi = Matrix{T}(undef, p, q)
+        for j in 1:q
+            PXi[:, j] = _pervar_apply_precision(Λ, τ, F, view(Xi, :, j))
+        end
+        A += Xi' * PXi
+        b += Xi' * _pervar_apply_precision(Λ, τ, F, Y[:, s])
+    end
+    return cholesky(Symmetric(A)) \ b
+end
+
+# Non-unit observation weights. `W` is p×n, finite and non-negative, and not
+# all ones. The marginal is the exact integral of weight × Normal(y; η, c²)
+# against the unit factor prior and the N(0, ψ²) unique-effect prior.
+function _fit_gaussian_pervar_weighted(Y, W; K, X, mask, c, c², request,
+        integration_controls, g_tol, iterations)
+    c > 0 || throw(ArgumentError(
+        "fit_gaussian_pervar_gllvm: observation weights need fixed_residual_sd > 0. " *
+        "The weight multiplies the Gaussian observation density at that SD, and the " *
+        "priors on the latent factors and the unique effects are not weighted. " *
+        "fixed_residual_sd = 0 has no separate observation density."))
+    p, n = size(Y)
+    size(W) == (p, n) || throw(DimensionMismatch(
+        "fit_gaussian_pervar_gllvm: weights size $(size(W)) must equal size(Y) $((p, n))"))
+    if mask !== nothing
+        msk = _derive_obs_mask(mask, Y; caller = "fit_gaussian_pervar_gllvm")
+        if msk !== nothing && any(iszero, msk)
+            throw(ArgumentError(
+                "fit_gaussian_pervar_gllvm: non-unit weights are not combined with a " *
+                "partial observation mask"))
+        end
+    elseif Missing <: eltype(Y) && any(ismissing, Y)
+        throw(ArgumentError(
+            "fit_gaussian_pervar_gllvm: non-unit weights with missing responses are not supported"))
+    end
+    Yf = Matrix{Float64}(Y)
+    all(isfinite, Yf) || throw(ArgumentError("Y must contain only finite responses"))
+    for t in 1:p
+        sum(@view W[t, :]) > 0 || throw(ArgumentError(
+            "fit_gaussian_pervar_gllvm: trait $t has no positive weight"))
+    end
+    Xf = if X === nothing
+        _trait_intercept_design(p, n)
+    else
+        size(X, 1) == p && size(X, 2) == n ||
+            throw(DimensionMismatch("X must have shape (p=$p, n=$n, q)"))
+        all(isfinite, X) || throw(ArgumentError("X must contain only finite values"))
+        design = Array{Float64,3}(X)
+        A = reshape(design, p * n, size(design, 3))
+        rank(A) == size(A, 2) || throw(ArgumentError("X must have full column rank"))
+        design
+    end
+    β0 = Vector{Float64}(undef, p)
+    @inbounds for t in 1:p
+        sw = sum(@view W[t, :])
+        β0[t] = sum(W[t, s] * Yf[t, s] for s in 1:n) / sw
+    end
+    Yc = if X === nothing
+        Yf .- reshape(β0, p, 1)
+    elseif size(Xf, 3) == 0
+        copy(Yf)
+    else
+        A = reshape(Xf, p * n, size(Xf, 3))
+        Yf .- reshape(A * (A \ vec(Yf)), p, n)
+    end
+    Λ0 = if K < p
+        Λp, _ = ppca_init(Yc, K)
+        Λp
+    else
+        unpack_lambda(init_theta_rr(p, K), p, K)
+    end
+    rrlen = rr_theta_len(p, K)
+    col_var = Vector{Float64}(undef, p)
+    @inbounds for t in 1:p
+        sw = sum(@view W[t, :])
+        col_var[t] = sum(W[t, s] * Yc[t, s]^2 for s in 1:n) / max(sw - 1, 1)
+    end
+    ψ0 = max.(0.5 .* col_var .- c², 1e-3)
+    params0 = vcat(pack_lambda(Λ0), log.(ψ0))
+    rejected_covariances = Ref(0)
+    function nll(params)
+        θ_Λ = @view params[1:rrlen]
+        logψ² = @view params[(rrlen + 1):(rrlen + p)]
+        Λ = unpack_lambda(θ_Λ, p, K)
+        ψ² = exp.(logψ²)
+        all(v -> isfinite(v) && v > 0, ψ²) || return oftype(first(params), Inf)
+        try
+            β = _pervar_weighted_profile_beta(Λ, ψ², Yf, W, c², Xf)
+            return -_pervar_weighted_marginal_loglik(Yf, Λ, ψ², W, c², Xf, β)
+        catch err
+            err isa PosDefException || rethrow()
+            rejected_covariances[] += 1
+            return oftype(first(params), Inf)
+        end
+    end
+    opts = Optim.Options(g_tol = g_tol, iterations = Int(iterations), show_trace = false)
+    res = Optim.optimize(nll, params0, Optim.LBFGS(), opts; autodiff = :forward)
+    params_hat = Optim.minimizer(res)
+    Λ_hat = unpack_lambda(params_hat[1:rrlen], p, K)
+    ψ²_hat = exp.(params_hat[(rrlen + 1):(rrlen + p)])
+    β_hat = _pervar_weighted_profile_beta(Λ_hat, ψ²_hat, Yf, W, c², Xf)
+    _, conv, iters = _fit_verdict(res)
+    ll = -nll(params_hat)
+    conv = conv && isfinite(ll)
+    if rejected_covariances[] > 0
+        @warn "Rejected numerically unfactorizable covariance evaluations; no ridge was added" count=rejected_covariances[]
+    end
+    fit = GaussianPerVarFit(
+        collect(Float64, β_hat),
+        Matrix{Float64}(Λ_hat),
+        collect(Float64, ψ²_hat .+ c²),
+        Float64(ll),
+        conv,
+        iters,
+        collect(Float64, ψ²_hat),
+        c,
+    )
+    return _pervar_with_fallback(fit, request, integration_controls)
+end
+
+# Observed-information standard errors of a weighted per-variance Gaussian fit.
+# The parameter is (β, packed Λ, log ψ²). `se_log_sd` is the delta-method SE of
+# log(sd) = log(ψ²) / 2, which is gllvmTMB's `theta_diag_B`. Returns `nothing`
+# when the Hessian is not positive definite.
+function _gaussian_pervar_weighted_se(Y::AbstractMatrix, fit::GaussianPerVarFit,
+        W::AbstractMatrix; X::Union{Nothing,AbstractArray{<:Real,3}} = nothing)
+    p, n = size(Y)
+    K = size(fit.Λ, 2)
+    size(W) == (p, n) || throw(DimensionMismatch(
+        "weights size $(size(W)) must equal size(Y) $((p, n))"))
+    c² = fit.fixed_residual_sd^2
+    Xf = X === nothing ? _trait_intercept_design(p, n) : Array{Float64,3}(X)
+    q = size(Xf, 3)
+    rrlen = rr_theta_len(p, K)
+    θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.ψ²))
+    Yf = Matrix{Float64}(Y)
+    function nll(params)
+        β = params[1:q]
+        Λ = unpack_lambda(params[(q + 1):(q + rrlen)], p, K)
+        ψ² = exp.(params[(q + rrlen + 1):(q + rrlen + p)])
+        return -_pervar_weighted_marginal_loglik(Yf, Λ, ψ², W, c², Xf, β)
+    end
+    H = ForwardDiff.hessian(nll, θ)
+    F = try
+        cholesky(Symmetric(H))
+    catch err
+        err isa PosDefException && return nothing
+        rethrow()
+    end
+    se = sqrt.(diag(F \ Matrix{Float64}(I, length(θ), length(θ))))
+    se_log_psi2 = se[(q + rrlen + 1):(q + rrlen + p)]
+    return (se_beta = se[1:q], se_lambda = se[(q + 1):(q + rrlen)],
+            se_log_sd = se_log_psi2 ./ 2)
 end
