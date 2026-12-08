@@ -119,7 +119,7 @@ Walks the augmented tree in post-order, accumulating, for each node v:
 
 At each internal node v with children L, R: emit the contrast row
 `μ_w[L, :] − μ_w[R, :]` with weight `t'[L] + t'[R]`. The root itself
-contributes (`c_root`, t_root) — the centroid at the root and the
+contributes (`c_root`, `t_root`) — the centroid at the root and the
 "variance to root" (the harmonic-mean-style scalar).
 
 `log|det T|` is computed from the recursion as a side-effect: under the

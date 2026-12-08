@@ -52,10 +52,10 @@ GLLVM with a Brownian-motion phylogenetic block, computed on the
 Felsenstein-contrast scale.
 
 The model is the same as the J3 dense path in `likelihood.jl`:
-    y[t, s] = (`Λ_B` `η_s`)[t] + `Σ_k` `Λ_phy`[t, k] `η_phy`[k, t] + `σ_phy`[t] φ[t]
+    `y[t, s] = (Λ_B η_s)[t] + Σ_k Λ_phy[t, k] η_phy[k, t] + σ_phy[t] φ[t]`
             + X[t,s,:]' β + ε[t, s]
 with `η_s` ~ N(0, `I_K_B`), ε ~ N(0, `σ²_eps`), and the species-level phy
-vectors `η_phy`[k, :] and φ ~ MVN(0, `σ²_phy` · `V_tree`) (independent across
+vectors `η_phy[k, :]` and φ ~ MVN(0, `σ²_phy` · `V_tree`) (independent across
 the K_phy axes and across φ).
 
 `Σ_phy` is NOT supplied as an argument — only the tree. The phylogenetic

@@ -23,15 +23,15 @@ and convergence flag.
 
 E-step (per observation s):
     β = Λ'(ΛΛ' + Ψ)⁻¹                        (K × p, via Woodbury)
-    E[`η_s` | `y_s`]      = β y_s
-    E[η_s `η_s`' | `y_s`] = I − β Λ + β `y_s` y_s' β'
+    `E[η_s | y_s]      = β y_s`
+    `E[η_s η_s' | y_s] = I − β Λ + β y_s y_s' β'`
 
 M-step (aggregated over s = 1, …, n):
-    `S_yy` = Y Y'                              (p × p)
-    `S_yη` = `S_yy` β'                            (p × K)
-    `S_ηη` = n (I − β Λ) + β `S_yy` β'            (K × K)
-    `Λ_new` = `S_yη` S_ηη⁻¹
-    ψ_new = diag(`S_yy` − `Λ_new` S_yη') / n
+    `S_yy = Y Y'`                              (p × p)
+    `S_yη = S_yy β'`                            (p × K)
+    `S_ηη = n (I − β Λ) + β S_yy β'`            (K × K)
+    `Λ_new = S_yη S_ηη⁻¹`
+    `ψ_new = diag(S_yy − Λ_new S_yη') / n`
 
 Both updates are closed-form. The log-likelihood is evaluated via
 Woodbury at the start of each iteration (i.e. at the parameters produced

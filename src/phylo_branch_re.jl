@@ -118,7 +118,7 @@ Simulate `n_rep` i.i.d. single-trait BM realisations under the branch random-
 effects model. Increment `z_e ~ N(0, rate_e · ℓ_e)` where `rate_e = σ²` for the
 single-variance truth, or `rate_e = σ²_e[e]` if a per-edge rate vector is
 supplied (planted variable-rate truth, used to test BLUP detection of a fast
-clade). Leaf value = μ + `Σ_{e ∈ path} z_e` + ε, ε ~ N(0, σ²_eps).
+clade). Leaf value = μ + `Σ_{e ∈ path} z_e` + ε, ε ~ N(0, `σ²_eps`).
 
 Returns `y :: p × n_rep` and `z_true :: E × n_rep` (the realised increments).
 """
@@ -377,8 +377,8 @@ Result of `fit_branch_re`. Fields:
   * `μ`, `σ²`, `σ²_eps` – the THREE ML parameters.
   * `negll`            – profile −log-likelihood at the optimum.
   * `ẑ`                – branch-increment BLUPs (length E).
-  * `std_incr`         – `ẑ_e`/√ℓ_e (length E).
-  * `rate_e`           – `ẑ_e²`/ℓ_e per-branch rate read-outs (length E).
+  * `std_incr`         – `ẑ_e`/√`ℓ_e` (length E).
+  * `rate_e`           – `ẑ_e²`/`ℓ_e` per-branch rate read-outs (length E).
   * `n_iter`, `converged` – optimiser diagnostics. `converged` is true only
     when the Nelder–Mead simplex is small in both function value and
     parameter space *and* neither variance sits on the stated floor

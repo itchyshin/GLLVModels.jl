@@ -147,13 +147,13 @@ Generative recipe (the edge-incidence model, simulated forward):
   * root state = `root_value` (a constant offset; BM is identified only up to
     this, matching `Q · 1 = 0`);
   * for each edge e (pre-order, parent before child) draw the increment
-        `δ_e` ~ N(0, `σ²_e_true`[e] · `ℓ_e`),  `x_child` = `x_parent` + δ_e;
-  * leaf observation y[t, r] = `x_leaf`(t) + ε,  ε ~ N(0, σ²_eps).
+        `δ_e ~ N(0, σ²_e_true[e] · ℓ_e),  x_child = x_parent + δ_e`;
+  * leaf observation y[t, r] = `x_leaf(t)` + ε,  ε ~ N(0, `σ²_eps`).
 
 Returns
   * `y`       :: p × n_rep leaf observations;
-  * `x_nodes` :: `n_nodes` × n_rep latent node states (truth, incl. internals);
-  * `δ_true`  :: `n_edges` × n_rep realised increments (truth).
+  * `x_nodes` :: `n_nodes` × `n_rep` latent node states (truth, incl. internals);
+  * `δ_true`  :: `n_edges` × `n_rep` realised increments (truth).
 """
 function simulate_relaxed_bm(phy::EdgePhy, σ²_e_true::AbstractVector,
                              σ²_eps::Real, n_rep::Integer;
@@ -236,11 +236,11 @@ E-step on the edge-incidence substrate. Given per-branch rates `σ²_e`, noise
                  statistic): `Σ_r (conditional-mean δ)² + n_rep · Var_post(δ_e)`.
   * `recon`   :: Σ over (t, r) of `E[(y[t,r] − x_leaf)²]` — the σ²_eps update
                  residual (reconstruction sum of squares incl. posterior var).
-  * `μ_nodes` :: `n_nodes` × n_rep posterior mean node states (root pinned to its
+  * `μ_nodes` :: `n_nodes` × `n_rep` posterior mean node states (root pinned to its
                  posterior mean; reported for diagnostics / BLUP of states).
 
 All operations go through Q = B W Bᵀ (sparse). The per-edge posterior
-variance `Var_post`(δ_e) = (Bᵀ P⁻¹ B)[e,e] where P is the conditioned posterior
+variance `Var_post(δ_e)` = (Bᵀ P⁻¹ B)[e,e] where P is the conditioned posterior
 precision; we obtain the needed diagonal via a selected solve (dense inverse
 of the conditioned precision — fine at the prototype scale; the O(p) Takahashi
 selected inverse is the production swap, identical to the §5.4 note).

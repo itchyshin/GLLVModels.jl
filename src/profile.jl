@@ -100,14 +100,14 @@ Profile negative log-likelihood. `σ²_eps` is profiled out analytically;
 phylogenetic block.
 
 Parameter layout (length = `profile_nparams(spec; profile_beta)`):
-- β (spec.q entries if !`profile_beta` or `has_phy_block`)
-- `log_τ_B` (p entries if spec.`has_diag`) — `τ_B` = exp(2·`log_τ_B`), i.e. ratios
-  `σ²_B` / σ²_eps on the log-SD scale.
-- `log_τ_W` (p entries if spec.has_diag)
-- `θ_rr_B` for `L_B` (`rr_theta_len`(p, K_B) entries)
-- `θ_rr_W` for `L_W` (`rr_theta_len`(p, `K_W`) entries if K_W > 0)
+- β (spec.q entries if `!profile_beta` or `has_phy_block`)
+- `log_τ_B` (p entries if `spec.has_diag`) — `τ_B` = exp(2·`log_τ_B`), i.e. ratios
+  `σ²_B` / `σ²_eps` on the log-SD scale.
+- `log_τ_W` (p entries if `spec.has_diag`)
+- `θ_rr_B` for `L_B` (`rr_theta_len(p, K_B)` entries)
+- `θ_rr_W` for `L_W` (`rr_theta_len(p, K_W)` entries if `K_W` > 0)
 - `ρ_phy` (p entries if `has_phy_unique`) — identity link, signed.
-- `θ_rr_phy` for `L_phy` (`rr_theta_len`(p, `K_phy`) entries if K_phy > 0)
+- `θ_rr_phy` for `L_phy` (`rr_theta_len(p, K_phy)` entries if `K_phy` > 0)
 """
 function gaussian_profile_nll(params::AbstractVector, y::AbstractMatrix;
                               spec::NamedTuple,
@@ -434,7 +434,7 @@ end
 
 Run one final NLL pass at `params` and return everything needed to
 build the user-facing fit:
-  (logLik, `σ_eps`, β, `Λ_B`, `Λ_W`, `σ²_B`, `σ²_W`, `Λ_phy`, σ_phy)
+  (logLik, `σ_eps`, β, `Λ_B`, `Λ_W`, `σ²_B`, `σ²_W`, `Λ_phy`, `σ_phy`)
 """
 function profile_recover(params::AbstractVector, y::AbstractMatrix;
                          spec::NamedTuple,

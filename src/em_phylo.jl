@@ -166,7 +166,7 @@ end
 
 Factorise the augmented-state representation of `(A + n B)` for the
 `phylo_unique` model. `phy::AugmentedPhy` supplies the sparse `Σ_phy` precision;
-`σ²_phy` scales it (`Σ_phy` = `σ²_phy` · S Q_cond⁻¹ S').
+`σ²_phy` scales it (`Σ_phy` = `σ²_phy` · S `Q_cond⁻¹` S').
 
 `chol_cache`, when a `Base.RefValue` (see `_em_phylo_cached_cholesky!` above),
 lets `chol_Q_eff` reuse a prior call's CHOLMOD symbolic analysis when the
