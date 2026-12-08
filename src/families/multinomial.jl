@@ -13,7 +13,7 @@
 """
     Multinomial()
 
-Marker for unordered categorical (twin `multinomial()`, family_id 16).
+Marker for unordered categorical (twin `multinomial()`, `family_id` 16).
 Not `Categorical` / `categorical()` (missing-predictor imputation) and not
 `Distributions.Multinomial` (count vectors). Support `y ∈ {1, …, K}` with
 `K ≥ 3` (`K = 2` is binomial-logit). The fixed-effect fitter has no latent
