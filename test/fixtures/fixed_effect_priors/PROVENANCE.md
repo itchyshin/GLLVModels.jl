@@ -73,3 +73,19 @@ Generated data and numeric outputs only. No gllvmTMB source is copied here.
 - `aghq9_optimization_nll.txt` is `objective_components$optimization_nll`
 - `aghq9_abs_loading.txt` is `abs(fit$report$Lambda_B)`
 - Julia comparator: `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`, Julia 1.10.14. The `traita` intercept is not asserted (see the test comment)
+
+## Penalised-objective decomposition pin (2026-12-08)
+
+- Generator: `generate_fixed_effect_priors_components.R` in this directory
+- Command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 R_LIBS_USER=$HOME/R/library Rscript test/fixtures/fixed_effect_priors/generate_fixed_effect_priors_components.R`
+- Re-fits the frozen `bin_logit_Y.csv`, `bin_probit_Y.csv`, `slope_Y.csv` (+ `slope_x.txt`), `Y.csv` and `gk1_Y.csv` with the same priors and controls as `generate_fixed_effect_priors_ext.R` / `generate_fixed_effect_priors_k1.R`. Does not rewrite any frozen file; writes only `components.csv`, `components_prior_sds.csv` and `confint_refusal.csv`
+- R: 4.3.3 (2024-02-29)
+- gllvmTMB: 0.9.1, git `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (`main`), `R CMD INSTALL` from that checkout into `R_LIBS_USER`
+- TMB: 1.9.10 (Ubuntu `r-cran-tmb`), with `TMB::openmp(1)` before each fit
+- Matrix: 1.6.5
+- RcppEigen used to compile: system 0.3.4.0.0 (CRAN 0.5 conflicts with TMB's `array` on this toolchain). BH 1.84.0 was on the user library
+- Control on every fit: `se = TRUE`, `n_init = 1`, `svd_start = FALSE`, `laplace_auto_refit = FALSE`, `REML = FALSE`, Laplace integration. Each fit has `fit$opt$convergence == 0`. The generator asserts (`stopifnot`) that each re-fit reproduces the frozen `*_coef.csv` within the scorecard comparator, that `ridge_penalty == 0` and `kernel_psi_sd_prior_nll == 0`, and that `optimization_nll == likelihood_nll + fixed_effect_prior_nll`
+- `components.csv` columns are `objective_components` fields: `likelihood_nll`, `ridge_penalty`, `fixed_effect_prior_nll`, `kernel_psi_sd_prior_nll`, `optimization_nll`. `optimization_nll` is the penalised objective nlminb minimised; `fixed_effect_prior_nll` is the Normal negative log density (constant included) at the fitted coefficients the prior names
+- `components_prior_sds.csv` records each fit's prior rows (`coefficient`, `mean`, `sd`) as carried into the fit. The standardized-constructor calibrated SDs are pinned separately by `constructor_sds.csv`
+- `confint_refusal.csv` records the condition class `stats::confint(fit)` raises on a prior-penalised probit-binomial and Gaussian fit: `gllvmTMB_fixed_prior_inference_unsupported`. gllvmTMB withholds calibrated intervals for these fits (`vcov` is `local_approximate_posterior_curvature`); Julia `confint` refuses the same fits
+- Julia comparator: `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`, Julia 1.10.14
