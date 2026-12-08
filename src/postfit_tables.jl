@@ -122,7 +122,7 @@ for every combination of `(row_level, col_level, row_trait, col_trait)`, one row
 matching `gllvmTMB::predict_cross_covariance`). Mirrors `gllvmTMB::predict_cross_covariance`
 (`extract-sigma.R:1837-1957`), point estimates only.
 
-Also defined for [`GaussianSourcesFit`](@ref) (kernel_latent / [`fit_kernel_latent_gllvm`](@ref)
+Also defined for [`GaussianSourcesFit`](@ref) (`kernel_latent` / [`fit_kernel_latent_gllvm`](@ref)
 fits): `level` names the source tier and [`extract_Gamma`](@ref) slices the fitted
 trait covariance; `K` is still supplied explicitly (for example the species-level kernel
 matrix).
