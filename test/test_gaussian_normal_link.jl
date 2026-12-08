@@ -22,3 +22,33 @@ using Test, GLLVModels, Random, Statistics, Distributions
     @test_throws ArgumentError fit_gllvm(Y; family = Normal(), K = 1, link = LogLink())
     @test_throws ArgumentError fit_gaussian_gllvm(Y; K = 1, link = LogLink())
 end
+
+@testset "Gaussian link keyword on the masked, offset, covariate, AGHQ and structured routes (#1631)" begin
+    Random.seed!(1129)
+    Y = randn(3, 16); Y .-= mean(Y; dims = 2)
+    X = randn(3, 16, 1)
+    mask = trues(3, 16); mask[1, 2] = false; mask[2, 5] = false
+    off = fill(0.1, 3, 16)
+    same(a, b) = a.logLik === b.logLik && a.pars.θ_packed == b.pars.θ_packed
+    id = IdentityLink()
+    @test same(fit_gllvm(Y; family = Normal(), K = 1, X = X),
+               fit_gllvm(Y; family = Normal(), K = 1, X = X, link = id))
+    @test same(fit_gllvm(Y; family = Normal(), K = 1, mask = mask),
+               fit_gllvm(Y; family = Normal(), K = 1, mask = mask, link = id))
+    @test same(fit_gllvm(Y; family = Normal(), K = 1, offset = off),
+               fit_gllvm(Y; family = Normal(), K = 1, offset = off, link = id))
+    @test same(fit_gaussian_gllvm(Y; K = 2, aghq = 3, mask = mask),
+               fit_gaussian_gllvm(Y; K = 2, aghq = 3, mask = mask, link = id))
+    @test same(fit_gaussian_gllvm(Y; K = 1, K_W = 1),
+               fit_gaussian_gllvm(Y; K = 1, K_W = 1, link = id))
+    # refusal: other links, on the masked route too, with a message that names IdentityLink
+    for l in (LogLink(), LogitLink())
+        for call in (() -> fit_gllvm(Y; family = Normal(), K = 1, link = l),
+                     () -> fit_gllvm(Y; family = Normal(), K = 1, mask = mask, link = l),
+                     () -> fit_gaussian_gllvm(Y; K = 1, link = l))
+            err = try; call(); nothing; catch e; e; end
+            @test err isa ArgumentError
+            @test occursin("IdentityLink", sprint(showerror, err))
+        end
+    end
+end
