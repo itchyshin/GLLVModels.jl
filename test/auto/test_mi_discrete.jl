@@ -127,3 +127,36 @@ end
         @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x, Z, Xx; levels = ["forest", "grass", "x"])
     end
 end
+
+@testset "mi_discrete: argument-shape refusals and edge inputs" begin
+    Y, x, z, w = _mid_load("categorical")
+    n = length(z)
+    Z = reshape(z, :, 1); Xx = hcat(ones(n), z, w)
+    # wrong lengths / row counts
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x[1:end-1], Z, Xx)
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x, Z[1:end-1, :], Xx)
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x, Z, Xx[1:end-1, :])
+    # covariates must be fully observed
+    Zn = copy(Z); Zn[3, 1] = NaN
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x, Zn, Xx)
+    Xn = copy(Xx); Xn[3, 2] = NaN
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x, Z, Xn)
+    # no observed x at all
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, Union{Missing,String}[missing for _ in 1:n], Z, Xx)
+    # traits of the wrong length
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x, Z, Xx; traits = ["only_one"])
+    # the ordered-factor refusal applies to :categorical only
+    xo = FakeOrderedCat.OrdVec(x)
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, xo, Z, Xx; predictor = :categorical)
+
+    # no missing cells: the fit runs and returns empty missing_units / state_probs
+    xfull = copy(x)
+    for u in findall(ismissing, x)
+        xfull[u] = "forest"
+    end
+    fit = fit_mi_discrete_gllvm(Y, xfull, Z, Xx; levels = ["forest", "grass", "wetland"])
+    @test fit.converged
+    @test isempty(fit.missing_units)
+    @test size(fit.state_probs) == (0, 3)
+    @test isfinite(fit.loglik)
+end

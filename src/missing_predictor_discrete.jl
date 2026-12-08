@@ -159,6 +159,8 @@ summed out exactly over its `K` states (gllvmTMB's `mi(x)` with
   `:cumulative_logit` (ordered levels, increasing cutpoints).
 - `latent`: must be `0` (latent axes are refused; R's own anchor fits have none either).
 - `levels`: level order (first is the baseline); default `sort(unique(observed x))`.
+- `traits`: trait names used in the `coefficients` keys (default `t1, t2, ...`); must have length `T`.
+- `g_tol`, `iterations`: gradient tolerance and iteration cap passed to the LBFGS optimiser (defaults `1e-8`, `2000`).
 
 The response mean is `a_t + Z[u,:] . B[t,:] + gamma[x_u]`, with treatment contrasts `gamma`
 (first level 0) shared across traits. A unit with missing `x` contributes
