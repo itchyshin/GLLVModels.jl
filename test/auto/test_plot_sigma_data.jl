@@ -262,4 +262,46 @@ const _corr_tbl = [(tier = t, trait_i = a, trait_j = b, correlation = c, lower =
             @test length(t) == 10 && all(r -> r.estimate == S[r.i, r.j], t)
         end
     end
+    @testset "remaining refusals and keyword values (fit input)" begin
+        Random.seed!(11)
+        Y = randn(4, 60) .+ randn(1, 60) .* [1.0, 0.8, -0.6, 0.3]
+        fit = fit_gllvm(Y; family = Normal(), K = 1)
+        msg(f) = try; f(); ""; catch e; e isa ArgumentError ? e.msg : rethrow(); end
+        # non-Symbol/String level, tier and malformed pair name the argument
+        @test occursin("`level`", msg(() -> plot_Sigma_table(fit; level = 1)))
+        @test occursin("`level`", msg(() -> plot_Sigma_table(fit; level = [:unit, 2])))
+        @test occursin("`tier`", msg(() -> plot_correlations(fit; tier = 1)))
+        @test occursin("`pair`", msg(() -> plot_correlations(fit; pair = ("trait_1",))))
+        @test occursin("`pair`", msg(() -> plot_correlations(fit; pair = "trait_1")))
+        @test occursin("`show_intervals`", msg(() -> plot_correlations(fit; show_intervals = "yes")))
+        @test occursin("`facet`", msg(() -> plot_correlations(fit; facet = :wrap)))
+        @test occursin("`part`", msg(() -> plot_Sigma_heatmap(fit; part = :phylo)))
+        @test occursin("only available with `part = :total`", msg(() -> plot_Sigma_heatmap(fit; part = :shared)))
+        @test occursin("no Sigma table rows", msg(() -> plot_Sigma_table(fit; entries = :diag)))
+        # entries not exercised elsewhere: :lower and :offdiag from a fit
+        lo = plot_Sigma_table(fit; entries = :lower).data
+        @test length(lo) == 6 && all(r -> r.triangle == "lower" && r.i > r.j, lo)
+        off = plot_Sigma_table(fit; entries = :offdiag).data
+        @test length(off) == 12 && all(r -> r.i != r.j, off)
+        # show_intervals = true is allowed and, with NaN bounds, still draws nothing
+        st = plot_Sigma_table(fit; show_intervals = true)
+        @test all(r -> !r.has_interval && !r.draw_interval && !r.has_uncertainty_display, st.data)
+        # ... and with bounds it equals the default; false switches the line off
+        @test isequal(plot_Sigma_table(_rows2(); show_intervals = true).data, plot_Sigma_table(_rows2()).data)
+        @test all(r -> !r.draw_interval && !r.has_uncertainty_display, plot_Sigma_table(_rows2(); show_intervals = false).data)
+        @test all(r -> r.draw_interval, plot_correlations(_corr_tbl[1:3]; show_intervals = true).data)
+        @test !any(r -> r.draw_interval, plot_correlations(_corr_tbl[1:3]; show_intervals = false).data)
+        # heatmap on a fit with a non-default part (covariance scale) and the Psi diagonal
+        sh = plot_Sigma_heatmap(fit; part = :shared, measure = :covariance)
+        @test length(sh.data) == 16 && all(r -> r.component == "shared", sh.data) && !sh.meta.is_correlation
+        un = plot_Sigma_heatmap(fit; part = :unique, measure = :covariance)
+        @test length(un.data) == 4 && all(r -> r.matrix == "Psi" && r.diagonal, un.data)
+        # plot_correlations on a fit: facet = :none, sort = :magnitude, trait_names
+        tn = ["w", "x", "y", "z"]
+        cf = plot_correlations(fit; facet = :none, sort = :magnitude, trait_names = tn)
+        @test length(cf.data) == 6 && all(r -> r.facet == "All rows", cf.data)
+        @test issorted(abs.(getproperty.(cf.data, :correlation)))
+        @test all(r -> r.trait_i in tn && r.trait_j in tn, cf.data)
+        @test cf.meta.interval_status == "none"
+    end
 end
