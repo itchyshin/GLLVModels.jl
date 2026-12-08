@@ -127,3 +127,30 @@ end
         @test_throws ArgumentError fit_phylo_latent_poisson_gllvm(Y, fill("not_a_tip", n); d = 1, tree = nwk)
     end
 end
+
+@testset "fit_phylo_latent_poisson_gllvm: remaining refusals and edge inputs" begin
+    Y, species, nwk, ref = _plp_load()
+    T, n = size(Y)
+    # remaining argument checks
+    @test_throws ArgumentError fit_phylo_latent_poisson_gllvm(Y, species; d = 0, tree = nwk)
+    @test_throws ArgumentError fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree = nwk, g_tol = 0.0)
+    @test_throws ArgumentError fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree = nwk, g_tol = NaN)
+    @test_throws ArgumentError fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree = nwk, start = zeros(3))
+    Yneg = copy(Y); Yneg[1, 1] = -1.0
+    @test_throws ArgumentError fit_phylo_latent_poisson_gllvm(Yneg, species; d = 1, tree = nwk)
+
+    # a user-supplied start of the right length is used: starting at the optimum returns
+    # the same Laplace marginal at once
+    fit = fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree = nwk)
+    fit2 = fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree = nwk, start = fit.parameters)
+    @test fit2.converged
+    @test isapprox(fit2.loglik, fit.loglik; atol = 1e-6)
+    @test fit2.tip_labels == fit.tip_labels
+
+    # fewer observed species than tips: the unobserved tips stay in the tree and the fit runs
+    keep = findall(s -> s in unique(species)[1:30], species)
+    fitk = fit_phylo_latent_poisson_gllvm(Y[:, keep], species[keep]; d = 1, tree = nwk)
+    @test isfinite(fitk.loglik)
+    @test fitk.species == species[keep]
+    @test length(fitk.tip_labels) >= 30
+end

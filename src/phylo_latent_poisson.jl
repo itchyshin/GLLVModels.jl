@@ -171,6 +171,15 @@ is identified (the loading signs and, for `d > 1`, the lower-triangular
 convention fix the parametrisation); compare fits on `loglik`, `beta` and
 `Sigma_phy`.
 
+Keywords: `d` is the latent rank (`1 <= d <= T`); `tree` is required; `start` is an
+optional packed start `[beta; pack_lambda(Lambda)]` of length `T + rr_theta_len(T, d)`
+(default: log mean counts and `init_theta_rr`); `g_tol` (finite, positive) and
+`iterations` are the L-BFGS gradient tolerance and iteration cap; `newton_maxiter`
+(default 100) and `newton_tol` (default 1e-10) control the inner Newton search for the
+field mode. A fit whose inner Newton search fails at some `theta` scores that `theta`
+as a very poor value rather than erroring. Observed species must all be tips of `tree`
+(`ArgumentError` otherwise); tree tips with no observation are allowed.
+
 This is the Poisson, log-link, no-covariate, no-unique-term v1: it is a separate
 function from the Gaussian [`fit_phylo_latent_gllvm`](@ref) (whose signature is
 unchanged). Optimisation uses L-BFGS with finite-difference gradients, because
