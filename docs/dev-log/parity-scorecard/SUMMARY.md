@@ -41,7 +41,7 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | 6 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
 | 7 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
 | 8 | `fam_delta_gamma_seed2` (hurdle Bernoulli x Gamma) | FAIL | se:se.b.t2 | 0.00086 | FAIL on main: SE of intercept 2 differs by 8.6e-4 relative; estimates and logLik agree. Cause: the two-part Ne |
-| 9 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | aliases |
+| 9 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | MATCH with draft #1673 (Shinichi, 7 Dec): VP/gr/phylo_rr/phylo_latent/phylo_indep/spde/spatial_indep alias exp |
 | 10 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | numeric (one missing 3-level predictor, Gaussian response, no latent): hab = cut(x1) on gauss_x, missing at 15 |
 
 ## KNOWN_GAP rows

@@ -194,3 +194,14 @@ Shinichi accepted every (rec) on card Q-N1 to Q-N4, Q-R1 and Q-E2 to Q-E4 (relay
 - Q-E3: GLLVModels.jl #1693 puts the tmbprofile_wrapper estimate on the scale of its bounds. ext_tmbprofile_wrapper compares only the bounds, so no row changes.
 
 No tolerance, skip or package default was changed.
+
+### 7 Dec night (gllvm-rows-1207n): Cursor pin rows rescored (Shinichi, 7 Dec)
+Shinichi ruled on Cursor drafts #1673, #1674, #1669, #1671 and #1679 (handed over by Cursor). This scorecard has no MATCH or PARTIAL status, so the rulings go into the row notes:
+- miss_VP_gr (#1673): MATCH. The spde marker is part of this row (#1673 exports VP, gr, phylo_rr, phylo_latent, phylo_indep, spde and spatial_indep).
+- miss_spatial (#1674): MATCH, for spatial_latent (Gaussian, d = 1, unique = false). spatial_indep, spatial_dep and spatial_scalar are still absent.
+- miss_gllvmTMB_wide (#1669): PARTIAL (weights deferred).
+- miss_miss_control (#1671, disp_group) and miss_fixed_effect_priors (#1679, AGHQ + priors): PARTIAL (deferred). miss_fixed_effect_priors keeps its own driver against #1677.
+- Main view: no status changes. The drafts are not on main, so all five rows stay MISSING_IN_JULIA there. scorecard-2026-12-07.csv was recomputed by compare.py from the same full Totoro outputs (no refits). Only these five notes changed. Counts are still PASS 191, FAIL 7, KNOWN_GAP 2.
+- Draft view: miss_VP_gr and miss_spatial count as PASS once #1673 and #1674 are installed. This is on the strength of Cursors R-fixture pins in those PRs Julia tests, not a driver in this scorecard. The draft view CSV was not regenerated.
+
+No tolerance, skip or package default was changed.
