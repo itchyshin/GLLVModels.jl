@@ -1,19 +1,19 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 72 (52.9% of all rows; 96.0% among the 75 PASS+FAIL rows). EXISTS_ONLY rows (8) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 242 rows; PASS = 191 (78.9% of all rows; 96.5% among the 198 PASS+FAIL rows). EXISTS_ONLY rows (7) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (2) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 72 |
+| PASS | 191 |
 | MISSING_IN_JULIA | 18 |
-| NOT_RUN | 16 |
-| MISSING_IN_R | 16 |
-| EXISTS_ONLY | 8 |
-| FAIL | 3 |
+| MISSING_IN_R | 10 |
+| FAIL | 7 |
+| EXISTS_ONLY | 7 |
+| NOT_RUN | 5 |
+| KNOWN_GAP | 2 |
 | ERROR_R | 1 |
-| KNOWN_GAP | 1 |
 | REFUSED_BOTH | 1 |
 
 ## Method
@@ -33,16 +33,16 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 
 | # | row | status | quantity | max_rel_diff | note |
 |---|---|---|---|---|---|
-| 1 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | no Julia equivalent found |
-| 2 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
-| 3 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
-| 4 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
-| 5 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
-| 6 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
-| 7 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | aliases |
-| 8 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | Julia Multinomial has no latent variables |
-| 9 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
-| 10 | `miss_confirmatory_lambda` (confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint) | MISSING_IN_JULIA |  |  | Julia has loading_profile confirmatory internals only |
+| 1 | `ext_rotate_loadings` (rotate_loadings (varimax, promax)) | FAIL | other:pro.L.2.1 | 0.0463 | numeric: Gaussian K=2 fit (gauss_k2); compares logLik and the rotated unit-level loadings for varimax and prom |
+| 2 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | numeric when draft #1658 is installed (JROW defined only if the function exists; on main MISSING_IN_JULIA): lo |
+| 3 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
+| 4 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
+| 5 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
+| 6 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
+| 7 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
+| 8 | `fam_delta_gamma_seed2` (hurdle Bernoulli x Gamma) | FAIL | se:se.b.t2 | 0.00086 | FAIL on main: SE of intercept 2 differs by 8.6e-4 relative; estimates and logLik agree. Cause: the two-part Ne |
+| 9 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | MATCH with draft #1673 (Shinichi, 7 Dec): VP/gr/phylo_rr/phylo_latent/phylo_indep/spde/spatial_indep alias exp |
+| 10 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | numeric (one missing 3-level predictor, Gaussian response, no latent): hab = cut(x1) on gauss_x, missing at 15 |
 
 ## KNOWN_GAP rows
 
@@ -51,6 +51,7 @@ Known, accepted gaps (Shinichi, 3 Dec 4:58 PM): not chased further, not red, not
 | row | quantity | max_rel_diff | reason |
 |---|---|---|---|
 | `fam_zi_nbinom2` | dispersion:d.phi.1 | 0.909 | phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree |
+| `fam_truncated_nbinom2_seed2` | dispersion:d.phi.3 | 0.98 | phi to infinity: NB2 dispersion d.phi.3 runs off to infinity in both fits (R 4.2e7, Julia 2.1e9), so it is not identified; logLik, intercepts, SEs and Sigma agree |
 
 ## How to re-run
 

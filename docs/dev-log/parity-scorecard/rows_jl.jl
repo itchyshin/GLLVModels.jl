@@ -47,6 +47,7 @@ function std_out(f, Y; N = nothing, se = true, xnames = String[], sigma = true, 
         end
     end
     o["conv"] = f.converged ? 1.0 : 0.0
+    try o["npar"] = Float64(dof(f)) catch e; o["#txt.npar_err"] = first(sprint(showerror, e), 100) end   # kept only for NPAR_ROWS
     o
 end
 function fitrow(id; fam, K = 1, N = nothing, disp = nothing, rule = "Laplace", kw = (;), se = true)
@@ -56,6 +57,8 @@ function fitrow(id; fam, K = 1, N = nothing, disp = nothing, rule = "Laplace", k
         f = Nm === nothing ? fit_gllvm(Y; family = fam, K = K, kw...) : fit_gllvm(Y; family = fam, K = K, N = Nm, kw...)
         o = std_out(f, Y; N = Nm, se = se)
         disp === nothing || merge!(o, disp(f))
+        try o["npar"] = Float64(dof(f)) catch e; o["#txt.npar_err"] = first(sprint(showerror, e), 100) end   # kept only for NPAR_ROWS
+        try Yf = all(isinteger, Y) ? Int.(Y) : Y; v = vec(Nm === nothing ? fitted(f, Yf) : fitted(f, Yf; N = Nm)); for i in 1:6; o["fv.$i"] = v[i]; end catch e; o["#txt.fv_err"] = first(sprint(showerror, e), 100) end   # kept only for FV_ROWS
         o[".rule"] = rule
         o
     end
@@ -126,7 +129,10 @@ JROW["fam_delta_beta"] = function (DATADIR)
 end
 JROW["fam_zi_poisson"] = function (DATADIR)
     W = rdata(DATADIR, "zip"); Y = Ymat(W); f = fit_zip_gllvm(Y; K = 1)
-    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"; o
+    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"
+    # ZIPFit confint names the count intercepts betac[j] (std_out matches beta[j] only): map them to se.b.t<j> (6 Dec PM, parity-ext2-1206)
+    for (k, v) in collect(o); m = match(r"^#se_raw\.betac\[(\d+)\]$", k); m === nothing || (o["se.b.t$(m.captures[1])"] = v); end
+    o
 end
 JROW["fam_zi_nbinom2"] = function (DATADIR)
     # R-twin route: per-trait phi, observed-curvature Laplace (matches gllvmTMB zi_nbinom2()); no SE on this route
@@ -213,14 +219,33 @@ function phy_jrow(id; unique = false, mode = :latent)
         else
             error("mode not implemented")
         end
-        o = gen_extract(f; level = :phy); o["d.sigma_eps"] = sqrt(f.residual_variance[1]); o[".rule"] = "exact"; o
+        o = gen_extract(f; level = :phy); o["d.sigma_eps"] = sqrt(f.residual_variance[1]); o[".rule"] = "exact"
+        try   # beta block first (6 Dec PM, parity-ext2-1206); unique-Psi fits refuse vcov (invalid_curvature): SE left uncompared
+            V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+        catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
+        o
     end
 end
 JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
 JROW["str_phylo_latent_unique"] = phy_jrow("phylo"; unique = true)
-# str_phylo_latent_poisson: deliberately no JROW. Julia has no exported multi-trait non-Gaussian phylo_latent fitter
-# (phylo_poisson_xlv.jl is an internal S1 proof; fit_phylo_glm is a per-species intercept, a different model),
-# so jl_driver raises NO_JULIA_ROW_DEFINED and compare.py classes the row MISSING_IN_JULIA, not ERROR_JULIA.
+# str_phylo_latent_poisson: Julia main has no exported multi-trait non-Gaussian phylo_latent fitter
+# (phylo_poisson_xlv.jl is an internal S1 proof; fit_phylo_glm is a per-species intercept, a different model).
+# Draft PR #1658 adds fit_phylo_latent_poisson_gllvm (Poisson, log link, d, tree, unique = FALSE). The JROW is
+# defined only when that function exists, so on main jl_driver still raises NO_JULIA_ROW_DEFINED and compare.py
+# keeps the row MISSING_IN_JULIA; with #1658 installed the row is scored (gllvm-build-1206, 6 Dec).
+if isdefined(GLLVModels, :fit_phylo_latent_poisson_gllvm)
+    JROW["str_phylo_latent_poisson"] = function (DATADIR)
+        W = rdata(DATADIR, "phylo_pois"); Y = Ymat(W)
+        sp = ["sp$(Int(u))" for u in W["unit"]]
+        nwk = strip(read(joinpath(DATADIR, "phylo.nwk"), String))
+        f = GLLVModels.fit_phylo_latent_poisson_gllvm(Y, sp; d = 1, tree = nwk)
+        o = Dict{String, Any}("ll" => f.loglik)
+        for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
+        smat!(o, f.Sigma_phy)
+        o["conv"] = f.converged ? 1.0 : 0.0
+        o[".rule"] = "Laplace"; o
+    end
+end
 JROW["str_kernel_latent"] = function (DATADIR)
     W = rdata(DATADIR, "animal"); Y = Ymat(W); n = size(Y, 2)
     A = readlines(joinpath(DATADIR, "animal_A.csv"))[2:end]; K = permutedims(reduce(hcat, [parse.(Float64, split(l, ',')) for l in A]))
@@ -236,9 +261,22 @@ JROW["str_twolevel_gaussian"] = function (DATADIR)
     smat!(o, f.Σ_B, "SB"); smat!(o, f.Σ_W, "SW")
     o[".rule"] = "exact"; o
 end
-JROW["str_dep_unit_gaussian"] = function (DATADIR)
-    error("not attempted: no single Julia entry point with R's dep(0+trait|unit) + observation-level sigma_eps on replicated data identified")
+# unit-tier rows: R dep/indep/latent(unique) on unitf + shared observation-level sigma_eps
+# == Julia explicit-grouping Gaussian fit (one GroupingTerm on :unit, one shared residual SD).
+function unit_grouped_j(DATADIR, term)
+    W = rdata(DATADIR, "gauss_rep"); Y = Ymat(W); ind = Int.(W["unit"])
+    f = fit_gllvm(Y; family = Normal(), grouping = [term], unit = ind)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0)
+    for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
+    smat!(o, f.term_covariances[1], "SB"); o["d.sigma_eps"] = f.sigma_eps
+    try   # beta block first (6 Dec PM, parity-ext2-1206); unique-Psi fits refuse vcov (invalid_curvature): SE left uncompared
+        V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+    catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
+    o[".rule"] = "exact"; o
 end
+JROW["str_dep_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :dep))
+JROW["str_indep_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :indep))
+JROW["str_latent_unique_unit_gaussian"] = DATADIR -> unit_grouped_j(DATADIR, GroupingTerm(:unit; mode = :latent, rank = 1, unique = true))
 
 ## ---- feature rows ---------------------------------------------------------------------------------
 function base_j(DATADIR; id = "pois", K = 1)
@@ -253,7 +291,9 @@ JROW["ext_vcov"] = function (DATADIR)
     for i in 1:5; o["V.$i.$i"] = V[i, i]; end; o["V.1.2"] = V[1, 2]; o
 end
 JROW["ext_standard_errors"] = function (DATADIR)
-    f, Y = base_j(DATADIR); t = confint(f, Float64.(Y)); Dict{String, Any}("x.n_rows" => length(t.term), "n.fixed" => count(s -> startswith(s, "beta["), t.term))
+    f, Y = base_j(DATADIR); t = confint(f, Float64.(Y)); o = Dict{String, Any}("x.n_rows" => length(t.term), "n.fixed" => count(s -> startswith(s, "beta["), t.term))
+    for (tm, s) in zip(t.term, t.se); m = match(r"^beta\[(\d+)\]$", tm); m === nothing || (o["se.b.t$(m.captures[1])"] = s); end   # 6 Dec PM
+    o
 end
 JROW["ext_fitted"] = function (DATADIR)
     f, Y = base_j(DATADIR); v = vec(fitted(f, Y)); o = Dict{String, Any}("n.cells" => length(v)); for i in 1:10; o["f.$i"] = v[i]; end; o
@@ -294,7 +334,8 @@ JROW["ext_extract_ordination_getLV"] = function (DATADIR)
 end
 JROW["ext_anova_lrt"] = function (DATADIR)
     f1, Y = base_j(DATADIR; K = 1); f2, _ = base_j(DATADIR; K = 2); a = gllvm_anova(f1, f2)
-    Dict{String, Any}("n.rows" => 2, "ll1" => loglikelihood(f1), "ll2" => loglikelihood(f2))
+    Dict{String, Any}("n.rows" => 2, "ll1" => loglikelihood(f1), "ll2" => loglikelihood(f2), "npar.1" => a.npar[1], "npar.2" => a.npar[2],
+        "dev.1" => a.deviance[1], "dev.2" => a.deviance[2], "df.2" => a.df[2], "lrt" => a.LRT[2], "lrt.p" => a.pvalue[2])
 end
 
 ## ---- behaviour rows (Gaussian base) -----------------------------------------------------------------
@@ -365,7 +406,10 @@ JROW["cov_poisson_offset"] = function (DATADIR)
     W = rdata(DATADIR, "pois_x"); Y = Ymat(W); p, n = size(Y)
     O = [0.3 * W["x1"][i] for j in 1:p, i in 1:n]
     f = fit_gllvm(Y; family = Poisson(), K = 1, offset = O)
-    o = std_out(f, Y; se = false); o[".rule"] = "Laplace"; o
+    o = std_out(f, Y; se = false); o[".rule"] = "Laplace"
+    t = confint(f, Y; offset = O)   # Wald SEs with the same offset (6 Dec PM, parity-ext2-1206)
+    for (tm, s) in zip(t.term, t.se); m = match(r"^beta\[(\d+)\]$", tm); m === nothing || (o["se.b.t$(m.captures[1])"] = s); end
+    o
 end
 function kern_phy(DATADIR, fn)
     W = rdata(DATADIR, "phylo"); Y = Ymat(W); m = size(Y, 2)
@@ -379,6 +423,15 @@ JROW["str_repeatability_twolevel"] = function (DATADIR)
     f = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)
     r = repeatability(f); v = r isa NamedTuple ? first(values(r)) : r
     o = Dict{String, Any}("ll" => f.loglik, ".rule" => "exact"); for (i, x) in enumerate(vec(v)); o["rep.$i"] = x; end; o
+end
+
+JROW["ext_extract_repeatability"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss_rep"); Y = Ymat(W); ind = Int.(W["unit"])
+    f = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)
+    o = Dict{String, Any}("ll" => f.loglik, ".rule" => "exact")
+    for (i, x) in enumerate(vec(extract_repeatability(f))); o["rep.$i"] = x; end
+    for (i, x) in enumerate(vec(extract_ICC_site(f))); o["icc.$i"] = x; end
+    o
 end
 
 JROW["cov_gaussian_weights"] = function (DATADIR)
@@ -416,6 +469,7 @@ JROW["ext_extract_residual_cov_cor"] = function (DATADIR)
     o = Dict{String, Any}(".rule" => "exact")
     smat!(o, extract_residual_cov(f), "S")
     smat!(o, extract_residual_cor(f), "R")
+    smat!(o, getResidualCov(f), "gS"); smat!(o, getResidualCor(f), "gR")   # gllvm-style aliases (6 Dec PM)
     o
 end
 JROW["ext_extract_proportions"] = function (DATADIR)
@@ -556,5 +610,532 @@ JROW["ext_profile_cross_rho"] = function (DATADIR)
     pr = profile_cross_rho(m.AH, m.AP, m.W, refit; rho_grid = [-0.6, -0.3, 0.0, 0.3, 0.6])
     o = Dict{String, Any}("best_rho" => pr.best_rho, ".rule" => "exact")
     for k in eachindex(pr.table.rho); o["pll.$k"] = pr.table.logLik[k]; o["pdd.$k"] = pr.table.delta_deviance[k]; end
+    ci = profile_cross_rho_ci(pr.table.rho, pr.table.delta_deviance); o["ci.est"] = ci.estimate; o["ci.lo"] = ci.lower; o["ci.hi"] = ci.upper
     o
+end
+
+## numeric drivers (4 Dec, gllvm-mij-1204 lane A)
+JROW["ext_flag_unreliable_loadings"] = function (DATADIR)
+    f, Y = conf_fit_j(DATADIR); r = flag_unreliable_loadings(f, Y; null_region = (-0.5, 0.5))
+    s = r[1].estimate < 0 ? -1.0 : 1.0
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for (k, x) in enumerate(r)
+        o["fl.est.$k"] = s * x.estimate; o["fl.se.$k"] = x.se
+        o["fl.lo.$k"] = s > 0 ? x.lower : -x.upper; o["fl.hi.$k"] = s > 0 ? x.upper : -x.lower
+        o["fl.unrel.$k"] = ismissing(x.unreliable) ? -1.0 : (x.unreliable ? 1.0 : 0.0)   # -1 = NA (pinned entry)
+    end
+    o
+end
+JROW["ext_extract_Omega"] = function (DATADIR)   # single unit tier: Julia extract_Omega has no method for the phylo_latent fit type (PrecisionMultivariateFit)
+    f, _ = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact"); smat!(o, extract_Omega(f), "Om"); o
+end
+## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
+function cross_fit_j(DATADIR)
+    m = cross_mats_j(DATADIR); W = rdata(DATADIR, "cross"); Y = Ymat(W); n = size(Y, 2)
+    K = make_cross_kernel(m.AH, m.AP, m.W; rho = 0.5)
+    fit_kernel_latent_gllvm(Y, Matrix(K) + 1e-8I, collect(1:n), 1; name = :g)
+end
+JROW["ext_extract_Gamma"] = function (DATADIR)
+    f = cross_fit_j(DATADIR); G = extract_Gamma(f; level = :g, row_traits = [1, 2], col_traits = [3, 4])
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for i in 1:2, j in 1:2; o["G.$i.$j"] = G[i, j]; end   # Lambda Lambda' block: rotation- and sign-invariant
+    o
+end
+JROW["ext_extract_coevolution_modules"] = function (DATADIR)
+    f = cross_fit_j(DATADIR); M = extract_coevolution_modules(f; level = :g, row_traits = [1, 2], col_traits = [3, 4], n_modules = 1)
+    s = M.row_axes.loading[1] < 0 ? -1.0 : 1.0   # the (U, V) axis pair is sign-ambiguous: orient so the first row loading is positive
+    o = Dict{String, Any}("sv.1" => M.modules.singular_value[1], "share.1" => M.modules.squared_share[1], ".rule" => "exact")
+    for k in 1:2; o["row.$k"] = s * M.row_axes.loading[k]; o["col.$k"] = s * M.col_axes.loading[k]; end
+    for i in 1:2, j in 1:2; o["R.$i.$j"] = s * 0 + M.R[i, j]; end
+    o
+end
+## numeric drivers (4 Dec, lane C)
+JROW["ext_predict_missing_imputed"] = function (DATADIR)
+    W = rdata(DATADIR, "mi"); Y = Ymat(W); x = W["x"]   # NaN = missing x
+    r = fit_gaussian_mi_fiml(Y, x; K = 1)
+    im = imputed(r, x)
+    o = Dict{String, Any}("ll" => r.logLik, "bx" => r.b_x, "mux" => r.μ_x, "sdx" => r.σ_x, "sigeps" => r.σ_eps, ".rule" => "exact")
+    for (j, v) in enumerate(r.a); o["b.t$j"] = v; end
+    for (k, v) in enumerate(im.estimate); o["xhat.$k"] = v; end
+    o
+end
+JROW["ext_temporal"] = function (DATADIR)
+    W = rdata(DATADIR, "temporal"); n = length(W["series"]); tn = ["t1", "t2", "t3"]
+    tbl = (series = repeat(string.(Int.(W["series"])), 3), occasion = repeat(W["occasion"], 3), trait = repeat(tn, inner = n),
+           value = vcat(W["y1"], W["y2"], W["y3"]))
+    o = Dict{String, Any}(".rule" => "exact")
+    for (m, term) in (("indep", temporal_indep(:(0 + trait | series), :occasion)),
+                      ("latent", temporal_latent(:(0 + trait | series), :occasion; d = 1, unique = true)))
+        pre = m[1:3]
+        f = fit_temporal_gllvm(tbl; formula = @formula(value ~ 0 + trait), temporal = term)
+        ex = extract_temporal(f)
+        o["$pre.ll"] = f.loglik
+        for (i, v) in enumerate(f.beta); o["$pre.b.t$i"] = v; end
+        o["$pre.phi"] = ex.time.value
+        S = m == "indep" ? Matrix(Diagonal(ex.variance.value)) : ex.loadings * ex.loadings' + Diagonal(ex.variance.value)
+        for i in 1:3, j in i:3; o["$pre.S.$i.$j"] = S[i, j]; end
+        o["$pre.sigeps"] = f.sigma_eps
+        m == "latent" && (o["ll"] = f.loglik)
+    end
+    o
+end
+JROW["ext_isdm"] = function (DATADIR)
+    W = rdata(DATADIR, "isdm"); tn = ["sp1", "sp2", "sp3", "sp4"]; sn = ["gbif", "lit", "survey"]
+    dat = (cell_id = ["c$(Int(c))" for c in W["cell"]], trait = tn[Int.(W["trait"])], isdm_source = sn[Int.(W["src"])],
+           srclit = Float64.(W["src"] .== 2), srcsurvey = Float64.(W["src"] .== 3),
+           env = W["env"], log_support = log.(W["support"]), value = W["value"])
+    fam = isdm_sources(gbif = Poisson(), lit = Poisson(), survey = (Binomial(), CLogLogLink()))
+    f = fit_isdm_gllvm(:(value ~ 0 + trait + trait & env + trait & srclit + trait & srcsurvey + offset(log_support) + latent(0 + trait | cell_id, d = 1, unique = false)),
+                       dat; family = fam, trait = :trait, unit = :cell_id)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0, "nfix" => Float64(length(f.b_fix)), ".rule" => "Laplace")
+    for (n, v) in zip(f.b_names, f.b_fix); o["b." * replace(n, r"[^A-Za-z0-9]+" => "_")] = v; end
+    S = f.Λ * f.Λ'
+    for i in 1:4, j in i:4; o["S.$i.$j"] = S[i, j]; end
+    o
+end
+## numeric driver (5 Dec, gllvm-red-1205d): native counterpart of R gllvm_julia_fit(Y, family = "poisson", num.lv = 1) (the R-to-Julia bridge)
+JROW["ext_gllvm_julia_bridge"] = function (DATADIR)
+    Y = Ymat(rdata(DATADIR, "pois"))
+    f = fit_gllvm(Y; family = Poisson(), K = 1)
+    o = std_out(f, Y; se = false); o[".rule"] = "Laplace"; o
+end
+
+## numeric drivers (6 Dec, gllvm-day-1206): Julia-only fitters whose R twin already exists in gllvmTMB c6a2bce (see rows_r.R).
+Skeys!(o, S; pre = "S") = (for i in 1:size(S, 1), j in i:size(S, 2); o["$pre.$i.$j"] = S[i, j]; end; o)
+JROW["jonly_va"] = function (DATADIR)
+    Y = round.(Int, Ymat(rdata(DATADIR, "pois")))
+    f = fit_poisson_gllvm_va(Y; K = 1)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0, ".rule" => "VA-ELBO")
+    Skeys!(o, f.Λ * f.Λ')
+end
+JROW["jonly_fourthcorner"] = function (DATADIR)
+    W = rdata(DATADIR, "pois_x"); Y = round.(Int, Ymat(W))
+    Xenv = hcat(W["x1"], W["x2"]); TR = reshape([-1.0, -0.5, 0.0, 0.5, 1.0], 5, 1)
+    g = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = Xenv, TR = TR, K = 1)
+    C = vec(g.C)
+    o = Dict{String, Any}("ll" => g.loglik, "g.x1_tr1" => C[1], "g.x2_tr1" => C[2], "conv" => g.converged ? 1.0 : 0.0, ".rule" => "Laplace")
+    for (j, v) in enumerate(vec(g.β)); o["b.t$j"] = v; end
+    Skeys!(o, g.Λ * g.Λ')
+end
+JROW["jonly_rrr_constrained"] = function (DATADIR)
+    W = rdata(DATADIR, "pois_x"); Y = round.(Int, Ymat(W)); X = reshape(W["x1"], :, 1)
+    c = fit_constrained_gllvm(Y; family = Poisson(), X = X, K = 1)
+    o = Dict{String, Any}("ll" => c.loglik, ".rule" => "Laplace")
+    for (j, v) in enumerate(vec(c.Λ * c.B')); o["g.lvx1.t$j"] = v; end
+    Skeys!(o, c.Λ * c.Λ')
+    r = fit_rrr_gllvm(Y; family = Poisson(), X = X, K = 1)
+    o["m.rrr_ll"] = r.loglik
+    for (j, v) in enumerate(vec(r.β)); o["m.rrr_b.t$j"] = v; end
+    for (j, v) in enumerate(vec(r.Λ * r.B')); o["m.rrr_slope.t$j"] = v; end
+    o["conv"] = (c.converged && r.converged) ? 1.0 : 0.0
+    o
+end
+JROW["jonly_em_fa_ppca"] = function (DATADIR)
+    Y = Ymat(rdata(DATADIR, "gauss")); Yc = Y .- sum(Y; dims = 2) ./ size(Y, 2); p, n = size(Yc)
+    mvn_ll(S) = (C = cholesky(Symmetric(S)); -0.5 * (n * p * log(2π) + n * logdet(C) + sum(abs2, C.L \ Yc)))
+    Λ, ψ, _, _, conv = em_fa(Yc, 1; tol = 1e-10, max_iter = 20000)
+    o = Dict{String, Any}("ll" => mvn_ll(Λ * Λ' + Diagonal(ψ)), ".rule" => "exact", "conv" => conv ? 1.0 : 0.0)
+    Skeys!(o, Λ * Λ'); for (j, v) in enumerate(ψ); o["d.psi.$j"] = v; end
+    Λp, σ = ppca_init(Yc, 1)
+    o["m.ppca_ll"] = mvn_ll(Λp * Λp' + σ^2 * I); Skeys!(o, Λp * Λp'; pre = "m.ppca_S"); o["d.ppca_sigma"] = σ
+    o
+end
+
+## numeric drivers (6 Dec, gllvm-day-1206, second set): pervar Gaussian and unpenalised 9-node AGHQ.
+JROW["jonly_pervar_gaussian"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss"); Y = Ymat(W)
+    f = fit_gaussian_pervar_gllvm(Y; K = 1)
+    o = std_out(f, Y; se = false)     # se=false: standard_errors(f, Y) is GllvmFit-only (R side SEs are not matched here)
+    merge!(o, vecd("phi2", f.φ²))
+    o[".rule"] = "exact"
+    o
+end
+JROW["jonly_aghq"] = fitrow("pois"; fam = Poisson(), K = 1, rule = "AGHQ9", kw = (; aghq = 9))
+
+# ---- miss rows with a Julia twin on a draft GLLVModels.jl PR (gllvm-build-1206, 6 Dec) ----
+# Defined only when the Julia function exists: on main jl_driver raises NO_JULIA_ROW_DEFINED -> MISSING_IN_JULIA.
+# miss_fixed_effect_priors: draft #1677; miss_screen: draft #1678.
+if isdefined(GLLVModels, :fixed_effect_priors)
+    JROW["miss_fixed_effect_priors"] = function (DATADIR)
+        W = rdata(DATADIR, "bin_x"); Y = Ymat(W); p, n = size(Y); tn = ["t$j" for j in 1:p]
+        X = zeros(p, n, 1); for j in 1:p, i in 1:n; X[j, i, 1] = W["x1"][i]; end
+        pri = fixed_effect_priors("logit"; intercepts = tn .* "::(Intercept)", slopes = ["x1"],
+            standardized = true, intercept_scale = 2, slope_scale = 0.5, additional_variance = 0.7)
+        f = fit_gllvm_cov(Y; family = Binomial(), X = X, K = 1, priors = pri,
+            coefficient_names = ["x1"], response_names = tn)
+        md = f.prior_metadata
+        o = Dict{String, Any}("ll" => md.penalized_loglik)    # penalised (MAP) log-likelihood
+        for j in 1:p; o["b.t$j"] = f.β[j]; end
+        o["g.x1"] = only(f.γ)
+        o["d.prior_nll"] = md.fixed_effect_penalty; o["d.sd_intercept"] = pri.sd[1]; o["d.sd_slope"] = pri.sd[end]
+        o["conv"] = f.converged ? 1.0 : 0.0
+        o[".rule"] = "Laplace"; o
+    end
+end
+if isdefined(GLLVModels, :screen_gllvm)
+    JROW["miss_screen"] = function (DATADIR)
+        W = rdata(DATADIR, "bin_logit"); Y0 = Ymat(W); n = size(Y0, 2)       # p x n, 0/1
+        Y = Matrix{Union{Missing,Float64}}(vcat(Y0, Y0[1:1, :], 1 .- Y0[2:2, :], reshape(Float64.((1:n) .<= 3), 1, :)))
+        p = size(Y, 1)                                                       # y7 = y1, y8 = 1 - y2, y9 rare
+        for j in 1:p, i in 1:n
+            (i * 7 + j * 13) % 23 == 0 && (Y[j, i] = missing)
+        end
+        s = screen_gllvm(Y; family = Binomial(), trait_names = ["y$j" for j in 1:p])
+        tr = screen_table(s, :traits); pr = screen_table(s, :pairs)
+        sev = Dict("none" => 0, "imbalance" => 1, "extreme_imbalance" => 2, "moderate" => 3, "strong" => 4, "constant" => 5,
+                   "invalid" => 6, "association" => 7, "strong_association" => 8, "duplicate" => 9, "complement" => 10, "no_overlap" => 11)
+        o = Dict{String,Any}()
+        put(k, v) = (!ismissing(v) && isfinite(v)) && (o[k] = Float64(v))
+        for j in 1:p
+            r = tr[j]
+            put("q.prev.t$j", r.prevalence); put("q.nsucc.t$j", r.n_success)
+            put("q.minority.t$j", r.minority_count); put("q.nobs.t$j", r.n_obs)
+            put("q.sev.t$j", sev[r.severity])
+        end
+        for r in pr
+            i = parse(Int, r.trait_i[2:end]); j = parse(Int, r.trait_j[2:end]); k = "$i.$j"
+            put("q.phi.$k", r.phi); put("q.disc.$k", r.discordant_n)
+            put("q.ham.$k", r.hamming_rate); put("q.npair.$k", r.n_pair)
+            put("q.psev.$k", sev[r.severity])
+        end
+        o[".rule"] = "exact"
+        o
+    end
+end
+# miss_plot_Sigma: draft #1680 (plot data, no plotting dependency; ordiplot precedent)
+if isdefined(GLLVModels, :plot_Sigma_heatmap)
+    # miss_plot_Sigma (Julia side); same keys as the R row.
+    JROW["miss_plot_Sigma"] = function (DATADIR)
+        W = rdata(DATADIR, "gauss_k2"); Y = Ymat(W)
+        f = fit_gllvm(Y; family = Normal(), K = 2)
+        tn = ["t$k" for k in 1:size(Y, 1)]
+        trn(s) = parse(Int, s[2:end])
+        tab = plot_Sigma_table(f; trait_names = tn).data
+        hm = plot_Sigma_heatmap(f; trait_names = tn).data
+        cr = plot_correlations(f; tier = :unit, trait_names = tn).data
+        o = Dict{String, Any}()
+        for (k, r) in enumerate(tab)
+            o["q.tab.$k"] = r.estimate
+            o["q.tabpair.$k"] = 10 * trn(r.trait_i) + trn(r.trait_j)
+        end
+        for r in hm
+            o["q.hm.$(trn(r.trait_i)).$(trn(r.trait_j))"] = r.estimate
+        end
+        for (k, r) in enumerate(cr)
+            o["q.cor.$k"] = r.correlation
+        end
+        o[".rule"] = "plot data"
+        o
+    end
+end
+# miss_categorical: draft #1681
+if isdefined(GLLVModels, :fit_mi_discrete_gllvm)
+    # miss_categorical: same data as the R driver (gauss_x; hab = cut(x1, (-0.5, 0.5)) -> a/b/c; missing at unit % 10 == 5).
+    function mi_discrete_row(DATADIR, predictor)
+        W = rdata(DATADIR, "gauss_x"); Y = Ymat(W); p, n = size(Y)
+        x1 = W["x1"]; x2 = W["x2"]; units = Int.(W["unit"])
+        lab(v) = v < -0.5 ? "a" : v < 0.5 ? "b" : "c"
+        x = Union{Missing,String}[u % 10 == 5 ? missing : lab(v) for (u, v) in zip(units, x1)]
+        Z = reshape(x2, :, 1)
+        Xx = predictor === :categorical ? hcat(ones(n), x2) : reshape(x2, :, 1)
+        f = fit_mi_discrete_gllvm(Y, x, Z, Xx; predictor = predictor, levels = ["a", "b", "c"])
+        o = Dict{String, Any}("ll" => f.loglik)
+        for j in 1:p; o["b.t$j"] = f.intercepts[j]; o["g.t$j"] = f.slopes[j, 1]; end
+        o["g.habb"] = f.gamma[1]; o["g.habc"] = f.gamma[2]; o["d.sigma_eps"] = f.sigma
+        if predictor === :categorical
+            for (k, l) in enumerate(["b", "c"]), j in 1:2; o["d.beta_x.$l.$j"] = f.beta_x[j, k]; end
+        else
+            o["d.cutpoint.1"] = f.cutpoints[1]; o["d.cutpoint.2"] = f.cutpoints[2]; o["d.beta_x.1"] = f.beta_x[1]
+        end
+        o["conv"] = f.converged ? 1.0 : 0.0; o[".rule"] = "exact"; o
+    end
+    function mi_ord_rename(k)
+        k == "ll" && return "m.ord_ll"
+        occursin(r"^[bgd]\.", k) && return replace(k, r"^([bgd])\." => s"\1.ord_")
+        return nothing
+    end
+    JROW["miss_categorical"] = function (DATADIR)
+        o = mi_discrete_row(DATADIR, :categorical); q = mi_discrete_row(DATADIR, :cumulative_logit)
+        for (k, v) in q; nk = mi_ord_rename(k); nk === nothing || (o[nk] = v); end
+        o["conv"] = min(o["conv"], q["conv"]); o
+    end
+end
+
+## ---- prior-table MAP routes on main (6 Dec, parity-ext-1206): fit_gllvm(Y; priors = table) ------------------
+JROW["ext_prior_table_probit"] = function (DATADIR)
+    W = rdata(DATADIR, "bin_probit"); Y = Ymat(W); p = size(Y, 1); tn = ["t$j" for j in 1:p]
+    pt = (prior = ["normal(0, 2)", "student_t(0, 1.5, 4)"], class = ["fixef", "fixef"],
+          coef = ["t1::(Intercept)", "t3::(Intercept)"], dpar = ["mu", "mu"], scale = ["link", "link"])
+    f = fit_gllvm(Y; family = Binomial(), K = 1, link = ProbitLink(), priors = pt, response_names = tn)
+    o = Dict{String, Any}("ll" => f.convergence.objective)   # objective = penalised (MAP) log-likelihood
+    for j in 1:p; o["b.t$j"] = f.β[j]; end
+    S = f.Λ * f.Λ'; for i in 1:p, j in i:p; o["S.$i.$j"] = S[i, j]; end
+    o["d.prior_nll"] = -f.convergence.log_prior
+    o["conv"] = f.converged ? 1.0 : 0.0
+    o[".rule"] = "Laplace"; o
+end
+JROW["ext_prior_table_gaussian"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss"); Y = Ymat(W); p = size(Y, 1); tn = ["t$j" for j in 1:p]
+    pt = (prior = ["normal(0, 2)", "gamma(0.8, 2)"], class = ["fixef", "residual_sd"],
+          coef = ["t1::(Intercept)", "(Intercept)"], dpar = ["mu", "sigma"], scale = ["link", "natural_sd"])
+    f = fit_gllvm(Y; family = Normal(), K = 0, priors = pt, response_names = tn)
+    o = Dict{String, Any}("ll" => f.convergence.objective)   # objective = penalised (MAP) log-likelihood
+    for (j, v) in enumerate(betaof(f)); o["b.t$j"] = v; end
+    o["d.sigma_eps"] = f.pars.σ_eps
+    o["d.prior_nll"] = -f.convergence.log_prior
+    o["conv"] = f.converged ? 1.0 : 0.0
+    o[".rule"] = "exact"; o
+end
+
+## ---- parity-ext2-1206 (6 Dec PM): boundary LRT, compare_loadings, rotate_loadings, temporal methods ------------
+JROW["ext_boundary_lrt"] = function (DATADIR)
+    o = Dict{String, Any}()
+    for q in 1:3, s in (0.5, 2.0, 5.0, 11.0); o["p.q$q.$(s == round(s) ? Int(s) : s)"] = chibar2_pvalue(s, q); end
+    f1, _ = base_j(DATADIR; K = 1); f2, _ = base_j(DATADIR; K = 2)
+    v = variance_lrt(loglikelihood(f2), loglikelihood(f1); n_boundary = 2)
+    o["lrt"] = v.LRT; o["lrt.p"] = v.pvalue; o[".rule"] = "Laplace"; o
+end
+JROW["ext_compare_loadings"] = function (DATADIR)
+    A = reshape([0.9, 0.7, 0.2, -0.3, 0.5, 0.1, 0.4, 0.8, 0.6, -0.2], 5, 2)
+    th = 0.6; Rt = [cos(th) -sin(th); sin(th) cos(th)]
+    B = A * Rt + reshape([0.05, -0.02, 0.03, 0, 0.01, -0.04, 0.02, 0, 0.03, -0.01], 5, 2)
+    cl = compare_loadings(A, B); o = Dict{String, Any}("fro" => cl.frobenius)
+    for k in 1:2; o["cor.$k"] = cl.cor_per_factor[k]; end
+    for i in 1:2, j in 1:2; o["R.$i.$j"] = cl.R[i, j]; end
+    for i in 1:5, k in 1:2; o["Ar.$i.$k"] = cl.Lambda_a_rot[i, k]; end
+    o[".rule"] = "exact"; o
+end
+JROW["ext_rotate_loadings"] = function (DATADIR)
+    W = rdata(DATADIR, "gauss_k2"); Y = Ymat(W)
+    f = fit_gllvm(Y; family = Normal(), K = 2)
+    o = Dict{String, Any}("ll" => llof(f))
+    for m in (:varimax, :promax)
+        L = rotate_loadings(f, Y; method = m).Lambda
+        for i in 1:size(L, 1), k in 1:2; o["$(string(m)[1:3]).L.$i.$k"] = L[i, k]; end
+    end
+    o[".rule"] = "exact"; o
+end
+JROW["ext_temporal_methods"] = function (DATADIR)
+    W = rdata(DATADIR, "temporal"); n = length(W["series"]); tn = ["t1", "t2", "t3"]
+    tbl = (series = repeat(string.(Int.(W["series"])), 3), occasion = repeat(W["occasion"], 3), trait = repeat(tn, inner = n),
+           value = vcat(W["y1"], W["y2"], W["y3"]))
+    ft(term) = fit_temporal_gllvm(tbl; formula = @formula(value ~ 0 + trait), temporal = term)
+    fi = ft(temporal_indep(:(0 + trait | series), :occasion))
+    fl = ft(temporal_latent(:(0 + trait | series), :occasion; d = 1, unique = true))
+    fd = ft(temporal_dep(:(0 + trait | series), :occasion))
+    o = Dict{String, Any}("ll" => fd.loglik, ".rule" => "exact")
+    ex = extract_temporal(fd); o["dep.phi"] = ex.time.value; S = ex.loadings * ex.loadings'
+    for i in 1:3, j in i:3; o["dep.S.$i.$j"] = S[i, j]; end
+    nd = (trait = repeat(tn, 4), occasion = repeat([13.0, 13, 13, 14, 14, 14], 2), series = repeat(["1", "2"], inner = 6))
+    fc = forecast_temporal(fi, nd; se_fit = true)
+    for k in eachindex(fc.est); o["fc.est.$k"] = fc.est[k]; o["fc.se.$k"] = fc.se_fit[k]; end
+    pt = profile_temporal(fi); o["pr.est"] = pt.estimate; o["pr.lo"] = pt.lower; o["pr.hi"] = pt.upper
+    ct = compare_temporal(indep = fi, latent = fl)
+    for k in 1:2; o["cmp.ll.$k"] = ct.logLik[k]; o["cmp.df.$k"] = ct.df[k]; o["cmp.aic.$k"] = ct.AIC[k]; end
+    eo = extract_ordination(fl); for i in 1:3; o["ord.L.$i"] = eo.loadings[i, 1]; end; for i in 1:10; o["ord.z.$i"] = eo.scores[i, 1]; end
+    o
+end
+
+JROW["ext_tmbprofile_wrapper"] = function (DATADIR)
+    f, Y = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    for k in 1:2
+        tp = tmbprofile_wrapper(f, "beta[$k]"; y = Y); o["b$k.est"] = tp.estimate; o["b$k.lo"] = tp.lower; o["b$k.hi"] = tp.upper
+    end
+    ts = tmbprofile_wrapper(f, "sigma_eps"; y = Y); o["sig.lo"] = ts.lower; o["sig.hi"] = ts.upper
+    o
+end
+
+## ---- second fixtures (night-gllvm-1206n, 6 Dec): see rows_r.R. Same Julia call as the base row on a second dataset; the
+## missing-cell rows pass mask = observed cells (masked cells filled with a valid placeholder that the likelihood never reads)
+## and take SEs from confint(...; mask).
+JROW["fam_poisson_log_s2"] = fitrow("pois_s2"; fam = Poisson(), K = 1)
+JROW["fam_binomial_logit_s2"] = fitrow("bin_logit_s2"; fam = Binomial(), K = 1, kw = (; link = LogitLink()))
+JROW["fam_nbinom2_s2"] = fitrow("nb2_s2"; fam = NegativeBinomial(), K = 1, kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
+JROW["fam_gamma_log_s2"] = fitrow("gamma_s2"; fam = Gamma(), K = 1, kw = (; disp_group = :species), disp = f -> vecd("phi", f.α))
+JROW["fam_beta_logit_s2"] = fitrow("beta_s2"; fam = GLLVModels.Beta(), K = 1, disp = f -> vecd("phi", f.φ))
+JROW["fam_gaussian_k2_s2"] = fitrow("gauss_k2_s2"; fam = Normal(), K = 2, rule = "exact", disp = f -> Dict{String, Any}("d.sigma_eps" => f.pars.σ_eps))
+JROW["fam_ordinal_probit_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "ord_probit_s2"); Y = ints(Ymat(W))
+    f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = ProbitLink())
+    o = std_out(f, Y; se = true); o["#txt.tau"] = string(f.τ); merge!(o, vecd("cut", vec(permutedims(f.τ[:, 2:end])))); o[".rule"] = "Laplace"; o
+end
+function narow(id; fam, fill = 0.0, kw = (;), disp = nothing, int = false)
+    function (DATADIR)
+        W = rdata(DATADIR, id); Y = Ymat(W); mask = .!isnan.(Y); Y0 = ifelse.(mask, Y, fill)
+        Yf = int ? Int.(Y0) : Y0
+        f = fit_gllvm(Yf; family = fam, K = 1, mask = mask, kw...)
+        o = std_out(f, Yf; se = false)
+        try
+            tab = confint(f, Yf; mask = mask)
+            for (t, s) in zip(tab.term, tab.se)
+                m = match(r"^beta\[(\d+)\]$", t); m !== nothing && (o["se.b.t$(m.captures[1])"] = s)
+                o["#se_raw.$t"] = s
+            end
+        catch e
+            o[".note"] = "SE_FAILED: " * first(sprint(showerror, e), 150)
+        end
+        disp === nothing || merge!(o, disp(f))
+        o["#txt.n_masked"] = string(count(!, mask)); o[".rule"] = "Laplace"; o
+    end
+end
+JROW["fam_poisson_missing_cells"] = narow("pois_na"; fam = Poisson(), int = true)
+JROW["fam_binomial_missing_cells"] = narow("bin_na"; fam = Binomial(), int = true, kw = (; link = LogitLink()))
+JROW["fam_nbinom2_missing_cells"] = narow("nb2_na"; fam = NegativeBinomial(), int = true, kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
+JROW["fam_gamma_missing_cells"] = narow("gamma_na"; fam = Gamma(), fill = 1.0, kw = (; disp_group = :species), disp = f -> vecd("phi", f.α))
+
+## ---- second fixtures, batch B (night-gllvm-1206n, 6 Dec): see rows_r.R.
+JROW["fam_nbinom1_s2"] = fitrow("nb1_s2"; fam = NB1(), K = 1, disp = f -> vecd("phi", f.φ))
+JROW["fam_tweedie_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "tweedie_s2"); Y = Ymat(W)
+    f = fit_tweedie_gllvm_grouped(Y; K = 1, power = 1.5)   # power pinned as in fam_tweedie
+    o = std_out(f, Y; se = true); merge!(o, vecd("phi", f.φ)); o[".rule"] = "Laplace"; o
+end
+JROW["fam_lognormal_s2"] = fitrow("lognormal_s2"; fam = GLLVModels.Lognormal(), K = 1, disp = f -> Dict{String, Any}("d.sigma" => f.σ))
+JROW["fam_truncated_poisson_s2"] = fitrow("trpois_s2"; fam = TruncatedPoisson(), K = 1)
+JROW["fam_betabinomial_s2"] = fitrow("betabin_s2"; fam = BetaBinom(), K = 1, N = (W, Y) -> fill(10, size(Y)...), disp = f -> vecd("phi", f.φ))
+JROW["fam_zi_poisson_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "zip_s2"); Y = Ymat(W); f = fit_zip_gllvm(Y; K = 1)
+    o = std_out(f, Y; se = true); merge!(o, vecd("zi", 1 ./(1 .+ exp.(-f.βz)))); o[".rule"] = "Laplace"
+    for (k, v) in collect(o); m = match(r"^#se_raw\.betac\[(\d+)\]$", k); m === nothing || (o["se.b.t$(m.captures[1])"] = v); end
+    o
+end
+JROW["fam_student_fixed_df_s2"] = fitrow("student_s2"; fam = StudentTFamily(4.0), K = 1, kw = (; disp_group = :species), disp = f -> vecd("sigma", f.σ))
+JROW["fam_binomial_probit_s2"] = fitrow("bin_probit_s2"; fam = Binomial(), K = 1, kw = (; link = ProbitLink()))
+JROW["fam_binomial_cloglog_s2"] = fitrow("bin_cloglog_s2"; fam = Binomial(), K = 1, kw = (; link = CLogLogLink()))
+JROW["fam_ordinal_logit_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "ord_logit_s2"); Y = ints(Ymat(W))
+    f = fit_ordinal_gllvm_pertrait(Y; K = 1, link = LogitLink())
+    o = std_out(f, Y; se = true); o["#txt.tau"] = string(f.τ); merge!(o, vecd("cut", vec(permutedims(f.τ[:, 2:end])))); o[".rule"] = "Laplace"; o
+end
+JROW["fam_poisson_log_k2_s2"] = fitrow("pois_k2_s2"; fam = Poisson(), K = 2)
+JROW["fam_binomial_varying_trials"] = fitrow("bin_ntv"; fam = Binomial(), K = 1,
+    N = (W, Y) -> Int.(round.(permutedims(repeat(W["N"], 1, size(Y, 1))))))   # per-unit N (traits x units)
+function offrow_j(id; fam, kw = (;), disp = nothing)
+    function (DATADIR)
+        W = rdata(DATADIR, id); Y = Ymat(W); p, n = size(Y); Yi = Int.(Y)
+        O = [0.3 * W["x1"][i] for j in 1:p, i in 1:n]
+        f = fit_gllvm(Yi; family = fam, K = 1, offset = O, kw...)
+        o = std_out(f, Yi; se = false); o[".rule"] = "Laplace"
+        try
+            t = confint(f, Yi; offset = O)
+            for (tm, s) in zip(t.term, t.se); m = match(r"^beta\[(\d+)\]$", tm); m === nothing || (o["se.b.t$(m.captures[1])"] = s); end
+        catch e; o[".note"] = "SE_FAILED: " * first(sprint(showerror, e), 150); end
+        disp === nothing || merge!(o, disp(f)); o
+    end
+end
+JROW["cov_nbinom2_offset"] = offrow_j("nb2_x"; fam = NegativeBinomial(), kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
+JROW["cov_binomial_offset"] = offrow_j("bin_cloglog"; fam = Binomial(), kw = (; link = CLogLogLink()))
+
+## ---- second fixtures, batch C (night-gllvm-1206n, 6 Dec): see rows_r.R.
+JROW["cov_poisson_x_s2"] = xrow("pois_x_s2"; fam = Poisson())
+JROW["cov_binomial_x_s2"] = xrow("bin_x_s2"; fam = Binomial())
+JROW["cov_nbinom2_x_s2"] = xrow("nb2_x_s2"; fam = NegativeBinomial(), fn = (Y, X) -> fit_nb_gllvm_grouped_cov(Y; X = X, K = 1), disp = f -> vecd("phi", f.r_group))
+JROW["cov_ordinal_x_s2"] = xrow("ord_x_s2"; fam = nothing, fn = (Y, X) -> fit_ordinal_gllvm_pertrait_cov(ints(Y); X = X, K = 1, link = ProbitLink()))
+JROW["cov_gaussian_x_s2"] = function (DATADIR)   # as cov_gaussian_x on gauss_x_s2
+    W = rdata(DATADIR, "gauss_x_s2"); Y = Ymat(W); p, n = size(Y)
+    X = zeros(p, n, p + 1); for j in 1:p, i in 1:n; X[j, i, j] = 1.0; X[j, i, p + 1] = W["x1"][i]; end
+    f = fit_gaussian_gllvm(Y; K = 1, X = X)
+    o = Dict{String,Any}("ll" => f.logLik, "d.sigma_eps" => f.pars.σ_eps, "conv" => f.converged ? 1.0 : 0.0)
+    for j in 1:p; o["b.t$j"] = f.pars.β[j]; end
+    o["g.x1"] = f.pars.β[p + 1]
+    L = f.pars.Λ; S = L * L'; for i in 1:p, j in i:p; o["S.$i.$j"] = S[i, j]; end
+    try
+        tab = standard_errors(f, Y; X = X)
+        for (t, s) in zip(tab.term, tab.se)
+            m = match(r"^beta\[(\d+)\]$", t)
+            if m !== nothing; k = parse(Int, m.captures[1]); o[k <= p ? "se.b.t$k" : "se.g.x1"] = s; end
+            o["#se_raw.$t"] = s
+        end
+    catch e; o[".note"] = "SE_FAILED: " * first(sprint(showerror, e), 150); end
+    o[".rule"] = "exact"; o
+end
+JROW["fam_binomial_logit_k2"] = fitrow("bin_k2"; fam = Binomial(), K = 2, kw = (; link = LogitLink()))
+JROW["fam_nbinom2_k2"] = fitrow("nb2_k2"; fam = NegativeBinomial(), K = 2, kw = (; disp_group = :species), disp = f -> vecd("phi", f.r_group))
+JROW["fam_gamma_log_k2"] = fitrow("gamma_k2"; fam = Gamma(), K = 2, kw = (; disp_group = :species), disp = f -> vecd("phi", f.α))
+
+## ---- second fixtures, batch D (night-gllvm-1206n, 6 Dec): see rows_r.R.
+readK(path) = permutedims(reduce(hcat, [parse.(Float64, split(l, ',')) for l in readlines(path)[2:end]]))
+function phy_jrow2(id, nwkfile; unique = false)
+    function (DATADIR)
+        W = rdata(DATADIR, id); Y = Ymat(W); sp = ["sp$(Int(u))" for u in W["unit"]]
+        nwk = strip(read(joinpath(DATADIR, nwkfile), String))
+        f = fit_phylo_latent_gllvm(Y, sp; d = 1, tree = nwk, unique = unique)
+        o = gen_extract(f; level = :phy); o["d.sigma_eps"] = sqrt(f.residual_variance[1]); o[".rule"] = "exact"
+        try; V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+        catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
+        o
+    end
+end
+JROW["str_phylo_latent_d1_s2"] = phy_jrow2("phylo2", "phylo2.nwk")
+JROW["str_phylo_latent_unique_s2"] = phy_jrow2("phylo2", "phylo2.nwk"; unique = true)
+function kern_phy2(DATADIR, fn)
+    W = rdata(DATADIR, "phylo2"); Y = Ymat(W); m = size(Y, 2); K = readK(joinpath(DATADIR, "phylo2_vcv.csv"))
+    f = fn(Y, K + 1e-8I, collect(1:m)); o = gen_extract(f; level = :kernel); o[".rule"] = "exact"; o
+end
+JROW["str_phylo_dep_s2"] = DATADIR -> kern_phy2(DATADIR, (Y, K, g) -> fit_kernel_dep_gllvm(Y, K, g; name = :kernel))
+JROW["str_phylo_indep_s2"] = DATADIR -> kern_phy2(DATADIR, (Y, K, g) -> fit_kernel_indep_gllvm(Y, K, g; name = :kernel))
+function unit_grouped_j2(DATADIR, id, term)
+    W = rdata(DATADIR, id); Y = Ymat(W); ind = Int.(W["unit"])
+    f = fit_gllvm(Y; family = Normal(), grouping = [term], unit = ind)
+    o = Dict{String, Any}("ll" => f.loglik, "conv" => f.converged ? 1.0 : 0.0)
+    for (j, v) in enumerate(f.beta); o["b.t$j"] = v; end
+    smat!(o, f.term_covariances[1], "SB"); o["d.sigma_eps"] = f.sigma_eps
+    try; V = vcov(f); for j in 1:size(Y, 1); o["se.b.t$j"] = sqrt(V[j, j]); end
+    catch e; o["#txt.se_skip"] = first(sprint(showerror, e), 120); end
+    o[".rule"] = "exact"; o
+end
+JROW["str_dep_unit_gaussian_unbal"] = DATADIR -> unit_grouped_j2(DATADIR, "gauss_rep_unbal", GroupingTerm(:unit; mode = :dep))
+JROW["str_indep_unit_gaussian_unbal"] = DATADIR -> unit_grouped_j2(DATADIR, "gauss_rep_unbal", GroupingTerm(:unit; mode = :indep))
+JROW["str_latent_unique_unit_gaussian_unbal"] = DATADIR -> unit_grouped_j2(DATADIR, "gauss_rep_unbal", GroupingTerm(:unit; mode = :latent, rank = 1, unique = true))
+JROW["str_kernel_latent_s2"] = function (DATADIR)
+    W = rdata(DATADIR, "kern2"); Y = Ymat(W); n = size(Y, 2); K = readK(joinpath(DATADIR, "kern2_K.csv"))
+    f = fit_kernel_latent_gllvm(Y, K + 1e-8I, collect(1:n), 1; name = :g)
+    o = gen_extract(f; level = :g); o[".rule"] = "exact"; o
+end
+
+## ---- second fixtures, batch E (night-gllvm-1206n, 6 Dec): see rows_r.R (same alias map, same row list).
+const E2_MAP = Dict("gauss" => "gauss_e2", "pois" => "pois_e2", "gauss_k2" => "gauss_k2_e2", "gauss_x" => "gauss_x_e2", "pois_x" => "pois_x_e2",
+                    "pois_k2" => "pois_k2_e2", "ord_probit" => "ord_probit_e2", "bin_logit" => "bin_logit_e2", "bin_probit" => "bin_probit_e2")
+function e2_dir(DATADIR)
+    src = abspath(DATADIR); d = mktempdir()
+    for f in readdir(src); symlink(joinpath(src, f), joinpath(d, f)); end
+    for (k, v) in E2_MAP; t = joinpath(d, k * ".csv"); rm(t; force = true); symlink(joinpath(src, v * ".csv"), t); end
+    d
+end
+const E2_ROWS = ["ext_logLik_AIC_BIC", "ext_coef_tidy", "ext_vcov", "ext_standard_errors", "ext_fitted", "ext_predict", "ext_confint_wald", "ext_confint_profile", "ext_extract_Sigma", "ext_extract_Sigma_table", "ext_extract_communality", "ext_extract_correlations", "ext_extract_residual_cov_cor", "ext_extract_proportions", "ext_extract_ordination_getLV", "ext_extract_latent_scores", "ext_extract_loadings", "ext_extract_Omega", "ext_extract_cutpoints", "ext_extract_rotated_loadings_table", "ext_select_lv", "ext_anova_lrt", "ext_profile_targets_tmbprofile", "ext_diagnostics", "ext_confint_inspect", "ext_compare_Sigma_table", "ext_prior_table_probit", "ext_prior_table_gaussian", "jonly_va", "jonly_rrr_constrained", "jonly_fourthcorner", "jonly_pervar_gaussian", "jonly_em_fa_ppca", "jonly_aghq", "ext_boundary_lrt", "ext_tmbprofile_wrapper"]
+for base in E2_ROWS
+    JROW[base * "_e2"] = DATADIR -> JROW[base](e2_dir(DATADIR))
+end
+
+## ---- second fixtures, batch F (night-gllvm-1206n, 6 Dec): see rows_r.R (same directory rule, same row list).
+function seed2_dir(DATADIR)
+    src = abspath(DATADIR); s2 = joinpath(src, "seed2"); d = mktempdir()
+    for f in readdir(src); f == "seed2" && continue; symlink(isfile(joinpath(s2, f)) ? joinpath(s2, f) : joinpath(src, f), joinpath(d, f)); end
+    d
+end
+const SEED2_ROWS = ["ext_extract_repeatability", "ext_extract_phylo_signal", "ext_extract_lv_effects", "ext_extract_Gamma", "ext_extract_coevolution_modules", "ext_loading_ci", "ext_loading_profile", "ext_flag_unreliable_loadings", "ext_profile_cross_rho", "ext_make_cross_kernel", "ext_predict_missing_imputed", "ext_temporal", "ext_temporal_methods", "str_animal_latent", "str_repeatability_twolevel"]
+for base in SEED2_ROWS
+    JROW[base * "_seed2"] = DATADIR -> JROW[base](seed2_dir(DATADIR))
+end
+
+## ---- second fixtures, batch G (night-gllvm-1206n, 6 Dec): see rows_r.R.
+for base in ["fam_gaussian_identity", "fam_binomial_trials", "fam_truncated_nbinom2", "fam_delta_gamma", "fam_delta_lognormal", "fam_zi_binomial", "cov_gaussian_pertrait_slope"]
+    JROW[base * "_seed2"] = DATADIR -> JROW[base](seed2_dir(DATADIR))
+end
+
+## ---- parameter count (6 Dec PM, parity-ext2-1206): see rows_r.R NPAR_ROWS; other rows drop the key.
+const NPAR_ROWS = Set(["cov_binomial_x", "cov_nbinom2_x", "cov_ordinal_x", "cov_poisson_x", "fam_censored_poisson", "fam_gaussian_missing_cells", "fam_ordinal_logit", "fam_ordinal_probit", "fam_tweedie", "fam_zi_poisson", "fam_betabinomial", "fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_lognormal", "fam_nbinom1", "fam_nbinom2", "fam_poisson_log_k2", "fam_poisson_log", "fam_student_est_df", "fam_student_fixed_df", "fam_truncated_nbinom2", "fam_truncated_poisson"])
+const FV_ROWS = Set(["fam_beta_logit", "fam_binomial_cloglog", "fam_binomial_logit", "fam_binomial_probit", "fam_binomial_trials", "fam_gamma_log", "fam_gaussian_identity", "fam_gaussian_k2", "fam_poisson_log_k2", "fam_poisson_log"])   # fitted values fv.1-6, 6 Dec PM
+union!(NPAR_ROWS, ["fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_nbinom2_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2", "fam_ordinal_probit_s2", "fam_poisson_missing_cells", "fam_binomial_missing_cells", "fam_nbinom2_missing_cells", "fam_gamma_missing_cells"])   # night-gllvm-1206n second fixtures (see rows_r.R)
+union!(FV_ROWS, ["fam_poisson_log_s2", "fam_binomial_logit_s2", "fam_gamma_log_s2", "fam_beta_logit_s2", "fam_gaussian_k2_s2"])
+union!(NPAR_ROWS, ["fam_nbinom1_s2", "fam_tweedie_s2", "fam_lognormal_s2", "fam_truncated_poisson_s2", "fam_betabinomial_s2", "fam_zi_poisson_s2", "fam_student_fixed_df_s2", "fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_ordinal_logit_s2", "fam_poisson_log_k2_s2", "fam_binomial_varying_trials"])   # night-gllvm-1206n batch B
+union!(FV_ROWS, ["fam_binomial_probit_s2", "fam_binomial_cloglog_s2", "fam_poisson_log_k2_s2"])
+union!(NPAR_ROWS, ["cov_poisson_x_s2", "cov_binomial_x_s2", "cov_nbinom2_x_s2", "cov_ordinal_x_s2", "fam_binomial_logit_k2", "fam_nbinom2_k2", "fam_gamma_log_k2"])   # night-gllvm-1206n batch C
+union!(FV_ROWS, ["fam_binomial_logit_k2", "fam_gamma_log_k2"])
+for nm in collect(keys(JROW))
+    keep_np = nm in NPAR_ROWS; keep_fv = nm in FV_ROWS
+    (keep_np && keep_fv) && continue
+    let g = JROW[nm], keep_np = keep_np, keep_fv = keep_fv
+        JROW[nm] = DATADIR -> (o = g(DATADIR); if o isa AbstractDict; keep_np || delete!(o, "npar"); keep_fv || filter!(kv -> !startswith(kv.first, "fv."), o); end; o)
+    end
 end

@@ -25,3 +25,4 @@ Files: `scorecard-<date>.csv` (one row per comparison, the data), `SUMMARY.md` (
 Current KNOWN_GAP rows:
 
 - `fam_zi_nbinom2`: phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree
+- `fam_truncated_nbinom2_seed2`: phi to infinity: NB2 dispersion d.phi.3 runs off to infinity in both fits (R 4.2e7, Julia 2.1e9), so it is not identified; logLik, intercepts, SEs and Sigma agree (card Q-N4, 7 Dec)
