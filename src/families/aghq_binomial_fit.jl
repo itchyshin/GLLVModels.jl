@@ -210,7 +210,7 @@ end
 function _binomial_aghq_fixed_prior_penalty(priors, response_names, p::Integer)
     controls = _gllv_prior_table_controls(priors)
     isfinite(controls.loading_ridge) && throw(ArgumentError(
-        "fit_gllvm: a loading-ridge prior is not supported together with AGHQ"))
+        "fit_gllvm: a loading-ridge prior in the prior table is not supported together with AGHQ"))
     isempty(controls.coefficient_priors) && throw(ArgumentError(
         "fit_gllvm: AGHQ fixed-effect priors need at least one finite Normal or Student-t row"))
     names = response_names === nothing ? ["trait_$i" for i in 1:p] : String.(response_names)
