@@ -209,7 +209,9 @@ animal_coef
 kernel_coef
 spatial_coef
 fit_gaussian_column_coef
-extract_Sigma
+ColumnCoefTerm
+ColumnCoefTable
+GaussianColumnCoefFit
 loglikelihood
 aic
 bic
