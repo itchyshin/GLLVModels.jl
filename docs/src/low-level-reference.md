@@ -22,6 +22,20 @@ Base.summary(::GLLVModels.JointPhyloGroupedGaussianFit, ::AbstractMatrix)
 GLLVModels.ldiv!(::AbstractVector, ::GLLVModels.LowRankPlusDiagChol, ::AbstractVector)
 ```
 
+## Experimental interfaces
+
+These interfaces are experimental and may change without notice.
+
+```@docs
+GLLVModels.GenGamma
+GLLVModels.GenGammaFit
+GLLVModels.gengamma
+GLLVModels.gengamma_logpdf
+GLLVModels.gengamma_independent_loglik
+GLLVModels.fit_gengamma_independent
+GLLVModels.InverseLink
+```
+
 ## Internal implementation notes
 
 ```@docs
