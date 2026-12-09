@@ -37,6 +37,9 @@ end
 
 function _gllvm_trait_intercepts_replay(Y::AbstractMatrix, K::Integer, kwargs::NamedTuple)
     common = get(kwargs, :Σ_phy, nothing) !== nothing
-    return (route = :trait_intercepts, Y = Matrix{Float64}(Y), family = Normal(), K = Int(K),
+    # Keep `missing` entries: fit_gllvm(Normal) derives the observation mask from them, and
+    # a replay must hand the same incomplete response back to the refit (#1107).
+    Yreplay = Missing <: eltype(Y) ? Matrix{Union{Missing,Float64}}(Y) : Matrix{Float64}(Y)
+    return (route = :trait_intercepts, Y = Yreplay, family = Normal(), K = Int(K),
         common_intercept = common, kwargs = kwargs)
 end
