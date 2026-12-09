@@ -118,7 +118,9 @@ gllvmTMB_diagnose
 check_gllvmTMB
 screen_control
 screen_gllvmtmb
-screen_gllvmTMB
+GLLVModels.screen_gllvmTMB
+GLLVModels.ScreenControl
+GLLVModels.GllvmTMBScreen
 screen_table
 gllvmTMB_check_consistency
 check_auto_residual
