@@ -163,8 +163,8 @@ traits. `Y` is a p×n integer matrix (may contain `missing`; masked cells are dr
 whose observed cells are all `≥ 1`; `K` the latent dimension. Only the log link is
 supported, as on the twin `truncated_nbinom1()`.
 
-First slice: no Laplace breakdown guard and no per-trait `φ` yet (see the dev-log
-after-task report); `converged` requires Optim's verdict and the gradient test.
+First slice: no Laplace breakdown guard and no per-trait `φ` yet; `converged` requires
+Optim's verdict and the gradient test.
 """
 function fit_truncated_nbinom1_gllvm(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), mask = nothing, offset = nothing,
