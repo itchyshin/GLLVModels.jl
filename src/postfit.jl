@@ -1014,6 +1014,31 @@ Base.summary(fit::GllvmCovFit) = "GLLVM Covariates fit (logLik=$(round(fit.logli
 Base.summary(fit::TwoLevelFit) = "TwoLevel GLLVM fit (p=$(size(fit.Λ_B, 1)), K_B=$(size(fit.Λ_B, 2)), K_W=$(size(fit.Λ_W, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
 
 
+# Gaussian fits only carry a known intercept when the mean design says so.
+function _display_lv_intercept(fit::GllvmFit)
+    design = get(fit.pars, :mean_design, nothing)
+    design === :trait_intercepts && return fit.pars.β
+    design === :common_intercept && return fill(only(fit.pars.β), fit.model.p)
+    return nothing
+end
+_display_lv_intercept(fit::OrdinalFit) = nothing
+_display_lv_intercept(fit) = fit.β
+
+function _show_lv_trait_effects(io::IO, fit)
+    _has_lv_predictor(fit) || return
+    effects = extract_lv_effects(fit)
+    baseline = _display_lv_intercept(fit)
+    labels = ["X_lv[$j]" for j in axes(effects, 2)]
+    table = effects
+    if baseline !== nothing
+        labels = vcat("trait_intercept", labels)
+        table = hcat(baseline, effects)
+    end
+    println(io, "\n  Induced trait effects (response link scale, one row per trait):")
+    println(io, "  ", join(labels, "  "))
+    show(io, MIME"text/plain"(), table)
+end
+
 # Rich REPL display (the idiomatic "summary").
 function Base.show(io::IO, ::MIME"text/plain", fit::GllvmFit)
     println(io, "Gaussian GLLVM fit")
@@ -1025,6 +1050,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::GllvmFit)
     println(io, "  logLik = ", round(fit.logLik; sigdigits = 7),
             ", AIC = ", round(aic(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.n_iter, " iterations)")
+    _show_lv_trait_effects(io, fit)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", fit::BinomialFit)
@@ -1035,6 +1061,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::BinomialFit)
     println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
             ", AIC = ", round(aic(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
+    _show_lv_trait_effects(io, fit)
 end
 
 Base.show(io::IO, fit::GllvmFit) =
@@ -1240,6 +1267,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::PoissonFit)
     println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
             ", AIC = ", round(aic(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
+    _show_lv_trait_effects(io, fit)
 end
 
 # ---------------------------------------------------------------------------
@@ -1368,6 +1396,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::NBFit)
     println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
             ", AIC = ", round(aic(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
+    _show_lv_trait_effects(io, fit)
 end
 
 # ---------------------------------------------------------------------------
@@ -1721,6 +1750,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::BetaFit)
     println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
             ", AIC = ", round(aic(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
+    _show_lv_trait_effects(io, fit)
 end
 
 # ---------------------------------------------------------------------------
@@ -1953,6 +1983,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::OrdinalFit)
     println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
             ", AIC = ", round(aic(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
+    _show_lv_trait_effects(io, fit)
 end
 function Base.show(io::IO, ::MIME"text/plain", fit::OrdinalPerTraitFit)
     p, K = size(fit.Λ)
@@ -2178,6 +2209,7 @@ function Base.show(io::IO, ::MIME"text/plain", fit::GammaFit)
     println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
             ", AIC = ", round(aic(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
+    _show_lv_trait_effects(io, fit)
 end
 
 # ---------------------------------------------------------------------------
