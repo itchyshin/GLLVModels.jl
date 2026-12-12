@@ -632,16 +632,44 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     # falling back to the pooled σ0 for species with < 2 positive observations.
     σ0vec = [nres_t[t] > 1 ? max(sqrt(sumsq_t[t] / (nres_t[t] - 1)), 0.1) : σ0 for t in 1:p]
     ndisp = disp_group === :shared ? 1 : p
-    Zc = [Y[t, j] > 0 ? max(log(Y[t, j]), _DLN_WARM_LOGY_FLOOR) - βc0[t] : 0.0 for t in 1:p, j in 1:n]
+    # Floor log(y) for the PPCA residual only, then center those floored logs.
+    # Subtracting the unclipped mean from a floored log turns a constant tiny
+    # row (true residual 0) into a constant ~663 and lets it dominate the SVD.
+    # βc0 itself stays the unclipped mean: that is the likelihood's intercept start.
+    Zc = zeros(p, n)
+    @inbounds for t in 1:p
+        s = 0.0
+        c = 0
+        for j in 1:n
+            Y[t, j] > 0 || continue
+            ly = max(log(Y[t, j]), _DLN_WARM_LOGY_FLOOR)
+            Zc[t, j] = ly
+            s += ly
+            c += 1
+        end
+        μ = c == 0 ? 0.0 : s / c
+        for j in 1:n
+            Y[t, j] > 0 && (Zc[t, j] -= μ)
+        end
+    end
     _tp_offset_warmstart!(βc0, Zc, Y, offset)
     F = svd(Zc); kk = min(K, length(F.S))
     Λc0 = zeros(p, K)
     @inbounds for j in 1:kk
         Λc0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
-    ll_warm = delta_lognormal_marginal_loglik_laplace(Y, Λc0, βz0, βc0, σ0;
-        offsetc = offset, hessian = hessian,
-        maxiter = newton_maxiter, tol = newton_tol)
+    # Judge the start at the dispersion Optim actually receives. Pooled σ0 is the
+    # :shared start; :species starts at σ0vec, and the two disagree on finiteness
+    # when per-species sdlogs are heterogeneous.
+    ll_warm = if disp_group === :shared
+        delta_lognormal_marginal_loglik_laplace(Y, Λc0, βz0, βc0, σ0;
+            offsetc = offset, hessian = hessian,
+            maxiter = newton_maxiter, tol = newton_tol)
+    else
+        delta_lognormal_marginal_loglik_laplace(Y, Λc0, βz0, βc0, σ0vec;
+            offsetc = offset, hessian = hessian,
+            maxiter = newton_maxiter, tol = newton_tol)
+    end
     !isfinite(ll_warm) && fill!(Λc0, 0.0)
     logσ0 = disp_group === :shared ? [log(σ0)] : log.(σ0vec)
 
