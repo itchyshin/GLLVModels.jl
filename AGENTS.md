@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Known covariance numerics (2026-12-12, stacked draft).** On #1665, known-V block construction mirrors each covariance and the Poisson conditional solver damps large steps. Julia 1.12.6 passed all 251 affected checks, including existing and scaled R fixtures. After-task: `docs/dev-log/after-task/2026-12-12-meta-v-numerics-1665.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
