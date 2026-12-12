@@ -183,7 +183,37 @@ function _phylo_latent_tree_precision(tree)
     node_labels = vcat(["node$(i)" for i in internal], labels)
     species_aug_id = index[1:n_tip]
     phy = PrecisionPhy(I, J, V, n_aug, n_tip, node_labels, log_det, scale, species_aug_id)
+    _phylo_latent_tree_precision_float64_gate(phy, minimum(e.edge_length))
     return phy, labels
+end
+
+# Trees whose very short branches make `height / edge_length` entries too large
+# to store in `Float64` without rounding in `Q`: the analytic `log_det` shipped
+# with the bundle is still the right target, but `precision_logdet_check` no
+# longer agrees with it within `_PRECISION_FIT_LOGDET_TOL` (issue #1218).
+@noinline function _phylo_latent_tree_precision_float64_gate(phy::PrecisionPhy,
+        min_branch::Real)
+    _, _, abs_diff = try
+        precision_logdet_check(phy)
+    catch err
+        err isa InterruptException && rethrow()
+        _phylo_latent_refuse("could not verify the tree precision log-determinant.",
+            "GJL-GATE-PRECISION-FIT-LOGDET")
+    end
+    abs_diff <= _PRECISION_FIT_LOGDET_TOL && return
+    F = cholesky(Symmetric(phy.Q); check = false)
+    issuccess(F) ||
+        _phylo_latent_refuse("tree branch lengths do not yield a positive-definite " *
+            "augmented precision.", "GJL-GATE-PRECISION-FIT-PD")
+    tol = _PRECISION_FIT_LOGDET_TOL
+    throw(ArgumentError("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64: shortest branch " *
+        "length is $(min_branch); the augmented phylogenetic precision cannot be " *
+        "stored in Float64 accurately enough for its log-determinant (recomputed " *
+        "from the stored matrix) to match the analytic value within $(tol) " *
+        "(|Δ| = $(abs_diff)). The precision matrix is ill-conditioned but not " *
+        "singular. Use the correlation-kernel route instead of the sparse tree " *
+        "route (`fit_phylo_latent_gllvm` with `vcv`/`A`, or `fit_kernel_indep_gllvm` " *
+        "/ `fit_kernel_dep_gllvm` with the tip correlation matrix)."))
 end
 
 """
