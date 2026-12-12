@@ -203,6 +203,7 @@ include("destination_b_postfit.jl")     # explicit population-only Gaussian post
 include("phylo_latent_precision.jl")    # observation/tip labels on PrecisionMultivariateFit
 include("phylo_latent.jl")              # fit_phylo_latent_gllvm: twin of R's bare Gaussian phylo_latent()
 include("phylo_latent_postfit.jl")      # extract_phylo_signal for the phylo_latent twin
+include("deprecated_aliases.jl")        # VP, phylo_rr, gr, spde markers (parity; gr/spde/VP unexported)
 include("grouped_nongaussian_postfit.jl") # conditional means at zero random effects
 include("destination_b_fixed_effects.jl") # full observed-marginal fixed-effect covariance
 include("grouped_profile_foundation.jl") # exact-zero evaluator and numerical rank gates
@@ -423,6 +424,9 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_temporal_gllvm, TemporalGaussianFit, extract_temporal, forecast_temporal,
        profile_temporal, bootstrap_temporal, compare_temporal, update,
        isdm_source, isdm_sources, IsdmSource, IsdmSources, isdm_table, IsdmTable,
-       fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace
+       fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace,
+       phylo_rr, phylo_latent, phylo_indep,
+       fit_phylo_latent_keyword, fit_gr_keyword,
+       PhyloLatentKeyword, GrKeyword
 
 end # module GLLVModels
