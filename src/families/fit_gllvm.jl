@@ -667,6 +667,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     if haskey(kwargs, :offset) && kwargs[:offset] === nothing
         kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:offset,)})
     end
+    # `X = nothing` means no site design; drop it so a route without an `X` keyword
+    # does not reject it. Any other `X` is refused below on non-Gaussian routes.
+    if haskey(kwargs, :X) && kwargs[:X] === nothing
+        kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:X,)})
+    end
     _refuse_site_covariates("fit_gllvm", family, get(kwargs, :X, nothing))
     # Observation weights: `nothing` never reaches a fitter (every route sees the kwargs it
     # saw before weights existed). Any other value is admitted on the Poisson Laplace route
