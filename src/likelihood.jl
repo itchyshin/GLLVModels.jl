@@ -49,18 +49,18 @@
                               Λ_phy=nothing, σ_phy=nothing,
                               Σ_phy=nothing) -> Real
 
-Marginal log-likelihood of `y` (size p × n_sites) under the Gaussian
-GLLVM with unit-tier loadings `Λ_B` (p × K_B), residual SD `σ_eps`,
-and optional W tier (`Λ_W`, p × K_W) and per-trait diagonal random
+Marginal log-likelihood of `y` (size p × `n_sites`) under the Gaussian
+GLLVM with unit-tier loadings `Λ_B` (p × `K_B`), residual SD `σ_eps`,
+and optional W tier (`Λ_W`, p × `K_W`) and per-trait diagonal random
 effects (`σ²_B`, `σ²_W`, length p, positive variances).
 
 The per-trait diagonal contribution is
-    d_total[t] = σ²_B[t] + σ²_W[t] + σ²_eps.
+    `d_total[t] = σ²_B[t] + σ²_W[t] + σ²_eps`.
 Without phylogeny, the site covariance is
 `A = Λ_B Λ_B' + Λ_W Λ_W' + diag(d_total)`: the W-tier scores are shared by
 all traits of a unit, so `Λ_W` contributes its full cross-trait block, as in
 the gllvmTMB C++ engine (#135). `A` is inverted via Woodbury on
-`hcat(Λ_B, Λ_W)` (cost O(p K² + K³) per site, K = K_B + K_W).
+`hcat(Λ_B, Λ_W)` (cost O(p K² + K³) per site, K = `K_B` + `K_W`).
 
 Fixed effects: pass both `X::Array{<:Real, 3}` of shape (p, n_sites, q)
 and `β::Vector` of length q, or neither.
@@ -77,7 +77,7 @@ caller — typically a species-trait covariance derived from a tree):
     flip on its own; when `K_phy ≥ 1`, it is not identified
     separately from `Λ_phy`. It is not gllvmTMB's
     `phylo_unique` scale; see the gllvmTMB parity page.
-With Λ_phy_aug = hcat(Λ_phy, σ_phy) the marginal covariance of vec(y)
+With `Λ_phy_aug` = hcat(`Λ_phy`, `σ_phy`) the marginal covariance of vec(y)
 is `I_n ⊗ A + J_n ⊗ B` where `B = (Λ_phy_aug Λ_phy_aug') .* Σ_phy`.
 The rotation trick (J_n has rank 1) reduces this to two p×p Cholesky
 factorisations regardless of n.
@@ -274,7 +274,7 @@ J1 / J2-A signature (single-tier, optional fixed effects). Parameter
 layout:
 - `params[1:q]`     = β (when `q > 0`)
 - `params[q + 1]`   = log σ_eps
-- `params[(q+2):end]` = θ_rr (packed Λ_B, length `rr_theta_len(p, K)`)
+- `params[(q+2):end]` = `θ_rr` (packed `Λ_B`, length `rr_theta_len(p, K)`)
 """
 function gaussian_nll_packed(params::AbstractVector, y::AbstractMatrix,
                              p::Integer, K::Integer;

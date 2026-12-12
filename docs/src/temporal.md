@@ -106,7 +106,7 @@ follows gllvmTMB's measured `opt$par` order: `b_fix`, `log_sigma_eps`,
 `theta_temporal_diag`, `theta_diag_B`, `theta_rr_W`, `theta_diag_W`,
 `log_sigma_re_int`.
 
-The residual SD follows gllvmTMB's suppression rule. When a unit or unit_obs
+The residual SD follows gllvmTMB's suppression rule. When a unit or `unit_obs`
 diagonal term is at the per-row level (each trait and level has one row) and
 the workflow is replicated, ``\sigma_\varepsilon`` is fixed at
 ``\max(10^{-3}\,\mathrm{sd}(y), 10^{-6})``, the fit prints a note, and

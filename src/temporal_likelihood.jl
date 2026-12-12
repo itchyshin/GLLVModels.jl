@@ -18,7 +18,7 @@ gllvmTMB's `opt\$par` as measured on P1 fits: `b_fix`, `log_sigma_eps`,
 `theta_rr_B`, `theta_temporal_time`, `theta_temporal_rr`,
 `theta_temporal_diag`, `theta_diag_B`, `theta_rr_W`, `theta_diag_W`,
 `log_sigma_re_int`. Unused blocks are absent, as R maps them off; the
-`_B` / `_W` / `re_int` blocks exist only when ordinary unit / unit_obs terms
+`_B` / `_W` / `re_int` blocks exist only when ordinary unit / `unit_obs` terms
 are composed with the temporal source (slice 2), and `log_sigma` is `0` when
 gllvmTMB's per-row suppression rule fixes `sigma_eps`.
 """
@@ -314,7 +314,7 @@ temporal_marginal_loglik(theta, y, X, spec; kwargs...) =
 
 Dense marginal covariance of all response rows (row order of the data) at
 `theta`: the temporal block `same_series * K(t, u) * Sigma_T[trait, trait']`,
-plus the ordinary unit, unit_obs and random-intercept blocks when composed,
+plus the ordinary unit, `unit_obs` and random-intercept blocks when composed,
 plus `sigma_eps^2 I`. Used by the helpers and by tests; the likelihood itself
 factors over independent row blocks.
 """

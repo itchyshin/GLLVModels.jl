@@ -408,7 +408,7 @@ Check these restrictions when translating an R analysis:
   anchor. gllvmTMB's `phylo_unique` term (now spelled `phylo_indep()` on its
   own, or `phylo_latent(..., unique = TRUE)` when paired with a latent term)
   is a different model term: an independent phylogenetic field for each trait
-  with its own scale (`exp(log_sd_phy_diag[t])` in the phylo_diag block of
+  with its own scale (`exp(log_sd_phy_diag[t])` in the `phylo_diag` block of
   gllvmTMB's `src/gllvmTMB.cpp`, for the paired form). The two are not one
   parameter on two links: compare fitted models (log-likelihood, implied
   covariance), and do not expect the parameters to agree, even in absolute

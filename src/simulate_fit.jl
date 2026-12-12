@@ -46,7 +46,7 @@ end
              rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
 Binomial simulation with trial counts `N` (default all-ones / Bernoulli). For
-fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the simulator
+fits that used `X_lv`, pass the matching n×`q_lv` predictor matrix; the simulator
 draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 
 `offset` is a known additive term in `η` (p×n). Only AGHQ fits accept it; on a
@@ -94,7 +94,7 @@ end
     simulate(fit::PoissonFit, n; X_lv=nothing, rng=Random.default_rng(),
              offset=nothing) -> p×n matrix
 
-Poisson simulation. For fits that used `X_lv`, pass the matching n×q_lv predictor
+Poisson simulation. For fits that used `X_lv`, pass the matching n×`q_lv` predictor
 matrix; the simulator draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 Without `X_lv` this reduces to the ordinary scalar-μ Poisson draw (identical RNG
 stream).
@@ -143,7 +143,7 @@ end
     simulate(fit::NBFit, n; X_lv=nothing, rng=Random.default_rng()) -> p×n matrix
 
 Negative-binomial (NB2) simulation. For fits that used `X_lv`, pass the matching
-n×q_lv predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv` this
+n×`q_lv` predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv` this
 reduces to the ordinary scalar-μ NB2 draw (identical RNG stream).
 """
 function simulate(fit::NBFit, n::Integer;
@@ -179,7 +179,7 @@ end
     simulate(fit::GammaFit, n; X_lv=nothing, rng=Random.default_rng()) -> p×n matrix
 
 Gamma simulation (positive continuous). For fits that used `X_lv`, pass the
-matching n×q_lv predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv`
+matching n×`q_lv` predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv`
 this reduces to the ordinary scalar-μ Gamma draw (identical RNG stream).
 """
 function simulate(fit::GammaFit, n::Integer;
@@ -215,7 +215,7 @@ end
     simulate(fit::BetaFit, n; X_lv=nothing, rng=Random.default_rng()) -> p×n matrix
 
 Beta simulation (proportions in (0,1)). For fits that used `X_lv`, pass the
-matching n×q_lv predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv`
+matching n×`q_lv` predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv`
 this reduces to the ordinary scalar-μ Beta draw (identical RNG stream).
 """
 function simulate(fit::BetaFit, n::Integer;
@@ -251,7 +251,7 @@ end
     simulate(fit::OrdinalFit, n; X_lv=nothing, rng=Random.default_rng()) -> p×n matrix
 
 Ordinal simulation from a shared-cutpoint cumulative-link fit. For fits that
-used `X_lv`, pass the matching n×q_lv predictor matrix; the simulator draws
+used `X_lv`, pass the matching n×`q_lv` predictor matrix; the simulator draws
 `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 """
 function simulate(fit::OrdinalFit, n::Integer;

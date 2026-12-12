@@ -42,7 +42,7 @@ Fields
   `2p − 2` (root already dropped). Animal / sparse `Ainv` payloads
   are `p` when every individual is phenotyped, or `> p` when
   unphenotyped ancestors are kept in the precision.
-* `Q::SparseMatrixCSC{T,Int}`   – (n_aug × n_aug) precision. The actual
+* `Q::SparseMatrixCSC{T,Int}`   – (`n_aug` × `n_aug`) precision. The actual
   phylogenetic precision is `Q / σ²_phy`, matching `AugmentedPhy`'s
   `Q_topology` convention. Already includes any unit-height ("correlation")
   scaling.

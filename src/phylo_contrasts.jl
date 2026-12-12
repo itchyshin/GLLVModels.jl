@@ -57,7 +57,7 @@ Fields
 * `U::SparseMatrixCSC{Float64,Int}` – (p − 1) × p contrast matrix. Row k
   encodes one independent contrast at internal node k.
 * `weights::Vector{Float64}`       – length (p − 1). Under Brownian
-  motion with diffusion variance σ²_phy, `cov(U y)[k, k] = σ²_phy ·
+  motion with diffusion variance `σ²_phy`, `cov(U y)[k, k] = σ²_phy ·
   weights[k]` and off-diagonals are zero.
 * `c_root::Vector{Float64}`        – length p. Centroid weights at the
   root: `c_root' y` is the BLUE of the root state under BM.
@@ -83,7 +83,7 @@ Build the (p − 1) × p Felsenstein contrast matrix U and the per-contrast
 variance weights vector. `weights[k]` is the sum of extended branch
 lengths into the two daughter clades meeting at internal node k.
 
-Under Brownian motion with diffusion variance σ²_phy:
+Under Brownian motion with diffusion variance `σ²_phy`:
     cov(U * y) = σ²_phy · diag(weights)
 i.e. literally diagonal — the maximally sparse positive-definite form.
 
@@ -119,7 +119,7 @@ Walks the augmented tree in post-order, accumulating, for each node v:
 
 At each internal node v with children L, R: emit the contrast row
 `μ_w[L, :] − μ_w[R, :]` with weight `t'[L] + t'[R]`. The root itself
-contributes (c_root, t_root) — the centroid at the root and the
+contributes (`c_root`, `t_root`) — the centroid at the root and the
 "variance to root" (the harmonic-mean-style scalar).
 
 `log|det T|` is computed from the recursion as a side-effect: under the

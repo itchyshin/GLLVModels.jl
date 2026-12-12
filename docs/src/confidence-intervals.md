@@ -167,7 +167,7 @@ record (for example Gaussian fits with missing responses), non-converged refits 
 get `NaN` rows, so `NaN` there does not mean the refit errored. Only the percentile bounds, `n_used` and `n_dropped` apply
 the exclusion.
 
-and derived-quantity CIs (Σ_y entries, communality, correlation, phylogenetic
+and derived-quantity CIs (`Σ_y` entries, communality, correlation, phylogenetic
 signal H²) via [`confint_derived`-family helpers](covariance-correlation.md).
 
 ### One call for the Gaussian fit: `method` and derived `parm`

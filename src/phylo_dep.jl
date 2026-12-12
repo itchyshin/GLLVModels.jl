@@ -12,7 +12,7 @@
 Standalone **row-phylogeny** Gaussian fit: the `p` rows of `Y` are the tips of
 the tree, and the phylogenetic block of the row covariance is the Hadamard
 product `(Λ_phy Λ_phy') .* Σ_phy`, with full-rank loadings (`K_phy = p`, packed
-lower-triangular Λ_phy with `p(p + 1)/2` parameters), a fixed `p × p` tip
+lower-triangular `Λ_phy` with `p(p + 1)/2` parameters), a fixed `p × p` tip
 covariance `Σ_phy`, and a minimal unit-tier factor (`K = 1`). The marginal
 covariance of `vec(Y)` is `I_n ⊗ A_unit + J_n ⊗ B`, with `A_unit` the
 unit-tier covariance and `B` that Hadamard block (see

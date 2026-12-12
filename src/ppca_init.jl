@@ -21,7 +21,7 @@ using LinearAlgebra
 """
     ppca_init(y::AbstractMatrix, K::Integer; lower_tri::Bool = true) -> (Λ, σ_eps)
 
-Closed-form PPCA initialisation. `y` is (p, n_sites). Returns `Λ` (p × K)
+Closed-form PPCA initialisation. `y` is (p, `n_sites`). Returns `Λ` (p × K)
 and `σ_eps` (positive scalar).
 
 Implements the maximum-likelihood estimator of Tipping & Bishop (1999,
@@ -29,10 +29,10 @@ eqs. 8-11) for the model `y ~ N(0, Λ Λ' + σ² I)`. Let S = y y' / n,
 with eigendecomposition S = U Λ_S U' and eigenvalues sorted in
 descending order. Then
 
-  σ̂² = (1/(p - K)) Σ_{k=K+1}^p Λ_S[k]
-  Λ̂  = U_K (Λ_S[1:K] - σ̂² I)^{1/2}
+  σ̂² = (1/(p - K)) `Σ_{k=K+1}^p Λ_S[k]`
+  Λ̂  = `U_K (Λ_S[1:K] - σ̂² I)^{1/2}`
 
-where U_K is the leading p × K block of U. Negative residual eigenvalues
+where `U_K` is the leading p × K block of U. Negative residual eigenvalues
 (Λ_S[k] < σ̂² for k ≤ K) are floored at zero, matching the standard
 PPCA convention.
 

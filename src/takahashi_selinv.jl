@@ -97,7 +97,7 @@ Returns a `SparseMatrixCSC` holding `Q⁻¹` (in the ORIGINAL un-permuted
 ordering) at the union sparsity of `Pᵀ (L + Lᵀ) P`. Entries outside that
 pattern are NOT computed (and are NOT zero in general).
 
-Cost: `O(nnz(L))` arithmetic + O(nnz(L)·log(max_col_nnz)) for the symmetric
+Cost: `O(nnz(L))` arithmetic + O(nnz(L)·log(`max_col_nnz`)) for the symmetric
 lookups (with constant `max_col_nnz` on a tree this is `O(nnz(L))` overall).
 """
 function takahashi_selinv(ch::SparseArrays.CHOLMOD.Factor{Float64})

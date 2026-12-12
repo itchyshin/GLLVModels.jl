@@ -360,7 +360,7 @@ With `method = :wald` (the default) the call returns a NamedTuple with fields:
   - `"Lambda:1,1"` — shorthand for `"Lambda_B[1,1]"`
   - `["sigma_eps", "Lambda:1,1"]` — mixed list
 
-Working-scale convention: σ_eps, σ_B, σ_W are parameterised on the log
+Working-scale convention: `σ_eps`, `σ_B`, `σ_W` are parameterised on the log
 scale internally. The CI bounds returned for those entries are on the
 *raw* (positive) scale via `exp(log_θ ± z * SE_log)`. σ_phy uses an
 identity (signed) link — its Wald CI is the plain `θ̂ ± z * SE`. β and

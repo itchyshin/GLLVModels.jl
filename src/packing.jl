@@ -75,7 +75,7 @@ end
     pack_lambda(Λ::AbstractMatrix) -> AbstractVector
 
 Forward pack: given a p × K loading matrix with strict-upper = 0, return
-the flat θ vector of length rr_theta_len(p, K).
+the flat θ vector of length `rr_theta_len(p, K)`.
 """
 function pack_lambda(Λ::AbstractMatrix)
     p, K = size(Λ)
@@ -116,7 +116,7 @@ end
 """
     init_theta_rr(p::Integer, K::Integer) -> Vector{Float64}
 
-Default initial values matching gllvmTMB::init_rr_theta (R/fit-multi.R:1291-1295):
+Default initial values matching `gllvmTMB::init_rr_theta` (R/fit-multi.R:1291-1295):
   - diagonal entries initialized to 0.5
   - strict-lower entries initialized to 0
 """
