@@ -1,57 +1,63 @@
-# After Task: Ordination SVD workspace
+# Ordination SVD workspace
 
-## Goal
-Avoid allocating an unused square matrix of left singular vectors for tall site-score matrices while retaining all latent axes for fewer sites than axes.
+## 1. Goal
 
-## Implemented
-The principal rotation uses a thin SVD when n ≥ K and a full SVD when n < K. No public defaults or output dimensions change.
+Avoid the square matrix of unused left singular vectors for tall ordination scores. The base was #1714 at `15398ab72bc3814ab0c829bb2c6e242fa7fce970`.
 
-## Mathematical Contract
-For orthogonal R, (S R)(L R)' = S L'. Both SVD modes supply K right singular vectors in their respective shape regimes.
+## 2. Implemented
 
-## Files Changed
-- src/ordination.jl: select SVD shape.
-- test/auto/test_ordination_svd_allocation.jl: allocation and rotation regression.
-- docs/dev-log/check-log.md and AGENTS.md: receipt and phase snapshot.
+Use the thin singular value decomposition when the number of sites is at least the number of latent axes. Keep all right singular vectors in the short-site case.
 
-## Tests Added
-One testset, seven assertions; the allocation assertion failed before the change. It compares tall full-SVD and selected rotations and coordinates. Existing short-site and ordination files were run in full.
+## 3a. Decisions and Rejected Alternatives
 
-## Benchmark Numbers
-On this Mac, warm Julia allocation was 32,687,776 bytes before and 200,080 after for n=2000, K=3. This is an allocation regression check, not a timing benchmark.
+The allocator regression warms the entry point before measuring bytes. The relatively large ceiling tolerates routine workspace variation and still catches the 32 MB matrix on this fixture.
 
-## R-Parity Verdict
-No new parity claim. The existing P1 extract_ordination receipt compares rotation-invariant per-site squared radii and does not test this SVD workspace. The R extractor is a distinct interface.
+## 4. Files Touched
 
-## JET / Allocs / Aqua Verdicts
-- JET: not run.
-- Allocs: measured bytes above; Allocs.jl not run.
-- Aqua: not run.
+- `src/ordination.jl`
+- `test/auto/test_ordination_svd_allocation.jl`
+- `docs/dev-log/check-log.md`
+- `AGENTS.md` phase snapshot
+- `docs/dev-log/after-task/2026-12-12-ordination-thin-svd.md`
 
-## Checks Run
-On input head 15398ab72bc3814ab0c829bb2c6e242fa7fce970, with JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1, JULIA_NUM_PRECOMPILE_TASKS=1, Julia 1.12.6 and bounds checking: pre-fix new file 3 passed, 1 failed (expected), exit 1; after fix new file 7/7, short-site file 28/28, full test_ordination.jl 35/35, exit 0. Logs are in the local lane directory. The full package suite and docs build were not run.
+## 5. Checks Run
 
-## Consistency Audit
-The existing ordination documentation describes orthogonal rotation and remains applicable. The P1 receipt compares radii rather than rotation matrices. No API or tolerance changed.
+Julia 1.12.6 and bounds checks enabled.
 
-## GitHub Issue Maintenance
-No issue, comment, or PR action was taken; this is a local stack on open PR #1714.
+```sh
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1 julia +1.12 --check-bounds=yes --project=. test/auto/test_ordination_svd_allocation.jl
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1 julia +1.12 --check-bounds=yes --project=. -e 'include("test/auto/test_ordination_svd_allocation.jl"); include("test/auto/test_ordination_few_sites.jl"); include("test/test_ordination.jl")'
+```
 
-## What Did Not Go Smoothly
-The first attempted run lacked a manifest and failed loading Optim. Identical Project.toml hashes permitted copying the same-lane manifest; the subsequent red and green runs used it. The host was heavily loaded.
+The before run passed 3 checks and failed the allocation check, allocating 32,687,776 bytes. The after run passed 7 new checks, 28 short-site checks and 35 ordination and ordiplot checks. Warm allocation on the same input was 200,080 bytes.
 
-## Team Learning
-Check SVD output dimensions as well as returned results when allocating full decompositions.
+## 6. Tests of the Tests
 
-## Remaining Risks
-- Full core suite, Pkg.test(), JET, Aqua, and independent Rose review remain outstanding.
-- This result is limited to Julia 1.12.6 and the stated fixture; it is not R parity evidence.
+The test measures a 2,000-site, three-axis score matrix through `ordination`. It checks the tall rotation and coordinates against the full SVD. The existing short-site test checks the preserved axes.
 
-## Known Limitations
-No performance timing or broader platform guarantee was measured.
+## 7a. Issue Ledger
 
-## Next Command
-Run the package core and full checks on the final integration head.
+Stacked on the existing #1714 open draft. The overlapping #1491 docstring change addresses wording.
 
-## Rose Verdict
-FAIL — full package checks and independent Rose review remain outstanding; task not closed for merge.
+## 8. Consistency Audit
+
+Both decompositions provide all right singular vectors in their respective shapes. Rotating site and species coordinates together preserves their product. Rose checked this identity and the before and after logs.
+
+## 9. What Did Not Go Smoothly
+
+The first invocation lacked the manifest and failed while loading Optim. The projects matched byte for byte, so tests used an ignored copy of the manifest from the same lane.
+
+## 10. Known Residuals
+
+Full package, quality-tool and documentation checks remain pending. The existing R twin receipt compares squared site radii. It does not measure SVD workspace.
+
+## 11. Team Learning
+
+Warm the entry point before measuring its allocation and test both score-matrix shapes. Memory receipt: exact-branch ownership and the source-path check informed the audit. Golden Set: the before and after logs show the allocation check caught the reported failure.
+
+## 12. Cross-Product Coverage
+
+The checks cover tall and short Julia ordination scores and the affected plotting-data path.
+<!-- does NOT cover: full-package checks, timing, or a live R refit. -->
+
+Rose verdict: PASS WITH NOTES. Focused source and test evidence supports a draft. Full integration remains open.
