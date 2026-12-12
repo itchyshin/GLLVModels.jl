@@ -22430,3 +22430,8 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+
+## 2026-12-12 known covariance numerical checks for #1665
+
+On `76ce931b2`, the six new checks gave five failures and one error. Julia 1.12.6 with bounds checks passed all 251 affected assertions on the candidate. The new scale check covers ten covariance matrices from the R fixture at two assertions each. See [the after-task report](after-task/2026-12-12-meta-v-numerics-1665.md) for the commands and evidence scope.
