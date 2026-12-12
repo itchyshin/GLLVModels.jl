@@ -326,6 +326,109 @@ end
     @test cell(Poisson(), 1) < 1.5 && cell(Poisson(), 1) > -3
 end
 
+# Same cell order and shuffle as `cv_gllvm`'s `:random` split.
+function _g18_random_folds(Y, k, seed)
+    p, n = size(Y)
+    cells = Tuple{Int,Int}[]
+    for s in 1:n, t in 1:p
+        ismissing(Y[t, s]) || push!(cells, (t, s))
+    end
+    shuffled = Random.shuffle(StableRNG(seed), cells)
+    groups = [Tuple{Int,Int}[] for _ in 1:k]
+    for (i, cell) in enumerate(shuffled)
+        push!(groups[mod1(i, k)], cell)
+    end
+    return groups
+end
+
+function _g18_train_mask(Y, holdout)
+    m = .!ismissing.(Y)
+    for (t, s) in holdout
+        m[t, s] = false
+    end
+    return m
+end
+
+# Corrupt only this fold's holdouts. Other folds' training cells stay intact.
+function _g18_corrupt_holdout(Y, holdout, scale)
+    Yk = copy(Y)
+    for (t, s) in holdout
+        Yk[t, s] = scale * (t - 2 * s)
+    end
+    return Yk
+end
+
+# Sign-align columns so a loading flip does not hide a real parameter match.
+function _g18_same_gaussian_fit(fold, direct)
+    @test fold.logLik ≈ direct.logLik atol = 1e-8 rtol = 0
+    @test fold.pars.σ_eps ≈ direct.pars.σ_eps atol = 1e-8 rtol = 0
+    @test fold.pars.β ≈ direct.pars.β atol = 1e-8 rtol = 0
+    Λ = copy(direct.pars.Λ)
+    for j in axes(Λ, 2)
+        dot(fold.pars.Λ[:, j], Λ[:, j]) < 0 && (Λ[:, j] .*= -1)
+    end
+    @test fold.pars.Λ ≈ Λ atol = 1e-8 rtol = 0
+end
+
+@testset "Gaussian random-split folds fit observed cells only (G18-F1)" begin
+    # The final fold fit must be the masked observed-cell Gaussian likelihood.
+    # Plug-in values in the held-out cells, and cells already missing in Y,
+    # contribute nothing: the fold matches `fit_gllvm` on that training mask,
+    # and replacing the held-out responses with arbitrary numbers does not move it.
+    p, n, K = 4, 20, 1
+    k_folds = 2
+    seed = 1812
+    data_rng = StableRNG(1812)
+    Λ = 0.8 .* randn(data_rng, p, K)
+    Y0 = Λ * randn(data_rng, K, n) .+ 0.35 .* randn(data_rng, p, n)
+
+    @testset "no X, with originally missing cells" begin
+        Y = Matrix{Union{Missing,Float64}}(Y0)
+        Y[1, 2] = missing
+        Y[3, 5] = missing
+        folds = _g18_random_folds(Y, k_folds, seed)
+        cv = cv_gllvm(Y; k_folds = k_folds, split = :random, family = Normal(), K = K,
+                      rng = StableRNG(seed))
+        for (k, holdout) in enumerate(folds)
+            train_mask = _g18_train_mask(Y, holdout)
+            @test all(t -> any(view(train_mask, t, :)), 1:p)
+            direct = fit_gllvm(Y; family = Normal(), K = K, mask = train_mask)
+            _g18_same_gaussian_fit(cv.fits[k], direct)
+            # The fold fit is that masked fit, so it cannot depend on the
+            # held-out numbers. Replacing them with 1e6 leaves the fit unchanged.
+            # A second full CV is not used here: the complementary fold would
+            # train on those 1e6 cells.
+            direct_extreme = fit_gllvm(_g18_corrupt_holdout(Y, holdout, 1.0e6);
+                                       family = Normal(), K = K, mask = train_mask)
+            _g18_same_gaussian_fit(direct_extreme, direct)
+            @test all(isfinite(cv.predictions[t, s]) for (t, s) in holdout)
+        end
+    end
+
+    @testset "fixed-effect X" begin
+        x = randn(data_rng, n)
+        X = zeros(p, n, 2)
+        X[:, :, 1] .= 1.0
+        X[:, :, 2] .= x'
+        Y = Y0 .+ 1.5 .+ 2.0 .* reshape(x, 1, n)
+        folds = _g18_random_folds(Y, k_folds, seed)
+        cv = cv_gllvm(Y; k_folds = k_folds, split = :random, family = Normal(), K = K,
+                      X = X, rng = StableRNG(seed))
+        for (k, holdout) in enumerate(folds)
+            train_mask = _g18_train_mask(Y, holdout)
+            direct = fit_gaussian_gllvm(Y; K = K, X = X, mask = train_mask)
+            _g18_same_gaussian_fit(cv.fits[k], direct)
+            Yk = _g18_corrupt_holdout(Y, holdout, -1.0e6)
+            cvk = cv_gllvm(Yk; k_folds = k_folds, split = :random, family = Normal(), K = K,
+                           X = X, rng = StableRNG(seed))
+            _g18_same_gaussian_fit(cvk.fits[k], direct)
+            @test all(holdout) do (t, s)
+                isapprox(cvk.predictions[t, s], cv.predictions[t, s]; atol = 1e-8, rtol = 0)
+            end
+        end
+    end
+end
+
 @testset "loading GLLVModels raises no identifier-conflict warning" begin
     # Regression: a bare `using Distributions` in src/cv.jl re-imported
     # `Distributions.Multinomial` next to the package's own `Multinomial`,
