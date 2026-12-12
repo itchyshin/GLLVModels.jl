@@ -1019,10 +1019,14 @@ _fit_gllvm(::Multinomial, Y::AbstractMatrix; kwargs...) =
 # estimand, which is available only through the named `fit_nb1_gllvm` /
 # `fit_beta_binomial_gllvm`.
 
-# Clear error for families not yet implemented.
-_fit_gllvm(family, Y::AbstractMatrix; kwargs...) = throw(ArgumentError(
-    "fit_gllvm: family $(nameof(typeof(family))) is not implemented yet " *
-    "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
+# Clear error for families not yet implemented. Shared with the covariate formula
+# route so a String/Symbol family gets the same message with or without X (#1190).
+function _unimplemented_family_error(family)
+    throw(ArgumentError(
+        "fit_gllvm: family $(nameof(typeof(family))) is not implemented yet " *
+        "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
+end
+_fit_gllvm(family, Y::AbstractMatrix; kwargs...) = _unimplemented_family_error(family)
 
 # --- grouped-dispersion routing keyed on the family marker. ------------------
 function _fit_gllvm_grouped(::TruncatedNegBin2, Y::AbstractMatrix; group, kwargs...)
