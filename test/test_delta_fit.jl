@@ -92,3 +92,27 @@ end
     @test isfinite(r.loglik)
     @test r.converged
 end
+
+@testset "DeltaLogNormal eta^c cap covers the mode; per-element, not per-container (#1243)" begin
+    G = GLLVModels
+    p = 6
+    rng = MersenneTwister(1); λ = 0.5 .+ 0.4 .* rand(rng, p); σ = 0.8
+    y = exp.(0.3 .* randn(rng, p)); y[1] = 1e-300
+    b = 0.3 .* randn(MersenneTwister(2), p)
+    # Closed form (Λz = 0, occurrence prob 1/2): η^c is Gaussian in z, so the Laplace value is exact.
+    function exact_ll(y, b)
+        r = log.(y) .- b; A = 1 + sum(λ .^ 2) / σ^2; zh = sum(λ .* r) / σ^2 / A
+        sum(logpdf.(Normal.(b .+ λ .* zh, σ), log.(y))) - sum(log.(y)) + length(y) * log(0.5) -
+            0.5 * zh^2 - 0.5 * log(A)
+    end
+    fams = G.DeltaLogNormal.(fill(σ, p))
+    site(f, y, b) = G.twopart_loglik_site(f, y, zeros(p, 1), reshape(λ, p, 1), zeros(p), b)
+    # Abstractly typed family vectors must agree with the concrete one (old code fell back to ±30: -Inf).
+    @test site(fams, y, b) ≈ exact_ll(y, b) rtol = 1e-8
+    @test site(Any[fams...], y, b) ≈ exact_ll(y, b) rtol = 1e-8
+    @test site(Vector{Union{G.DeltaLogNormal, Nothing}}(fams), y, b) ≈ exact_ll(y, b) rtol = 1e-8
+    # Mode outside 30 + max|log y|: moderate y, intercepts shifted by 100 (|η^c| ≈ 40 at the mode).
+    y2 = exp.(0.3 .* randn(MersenneTwister(1), p)); b2 = b .+ 100
+    @test site(fams, y2, b2) ≈ exact_ll(y2, b2) rtol = 1e-8
+    @test site(Any[fams...], y2, b2) ≈ exact_ll(y2, b2) rtol = 1e-8
+end
