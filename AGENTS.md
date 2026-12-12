@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **miss_miss_control per-trait `disp_group` on `fit_gllvm_mi` (2026-12-08, stacked draft).** Opt-in `:species` and a length-p integer group vector for NB2, Gamma, and Beta. Default `:shared` is the previous one-dispersion fit. Gamma and Beta `mi(x)` pins meet the scorecard comparator, including Wald SEs. NB2 meets it except `phi.t1` and its log-scale SE (Poisson limit). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-08-parity-miss-miss-control-disp-group.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

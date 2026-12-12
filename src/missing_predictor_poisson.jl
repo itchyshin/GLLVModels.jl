@@ -169,6 +169,164 @@ function _safe_logdet_xs(M)
     end
 end
 
+# Per-trait dispersion carrier for the opt-in `disp_group` path. The scalar
+# families stay on the methods above; this wrapper is built only when
+# `fit_gllvm_mi` is called with `disp_group` other than `:shared`.
+struct _MiTraitDisp{F,V}
+    base::F
+    disp::V
+end
+
+_mi_primal_family(f::_MiTraitDisp) = _MiTraitDisp(f.base, ForwardDiff.value.(f.disp))
+_xs_supported(f::_MiTraitDisp, link) = _xs_supported(f.base, link)
+
+# −∂s/∂η for Beta/logit. The scalar `_xs_glm(::Beta)` returns this weight as a
+# primal Float (ForwardDiff.value on φ), which drops ∂ℓ/∂φ through the log-det.
+# This expression is the same number and stays differentiable in φ. It is used
+# only by the opt-in grouped path.
+function _mi_beta_observed_weight(η, φ, y)
+    μ = 1 / (1 + exp(-η))
+    me = μ * (1 - μ)
+    ystar = log(y) - log1p(-y)
+    u = μ * φ
+    v = (1 - μ) * φ
+    μstar = digamma(u) - digamma(v)
+    dμstar = φ * me * (trigamma(u) + trigamma(v))
+    ds = φ * (-dμstar * me + (ystar - μstar) * me * (1 - 2μ))
+    return -ds
+end
+
+function _mi_trait_glm(f::_MiTraitDisp, link, η, n, y, t)
+    μ, s, w, wf = _xs_glm(_mi_with_disp(f.base, f.disp[t]), link, η, n, y)
+    f.base isa Beta || return μ, s, w, wf
+    return μ, s, [_mi_beta_observed_weight(η[1], f.disp[t], y[1])], wf
+end
+
+function _xs_glm(f::_MiTraitDisp, link, η, n, y)
+    p = length(y)
+    μ1, s1, w1, f1 = _mi_trait_glm(f, link, η[1:1], n[1:1], y[1:1], 1)
+    μ = similar(μ1, p)
+    s = similar(s1, p)
+    Wobs = similar(w1, p)
+    WF = similar(f1, p)
+    μ[1] = μ1[1]
+    s[1] = s1[1]
+    Wobs[1] = w1[1]
+    WF[1] = f1[1]
+    @inbounds for t in 2:p
+        μt, st, wt, ft = _mi_trait_glm(f, link, η[t:t], n[t:t], y[t:t], t)
+        μ[t] = μt[1]
+        s[t] = st[1]
+        Wobs[t] = wt[1]
+        WF[t] = ft[1]
+    end
+    return μ, s, Wobs, WF
+end
+
+function _xs_logker_sum(f::_MiTraitDisp, μ, n, y)
+    acc = zero(promote_type(eltype(μ), eltype(f.disp)))
+    @inbounds for t in eachindex(y)
+        acc += _xs_logker_sum(_mi_with_disp(f.base, f.disp[t]), μ[t:t], n[t:t], y[t:t])
+    end
+    return acc
+end
+
+# z-only mode for an observed x. Fisher weight and the large-step backtrack
+# match `_laplace_mode` for NegativeBinomial / Gamma / Beta (robust = false).
+# The scalar `fit_gllvm_mi` path still calls `_laplace_mode` and does not use this.
+function _mode_z_xs(family, y, n, Λ, β, link, offset::Real;
+                    maxiter::Integer = 100, tol::Real = 1e-9)
+    K = size(Λ, 2)
+    z = zeros(K)
+    for _ in 1:maxiter
+        η = _clamp_eta.(β .+ offset .+ Λ * z)
+        μ, s, _, WF = _xs_glm(family, link, η, n, y)
+        gz = Λ' * s .- z
+        A = Λ' * (WF .* Λ) + I
+        (all(isfinite, A) && all(isfinite, gz)) || break
+        Δ = _safe_solve(A, gz)
+        (Δ === nothing || !all(isfinite, Δ)) && break
+        step_taken = 1.0
+        small = norm(Δ) <= 1e-3 * (1 + norm(z))
+        if small
+            z = z .+ Δ
+        else
+            q0 = _xs_logker_sum(family, μ, n, y) - 0.5 * dot(z, z)
+            if isfinite(q0)
+                accepted = false
+                step = 1.0
+                @inbounds for _half in 1:30
+                    ztrial = z .+ step .* Δ
+                    ηt = _clamp_eta.(β .+ offset .+ Λ * ztrial)
+                    μt, _, _, _ = _xs_glm(family, link, ηt, n, y)
+                    q1 = _xs_logker_sum(family, μt, n, y) - 0.5 * dot(ztrial, ztrial)
+                    if isfinite(q1) && q1 >= q0
+                        z = ztrial
+                        step_taken = step
+                        accepted = true
+                        break
+                    end
+                    step *= 0.5
+                end
+                accepted || break
+            else
+                z = z .+ Δ
+            end
+        end
+        step_taken * maximum(abs, Δ) < tol && break
+    end
+    return z
+end
+
+function _site_xs_diffable(family::_MiTraitDisp, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
+    K = size(Λ, 2)
+    Λv = ForwardDiff.value.(Λ)
+    βv = ForwardDiff.value.(β)
+    bxv = ForwardDiff.value(b_x)
+    mxv = ForwardDiff.value(μ_x)
+    sx2v = ForwardDiff.value(σ_x2)
+    famv = _mi_primal_family(family)
+
+    if x_obs !== nothing
+        ẑ = _mode_z_xs(famv, y, n, Λv, βv, link, bxv * x_obs)
+        off = b_x * x_obs
+        η = _clamp_eta.(β .+ off .+ Λ * ẑ)
+        μ, s, Wobs, _ = _xs_glm(family, link, η, n, y)
+        A = Λ' * (Wobs .* Λ) + I
+        z = ẑ .+ _safe_solve_xs(A, Λ' * s .- ẑ)
+        ηz = _clamp_eta.(β .+ off .+ Λ * z)
+        μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+        # Observed curvature in the Laplace log-det, as in fit_gamma_gllvm /
+        # fit_nb_gllvm_grouped (TMB). The scalar mi() path keeps its Fisher log-det.
+        Az = Λ' * (Wobsz .* Λ) + I
+        ℓ = _xs_logker_sum(family, μz, n, y)
+        lpx = -0.5 * log(2π) - 0.5 * log(σ_x2) - 0.5 * (x_obs - μ_x)^2 / σ_x2
+        return ℓ - 0.5 * dot(z, z) - 0.5 * _safe_logdet_xs(Az) + lpx
+    else
+        ẑ, x̂ = _mode_xs(famv, y, n, Λv, βv, link, bxv, mxv, sx2v)
+        η = _clamp_eta.(β .+ b_x * x̂ .+ Λ * ẑ)
+        μ, s, Wobs, _ = _xs_glm(family, link, η, n, y)
+        gz = Λ' * s .- ẑ
+        gx = b_x * sum(s) - (x̂ - μ_x) / σ_x2
+        A = Λ' * (Wobs .* Λ) + I
+        c = b_x .* (Λ' * Wobs)
+        dd = b_x^2 * sum(Wobs) + 1 / σ_x2
+        H = [A c; c' dd]
+        Δ = _safe_solve_xs(H, vcat(gz, gx))
+        z = ẑ .+ Δ[1:K]
+        x = x̂ + Δ[K + 1]
+        ηz = _clamp_eta.(β .+ b_x * x .+ Λ * z)
+        μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+        Az = Λ' * (Wobsz .* Λ) + I
+        cz = b_x .* (Λ' * Wobsz)
+        ddz = b_x^2 * sum(Wobsz) + 1 / σ_x2
+        Hz = [Az cz; cz' ddz]
+        ℓ = _xs_logker_sum(family, μz, n, y)
+        return ℓ - 0.5 * dot(z, z) - 0.5 * (x - μ_x)^2 / σ_x2 -
+               0.5 * log(σ_x2) - 0.5 * _safe_logdet_xs(Hz)
+    end
+end
+
 # Differentiable per-site marginal with the site-predictor x_s (observed or missing).
 # β, Λ, b_x, μ_x, σ_x2 may carry duals; the mode is primal (no dual leakage).
 function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
@@ -311,7 +469,7 @@ function _mi_init_lambda(family, Y, N, β0, K)
 end
 
 """
-    fit_gllvm_mi(family, Y, x; K, N=nothing, link=canonical, ...) -> NamedTuple
+    fit_gllvm_mi(family, Y, x; K, N=nothing, link=canonical, disp_group=:shared, ...) -> NamedTuple
 
 Fit a non-Gaussian GLLVM with one site-level continuous predictor `x` (length
 `n`, entries may be `missing`/`NaN`), where the missing `x_s` are integrated out
@@ -323,14 +481,32 @@ dispersion `r`/`α`/`φ` is estimated jointly). `Y` is `p × n`; `N` is the `p �
 trial-count matrix for Binomial (`ones` for the others). The predictor enters with a
 single broadcast slope `b_x` and predictor model `x ~ N(μ_x, σ_x²)`.
 
+EXPERIMENTAL: `disp_group` (dispersion families only). `:shared` (the default, and
+the same fit as omitting the keyword) estimates one dispersion. `:species`
+estimates one dispersion per trait, which is gllvmTMB's per-trait log-dispersion.
+A length-`p` integer vector gives gllvm's `disp.group`: traits with the same id
+share a dispersion. `dispersion` is then a length-`p` vector in trait order.
+Poisson and Binomial have no dispersion parameter and reject any other value.
+
+```julia
+fit_gllvm_mi(NegativeBinomial(), Y, x; K = 1, disp_group = :species)
+```
+
 Returns a NamedTuple with `β`, `Λ` (`p × K`), `b_x`, `μ_x`, `σ_x`, `dispersion`
-(`nothing` for canonical families), `logLik`, `converged`, `n_missing`. Optimised
-with L-BFGS over the AD-clean marginal.
+(`nothing` for canonical families; a scalar under `:shared`; a length-`p` vector
+otherwise), `logLik`, `converged`, `n_missing`. Optimised with L-BFGS over the
+AD-clean marginal.
 """
 function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
                       N::Union{Nothing,AbstractMatrix} = nothing,
                       link = _mi_canonical_link(family),
-                      g_tol::Real = 1e-8, iterations::Integer = 1000)
+                      g_tol::Real = 1e-8, iterations::Integer = 1000,
+                      disp_group = :shared)
+    if disp_group !== :shared
+        return _fit_gllvm_mi_disp_group(family, Y, x; K = K, N = N, link = link,
+                                        g_tol = g_tol, iterations = iterations,
+                                        disp_group = disp_group)
+    end
     p, n = size(Y)
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
@@ -387,6 +563,86 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     μ_x = θ[base + 2]
     σ_x = exp(0.5 * θ[base + 3])
     dispersion = has_disp ? exp(θ[base + 4]) : nothing
+    return (β = β, Λ = Λ, b_x = b_x, μ_x = μ_x, σ_x = σ_x, dispersion = dispersion,
+            logLik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
+            n_missing = count(!, isobs))
+end
+
+function _mi_group_index(disp_group, p::Integer)
+    group = if disp_group === :species
+        collect(1:p)
+    elseif disp_group isa AbstractVector{<:Integer}
+        length(disp_group) == p || throw(ArgumentError(
+            "fit_gllvm_mi: disp_group has length $(length(disp_group)); expected p = $p."))
+        collect(Int, disp_group)
+    else
+        throw(ArgumentError(
+            "fit_gllvm_mi: disp_group must be :shared, :species, or a length-p integer vector " *
+            "(got $(repr(disp_group)))."))
+    end
+    labels = sort(unique(group))
+    return Int[findfirst(==(group[t]), labels) for t in 1:p]
+end
+
+# Opt-in per-group dispersion. The `:shared` body of `fit_gllvm_mi` does not call this.
+function _fit_gllvm_mi_disp_group(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
+                                 N::Union{Nothing,AbstractMatrix} = nothing,
+                                 link = _mi_canonical_link(family),
+                                 g_tol::Real = 1e-8, iterations::Integer = 1000,
+                                 disp_group)
+    p, n = size(Y)
+    length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal n = $n."))
+    K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    _mi_has_dispersion(family) || throw(ArgumentError(
+        "fit_gllvm_mi: disp_group = $(repr(disp_group)) needs a dispersion family " *
+        "(NegativeBinomial, Gamma, or Beta)."))
+    _xs_supported(family, link) || throw(ArgumentError(
+        "fit_gllvm_mi: supports Poisson()/NegativeBinomial()/Gamma() + LogLink and " *
+        "Binomial()/Beta() + LogitLink."))
+    Nm = N === nothing ? ones(Int, p, n) : N
+    _check_family_response_support(family, Y, nothing; caller = "fit_gllvm_mi", N = Nm)
+    gidx = _mi_group_index(disp_group, p)
+    G = maximum(gidx)
+
+    isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
+    any(isobs) || throw(ArgumentError("x has no observed values."))
+    xo = Float64[Float64(x[i]) for i in findall(isobs)]
+    μ_x0 = Statistics.mean(xo)
+    σ_x0 = max(Statistics.std(xo), 1e-2)
+
+    rowmean = vec(sum(Y, dims = 2)) ./ n
+    β0 = if family isa NegativeBinomial
+        log.(max.(rowmean, 0.5))
+    elseif family isa Gamma
+        log.(max.(rowmean, 1e-3))
+    else
+        log.(clamp.(rowmean, 1e-3, 1 - 1e-3) ./ (1 .- clamp.(rowmean, 1e-3, 1 - 1e-3)))
+    end
+    Λ0 = _mi_init_lambda(family, Y, Nm, β0, K)
+    base = p + p * K
+    θ0 = vcat(β0, vec(Λ0), 0.0, μ_x0, log(σ_x0^2), fill(_mi_logdisp0(family), G))
+    function negll(θ)
+        β = θ[1:p]
+        Λ = reshape(θ[(p + 1):base], p, K)
+        bx = θ[base + 1]
+        mx = θ[base + 2]
+        sx2 = exp(θ[base + 3])
+        disp = exp.(θ[(base + 4):(base + 3 + G)][gidx])
+        fam = _MiTraitDisp(family, disp)
+        return -marginal_loglik_laplace_xs(fam, Y, Nm, Λ, β, link;
+                                           x = x, b_x = bx, μ_x = mx, σ_x2 = sx2)
+    end
+    res = Optim.optimize(negll, θ0,
+                         Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3)),
+                         Optim.Options(g_tol = g_tol, iterations = iterations);
+                         autodiff = :forward)
+    θ = Optim.minimizer(res)
+    β = θ[1:p]
+    Λ = reshape(θ[(p + 1):base], p, K)
+    b_x = θ[base + 1]
+    μ_x = θ[base + 2]
+    σ_x = exp(0.5 * θ[base + 3])
+    dispersion = exp.(θ[(base + 4):(base + 3 + G)][gidx])
     return (β = β, Λ = Λ, b_x = b_x, μ_x = μ_x, σ_x = σ_x, dispersion = dispersion,
             logLik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
             n_missing = count(!, isobs))
