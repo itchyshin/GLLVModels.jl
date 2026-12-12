@@ -258,11 +258,11 @@ before any fitting (`"fit_censored_poisson_gllvm: only LogLink is supported
 (Identity lock)"`), because the censored η-derivatives are hand-coded
 against `μ = exp(η)`.
 
-`CensoredPoisson` is **Julia-forward**: the twin `gllvmTMB` exposes a
-constructor for it but has no working density behind it, so there is no
-twin-parity claim for this family. `CensoredPoissonFit` is not among the fit
-types handled by the package's Wald confidence-interval dispatch, and there
-is no R-bridge route for it.
+`CensoredPoisson` is **Julia-forward**: the twin `gllvmTMB` has shipped
+`censored_poisson()` and Wald SEs via `confint.gllvmTMB_multi`, but this package does not yet run
+paired R↔Julia scorecard receipts on that route. `CensoredPoissonFit` supports
+Wald/profile/bootstrap intervals via [`confint`](@ref) (censor design retained on
+the fit as `Yc`/`Nc`). There is no R-bridge route for it in GLLVModels.jl.
 
 ### Negative Binomial — `NegativeBinomial()`
 
