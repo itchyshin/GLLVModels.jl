@@ -65,17 +65,25 @@ struct PoissonFit
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     weights::Union{Nothing,Matrix{Float64}}  # observation weights (p×n); `nothing` = unweighted
     optimizer_info::Union{Nothing,OptimizerRecord}
+    trait_mean_response::Union{Nothing,Vector{Float64}}  # per-trait μ̂ for link_residual="auto" without Y
+end
+
+function _poisson_trait_mean_response(β, Λ, link, Y, offset, alpha_lv, weights, mask)
+    tmp = PoissonFit(β, Λ, link, 0.0, true, 0, alpha_lv, Float64[], :observed,
+                     nothing, offset, weights, nothing, nothing)
+    Yi = Integer.(_sanitize_unobserved(Y, mask, 0))
+    return _trait_mean_fitted(tmp, Yi; mask = mask)
 end
 
 # Preserve the most recent full positional constructor (12 arguments).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights) =
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
-               hessian, integration, offset, weights, nothing)
+               hessian, integration, offset, weights, nothing, nothing)
 
 # Pre-weights compat tier (11 positional args): an unweighted fit.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset) =
-    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing)
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing, nothing)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration) =
@@ -495,19 +503,23 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                    _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                     mask = msk, caller = "fit_poisson_gllvm"),
                    verdict[3])
+        μ̂_trait = _poisson_trait_mean_response(β̂, Λ̂, link, Y, _stored_offset(offset), alpha_hat, nothing, msk)
         return PoissonFit(β̂, Λ̂, link, verdict...,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
-                              derivative = derivative_route, actual = actual_optimizer))
+                              derivative = derivative_route, actual = actual_optimizer),
+                          μ̂_trait)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         verdict = (verdict[1],
                    _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
                    verdict[3])
+        μ̂_trait = _poisson_trait_mean_response(β̂, Λ̂, link, Y, _stored_offset(offset), nothing, weights, msk)
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,
-                              derivative = derivative_route, actual = actual_optimizer))
+                              derivative = derivative_route, actual = actual_optimizer),
+                          μ̂_trait)
     end
 end
