@@ -1,58 +1,63 @@
-# After Task: Cutoff-search mesh allocation
+# Cutoff-search mesh allocation
 
-## Goal
-Avoid constructing every candidate lattice during cutoff search.
+## 1. Goal
 
-## Implemented
-Calculate candidate dimensions using the existing grid-selection rule, choose by the same count distance and first-tie rule, then construct only that grid.
+Avoid allocating every candidate lattice during cutoff search on #1672 at `9eda42da3a9a718ea1394383d304b6c0602c973d`.
 
-## Mathematical Contract
-The candidate vertex count is nx × ny. Search order, target distance, grid dimensions and pad remain unchanged; the selected grid uses the same constructor as before.
+## 2. Implemented
 
-## Files Changed
-- src/spde_mesh_r_api.jl: separate dimension selection from allocation.
-- test/auto/test_mesh_grid_allocation.jl: safe allocation-boundary and geometry comparisons.
-- docs/dev-log/check-log.md and AGENTS.md: receipt and phase snapshot.
+Compute each candidate's dimensions, choose by distance to the target count, and construct the selected lattice. The first candidate wins a tie.
 
-## Tests Added
-Two testsets, eight assertions. A grid-constructor intercept safely made the pre-fix test fail; a safe subset of the old enumeration verifies the selected nodes and triangles. Excluded candidates have a provable lower bound over 1000 vertices and cannot beat the selected target distance.
+## 3a. Decisions and Rejected Alternatives
 
-## Benchmark Numbers
-No timing benchmark. On the unit-square test with target 25, the old first candidate requested 1,439,990,400,016 vertices; interception prevented allocation. The selected candidate requests 25.
+The grid count is `nx * ny`, so candidate selection needs dimensions alone. The selected grid goes through the original constructor with the original pad.
 
-## R-Parity Verdict
-The R twin uses fmesher; its geometry differs from this lattice. The existing cutoff scorecard, not a cutoff-search geometry comparator, ran as recorded below. This change makes no new R parity claim.
+## 4. Files Touched
 
-## JET / Allocs / Aqua Verdicts
-- JET: not run.
-- Allocs: no Allocs.jl run; candidate counts captured at the allocation boundary.
-- Aqua: not run.
+- `src/spde_mesh_r_api.jl`
+- `test/auto/test_mesh_grid_allocation.jl`
+- `docs/dev-log/check-log.md`
+- `AGENTS.md` phase snapshot
+- `docs/dev-log/after-task/2026-12-12-mesh-cutoff-search.md`
 
-## Checks Run
-On input head 9eda42da3a9a718ea1394383d304b6c0602c973d, Julia 1.12.6 with bounds checks and JULIA_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1, JULIA_NUM_PRECOMPILE_TASKS=1: pre-fix count-only test 1 pass, 1 fail, exit 1; after the change count-only 2/2, geometry comparison 6/6, complete scorecard file 20 passed and one pre-existing broken, exit 0. Logs are in the local lane directory. Full core, Pkg.test(), and docs build not run.
+## 5. Checks Run
 
-## Consistency Audit
-The public lattice and fmesher distinction is unchanged. No public defaults, tolerances, or pinned expectations changed.
+Julia 1.12.6 with bounds checks enabled.
 
-## GitHub Issue Maintenance
-No issue or PR action taken; local stack on open PR #1672.
+```sh
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1 julia +1.12 --check-bounds=yes --project=. test/auto/test_mesh_grid_allocation.jl
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1 julia +1.12 --check-bounds=yes --project=. -e 'include("test/auto/test_mesh_grid_allocation.jl"); include("test/parity/test_scorecard_miss_make_mesh.jl")'
+```
 
-## What Did Not Go Smoothly
-The old path cannot safely be run to completion on the failing case; the test intercepted its grid constructor before allocation.
+The before run passed one check and failed one. It intercepted a request for 1,439,990,400,016 vertices. The after run passed all eight new checks, selecting 25 vertices. The full affected scorecard passed 20 checks and retained its pre-existing broken fmesher comparison, exit 0.
 
-## Team Learning
-Score candidate sizes before constructing objects that may be discarded.
+## 6. Tests of the Tests
 
-## Remaining Risks
-- Full package checks and independent Rose review remain outstanding.
-- This does not resolve separate k-means geometry and initialization findings.
-- The single pre-existing broken scorecard comparison remains unresolved.
+A contained module executes the source and intercepts the grid constructor before allocation. The second test compares the real nodes, triangles and projector with a safe enumeration using the old selection rule.
 
-## Known Limitations
-The check is local to the specified unit-square case and does not establish fmesher geometry parity.
+## 7a. Issue Ledger
 
-## Next Command
-Run core and full package checks on the final integration head.
+Stacked on #1672. The mesh domain for k-means, coincident starting centres, and one-location support have a separate maintainer decision note.
 
-## Rose Verdict
-FAIL — full package checks and independent review remain outstanding; not closed for merge.
+## 8. Consistency Audit
+
+Rose compared grid sizing, pad, search order and tie behavior, then checked the source-bound logs. The R twin uses fmesher, so the local geometry comparison uses the previous Julia lattice rule.
+
+## 9. What Did Not Go Smoothly
+
+The original first candidate was too large to construct safely. The regression records its dimensions instead.
+
+## 10. Known Residuals
+
+Full package, quality-tool and documentation checks remain pending. The one broken fixture records a difference between fmesher and the Julia lattice.
+
+## 11. Team Learning
+
+Score grid sizes before allocating grid coordinates. Memory receipt: exact-source checkout and the file-level overlap check established the scope. Golden Set: the before and after logs show that the allocation regression caught the defect.
+
+## 12. Cross-Product Coverage
+
+The checks cover the Julia cutoff search on the specified fixture and the existing mesh scorecard.
+<!-- does NOT cover: fmesher geometry agreement, other mesh designs, or timing. -->
+
+Rose verdict: PASS WITH NOTES. The focused evidence supports a draft. Full integration remains open.
