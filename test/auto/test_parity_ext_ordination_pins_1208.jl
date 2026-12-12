@@ -33,7 +33,10 @@ using Distributions: Normal, Poisson, Binomial
 
 const _PIN1208 = joinpath(@__DIR__, "..", "fixtures", "parity_ext_ordination_pins_1208")
 
-_pin_close(a, b) = all(abs.(a .- b) .<= 1e-6 .+ 1e-4 .* max.(abs.(a), abs.(b)))
+# Same shape, non-empty, all finite on both sides, then the scorecard rule. Without the guards an
+# empty or broadcast-compatible pair, or Inf against a finite value (the tolerance becomes Inf), passes.
+_pin_close(a, b) = size(a) == size(b) && length(a) > 0 && all(isfinite, a) && all(isfinite, b) &&
+    all(abs.(a .- b) .<= 1e-6 .+ 1e-4 .* max.(abs.(a), abs.(b)))
 _pin_mat(f) = readdlm(joinpath(_PIN1208, f), ',', Float64)
 _pin_Y(id) = permutedims(readdlm(joinpath(_PIN1208, id * "_Y.csv"), ',', Float64; skipstart = 1))  # traits x units
 _pin_beta(f) = f isa GllvmFit ? f.pars.β : f.β
@@ -135,5 +138,24 @@ const _PIN1208_CASES = (
         for c in _PIN1208_CASES
             @test occursin("$(c.id) getREsd(fit): gllvmTMB_getREsd_block_absent", txt)
         end
+        # Julia side: getREsd is only a forwarding shim to latent_score_sd, so the R call shapes
+        # (no data matrix, or block =) have no method. Pins that gap until a real mirror exists.
+        fit = fit_gllvm(_pin_Y("gauss"); family = Normal(), K = 1)
+        @test_throws MethodError getREsd(fit)
+        @test_throws MethodError getREsd(fit; block = "unit")
+    end
+
+    @testset "_pin_close guards" begin
+        @test _pin_close(1.0, 1.0 + 1e-9)
+        @test _pin_close([1.0, 2.0], [1.0, 2.0])
+        @test !_pin_close(1.0, 1.1)
+        @test !_pin_close(Inf, 1.0) && !_pin_close(1.0, Inf)
+        @test !_pin_close(-Inf, 1.0) && !_pin_close(Inf, Inf) && !_pin_close(-Inf, -Inf)
+        @test !_pin_close(NaN, NaN) && !_pin_close(NaN, 1.0)
+        @test !_pin_close([1.0, Inf], [1.0, 1.0])
+        @test !_pin_close(Float64[], Float64[])
+        @test !_pin_close(Float64[], [1.0])
+        @test !_pin_close(zeros(5, 1), zeros(5))
+        @test !_pin_close(1.0, [1.0, 1.0])
     end
 end
