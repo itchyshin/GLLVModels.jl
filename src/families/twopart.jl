@@ -1545,6 +1545,11 @@ before unconverged ones, then higher `loglik` (#1116: on `mvabund::spider`, 12×
 `K = 2`, the default warm start often exhausts the iteration budget while extra
 starts reach higher log-likelihood).
 
+`iterations` defaults to 500. When that default budget is exhausted before
+`g_tol`, one L-BFGS continuation from the best point uses a further
+`2 * iterations` steps. An explicit `iterations` is a hard cap: the continuation
+does not run, so the caller's limit is not raised.
+
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. `:observed` is the exact
 second derivative of the ZIP log-density, as gllvmTMB's Laplace uses (#739); before
@@ -1563,6 +1568,17 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         n_init::Integer = 1, kwargs...)
     _refuse_mask_route("fit_zip_gllvm", mask)
     n_init >= 1 || throw(ArgumentError("fit_zip_gllvm: n_init must be at least 1; got $n_init"))
+    # #1116 continuation is default-budget only. The inner signature fills in
+    # `iterations = 500`, so an omitted keyword and an explicit `500` are
+    # indistinguishable there. Decide here, while the keyword is still visible.
+    # An explicit cap is never extended (a second solve at `2 * iterations`
+    # would raise the total to 3×). Same split as Poisson's BFGS continuation,
+    # which runs only for `optimizer === nothing`. The Fisher restart below
+    # forwards `_zip_budget_continue` so a default outer call still continues
+    # on that inner fit.
+    if haskey(kwargs, :iterations) && !haskey(kwargs, :_zip_budget_continue)
+        kwargs = merge((; kwargs...), (_zip_budget_continue = false,))
+    end
     return _best_of_starts(_fit_zip_gllvm_start, Y, K, n_init, kwargs)
 end
 
@@ -1571,7 +1587,7 @@ function _fit_zip_gllvm_start(Y::AbstractMatrix{<:Real}; K::Integer,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        _warn_zero_columns::Bool = true)
+        _warn_zero_columns::Bool = true, _zip_budget_continue::Bool = true)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_zip_gllvm", maskable = false)
@@ -1604,9 +1620,11 @@ function _fit_zip_gllvm_start(Y::AbstractMatrix{<:Real}; K::Integer,
                          autodiff = :finite)
     gmet(res) = (g = Optim.g_residual(res); isfinite(g) && g <= g_tol)
     # #1116: the warm start on hard tables (e.g. spider, K = 2) often stops on the
-    # iteration cap before g_tol; one continuation from the best point is cheap and
-    # usually reaches a stationary point without changing the default budget.
-    if !gmet(res) && Optim.iterations(res) >= iterations
+    # default iteration cap before g_tol. Continue once from that point only when
+    # the caller left `iterations` at its default (`_zip_budget_continue`). An
+    # explicit cap is a hard limit: this second solve asks for `2 * iterations`
+    # more steps, which would make the total budget 3× the caller's cap.
+    if _zip_budget_continue && !gmet(res) && Optim.iterations(res) >= iterations
         res = Optim.optimize(negll, Optim.minimizer(res), ls,
                              Optim.Options(g_tol = g_tol, iterations = 2 * iterations);
                              autodiff = :finite)
@@ -1620,7 +1638,8 @@ function _fit_zip_gllvm_start(Y::AbstractMatrix{<:Real}; K::Integer,
                                                       offset, newton_maxiter, newton_tol) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR)
         ff = fit_zip_gllvm(Y; K = K, offset = offset, hessian = :fisher, g_tol = g_tol,
                            iterations = iterations, newton_maxiter = newton_maxiter,
-                           newton_tol = newton_tol, _warn_zero_columns = false)
+                           newton_tol = newton_tol, _warn_zero_columns = false,
+                           _zip_budget_continue = _zip_budget_continue)
         θf = vcat(ff.βz, ff.βc, pack_lambda(ff.Λc))
         res2 = Optim.optimize(negll, θf, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                               autodiff = :finite)
