@@ -52,6 +52,7 @@ include("coevolution_blockna.jl")        # fit_coevolution_blockna: block-NA coe
 include("spde.jl")                        # SPDE / Matérn-GMRF FEM spatial field (shared-ready with DRM.jl)
 include("spde_mesh.jl")                   # SPDE grid auto-mesher
 include("spde_delaunay.jl")               # SPDE Delaunay triangulation (Bowyer–Watson)
+include("spde_mesh_r_api.jl")             # make_mesh / get_crs / add_utm_columns (R parity)
 include("spde_fit.jl")                    # Gaussian SPDE spatial-field model + ML fit
 
 # Sparse phylogenetic path (evaluation-only — see docstring for AD limitation)
@@ -255,6 +256,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        spatial_cov, relatedness_cov,
        spde_fem, spde_precision, spde_projector, matern_correlation,
        spde_mesh_grid, spde_mesh_delaunay,
+       GllvmTMBMesh, make_mesh, get_crs, add_utm_columns,
        spde_gaussian_marginal_loglik, fit_spde_gaussian, SPDEGaussianFit,
        spde_latent_marginal_loglik, fit_spde_latent_gllvm, SPDELatentFit,
        confint_spde_latent,
