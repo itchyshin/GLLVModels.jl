@@ -1,0 +1,3 @@
+case,outcome
+bin_probit,gllvmTMB_fixed_prior_inference_unsupported
+gauss,gllvmTMB_fixed_prior_inference_unsupported

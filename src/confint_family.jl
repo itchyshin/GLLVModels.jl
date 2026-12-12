@@ -341,6 +341,11 @@ function _binomial_ridge_ci_guard(fit::BinomialFit)
         "select_lv and fit_gllvm with K omitted add this ridge to single-trial binary data " *
         "(binary_ridge = 2). The point estimates and the chosen K stand; for intervals, refit " *
         "at that K with loading_ridge = Inf and check that the fit is not a runaway."))
+    # On this route `integration.penalised` is set only when a fixed-effect
+    # prior was added outside the quadrature. Loading ridge with AGHQ is refused
+    # before a fit exists, so the flag is not a ridge marker here.
+    fit.integration !== nothing && fit.integration.penalised && throw(ArgumentError(
+        "confint is not calibrated for a binomial AGHQ fit with fixed-effect priors; refit without priors for ordinary intervals"))
     return nothing
 end
 function _family_ci(fit::BinomialFit, Y::AbstractMatrix;

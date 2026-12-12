@@ -470,7 +470,14 @@ experimental twin of those two R control fields. `priors` is forwarded to the
 table above. `fixed_effect_priors` (see [`fixed_effect_priors`](@ref))
 converts each finite-SD row into that table. `family = Normal()` still
 requires `K = 0` and no covariates. `family = Binomial()` uses the Binomial
-Laplace prior route, including `K = 0`. A coefficient that is not a response
+Laplace prior route, including `K = 0`. The same binomial intercept priors also
+run under an eligible loadings-only `aghq` node count (for example `aghq = 9`):
+the penalty is added outside the quadrature, and `loglik` is then the
+unpenalised AGHQ marginal at that point, compared only with the same node
+count. A request that would retain Laplace (`aghq = 1`, `K = 0`, an
+unsupported link, or a declined automatic rule) throws; omit `aghq` for the
+Laplace prior route. Other families still refuse priors together with AGHQ.
+A coefficient that is not a response
 intercept is resolved only when the design names it, which for a shared slope
 is the formula path [`gllvm`](@ref) (`@formula(y ~ 1 + x)`); this dispatcher
 still rejects `X` on a prior-table fit. `loglik` is still the unpenalized
@@ -662,10 +669,18 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
         (haskey(kwargs, :X) || haskey(kwargs, :X_lv) || haskey(kwargs, :offset) ||
          haskey(kwargs, :mask)) && throw(ArgumentError(
             "fit_gllvm prior tables require complete intercept-only responses without X, X_lv, offset, or mask"))
-        _aghq_request(get(kwargs, :aghq, false)) === :off || throw(ArgumentError(
-            "fit_gllvm prior tables are not supported with AGHQ"))
         response_names === nothing || length(response_names) == size(Y, 1) || throw(ArgumentError(
             "response_names must contain one name for each response row"))
+        if _aghq_request(get(kwargs, :aghq, false)) !== :off
+            (family isa Binomial && selected_k >= 1) || throw(ArgumentError(
+                "fit_gllvm prior tables are not supported with AGHQ"))
+            allowed = (:link, :iterations, :newton_maxiter, :newton_tol, :g_tol,
+                       :aghq, :aghq_control)
+            unsupported = filter(k -> !(k in allowed), keys(kwargs))
+            isempty(unsupported) || throw(ArgumentError(
+                "fit_gllvm: the Binomial prior-table route does not accept: $(join(string.(unsupported), ", "))"))
+            return _fit_binomial_gllvm_aghq_priors(Y, priors, response_names, selected_k, kwargs)
+        end
         if family isa Binomial
             allowed = (:link, :iterations, :newton_maxiter, :newton_tol, :g_tol)
             unsupported = filter(k -> !(k in allowed), keys(kwargs))

@@ -1,0 +1,7 @@
+case,coefficient,mean,sd
+bin_logit,traitb,1,0.45
+bin_probit,traitb,0.4,0.6
+slope,traitb,1,0.5
+slope,x,0,0.35
+gauss,traitb,1,0.35
+gk1,traitb,1,0.35
