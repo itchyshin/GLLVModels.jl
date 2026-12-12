@@ -199,24 +199,40 @@ function sigma_y_site(fit::GllvmFit)
 end
 
 """
-    communality(fit::GllvmFit) -> Vector
+    communality(fit::GllvmFit; denominator::Symbol = :tier) -> Vector
 
-Per-trait communality `c²[t] = (Λ_B Λ_B')[t, t] / Σ_y_site[t, t]`. This
-is the fraction of the per-site trait variance explained by the unit-tier
-latent factors `Λ_B`. Values are in [0, 1]. The W-tier block `Λ_W Λ_W'` is
-also shared across traits (#135) but is not counted here.
+Per-trait communality of the unit tier, matching
+`gllvmTMB::extract_communality(level = "unit")` by default.
+
+`denominator = :tier` (default, R's convention, #131): `c²[t] = (Λ_B Λ_B')[t, t] /
+Σ_unit,total[t, t]`, where the denominator is the unit-tier total only
+(`Λ_B Λ_B' + diag(σ²_B)`). The Gaussian observation residual `σ²_eps` and the
+W tier are not in it. On a `has_diag = true`, `K_W == 0` fit the data identify
+only the sum of the diagonal terms, and R fits that whole sum as the unit-tier
+unique part, so the denominator is then `sigma_y_site(fit)` (#701).
+
+`denominator = :site`: the full per-site variance,
+`c²[t] = (Λ_B Λ_B')[t, t] / Σ_y_site[t, t]`, i.e. every non-phylo tier the fit
+carries plus `σ²_eps` (the pre-#131 behaviour). Values are in [0, 1].
 
 With `K_W > 0`, each column of `y` is one unit observed once, so the data
 identify only `Λ_B Λ_B' + Λ_W Λ_W'`, not how it splits between the tiers.
-This value then depends on the starting values and should not be
+Either value then depends on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 """
-function communality(fit::GllvmFit)
-    spec = _derived_spec(fit)
-    Λ_B = fit.pars.Λ
-    ΛΛt = Λ_B * Λ_B'
-    Σ = sigma_y_site(fit)
-    return [ΛΛt[t, t] / Σ[t, t] for t in 1:spec.p]
+function communality(fit::GllvmFit; denominator::Symbol = :tier)
+    if denominator === :tier
+        return extract_communality(fit; level = :unit)
+    elseif denominator === :site
+        spec = _derived_spec(fit)
+        Λ_B = fit.pars.Λ
+        ΛΛt = Λ_B * Λ_B'
+        Σ = sigma_y_site(fit)
+        return [ΛΛt[t, t] / Σ[t, t] for t in 1:spec.p]
+    end
+    throw(ArgumentError(
+        "denominator must be :tier (R's tier-local) or :site (full per-site " *
+        "variance); got $(denominator)"))
 end
 
 """
@@ -236,7 +252,7 @@ shares within each sum depend on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 
 `component` can be:
-  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality)
+  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality(fit; denominator = :site))
   - `:unique_W`  — `(Λ_W Λ_W')[t,t] / Σ_y_site[t,t]`
   - `:unique_B`  — `σ²_B[t] / Σ_y_site[t,t]`            (J2-A-WD path)
   - `:unique_Wd` — `σ²_W[t] / Σ_y_site[t,t]`            (J2-A-WD path)
@@ -373,20 +389,34 @@ function _sigma_y_site_packed(θ::AbstractVector, spec::NamedTuple)
     return _sigma_y_site_from_unpacked(u, spec)
 end
 
-function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer)
+# `denominator = :tier` (default, R's `extract_communality(level = "unit")`, #131):
+# unit-tier total `(Λ_B Λ_B')[t,t] + σ²_B[t]`, except a `has_diag`, `K_W == 0` fit,
+# whose identified total is `Σ_y_site[t,t]` (#701; see `_r_unit_folds_diag`).
+# `denominator = :site`: the full `Σ_y_site[t,t]` (used by `proportions`).
+function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer;
+                             denominator::Symbol = :tier)
     u = _derived_unpack(θ, spec)
     Λ_B = u.Λ_B
     ΛΛt_tt = zero(eltype(Λ_B))
     @inbounds for k in 1:size(Λ_B, 2)
         ΛΛt_tt += Λ_B[t, k]^2
     end
+    if denominator === :tier && !(spec.has_diag && spec.K_W == 0)
+        tot = ΛΛt_tt
+        if spec.has_diag && u.σ²_B !== nothing
+            tot += u.σ²_B[t]
+        end
+        return ΛΛt_tt / tot
+    end
     Σ = _sigma_y_site_from_unpacked(u, spec)
     return ΛΛt_tt / Σ[t, t]
 end
 
-# Wrapper that bundles spec for use as a generic derived_fn closure.
+# Wrapper that bundles spec for use as a generic derived_fn closure. Intervals stay
+# on the full per-site denominator: the tier-local value is identically 1 without a
+# diagonal term and its split is not identified with one (see DECISIONS-PENDING, #131).
 function _make_communality_closure(spec::NamedTuple, t::Integer)
-    return θ -> _communality_packed(θ, spec, t)
+    return θ -> _communality_packed(θ, spec, t; denominator = :site)
 end
 
 # σ_eps² closure (for the parameter ↔ derived sanity check).
