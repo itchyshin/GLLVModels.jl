@@ -583,6 +583,15 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             res_r = Optim.optimize(negll, θr, ls, opts; autodiff = :finite)
             Optim.minimum(res_r) < Optim.minimum(res) - 1e-8 && (res = res_r)
         end
+        # #1153: the ν₀ = 3 start can stall at a heavy-tail local maximum several
+        # logLik units below the optimum while reporting convergence (seed-2 draw:
+        # -234.6 against -228.19 from gllvmTMB). One extra start with every
+        # estimated ν reset to 10 (β, Λ, σ from the first fit) keeps the better
+        # optimum; it never lowers the likelihood.
+        θr = copy(θb)
+        θr[iν] .= log(10.0 - 1.0)
+        res_r = Optim.optimize(negll, θr, ls, opts; autodiff = :finite)
+        Optim.minimum(res_r) < Optim.minimum(res) - 1e-8 && (res = res_r)
     end
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
