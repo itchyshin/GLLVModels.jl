@@ -1,0 +1,105 @@
+# refs #1547 — ZiFit post-fit API (predict, confint, aic, simulate, …).
+using Test, GLLVModels, Random, Distributions
+using GLLVModels: predict, fitted, confint, aic, simulate, getLV, vcov, nobs
+
+@testset "ZiFit post-fit (#1547)" begin
+    Random.seed!(11270401)
+    N, p, n = 4, 3, 35
+    Y = rand(0:N, p, n)
+
+    fit = fit_zi_gllvm(Y; family = ZiBinomial(), K = 1, trials = N, iterations = 80)
+    @test fit isa ZiFit
+    @test fit.eigmin_floor == ZI_LAPLACE_EIGMIN_FLOOR
+
+  @test size(predict(fit, Y)) == (p, n)
+  @test size(fitted(fit, Y)) == (p, n)
+  @test all(isfinite, predict(fit, Y))
+  @test isfinite(aic(fit))
+  @test nobs(fit, Y) == p * n
+  @test size(getLV(fit, Y)) == (n, 1)
+
+  ci = confint(fit, Y; method = :wald, parm = "betac[1]")
+  @test ci.method == :wald
+  @test length(ci.term) >= 1
+
+  Ys = simulate(fit, 12; rng = MersenneTwister(47))
+  @test size(Ys) == (p, 12)
+  @test all(0 .<= Ys .<= N)
+end
+
+# Regressions from the #1557 audit: binomial predict size, coef/Wald order, eigmin_floor.
+@testset "ZiFit audit regressions (#1557)" begin
+    # 1. A one-column Y must not broadcast one site's binomial mean across every
+    #    training column of the fitted trials matrix.
+    p, n = 2, 4
+    trials = [2 5 3 8; 4 6 9 3]
+    Y = [1.0 0.0 2.0 1.0; 0.0 2.0 1.0 3.0]
+    β = [0.2, -0.4]
+    Λ = reshape([0.5, 0.3], p, 1)
+    lz = [-1.2, -0.3]
+    zi = @. inv(1 + exp(-lz))
+    fitb = ZiFit(:zi_binomial, β, Λ, lz, zi, Float64[], trials, 0.0, true, 1, 1.0,
+                 ZI_LAPLACE_EIGMIN_FLOOR)
+    @test size(predict(fitb, Y; type = :mean)) == (p, n)
+    @test size(predict(fitb, Y; type = :response)) == (p, n)
+    Y1 = Y[:, 1:1]
+    @test size(predict(fitb, Y1; type = :link)) == (p, 1)
+    @test size(predict(fitb, Y1; type = :zeroinfl)) == (p, 1)
+    @test_throws DimensionMismatch predict(fitb, Y1; type = :mean)
+    @test_throws DimensionMismatch predict(fitb, Y1; type = :response)
+    # A trials matrix that really is one column still predicts one column.
+    fit1 = ZiFit(:zi_binomial, β, Λ, lz, zi, Float64[], trials[:, 1:1], 0.0, true, 1, 1.0,
+                 ZI_LAPLACE_EIGMIN_FLOOR)
+    μ1 = predict(fit1, Y1; type = :mean)
+    @test size(μ1) == (p, 1)
+    @test all(isfinite, μ1)
+    # Poisson has no trials matrix; a one-column Y stays one column.
+    fitp = ZiFit(:zi_poisson, β, Λ, lz, zi, Float64[], nothing, 0.0, true, 1, 1.0,
+                 ZI_LAPLACE_EIGMIN_FLOOR)
+    @test size(predict(fitp, Y1; type = :mean)) == (p, 1)
+    @test size(predict(fitp, Y1; type = :response)) == (p, 1)
+
+    # 2. coef lists zero-inflation intercepts before count intercepts. The Wald
+    #    working vector (and therefore vcov / stderror) must use that same order,
+    #    or position i pairs a coefficient with the other component's covariance.
+    c = coef(fitb)
+    @test c == vcat(lz, β)
+    ad = GLLVModels._family_ci(fitb, Y)
+    @test ad.θ[1:length(c)] == c
+    @test ad.names[1:p] == ["betaz[$t]" for t in 1:p]
+    @test ad.names[(p + 1):(2p)] == ["betac[$t]" for t in 1:p]
+    @test ad.θ[1] == lz[1]
+    @test ad.θ[p + 1] == β[1]
+    phi = [1.5, 0.7]
+    fitnb = ZiFit(:zi_nbinom2, β, Λ, lz, zi, phi, nothing, 0.0, true, 1, 1.0,
+                  ZI_LAPLACE_EIGMIN_FLOOR)
+    adnb = GLLVModels._family_ci(fitnb, Y)
+    @test adnb.θ[1:length(coef(fitnb))] == coef(fitnb)
+    @test adnb.names[1:p] == ["betaz[$t]" for t in 1:p]
+    @test adnb.names[(p + 1):(2p)] == ["betac[$t]" for t in 1:p]
+    @test adnb.names[end - 1:end] == ["phi[1]", "phi[2]"]
+    @test adnb.θ[end - 1:end] ≈ log.(phi)
+
+    # 3. A fit accepted under a floor below the default must rebuild that same
+    #    likelihood. At this point the default floor (0.1) rejects the Laplace
+    #    precision and the CI objective used to return the 1e12 penalty.
+    Yz = zeros(2, 1)
+    βz = [2.0, 2.0]
+    Λz = reshape([2.5, -2.5], 2, 1)
+    lzz = [-1.0, -1.0]
+    ziz = @. inv(1 + exp(-lzz))
+    ll_low = zi_marginal_loglik_laplace(ZiPoisson(), Yz, Λz, βz, lzz; eigmin_floor = 0.0)
+    ll_default = zi_marginal_loglik_laplace(ZiPoisson(), Yz, Λz, βz, lzz;
+                                            eigmin_floor = ZI_LAPLACE_EIGMIN_FLOOR)
+    @test isfinite(ll_low)
+    @test !isfinite(ll_default)
+    fitz = ZiFit(:zi_poisson, βz, Λz, lzz, ziz, Float64[], nothing, ll_low, true, 0, 0.012, 0.0)
+    adz = GLLVModels._family_ci(fitz, Yz)
+    @test adz.nll(adz.θ) ≈ -ll_low
+    @test adz.nll(adz.θ) < 1e6
+    # The guard still applies when the fit itself used the default floor.
+    fitg = ZiFit(:zi_poisson, βz, Λz, lzz, ziz, Float64[], nothing, ll_low, true, 0, 0.012,
+                 ZI_LAPLACE_EIGMIN_FLOOR)
+    adg = GLLVModels._family_ci(fitg, Yz)
+    @test adg.nll(adg.θ) == 1e12
+end
