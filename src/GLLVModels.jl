@@ -94,6 +94,7 @@ include("families/truncated_nbinom2.jl") # Zero-truncated NB2 (twin fid 11; shar
 include("families/negbin.jl")            # Negative-binomial (NB2) family pieces (Phase 3)
 include("families/gp1.jl")               # Generalized-Poisson type-1 (GP-1, signed dispersion) — issue #104
 include("families/negbin1.jl")           # Negative-binomial type-1 (NB1, linear variance)
+include("families/truncated_nbinom1.jl")  # Zero-truncated NB1 (R constructor truncated_nbinom1(); shared-φ slice)
 include("families/beta.jl")              # Beta family pieces (Phase 3)
 include("families/ordinal.jl")           # Ordinal (cumulative-logit) family pieces (Phase 3)
 include("families/gamma.jl")             # Gamma (positive continuous) family pieces (Phase 3)

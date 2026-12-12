@@ -398,6 +398,7 @@ Nested and other family routes reject explicit selection.
 - `CensoredPoisson()` → [`fit_censored_poisson_gllvm`](@ref) — right-censored Poisson (Julia-forward)
 - `Lognormal()` → [`fit_lognormal_gllvm`](@ref) — one-part lognormal (twin fid 3)
 - `TruncatedNegBin2()` → [`fit_truncated_nbinom2_gllvm`](@ref) — zero-truncated NB2 (shared `r`)
+- `TruncatedNegBin1()` → [`fit_truncated_nbinom1_gllvm`](@ref) — zero-truncated NB1 (shared `φ`)
 - `NegativeBinomial()` → [`fit_nb_gllvm`](@ref) with one shared `r` (default since
   #615); per-species `r` (gllvmTMB's estimand) via `disp_group = :species`
 - `Beta()`     → [`fit_beta_gllvm_grouped`](@ref) with per-species `φ`
@@ -930,6 +931,8 @@ _fit_gllvm(::Lognormal, Y::AbstractMatrix; kwargs...) =
     fit_lognormal_gllvm(Y; kwargs...)
 _fit_gllvm(::TruncatedNegBin2, Y::AbstractMatrix; kwargs...) =
     fit_truncated_nbinom2_gllvm(Y; kwargs...)
+_fit_gllvm(::TruncatedNegBin1, Y::AbstractMatrix; kwargs...) =
+    fit_truncated_nbinom1_gllvm(Y; kwargs...)
 _fit_gllvm(::NegativeBinomial, Y::AbstractMatrix; kwargs...) = fit_nb_gllvm(Y; kwargs...)
 _fit_gllvm(::Beta,     Y::AbstractMatrix; kwargs...) = fit_beta_gllvm(Y; kwargs...)
 # `aghq` / `aghq_control` are peeled here so the Laplace fitter's keyword set is
@@ -1022,7 +1025,7 @@ _fit_gllvm(::Multinomial, Y::AbstractMatrix; kwargs...) =
 # Clear error for families not yet implemented.
 _fit_gllvm(family, Y::AbstractMatrix; kwargs...) = throw(ArgumentError(
     "fit_gllvm: family $(nameof(typeof(family))) is not implemented yet " *
-    "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
+    "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, TruncatedNegBin1, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
 
 # --- grouped-dispersion routing keyed on the family marker. ------------------
 function _fit_gllvm_grouped(::TruncatedNegBin2, Y::AbstractMatrix; group, kwargs...)
