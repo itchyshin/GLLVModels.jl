@@ -2213,7 +2213,10 @@ _loglik(fit::DeltaLogNormalFit)   = fit.loglik
 function _nparams(fit::DeltaLogNormalFit)
     p, K = size(fit.Λc)
     ndisp = fit.disp_group === :shared ? 1 : p
-    return 2p + (p * K - div(K * (K - 1), 2)) + ndisp   # βz + βc + Λc + σ
+    # `predictor = :shared` ties βz to βc (one η drives both parts, as in gllvmTMB), so the
+    # intercepts are p free parameters there, not 2p.
+    nint = _delta_is_shared(fit) ? p : 2p
+    return nint + (p * K - div(K * (K - 1), 2)) + ndisp   # β (βz + βc when :separate) + Λc + σ
 end
 
 """
@@ -2550,7 +2553,9 @@ _loglik(fit::DeltaGammaFit)   = fit.loglik
 function _nparams(fit::DeltaGammaFit)
     p, K = size(fit.Λc)
     ndisp = fit.disp_group === :shared ? 1 : p
-    return 2p + (p * K - div(K * (K - 1), 2)) + ndisp   # βz + βc + Λc + α
+    # See DeltaLogNormalFit: `:shared` ties βz to βc, so p intercepts, not 2p.
+    nint = _delta_is_shared(fit) ? p : 2p
+    return nint + (p * K - div(K * (K - 1), 2)) + ndisp   # β (βz + βc when :separate) + Λc + α
 end
 
 """
