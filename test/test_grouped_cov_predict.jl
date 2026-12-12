@@ -45,6 +45,17 @@ using GLLVModels, Test, Random, Distributions, StatsModels
   @test size(P) == (p, n, 4)
   @test_throws MethodError predict(fito, X)
 
+  # Masked cells are not a category. The probability array already leaves them
+  # at 0; class, response, and fitted must do the same and agree with each other.
+  mask = trues(p, n)
+  mask[1, 1] = false
+  mask[2, 3] = false
+  cls_m = predict(fito, Yo, X; type = :class, mask = mask)
+  @test all(iszero, cls_m[.!mask])
+  @test all(1 .<= cls_m[mask] .<= 4)
+  @test predict(fito, Yo, X; type = :response, mask = mask) == cls_m
+  @test fitted(fito, Yo, X; mask = mask) == cls_m
+
   Ynb = [rand(NegativeBinomial(5, 0.4)) for t in 1:p, s in 1:n]
   fitnb = gllvm(@formula(y ~ 1 + x), Ynb, data; family = NegativeBinomial(), K = 1, iterations = 400)
   @test size(predict(fitnb, Ynb, X)) == (p, n)

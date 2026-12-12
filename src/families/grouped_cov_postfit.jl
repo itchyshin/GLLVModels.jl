@@ -72,7 +72,9 @@ fitted(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Re
 
 In-sample predictions at `η = β + Xγ + Λẑ`. `type=:link` returns `η` (p×n);
 `type=:prob` category probabilities (p×n×Cₘₐₓ); `type=:class` / `:response` the
-modal category (p×n integers).
+modal category (p×n integers). A cell with `mask[t, s] == false` is `0` (not a
+category; categories are `1:C`), the same fill the probability array leaves in
+a masked slot.
 """
 function predict(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
                  X::AbstractArray{<:Real, 3};
@@ -95,9 +97,13 @@ function predict(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
         end
         return P
     end
-    M = Matrix{Int}(undef, p, n)
+    # Masked cells stay 0 (not a category). Do not allocate this with `undef`.
+    M = zeros(Int, p, n)
     @inbounds for s in 1:n, t in 1:p
-        mask !== nothing && !mask[t, s] && continue
+        if mask !== nothing && !mask[t, s]
+            M[t, s] = 0
+            continue
+        end
         τt = _trait_cutpoints(fit.τ, fit.C, t)
         best = 1
         bestp = -1.0
