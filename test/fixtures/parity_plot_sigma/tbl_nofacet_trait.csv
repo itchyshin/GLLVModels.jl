@@ -1,0 +1,13 @@
+"level","trait_i","trait_j","i","j","estimate","lower","upper","matrix","component","diagonal","triangle","scale",".estimate",".lower",".upper",".has_interval",".draw_interval",".facet",".pair_label",".sign",".row_key",".y",".has_confidence_eye",".has_uncertainty_display"
+"unit","a","b",1,2,0.31,NA,0.41,"Sigma","total",FALSE,"upper","latent",0.31,NA,0.41,FALSE,FALSE,"All rows","a - b | unit","positive","1__a - b | unit",12,FALSE,FALSE
+"unit_obs","a","b",1,2,-0.12,-0.22,-0.02,"Sigma","total",FALSE,"upper","latent",-0.12,-0.22,-0.02,TRUE,TRUE,"All rows","a - b | unit_obs","negative","2__a - b | unit_obs",11,FALSE,TRUE
+"unit","a","c",1,3,-0.42,-0.52,-0.32,"Sigma","total",FALSE,"upper","latent",-0.42,-0.52,-0.32,TRUE,TRUE,"All rows","a - c | unit","negative","3__a - c | unit",10,FALSE,TRUE
+"unit_obs","a","c",1,3,0.44,NA,0.54,"Sigma","total",FALSE,"upper","latent",0.44,NA,0.54,FALSE,FALSE,"All rows","a - c | unit_obs","positive","4__a - c | unit_obs",9,FALSE,FALSE
+"unit","a","d",1,4,0.07,-0.03,0.17,"Sigma","total",FALSE,"upper","latent",0.07,-0.03,0.17,TRUE,TRUE,"All rows","a - d | unit","positive","5__a - d | unit",8,FALSE,TRUE
+"unit_obs","a","d",1,4,-0.61,-0.71,-0.51,"Sigma","total",FALSE,"upper","latent",-0.61,-0.71,-0.51,TRUE,TRUE,"All rows","a - d | unit_obs","negative","6__a - d | unit_obs",7,FALSE,TRUE
+"unit","b","c",2,3,0.18,0.08,0.28,"Sigma","total",FALSE,"upper","latent",0.18,0.08,0.28,TRUE,TRUE,"All rows","b - c | unit","positive","7__b - c | unit",6,FALSE,TRUE
+"unit_obs","b","c",2,3,0.09,-0.01,0.19,"Sigma","total",FALSE,"upper","latent",0.09,-0.01,0.19,TRUE,TRUE,"All rows","b - c | unit_obs","positive","8__b - c | unit_obs",5,FALSE,TRUE
+"unit","b","d",2,4,-0.55,-0.65,-0.45,"Sigma","total",FALSE,"upper","latent",-0.55,-0.65,-0.45,TRUE,TRUE,"All rows","b - d | unit","negative","9__b - d | unit",4,FALSE,TRUE
+"unit_obs","b","d",2,4,0.23,0.13,0.33,"Sigma","total",FALSE,"upper","latent",0.23,0.13,0.33,TRUE,TRUE,"All rows","b - d | unit_obs","positive","10__b - d | unit_obs",3,FALSE,TRUE
+"unit","c","d",3,4,0.26,0.16,0.36,"Sigma","total",FALSE,"upper","latent",0.26,0.16,0.36,TRUE,TRUE,"All rows","c - d | unit","positive","11__c - d | unit",2,FALSE,TRUE
+"unit_obs","c","d",3,4,-0.3,-0.4,-0.2,"Sigma","total",FALSE,"upper","latent",-0.3,-0.4,-0.2,TRUE,TRUE,"All rows","c - d | unit_obs","negative","12__c - d | unit_obs",1,FALSE,TRUE
