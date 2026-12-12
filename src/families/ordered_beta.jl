@@ -343,12 +343,66 @@ the (0,1) interior*, not the unconditional `E[y]` over the full zero/interior/on
 mixture (which would weight by the point-mass probabilities).
 """
 function predict(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :mean)
+    type === :response && return predict(fit, Y; type = :mean)
     type in (:link, :mean) ||
-        throw(ArgumentError("type must be :link or :mean; got :$type"))
+        throw(ArgumentError("type must be :link, :mean, or :response; got :$type"))
     Z = getLV(fit, Y; rotate = false)                 # n×K
     η = fit.β .+ fit.Λ * Z'                            # p×n
     type === :link && return η
     return _ob_logistic.(_clamp_eta.(η))
+end
+
+# Unconditional moments of the ordered-beta mixture at one linear predictor.
+# p_mid = σ(η−c0) − σ(η−c1) via the same stable log-difference as
+# `ordered_beta_logp`; E[Y] = p_mid·μ + p1 with μ = σ(η) and p1 = σ(η−c1);
+# E[Y²] = p_mid·(μ² + μ(1−μ)/(1+φ)) + p1, since the interior Beta variance is
+# μ(1−μ)/(1+φ) and the point masses contribute 0² and 1².
+function _ob_mixture_mean_var(η, c0, c1, φ)
+    ηc = _clamp_eta(η)
+    μ = clamp(_ob_logistic(ηc), _OB_MU_LO, _OB_MU_HI)
+    p1 = _ob_logistic(ηc - c1)
+    loga = _ob_logsigmoid(ηc - c0)
+    logb = _ob_logsigmoid(ηc - c1)
+    p_mid = exp(loga + _ob_log1mexp(logb - loga))
+    ey = p_mid * μ + p1
+    ey2 = p_mid * (μ^2 + μ * (1 - μ) / (1 + φ)) + p1
+    return ey, max(ey2 - ey * ey, 0.0)
+end
+
+"""
+    residuals(fit::OrderedBetaFit, Y; type=:pearson) -> p×n matrix
+
+Pearson residuals `(Y − E[Y]) / √Var(Y)` for the ordered-beta mixture at the
+in-sample linear predictor `η` from [`predict`](@ref) (`type = :link`). With
+interior mean `μ = logistic(η)`, cutpoints `c0 < c1`, and precision `φ`,
+
+    p0 = σ(c0 − η),  p1 = σ(η − c1),  p_mid = σ(η − c0) − σ(η − c1),
+    E[Y] = p_mid·μ + p1,
+    E[Y²] = p_mid·(μ² + μ(1−μ)/(1+φ)) + p1,
+    Var(Y) = E[Y²] − E[Y]².
+
+`predict` and `fitted` (`type = :mean` or `:response`) return the interior mean `μ`.
+"""
+function StatsAPI.residuals(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :pearson)
+    type === :pearson || throw(ArgumentError("type must be :pearson; got :$type"))
+    η = predict(fit, Y; type = :link)
+    c0, c1, φ = fit.c0, fit.c1, fit.φ
+    R = Matrix{Float64}(undef, size(Y))
+    @inbounds for s in axes(Y, 2), t in axes(Y, 1)
+        ey, v = _ob_mixture_mean_var(η[t, s], c0, c1, φ)
+        R[t, s] = (Y[t, s] - ey) / sqrt(max(v, 1e-12))
+    end
+    return R
+end
+
+function _ob_sample(y, η, c0, c1, φ, rng::Random.AbstractRNG)
+    u = rand(rng)
+    π0 = _ob_logistic(c0 - η)
+    u < π0 && return zero(y)
+    π1 = _ob_logistic(η - c1)
+    u < π0 + π1 && return one(y)
+    μ = clamp(_ob_logistic(η), _OB_MU_LO, _OB_MU_HI)
+    return rand(rng, Beta(μ * φ, (1 - μ) * φ))
 end
 
 function Base.show(io::IO, f::OrderedBetaFit)
