@@ -390,4 +390,14 @@ Base.IndexStyle(::Type{<:_ScrOffsetMatrix}) = IndexCartesian()
     @test isempty(screen_table(pass, :recommendations))
     @test cols(screen_table(pass, :recommendations)) == rec_cols
     @test Tables.schema(screen_table(pass, :recommendations)).types == ntuple(_ -> String, 6)
+    # the declared empty-table column types admit every value of the non-empty tables
+    # (NOT_CHECKED trait rows carry `missing` counts)
+    fits(rows, S) = all(r -> keys(r) == fieldnames(S) &&
+                             all(v isa fieldtype(S, i) for (i, v) in enumerate(values(r))), rows)
+    Ym = Float64[0 1 0 1 1 0 1 0; 1 0 1 1 0 0 1 1; 1 1 1 1 1 1 1 1; NaN 0 1 0 0 1 0 1]
+    for s in (s1, screen_gllvm(Ym), screen_gllvm(Y; family = Poisson()))
+        @test fits(s.traits, GLLVModels._SCREEN_TRAIT_SCHEMA)
+        @test fits(s.pairs, GLLVModels._SCREEN_PAIR_SCHEMA)
+        @test fits(s.recommendations, GLLVModels._SCREEN_REC_SCHEMA)
+    end
 end

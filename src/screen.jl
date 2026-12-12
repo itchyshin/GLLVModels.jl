@@ -187,9 +187,10 @@ end
 const _SCREEN_TRAIT_SCHEMA = NamedTuple{(:trait, :response_mode, :status, :severity,
     :n_obs, :n_valid, :n_units, :n_success, :n_failure, :total_trials, :prevalence,
     :minority_rate, :minority_count, :info_fraction, :invalid_n, :action, :message),
-    Tuple{String,String,String,String,Int,Int,Int,Float64,Float64,Float64,
-          Union{Missing,Float64},Union{Missing,Float64},Float64,Union{Missing,Float64},
-          Int,String,String}}
+    Tuple{String,String,String,String,Int,Union{Missing,Int},Int,Union{Missing,Float64},
+          Union{Missing,Float64},Union{Missing,Float64},Union{Missing,Float64},
+          Union{Missing,Float64},Union{Missing,Float64},Union{Missing,Float64},
+          Union{Missing,Int},String,String}}
 const _SCREEN_PAIR_SCHEMA = NamedTuple{(:trait_i, :trait_j, :status, :severity, :n_pair,
     :n_00, :n_01, :n_10, :n_11, :discordant_n, :hamming_rate, :phi, :jaccard, :action,
     :message),
