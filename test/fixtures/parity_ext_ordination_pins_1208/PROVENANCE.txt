@@ -1,0 +1,13 @@
+R oracle for test/auto/test_parity_ext_ordination_pins_1208.jl. Written by generate.R in this directory.
+gllvmTMB 0.9.0 (source commit c6a2bced7); TMB 1.9.25; R version 4.6.1 (2026-06-24); x86_64-pc-linux-gnu
+control: n_init = 1, nlminb rel.tol = 1e-14, eval.max = iter.max = 5000
+gauss getREsd(fit): gllvmTMB_getREsd_block_absent
+gauss max|grad| 0.000124, nlminb iterations 62, code 1 (singular convergence (7))
+gauss_k2 getREsd(fit): gllvmTMB_getREsd_block_absent
+gauss_k2 max|grad| 3.83e-05, nlminb iterations 130, code 1 (false convergence (8))
+pois getREsd(fit): gllvmTMB_getREsd_block_absent
+pois max|grad| 2.63e-05, nlminb iterations 102, code 0 (relative convergence (4))
+pois_k2 getREsd(fit): gllvmTMB_getREsd_block_absent
+pois_k2 max|grad| 2.43e-05, nlminb iterations 126, code 0 (relative convergence (4))
+bin_logit getREsd(fit): gllvmTMB_getREsd_block_absent
+bin_logit max|grad| 6.88e-06, nlminb iterations 64, code 0 (relative convergence (4))
