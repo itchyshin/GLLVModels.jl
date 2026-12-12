@@ -32,4 +32,43 @@ using GLLVModels, Test, Random, Distributions, Statistics
         Ys = simulate(fit, X; rng = MersenneTwister(2))
         @test size(Ys) == (p, n) && eltype(Ys) <: Integer && all(Ys .>= 0)
     end
+
+    # G11-F2: a multi-trial BinomialFit must reuse its training N when simulate
+    # is called without N. On main this draws Binomial(1, μ) (counts in {0,1}).
+    @testset "Binomial multi-trial simulate reuses stored N" begin
+        Random.seed!(1212)
+        p, n, Ntr = 4, 60, 10
+        N = fill(Ntr, p, n)
+        Y = fill(5, p, n)
+        fit = fit_binomial_gllvm(Y; K = 1, N = N, iterations = 25)
+        Ys = simulate(fit, n; rng = MersenneTwister(1212))
+        @test size(Ys) == (p, n)
+        @test maximum(Ys) > 1
+        @test all(0 .<= Ys .<= Ntr)
+        # Marginal mean under the fitted latent model, E[N * μ(β + Λz)].
+        # Independent of simulate, so a Bernoulli draw (mean near μ, not N*μ) fails.
+        rngμ = MersenneTwister(99)
+        acc = 0.0
+        nrep = 2000
+        K = size(fit.Λ, 2)
+        for _ in 1:nrep
+            η = fit.β .+ fit.Λ * randn(rngμ, K)
+            for t in 1:p
+                μ = clamp(GLLVModels.linkinv(fit.link, GLLVModels._clamp_eta(η[t])), 1e-12, 1 - 1e-12)
+                acc += Ntr * μ
+            end
+        end
+        μbar = acc / (nrep * p)
+        @test mean(Ys) ≈ μbar atol = 0.5
+        @test_throws ArgumentError simulate(fit, n + 3)
+        Ynew = simulate(fit, n + 3; N = fill(Ntr, p, n + 3), rng = MersenneTwister(7))
+        @test size(Ynew) == (p, n + 3) && maximum(Ynew) > 1
+        Y1 = simulate(fit, n; N = fill(1, p, n), rng = MersenneTwister(8))
+        @test all(0 .<= Y1 .<= 1)
+        # Omitted N on a Bernoulli fit still draws {0,1}, including at a new n.
+        Yb = [rand() < 0.4 ? 1 : 0 for _ in 1:p, _ in 1:n]
+        fitb = fit_binomial_gllvm(Yb; K = 1, iterations = 15)
+        Yb2 = simulate(fitb, n + 5; rng = MersenneTwister(9))
+        @test all(0 .<= Yb2 .<= 1)
+    end
 end

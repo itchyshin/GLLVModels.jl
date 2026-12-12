@@ -153,7 +153,11 @@ marginal, evaluated at the (possibly ridge-penalised) optimum. `offset` is the p
 training offset a Laplace fit was made with (`nothing` when the fit had none);
 [`predict`](@ref) and [`getLV`](@ref) use it by default. An AGHQ fit leaves
 `offset === nothing`: its offset is kept in `integration.data.offset`, which the AGHQ
-post-fit route uses.
+post-fit route uses. `trials` is the p×n training trial matrix `N` a Laplace or
+variational fit was made with, including the all-ones matrix used when `N` was
+omitted (`nothing` when a positional constructor did not retain trials). An AGHQ
+fit leaves `trials === nothing` and keeps trials in `integration.data.trials`.
+[`simulate`](@ref) reuses the retained matrix when `N` is omitted.
 """
 struct BinomialFit
     β::Vector{Float64}
@@ -169,7 +173,11 @@ struct BinomialFit
     integration::Union{Nothing,AGHQFitInfo}
     loading_ridge::Float64   # the fit's `loading_ridge` kwarg; `Inf` = ridge off
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    trials::Union{Nothing,Matrix{Int}}   # training trials N (p×n); `nothing` = not retained
 end
+# Pre-trials compat tier (13 positional args): no stored training trials.
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
@@ -369,8 +377,9 @@ end
 Fit a Binomial GLLVM by L-BFGS on the Laplace marginal log-likelihood
 (`binomial_marginal_loglik_laplace`). `Y` is a p×n integer response
 matrix (responses × sites); `N` the matching trial counts (default all-ones,
-i.e. Bernoulli / binary). `K` is the latent dimension. Optimises the intercepts
-`β` and loadings `Λ`.
+i.e. Bernoulli / binary). The trial matrix actually used is stored on the fit
+as `trials` and reused by [`simulate`](@ref) when `N` is omitted. `K` is the
+latent dimension. Optimises the intercepts `β` and loadings `Λ`.
 
 `X_lv` (n×q_lv) activates the predictor-informed latent-score mean
 `z_total[s, :] = X_lv[s, :] * alpha_lv + z_s`; this point-estimate route
@@ -586,7 +595,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         _warn_runaway_loadings(Λ̂)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters,
                            alpha_hat, collect(Float64, θ̂), hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset))
+                           _stored_offset(offset), Matrix{Int}(Nm))
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -606,6 +615,6 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                                         mask = msk), link, Λ̂) : nothing
         _warn_runaway_loadings(Λ̂)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters, nothing, Float64[], hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset))
+                           _stored_offset(offset), Matrix{Int}(Nm))
     end
 end
