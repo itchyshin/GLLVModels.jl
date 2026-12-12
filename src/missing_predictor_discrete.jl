@@ -70,13 +70,22 @@ function _mi_discrete_logprior(predictor::Symbol, Xx, K, βx, cuts)
         ηx = size(Xx, 2) == 0 ? zeros(eltype(cuts), n) : Xx * βx
         T = promote_type(eltype(ηx), eltype(cuts))
         out = Matrix{T}(undef, n, K)
-        F(v) = 1 / (1 + exp(-v))
+        # Stable log of F(b) - F(a), a < b the two cutpoint arguments: a difference of logistic
+        # cdfs rounds to 0 once both sit within eps of 1 (|c - eta| > ~37), which made the tail
+        # log-probability a constant with zero gradient. In log form
+        #   log(F(b) - F(a)) = a + log(expm1(b - a)) - log1pexp(a) - log1pexp(b),
+        # with the end categories log F(b) = -log1pexp(-b) and log(1 - F(a)) = -log1pexp(a).
+        l1pe(v) = v > 0 ? v + log1p(exp(-v)) : log1p(exp(v))
         for u in 1:n
-            lower = zero(T)
             for k in 1:K
-                upper = k == K ? one(T) : F(cuts[k] - ηx[u])
-                out[u, k] = log(max(upper - lower, floatmin(Float64)))
-                lower = upper
+                if k == 1
+                    out[u, k] = -l1pe(-(cuts[1] - ηx[u]))
+                elseif k == K
+                    out[u, k] = -l1pe(cuts[K-1] - ηx[u])
+                else
+                    a = cuts[k-1] - ηx[u]; b = cuts[k] - ηx[u]
+                    out[u, k] = b + _ob_log1mexp(a - b) - l1pe(a) - l1pe(b)
+                end
             end
         end
         return out
@@ -148,7 +157,8 @@ Maximum-likelihood fit with ONE missing discrete (`K >= 3` level) unit-level pre
 summed out exactly over its `K` states (gllvmTMB's `mi(x)` with
 `impute_model(x ~ ..., family = categorical())` or `cumulative_logit()`).
 
-- `Y`: `traits x units` response matrix; `NaN`/`missing` cells are unobserved.
+- `Y`: `traits x units` response matrix; `NaN`/`missing` cells are unobserved. Every trait needs
+  at least one observed cell.
 - `x`: length-`units` vector of levels (any sortable labels or integers), `missing` where unobserved.
 - `Z`: `units x q` covariates with trait-specific slopes in the response (`nothing` for none).
 - `Xx`: `units x p` design of the predictor model. Include an intercept column for
@@ -159,7 +169,8 @@ summed out exactly over its `K` states (gllvmTMB's `mi(x)` with
   `:cumulative_logit` (ordered levels, increasing cutpoints).
 - `latent`: must be `0` (latent axes are refused; R's own anchor fits have none either).
 - `levels`: level order (first is the baseline); default `sort(unique(observed x))`.
-- `traits`: trait names used in the `coefficients` keys (default `t1, t2, ...`); must have length `T`.
+- `traits`: trait names used in the `coefficients` keys (default `t1, t2, ...`), a vector or
+  tuple of strings or symbols; must have length `T`.
 - `g_tol`, `iterations`: gradient tolerance and iteration cap passed to the LBFGS optimiser (defaults `1e-8`, `2000`).
 
 The response mean is `a_t + Z[u,:] . B[t,:] + gamma[x_u]`, with treatment contrasts `gamma`
@@ -212,8 +223,12 @@ function fit_mi_discrete_gllvm(Y::AbstractMatrix, x::AbstractVector,
 
     yobs = [!(ismissing(v) || (v isa AbstractFloat && isnan(v))) for v in Y]
     Yf = [yobs[t, u] ? Float64(Y[t, u]) : 0.0 for t in 1:T, u in 1:n]
-    tnames = traits === nothing ? ["t$t" for t in 1:T] : string.(traits)
+    tnames = traits === nothing ? ["t$t" for t in 1:T] : String[string(v) for v in traits]
     length(tnames) == T || throw(ArgumentError("traits must have length $T."))
+    for t in 1:T
+        any(view(yobs, t, :)) ||
+            throw(ArgumentError("trait $(tnames[t]) has no observed values, so its intercept and slopes are not identified. Drop the trait."))
+    end
 
     # starting values: least squares on observed-x cells; flat predictor model
     cells = [(t, u) for u in 1:n if xi[u] != 0 for t in 1:T if yobs[t, u]]

@@ -160,3 +160,60 @@ end
     @test size(fit.state_probs) == (0, 3)
     @test isfinite(fit.loglik)
 end
+
+@testset "mi_discrete: cumulative-logit tail log-probabilities stay exact" begin
+    # A difference of logistic cdfs rounds to 0 in the tails; the log-probabilities must keep
+    # following the exact values (BigFloat reference) and keep a non-zero gradient.
+    cuts = [-0.4, 0.9]
+    function exact(η, k)
+        setprecision(BigFloat, 4096) do
+            F(v) = 1 / (1 + exp(-big(v)))
+            lo = k == 1 ? big(0.0) : F(cuts[k-1] - η)
+            up = k == 3 ? big(1.0) : F(cuts[k] - η)
+            Float64(log(up - lo))
+        end
+    end
+    lp(η) = vec(GLLVModels._mi_discrete_logprior(:cumulative_logit, reshape([η], 1, 1), 3, [1.0], cuts))
+    for η in (0.0, 2.5, -2.5, 30.0, -30.0, 40.0, -40.0, 800.0, -800.0)
+        got = lp(η)
+        for k in 1:3
+            @test got[k] ≈ exact(η, k) rtol = 1e-12 atol = 1e-15
+        end
+        η < 700 && @test sum(exp.(got)) ≈ 1 rtol = 1e-12
+    end
+    # d/dη log Pr(x = 3) -> 1 and d/dη log Pr(x = 1) -> -1 in the far tails (was 0)
+    d(η, k) = (GLLVModels._mi_discrete_logprior(:cumulative_logit, reshape([η + 1e-3], 1, 1), 3, [1.0], cuts)[1, k] -
+               GLLVModels._mi_discrete_logprior(:cumulative_logit, reshape([η - 1e-3], 1, 1), 3, [1.0], cuts)[1, k]) / 2e-3
+    @test d(-40.0, 3) ≈ 1 atol = 1e-8
+    @test d(-40.0, 2) ≈ 1 atol = 1e-8
+    @test d(40.0, 1) ≈ -1 atol = 1e-8
+    @test d(40.0, 2) ≈ -1 atol = 1e-8
+end
+
+@testset "mi_discrete: fully missing trait refused; tuple trait names accepted" begin
+    Y, x, z, w = _mid_load("categorical")
+    n = length(z)
+    Z = reshape(z, :, 1); Xx = hcat(ones(n), z, w)
+    lev = ["forest", "grass", "wetland"]
+    # a trait with no observed cell has an unidentified intercept and slope: refuse, name it
+    Yn = copy(Y); Yn[2, :] .= NaN
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Yn, x, Z, Xx; levels = lev)
+    err = try
+        fit_mi_discrete_gllvm(Yn, x, Z, Xx; levels = lev, traits = ("len", "mass"))
+    catch e
+        e
+    end
+    @test err isa ArgumentError && occursin("mass", err.msg)
+    # a partly missing trait still fits
+    Yp = copy(Y); Yp[2, 1:10] .= NaN
+    @test fit_mi_discrete_gllvm(Yp, x, Z, Xx; levels = lev).converged
+    # tuple names (strings or symbols) give the same fit as a vector
+    ref = fit_mi_discrete_gllvm(Y, x, Z, Xx; levels = lev, traits = ["len", "mass"])
+    for tr in (("len", "mass"), (:len, :mass))
+        fit = fit_mi_discrete_gllvm(Y, x, Z, Xx; levels = lev, traits = tr)
+        @test fit.traits == ["len", "mass"]
+        @test fit.loglik == ref.loglik
+        @test fit.coefficients == ref.coefficients
+    end
+    @test_throws ArgumentError fit_mi_discrete_gllvm(Y, x, Z, Xx; traits = ("only_one",))
+end
