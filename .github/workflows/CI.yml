@@ -60,6 +60,12 @@ jobs:
     # the full_matrix-only macOS/Windows combos below have no `shard` and run
     # the whole suite in one job, as before.
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}${{ matrix.shard && format(' shard {0}/8', matrix.shard) || '' }}
+    # 2026-11-29 (CI speed-up, Shinichi approved recs 1-4, 4:14 PM MT 29 Nov):
+    # draft PRs no longer run the one-shard smoke (~40 runner-min per draft
+    # push). `github.event` IS available in a job-level `if` (only `matrix`
+    # is not). Marking the PR ready fires ready_for_review and runs all eight
+    # shards. main is not branch-protected, so no required context is lost.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -80,8 +86,8 @@ jobs:
         # on every push to main and on manual dispatch. This halves the runner
         # queue that held PRs for hours (Shinichi, 24 Oct 2026).
         #
-        # Draft PRs keep only shard 1 (the smoke job). The matrix context is
-        # not available in a job-level `if`, so the shard list itself shrinks.
+        # Draft PRs: the job-level `if` above now skips the job entirely; the
+        # draft branch of the shard expression below is kept as a fallback.
         # Shards 2-8 are absent on that draft run; marking the PR ready fires
         # ready_for_review with draft == false and creates all eight again.
         # Push and workflow_dispatch leave `draft` unset, so the `&&` is false
