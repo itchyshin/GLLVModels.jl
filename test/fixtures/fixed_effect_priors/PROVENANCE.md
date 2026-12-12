@@ -1,0 +1,57 @@
+# PROVENANCE
+
+Generated data and numeric outputs only. No gllvmTMB source is copied here.
+
+- Generator: `generate_fixed_effect_priors.R` in this directory
+- Command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_PARITY_R_LIBS=$R_LIBS_USER Rscript test/fixtures/fixed_effect_priors/generate_fixed_effect_priors.R`
+- Seed: `set.seed(1206)` before the Gaussian draw
+- R: 4.3.3 (2024-02-29)
+- gllvmTMB: 0.9.1, git `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (`main`)
+- TMB: 1.9.25, with `TMB::openmp(1)` before the fit
+- Matrix: 1.6.5
+- Model: `value ~ 0 + trait`, `family = gaussian()`, `REML = FALSE`, `trait = "trait"`, `unit = "site"`, `p = 3`, `n = 30`, intercepts `c(-0.2, 0.5, 0.9)`, residual SD `0.6`
+- Prior: coefficient `traitb`, mean `1`, sd `0.35`
+- Control: `se = FALSE`, `n_init = 1`, `svd_start = FALSE`, `laplace_auto_refit = FALSE`
+- `sigma.txt` is `exp(log_sigma_eps)` from `fit$opt$par` (one parameter of that name). `sigma()` is not used.
+- `loglik.txt` is `as.numeric(stats::logLik(fit))`, the unpenalised Gaussian log-likelihood at the MAP point
+- `convergence.txt` is `fit$opt$convergence` (`0`)
+- Julia comparator: `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`, Julia 1.10.14
+
+## Extension fixtures (binomial K=0, shared slope, Gaussian SEs)
+
+- Generator: `generate_fixed_effect_priors_ext.R` in this directory
+- Command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 R_LIBS_USER=$HOME/R/library Rscript test/fixtures/fixed_effect_priors/generate_fixed_effect_priors_ext.R`
+- This script does not rewrite `Y.csv`, `coef.csv`, `loglik.txt`, `sigma.txt`, or the constructor tables
+- R: 4.3.3 (2024-02-29)
+- gllvmTMB: 0.9.1, git `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (`main`)
+- TMB: 1.9.10 (Ubuntu `r-cran-tmb`), with `TMB::openmp(1)` before each fit
+- Matrix: 1.6.5
+- Control on every fit below: `se = TRUE`, `n_init = 1`, `svd_start = FALSE`, `laplace_auto_refit = FALSE`, `REML = FALSE`
+- `*_coef.csv` column `se` is `sqrt(diag(vcov(fit)))`, the local approximate posterior SD (`attr(vcov(fit), "inference_status") == "local_approximate_posterior_curvature"`). `summary` / calibrated intervals stay withheld
+- `*_loglik.txt` is `as.numeric(stats::logLik(fit))`, the unpenalised likelihood at the MAP
+- Binomial logit: seed `12061`, `n = 40`, intercepts `c(-0.4, 0.2, 0.7)`, `family = binomial()`, prior `traitb` mean `1` sd `0.45`, formula `value ~ 0 + trait`
+- Binomial probit: seed `12064`, `n = 30`, intercepts `c(-0.2, 0.3, 0.5)`, `family = binomial(link = "probit")`, prior `traitb` mean `0.4` sd `0.6`, formula `value ~ 0 + trait`
+- Shared slope: seed `12062`, `n = 36`, `x = as.numeric(scale(rnorm(n))) * 0.5`, intercepts `c(-0.3, 0.4, 0.1)`, slope `0.8`, `family = binomial()`, priors `traitb` mean `1` sd `0.5` and `x` mean `0` sd `0.35`, formula `value ~ 0 + trait + x`
+- `gauss_se.csv` refits the frozen `Y.csv` with the original prior (`traitb` mean `1` sd `0.35`, `family = gaussian()`). The refit coefficients stayed within `6e-12` of the frozen `coef.csv` under TMB 1.9.10
+
+## K = 1, species-slope, loading-ridge and refusal fixtures
+
+- Generator: `generate_fixed_effect_priors_k1.R` in this directory
+- Command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 R_LIBS_USER=$HOME/R/library Rscript test/fixtures/fixed_effect_priors/generate_fixed_effect_priors_k1.R`
+- Writes only `bink1_*`, `binridge_*`, `binsp_*`, `gk1_*`, `gsp_*`, `aghq_*` and `refusal.csv`
+- R: 4.3.3 (2024-02-29)
+- gllvmTMB: 0.9.1, git `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (`main`), installed with `R CMD INSTALL` from that checkout
+- TMB: 1.9.10 (Ubuntu `r-cran-tmb`), with `TMB::openmp(1)` before the fits
+- Matrix: 1.6.5
+- Control on every pinned fit: `se = TRUE`, `n_init = 1`, `svd_start = FALSE`, `laplace_auto_refit = FALSE`, `REML = FALSE`, Laplace integration. Every fit has `fit$opt$convergence == 0`
+- Latent term: `latent(0 + trait | site, d = 1, unique = FALSE)`, the loadings-only rank-one GLLVM (no per-trait Psi)
+- `*_coef.csv` column `se` is `sqrt(diag(vcov(fit)))`, the local approximate posterior SD (`inference_status == "local_approximate_posterior_curvature"`)
+- `*_loglik.txt` is `as.numeric(stats::logLik(fit))`, the unpenalised likelihood at the MAP
+- `*_abs_loading.txt` is `abs(fit$report$Lambda_B)`; `*_sigma.txt` is `exp(log_sigma_eps)` from `fit$opt$par`
+- `bink1`: seed `12071`, `n = 60`, intercepts `c(-0.3, 0.4, 0.8)`, loadings `c(0.9, -0.6, 0.5)`, `family = binomial()`, prior `traitb` mean `1` sd `0.45`, formula `value ~ 0 + trait + latent(...)`
+- `binridge`: the `bink1` data and prior plus `loading_ridge = 0.8`
+- `aghq`: the `bink1` data and prior with `gllvmTMBcontrol(fixed_effect_priors = pri, n_init = 1, svd_start = FALSE, aghq = 9)`. Reference only; Julia refuses priors with AGHQ and the test does not read it
+- `binsp`: seed `12072`, `n = 48`, `x = as.numeric(scale(rnorm(n))) * 0.5`, intercepts `c(-0.2, 0.5, 0.1)`, slopes `c(0.6, -0.4, 1.0)`, formula `value ~ 0 + trait + trait:x`, priors `traitb` mean `1` sd `0.5` and `traita:x` mean `0` sd `0.35`
+- `gk1`: seed `12073`, `n = 40`, intercepts `c(-0.2, 0.5, 0.9)`, loadings `c(0.8, 0.4, -0.5)`, residual SD `0.6`, `family = gaussian()`, prior `traitb` mean `1` sd `0.35`
+- `gsp`: seed `12074`, `n = 36`, `x` as for `binsp`, intercepts `c(0.1, -0.4, 0.6)`, slopes `c(0.5, 1.2, -0.3)`, loadings `c(0.6, -0.5, 0.4)`, residual SD `0.5`, formula `value ~ 0 + trait + trait:x + latent(...)`, priors `traitb` mean `0` sd `0.3` and `traitb:x` mean `1` sd `0.25`
+- `refusal.csv`: condition class from a Gaussian `REML = TRUE` fit and a Binomial `integration = "va"` fit, each with a `fixed_effect_priors` table

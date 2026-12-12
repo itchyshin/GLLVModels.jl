@@ -458,14 +458,23 @@ and runaway fits are skipped) and returns the chosen fit. `Kmax` defaults to
 Family-specific keyword arguments (`link`, `N`, `Σ_phy`, …) pass through to the
 underlying fitter.
 
-`priors` accepts a Tables.jl table. In this Julia engine, the first supported
-table row is the existing blanket Binomial loading penalty:
+`priors` accepts a Tables.jl table. A Binomial loading row
 `(class="loading", coef="all", prior="ridge(lambda)", dpar="mu",
-scale="loading_coef")`. It maps to `loading_ridge = 1/sqrt(lambda)` and is
-available on the Binomial Laplace route; `lambda = 0` disables the penalty.
-Fixed-effect prior rows and other model routes are rejected explicitly. The
-fit's `loading_ridge` field records the applied scale, and its `loglik` remains
-the unpenalized marginal likelihood evaluated at the penalized estimate.
+scale="loading_coef")` maps to `loading_ridge = 1/sqrt(lambda)` on the Binomial
+Laplace route; `lambda = 0` disables the penalty. Binomial and intercept-only
+Gaussian (`K = 0`) fits also accept fixed-effect rows. The fit's `loglik`
+remains the unpenalized likelihood evaluated at the penalized estimate.
+
+`control = gllvmTMBcontrol(fixed_effect_priors=..., priors=...)` is the
+experimental twin of those two R control fields. `priors` is forwarded to the
+table above. `fixed_effect_priors` (see [`fixed_effect_priors`](@ref))
+converts each finite-SD row into that table. `family = Normal()` still
+requires `K = 0` and no covariates. `family = Binomial()` uses the Binomial
+Laplace prior route, including `K = 0`. A coefficient that is not a response
+intercept is resolved only when the design names it, which for a shared slope
+is the formula path [`gllvm`](@ref) (`@formula(y ~ 1 + x)`); this dispatcher
+still rejects `X` on a prior-table fit. `loglik` is still the unpenalized
+likelihood at the penalized point.
 
 `offset` is the known additive term in `η = β + offset + Λz` (for example log-exposure);
 `β` is the offset-free intercept, so a constant offset is absorbed by the intercepts (same
@@ -634,6 +643,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
     _check_nonempty_Y(Y, "fit_gllvm")
+    priors, response_names, kwargs = _apply_gllvm_tmb_control(
+        priors, response_names, kwargs; p=size(Y, 1), family=family)
     if priors !== nothing
         K !== nothing && num_lv !== nothing && K != num_lv && throw(ArgumentError(
             "fit_gllvm: K=$K and num_lv=$num_lv disagree; pass only one"))

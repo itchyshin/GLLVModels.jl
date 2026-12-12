@@ -1,0 +1,6 @@
+case,coefficient,mean,sd
+logit,traita,0,3.62759872846844
+logit,traitb,0,3.62759872846844
+logit,traita:x,0,0.906899682117109
+probit,traita,0,2
+probit,traita:x,0,2
