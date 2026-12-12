@@ -1,6 +1,7 @@
 using Test
 using GLLVModels
 using Distributions: Binomial, Poisson, Normal
+using Tables
 
 const _SCR_FIX = joinpath(@__DIR__, "..", "fixtures", "parity_screen")
 
@@ -352,4 +353,41 @@ end
     @test occursin("FAIL 1", one) && occursin("Inspect 1 recommendation;", one)
     many = sh(sc)
     @test occursin("FAIL 1 | WARN 2", many) && occursin("Inspect 3 recommendations;", many)
+end
+
+# Minimal offset-axes matrix (axes 0:p-1 x 5:n+4); OffsetArrays is not a test dependency.
+struct _ScrOffsetMatrix{T} <: AbstractMatrix{T}
+    a::Matrix{T}
+end
+Base.size(m::_ScrOffsetMatrix) = size(m.a)
+Base.axes(m::_ScrOffsetMatrix) = (0:size(m.a, 1) - 1, 5:size(m.a, 2) + 4)
+Base.getindex(m::_ScrOffsetMatrix, i::Int, j::Int) = m.a[i + 1, j - 4]
+Base.IndexStyle(::Type{<:_ScrOffsetMatrix}) = IndexCartesian()
+
+@testset "screen_gllvm: offset-axes input and empty-table schema" begin
+    Y = Float64[0 1 0 1 1 0 1 0; 1 0 1 1 0 0 1 1; 1 1 0 0 1 0 1 0]
+    so = screen_gllvm(_ScrOffsetMatrix(Y))
+    s1 = screen_gllvm(Y)
+    @test so.traits == s1.traits && so.pairs == s1.pairs && so.recommendations == s1.recommendations
+    @test screen_table(so, :settings) == screen_table(s1, :settings)
+
+    cols(t) = Tables.columnnames(Tables.columntable(t))
+    trait_cols = cols(screen_table(s1, :traits))
+    pair_cols = cols(screen_table(s1, :pairs))
+    rec_cols = cols(screen_table(s1, :recommendations))
+    # one trait: no pairs; empty 0 x 0 input: every table empty; unsupported family: no pairs
+    for s in (screen_gllvm(Y[1:1, :]), screen_gllvm(zeros(0, 0)),
+              screen_gllvm(Y; family = Poisson()))
+        @test isempty(screen_table(s, :pairs))
+        @test cols(screen_table(s, :pairs)) == pair_cols
+    end
+    s0 = screen_gllvm(zeros(0, 0))
+    @test cols(screen_table(s0, :traits)) == trait_cols
+    @test cols(screen_table(s0, :recommendations)) == rec_cols
+    # nothing flagged: empty recommendations keep their columns
+    pass = screen_gllvm(Int[1 0 1 0 1 0 1 0 1 0 1 1 0 0 1 0 1 1 0 0;
+                            0 0 1 1 0 1 0 1 0 1 1 0 1 0 0 1 1 0 1 0])
+    @test isempty(screen_table(pass, :recommendations))
+    @test cols(screen_table(pass, :recommendations)) == rec_cols
+    @test Tables.schema(screen_table(pass, :recommendations)).types == ntuple(_ -> String, 6)
 end

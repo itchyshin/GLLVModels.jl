@@ -105,9 +105,9 @@ Fields: `traits`, `pairs`, `recommendations` (each a `Vector` of `NamedTuple`
 rows, so any Tables.jl sink accepts them), `settings`, `control`.
 """
 struct GllvmScreen
-    traits::Vector{NamedTuple}
-    pairs::Vector{NamedTuple}
-    recommendations::Vector{NamedTuple}
+    traits::AbstractVector{<:NamedTuple}
+    pairs::AbstractVector{<:NamedTuple}
+    recommendations::AbstractVector{<:NamedTuple}
     settings::NamedTuple
     control::ScreenControl
 end
@@ -181,6 +181,24 @@ function _screen_pair_status(n_pair, discordant, hamming, phi, jaccard, c::Scree
         "association", "inspect", "the two traits have very high co-presence overlap")
     return _screen_status("PASS", "none", "keep", "no pairwise warning")
 end
+
+# Explicit column schema for a table with zero rows (an empty `Vector{NamedTuple}`
+# carries no column names to a Tables.jl sink).
+const _SCREEN_TRAIT_SCHEMA = NamedTuple{(:trait, :response_mode, :status, :severity,
+    :n_obs, :n_valid, :n_units, :n_success, :n_failure, :total_trials, :prevalence,
+    :minority_rate, :minority_count, :info_fraction, :invalid_n, :action, :message),
+    Tuple{String,String,String,String,Int,Int,Int,Float64,Float64,Float64,
+          Union{Missing,Float64},Union{Missing,Float64},Float64,Union{Missing,Float64},
+          Int,String,String}}
+const _SCREEN_PAIR_SCHEMA = NamedTuple{(:trait_i, :trait_j, :status, :severity, :n_pair,
+    :n_00, :n_01, :n_10, :n_11, :discordant_n, :hamming_rate, :phi, :jaccard, :action,
+    :message),
+    Tuple{String,String,String,String,Int,Int,Int,Int,Int,Int,
+          Union{Missing,Float64},Union{Missing,Float64},Union{Missing,Float64},
+          String,String}}
+const _SCREEN_REC_SCHEMA = NamedTuple{(:scope, :status, :action, :trait, :evidence,
+    :model_implication), NTuple{6,String}}
+_screen_schema(rows, T) = isempty(rows) ? T[] : rows
 
 const _SCREEN_UNSUPPORTED_REASON =
     "only binomial(logit/probit/cloglog) is screened in v1"
@@ -344,6 +362,8 @@ function screen_gllvm(Y::AbstractMatrix; family = Binomial(), link = nothing,
         end
         throw(ArgumentError("unknown keyword `$k` for `screen_gllvm`."))
     end
+    # the loops below index 1:p, 1:n: re-index offset-axes input to 1-based
+    Base.has_offset_axes(Y) && (Y = [Y[i, j] for i in axes(Y, 1), j in axes(Y, 2)])
     p, n = size(Y)
     names = trait_names === nothing ? ["trait$i" for i in 1:p] : String.(trait_names)
     length(names) == p || throw(ArgumentError(
@@ -360,10 +380,13 @@ function screen_gllvm(Y::AbstractMatrix; family = Binomial(), link = nothing,
         traits = _screen_traits(Y, names, control)
         pairs = _screen_pairs(Y, names, control)
         recs = _screen_recommendations(traits, pairs)
+        traits = _screen_schema(traits, _SCREEN_TRAIT_SCHEMA)
+        pairs = _screen_schema(pairs, _SCREEN_PAIR_SCHEMA)
+        recs = _screen_schema(recs, _SCREEN_REC_SCHEMA)
     else
         traits = _screen_not_checked_traits(Y, names)
-        pairs = NamedTuple[]
-        recs = _screen_unsupported_recommendations(traits)
+        pairs = _SCREEN_PAIR_SCHEMA[]
+        recs = _screen_schema(_screen_unsupported_recommendations(traits), _SCREEN_REC_SCHEMA)
     end
     settings = (; module_ = String(control.module_), family = fam, link = lnk,
         n_traits = p, n_units = n, n_cells = length(Y))
