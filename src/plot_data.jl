@@ -42,14 +42,14 @@ function _plot_input_rows(x, required::Tuple, fname::AbstractString, numeric::Tu
     Tables.istable(x) || throw(ArgumentError(
         "$fname: `x` must be a fit or a Tables.jl table (for example a Vector of NamedTuples " *
         "with the columns of the matching extractor output); got $(typeof(x))"))
-    cols = Tables.columns(x)
+    cols = Tables.columntable(x)  # materialise once: a one-pass source is exhausted by a second read
     have = Tuple(Tables.columnnames(cols))
     miss = [c for c in required if !(c in have)]
     isempty(miss) || throw(ArgumentError(
         "$fname: `x` is missing required column(s): " * join(string.(miss), ", ") *
         ". Supply a table with the same columns as the R data frame."))
     rows = NamedTuple[]
-    for r in Tables.rows(x)
+    for r in Tables.rows(cols)
         vals = map(have) do c
             v = Tables.getcolumn(r, c)
             c in numeric ? _plot_num(v) : v
@@ -367,7 +367,7 @@ function plot_correlations(x; tier = :unit, pair = nothing, facet = :level, sort
     labels = [string(r.trait_i, " - ", r.trait_j) for r in rows]
     data = _plot_pair_rows(rows, est, [r.tier for r in rows], labels;
                            facet = facet, sort = sort, show_intervals = show_intervals)
-    data = [merge((estimate = est_k,), r) for (r, est_k) in zip(data, (r.correlation for r in data))]
+    data = [merge(merge((estimate = r.correlation,), r), (estimate = r.correlation,)) for r in data]  # `estimate` is the correlation even if the input table has its own column
     meta = (type = "correlations_forest", source = "extract_correlations",
             level = unique(r.facet for r in data), interval_status = _plot_interval_state([r.draw_interval for r in data]),
             rotation_status = "rotation_invariant", notes = String[])

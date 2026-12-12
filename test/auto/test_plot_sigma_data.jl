@@ -95,6 +95,15 @@ function _rows2()
     end
     return r
 end
+import Tables
+# a Tables.jl source that can be read once (a second pass sees zero rows)
+struct _OnePassTable; rows::Vector{NamedTuple}; it::Base.RefValue{Any}; end
+_onepass(v) = _OnePassTable(v, Ref{Any}(Iterators.Stateful(v)))
+Tables.istable(::Type{_OnePassTable}) = true
+Tables.rowaccess(::Type{_OnePassTable}) = true
+Tables.rows(o::_OnePassTable) = o.it[]
+Tables.schema(o::_OnePassTable) = Tables.Schema(keys(o.rows[1]), typeof.(values(o.rows[1])))
+
 const _corr_tbl = [(tier = t, trait_i = a, trait_j = b, correlation = c, lower = lo, upper = hi, method = m)
                    for (t, a, b, c, lo, hi, m) in (
     ("unit", "a", "b", 0.45, 0.30, 0.58, "fisher-z"), ("unit", "a", "c", -0.20, -0.35, -0.04, "fisher-z"),
@@ -303,5 +312,17 @@ const _corr_tbl = [(tier = t, trait_i = a, trait_j = b, correlation = c, lower =
         @test issorted(abs.(getproperty.(cf.data, :correlation)))
         @test all(r -> r.trait_i in tn && r.trait_j in tn, cf.data)
         @test cf.meta.interval_status == "none"
+    end
+
+    @testset "one-pass Tables.jl sources and a stray estimate column" begin
+        r2 = _rows2()
+        @test length(plot_correlations(_onepass(_corr_tbl)).data) == length(_corr_tbl)
+        sg = plot_Sigma_table(_onepass(r2); include_diagonal = true).data
+        @test length(sg) == length(r2)
+        @test length(plot_Sigma_heatmap(_onepass(r2)).data) == length(r2)
+        stray = [merge(r, (estimate = 99.0,)) for r in _corr_tbl]
+        d = plot_correlations(stray).data
+        @test all(r -> r.estimate == r.correlation, d)
+        @test keys(plot_correlations(_corr_tbl).data[1])[1] == :estimate
     end
 end
