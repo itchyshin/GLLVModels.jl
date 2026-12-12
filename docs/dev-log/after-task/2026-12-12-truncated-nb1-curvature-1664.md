@@ -35,7 +35,7 @@ Follow-up to PR #1664. The pre-existing curvature-census golden-set decision Q-T
 
 ## 8. Consistency Audit
 
-Both curvature routes, score and neighboring automatic derivatives were checked. The existing R fixture, ordinary-grid curvature-versus-AD tests, fit and recovery checks pass; the fixture is not a live R fit or broad parity certificate. Rose verdict: FAIL for closure until full checks, the census decision and publication review are complete.
+Both curvature routes, score and neighboring automatic derivatives were checked. The existing R fixture, ordinary-grid curvature-versus-AD tests, fit and recovery checks pass; the fixture is not a live R fit or broad parity certificate. Rose verdict: PASS WITH NOTES for the source and affected tests. The census decision and full checks remain open.
 
 ## 9. What Did Not Go Smoothly
 
