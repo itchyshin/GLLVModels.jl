@@ -166,7 +166,17 @@ function _poisson_newton!(e::AbstractVector, beta::AbstractVector,
         C = _chol_pd(Hmat)
         C === nothing && return (e, mu, nothing, false)
         step = -(C \ g)
-        e .+= step
+        damping = 1.0
+        if T === Float64
+            largest_increase = maximum(step)
+            if largest_increase > 1.0
+                # Along the Newton direction, Poisson curvature grows at most
+                # as exp(t * largest_increase). Integrating this bound gives
+                # a decreasing step at t = log1p(largest_increase) / largest_increase.
+                damping = log1p(largest_increase) / largest_increase
+            end
+        end
+        e .+= damping .* step
         if tol > 0 && _peel_float(sqrt(sum(abs2, step))) < tol
             ok = true
             break

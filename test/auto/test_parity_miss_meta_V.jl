@@ -424,3 +424,15 @@ end
     @test logliks[1] == logliks[2]
     @info "miss_meta_V exact-pair marginal" worst = worst_what max_abs = worst_abs max_rel = worst_rel
 end
+
+@testset "miss_meta_V scaled blocks vs gllvmTMB fixture" begin
+    scale = 2.0^30
+    for case in TOML.parsefile(_FIXTURE)["case"]
+        scaled = copy(case)
+        scaled["sampling_var"] = scale .* Float64.(case["sampling_var"])
+        got = _call_block_V(scaled)
+        expected = scale .* reshape(Float64.(case["V"]), size(got))
+        @test issymmetric(got)
+        @test all(_scorecard_close(a, b) for (a, b) in zip(got, expected))
+    end
+end

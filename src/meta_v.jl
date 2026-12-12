@@ -262,11 +262,15 @@ function block_V(study_id, sampling_var; rho_within=0.5)
                     "A compound-symmetric $(m)x$(m) block needs rho > $(shown) (got $(rho)). " *
                     "The smallest eigenvalue is 1 + (m - 1) * rho, which must be positive."))
             end
-            for a in 1:m, b in 1:m
+            for a in 1:m
                 i = idx[a]
-                j = idx[b]
-                rij = a == b ? 1.0 : rho
-                V[i, j] = rij * sd[i] * sd[j]
+                V[i, i] = sd[i] * sd[i]
+                for b in (a + 1):m
+                    j = idx[b]
+                    covariance = rho * sd[i] * sd[j]
+                    V[i, j] = covariance
+                    V[j, i] = covariance
+                end
             end
         end
     end
