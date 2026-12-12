@@ -483,8 +483,11 @@ function _promax_rotation(Λ::AbstractMatrix; m::Real = 4)
     k <= 1 && return Λv, Tv
     Q = Λv .* abs.(Λv) .^ (m - 1)
     U = (Λv' * Λv) \ (Λv' * Q)
-    # Column scaling as in R `stats::promax`: d = diag(solve(U'U)).
-    dscale = diag(inv(U' * U))
+    # Column scaling as in R `stats::promax`: d = diag(solve(U'U)). Computed as
+    # the squared row norms of inv(U) (identical in exact arithmetic) so the
+    # condition number of U is not squared by forming the Gram matrix U'U.
+    Uinv = U \ Matrix{Float64}(I, k, k)
+    dscale = vec(sum(abs2, Uinv; dims = 2))
     U = U * Diagonal(sqrt.(dscale))
     T = Tv * U
     return Λ * T, T

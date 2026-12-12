@@ -366,6 +366,23 @@ using Distributions: Normal, quantile
         @test Lp3 ≈ P3 atol = 1e-8
     end
 
+    @testset "1.8 promax column scaling survives an ill-conditioned U (no U'U Gram inverse)" begin
+        # Full-rank loadings (cond ~ 3e4) whose oblique transform U has cond ~ 2e8:
+        # forming U'U squares that to ~ 5e16, so diag(inv(U'U)) came out NEGATIVE
+        # (sqrt -> DomainError) or inv threw SingularException. The scaling is now
+        # taken from the rows of U \ I (diag(inv(U'U)) = squared row norms of inv(U)).
+        p = 12
+        base = [sin(1.3i) + 0.5 for i in 1:p]
+        pert = [cos(2.1i^1.1) for i in 1:p]
+        Lill = hcat(base, base .+ 1e-4 .* pert)
+        @test rank(Lill) == 2
+        Lpi, Tpi = GLLVModels._promax_rotation(Lill)
+        @test all(isfinite, Lpi)
+        @test Lpi ≈ Lill * Tpi atol = 1e-8
+        # R's promax scaling makes diag(solve(U'U)) = 1, i.e. unit row norms of inv(T).
+        @test [norm(row) for row in eachrow(inv(Tpi))] ≈ ones(2) atol = 1e-4
+    end
+
     @testset "1.8 varimax/promax edge cases: K = 1 and an all-zero row" begin
         # K = 1: no rotation, identity T (stats::varimax also returns x unchanged).
         L1 = reshape([0.4, -0.7, 1.1, 0.2], 4, 1)

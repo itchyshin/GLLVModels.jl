@@ -5,3 +5,6 @@
   `sqrt(diag(inv(U'U)))`, as `stats::promax` does (it used `1 ./ diag(U'U)`). On an
   8 x 3 test matrix both now reproduce R to 3e-15; before, varimax differed by 0.039
   and promax by 0.28.
+  The promax scaling is computed from the squared row norms of `inv(U)` rather than by
+  inverting the Gram matrix `U'U`, which gave negative scales (a `DomainError`) or a
+  `SingularException` when `U` was ill-conditioned; results are unchanged otherwise.
