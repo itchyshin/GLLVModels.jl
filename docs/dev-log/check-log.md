@@ -22424,3 +22424,7 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+## 2026-12-12: ordination thin SVD on tall scores
+
+On PR #1714 head 15398ab72, the warmed tall-score regression allocated 32,687,776 bytes and failed the 16 MB ceiling (3 pass, 1 fail). Selecting a thin SVD for n ≥ K reduced allocation to 200,080 bytes; the new test passed 7/7, the short-site file 28/28, and the full ordination file 35/35, on Julia 1.12.6 with bounds checks and one Julia/BLAS thread. Full package checks and independent Rose review remain outstanding. No R parity claim follows from this check.

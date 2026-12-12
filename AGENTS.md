@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Ordination SVD workspace (2026-12-12, local stack on #1714).** Tall scores use thin SVD; fewer sites than axes retain full SVD. Focused and affected files passed 70/70 on Julia 1.12.6; full package checks and independent Rose review remain open. After-task: `docs/dev-log/after-task/2026-12-12-ordination-thin-svd.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
