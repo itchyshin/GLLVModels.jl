@@ -265,8 +265,11 @@ end
     nll_flat = th -> sum(abs2, th .- target)
     res = GLLVModels.Optim.optimize(nll_flat, target .+ 0.0, ls, opts; autodiff = :forward)
     @test exp(GLLVModels.Optim.minimizer(res)[1]) < 1e-6
-    out = restart(nll_flat, res, ls, yf, p, 0, 0, 1e-8, 200)
+    ncall = Ref(0)
+    nll_flat_n = th -> (ncall[] += 1; nll_flat(th))
+    out = restart(nll_flat_n, res, ls, yf, p, 0, 0, 1e-8, 200)
     @test out === res
+    @test ncall[] > 0                    # the rerun did happen (and was discarded)
     # (b) collapsed variance with a strictly better interior optimum: the rerun is kept.
     nll_two = th -> (th[1] + 40)^2 * (th[1] - log(0.05))^2 * 1e-3 +
                     (th[1] > -10 ? -1.0 : 0.0) + sum(abs2, th[2:end])
@@ -276,5 +279,10 @@ end
     # (c) no collapsed variance: not triggered, same object back.
     ok = [0.0, 0.0, 0.0, 0.0]
     res_ok = GLLVModels.Optim.optimize(th -> sum(abs2, th), ok .+ 0.1, ls, opts; autodiff = :forward)
-    @test restart(th -> sum(abs2, th), res_ok, ls, yf, p, 0, 0, 1e-8, 200) === res_ok
+    ncall_ok = Ref(0)
+    nll_ok = th -> (ncall_ok[] += 1; sum(abs2, th))
+    @test restart(nll_ok, res_ok, ls, yf, p, 0, 0, 1e-8, 200) === res_ok
+    # the same object comes back even if a redundant rerun ran, so also require that the
+    # optimiser was never called again: no objective evaluation at all.
+    @test ncall_ok[] == 0
 end
