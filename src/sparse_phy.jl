@@ -401,9 +401,14 @@ end
              root_index::Integer = -1, correlation::Bool = false) :: AugmentedPhy{Float64}
 
 Convenience constructor: build an `AugmentedPhy` from a list of edges
-`(parent_id, child_id, branch_length)` with integer node ids 1..n_total
-(leaves first, internals last is the recommended convention but not
-required).
+`(parent_id, child_id, branch_length)` with integer node ids `1:n_total`.
+
+Tips are the nodes that never appear as a parent (nodes with no children),
+sorted by ascending node id. Leaves-first numbering (tips `1:n_leaves`,
+internals after) is recommended and then `leaf_indices == 1:n_leaves`, but
+it is not required. `leaf_names`, when given, must have length `n_leaves`
+and line up with that sorted tip order. The default name of each tip is
+`L` followed by its node id, so a leaves-first tree is still `L1` … `Lp`.
 
 If `root_index < 0` it is auto-detected as the unique node that is not a
 child in any edge.
@@ -449,9 +454,22 @@ function make_phy(edges::AbstractVector, n_leaves::Integer;
         push!(I, c_i); push!(J, p_i); push!(V, -inv_b)
     end
     Q = sparse(I, J, V, n_total, n_total)
-    leaf_idx = collect(1:n_leaves)        # convention: leaves are 1:p
+    # Tips are nodes with no children. Ascending node id keeps `1:n_leaves`
+    # when the caller already numbered leaves first.
+    is_parent = falses(n_total)
+    for (p_i, _, _) in edges
+        is_parent[p_i] = true
+    end
+    leaf_idx = sort!(findall(.!is_parent))
+    length(leaf_idx) == n_leaves ||
+        error("edge list has $(length(leaf_idx)) tips (nodes with no children) " *
+              "but n_leaves = $n_leaves")
+    if leaf_names !== nothing && length(leaf_names) != n_leaves
+        error("leaf_names has length $(length(leaf_names)); expected $n_leaves " *
+              "(one name per derived tip, in ascending node-id order)")
+    end
     names = leaf_names === nothing ?
-        ["L$(t)" for t in 1:n_leaves] : collect(String.(leaf_names))
+        ["L$(id)" for id in leaf_idx] : collect(String.(leaf_names))
     raw = AugmentedPhy{Float64}(n_leaves, n_total, Q, leaf_idx, names,
                                 branch_lengths, Int(root_index))
     return _apply_phy_correlation(raw; correlation = correlation)
@@ -474,6 +492,8 @@ function sigma_phy_dense(phy::AugmentedPhy; σ²_phy::Real = 1.0)
     keep = setdiff(1:phy.n_total, [phy.root_index])
     Q_cond = Matrix(phy.Q_topology[keep, keep])
     Σ_full = inv(Symmetric(Q_cond))
+    # Row order follows `phy.leaf_indices` (for `make_phy`: childless nodes,
+    # sorted by node id), not a hardcoded `1:n_leaves` slice of `Q`.
     leaf_pos = [findfirst(==(phy.leaf_indices[t]), keep) for t in 1:p]
     return σ²_phy .* Σ_full[leaf_pos, leaf_pos]
 end

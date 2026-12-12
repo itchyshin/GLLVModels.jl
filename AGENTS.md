@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **CCE-18 G05 phylo-F2 tip ids (2026-12-12).** `make_phy` now takes tips from nodes with no children, sorted by node id, and checks that count against `n_leaves` and `leaf_names`. Leaves-first edge lists still get `leaf_indices == 1:n_leaves`. `sigma_phy_dense` follows those indices. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-12-make-phy-tip-ids.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
