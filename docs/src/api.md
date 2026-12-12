@@ -282,6 +282,11 @@ spde_mesh_grid
 spde_mesh_delaunay
 fit_spde_gaussian
 fit_spde_latent_gllvm
+spatial_latent
+spatial_indep
+spatial_scalar
+spatial_dep
+SPDEIndepFit
 predict_spatial
 ```
 
