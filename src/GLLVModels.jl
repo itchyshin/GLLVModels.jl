@@ -224,6 +224,7 @@ include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockd
 include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussianFit (separate door; no formula.jl hook)
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
+include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
 
@@ -404,6 +405,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        getLV, getLoadings, rotation, ordination, ordiplot, ordination_uncertainty,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
+       column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
+       ColumnCoefTerm, ColumnCoefTable, GaussianColumnCoefFit, fit_gaussian_column_coef,
        gllvm_anova, GllvmAnovaTable,
        cv_gllvm, CVResult,
        StatsAPI, coef, vcov, nobs, dof, loglikelihood, stderror, coeftable,
