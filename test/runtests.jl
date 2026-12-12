@@ -1186,6 +1186,7 @@ println(_SHARD === nothing ?
     _shard_include("test_convergence_sweep.jl")
     # #573: ZIP/ZINB fits never end below the nested Poisson / shared-r NB2 fit.
     _shard_include("test_zip_zinb_stall.jl")
+    _shard_include("test_zip_n_init_1116.jl")
     _shard_include("test_zip_observed_laplace.jl")
     # #926: ZIP betaz-hat matches the exact-likelihood betaz (Wald centre), not the Fisher-Laplace one.
     _shard_include("test_zip_betaz_wald_926.jl")
