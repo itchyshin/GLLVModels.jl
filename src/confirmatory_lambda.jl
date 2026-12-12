@@ -194,10 +194,13 @@ function _confirmatory_resolve_anchors(anchors, species, group, d, load_pairs)
     end
     names_out = Vector{Union{Nothing, String}}(undef, d)
     if anchors === nothing
+        present_groups = Set(group)
         for j in 1:d
             groups_on = String[]
             for (grp, axes) in load_pairs
-                j in axes && push!(groups_on, grp)
+                if grp in present_groups && j in axes
+                    push!(groups_on, grp)
+                end
             end
             if isempty(groups_on)
                 names_out[j] = nothing
@@ -626,6 +629,8 @@ function _slc_stats_varimax(Λ::AbstractMatrix)
     T = Matrix{Float64}(I, k, k)
     k < 2 && return T
     h = sqrt.(vec(sum(abs2, Λ; dims = 2)))
+    # A zero loading row contributes zeros to the varimax criterion.
+    replace!(h, 0 => 1)
     X = Λ ./ h
     d = 0.0
     for _ in 1:1000
