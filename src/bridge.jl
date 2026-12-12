@@ -822,9 +822,9 @@ The `ci_no_x_*` columns report that a native route exists for complete one-part
 no-covariate fits. The `ci_mask_*` columns are narrower: no-covariate one-part
 response-mask fits whose masked likelihood can also drive Wald/profile/bootstrap
 intervals. The `ci_x_*` columns are complete-response one-part fixed-effect-X
-fits. `predictor_informed_lv` marks complete-response one-part X_lv bridge
+fits. `predictor_informed_lv` marks complete-response one-part `X_lv` bridge
 routes for Gaussian, Poisson, NB2, Beta, Gamma, and binomial
-logit/probit/cloglog. It does not imply source-specific X_lv, mixed-family X_lv,
+logit/probit/cloglog. It does not imply source-specific `X_lv`, mixed-family `X_lv`,
 response-mask `X_lv`, or profile/bootstrap `X_lv` intervals; Wald `B_lv` CI payloads
 for admitted `X_lv` fits are routed by `bridge_fit` but intentionally have no
 separate capability column. None of the CI groups imply mixed-family or

@@ -156,7 +156,7 @@ Optional extensions:
   within-unit variation, use `fit_twolevel_gaussian` on repeated
   observations per unit.
 - J3 phylogenetic: `K_phy::Integer = 0` (`Λ_phy` rank),
-  `has_phy_unique::Bool = false` (per-trait σ_phy), and
+  `has_phy_unique::Bool = false` (per-trait `σ_phy`), and
   `Σ_phy::AbstractMatrix` (p × p species covariance, required when
   `K_phy > 0` or `has_phy_unique`).
 

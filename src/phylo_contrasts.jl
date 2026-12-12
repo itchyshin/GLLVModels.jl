@@ -83,7 +83,7 @@ Build the (p − 1) × p Felsenstein contrast matrix U and the per-contrast
 variance weights vector. `weights[k]` is the sum of extended branch
 lengths into the two daughter clades meeting at internal node k.
 
-Under Brownian motion with diffusion variance σ²_phy:
+Under Brownian motion with diffusion variance `σ²_phy`:
     cov(U * y) = σ²_phy · diag(weights)
 i.e. literally diagonal — the maximally sparse positive-definite form.
 

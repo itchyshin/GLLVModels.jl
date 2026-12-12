@@ -437,9 +437,9 @@ end
     _temporal_composition(spec, structure, cols, y; unit, unit_obs) -> TemporalComposition
 
 Resolve the ordinary terms in `structure` against the `unit` (default: the
-temporal series column) and `unit_obs` columns, in R's check order: unit_obs
+temporal series column) and `unit_obs` columns, in R's check order: `unit_obs`
 nesting, the series/unit partition when a stable unit component is present,
-then the grouping of each term. Applies gllvmTMB's sigma_eps suppression
+then the grouping of each term. Applies gllvmTMB's `sigma_eps` suppression
 rule: when a unit or `unit_obs` diagonal term is at the per-row level and the
 workflow is replicated, `sigma_eps` is fixed at `max(1e-3 sd(y), 1e-6)`.
 """

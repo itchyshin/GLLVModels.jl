@@ -934,7 +934,7 @@ Parametric bootstrap percentile CIs for every entry of `sigma_y_site(fit)`
 `bootstrap_ci_derived` (src/confint_derived.jl) applied entrywise.
 
 `level = :unit` is the only value accepted: GLLVModels.jl computes one
-site-level `Σ_y` per fit (`sigma_y_site`), not R's separate unit / unit_obs
+site-level `Σ_y` per fit (`sigma_y_site`), not R's separate unit / `unit_obs`
 / phy tiers, so `level` is kept for interface parity with R's
 `bootstrap_Sigma(level = ...)` and validated rather than silently ignored.
 

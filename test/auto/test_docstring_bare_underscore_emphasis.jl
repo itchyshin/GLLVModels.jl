@@ -39,8 +39,13 @@ _emph!(out, ::Any) = nothing
 function _underscore_emphasis(text::AbstractString)
     nodes = Any[]; _emph!(nodes, Markdown.parse(text))
     hits = Tuple{String,String}[]
+    # The parser joins wrapped lines with a space and drops the backticks of a code span, so the
+    # source is compared in the same form: a span that crosses a line break or starts next to a
+    # code span (`X_lv bridge<newline>routes ... X_lv`) was missed before.
+    _norm(s) = replace(s, "`" => "", r"\s+" => " ")
+    text = _norm(text)
     for n in nodes
-        t = _flat(n.text); isempty(t) && continue
+        t = _norm(_flat(n.text)); isempty(t) && continue
         pre = first(t, min(12, length(t)))
         d = n isa Markdown.Bold ? ("__", "**") : ("_", "*")
         occursin(d[1] * pre, text) && !occursin(d[2] * pre, text) &&
@@ -83,5 +88,29 @@ end
 @testset "docstrings: no bare-underscore emphasis span" begin
     bad = _underscore_emphasis_docstrings(GLLVModels)
     isempty(bad) || println("docstrings with a bare-underscore emphasis span (backtick the identifier):\n  ", join(bad, "\n  "))
+    @test isempty(bad)
+end
+
+# Prose text of a parsed docstring, code spans and code blocks left out.
+_prose!(out, x::AbstractString) = push!(out, String(x))
+_prose!(out, ::Markdown.Code) = nothing
+_prose!(out, x::Union{Markdown.Bold, Markdown.Italic, Markdown.Header, Markdown.Link}) = _prose!(out, x.text)
+_prose!(out, x::Union{Markdown.Paragraph, Markdown.BlockQuote, Markdown.Admonition, Markdown.MD}) = _prose!(out, x.content)
+_prose!(out, x::Markdown.List) = foreach(i -> _prose!(out, i), x.items)
+_prose!(out, x::Markdown.Table) = foreach(r -> foreach(c -> _prose!(out, c), r), x.rows)
+_prose!(out, x::Vector) = foreach(i -> _prose!(out, i), x)
+_prose!(out, ::Any) = nothing
+
+# `X_lv` is the identifier that kept coming back bare (one bare `X_lv` before any later
+# underscore is enough to open a span), so it is held to the stricter rule: always in backticks.
+@testset "docstrings: X_lv is always in backticks" begin
+    bad = String[]
+    for (_, md) in meta(GLLVModels), (_, ds) in md.docs
+        ds isa DocStr || continue
+        prose = String[]; _prose!(prose, Markdown.parse(join(string.(ds.text), "")))
+        any(t -> occursin("X_lv", t), prose) &&
+            push!(bad, "$(ds.data[:binding]) ($(basename(string(get(ds.data, :path, "")))):$(get(ds.data, :linenumber, 0)))")
+    end
+    isempty(bad) || println("docstrings with a bare X_lv (put it in backticks):\n  ", join(sort!(unique(bad)), "\n  "))
     @test isempty(bad)
 end

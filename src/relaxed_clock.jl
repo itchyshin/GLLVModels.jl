@@ -445,8 +445,8 @@ end
 
 Empirical-Bayes fit of the relaxed-clock per-branch rate model on the edge-
 incidence substrate. `y` is p × `n_rep` leaf data (`n_rep` i.i.d. BM realisations
-sharing the per-branch rates). Estimates the hyperparameters (μ, τ², σ²_eps)
-and returns shrinkage estimates of every per-branch rate σ²_e.
+sharing the per-branch rates). Estimates the hyperparameters (μ, τ², `σ²_eps`)
+and returns shrinkage estimates of every per-branch rate `σ²_e`.
 
 `fix_τ²` pins the prior variance (sweep this to study how recovery degrades
 as the prior tightens, τ² → 0, vs. relaxes, τ² → ∞). `fix_σ²_eps` pins the
