@@ -52,3 +52,20 @@ end
         end
     end
 end
+
+@testset "Gaussian link keyword: explicit nothing and the pervar route (#1631)" begin
+    Random.seed!(1129)
+    Y = randn(4, 24); Y .-= mean(Y; dims = 2)
+    same(a, b) = a.logLik === b.logLik && a.pars.θ_packed == b.pars.θ_packed
+    @test same(fit_gllvm(Y; family = Normal(), K = 1),
+               fit_gllvm(Y; family = Normal(), K = 1, link = nothing))
+    @test same(fit_gaussian_gllvm(Y; K = 1), fit_gaussian_gllvm(Y; K = 1, link = nothing))
+    pv0 = fit_gllvm(Y; family = Normal(), K = 1, pervar = true)
+    for l in (IdentityLink(), nothing)
+        pv = fit_gllvm(Y; family = Normal(), K = 1, pervar = true, link = l)
+        @test pv.loglik === pv0.loglik
+    end
+    err = try; fit_gllvm(Y; family = Normal(), K = 1, pervar = true, link = LogLink()); nothing; catch e; e; end
+    @test err isa ArgumentError
+    @test occursin("IdentityLink", sprint(showerror, err))
+end

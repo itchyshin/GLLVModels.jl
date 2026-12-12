@@ -5,12 +5,13 @@ _masked_gaussian_g_met(res,g_tol)=(g=Optim.g_residual(res);isfinite(g)&&g<=g_tol
 
 # `fit_gllvm(Y; family = Normal(), link = …)` and direct `fit_gaussian_gllvm(...; link = …)`
 # used to forward `link` into `_fit_gaussian_gllvm_exact`, which does not admit it (#1631).
-function _peel_gaussian_link(kwargs)
-    link = get(kwargs, :link, nothing)
-    link === nothing && return kwargs
-    link isa IdentityLink || throw(ArgumentError(
-        "fit_gaussian_gllvm: Gaussian responses use the identity link (IdentityLink()); " *
+function _peel_gaussian_link(kwargs; route = "fit_gaussian_gllvm")
+    haskey(kwargs, :link) || return kwargs
+    link = kwargs[:link]
+    link === nothing || link isa IdentityLink || throw(ArgumentError(
+        "$route: Gaussian responses use the identity link (IdentityLink()); " *
         "got $(nameof(typeof(link))). Pass link = IdentityLink() or omit link."))
+    # an explicit `link = nothing` is also dropped: the exact fitter has no `link` keyword
     return Base.structdiff((; kwargs...), NamedTuple{(:link,)})
 end
 
