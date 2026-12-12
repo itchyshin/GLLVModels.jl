@@ -1,4 +1,6 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-12: PR #1663 pedigree validation follow-up (local stack). Julia 1.12.6 with one Julia/BLAS thread and bounds checking: new `test/auto/test_pedigree_audit_1663.jl` 9/9 and frozen `test/test_parity_miss_pedigree.jl` 151/151, exit 0. On PR head before fixes, new tests: 1 pass, 3 failures, 2 errors. Sparse output order is held for decision; full suite not run. See after-task `2026-12-12-pedigree-validation-1663.md`.
+
 2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
 
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
@@ -22426,3 +22428,7 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+## 2026-12-12 pedigree row tables against the existing R matrices
+
+Two additional checks compare the row-table adapter directly with the frozen dense and sparse R matrices. Julia 1.12.6 with bounds checks passed 9 validation and 153 fixture checks on the candidate.
