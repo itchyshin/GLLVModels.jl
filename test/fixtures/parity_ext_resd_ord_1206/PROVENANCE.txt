@@ -1,0 +1,43 @@
+PROVENANCE
+Generator: test/fixtures/parity_ext_resd_ord_1206/generate.R
+Data: scorecard sim_data.R restricted to gauss (seed 101, p=5, n=150, K=1, Gaussian)
+and pois (seed 111, p=5, n=150, K=1, Poisson, b0=1). No gllvmTMB source is copied.
+Fits: value ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE),
+gllvmTMBcontrol(n_init = 1), TMB::openmp(1), OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1.
+
+R: 4.3.3
+gllvmTMB: 0.9.0, git c6a2bced70daa1b8cdf2e1fa7679a5ec3fe4d4d9 (scorecard pin)
+Julia oracle comparison: 1.10.10, GLLVModels.jl main dc132ec95
+
+Command:
+  OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 R_LIBS_USER=<lib> \
+    Rscript generate.R test/fixtures/parity_ext_resd_ord_1206
+
+Measured on that pair (not asserted; scorecard rule is
+|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)):
+
+ext_getREsd
+  R getREsd(gaussian latent fit) errors: no diag_unit block (see gauss_getREsd_status.txt).
+  Julia getREsd is the deprecated alias of latent_score_sd (conditional-on-theta-hat
+  latent-score SD). On this fit that SD is constant 0.4668315701501585.
+  R getLV(se=TRUE)$se on the same fit ranges 0.472596590021602 to 0.485028847965346.
+  max abs diff 0.018197277815187485, max rel diff 0.03751792886448608 (0/150 within rule).
+  Estimands differ: Julia ignores parameter uncertainty; R getLV propagates it.
+  R getREsd does not return latent-score SEs.
+
+ext_ordination_uncertainty (Poisson latent fit, the model both sides implement)
+  logLik R -1537.3646220686423, Julia -1537.364622040377 (within rule).
+  Sign-aligned scores (Julia getLV / ordination_uncertainty.scores, rotate=false,
+  global sign matched to R): max abs 1.5568336372950853e-5, max rel 0.002928421027497691,
+  135/150 within rule. Failures are the smaller scores (median |R score| among
+  failures 0.0526, among passes 0.706).
+  R $se is the joint-precision delta-method SD (identical to getLV(se=TRUE)$se),
+  range 0.25453075503085 to 0.64631664188537.
+  Julia latent_score_sd (conditional) vs that SE: max abs 0.09704662078084667,
+  max rel 0.37592285063029135 (0/150).
+  Julia ordination_uncertainty bootstrap se (n_boot=20, MersenneTwister(1)) vs
+  that SE: max abs 0.29105010859044217, max rel 0.5149392605823593 (0/150).
+  Bootstrap se is simulation-based and a different estimand. Not asserted.
+
+Gaussian latent fit identity (asserted by the Julia test): logLik, intercepts,
+sigma_eps and Lambda Lambda' meet the rule. logLik R -868.45499051791398.
