@@ -291,7 +291,9 @@ Fit a Binomial GLLVM by maximising the **variational** lower bound
 ([`binomial_marginal_loglik_va`](@ref)) over `[β; vec(Λ)]` with L-BFGS — the VA
 counterpart of [`fit_binomial_gllvm`](@ref) (which maximises the Laplace
 marginal). `Y` is a p×n integer response matrix; `N` the matching trial counts
-(default all-ones, i.e. Bernoulli / binary). Same warm start as the Laplace
+(default all-ones, i.e. Bernoulli / binary). The trial matrix actually used
+is stored on the returned fit and reused by [`simulate`](@ref) when `N` is
+omitted. Same warm start as the Laplace
 driver (empirical link-scale intercepts + SVD loadings); the outer optimiser is
 driven by an exact envelope-theorem analytic gradient (one inner-solve pass per
 evaluation). The returned `BinomialFit`'s `loglik` field holds the maximised ELBO (a
@@ -354,7 +356,11 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    base = BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    return BinomialFit(base.β, base.Λ, base.link, base.loglik, base.converged,
+        base.iterations, base.alpha_lv, base.theta_packed, base.hessian,
+        base.saturation, base.integration, base.loading_ridge, base.offset,
+        Matrix{Int}(Nm))
 end
 
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

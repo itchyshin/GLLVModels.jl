@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **G11-F2 binomial simulate trials (2026-12-12, draft).** Laplace and variational `BinomialFit`s retain the training trial matrix on `trials`. `simulate` without `N` reuses it when the site count matches, and throws `ArgumentError` for a new site count when those trials are not all ones. AGHQ simulation already used `integration.data.trials`. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-12-binomial-simulate-trials.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

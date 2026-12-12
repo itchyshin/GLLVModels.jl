@@ -41,13 +41,35 @@ function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(
     return Y
 end
 
+# Trial counts for a Laplace binomial draw. Explicit `N` wins. Otherwise reuse
+# the training matrix when it has `n` columns. All-ones trials (and a fit that
+# did not retain any) expand to Bernoulli draws at a new site count. A non-unit
+# training matrix cannot be reused at a new `n`.
+function _binomial_sim_trials(fit::BinomialFit, n::Integer, N)
+    p = size(fit.Λ, 1)
+    N !== nothing && return N
+    stored = fit.trials
+    if stored !== nothing && size(stored) == (p, n)
+        return stored
+    end
+    if stored === nothing || all(==(1), stored)
+        return fill(1, p, n)
+    end
+    throw(ArgumentError("new-site binomial simulation requires trials N"))
+end
+
 """
     simulate(fit::BinomialFit, n; N=nothing, X_lv=nothing,
              rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
-Binomial simulation with trial counts `N` (default all-ones / Bernoulli). For
-fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the simulator
-draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
+Binomial simulation. Pass trial counts as `N` (p×n) to override the fit. When
+`N` is omitted, a Laplace fit reuses its stored training trials if `n` equals
+the training number of sites. All-ones training trials, and a fit that did not
+retain trials, simulate as Bernoulli draws, including at a new `n`. A
+multi-trial fit simulated at a different `n` without `N` throws `ArgumentError`.
+An AGHQ fit reuses the trials in its integration data under the same rule.
+For fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the
+simulator draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 
 `offset` is a known additive term in `η` (p×n). Only AGHQ fits accept it; on a
 Laplace fit an explicit `offset` throws an `ArgumentError`. On an AGHQ fit with a
@@ -65,7 +87,7 @@ function simulate(fit::BinomialFit, n::Integer;
     end
     offset===nothing || throw(ArgumentError("explicit offset currently requires AGHQ metadata"))
     p, K = size(fit.Λ)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = _binomial_sim_trials(fit, n, N)
     Zmean = if fit.alpha_lv === nothing
         zeros(Float64, n, K)
     else

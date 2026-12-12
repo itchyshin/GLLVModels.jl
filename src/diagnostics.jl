@@ -782,9 +782,10 @@ each observed per-trait summary statistic in `stats` against its
 simulated reference distribution with a two-sided Bayesian/parametric
 p-value `2·min(mean(sim ≤ obs), mean(sim ≥ obs))`.
 
-`N`, `X_lv`, and `offset` are forwarded to `simulate` when supplied
-(Binomial trial counts must be passed as `N`; the default there is
-all-ones / Bernoulli). `mask` is applied to both the observed and
+`N`, `X_lv`, and `offset` are forwarded to `simulate` when supplied.
+When `N` is omitted, binomial simulation reuses the fit's stored trial
+matrix (Bernoulli when that matrix is all ones or was not retained).
+`mask` is applied to both the observed and
 simulated row before each statistic. A non-finite observed statistic
 returns `p_value = NaN` rather than `0`.
 
