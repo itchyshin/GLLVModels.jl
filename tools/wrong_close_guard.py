@@ -17,7 +17,8 @@ What counts as a possible closure (case-insensitive):
     `fix(scope): text (refs #149)` or `Does not fix #142`.
 Keywords are GitHub's documented list: close, closes, closed, fix, fixes,
 fixed, resolve, resolves, resolved. A keyword inside a longer word
-(`prefix`, `fixture`, `unresolved`) is ignored. Fenced code blocks (CommonMark fence rules) and HTML comments are skipped in
+(`prefix`, `fixture`, `unresolved`) or joined to one by an underscore
+(`fixed_effect_priors`) is ignored. Fenced code blocks (CommonMark fence rules) and HTML comments are skipped in
 PR bodies only; commit messages and titles are scanned raw. Routine text such
 as `fix(x): y (#12)` is flagged on purpose (loose form); reword it. The
 `intended-closes` comment is an accident guard, not a security control: any
@@ -39,7 +40,12 @@ import subprocess
 import sys
 
 KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
-KW_RE = re.compile(r"(?<![A-Za-z0-9])" + KEYWORD + r"(?![A-Za-z0-9])", re.I)
+# Word boundaries. An underscore that joins the keyword to letters or digits makes
+# it part of an identifier (`fixed_effect_priors`, `miss_fixed`), which GitHub does
+# not read as a keyword; markdown emphasis (`_fixes_`, `__fixes__`) still counts.
+_KW_START = r"(?<![A-Za-z0-9])(?<![A-Za-z0-9]_)(?<![A-Za-z0-9]__)"
+_KW_END = r"(?![A-Za-z0-9])(?!_+[A-Za-z0-9])"
+KW_RE = re.compile(_KW_START + KEYWORD + _KW_END, re.I)
 # A reference: owner/repo#N, a GitHub issue URL, or a bare #N.
 REF_RE = re.compile(
     r"(?:https?://github\.com/(?P<uo>[\w.-]+)/(?P<ur>[\w.-]+)/(?:issues|pull)/(?P<un>\d+))"
@@ -47,7 +53,7 @@ REF_RE = re.compile(
     r"|(?:(?<![\w/&])#(?P<bn>\d+))"
 )
 STRICT_RE = re.compile(
-    r"(?<![A-Za-z0-9])" + KEYWORD + r"(?![A-Za-z0-9])[\s*_`]*:?[\s*_`]*(?=" + REF_RE.pattern + ")", re.I
+    _KW_START + KEYWORD + _KW_END + r"[\s*_`]*:?[\s*_`]*(?=" + REF_RE.pattern + ")", re.I
 )
 
 
