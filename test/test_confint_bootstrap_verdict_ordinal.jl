@@ -10,8 +10,9 @@
 #
 # Unlike Gamma, no data-driven draw makes an ordinal fitter fail softly
 # (`converged = false`, `loglik = -Inf`, no throw) under bounds checking. Every
-# category probability is clamped at 1e-12, so any draw coded 1:C evaluates to
-# a finite likelihood; a level of 0 or below throws a BoundsError (with
+# in-range category evaluates to a finite log-probability (log-scale CDF,
+# floored only at log(1e-300)), so any draw coded 1:C stays finite; a level of
+# 0 or below throws a BoundsError (with
 # `--check-bounds=yes`, as `Pkg.test` runs); a level above C changes the
 # category count, which the closure already drops. So the rejection and
 # end-to-end testsets use a STUB failed refit, labelled as such below; the

@@ -98,8 +98,8 @@ function _dense_leaf_phylo_ordinal_xlv_logpost(
         for k in 1:K
             eta_ts += Lambda[t, k] * eps[s, k]
         end
-        q += log(max(GLLVModels._ord_prob(Int(Y[t, s]), GLLVModels._clamp_eta(eta_ts),
-                                     tau, LogitLink()), 1e-12))
+        q += GLLVModels._ord_logprob(Int(Y[t, s]), GLLVModels._clamp_eta(eta_ts),
+                                     tau, LogitLink())
     end
     return q
 end
