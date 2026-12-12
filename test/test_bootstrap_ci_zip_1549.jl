@@ -6,6 +6,10 @@ using GLLVModels: bootstrap_ci, confint
     Random.seed!(1004)
     Y = rand(0:3, 5, 60)
     fit = fit_zip_gllvm(Y; K = 1, iterations = 60)
+    # `method` is locked to :bootstrap. A caller-supplied method must not
+    # override the wrapper (Julia keeps the rightmost keyword).
+    @test_throws "method must be :bootstrap" bootstrap_ci(fit, Y; method = :wald,
+        parm = "betac[1]", n_boot = 2, seed = 1)
     ci_conf = confint(fit, Y; method = :bootstrap, n_boot = 25, seed = 2, parm = "betac[1]")
     ci_boot = bootstrap_ci(fit, Y; parm = "betac[1]", n_boot = 25, seed = 2)
     @test ci_boot.method == :bootstrap

@@ -4510,18 +4510,23 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    bootstrap_ci(fit::Union{ZIPFit, ZINBFit}, Y; parm = nothing, kwargs...) -> NamedTuple
+    bootstrap_ci(fit::Union{ZIPFit, ZINBFit}, Y; parm = nothing, method::Symbol = :bootstrap, kwargs...) -> NamedTuple
 
 Parametric bootstrap confidence intervals for [`ZIPFit`](@ref) and
 [`ZINBFit`](@ref): a thin wrapper around
 [`confint`](@ref)(`fit`, `Y`; `method = :bootstrap`, …) with the same keywords
-(`n_boot`, `seed`, `level`, `parallel`, `offset`, …).
+(`n_boot`, `seed`, `level`, `parallel`, `offset`, …). `method` must be
+`:bootstrap`; any other value raises `ArgumentError`.
 
 ```julia
 ci = bootstrap_ci(fit, Y; parm = "betac[1]", n_boot = 200, seed = 1)
 ```
 """
 function bootstrap_ci(fit::Union{ZIPFit, ZINBFit}, Y::AbstractMatrix;
-                      parm = nothing, kwargs...)
-    return confint(fit, Y; method = :bootstrap, parm = parm, kwargs...)
+                      parm = nothing, method::Symbol = :bootstrap, kwargs...)
+    # `method` is an explicit keyword so it cannot ride in `kwargs` and
+    # override the bootstrap route (Julia keeps the rightmost keyword).
+    method === :bootstrap || throw(ArgumentError(
+        "bootstrap_ci is the parametric bootstrap; method must be :bootstrap, got $(repr(method))"))
+    return confint(fit, Y; parm = parm, kwargs..., method = :bootstrap)
 end
