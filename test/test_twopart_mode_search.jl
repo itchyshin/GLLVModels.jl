@@ -382,4 +382,77 @@ end
         val_r1 = G.twopart_loglik_site(famR1, yR1, ΛzR1, ΛcR1, βzR1, βcR1)
         @test isfinite(val_r1)          # the natural (z0 = 0) path must also reach this mode
     end
+
+    @testset "Newton stage: a step below the rounding error of q is taken at the relaxed exit" begin
+        # Near the mode the Newton step is ~1e-8 and changes the site log-posterior q by
+        # one or two ulps, so `q1 >= q0` is decided by rounding. When it came out false,
+        # the relaxed exit (max|g| < sqrt(tol)) kept the PREVIOUS iterate, 4e-9 to 4e-8
+        # from the mode, and which way the rounding fell changed with every parameter
+        # perturbation. The log-det term is first order in that error, so the Laplace
+        # objective became jagged at ~1e-9 and the central-difference Hessian behind
+        # confint was off (beta[2] SE 0.081034 vs gllvmTMB 0.081104 on the
+        # fam_delta_gamma_seed2 parity scorecard fixture).
+        #
+        # Site 114 of that fixture at the Julia fit (predictor = :shared, so Λz = Λc != 0;
+        # disp_group = :species). Fisher scoring does not converge here (expected weight
+        # α far below the observed α y / μ at y = 16.3), so the Newton stage finishes.
+        α114 = [1.7827062695053701, 2.808410459332804, 2.5947947207761812,
+                2.8732545805626883, 3.058619453582046]
+        β114 = [-0.2981025162368324, -0.04898398372551023, 0.12688362953248075,
+                0.24996373510616246, 0.4651316204468453]
+        Λ114 = reshape([-0.6520514909158612, -0.6163755872127598, -0.42858774689865653,
+                        -0.3349498115236757, -0.19050864105311427], 5, 1)
+        y114 = [0.0, 16.308223423843, 0.0, 0.0, 0.0]
+        fam114 = G.DeltaGamma.(α114)
+        q114(zz) = G._twopart_logpost(fam114, y114, Λ114, Λ114, β114, β114, false, false, zz)
+
+        z114, ok114 = G._twopart_mode_search(fam114, y114, Λ114, Λ114, β114, β114;
+                                             maxiter = 100, tol = 1e-9)
+        @test ok114
+        @test maximum(abs, ForwardDiff.gradient(q114, z114)) < 1e-10   # main: 1.7e-8
+
+        # The site Laplace value is smooth in beta: the residual of a quartic fit over
+        # +-1.2e-4 is rounding-level (main: 1.6e-9, jumps between neighbouring points).
+        ts = collect(range(-1.2e-4, 1.2e-4; length = 13))
+        vals = map(ts) do t
+            b = copy(β114); b[1] += t
+            G.twopart_loglik_site(fam114, y114, Λ114, Λ114, b, b)
+        end
+        Aq = hcat(ones(13), ts, ts .^ 2, ts .^ 3, ts .^ 4)
+        @test maximum(abs, vals .- Aq * (Aq \ vals)) < 1e-11
+    end
+
+    @testset "Newton stage: the same rounding-level step is taken for a ZINB site with occurrence loadings" begin
+        # The relaxed exit is shared by every family with Λz != 0, not only DeltaGamma.
+        # Site found by a StableRNG(1208) random search (ZINB(2), p = 5, K = 1, shared
+        # Λz = Λc and βz = βc, y without zeros): main leaves |grad q| = 1.8e-8 at the
+        # returned mode, the rounding-aware exit gives ~1e-15.
+        Λzi = reshape([-0.04038550760059203, -0.4302202835945574, -0.8133683502781468,
+                       0.4968957351672514, 0.2212239101070983], 5, 1)
+        βzi = [0.3218230257961112, -0.8420861477307903, 0.16921099880746548,
+               -0.38971852163790693, 0.3569730995838122]
+        yzi = [9.0, 13.0, 8.0, 7.0, 8.0]
+        famzi = fill(G.ZINB(2.0), 5)
+        zzi, okzi = G._twopart_mode_search(famzi, yzi, Λzi, Λzi, βzi, βzi;
+                                           maxiter = 100, tol = 1e-9)
+        @test okzi
+        @test maximum(abs, ForwardDiff.gradient(
+            zz -> G._twopart_logpost(famzi, yzi, Λzi, Λzi, βzi, βzi, false, false, zz), zzi)) < 1e-10
+    end
+
+    @testset "Newton stage: the rounding allowance holds for a DeltaGamma site whose log-density terms cancel" begin
+        # The allowance scales with |q0|, but the Gamma log-density sums terms (lgamma,
+        # alpha*log, (alpha-1)*log y) far larger than q, so at alpha = 100 the rounding
+        # noise in q (~3e-14) exceeds it (5e-15) and a valid Newton step 3e-8 from the mode
+        # was refused (|grad q| stayed 1.1e-7). A step that shrinks max|g| is also taken.
+        Λg = reshape([-0.11, 0.112, -0.026, -0.037, 0.298], 5, 1)
+        βg = [-0.831, -0.189, -0.113, -0.308, -0.146]
+        yg = [0.502, 0.787, 0.881, 0.787, 0.0]
+        famg = G.DeltaGamma.(fill(100.0, 5))
+        zg, okg = G._twopart_mode_stage(famg, yg, Λg, Λg, βg, βg, :newton;
+                                        z0 = [-0.691768817649855], maxiter = 100, tol = 1e-9)
+        @test okg
+        @test maximum(abs, ForwardDiff.gradient(
+            zz -> G._twopart_logpost(famg, yg, Λg, Λg, βg, βg, false, false, zz), zg)) < 1e-10
+    end
 end
