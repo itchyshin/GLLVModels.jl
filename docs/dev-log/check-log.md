@@ -22451,3 +22451,8 @@ Comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Oracle: gllvmTMB 0.9.1
 git `1763c294b874ef2eb55dac73383d157d5200b7f5`, R 4.3.3, TMB 1.9.10.
 Full `Pkg.test()` / `test/runtests.jl` and Documenter were not run.
 JLL / Aqua / JET not run. No API-stability test file exists.
+
+
+## 2026-12-12 column coefficient checks for #1667
+
+At base head `0f8d55598`, the new covariance-start and likelihood checks were 0 pass and 3 fail. The base overlap routine passed 3 guard checks and failed the allocation ceiling at 9,840,464 bytes. Julia 1.12.6 with `--check-bounds=yes` passed 149 of 149 on the candidate, including all 138 existing R fixture assertions and 4 new comparisons at the recorded R parameters. Commands and scope are in [the after-task report](after-task/2026-12-12-column-coef-numerics-1667.md).

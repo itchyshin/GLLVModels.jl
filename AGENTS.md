@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Column coefficient numerical checks (2026-12-12, stacked draft).** On #1667, the covariance starts reach the optimizer, the Gaussian quadratic avoids a subtractive cancellation, and the overlap check uses the compact trait blocks. Julia 1.12.6 passed 149 affected checks including the pinned R fixture. After-task: `docs/dev-log/after-task/2026-12-12-column-coef-numerics-1667.md`.
+
 - **column_coef IID slice (2026-12-06, draft).** `column_coef` and `fit_gaussian_column_coef` fit the Gaussian IID response-column coefficient model. Estimate, Std.Err, Sigma, sigma_eps, and logLik are pinned to gllvmTMB 0.9.1 (`1763c294`) on one deterministic design. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are not routed onto the existing dependence fitters. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-column-coef.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
