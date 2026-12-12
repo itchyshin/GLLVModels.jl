@@ -49,6 +49,8 @@ Full suite, JET, Aqua, allocation checks, documentation build and R parity were 
 
 ## 11. Team Learning
 
+Memory receipt: the canonical operating contract and repo instructions shaped the ownership and source-bound checks. `route.py .` returned no LOAD-FIRST manifest; no project guard was loaded. Golden Set statement: NOT CHECKED; no Golden Set verdict is claimed.
+
 A finite higher-precision value can overflow during conversion; validate both the input and the representation used downstream.
 
 ## 12. Cross-Product Coverage
