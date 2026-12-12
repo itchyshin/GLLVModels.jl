@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **PR #1670 scalar arithmetic follow-up (2026-12-12, local).** Integer inputs and unrepresentable sigma*y products handled in a focused follow-up based on 444787635; affected test file 773/773 on Julia 1.12.6. Near-zero Q cancellation remains open, and full package/release checks remain pending. After-task: `docs/dev-log/after-task/2026-12-12-gengamma-scalar-arithmetic.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

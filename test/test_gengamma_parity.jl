@@ -65,6 +65,15 @@ end
     @test isnan(gengamma_logpdf(-1.0, 2.0, 0.5, 0.5))
 end
 
+@testset "gengamma scalar types and large values" begin
+    @test gengamma_logpdf(1, 1, 1, 0) ≈ logpdf(LogNormal(-0.5, 1), 1)
+    @test gengamma_logpdf(1, 1f0, 1f0, 0f0) === gengamma_logpdf(1f0, 1f0, 1f0, 0f0)
+    @test isnan(gengamma_logpdf(0, 1, 1, 0))
+    @test isnan(gengamma_logpdf(1, 1, 1, -1))
+    @test gengamma_logpdf(1e308, 1e307, 2.0, 2.0) ≈
+          logpdf(Gamma(0.25, 4e307), 1e308)
+end
+
 @testset "gengamma R density grid" begin
     hdr, rows = _gg_csv(joinpath(_GG_DIR, "gengamma_logpdf_grid.csv"))
     @test hdr == ["y", "mean", "sigma", "Q", "logpdf", "oracle", "oracle_name"]
