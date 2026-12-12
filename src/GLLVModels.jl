@@ -36,6 +36,7 @@ include("profile.jl")                    # σ_eps profile-out (used by fit)
 include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficients
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
 include("fit.jl")
+include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
@@ -423,6 +424,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_temporal_gllvm, TemporalGaussianFit, extract_temporal, forecast_temporal,
        profile_temporal, bootstrap_temporal, compare_temporal, update,
        isdm_source, isdm_sources, IsdmSource, IsdmSources, isdm_table, IsdmTable,
-       fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace
+       fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace,
+       ridge_path, GllvmRidgePath
 
 end # module GLLVModels
