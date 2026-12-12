@@ -45,6 +45,9 @@ include("families/gaussian_pervar.jl")   # Gaussian with per-species variance (g
 include("missing_predictor_fiml.jl")     # fit_gaussian_mi_fiml: closed-form FIML for a missing site-level predictor (mi() axis)
 include("missing_predictor_phylo.jl")    # fit_gaussian_mi_phylo: phylo missing-predictor FIML (mi() axis, Phase 3)
 include("structured_cov.jl")             # spatial_cov, relatedness_cov builders
+include("meta_v.jl")                     # block_V / meta_V known sampling covariance (experimental)
+include("meta_v_fit.jl")                 # internal Gaussian ML for sigma^2 I + known V (not exported)
+include("meta_v_extra.jl")               # internal Poisson Laplace known-V and exact-pair sigma=0 (not exported)
 include("cross_kernel.jl")               # make_cross_kernel: cross-lineage coevolution kernel K* (PGLLVM two-lineage, C0)
 include("extract_gamma.jl")              # extract_Gamma: cross-lineage coevolution estimand Γ = Λ_phy Λ_phyᵀ block
 include("coevolution_kronecker.jl")      # fit_coevolution_gaussian: faithful matrix-normal coevolution (Kronecker), recovers Γ
@@ -253,6 +256,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
        fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi,
        spatial_cov, relatedness_cov,
+       block_V, meta_V, meta_known_V, MetaVTerm,
        spde_fem, spde_precision, spde_projector, matern_correlation,
        spde_mesh_grid, spde_mesh_delaunay,
        spde_gaussian_marginal_loglik, fit_spde_gaussian, SPDEGaussianFit,
