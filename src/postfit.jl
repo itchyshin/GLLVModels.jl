@@ -1718,10 +1718,22 @@ _loglik(fit::MultinomialFit) = fit.loglik
 
 function _multinomial_category_probs(β::AbstractVector, γ::AbstractMatrix, x::AbstractVector)
     η = multinomial_eta(β, γ, x)
-    lse = _multinomial_logsumexp(η)
+    # Subtract the maximum, then divide by the sum. `exp(η - logsumexp(η))`
+    # drops the log-sum once it is smaller than eps(max(η)), so tied logits
+    # such as `[0, 1e16, 1e16]` each come back as 1.
+    m = η[1]
+    @inbounds for k in 2:length(η)
+        η[k] > m && (m = η[k])
+    end
     probs = Vector{Float64}(undef, length(η))
+    s = 0.0
     @inbounds for k in eachindex(η)
-        probs[k] = exp(η[k] - lse)
+        wk = exp(Float64(η[k] - m))
+        probs[k] = wk
+        s += wk
+    end
+    @inbounds for k in eachindex(probs)
+        probs[k] /= s
     end
     return probs
 end
@@ -1739,6 +1751,9 @@ function _multinomial_postfit_X(fit::MultinomialFit, n::Integer,
         "(the same n×p matrix passed to fit_multinomial_gllvm): $who(fit, Y; X=X)"))
     size(X) == (n, p) || throw(DimensionMismatch(
         "$who: multinomial X must be n×p = ($n, $p); got $(size(X))"))
+    # `predict` / `residuals` index `X[i, j]` on `1:n`. `size` also matches an
+    # axis `0:n-1`, and `@inbounds` then skips the first row and reads past the last.
+    Base.require_one_based_indexing(X)
     return X
 end
 
@@ -1843,8 +1858,11 @@ function residuals(fit::MultinomialFit, Y::AbstractVecOrMat;
         c = y[i]
         Flo = c <= 1 ? 0.0 : sum(probs[1:(c - 1)])
         Fhi = sum(probs[1:c])
-        clo = 1.0 - Flo
-        chi = 1.0 - Fhi
+        # Sum the upper tail. `1 - CDF` erases a category mass below eps(1)
+        # (for example `exp(-40)` beside a probability of 1), so both survival
+        # bounds become 0 and the randomization interval collapses.
+        clo = sum(probs[c:end])
+        chi = sum(probs[(c + 1):end])
         R[1, i] = _ds_z(Flo, Fhi, clo, chi, rand(rng))
     end
     return R
