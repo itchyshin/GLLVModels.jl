@@ -1,0 +1,31 @@
+{
+  "provenance": {
+    "generator": "test/parity/fixtures/gen_scorecard_ext_cross_corr_cov.R",
+    "seed_note": "data from cross_lineage_p1_data.csv (set.seed(20261005L) in gen_cross_lineage_p1.R)",
+    "gllvmtmb_sha": "c6a2bce",
+    "gllvmtmb_version": "0.9.0",
+    "r_version": "R version 4.3.3 (2024-02-29)",
+    "rule_extract_cross_correlations": "Julia extract_cross_correlations(GaussianSourcesFit) submatrix equals R extract_Sigma(level=cross, part=total, link_residual=none)$R submatrix; not R extract_cross_correlations() (multinomial-only).",
+    "rule_predict_cross_covariance": "Julia predict_cross_covariance vs R predict_cross_covariance on the same kernel_latent fit; compare covariance column."
+  },
+  "fit": {
+    "loglik": -198.91409653929441,
+    "converged": true
+  },
+  "extract_cross_correlations": {
+    "level": "cross",
+    "traits_i": ["h_size", "h_defence"],
+    "traits_j": ["p_size", "p_attack"],
+    "matrix": [0.66286602003018102, -0.29388710418313191, -0.32960140524206533, 0.54024258754539045]
+  },
+  "predict_cross_covariance": {
+    "level": "cross",
+    "row_levels": ["H1", "H2"],
+    "col_levels": ["P1", "P2"],
+    "row_traits": ["h_size", "h_defence"],
+    "col_traits": ["p_size", "p_attack"],
+    "covariance": [0.18610971271586674, 0.17750255493242287, 0.17041578349711242, 0.21958686784619585, -0.087289991452788221, -0.083253024663759584, -0.079929156129501328, -0.10299159317226129, -0.073096617022517824, -0.069716062042513599, -0.066932655362799548, -0.086245134377445007, 0.12674699728667863, 0.12088523226482994, 0.11605890167318626, 0.14954607009459553],
+    "kernel_value": [0.37439231198579098, 0.35707750527771898, 0.34282122223121603, 0.44173747804429703, 0.37439231198579098, 0.35707750527771898, 0.34282122223121603, 0.44173747804429703, 0.37439231198579098, 0.35707750527771898, 0.34282122223121603, 0.44173747804429703, 0.37439231198579098, 0.35707750527771898, 0.34282122223121603, 0.44173747804429703],
+    "gamma_shape": [0.49709811541998228, 0.49709811541998228, 0.49709811541998228, 0.49709811541998228, -0.23315113227031506, -0.23315113227031506, -0.23315113227031506, -0.23315113227031506, -0.19524069988192494, -0.19524069988192494, -0.19524069988192494, -0.19524069988192494, 0.33854059826818494, 0.33854059826818494, 0.33854059826818494, 0.33854059826818494]
+  }
+}
