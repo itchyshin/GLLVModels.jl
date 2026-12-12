@@ -446,6 +446,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
         _check_finite_covariates(X_lv, "fit_binomial_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
+        _check_finite_X_lv(X_lv_fit)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
                 throw(ArgumentError(

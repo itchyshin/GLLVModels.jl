@@ -202,6 +202,7 @@ function _phylo_beta_xlv_marginal_loglik(Y::AbstractMatrix,
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
     X_c = Matrix{Float64}(X_lv)
+    _check_finite_X_lv(X_c)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
     Q_cond, leaf_pos = _phylo_qcond(phy)
@@ -314,6 +315,7 @@ function _fit_phylo_beta_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_X_lv(X_lv)
     _check_response_support(:beta, Y, nothing; caller = "_fit_phylo_beta_xlv")
     theta0 = _phylo_beta_xlv_theta0(Y, K, X_lv;
                                      beta_init = beta_init,

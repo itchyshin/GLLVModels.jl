@@ -23,3 +23,16 @@ function _refuse_na_response(caller::AbstractString, Y::AbstractMatrix; nan::Boo
     end
     return nothing
 end
+
+# Shared non-finite check for the predictor-informed latent-score design `X_lv` (#1638).
+# Every `X_lv` entry point (Gaussian `fit_gaussian_gllvm`, the non-Gaussian family
+# fitters, the phylo `*_xlv` fitters and the R bridge) calls this once the size checks
+# pass, so a NaN or Inf fails up front with the same message
+# instead of flowing into the likelihood. A check only: returns `nothing` for finite input.
+function _check_finite_X_lv(X_lv::AbstractMatrix)
+    bad = findfirst(x -> !(x isa Number && isfinite(x)), X_lv)
+    bad === nothing && return nothing
+    r, c = Tuple(bad)
+    throw(ArgumentError(
+        "X_lv entries must be finite; got X_lv[$r, $c] = $(X_lv[r, c]) (row $r, column $c)"))
+end

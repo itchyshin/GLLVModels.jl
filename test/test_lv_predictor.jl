@@ -68,4 +68,86 @@ using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff
         @test phy.pars.Λ_phy !== nothing
         @test size(extract_lv_effects(phy)) == (4, 1)
     end
+
+    @testset "non-finite X_lv entries fail up front" begin
+        rng = MersenneTwister(7303)
+        p, K, n, q_lv = 4, 1, 30, 2
+        y = randn(rng, p, n)
+        X_lv = randn(rng, n, q_lv)
+
+        X_nan = copy(X_lv)
+        X_nan[3, 2] = NaN
+        @test_throws ArgumentError fit_gaussian_gllvm(y; K = K, X_lv = X_nan, iterations = 300)
+        err_nan = try
+            fit_gaussian_gllvm(y; K = K, X_lv = X_nan, iterations = 300)
+            nothing
+        catch e
+            e
+        end
+        @test err_nan isa ArgumentError
+        @test occursin("X_lv[3, 2] = NaN", err_nan.msg)
+
+        X_inf = copy(X_lv)
+        X_inf[5, 1] = Inf
+        @test_throws ArgumentError fit_gaussian_gllvm(y; K = K, X_lv = X_inf, iterations = 300)
+        err_inf = try
+            fit_gaussian_gllvm(y; K = K, X_lv = X_inf, iterations = 300)
+            nothing
+        catch e
+            e
+        end
+        @test err_inf isa ArgumentError
+        @test occursin("X_lv[5, 1] = Inf", err_inf.msg)
+    end
+
+    @testset "non-finite X_lv entries fail up front on every family (#1638)" begin
+        rng = MersenneTwister(7304)
+        p, K, n, q_lv = 4, 1, 30, 2
+        X_lv = randn(rng, n, q_lv)
+        X_nan = copy(X_lv)
+        X_nan[3, 2] = NaN
+        X_inf = copy(X_lv)
+        X_inf[3, 2] = Inf
+
+        y_gauss = randn(rng, p, n)
+        y_count = rand(rng, 0:5, p, n)
+        y_bin = [isodd(t + s) ? 1 : 0 for t in 1:p, s in 1:n]
+        y_beta = clamp.(rand(rng, p, n), 0.05, 0.95)
+        y_gamma = 0.5 .+ rand(rng, p, n)
+        y_ord = [mod(t + s, 3) + 1 for t in 1:p, s in 1:n]
+
+        fitters = [
+            ("gaussian", X -> fit_gaussian_gllvm(y_gauss; K = K, X_lv = X, iterations = 5)),
+            ("poisson", X -> fit_poisson_gllvm(y_count; K = K, X_lv = X, iterations = 5)),
+            ("binomial", X -> fit_binomial_gllvm(y_bin; K = K, X_lv = X, iterations = 5)),
+            ("negbin", X -> fit_nb_gllvm(y_count; K = K, X_lv = X, iterations = 5)),
+            ("beta", X -> fit_beta_gllvm(y_beta; K = K, X_lv = X, iterations = 5)),
+            ("gamma", X -> fit_gamma_gllvm(y_gamma; K = K, X_lv = X, iterations = 5)),
+            ("ordinal", X -> fit_ordinal_gllvm(y_ord; K = K, X_lv = X, iterations = 5)),
+        ]
+
+        capture(f) = try
+            f()
+            nothing
+        catch e
+            e
+        end
+
+        for (name, fitter) in fitters
+            @testset "$name" begin
+                err_nan = capture(() -> fitter(X_nan))
+                @test err_nan isa ArgumentError
+                @test err_nan isa ArgumentError && occursin("X_lv[3, 2] = NaN", err_nan.msg)
+
+                err_inf = capture(() -> fitter(X_inf))
+                @test err_inf isa ArgumentError
+                @test err_inf isa ArgumentError && occursin("X_lv[3, 2] = Inf", err_inf.msg)
+            end
+        end
+
+        # The shared helper is a no-op on finite input and names the first bad cell.
+        @test GLLVModels._check_finite_X_lv(X_lv) === nothing
+        @test_throws ArgumentError GLLVModels._check_finite_X_lv(X_nan)
+        @test_throws ArgumentError GLLVModels._check_finite_X_lv(X_inf)
+    end
 end

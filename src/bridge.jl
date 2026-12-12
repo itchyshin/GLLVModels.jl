@@ -1019,6 +1019,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
+            _check_finite_X_lv(Xlv)
 
             # Preserve the no-X Gaussian bridge convention: trait means live in
             # alpha, while the latent-score predictor fit sees centred responses.
@@ -1208,6 +1209,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
+            _check_finite_X_lv(Xlv)
             fit = fit_poisson_gllvm(Yi; K = K, X_lv = Xlv)
             ci_extra = ci_method == "wald" ?
                 _bridge_lv_ci_fields(confint_lv_effects(fit, Yi, Xlv; level = ci_level),
@@ -1332,6 +1334,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
+            _check_finite_X_lv(Xlv)
             fit = fit_binomial_gllvm(Yi; K = K, N = Ni, link = link, X_lv = Xlv)
             ci_extra = ci_method == "wald" ?
                 _bridge_lv_ci_fields(confint_lv_effects(fit, Yi, Xlv; N = Ni, level = ci_level),
@@ -1378,6 +1381,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
+            _check_finite_X_lv(Xlv)
             # X_lv route uses the shared-dispersion NB2 fitter (not the per-trait
             # grouped route) — a narrow point-estimate predictor-informed slice.
             fit = fit_nb_gllvm(Yi; K = K, X_lv = Xlv)
@@ -1439,6 +1443,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
+            _check_finite_X_lv(Xlv)
             # X_lv route uses the shared-precision Beta fitter (not the per-trait
             # grouped route) — a narrow point-estimate slice.
             fit = fit_beta_gllvm(Yf; K = K, X_lv = Xlv)
@@ -1487,6 +1492,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
+            _check_finite_X_lv(Xlv)
             # X_lv route uses the shared-shape Gamma fitter (consistent with the
             # no-X shared-shape bridge route) — a narrow point-estimate slice.
             fit = fit_gamma_gllvm(Yf; K = K, X_lv = Xlv)
