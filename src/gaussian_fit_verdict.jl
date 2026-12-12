@@ -53,11 +53,11 @@ Shinichi convergence rule for Gaussian GLLVM fits with `K_phy > 0`. Failure
 reasons are chosen in order: `:not_converged`, `:boundary`, `:degenerate`
 (first match wins). `pd_hessian` is the measured Wald-Hessian positive-definiteness
 flag; it is `false` when the verdict returned before the Hessian was evaluated
-(`:not_converged` on the gradient check, `:boundary`) or cannot be (the `X_lv` path,
-where Wald covariance is not admitted).
+(`:not_converged` on the gradient check, `:boundary`). On the `X_lv` path it is the
+Hessian of the fitter objective (`nll_lv`), since Wald covariance is not admitted there.
 =#
 function _gaussian_gllvm_convergence_verdict(model::GllvmModel, pars::NamedTuple,
-        y::AbstractMatrix, X, Σ_phy, res, g_tol::Real)
+        y::AbstractMatrix, X, Σ_phy, res, g_tol::Real; nll_lv = nothing)
     loglik, _, _ = _fit_verdict(res)
     isfinite(loglik) || return (false, :not_converged, false)
     optim_converged = Optim.converged(res)
@@ -71,8 +71,22 @@ function _gaussian_gllvm_convergence_verdict(model::GllvmModel, pars::NamedTuple
     fit_stub = GllvmFit(model, pars, loglik, Optim.iterations(res), false, res,
                         0.0, nothing, nothing, _fit_unavailable_convergence(loglik))
     # Wald covariance is not admitted on the X_lv path (confint refuses it), so
-    # the SE-based :degenerate and Newton-step checks cannot run there.
-    _has_lv_predictor(fit_stub) && return (true, :converged, false)
+    # the SE-based checks cannot run there. Instead require a positive-definite
+    # Hessian of the fitter objective (nll_lv) at the optimum: a flat or
+    # saddle direction (e.g. unidentified Λ_phy under a near-null Σ_phy) is :degenerate.
+    if _has_lv_predictor(fit_stub)
+        nll_lv === nothing && return (true, :converged, false)
+        θ̂ = fit_stub.pars.θ_packed
+        H = try
+            ForwardDiff.hessian(nll_lv, θ̂)
+        catch err
+            err isa InterruptException && rethrow()
+            return (false, :degenerate, false)
+        end
+        _, se_lv, pd_lv = _gaussian_wald_covariance_from_hessian(H, length(θ̂))
+        (pd_lv && all(isfinite, se_lv)) || return (false, :degenerate, false)
+        return (true, :converged, true)
+    end
     _, _, _, _, se_all, pd = _confint_gaussian_wald_covariance(fit_stub, y, X, Σ_phy)
     if !pd || any(!isfinite, se_all)
         return (false, :degenerate, pd)

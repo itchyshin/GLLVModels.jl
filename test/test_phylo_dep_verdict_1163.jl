@@ -23,3 +23,29 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     # PD flag is the measured one: the boundary verdict returns before the Hessian is evaluated.
     @test !f.convergence.pd_hessian
 end
+
+# X_lv path: a near-null kernel (Σ_phy = 1e-8 I) leaves the phylogenetic loadings
+# unidentified (Λ_phy only enters through diag(Λ_phy Λ_phyᵀ) * 1e-8; |Λ_phy| runs to
+# ~1e3 and the Hessian at the returned point is indefinite). The X_lv route skipped the
+# Hessian check and reported converged = true.
+@testset "phylo X_lv near-null kernel is not reported converged" begin
+    decay_corr(p, d) = [exp(-d * abs(i - j)) for i in 1:p, j in 1:p]
+    Random.seed!(11)
+    p_H, p_P = 6, 6
+    p, n = p_H + p_P, 300
+    W = [exp(-abs(i - j) / 3) for i in 1:p_H, j in 1:p_P]
+    Kstar = Symmetric(Matrix(make_cross_kernel(decay_corr(p_H, 0.5), decay_corr(p_P, 0.4), W; rho = 0.5)) + 1e-8I)
+    Λ_phy_t = 0.8 .* randn(p, 1) .+ 0.5
+    Λ_B_t = 0.6 .* randn(p, 1)
+    shift = (cholesky(Kstar).L * randn(p)) .* Λ_phy_t[:, 1]
+    Y = zeros(p, n)
+    for s in 1:n
+        Y[:, s] = Λ_B_t * randn(1) .+ shift .+ 0.3 .* randn(p)
+    end
+    Xlv = randn(n, 1)
+    Σnull = Symmetric(1e-8 .* Matrix(1.0I, p, p))
+    f = fit_gaussian_gllvm(Y; K = 1, K_phy = 1, has_phy_unique = false, Σ_phy = Σnull, X_lv = Xlv)
+    @test !f.converged
+    @test f.convergence.status in (:not_converged, :degenerate)
+end
+
