@@ -63,7 +63,8 @@
 function _anova_latent_rank(fit)
     try
         return size(_loadings(fit), 2)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return missing
     end
 end
@@ -77,7 +78,8 @@ end
 function _anova_p(fit)
     try
         return size(_loadings(fit), 1)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return missing
     end
 end
