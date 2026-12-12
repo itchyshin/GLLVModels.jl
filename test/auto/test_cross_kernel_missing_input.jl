@@ -23,3 +23,17 @@ using Test, GLLVModels
         @test err isa ArgumentError && err.msg == msg("A_H")
     end
 end
+
+@testset "make_cross_kernel: finite inputs that overflow Float64" begin
+    A_H = [1.0 0.3; 0.3 1.0]
+    A_P = [1.0 0.2; 0.2 1.0]
+    W = [1.0 0.0; 0.0 1.0]
+    huge = big"1e400"
+    for (args, arg) in (((BigFloat[1 huge; huge 1], A_P, W), "A_H"),
+                        ((A_H, BigFloat[1 huge; huge 1], W), "A_P"),
+                        ((A_H, A_P, BigFloat[huge 0; 0 1]), "W"))
+        err = try make_cross_kernel(args...; rho = 0.4); nothing catch e; e end
+        @test err isa ArgumentError && err.msg == "`$arg` must contain only finite, non-missing values."
+    end
+    @test size(make_cross_kernel(BigFloat.(A_H), BigFloat.(A_P), BigFloat.(W); rho = 0.4)) == (4, 4)
+end

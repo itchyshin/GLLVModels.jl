@@ -114,6 +114,8 @@ function _cross_kernel_as_matrix(x, arg::AbstractString; square::Bool = true)
     all(v -> v isa Real && isfinite(v), x) ||
         throw(ArgumentError("`$arg` must contain only finite, non-missing values."))
     m = Matrix{Float64}(x)
+    all(isfinite, m) ||
+        throw(ArgumentError("`$arg` must contain only finite, non-missing values."))
     (!square || size(m, 1) == size(m, 2)) ||
         throw(ArgumentError("`$arg` must be square."))
     m
