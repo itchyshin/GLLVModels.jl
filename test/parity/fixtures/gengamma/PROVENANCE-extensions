@@ -1,0 +1,17 @@
+PROVENANCE extensions
+generator: test/parity/fixtures/gengamma/generate_gengamma_extensions.R
+R: R version 4.3.3 (2024-02-29)
+BLAS: /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0
+LAPACK: /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0
+seeds: 20261206 delta, 20261207 mixtures, 20261208 latent
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+label: REFERENCE-FORMULA
+gllvmTMB: not called. main 79f276a56ed3c2c48fadc38c96e6e0feb514a668 has no template case (src/gllvmTMB.cpp has no gengamma/mix symbol).
+delta: standard hurdle, logit occurrence, log positive mean, Prentice positive density. Oracles: log(1-pi); log(pi)+dgamma when Q==sigma; log(pi)+dlnorm when |Q|<1e-8.
+mixture: shared scale, p_extreme on the larger mean, ratio = exp(log_ratio)+1. Oracles: stats::dgamma, stats::dlnorm, stats::dnbinom.
+latent: K=1, 21-node probabilists Gauss-Hermite, z~N(0,1). Not Laplace. Reduction sets Q=sigma and compares with stats::dgamma.
+fits: stats::optim BFGS, maxit 300, reltol 1e-12. Latent loadings flipped so the first loading is >= 0.
+GH moments sum(w), E[Z^2], E[exp(Z)]: 1.000e+00 1.000e+00 1.649e+00
+delta loglik truth/fitted: -154.0902266618067 / -148.42912049863747
+LV loglik truth/fitted: -92.231733552189056 / -83.11696362865041
+LV reduction |gengamma - dgamma|: 2.842e-14

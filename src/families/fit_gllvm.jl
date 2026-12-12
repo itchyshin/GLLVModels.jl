@@ -689,6 +689,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
             phylo_rank = phylo_rank, phylo_mode = phylo_mode, species_id = species_id,
             Kmax = Kmax, weights = weights, kwargs = kwargs)
     end
+    if family isa GenGamma
+        throw(ArgumentError(
+            "fit_gllvm: family gengamma() is experimental; this slice fits independent " *
+            "traits only (no latent variable). Call fit_gengamma_independent(Y; link = family.link)."))
+    end
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "fit_gllvm")

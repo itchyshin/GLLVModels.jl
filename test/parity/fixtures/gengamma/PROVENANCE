@@ -1,0 +1,15 @@
+PROVENANCE
+generator: test/parity/fixtures/gengamma/generate_gengamma_parity.R
+R: R version 4.3.3 (2024-02-29)
+BLAS: /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0
+LAPACK: /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0
+seed: 20261206
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+gllvmTMB: constructor gengamma() at main 79f276a56ed3c2c48fadc38c96e6e0feb514a668 (R/families.R). No density is evaluated there; FAM-19 is constructor-only.
+parameterisation: Prentice 1974, mean E[y], scale sigma, shape Q. |Q| < 1e-8 is the lognormal limit.
+oracles: stats::dgamma when Q == sigma; stats::dlnorm when |Q| < 1e-8.
+fit: per-trait stats::optim BFGS, start (log(mean(y)), log(0.5), 0.5), reltol 1e-12, maxit 200, log link.
+command: Rscript test/parity/fixtures/gengamma/generate_gengamma_parity.R
+grid max |formula - oracle|: 7.105e-15
+independent loglik at truth: -242.6426377319776
+independent fitted loglik: -240.06993744454303

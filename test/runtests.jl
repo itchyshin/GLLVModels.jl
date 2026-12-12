@@ -798,6 +798,7 @@ println(_SHARD === nothing ?
     _shard_include("test_studentt_grouped_mode_search.jl")
     _shard_include("test_mode_search_623.jl")
     _shard_include("test_lognormal.jl")
+    _shard_include("test_gengamma_parity.jl")
     _shard_include("test_multinomial.jl")
     _shard_include("test_multinomial_separation.jl")
     _shard_include("test_zib_x_identity.jl")
