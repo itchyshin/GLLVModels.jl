@@ -93,6 +93,13 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Parity miss_screen slice (2026-12-06, draft).** `screen_gllvmtmb` /
+  `screen_gllvmTMB`, `screen_control`, and `screen_table` pin the binomial
+  pre-fit tables against gllvmTMB `79f276a` (max abs diff 0 on 4676 numeric
+  cells). The formula parser, `known_groups`, and `separation="fixed"` are
+  outside this slice. The scorecard row stays `MISSING_IN_JULIA` until it is
+  rescored. `Project.toml` stays **`0.3.0`**. After-task:
+  `docs/dev-log/after-task/2026-12-06-parity-miss-screen.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

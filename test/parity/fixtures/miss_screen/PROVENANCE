@@ -1,0 +1,13 @@
+PROVENANCE
+fixture: miss_screen / screen_gllvmTMB binomial v1 tables
+generated: 2026-12-06 15:27:45 UTC
+R: R version 4.3.3 (2024-02-29)
+gllvmTMB: 0.9.1
+gllvmTMB_git: 79f276a56ed3c2c48fadc38c96e6e0feb514a668
+locale: LC_ALL=C
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TMB::openmp(1)
+command: Rscript test/parity/fixtures/miss_screen/generate_miss_screen_fixture.R
+seed: none; every scenario is constructed, not sampled
+contents: generated response values are inside the R script; this directory holds screen-table cells only
+n_cells: 10110
+scenarios: doc_example doc_probit sparse_dup one_hot one_hot_constant one_hot_dup design_risk strong_assoc long_rare long_balanced long_no_unit long_na weights malformed_binary malformed_cbind unsupported_poisson unsupported_gaussian wide_na affine_indep

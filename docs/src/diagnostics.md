@@ -92,10 +92,34 @@ named "two-ψ" phylogenetic reparameterisation — GLLVModels.jl does not implem
 distinct "two-ψ" model family — so `n` (sample size for BIC) must be passed
 explicitly.
 
+## Pre-fit screening
+
+`screen_gllvmtmb` runs before a fit. It is the binomial screen from
+gllvmTMB's `screen_gllvmTMB()`: sparse and constant traits, duplicate or
+complement pairs, the rank of the fixed design, and exact affine relations
+among the responses (a one-hot block is the usual case). `screen_gllvmTMB`
+is the same function. `screen_table` pulls one table out of the result.
+Nothing here is removed from the data, and nothing is fitted.
+
+Pass a trait × unit matrix, the same orientation as `fit_gllvm`. A gllvmTMB
+wide data frame is the transpose of that matrix: one row per unit, one
+`traits()` column per response. On a matrix, `intercept = true` is the wide
+expansion of `traits(...) ~ 1`, a separate intercept for each trait. On long
+`(y, trait)` vectors, `intercept = true` is `y ~ 1`, one shared intercept.
+`latent_rank` records the `d` from `latent(1 | unit, d = ...)` and does not
+fit that term.
+
+`known_groups`, `Xcoef_fixed`, and `separation = "fixed"` are not in this
+slice; those calls raise `ArgumentError`.
+
 ```@docs
 sanity_multi
 gllvmTMB_diagnose
 check_gllvmTMB
+screen_control
+screen_gllvmtmb
+screen_gllvmTMB
+screen_table
 gllvmTMB_check_consistency
 check_auto_residual
 diagnose_kernel_separability

@@ -1,4 +1,16 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-06: parity miss_screen slice. Julia 1.10.14, `JULIA_NUM_THREADS=4`,
+`OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`.
+`julia --project=. --startup-file=no -e 'include("test/test_screen_gllvmtmb.jl")'`:
+15171 passed, 0 failed, 0 errored, 6.5s (second run; first run compiled).
+Nearest existing file, same environment:
+`julia --project=. --startup-file=no -e 'include("test/test_diagnostics.jl")'`:
+117 passed, 0 failed, 0 errored, 2m26.9s.
+Pinned against R 4.3.3 and gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`
+(`TMB::openmp(1)`, `LC_ALL=C`). 4676 numeric cells, max abs diff 0, max rel diff 0;
+5258 strings equal; 176 missing cells equal. Full `Pkg.test`, Aqua, and JET were
+not run. See after-task `2026-12-06-parity-miss-screen.md`.
+
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
