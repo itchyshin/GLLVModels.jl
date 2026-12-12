@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Pedigree validation follow-up (2026-12-12, local stack on PR #1663).** Tables row inputs work, sparse missing IDs and dense self-parents are rejected; focused tests 160/160. Sparse output ordering remains a decision; full suite not run. After-task: `docs/dev-log/after-task/2026-12-12-pedigree-validation-1663.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
