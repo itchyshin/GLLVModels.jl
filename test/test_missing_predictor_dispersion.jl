@@ -4,8 +4,8 @@ using GLLVModels, Test, LinearAlgebra, Random, Statistics, Distributions, Forwar
 # Laplace from the canonical families (Poisson/log, Binomial/logit) to the
 # DISPERSION families NegativeBinomial (NB2/log), Gamma (log), Beta (logit).
 # Each carries its dispersion (r / α / φ) through the packed θ as log-dispersion,
-# and the non-canonical implicit step uses the OBSERVED Hessian weight (the
-# log-det uses the Fisher weight) exactly as in src/laplace_grad.jl. The verification
+# and the non-canonical implicit step and the Laplace log-det both use the
+# OBSERVED Hessian weight, matching src/laplace_grad.jl and TMB. The verification
 # gates mirror test_missing_predictor_poisson.jl / test_mi_fitter.jl:
 #   1. AD-vs-FD ≤ 1e-6 on the packed mi() objective (with dispersion in θ).
 #   2. The missing-site marginal ≈ a 2-D Gauss–Hermite quadrature of the true
