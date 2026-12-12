@@ -22426,3 +22426,7 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+## 2026-12-12: cutoff-search lattice allocation
+
+At PR #1672 head 9eda42da3, a count-only interception showed the first candidate requested 1,439,990,400,016 vertices (1 pass, 1 fail), without allocating it. Selecting dimensions before constructing the winner requested 25 vertices; the count and safe old-enumeration tests passed 8/8. The complete mesh scorecard passed 20 with one pre-existing broken comparison on Julia 1.12.6, bounds checked and single-threaded. Full package checks and independent Rose review remain open.
