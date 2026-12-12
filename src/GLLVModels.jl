@@ -125,6 +125,7 @@ include("kernel_latent.jl")               # kernel × latent Gaussian wrapper (S
 include("laplace_grad.jl")               # exact (AD + implicit-step) Poisson Laplace gradient (issue #65)
 include("grouped_laplace.jl")            # internal global grouped non-Gaussian objective
 include("missing_predictor_poisson.jl")  # non-Gaussian missing predictor (mi Phase 5a): Poisson augmented-Laplace FIML
+include("missing_predictor_discrete.jl")  # one missing discrete (categorical / cumulative-logit) predictor, exact K-state sum (mi() Phase 5b/5c)
 include("missing_predictor_multi.jl")    # multiple missing predictors, jointly integrated (mi() vector axis, Track T3)
 include("families/covariates.jl")        # fixed-effect covariates (Xβ) for the Laplace families
 include("families/species_covariates.jl") # species-specific covariate coefficients (XB) for the Laplace families
@@ -251,7 +252,7 @@ const ConcurrentOrdinationFit = ConstrainedOrdinationFit
 # Public API
 export OptimizerStage, OptimizerRecord, optimizer_info,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
-       fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi,
+       fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi, fit_mi_discrete_gllvm, MiDiscreteFit,
        spatial_cov, relatedness_cov,
        spde_fem, spde_precision, spde_projector, matern_correlation,
        spde_mesh_grid, spde_mesh_delaunay,

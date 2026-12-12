@@ -76,6 +76,8 @@ fit_gaussian_mi_fiml
 fit_gaussian_mi_phylo
 fit_gllvm_mi
 fit_gllvm_mi_multi
+fit_mi_discrete_gllvm
+MiDiscreteFit
 ```
 
 ### Discrete & Count Response Fitters
