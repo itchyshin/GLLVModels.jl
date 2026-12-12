@@ -51,9 +51,9 @@ function ordination(fit, Y; rotate::Bool = true, kwargs...)
         return (sites = S, species = L, rotation = Matrix{Float64}(I, K, K))
     end
     Sc = S .- mean(S; dims = 1)
-    # `full = true`: with fewer sites than axes (n < K) the thin SVD returns a K×n V,
-    # which would drop K - n axes and break `sites * species' == S * L'`.
-    R = Matrix(svd(Sc; full = true).V)      # K×K right singular vectors (principal axes)
+    # Full V is needed only when sites are fewer than axes; otherwise the thin
+    # SVD retains all K axes without allocating an unused n×n matrix of left vectors.
+    R = Matrix(svd(Sc; full = size(Sc, 1) < K).V)  # K×K principal axes
     return (sites = S * R, species = L * R, rotation = R)
 end
 
