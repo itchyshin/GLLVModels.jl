@@ -348,7 +348,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         derivative_route = :finite
         # Predictor-informed latent-score route: joint (β, alpha_lv, Λ) by finite
         # differences — the offset depends jointly on Λ and alpha_lv.
-        θ0_lv = vcat(β0, vec(alpha0), _pack_lambda_start(Λ0))
+        θ0_lv = vcat(β0, vec(_rotate_alpha_start(Λ0, alpha0)), _pack_lambda_start(Λ0))
         negll_lv = θ -> begin
             if _eta_cap_guarded(link)   # #869: the additive η term is offset + the X_lv mean
                 Λ_g = unpack_lambda(view(θ, (p + q_lv * K + 1):(p + q_lv * K + rr)), p, K)

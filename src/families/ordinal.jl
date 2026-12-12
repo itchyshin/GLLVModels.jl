@@ -680,7 +680,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     opts = Optim.Options(g_tol = g_tol, iterations = iterations)
     res = if X_lv_fit !== nothing
-        θ0_lv = vcat(vec(alpha0), _pack_lambda_start(Λ0), ψ0)
+        θ0_lv = vcat(vec(_rotate_alpha_start(Λ0, alpha0)), _pack_lambda_start(Λ0), ψ0)
         negll_lv = θ -> begin
             v = try
                 ordinal_lv_nll_packed(θ, Y, p, K, link, C;
