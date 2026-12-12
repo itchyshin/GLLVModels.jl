@@ -28,7 +28,17 @@
 rlib <- Sys.getenv("GLLVM_P1_RLIB", "")
 if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
 suppressPackageStartupMessages(library(gllvmTMB))
-stopifnot(as.character(packageVersion("gllvmTMB")) == "0.7.1")
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "p1_gllvmtmb_guard.R")
+  } else if (file.exists("p1_gllvmtmb_guard.R")) {
+    "p1_gllvmtmb_guard.R"
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
 
 p <- 6L; n <- 150L; tr <- paste0("t", seq_len(p))
 famname <- c("poisson", "gaussian", "nbinom2", "poisson", "nbinom2", "poisson")
@@ -95,7 +105,7 @@ con <- file("off_mixed_twin_p1.toml", "w")
 w <- function(...) writeLines(sprintf(...), con)
 w("# Twin fixture for core070 data/DATA-OFF-MIXED (one poisson/gaussian/nbinom2 fit, exposure offset zero on the gaussian trait), gllvmTMB P1.")
 w("# Generated once by gen_off_mixed_twin_p1.R. Do not hand-edit; regenerate from the script.")
-w("gllvmtmb_commit = \"9539352f66f2db2cc26b1c393e67212a359b60c9\"")
+w("gllvmtmb_commit = \"%s\"", p1_commit)
 w("gllvmtmb_version = \"%s\"", as.character(packageVersion("gllvmTMB")))
 w("r_version = \"%s\"", R.version.string)
 w("p = %d", p); w("n_unit = %d", n)

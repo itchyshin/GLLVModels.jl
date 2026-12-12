@@ -11,8 +11,20 @@
 ## Do not hand-edit ordinal_logit_p1.toml's [r_reference] block; regenerate it
 ## from this script's output instead.
 library(gllvmTMB)
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "p1_gllvmtmb_guard.R")
+  } else if (file.exists("p1_gllvmtmb_guard.R")) {
+    "p1_gllvmtmb_guard.R"
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
 
 cat("gllvmTMB version:", as.character(packageVersion("gllvmTMB")), "\n")
+cat("gllvmTMB commit:", p1_commit, "\n")
 cat("R version:", R.version.string, "\n")
 
 set.seed(20260926L)

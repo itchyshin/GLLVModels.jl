@@ -15,7 +15,17 @@
 rlib <- Sys.getenv("GLLVM_P1_RLIB", "")
 if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
 suppressPackageStartupMessages(library(gllvmTMB))
-stopifnot(as.character(packageVersion("gllvmTMB")) == "0.7.1")
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "p1_gllvmtmb_guard.R")
+  } else if (file.exists("p1_gllvmtmb_guard.R")) {
+    "p1_gllvmtmb_guard.R"
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
 shaw <- function(f) strsplit(system2("shasum", c("-a", "256", f), stdout = TRUE), " ")[[1]][1]
 tr <- paste0("t", 1:6)
 df1 <- read.csv("ns_gauss_p1_data.csv")
@@ -36,7 +46,7 @@ w <- function(...) writeLines(sprintf(...), con)
 w("# Twin fixture for postfit rows tidy.gllvmTMB_multi, POST-COEF-NAMED and POST-DEVIANCE")
 w("# (gllvmTMB P1). Generated once by gen_postfit_twins_p1.R from ns_gauss_p1_data.csv")
 w("# (sha256 guarded). Do not hand-edit; regenerate from the script.")
-w("gllvmtmb_commit = \"9539352f66f2db2cc26b1c393e67212a359b60c9\"")
+w("gllvmtmb_commit = \"%s\"", p1_commit)
 w("gllvmtmb_version = \"%s\"", as.character(packageVersion("gllvmTMB")))
 w("r_version = \"%s\"", R.version.string)
 w("")
