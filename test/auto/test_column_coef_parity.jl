@@ -177,3 +177,21 @@ const _CC_BARS = (
     @test_throws ArgumentError fit_gaussian_column_coef(
         Y, zeros(length(x)), column_coef(:(0 + x | trait)); column_labels=labels)
 end
+
+@testset "column_coef likelihood at the R fixture parameters" begin
+    Y, x, _ = _cc_design()
+    n = length(x)
+    X = ones(n, 1)
+
+    for rows in values(_cc_estimates())
+        r = Dict((quantity, name) => value for (quantity, name, value) in rows)
+        basis = split(r[("basis", "")], "|")
+        Z = hcat((name == "(Intercept)" ? ones(n) : x for name in basis)...)
+        Σ = [parse(Float64, r[("Sigma", "$i:$j")]) for i in basis, j in basis]
+        β = [parse(Float64, r[("Estimate", "(Intercept)")])]
+        σ = parse(Float64, r[("sigma_eps", "")])
+        loglik = GLLVModels._column_coef_marginal_loglik(
+            Y, X, Z, β, cholesky(Symmetric(Σ)).L, σ^2)
+        @test _cc_close(loglik, parse(Float64, r[("logLik", "")]))
+    end
+end

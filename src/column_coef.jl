@@ -307,12 +307,13 @@ function _column_coef_marginal_loglik(Y::AbstractMatrix, Xf::AbstractMatrix, Z::
     logdetV = (n - q) * log(σ2t) + logdet(cM)
     twopi = convert(T, 2π)
     ll = -convert(T, 0.5) * p * (n * log(twopi) + logdetV)
-    invσ2 = inv(σ2t)
     for t in 1:p
         r = Y[t, :] .- μ
         Wr = W' * r
         alpha = cM \ Wr
-        quad = dot(r, r) * invσ2 - dot(Wr, alpha) * invσ2
+        # Equivalent to the Woodbury quadratic without subtracting two large terms.
+        residual = r - W * alpha
+        quad = dot(residual, residual) / σ2t + dot(alpha, alpha)
         ll -= convert(T, 0.5) * quad
     end
     return ll
@@ -332,17 +333,20 @@ function _column_coef_factor(theta_chol::AbstractVector, q::Integer, correlated:
 end
 
 function _column_coef_fixed_overlap(Xf::AbstractMatrix, Z::AbstractMatrix, p::Integer, basis::Vector{String})
-    n = size(Xf, 1)
-    Xlong = repeat(Xf, p, 1)
-    rX = rank(Xlong; rtol=1e-8)
-    for j in 1:size(Z, 2)
-        B = zeros(eltype(Z), p * n, p)
-        z = Z[:, j]
-        for t in 1:p
-            rows = ((t - 1) * n + 1):(t * n)
-            B[rows, t] = z
+    rtol = 1e-8
+    Xshared = sqrt(p) * Xf
+    rX = rank(Xshared; rtol)
+    for (j, z) in enumerate(eachcol(Z))
+        # An orthogonal change of trait basis splits the expanded design into
+        # one shared block [sqrt(p) Xf z] and p - 1 copies of the column z.
+        shared_sv = svdvals([Xshared z])
+        contrast_sv = p > 1 ? norm(z) : 0.0
+        cutoff = rtol * max(maximum(shared_sv; init=0.0), contrast_sv)
+        combined_rank = count(>(cutoff), shared_sv)
+        if contrast_sv > cutoff
+            combined_rank += p - 1
         end
-        if rank([Xlong B]; rtol=1e-8) == rX
+        if p == 0 || combined_rank == rX
             throw(ArgumentError(
                 "Fixed effects already span the response-column coefficient space " *
                 "(basis column `$(basis[j])`). Keep a coarser fixed mean, or remove the duplicate random coefficient."))
@@ -484,7 +488,7 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         θ0 = Vector{Float64}(undef, k + 1 + qchol)
         θ0[1:k] = β0
         θ0[k + 1] = log(σ0)
-        chol = θ0[(k + 2):end]
+        chol = @view θ0[(k + 2):end]
         fill!(chol, 0)
         if term.correlated
             idx = 1
