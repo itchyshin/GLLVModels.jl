@@ -439,4 +439,20 @@ end
         @test maximum(abs, ForwardDiff.gradient(
             zz -> G._twopart_logpost(famzi, yzi, Λzi, Λzi, βzi, βzi, false, false, zz), zzi)) < 1e-10
     end
+
+    @testset "Newton stage: the rounding allowance holds for a DeltaGamma site whose log-density terms cancel" begin
+        # The allowance scales with |q0|, but the Gamma log-density sums terms (lgamma,
+        # alpha*log, (alpha-1)*log y) far larger than q, so at alpha = 100 the rounding
+        # noise in q (~3e-14) exceeds it (5e-15) and a valid Newton step 3e-8 from the mode
+        # was refused (|grad q| stayed 1.1e-7). A step that shrinks max|g| is also taken.
+        Λg = reshape([-0.11, 0.112, -0.026, -0.037, 0.298], 5, 1)
+        βg = [-0.831, -0.189, -0.113, -0.308, -0.146]
+        yg = [0.502, 0.787, 0.881, 0.787, 0.0]
+        famg = G.DeltaGamma.(fill(100.0, 5))
+        zg, okg = G._twopart_mode_stage(famg, yg, Λg, Λg, βg, βg, :newton;
+                                        z0 = [-0.691768817649855], maxiter = 100, tol = 1e-9)
+        @test okg
+        @test maximum(abs, ForwardDiff.gradient(
+            zz -> G._twopart_logpost(famg, yg, Λg, Λg, βg, βg, false, false, zz), zg)) < 1e-10
+    end
 end

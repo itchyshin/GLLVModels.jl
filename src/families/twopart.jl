@@ -41,6 +41,19 @@ function _twopart_logpost(family, y::AbstractVector, Λz::AbstractMatrix, Λc::A
     return ℓ - 0.5 * dot(z, z)
 end
 
+# Score of the site log-posterior, g(z) = sum of the Lz, Lc score pieces minus z (as in the mode stage).
+function _twopart_grad(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,
+        βz::AbstractVector, βc::AbstractVector, offz, offc, z::AbstractVector)
+    ηz = _clamp_eta.(βz .+ offz .+ Λz * z)
+    ηc = _clamp_eta.(βc .+ offc .+ Λc * z)
+    sz = similar(ηz); sc = similar(ηc)
+    @inbounds for t in eachindex(y)
+        pc = _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])
+        sz[t] = pc[1]; sc[t] = pc[2]
+    end
+    return Λz' * sz .+ Λc' * sc .- z
+end
+
 # Observed positive-part curvature −∂s^c/∂η^c, used ONLY to set the step of the Newton
 # fallback in `_twopart_mode_stage` (never the log-det, which keeps `_tp_observed_Wc`).
 # Taken by forward-mode AD of the family's own score, so every `_tp_pieces` method gets
@@ -172,7 +185,13 @@ function _twopart_mode_stage(family, y::AbstractVector,
                     # (first order in that error through the log-det) turns jagged at
                     # ~1e-9, enough to bias central-difference Hessians. Take the step
                     # when q fell by no more than its rounding error.
-                    isfinite(q1) && q1 >= q0 - _tp_q_roundoff(q0, length(y)) && return ztrial, true
+                    # The allowance scales with |q0|, but the family densities (Gamma:
+                    # lgamma, alpha*log, (alpha-1)*log y) sum terms far larger than q, so
+                    # their rounding error can exceed it. The score has no such
+                    # cancellation: a step that also shrinks max|g| is no descent failure.
+                    isfinite(q1) && (q1 >= q0 - _tp_q_roundoff(q0, length(y)) ||
+                        maximum(abs, _twopart_grad(family, y, Λz, Λc, βz, βc, offz, offc, ztrial)) <
+                        maximum(abs, g)) && return ztrial, true
                     return z, true
                 else
                     # max|g| >= sqrt(tol): the gradient is NOT already close to
