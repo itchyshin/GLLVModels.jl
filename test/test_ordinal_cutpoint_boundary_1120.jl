@@ -24,6 +24,10 @@ _ord_pt(τ; conv = true) =
     @test convergence_status(_ord_pt(τ)) === :boundary
     @test convergence_status(_ord_pt([0.0 0.9 NaN; 0.0 0.7 1.5])) === :converged
 
+    # decreasing (non-monotone) cutpoints count as collapsed; log of a negative gap must not throw
+    @test convergence_status(_ord_shared([0.0, 0.8, 0.5])) === :boundary
+    @test [b.name for b in boundary_params(_ord_pt([0.0 0.9 NaN; 0.0 0.7 0.2]))] == ["trait 2 ordinal cutpoints"]
+
     # not_converged is decided before boundary
     @test convergence_status(_ord_shared(collapsed; conv = false)) === :not_converged
     @test convergence_status(_ord_shared(collapsed; ll = -Inf)) === :not_converged

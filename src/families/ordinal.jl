@@ -921,7 +921,7 @@ function _ordinal_collapsed_rows(τ::AbstractMatrix)
     rows = Int[]
     for t in axes(τ, 1)
         r = filter(isfinite, τ[t, :])
-        any(c -> log(r[c] - r[c-1]) < _ORDINAL_LOG_INCREMENT_FLOOR || !(r[c] > r[c-1]),
+        any(c -> !(r[c] > r[c-1]) || log(r[c] - r[c-1]) < _ORDINAL_LOG_INCREMENT_FLOOR,
             2:length(r)) && push!(rows, t)
     end
     return rows
