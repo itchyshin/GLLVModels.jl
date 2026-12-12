@@ -2673,15 +2673,19 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     fam = _zi_marker(fit.family)
     isnb = fit.family === :zi_nbinom2
-    θ = isnb ? vcat(fit.β, fit.logit_zi, pack_lambda(fit.Λ), log.(fit.phi)) :
-                vcat(fit.β, fit.logit_zi, pack_lambda(fit.Λ))
+    # Same intercept order as `coef` and the other two-part adapters: zero-inflation
+    # logits, then count intercepts. The fitter's own Optim vector is the reverse.
+    θ = isnb ? vcat(fit.logit_zi, fit.β, pack_lambda(fit.Λ), log.(fit.phi)) :
+                vcat(fit.logit_zi, fit.β, pack_lambda(fit.Λ))
     trials = fit.trials
+    floor = fit.eigmin_floor
     nll = function (θv)
-        β = θv[1:p]; lz = θv[(p + 1):(2p)]
+        lz = θv[1:p]; β = θv[(p + 1):(2p)]
         Λ = unpack_lambda(θv[(2p + 1):(2p + rr)], p, K)
         phi = isnb ? exp.(θv[(2p + rr + 1):(3p + rr)]) : nothing
         v = try
             -zi_marginal_loglik_laplace(fam, Y, Λ, β, lz; phi = phi, trials = trials,
+                                        eigmin_floor = floor,
                                         maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -2712,7 +2716,7 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        kw = (K = K, iterations = 400)
+        kw = (K = K, iterations = 400, eigmin_floor = floor)
         fb = try
             if fit.family === :zi_poisson
                 fit_zi_gllvm(Yb; family = ZiPoisson(), kw...)
@@ -2724,12 +2728,12 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
         catch
             return nothing
         end
-        θb = isnb ? vcat(fb.β, fb.logit_zi, pack_lambda(fb.Λ), log.(fb.phi)) :
-                    vcat(fb.β, fb.logit_zi, pack_lambda(fb.Λ))
+        θb = isnb ? vcat(fb.logit_zi, fb.β, pack_lambda(fb.Λ), log.(fb.phi)) :
+                    vcat(fb.logit_zi, fb.β, pack_lambda(fb.Λ))
         return (θ = θb, converged = fb.converged, loglik = fb.loglik)
     end
-    names = vcat(["betac[$t]" for t in 1:p],
-                 ["betaz[$t]" for t in 1:p],
+    names = vcat(["betaz[$t]" for t in 1:p],
+                 ["betac[$t]" for t in 1:p],
                  _confint_lambda_term_names("Lambda", p, K))
     isnb && append!(names, ["phi[$t]" for t in 1:p])
     kinds = vcat(fill(:linear, 2p + rr), isnb ? fill(:log, p) : Symbol[])

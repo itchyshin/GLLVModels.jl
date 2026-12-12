@@ -295,7 +295,9 @@ Result of [`fit_zi_gllvm`](@ref) (gllvmTMB `zi_poisson()` / `zi_nbinom2()` /
   `A = I + Λ' diag(W) Λ` over sites at the returned point. A fit whose optimum
   sits at the breakdown guard ([`ZI_LAPLACE_EIGMIN_FLOOR`](@ref), within 10%) is
   reported with `converged = false`: its Laplace value is not a usable
-  log-likelihood (gllvmTMB's objective shares this surface).
+  log-likelihood (gllvmTMB's objective shares this surface);
+- `eigmin_floor`: the floor passed to the fitter. Wald, profile, and bootstrap
+  intervals rebuild the marginal with this same floor.
 """
 struct ZiFit
     family::Symbol
@@ -309,6 +311,7 @@ struct ZiFit
     converged::Bool
     iterations::Int
     min_site_eigen::Float64
+    eigmin_floor::Float64
 end
 
 function Base.show(io::IO, f::ZiFit)
@@ -437,7 +440,8 @@ this route; post-fit methods work on the training `Y` as for [`ZIBFit`](@ref). T
 `Union{Missing, Real}` matrix, or `NaN`) are refused with an `ArgumentError`
 (gllvmTMB masks them per row). `hessian` is accepted only as `:observed`.
 `eigmin_floor` sets the Laplace breakdown guard ([`ZI_LAPLACE_EIGMIN_FLOOR`](@ref));
-an optimum at the guard is reported with `converged = false`.
+an optimum at the guard is reported with `converged = false`. The floor is stored
+on the fit, and `confint` rebuilds the marginal with that same floor.
 """
 function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing, family::_ZiTwinFamily, K::Integer,
         trials = nothing, link = nothing, hessian = nothing,
@@ -522,7 +526,8 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
     end
     converged = _eta_cap_verdict(converged, zlink, β, nothing; caller = "fit_zi_gllvm")
     return ZiFit(Symbol(_zi_rname(family)), β, Λ, lz, zi,
-                 phi === nothing ? Float64[] : phi, N, loglik, converged, iters, mineig)
+                 phi === nothing ? Float64[] : phi, N, loglik, converged, iters, mineig,
+                 Float64(eigmin_floor))
 end
 
 # Smallest per-site Laplace precision eigenvalue at given parameters (Inf if n = 0,

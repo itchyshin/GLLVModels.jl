@@ -3110,6 +3110,10 @@ end
 `:link` = count linear predictor `η^c`; `:zeroinfl` = structural-zero probability
 `π`; `:mean` = the count mean (`exp(η^c)` for Poisson/NB2, `N·μ` for binomial);
 `:response` = unconditional mean `(1−π)·μ_count`.
+
+For `zi_binomial`, `:mean` and `:response` multiply by the trials matrix stored
+on the fit, so `Y` must have that same size; a different size raises
+`DimensionMismatch`. `:link` and `:zeroinfl` follow `size(Y)`.
 """
 function predict(fit::ZiFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
     type in (:response, :zeroinfl, :mean, :link) ||
@@ -3127,6 +3131,11 @@ function predict(fit::ZiFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response
     end
     if fit.family === :zi_binomial
         fit.trials === nothing && throw(ArgumentError("ZiFit zi_binomial: missing trials matrix"))
+        if size(fit.trials) != (p, n)
+            throw(DimensionMismatch(
+                "ZiFit zi_binomial: Y is $(p)×$(n) but the fitted trials matrix is $(size(fit.trials)). " *
+                "predict multiplies by those trials, so Y must have the training size."))
+        end
         μ = fit.trials .* μ
     end
     type === :mean && return μ
