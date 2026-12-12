@@ -22434,3 +22434,8 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+
+## 2026-12-12 confirmatory loading checks for #1675
+
+Julia 1.12.6 with bounds checks. The base case gave 276 passes, 4 failures and 2 errors. Four focused regression checks passed on the candidate. The full affected files gave 282 passes and the same three inherited failures. The existing pinned assertions are retained. See [the after-task report](after-task/2026-12-12-confirmatory-loadings-1675.md).
