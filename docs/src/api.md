@@ -73,6 +73,8 @@ grouped_nongaussian_intervals
 fit_gaussian_reml
 fit_twolevel_gaussian
 fit_gaussian_mi_fiml
+miss_control
+impute_model
 fit_gaussian_mi_phylo
 fit_gllvm_mi
 fit_gllvm_mi_multi

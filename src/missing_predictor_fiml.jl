@@ -107,8 +107,8 @@ _mi_fiml_nll(params, y, xobs, isobs, p::Int, n::Int, K::Int) =
     _mi_fiml_nll(params, y, xobs, isobs, nothing, p, n, K, 0)
 
 """
-    fit_gaussian_mi_fiml(y, x; K, Z=nothing, g_tol=1e-8, iterations=1000)
-        -> NamedTuple
+    fit_gaussian_mi_fiml(y, x; K, Z=nothing, g_tol=1e-8, iterations=1000,
+                         missing=nothing, impute=nothing) -> NamedTuple
 
 Fit a Gaussian GLLVM with one site-level continuous predictor `x` whose missing
 entries are integrated out by full-information maximum likelihood. `y` is `p × n`
@@ -122,10 +122,21 @@ trait needs at least one observed response. The predictor enters the response me
 where `Z` is an optional `n × q` matrix of auxiliary site-level predictors for
 the covariate (imputation) model (`Z = nothing` ⇒ intercept-only).
 
+`missing` and `impute` are the gllvmTMB front end. Omit both to keep the
+historical call. Pass `missing = miss_control(predictor = "model")` and,
+optionally, `impute = impute_model(@formula(x ~ z))` (or the bare formula, which
+is Gaussian sugar). `Z` then has one column per right-hand-side covariate, in
+that order, and no intercept column. `predictor = "fail"` raises `ArgumentError`.
+With `response = "drop"` (the `miss_control` default), a site with no observed response is
+removed first, with its `x` and `Z` rows, as gllvmTMB drops NA-response rows before building
+the unit; `eblup_x` then has one entry per retained site. `response = "include"` keeps it.
+
 Returns a NamedTuple with `b_x`, the per-trait intercepts `a`, covariate-model
 params `μ_x`, `γ` (length `q`), `σ_x`, residual `σ_eps`, loadings `Λ` (`p × K`),
-the conditional modes `eblup_x` (length `n`; observed values at observed sites,
-`E[x_s | y_s]` at missing sites, given the site's observed responses), `logLik`, `converged`,
+the conditional modes `eblup_x` (one entry per retained site; observed values at observed sites,
+`E[x_s | y_s]` at missing sites, given the site's observed responses), `kept_sites`
+(the original site indices of those entries; every input site when `response = "include"`
+or when `missing` is omitted), `logLik`, `converged`,
 `n_missing` (missing `x` entries) and `n_missing_y` (missing response cells).
 
 Faithful to gllvmTMB's `mi()` Phase 2a (continuous site-level predictor). The
@@ -133,9 +144,29 @@ closed-form FIML is exact for the all-Gaussian case — no imputation, no Laplac
 """
 function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
                               Z::Union{Nothing,AbstractMatrix} = nothing,
-                              g_tol::Real = 1e-8, iterations::Integer = 1000)
+                              g_tol::Real = 1e-8, iterations::Integer = 1000,
+                              missing::Union{Nothing,MissControl} = nothing,
+                              impute = nothing)
+    imp = _standardize_impute(impute)
+    _check_mi_front_end(missing, imp, x, Z)
     p, n = size(y)
     yobs = [!(ismissing(v) || (v isa Real && isnan(v))) for v in y]
+    kept_sites = collect(1:n)
+    if missing !== nothing && missing.response == "drop"
+        keep = [s for s in 1:n if any(view(yobs, :, s))]
+        kept_sites = keep
+        if length(keep) < n
+            @info "response = \"drop\": dropped $(n - length(keep)) site(s) with no observed response, " *
+                  "including their x and Z rows." maxlog = 1
+            length(x) == n ||
+                throw(ArgumentError("length(x) = $(length(x)) must equal n_sites = $n."))
+            Z === nothing || size(Z, 1) == n ||
+                throw(ArgumentError("Z must have n_sites = $n rows; got $(size(Z, 1))."))
+            y, x, yobs = y[:, keep], x[keep], yobs[:, keep]
+            Z === nothing || (Z = Z[keep, :])
+            n = length(keep)
+        end
+    end
     all(any(view(yobs, t, :)) for t in 1:p) ||
         throw(ArgumentError("every trait (row of y) needs at least one observed response."))
     n_missing_y = count(!, yobs)
@@ -231,6 +262,6 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
 
     _ll, _cv, _it = _fit_verdict(res)
     return (b_x = b_x, a = a, μ_x = μ_x, γ = γ, σ_x = σ_x, σ_eps = σ_eps, Λ = Λ,
-            eblup_x = eblup, logLik = _ll,
+            eblup_x = eblup, kept_sites = kept_sites, logLik = _ll,
             converged = _cv, n_missing = n_missing, n_missing_y = n_missing_y)
 end
