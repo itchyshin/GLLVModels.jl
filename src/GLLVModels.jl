@@ -172,6 +172,7 @@ include("ordination_uncertainty.jl")      # per-site latent-score uncertainty (c
 include("confint.jl")                    # Wald
 include("confint_profile.jl")            # profile likelihood
 include("loading_profile_confirmatory_internal.jl")  # D3 confirmatory pins (not exported)
+include("confirmatory_lambda.jl")        # confirmatory_lambda / suggest_lambda_constraint(s)
 include("confint_bootstrap.jl")          # parametric bootstrap
 include("confint_derived.jl")            # derived quantities (Σ_y, communality, ...)
 include("loading_profile_confirmatory.jl") # D3 Stage 1 confirmatory loading_profile export
@@ -283,6 +284,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        icc_wald_ci, phylo_signal_wald_ci,
        standardized_loading_wald_ci, raw_loading_wald_ci, loading_ci, flag_unreliable_loadings,
        loading_profile_exploratory, loading_profile,
+       confirmatory_lambda, suggest_lambda_constraint, suggest_lambda_constraints,
        profile_ci_total_variance, profile_ci_phylo_signal,
        slope_sd_ci, standard_errors,
        latent_score_sd, getREsd, bootstrap_Sigma, bootstrap_Sigma_r, BootstrapSigmaR, tmbprofile_wrapper, profile_targets, profile_curve_targets,

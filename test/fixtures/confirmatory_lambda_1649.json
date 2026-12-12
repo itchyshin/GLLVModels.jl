@@ -1,0 +1,215 @@
+{
+  "provenance": {
+    "generator": "test/fixtures/gen_confirmatory_lambda_1649.R",
+    "seed": 1649,
+    "n": 80,
+    "p": 6,
+    "residual_sd": 0.5,
+    "gllvmtmb_commit": "79f276a56ed3c2c48fadc38c96e6e0feb514a668",
+    "gllvmtmb_version": "0.9.1",
+    "r_version": "R version 4.3.3 (2024-02-29)",
+    "tmb_version": "1.9.25",
+    "openmp": 1,
+    "formula": "value ~ 0 + trait + latent(0 + trait | unit, d = 2, unique = FALSE)",
+    "family": "gaussian",
+    "REML": false,
+    "integration": "gaussian marginal ML (TMB Laplace of a linear Gaussian latent model)",
+    "nlminb": "rel.tol = x.tol = sing.tol = 1e-12, n_init = 1, init_jitter = 0",
+    "command": "OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript test/fixtures/gen_confirmatory_lambda_1649.R"
+  },
+  "species": ["A1", "B1", "A2", "B2", "A3", "B3"],
+  "group": ["A", "B", "A", "B", "A", "B"],
+  "loads_on": {
+    "A": 1,
+    "B": 2
+  },
+  "converged": true,
+  "pd_hessian": true,
+  "gradient_max": 0.00010444002401753717,
+  "loglik": -484.60928015120339,
+  "sigma_eps": 0.4707019114401188,
+  "lambda": [
+    [
+      0.98966742859114387,
+      0
+    ],
+    [
+      0,
+      0.90824648452213186
+    ],
+    [
+      0.74563997570625418,
+      0
+    ],
+    [
+      0,
+      0.65384701979737947
+    ],
+    [
+      0.38800298318192605,
+      0
+    ],
+    [
+      0,
+      0.35587456306580012
+    ]
+  ],
+  "se": [
+    [
+      0.095880562783298262,
+      0
+    ],
+    [
+      0,
+      0.090917849427977343
+    ],
+    [
+      0.080873612763242161,
+      0
+    ],
+    [
+      0,
+      0.076485841421195813
+    ],
+    [
+      0.064571922078237337,
+      0
+    ],
+    [
+      0,
+      0.06217657850658681
+    ]
+  ],
+  "pinned": [
+    [false, true],
+    [true, false],
+    [false, true],
+    [true, false],
+    [false, true],
+    [true, false]
+  ],
+  "constraint": [
+    [
+      null,
+      0
+    ],
+    [
+      0,
+      null
+    ],
+    [
+      null,
+      0
+    ],
+    [
+      0,
+      null
+    ],
+    [
+      null,
+      0
+    ],
+    [
+      0,
+      null
+    ]
+  ],
+  "suggest": {
+    "lower_triangular": {
+      "convention": "lower_triangular",
+      "d": 2,
+      "n_pins": 1,
+      "note": "Pinned the K(K-1)/2 = 1 upper-triangular entries of Lambda to 0 (lower-triangular convention). Removes the rotational ambiguity completely.",
+      "constraint": [
+        [
+          null,
+          0
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ]
+      ]
+    },
+    "pin_top_one": {
+      "convention": "pin_top_one",
+      "d": 2,
+      "n_pins": 1,
+      "note": "Pinned M[1, 1] = 1 (single-anchor convention). The latent axes already have unit variance, so this +1 is an extra restriction, not a scale choice, and can bias the other loadings. It does NOT remove the rotational ambiguity; consider rotation after fitting (e.g. varimax) for interpretation.",
+      "constraint": [
+        [
+          1,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ]
+      ]
+    },
+    "none": {
+      "convention": "none",
+      "d": 2,
+      "n_pins": 0,
+      "note": "No pins. Returned matrix is all NA. Use this if you intend to rotate the fitted Lambda after fitting (e.g. varimax).",
+      "constraint": [
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ]
+      ]
+    }
+  }
+}
