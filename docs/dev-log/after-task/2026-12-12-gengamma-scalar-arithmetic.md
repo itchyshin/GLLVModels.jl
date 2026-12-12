@@ -45,10 +45,10 @@ At Q=1e-8 and y=mean=sigma=1, the evaluator returns -128 versus the lognormal li
 
 ## 11. Team Learning
 
-Numerically equivalent arithmetic can alter optimizer trajectories; retain the existing path where possible and test extreme inputs independently.
+Numerically equivalent arithmetic can alter optimizer trajectories. Keep the ordinary path and test extreme inputs independently. Memory receipt: the exact-head worktree and source-path preflight established provenance. Golden Set: the integer exceptions and overflow were reproduced before the fix.
 
 ## 12. Cross-Product Coverage
 
 Covers scalar density and callers using it; does NOT cover a small-Q solution, broader numerical stability, full family parity, or release readiness.
 
-Rose verdict: FAIL — full package, documentation, and independent Rose review remain pending; this is a bounded local result.
+Rose verdict: PASS WITH NOTES for the arithmetic and affected file. Full package and documentation checks remain open.
