@@ -219,6 +219,19 @@ observed_mask
 
 ---
 
+## Pre-fit Screening
+
+Experimental binomial pre-fit screen (twin of the binomial core of gllvmTMB's
+`screen_gllvmTMB()`); `separation`, `known_groups`, weights and `missing` handling are not implemented.
+
+```@docs
+screen_control
+screen_gllvm
+screen_table
+ScreenControl
+GllvmScreen
+```
+
 ## Inference & Confidence Intervals
 
 ```@docs
