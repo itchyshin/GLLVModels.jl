@@ -29,11 +29,8 @@ G_aghq(Y) = GLLVModels.fit_ordinal_gllvm_pertrait_aghq(
                 τ[t, :] = vcat(0.0, cumsum(rand(rng, 4) .* 2.0 .+ 0.1))
             end
             y = rand(rng, 1:6, p)
-            logpost(z) = begin
-                η = G._clamp_eta.(β .+ Λ * z)
-                sum(log(max(G._ord_prob(y[t], η[t], G._trait_cutpoints(τ, C, t), LogitLink()), 1e-12))
-                    for t in 1:p) - 0.5 * dot(z, z)
-            end
+            logpost(z) = G._ordinal_site_logpost_pertrait(
+                y, Λ, β, τ, C, LogitLink(), z, nothing, nothing)
             z = G._ordinal_laplace_mode_pertrait(y, Λ, β, τ, C, LogitLink())
             logpost(z) >= logpost(zeros(K)) - 1e-9 || (n_bad += 1)
         end
