@@ -39,4 +39,11 @@ end
     @test_throws DimensionMismatch StatsAPI.nobs(fit, y; mask = trues(length(y) + 1))
     @test_throws DimensionMismatch StatsAPI.nobs(fit, y; mask = trues(length(y) - 1, 1))
     @test StatsAPI.nobs(fit, y; mask = [trues(length(y) - 1); false]) == length(y) - 1
+    # same length, wrong shape: only a vector or an n-by-1 matrix is a mask for a response vector
+    @test_throws DimensionMismatch StatsAPI.nobs(fit, y; mask = trues(1, length(y)))
+    @test_throws DimensionMismatch StatsAPI.nobs(fit, y; mask = trues(2, 4))
+    @test StatsAPI.nobs(fit, y; mask = trues(length(y), 1)) == length(y)
+    # a vector mask against a matrix response is still refused
+    Y = rand(6, 40); fitp = fit_poisson_gllvm(rand(Poisson(2), 6, 40); K = 1, iterations = 30)
+    @test_throws DimensionMismatch StatsAPI.nobs(fitp, Y; mask = trues(240))
 end
