@@ -56,7 +56,7 @@ function _pedigree_column_vectors(pedigree; require_ids::Bool = false)
     end
     raw_ids = Tables.getcolumn(columns, cnames[id_col])
     require_ids && any(ismissing, raw_ids) && throw(ArgumentError(
-        "pedigree pedigree id values must be non-missing labels"))
+        "pedigree id values must be non-missing labels"))
     ids = [string(x) for x in raw_ids]
     sires = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[sire_col])]
     dams = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[dam_col])]

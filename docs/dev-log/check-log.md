@@ -22428,3 +22428,7 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+## 2026-12-12 pedigree row tables against the existing R matrices
+
+Two additional checks compare the row-table adapter directly with the frozen dense and sparse R matrices. Julia 1.12.6 with bounds checks passed 9 validation and 153 fixture checks on the candidate.

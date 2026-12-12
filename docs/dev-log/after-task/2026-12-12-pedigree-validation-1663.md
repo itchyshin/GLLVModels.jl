@@ -14,14 +14,14 @@ Sparse output ordering is held: the R twin returns topologically ordered matrice
 
 ## 4. Files Touched
 
-`src/pedigree.jl`; `test/auto/test_pedigree_audit_1663.jl`; `docs/dev-log/check-log.md`; `AGENTS.md`; this report.
+`src/pedigree.jl`; `test/auto/test_pedigree_audit_1663.jl`; `test/test_parity_miss_pedigree.jl`; `docs/dev-log/check-log.md`; `AGENTS.md`; this report.
 
 ## 5. Checks Run
 
 Julia 1.12.6, `JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1`, bounds checks enabled, on PR #1663 head `4051302b07a2d89a69516a81c0a09fc70e05c595`:
 
 - Before fix, `julia +1.12 --check-bounds=yes --project=. test/auto/test_pedigree_audit_1663.jl`: 1 pass, 3 failures, 2 errors, exit 1.
-- After fix, `julia +1.12 --check-bounds=yes --project=. -e 'include("test/auto/test_pedigree_audit_1663.jl"); include("test/test_parity_miss_pedigree.jl")'`: 9/9 and 151/151, exit 0.
+- After fix, `julia +1.12 --check-bounds=yes --project=. -e 'include("test/auto/test_pedigree_audit_1663.jl"); include("test/test_parity_miss_pedigree.jl")'`: 9/9 and 153/153, exit 0. The latter adds two comparisons of the row-table route with the frozen R matrices.
 - Full suite, Documenter, JET, Aqua and allocation checks not run. Benchmark not run: input validation and table access only.
 
 ## 6. Tests of the Tests
@@ -34,7 +34,7 @@ Follow-up to PR #1663. Sparse output order remains open for maintainer decision;
 
 ## 8. Consistency Audit
 
-The existing frozen R fixture passed for its recorded pedigree and stored matrices; it does not cover arbitrary ordering, malformed inputs or the altered dense invalid-input case. Both dense and sparse paths use the adapter; only the sparse path rejects missing IDs. Rose verdict: FAIL for task closure pending the order decision and full project checks.
+The existing frozen R fixture passed for its recorded pedigree and stored matrices; it does not cover arbitrary ordering, malformed inputs or the altered dense invalid-input case. Both dense and sparse paths use the adapter; only the sparse path rejects missing IDs. Rose verdict: PASS WITH NOTES for the focused validation. Sparse order and full project checks remain open.
 
 ## 9. What Did Not Go Smoothly
 
