@@ -106,6 +106,7 @@ include("families/exponential.jl")       # Exponential (positive continuous, no 
 include("families/studentt.jl")          # Student-t (heavy-tailed continuous, fixed ν) family pieces
 include("families/lognormal.jl")         # one-part lognormal (twin fid 3)
 include("families/multinomial.jl")       # unordered categorical FE softmax (twin fid 16; v1 no LV)
+include("families/multinomial_latent.jl") # EXPERIMENTAL d=1 Laplace categorical (twin latent())
 include("families/twopart.jl")           # Two-part substrate + Delta-lognormal / Delta-Gamma / Hurdle (Phase 3)
 include("families/aghq_delta_gamma.jl")  # Delta-Gamma (shared latent, per-trait alpha) AGHQ problem + fitter
 include("families/beta_hurdle.jl")       # Beta-hurdle (Bernoulli × Beta) two-part family
@@ -347,6 +348,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        Lognormal, LognormalFit, fit_lognormal_gllvm,
        lognormal_marginal_loglik, lognormal_response_mean,
        Multinomial, MultinomialFit, fit_multinomial_gllvm,
+       MultinomialLatentFit, fit_multinomial_gllvm_latent,
+       multinomial_latent_marginal_loglik,
        Ordinal, ordinal_logit, OrdinalLogit, fit_ordinal_gllvm, OrdinalFit,
        fit_ordinal_gllvm_pertrait, OrdinalPerTraitFit,
        fit_ordinal_gllvm_pertrait_cov, OrdinalPerTraitCovFit,
