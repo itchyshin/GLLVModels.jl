@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Saturated cloglog determinant (2026-12-12, stacked draft).** On #1182, the observed log-det weight uses the same tail curvature as the mode step when the probability is clamped. Julia 1.12.6 passed 74 affected checks. After-task: `docs/dev-log/after-task/2026-12-12-saturated-cloglog-1182.md`.
+
 - **Draft CI load (Plan A, Shinichi approved 18 Nov 2026).** Draft pull requests run one Julia smoke shard. Ready PRs and pushes to `main` keep the full matrix, coverage input, and Documenter build. Documenter uses a job-level file check, not a workflow `paths` filter, so the check reports skipped rather than missing. Wrong-close guard was not edited. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-11-18-ci-light-drafts.md`.
 - **Gaussian missing-mask derivation (#1107), 2026-11-11.** Shinichi's decision (10 Nov 2026): derive the observation mask from `missing` in `Y` rather than refusing, and emit one `@info` (`maxlog=1`). `fit_gaussian_gllvm`, `fit_gllvm(Normal())`, and `fit_gaussian_pervar_gllvm` do that. `_resolve_obs_mask` / `observed_mask` in `src/families/laplace.jl` are called and not modified (shared with the parallel #1108 lane). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-11-11-fix-1107-gaussian-missing-mask.md`.
 - **VA missing mask (#1108), 2026-11-11.** The seven VA fitters derive an observation mask from `missing` in `Y`, drop those cells from the ELBO, and emit one `@info` (`maxlog = 1`). Complete matrices are unchanged. `Project.toml` stays **`0.3.0`**.

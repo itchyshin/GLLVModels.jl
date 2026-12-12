@@ -112,3 +112,21 @@ end
     # μ-based expressions (the stable forms apply only where μ is clamped).
     @test isapprox(v, ref; atol = 2e-3)
 end
+
+@testset "Cloglog carries saturated cell curvature into the Laplace determinant" begin
+    family = _GMsat.Binomial()
+    link = _GMsat.CLogLogLink()
+    η = 4.0
+    μ = _GMsat._clamp_mu(family, _GMsat.linkinv(link, η))
+    me = _GMsat.mu_eta(link, η)
+    @test _GMsat._glm_obs_weight(family, μ, 1.0, me, 0.0, link, η) ≈ exp(η)
+
+    y = [0.0]
+    Λ = reshape([0.01], 1, 1)
+    β = [η]
+    _, expected = _ref_site(:cloglog, y, vec(Λ), β)
+    got = _GMsat.laplace_loglik_site(family, y, ones(1), Λ, β, link)
+    @test isapprox(got, expected; atol=1e-6)
+    # R 4.6.0 uniroot on z + loading * exp(4 + loading*z) over [-2, 0].
+    @test isapprox(got, -54.452617812030148; atol=1e-6)
+end

@@ -22355,3 +22355,8 @@ Two defects from an independent review, each reproduced by a failing test first.
 - Optimizer point binding (reproduced; fixed). `_optimizer_binding` checked only the length of the optimizer point and that the reconstruction used the same point. A point of `[123.0]` with `parameters` at `[0.0, 0.0]` still gave FIT_HEALTH_PASS under the flag. The point must now equal, as exact values with no tolerance, the packed `parameters` with the log sigma slot (index `q_free + 1`) removed. A mismatch is INCOMPLETE, as every other binding error in `_certify_fit` is; a recorded FAIL is untouched because `_classify` returns it before the certifier.
 - PASS requires `confirmable` (reproduced; fixed). `_classify` accepted a PASS when every per-fit verdict was PASS, even if `certify_evidence` reported the case set unconfirmable or a fit's own `confirmable` False (the evidence binding). It now also needs the overall `confirmable` and `confirmable is True` on every certificate.
 - Tests: `FifthReviewTests` (3). Pinned bytes change in `tools/core070_postcoef_fit_health.py` and `tools/test_postcoef_numerical_admission.py`, so the launcher pins need the planned rebind (branch `claude/postcoef-pin-rebind-20261107` not touched).
+
+
+## 2026-12-12 saturated cloglog curvature for #1182
+
+The base run at `994348f0f` gave 26 passes and 3 new failures. The candidate passed all 74 affected checks with Julia 1.12.6 and bounds checks, including the saturated site checked against BigFloat and a scalar R calculation. See [the after-task report](after-task/2026-12-12-saturated-cloglog-1182.md).

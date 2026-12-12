@@ -77,12 +77,10 @@ _glm_obs_weight(f::Binomial, μ, n, me, y, link::ProbitLink, η) =
     me^2 * (y / μ^2 + (n - y) / (one(μ) - μ)^2)
 _default_hessian(::Binomial, ::ProbitLink) = :observed
 
-# CLogLogLink is non-canonical (like ProbitLink): observed ≠ Fisher pointwise,
-# so it needs the same treatment. No hand-coded `_glm_obs_weight` override is
-# supplied here — the generic nested-ForwardDiff fallback in
-# `families/laplace.jl` (`_glm_obs_weight(family, μ, n, me, y, link::Link, η)`)
-# already computes the correct observed curvature for cloglog; adding a
-# closed-form override is optional future work, not required for correctness.
+# CLogLogLink is non-canonical (like ProbitLink), so the Laplace determinant
+# uses observed curvature. The generic ForwardDiff method supplies the
+# unclamped-cell curvature. The tail method below uses the exact log density
+# at cells whose μ was clamped.
 #
 # CONFIRMED (2026-09-01, maintainer decisions round 1, item 2 —
 # `docs/dev-log/decisions/2026-09-01-maintainer-decisions-round1.md`): at R's
@@ -116,10 +114,8 @@ _default_hessian(::Binomial, ::CLogLogLink) = :observed
 # term and the step weight below are computed from η with complementary-function forms that
 # do not subtract from one. Where μ is not clamped, the original expressions are used
 # unchanged, so every unsaturated objective evaluation is bit-identical (probit; cloglog to 6e-12).
-# The final log-density (probit and cloglog, `_glm_logpdf_eta`) and the final probit log-det weight
-# (`_glm_obs_weight` above) also use these forms where μ is clamped. The final cloglog log-det weight
-# does NOT: it is still the generic nested-ForwardDiff fallback, i.e. the derivative of the clamped
-# composition, which is zero at a clamped cell, so it is inconsistent with the exact log-density there.
+# The final log density (`_glm_logpdf_eta`) and the observed log-det weights
+# (`_glm_obs_weight`) use these forms for probit and cloglog where μ is clamped.
 # ---------------------------------------------------------------------------
 _binom_clamped(μ) = μ <= 1e-12 || μ >= 1 - 1e-12
 
@@ -166,6 +162,14 @@ function _laplace_mode_step_weight(f::Binomial, μ, n, me, y, link::CLogLogLink,
     _binom_clamped(μ) || return _glm_weight(f, μ, n, me)
     u = exp(η); v = exp(-u); omv = -expm1(-u)
     return y * (u * u * v / (omv * omv) - u * v / omv) + (n - y) * u
+end
+
+function _glm_obs_weight(f::Binomial, μ, n, me, y, link::CLogLogLink, η)
+    if _binom_clamped(μ)
+        return _laplace_mode_step_weight(f, μ, n, me, y, link, η)
+    end
+    return invoke(_glm_obs_weight, Tuple{Any, Any, Any, Any, Any, Link, Any},
+                  f, μ, n, me, y, link, η)
 end
 
 # Binomial-default convenience methods (back-compat: family ⇒ Binomial()), used
