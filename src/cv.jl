@@ -121,7 +121,9 @@ function _cv_site_mode(fit::GllvmFit, family::Normal, Y::AbstractMatrix, s::Int,
     isempty(obs_in_train) && return zeros(Float64, K)
 
     Λ_obs = fit.pars.Λ[obs_in_train, :]
-    y_obs = Y[train_species[obs_in_train], s]
+    # `Y` may be `Union{Missing,Float64}`. The mask has already dropped those
+    # cells; materialise the observed responses so the score does not see Missing.
+    y_obs = Float64.(Y[train_species[obs_in_train], s])
     Xs = X === nothing ? nothing : X[train_species, s:s, :]
     μ_obs = _fitted_mean(fit, view(Y, train_species, s:s), Xs)[obs_in_train, 1]
 
@@ -312,6 +314,10 @@ Supported `split` strategies:
 For the Gaussian family, a fixed-effect design `X` (a `p×n×q` array, as for
 [`fit_gaussian_gllvm`](@ref)) may be passed as `X = X`; it is subset with each
 fold's training data, and held-out cells are predicted at `X[t, s, :] ⋅ β̂`.
+On a `:random` split that Gaussian fold is the observed-cell fit: held-out
+cells, and cells already missing in `Y` or marked `false` in `mask`, do not
+enter the fold likelihood. A mean imputation of those cells is only a starting
+value inside [`fit_gaussian_gllvm`](@ref).
 Other families reject `X`. `offset` is not supported and is rejected.
 
 Only `Normal`, `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `Gamma` and
@@ -487,24 +493,18 @@ function cv_gllvm(Y::AbstractMatrix;
                 Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, train_species, :); K = K_actual, fit_kw...) :
                                  fit_gaussian_gllvm(view(Y, train_species, :); K = K_actual, X = Xk, fit_kw...)
             else
-                # Random cell split: impute unobserved cells with species mean + PPCA refinement
-                Y_imputed = Matrix{Float64}(undef, p, n)
-                for t in 1:p
-                    obs_t = findall(view(train_mask, t, :))
-                    m_t = isempty(obs_t) ? 0.0 : mean(view(Y, t, obs_t))
-                    for s in 1:n
-                        Y_imputed[t, s] = train_mask[t, s] ? Float64(Y[t, s]) : m_t
-                    end
+                # Random cell split. Fit p(Y_train | θ) on the observed cells.
+                # Held-out cells and cells already missing in Y stay masked, so
+                # they add nothing to the fold likelihood. `fit_gaussian_gllvm`
+                # mean-imputes those cells only as a warm start, then refits the
+                # masked marginal (G18-F1). A second fit of the imputed matrix
+                # as if those cells were observed shrinks the fold toward its
+                # own predictions.
+                if X === nothing
+                    _fit_gaussian_trait_intercepts(Y; K = K_actual, mask = train_mask, fit_kw...)
+                else
+                    fit_gaussian_gllvm(Y; K = K_actual, X = X, mask = train_mask, fit_kw...)
                 end
-                fit_init = X === nothing ? _fit_gaussian_trait_intercepts(Y_imputed; K = K_actual, fit_kw...) :
-                                           fit_gaussian_gllvm(Y_imputed; K = K_actual, X = X, fit_kw...)
-                Z_init = getLV(fit_init, Y_imputed; X = X, rotate = false)
-                for (t, s) in test_cells
-                    Y_imputed[t, s] = _cv_gaussian_mean(fit_init, X, t, s) +
-                                      dot(view(fit_init.pars.Λ, t, :), view(Z_init, s, :))
-                end
-                X === nothing ? _fit_gaussian_trait_intercepts(Y_imputed; K = K_actual, fit_kw...) :
-                                fit_gaussian_gllvm(Y_imputed; K = K_actual, X = X, fit_kw...)
             end
         else
             if split_mode === :species
