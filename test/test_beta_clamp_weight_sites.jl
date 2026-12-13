@@ -1,4 +1,5 @@
 using GLLVModels, Test, Random
+using SpecialFunctions: digamma, trigamma
 const GM = GLLVModels
 
 # The Beta fits clamp y to [1e-12, 1 - 1e-12] in the density and the score (`_clamp_y`, the
@@ -27,7 +28,14 @@ _bcw_with(Y, v) = (Y2 = copy(Y); for c in (5, 17, 29); Y2[c] = v; end; Y2)
         @test w(1e-70) == w(1e-12)
         @test w(1e-300) == w(1e-12)
         @test w(1 - 1e-17) == w(1 - 1e-12)          # 1 - 1e-17 is 1.0 in Float64
-        @test w(0.4) == GM._beta_grouped_laplace_weight(:observed, f, μ, me, 0.4, link, η)
+        # Interior responses: independent closed form of the Beta/logit observed curvature,
+        # written out here (not by calling the function under test).
+        for y in (0.05, 0.4, 0.93)
+            ν = trigamma(μ * φ) + trigamma((1 - μ) * φ)
+            ref = φ^2 * ν * (μ * (1 - μ))^2 -
+                  φ * ((log(y) - log1p(-y)) - (digamma(μ * φ) - digamma((1 - μ) * φ))) * (μ * (1 - μ) * (1 - 2μ))
+            @test w(y) ≈ ref rtol = 1e-12
+        end
     end
     # Shared-precision and per-species Laplace marginals at fixed parameters.
     ref  = GM.beta_marginal_loglik_laplace(_bcw_with(Y, 1e-12), Λ, b, φ)
