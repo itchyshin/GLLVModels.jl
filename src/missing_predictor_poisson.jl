@@ -5,9 +5,10 @@
 #   y[t,s] ~ family(link⁻¹(η[t,s])),  η[t,s] = β_t + b_x x_s + (Λ z_s)_t,  z_s ~ N(0,I_K)
 # Supported families: Poisson/log and Binomial/logit (canonical, where the Fisher and
 # observed Hessian weights coincide), plus the dispersion families NegativeBinomial/log,
-# Gamma/log, and Beta/logit (Track T2). For the dispersion families the implicit step
-# uses the OBSERVED Hessian weight W_obs = −∂s/∂η while the log-det uses the Fisher
-# weight W_F — exactly the split in src/laplace_grad.jl.
+# Gamma/log, and Beta/logit (Track T2). The mode, the implicit step, and the Laplace
+# log-det all use the OBSERVED weight W_obs = −∂²ℓ/∂η². TMB's Laplace differentiates
+# the coded joint negative log-density, so the determinant is the observed Hessian
+# H_obs = P + B' W_obs B, not the Fisher information. Canonical links have W_obs == W_F.
 #
 # Per site:
 #   • x_s OBSERVED  — fold b_x x_s into the offset, Laplace over z (reuse the primal
@@ -17,9 +18,8 @@
 #       with the rank-1 bordered Hessian
 #         H = [ Λ'WΛ+I        b_x Λ'W ;
 #               b_x (Λ'W)'  b_x²Σ_t W_t + 1/σ_x² ],
-#       built with W_obs for the (z,x) mode + implicit step and with W_F for the
-#       marginal's log-det,
-#       marginal  ℓ(ẑ,x̂) − ½ẑ'ẑ − ½(x̂−μ_x)²/σ_x² − ½log σ_x² − ½logdet(H_F).
+#       built with W_obs for the (z,x) mode, the implicit step, and the log-det,
+#       marginal  ℓ(ẑ,x̂) − ½ẑ'ẑ − ½(x̂−μ_x)²/σ_x² − ½log σ_x² − ½logdet(H_obs).
 #       (The (2π) constants cancel as in the K-dim code; limits to the observed-
 #       at-μ_x value as σ_x→0. Verified vs 2-D Gauss–Hermite quadrature.)
 #
@@ -31,12 +31,12 @@
 using LinearAlgebra
 
 # AD-friendly (μ, score, observed Hessian weight, Fisher weight) for each family.
-# The bordered (z, x) Newton mode and the implicit dẑ/dθ step use the OBSERVED
-# weight W_obs (= −∂s/∂η), the only correct Hessian off the canonical link; the
-# log-det term uses the Fisher weight W_F (matching the standalone marginal's
-# logdet). For the canonical families the two coincide (W_obs == W_F), so this
-# generalises the earlier `_xs_glm` returning a single weight. See laplace_grad.jl
-# for the same observed-weight / Fisher-weight split (issue #65, NB/Gamma/Beta).
+# The bordered (z, x) Newton mode, the implicit dẑ/dθ step, and the marginal
+# log-det all use W_obs (= −∂²ℓ/∂η²). The Fisher weight is still returned for
+# diagnostics; it is not the Laplace determinant. Canonical links have
+# W_obs == W_F. Beta's observed weight in the log-det is the dual-aware analytic
+# curvature (`_xs_observed_logdet_weight`); the third slot stays the primal
+# Newton weight.
 _xs_glm(::Poisson, ::LogLink, η, n, y) = (μ = exp.(η); W = μ; (μ, y .- μ, W, W))
 function _xs_glm(::Binomial, ::LogitLink, η, n, y)
     μ = 1 ./ (1 .+ exp.(-η))
@@ -61,9 +61,10 @@ function _xs_glm(f::Gamma, ::LogLink, η, n, y)
     WF = fill(α, length(μ))
     return (μ, s, Wobs, WF)
 end
-# Beta (logit, precision φ): Ferrari & Cribari-Neto score; W_obs = −∂s/∂η via a 1-D
-# AD-derivative of the scalar score (digamma/trigamma terms, exact, low-risk); the
-# log-det uses the Fisher weight φ²[ψ′(μφ)+ψ′((1−μ)φ)] me². (Mirrors laplace_grad.jl.)
+# Beta (logit, precision φ): Ferrari & Cribari-Neto score. The Newton weight is a
+# primal 1-D derivative of the scalar score (the bracket vanishes at the mode).
+# The log-det uses the dual-aware observed curvature
+# φ²ν me² − φ(y*−μ*) me (1−2μ), the same expression as laplace_grad.jl.
 _beta_xs_score_scalar(η, φ, y) = begin
     μ = 1 / (1 + exp(-η)); me = μ * (1 - μ)
     ystar = log(y) - log1p(-y)
@@ -169,6 +170,46 @@ function _safe_logdet_xs(M)
     end
 end
 
+# Log-det weight. The third `_xs_glm` slot is already the dual-aware observed
+# curvature for every family except Beta, whose slot is a primal Newton weight.
+_xs_observed_logdet_weight(family, link, η, n, y, Wobs) = Wobs
+function _xs_observed_logdet_weight(f::Beta, ::LogitLink, η, _n, y, _Wobs)
+    φ = f.α
+    μ = 1 ./ (1 .+ exp.(-η))
+    me = μ .* (1 .- μ)
+    ystar = log.(y) .- log1p.(-y)
+    μstar = digamma.(μ .* φ) .- digamma.((1 .- μ) .* φ)
+    ν = trigamma.(μ .* φ) .+ trigamma.((1 .- μ) .* φ)
+    return φ .^ 2 .* ν .* me .^ 2 .- φ .* (ystar .- μstar) .* me .* (1 .- 2 .* μ)
+end
+
+# logdet of a Laplace precision assembled from observed weights `W`.
+# Nonnegative weights keep it SPD, so that path is `_safe_logdet_xs` and stays
+# bit-identical for canonical links. A negative observed weight is not clamped
+# (Student-t / Beta can be genuinely negative). If the assembled precision is
+# then not PD, return −Inf, matching `laplace_loglik_site`.
+function _xs_laplace_logdet(H, W)
+    if any(w -> w < zero(w), W)
+        return _xs_logdet_require_pd(H)
+    end
+    return _safe_logdet_xs(H)
+end
+function _xs_logdet_require_pd(H)
+    proto = size(H, 1) == 0 ? zero(eltype(H)) : H[1, 1]
+    all(isfinite, H) || return oftype(proto, NaN)
+    F = try
+        cholesky(Symmetric(H); check = false)
+    catch
+        return oftype(proto, -Inf)
+    end
+    issuccess(F) || return oftype(proto, -Inf)
+    return try
+        logdet(F)
+    catch
+        oftype(proto, NaN)
+    end
+end
+
 # Differentiable per-site marginal with the site-predictor x_s (observed or missing).
 # β, Λ, b_x, μ_x, σ_x2 may carry duals; the mode is primal (no dual leakage).
 function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
@@ -188,11 +229,12 @@ function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
         A = Λ' * (Wobs .* Λ) + I             # observed weight ⇒ implicit dẑ/dθ
         z = ẑ .+ _safe_solve_xs(A, Λ' * s .- ẑ)
         ηz = _clamp_eta.(β .+ off .+ Λ * z)
-        μz, _, _, WFz = _xs_glm(family, link, ηz, n, y)
-        Az = Λ' * (WFz .* Λ) + I             # Fisher weight ⇒ logdet
+        μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+        Wobsz = _xs_observed_logdet_weight(family, link, ηz, n, y, Wobsz)
+        Az = Λ' * (Wobsz .* Λ) + I           # observed weight ⇒ logdet
         ℓ = _xs_logker_sum(family, μz, n, y)
         lpx = -0.5 * log(2π) - 0.5 * log(σ_x2) - 0.5 * (x_obs - μ_x)^2 / σ_x2
-        return ℓ - 0.5 * dot(z, z) - 0.5 * _safe_logdet_xs(Az) + lpx
+        return ℓ - 0.5 * dot(z, z) - 0.5 * _xs_laplace_logdet(Az, Wobsz) + lpx
     else
         ẑ, x̂ = _mode_xs(famv, y, n, Λv, βv, link, bxv, mxv, sx2v)
         η = _clamp_eta.(β .+ b_x * x̂ .+ Λ * ẑ)
@@ -207,14 +249,15 @@ function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
         z = ẑ .+ Δ[1:K]
         x = x̂ + Δ[K + 1]
         ηz = _clamp_eta.(β .+ b_x * x .+ Λ * z)
-        μz, _, _, WFz = _xs_glm(family, link, ηz, n, y)
-        Az = Λ' * (WFz .* Λ) + I             # Fisher weight ⇒ logdet
-        cz = b_x .* (Λ' * WFz)
-        ddz = b_x^2 * sum(WFz) + 1 / σ_x2
+        μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+        Wobsz = _xs_observed_logdet_weight(family, link, ηz, n, y, Wobsz)
+        Az = Λ' * (Wobsz .* Λ) + I           # observed weight ⇒ logdet
+        cz = b_x .* (Λ' * Wobsz)
+        ddz = b_x^2 * sum(Wobsz) + 1 / σ_x2
         Hz = [Az cz; cz' ddz]
         ℓ = _xs_logker_sum(family, μz, n, y)
         return ℓ - 0.5 * dot(z, z) - 0.5 * (x - μ_x)^2 / σ_x2 -
-               0.5 * log(σ_x2) - 0.5 * _safe_logdet_xs(Hz)
+               0.5 * log(σ_x2) - 0.5 * _xs_laplace_logdet(Hz, Wobsz)
     end
 end
 

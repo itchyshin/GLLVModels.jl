@@ -226,3 +226,107 @@ end
         @test norm(res.b .- b_true) ≤ norm(res_cc.b .- b_true) + 0.1
     end
 end
+
+# G17-F1: the mi() Laplace determinant must use the observed response curvature
+# W_obs = −∂²ℓ/∂η² (TMB's joint Hessian), not the Fisher weight. Canonical links
+# hide the split. Gamma/log does not: W_obs = α y/μ, W_F = α.
+@testset "G17-F1 Gamma log-link Laplace determinant uses observed curvature" begin
+    α = 2.5
+    β = [0.1, -0.4, 0.6, 0.0]
+    Λ = reshape([0.7, -0.45, 0.55, 0.3], 4, 1)
+    b_x, μ_x, σ_x2 = 0.8, 0.15, 0.36
+    y = [0.12, 4.5, 0.18, 3.2]
+    N = ones(Int, length(y))
+    x_obs = 0.4
+    fam = Gamma(α, 1.0)
+    link = LogLink()
+    lpx(x) = -0.5 * log(2π) - 0.5 * log(σ_x2) - 0.5 * (x - μ_x)^2 / σ_x2
+
+    # Observed predictor: fold b x into the offset. The reference is the shared
+    # Laplace kernel at hessian=:observed, plus the marginal Gaussian density of x.
+    ll_xs = GLLVModels.laplace_loglik_site_xs(fam, y, N, Λ, β, link;
+        x_obs = x_obs, b_x = b_x, μ_x = μ_x, σ_x2 = σ_x2)
+    ll_obs = GLLVModels.laplace_loglik_site(fam, y, N, Λ, β, link;
+        offset = b_x * x_obs, hessian = :observed) + lpx(x_obs)
+    ll_fish = GLLVModels.laplace_loglik_site(fam, y, N, Λ, β, link;
+        offset = b_x * x_obs, hessian = :fisher) + lpx(x_obs)
+    @test abs(ll_obs - ll_fish) > 1e-3
+    @test ll_xs ≈ ll_obs atol = 1e-8
+    Lx = reshape([sqrt(σ_x2)], 1, 1)
+    ll_mi = GLLVModels.laplace_loglik_site_mi(fam, y, N, Λ, β, link;
+        x = [x_obs], b = [b_x], μ = [μ_x], Lx = Lx)
+    @test ll_mi ≈ ll_obs atol = 1e-8
+
+    # Missing predictor: independent Laplace whose log-det weight is the
+    # numerical −∂²ℓ/∂η² at the mode (and, as a check, the Fisher weight α).
+    function missing_oracle(; observed_logdet::Bool)
+        K = size(Λ, 2)
+        z = zeros(K)
+        x = float(μ_x)
+        for _ in 1:100
+            η = clamp.(β .+ b_x * x .+ Λ * z, -30.0, 30.0)
+            μ = exp.(η)
+            s = α .* (y .- μ) ./ μ
+            W = α .* y ./ μ
+            A = Λ' * (W .* Λ) + I
+            c = b_x .* (Λ' * W)
+            dd = b_x^2 * sum(W) + 1 / σ_x2
+            Δ = ([A c; c' dd]) \ vcat(Λ' * s .- z, b_x * sum(s) - (x - μ_x) / σ_x2)
+            z = z .+ Δ[1:K]
+            x = x + Δ[K + 1]
+            maximum(abs, Δ) < 1e-12 && break
+        end
+        η = clamp.(β .+ b_x * x .+ Λ * z, -30.0, 30.0)
+        μ = exp.(η)
+        Wdef = [-ForwardDiff.derivative(e -> ForwardDiff.derivative(
+                    ee -> logpdf(Gamma(α, exp(ee) / α), y[t]), e), η[t])
+                for t in eachindex(y)]
+        @assert maximum(abs, Wdef .- (α .* y ./ μ)) < 1e-8
+        W = observed_logdet ? Wdef : fill(α, length(y))
+        A = Λ' * (W .* Λ) + I
+        c = b_x .* (Λ' * W)
+        dd = b_x^2 * sum(W) + 1 / σ_x2
+        H = [A c; c' dd]
+        ℓ = sum(logpdf(Gamma(α, μ[t] / α), y[t]) for t in eachindex(y))
+        return ℓ - 0.5 * dot(z, z) - 0.5 * (x - μ_x)^2 / σ_x2 -
+               0.5 * log(σ_x2) - 0.5 * logdet(H)
+    end
+    ll_mis_obs = missing_oracle(observed_logdet = true)
+    ll_mis_fish = missing_oracle(observed_logdet = false)
+    ll_xs_mis = GLLVModels.laplace_loglik_site_xs(fam, y, N, Λ, β, link;
+        x_obs = nothing, b_x = b_x, μ_x = μ_x, σ_x2 = σ_x2)
+    ll_mi_mis = GLLVModels.laplace_loglik_site_mi(fam, y, N, Λ, β, link;
+        x = [missing], b = [b_x], μ = [μ_x], Lx = Lx)
+    @test abs(ll_mis_obs - ll_mis_fish) > 1e-3
+    @test ll_xs_mis ≈ ll_mis_obs atol = 1e-8
+    @test ll_mi_mis ≈ ll_mis_obs atol = 1e-8
+
+    # The same fixed parameters, integrated by Gauss–Hermite. The exact
+    # observed-Hessian comparison above is the regression; quadrature is the
+    # integral check of that Laplace value.
+    nodes, wts = GLLVModels._gauss_hermite(40)
+    zz = sqrt(2) .* nodes
+    wz = wts ./ sqrt(π)
+    xx = μ_x .+ sqrt(2 * σ_x2) .* nodes
+    wx = wts ./ sqrt(π)
+    acc = 0.0
+    for (zi, wzi) in zip(zz, wz), (xi, wxi) in zip(xx, wx)
+        μq = exp.(β .+ b_x * xi .+ Λ[:, 1] .* zi)
+        ℓq = sum(logpdf(Gamma(α, μq[t] / α), y[t]) for t in eachindex(y))
+        acc += wzi * wxi * exp(ℓq)
+    end
+    @test ll_mis_obs ≈ log(acc) rtol = 4e-2
+    @test ll_xs_mis ≈ log(acc) rtol = 4e-2
+end
+
+@testset "G17-F1 observed-curvature log-det guards positive definiteness" begin
+    # A negative weight is kept. When the assembled precision is still PD the
+    # log-det is that matrix's; when it is not, the value is −Inf and does not throw.
+    Hpd = [1.2 0.1; 0.1 2.0]
+    Wneg = [-0.25, 1.1]
+    @test GLLVModels._xs_laplace_logdet(Hpd, Wneg) ≈ logdet(Hpd)
+    Hbad = [-0.4 0.0; 0.0 2.0]
+    @test GLLVModels._xs_laplace_logdet(Hbad, [-1.5, 0.2]) == -Inf
+    Hpos = [2.0 0.3; 0.3 1.5]
+    @test GLLVModels._xs_laplace_logdet(Hpos, [1.0, 0.4]) ≈ logdet(Hpos)
+end
