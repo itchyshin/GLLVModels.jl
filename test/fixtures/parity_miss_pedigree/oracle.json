@@ -1,0 +1,46 @@
+{
+  "schema_version": "parity-miss-pedigree-oracle-1",
+  "gllvmtmb_repo": "https://github.com/itchyshin/gllvmTMB",
+  "gllvmtmb_dir": "/tmp/gllvmTMB",
+  "r_version": "4.3.3",
+  "session_info": "R version 4.3.3 (2024-02-29)\nPlatform: x86_64-pc-linux-gnu (64-bit)\nRunning under: Ubuntu 24.04.5 LTS\n\nMatrix products: default\nBLAS:   /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0 \nLAPACK: /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0\n\nlocale:\n [1] LC_CTYPE=en_US.UTF-8       LC_NUMERIC=C              \n [3] LC_TIME=en_US.UTF-8        LC_COLLATE=en_US.UTF-8    \n [5] LC_MONETARY=en_US.UTF-8    LC_MESSAGES=en_US.UTF-8   \n [7] LC_PAPER=en_US.UTF-8       LC_NAME=C                 \n [9] LC_ADDRESS=C               LC_TELEPHONE=C            \n[11] LC_MEASUREMENT=en_US.UTF-8 LC_IDENTIFICATION=C       \n\ntime zone: Etc/UTC\ntzcode source: system (glibc)\n\nattached base packages:\n[1] stats     graphics  grDevices utils     datasets  methods   base     \n\nother attached packages:\n[1] cli_3.6.6    Matrix_1.6-5\n\nloaded via a namespace (and not attached):\n[1] compiler_4.3.3 grid_4.3.3     lattice_0.22-5",
+  "seed_note": "deterministic pedigree construction (no RNG)",
+  "pedigree": {
+    "id": ["i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9", "i10", "i11", "i12"],
+    "sire": [
+      null,
+      null,
+      null,
+      null,
+      "i1",
+      "i1",
+      "i2",
+      "i2",
+      "i5",
+      "i7",
+      "i9",
+      "i9"
+    ],
+    "dam": [
+      null,
+      null,
+      null,
+      null,
+      "i3",
+      "i3",
+      "i4",
+      "i4",
+      "i6",
+      "i8",
+      "i10",
+      "i6"
+    ]
+  },
+  "A_rowmajor": [1, 0, 0, 0, 0.5, 0.5, 0, 0, 0.5, 0, 0.25, 0.5, 0, 1, 0, 0, 0, 0, 0.5, 0.5, 0, 0.5, 0.25, 0, 0, 0, 1, 0, 0.5, 0.5, 0, 0, 0.5, 0, 0.25, 0.5, 0, 0, 0, 1, 0, 0, 0.5, 0.5, 0, 0.5, 0.25, 0, 0.5, 0, 0.5, 0, 1, 0.5, 0, 0, 0.75, 0, 0.375, 0.625, 0.5, 0, 0.5, 0, 0.5, 1, 0, 0, 0.75, 0, 0.375, 0.875, 0, 0.5, 0, 0.5, 0, 0, 1, 0.5, 0, 0.75, 0.375, 0, 0, 0.5, 0, 0.5, 0, 0, 0.5, 1, 0, 0.75, 0.375, 0, 0.5, 0, 0.5, 0, 0.75, 0.75, 0, 0, 1.25, 0, 0.625, 1, 0, 0.5, 0, 0.5, 0, 0, 0.75, 0.75, 0, 1.25, 0.625, 0, 0.25, 0.25, 0.25, 0.25, 0.375, 0.375, 0.375, 0.375, 0.625, 0.625, 1, 0.5, 0.5, 0, 0.5, 0, 0.625, 0.875, 0, 0, 1, 0, 0.5, 1.375],
+  "n": 12,
+  "Ainv_i": [1, 3, 5, 6, 2, 4, 7, 8, 1, 3, 5, 6, 2, 4, 7, 8, 1, 3, 5, 6, 9, 1, 3, 5, 6, 9, 12, 2, 4, 7, 8, 10, 2, 4, 7, 8, 10, 5, 6, 9, 10, 11, 12, 7, 8, 9, 10, 11, 9, 10, 11, 6, 9, 12],
+  "Ainv_p": [0, 4, 8, 12, 16, 21, 27, 32, 37, 43, 48, 51, 54],
+  "Ainv_x": [2, 1, -1, -1, 2, 1, -1, -1, 1, 2, -1, -1, 1, 2, -1, -1, -1, -1, 2.5, 0.5, -1, -1, -1, 0.5, 3.0714285714285712, -0.4285714285714286, -1.1428571428571428, -1, -1, 2.5, 0.5, -1, -1, -1, 0.5, 2.5, -1, -1, -0.4285714285714286, 3.2380952380952381, 0.66666666666666663, -1.3333333333333333, -1.1428571428571428, -1, -1, 0.66666666666666663, 2.6666666666666665, -1.3333333333333333, -1.3333333333333333, -1.3333333333333333, 2.6666666666666665, -1.1428571428571428, -1.1428571428571428, 2.2857142857142856],
+  "ordered_ids_after_Ainv": ["i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9", "i10", "i11", "i12"],
+  "max_solve_Ainv_vs_A": 2.2204460492503131e-16
+}
