@@ -1,4 +1,19 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-06: fam_categorical_latent, experimental d=1 Laplace categorical response
+with one shared site factor (`fit_multinomial_gllvm_latent`). This is not
+miss_categorical / #1681 (`fit_mi_discrete_gllvm`). Julia 1.10.14,
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`,
+`julia --project=. --startup-file=no -e 'include("test/test_fam_categorical_latent.jl"); include("test/test_multinomial.jl"); include("test/test_multinomial_separation.jl"); include("test/test_k_argument_check.jl")'`:
+fam_categorical_latent 18 passed; multinomial family 41 passed; multinomial
+separation 51 passed; K argument check 37 passed; 147 passed, 0 failed,
+0 errored. R fixture: gllvmTMB 0.9.1 (`79f276a56ed3c2c48fadc38c96e6e0feb514a668`),
+R 4.3.3, seed 1206, 80 sites × 8 replicates, K=3. At R's (β, λ), Julia Laplace
+logLik abs diff 3.070e-12. Independent Julia fit: logLik abs 6.276e-11;
+β abs 1.144e-6 and 5.202e-8; sign-aligned λ abs 4.190e-7 and 7.287e-7.
+Scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)` holds on all five
+quantities. JET, Aqua, Allocs, Documenter, and `Pkg.test()` were not run.
+See after-task `2026-12-06-fam-categorical-latent.md`.
+
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).

@@ -13,10 +13,12 @@
 """
     Multinomial()
 
-Marker for unordered categorical (twin `multinomial()`, family_id 16).
+Marker for unordered categorical (twin `multinomial()`, `family_id` 16).
 Not `Categorical` / `categorical()` (missing-predictor imputation) and not
 `Distributions.Multinomial` (count vectors). Support `y ∈ {1, …, K}` with
-`K ≥ 3` (`K = 2` is binomial-logit). v1 is fixed-effects softmax only.
+`K ≥ 3` (`K = 2` is binomial-logit). The fixed-effect fitter has no latent
+variables. One shared site factor is the separate EXPERIMENTAL
+[`fit_multinomial_gllvm_latent`](@ref).
 """
 struct Multinomial end
 
@@ -293,7 +295,8 @@ Fit a one-trait unordered-categorical softmax (twin fid 16) by L-BFGS over
 the packed FE vector `[β_contrast; γ_contrast]` of length `(K−1)(1+p)`.
 `Y` is a `1×n` integer category matrix (or length-`n` vector, or `K×n`
 one-hot). `X` is `n×p` site covariates (no intercept column). `K ≥ 3`;
-`K = 2` redirects to binomial-logit. No latent variables (v1).
+`K = 2` redirects to binomial-logit. This fitter has no latent variables;
+d = 1 Laplace is [`fit_multinomial_gllvm_latent`](@ref).
 """
 function fit_multinomial_gllvm(Y::AbstractVecOrMat;
         X = nothing, n_categories = nothing,
@@ -303,10 +306,12 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
         g_tol::Real = 1e-5, iterations::Integer = 500)
     (K !== nothing && K != 0) && throw(ArgumentError(
         "fit_multinomial_gllvm: v1 is fixed-effects softmax only — no LV " *
-        "(got K=$K). Leave K / num_lv unset."))
+        "(got K=$K). Leave K / num_lv unset. " *
+        "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
     (num_lv !== nothing && num_lv != 0) && throw(ArgumentError(
         "fit_multinomial_gllvm: v1 is fixed-effects softmax only — no LV " *
-        "(got num_lv=$num_lv). Leave K / num_lv unset."))
+        "(got num_lv=$num_lv). Leave K / num_lv unset. " *
+        "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
     link isa LogitLink || throw(ArgumentError(
         "fit_multinomial_gllvm: only LogitLink is supported (twin multinomial)"))
     y, ncat = _multinomial_response(Y; n_categories = n_categories)
