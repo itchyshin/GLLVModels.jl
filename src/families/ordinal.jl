@@ -11,11 +11,14 @@
 # The "mean" here is a vector of category probabilities, so this family does NOT
 # use the scalar-μ generic Laplace core (families/laplace.jl). It carries its own
 # per-site Fisher-scoring mode-finder, mirroring that core's normalisation —
-# log p(y_s) ≈ ℓ(ẑ) − ½ẑ'ẑ − ½ logdet(Λ'WΛ + I). Per observation, wrt η:
-#   score(η) = (f(τ_{c-1}−η) − f(τ_c−η)) / P(y=c)
-#   W(η)     = Σ_{k=1}^{C} (f(τ_{k-1}−η) − f(τ_k−η))² / P(y=k)    (Fisher info ≥ 0)
-# with f = F' the link density (logistic·(1−logistic) for logit; φ for probit).
-# `_clamp_eta`/`_safe_solve` are reused from families/laplace.jl.
+# log p(y_s) ≈ ℓ(ẑ) − ½ẑ'ẑ − ½ logdet(Λ'WΛ + I). Per observation, ℓ(η) =
+# log P(y=c|η) is the cumulative-link cell probability on the log scale
+# (logit: log-logistic CDF / CDF-difference; probit: log Φ / log-Φ difference),
+# floored at log(1e-300) — the same tail policy as gllvmTMB's obs loglik.
+# score(η) = ∂ℓ/∂η and the weight are the first and negated second η-derivatives
+# of that same kernel (so a rare category is not replaced by a flat log(1e-12)
+# term whose score still divides by the floor). The weight is clamped at 0 so
+# Λ'WΛ+I stays SPD. `_clamp_eta`/`_safe_solve` are reused from families/laplace.jl.
 
 """
     Ordinal
@@ -162,18 +165,14 @@ function ordinal_logit(; link::Link = LogitLink())
     return OrdinalLogit()
 end
 
-# Link CDF F and density f = F'. The cumulative model and the analytic
-# score/Fisher-weight are written generically in (F, f), so a new link only
-# swaps these two. Logit (default) keeps its exact prior numerics; probit uses
-# the standard-Normal CDF/pdf. η is clamped identically for both (parity of the
-# mode-finder); probit does not overflow but the clamp is harmless on [−c, c].
+# Link CDF F. Probability-scale callers (predict, simulate) still use this.
+# The likelihood, score, and curvature do not: they go through `_ord_logprob`.
+# Logit (default) keeps the logistic CDF; probit uses the standard-Normal CDF.
+# η is clamped by the callers (parity of the mode-finder).
 _ord_F(x, ::LogitLink) = inv(one(x) + exp(-_clamp_eta(x)))            # logistic CDF (η-clamped)
-_ord_f(x, ::LogitLink) = (Fx = _ord_F(x, LogitLink()); Fx * (one(Fx) - Fx))  # logistic density
 _ord_F(x, ::ProbitLink) = cdf(Normal(), _clamp_eta(x))               # Φ (η-clamped for parity)
-_ord_f(x, ::ProbitLink) = pdf(Normal(), _clamp_eta(x))               # φ
-# Logit default: preserve byte-for-byte the original argument-less call sites.
+# Logit default: preserve the original argument-less call sites.
 _ord_F(x) = _ord_F(x, LogitLink())
-_ord_f(x) = _ord_f(x, LogitLink())
 
 # P(y = c) at linear predictor η with ordered cutpoints τ (length C−1).
 @inline function _ord_prob(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
@@ -183,27 +182,111 @@ _ord_f(x) = _ord_f(x, LogitLink())
     return Fhi - Flo
 end
 
-# Derivative of the link density f = F' with respect to its argument.
-_ord_fp(x, ::LogitLink) = begin
-    Fx = _ord_F(x, LogitLink())
-    fx = Fx * (one(Fx) - Fx)
-    fx * (one(Fx) - 2Fx)
-end
-_ord_fp(x, ::ProbitLink) = -_clamp_eta(x) * _ord_f(x, ProbitLink())
+# gllvmTMB obs-loglik underflow guard: log(1e-300). Below it the contribution
+# is the constant `log_tiny`, so its η-derivative is 0 (CppAD CondExpLt).
+const _ORD_LOG_TINY = -690.7755278982137
 
-# Score ∂logP(y=c)/∂η and observed curvature −∂²logP(y=c)/∂η² at η.
-function _ord_score_weight(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
+# log(exp(a) + exp(b)). TMB `logspace_add`: the branch on the values is
+# continuous, and at a tie both formulas share the derivative of
+# log(exp(a)+exp(b)). `max`/`abs` do not — ForwardDiff's subgradient there
+# is wrong (a half-probability logit score came out as -1.5 instead of -0.5),
+# which sent the Laplace step uphill and stalled the mode search.
+@inline function _ord_logaddexp(a, b)
+    return a < b ? b + log1p(exp(a - b)) : a + log1p(exp(b - a))
+end
+
+# log(1 - exp(log_p)) for log_p <= 0. Input ceiling and series/direct split
+# match gllvmTMB `gll_log1mexp` (drmTMB `drm_log1mexp`).
+@inline function _ord_log1mexp(log_p)
+    ceil_a = oftype(log_p, -1.2e-16)
+    ac = log_p > ceil_a ? ceil_a : log_p
+    u = -ac
+    if u < oftype(u, 1e-6)
+        series_arg = u - u * u / oftype(u, 2) + u * u * u / oftype(u, 6)
+        return log(series_arg)
+    else
+        return log(one(ac) - exp(ac))
+    end
+end
+
+# log F(x) for the logistic CDF. gllvmTMB `gll_log_inv_logit`.
+@inline _ord_log_inv_logit(x) = -_ord_logaddexp(zero(x), -x)
+
+# log(F(upper) - F(lower)) for upper > lower. gllvmTMB `gll_log_inv_logit_diff`.
+@inline function _ord_log_inv_logit_diff(upper, lower)
+    return upper + _ord_log1mexp(lower - upper) -
+           _ord_logaddexp(zero(upper), upper) -
+           _ord_logaddexp(zero(lower), lower)
+end
+
+# log Φ(x). Direct log(Φ) for x >= -20; Mills-ratio expansion below that
+# (Abramowitz & Stegun 26.2.12), matching gllvmTMB `gll_log_pnorm`.
+@inline function _ord_log_pnorm(x)
+    cut = oftype(x, -20)
+    if x < cut
+        inv2 = inv(x * x)
+        series = one(x) - inv2 * (one(x) - oftype(x, 3) * inv2 *
+                  (one(x) - oftype(x, 5) * inv2 *
+                  (one(x) - oftype(x, 7) * inv2)))
+        return -oftype(x, 0.5) * x * x - log(-x) -
+               oftype(x, 0.5) * log(oftype(x, 2) * oftype(x, π)) + log(series)
+    else
+        return log(cdf(Normal(), x))
+    end
+end
+
+# log(Φ(a) - Φ(b)) for a > b, stable in both tails. gllvmTMB `gll_log_pnorm_diff`.
+@inline function _ord_log_pnorm_diff(a, b)
+    la = _ord_log_pnorm(a)
+    lb = _ord_log_pnorm(b)
+    lna = _ord_log_pnorm(-a)
+    lnb = _ord_log_pnorm(-b)
+    left = la + _ord_log1mexp(lb - la)
+    right = lnb + _ord_log1mexp(lna - lnb)
+    return (a + b) <= zero(a) ? left : right
+end
+
+# log P(y = c | η). Bottom / top / middle branches match gllvmTMB fid 14 and 20.
+function _ord_logprob_link(c::Integer, η, τ::AbstractVector, ::LogitLink)
     C = length(τ) + 1
-    fhi = c == C ? zero(η) : _ord_f(τ[c] - η, link)
-    flo = c == 1 ? zero(η) : _ord_f(τ[c - 1] - η, link)
-    fp_hi = c == C ? zero(η) : _ord_fp(τ[c] - η, link)
-    fp_lo = c == 1 ? zero(η) : _ord_fp(τ[c - 1] - η, link)
-    P = max(_ord_prob(c, η, τ, link), 1e-12)
-    dP = flo - fhi
-    ddP = fp_hi - fp_lo
-    score = dP / P
-    W = max(dP^2 / P^2 - ddP / P, zero(η))
-    return score, W
+    if c <= 1
+        return _ord_log_inv_logit(τ[c] - η)
+    elseif c >= C
+        return _ord_log_inv_logit(η - τ[c - 1])
+    else
+        return _ord_log_inv_logit_diff(τ[c] - η, τ[c - 1] - η)
+    end
+end
+
+function _ord_logprob_link(c::Integer, η, τ::AbstractVector, ::ProbitLink)
+    C = length(τ) + 1
+    if c <= 1
+        return _ord_log_pnorm(τ[c] - η)
+    elseif c >= C
+        return _ord_log_pnorm(η - τ[c - 1])
+    else
+        return _ord_log_pnorm_diff(τ[c] - η, τ[c - 1] - η)
+    end
+end
+
+function _ord_logprob(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
+    logp = _ord_logprob_link(c, η, τ, link)
+    tiny = oftype(logp, _ORD_LOG_TINY)
+    return logp < tiny ? tiny : logp
+end
+
+# Score ∂ℓ/∂η and observed curvature −∂²ℓ/∂η² of `_ord_logprob` (the floored
+# log-scale kernel). Differentiating that kernel, rather than (f_lo - f_hi) /
+# max(P, 1e-12), keeps the Laplace score equal to the derivative of the
+# objective in the tails. Weight clamped at 0 so Λ'WΛ + I stays SPD.
+function _ord_score_weight(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
+    f = let c = c, τ = τ, link = link
+        x -> _ord_logprob(c, x, τ, link)
+    end
+    g = x -> ForwardDiff.derivative(f, x)
+    score = g(η)
+    W = -ForwardDiff.derivative(g, η)
+    return score, max(W, zero(W))
 end
 
 # Per-site Laplace mode ẑ (Fisher-scoring Newton); η = Λ z (no intercept).
@@ -254,7 +337,7 @@ function ordinal_loglik_site(y::AbstractVector, Λ::AbstractMatrix, τ::Abstract
         if mask !== nothing && !mask[t]
             W[t] = 0.0                          # masked ⇒ dropped from logdet, no logpdf
         else
-            ℓ += log(max(_ord_prob(Int(y[t]), η[t], τ, link), 1e-12))
+            ℓ += _ord_logprob(Int(y[t]), η[t], τ, link)
             _, wt = _ord_score_weight(Int(y[t]), η[t], τ, link)
             W[t] = wt
         end
@@ -348,7 +431,7 @@ function _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, mask, offset)
     ℓ = 0.0
     @inbounds for t in eachindex(η)
         (mask !== nothing && !mask[t]) && continue
-        ℓ += log(max(_ord_prob(Int(y[t]), η[t], _trait_cutpoints(τ, C, t), link), 1e-12))
+        ℓ += _ord_logprob(Int(y[t]), η[t], _trait_cutpoints(τ, C, t), link)
     end
     return ℓ - 0.5 * dot(z, z)
 end
@@ -373,7 +456,7 @@ function ordinal_loglik_site_pertrait(y::AbstractVector, Λ::AbstractMatrix,
             c = Int(y[t])
             1 <= c <= C[t] || throw(ArgumentError(
                 "ordinal response category $c is outside 1:$(C[t]) for trait $t"))
-            ℓ += log(max(_ord_prob(c, η[t], τt, link), 1e-12))
+            ℓ += _ord_logprob(c, η[t], τt, link)
             _, wt = _ord_score_weight(c, η[t], τt, link)
             W[t] = wt
         end
