@@ -49,7 +49,7 @@ This slice refuses what it does not fit, rather than ignoring it:
 
 R fixes the shared field precision at 1 and puts that scale in `Λ`.
 [`fit_spde_latent_gllvm`](@ref) still estimates `τ`, so only `Λ / τ` is
-identified (issue #1228). This wrapper does not change that estimator.
+identified. This wrapper does not change that estimator.
 
 The underlying fitter's default `family` is `Poisson()`. Pass
 `family = Normal()` for the Gaussian model R fits with `family = gaussian()`.
@@ -99,12 +99,10 @@ function _spatial_latent_check_scope(d::Integer, unique::Bool, rho::Real, p::Int
     return nothing
 end
 
-"""
-    _parse_spatial_latent_term(expr) -> NamedTuple
-
-Read one quoted `spatial_latent(0 + trait | coords, d = K)` call.
-Internal. Returns `(d, unique, rho)`.
-"""
+# _parse_spatial_latent_term(expr) -> NamedTuple
+# Read one quoted `spatial_latent(0 + trait | coords, d = K)` call.
+# Internal. Returns `(d, unique, rho)`.
+# Comment only; a docstring would trip missing_docs.
 function _parse_spatial_latent_term(expr::Expr)
     (expr.head === :call && !isempty(expr.args) && expr.args[1] === :spatial_latent) ||
         throw(ArgumentError("not a spatial_latent(...) term: `$expr`"))

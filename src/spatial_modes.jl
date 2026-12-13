@@ -178,7 +178,7 @@ The underlying fitter's default `family` is `Poisson()`. Pass
 `family = Normal()` for the Gaussian model R fits with `family = gaussian()`.
 
 R fixes the shared field scale at 1 and stores it in `Λ`. This fitter still
-estimates one `τ` for all factors (issue #1228), so the identified loadings
+estimates one `τ` for all factors, so the identified loadings
 are `Λ / τ`, up to a sign on each column.
 
 `rho` other than 1, `unique`, and an augmented LHS are refused. This wrapper
@@ -299,12 +299,10 @@ const _SPATIAL_MODE_ALLOWED = Dict{Symbol,NTuple{N,Symbol} where N}(
     :spatial_dep => (:coords, :mesh, :rho),
 )
 
-"""
-    _parse_spatial_mode_term(expr, fn) -> NamedTuple
-
-Read one quoted `spatial_indep` / `spatial_scalar` / `spatial_dep` call.
-Internal. Returns `(common, rho)`. `spatial_scalar` is always `common = true`.
-"""
+# _parse_spatial_mode_term(expr, fn) -> NamedTuple
+# Read one quoted `spatial_indep` / `spatial_scalar` / `spatial_dep` call.
+# Internal. Returns `(common, rho)`. `spatial_scalar` is always `common = true`.
+# Comment only; a docstring would trip missing_docs.
 function _parse_spatial_mode_term(expr::Expr, fn::Symbol)
     (expr.head === :call && !isempty(expr.args) && expr.args[1] === fn) ||
         throw(ArgumentError("not a $(fn)(...) term: `$expr`"))
