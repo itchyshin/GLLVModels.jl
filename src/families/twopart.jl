@@ -1354,9 +1354,35 @@ function _zi_Icc_pois(π, μ)
     return max(Icc, 1e-12)
 end
 
+# Mean-size NB2 log P(Y = 0) = -r log1p(μ/r). Writing that as -μ log1p(x)/x
+# with x = μ/r tends to -μ as r → ∞ (the Poisson atom). Forming r/(r+μ) rounds
+# to 1 once μ is below an ulp of r, and (r/(r+μ))^r is then 1: a point mass at
+# zero, with log P0 = 0 instead of -μ. x = 0 covers μ = 0 and μ/r underflow.
+function _nb2_mean_log_p0(μ, r)
+    x = μ / r
+    x == 0 && return -μ
+    return -(μ * log1p(x) / x)
+end
+
+# log NB2(y; mean μ, size r). The y > 0 terms match `_nb2_logpdf_mean`, with this
+# log P0 so the zero atom and the positive masses share one r → ∞ limit.
+function _nb2_mean_log_pmf(μ, r, y::Int)
+    logp0 = _nb2_mean_log_p0(μ, r)
+    y < 0 && return oftype(logp0, -Inf)
+    y == 0 && return logp0
+    x = μ / r
+    q = x == 0 ? zero(logp0) : log1p(x)
+    rise, admissible = _truncnb2_logrise_series(r, y)
+    if admissible
+        return rise + y * log(μ) - loggamma(float(y) + 1) + logp0 - y * q
+    end
+    return logp0 + y * (log(μ) - log(r) - q) -
+           log(r + y) - logbeta(r, float(y) + 1)
+end
+
 # Count-part expected information for the zero-inflated NB2 (dispersion r).
 function _zi_Icc_nb(π, μ, r)
-    p0 = (r / (r + μ))^r
+    p0 = exp(_nb2_mean_log_p0(μ, r))
     P0 = π + (one(π) - π) * p0
     Inb = μ * r / (r + μ)                    # = μ / (1 + μ/r), the NB2 info
     c = (r * μ / (r + μ))^2
@@ -1778,10 +1804,10 @@ function _tp_pieces(f::ZINB, y, ηz, ηc)
     Wcc = _zi_Icc_nb(π, μ, r)
     if y > 0
         sc = r * (y - μ) / (r + μ)
-        logf = log1p(-π) + logpdf(NegativeBinomial(r, r / (r + μ)), Int(y))
+        logf = log1p(-π) + _nb2_mean_log_pmf(μ, r, Int(y))
         return (-π, sc, Wz, Wcc, logf)
     else
-        p0 = (r / (r + μ))^r
+        p0 = exp(_nb2_mean_log_p0(μ, r))
         P0 = π + (one(π) - π) * p0
         g = (one(π) - π) * p0 / P0
         sz = π * (one(π) - π) * (one(π) - p0) / P0
@@ -1798,7 +1824,7 @@ function _tp_observed_Wc_z(f::ZINB, y, ηz, ηc, Wc)
     μ = exp(ηc); r = f.r
     y > 0 && return r * μ * (r + y) / (r + μ)^2
     π = inv(one(ηz) + exp(-ηz))
-    p0 = (r / (r + μ))^r
+    p0 = exp(_nb2_mean_log_p0(μ, r))
     g = (one(π) - π) * p0 / (π + (one(π) - π) * p0)
     u = r * μ / (r + μ)
     du = r^2 * μ / (r + μ)^2

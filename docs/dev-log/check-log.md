@@ -1,4 +1,8 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-12: G22-F1 ZINB NB2 kernel at large r. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`.
+`test/auto/test_zinb_nb2_large_r.jl` on unmodified `twopart.jl`: 340 passed, 74 failed, 0 errored, 414 total, exit 1 (9.0s). Failures are the point-mass kernel at `r = 2^54` and `r = 1e16` (`logf(y=0) = 0`, `logf(y>0) = -Inf`). Same file after the log1p kernel: 414 passed, 0 failed, 0 errored, exit 0 (7.2s).
+Twopart / ZINB files (16, listed in the after-task) before the edit: 808 passed, 0 failed, 0 errored, 0 broken, exit 0. Same files after the edit: 808 passed, 0 failed, 0 errored, 0 broken, exit 0. Full `Pkg.test`, JET, Aqua, and Allocs were not run. See `docs/dev-log/after-task/2026-12-12-zinb-nb2-large-r.md`.
+
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
