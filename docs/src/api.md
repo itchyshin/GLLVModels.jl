@@ -105,6 +105,7 @@ family uses `ProbitLink()`. As of gllvmTMB 0.7.1, R also has `ordinal_logit()`
 ```@docs
 fit_beta_gllvm
 fit_gamma_gllvm
+fit_gengamma_independent
 fit_exponential_gllvm
 fit_studentt_gllvm
 fit_lognormal_gllvm
@@ -411,6 +412,8 @@ lognormal_marginal_loglik
 exponential_marginal_loglik_laplace
 tweedie_marginal_loglik_laplace
 tweedie_logpdf
+gengamma_logpdf
+gengamma_independent_loglik
 tweedie_cdf
 delta_lognormal_marginal_loglik_laplace
 hurdle_poisson_marginal_loglik_laplace
@@ -497,6 +500,7 @@ ProbitLink
 CLogLogLink
 IdentityLink
 LogLink
+InverseLink
 GLLVModels.linkinv
 GLLVModels.linkfun
 GLLVModels.mu_eta
@@ -530,6 +534,7 @@ BetaBinomialGroupedCovFit
 GammaFit
 GammaGroupedFit
 GammaGroupedCovFit
+GenGammaFit
 ExponentialFit
 OrdinalFit
 OrdinalPerTraitFit
@@ -644,6 +649,8 @@ TruncatedPoisson
 CensoredPoisson
 TruncatedNegBin2
 NB1
+gengamma
+GenGamma
 ```
 
 ## Experimental Poisson quadrature
