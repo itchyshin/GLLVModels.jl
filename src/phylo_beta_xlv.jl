@@ -339,11 +339,14 @@ function _fit_phylo_beta_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = Optim.minimizer(res)
     beta_hat, Lambda_hat, alpha_hat, phi_hat, sigma2_hat =
         _phylo_beta_xlv_unpack_packed(theta_hat, p, K, q_lv)
+    loglik, conv0, iters = _fit_verdict(res)
+    gate = _nongauss_phylo_sigma2_convergence(sigma2_hat, loglik, conv0,
+        Optim.g_residual(res); scale = _nongauss_phylo_reference_scale(beta_hat))
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), phi = phi_hat,
-            sigma2_phy = sigma2_hat, loglik = _fit_verdict(res)[1],
-            converged = _fit_verdict(res)[2], iterations = _fit_verdict(res)[3],
-            theta_packed = collect(theta_hat))
+            sigma2_phy = sigma2_hat, loglik = loglik,
+            converged = gate.converged, iterations = iters,
+            theta_packed = collect(theta_hat), convergence = gate.convergence)
 end
 
 function _phylo_beta_xlv_profile_indices(indices, nb::Integer)

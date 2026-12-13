@@ -359,11 +359,15 @@ function _fit_phylo_gamma_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     beta_hat, Lambda_hat, alpha_hat, alpha_shape_hat, sigma2_hat =
         _phylo_gamma_xlv_unpack_packed(theta_hat, p, K, q_lv)
     verdict = _phylo_xlv_verdict(res, g_tol)
+    gate = _nongauss_phylo_sigma2_convergence(sigma2_hat, verdict.loglik, verdict.converged,
+        Optim.g_residual(res); scale = _nongauss_phylo_reference_scale(beta_hat))
+    reason = gate.convergence.status === :boundary ? :boundary : verdict.reason
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), alpha_shape = alpha_shape_hat,
             sigma2_phy = sigma2_hat, loglik = verdict.loglik,
-            converged = verdict.converged, iterations = verdict.iterations,
-            theta_packed = collect(theta_hat), stop_reason = verdict.reason)
+            converged = gate.converged, iterations = verdict.iterations,
+            theta_packed = collect(theta_hat), stop_reason = reason,
+            convergence = gate.convergence)
 end
 
 function _phylo_gamma_xlv_profile_indices(indices, nb::Integer)

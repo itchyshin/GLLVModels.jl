@@ -119,7 +119,7 @@ end
     d = _xlv_v_data(:binomial, MersenneTwister(1000), 30)
     fit, _ = _xlv_v_fit(:binomial, d, phy; sigma2_init = 0.5)
     @test fit.stop_reason in (:converged, :not_converged, :gradient_not_small,
-                              :gradient_at_failure_value, :objective_failure)
+                              :gradient_at_failure_value, :objective_failure, :boundary)
 end
 
 @testset "_phylo_xlv_verdict: Optim stall on a nonsmooth objective" begin

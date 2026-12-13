@@ -338,3 +338,81 @@ function _fit_verdict(nll::Real, converged::Bool, iterations::Integer)
     _nll_failed(nll) && return (-Inf, false, Int(iterations))
     return (-Float64(nll), converged, Int(iterations))
 end
+
+# Scale-relative phylogenetic-scale boundary (#1645).
+#
+# The Gaussian GLLVM rule (#1634, not on this tree) flags ‖Λ_phy‖ < 1e-6 * scale
+# as :boundary. Non-Gaussian phylo routes do not pack Λ_phy. A phylogenetic
+# random intercept carries the same scale in σ²_phy, and phylo_latent carries it
+# in the loading matrix (σ²_phy is fixed at 1). The tolerance is the same 1e-6.
+# `scale` is a positive reference (mean square of the intercepts for a variance,
+# residual SD for a loading) and is floored at 1, matching max(1, ·) in the
+# Gaussian rule. Curvature is not re-measured here: pd_hessian stays false.
+const _NONGAUSS_PHYLO_ZERO_TOL = 1e-6
+
+function _nongauss_phylo_reference_scale(x)
+    x === nothing && return 1.0
+    vals = x isa Number ? Float64[x] : vec(Float64.(x))
+    finite = Float64[]
+    for v in vals
+        isfinite(v) && push!(finite, v)
+    end
+    isempty(finite) && return 1.0
+    return max(1.0, sum(abs2, finite) / length(finite))
+end
+
+function _nongauss_phylo_variance_at_boundary(σ²_phy::Real; scale::Real = 1.0)
+    isfinite(σ²_phy) && σ²_phy >= 0 || return false
+    sc = max(1.0, isfinite(scale) ? abs(Float64(scale)) : 1.0)
+    return Float64(σ²_phy) < _NONGAUSS_PHYLO_ZERO_TOL * sc
+end
+
+function _nongauss_phylo_loading_scale(residual)
+    residual === nothing && return 1.0
+    vals = residual isa Number ? Float64[residual] : vec(Float64.(residual))
+    finite = Float64[]
+    for v in vals
+        isfinite(v) && v >= 0 && push!(finite, v)
+    end
+    isempty(finite) && return 1.0
+    return max(1.0, sqrt(sum(finite) / length(finite)))
+end
+
+function _nongauss_phylo_loading_at_boundary(Λ; scale::Real = 1.0)
+    Λ === nothing && return false
+    sc = max(1.0, isfinite(scale) ? abs(Float64(scale)) : 1.0)
+    nrm = norm(Λ)
+    return isfinite(nrm) && nrm < _NONGAUSS_PHYLO_ZERO_TOL * sc
+end
+
+# Status order matches the Gaussian phylo verdict: a non-finite objective is
+# :degenerate, a route that did not already accept the point is :not_converged,
+# and only an accepted point sitting on the phylogenetic scale is :boundary.
+# `pre_boundary_converged` is that route's own flag (sentinel screen, and the
+# xlv stall test where the route has one). This gate does not replace it.
+function _nongauss_phylo_fit_convergence(loglik::Real, pre_boundary_converged::Bool,
+        gres::Real; at_boundary::Bool, boundary_param::AbstractString = "σ²_phy")
+    finite_ll = isfinite(loglik)
+    obj = finite_ll ? Float64(loglik) : -Inf
+    rel = (finite_ll && isfinite(gres)) ? abs(Float64(gres)) / max(1.0, abs(obj)) : Inf
+    status = if !finite_ll
+        :degenerate
+    elseif !pre_boundary_converged
+        :not_converged
+    elseif at_boundary
+        :boundary
+    else
+        :converged
+    end
+    boundary = status === :boundary ? String[boundary_param] : String[]
+    return FitConvergence(status, pre_boundary_converged, rel, rel, false, false,
+        obj, obj, 0.0, false, String[], :ml, true, boundary)
+end
+
+function _nongauss_phylo_sigma2_convergence(σ²_phy::Real, loglik::Real,
+        pre_boundary_converged::Bool, gres::Real; scale::Real = 1.0)
+    at = _nongauss_phylo_variance_at_boundary(σ²_phy; scale = scale)
+    convergence = _nongauss_phylo_fit_convergence(loglik, pre_boundary_converged, gres;
+        at_boundary = at, boundary_param = "σ²_phy")
+    return (converged = convergence.status === :converged, convergence = convergence)
+end
