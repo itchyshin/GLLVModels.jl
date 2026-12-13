@@ -22,8 +22,15 @@
 
 Family marker for the ordered-categorical (proportional-odds cumulative-logit)
 GLLVM. `Distributions` has no ordinal type, so GLLVModels defines its own. Categories
-are coded `1:C`; the number of levels `C` is inferred from the data (`maximum(Y)`)
-by the fitter, and equals `length(τ) + 1` in the marginal.
+are coded `1:C`; the number of levels `C` is inferred from the largest observed code
+in each fitter (`maximum(Y)` among observed cells for shared cutpoints; per-trait
+`C_t` from the largest observed level on trait `t` for the per-trait routes), and equals
+`length(τ) + 1` in the marginal. If the top category of the study scale never appears
+(e.g. a 1–5 Likert item with no `5`s), `C` is set to the largest observed level, the
+fit has one fewer cutpoint than the designed scale, and no warning is issued — so the
+estimated cutpoints and loadings are not comparable with a fit that includes the top
+category. A missing **intermediate** level (a gap in the observed codes) is a separate
+case and is not flagged by this inference.
 """
 struct Ordinal end
 
@@ -572,7 +579,12 @@ Fit a proportional-odds cumulative ordinal GLLVM by L-BFGS over
 `τ₁ = ψ₁, τ_c = τ_{c-1} + exp(ψ_c)` (so ordering holds for free) and the marginal
 is [`ordinal_marginal_loglik_laplace`](@ref). `link` selects the cumulative-link
 CDF (`LogitLink()` default, `ProbitLink()`). `Y` is a p×n matrix of ordinal
-responses coded `1:C` (`C = maximum(Y)`). With `X_lv`, the fitted latent-score
+responses coded `1:C`. Among observed cells (respecting `mask`), `C` is the largest
+observed level — for a fully observed matrix this is `maximum(Y)`. If the highest
+category on the study scale is never observed, `C` shrinks to that maximum with no
+warning; the fit is for a coarser ordinal variable, so `τ` and `Λ` are not on the
+same scale as a fit that includes the top category (this differs from a missing
+intermediate level, which is not detected here). With `X_lv`, the fitted latent-score
 mean is `X_lv * alpha_lv`, `alpha_lv_init` can seed that q×K coefficient matrix,
 and [`extract_lv_effects`](@ref) / [`confint_lv_effects`](@ref) target the
 rotation-stable `B_lv = Λ * alpha_lv'` product. Finite-difference gradient; warm
@@ -722,7 +734,11 @@ end
 
 Fit a cumulative ordinal GLLVM with one ordered cutpoint vector per trait. The
 cutpoint contribution to the degrees of freedom is `sum(C_t - 1)`, matching the
-native `gllvmTMB` ordinal bridge target. Only `LogitLink()` and `ProbitLink()`
+native `gllvmTMB` ordinal bridge target. For each trait `t`, `C_t` is the largest
+observed category among sites with `obs[t, i]` true; if the top level of the study
+scale is absent for that trait, `C_t` is smaller than intended with no warning, and
+that trait's cutpoints and loadings are not comparable with a fit on the full scale
+(a missing intermediate level is a separate case). Only `LogitLink()` and `ProbitLink()`
 are supported; other links throw `ArgumentError` before response access. The shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests.
 """
@@ -832,7 +848,10 @@ log-spacings; offset `O = Xγ` enters the per-trait Laplace marginal as
 `η = β + O + Λz`. Public / bridge / `@formula` default under X for Ordinal
 (twin API B; decision 2026-08-03). Keep shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) as an explicit comparator — do not route public X
-through shared cutpoints. Only `LogitLink()` and `ProbitLink()` are supported;
+through shared cutpoints. Per-trait category counts `C_t` are inferred as the largest
+observed level on each trait (see [`fit_ordinal_gllvm_pertrait`](@ref)); an unobserved
+top category on the study scale silently reduces `C_t` and makes cutpoints/loadings
+non-comparable with the full-scale fit. Only `LogitLink()` and `ProbitLink()` are supported;
 other links throw `ArgumentError` before response access.
 """
 function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
