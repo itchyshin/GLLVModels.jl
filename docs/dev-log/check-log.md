@@ -7,6 +7,10 @@
 
 2026-12-06: refs #1649 miss_meta_V. Experimental `block_V` / `meta_V` / `meta_known_V`. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_meta_V.jl")'`: 52 passed, 0 failed, 0 errored (markers 8, fixture 22, closed form and refusals 22). Fixture max abs diff 0, max rel diff 0 against gllvmTMB `block_V` at `1763c294` (R 4.3.3, cli 3.6.6). Neighbour `julia --project=. --startup-file=no -e 'include("test/test_spatial_cov.jl")'`: 409 passed, 0 failed, 0 errored, 44.3s. No API_STABLE / API_EXPERIMENTAL list in the repo. JET, Aqua, and the full suite were not run. Known-V fit (`known_V` / `equalto`) is not implemented. See after-task `2026-12-06-parity-miss-meta-v.md`.
 
+2026-12-13: refs #1649 Documenter `missing_docs` for the pedigree constructors. `pedigree_to_A` and `pedigree_to_Ainv_sparse` are in the `docs/src/api.md` `@docs` block; `_pedigree_column_vectors` is in `docs/src/low-level-reference.md`. `warnonly` stays `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No package tests (docs pages only).
+
+2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
+
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
@@ -22432,3 +22436,65 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+## 2026-12-06 column_coef IID slice (miss_column_coef)
+
+Gaussian IID response-column coefficients: `column_coef` parses the bar and,
+on a `GaussianColumnCoefFit`, returns the `term` / `Estimate` / `Std.Err` /
+`status` table. `fit_gaussian_column_coef` maximises the marginal likelihood.
+`phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are
+refused at fit time. No `API_STABLE` / `API_EXPERIMENTAL` list exists in the
+repo, so the new exports are proposed as experimental in the PR rather than
+classified in code.
+
+Local check, Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+JULIA_NUM_THREADS=4`:
+
+```
+julia --project=. -e 'include("test/auto/test_column_coef_parity.jl"); include("test/auto/test_news_fragments.jl")'
+```
+
+`column_coef R parity (miss_column_coef)`: 138 passed, 0 failed, 0 errored
+(21.5s). `news fragments`: 13 passed, 0 failed. Printed pin:
+`max_abs=6.12776794306491e-8`, `max_rel=7.91449242639651e-7`,
+per-quantity max abs `Sigma=6.13e-8`, `Estimate=2.24e-8`,
+`sigma_eps=2.14e-8`, `Std.Err=2.58e-9`, `logLik=1.49e-12`.
+Comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Oracle: gllvmTMB 0.9.1
+git `1763c294b874ef2eb55dac73383d157d5200b7f5`, R 4.3.3, TMB 1.9.10.
+Full `Pkg.test()` / `test/runtests.jl` and Documenter were not run.
+JLL / Aqua / JET not run. No API-stability test file exists.
+
+## 2026-12-13 column_coef Documenter repair (miss_column_coef)
+
+Documenter on PR #1667 (`0f8d55598`, run 47939793224) stopped before rendering
+with `[:docs_block, :missing_docs, :cross_references]`. `extract_Sigma` was
+listed in both `docs/src/api.md` and `docs/src/postfit-extractors.md`.
+`ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit` had
+docstrings and were absent from every `@docs` block, so
+`[`GaussianColumnCoefFit`](@ref)` in `column_coef` could not resolve.
+
+The API `@docs` block now names those three types and no longer repeats
+`extract_Sigma`. Strictness (`warnonly = false`) is unchanged.
+`.github/` was not edited.
+
+Local, Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+GLLVM_DOCS_DEPLOY=false`:
+
+```
+julia --project=docs docs/make.jl
+```
+
+Exit 0. No `┌ Error` and no `LoadError`. Documenter printed one warning that
+it could not auto-detect the build environment (no `GITHUB_TOKEN` in this
+shell); CI supplies that token.
+
+```
+python3 tools/check_reader_surface.py --landing-contract
+python3 tools/check_reader_surface.py --rendered docs/build/1
+```
+
+`LANDING_CONTRACT_PASS` and `READER_SURFACE_PASS source_files=23`.
+`READER_SURFACE_PASS rendered_pages=37`. Rendered anchors present:
+`GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
+`GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
+JET, Allocs, and Aqua were not re-run.

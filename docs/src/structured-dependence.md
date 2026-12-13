@@ -93,9 +93,13 @@ equivalence to a multivariate phylogenetic model with separate grouping levels.
 ## 2. Animal model (pedigree / genomic relatedness)
 
 The animal model (Henderson 1984) uses a relatedness or genomic relationship
-matrix (GRM / NRM) as `Σ_phy`. Compute `A` from your pedigree or markers
-using external tools (e.g. `kinship2`, `nadiv`, `rrBLUP`, PLINK `--make-grm`,
-`AGHmatrix`), then pass it through `relatedness_cov` for validation.
+matrix (GRM / NRM) as `Σ_phy`. Build the dense numerator relationship matrix
+from a three-column pedigree (`id`, `sire`, `dam`) with [`pedigree_to_A`](@ref),
+or compute a genomic relationship matrix with an external marker tool (for
+example `rrBLUP`, PLINK `--make-grm`, or `AGHmatrix`).
+[`pedigree_to_Ainv_sparse`](@ref) returns the sparse Henderson/Quaas inverse.
+Both constructors are experimental. Pass the dense matrix through
+`relatedness_cov` before fitting.
 
 ```julia
 using GLLVModels
@@ -114,8 +118,9 @@ fit = fit_gaussian_gllvm(y;
     Σ_phy          = Σ_rel)
 ```
 
-`relatedness_cov` does NOT parse pedigrees or compute GRMs from raw markers.
-Supply a precomputed matrix.
+`relatedness_cov` validates a precomputed relatedness matrix. A pedigree table
+goes through [`pedigree_to_A`](@ref) first; marker genotypes stay with an
+external GRM tool.
 
 ### Retrieving the structured variance fraction
 
@@ -171,7 +176,8 @@ positive-definiteness when two locations are identical or very close.
 
 ## Function reference
 
-See [`spatial_cov`](@ref) and [`relatedness_cov`](@ref) for the full signatures.
+See [`spatial_cov`](@ref), [`relatedness_cov`](@ref), [`pedigree_to_A`](@ref),
+and [`pedigree_to_Ainv_sparse`](@ref) for the full signatures.
 
 ## Known sampling covariance (experimental)
 
@@ -193,7 +199,7 @@ Gaussian marginal with the observation SD fixed at 0. There is no
 | Use case                                           | `Σ_phy` source                             |
 |----------------------------------------------------|---------------------------------------------|
 | Species traits with shared evolutionary history    | Phylogenetic VCV from tree (`vcv`)          |
-| Individual-level data with known pedigree          | NRM from pedigree tools (`kinship2`, `nadiv`) |
+| Individual-level data with known pedigree          | [`pedigree_to_A`](@ref), or an NRM from another pedigree tool |
 | Individual-level genomic data                      | GRM from marker tools (`rrBLUP`, PLINK)    |
 | Spatially structured community or landscape data   | `spatial_cov(coords; ...)`                 |
 
