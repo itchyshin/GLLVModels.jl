@@ -168,11 +168,9 @@ function impute_model(formula::StatsModels.FormulaTerm; family = Normal())
     return ImputeModel(lhs.sym, terms, intercept, _impute_family(family))
 end
 
-"""
-    _standardize_impute(impute) -> Union{Nothing,ImputeModel}
-
-gllvmTMB's bare-formula sugar: a formula becomes a Gaussian [`impute_model`](@ref).
-"""
+# _standardize_impute(impute) -> Union{Nothing,ImputeModel}
+#
+# gllvmTMB's bare-formula sugar: a formula becomes a Gaussian impute_model.
 function _standardize_impute(impute)
     impute === nothing && return nothing
     impute isa ImputeModel && return impute
@@ -181,13 +179,11 @@ function _standardize_impute(impute)
         "impute must be an impute_model() value or a formula such as @formula(x ~ z)."))
 end
 
-"""
-    _check_mi_front_end(ctrl, imp, x, Z)
-
-Apply a [`miss_control`](@ref) / [`impute_model`](@ref) pair before
-[`fit_gaussian_mi_fiml`](@ref). Both `nothing` leaves the historical fitter
-unchanged. A formula-only `impute` must already have been standardized.
-"""
+# _check_mi_front_end(ctrl, imp, x, Z)
+#
+# Apply a miss_control / impute_model pair before fit_gaussian_mi_fiml. Both
+# nothing leaves the historical fitter unchanged. A formula-only impute must
+# already have been standardized.
 function _check_mi_front_end(ctrl, imp, x, Z)
     ctrl === nothing && imp === nothing && return nothing
     if imp !== nothing && ctrl === nothing

@@ -74,7 +74,9 @@ fit_gaussian_reml
 fit_twolevel_gaussian
 fit_gaussian_mi_fiml
 miss_control
+GLLVModels.MissControl
 impute_model
+GLLVModels.ImputeModel
 fit_gaussian_mi_phylo
 fit_gllvm_mi
 fit_gllvm_mi_multi

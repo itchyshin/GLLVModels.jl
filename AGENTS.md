@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Documenter miss_control missing docs (2026-12-13).** On `cursor/parity-1205-miss-miss-control-f838`, `makedocs` stopped on `:missing_docs` for `MissControl`, `ImputeModel`, `_check_mi_front_end`, and `_standardize_impute`. The types are in `docs/src/api.md`; the two internal helpers are comments. Local `docs/make.jl` exited 0. Reader-surface landing contract and rendered `docs/build/1` both passed with 0 findings. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-control.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
