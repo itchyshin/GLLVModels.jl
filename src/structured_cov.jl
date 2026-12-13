@@ -53,6 +53,9 @@ function spatial_cov(coords::AbstractMatrix;
     range > 0 || throw(ArgumentError("range must be positive; got $range"))
     sill  > 0 || throw(ArgumentError("sill must be positive; got $sill"))
     nugget ≥ 0 || throw(ArgumentError("nugget must be non-negative; got $nugget"))
+    isfinite(sill) || throw(ArgumentError("sill must be finite; got $sill"))
+    isfinite(nugget) || throw(ArgumentError("nugget must be finite; got $nugget"))
+    all(isfinite, coords) || throw(ArgumentError("coords must be finite (no NaN or Inf)"))
 
     T = promote_type(eltype(coords), typeof(range), typeof(smoothness), typeof(sill), typeof(nugget), Float64)
     C = Matrix{T}(undef, p, p)
