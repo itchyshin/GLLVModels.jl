@@ -93,6 +93,12 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **PR #1665 Documenter repair (2026-12-13).** The four unexported known-V
+  docstrings (`_fit_gaussian_known_v`, `_fit_poisson_known_v`,
+  `_exact_pair_marginal_nll`, `_fit_gaussian_exact_pair`) are listed in
+  `docs/src/api.md`. Local `docs/make.jl` exit 0 and reader-surface
+  landing plus rendered checks passed. `Project.toml` stays **`0.3.0`**.
+  After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-meta-v.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
