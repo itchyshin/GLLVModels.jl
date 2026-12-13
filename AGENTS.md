@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Truncated NB1 overflow follow-up (2026-12-12, local stack on PR #1664).** Stable equivalent terms prevent large-mean overflow in score and both curvature routes; focused tests 95/95. Full suite not run. After-task: `docs/dev-log/after-task/2026-12-12-truncated-nb1-curvature-1664.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

@@ -53,6 +53,10 @@ _laplace_mode_should_backtrack(::TruncatedNegBin1) = true
 # a = −log p0 = (μ/φ) log1p(φ), and c = log1p(φ)/φ (→ 1 as φ → 0).
 _truncnb1_a(μ, φ) = (μ / φ) * log1p(φ)
 _truncnb1_c(φ) = log1p(φ) / φ
+# Algebraically inv(expm1(a)), without overflow for large a.
+_truncnb1_inv_expm1(a) = exp(-a) / (-expm1(-a))
+# Algebraically exp(a) / expm1(a)^2, without overflow for large a.
+_truncnb1_curvature_factor(a) = exp(-a) / (-expm1(-a))^2
 
 # E[Y | Y ≥ 1] = μ / (1 − p0): the R constructor's `linkinv`.
 function _truncnb1_mean(μ, φ)
@@ -70,7 +74,7 @@ end
 function _truncnb1_score_mu(f::TruncatedNegBin1, μ, y)
     φ = f.φ
     d1, _ = _nb1_rise_diffs(μ / φ, Int(y))
-    return (d1 - log1p(φ)) / φ - _truncnb1_c(φ) / expm1(_truncnb1_a(μ, φ))
+    return (d1 - log1p(φ)) / φ - _truncnb1_c(φ) * _truncnb1_inv_expm1(_truncnb1_a(μ, φ))
 end
 
 _glm_score(f::TruncatedNegBin1, μ, n, me, y) = me * _truncnb1_score_mu(f, μ, y)
@@ -79,9 +83,8 @@ _glm_score(f::TruncatedNegBin1, μ, n, me, y) = me * _truncnb1_score_mu(f, μ, y
 function _glm_weight(f::TruncatedNegBin1, μ, n, me)
     φ = float(f.φ)
     a = _truncnb1_a(μ, φ)
-    E = expm1(a)
     c = _truncnb1_c(φ)
-    I_μ = _nb1_fisher_mu(μ, φ) * (1 + inv(E)) - c^2 * exp(a) / E^2
+    I_μ = _nb1_fisher_mu(μ, φ) * (1 + _truncnb1_inv_expm1(a)) - c^2 * _truncnb1_curvature_factor(a)
     return me^2 * max(I_μ, 1e-12)
 end
 
@@ -92,11 +95,10 @@ function _truncnb1_observed_weight(f::TruncatedNegBin1, μ, y, link::Link)
         "hessian=:observed for truncated_nbinom1 is supported only with LogLink()"))
     φ = float(f.φ)
     a = _truncnb1_a(μ, φ)
-    E = expm1(a)
     c = _truncnb1_c(φ)
     _, d2 = _nb1_rise_diffs(μ / φ, Int(y))
     ℓ_μ = _truncnb1_score_mu(f, μ, y)
-    ℓ_μμ = d2 / φ^2 + c^2 * exp(a) / E^2
+    ℓ_μμ = d2 / φ^2 + c^2 * _truncnb1_curvature_factor(a)
     return -μ * ℓ_μ - μ^2 * ℓ_μμ
 end
 
