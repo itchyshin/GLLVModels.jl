@@ -61,15 +61,27 @@ struct GllvmFit
     integration::Union{Nothing,AbstractIntegrationInfo}
     optimizer_info::Union{Nothing,OptimizerRecord}
     convergence::FitConvergence
+    replay::Union{Nothing,NamedTuple}
 end
 GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
-        integration, optimizer_info) =
+        integration, optimizer_info; replay = nothing, convergence = nothing) =
     GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
-        integration, optimizer_info, _fit_unavailable_convergence(logLik))
+        integration, optimizer_info,
+        something(convergence, _fit_unavailable_convergence(logLik)), replay)
+GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
+        integration, optimizer_info, convergence) =
+    GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
+        integration, optimizer_info, convergence, nothing)
 GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime)=
     GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime,nothing,nothing)
 GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime,integration)=
     GllvmFit(model,pars,logLik,n_iter,converged,optim_result,cputime,integration,nothing)
+
+function _gllvm_fit_attach_replay(fit::GllvmFit, replay::NamedTuple)
+    GllvmFit(fit.model, fit.pars, fit.logLik, fit.n_iter, fit.converged,
+        fit.optim_result, fit.cputime, fit.integration, fit.optimizer_info,
+        fit.convergence, replay)
+end
 
 function Base.getproperty(f::GllvmFit, name::Symbol)
     name === :convergence && return getfield(f, :convergence)

@@ -1,0 +1,19 @@
+# scorecard ext_update oracle (generated)
+[provenance]
+generator = "test/parity/fixtures/gen_scorecard_ext_update.R"
+gllvmtmb_sha = "1763c294b"
+seed = 20261206
+
+[baseline]
+loglik = -16.0131780467339
+converged = 1
+beta_1 = 0.14625
+beta_2 = 0.10125
+beta_3 = 0.0312499999999999
+beta_4 = 0.1525
+beta_5 = 0.0575
+
+[update_replay]
+ok = FALSE
+message = "`update()` is supported for temporal latent and prior-table fits.
+→ Refit from the original formula and data."

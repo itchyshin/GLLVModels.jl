@@ -73,6 +73,7 @@ function _fit_gaussian_trait_intercepts(Y::AbstractMatrix; K::Integer, kwargs...
     X = common ? _common_intercept_design(p, n) : _trait_intercept_design(p, n)
     fit = fit_gaussian_gllvm(Y; K = K, X = X, rest...)
     pars = merge(fit.pars, (mean_design = common ? :common_intercept : :trait_intercepts,))
-    return GllvmFit(fit.model, pars, fit.logLik, fit.n_iter, fit.converged,
-                    fit.optim_result, fit.cputime, fit.integration, fit.optimizer_info)
+    base = GllvmFit(fit.model, pars, fit.logLik, fit.n_iter, fit.converged,
+        fit.optim_result, fit.cputime, fit.integration, fit.optimizer_info)
+    return _gllvm_fit_attach_replay(base, _gllvm_trait_intercepts_replay(Y, K, NamedTuple(rest)))
 end
