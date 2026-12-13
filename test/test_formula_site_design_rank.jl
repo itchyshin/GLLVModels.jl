@@ -38,3 +38,18 @@ using GLLVModels, Test, Random, Distributions, StatsModels
     fg = gllvm(@formula(y ~ 1 + g + x & g), Yg, D; family = Normal(), K = K)
     @test length(coef(fg)) == p + length(f_nested.γ)
 end
+
+# The synthetic intercept is removed by position, not by name: a data column that is literally
+# called "(Intercept)" and used as a predictor is a real covariate and must stay in the design.
+@testset "formula site design: a predictor named (Intercept) is kept" begin
+    d = (x = [1.0, 2, 3, 4, 5, 6], g = repeat(["a", "b", "c"], 2),
+         var"(Intercept)" = [0.3, 1.1, 0.2, 0.9, 0.5, 0.7])
+    mm, cn = GLLVModels._build_site_modelmatrix(term(Symbol("(Intercept)")) + term(:x), d)
+    @test size(mm) == (6, 2)
+    @test cn == ["(Intercept)", "x"]
+    @test mm[:, 1] == d.var"(Intercept)"
+    # Ordinary formulas are unchanged: the synthetic intercept never appears.
+    mm2, cn2 = GLLVModels._build_site_modelmatrix(term(:x) + term(:g), d)
+    @test cn2 == ["x", "g: b", "g: c"]
+    @test size(mm2) == (6, 3)
+end

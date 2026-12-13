@@ -113,7 +113,14 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
     mm = StatsModels.modelmatrix(applied.rhs, cols)
     cnames = StatsModels.coefnames(applied.rhs)
     cnames_vec = cnames isa AbstractVector ? string.(cnames) : [string(cnames)]
-    keep = findall(!=("(Intercept)"), cnames_vec)
+    # By term type, not by name: a data column called "(Intercept)" is a real predictor.
+    keep = Int[]
+    off = 0
+    for t in applied.rhs.terms
+        w = StatsModels.width(t)
+        t isa StatsModels.InterceptTerm || append!(keep, off + 1:off + w)
+        off += w
+    end
     return Matrix{Float64}(mm)[:, keep], cnames_vec[keep]
 end
 
