@@ -203,28 +203,6 @@ function Base.show(io::IO, f::QuadraticFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
-"""
-    fit_quadratic_gllvm(Y; family=Poisson(), K, link=nothing, N=nothing, …) -> QuadraticFit
-
-Fit a **quadratic-response** GLLVM by L-BFGS over `θ = [β; pack_lambda(Λ); vec(D); (log-dispersion)]`
-on the quadratic Laplace marginal (`quadratic_marginal_loglik_laplace`). The latent
-predictor is `η_{ts} = β_t + Σ_k Λ_tk z_{sk} + Σ_k D_tk z_{sk}²` with `z_s ~ N(0, I_K)`;
-the per-species quadratic coefficients `D` (p×K) encode species optima/tolerances
-(`D_tk < 0` ⇒ unimodal, optimum at `−Λ_tk/(2 D_tk)`).
-
-`family` is a `Distributions` marker — `Poisson()`, `NegativeBinomial()`,
-`Binomial()`, `Beta()`, or `Gamma()` — and dispatches the marginal (its dispersion,
-where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial
-counts (default all-ones). Finite-difference gradient (the Laplace inner mode-finder
-is not forward-AD-friendly). Warm start: empirical link-scale intercepts `β0`
-(`_cov_zemp` row means), an SVD loadings init `Λ0`, and `D0 = 0` — i.e. the fit
-starts at the linear model and lets the optimiser bend in the quadratic surface.
-
-```julia
-fit = fit_quadratic_gllvm(Y; family = Poisson(), K = 2)
-fit.D            # estimated quadratic (optimum/tolerance) coefficients, p×K
-```
-"""
 # Decision #1244 A: nested linear GLLVM (D = 0) has the same or higher maximum likelihood;
 # a quadratic fit that ends below it is not convergence (detection only — no refit).
 function _quadratic_veto_converged_below_nested(loglik::Real, nested_loglik::Real, converged::Bool)
@@ -242,6 +220,33 @@ function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, 
     return nf.loglik
 end
 
+"""
+    fit_quadratic_gllvm(Y; family=Poisson(), K, link=nothing, N=nothing, …) -> QuadraticFit
+
+Fit a **quadratic-response** GLLVM by L-BFGS over `θ = [β; pack_lambda(Λ); vec(D); (log-dispersion)]`
+on the quadratic Laplace marginal (`quadratic_marginal_loglik_laplace`). The latent
+predictor is `η_{ts} = β_t + Σ_k Λ_tk z_{sk} + Σ_k D_tk z_{sk}²` with `z_s ~ N(0, I_K)`;
+the per-species quadratic coefficients `D` (p×K) encode species optima/tolerances
+(`D_tk < 0` ⇒ unimodal, optimum at `−Λ_tk/(2 D_tk)`).
+
+`family` is a `Distributions` marker — `Poisson()`, `NegativeBinomial()`,
+`Binomial()`, `Beta()`, or `Gamma()` — and dispatches the marginal (its dispersion,
+where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial
+counts (default all-ones). Finite-difference gradient (the Laplace inner mode-finder
+is not forward-AD-friendly). Warm start: empirical link-scale intercepts `β0`
+(`_cov_zemp` row means), an SVD loadings init `Λ0`, and `D0 = 0` — i.e. the fit
+starts at the linear model and lets the optimiser bend in the quadratic surface.
+
+A reported `converged = true` also requires the quadratic log-likelihood to be at
+least the nested linear fit (`D = 0`, the same family and `K`). A quadratic fit
+that ends below that reference is reported as not converged. The check is
+detection only: the quadratic parameters are not replaced by the linear fit.
+
+```julia
+fit = fit_quadratic_gllvm(Y; family = Poisson(), K = 2)
+fit.D            # estimated quadratic (optimum/tolerance) coefficients, p×K
+```
+"""
 function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poisson(),
         K::Integer, link::Union{Nothing, Link} = nothing,
         N::Union{Nothing, AbstractMatrix} = nothing,
