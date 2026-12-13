@@ -528,7 +528,7 @@ Tweedie, and covariate fits (useful for posterior-predictive checks):
 
 ```julia
 Ysim = simulate(fp, size(Y, 2))                 # p×n new draw
-Ysim = simulate(fb, size(Y, 2); N = N)          # Binomial needs N
+Ysim = simulate(fb, size(Y, 2))                 # Binomial reuses stored trials
 ```
 
 ## 4. Inference
