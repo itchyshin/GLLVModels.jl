@@ -3601,7 +3601,8 @@ which adds a `sigma_row` term plus the underlying family's dispersion), and the
 two-part families (`DeltaLogNormalFit`, `DeltaGammaFit`, `HurdlePoissonFit`,
 `HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`). `Y` is the same
 response matrix passed to the fitter; it is needed to reconstruct the marginal
-likelihood. For `BinomialFit` / `BetaBinomialFit` (and a `Binomial`-family
+likelihood. `confint(fit)` and `confint(fit; y = Y)` throw an `ArgumentError`
+that names the positional call `confint(fit, Y)`. For `BinomialFit` / `BetaBinomialFit` (and a `Binomial`-family
 `RowRandomFit`) supply the trial counts via `N` (default all-ones). For
 `ZIPCovFit` / `ZINBCovFit` (and other covariate fits) supply the design via `X`. For
 `MultinomialFit` with covariates, `X` is the same n×p matrix passed to the fitter
@@ -3713,7 +3714,10 @@ confint(fit, Y; method = :profile, parm = "beta[1]")
 confint(fit, Y; method = :bootstrap, n_boot = 500, parallel = true)
 ```
 """
-function confint(fit::_CIFit; y, kwargs...)
+function confint(fit::_CIFit; y = nothing, kwargs...)
+    # `y` defaults so `confint(fit)` reaches this body. A required keyword raises
+    # UndefKeywordError before the ArgumentError (#1628). Every concrete type in
+    # `_CIFit` shares this method, so the same guidance covers each Laplace fit.
     throw(ArgumentError(
         "confint for Laplace and family GLLVM fits takes the response matrix as the second " *
         "positional argument (confint(fit, Y)), not the keyword y used on Gaussian GllvmFit " *
