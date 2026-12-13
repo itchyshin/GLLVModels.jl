@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Confirmatory loading regressions (2026-12-12, stacked draft).** On #1675, zero rows are finite in Kaiser normalization and auto-anchors skip absent groups. Four focused checks pass. The three inherited retention assertions remain open. After-task: `docs/dev-log/after-task/2026-12-12-confirmatory-loadings-1675.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

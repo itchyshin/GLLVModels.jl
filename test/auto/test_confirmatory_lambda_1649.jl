@@ -169,6 +169,9 @@ end
     @test auto[4, 1] == 0 && auto[4, 2] == 1
     @test auto[5, 1] == 0 && isnan(auto[5, 2])
     @test all(isnan, auto[7:10, :])
+    with_absent = @test_logs (:warn, r"absent.*no matching species") confirmatory_lambda(
+        species10, group10, 2; loads_on = ["absent" => 1, "A" => 1, "B" => 2], anchors = nothing)
+    @test isequal(with_absent, auto)
 
     both = confirmatory_lambda(species10, group10, 2; loads_on = (A = [1, 2], B = 2))
     @test all(isnan, both[1:3, :])
