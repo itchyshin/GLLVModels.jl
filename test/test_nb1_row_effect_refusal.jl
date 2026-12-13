@@ -60,6 +60,11 @@ using GLLVModels, Test, Random, Distributions
         # The same formula without a row effect still reaches the fitter (no refusal).
         @test refusal(() -> gllvm(@formula(y ~ 1 + x), Y, xdat; family = nb1, K = 1,
                                   iterations = 2)) === nothing
+        # An explicit default `row_eff = :none` must give the same fit as omitting it.
+        fit_omit = gllvm(@formula(y ~ 1 + x), Y, xdat; family = nb1, K = 1, iterations = 2)
+        fit_none = gllvm(@formula(y ~ 1 + x), Y, xdat; family = nb1, K = 1, iterations = 2,
+                         row_eff = :none)
+        @test fit_none.loglik == fit_omit.loglik
     end
 
     @testset "NB1 without a row effect, and NB2 with one, are unchanged" begin

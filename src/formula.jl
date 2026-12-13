@@ -411,6 +411,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         # `row_eff` keyword: refuse here with the same message as the other NB1 row routes.
         row_eff = get(kwargs, :row_eff, :none)
         row_eff === :none || _refuse_nb1_row_effect(family, "gllvm", row_eff)
+        kwargs = filter(kv -> first(kv) !== :row_eff, kwargs)  # explicit default :none
         return fit_nb1_gllvm_grouped_cov(Y; X = X, K = K, kwargs...)
     elseif family isa BetaBinom
         return fit_beta_binomial_gllvm_grouped_cov(Y; X = X, K = K, kwargs...)
