@@ -224,6 +224,7 @@ include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockd
 include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussianFit (separate door; no formula.jl hook)
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
+include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide: Gaussian default of R's gllvmTMB_wide
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
 
@@ -380,7 +381,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_kernel_indep_gllvm,
        fit_kernel_dep_gllvm,
        fit_kernel_latent_gllvm,
-       fit_gllvm_cov, GllvmCovFit, gllvm, @formula,
+       fit_gllvm_cov, GllvmCovFit, gllvm, gllvm_tmb_wide, @formula,
        fit_gllvm_speciescov, GllvmSpeciesCovFit,
        fit_fourthcorner_gllvm, FourthCornerFit,
        fit_roweffect_gllvm, RowEffectFit,

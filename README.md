@@ -63,7 +63,11 @@ This is the matrix-first companion to the ordinary R
 `traits(...) + latent(...)` also implies
 `Sigma = Lambda * Lambda' + Psi`, with one diagonal residual variance per
 response. Julia stores responses in rows (`p x n`), whereas the R wide table
-stores units in rows. The simpler `fit_gaussian_gllvm` route uses one shared
+stores units in rows. `gllvm_tmb_wide(Y; d = 2)` is an experimental entry
+for that R layout. It fits the Gaussian default of `gllvmTMB_wide`:
+per-trait intercepts, `latent(d)` with the default unique variances, and
+the residual SD fixed by gllvmTMB's Q7 rule. The `traits()` formula
+left-hand side is not this function. The simpler `fit_gaussian_gllvm` route uses one shared
 residual SD, so it is a restricted model and is **not** identical to this
 per-response-residual teaching fit. The two packages have partial parity, not
 a drop-in equivalence; use R for the richer formula-first documentation and

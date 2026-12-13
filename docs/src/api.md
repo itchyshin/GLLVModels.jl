@@ -40,9 +40,17 @@ is not currently available through the public R bridge.
 `1e-8` ridge (`Ainv` is inverted first, as R's keyword does), one shared
 residual, and R's refusals. `rho != 1` is refused by a labelled Julia scope fence.
 
+`gllvm_tmb_wide` is an experimental wide-matrix entry for R's
+`gllvmTMB_wide` layout (rows are units, columns are traits). This slice is
+the complete-data Gaussian default: per-trait intercepts, `latent(d)` with
+its default unique variances, and the residual SD fixed by gllvmTMB's Q7
+rule. It is not the `traits()` formula left-hand side, and it is not
+[`gllvm`](@ref).
+
 ```@docs
 fit_gllvm
 gllvm
+gllvm_tmb_wide
 fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
