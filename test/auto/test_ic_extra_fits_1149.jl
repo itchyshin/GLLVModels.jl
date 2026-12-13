@@ -27,6 +27,10 @@ const G = GLLVModels
             @test G.StatsAPI.aic(f) ≈ 2k - 2ll
             @test G.StatsAPI.bic(f, n) ≈ k * log(n) - 2ll
             @test G.StatsAPI.bic(f, y) ≈ k * log(p * n) - 2ll
+            # a mask whose size differs from Y is refused, as for the AnyGllvmFit methods
+            @test_throws DimensionMismatch G.StatsAPI.nobs(f, y; mask = trues(p + 1, n))
+            @test_throws DimensionMismatch G.StatsAPI.bic(f, y; mask = trues(p, n + 1))
+            @test_throws DimensionMismatch G.StatsAPI.nobs(f, y; mask = trues(n, p))
         end
     end
 end
