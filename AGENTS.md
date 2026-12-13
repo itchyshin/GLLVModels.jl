@@ -105,6 +105,8 @@ Full responsibility detail lives in §2 of the reference plan.
   outside this slice. The scorecard row stays `MISSING_IN_JULIA` until it is
   rescored. `Project.toml` stays **`0.3.0`**. After-task:
   `docs/dev-log/after-task/2026-12-06-parity-miss-screen.md`.
+- **column_coef Documenter repair (2026-12-13).** The API reference lists `ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit`. `extract_Sigma` stays on the post-fit extractors page only. Local `docs/make.jl` exited 0. Reader surface passed the landing contract (23 source files) and the rendered site (37 pages). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-miss-column-coef-documenter.md`.
+- **column_coef IID slice (2026-12-06, draft).** `column_coef` and `fit_gaussian_column_coef` fit the Gaussian IID response-column coefficient model. Estimate, Std.Err, Sigma, sigma_eps, and logLik are pinned to gllvmTMB 0.9.1 (`1763c294`) on one deterministic design. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are not routed onto the existing dependence fitters. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-column-coef.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
