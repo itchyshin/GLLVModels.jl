@@ -272,6 +272,17 @@ GLLVModels._isdm_cell_loglik
 ```
 
 
+## Pedigree column resolution
+
+`_pedigree_column_vectors` is an internal helper for
+[`pedigree_to_A`](@ref) and [`pedigree_to_Ainv_sparse`](@ref). It is listed
+here because Documenter's `checkdocs` requires every docstring in the module
+to appear in some `@docs` block. It is not part of the public fitting interface.
+
+```@docs
+GLLVModels._pedigree_column_vectors
+```
+
 ## Prior-table fit and convergence internals
 
 These entries describe the penalized source-fit result and the internal checks

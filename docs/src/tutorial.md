@@ -570,6 +570,20 @@ coef_table(fp, Y; parm = "beta", level = 0.90)
 Any extra keywords flow through to `confint`, so `X = X` (covariate fits) and
 `N = N` (Binomial) work unchanged.
 
+Gaussian response-column coefficients use a different table. `column_coef`
+parses an IID bar, `fit_gaussian_column_coef` maximises the marginal
+likelihood, and `column_coef(fit)` returns `term`, `Estimate`, `Std.Err`, and
+`status`. `extract_Sigma(fit; level=:column_coef)` returns the coefficient
+covariance. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef`
+parse the same bars for those sources; this slice does not fit them.
+
+```julia
+term = column_coef(:(0 + x | trait))
+fit = fit_gaussian_column_coef(Y, x, term; column_labels=labels)
+column_coef(fit)
+extract_Sigma(fit; level=:column_coef)
+```
+
 ## 5. Covariates and structure
 
 Real surveys carry site environment and species traits. GLLVModels.jl exposes several
