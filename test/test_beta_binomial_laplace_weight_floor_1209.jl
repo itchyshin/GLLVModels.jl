@@ -55,4 +55,21 @@ using GLLVModels, Test, Random, Distributions, ForwardDiff, LinearAlgebra
         @test fit.loglik ≈ raw_manual atol = 1e-6
         @test !fit.converged
     end
+
+    @testset "K = 0: no latent variables, floor cannot bind" begin
+        lg(x) = 1 / (1 + exp(-x))
+        rng = MersenneTwister(1)
+        p, n, Ntrials, phit = 6, 80, 20, 6.0
+        bt = 0.5 .* randn(rng, p)
+        Y = zeros(Int, p, n)
+        for i in 1:n, t in 1:p
+            μ = lg(bt[t])
+            Y[t, i] = rand(rng, Binomial(Ntrials, rand(rng, Beta(μ * phit, (1 - μ) * phit))))
+        end
+        Nt = fill(Ntrials, p, n)
+        fit = GLLVModels.fit_beta_binomial_gllvm(Y; K = 0, N = Nt)
+        n_floor, _, _ = GLLVModels._bb_laplace_health(Y, Nt, fit.Λ, fit.β, fit.φ)
+        @test n_floor == 0
+        @test fit.converged
+    end
 end

@@ -324,7 +324,8 @@ function _bb_laplace_health(Y::AbstractMatrix, N::AbstractMatrix, Λ::AbstractMa
             (mi !== nothing && !mi[t]) && continue
             n_obs += 1
             _, W[t] = _bb_observed_score_weight(y[t], η[t], Ni[t], _bb_phi_at(φ, t); link = link)
-            W[t] < BB_LAPLACE_WEIGHT_FLOOR && (n_floor += 1)
+            # With K = 0 there is no Λ'WΛ term, so the weight never enters the Laplace value.
+            K > 0 && W[t] < BB_LAPLACE_WEIGHT_FLOOR && (n_floor += 1)
         end
         K > 0 && (mineig = min(mineig, eigmin(Symmetric(Λ' * (W .* Λ) + I))))
     end
