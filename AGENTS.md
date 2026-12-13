@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Non-Gaussian phylo scale boundary (#1645), 2026-12-13.** `fit_phylo_glm`, the six phylo `X_lv` point fitters, and `fit_phylo_latent_gllvm` report `converged = false` when the phylogenetic scale is below `1e-6` times a reference scale (`σ²_phy`, or the loading norm on the latent route). Status is `:boundary`. Keyword defaults and exports are unchanged. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-nongauss-phylo-boundary-1645.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

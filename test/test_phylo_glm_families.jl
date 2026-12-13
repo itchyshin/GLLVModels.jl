@@ -81,11 +81,17 @@ end
     # unexpected pass is reported as an error.
     @test_skip fhi.σ²_phy > flo.σ²_phy
 
-    # (5) converged flag and show output
+    # (5) converged flag and show output.
+    # The per-species intercept absorbs the shared random effect, so this fit
+    # sits on σ²_phy → 0 (same limitation as (4)). #1645 reports that stall as
+    # a boundary, not as an interior optimum.
     Ye = _pgf_sim(phy, Poisson(), β, 0.3, n; seed = 41)
     fe = fit_phylo_glm(Ye, phy; family = Poisson(), iterations = 300)
-    @test fe.converged
-    @test !occursin("NOT CONVERGED", sprint(show, fe))
+    @test !fe.converged
+    @test fe.convergence.status === :boundary
+    @test fe.convergence.boundary_params == ["σ²_phy"]
+    @test occursin("NOT CONVERGED", sprint(show, fe))
+    @test occursin("boundary", sprint(show, fe))
     f1 = fit_phylo_glm(Ye, phy; family = Poisson(), iterations = 1)
     @test !f1.converged
     @test occursin("NOT CONVERGED", sprint(show, f1))
