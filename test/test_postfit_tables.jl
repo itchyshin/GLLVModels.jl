@@ -109,7 +109,8 @@ using Distributions: Normal, quantile
         @test length(out.covariance) == length(row_levels) * length(col_levels) *
                                         length(row_traits) * length(col_traits)
         idx = 0
-        for rl in row_levels, cl in col_levels, (ti, rt) in enumerate(row_traits), (tj, ct) in enumerate(col_traits)
+        for (tj, ct) in enumerate(col_traits), (ti, rt) in enumerate(row_traits),
+            cl in col_levels, rl in row_levels
             idx += 1
             @test out.row_level[idx] == rl
             @test out.col_level[idx] == cl

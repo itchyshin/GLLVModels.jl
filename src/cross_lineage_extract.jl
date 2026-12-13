@@ -107,6 +107,33 @@ function extract_Gamma(fit::GaussianSourcesFit; level, row_traits, col_traits,
     return Sigma[ri, ci]
 end
 
+"""
+    extract_cross_correlations(fit::GaussianSourcesFit; level, traits_i, traits_j,
+        trait_names = nothing) -> Matrix
+
+Positional submatrix `R[traits_i, traits_j]` of the implied trait correlation at
+the named kernel/source tier (`level`), with `R = cov2cor(Σ)` and `Σ` the fitted
+shared trait covariance of that tier (matches `gllvmTMB::extract_Sigma(...,
+part = "total", link_residual = "none")` correlation matrix on a `kernel_latent` tier, which equals
+the shared block for `unique = FALSE`). This is the cross-lineage counterpart of
+[`extract_cross_correlations(::GllvmFit)`](@ref); R's namesake
+`extract_cross_correlations()` instead targets multinomial nominal-vs-partner
+multiple-R on the unit tier only.
+
+Traits are positional indices into the rows of `Y`, or names when `trait_names`
+is supplied (same rules as [`extract_Gamma`](@ref)).
+"""
+function extract_cross_correlations(fit::GaussianSourcesFit; level,
+                                    traits_i::AbstractVector,
+                                    traits_j::AbstractVector,
+                                    trait_names = nothing)
+    R = _cov2cor(_sources_shared_covariance(fit, level))
+    p = size(R, 1)
+    ri, _ = _cross_lineage_traits(traits_i, "traits_i", p, trait_names)
+    ci, _ = _cross_lineage_traits(traits_j, "traits_j", p, trait_names)
+    return R[ri, ci]
+end
+
 # gllvmTMB's .matrix_inv_sqrt: symmetric generalised inverse square root with a
 # tolerance relative to max(max |eigenvalue|, 1).
 function _matrix_inv_sqrt_rel(x::AbstractMatrix, tol::Real, arg::AbstractString)
