@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **`update(::GllvmFit)` MethodError contract (2026-12-13, PR #1666).** A direct `fit_gaussian_gllvm` result still has `replay === nothing`, and `update` on it raises `MethodError`, matching `test/test_c1_behaviour_p1.jl`. Replay stays on `fit_gllvm(Y; family=Normal())`. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-update-methoderror-contract.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

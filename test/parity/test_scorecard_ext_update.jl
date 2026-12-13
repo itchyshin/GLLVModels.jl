@@ -55,5 +55,6 @@ _beta(f) = [f.pars.β[j] for j in 1:length(f.pars.β)]
 
     f_plain = fit_gaussian_gllvm(_Y; K = 1)
     @test f_plain.replay === nothing
-    @test_throws ArgumentError update(f_plain)
+    # P1 twin records this refusal as MethodError (no applicable update).
+    @test_throws MethodError update(f_plain)
 end
