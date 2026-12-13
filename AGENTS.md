@@ -93,6 +93,11 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **miss_screen Documenter repair (2026-12-13).** Unexported
+  `ScreenControl`, `GllvmTMBScreen`, and `screen_gllvmTMB` are now in the
+  diagnostics `@docs` block under `GLLVModels.*`. Local Documenter exit 0
+  and reader-surface 0 findings. `Project.toml` stays **`0.3.0`**. After-task:
+  `docs/dev-log/after-task/2026-12-13-miss-screen-documenter.md`.
 - **Parity miss_screen slice (2026-12-06, draft).** `screen_gllvmtmb` /
   `screen_gllvmTMB`, `screen_control`, and `screen_table` pin the binomial
   pre-fit tables against gllvmTMB `79f276a` (max abs diff 0 on 4676 numeric

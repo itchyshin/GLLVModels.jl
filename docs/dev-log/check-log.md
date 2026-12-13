@@ -1,4 +1,13 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
+exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
+`python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS,
+READER_SURFACE_PASS source_files=23.
+`python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS
+rendered_pages=37, findings=0. No `src/` change, so the screen test suite was not re-run.
+See after-task `2026-12-13-miss-screen-documenter.md`.
+
 2026-12-06: parity miss_screen slice. Julia 1.10.14, `JULIA_NUM_THREADS=4`,
 `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`.
 `julia --project=. --startup-file=no -e 'include("test/test_screen_gllvmtmb.jl")'`:

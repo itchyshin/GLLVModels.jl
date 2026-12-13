@@ -117,8 +117,10 @@ sanity_multi
 gllvmTMB_diagnose
 check_gllvmTMB
 screen_control
+GLLVModels.ScreenControl
 screen_gllvmtmb
-screen_gllvmTMB
+GLLVModels.screen_gllvmTMB
+GLLVModels.GllvmTMBScreen
 screen_table
 gllvmTMB_check_consistency
 check_auto_residual
