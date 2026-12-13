@@ -89,7 +89,11 @@ using Distributions: Normal, quantile
         Λ_unit = 0.5 .* randn(p, 1)
         y = Λ_unit * randn(1, n) .+ (L_phy_true * randn(p, n)) .+ 0.3 .* randn(p, n)
         fit = fit_gaussian_gllvm(y; K = 1, K_phy = 1, Σ_phy = K_star)
-        @test fit.converged
+        # Moved under the converged rule (SHINICHI-1753-1118): Λ_phy collapses to
+        # ~0 on this fixture, so the fit is :boundary rather than converged.
+        @test !fit.converged
+        @test fit.convergence.status == :boundary
+        @test "Λ_phy" in fit.convergence.boundary_params
 
         row_traits = 1:n_H
         col_traits = (n_H + 1):p
