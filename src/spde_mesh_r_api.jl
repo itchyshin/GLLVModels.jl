@@ -231,7 +231,7 @@ function _kmeans_centres(loc_xy::Matrix{Float64}, k::Int, seed::Integer)
     return centres
 end
 
-function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
+function _grid_dimensions_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
     cutoff > 0 || throw(ArgumentError("cutoff must be positive"))
     xmin, xmax = extrema(@view loc_xy[:, 1])
     ymin, ymax = extrema(@view loc_xy[:, 2])
@@ -253,7 +253,12 @@ function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real 
             best_nx, best_ny = nx, ny
         end
     end
-    return spde_mesh_grid(loc_xy; nx = best_nx, ny = best_ny, pad)
+    return best_nx, best_ny
+end
+
+function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
+    nx, ny = _grid_dimensions_for_cutoff(loc_xy, cutoff; pad)
+    return spde_mesh_grid(loc_xy; nx, ny, pad)
 end
 
 function _wrap_mesh(loc_xy::Matrix{Float64}, xy_cols::Vector{String},
@@ -319,17 +324,18 @@ function make_mesh(
         span = max(xmax - xmin, ymax - ymin)
         span > 0 || throw(ArgumentError("cutoff_search needs coordinates spanning two dimensions"))
         for c in exp.(range(log(span * 1e-6), log(span * 2); length = 40))
-            nodes, tris = _grid_mesh_for_cutoff(loc_xy, c)
-            n = size(nodes, 1)
+            nx, ny = _grid_dimensions_for_cutoff(loc_xy, c)
+            n = nx * ny
             dist = abs(n - target)
             if dist < best_dist
                 best_dist = dist
-                best = (nodes, tris)
+                best = (nx, ny)
             end
             dist == 0 && break
         end
         best === nothing && throw(ArgumentError("could not construct a valid mesh during cutoff_search"))
-        nodes, tris = best
+        nx, ny = best
+        nodes, tris = spde_mesh_grid(loc_xy; nx, ny, pad = 0.1)
         return _wrap_mesh(loc_xy, xy_vec, nodes, tris)
     else
         throw(ArgumentError("type must be :cutoff, :kmeans, or :cutoff_search"))

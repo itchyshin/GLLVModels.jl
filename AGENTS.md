@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Cutoff-search lattice allocation (2026-12-12, local stack on #1672).** Candidate dimensions are scored before constructing the selected grid. Focused tests passed 8/8 and the mesh scorecard passed 20 with one pre-existing broken comparison on Julia 1.12.6. Full package checks and independent Rose review remain open. After-task: `docs/dev-log/after-task/2026-12-12-mesh-cutoff-search.md`.
+
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
