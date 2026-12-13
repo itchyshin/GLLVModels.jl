@@ -6,9 +6,9 @@
 # triangle.
 #
 # Algorithm — Bowyer 1981 / Watson 1981 (independently discovered):
-#   1. Create a "super-triangle" whose circumcircle contains all input points.
-#      Append its three vertices to the working node list (indices N+1, N+2, N+3).
-#   2. Initialise the triangulation with the single super-triangle.
+#   1. Close the outside of the hull with one "ghost" vertex G = N+1 at infinity
+#      (no finite super-triangle, which clips thin hull triangles; #1221).
+#   2. Initialise with the first non-collinear triple and its three ghost triangles.
 #   3. For each input point p_i (inserted in input order):
 #      a. Find all "bad" triangles whose circumcircle strictly contains p_i.
 #      b. Find the "cavity boundary": the set of directed edges on the outer
@@ -19,7 +19,7 @@
 #      d. For each boundary edge (u, v) add a new triangle (u, v, i).  The
 #         boundary edges are stored such that the interior of the cavity is to
 #         their left; orientation is enforced below to guarantee CCW output.
-#   4. Discard every triangle that uses a super-triangle vertex (index > N).
+#   4. Discard every ghost triangle (those using index N+1).
 #   5. Return `nodes = points[1:N, :]` and `tris` with 1-based node indices.
 #
 # Predicates (determinant form — exact for this purpose with Float64 and a
@@ -30,16 +30,17 @@
 #   incircle(a, b, c, d) > 0  ⟺  d is strictly inside the circumcircle of
 #   the CCW triangle (a, b, c).  Both use the standard 3×3 / 4×4 lifting-map
 #   determinants (Shewchuk 1996, "Robust Adaptive Floating-Point Geometric
-#   Predicates"; we use non-adaptive versions with a tiny epsilon guard).
+#   Predicates"; we use non-adaptive Float64 versions with no epsilon guard).
 #
 # Limitations / known degeneracies:
-#   - Collinear or near-collinear inputs are handled by the epsilon guard in
-#     `orient2d_robust`, but extremely close collinear triples may produce a
-#     near-zero-area triangle that passes the positive-area check in `spde_fem`.
+#   - Predicates are plain Float64, not exact. Hull coverage was checked down to a
+#     hull height of about 1e-4 x its width on random sets (about 1e-6 with rare
+#     failures); beyond that rounding can leave a hole, which the T >= N-2 check
+#     below catches only when it is large. Exactly collinear inputs throw.
 #   - Cocircular (four points on a circle) inputs are not degenerate for
-#     Bowyer–Watson: the incircle test's epsilon guard forces one of the two
-#     possible diagonals, so the result is a valid Delaunay triangulation (one
-#     of the two possible ones) with non-negative areas.
+#     Bowyer–Watson: the incircle test is strict (> 0), so a cocircular point is
+#     not inside and one of the two possible diagonals is kept, giving a valid
+#     Delaunay triangulation with non-negative areas.
 #   - Duplicate input points (exact, or nearly so) leave a point
 #     as a vertex that belongs to no triangle, not a zero-area triangle; the mesh
 #     then has a zero-mass node and `spde_fem` throws; the caller must deduplicate
@@ -116,46 +117,19 @@ function spde_mesh_delaunay(points::AbstractMatrix)
         "points must be finite; row $(findfirst(!isfinite, vec(sum(points; dims = 2))))" *
         " has a NaN or Inf coordinate"))
 
-    # ── Step 1: super-triangle ────────────────────────────────────────────────
-    # Pick a super-triangle big enough to contain every input point.
-    # We use the bounding-box approach: the super-triangle circumscribes a
-    # square that is 3× the bounding box on each side.
-    xmin = minimum(@view points[:, 1]); xmax = maximum(@view points[:, 1])
-    ymin = minimum(@view points[:, 2]); ymax = maximum(@view points[:, 2])
-
-    dx = xmax - xmin;  dy = ymax - ymin
-    extent = max(dx, dy)
-    # In-circle determinant has units of length^4. Keep the 1e-10 guard at
-    # ordinary (extent >= 1) coordinates; shrink it with extent^4 below that
-    # so a 1e-8 domain does not mark every triangle bad (#748).
-    incircle_tol = 1e-10 * (extent > 0.0 ? min(extent, 1.0)^4 : 0.0)
-    # Super-triangle: floor of 1, then x1000 so the hull is never clipped (#1221).
-    delta = 1e3 * max(extent, 1.0)
-
-    # Centre of the bounding box.
-    midx = (xmin + xmax) / 2
-    midy = (ymin + ymax) / 2
-
-    # Three vertices of a large CCW equilateral-ish super-triangle.
-    # We use an axis-aligned triangle for simplicity.  The factor 3.0 guarantees
-    # that any axis-aligned rectangle within the bounding box maps strictly
-    # inside the circumcircle, which is all Bowyer–Watson requires.
-    s1x = midx - 3.0 * delta;  s1y = midy - 3.0 * delta
-    s2x = midx + 3.0 * delta;  s2y = midy - 3.0 * delta
-    s3x = midx;                 s3y = midy + 4.0 * delta
-
-    # Append super-triangle vertices to a working copy of the coordinates.
-    # These are at positions N+1, N+2, N+3 in 1-based indexing.
-    # Store all coordinates in two parallel vectors for fast access.
-    all_x = Vector{Float64}(undef, N + 3)
-    all_y = Vector{Float64}(undef, N + 3)
+    # ── Step 1: ghost vertex and coordinates ──────────────────────────────
+    # The outside of the hull is closed with one "ghost" vertex G = N + 1 at
+    # infinity, not a finite super-triangle: a finite super vertex lies inside
+    # the circumcircle of a nearly collinear hull edge, so that hull triangle was
+    # never formed however large the super-triangle was made (#1221). G has no
+    # coordinates; triangles containing it are tested by a half-plane rule below.
+    G = N + 1
+    all_x = Vector{Float64}(undef, N)
+    all_y = Vector{Float64}(undef, N)
     @inbounds for i in 1:N
         all_x[i] = Float64(points[i, 1])
         all_y[i] = Float64(points[i, 2])
     end
-    all_x[N+1] = s1x;  all_y[N+1] = s1y
-    all_x[N+2] = s2x;  all_y[N+2] = s2y
-    all_x[N+3] = s3x;  all_y[N+3] = s3y
 
     # ── Step 2: initialise triangulation ─────────────────────────────────────
     # Triangle list: each element is a 3-tuple of 1-based vertex indices (CCW).
@@ -164,9 +138,21 @@ function spde_mesh_delaunay(points::AbstractMatrix)
     tris_list = Vector{NTuple{3,Int}}()
     sizehint!(tris_list, max(16, 2 * N))
 
-    # The super-triangle is CCW iff orient2d(s1, s2, s3) > 0.
-    # By construction above (s3 is above s1 and s2), it is CCW.
-    push!(tris_list, (N+1, N+2, N+3))
+    # Seed: the first point, the first point different from it, and the first
+    # point not collinear with those two. They form one real triangle plus its
+    # three ghost triangles (v, u, G), one beyond each edge (u, v).
+    s1 = 1
+    s2 = findfirst(i -> all_x[i] != all_x[s1] || all_y[i] != all_y[s1], 1:N)
+    s3 = s2 === nothing ? nothing :
+         findfirst(i -> _orient2d(all_x[s1], all_y[s1], all_x[s2], all_y[s2],
+                                  all_x[i], all_y[i]) != 0.0, 1:N)
+    s3 === nothing && throw(ErrorException(
+        "Bowyer–Watson produced no valid triangles for $N input points; " *
+        "check for duplicate or nearly-collinear inputs."))
+    if _orient2d(all_x[s1], all_y[s1], all_x[s2], all_y[s2], all_x[s3], all_y[s3]) < 0.0
+        s2, s3 = s3, s2
+    end
+    push!(tris_list, (s1, s2, s3), (s2, s1, G), (s3, s2, G), (s1, s3, G))
 
     # ── Step 3: insert points one by one ─────────────────────────────────────
     # bad_mask: reusable boolean buffer, same length as tris_list.
@@ -176,6 +162,7 @@ function spde_mesh_delaunay(points::AbstractMatrix)
     edge_count = Dict{NTuple{2,Int}, Int}()
 
     for pi in 1:N      # NOT @inbounds: triangle indices are derived, keep bounds checks
+        (pi == s1 || pi == s2 || pi == s3) && continue
         px = all_x[pi];  py = all_y[pi]
 
         ntri = length(tris_list)
@@ -190,13 +177,24 @@ function spde_mesh_delaunay(points::AbstractMatrix)
                 bad_mask[k] = false
                 continue
             end
+            if G in t
+                # Ghost triangle (u, v, G): its "circumcircle" is the open
+                # half-plane left of u -> v plus the closed segment uv.
+                u, v = t[1] == G ? (t[2], t[3]) : t[2] == G ? (t[3], t[1]) : (t[1], t[2])
+                o = _orient2d(all_x[u], all_y[u], all_x[v], all_y[v], px, py)
+                bad_mask[k] = o > 0.0 || (o == 0.0 &&
+                    (px - all_x[u]) * (px - all_x[v]) + (py - all_y[u]) * (py - all_y[v]) <= 0.0)
+                continue
+            end
             ax = all_x[t[1]]; ay = all_y[t[1]]
             bx = all_x[t[2]]; by = all_y[t[2]]
             cx = all_x[t[3]]; cy = all_y[t[3]]
             # incircle_val > 0 iff (px,py) is strictly inside the circumcircle
-            # of CCW triangle (a, b, c). Negative epsilon is scaled to extent
-            # (length^4) so small-domain coordinates keep a usable cavity.
-            bad_mask[k] = _incircle_val(ax, ay, bx, by, cx, cy, px, py) > -incircle_tol
+            # of CCW triangle (a, b, c). The cutoff is exactly 0: a fixed
+            # absolute epsilon (even one scaled by extent^4) is larger than the
+            # determinant of nearly collinear points, marks unrelated triangles
+            # bad, and leaves holes or overlaps (#1221, #748).
+            bad_mask[k] = _incircle_val(ax, ay, bx, by, cx, cy, px, py) > 0.0
         end
 
         # ── 3b. find cavity boundary edges ────────────────────────────────
@@ -261,6 +259,10 @@ function spde_mesh_delaunay(points::AbstractMatrix)
         # left, so (ua, ub, pi) is CCW.  We verify with orient2d and swap
         # (ua, ub) → (ub, ua) if not (which can happen near numerical precision).
         for (ua, ub) in boundary_edges
+            if ua == G || ub == G
+                push!(tris_list, (ua, ub, pi))   # ghost triangle: no orientation test
+                continue
+            end
             ax = all_x[ua]; ay = all_y[ua]
             bx = all_x[ub]; by = all_y[ub]
             o = _orient2d(ax, ay, bx, by, px, py)
@@ -270,7 +272,7 @@ function spde_mesh_delaunay(points::AbstractMatrix)
                 push!(tris_list, (ub, ua, pi))
             else
                 # Collinear: skip degenerate triangle.
-                # This can happen at the super-triangle boundary with collinear
+                # This can happen at the hull boundary with collinear
                 # input points. The resulting gap is negligible for FEM use.
                 # (A near-zero area triangle would fail spde_fem anyway.)
                 nothing
@@ -279,13 +281,12 @@ function spde_mesh_delaunay(points::AbstractMatrix)
     end
 
     # ── Step 4: collect valid output triangles ────────────────────────────────
-    # Discard deleted slots (0,0,0) and triangles using super-triangle vertices
-    # (indices N+1, N+2, N+3).
+    # Discard deleted slots (0,0,0) and ghost triangles (index N+1).
     good = NTuple{3,Int}[]
     sizehint!(good, max(1, 2 * N - 2))
     for t in tris_list
         t[1] == 0 && continue                         # deleted slot
-        (t[1] > N || t[2] > N || t[3] > N) && continue  # super-triangle vertex
+        (t[1] > N || t[2] > N || t[3] > N) && continue  # ghost triangle
         push!(good, t)
     end
 
