@@ -168,7 +168,7 @@ function _grouped_laplace_mode_logpost(fams::AbstractVector, y::AbstractVector,
         z::AbstractVector; mask = nothing, offset = nothing)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
-    η = _clamp_eta.(β .+ off .+ Λ * z)
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     μ = _clamp_mu.(fams, linkinv.(Ref(link), η))
     q = -0.5 * dot(z, z)
     @inbounds for t in 1:p
@@ -183,7 +183,7 @@ function _grouped_laplace_mode_grad(fams::AbstractVector, y::AbstractVector,
         n::AbstractVector, Λ::AbstractMatrix, β::AbstractVector, link::Link,
         z::AbstractVector; mask = nothing, offset = nothing)
     off = offset === nothing ? false : offset
-    η  = _clamp_eta.(β .+ off .+ Λ * z)
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     s  = _glm_score.(fams, μ, n, me, y)
@@ -1219,7 +1219,7 @@ Total Laplace log-marginal of a Beta GLLVM with **per-species** precision `φvec
 (length p; `Var_t = μ_t(1−μ_t)/(1+φvec[t])`). `Y` is the p×n matrix of proportions
 in (0,1); `Λ` p×K; `β` length-p. With a constant `φvec = fill(φ, p)` this equals the
 shared-precision [`beta_marginal_loglik_laplace`](@ref) to machine precision when
-`hessian=:fisher` (the default). `hessian=:observed` uses the conditional
+`hessian=:fisher` is passed. The default `hessian=:observed` uses the conditional
 Beta/logit Hessian used by TMB's Laplace objective.
 """
 function beta_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
@@ -2072,6 +2072,17 @@ _loglik(fit::GammaGroupedCovFit)   = fit.loglik
 function _nparams(fit::GammaGroupedCovFit)
     p, K = size(fit.Λ)
     return p + count(!, fit.γ_fixed) + rr_theta_len(p, K) + length(fit.α)
+end
+
+"""
+    predict(fit::GammaGroupedCovFit, Y; ...) -> p×n matrix
+
+Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
+as in the three-argument `predict(fit, Y, X)`.
+"""
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+    throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
 end
 
 """
@@ -3066,6 +3077,12 @@ end of `(1, 2)` reports `converged = false` rather than advertising that point
 as a maximum. With one group and `hessian=:observed` (the default) this
 matches [`fit_tweedie_gllvm`](@ref)'s own default; `hessian=:fisher` selects
 the previous expected-information objective on both.
+
+With `power_group = :species`, a fit that stops at the `iterations` cap while at
+least one fitted power is within `1e-3` of 1 or 2 emits a warning saying so and
+suggesting a larger `iterations` (for example `2000`). The `1e-3` only decides
+whether the message appears; `converged`, the fitted values and every default
+are unchanged.
 """
 function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -3156,6 +3173,17 @@ function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
     elseif reason === :power_at_boundary
         @warn "fit_tweedie_gllvm_grouped: the power ran to the boundary of (1, 2) \
                (p̂ = $(p̂), φ̂ = $(φ̂g)); the fit is flagged as not converged."
+    end
+    # #1117: a per-species-power fit that stops at the iteration cap used to say nothing.
+    # Message only; `1e-3` is a trigger for this text, not a fit tolerance, and nothing
+    # below depends on it. Same `@warn` style as the boundary warning above (no `maxlog`).
+    if spec.mode === :species && !spec.fixed && reason === :gradient_not_small &&
+       Optim.iteration_limit_reached(res)
+        nedge = count(q -> min(q - 1.0, 2.0 - q) < 1e-3, p̂)
+        nedge > 0 && @warn "fit_tweedie_gllvm_grouped: stopped at the iteration cap \
+               (iterations = $(iterations)) and $(nedge) of $(p) fitted powers are within 1e-3 of \
+               the edge of (1, 2), where the surface flattens slowly; the fit is flagged as not \
+               converged. Try raising `iterations` (for example `iterations = 2000`)."
     end
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_tweedie_gllvm_grouped")
     if spec.mode === :species && !spec.fixed
