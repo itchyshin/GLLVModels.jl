@@ -22,6 +22,14 @@ fit_studentt_gllvm(Y; K = 1, nu = 4.0, disp_group = :species)
 fit_studentt_gllvm(Y; K = 1, nu = nothing, disp_group = :species)
 ```
 
+Wald intervals are available on both routes for the fixed effects, loadings and
+scales. When degrees of freedom were estimated, `confint(fit, Y; method = :wald)`
+omits `ν` and warns once. A component with `ν > 1e6` is conditioned out of the
+observed-information Hessian, because that direction is flat at the Gaussian
+limit. An interior `ν` stays in the curvature, so the reported standard errors
+are not conditional on it. Profile and bootstrap intervals still require a
+pinned `ν`. The fit itself is unchanged.
+
 The fixed call is useful for checking that both engines evaluate the same
 scale-grouped model. It does not replace evidence for the estimated-ν route.
 When a trait approaches the Gaussian limit, the likelihood can be very flat in

@@ -1,4 +1,9 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-07: fam_student_est_df Wald SEs when ν is estimated. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`.
+`julia --project=. --startup-file=no -e 'include("test/auto/test_studentt_est_df_wald_se.jl"); include("test/test_second_order_studentt_ci.jl")'`:
+88 passed, 0 failed, 1 skipped (`GLLVM_PARITY_TESTS` live cell), exit 0.
+The pin file alone: 51 passed, 0 failed, 1m14.4s. Max relative SE difference versus gllvmTMB `sdreport` on the scorecard student model: 9.860e-6 (largest absolute difference 1.067e-6 on `sigma[4]`, log scale). R logLik pin −1068.9467024692576160 passed the scorecard logLik tolerance. Full `Pkg.test` / `test/runtests.jl`, JET and Aqua were not run. See after-task `2026-12-07-studentt-est-df-wald-se.md`.
+
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
