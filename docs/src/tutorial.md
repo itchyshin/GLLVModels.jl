@@ -96,7 +96,7 @@ prior_fit.prior_metadata.total_objective
 response-specific intercept. For wide matrices, pass `response_names` in row
 order; direct calls default to `trait_1`, …, `trait_p`. The long-format formula
 method uses its sorted species levels. This table route is currently limited to
-Binomial Laplace fits; `fit_gllvm_cov` accepts the same table and explicit
+Binomial Laplace fits and eligible loadings-only binomial AGHQ fits; `fit_gllvm_cov` accepts the same table and explicit
 `coefficient_names` and `response_names` vectors. Prior fits retain the
 unpenalized data `loglik` separately from the
 penalties. `confint` refuses these fits because their penalized curvature is

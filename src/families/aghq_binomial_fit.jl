@@ -15,24 +15,37 @@ means the frozen-node gradient rule, not total re-adapted stationarity.
 `confint(fit,Y)` uses the fitted frozen objective; `predict` returns success
 probabilities and `simulate` returns counts using retained trials. At new sites,
 provide trials and offsets explicitly when training used nonunit/nonzero values.
+`prior_penalty`, when set, is added outside the quadrature: the latent integral
+does not depend on fixed-effect priors, so the outer objective is the AGHQ
+negative log marginal plus that penalty (normalising constant included).
+`loglik` stays the unpenalised marginal at the penalised point. `theta_init`
+is the packed start; `fit_gllvm` passes the penalised Laplace estimate.
+`confint` refuses a fit that carried `prior_penalty`.
 The original seed43 five-node R/Julia comparison remains a known failed gate;
 this API is not a full parity or calibrated-inference claim.
 """
-function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),kwargs...)
+function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
+        prior_penalty=nothing,theta_init=nothing,kwargs...)
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
         throw(ArgumentError("fit_binomial_gllvm: loading_ridge is not supported together with aghq (aghq != false)"))
     end
+    if prior_penalty!==nothing
+        prior_penalty isa Function || throw(ArgumentError(
+            "fit_binomial_gllvm: prior_penalty must be a function of the packed parameter vector"))
+        request===:off && throw(ArgumentError(
+            "fit_binomial_gllvm: prior_penalty belongs on an AGHQ fit; Laplace prior fits use fit_gllvm"))
+    end
     request===:off && return _fit_binomial_gllvm_laplace(Y;K=K,kwargs...)
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))
     base_controls=deepcopy((;kwargs...))
-    p,n=size(Y);k=request===:auto ? 5 : request
+    p,n=size(Y)
     link=get(kwargs,:link,LogitLink())
-    reason=k==1 ? :laplace_rule : K==0 ? :no_latent_block :
-        get(kwargs,:X_lv,nothing)!==nothing ? :predictor_latents :
-        !(link isa Union{LogitLink,ProbitLink,CLogLogLink}) ? :unsupported_link : K>5 ? :unaffordable_dimension :
-        request===:auto && p>=20 ? :auto_trait_cutoff : :eligible
+    k,reason=_binomial_aghq_reason(Y,K,request,link,kwargs)
+    if prior_penalty!==nothing && reason!==:eligible
+        throw(ArgumentError("fit_gllvm prior tables are not supported with this AGHQ request ($reason); omit aghq for the Laplace prior route"))
+    end
     if reason!==:eligible
         base=_fit_binomial_gllvm_laplace(Y;K=K,kwargs...)
         reason===:laplace_rule || @warn "AGHQ request retained Laplace" reason=reason requested=request
@@ -47,8 +60,21 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     base_kwargs=merge((;kwargs...),(N=Int.(problem.data.trials),mask=problem.data.mask,
         offset=get(kwargs,:offset,nothing)===nothing ? nothing : problem.data.offset,
         newton_maxiter=c.mode_maxiter,newton_tol=c.mode_tol))
-    base=_fit_binomial_gllvm_laplace(Int.(problem.data.responses);K=K,base_kwargs...)
-    theta=vcat(base.β,pack_lambda(base.Λ));starts=[theta]
+    theta = if theta_init===nothing
+        base=_fit_binomial_gllvm_laplace(Int.(problem.data.responses);K=K,base_kwargs...)
+        vcat(base.β,pack_lambda(base.Λ))
+    else
+        init=Vector{Float64}(theta_init)
+        length(init)==problem.nparams || throw(DimensionMismatch(
+            "AGHQ theta_init length must be $(problem.nparams)"))
+        all(isfinite,init) || throw(ArgumentError("AGHQ theta_init must be finite"))
+        init
+    end
+    # The penalty is a function of the fixed parameters only, so it is added
+    # after the site integrals. An absent penalty keeps the original objective.
+    objective = prior_penalty===nothing ? problem.objective :
+        (theta,caches)->problem.objective(theta,caches)+prior_penalty(theta)
+    starts=[theta]
     if c.multistart
         alt=copy(theta);alt[p+1:end].=.3
         for t in 1:p
@@ -61,9 +87,12 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         end
         push!(starts,alt)
     end
-    result=merge(aghq_multistart_optimize(starts,problem.adapt,problem.objective;_aghq_outer_controls(c)...),
+    result=merge(aghq_multistart_optimize(starts,problem.adapt,objective;_aghq_outer_controls(c)...),
         (starts=deepcopy(starts),))
     if !result.usable
+        prior_penalty!==nothing && throw(ArgumentError(
+            "fit_binomial_gllvm: AGHQ with fixed-effect priors failed and was not replaced by an unpenalised Laplace fit"))
+        @isdefined(base) || (base=_fit_binomial_gllvm_laplace(Int.(problem.data.responses);K=K,base_kwargs...))
         @warn "AGHQ failed; retained Laplace" requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,:adaptation_failed,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
@@ -73,6 +102,9 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     # Unmoved and unconverged: no AGHQ estimate exists; retain Laplace and record the
     # run's own stop reason (policy and the exact stop reasons: _aghq_unmoved_unconverged).
     if _aghq_unmoved_unconverged(selected)
+        prior_penalty!==nothing && throw(ArgumentError(
+            "fit_binomial_gllvm: AGHQ with fixed-effect priors did not move from its start; omit aghq for the Laplace prior route"))
+        @isdefined(base) || (base=_fit_binomial_gllvm_laplace(Int.(problem.data.responses);K=K,base_kwargs...))
         @warn "AGHQ did not move from its start and did not converge; retained Laplace" requested=request reason=selected.stop_reason
         info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
@@ -94,10 +126,15 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     end
     data=AGHQBinomialData(problem.data.responses,prediction_trials,problem.data.mask,prediction_offset)
     mode_gradient=maximum(d.gradient_max for d in problem.mode_diagnostics(t))
-    info=AGHQFitInfo(request,:aghq,k,k,length(problem.grid.logw),selected.stop_reason,false,Inf,c,base_controls,
+    info=AGHQFitInfo(request,:aghq,k,k,length(problem.grid.logw),selected.stop_reason,
+        prior_penalty!==nothing,Inf,c,base_controls,
         result,deepcopy(selected.adaptation),data,_aghq_data_digest(data),mode_gradient)
     selected.parameter_shift==0 && @warn "AGHQ returned its warm start without parameter movement" reason=selected.stop_reason
-    return BinomialFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
+    # selected.objective includes the fixed-effect penalty. loglik is the
+    # unpenalised AGHQ marginal at that point, matching logLik() on a penalised fit.
+    penalty_at_map = prior_penalty===nothing ? 0.0 : Float64(prior_penalty(t))
+    return BinomialFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,
+        -selected.objective+penalty_at_map,
         selected.converged,selected.passes,nothing,copy(t),:observed,nothing,info)
 end
 _binomial_with_integration(f::BinomialFit,i)=BinomialFit(f.β,f.Λ,f.link,f.loglik,f.converged,
@@ -154,4 +191,79 @@ function _binomial_aghq_refit_kwargs(fit)
     i=fit.integration
     return merge(deepcopy(i.base_controls),(K=size(fit.Λ,2),N=map(x->isfinite(x) ? Int(x) : 0,i.data.trials),
         aghq=i.k,aghq_control=i.controls,mask=copy(i.data.mask),offset=copy(i.data.offset)))
+end
+
+# Negative log density of the fixed-effect rows, including the normalising
+# constant, on the intercept block of an AGHQ parameter vector. Loading-ridge
+# rows stay refused: that penalty is a different outer term.
+function _binomial_aghq_reason(Y, K, request, link, kwargs)
+    p = size(Y, 1)
+    k = request === :auto ? 5 : request
+    reason = k == 1 ? :laplace_rule : K == 0 ? :no_latent_block :
+        get(kwargs, :X_lv, nothing) !== nothing ? :predictor_latents :
+        !(link isa Union{LogitLink,ProbitLink,CLogLogLink}) ? :unsupported_link :
+        K > 5 ? :unaffordable_dimension :
+        request === :auto && p >= 20 ? :auto_trait_cutoff : :eligible
+    return k, reason
+end
+
+function _binomial_aghq_fixed_prior_penalty(priors, response_names, p::Integer)
+    controls = _gllv_prior_table_controls(priors)
+    isfinite(controls.loading_ridge) && throw(ArgumentError(
+        "fit_gllvm: a loading-ridge prior in the prior table is not supported together with AGHQ"))
+    isempty(controls.coefficient_priors) && throw(ArgumentError(
+        "fit_gllvm: AGHQ fixed-effect priors need at least one finite Normal or Student-t row"))
+    names = response_names === nothing ? ["trait_$i" for i in 1:p] : String.(response_names)
+    length(names) == p || throw(ArgumentError(
+        "response_names must contain one name for each response row"))
+    specs = NamedTuple[]
+    seen = Set{Int}()
+    for spec in controls.coefficient_priors
+        targets = if spec.coef == "all"
+            collect(eachindex(names))
+        else
+            matches = findall(i -> spec.coef == names[i] ||
+                spec.coef == string(names[i], "::(Intercept)"), eachindex(names))
+            length(matches) <= 1 || throw(ArgumentError(
+                "fixed-effect prior target `$(spec.coef)` is ambiguous between response intercepts"))
+            isempty(matches) && throw(ArgumentError(
+                "fixed-effect prior target `$(spec.coef)` is absent from response_names; AGHQ fixed-effect priors on this route are intercept-only"))
+            matches
+        end
+        for idx in targets
+            idx in seen && throw(ArgumentError(
+                "prior_table contains duplicate or overlapping fixed-effect target `$(names[idx])`"))
+            push!(seen, idx)
+            push!(specs, merge(spec, (parameter_index=idx, parameter_role=:response_intercept)))
+        end
+    end
+    return function (theta)
+        fixed, loading = _gllv_cov_prior_penalties(theta, p, 0, 1, 0, specs, Inf)
+        return fixed + loading
+    end
+end
+
+function _fit_binomial_gllvm_aghq_priors(Y::AbstractMatrix, priors, response_names, K::Integer, kwargs)
+    p, n = size(Y)
+    request = _aghq_request(kwargs[:aghq])
+    passed_link = get(kwargs, :link, nothing)
+    check_link = passed_link === nothing ? LogitLink() : passed_link
+    _, reason = _binomial_aghq_reason(Y, K, request, check_link, kwargs)
+    reason === :eligible || throw(ArgumentError(
+        "fit_gllvm prior tables are not supported with this AGHQ request ($reason); omit aghq for the Laplace prior route"))
+    penalty = _binomial_aghq_fixed_prior_penalty(priors, response_names, p)
+    X0 = zeros(Float64, p, n, 0)
+    lap = fit_gllvm_cov(Y; family=Binomial(), X=X0, K=K, priors=priors,
+        response_names=response_names, link=passed_link,
+        g_tol=get(kwargs, :g_tol, 1e-5),
+        iterations=get(kwargs, :iterations, 500),
+        newton_maxiter=get(kwargs, :newton_maxiter, 100),
+        newton_tol=get(kwargs, :newton_tol, 1e-9))
+    return fit_binomial_gllvm(Y; K=K, aghq=kwargs[:aghq],
+        aghq_control=get(kwargs, :aghq_control, (;)),
+        link=lap.link,
+        newton_maxiter=get(kwargs, :newton_maxiter, 100),
+        newton_tol=get(kwargs, :newton_tol, 1e-9),
+        prior_penalty=penalty,
+        theta_init=vcat(lap.β, pack_lambda(lap.Λ)))
 end

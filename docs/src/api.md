@@ -194,8 +194,10 @@ It does not fit a model. [`gllvmTMBcontrol`](@ref) carries that table, or the
 existing `priors` table, into [`fit_gllvm`](@ref) and [`gllvm`](@ref). Finite-SD
 rows become that prior table. Gaussian fits remain intercept-only
 (`family = Normal()`, `K = 0`). Binomial Laplace fits accept the same rows,
-including a shared slope on `@formula(y ~ 1 + x)`. `loglik` stays the
-unpenalized likelihood at the penalized point. Ridge rows, Gaussian latent
+including a shared slope on `@formula(y ~ 1 + x)`. An eligible loadings-only
+binomial AGHQ fit accepts the intercept rows; the penalty is added outside
+the quadrature and `loglik` is the unpenalized AGHQ marginal at the same node
+count. Ridge rows, Gaussian latent
 rank, Gaussian covariates, and the rest of `gllvmTMBcontrol` are outside this
 slice. `confint` on a penalized Binomial fit stays refused.
 
