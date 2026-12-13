@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **PR #1673 Documenter repair (2026-12-13).** Ready branch `cursor/parity-1205-miss-vp-gr-7c4a`. Documenter failed on missing `@docs` entries and an unresolved `PhyloLatentKeyword` cross-reference. The API reference now lists those docstrings. `warnonly` stays false. Local `docs/make.jl` exit 0 and reader-surface landing plus rendered checks passed (37 HTML pages). No `src/` change. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-vp-gr.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
   commit `5af3cdf` built the v0.3.0 documentation successfully, but the
   `Documenter deploy` job was skipped after the PR-only `changes` job skipped.

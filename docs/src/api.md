@@ -49,9 +49,15 @@ fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
 phylo_rr
 phylo_latent
+PhyloLatentKeyword
 phylo_indep
 fit_phylo_latent_keyword
 fit_gr_keyword
+GrKeyword
+GLLVModels.gr
+GLLVModels.spde
+GLLVModels.VP
+GLLVModels.SpatialIndepKeyword
 fit_animal_dep_gllvm
 fit_animal_latent_gllvm
 fit_spatial_dep_gllvm
