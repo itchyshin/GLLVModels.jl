@@ -22428,3 +22428,65 @@ Julia shards and failed shard 4 on the heading assertion, followed by a
 diagnostics before the edit. After the edit, the focused changelog test passed
 4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
 its full GitHub checks.
+
+## 2026-12-06 column_coef IID slice (miss_column_coef)
+
+Gaussian IID response-column coefficients: `column_coef` parses the bar and,
+on a `GaussianColumnCoefFit`, returns the `term` / `Estimate` / `Std.Err` /
+`status` table. `fit_gaussian_column_coef` maximises the marginal likelihood.
+`phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are
+refused at fit time. No `API_STABLE` / `API_EXPERIMENTAL` list exists in the
+repo, so the new exports are proposed as experimental in the PR rather than
+classified in code.
+
+Local check, Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+JULIA_NUM_THREADS=4`:
+
+```
+julia --project=. -e 'include("test/auto/test_column_coef_parity.jl"); include("test/auto/test_news_fragments.jl")'
+```
+
+`column_coef R parity (miss_column_coef)`: 138 passed, 0 failed, 0 errored
+(21.5s). `news fragments`: 13 passed, 0 failed. Printed pin:
+`max_abs=6.12776794306491e-8`, `max_rel=7.91449242639651e-7`,
+per-quantity max abs `Sigma=6.13e-8`, `Estimate=2.24e-8`,
+`sigma_eps=2.14e-8`, `Std.Err=2.58e-9`, `logLik=1.49e-12`.
+Comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Oracle: gllvmTMB 0.9.1
+git `1763c294b874ef2eb55dac73383d157d5200b7f5`, R 4.3.3, TMB 1.9.10.
+Full `Pkg.test()` / `test/runtests.jl` and Documenter were not run.
+JLL / Aqua / JET not run. No API-stability test file exists.
+
+## 2026-12-13 column_coef Documenter repair (miss_column_coef)
+
+Documenter on PR #1667 (`0f8d55598`, run 47939793224) stopped before rendering
+with `[:docs_block, :missing_docs, :cross_references]`. `extract_Sigma` was
+listed in both `docs/src/api.md` and `docs/src/postfit-extractors.md`.
+`ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit` had
+docstrings and were absent from every `@docs` block, so
+`[`GaussianColumnCoefFit`](@ref)` in `column_coef` could not resolve.
+
+The API `@docs` block now names those three types and no longer repeats
+`extract_Sigma`. Strictness (`warnonly = false`) is unchanged.
+`.github/` was not edited.
+
+Local, Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+GLLVM_DOCS_DEPLOY=false`:
+
+```
+julia --project=docs docs/make.jl
+```
+
+Exit 0. No `┌ Error` and no `LoadError`. Documenter printed one warning that
+it could not auto-detect the build environment (no `GITHUB_TOKEN` in this
+shell); CI supplies that token.
+
+```
+python3 tools/check_reader_surface.py --landing-contract
+python3 tools/check_reader_surface.py --rendered docs/build/1
+```
+
+`LANDING_CONTRACT_PASS` and `READER_SURFACE_PASS source_files=23`.
+`READER_SURFACE_PASS rendered_pages=37`. Rendered anchors present:
+`GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
+`GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
+JET, Allocs, and Aqua were not re-run.
