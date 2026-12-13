@@ -22451,3 +22451,38 @@ Comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Oracle: gllvmTMB 0.9.1
 git `1763c294b874ef2eb55dac73383d157d5200b7f5`, R 4.3.3, TMB 1.9.10.
 Full `Pkg.test()` / `test/runtests.jl` and Documenter were not run.
 JLL / Aqua / JET not run. No API-stability test file exists.
+
+## 2026-12-13 column_coef Documenter repair (miss_column_coef)
+
+Documenter on PR #1667 (`0f8d55598`, run 47939793224) stopped before rendering
+with `[:docs_block, :missing_docs, :cross_references]`. `extract_Sigma` was
+listed in both `docs/src/api.md` and `docs/src/postfit-extractors.md`.
+`ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit` had
+docstrings and were absent from every `@docs` block, so
+`[`GaussianColumnCoefFit`](@ref)` in `column_coef` could not resolve.
+
+The API `@docs` block now names those three types and no longer repeats
+`extract_Sigma`. Strictness (`warnonly = false`) is unchanged.
+`.github/` was not edited.
+
+Local, Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+GLLVM_DOCS_DEPLOY=false`:
+
+```
+julia --project=docs docs/make.jl
+```
+
+Exit 0. No `┌ Error` and no `LoadError`. Documenter printed one warning that
+it could not auto-detect the build environment (no `GITHUB_TOKEN` in this
+shell); CI supplies that token.
+
+```
+python3 tools/check_reader_surface.py --landing-contract
+python3 tools/check_reader_surface.py --rendered docs/build/1
+```
+
+`LANDING_CONTRACT_PASS` and `READER_SURFACE_PASS source_files=23`.
+`READER_SURFACE_PASS rendered_pages=37`. Rendered anchors present:
+`GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
+`GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
+JET, Allocs, and Aqua were not re-run.
