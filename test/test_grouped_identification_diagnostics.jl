@@ -39,6 +39,8 @@ end
     @test length(fitu.parameters) == length(fitnu.parameters)
     @test fitu.converged
     @test fitu.hessian_positive_definite == fitnu.hessian_positive_definite
+    @test fitu.hessian_positive_definite && fitu.hessian_min_eigenvalue > 0
+    @test fitnu.hessian_positive_definite && fitnu.hessian_min_eigenvalue > 0
     @test isapprox(fitu.loglik, fitnu.loglik; atol=1e-6)
     # helper: only latent+unique, binomial, all-ones trials
     lu = [GroupingTerm(:unit; mode=:latent, rank=1, unique=true)]
