@@ -289,6 +289,8 @@ predict_spatial
 
 ```@docs
 relatedness_cov
+pedigree_to_A
+pedigree_to_Ainv_sparse
 fit_phylo_gaussian
 fit_phylo_glm
 fit_coevolution_gaussian
