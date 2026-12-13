@@ -148,6 +148,22 @@ def main():
             (s / "julia-results.json").write_text(json.dumps(jr))
             ok, msg = refuses(root, s, f"{name} (")
             expect(f"refuse_matched_{key}_outside_bar", ok, msg)
+        # non-finite values must refuse, wherever they sit in the vector (Python max() drops a non-leading NaN)
+        for key in ("H2", "Psi", "V_eta"):
+            for pos in (0, 1, 2):
+                s = state_copy(root, commit, tmp, f"nanj{key}{pos}")
+                jr = json.loads((s / "julia-results.json").read_text()); jr["matched"][key][pos] = float("nan")
+                (s / "julia-results.json").write_text(json.dumps(jr))
+                ok, msg = refuses(root, s, "non-finite"); expect(f"refuse_julia_nan_{key}_{pos}", ok, msg)
+        s = state_copy(root, commit, tmp, "naninf")
+        jr = json.loads((s / "julia-results.json").read_text()); jr["matched"]["logLik"] = float("inf")
+        (s / "julia-results.json").write_text(json.dumps(jr))
+        ok, msg = refuses(root, s, "non-finite"); expect("refuse_julia_inf_logLik", ok, msg)
+        s = state_copy(root, commit, tmp, "nanr")
+        rows = (s / "R_signal_A.csv").read_text().splitlines()
+        cells = rows[2].split(","); cells[rows[0].split(",").index("H2")] = "NaN"; rows[2] = ",".join(cells)
+        (s / "R_signal_A.csv").write_text("\n".join(rows) + "\n")
+        ok, msg = refuses(root, s, "non-finite"); expect("refuse_r_nan_H2", ok, msg)
         s = state_copy(root, commit, tmp, "inside")  # 5e-7 is inside the 1e-6 bar: still verifies
         jr = json.loads((s / "julia-results.json").read_text()); jr["matched"]["logLik"] += 5e-7
         (s / "julia-results.json").write_text(json.dumps(jr))

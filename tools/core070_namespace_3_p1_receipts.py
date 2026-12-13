@@ -39,6 +39,7 @@ nonzero on any difference.
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -114,6 +115,8 @@ def git(root, *args):
 def max_abs(r, j):
     if len(r) != len(j) or not r:
         raise Refuse("length mismatch between R and Julia values")
+    if not all(math.isfinite(x) for x in (*r, *j)):
+        raise Refuse("non-finite value (NaN or Inf) in the R or Julia values")
     return max(abs(a - b) for a, b in zip(r, j))
 
 
@@ -164,14 +167,14 @@ def verify_run(root, state):
     rsig = {k: [float(r[head.index(col)]) for r in rows] for k, col in SIGNAL_KEYS}
     r_ll = float(summ["logLik"])
     m = jr["matched"]
-    diffs = {"logLik": abs(r_ll - m["logLik"])}
+    diffs = {"logLik": max_abs([r_ll], [m["logLik"]])}
     for k, _ in SIGNAL_KEYS:
         diffs[k] = max_abs(rsig[k], m[k])
     bad = [k for k, d in diffs.items() if not d <= BARS["matched_point"][k]]
     if bad:
         raise Refuse("matched point outside its bar for " + ", ".join(f"{k} ({diffs[k]:.3g})" for k in bad))
     ind = jr["independent"]
-    ind_diffs = {"logLik": abs(r_ll - ind["logLik"]), "H2": max_abs(rsig["H2"], ind["H2"])}
+    ind_diffs = {"logLik": max_abs([r_ll], [ind["logLik"]]), "H2": max_abs(rsig["H2"], ind["H2"])}
     return {"c": c, "summ": summ, "sess": sess, "run": run, "jr": jr, "rsig": rsig, "r_ll": r_ll,
             "diffs": diffs, "ind_diffs": ind_diffs, "state": state}
 
