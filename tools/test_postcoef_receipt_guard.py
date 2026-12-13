@@ -25,10 +25,11 @@ def g_synthetic_is_labelled(rec):
 
 def g_julia_citation_resolves(rec, line_at):
     """'src/postfit.jl:N at the measured commit SHA' must name the StatsAPI.coef(fit::GllvmFit) line at that commit."""
-    m = re.search(r"src/postfit\.jl:(\d+) at the measured commit ([0-9a-f]{7,40})", rec["julia_surface"])
-    if not m:
+    cites = re.findall(r"src/postfit\.jl:(\d+)\s+at\s+(?:the\s+)?(?:measured\s+)?commit\s+`?([0-9a-fA-F]{7,40})\b",
+                       rec["julia_surface"])
+    if not cites:
         return False
-    return line_at(m.group(2), int(m.group(1))).startswith("StatsAPI.coef(fit::GllvmFit)")
+    return all(line_at(sha.lower(), int(n)).lstrip().startswith("StatsAPI.coef(fit::GllvmFit)") for n, sha in cites)
 
 def g_comparison_cannot_bind(rec):
     c = next(x for x in rec["comparison"]["cases"] if x["case_id"] == CID)
@@ -46,7 +47,8 @@ def g_scoreboard_unbound(scoreboard_text):
 
 def g_packet_not_overclaiming(packet_text, rec):
     """The decision packet may not say retained evidence tests real no-X behaviour while the only committed receipt is synthetic."""
-    over = "retained evidence now tests real no-x behavior" in packet_text.lower()
+    norm = re.sub(r"[\s*_`>-]+", " ", packet_text.lower())   # case, line wraps, hyphens, markdown emphasis
+    over = re.search(r"retained evidence now tests? real no x behaviou?r", norm) is not None
     return not (over and "synthetic" in rec["r_call"].lower())
 
 def run(root, repo):
@@ -79,7 +81,7 @@ def run(root, repo):
         "N1 unlabelled synthetic note is caught by G2":
             not g_synthetic_is_labelled(mut(lambda r: r.update(numeric_note="Integer equality ..."))),
         "N2 wrong line number (633 -> 640) caught by G3":
-            not g_julia_citation_resolves(mut(lambda r: r.update(julia_surface=r["julia_surface"].replace(":652", ":640").replace(":633", ":640"))), line_at),
+            not g_julia_citation_resolves(mut(lambda r: r.update(julia_surface=r["julia_surface"].replace(re.search(r":\d+ at the measured", r["julia_surface"]).group(0), ":640 at the measured"))), line_at),
         "N3 0 = 0 marked discriminating caught by G4":
             not g_comparison_cannot_bind(mut(lambda r: r["comparison"]["cases"][0].update(discriminating=True))),
         "N4 tolerance 0.4 caught by G5":
@@ -88,6 +90,15 @@ def run(root, repo):
             not g_scoreboard_unbound(sb.replace("| NON-DISCRIMINATING | not bound", "| EVIDENCED | docs/x")),
         "N6 overclaiming packet caught by G7":
             not g_packet_not_overclaiming("Retained evidence now tests real no-X behavior", rec) or "synthetic" not in rec["r_call"].lower(),
+        "N7 reworded/wrapped/emphasised overclaim caught by G7":
+            all(not g_packet_not_overclaiming(t, rec) for t in (
+                "Retained evidence now tests\nreal no-X behavior", "**Retained evidence** now tests *real* no X behaviour",
+                "RETAINED  EVIDENCE NOW TESTS REAL NO-X BEHAVIOR")) or "synthetic" not in rec["r_call"].lower(),
+        "N8 valid citation variants accepted, malformed one still rejected by G3":
+            all(g_julia_citation_resolves(mut(lambda r: r.update(julia_surface=v)), lambda sha, n: "StatsAPI.coef(fit::GllvmFit)")
+                for v in ("x src/postfit.jl:5 at commit abcdef1", "x src/postfit.jl:5 at the measured commit ABCDEF1234",
+                          "x src/postfit.jl:5 at the measured commit abcdef1 and src/postfit.jl:9 at commit 0123456"))
+            and not g_julia_citation_resolves(mut(lambda r: r.update(julia_surface="x src/postfit.jl:5")), lambda sha, n: "StatsAPI.coef(fit::GllvmFit)"),
     }
     return checks, neg
 
