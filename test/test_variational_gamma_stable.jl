@@ -123,3 +123,29 @@ end
         @test isapprox(GM._va_site_gamma_elbo([0.0, 0.0], [y], Λ, Λ .^ 2, [m], a), ref; rtol = 1e-13)
     end
 end
+
+# y / mu is a subnormal (or underflows to 0) Float64: the helper formed `log(y / mu)` from the rounded ratio, which keeps
+# only a few significant bits there, so the value was finite but off by a times the relative error of the ratio
+# (0.4 to 500 log units at shape 1e3; the "is it finite" guard in the sites accepts it). Where y / mu underflows to 0 the
+# helper returned -Inf and the sites fell back to the original expression. The fix takes the log on the log scale,
+# `log(y) - log(mu)`, for y / mu below 1e-300. Literals are the 1024-bit BigFloat closed form at the Float64 inputs;
+# the site cells use psi = [0, 0], Lambda = 1 (mu_eta = beta, sigma2 = 1, KL = 0; delta-Gamma adds log(1/2)).
+@testset "gamma density and variational sites are accurate when y / mu is subnormal or underflows" begin
+    # (shape, mu, y, BigFloat log-density); y / mu is 9e-324, 3e-24/1e300, 7e-24/1e300, 1e-21/1e300, then 0
+    for (a, μ, y, ref) in ((1e3, 1e13, 1e-310, -742018.6488024757), (1e3, 1e300, 3e-24, -743882.2595556865),
+                           (1e3, 1e300, 7e-24, -743035.8089931597), (1e3, 1e300, 1e-21, -738078.9257083628),
+                           (1e6, 1e300, 3e-24, -7.43938897689156e8), (1e3, 1e300, 1e-30, -758781.4682794723),
+                           (1e6, 1e300, 1e-300, -1.3805503590320828e9), (1e3, 1e308, 5e-324, -1.451889305635853e6))
+        @test isapprox(GM._gamma_logpdf(a, μ, y), ref; rtol = 1e-12)
+    end
+    Λ = reshape([1.0], 1, 1)
+    # (shape, y, beta, BigFloat Gamma ELBO, BigFloat delta-Gamma ELBO)
+    for (a, y, β, rg, rd) in ((1e3, 1e-310, 29.0, -741085.0425935531, -741085.7357407336),
+                              (1e3, 5e-324, 0.4, -743093.096993687, -743093.7901408675),
+                              (1e6, 5e-324, 0.4, -7.438393214924927e8, -7.438393221856399e8),
+                              (1e6, 3e-310, 30.0, -7.417020478479029e8, -7.417020485410501e8),
+                              (1e3, 1e-310, -5.0, -707085.0425935531, -707085.7357407336))
+        @test isapprox(GM._va_site_gamma_elbo([0.0, 0.0], [y], Λ, Λ .^ 2, [β], a), rg; rtol = 1e-12)
+        @test isapprox(GM._va_site_dgamma_elbo([0.0, 0.0], [y], Λ, Λ .^ 2, [0.0], [β], a), rd; rtol = 1e-12)
+    end
+end
