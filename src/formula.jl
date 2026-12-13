@@ -90,6 +90,13 @@ function _formula_covariate_columns(rhs, cols::NamedTuple; long_route::Union{Not
     return cols
 end
 
+# Function terms on the RHS, including those inside an interaction (`scale(x1) & x2`).
+_formula_function_terms(term::FunctionTerm) = FunctionTerm[term]
+_formula_function_terms(term::InteractionTerm) = _formula_function_terms(term.terms)
+_formula_function_terms(terms::Union{Tuple, AbstractVector}) =
+    FunctionTerm[f for t in terms for f in _formula_function_terms(t)]
+_formula_function_terms(term) = FunctionTerm[]
+
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
 function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbol, Any}())
     cols = Tables.columntable(data)
@@ -113,7 +120,7 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
     f_cov = FormulaTerm(ConstantTerm(0), rhs_term)
     # A function term whose function cannot take the column (e.g. `scale(x)`, which StatsModels
     # does not define for a scalar) stopped with a raw `MethodError` (#1190).
-    fterms = [t for t in non_const if t isa FunctionTerm]
+    fterms = _formula_function_terms(non_const)
     local applied, mm
     try
         sch = StatsModels.schema(f_cov, cols, contrasts)
