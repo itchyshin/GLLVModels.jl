@@ -46,6 +46,7 @@ include("miss_control.jl")              # miss_control / impute_model: gllvmTMB 
 include("missing_predictor_fiml.jl")     # fit_gaussian_mi_fiml: closed-form FIML for a missing site-level predictor (mi() axis)
 include("missing_predictor_phylo.jl")    # fit_gaussian_mi_phylo: phylo missing-predictor FIML (mi() axis, Phase 3)
 include("structured_cov.jl")             # spatial_cov, relatedness_cov builders
+include("pedigree.jl")                   # pedigree_to_A / pedigree_to_Ainv_sparse (gllvmTMB twins)
 include("cross_kernel.jl")               # make_cross_kernel: cross-lineage coevolution kernel K* (PGLLVM two-lineage, C0)
 include("extract_gamma.jl")              # extract_Gamma: cross-lineage coevolution estimand Γ = Λ_phy Λ_phyᵀ block
 include("coevolution_kronecker.jl")      # fit_coevolution_gaussian: faithful matrix-normal coevolution (Kronecker), recovers Γ
@@ -225,6 +226,7 @@ include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockd
 include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussianFit (separate door; no formula.jl hook)
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
+include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
 
@@ -254,7 +256,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
        fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi,
        miss_control, impute_model,
-       spatial_cov, relatedness_cov,
+       spatial_cov, relatedness_cov, pedigree_to_A, pedigree_to_Ainv_sparse,
        spde_fem, spde_precision, spde_projector, matern_correlation,
        spde_mesh_grid, spde_mesh_delaunay,
        spde_gaussian_marginal_loglik, fit_spde_gaussian, SPDEGaussianFit,
@@ -406,6 +408,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        getLV, getLoadings, rotation, ordination, ordiplot, ordination_uncertainty,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
+       column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
+       ColumnCoefTerm, ColumnCoefTable, GaussianColumnCoefFit, fit_gaussian_column_coef,
        gllvm_anova, GllvmAnovaTable,
        cv_gllvm, CVResult,
        StatsAPI, coef, vcov, nobs, dof, loglikelihood, stderror, coeftable,

@@ -207,6 +207,15 @@ predict
 residuals
 fitted
 coef_table
+column_coef
+phylo_coef
+animal_coef
+kernel_coef
+spatial_coef
+ColumnCoefTerm
+ColumnCoefTable
+GaussianColumnCoefFit
+fit_gaussian_column_coef
 loglikelihood
 aic
 bic
@@ -293,6 +302,8 @@ predict_spatial
 
 ```@docs
 relatedness_cov
+pedigree_to_A
+pedigree_to_Ainv_sparse
 fit_phylo_gaussian
 fit_phylo_glm
 fit_coevolution_gaussian
