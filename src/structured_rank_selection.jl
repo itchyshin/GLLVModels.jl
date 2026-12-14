@@ -112,9 +112,14 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X)
         end
         first_source += _source_nparams(source, p)
     end
-    typical = median(max_loading)
-    spread = median(abs.(max_loading .- typical))
-    relative = max_loading ./ max(typical, spread, eps(Float64))
+    positive = filter(>(0), max_loading)
+    relative = if isempty(positive)
+        zeros(p)
+    else
+        typical = median(positive)
+        spread = median(abs.(positive .- typical))
+        max_loading ./ max(typical, spread)
+    end
     runaway = findall(>=(25), relative)
     isempty(runaway) || return "Bernoulli loading ratio reached 25 for trait rows " * join(runaway, ", ")
     projected = [s.projection * s.covariance * s.projection' for s in sources]
@@ -122,7 +127,8 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X)
     inflated = findall(>=(8^2), vec(maximum(link_variance; dims=1)))
     isempty(inflated) || return "Bernoulli latent link-scale SD reached 8 for trait rows " * join(inflated, ", ")
     prevalence = vec(mean(Y; dims=2))
-    extreme = findall(x -> x <= 0.1 || x >= 0.9, prevalence)
+    prevalence_limit = 0.9
+    extreme = findall(x -> x <= 1 - prevalence_limit || x >= prevalence_limit, prevalence)
     isempty(extreme) && return nothing
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))

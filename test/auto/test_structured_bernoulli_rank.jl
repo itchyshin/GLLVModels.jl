@@ -34,4 +34,15 @@ using GLLVModels, LinearAlgebra, Test
                 trait_covariances=GLLVModels._source_trait_covariances(sources, p, covparams))
         @test occursin(expected, GLLVModels._bernoulli_rank_diagnostic(fit, Y, sources, nothing))
     end
+
+    rare = [1 1 1 1 1 1 1 1 1 0; 0 1 0 1 0 1 0 1 0 1; 1 0 1 0 1 0 1 0 1 0]
+    units = 1:size(rare, 2)
+    unit_kernel = Matrix{Float64}(I, length(units), length(units))
+    rare_sources = [SourceCovariance(unit_kernel; groups=units, name=:tip, rank=1, unique=true)]
+    beta = [log(200.0), 0.0, 0.0]
+    covparams = vcat([0.2, 0.2, 0.3], fill(log(0.3), p))
+    saturated = (; converged=true, beta, parameters=vcat(beta, covparams),
+                  trait_covariances=GLLVModels._source_trait_covariances(rare_sources, p, covparams))
+    @test occursin("saturation diagnostic",
+                   GLLVModels._bernoulli_rank_diagnostic(saturated, rare, rare_sources, nothing))
 end
