@@ -202,7 +202,9 @@ kernels and any supplied design are treated as fixed. Fold labels must exclude
 the grid winner. When no optimizer is specified, a nonconverged training fit
 gets one BFGS retry on the same training data and convergence tolerance.
 Lognormal CV uses a backtracking line search for the initial fold fits.
-The full-data refit uses the same optimizer as an information-criterion fit.
+The full-data refit first uses the information-criterion optimizer and
+retries with backtracking after nonconvergence or a line-search assertion.
+An explicitly supplied optimizer is used for both steps.
 Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for binomial successes in `Y`. NB2
@@ -302,7 +304,16 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
         optimizer
     end
     function refit(candidate)
-        fit = fit_candidate(model_data, candidate, X, optimizer)
+        retry = criterion === :blocked_cv && lognormal && optimizer === nothing
+        fit = try
+            fit_candidate(model_data, candidate, X, optimizer)
+        catch err
+            retry && err isa AssertionError || rethrow()
+            nothing
+        end
+        if retry && (fit === nothing || !fit.converged)
+            fit = fit_candidate(model_data, candidate, X, cv_optimizer)
+        end
         return lognormal ? LognormalSourcesFit(fit, sum(model_data)) : fit
     end
     check_fit = lognormal ? _lognormal_rank_diagnostic : Returns(nothing)
