@@ -28,8 +28,12 @@
 # relative to Λ_W[t,:]² (overstating ℓ by up to hundreds of nats; GATE 1b in
 # test/test_twolevel.jl). AD-clean (verified against a central FD gradient).
 #
-# μ_t (per-trait grand mean) is profiled out analytically as the GLS mean; for
-# the recovery test the data are centred so μ = 0.
+# μ_t (per-trait grand mean) is profiled out analytically as the GLS mean
+#   μ̂(θ) = (Σ_i n_i M_i⁻¹)⁻¹ Σ_i n_i M_i⁻¹ m_i,   M_i = Σ_W + n_i Σ_B,
+# (`profile_mean = true`). With equal group sizes μ̂ is the plain mean of all
+# observations for every θ, so centring y once is the same thing; with unequal
+# group sizes it is not (the plain mean over-weights large groups), and μ̂ moves
+# with θ. For the recovery test the data are centred so μ = 0.
 
 # Build Σ = Λ Λᵀ + diag(σ²_diag) DENSELY (for Σ_W, Σ_B and the Σ_W + n_i Σ_B sum;
 # a direct dense p×p chol is simplest, stays accurate when a diagonal entry is
@@ -45,12 +49,14 @@ function _dense_sigma(Λ::AbstractMatrix, σ²_diag::AbstractVector)
 end
 
 # ---------------------------------------------------------------------------
-# Two-level marginal log-likelihood (centred y; μ profiled to 0 by centring).
-# `ind_idx` is a vector of column-index vectors, one per individual.
+# Two-level marginal log-likelihood. `ind_idx` is a vector of column-index
+# vectors, one per individual. `profile_mean = false` (default) takes y as
+# already centred (μ = 0); `profile_mean = true` evaluates at the GLS mean
+# μ̂(θ) of the header, i.e. the likelihood maximised over the per-trait mean.
 # ---------------------------------------------------------------------------
 function _twolevel_loglik(y::AbstractMatrix, ind_idx::Vector{Vector{Int}},
         Λ_B::AbstractMatrix, σ²_B::AbstractVector,
-        Λ_W::AbstractMatrix, σ²_W::AbstractVector)
+        Λ_W::AbstractMatrix, σ²_W::AbstractVector; profile_mean::Bool = false)
     p, ntot = size(y)
     T = promote_type(eltype(y), eltype(Λ_B), eltype(σ²_B), eltype(Λ_W), eltype(σ²_W))
 
@@ -70,6 +76,42 @@ function _twolevel_loglik(y::AbstractMatrix, ind_idx::Vector{Vector{Int}},
     # Σ_W + n_i Σ_B, which we factor per distinct n_i. Cache by group size.
     ΣB = _dense_sigma(Λ_B, σ²_B)
     mean_cache = Dict{Int, Any}()        # n_i -> (cholesky(Σ_W + n_i Σ_B), logdet)
+    function mean_factor(ni::Int)
+        return get!(mean_cache, ni) do
+            M = ΣW .+ ni .* ΣB
+            cM = cholesky(Symmetric((M + M') ./ 2); check = false)
+            (cM, issuccess(cM) ? logdet(cM) : zero(T))
+        end
+    end
+
+    # GLS mean μ̂ = (Σ_i n_i M_i⁻¹)⁻¹ Σ_i n_i M_i⁻¹ m_i. M_i depends on i only
+    # through n_i, so the sums are accumulated per distinct group size: one
+    # p×p solve per size, not per individual. The centred residuals Y_ic do
+    # not involve μ, so only the mean part of the quadratic form sees μ̂.
+    μ = zeros(T, p)
+    if profile_mean
+        size_sum = Dict{Int, Vector{eltype(y)}}()   # n -> Σ_{i: n_i = n} m_i
+        size_count = Dict{Int, Int}()
+        for idx in ind_idx
+            ni = length(idx)
+            mi = vec(sum(@view(y[:, idx]), dims = 2)) ./ ni
+            acc = get!(() -> zeros(eltype(y), p), size_sum, ni)
+            acc .+= mi
+            size_count[ni] = get(size_count, ni, 0) + 1
+        end
+        A = zeros(T, p, p)
+        rhs = zeros(T, p)
+        Ip = Matrix{T}(I, p, p)
+        for (ni, msum) in size_sum
+            cM, _ = mean_factor(ni)
+            issuccess(cM) || return convert(T, -Inf)
+            A .+= (size_count[ni] * ni) .* (cM \ Ip)
+            rhs .+= ni .* (cM \ msum)
+        end
+        cA = cholesky(Symmetric((A + A') ./ 2); check = false)
+        issuccess(cA) || return convert(T, -Inf)
+        μ = cA \ rhs
+    end
 
     twopi = convert(T, 2π)
     ll = zero(T)
@@ -78,18 +120,15 @@ function _twolevel_loglik(y::AbstractMatrix, ind_idx::Vector{Vector{Int}},
         Yi = Matrix{T}(@view y[:, idx])             # p × n_i
         mi = vec(sum(Yi, dims = 2)) ./ ni           # per-trait mean over obs
         Yic = Yi .- reshape(mi, p, 1)               # centred residuals
+        di = mi .- μ                                # group mean about μ̂ (μ = 0 unless profiled)
 
         # Centred part: tr(Y_ic' Σ_W⁻¹ Y_ic) = ‖L⁻¹ Y_ic‖², Σ_W = L Lᵀ
         quad_centered = sum(abs2, cW.L \ Yic)
 
-        # Mean part: n_i · m_i' (Σ_W + n_i Σ_B)⁻¹ m_i
-        cMean, logdetMean = get!(mean_cache, ni) do
-            M = ΣW .+ ni .* ΣB
-            cM = cholesky(Symmetric((M + M') ./ 2); check = false)
-            (cM, issuccess(cM) ? logdet(cM) : zero(T))
-        end
+        # Mean part: n_i · (m_i − μ)' (Σ_W + n_i Σ_B)⁻¹ (m_i − μ)
+        cMean, logdetMean = mean_factor(ni)
         issuccess(cMean) || return convert(T, -Inf)
-        quad_mean = ni * dot(mi, cMean \ mi)
+        quad_mean = ni * dot(di, cMean \ di)
 
         # Both quadratic forms are ≥ 0 for PD Σ_W / Σ_W + n_i Σ_B. A negative
         # value would mean a solve lost all precision, and the formula would
@@ -182,9 +221,12 @@ end
 Fit the Gaussian two-level reduced-rank GLLVM (behavioural-syndromes
 decomposition). `y` is `p × n_obs` (observation-major columns); `individual` a
 length-`n_obs` grouping vector. `K_B` / `K_W` are the between- / within-individual
-reduced-rank dimensions. By default the per-trait grand mean is removed
-(`center=true`) so μ is profiled out; pass `center=false` if `y` is already
-centred. Optimises `[θ_rr_B; logσ²_B; θ_rr_W; logσ²_W]` on the per-individual
+reduced-rank dimensions. By default (`center=true`) the per-trait mean μ is
+profiled out, so the fit is the joint maximum likelihood fit over μ and the
+covariance parameters: μ is the generalised least squares mean, which is the
+plain mean of all observations when every individual has the same number of
+observations and differs from it otherwise. Pass `center=false` if `y` is
+already centred (μ is then held at 0). Optimises `[θ_rr_B; logσ²_B; θ_rr_W; logσ²_W]` on the per-individual
 rotation-trick marginal (direct ForwardDiff; guarded BackTracking line search).
 
 Recovers `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; pass
@@ -226,7 +268,8 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
     nll = θ -> begin
         v = try
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
-            -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W)
+            -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
+                              profile_mean = center)
         catch
             return 1e12
         end
@@ -417,7 +460,8 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
     θ̂ = _twolevel_theta_at_mle(fit)
     nll = θ -> begin
         Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
-        -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W)
+        -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
+                          profile_mean = center)
     end
     H = try
         ForwardDiff.hessian(nll, θ̂)
