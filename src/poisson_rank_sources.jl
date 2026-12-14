@@ -31,7 +31,7 @@ loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 
-const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
+const _LaplaceRankFamily = Union{Poisson,TruncatedPoisson,Binomial,NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
 const _DispersedRankFamily = Union{NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
 
 _rank_initial_dispersion(family::NegativeBinomial) = family.r
@@ -39,11 +39,28 @@ _rank_initial_dispersion(::NB1) = 1.0
 _rank_initial_dispersion(family::Union{Gamma,Beta}) = Float64(family.α)
 _rank_initial_dispersion(family::BetaBinom) = family.φ
 
-_rank_family_link(::Poisson) = LogLink()
+_rank_family_link(::Union{Poisson,TruncatedPoisson}) = LogLink()
 _rank_family_link(::Binomial) = LogitLink()
 
 function _rank_conditional_terms(::Poisson, y, trials, mean)
     return (; score=y - mean, weight=mean, dweight=mean)
+end
+
+function _truncpois_weight_slope(rate, excess, weight)
+    if rate < 1e-3
+        rate2 = rate^2
+        return rate / 2 + rate2 * (1/3 - rate2/45)
+    end
+    m = 1 + excess
+    zero_term = m * exp(-rate)
+    return weight * (1 - 2 * zero_term) + rate * (m * zero_term)
+end
+
+function _rank_conditional_terms(::TruncatedPoisson, y, trials, rate)
+    moments = _truncpois_excess_variance.(rate)
+    excess, weight = first.(moments), last.(moments)
+    return (; score=(y .- 1) .- excess, weight,
+             dweight=_truncpois_weight_slope.(rate, excess, weight))
 end
 
 function _rank_conditional_terms(::Binomial, y, trials, mean)
@@ -434,6 +451,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
 end
 
 _rank_start_response(::Union{Poisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
+_rank_start_response(::TruncatedPoisson, Y, N) = log.(Y .- 0.5)
 _rank_start_response(::Union{Binomial,BetaBinom}, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
 _rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
 function _rank_start_response(::Beta, Y, N)
@@ -461,6 +479,15 @@ function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N)
     all(y -> y <= min(maxintfloat(Float64), typemax(Int)), Y) ||
         throw(ArgumentError("count rank fitting requires counts exactly representable as Float64"))
     all(any(Y .> 0; dims=2)) || throw(ArgumentError("every trait must have positive total count"))
+    return ones(length(Y))
+end
+
+function _laplace_rank_trials(::TruncatedPoisson, Y, N)
+    N === nothing || throw(ArgumentError("truncated Poisson rank fitting does not use trial counts"))
+    all(y -> 1 <= y <= min(maxintfloat(Float64), typemax(Int)) && isinteger(y), Y) ||
+        throw(ArgumentError("truncated Poisson rank fitting requires exactly representable positive integer counts"))
+    all(any(Y .> 1; dims=2)) ||
+        throw(ArgumentError("truncated Poisson rank fitting requires a count above one in every trait"))
     return ones(length(Y))
 end
 
@@ -584,7 +611,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1} ?
+        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson} ?
             Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)

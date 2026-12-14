@@ -235,7 +235,7 @@ recomputed at the training fit with their own conditional latent modes.
 The resulting held-block log density is approximate. All required folds
 must succeed before choosing ranks. The default Poisson training fit
 can retry with a derivative-based line search and a perturbed start.
-Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
+Information criteria use the log link for `Poisson()`, `TruncatedPoisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for binomial successes in `Y`. NB2
 uses `r` as an initial size and estimates a size for each trait. Gamma requires
@@ -243,6 +243,9 @@ positive responses and uses `α` to initialize the per-trait shapes. The Gamma
 scale `θ` does not enter the fit. Beta requires interior proportions away
 from the endpoint clamps and uses `α` to initialize the per-trait precisions.
 The second Beta marker parameter `β` does not enter the fit.
+`TruncatedPoisson()` requires positive integer counts and at least one
+count above one per trait. Its log link applies to the untruncated rate
+and its likelihood conditions on positive counts, with no free dispersion.
 `NB1()` uses the log link and estimates one dispersion `φ` per trait,
 with response variance `μ * (1 + φ)`. Its dispersion estimates start at 1
 and are available as `nb1_dispersion`. Scores with a dispersion at or below
@@ -310,7 +313,7 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
         _laplace_rank_trials(family, Y, N)
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer,
-                                      allow_roundoff_psd=criterion === :blocked_cv)
+                                      allow_roundoff_psd=criterion === :blocked_cv || family isa TruncatedPoisson)
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
             fit_poisson_training(data, candidate, train_design) =
@@ -337,7 +340,7 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, truncated Poisson, multi-trial binomial, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
