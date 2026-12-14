@@ -36,6 +36,7 @@ include("profile.jl")                    # σ_eps profile-out (used by fit)
 include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficients
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
 include("fit.jl")
+include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
@@ -431,6 +432,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace,
        phylo_rr, phylo_latent, phylo_indep,
        fit_phylo_latent_keyword, fit_gr_keyword,
-       PhyloLatentKeyword, GrKeyword
+       PhyloLatentKeyword, GrKeyword,
+       ridge_path, GllvmRidgePath
 
 end # module GLLVModels
