@@ -297,6 +297,11 @@ NB2 `:blocked_cv` requires explicit `site_groups`. Keep repeated measurements
 of a group in the same fold. The joint held score uses the observed-curvature
 Laplace likelihood and the trait sizes estimated in that fold. A size at or
 below `1e-6` or at or above `10000` makes the fit ineligible for prediction.
+Gamma log `:blocked_cv` uses complete positive responses and explicit
+`site_groups`, with each group assigned to one fold and at least two training
+groups. The joint held score uses the per-trait shapes from that training fit
+and the observed-curvature Laplace likelihood. The shape diagnostic also
+applies to the full-data refit.
 Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
 trial matrix `N` and `site_groups`. All cells must have at least two trials.
 Keep repeated measurements in one fold. Each training fit uses only its
@@ -384,13 +389,15 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     lognormal = family isa Lognormal
     poisson = family isa Poisson
     nb2 = family isa NegativeBinomial
+    gamma = family isa Gamma
     binomial = family isa Binomial
-    if criterion === :blocked_cv && (nb2 || binomial || mixed) && site_groups === nothing
-        label = mixed ? "mixed Gaussian and Poisson" : nb2 ? "NB2" : "binomial"
+    dispersed_cv = nb2 || gamma || mixed
+    if criterion === :blocked_cv && (dispersed_cv || binomial) && site_groups === nothing
+        label = binomial ? "binomial" : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
     end
     if site_groups !== nothing
-        criterion === :blocked_cv && !(lognormal || poisson || nb2 || binomial || mixed) &&
+        criterion === :blocked_cv && !(lognormal || poisson || dispersed_cv || binomial) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
@@ -403,6 +410,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if masked
+        gamma && criterion === :blocked_cv &&
+            throw(ArgumentError("Gamma blocked CV requires complete responses"))
         family isa Normal ||
             throw(ArgumentError("structured observation masks are supported for Gaussian information criteria"))
         criterion in (:aic, :bic, :bic_sites) && folds === nothing ||
@@ -423,8 +432,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("structured rank selection requires finite observed responses"))
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
-        criterion === :blocked_cv && !(poisson || nb2 || binomial || mixed) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2, binomial or mixed Gaussian and Poisson responses"))
+        criterion === :blocked_cv && !(poisson || dispersed_cv || binomial) &&
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2, Gamma, binomial or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -463,14 +472,16 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                 return _structured_blocked_grid(evaluate_binomial, candidates -> fit_binomial(Y, N, candidates, design),
                                                 sources, ranks, folds, p, n, tie_atol; groups=site_groups)
             end
-            if nb2 || mixed
+            if dispersed_cv
                 warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
                 fit_dispersed_training(data, candidate, train_design) =
                     _fit_laplace_rank_sources(data; sources=candidate, X=train_design,
                                               family, g_tol, iterations, optimizer, warm_optimizer=warm, nb2_predictive)
                 function evaluate_dispersed(candidate, training)
-                    mixed && length(unique(site_groups[training])) < 2 &&
-                        error("each mixed training fold requires at least two groups")
+                    if (gamma || mixed) && length(unique(site_groups[training])) < 2
+                        label = _structured_dispersed_cv_label(family)
+                        error("each $label training fold requires at least two groups")
+                    end
                     return _structured_dispersed_cv_score(Y, design, training, candidate, fit_dispersed_training, family)
                 end
                 check_refit(fit) = _structured_dispersed_cv_diagnostic(family, fit, p)
@@ -705,10 +716,16 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family)
     if family isa NegativeBinomial
         return _nb2_rank_mode_value(y, trials, design, covariance, fit.beta, log.(fit.sizes), lift; predictive=true)
     end
-    return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, [log(fit.gaussian_sd)], lift)
+    log_dispersion = family isa Gamma ? log.(fit.shapes) : [log(fit.gaussian_sd)]
+    return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log_dispersion, lift)
 end
 
+_structured_dispersed_cv_label(::NegativeBinomial) = "NB2"
+_structured_dispersed_cv_label(::Gamma) = "Gamma"
+_structured_dispersed_cv_label(::_MixedRankResponse) = "mixed Gaussian and Poisson"
+
 _structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagnostic(fit, p)
+_structured_dispersed_cv_diagnostic(::Gamma, fit, p) = _gamma_rank_diagnostic(fit, p)
 
 function _structured_dispersed_cv_diagnostic(::_MixedRankResponse, fit, p)
     sd = fit.gaussian_sd
@@ -720,7 +737,7 @@ _structured_nb2_cv_score(Y, design, training, sources, fit_candidate) =
     _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, NegativeBinomial(1.0, 0.5))
 
 function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family)
-    label = family isa NegativeBinomial ? "NB2" : "mixed Gaussian and Poisson"
+    label = _structured_dispersed_cv_label(family)
     p = size(Y, 1)
     columns = vec(reshape(1:length(Y), size(Y))[:, training])
     training_sources = _structured_training_sources(sources, training)

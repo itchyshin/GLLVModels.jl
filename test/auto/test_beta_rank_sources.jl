@@ -66,7 +66,7 @@ using Test
         fit.loglik, fit.observations, true, 0.0, 0, NamedTuple[], Float64[], Float64[], [1e-6, 2.0, 1e5])
     result = GLLVModels._select_structured_ranks(_ -> flagged, sources, (phy=[0],);
         criterion=:bic, ntraits=p, cells=length(Y), sites=n÷2,
-        check_fit=fit -> GLLVModels._beta_rank_diagnostic(fit, p))
+        check_fit=(fit, _) -> GLLVModels._beta_rank_diagnostic(fit, p))
     row = only(result.attempts)
     @test row.status === :diagnostic_failure
     @test endswith(row.message, "trait rows 1")

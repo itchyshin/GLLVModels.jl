@@ -162,6 +162,12 @@ fold. Inspect `attempts[i].folds` for individual scores and messages.
 If a required fold fails, the comparison withholds a winner. See
 [`select_lv`](@ref) for admission rules and scoring methods.
 
+For complete positive Gamma responses, pass `family=GLLVModels.Gamma(2.0, 1.0)`
+with `criterion=:blocked_cv`, `folds`, and `site_groups`. Assign each group
+to one fold. The selector estimates a shape for each trait in each training
+set. It holds those shapes fixed when approximating the joint held density.
+Inspect `attempts[i].folds` for scores and diagnostic messages.
+
 For grouped-binomial counts, pass `N`, `folds`, and `site_groups` with
 `criterion=:blocked_cv`. Every cell must have at least two trials.
 The selector keeps the successes and their denominators together when

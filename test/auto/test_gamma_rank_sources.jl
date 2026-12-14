@@ -54,6 +54,17 @@ using Test
     @test attempt.bic_sites ≈ -2attempt.loglik + log(n÷2)*attempt.npar
     @test attempt.status === :nonconverged && grid.best === nothing
     @test_throws ArgumentError select_lv(Y, sources; family, ranks=(phy=[0],), criterion=:blocked_cv)
+    blocked = (; options..., criterion=:blocked_cv, iterations=0)
+    @test_throws ArgumentError select_lv(Y, sources; blocked..., folds=repeat(1:2, n÷2))
+    @test_throws ArgumentError select_lv(Y, sources; blocked..., folds=repeat(1:2; inner=n÷2), N=ones(p, n))
+    masked = Matrix{Union{Missing,Float64}}(Y)
+    masked[1, 1] = missing
+    @test_throws ArgumentError select_lv(masked, sources; blocked..., folds=repeat(1:2; inner=n÷2))
+    sparse_training = select_lv(Y, sources; blocked..., folds=[1, 1, 2, 2, 2, 2, 2, 2])
+    scores = only(sparse_training.attempts).folds
+    @test length(scores) == 2 && all(ismissing(row.log_score) for row in scores)
+    @test occursin("at least two groups", only(filter(row -> row.fold == 2, scores)).message)
+    @test !sparse_training.complete && sparse_training.best === nothing
     @test_throws ArgumentError select_lv(Y, sources; options..., criterion=:bic, N=ones(p, n))
     @test_throws ArgumentError select_lv(Y .- minimum(Y), sources; options..., criterion=:bic)
     @test_throws ArgumentError select_lv(fill(Inf, p, n), sources; options..., criterion=:bic)
@@ -61,11 +72,13 @@ using Test
 
     @test GLLVModels._gamma_rank_diagnostic(short, p) === nothing
     @test GLLVModels._gamma_rank_diagnostic((; shapes=[1.0, Inf, 2.0]), p) !== nothing
+    @test GLLVModels._structured_dispersed_cv_diagnostic(family, short, p) === nothing
+    @test GLLVModels._structured_dispersed_cv_diagnostic(family, (; shapes=[1e-6, 2.0, 1e5]), p) !== nothing
     flagged = GLLVModels.LaplaceRankSourcesFit(fit.beta, fit.trait_covariances, fit.parameters,
         fit.loglik, fit.observations, true, 0.0, 0, NamedTuple[], Float64[], [1e-6, 2.0, 1e5])
     result = GLLVModels._select_structured_ranks(_ -> flagged, sources, (phy=[0],);
         criterion=:bic, ntraits=p, cells=length(Y), sites=n÷2,
-        check_fit=fit -> GLLVModels._gamma_rank_diagnostic(fit, p))
+        check_fit=(fit, _) -> GLLVModels._gamma_rank_diagnostic(fit, p))
     row = only(result.attempts)
     @test row.status === :diagnostic_failure
     @test occursin("trait rows 1, 3", row.message)
