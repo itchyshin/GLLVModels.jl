@@ -226,6 +226,34 @@ const _CI_OBJECTIVE_RTOL = 1e-5
 # what `fit.loglik` holds, and the fitter takes no offset.
 const _VACIFit = Union{PoissonFit, NBFit, BinomialFit, BetaFit, GammaFit, ExponentialFit, DeltaGammaFit}
 
+# Beta-binomial fits: the trial counts `N` are data the fit does not store, and the adapters
+# default them to one trial per cell. These types take no offset, so `_check_ci_objective`
+# does not run for them, and nothing looked at `N`: omitting it on a fit made with `N = 10`
+# put every `y > 1` outside its support, and a matrix of the wrong size was read out of
+# bounds inside the objective's `try`; both came back as the failure sentinel, hence all-NaN
+# standard errors and bounds with `pd_hessian = false` and no message. Checked here, at
+# observed cells only (a masked cell may hold anything).
+const _TrialsCIFit = Union{BetaBinomialFit, BetaBinomialGroupedFit, BetaBinomialGroupedCovFit}
+
+function _ci_check_trials(N, Y::AbstractMatrix, M)
+    p, n = size(Y)
+    N === nothing || size(N) == (p, n) || throw(ArgumentError(
+        "confint: N must be the $(p)×$(n) matrix of trial counts given to the fitter (the layout of Y); " *
+        "got an array of size $(size(N))."))
+    @inbounds for s in 1:n, t in 1:p
+        (M === nothing || M[t, s]) || continue
+        y = Y[t, s]; m = N === nothing ? 1 : N[t, s]
+        (y isa Real && m isa Real && y > m) || continue
+        throw(ArgumentError(N === nothing ?
+            "confint: Y[$t, $s] = $y exceeds one trial, the default when `N` is not passed. A " *
+            "beta-binomial fit does not store its trial counts: pass the `N` given to the fitter, " *
+            "confint(fit, Y; N = N)." :
+            "confint: Y[$t, $s] = $y exceeds N[$t, $s] = $m. `N` must be the trial counts the fit " *
+            "was made with."))
+    end
+    return nothing
+end
+
 _ci_reproduces(rebuilt::Real, ll::Real) =
     isfinite(rebuilt) && abs(rebuilt - ll) <= _CI_OBJECTIVE_RTOL * max(1.0, abs(ll))
 
@@ -3556,6 +3584,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
             "use objective = :laplace with the offset"))
         O = _ci_offset(offset, Y, mask === nothing ? nothing : _ci_mask(mask, Y))
     end
+    fit isa _TrialsCIFit && _ci_check_trials(N, Y, mask === nothing ? nothing : _ci_mask(mask, Y))
     ad = _family_ci(fit, Y; N = N, X = X, objective = objective,
                     mask = mask, offset = O,
                     newton_maxiter = newton_maxiter, newton_tol = newton_tol)
