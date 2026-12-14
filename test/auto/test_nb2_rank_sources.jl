@@ -127,7 +127,7 @@ end
         good.loglik, good.observations, true, 0.0, 0, NamedTuple[], [1.0, 1e4, 2.0], Float64[])
     result = GLLVModels._select_structured_ranks(_ -> flagged, [source], (tip=[0],);
         criterion=:bic, ntraits=p, cells=length(Y), sites=n÷2,
-        check_fit=fit -> GLLVModels._nb2_rank_diagnostic(fit, p))
+        check_fit=(fit, _) -> GLLVModels._nb2_rank_diagnostic(fit, p))
     row = only(result.attempts)
     @test row.status === :diagnostic_failure
     @test occursin("Poisson-limit", row.message) && occursin("trait rows 2", row.message)
