@@ -302,6 +302,10 @@ spde_projector
 matern_correlation
 spde_mesh_grid
 spde_mesh_delaunay
+GllvmTMBMesh
+make_mesh
+get_crs
+add_utm_columns
 fit_spde_gaussian
 fit_spde_latent_gllvm
 predict_spatial
