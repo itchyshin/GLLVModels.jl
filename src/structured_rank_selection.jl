@@ -133,6 +133,37 @@ function _beta_rank_diagnostic(fit, ntraits)
            join(flagged, ", ")
 end
 
+struct LognormalSourcesFit <: StatsAPI.StatisticalModel
+    gaussian_fit::GaussianSourcesFit
+    sigma_eps::Float64
+    converged::Bool
+    loglik::Float64
+end
+
+LognormalSourcesFit(fit::GaussianSourcesFit, log_jacobian) =
+    LognormalSourcesFit(fit, fit.sigma_eps, fit.converged, loglikelihood(fit) - log_jacobian)
+
+coef(fit::LognormalSourcesFit) = coef(fit.gaussian_fit)
+loglikelihood(fit::LognormalSourcesFit) = fit.loglik
+nobs(fit::LognormalSourcesFit) = nobs(fit.gaussian_fit)
+dof(fit::LognormalSourcesFit) = dof(fit.gaussian_fit)
+
+function _lognormal_source_aliases_residual(source, ntraits)
+    # A free common diagonal in trait covariance times cI in observation
+    # space spans the same covariance direction as the common residual.
+    diagonal_shift = source.mode in (:indep, :dep) || source.unique || source.rank == ntraits
+    diagonal_shift || return false
+    projected = source.projection * source.covariance * source.projection'
+    scale = projected[1, 1]
+    return isfinite(scale) && scale > 0 && isdiag(projected) && all(==(scale), diag(projected))
+end
+
+function _lognormal_rank_diagnostic(fit)
+    variance = fit.sigma_eps^2
+    isfinite(variance) && variance > 0 && return nothing
+    return "Lognormal fit did not retain a finite positive log-scale residual variance"
+end
+
 _valid_structured_group_label(label) = !ismissing(label) && !(label isa AbstractFloat && isnan(label))
 
 """
@@ -173,11 +204,18 @@ uses `r` as an initial size and estimates a size for each trait. Gamma requires
 positive responses and uses `α` to initialize the per-trait shapes. The Gamma
 scale `θ` does not enter the fit. Beta requires interior proportions away
 from the endpoint clamps and uses `α` to initialize the per-trait precisions.
-The second Beta marker parameter `β` does not enter the fit. The selector
+The second Beta marker parameter `β` does not enter the fit. `Lognormal()`
+fits strictly positive responses on the log scale with a common residual SD.
+Its likelihood, AIC, and BIC include the change-of-variables term for the
+original response scale. The candidate fit exposes the underlying fit as
+`gaussian_fit` and the log-scale residual SD as `sigma_eps`. A free residual
+is ineligible when a source with projected covariance proportional to the
+observation identity can absorb the same trait variance. A finite positive
+`sigma_eps_fixed` permits a comparison with the residual held fixed. The selector
 keeps scores but excludes fits with an NB2 size of 10000 or higher, a Gamma
 shape at or below 1e-6 or at or above 1e5, or a Beta precision at or below
-1e-6. The worked Gamma and Beta cases use replicated measurements and fixed
-covariance kernels.
+1e-6. The worked Gamma, Beta, and Lognormal cases use replicated measurements
+and fixed covariance kernels.
 
 The dense Laplace fitter requires linearly independent projected covariance
 patterns and trait variances for each source, including a diagonal variance
@@ -230,11 +268,31 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
         return _select_structured_ranks(fit_laplace, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
-    family isa Normal || throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, Gamma or Beta responses"))
+    family isa Union{Normal,Lognormal} ||
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, Gamma, Beta or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     fit_candidate(data, candidate, design, method=optimizer) =
         fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,
                              sigma_eps_fixed, g_tol, iterations, optimizer=method)
+    if family isa Lognormal
+        criterion === :blocked_cv && throw(ArgumentError("structured blocked CV is unavailable for Lognormal responses"))
+        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
+        log_data = Float64.(log.(Y))
+        all(isfinite, log_data) || throw(ArgumentError("log responses exceed Float64 range"))
+        log_jacobian = sum(log_data)
+        function fit_lognormal(candidate)
+            if sigma_eps_fixed === nothing
+                aliased = findfirst(source -> _lognormal_source_aliases_residual(source, p), candidate)
+                aliased === nothing || throw(ArgumentError(
+                    "Lognormal residual variance is confounded with source $(candidate[aliased].name); supply sigma_eps_fixed"))
+            end
+            return LognormalSourcesFit(fit_candidate(log_data, candidate, X), log_jacobian)
+        end
+        return _select_structured_ranks(fit_lognormal, sources, ranks;
+                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol,
+                                       check_fit=_lognormal_rank_diagnostic)
+    end
     refit(candidate) = fit_candidate(Y, candidate, X)
     if criterion === :blocked_cv
         design = X === nothing ? nothing : _source_mean_design(X, p, n)
