@@ -116,6 +116,14 @@ blocked = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2), criterion=:blocked_cv,
 
 ## Model and score limits
 
+For a complete response matrix with both continuous traits and counts,
+give `family` as a vector in trait-row order. For example,
+`[GLLVModels.Normal(), GLLVModels.Poisson()]` assigns an identity link
+to the first trait and a log link to the second. The Gaussian traits
+share one estimated residual SD, available as `grid.best.fit.gaussian_sd`
+when the comparison returns a winner. Use AIC or either BIC convention
+for this mixed response.
+
 Gaussian information criteria accept missing response cells or a Boolean
 `mask`. The result records `observation_mask`. Use `sigma_eps_fixed` if
 the observed-cell diagonal check cannot rule out confounding between

@@ -15,7 +15,13 @@ struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     shapes::Vector{Float64}
     precisions::Vector{Float64}
     nb1_dispersion::Vector{Float64}
+    gaussian_sd::Union{Nothing,Float64}
 end
+
+LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                      gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion) =
+    LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                          gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion, nothing)
 
 LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
                       gradient, attempts, diagnostics, sizes, shapes, precisions) =
@@ -31,8 +37,16 @@ loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 
-const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
-const _DispersedRankFamily = Union{NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
+struct _MixedRankResponse
+    gaussian::BitVector
+end
+
+const _DispersedRankFamily = Union{NegativeBinomial,NB1,Gamma,Beta,BetaBinom,_MixedRankResponse}
+const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,_DispersedRankFamily}
+
+_rank_dispersion_count(family, p) = 0
+_rank_dispersion_count(::_DispersedRankFamily, p) = p
+_rank_dispersion_count(::_MixedRankResponse, p) = 1
 
 _rank_initial_dispersion(family::NegativeBinomial) = family.r
 _rank_initial_dispersion(::NB1) = 1.0
@@ -460,8 +474,8 @@ end
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
                            family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false)
     q = size(design, 2)
-    fit_dispersion = family isa _DispersedRankFamily
-    covariance_end = length(theta) - (fit_dispersion ? p : 0)
+    ndisp = _rank_dispersion_count(family, p)
+    covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
     trait_covariances = _source_trait_covariances(sources, p, coordinates)
     covariance = sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
@@ -469,7 +483,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     result = if nb2_predictive
         log_sizes = view(theta, covariance_end+1:length(theta))
         _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
-    elseif fit_dispersion
+    elseif ndisp > 0
         log_dispersion = view(theta, covariance_end+1:length(theta))
         _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift)
     else
@@ -480,11 +494,11 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         return F === nothing ? nothing : Inf
     end
     if gradient !== nothing
-        covariance_gradient = if fit_dispersion
+        covariance_gradient = if ndisp > 0
             sensitivities = _dispersed_rank_gradient(family, result, y, trials, lift)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
             view(gradient, covariance_end+1:length(theta)) .=
-                -vec(sum(reshape(sensitivities.log_dispersion_gradient, p, :); dims=2))
+                -vec(sum(reshape(sensitivities.log_dispersion_gradient, ndisp, :); dims=2))
             sensitivities.covariance_score
         else
             # At the mode eta = X*beta + V*a. Work through
@@ -535,7 +549,8 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
         end
         append!(coordinates, fill(log(0.4), source.common ? 1 : p))
     end
-    family isa _DispersedRankFamily && append!(coordinates, fill(log(_rank_initial_dispersion(family)), p))
+    ndisp = _rank_dispersion_count(family, p)
+    ndisp > 0 && append!(coordinates, fill(log(_rank_initial_dispersion(family)), ndisp))
     return coordinates
 end
 
@@ -638,7 +653,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
-    fit_dispersion = family isa _DispersedRankFamily
+    ndisp = _rank_dispersion_count(family, p)
     !(family isa NegativeBinomial) || (isfinite(family.r) && family.r > 0) ||
         throw(ArgumentError("negative binomial rank fitting requires a positive finite initial size"))
     isempty(sources) && throw(ArgumentError("supply at least one fitted covariance source"))
@@ -655,7 +670,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     patterns = hcat(vec.(projected)...)
     rank(patterns) == length(sources) ||
         throw(ArgumentError("projected covariance sources must be linearly independent"))
-    projected, lift = fit_dispersion ? _rank_source_span(sources, projected, p) : (projected, nothing)
+    family isa _MixedRankResponse && _validate_mixed_rank_residual(projected, sources, n)
+    projected, lift = ndisp > 0 ? _rank_source_span(sources, projected, p) : (projected, nothing)
     y = vec(Float64.(Y))
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
                                        family, lift, allow_roundoff_psd, nb2_predictive)
@@ -698,7 +714,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,CensoredPoisson} ?
+        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,CensoredPoisson,_MixedRankResponse} ?
             Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)
@@ -712,15 +728,19 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
                 consider_retry(method, perturbed, :perturbed)
             end
         end
+        if !best.ok && family isa _MixedRankResponse
+            consider_retry(warm, best.theta, :final_warm)
+        end
     end
-    covariance_end = length(best.theta) - (fit_dispersion ? p : 0)
+    covariance_end = length(best.theta) - ndisp
     trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))
     dispersion = exp.(best.theta[covariance_end+1:end])
     sizes = family isa NegativeBinomial ? dispersion : Float64[]
     shapes = family isa Gamma ? dispersion : Float64[]
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]
+    gaussian_sd = family isa _MixedRankResponse ? only(dispersion) : nothing
     return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
                                 length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
-                                sizes, shapes, precisions, nb1_dispersion)
+                                sizes, shapes, precisions, nb1_dispersion, gaussian_sd)
 end

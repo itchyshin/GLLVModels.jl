@@ -170,6 +170,7 @@ include("ordination.jl")                  # ordination output (site scores + spe
 include("extract_latent_scores.jl")       # gllvmTMB extract_latent_scores() twin (P1 9539352f6, .default/.gllvmTMB_multi only)
 include("model_selection.jl")             # select_lv: latent-dimension selection by AIC/BIC
 include("poisson_rank_sources.jl")        # complete-data structured Laplace rank fits
+include("structured_mixed_rank.jl")     # Gaussian–Poisson conditioning for rank fits
 include("structured_masked_gaussian_rank.jl")
 include("structured_rank_selection.jl")  # select_lv for named covariance sources
 include("model_comparison.jl")            # gllvm_anova: nested-model LRT comparison (gllvmTMB anova.gllvmTMB_multi twin)

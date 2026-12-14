@@ -1,0 +1,24 @@
+# Conditioning the mixed Gaussian and Poisson rank fit
+
+The model has one estimated observation SD for Gaussian trait rows and a
+unit-dispersion Poisson log-link likelihood for count rows. Trait covariance
+from each source enters both response components. The gllvmTMB rank grid
+uses these families and a common Gaussian SD on the replicated fixture.
+
+Write the latent contribution as `L*z`, where `z` is standard Gaussian,
+and split the rows of `L` into Gaussian and count blocks. Let `B` be the
+Gaussian rows of `L` divided by the observation SD. Conditional on the
+Gaussian observations, the latent precision is `Q = I + B'B` and its mean
+is `m = Q \ (B' * residual / sd)`. If `U` is the upper Cholesky factor of
+`Q`, then `z = m + U \ u` gives a standard Gaussian prior for `u` under
+that conditioning. The count likelihood can use the ordinary Poisson mode
+solver with loading `L_count / U` and offset `X_count*beta + L_count*m`.
+
+The implementation maps the mode back to `z`, checks the joint score and
+uses the full joint observed Hessian for the Laplace term. The parameter
+gradient still differentiates that same joint likelihood. Conditioning
+changes the coordinates of the mode solve and leaves its statistical target
+unchanged. The reference grid compares the calculation at six saved native
+R parameter points. The focused tests also check a singular latent covariance
+for which the marginal likelihood follows directly from the Gaussian and
+Poisson terms.

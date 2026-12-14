@@ -348,6 +348,12 @@ score comparability, and dispersion checks for NB2, NB1, Gamma, Beta, and beta-b
 Bernoulli fits also check loading ratios, projected latent standard deviations,
 and fitted saturation near extreme prevalence. Grouped binomial fits use the
 convergence and score-comparability checks. The selector supplies point fits.
+
+For complete mixed Gaussian and Poisson responses, give `family` as a vector
+of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
+use one fitted residual SD (`gaussian_sd`), and the Poisson traits use the log
+link. Use an information criterion. A projected covariance direction that
+can absorb the Gaussian residual variance makes the fit ineligible.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
@@ -360,6 +366,13 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
+    family isa AbstractVector && (family = _mixed_rank_response(family, p))
+    if family isa _MixedRankResponse
+        criterion === :blocked_cv &&
+            throw(ArgumentError("mixed Gaussian and Poisson rank selection requires an information criterion"))
+        sigma_eps_fixed === nothing ||
+            throw(ArgumentError("mixed rank selection requires an estimated Gaussian residual SD"))
+    end
     resolved_mask = _derive_obs_mask(mask, Y; caller="structured rank selection")
     masked = resolved_mask !== nothing && !all(resolved_mask)
     observed_units = masked ? vec(any(resolved_mask; dims=1)) : trues(n)
