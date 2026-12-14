@@ -1,3 +1,5 @@
+import SpecialFunctions: polygamma
+
 # Dense Laplace reference fit for complete data with fixed source kernels.
 struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     beta::Vector{Float64}
@@ -11,17 +13,23 @@ struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     optimizer_diagnostics::Vector{NamedTuple}
     sizes::Vector{Float64}
     shapes::Vector{Float64}
+    precisions::Vector{Float64}
 end
+
+LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                      gradient, attempts, diagnostics, sizes, shapes) =
+    LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                          gradient, attempts, diagnostics, sizes, shapes, Float64[])
 
 loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 
-const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,Gamma}
-const _DispersedRankFamily = Union{NegativeBinomial,Gamma}
+const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,Gamma,Beta}
+const _DispersedRankFamily = Union{NegativeBinomial,Gamma,Beta}
 
 _rank_initial_dispersion(family::NegativeBinomial) = family.r
-_rank_initial_dispersion(family::Gamma) = Float64(family.α)
+_rank_initial_dispersion(family::Union{Gamma,Beta}) = Float64(family.α)
 
 _rank_family_link(::Poisson) = LogLink()
 _rank_family_link(::Binomial) = LogitLink()
@@ -120,6 +128,49 @@ function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta
     return (; value, score, weight, loading, weighted_loading, curvature, shapes, mean)
 end
 
+function _dispersed_rank_mode_value(family::Beta, y, trials, design, covariance, beta, log_precisions, lift)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    precisions = repeat(exp.(log_precisions); outer=length(y) ÷ length(log_precisions))
+    all(precision -> isfinite(precision) && precision > 0, precisions) || return nothing
+    factor = cholesky(Symmetric(covariance); check=false)
+    isposdef(factor) || return nothing
+    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    intercept = design * beta
+    families = [Beta(precision, 1.0) for precision in precisions]
+    link = LogitLink()
+    links = fill(link, length(y))
+    mode, _ = _mixed_laplace_mode(families, links, y, trials, loading, intercept;
+                                   tol=1e-10, maxiter=300)
+    eta = intercept + loading * mode
+    all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
+    mean = linkinv.(Ref(link), eta)
+    all(x -> _clamp_mu(family, x) == x, mean) || return nothing
+    u = mean .* (1 .- mean)
+    v = u .* (1 .- 2 .* mean)
+    a = mean .* precisions
+    b = (1 .- mean) .* precisions
+    all(>(0), a) && all(>(0), b) || return nothing
+    difference = log.(y) .- log1p.(-y) .- (digamma.(a) .- digamma.(b))
+    tri_a = trigamma.(a)
+    tri_b = trigamma.(b)
+    scaled_u = precisions .* u
+    scaled_v = precisions .* v
+    score = scaled_u .* difference
+    norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
+    weight = scaled_u.^2 .* (tri_a .+ tri_b) .- scaled_v .* difference
+    all(isfinite, weight) || return nothing
+    # Individual observed weights may be negative. The joint Hessian at
+    # the mode must be positive definite for the Laplace log determinant.
+    weighted_loading = weight .* loading
+    curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
+    isposdef(curvature) || return nothing
+    value = sum(_beta_logker.(mean, precisions, y)) -
+            (dot(mode, mode) + logdet(curvature)) / 2
+    isfinite(value) || return nothing
+    return (; value, score, weight, loading, weighted_loading, curvature, mean, precisions,
+             a, b, tri_a, tri_b, u, difference, scaled_u, scaled_v)
+end
+
 function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
     (; score, weight, sizes, mean, families) = result
     mean_fraction = mean ./ (sizes + mean)
@@ -138,6 +189,27 @@ function _dispersed_rank_gradient(::Gamma, result, y, trials, lift)
     (; score, weight, shapes, mean) = result
     density_dispersion = _gamma_rank_shape_score.(mean, shapes, y)
     return _dispersed_rank_sensitivities(result, lift, -weight, score, weight, density_dispersion)
+end
+
+_beta_rank_precision_score(mean, precision, y) =
+    ForwardDiff.derivative(log_precision -> _beta_logker(mean, exp(log_precision), y), log(precision))
+
+function _dispersed_rank_gradient(::Beta, result, y, trials, lift)
+    (; score, mean, precisions, a, b, tri_a, tri_b, u, difference, scaled_u, scaled_v) = result
+    w = u .* (1 .- 6 .* u)
+    tri_sum = tri_a .+ tri_b
+    poly_a = polygamma.(2, a)
+    poly_b = polygamma.(2, b)
+    weight_eta = 3 .* scaled_u .* scaled_v .* tri_sum .+
+                 scaled_u.^3 .* (poly_a .- poly_b) .- precisions .* w .* difference
+    difference_log_precision = b .* tri_b .- a .* tri_a
+    tri_sum_log_precision = a .* poly_a .+ b .* poly_b
+    score_dispersion = score .+ scaled_u .* difference_log_precision
+    weight_dispersion = scaled_u.^2 .* (2 .* tri_sum .+ tri_sum_log_precision) .-
+                        scaled_v .* (difference .+ difference_log_precision)
+    density_dispersion = _beta_rank_precision_score.(mean, precisions, y)
+    return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                        weight_dispersion, density_dispersion)
 end
 
 function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
@@ -221,6 +293,10 @@ end
 _rank_start_response(::Union{Poisson,NegativeBinomial}, Y, N) = log.(Y .+ 0.5)
 _rank_start_response(::Binomial, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
 _rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
+function _rank_start_response(::Beta, Y, N)
+    response = Float64.(Y)
+    return log.(response) .- log1p.(-response)
+end
 
 function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
     p, _ = size(Y)
@@ -264,6 +340,19 @@ function _laplace_rank_trials(family::Gamma, Y, N)
     shape = _rank_initial_dispersion(family)
     isfinite(shape) && shape > 0 ||
         throw(ArgumentError("Gamma rank fitting requires a positive finite initial shape"))
+    return ones(length(Y))
+end
+
+function _laplace_rank_trials(family::Beta, Y, N)
+    N === nothing || throw(ArgumentError("Beta rank fitting does not use trial counts"))
+    response = Float64.(Y)
+    all(y -> 0 < y < 1, response) ||
+        throw(ArgumentError("Beta rank fitting requires responses strictly between zero and one in Float64"))
+    all(y -> _clamp_y(family, y) == y, response) ||
+        throw(ArgumentError("Beta rank fitting requires responses outside the endpoint clamp bands"))
+    precision = _rank_initial_dispersion(family)
+    isfinite(precision) && precision > 0 ||
+        throw(ArgumentError("Beta rank fitting requires a positive finite initial precision"))
     return ones(length(Y))
 end
 
@@ -343,10 +432,10 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         end
     end
     if optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
-        # A warm Gamma fit can still have a resolvable gradient when successive
-        # likelihood values agree to rounding. Hager–Zhang uses derivatives in
-        # its approximate Wolfe criterion.
-        linesearch = family isa Gamma ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
+        # A warm Gamma or Beta fit can still have a resolvable gradient when
+        # successive likelihood values agree to rounding. Hager–Zhang uses
+        # derivatives in its approximate Wolfe criterion.
+        linesearch = family isa Union{Gamma,Beta} ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         consider_retry(Optim.BFGS(; linesearch), best.theta, :warm)
         if !best.ok
             perturbed = initial + 0.2 .* sin.(eachindex(initial))
@@ -360,7 +449,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     dispersion = exp.(best.theta[covariance_end+1:end])
     sizes = family isa NegativeBinomial ? dispersion : Float64[]
     shapes = family isa Gamma ? dispersion : Float64[]
+    precisions = family isa Beta ? dispersion : Float64[]
     return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
                                 length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
-                                sizes, shapes)
+                                sizes, shapes, precisions)
 end

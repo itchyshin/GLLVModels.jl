@@ -122,6 +122,17 @@ function _gamma_rank_diagnostic(fit, ntraits)
            join(flagged, ", ")
 end
 
+function _beta_rank_diagnostic(fit, ntraits)
+    precisions = fit.precisions
+    length(precisions) == ntraits && all(precision -> isfinite(precision) && precision > 0, precisions) ||
+        return "Beta fit did not return a finite positive precision for every trait"
+    lower = 1e-6
+    flagged = findall(<=(lower), precisions)
+    isempty(flagged) && return nothing
+    return "Beta precision reached the boundary diagnostic (precision <= $lower) for trait rows " *
+           join(flagged, ", ")
+end
+
 _valid_structured_group_label(label) = !ismissing(label) && !(label isa AbstractFloat && isnan(label))
 
 """
@@ -156,19 +167,22 @@ kernels and any supplied design are treated as fixed. Fold labels must exclude
 the grid winner. When no optimizer is specified, a nonconverged training fit
 gets one BFGS retry on the same training data and convergence tolerance.
 Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
-and `Gamma(α, θ)`, and the logit link for `Binomial()`. Supply a matrix `N`
+and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for binomial successes in `Y`. NB2
 uses `r` as an initial size and estimates a size for each trait. Gamma requires
 positive responses and uses `α` to initialize the per-trait shapes. The Gamma
-scale `θ` does not enter the fit. The selector keeps scores but excludes fits
-with an NB2 size of 10000 or higher, or a Gamma shape at or below 1e-6 or at
-or above 1e5. Gamma information-criterion comparisons have been checked with
-replicated measurements and fixed covariance kernels.
+scale `θ` does not enter the fit. Beta requires interior proportions away
+from the endpoint clamps and uses `α` to initialize the per-trait precisions.
+The second Beta marker parameter `β` does not enter the fit. The selector
+keeps scores but excludes fits with an NB2 size of 10000 or higher, a Gamma
+shape at or below 1e-6 or at or above 1e5, or a Beta precision at or below
+1e-6. The worked Gamma and Beta cases use replicated measurements and fixed
+covariance kernels.
 
 The dense Laplace fitter requires linearly independent projected covariance
 patterns and trait variances for each source, including a diagonal variance
 term for every latent source. Its selection diagnostics cover convergence,
-score comparability, and the NB2 and Gamma dispersion checks. Prevalence and
+score comparability, and dispersion checks for NB2, Gamma, and Beta. Prevalence and
 loading screens are outside this diagnostic set. The selector supplies point
 fits.
 """
@@ -208,13 +222,15 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
             fit -> _nb2_rank_diagnostic(fit, p)
         elseif family isa Gamma
             fit -> _gamma_rank_diagnostic(fit, p)
+        elseif family isa Beta
+            fit -> _beta_rank_diagnostic(fit, p)
         else
             Returns(nothing)
         end
         return _select_structured_ranks(fit_laplace, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
-    family isa Normal || throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2 or Gamma responses"))
+    family isa Normal || throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, Gamma or Beta responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     fit_candidate(data, candidate, design, method=optimizer) =
         fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,
