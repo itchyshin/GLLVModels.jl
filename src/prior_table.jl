@@ -42,6 +42,17 @@ function _prior_table_number(text::AbstractString, name::AbstractString)
     return value
 end
 
+# A selector column (`dpar`, `group`, `scale`, `trait`, `kernel`) holds a name. A number
+# there (say `trait = 2` for the second trait) used to reach `String(::Int64)` and surface
+# as a `MethodError` with no row or column in it.
+function _prior_table_selector(row, name::Symbol, default::AbstractString, i::Integer)
+    value = _prior_table_value(row, name, default)
+    value isa Union{Symbol,AbstractString} || throw(ArgumentError(
+        "prior_table row $i: `$name` must be a string or Symbol naming the target; " *
+        "got `$value` ($(typeof(value)))"))
+    return String(value)
+end
+
 function _parse_gllvm_prior_rows(table)
     Tables.istable(typeof(table)) || throw(ArgumentError(
         "priors must be a Tables.jl table with `prior`, `class`, and `coef` columns"))
@@ -116,13 +127,13 @@ function _parse_gllvm_prior_rows(table)
         isempty(coef) && class !== :unique_variance && throw(ArgumentError(
             "prior_table row $i: `coef` cannot be empty for `$class`; use `all` explicitly"))
         dpar_default = class === :residual_sd ? "sigma" : class === :unique_variance ? "" : "mu"
-        dpar = String(_prior_table_value(row, :dpar, dpar_default))
-        group = String(_prior_table_value(row, :group, ""))
+        dpar = _prior_table_selector(row, :dpar, dpar_default, i)
+        group = _prior_table_selector(row, :group, "", i)
         scale_default = class === :fixef ? "link" : class === :loading ? "loading_coef" :
             class === :unique_variance ? "natural_sd" : ""
-        scale = String(_prior_table_value(row, :scale, scale_default))
-        trait = String(_prior_table_value(row, :trait, ""))
-        kernel = String(_prior_table_value(row, :kernel, ""))
+        scale = _prior_table_selector(row, :scale, scale_default, i)
+        trait = _prior_table_selector(row, :trait, "", i)
+        kernel = _prior_table_selector(row, :kernel, "", i)
         push!(parsed, GLLVMPriorRow(kind, class, coef, dpar, group, scale, trait, kernel, args))
     end
     return parsed
