@@ -245,6 +245,7 @@ println(_SHARD === nothing ?
     _shard_include("test_nb1_poisson_ridge.jl")
     _shard_include("test_nb1_scalar_gradient_gate.jl")
     _shard_include("test_nb1_grouped_mode_search.jl")
+    _shard_include("test_nb1_grouped_cov_verdict.jl")
     _shard_include("test_nb2_grouped_mode_search.jl")
     _shard_include("test_grouped_init_kwargs.jl")
     _shard_include("test_grouped_getlv_mode.jl")
