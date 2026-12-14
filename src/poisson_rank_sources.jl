@@ -516,6 +516,10 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # derivatives in its approximate Wolfe criterion.
         linesearch = family isa Union{Gamma,Beta,BetaBinom} ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         consider_retry(Optim.BFGS(; linesearch), best.theta, :warm)
+        if !best.ok && family isa BetaBinom
+            backtracking = Optim.LineSearches.BackTracking()
+            consider_retry(Optim.BFGS(; linesearch=backtracking), initial, :backtracking)
+        end
         if !best.ok
             perturbed = initial + 0.2 .* sin.(eachindex(initial))
             if isfinite(fg!(true, nothing, perturbed))
