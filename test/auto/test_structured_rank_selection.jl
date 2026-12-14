@@ -43,6 +43,12 @@ GLLVModels.loglikelihood(fit::StructuredPoissonFoldFixture) = fit.loglik
     @test all(score -> ismissing(score.log_score), only(result.attempts).folds)
     @test_throws ArgumentError select_lv(Y, [source]; ranks=(phy=[0],), criterion=:blocked_cv,
                                          family=G.Poisson(), folds=[1, 1, 2], site_groups=[1, 1, 2])
+
+    rounded = [1.0 1.0; 1.0 1.0-eps(Float64)]
+    loading = G._rank_covariance_loading(rounded, true)
+    @test loading * loading' ≈ rounded atol=1e-14
+    @test G._rank_covariance_loading(rounded, false) === nothing
+    @test G._rank_covariance_loading([1.0 2.0; 2.0 1.0], true) === nothing
 end
 
 struct RankSelectionTestFit

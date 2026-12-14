@@ -43,11 +43,24 @@ function _rank_conditional_terms(::Binomial, y, trials, mean)
     return (; score=y - trials .* mean, weight, dweight=weight .* (1 .- 2 .* mean))
 end
 
-function _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
-    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+function _rank_covariance_loading(covariance, allow_roundoff_psd)
     factor = cholesky(Symmetric(covariance); check=false)
-    isposdef(factor) || return nothing
-    loading = Matrix(factor.L)
+    isposdef(factor) && return Matrix(factor.L)
+    allow_roundoff_psd || return nothing
+    # Source covariances are Gram matrices. At a variance boundary, their
+    # dense sum can have a small negative computed eigenvalue from rounding.
+    # Keep the limiting latent model without adding observation variance.
+    spectrum = eigen(Symmetric(covariance))
+    tolerance = length(spectrum.values) * eps(Float64) * maximum(abs, spectrum.values)
+    minimum(spectrum.values) >= -tolerance || return nothing
+    return spectrum.vectors * Diagonal(sqrt.(max.(spectrum.values, 0.0)))
+end
+
+function _laplace_rank_mode_value(family, y, trials, design, covariance, beta;
+                                  allow_roundoff_psd=false)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    loading = _rank_covariance_loading(covariance, allow_roundoff_psd)
+    loading === nothing && return nothing
     intercept = design * beta
     link = _rank_family_link(family)
     mode = _laplace_mode(family, y, trials, loading, intercept, link; tol=1e-10)
@@ -62,8 +75,9 @@ function _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
     return (; value, terms...)
 end
 
-function _laplace_rank_point(y, trials, design, covariance, beta; family=Poisson())
-    result = _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
+function _laplace_rank_point(y, trials, design, covariance, beta; family=Poisson(),
+                              allow_roundoff_psd=false)
+    result = _laplace_rank_mode_value(family, y, trials, design, covariance, beta; allow_roundoff_psd)
     return result === nothing ? -Inf : result.value
 end
 
@@ -235,7 +249,7 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
 end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
-                           family=Poisson(), lift=nothing)
+                           family=Poisson(), lift=nothing, allow_roundoff_psd=false)
     q = size(design, 2)
     fit_dispersion = family isa _DispersedRankFamily
     covariance_end = length(theta) - (fit_dispersion ? p : 0)
@@ -247,7 +261,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         log_dispersion = view(theta, covariance_end+1:length(theta))
         _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift)
     else
-        _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
+        _laplace_rank_mode_value(family, y, trials, design, covariance, beta; allow_roundoff_psd)
     end
     if result === nothing
         gradient === nothing || fill!(gradient, NaN)
@@ -373,7 +387,7 @@ end
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
-                                    warm_optimizer=nothing)
+                                    warm_optimizer=nothing, allow_roundoff_psd=false)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
@@ -396,7 +410,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         throw(ArgumentError("projected covariance sources must be linearly independent"))
     projected, lift = fit_dispersion ? _rank_source_span(sources, projected, p) : (projected, nothing)
     y = vec(Float64.(Y))
-    fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p; family, lift)
+    fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
+                                       family, lift, allow_roundoff_psd)
     initial = _laplace_rank_start(Y, design, sources; family, N)
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())

@@ -276,7 +276,8 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
         coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
         _laplace_rank_trials(family, Y, N)
         fit_laplace(candidate) =
-            _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer)
+            _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer,
+                                      allow_roundoff_psd=criterion === :blocked_cv)
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
             fit_poisson_training(data, candidate, train_design) =
@@ -471,10 +472,10 @@ function _structured_poisson_cv_score(Y, design, training, sources, fit_candidat
     y = vec(Float64.(Y))
     trials = ones(length(y))
     training_ll = _laplace_rank_point(y[cells], trials[cells], design[cells, :],
-                                     covariance[cells, cells], fit.beta)
+                                     covariance[cells, cells], fit.beta; allow_roundoff_psd=true)
     isfinite(training_ll) && isapprox(training_ll, loglikelihood(fit); atol=1e-7, rtol=0) ||
         error("Poisson training fit and joint predictive model have different likelihoods")
-    full_ll = _laplace_rank_point(y, trials, design, covariance, fit.beta)
+    full_ll = _laplace_rank_point(y, trials, design, covariance, fit.beta; allow_roundoff_psd=true)
     isfinite(full_ll) || error("joint Poisson Laplace likelihood failed at the training parameters")
     return full_ll - training_ll
 end
@@ -482,7 +483,8 @@ end
 function _fit_structured_poisson_cv(data, candidate, design, family, g_tol, iterations, optimizer)
     warm_optimizer = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
     return _fit_laplace_rank_sources(data; sources=candidate, X=design,
-                                      family, g_tol, iterations, optimizer, warm_optimizer)
+                                      family, g_tol, iterations, optimizer, warm_optimizer,
+                                      allow_roundoff_psd=true)
 end
 
 function _structured_cv_score(Y, design, training, sources, fit_candidate; lognormal=false)
