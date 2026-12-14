@@ -136,7 +136,10 @@ end
 function _binomial_aghq_simulate(fit,n;N=nothing,rng=Random.default_rng(),offset=nothing)
     d=fit.integration.data;p,K=size(fit.Λ)
     n>0 || throw(ArgumentError("simulation site count must be positive"))
-    nt=N===nothing ? (size(d.trials,2)==n ? d.trials : all(==(1),d.trials) ? ones(p,n) :
+    # Stored trials are NaN where the fit's `N` held no usable count; that happens only at
+    # unobserved cells (observed trials are validated at fit time). Draw from zero trials there:
+    # the cell is masked in every refit, as `_binomial_aghq_refit_kwargs` already assumes.
+    nt=N===nothing ? (size(d.trials,2)==n ? map(v->isfinite(v) ? v : 0.0,d.trials) : all(==(1),d.trials) ? ones(p,n) :
         throw(ArgumentError("new-site AGHQ simulation requires trials N"))) : N
     off=offset===nothing ? (size(d.offset,2)==n ? d.offset : all(iszero,d.offset) ? zeros(p,n) :
         throw(ArgumentError("new-site AGHQ simulation requires offset"))) : offset
