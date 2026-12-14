@@ -175,6 +175,9 @@ function _confint_select_indices(parm, terms::Vector{String})
     elseif parm isa AbstractVector
         idxs = Int[]
         for p in parm
+            p isa Union{AbstractString, Symbol} || throw(ArgumentError(
+                "`parm` entries must be term names (String or Symbol); got $(repr(p)) " *
+                "($(typeof(p))). Use the names returned by confint(fit).term."))
             append!(idxs, _confint_select_indices_one(String(p), terms))
         end
         return idxs
