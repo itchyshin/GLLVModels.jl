@@ -248,4 +248,22 @@ end
         @test ff isa OrderedBetaFit
         @test ff.loglik ≈ direct.loglik atol = 1e-8
     end
+
+    @testset "zero-variance interior data: runaway precision is not 'converged' (#1583)" begin
+        # Constant interior cells: the Beta likelihood is unbounded in φ, so the optimiser
+        # runs off to φ ~ 1e19. That must not be reported as a converged fit.
+        fit = fit_ordered_beta_gllvm(fill(0.5, 3, 12); K = 1, iterations = 80)
+        @test fit isa OrderedBetaFit
+        @test fit.converged == false
+        @test fit.loglik == -Inf
+
+        # Interior-only data WITH variation: a healthy fit (φ moderate) that leaves a
+        # cutpoint unidentified and huge. It must keep converged = true.
+        Random.seed!(1)
+        Yi = clamp.(0.5 .+ 0.15 .* randn(6, 40), 0.02, 0.98)
+        fi = fit_ordered_beta_gllvm(Yi; K = 1)
+        @test fi.converged
+        @test isfinite(fi.loglik)
+        @test fi.φ < 1e3
+    end
 end
