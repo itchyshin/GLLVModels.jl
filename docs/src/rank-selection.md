@@ -121,5 +121,11 @@ For the checked Lognormal models, the score conditions the log responses
 jointly and applies the held-response Jacobian. For Poisson with one
 observation column per unit, the score is an approximation to the joint
 held density from two Laplace evaluations at the training parameters.
+NB2 with a log link uses the same joint target and an observed-curvature
+Laplace approximation. Each fold estimates one negative-binomial size per
+trait using its training groups. With complete NB2 counts in `Y`, pass
+`family=GLLVModels.NegativeBinomial(1.0, 0.5)`, `criterion=:blocked_cv`,
+`folds`, and `site_groups`. Give all measurements from a group the same
+fold. Inspect `attempts[i].folds` for individual scores and messages.
 If a required fold fails, the comparison withholds a winner. See
 [`select_lv`](@ref) for admission rules and scoring methods.

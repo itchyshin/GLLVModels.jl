@@ -124,18 +124,63 @@ function _laplace_rank_point(y, trials, design, covariance, beta; family=Poisson
     return result === nothing ? -Inf : result.value
 end
 
-function _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift)
+function _nb2_observed_rank_mode(y, sizes, loading, intercept)
+    z = zeros(size(loading, 2))
+    counts = Int.(y)
+    function log_joint(candidate)
+        eta = intercept + loading * candidate
+        all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return -Inf
+        rate = exp.(eta)
+        all(>=(1e-12), rate) || return -Inf
+        return sum(_nb2_logpdf_mean.(rate, sizes, counts)) - dot(candidate, candidate) / 2
+    end
+    for _ in 1:100
+        current = log_joint(z)
+        isfinite(current) || return nothing
+        rate = exp.(intercept + loading * z)
+        score = (y - rate) ./ (1 .+ rate ./ sizes)
+        gradient = loading' * score - z
+        norm(gradient, Inf) <= 1e-10 && return z
+        weight = _nb2_observed_weight.(rate, sizes, y)
+        curvature = cholesky(Symmetric(I + loading' * (weight .* loading)); check=false)
+        isposdef(curvature) || return nothing
+        direction = curvature \ gradient
+        slack = 8eps(Float64) * (1 + abs(current))
+        powers = 0:24
+        next = findfirst(powers) do power
+            trial = z + exp2(-power) * direction
+            return log_joint(trial) >= current - slack
+        end
+        next === nothing && return nothing
+        z += exp2(-powers[next]) * direction
+    end
+    return nothing
+end
+
+function _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift;
+                             predictive=false)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
     sizes = repeat(exp.(log_sizes); outer=length(y) ÷ length(log_sizes))
     all(size -> isfinite(size) && size > 0, sizes) || return nothing
-    factor = cholesky(Symmetric(covariance); check=false)
-    isposdef(factor) || return nothing
-    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    factor = if predictive
+        _rank_covariance_loading(covariance, true)
+    else
+        ordinary = cholesky(Symmetric(covariance); check=false)
+        isposdef(ordinary) || return nothing
+        ordinary.L
+    end
+    factor === nothing && return nothing
+    loading = lift === nothing ? Matrix(factor) : lift * factor
     intercept = design * beta
     families = [NegativeBinomial(size, 0.5) for size in sizes]
     links = fill(LogLink(), length(y))
-    mode, _ = _mixed_laplace_mode(families, links, y, trials, loading, intercept;
-                                   tol=1e-10, maxiter=300)
+    mode = if predictive
+        _nb2_observed_rank_mode(y, sizes, loading, intercept)
+    else
+        first(_mixed_laplace_mode(families, links, y, trials, loading, intercept;
+                                  tol=1e-10, maxiter=300))
+    end
+    mode === nothing && return nothing
     eta = intercept + loading * mode
     all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
     mean = exp.(eta)
@@ -413,7 +458,7 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
 end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
-                           family=Poisson(), lift=nothing, allow_roundoff_psd=false)
+                           family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false)
     q = size(design, 2)
     fit_dispersion = family isa _DispersedRankFamily
     covariance_end = length(theta) - (fit_dispersion ? p : 0)
@@ -421,7 +466,10 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     trait_covariances = _source_trait_covariances(sources, p, coordinates)
     covariance = sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
     beta = view(theta, 1:q)
-    result = if fit_dispersion
+    result = if nb2_predictive
+        log_sizes = view(theta, covariance_end+1:length(theta))
+        _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
+    elseif fit_dispersion
         log_dispersion = view(theta, covariance_end+1:length(theta))
         _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift)
     else
@@ -586,7 +634,7 @@ end
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
-                                    warm_optimizer=nothing, allow_roundoff_psd=false)
+                                    warm_optimizer=nothing, allow_roundoff_psd=false, nb2_predictive=false)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
@@ -610,7 +658,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     projected, lift = fit_dispersion ? _rank_source_span(sources, projected, p) : (projected, nothing)
     y = vec(Float64.(Y))
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
-                                       family, lift, allow_roundoff_psd)
+                                       family, lift, allow_roundoff_psd, nb2_predictive)
     initial = _laplace_rank_start(Y, design, sources; family, N)
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())

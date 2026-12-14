@@ -315,7 +315,8 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   to compare named covariance-source ranks and inspect candidate fits and scores.
   The [rank selection tutorial](docs/src/rank-selection.md) walks through Gaussian
   and grouped binomial examples and describes Gaussian response masks and
-  ordinary Bernoulli responses.
+  ordinary Bernoulli responses. It also describes blocked selection for
+  complete NB2 counts with repeated measurements.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
   NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
   ordinal, and bridge-only edge rows remain status-gated before promotion
