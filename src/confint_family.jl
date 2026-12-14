@@ -3141,6 +3141,11 @@ function _family_select(parm, names::Vector{String})
     sels = parm isa AbstractVector ? parm : [parm]
     idx = Int[]
     for s in sels
+        # `String(3)` is a MethodError; a position is not a selector here (R's `parm = 1` habit).
+        s isa Union{AbstractString, Symbol} || throw(ArgumentError(
+            "parm must be a term name, a group (\"beta\", \"Lambda\"), a dispersion name, or a vector " *
+            "of these; got $(repr(s)) of type $(typeof(s)). Positions are not accepted: use the names " *
+            "in the `term` column."))
         ss = String(s)
         exact = findall(==(ss), names)
         if !isempty(exact)
@@ -3457,6 +3462,9 @@ end
 
 function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
                            n_boot::Integer, seed::Integer, parallel::Bool; retain_replicates::Bool=false)
+    # Same rule and message as the Gaussian route (confint_bootstrap.jl); n_boot = 0 used to
+    # return all-NaN intervals with n_converged = 0 and no message.
+    n_boot ≥ 1 || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))
     # Surface a deliberate "not supported" error before the replicate loop.
     # A stub simulate used to become n_converged = 0 and all-NaN intervals.
     try
@@ -4487,6 +4495,7 @@ end
 function _lv_bootstrap(fit, Y, X_lv, N, q_lv::Integer, level::Real,
                        n_boot::Integer, seed::Integer;
                        bootstrap_iterations::Union{Nothing, Integer} = nothing)
+    n_boot ≥ 1 || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))
     simfn, refitfn = _lv_boot_fns(fit, Y, X_lv, N, bootstrap_iterations)
     b̂ = vec(extract_lv_effects(fit)); nb = length(b̂); p = nb ÷ q_lv
     reps = Vector{Vector{Float64}}()
