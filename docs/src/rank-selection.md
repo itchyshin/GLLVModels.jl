@@ -168,6 +168,14 @@ and `site_groups`. Keep each group's observations in one fold. A
 training fold needs a count above one for every trait. The score
 compares joint held masses conditional on positive counts.
 
+For complete right-censored Poisson data, pass
+`family=GLLVModels.CensoredPoisson()`, `criterion=:blocked_cv`, `folds`
+and `site_groups`. In the limit matrix `N`, use zero for exact counts
+and the recorded count for right-censored cells. Keep each group in
+one fold. The joint score uses exact masses and inclusive upper-tail
+probabilities. Each training trait needs an exact count and a positive
+count or censor limit.
+
 For complete positive Gamma responses, pass `family=GLLVModels.Gamma(2.0, 1.0)`
 with `criterion=:blocked_cv`, `folds`, and `site_groups`. Assign each group
 to one fold. The selector estimates a shape for each trait in each training

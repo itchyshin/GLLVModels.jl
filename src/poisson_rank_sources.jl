@@ -603,7 +603,7 @@ function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N)
     return ones(length(Y))
 end
 
-function _laplace_rank_trials(::CensoredPoisson, Y, N)
+function _laplace_rank_trials(::CensoredPoisson, Y, N; check_trait_support=true)
     N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
         throw(ArgumentError("censored Poisson rank fitting requires a censor-limit matrix N matching Y"))
     _check_response_support(:count, Y, nothing; caller="censored Poisson rank fitting")
@@ -614,10 +614,12 @@ function _laplace_rank_trials(::CensoredPoisson, Y, N)
         throw(ArgumentError("use 0 for exact counts and a positive integer censor limit in N"))
     all(iszero(N[i]) || N[i] == Y[i] for i in eachindex(N, Y)) ||
         throw(ArgumentError("a right-censored cell must record its censor limit in both Y and N"))
-    all(any(iszero.(N); dims=2)) ||
-        throw(ArgumentError("censored Poisson rank fitting requires an exact count for every trait"))
-    all(any(Y .> 0; dims=2)) ||
-        throw(ArgumentError("censored Poisson rank fitting requires a positive count or censor limit for every trait"))
+    if check_trait_support
+        all(any(iszero.(N); dims=2)) ||
+            throw(ArgumentError("censored Poisson rank fitting requires an exact count for every trait"))
+        all(any(Y .> 0; dims=2)) ||
+            throw(ArgumentError("censored Poisson rank fitting requires a positive count or censor limit for every trait"))
+    end
     return vec(Float64.(N))
 end
 
