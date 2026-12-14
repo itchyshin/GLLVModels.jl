@@ -217,8 +217,8 @@ winner is best among the eligible subset of the grid. Numerical ties within
 Gaussian information criteria accept an observation `mask` or `missing`
 entries in `Y`. BIC counts observed cells, or observed groups for
 `:bic_sites`. Masked comparisons return the observed cells as
-`observation_mask`. Positive residual variance must be separable from source
-variances, or supplied with `sigma_eps_fixed`.
+`observation_mask`. If the sampled source trait diagonals can span the
+residual identity, supply `sigma_eps_fixed` to separate the variances.
 For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
 supply one fold label per measurement column to compare joint conditional
 log scores on held-out units. Keep all measurements of a unit in the same

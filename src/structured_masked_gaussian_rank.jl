@@ -15,12 +15,12 @@ function _masked_rank_gaussian_nll(theta, y, design, sources, p, kernels, traits
 end
 
 function _masked_rank_residual_aliased(sources, kernels, traits, p)
-    # Compare the residual identity with the span of freely adjustable
-    # marginal trait diagonals in the observed-cell covariance.
+    # Use the span of source trait diagonals on the observed cells.
+    # Allow every latent source arbitrary diagonal changes for this check:
+    # a mask can hide the off-diagonals that normally restrict those changes.
     patterns = Vector{Float64}[]
     for (source, K) in zip(sources, kernels)
-        (source.mode === :latent && !source.unique) && continue
-        if source.common
+        if source.mode === :indep && source.common
             push!(patterns, vec(K .* (traits .== traits')))
         else
             for trait in 1:p
@@ -29,9 +29,10 @@ function _masked_rank_residual_aliased(sources, kernels, traits, p)
             end
         end
     end
-    isempty(patterns) && return false
+    nonzero = filter(v -> !iszero(norm(v)), patterns)
+    isempty(nonzero) && return false
     identity = vec(Matrix{Float64}(I, length(traits), length(traits)))
-    coordinates = hcat(patterns...)
+    coordinates = hcat((v / norm(v) for v in nonzero)...)
     projection = coordinates * (pinv(coordinates) * identity)
     return isapprox(projection, identity; rtol=1e-10, atol=0)
 end
@@ -54,7 +55,7 @@ function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma
                for s in fitted_sources]
     fixed_sd = sigma_eps_fixed === nothing ? nothing : _source_fixed_sigma(sigma_eps_fixed)
     fixed_sd === nothing && _masked_rank_residual_aliased(fitted_sources, kernels, traits, p) &&
-        throw(ArgumentError("residual variance is confounded on observed cells; supply sigma_eps_fixed"))
+        throw(ArgumentError("residual variance cannot be separated on observed cells; supply sigma_eps_fixed"))
     beta = design \ y
     if fixed_sd === nothing
         (q >= length(y) || sum(abs2, y - design * beta) == 0) &&

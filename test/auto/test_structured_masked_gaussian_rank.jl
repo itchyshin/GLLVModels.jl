@@ -44,7 +44,24 @@ using GLLVModels, LinearAlgebra, Test
         @test a.bic_sites ≈ -2a.loglik + log(11) * a.npar
     end
     aliased = select_lv(Y, sources; ranks, criterion=:bic)
-    @test all(row -> row.status == :error && occursin("confounded", row.message), aliased.attempts)
+    @test all(row -> row.status == :error && occursin("cannot be separated", row.message), aliased.attempts)
+    pure_latent = SourceCovariance(tip; groups=units, name=:tip, rank=p, unique=false)
+    latent_alias = select_lv(Y, [sources[1], pure_latent]; ranks=(phy=[0],), criterion=:bic)
+    @test occursin("cannot be separated", only(latent_alias.attempts).message)
+    disjoint = Matrix{Union{Missing,Float64}}(missing, p, n)
+    for j in units
+        disjoint[mod1(j, p), j] = sin(j)
+    end
+    one_loading = SourceCovariance(tip; groups=units, name=:tip, rank=1, unique=false)
+    disjoint_alias = select_lv(disjoint, [sources[1], one_loading]; ranks=(phy=[0],), criterion=:bic)
+    @test occursin("cannot be separated", only(disjoint_alias.attempts).message)
+    replicated = repeat(1:6; inner=2)
+    replicated_tip = SourceCovariance(Matrix{Float64}(I, 6, 6); groups=replicated,
+                                      name=:tip, mode=:indep)
+    supported = select_lv(Y, [sources[1], replicated_tip]; ranks=(phy=[0],),
+                          criterion=:bic, iterations=0)
+    @test only(supported.attempts).status === :nonconverged
+    @test isfinite(only(supported.attempts).loglik)
     @test_throws ArgumentError select_lv(Y, sources; ranks, criterion=:blocked_cv)
     @test_throws ArgumentError select_lv(Y, sources; ranks, criterion=:bic, family=GLLVModels.Poisson())
 end
