@@ -22596,3 +22596,13 @@ reproduced the comparison and the selected model. A training trait
 with only ones withheld its fold score. The ordinary Poisson
 comparison and shortcut replay also passed. See the
 [checkpoint](after-task/2026-12-14-structured-truncated-poisson-prediction.md).
+
+## 2026-12-14 Right-censored Poisson held-group prediction
+
+`8e5a5b741` passed 375 focused assertions on Julia 1.13.4. All four
+rank pairs scored across all four whole-group folds. The selected
+ranks were (1,1), refit on 400 responses with 25 free parameters.
+The shortcut reproduced the comparison and refit. Changing held exact
+counts or censor limits left the training inputs and fits unchanged.
+See the
+[checkpoint](after-task/2026-12-14-structured-censored-poisson-prediction.md).
