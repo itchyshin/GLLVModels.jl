@@ -952,7 +952,14 @@ function _fit_gllvm(::OrdinalLogit, Y::AbstractMatrix; kwargs...)
 end
 _fit_gllvm(::Gamma,    Y::AbstractMatrix; kwargs...) = fit_gamma_gllvm(Y; kwargs...)
 _fit_gllvm(::Exponential, Y::AbstractMatrix; kwargs...) = fit_exponential_gllvm(Y; kwargs...)
-_fit_gllvm(::TweedieED, Y::AbstractMatrix; kwargs...) = fit_tweedie_gllvm(Y; kwargs...)
+# The shared-dispersion Tweedie fitter has no `offset` keyword (the per-species one,
+# `disp_group = :species`, does), so an offset that passed the front door's checks ended
+# in a raw MethodError here.
+function _fit_gllvm(::TweedieED, Y::AbstractMatrix; kwargs...)
+    haskey(kwargs, :offset) && _refuse_offset("fit_gllvm",
+        "the shared-dispersion Tweedie fit (disp_group = :species takes one)")
+    return fit_tweedie_gllvm(Y; kwargs...)
+end
 # `StudentTFamily` carries the degrees-of-freedom policy: numeric ν is fixed;
 # nothing requests estimation. This model control travels on
 # the family instance (as `ZIB`'s trials count does) and is forwarded as `nu`. A
