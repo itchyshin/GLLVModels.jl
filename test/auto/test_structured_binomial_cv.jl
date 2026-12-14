@@ -30,7 +30,9 @@ using GLLVModels, LinearAlgebra, Test
     N = fill(9, size(data))
     options = (; ranks, family, criterion=:blocked_cv, iterations=0)
     @test_throws ArgumentError select_lv(data, sources; options..., N, folds)
-    @test_throws ArgumentError select_lv(data .> 0, sources; options..., folds, site_groups=groups)
+    mixed_trials = copy(N)
+    mixed_trials[1, 1] = 1
+    @test_throws ArgumentError select_lv(data .> 0, sources; options..., N=mixed_trials, folds, site_groups=groups)
     @test_throws ArgumentError select_lv(data, sources; options..., N=N[:, 2:end], folds, site_groups=groups)
     @test_throws ArgumentError select_lv(data, sources; options..., N,
                                          folds=[1, 2, 1, 1, 2, 2, 2, 2], site_groups=groups)

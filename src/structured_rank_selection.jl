@@ -301,6 +301,10 @@ Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
 trial matrix `N` and `site_groups`. All cells must have at least two trials.
 Keep repeated measurements in one fold. Each training fit uses only its
 training counts and their denominators, with at least two training groups.
+For Bernoulli `:blocked_cv`, omit `N` or supply a matrix of ones and give
+`site_groups` and whole-group folds. Each training trait must have both
+outcomes. The Bernoulli loading and saturation diagnostics use the
+training data in each fold and apply again to the full-data refit.
 Information criteria use the log link for `Poisson()`, `TruncatedPoisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for grouped binomial successes in `Y`.
@@ -382,7 +386,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     nb2 = family isa NegativeBinomial
     binomial = family isa Binomial
     if criterion === :blocked_cv && (nb2 || binomial || mixed) && site_groups === nothing
-        label = mixed ? "mixed Gaussian and Poisson" : nb2 ? "NB2" : "grouped-binomial"
+        label = mixed ? "mixed Gaussian and Poisson" : nb2 ? "NB2" : "binomial"
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
     end
     if site_groups !== nothing
@@ -420,16 +424,18 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || nb2 || binomial || mixed) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2, grouped-binomial or mixed Gaussian and Poisson responses"))
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2, binomial or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
         coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
         N = binomial && N === nothing ? ones(Int, size(Y)) : N
-        _laplace_rank_trials(family, Y, N)
+        if binomial && criterion === :blocked_cv
+            _laplace_rank_trials(family, Y, N; allow_constant_bernoulli=true)
+        else
+            _laplace_rank_trials(family, Y, N)
+        end
         bernoulli = binomial && all(isone, N)
-        criterion === :blocked_cv && bernoulli &&
-            throw(ArgumentError("grouped-binomial blocked CV requires N with at least two trials per cell"))
         nb2_predictive = nb2 && criterion === :blocked_cv
         roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson} || bernoulli
         fit_laplace(candidate) =
@@ -439,16 +445,22 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
             if binomial
                 warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
-                fit_grouped(data, trials, candidate, mean_design) =
-                    _fit_laplace_rank_sources(data; N=trials, sources=candidate, X=mean_design,
+                function fit_binomial(data, trials, candidate, mean_design)
+                    fit = _fit_laplace_rank_sources(data; N=trials, sources=candidate, X=mean_design,
                                               family, g_tol, iterations, optimizer, warm_optimizer=warm,
                                               allow_roundoff_psd=true)
-                function evaluate_grouped(candidate, training)
-                    length(unique(site_groups[training])) >= 2 ||
-                        error("each grouped-binomial training fold requires at least two groups")
-                    return _structured_canonical_cv_score(Y, N, design, training, candidate, family, fit_grouped)
+                    if bernoulli
+                        diagnostic = _bernoulli_rank_diagnostic(fit, data, candidate, mean_design)
+                        diagnostic === nothing || error(diagnostic)
+                    end
+                    return fit
                 end
-                return _structured_blocked_grid(evaluate_grouped, candidates -> fit_grouped(Y, N, candidates, design),
+                function evaluate_binomial(candidate, training)
+                    length(unique(site_groups[training])) >= 2 ||
+                        error("each binomial training fold requires at least two groups")
+                    return _structured_canonical_cv_score(Y, N, design, training, candidate, family, fit_binomial)
+                end
+                return _structured_blocked_grid(evaluate_binomial, candidates -> fit_binomial(Y, N, candidates, design),
                                                 sources, ranks, folds, p, n, tie_atol; groups=site_groups)
             end
             if nb2 || mixed
@@ -660,7 +672,7 @@ end
 
 function _structured_canonical_cv_score(Y, N, design, training, sources, family, fit_candidate)
     p, n = size(Y)
-    label = family isa Binomial ? "Grouped-binomial" : "Poisson"
+    label = family isa Binomial ? (all(isone, N) ? "Bernoulli" : "Grouped-binomial") : "Poisson"
     cells = vec(reshape(1:length(Y), p, n)[:, training])
     training_sources = _structured_training_sources(sources, training)
     fit = fit_candidate(Y[:, training], N[:, training], training_sources, design[cells, :])

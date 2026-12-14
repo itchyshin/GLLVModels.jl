@@ -46,3 +46,39 @@ using GLLVModels, LinearAlgebra, Test
     @test occursin("saturation diagnostic",
                    GLLVModels._bernoulli_rank_diagnostic(saturated, rare, rare_sources, nothing))
 end
+
+@testset "Bernoulli held-block score and training outcome checks" begin
+    G = GLLVModels
+    family = G.Binomial()
+    Y = [1 0 1]
+    N = ones(Int, size(Y))
+    source = SourceCovariance(0.65 .* [0.8^abs(i-j) for i in 1:3, j in 1:3];
+                              groups=1:3, name=:phy, mode=:indep)
+    design = Matrix{Float64}(I, 3, 3)
+    function train(data, trials, sources, train_design)
+        @test data == [1;;] && trials == [1;;]
+        @test size(only(sources).projection, 1) == 1
+        @test train_design == [1.0 0 0]
+        return G.LaplaceRankSourcesFit([-0.3, -0.1, 0.15], [ones(1, 1)], Float64[],
+            -0.837242732468306, 1, true, 0.0, 1, NamedTuple[], Float64[], Float64[], Float64[])
+    end
+    evaluate(data) = G._structured_canonical_cv_score(data, N, design, [1], [source], family, train)
+    @test evaluate(Y) ≈ -1.40750394024714 atol=1e-9
+    @test evaluate([1 1 1]) ≈ -1.10773693038941 atol=1e-9
+
+    data = [0 0 0 0 1 1 1 1; 0 1 1 0 1 0 0 1]
+    groups = repeat(1:4; inner=2)
+    source = SourceCovariance([0.7^abs(i-j) for i in 1:4, j in 1:4]; groups,
+                              name=:phy, mode=:indep)
+    folds = repeat(1:2; inner=4)
+    options = (; ranks=(phy=[0],), family, criterion=:blocked_cv, iterations=0)
+    @test_throws ArgumentError select_lv(data, [source]; options..., folds)
+    @test_throws ArgumentError select_lv(data, [source]; options..., site_groups=groups,
+                                         folds=[1, 2, 1, 1, 2, 2, 2, 2])
+    for response in (data, zeros(Int, size(data)))
+        failed = select_lv(response, [source]; options..., folds, site_groups=groups)
+        @test !failed.complete && failed.best === nothing
+        @test all(f -> ismissing(f.log_score) && occursin("both successes and failures", f.message),
+                  only(failed.attempts).folds)
+    end
+end

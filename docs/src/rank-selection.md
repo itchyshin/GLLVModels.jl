@@ -168,3 +168,10 @@ The selector keeps the successes and their denominators together when
 it builds each training set. It uses the held denominators when it
 evaluates the joint held-block density. Inspect `attempts[i].folds`
 to compare fold scores and messages.
+
+For Bernoulli data, use zero or one in each response cell and omit `N`
+or supply a matrix of ones. Pass `folds` and `site_groups` for blocked
+selection. Both outcomes must occur in every trait in a training fold.
+The selector applies its loading and saturation checks to the training
+fit before scoring the held groups. If a required fold fails, inspect
+its message in `attempts[i].folds`.

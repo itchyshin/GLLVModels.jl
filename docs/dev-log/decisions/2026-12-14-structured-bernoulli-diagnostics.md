@@ -18,3 +18,11 @@ Extreme marginal prevalence alone leaves a candidate eligible. The
 structured check also considers the fitted loading ratio and the
 fraction of saturated conditional probabilities. The ordinary
 single-rank selector retains its existing binary-ridge behavior.
+
+For whole-group prediction, outcome support and the prevalence, loading
+and saturation checks use the training cells in each fold. Holding the
+training parameters fixed, score the joint held block with the full
+Laplace likelihood minus the training Laplace likelihood. Both use the
+one-trial likelihood and their corresponding latent modes. A failed
+training check leaves a missing fold score and withholds the winner.
+The full-data refit applies the Bernoulli diagnostic to all fitted cells.
