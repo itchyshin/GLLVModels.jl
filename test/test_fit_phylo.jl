@@ -126,3 +126,37 @@ const _S3FIT_NEWICK = "(((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1):0.1,((E:0.1,F:0.1)
     @test br.diagnostic_only === true
 end
 
+
+# The trial guard on the two log-variances was absolute (`abs(log σ²) < 50`), so a
+# response on a very large or very small scale started outside it and the fit came
+# back `negll = Inf`, not converged. The model is scale-equivariant: y -> c·y
+# multiplies μ by c and both variances by c², and adds p·log(c) to the negll.
+@testset "fit_phylo_gaussian is equivariant to the scale of y" begin
+    newick = "(((t1:0.2,t2:0.3):0.4,(t3:0.1,t4:0.2):0.3):0.2,((t5:0.25,t6:0.15):0.2,(t7:0.3,t8:0.5):0.25):0.15);"
+    phy = GLLVModels.augmented_phy(newick)
+    p = phy.n_leaves
+    Random.seed!(11)
+    y = randn(p)
+    base = fit_phylo_gaussian(phy, y)
+    @test base.converged
+    for c in (1e12, 1e-13), profile_mu in (true, false)
+        f = fit_phylo_gaussian(phy, c .* y; profile_mu = profile_mu)
+        @test isfinite(f.negll)
+        @test isapprox(f.negll, base.negll + p * log(c); atol = 1e-4)
+        @test isapprox(f.μ / c, base.μ; atol = 1e-4)
+        @test isapprox(f.σ²_eps / c^2, base.σ²_eps; rtol = 1e-3)
+        # The returned negll is the likelihood at the returned parameters.
+        Σ, _ = _dense_phylo_sigma(phy, f.σ²_phy / c^2, f.σ²_eps / c^2)
+        @test isapprox(_dense_phylo_negll(Σ, y, f.μ / c) + p * log(c), f.negll; atol = 1e-6)
+    end
+
+    @testset "a constant or single-value y is refused" begin
+        @test_throws ArgumentError fit_phylo_gaussian(phy, fill(2.0, p))
+        err = try
+            fit_phylo_gaussian(phy, fill(2.0, p))
+        catch e
+            e
+        end
+        @test occursin("var(y)", sprint(showerror, err))
+    end
+end
