@@ -14,7 +14,13 @@ struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     sizes::Vector{Float64}
     shapes::Vector{Float64}
     precisions::Vector{Float64}
+    nb1_dispersion::Vector{Float64}
 end
+
+LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                      gradient, attempts, diagnostics, sizes, shapes, precisions) =
+    LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                          gradient, attempts, diagnostics, sizes, shapes, precisions, Float64[])
 
 LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
                       gradient, attempts, diagnostics, sizes, shapes) =
@@ -25,11 +31,13 @@ loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 
-const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,Gamma,Beta}
-const _DispersedRankFamily = Union{NegativeBinomial,Gamma,Beta}
+const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
+const _DispersedRankFamily = Union{NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
 
 _rank_initial_dispersion(family::NegativeBinomial) = family.r
+_rank_initial_dispersion(::NB1) = 1.0
 _rank_initial_dispersion(family::Union{Gamma,Beta}) = Float64(family.α)
+_rank_initial_dispersion(family::BetaBinom) = family.φ
 
 _rank_family_link(::Poisson) = LogLink()
 _rank_family_link(::Binomial) = LogitLink()
@@ -185,6 +193,97 @@ function _dispersed_rank_mode_value(family::Beta, y, trials, design, covariance,
              a, b, tri_a, tri_b, u, difference, scaled_u, scaled_v)
 end
 
+function _rank_rising_harmonics(shape, count)
+    if count <= 32
+        first = second = third = 0.0
+        for j in 0:(Int(count)-1)
+            inverse = inv(shape + j)
+            first += inverse
+            second += inverse^2
+            third += inverse^3
+        end
+        return first, second, third
+    end
+    endpoint = shape + count
+    return digamma(endpoint) - digamma(shape),
+           trigamma(shape) - trigamma(endpoint),
+           (polygamma(2, endpoint) - polygamma(2, shape)) / 2
+end
+
+function _dispersed_rank_mode_value(::BetaBinom, y, trials, design, covariance, beta,
+                                    log_precisions, lift)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    precisions = repeat(exp.(log_precisions); outer=length(y) ÷ length(log_precisions))
+    all(x -> isfinite(x) && x > 0, precisions) || return nothing
+    factor = cholesky(Symmetric(covariance); check=false)
+    isposdef(factor) || return nothing
+    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    intercept = design * beta
+    mode, converged = _beta_binomial_mode_search(y, trials, loading, intercept, precisions;
+                                               tol=1e-10, maxiter=300)
+    converged || return nothing
+    eta = intercept + loading * mode
+    mean = linkinv.(Ref(LogitLink()), eta)
+    all(x -> _BB_MU_LO < x < _BB_MU_HI, mean) || return nothing
+    a, b = precisions .* mean, precisions .* (1 .- mean)
+    successes = _rank_rising_harmonics.(a, y)
+    failures = _rank_rising_harmonics.(b, trials .- y)
+    slope = precisions .* mean .* (1 .- mean)
+    second = slope .* (1 .- 2 .* mean)
+    difference = first.(successes) .- first.(failures)
+    sum_second = getindex.(successes, 2) .+ getindex.(failures, 2)
+    score = slope .* difference
+    norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
+    weight = slope.^2 .* sum_second .- second .* difference
+    all(isfinite, weight) || return nothing
+    # The existing beta-binomial line search uses positive curvature for
+    # its steps. Use the signed observed curvature for the marginal score.
+    weighted_loading = weight .* loading
+    curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
+    isposdef(curvature) || return nothing
+    value = sum(betabinomial_logp.(y, eta, trials, precisions)) -
+            (dot(mode, mode) + logdet(curvature)) / 2
+    isfinite(value) || return nothing
+    return (; value, score, weight, loading, weighted_loading, curvature, mean, precisions,
+             a, b, successes, failures, slope, second, difference, sum_second)
+end
+
+function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, log_dispersion, lift)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    dispersion = repeat(exp.(log_dispersion); outer=length(y) ÷ length(log_dispersion))
+    all(x -> isfinite(x) && x > 0, dispersion) || return nothing
+    factor = cholesky(Symmetric(covariance); check=false)
+    isposdef(factor) || return nothing
+    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    intercept = design * beta
+    families = NB1.(dispersion)
+    link = LogLink()
+    mode, converged = _nb1_grouped_site_mode(families, y, trials, loading, intercept, link;
+                                             tol=1e-10, maxiter=300)
+    converged || return nothing
+    eta = intercept + loading * mode
+    all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
+    mean = exp.(eta)
+    all(>=(1e-12), mean) || return nothing
+    size = mean ./ dispersion
+    all(x -> isfinite(x) && x > 0, size) || return nothing
+    harmonics = _rank_rising_harmonics.(size, y)
+    score = size .* (first.(harmonics) .- log1p.(dispersion))
+    norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
+    second = size.^2 .* getindex.(harmonics, 2)
+    third = size.^3 .* last.(harmonics)
+    weight = second .- score
+    all(isfinite, weight) || return nothing
+    weighted_loading = weight .* loading
+    curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
+    isposdef(curvature) || return nothing
+    value = sum(_glm_logpdf.(families, mean, trials, y)) -
+            (dot(mode, mode) + logdet(curvature)) / 2
+    isfinite(value) || return nothing
+    return (; value, score, weight, loading, weighted_loading, curvature, mean, dispersion,
+             second, third)
+end
+
 function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
     (; score, weight, sizes, mean, families) = result
     mean_fraction = mean ./ (sizes + mean)
@@ -222,6 +321,36 @@ function _dispersed_rank_gradient(::Beta, result, y, trials, lift)
     weight_dispersion = scaled_u.^2 .* (2 .* tri_sum .+ tri_sum_log_precision) .-
                         scaled_v .* (difference .+ difference_log_precision)
     density_dispersion = _beta_rank_precision_score.(mean, precisions, y)
+    return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                        weight_dispersion, density_dispersion)
+end
+
+function _dispersed_rank_gradient(::BetaBinom, result, y, trials, lift)
+    (; score, mean, precisions, a, b, successes, failures, slope, second, difference, sum_second) = result
+    first_a, first_b = first.(successes), first.(failures)
+    second_a, second_b = getindex.(successes, 2), getindex.(failures, 2)
+    third_a, third_b = last.(successes), last.(failures)
+    third = slope .* (1 .- 6 .* mean .+ 6 .* mean.^2)
+    weight_eta = 3 .* slope .* second .* sum_second .-
+                 2 .* slope.^3 .* (third_a .- third_b) .- third .* difference
+    score_scale = -a .* second_a .+ b .* second_b
+    second_scale = -2 .* (a .* third_a .+ b .* third_b)
+    score_dispersion = score .+ slope .* score_scale
+    weight_dispersion = slope.^2 .* (2 .* sum_second .+ second_scale) .-
+                        second .* (difference .+ score_scale)
+    total_harmonic = first.(_rank_rising_harmonics.(precisions, trials))
+    density_dispersion = a .* first_a .+ b .* first_b .- precisions .* total_harmonic
+    return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                        weight_dispersion, density_dispersion)
+end
+
+function _dispersed_rank_gradient(::NB1, result, y, trials, lift)
+    (; mean, dispersion, score, weight, second, third) = result
+    mean_term = mean ./ (1 .+ dispersion)
+    weight_eta = -score .+ 3 .* second .- 2 .* third
+    score_dispersion = weight .- mean_term
+    weight_dispersion = mean_term .- weight_eta
+    density_dispersion = (y .- mean) ./ (1 .+ dispersion) .- score
     return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
                                         weight_dispersion, density_dispersion)
 end
@@ -304,8 +433,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     return F === nothing ? nothing : -result.value
 end
 
-_rank_start_response(::Union{Poisson,NegativeBinomial}, Y, N) = log.(Y .+ 0.5)
-_rank_start_response(::Binomial, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
+_rank_start_response(::Union{Poisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
+_rank_start_response(::Union{Binomial,BetaBinom}, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
 _rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
 function _rank_start_response(::Beta, Y, N)
     response = Float64.(Y)
@@ -326,7 +455,7 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
     return coordinates
 end
 
-function _laplace_rank_trials(::Union{Poisson,NegativeBinomial}, Y, N)
+function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N)
     N === nothing || throw(ArgumentError("count rank fitting does not use trial counts"))
     _check_response_support(:count, Y, nothing; caller="structured count rank fitting")
     all(y -> y <= min(maxintfloat(Float64), typemax(Int)), Y) ||
@@ -335,7 +464,7 @@ function _laplace_rank_trials(::Union{Poisson,NegativeBinomial}, Y, N)
     return ones(length(Y))
 end
 
-function _laplace_rank_trials(::Binomial, Y, N)
+function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N)
     N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
         throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
     max_trials = min(maxintfloat(Float64), typemax(Int))
@@ -344,6 +473,10 @@ function _laplace_rank_trials(::Binomial, Y, N)
     _check_response_support(:binomial, Y, nothing; caller="structured binomial rank fitting", N)
     all(any(Y .> 0; dims=2)) && all(any(Y .< N; dims=2)) ||
         throw(ArgumentError("every binomial trait must have both successes and failures"))
+    if family isa BetaBinom
+        isfinite(family.φ) && family.φ > 0 ||
+            throw(ArgumentError("beta-binomial rank fitting requires a positive finite initial precision"))
+    end
     return vec(Float64.(N))
 end
 
@@ -448,12 +581,17 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         end
     end
     if optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
-        # A warm Gamma or Beta fit can still have a resolvable gradient when
+        # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        linesearch = family isa Union{Gamma,Beta} ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
+        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1} ?
+            Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)
+        if !best.ok && family isa BetaBinom
+            backtracking = Optim.LineSearches.BackTracking()
+            consider_retry(Optim.BFGS(; linesearch=backtracking), initial, :backtracking)
+        end
         if !best.ok
             perturbed = initial + 0.2 .* sin.(eachindex(initial))
             if isfinite(fg!(true, nothing, perturbed))
@@ -466,8 +604,9 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     dispersion = exp.(best.theta[covariance_end+1:end])
     sizes = family isa NegativeBinomial ? dispersion : Float64[]
     shapes = family isa Gamma ? dispersion : Float64[]
-    precisions = family isa Beta ? dispersion : Float64[]
+    precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
+    nb1_dispersion = family isa NB1 ? dispersion : Float64[]
     return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
                                 length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
-                                sizes, shapes, precisions)
+                                sizes, shapes, precisions, nb1_dispersion)
 end
