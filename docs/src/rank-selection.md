@@ -137,3 +137,10 @@ trait using its training groups. With complete NB2 counts in `Y`, pass
 fold. Inspect `attempts[i].folds` for individual scores and messages.
 If a required fold fails, the comparison withholds a winner. See
 [`select_lv`](@ref) for admission rules and scoring methods.
+
+For grouped-binomial counts, pass `N`, `folds`, and `site_groups` with
+`criterion=:blocked_cv`. Every cell must have at least two trials.
+The selector keeps the successes and their denominators together when
+it builds each training set. It uses the held denominators when it
+evaluates the joint held-block density. Inspect `attempts[i].folds`
+to compare fold scores and messages.
