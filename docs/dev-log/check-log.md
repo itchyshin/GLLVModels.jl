@@ -1,5 +1,4 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
-<<<<<<< HEAD
 2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
 `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
 exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
@@ -20,12 +19,11 @@ Pinned against R 4.3.3 and gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a
 (`TMB::openmp(1)`, `LC_ALL=C`). 4676 numeric cells, max abs diff 0, max rel diff 0;
 5258 strings equal; 176 missing cells equal. Full `Pkg.test`, Aqua, and JET were
 not run. See after-task `2026-12-06-parity-miss-screen.md`.
-=======
+
 2026-12-13: miss_ridge_path Documenter manual (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0 (Julia 1.10.14; no `:missing_docs`). `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37.
 
 2026-12-06: miss_ridge_path parity (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_ridge_path.jl`: 101/101; `test/test_gaussian_K_bounds.jl`: 1/1. Oracle from `test/fixtures/gen_ridge_path_miss_ridge_path.R` vs gllvmTMB `1763c294b874ef2eb55dac73383d157d5200b7f5`.
 
->>>>>>> origin/main
 2026-12-13: refs #1649 Documenter `missing_docs` for the pedigree constructors. `pedigree_to_A` and `pedigree_to_Ainv_sparse` are in the `docs/src/api.md` `@docs` block; `_pedigree_column_vectors` is in `docs/src/low-level-reference.md`. `warnonly` stays `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No package tests (docs pages only).
 
 2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
