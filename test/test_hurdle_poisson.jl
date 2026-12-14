@@ -109,3 +109,56 @@ end
         @test ff.loglik ≈ direct.loglik atol = 1e-8
     end
 end
+
+# Small-mean accuracy of the zero-truncated count kernels (2026-12-14). Both kernels
+# formed 1 − P(0) as `1 - p0`, which loses its leading digits once μ is small (relative
+# error about eps/μ). At η^c = −30 the Hurdle-Poisson log-density was off by 1.7e-4 per
+# positive cell, its score had the wrong sign (1.7e-4 against a true −4.7e-14) and at
+# η^c = −20 its weight was negative; the Hurdle-NB score was off by 1.4e-3. The
+# reference below is the same closed form in 256-bit arithmetic.
+@testset "hurdle Poisson / NB kernels are accurate at a small count mean" begin
+    setprecision(BigFloat, 256) do
+        r = 2.0
+        for ηc in (-10.0, -15.0, -20.0, -25.0, -28.0, -30.0), y in (1, 2)
+            μ = exp(big(ηc)); lπ = log(big(0.5)); lfact = y == 1 ? big(0.0) : log(big(2.0))
+            # Hurdle-Poisson
+            nz = -expm1(-μ); μtr = μ / nz
+            ref_logf = lπ + y * big(ηc) - μ - lfact - log(nz)
+            ref_s = y - μtr
+            ref_W = μtr * (1 + μ - μtr)
+            _, s, _, W, logf = GLLVModels._tp_pieces(HurdlePoisson(), y, 0.0, ηc)
+            @test abs(logf - ref_logf) < 1e-12
+            @test abs(s - ref_s) < 1e-12
+            @test W > 0
+            @test abs(W - ref_W) < 1e-12
+            ηc >= -25 && @test isapprox(W, Float64(ref_W); rtol = 1e-4)
+            # Hurdle-NB (NB2, size r): log C(y + r − 1, y) is log r (y = 1) or log(r(r+1)/2).
+            rb = big(r); lp0 = -rb * log1p(μ / rb); nzb = -expm1(lp0); μtrb = μ / nzb
+            lchoose = y == 1 ? log(rb) : log(rb * (rb + 1) / 2)
+            ref_logf = lπ + lchoose + lp0 + y * (log(μ) - log(rb + μ)) - log(nzb)
+            a = rb / (rb + μ)
+            ref_s = a * (y - μtrb)
+            ref_W = a^2 * ((μ + μ^2 / rb + μ^2) / nzb - μtrb^2)
+            _, s, _, W, logf = GLLVModels._tp_pieces(HurdleNB(r), y, 0.0, ηc)
+            @test abs(logf - ref_logf) < 1e-12
+            @test abs(s - ref_s) < 1e-12
+            @test W > 0
+            @test abs(W - ref_W) < 1e-12
+            ηc >= -25 && @test isapprox(W, Float64(ref_W); rtol = 1e-4)
+        end
+        # Public marginal with Λ_c = 0 is the exact independent hurdle log-likelihood.
+        p, n = 3, 40
+        Y = [mod(t + s, 3) == 0 ? 0 : 1 + mod(s, 2) for t in 1:p, s in 1:n]
+        Λ0 = zeros(p, 1); bz = fill(0.3, p); bc = fill(-30.0, p)
+        πz = inv(1 + exp(-big(0.3))); μ = exp(big(-30.0)); nz = -expm1(-μ)
+        cell(y) = y == 0 ? log1p(-πz) :
+            log(πz) + y * big(-30.0) - μ - (y == 1 ? big(0.0) : log(big(2.0))) - log(nz)
+        ref = sum(cell, Y)
+        @test abs(hurdle_poisson_marginal_loglik_laplace(Y, Λ0, bz, bc) - ref) < 1e-9
+        rb = big(r); lp0 = -rb * log1p(μ / rb); nzb = -expm1(lp0)
+        cellnb(y) = y == 0 ? log1p(-πz) :
+            log(πz) + (y == 1 ? log(rb) : log(rb * (rb + 1) / 2)) + lp0 +
+            y * (log(μ) - log(rb + μ)) - log(nzb)
+        @test abs(GLLVModels.hurdle_nb_marginal_loglik_laplace(Y, Λ0, bz, bc, r) - sum(cellnb, Y)) < 1e-9
+    end
+end

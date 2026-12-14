@@ -712,10 +712,13 @@ function _tp_pieces(::HurdlePoisson, y, ηz, ηc)
     Wz = π * (one(π) - π)
     if y > 0
         μ = exp(ηc)
-        p0 = exp(-μ)
-        μtr = μ / (1 - p0)                       # zero-truncated mean
+        # 1 − e^{−μ} by `expm1`: `1 - exp(-μ)` loses its leading digits for small μ
+        # (relative error about eps/μ: 1e-3 at η^c = −30), which gave the score the
+        # wrong sign, a negative weight and a log-density error of up to 1.7e-4 per cell.
+        nz = -expm1(-μ)
+        μtr = μ / nz                             # zero-truncated mean
         Wc = μtr * (1 + μ - μtr)                 # zero-truncated variance ≥ 0
-        logf = log(π) + logpdf(Poisson(μ), Int(y)) - log1p(-p0)
+        logf = log(π) + logpdf(Poisson(μ), Int(y)) - log(nz)
         return (one(π) - π, y - μtr, Wz, Wc, logf)
     else
         return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
@@ -876,16 +879,20 @@ function _tp_pieces(f::HurdleNB, y, ηz, ηc)
     Wz = π * (one(π) - π)
     if y > 0
         μ = exp(ηc); r = f.r
-        p0 = (r / (r + μ))^r
-        μtr = μ / (1 - p0)
-        V = μ + μ^2 / r
+        # Zero-truncated NB2 mean, variance and log-pmf from the `TruncatedNegBin2` kernel
+        # (truncated_nbinom2.jl), which forms 1 − p0 as −expm1(−r·log1p(μ/r)) and the pmf
+        # from μ/r. The earlier `1 - (r/(r+μ))^r` here lost its leading digits for small μ
+        # (score error 1.4e-3 at η^c = −30 against a true value below 1e-13), and
+        # `logpdf(NegativeBinomial(r, r/(r+μ)), y)` forms log(1 − p) from a rounded p (an
+        # error of about y·eps/μ that the old `log1p(-p0)` happened to cancel).
+        μtr, var_tr = _truncnb2_mean_var(μ, r)
         # NB2 chain-rule factor a = r/(r+μ): ∂logf/∂η^c = a·(y − μtr), with expected
         # information a²·Var_tr (as `TruncatedNegBin2`, truncated_nbinom2.jl). Before #484
         # the factor was missing, so the score was not the derivative of `logf` and the
         # mode search converged to a point that is not the posterior mode.
         a = r / (r + μ)
-        Wc = a^2 * ((V + μ^2) / (1 - p0) - μtr^2)
-        logf = log(π) + logpdf(NegativeBinomial(r, r / (r + μ)), Int(y)) - log1p(-p0)
+        Wc = a^2 * var_tr
+        logf = log(π) + _glm_logpdf(TruncatedNegBin2(r), μ, 1, y)
         return (one(π) - π, a * (y - μtr), Wz, Wc, logf)
     else
         return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
