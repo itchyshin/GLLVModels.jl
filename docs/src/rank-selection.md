@@ -99,14 +99,20 @@ grid = select_lv(Y, sources; ranks=(phy=0:2, tip=1:2), criterion=:bic,
 
 ## Model and score limits
 
-The structured fitter requires complete responses. The dense count-response
-route uses linearly independent projected kernels and requires latent sources
-to include diagonal trait variances. The Julia selector checks convergence,
-score comparability, and NB2 size. Prevalence and loading screens are outside
-that set.
+Gaussian information criteria accept missing response cells or a Boolean
+`mask`. The result records `observation_mask`. Use `sigma_eps_fixed` if
+the observed-cell diagonal check cannot rule out confounding between
+source and residual variances. Blocked selection requires complete data.
 
-The tested information-criterion cases cover Gaussian identity, multi-trial
-binomial logit, replicated NB2 log and a small Poisson log grid. Three of six
+The dense count-response route uses linearly independent projected kernels
+and requires latent sources to include diagonal trait variances. For
+Bernoulli logit, omit `N` or supply a matrix of ones. Both outcomes must
+occur for each trait. The selector records failed loading or fitted
+saturation checks among the candidate diagnostics.
+
+The tested information-criterion cases include Gaussian identity, replicated
+Bernoulli and multi-trial binomial logit, replicated NB2 log and a small Poisson
+log grid. Three of six
 Poisson candidates were eligible on that grid, giving a provisional winner.
 For repeated measurements, pass `site_groups` to count distinct groups in
 `:bic_sites`. In blocked selection, supply fold labels without
