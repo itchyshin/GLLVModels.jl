@@ -208,13 +208,11 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
     # data's own log-variance. It used to be `abs(log σ²) < 50` in absolute terms:
     # y on a 1e12 or 1e-13 scale then started outside the guard, every evaluation
     # returned the penalty, and the fit came back `negll = Inf`, not converged.
+    # A constant y (zero or non-finite sample variance) has no scale to centre on;
+    # it keeps the absolute window and is reported not converged, as before.
     vy = var(yf)
-    if !(isfinite(vy) && vy > 0)
-        throw(ArgumentError("fit_phylo_gaussian: var(y) = $vy; this fitter needs at least " *
-                            "two tips and a finite, positive sample variance (a constant y " *
-                            "has no maximum-likelihood variances)"))
-    end
-    lv = log(vy)
+    scaled = isfinite(vy) && vy > 0
+    lv = scaled ? log(vy) : 0.0
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     opts = Optim.Options(g_tol = g_tol, iterations = iterations)
 
@@ -241,7 +239,8 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
         # optimised as (μ − mean(y)) / sd(y): on the raw scale the finite-difference
         # step (about 6e-6 in absolute terms) is far larger than y itself when y is
         # tiny, and the search stalled at the start.
-        my = mean(yf); sy = sqrt(vy)
+        my = scaled ? mean(yf) : 0.0
+        sy = scaled ? sqrt(vy) : 1.0
         function negll3(θ)
             (all(isfinite, θ) && abs(θ[2] - lv) < _PHYLO_LOGVAR_HALFWIDTH &&
                 abs(θ[3] - lv) < _PHYLO_LOGVAR_HALFWIDTH) || return _PHYLO_PENALTY
