@@ -60,6 +60,22 @@ short = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2), criterion=:bic,
 [(ranks=a.ranks, status=a.status, message=a.message) for a in short.attempts]
 ```
 
+## Return the selected fit directly
+
+Pass the same rank grid and criterion to `fit_gllvm` to receive the
+selected fit. The info log includes the comparison under `selection`.
+
+```@example structured_rank
+fit = fit_gllvm(Y, sources; ranks=(phy=0:1, tip=1:2),
+                criterion=:bic, sigma_eps_fixed=0.1)
+isnothing(fit) ? nothing : loglikelihood(fit)
+```
+
+The shortcut returns `nothing` if no fit qualifies or the full-data
+refit fails. Use `select_lv` when you need the full comparison as a
+return value. For one ordinary latent term, omitting `K` from
+`fit_gllvm(Y; ...)` searches positive ranks with the single-term selector.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
