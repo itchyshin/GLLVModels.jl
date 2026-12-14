@@ -176,6 +176,48 @@ function _profile_free_X(fit::GllvmFit, X::Union{Nothing, AbstractArray{<:Real, 
     return Array{Float64,3}(X[:, :, β_free])
 end
 
+# The data a profile is taken on must be the data the fit was made on. Every
+# deviance is 2(fit.logLik − ℓ_p(c)), with ℓ_p evaluated on the supplied `y`,
+# `X` and `Σ_phy`, and the refits swallow their errors, so data of the wrong
+# shape or a missing `Σ_phy` gave (NaN, NaN, :failed) with no message, and a
+# different `y` of the right shape gave a wrong interval labelled `:profile`.
+# This evaluates the objective once at θ̂, outside any `try`, and requires it to
+# reproduce `fit.logLik`. A fit whose `logLik` is not finite is left to the
+# walk, which reports `:failed`.
+const _PROFILE_DATA_RTOL = 1e-6
+function _profile_check_data(fit::GllvmFit, y::AbstractMatrix,
+                             X::Union{Nothing, AbstractArray{<:Real, 3}},
+                             Σ_phy::Union{Nothing, AbstractMatrix},
+                             caller::AbstractString)
+    p = fit.model.p
+    size(y, 1) == p || throw(ArgumentError(
+        "$caller: `y` has $(size(y, 1)) rows but the fit has p = $p traits; pass the " *
+        "data matrix the fit was made on (traits in rows, sites in columns)"))
+    if X !== nothing
+        (size(X, 1), size(X, 2)) == size(y) || throw(ArgumentError(
+            "$caller: `X` is $(size(X, 1)) × $(size(X, 2)) × $(size(X, 3)) but `y` is " *
+            "$(size(y, 1)) × $(size(y, 2)); pass the `X` the fit was made with"))
+    end
+    if fit.model.K_phy > 0 || fit.model.has_phy_unique
+        Σ_phy === nothing && throw(ArgumentError(
+            "$caller: the fit has a phylogenetic block; pass the `Σ_phy` it was fitted with"))
+        size(Σ_phy) == (p, p) || throw(ArgumentError(
+            "$caller: `Σ_phy` must be $p × $p; got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+    end
+    ll = fit.logLik
+    isfinite(ll) || return nothing
+    nll_hat = gaussian_nll_packed(fit.pars.θ_packed, y; spec = _profile_spec(fit),
+                                  X = _profile_free_X(fit, X), Σ_phy = Σ_phy)
+    if !(isfinite(nll_hat) && abs(nll_hat + ll) ≤ _PROFILE_DATA_RTOL * max(1.0, abs(ll)))
+        throw(ArgumentError(
+            "$caller: the supplied `y`, `X` and `Σ_phy` give log-likelihood $(-nll_hat) at " *
+            "the fitted parameters, but the fit reports $(ll). They are not the data the " *
+            "fit was made on, so the profile deviance would be measured from the wrong " *
+            "maximum. Pass the same `y` (and `X`, `Σ_phy`) as in the fit call."))
+    end
+    return nothing
+end
+
 # Wald SE at θ̂_i via the observed information matrix. Returns NaN if
 # the Hessian is non-finite or the i-th diagonal of inv(H) is ≤ 0. On a
 # `lambda_constraint` fit the pinned loadings are not parameters: only the
@@ -488,6 +530,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
     N = length(θ̂)
     1 ≤ param_index ≤ N ||
         throw(ArgumentError("param_index $param_index out of range 1:$N"))
+    _profile_check_data(fit, y, X, Σ_phy, "profile_ci")
 
     cutoff = quantile(Chisq(1), level)
     θ̂_i = float(θ̂[param_index])
