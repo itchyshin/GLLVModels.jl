@@ -2228,6 +2228,24 @@ end
 # The covariate structural models need their design matrix (not stored in the fit),
 # so they get dedicated Wald entries (like confint_spde_latent), reusing _family_wald.
 
+# Argument checks shared by the four entries below. They do not go through
+# `_family_confint_setup`, so `level` was never validated (a negative level returned
+# lower > upper, level = 1 infinite bounds, level > 1 a raw DomainError), and a design whose
+# shape differs from the fit's was sliced as if it matched: another number of covariate
+# columns than the fit ended in a raw BoundsError, and a wrong number of sites gave all-NaN
+# intervals with no message.
+function _structural_ci_check(fn::AbstractString, level::Real, Y::AbstractMatrix, p::Integer, N)
+    0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    size(Y, 1) == p || throw(ArgumentError(
+        "$fn: Y has $(size(Y, 1)) rows but the fit has p = $p traits; pass the response the fit was made with"))
+    N === nothing || size(N) == size(Y) || throw(ArgumentError(
+        "$fn: N must be $(size(Y, 1))×$(size(Y, 2)) like Y; got $(size(N))"))
+    return nothing
+end
+_structural_ci_design(fn::AbstractString, what::AbstractString, got, need) =
+    got == need || throw(ArgumentError(
+        "$fn: $what must have size $need to match Y and the fit; got $got. Pass the design the fit was made with."))
+
 """
     confint_speciescov(fit::GllvmSpeciesCovFit, Y, X; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
@@ -2237,6 +2255,8 @@ function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::Abstr
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); q = size(X, 3); pq = p * q
+    _structural_ci_check("confint_speciescov", level, Y, p, N)
+    _structural_ci_design("confint_speciescov", "X", size(X), (p, n, size(fit.B, 2)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, vec(fit.B), pack_lambda(fit.Λ), log(fit.dispersion)) :
@@ -2275,6 +2295,9 @@ function confint_fourthcorner(fit::FourthCornerFit, Y::AbstractMatrix,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     q = size(Xenv, 2); r = size(TR, 2); qr = q * r
+    _structural_ci_check("confint_fourthcorner", level, Y, p, N)
+    _structural_ci_design("confint_fourthcorner", "Xenv", size(Xenv), (n, size(fit.C, 1)))
+    _structural_ci_design("confint_fourthcorner", "TR", size(TR), (p, size(fit.C, 2)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, vec(fit.C), pack_lambda(fit.Λ), log(fit.dispersion)) :
@@ -2310,6 +2333,8 @@ Wald CIs for the reduced-rank-regression (constrained) ordination (`X` n×q).
 function confint_rrr(fit::RRRFit, Y::AbstractMatrix, X::AbstractMatrix;
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); q = size(X, 2); qK = q * K
+    _structural_ci_check("confint_rrr", level, Y, p, N)
+    _structural_ci_design("confint_rrr", "X", size(X), (n, size(fit.B, 1)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, pack_lambda(fit.Λ), vec(fit.B), log(fit.dispersion)) :
@@ -2343,6 +2368,8 @@ function confint_constrained(fit::ConstrainedOrdinationFit, Y::AbstractMatrix, X
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); q = size(X, 2); qK = q * K
+    _structural_ci_check("confint_constrained", level, Y, p, N)
+    _structural_ci_design("confint_constrained", "X", size(X), (n, size(fit.B, 1)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, pack_lambda(fit.Λ), vec(fit.B), log(fit.dispersion)) :
