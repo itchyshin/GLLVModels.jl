@@ -235,7 +235,7 @@ and fixed covariance kernels.
 The dense Laplace fitter requires linearly independent projected covariance
 patterns and trait variances for each source, including a diagonal variance
 term for every latent source. Its selection diagnostics cover convergence,
-score comparability, and dispersion checks for NB2, Gamma, and Beta. Prevalence and
+score comparability, and dispersion checks for NB2, Gamma, Beta, and beta-binomial. Prevalence and
 loading screens are outside this diagnostic set. The selector supplies point
 fits.
 """
