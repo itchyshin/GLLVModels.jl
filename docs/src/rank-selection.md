@@ -110,6 +110,11 @@ Bernoulli logit, omit `N` or supply a matrix of ones. Both outcomes must
 occur for each trait. The selector records failed loading or fitted
 saturation checks among the candidate diagnostics.
 
+Right-censored Poisson information criteria take `family = CensoredPoisson()`
+and a censor-limit matrix `N`. Set `N` to zero for exact counts and
+to the positive integer limit for censored cells, with that limit also
+in `Y`. You can use `censored_bounds_to_YN` to construct these matrices.
+
 The tested information-criterion cases include Gaussian identity, replicated
 Bernoulli and multi-trial binomial logit, replicated NB2 log and a small Poisson
 log grid. Three of six
