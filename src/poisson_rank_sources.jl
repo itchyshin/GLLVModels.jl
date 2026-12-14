@@ -343,8 +343,11 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         end
     end
     if optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
-        retry_method = Optim.BFGS(linesearch=Optim.LineSearches.BackTracking())
-        consider_retry(retry_method, best.theta, :warm)
+        # A warm Gamma fit can still have a resolvable gradient when successive
+        # likelihood values agree to rounding. Hager–Zhang uses derivatives in
+        # its approximate Wolfe criterion.
+        linesearch = family isa Gamma ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
+        consider_retry(Optim.BFGS(; linesearch), best.theta, :warm)
         if !best.ok
             perturbed = initial + 0.2 .* sin.(eachindex(initial))
             if isfinite(fg!(true, nothing, perturbed))
