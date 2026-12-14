@@ -17,6 +17,26 @@ const _ScalarMuFit = Union{PoissonFit, NBFit, BetaFit, GammaFit, ExponentialFit}
 # Element type of a simulated matrix: continuous families → Float64, else Int.
 _sim_eltype(fam) = fam isa Union{Beta, Gamma, Exponential} ? Float64 : Int
 
+# The training offset a Laplace fit's simulator adds to η = β + offset + Λz. The rule is
+# `_laplace_prediction_offset`'s (src/postfit.jl), as far as a simulator with no `offset`
+# keyword can follow it: a fit with no offset (or an all-zero one) adds nothing; `n` equal
+# to the training site count uses the stored training offset; any other `n` is refused,
+# because the stored offset has no column for a new site and reading it as zero draws
+# from a different model.
+function _sim_stored_offset(fit, n::Integer)
+    stored = fit.offset
+    stored === nothing && return nothing
+    any(v -> isfinite(v) && !iszero(v), stored) || return nothing
+    size(stored, 2) == n || throw(ArgumentError(
+        "simulate: this fit was made with an offset, and n ($n) differs from the training " *
+        "site count ($(size(stored, 2))), so the stored training offset does not apply. " *
+        "Simulate at the training site count."))
+    all(isfinite, stored) || throw(ArgumentError(
+        "simulate: the stored training offset is non-finite at some cells (the unobserved " *
+        "cells of a masked fit), so those cells cannot be simulated."))
+    return stored
+end
+
 """
     simulate(fit, n; rng=Random.default_rng()) -> p×n matrix
 
@@ -26,13 +46,20 @@ non-Gaussian GLLVM (`PoissonFit`, `NBFit`, `BetaFit`, `GammaFit`,
 and each response sampled from the fitted family at `μ = linkinv(link, η)`. Pass a
 fixed `rng` to reproduce. (For `BinomialFit` pass `N`; for a covariate
 `GllvmCovFit` use the `X` method below.)
+
+A Laplace fit made with an `offset` (`NBFit`, `GammaFit`, `BetaFit`, `ExponentialFit`,
+`BinomialFit`, `DeltaLogNormalFit`, `DeltaGammaFit`) is simulated with its stored training
+offset, `η = β + offset + Λ z`, so `n` must be the training site count; any other `n` throws
+an `ArgumentError`.
 """
 function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng())
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
+    off = _sim_stored_offset(fit, n)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -78,10 +105,12 @@ function simulate(fit::BinomialFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_stored_offset(fit, n)
     Y = Matrix{Int}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = clamp(linkinv(fit.link, _clamp_eta(η[t])), 1e-12, 1 - 1e-12)
             Y[t, s] = rand(rng, Binomial(Nm[t, s], μ))
@@ -163,10 +192,12 @@ function simulate(fit::NBFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_stored_offset(fit, n)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -199,10 +230,12 @@ function simulate(fit::GammaFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_stored_offset(fit, n)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -235,10 +268,12 @@ function simulate(fit::BetaFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_stored_offset(fit, n)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -342,9 +377,11 @@ end
 """
 function simulate(fit::DeltaLogNormalFit, n::Integer; rng::AbstractRNG = default_rng())
     p, K = size(fit.Λc)
+    off = _sim_stored_offset(fit, n)
     Y = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n
         ηc = fit.βc .+ fit.Λc * randn(rng, K)
+        off === nothing || (ηc .+= view(off, :, s))
         π = _delta_occurrence(fit, reshape(ηc, p, 1))
         for t in 1:p
             if rand(rng) > π[t]
@@ -363,9 +400,11 @@ end
 """
 function simulate(fit::DeltaGammaFit, n::Integer; rng::AbstractRNG = default_rng())
     p, K = size(fit.Λc)
+    off = _sim_stored_offset(fit, n)
     Y = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n
         ηc = fit.βc .+ fit.Λc * randn(rng, K)
+        off === nothing || (ηc .+= view(off, :, s))
         π = _delta_occurrence(fit, reshape(ηc, p, 1))
         for t in 1:p
             if rand(rng) > π[t]
