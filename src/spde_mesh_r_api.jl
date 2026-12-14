@@ -187,16 +187,26 @@ function add_utm_columns(
     return (; pairs(out)...)
 end
 
+# Row index of the first occurrence of each distinct coordinate pair, in row order.
+# `+ 0.0` maps -0.0 to 0.0, so the two zeros count as one coordinate.
+_mesh_distinct_rows(loc_xy::Matrix{Float64}) =
+    unique(i -> (loc_xy[i, 1] + 0.0, loc_xy[i, 2] + 0.0), 1:size(loc_xy, 1))
+
 function _kmeans_centres(loc_xy::Matrix{Float64}, k::Int, seed::Integer)
     n = size(loc_xy, 1)
     k ≥ 1 || throw(ArgumentError("need at least one centre"))
     rng = MersenneTwister(seed)
-    idx = unique!(randperm(rng, n)[1:min(k, n)])
-    while length(idx) < k
-        push!(idx, rand(rng, 1:n))
-        unique!(idx)
-    end
-    centres = loc_xy[idx[1:k], :]
+    # Start centres come from the distinct coordinate rows, as R's stats::kmeans
+    # draws them. Drawing from all rows gave two identical start centres whenever
+    # the draw hit a repeated coordinate (long data repeats every site once per
+    # trait), and the second of them then owned no point: "empty k-means cluster".
+    # With no repeated row this is the same draw as before.
+    rows = _mesh_distinct_rows(loc_xy)
+    k ≤ length(rows) || throw(ArgumentError(
+        "k-means needs at least as many distinct coordinate rows as centres; " *
+        "got $(length(rows)) distinct rows for $k centres"))
+    idx = rows[randperm(rng, length(rows))[1:k]]
+    centres = loc_xy[idx, :]
     for _ in 1:100
         assign = Vector{Int}(undef, n)
         for i in 1:n
@@ -306,7 +316,12 @@ function make_mesh(
         n_knots === nothing && throw(ArgumentError("n_knots is required for type = :kmeans"))
         k = Int(n_knots)
         k ≥ 1 || throw(ArgumentError("n_knots must be a positive integer"))
-        centres = _kmeans_centres(loc_xy, min(k, size(loc_xy, 1) - 1), seed)
+        # R: n_centres <- min(n_knots, nrow(unique(loc_xy)) - 1L)
+        n_distinct = length(_mesh_distinct_rows(loc_xy))
+        n_distinct ≥ 2 || throw(ArgumentError(
+            "k-means mesh construction needs at least two distinct coordinate rows; " *
+            "check xy_cols for duplicated coordinates, or use type = :cutoff"))
+        centres = _kmeans_centres(loc_xy, min(k, n_distinct - 1), seed)
         nodes, tris = spde_mesh_grid(centres; nx = 15, ny = 15, pad = 0.2)
         return _wrap_mesh(loc_xy, xy_vec, nodes, tris; loc_centers = centres)
     elseif type === :cutoff_search
