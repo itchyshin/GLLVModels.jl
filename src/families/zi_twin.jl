@@ -332,11 +332,19 @@ function _zi_admit(family::_ZiTwinFamily, Y::AbstractMatrix, trials)
     end
     trials === nothing && throw(ArgumentError(
         "zi_binomial: supply `trials` (a p×n integer matrix, or one integer)."))
+    # Anything that is neither one integer nor a matrix (a length-p vector, a float
+    # scalar, a string) used to reach `Matrix{Int}(...)` or `round` and fail there with a
+    # MethodError; a NaN or `missing` entry failed with an InexactError / MethodError.
+    (trials isa Integer || trials isa AbstractMatrix) || throw(ArgumentError(
+        "zi_binomial: trials must be a p×n integer matrix or one integer; got " *
+        "$(trials isa AbstractArray ? "an array of size $(size(trials))" : "a $(typeof(trials))")."))
+    if trials isa AbstractMatrix
+        size(trials) == (p, n) || throw(DimensionMismatch(
+            "zi_binomial: trials is $(size(trials)); Y is $((p, n))"))
+        all(x -> x isa Real && isfinite(x) && x == round(x), trials) || throw(ArgumentError(
+            "zi_binomial: trials must be integers (finite, no missing values)"))
+    end
     N = trials isa Integer ? fill(Int(trials), p, n) : Matrix{Int}(round.(Int, trials))
-    size(N) == (p, n) || throw(DimensionMismatch(
-        "zi_binomial: trials is $(size(N)); Y is $((p, n))"))
-    trials isa Integer || all(trials .== N) || throw(ArgumentError(
-        "zi_binomial: trials must be integers"))
     all(N .>= 0) && all(Y .<= N) || throw(ArgumentError(
         "zi_binomial: successes must satisfy 0 <= y <= trials."))
     bad = [t for t in 1:p if !any(>=(2), view(N, t, :))]
