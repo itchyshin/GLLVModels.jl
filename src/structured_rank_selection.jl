@@ -190,13 +190,19 @@ The result contains `attempts`, `best`, `ties`, `complete`, and
 becoming the winner. If every fit fails, `best` is `nothing`. A provisional
 winner is best among the eligible subset of the grid. Numerical ties within
 `tie_atol` favor smaller total rank, then ranks in source declaration order.
-For Gaussian responses, set `criterion=:blocked_cv` and supply one fold label per measurement unit
-to compare joint conditional log scores on held-out units. Lower scores in
+For Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
+supply one fold label per measurement column to compare joint conditional
+log scores on held-out units. Keep all measurements of a unit in the same
+fold. For Lognormal CV, supply `site_groups` to check that repeated
+measurements share a fold. The held-out score includes the lognormal
+Jacobian and is reported on the original response scale. Lower scores in
 the result represent smaller negative total held-out log density. Covariance
 kernels and any supplied design are treated as fixed. Fold labels must exclude
 `missing` and `NaN`. A failed fold withholds
 the grid winner. When no optimizer is specified, a nonconverged training fit
 gets one BFGS retry on the same training data and convergence tolerance.
+Lognormal CV uses a backtracking line search for the initial fold fits
+and the full-data refit.
 Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for binomial successes in `Y`. NB2
@@ -238,8 +244,10 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
     sites = n
+    lognormal = family isa Lognormal
     if site_groups !== nothing
-        criterion === :blocked_cv && throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
+        criterion === :blocked_cv && !lognormal &&
+            throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
             throw(ArgumentError("supply one site group label per measurement column, excluding missing and NaN"))
@@ -249,7 +257,7 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if family isa _LaplaceRankFamily
-        criterion === :blocked_cv && throw(ArgumentError("structured blocked CV requires Gaussian responses"))
+        criterion === :blocked_cv && throw(ArgumentError("structured blocked CV requires Gaussian or Lognormal responses"))
         folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
         coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
@@ -271,50 +279,64 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
     family isa Union{Normal,Lognormal} ||
         throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, Gamma, Beta or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
-    fit_candidate(data, candidate, design, method=optimizer) =
-        fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,
-                             sigma_eps_fixed, g_tol, iterations, optimizer=method)
-    if family isa Lognormal
-        criterion === :blocked_cv && throw(ArgumentError("structured blocked CV is unavailable for Lognormal responses"))
-        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+    model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
         log_data = Float64.(log.(Y))
         all(isfinite, log_data) || throw(ArgumentError("log responses exceed Float64 range"))
-        log_jacobian = sum(log_data)
-        function fit_lognormal(candidate)
-            if sigma_eps_fixed === nothing
-                aliased = findfirst(source -> _lognormal_source_aliases_residual(source, p), candidate)
-                aliased === nothing || throw(ArgumentError(
-                    "Lognormal residual variance is confounded with source $(candidate[aliased].name); supply sigma_eps_fixed"))
-            end
-            return LognormalSourcesFit(fit_candidate(log_data, candidate, X), log_jacobian)
-        end
-        return _select_structured_ranks(fit_lognormal, sources, ranks;
-                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol,
-                                       check_fit=_lognormal_rank_diagnostic)
+        log_data
+    else
+        Y
     end
-    refit(candidate) = fit_candidate(Y, candidate, X)
+    function fit_candidate(data, candidate, design, method=optimizer)
+        if lognormal && sigma_eps_fixed === nothing
+            aliased = findfirst(source -> _lognormal_source_aliases_residual(source, p), candidate)
+            aliased === nothing || throw(ArgumentError(
+                "Lognormal residual variance is confounded with source $(candidate[aliased].name); supply sigma_eps_fixed"))
+        end
+        return fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,
+                                    sigma_eps_fixed, g_tol, iterations, optimizer=method)
+    end
+    cv_optimizer = if criterion === :blocked_cv && lognormal && optimizer === nothing
+        Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
+    else
+        optimizer
+    end
+    function refit(candidate)
+        fit = fit_candidate(model_data, candidate, X, cv_optimizer)
+        return lognormal ? LognormalSourcesFit(fit, sum(model_data)) : fit
+    end
+    check_fit = lognormal ? _lognormal_rank_diagnostic : Returns(nothing)
     if criterion === :blocked_cv
         design = X === nothing ? nothing : _source_mean_design(X, p, n)
         function fit_training(data, candidate, design)
-            first = fit_candidate(data, candidate, design)
+            first = fit_candidate(data, candidate, design, cv_optimizer)
             if optimizer === nothing && !first.converged
                 return fit_candidate(data, candidate, design, Optim.BFGS())
             end
             return first
         end
-        evaluate(candidate, training) = _structured_cv_score(Y, design, training, candidate, fit_training)
-        return _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol)
+        evaluate(candidate, training) =
+            _structured_cv_score(model_data, design, training, candidate, fit_training; lognormal)
+        return _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
+                                        groups=site_groups, check_refit=check_fit)
     end
     folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     return _select_structured_ranks(refit, sources, ranks;
                                    ntraits=p, cells=length(Y), sites,
-                                   criterion, tie_atol)
+                                   criterion, tie_atol, check_fit)
 end
 
-function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol)
+function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
+                                  groups=nothing, check_refit=Returns(nothing))
     folds isa AbstractVector && length(folds) == n && all(_valid_structured_group_label, folds) ||
         throw(ArgumentError("supply one fold label per measurement unit, excluding missing and NaN"))
+    if groups !== nothing
+        fold_by_group = Dict{eltype(groups),eltype(folds)}()
+        for (group, fold) in zip(groups, folds)
+            isequal(get!(fold_by_group, group, fold), fold) ||
+                throw(ArgumentError("measurement group $group belongs to more than one fold"))
+        end
+    end
     labels = unique(folds)
     training = [findall(x -> !isequal(x, label), folds) for label in labels]
     length(labels) >= 2 && all(units -> length(units) >= 2, training) ||
@@ -349,6 +371,8 @@ function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, 
     fit, refit_message = try
         result = refit(_structured_candidate_sources(sources, best.ranks))
         result.converged || error("full-data refit did not converge")
+        diagnostic = check_refit(result)
+        diagnostic === nothing || error(diagnostic)
         result, nothing
     catch err
         err isa InterruptException && rethrow()
@@ -363,7 +387,7 @@ function _structured_normal_score(covariance, centered)
     return -(length(centered) * log(2pi) + 2sum(log, diag(lower)) + sum(abs2, whitened)) / 2
 end
 
-function _structured_cv_score(Y, design, training, sources, fit_candidate)
+function _structured_cv_score(Y, design, training, sources, fit_candidate; lognormal=false)
     p, n = size(Y)
     cells = vec(reshape(1:length(Y), p, n)[:, training])
     training_sources = map(sources) do source
@@ -376,6 +400,10 @@ function _structured_cv_score(Y, design, training, sources, fit_candidate)
     if !fit.converged
         error("training fit did not converge: $(fit.stopping_reason), gradient $(fit.gradient_norm)")
     end
+    if lognormal
+        diagnostic = _lognormal_rank_diagnostic(fit)
+        diagnostic === nothing || error(diagnostic)
+    end
     covariance = Matrix{Float64}(I, p*n, p*n) .* fit.sigma_eps^2
     for (source, trait_covariance) in zip(sources, fit.trait_covariances)
         projected = source.projection * source.covariance * source.projection'
@@ -385,5 +413,10 @@ function _structured_cv_score(Y, design, training, sources, fit_candidate)
     training_ll = _structured_normal_score(covariance[cells, cells], centered[cells])
     isapprox(training_ll, loglikelihood(fit); atol=1e-7, rtol=0) ||
         error("training fit and joint predictive model have different likelihoods")
-    return _structured_normal_score(covariance, centered) - training_ll
+    score = _structured_normal_score(covariance, centered) - training_ll
+    if lognormal
+        held = setdiff(axes(Y, 2), training)
+        score -= sum(view(Y, :, held))
+    end
+    return score
 end
