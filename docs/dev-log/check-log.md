@@ -22549,3 +22549,12 @@ held folds qualified on the original and split fixtures. At native R
 training estimates, the held scores agreed within `4.4e-12`. The
 shortcut and legacy rank checks passed 30 assertions at `ae4c01222`.
 See the [checkpoint](after-task/2026-12-14-structured-binomial-prediction.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson rank checks
+
+`310fcb674` passed 330 focused assertions on Julia 1.13.4. The new
+conditioned mode matched all six saved native R likelihoods within
+`5.35e-12`. All six independently fitted candidates qualified at the
+same `1e-6` gradient cutoff. Cell BIC chose (0,2), and AIC and group BIC
+chose (1,1), matching R. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-ranks.md).
