@@ -122,7 +122,13 @@ categorically true of every fit this package can produce, not a per-fit
 
 `y` and `kwargs...` (e.g. `X_lv`, `N`, `mask`, `offset`) forward to the
 fit-type-specific [`getLV`](@ref) method exactly as `getLV` itself requires
-them for that fit type. Fit types whose `getLV` needs an extra *required
+them for that fit type. `rotate` and `component` are reserved: this extractor
+always asks `getLV` for `rotate = false` and, where the keyword exists,
+`component = :innovation`. Passing `rotate = false` or `component =
+:innovation` is accepted and changes nothing; any other value of either
+keyword throws an `ArgumentError` (at either `level`) instead of replacing
+the native innovation score with a rotated or mean-shifted one. Call
+[`getLV`](@ref) directly for those. Fit types whose `getLV` needs an extra *required
 positional* argument beyond `(fit, y)` (`X`, `(Xenv, TR)`, or `locs`) raise a
 named `ArgumentError` here instead — call `getLV` directly for those.
 `RRRFit` raises a different named `ArgumentError`: it is a pure
@@ -155,8 +161,33 @@ function extract_latent_scores(fit::AnyGllvmFit, y::AbstractMatrix;
                                 level::Symbol = :unit, kwargs...)
     level === :unit || level === :unit_obs ||
         throw(ArgumentError("level must be :unit or :unit_obs; got :$level"))
+    forwarded = _latent_scores_forwarded_kwargs(values(kwargs))
     level === :unit_obs && return nothing
-    return _extract_latent_scores_unit(fit, y; kwargs...)
+    return _extract_latent_scores_unit(fit, y; forwarded...)
+end
+
+# `rotate` and `component` are fixed by this extractor (native orientation,
+# innovation component). A forwarded keyword would otherwise win over the
+# value set in `_extract_latent_scores_unit`, because the rightmost keyword
+# takes precedence: `rotate = true` would return rotated scores and
+# `component = :total` would add the fitted score mean. A conflicting value
+# is refused; the matching value is dropped so it is not passed twice (and so
+# `component = :innovation` does not reach a `getLV` method without that
+# keyword).
+function _latent_scores_forwarded_kwargs(kw::NamedTuple)
+    if haskey(kw, :rotate) && kw.rotate !== false
+        throw(ArgumentError(
+            "extract_latent_scores returns scores in the native (unrotated) " *
+            "orientation, so rotate must be false; got rotate = $(repr(kw.rotate)). " *
+            "Call getLV(fit, y; rotate = true, ...) directly for rotated scores"))
+    end
+    if haskey(kw, :component) && kw.component !== :innovation
+        throw(ArgumentError(
+            "extract_latent_scores returns the innovation score, so component " *
+            "must be :innovation; got component = $(repr(kw.component)). " *
+            "Call getLV(fit, y; component = ..., ...) directly for another component"))
+    end
+    return Base.structdiff(kw, NamedTuple{(:rotate, :component)})
 end
 
 # level = :unit dispatch. The seven X_lv-capable types get component =
