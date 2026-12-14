@@ -480,21 +480,9 @@ function _structured_poisson_cv_score(Y, design, training, sources, fit_candidat
 end
 
 function _fit_structured_poisson_cv(data, candidate, design, family, g_tol, iterations, optimizer)
-    function fit(method)
-        return _fit_laplace_rank_sources(data; sources=candidate, X=design,
-                                          family, g_tol, iterations, optimizer=method)
-    end
-    first = fit(optimizer)
-    if optimizer === nothing && !first.converged && iterations > 0
-        alternate = try
-            fit(Optim.LBFGS(linesearch=Optim.LineSearches.HagerZhang()))
-        catch err
-            err isa AssertionError || rethrow()
-            nothing
-        end
-        alternate === nothing || !alternate.converged || return alternate
-    end
-    return first
+    warm_optimizer = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
+    return _fit_laplace_rank_sources(data; sources=candidate, X=design,
+                                      family, g_tol, iterations, optimizer, warm_optimizer)
 end
 
 function _structured_cv_score(Y, design, training, sources, fit_candidate; lognormal=false)

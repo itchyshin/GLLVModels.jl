@@ -372,7 +372,8 @@ end
 
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
-                                    g_tol=1e-5, iterations=500, optimizer=nothing)
+                                    g_tol=1e-5, iterations=500, optimizer=nothing,
+                                    warm_optimizer=nothing)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
@@ -436,7 +437,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
         linesearch = family isa Union{Gamma,Beta} ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
-        consider_retry(Optim.BFGS(; linesearch), best.theta, :warm)
+        warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
+        consider_retry(warm, best.theta, :warm)
         if !best.ok
             perturbed = initial + 0.2 .* sin.(eachindex(initial))
             if isfinite(fg!(true, nothing, perturbed))
