@@ -294,6 +294,10 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_gp1_gllvm")
+    # A bound of 0 or below (or NaN / Inf) left the profile grid empty and the fit died on
+    # a FieldError (`best` was still `nothing`).
+    (isfinite(α_bound) && α_bound > 0) || throw(ArgumentError(
+        "fit_gp1_gllvm: α_bound must be finite and positive; got $α_bound"))
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gp1_gllvm")
@@ -385,8 +389,21 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
     # re-fit (β,Λ) at the refined α from the best warm start. Never accept a worse point.
     fit_star = best
     i = findfirst(==(best.α), grid)
-    lo = i == 1 ? grid[1] : grid[i - 1]
-    hi = i == length(grid) ? grid[end] : grid[i + 1]
+    # When the best grid point is the last (or first) one, the bracket runs on to the
+    # bound ±0.99·α_bound, not back to that grid point. Bracketing [grid[end-1], grid[end]]
+    # there meant α̂ could never pass the top grid value 1.5 (or go below −0.1) whatever
+    # `α_bound` was, and the fit still reported converged: on counts with a variance/mean
+    # ratio near 40 it returned α̂ = 1.5 exactly for α_bound = 2 and for α_bound = 10,
+    # 0.4 log-likelihood units below the optimum at α = 1.59.
+    # Below zero the support y < 1/|α| is finite, so the lower end stops just above
+    # −1/max(y); beyond it every observed maximum has probability zero.
+    ymax_obs = 0
+    @inbounds for t in 1:p, s in 1:n
+        (msk === nothing || msk[t, s]) && (ymax_obs = max(ymax_obs, Int(Yc[t, s])))
+    end
+    lo_edge = max(-cap, -(1 - 1e-6) / max(ymax_obs, 1))
+    lo = i == 1 ? min(lo_edge, grid[1]) : grid[i - 1]
+    hi = i == length(grid) ? cap : grid[i + 1]
     if hi > lo
         rb = Optim.optimize(α -> fit_bL(α, best.β, best.Λ).nll, lo, hi, Optim.Brent();
                             abs_tol = 1e-3)
