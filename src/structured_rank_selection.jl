@@ -133,6 +133,16 @@ function _beta_rank_diagnostic(fit, ntraits)
            join(flagged, ", ")
 end
 
+function _betabinomial_rank_diagnostic(fit, ntraits)
+    precisions = fit.precisions
+    length(precisions) == ntraits && all(x -> isfinite(x) && x > 0, precisions) ||
+        return "beta-binomial fit did not return a finite positive precision for every trait"
+    bad = findall(>=(1e4), precisions)
+    isempty(bad) || return "beta-binomial precision reached the binomial-limit diagnostic " *
+                           "(precision >= 10000) for trait rows " * join(bad, ", ")
+    return nothing
+end
+
 struct LognormalSourcesFit <: StatsAPI.StatisticalModel
     gaussian_fit::GaussianSourcesFit
     sigma_eps::Float64
@@ -204,7 +214,12 @@ uses `r` as an initial size and estimates a size for each trait. Gamma requires
 positive responses and uses `α` to initialize the per-trait shapes. The Gamma
 scale `θ` does not enter the fit. Beta requires interior proportions away
 from the endpoint clamps and uses `α` to initialize the per-trait precisions.
-The second Beta marker parameter `β` does not enter the fit. `Lognormal()`
+The second Beta marker parameter `β` does not enter the fit.
+`BetaBinom(φ)` uses a matrix `N` of at least two integer trials per cell.
+It estimates a separate precision for each trait from the supplied
+positive initial value `φ`. Scores with a precision of 10000 or higher
+are ineligible under the binomial-limit diagnostic. Conditional-mode
+scores use the observed joint curvature. `Lognormal()`
 fits strictly positive responses on the log scale with a common residual SD.
 Its likelihood, AIC, and BIC include the change-of-variables term for the
 original response scale. The candidate fit exposes the underlying fit as
@@ -262,6 +277,8 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
             fit -> _gamma_rank_diagnostic(fit, p)
         elseif family isa Beta
             fit -> _beta_rank_diagnostic(fit, p)
+        elseif family isa BetaBinom
+            fit -> _betabinomial_rank_diagnostic(fit, p)
         else
             Returns(nothing)
         end
@@ -269,7 +286,7 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, Gamma, Beta or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, Gamma, Beta, beta-binomial or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     fit_candidate(data, candidate, design, method=optimizer) =
         fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,
