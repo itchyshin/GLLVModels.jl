@@ -22587,3 +22587,12 @@ with the independent calculation. Six Gamma information-criterion
 candidates qualified. The new optimizer reached a higher likelihood at
 (1,1) and changed the close cell-BIC minimum. See the
 [checkpoint](after-task/2026-12-14-structured-gamma-prediction.md).
+
+## 2026-12-14 Zero-truncated Poisson held-group prediction
+
+`8d60d9965` passed 489 focused assertions. Four rank pairs scored across
+four whole-group folds and refit (0,2) on 400 responses. The shortcut
+reproduced the comparison and the selected model. A training trait
+with only ones withheld its fold score. The ordinary Poisson
+comparison and shortcut replay also passed. See the
+[checkpoint](after-task/2026-12-14-structured-truncated-poisson-prediction.md).
