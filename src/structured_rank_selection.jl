@@ -297,6 +297,10 @@ NB2 `:blocked_cv` requires explicit `site_groups`. Keep repeated measurements
 of a group in the same fold. The joint held score uses the observed-curvature
 Laplace likelihood and the trait sizes estimated in that fold. A size at or
 below `1e-6` or at or above `10000` makes the fit ineligible for prediction.
+Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
+trial matrix `N` and `site_groups`. All cells must have at least two trials.
+Keep repeated measurements in one fold. Each training fit uses only its
+training counts and their denominators.
 Information criteria use the log link for `Poisson()`, `TruncatedPoisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for grouped binomial successes in `Y`.
@@ -363,10 +367,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     lognormal = family isa Lognormal
     poisson = family isa Poisson
     nb2 = family isa NegativeBinomial
-    criterion === :blocked_cv && nb2 && site_groups === nothing &&
-        throw(ArgumentError("NB2 blocked CV requires site_groups for the measurement columns"))
+    binomial = family isa Binomial
+    criterion === :blocked_cv && (nb2 || binomial) && site_groups === nothing &&
+        throw(ArgumentError("$(nb2 ? "NB2" : "grouped-binomial") blocked CV requires site_groups for the measurement columns"))
     if site_groups !== nothing
-        criterion === :blocked_cv && !(lognormal || poisson || nb2) &&
+        criterion === :blocked_cv && !(lognormal || poisson || nb2 || binomial) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
@@ -399,15 +404,17 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("structured rank selection requires finite observed responses"))
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
-        criterion === :blocked_cv && !(poisson || nb2) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson or NB2 responses"))
+        criterion === :blocked_cv && !(poisson || nb2 || binomial) &&
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2 or grouped-binomial responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
         coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
-        N = family isa Binomial && N === nothing ? ones(Int, size(Y)) : N
+        N = binomial && N === nothing ? ones(Int, size(Y)) : N
         _laplace_rank_trials(family, Y, N)
-        bernoulli = family isa Binomial && all(isone, N)
+        bernoulli = binomial && all(isone, N)
+        criterion === :blocked_cv && bernoulli &&
+            throw(ArgumentError("grouped-binomial blocked CV requires N with at least two trials per cell"))
         nb2_predictive = nb2 && criterion === :blocked_cv
         roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson} || bernoulli
         fit_laplace(candidate) =
@@ -415,6 +422,17 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                       allow_roundoff_psd=roundoff_psd)
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+            if binomial
+                warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
+                fit_grouped(data, trials, candidate, mean_design) =
+                    _fit_laplace_rank_sources(data; N=trials, sources=candidate, X=mean_design,
+                                              family, g_tol, iterations, optimizer, warm_optimizer=warm,
+                                              allow_roundoff_psd=true)
+                evaluate_grouped(candidate, training) =
+                    _structured_canonical_cv_score(Y, N, design, training, candidate, family, fit_grouped)
+                return _structured_blocked_grid(evaluate_grouped, candidates -> fit_grouped(Y, N, candidates, design),
+                                                sources, ranks, folds, p, n, tie_atol; groups=site_groups)
+            end
             if nb2
                 warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
                 fit_nb2_training(data, candidate, train_design) =
@@ -614,20 +632,26 @@ function _structured_cv_covariance(sources, covariances, nobs; residual_variance
 end
 
 function _structured_poisson_cv_score(Y, design, training, sources, fit_candidate)
+    fit_poisson(data, _, candidate, mean_design) = fit_candidate(data, candidate, mean_design)
+    return _structured_canonical_cv_score(Y, ones(size(Y)), design, training, sources, Poisson(), fit_poisson)
+end
+
+function _structured_canonical_cv_score(Y, N, design, training, sources, family, fit_candidate)
     p, n = size(Y)
+    label = family isa Binomial ? "Grouped-binomial" : "Poisson"
     cells = vec(reshape(1:length(Y), p, n)[:, training])
     training_sources = _structured_training_sources(sources, training)
-    fit = fit_candidate(Y[:, training], training_sources, design[cells, :])
-    fit.converged || error("Poisson training fit did not converge: gradient $(fit.gradient_norm)")
+    fit = fit_candidate(Y[:, training], N[:, training], training_sources, design[cells, :])
+    fit.converged || error("$label training fit did not converge: gradient $(fit.gradient_norm)")
     covariance = _structured_cv_covariance(sources, fit.trait_covariances, length(Y))
     y = vec(Float64.(Y))
-    trials = ones(length(y))
+    trials = vec(Float64.(N))
     training_ll = _laplace_rank_point(y[cells], trials[cells], design[cells, :],
-                                     covariance[cells, cells], fit.beta; allow_roundoff_psd=true)
+                                     covariance[cells, cells], fit.beta; family, allow_roundoff_psd=true)
     isfinite(training_ll) && isapprox(training_ll, loglikelihood(fit); atol=1e-7, rtol=0) ||
-        error("Poisson training fit and joint predictive model have different likelihoods")
-    full_ll = _laplace_rank_point(y, trials, design, covariance, fit.beta; allow_roundoff_psd=true)
-    isfinite(full_ll) || error("joint Poisson Laplace likelihood failed at the training parameters")
+        error("$label training fit and joint predictive model have different likelihoods")
+    full_ll = _laplace_rank_point(y, trials, design, covariance, fit.beta; family, allow_roundoff_psd=true)
+    isfinite(full_ll) || error("joint $label Laplace likelihood failed at the training parameters")
     return full_ll - training_ll
 end
 
