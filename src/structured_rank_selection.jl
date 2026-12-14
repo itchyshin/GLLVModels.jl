@@ -205,6 +205,11 @@ Lognormal CV uses a backtracking line search for the initial fold fits.
 The full-data refit first uses the information-criterion optimizer and
 retries with backtracking after nonconvergence or a line-search assertion.
 An explicitly supplied optimizer is used for both steps.
+Poisson `:blocked_cv` uses one observation column per unit and the joint
+Laplace log likelihood minus the training Laplace log likelihood, both
+recomputed at the training fit with their own conditional latent modes.
+The resulting held-block log density is approximate. All required folds
+must succeed before choosing ranks.
 Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for binomial successes in `Y`. NB2
@@ -247,25 +252,40 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
     p, n = size(Y)
     sites = n
     lognormal = family isa Lognormal
+    poisson = family isa Poisson
     if site_groups !== nothing
-        criterion === :blocked_cv && !lognormal &&
+        criterion === :blocked_cv && !(lognormal || poisson) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
             throw(ArgumentError("supply one site group label per measurement column, excluding missing and NaN"))
         sites = length(unique(site_groups))
         sites >= 2 || throw(ArgumentError("supply at least two distinct site groups"))
+        criterion === :blocked_cv && poisson && sites != n &&
+            throw(ArgumentError("Poisson blocked CV requires one measurement column per unit"))
     end
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if family isa _LaplaceRankFamily
-        criterion === :blocked_cv && throw(ArgumentError("structured blocked CV requires Gaussian or Lognormal responses"))
-        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        criterion === :blocked_cv && !poisson &&
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal or Poisson responses"))
+        criterion === :blocked_cv || folds === nothing ||
+            throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
         coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
         _laplace_rank_trials(family, Y, N)
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer)
+        if criterion === :blocked_cv
+            design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+            fit_poisson_training(data, candidate, train_design) =
+                _fit_laplace_rank_sources(data; sources=candidate, family, X=train_design,
+                                          g_tol, iterations, optimizer)
+            evaluate_poisson(candidate, training) =
+                _structured_poisson_cv_score(Y, design, training, candidate, fit_poisson_training)
+            return _structured_blocked_grid(evaluate_poisson, fit_laplace, sources, ranks, folds, p, n, tie_atol;
+                                            groups=site_groups)
+        end
         check_fit = if family isa NegativeBinomial
             fit -> _nb2_rank_diagnostic(fit, p)
         elseif family isa Gamma
@@ -424,14 +444,45 @@ function _structured_normal_score(covariance, centered)
     return -(length(centered) * log(2pi) + 2sum(log, diag(lower)) + sum(abs2, whitened)) / 2
 end
 
-function _structured_cv_score(Y, design, training, sources, fit_candidate; lognormal=false)
-    p, n = size(Y)
-    cells = vec(reshape(1:length(Y), p, n)[:, training])
-    training_sources = map(sources) do source
+function _structured_training_sources(sources, training)
+    return map(sources) do source
         rank = source.mode === :latent ? source.rank : nothing
         SourceCovariance(source.covariance, source.projection[training, :];
                          source.name, source.mode, rank, source.unique, source.common)
     end
+end
+
+function _structured_cv_covariance(sources, covariances, nobs; residual_variance=0.0)
+    covariance = Matrix{Float64}(I, nobs, nobs) .* residual_variance
+    for (source, trait_covariance) in zip(sources, covariances)
+        projected = source.projection * source.covariance * source.projection'
+        covariance .+= kron(projected, trait_covariance)
+    end
+    return covariance
+end
+
+function _structured_poisson_cv_score(Y, design, training, sources, fit_candidate)
+    p, n = size(Y)
+    cells = vec(reshape(1:length(Y), p, n)[:, training])
+    training_sources = _structured_training_sources(sources, training)
+    fit = fit_candidate(Y[:, training], training_sources, design[cells, :])
+    fit.converged || error("Poisson training fit did not converge: gradient $(fit.gradient_norm)")
+    covariance = _structured_cv_covariance(sources, fit.trait_covariances, length(Y))
+    y = vec(Float64.(Y))
+    trials = ones(length(y))
+    training_ll = _laplace_rank_point(y[cells], trials[cells], design[cells, :],
+                                     covariance[cells, cells], fit.beta)
+    isfinite(training_ll) && isapprox(training_ll, loglikelihood(fit); atol=1e-7, rtol=0) ||
+        error("Poisson training fit and joint predictive model have different likelihoods")
+    full_ll = _laplace_rank_point(y, trials, design, covariance, fit.beta)
+    isfinite(full_ll) || error("joint Poisson Laplace likelihood failed at the training parameters")
+    return full_ll - training_ll
+end
+
+function _structured_cv_score(Y, design, training, sources, fit_candidate; lognormal=false)
+    p, n = size(Y)
+    cells = vec(reshape(1:length(Y), p, n)[:, training])
+    training_sources = _structured_training_sources(sources, training)
     train_design = design === nothing ? nothing : design[cells, :]
     fit = fit_candidate(Y[:, training], training_sources, train_design)
     if !fit.converged
@@ -441,11 +492,8 @@ function _structured_cv_score(Y, design, training, sources, fit_candidate; logno
         diagnostic = _lognormal_rank_diagnostic(fit)
         diagnostic === nothing || error(diagnostic)
     end
-    covariance = Matrix{Float64}(I, p*n, p*n) .* fit.sigma_eps^2
-    for (source, trait_covariance) in zip(sources, fit.trait_covariances)
-        projected = source.projection * source.covariance * source.projection'
-        covariance .+= kron(projected, trait_covariance)
-    end
+    covariance = _structured_cv_covariance(sources, fit.trait_covariances, length(Y);
+                                           residual_variance=fit.sigma_eps^2)
     centered = design === nothing ? vec(Y .- fit.beta) : vec(Y) - design * fit.beta
     training_ll = _structured_normal_score(covariance[cells, cells], centered[cells])
     isapprox(training_ll, loglikelihood(fit); atol=1e-7, rtol=0) ||

@@ -2,6 +2,49 @@ using GLLVModels
 using LinearAlgebra
 using Test
 
+struct StructuredPoissonFoldFixture
+    beta::Vector{Float64}
+    trait_covariances::Vector{Matrix{Float64}}
+    loglik::Float64
+    converged::Bool
+    gradient_norm::Float64
+end
+GLLVModels.loglikelihood(fit::StructuredPoissonFoldFixture) = fit.loglik
+
+@testset "Poisson blocked score uses a joint held block and training inputs" begin
+    G = GLLVModels
+    kernel = [0.8^abs(i-j) for i in 1:3, j in 1:3]
+    source = SourceCovariance(kernel; groups=1:3, name=:phy, mode=:indep)
+    Y = reshape([3.0, 0.0, 5.0], 1, 3)
+    design = ones(3, 1)
+    training = [1]
+    beta = [log(3.0)]
+    variance = fill(0.42, 1, 1)
+    training_loglik = -1.90360500986582
+    calls = NamedTuple[]
+    function train(data, sources, train_design)
+        push!(calls, (; data, projection=only(sources).projection, train_design))
+        return StructuredPoissonFoldFixture(beta, [variance], training_loglik, true, 0.0)
+    end
+    joint = G._structured_poisson_cv_score(Y, design, training, [source], train)
+    @test joint ≈ -5.37055329775468 atol=1e-9
+    changed = G._structured_poisson_cv_score(reshape([3.0, 7.0, 5.0], 1, 3),
+                                             design, training, [source], train)
+    @test calls[1] == calls[2]
+    @test calls[1].data == reshape([3.0], 1, 1)
+    @test changed != joint
+    incompatible(args...) = StructuredPoissonFoldFixture(beta, [variance], 0.0, true, 0.0)
+    @test_throws ErrorException G._structured_poisson_cv_score(Y, design, training, [source], incompatible)
+
+    result = select_lv(reshape([3, 0, 2, 5], 1, 4),
+        [SourceCovariance([0.8^abs(i-j) for i in 1:4, j in 1:4]; groups=1:4, name=:phy, mode=:indep)];
+        ranks=(phy=[0],), criterion=:blocked_cv, family=G.Poisson(), folds=[1, 1, 2, 2], iterations=0)
+    @test !result.complete && result.best === nothing
+    @test all(score -> ismissing(score.log_score), only(result.attempts).folds)
+    @test_throws ArgumentError select_lv(Y, [source]; ranks=(phy=[0],), criterion=:blocked_cv,
+                                         family=G.Poisson(), folds=[1, 1, 2], site_groups=[1, 1, 2])
+end
+
 struct RankSelectionTestFit
     likelihood::Float64
     parameters::Int
