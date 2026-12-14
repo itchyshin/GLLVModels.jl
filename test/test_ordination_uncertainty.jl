@@ -174,3 +174,49 @@ end
         @test_throws ArgumentError ordination_uncertainty(fit, Y; n_boot = 1)
     end
 end
+
+@testset "ordination_uncertainty: replicates keep their absolute position (W7G-12)" begin
+    # Each replicate used to be centred across sites and procrustes-aligned to the
+    # reference scores, even with `rotate = false`. That erased any shift common to
+    # the sites (reference (-1, 1) and replicate (0, 2) aligned to the same (-1, 1))
+    # and, for a one-site score matrix, mapped every replicate onto the reference so
+    # the reported SE was zero. The fitted loadings are frozen, so the replicates
+    # already share one frame and the spread is that of the raw replicate scores.
+    Random.seed!(201)
+    p, K, n = 6, 2, 40
+    β = log.(fill(5.0, p)); Λt = 0.5 .* randn(p, K); Zt = randn(n, K)
+    η = β .+ Λt * Zt'
+    Y = [rand(Poisson(exp(clamp(η[t, s], -10, 10)))) for t in 1:p, s in 1:n]
+    fit = fit_poisson_gllvm(Y; K = K)
+    μ̂ = predict(fit, Y; type = :response)
+    B = 60
+
+    for rot in (false, true)
+        u = ordination_uncertainty(fit, Y; n_boot = B, rotate = rot,
+                                   rng = MersenneTwister(7))
+        # Same RNG stream, scores taken straight from getLV in the same frame.
+        rng = MersenneTwister(7)
+        reps = [getLV(fit, GLLVModels._resample_at_mean(fit, μ̂, rng); rotate = rot)
+                for _ in 1:B]
+        raw_se = [std([r[s, k] for r in reps]) for s in 1:n, k in 1:K]
+        @test u.n_boot == B
+        @test u.se ≈ raw_se rtol = 1e-10
+        @test u.lower ≈ [quantile([r[s, k] for r in reps], 0.025) for s in 1:n, k in 1:K] rtol = 1e-10
+        @test u.upper ≈ [quantile([r[s, k] for r in reps], 0.975) for s in 1:n, k in 1:K] rtol = 1e-10
+    end
+
+    # rotate = true is rotate = false under the one rotation fixed by the fitted Λ.
+    u_nat = ordination_uncertainty(fit, Y; n_boot = B, rotate = false,
+                                   rng = MersenneTwister(7))
+    u_rot = ordination_uncertainty(fit, Y; n_boot = B, rotate = true,
+                                   rng = MersenneTwister(7))
+    @test u_rot.scores ≈ u_nat.scores * GLLVModels.rotation(fit) rtol = 1e-8
+
+    # One site: the score still varies between replicates, so the SE is positive
+    # and the interval has width (it was exactly the reference point).
+    u1 = ordination_uncertainty(fit, Y[:, 1:1]; n_boot = B, rotate = false,
+                                rng = MersenneTwister(1))
+    @test size(u1.se) == (1, K)
+    @test all(u1.se .> 1e-3)
+    @test all(u1.upper .- u1.lower .> 1e-3)
+end
