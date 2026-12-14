@@ -3,6 +3,10 @@
 
 2026-12-06: refs #1649 miss_make_mesh. Julia 1.10.14, OPENBLAS_NUM_THREADS=1. Added EXPERIMENTAL exports `make_mesh`, `get_crs`, `add_utm_columns` (`src/spde_mesh_r_api.jl`) wrapping `spde_mesh_grid` / `spde_projector` / WGS84 UTM. `julia --project=. --startup-file=no -e 'include("test/parity/test_scorecard_miss_make_mesh.jl")'`: 21/21; `include("test/test_spde_mesh.jl")'`: 16/16. R oracle `gen_scorecard_miss_make_mesh.R` pins gllvmTMB @ 79f276a.
 
+2026-12-13: miss_ridge_path Documenter manual (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0 (Julia 1.10.14; no `:missing_docs`). `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37.
+
+2026-12-06: miss_ridge_path parity (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_ridge_path.jl`: 101/101; `test/test_gaussian_K_bounds.jl`: 1/1. Oracle from `test/fixtures/gen_ridge_path_miss_ridge_path.R` vs gllvmTMB `1763c294b874ef2eb55dac73383d157d5200b7f5`.
+
 2026-12-13: refs #1649 Documenter `missing_docs` for the pedigree constructors. `pedigree_to_A` and `pedigree_to_Ainv_sparse` are in the `docs/src/api.md` `@docs` block; `_pedigree_column_vectors` is in `docs/src/low-level-reference.md`. `warnonly` stays `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No package tests (docs pages only).
 
 2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
