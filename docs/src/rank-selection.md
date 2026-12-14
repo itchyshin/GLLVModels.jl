@@ -100,6 +100,20 @@ grid = select_lv(Y, sources; ranks=(phy=0:2, tip=1:2), criterion=:bic,
 [(ranks=a.ranks, status=a.status, bic=a.bic) for a in grid.attempts]
 ```
 
+To compare predictive scores, assign the same folds for every candidate.
+Here we hold out ten units at a time. Give repeated measurements from
+each unit the same fold. The training fit excludes the held successes
+and their denominators. Lower `blocked_cv` values indicate higher total
+held log density. Inspect the fold scores and messages before interpreting
+the comparison.
+
+```@example structured_rank
+folds = repeat(1:4; inner=n ÷ 4)
+blocked = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2), criterion=:blocked_cv,
+                    folds, site_groups=1:n, family=GLLVModels.Binomial(), N)
+[(ranks=a.ranks, score=a.blocked_cv, folds=a.folds) for a in blocked.attempts]
+```
+
 ## Model and score limits
 
 Gaussian information criteria accept missing response cells or a Boolean

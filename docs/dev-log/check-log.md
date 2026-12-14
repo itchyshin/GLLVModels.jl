@@ -22541,3 +22541,11 @@ log-score difference was 0.000413. The landing contract passed at the
 local integration `5a692fa4f`. Both package tutorials replayed their
 Gaussian and grouped-binomial examples and the automatic shortcut. See the
 [NB2 checkpoint](after-task/2026-12-14-structured-nb2-prediction.md).
+
+## 2026-12-14 Grouped-binomial blocked rank checks
+
+`c9a6f9ccf` passed 153 focused assertions on Julia 1.13.4. All 16
+held folds qualified on the original and split fixtures. At native R
+training estimates, the held scores agreed within `4.4e-12`. The
+shortcut and legacy rank checks passed 30 assertions at `ae4c01222`.
+See the [checkpoint](after-task/2026-12-14-structured-binomial-prediction.md).
