@@ -22558,3 +22558,12 @@ conditioned mode matched all six saved native R likelihoods within
 same `1e-6` gradient cutoff. Cell BIC chose (0,2), and AIC and group BIC
 chose (1,1), matching R. See the
 [checkpoint](after-task/2026-12-14-structured-mixed-ranks.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson prediction
+
+`588452db3` passed 181 focused assertions on Julia 1.13.4. The mixed
+selector scored four candidate pairs across four folds. The (1,1) refit
+used 400 cells and the fitting shortcut reproduced the comparison.
+R and Julia held scores agree within `1.17e-11` at the saved native
+R parameters. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-prediction.md).
