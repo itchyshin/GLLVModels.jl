@@ -840,9 +840,28 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     p, K = size(fit.Λ)
     q = fit.q
+    n = size(y, 2)
+    size(y, 1) == p || throw(ArgumentError(
+        "slope_sd_ci: size(y, 1) = $(size(y, 1)) must equal size(fit.Λ, 1) = $p"))
+    length(grouping) == n || throw(ArgumentError(
+        "slope_sd_ci: length(grouping) = $(length(grouping)) must equal size(y, 2) = $n"))
+    size(Z, 1) == n || throw(ArgumentError(
+        "slope_sd_ci: size(Z, 1) = $(size(Z, 1)) must equal size(y, 2) = $n"))
+    size(Z, 2) == q || throw(ArgumentError(
+        "slope_sd_ci: size(Z, 2) = $(size(Z, 2)) must equal fit.q = $q"))
     yf = Matrix{Float64}(y); Zf = Matrix{Float64}(Z)
     codes, _ = _code_grouping(grouping)
     L = maximum(codes)
+    L == fit.nlevels || throw(ArgumentError(
+        "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
+    # A singular / non-PD Σ_b (variance on its boundary) has no log-Cholesky
+    # packing: return failed rows rather than throwing from the packing step.
+    if !isposdef(Symmetric(Matrix{Float64}(fit.Σ_b)))
+        return NamedTuple[(; estimate = sqrt(max(Float64(fit.Σ_b[k, k]), 0.0)),
+                           lower = NaN, upper = NaN, se_transformed = NaN,
+                           transform = :log, pd_hessian = false,
+                           method = :failed) for k in 1:q]
+    end
     group_idx = [findall(==(g), codes) for g in 1:L]
     rr = rr_theta_len(p, K)
     nc = _chol_cov_npar(q)
@@ -861,15 +880,7 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     catch
         nothing
     end
-    Σcov, pd = if H !== nothing && all(isfinite, H)
-        try
-            (inv((H .+ H') ./ 2), true)
-        catch
-            (nothing, false)
-        end
-    else
-        (nothing, false)
-    end
+    Σcov, pd = H === nothing ? (nothing, false) : _tw_sigma_from_hessian_matrix(H)
 
     out = Vector{NamedTuple}(undef, q)
     for k in 1:q
