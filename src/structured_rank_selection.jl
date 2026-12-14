@@ -214,7 +214,12 @@ The result contains `attempts`, `best`, `ties`, `complete`, and
 becoming the winner. If every fit fails, `best` is `nothing`. A provisional
 winner is best among the eligible subset of the grid. Numerical ties within
 `tie_atol` favor smaller total rank, then ranks in source declaration order.
-For Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
+Gaussian information criteria accept an observation `mask` or `missing`
+entries in `Y`. BIC counts observed cells, or observed groups for
+`:bic_sites`. Masked comparisons return the observed cells as
+`observation_mask`. Positive residual variance must be separable from source
+variances, or supplied with `sigma_eps_fixed`.
+For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
 supply one fold label per measurement column to compare joint conditional
 log scores on held-out units. Keep all measurements of a unit in the same
 fold. For Lognormal CV, supply `site_groups` to check that repeated
@@ -274,20 +279,21 @@ score comparability, and dispersion checks for NB2, NB1, Gamma, Beta, and beta-b
 loading screens are outside this diagnostic set. The selector supplies point
 fits.
 """
-function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCovariance};
+function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
-                   site_groups=nothing, tie_atol=1e-8,
+                   site_groups=nothing, tie_atol=1e-8, mask=nothing,
                    X=nothing, coefficient_names=nothing,
                    sigma_eps_fixed=nothing, g_tol=1e-6, iterations=500,
                    optimizer=nothing)
-    all(isfinite, Y) ||
-        throw(ArgumentError("structured rank selection currently requires finite complete responses"))
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
-    sites = n
+    resolved_mask = _derive_obs_mask(mask, Y; caller="structured rank selection")
+    masked = resolved_mask !== nothing && !all(resolved_mask)
+    observed_units = masked ? vec(any(resolved_mask; dims=1)) : trues(n)
+    sites = count(observed_units)
     lognormal = family isa Lognormal
     poisson = family isa Poisson
     if site_groups !== nothing
@@ -296,13 +302,33 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
             throw(ArgumentError("supply one site group label per measurement column, excluding missing and NaN"))
-        sites = length(unique(site_groups))
+        sites = length(unique(site_groups[observed_units]))
         sites >= 2 || throw(ArgumentError("supply at least two distinct site groups"))
         criterion === :blocked_cv && poisson && sites != n &&
             throw(ArgumentError("Poisson blocked CV requires one measurement column per unit"))
     end
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
+    if masked
+        family isa Normal ||
+            throw(ArgumentError("structured observation masks are supported for Gaussian information criteria"))
+        criterion in (:aic, :bic, :bic_sites) && folds === nothing ||
+            throw(ArgumentError("structured observation masks require AIC or BIC without folds"))
+        N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
+        sites >= 2 || throw(ArgumentError("structured observation masks require at least two observed sites"))
+        _check_every_trait_observed(resolved_mask, Y)
+        _check_response_support(:finite, Y, resolved_mask; caller="structured Gaussian rank selection")
+        g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
+            throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
+        fit_observed(candidate) = _fit_masked_gaussian_rank(Y, resolved_mask, candidate;
+            X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+        result = _select_structured_ranks(fit_observed, sources, ranks;
+                                          ntraits=p, cells=count(resolved_mask), sites, criterion, tie_atol)
+        return merge(result, (; observation_mask=copy(resolved_mask)))
+    end
+    all(isfinite, Y) ||
+        throw(ArgumentError("structured rank selection requires finite observed responses"))
+    Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !poisson &&
             throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal or Poisson responses"))
@@ -407,7 +433,7 @@ finds no eligible rank combination or the full-data refit fails, return
 `nothing`. The information log includes the full selector result under
 `selection`, including failed attempts and provisional status.
 """
-function fit_gllvm(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCovariance};
+function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion, kwargs...)
     selection = select_lv(Y, sources; ranks, criterion, kwargs...)
     best = selection.best
