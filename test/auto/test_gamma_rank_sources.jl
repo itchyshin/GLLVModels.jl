@@ -93,3 +93,16 @@ end
     numeric = (log_density(log_shape + 1e-5) - log_density(log_shape - 1e-5)) / 2e-5
     @test GLLVModels._gamma_rank_shape_score(mean, shape, y) ≈ numeric atol=1e-8
 end
+
+@testset "Gamma predictive mode at a covariance rounding boundary" begin
+    family = GLLVModels.Gamma(2.0, 1.0)
+    score(covariance; allow_roundoff_psd=false) = GLLVModels._dispersed_rank_mode_value(
+        family, [1.0, 2.0], ones(2), ones(2, 1), covariance, [0.1], [log(2.0)], nothing;
+        allow_roundoff_psd)
+    rounded = [1.0 1.0; 1.0 prevfloat(1.0)]
+    @test score(rounded) === nothing
+    point = score(rounded; allow_roundoff_psd=true)
+    singular = score(ones(2, 2); allow_roundoff_psd=true)
+    @test point.value ≈ singular.value atol=1e-12 rtol=0
+    @test score([1.0 1.0; 1.0 0.99]; allow_roundoff_psd=true) === nothing
+end

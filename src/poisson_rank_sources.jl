@@ -249,13 +249,21 @@ function _gamma_observed_rank_mode(y, shapes, loading, intercept)
     return nothing
 end
 
-function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta, log_shapes, lift)
+function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta, log_shapes, lift;
+                                    allow_roundoff_psd=false)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
     shapes = repeat(exp.(log_shapes); outer=length(y) ÷ length(log_shapes))
     all(shape -> isfinite(shape) && shape > 0, shapes) || return nothing
     factor = cholesky(Symmetric(covariance); check=false)
-    isposdef(factor) || return nothing
-    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    basis = if isposdef(factor)
+        factor.L
+    else
+        allow_roundoff_psd || return nothing
+        rounded = _rank_covariance_loading(covariance, true)
+        rounded === nothing && return nothing
+        rounded
+    end
+    loading = lift === nothing ? Matrix(basis) : lift * basis
     intercept = design * beta
     mode = _gamma_observed_rank_mode(y, shapes, loading, intercept)
     mode === nothing && return nothing

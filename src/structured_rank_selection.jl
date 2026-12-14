@@ -716,9 +716,11 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family)
     y, trials = vec(Float64.(Y)), ones(length(Y))
     if family isa NegativeBinomial
         return _nb2_rank_mode_value(y, trials, design, covariance, fit.beta, log.(fit.sizes), lift; predictive=true)
+    elseif family isa Gamma
+        return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.shapes), lift;
+                                          allow_roundoff_psd=true)
     end
-    log_dispersion = family isa Gamma ? log.(fit.shapes) : [log(fit.gaussian_sd)]
-    return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log_dispersion, lift)
+    return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, [log(fit.gaussian_sd)], lift)
 end
 
 _structured_dispersed_cv_label(::NegativeBinomial) = "NB2"
