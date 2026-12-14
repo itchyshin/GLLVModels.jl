@@ -109,5 +109,11 @@ The tested information-criterion cases cover Gaussian identity, multi-trial
 binomial logit, replicated NB2 log and a small Poisson log grid. Three of six
 Poisson candidates were eligible on that grid, giving a provisional winner.
 For repeated measurements, pass `site_groups` to count distinct groups in
-`:bic_sites`. Gaussian `:blocked_cv` compares joint conditional scores on
-held-out units. Supply fold labels without `missing` or `NaN`.
+`:bic_sites`. In blocked selection, supply fold labels without
+`missing` or `NaN`. Gaussian models use joint conditional densities.
+For the checked Lognormal models, the score conditions the log responses
+jointly and applies the held-response Jacobian. For Poisson with one
+observation column per unit, the score is an approximation to the joint
+held density from two Laplace evaluations at the training parameters.
+If a required fold fails, the comparison withholds a winner. See
+[`select_lv`](@ref) for admission rules and scoring methods.

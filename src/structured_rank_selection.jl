@@ -233,8 +233,8 @@ Poisson `:blocked_cv` uses one observation column per unit and the joint
 Laplace log likelihood minus the training Laplace log likelihood, both
 recomputed at the training fit with their own conditional latent modes.
 The resulting held-block log density is approximate. All required folds
-must succeed before choosing ranks. A nonconverged default Poisson
-training fit gets one retry with a derivative-based line search.
+must succeed before choosing ranks. The default Poisson training fit
+can retry with a derivative-based line search and a perturbed start.
 Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for binomial successes in `Y`. NB2

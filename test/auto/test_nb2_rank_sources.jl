@@ -36,6 +36,14 @@ using Test
     @test isnothing(G._nb1_rank_diagnostic((; nb1_dispersion=[1.0, 2.0, 3.0]), p))
     @test occursin("Poisson-limit", G._nb1_rank_diagnostic((; nb1_dispersion=[1e-6, 2.0, 3.0]), p))
     @test occursin("extreme-overdispersion", G._nb1_rank_diagnostic((; nb1_dispersion=[1e4, 2.0, 3.0]), p))
+
+    # Above the short recurrence limit, the scaled harmonic sums must
+    # retain accuracy even when the Poisson-limit size is large.
+    for size in (0.25, 20.0, 2e6), count in (33, 80, 250), power in 1:3
+        harmonic = G._rank_rising_harmonics(size, count)[power] * size^power
+        expected = sum(k -> (size / (size + k))^power, 0:(count-1))
+        @test harmonic ≈ expected atol=1e-7 rtol=1e-9
+    end
 end
 
 @testset "structured NB2 rank fit and log-size gradients" begin
