@@ -105,8 +105,9 @@ function _coef_table_from_ci(ci)
                           collect(Float64, ci.lower), collect(Float64, ci.upper))
 end
 
-# Compact field formatter: fixed 4 significant digits, "NaN" passed through.
-_ct_num(x::Real) = isfinite(x) ? @sprintf("%.4g", x) : "NaN"
+# Compact field formatter: fixed 4 significant digits; NaN prints as "NaN" and an
+# infinite value (e.g. an unbounded interval end) as "Inf" / "-Inf", not "NaN".
+_ct_num(x::Real) = isfinite(x) ? @sprintf("%.4g", x) : isnan(x) ? "NaN" : (x > 0 ? "Inf" : "-Inf")
 # p-values get a small-value floor so they don't print as a bare "0".
 _ct_pval(x::Real) = !isfinite(x) ? "NaN" : (x < 1e-4 ? "<1e-4" : @sprintf("%.4f", x))
 
