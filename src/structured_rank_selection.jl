@@ -143,6 +143,20 @@ function _betabinomial_rank_diagnostic(fit, ntraits)
     return nothing
 end
 
+function _nb1_rank_diagnostic(fit, ntraits)
+    dispersion = fit.nb1_dispersion
+    length(dispersion) == ntraits && all(x -> isfinite(x) && x > 0, dispersion) ||
+        return "NB1 fit did not return a finite positive dispersion for every trait"
+    lower = findall(<=(1e-6), dispersion)
+    upper = findall(>=(1e4), dispersion)
+    messages = String[]
+    isempty(lower) || push!(messages, "NB1 dispersion reached the selector's Poisson-limit diagnostic " *
+                           "(dispersion <= 1e-6) for trait rows " * join(lower, ", "))
+    isempty(upper) || push!(messages, "NB1 dispersion reached the extreme-overdispersion diagnostic " *
+                           "(dispersion >= 10000) for trait rows " * join(upper, ", "))
+    return isempty(messages) ? nothing : join(messages, ". ")
+end
+
 struct LognormalSourcesFit <: StatsAPI.StatisticalModel
     gaussian_fit::GaussianSourcesFit
     sigma_eps::Float64
@@ -215,6 +229,10 @@ positive responses and uses `α` to initialize the per-trait shapes. The Gamma
 scale `θ` does not enter the fit. Beta requires interior proportions away
 from the endpoint clamps and uses `α` to initialize the per-trait precisions.
 The second Beta marker parameter `β` does not enter the fit.
+`NB1()` uses the log link and estimates one dispersion `φ` per trait,
+with response variance `μ * (1 + φ)`. Its dispersion estimates start at 1
+and are available as `nb1_dispersion`. Scores with a dispersion at or below
+1e-6 or at or above 10000 remain visible and are ineligible.
 `BetaBinom(φ)` uses a matrix `N` of at least two integer trials per cell.
 It estimates a separate precision for each trait from the supplied
 positive initial value `φ`. Scores with a precision of 10000 or higher
@@ -235,7 +253,7 @@ and fixed covariance kernels.
 The dense Laplace fitter requires linearly independent projected covariance
 patterns and trait variances for each source, including a diagonal variance
 term for every latent source. Its selection diagnostics cover convergence,
-score comparability, and dispersion checks for NB2, Gamma, Beta, and beta-binomial. Prevalence and
+score comparability, and dispersion checks for NB2, NB1, Gamma, Beta, and beta-binomial. Prevalence and
 loading screens are outside this diagnostic set. The selector supplies point
 fits.
 """
@@ -273,6 +291,8 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer)
         check_fit = if family isa NegativeBinomial
             fit -> _nb2_rank_diagnostic(fit, p)
+        elseif family isa NB1
+            fit -> _nb1_rank_diagnostic(fit, p)
         elseif family isa Gamma
             fit -> _gamma_rank_diagnostic(fit, p)
         elseif family isa Beta
@@ -286,7 +306,7 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, Gamma, Beta, beta-binomial or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     fit_candidate(data, candidate, design, method=optimizer) =
         fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,

@@ -2,6 +2,42 @@ using GLLVModels
 using LinearAlgebra
 using Test
 
+@testset "structured NB1 mean-dependent size and log-dispersion gradient" begin
+    G = GLLVModels
+    Y = [0 1 3 4 2 1 5 17; 2 4 3 5 1 8 2 4; 5 3 1 0 3 1 2 8]
+    p, n = size(Y)
+    groups = repeat(1:4; inner=2)
+    family = G.NB1()
+    phy = SourceCovariance([0.7^abs(i-j) for i in 1:4, j in 1:4]; groups, name=:phy, mode=:indep)
+    tip = SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)
+    sources = [phy, tip]
+    design = G._trait_mean_design(p, n)
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    reduced, lift = G._rank_source_span(sources, projected, p)
+    θ = G._laplace_rank_start(Y, design, sources; family)
+    trials = ones(length(Y))
+    fg(x, gradient=nothing) = G._laplace_rank_fg!(true, gradient, x, vec(Y), trials,
+        design, reduced, sources, p; family, lift)
+    gradient = similar(θ)
+    @test isfinite(fg(θ, gradient))
+    for i in eachindex(θ)
+        step = zeros(length(θ))
+        step[i] = 2e-5
+        @test gradient[i] ≈ (fg(θ+step) - fg(θ-step)) / 4e-5 atol=6e-6 rtol=6e-6
+    end
+
+    selected = select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic, family, iterations=0)
+    row = only(selected.attempts)
+    @test row.status === :nonconverged
+    @test row.nobs == length(Y) && row.npar == 5p
+    @test row.fit.nb1_dispersion == ones(p)
+    @test selected.best === nothing
+    @test isempty(row.fit.sizes)
+    @test isnothing(G._nb1_rank_diagnostic((; nb1_dispersion=[1.0, 2.0, 3.0]), p))
+    @test occursin("Poisson-limit", G._nb1_rank_diagnostic((; nb1_dispersion=[1e-6, 2.0, 3.0]), p))
+    @test occursin("extreme-overdispersion", G._nb1_rank_diagnostic((; nb1_dispersion=[1e4, 2.0, 3.0]), p))
+end
+
 @testset "structured NB2 rank fit and log-size gradients" begin
     Y = [0 2 6 0 8 1 0 5; 4 0 7 1 0 2 0 6; 2 1 0 3 11 0 1 2]
     family = GLLVModels.NegativeBinomial(1.5, 0.5)

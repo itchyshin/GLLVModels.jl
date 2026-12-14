@@ -14,7 +14,13 @@ struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     sizes::Vector{Float64}
     shapes::Vector{Float64}
     precisions::Vector{Float64}
+    nb1_dispersion::Vector{Float64}
 end
+
+LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                      gradient, attempts, diagnostics, sizes, shapes, precisions) =
+    LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                          gradient, attempts, diagnostics, sizes, shapes, precisions, Float64[])
 
 LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
                       gradient, attempts, diagnostics, sizes, shapes) =
@@ -25,10 +31,11 @@ loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 
-const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,Gamma,Beta,BetaBinom}
-const _DispersedRankFamily = Union{NegativeBinomial,Gamma,Beta,BetaBinom}
+const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
+const _DispersedRankFamily = Union{NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
 
 _rank_initial_dispersion(family::NegativeBinomial) = family.r
+_rank_initial_dispersion(::NB1) = 1.0
 _rank_initial_dispersion(family::Union{Gamma,Beta}) = Float64(family.α)
 _rank_initial_dispersion(family::BetaBinom) = family.φ
 
@@ -172,7 +179,7 @@ function _dispersed_rank_mode_value(family::Beta, y, trials, design, covariance,
              a, b, tri_a, tri_b, u, difference, scaled_u, scaled_v)
 end
 
-function _bb_rank_harmonics(shape, count)
+function _rank_rising_harmonics(shape, count)
     if count <= 32
         first = second = third = 0.0
         for j in 0:(Int(count)-1)
@@ -205,8 +212,8 @@ function _dispersed_rank_mode_value(::BetaBinom, y, trials, design, covariance, 
     mean = linkinv.(Ref(LogitLink()), eta)
     all(x -> _BB_MU_LO < x < _BB_MU_HI, mean) || return nothing
     a, b = precisions .* mean, precisions .* (1 .- mean)
-    successes = _bb_rank_harmonics.(a, y)
-    failures = _bb_rank_harmonics.(b, trials .- y)
+    successes = _rank_rising_harmonics.(a, y)
+    failures = _rank_rising_harmonics.(b, trials .- y)
     slope = precisions .* mean .* (1 .- mean)
     second = slope .* (1 .- 2 .* mean)
     difference = first.(successes) .- first.(failures)
@@ -225,6 +232,42 @@ function _dispersed_rank_mode_value(::BetaBinom, y, trials, design, covariance, 
     isfinite(value) || return nothing
     return (; value, score, weight, loading, weighted_loading, curvature, mean, precisions,
              a, b, successes, failures, slope, second, difference, sum_second)
+end
+
+function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, log_dispersion, lift)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    dispersion = repeat(exp.(log_dispersion); outer=length(y) ÷ length(log_dispersion))
+    all(x -> isfinite(x) && x > 0, dispersion) || return nothing
+    factor = cholesky(Symmetric(covariance); check=false)
+    isposdef(factor) || return nothing
+    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    intercept = design * beta
+    families = NB1.(dispersion)
+    link = LogLink()
+    mode, converged = _nb1_grouped_site_mode(families, y, trials, loading, intercept, link;
+                                             tol=1e-10, maxiter=300)
+    converged || return nothing
+    eta = intercept + loading * mode
+    all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
+    mean = exp.(eta)
+    all(>=(1e-12), mean) || return nothing
+    size = mean ./ dispersion
+    all(x -> isfinite(x) && x > 0, size) || return nothing
+    harmonics = _rank_rising_harmonics.(size, y)
+    score = size .* (first.(harmonics) .- log1p.(dispersion))
+    norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
+    second = size.^2 .* getindex.(harmonics, 2)
+    third = size.^3 .* last.(harmonics)
+    weight = second .- score
+    all(isfinite, weight) || return nothing
+    weighted_loading = weight .* loading
+    curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
+    isposdef(curvature) || return nothing
+    value = sum(_glm_logpdf.(families, mean, trials, y)) -
+            (dot(mode, mode) + logdet(curvature)) / 2
+    isfinite(value) || return nothing
+    return (; value, score, weight, loading, weighted_loading, curvature, mean, dispersion,
+             second, third)
 end
 
 function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
@@ -281,8 +324,19 @@ function _dispersed_rank_gradient(::BetaBinom, result, y, trials, lift)
     score_dispersion = score .+ slope .* score_scale
     weight_dispersion = slope.^2 .* (2 .* sum_second .+ second_scale) .-
                         second .* (difference .+ score_scale)
-    total_harmonic = first.(_bb_rank_harmonics.(precisions, trials))
+    total_harmonic = first.(_rank_rising_harmonics.(precisions, trials))
     density_dispersion = a .* first_a .+ b .* first_b .- precisions .* total_harmonic
+    return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                        weight_dispersion, density_dispersion)
+end
+
+function _dispersed_rank_gradient(::NB1, result, y, trials, lift)
+    (; mean, dispersion, score, weight, second, third) = result
+    mean_term = mean ./ (1 .+ dispersion)
+    weight_eta = -score .+ 3 .* second .- 2 .* third
+    score_dispersion = weight .- mean_term
+    weight_dispersion = mean_term .- weight_eta
+    density_dispersion = (y .- mean) ./ (1 .+ dispersion) .- score
     return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
                                         weight_dispersion, density_dispersion)
 end
@@ -365,7 +419,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     return F === nothing ? nothing : -result.value
 end
 
-_rank_start_response(::Union{Poisson,NegativeBinomial}, Y, N) = log.(Y .+ 0.5)
+_rank_start_response(::Union{Poisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
 _rank_start_response(::Union{Binomial,BetaBinom}, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
 _rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
 function _rank_start_response(::Beta, Y, N)
@@ -387,7 +441,7 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
     return coordinates
 end
 
-function _laplace_rank_trials(::Union{Poisson,NegativeBinomial}, Y, N)
+function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N)
     N === nothing || throw(ArgumentError("count rank fitting does not use trial counts"))
     _check_response_support(:count, Y, nothing; caller="structured count rank fitting")
     all(y -> y <= min(maxintfloat(Float64), typemax(Int)), Y) ||
@@ -514,7 +568,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        linesearch = family isa Union{Gamma,Beta,BetaBinom} ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
+        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1} ?
+            Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         consider_retry(Optim.BFGS(; linesearch), best.theta, :warm)
         if !best.ok && family isa BetaBinom
             backtracking = Optim.LineSearches.BackTracking()
@@ -533,7 +588,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     sizes = family isa NegativeBinomial ? dispersion : Float64[]
     shapes = family isa Gamma ? dispersion : Float64[]
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
+    nb1_dispersion = family isa NB1 ? dispersion : Float64[]
     return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
                                 length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
-                                sizes, shapes, precisions)
+                                sizes, shapes, precisions, nb1_dispersion)
 end
