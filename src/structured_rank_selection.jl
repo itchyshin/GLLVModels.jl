@@ -209,7 +209,8 @@ Poisson `:blocked_cv` uses one observation column per unit and the joint
 Laplace log likelihood minus the training Laplace log likelihood, both
 recomputed at the training fit with their own conditional latent modes.
 The resulting held-block log density is approximate. All required folds
-must succeed before choosing ranks.
+must succeed before choosing ranks. A nonconverged default Poisson
+training fit gets one retry with a derivative-based line search.
 Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for binomial successes in `Y`. NB2
@@ -279,8 +280,7 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
             fit_poisson_training(data, candidate, train_design) =
-                _fit_laplace_rank_sources(data; sources=candidate, family, X=train_design,
-                                          g_tol, iterations, optimizer)
+                _fit_structured_poisson_cv(data, candidate, train_design, family, g_tol, iterations, optimizer)
             evaluate_poisson(candidate, training) =
                 _structured_poisson_cv_score(Y, design, training, candidate, fit_poisson_training)
             return _structured_blocked_grid(evaluate_poisson, fit_laplace, sources, ranks, folds, p, n, tie_atol;
@@ -477,6 +477,24 @@ function _structured_poisson_cv_score(Y, design, training, sources, fit_candidat
     full_ll = _laplace_rank_point(y, trials, design, covariance, fit.beta)
     isfinite(full_ll) || error("joint Poisson Laplace likelihood failed at the training parameters")
     return full_ll - training_ll
+end
+
+function _fit_structured_poisson_cv(data, candidate, design, family, g_tol, iterations, optimizer)
+    function fit(method)
+        return _fit_laplace_rank_sources(data; sources=candidate, X=design,
+                                          family, g_tol, iterations, optimizer=method)
+    end
+    first = fit(optimizer)
+    if optimizer === nothing && !first.converged && iterations > 0
+        alternate = try
+            fit(Optim.LBFGS(linesearch=Optim.LineSearches.HagerZhang()))
+        catch err
+            err isa AssertionError || rethrow()
+            nothing
+        end
+        alternate === nothing || !alternate.converged || return alternate
+    end
+    return first
 end
 
 function _structured_cv_score(Y, design, training, sources, fit_candidate; lognormal=false)
