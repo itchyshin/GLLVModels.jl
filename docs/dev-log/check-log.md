@@ -22567,3 +22567,12 @@ used 400 cells and the fitting shortcut reproduced the comparison.
 R and Julia held scores agree within `1.17e-11` at the saved native
 R parameters. See the
 [checkpoint](after-task/2026-12-14-structured-mixed-prediction.md).
+
+## 2026-12-14 Bernoulli held-group prediction
+
+`9795967d7` passed 250 focused assertions on Julia 1.13.4. Four rank
+pairs scored all four folds and selected (1,2) on 400 single trials.
+The shortcut with the trial matrix omitted reproduced the explicit
+grid and refit with a matrix of ones. A one-class training trait
+withheld the affected fold and the comparison winner. See the
+[checkpoint](after-task/2026-12-14-structured-bernoulli-prediction.md).
