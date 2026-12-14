@@ -10,6 +10,9 @@ import Tables
 
 const _TEMPORAL_ACTION = "See `temporal_latent()` for the admitted temporal workflow."
 
+# Largest AR1 occasion (absolute value): every integer up to 2^53 is an exact Float64.
+const _TEMPORAL_MAX_AR1_TIME = maxintfloat(Float64)
+
 """
     TemporalContractError(message, kind)
 
@@ -281,6 +284,12 @@ function _parse_temporal_term(term::TemporalTerm, cols::NamedTuple; trait::Symbo
     times = Float64.(tcol)
     if term.structure === :ar1 && any(t -> t != floor(t), times)
         abort("AR1 `time` must contain finite integer-valued occasions.")
+    end
+    # AR1 gaps are integer powers. Beyond 2^53 a Float64 no longer holds every
+    # integer, and a gap beyond the Int64 range stopped with a raw InexactError.
+    if term.structure === :ar1 && any(t -> abs(t) > _TEMPORAL_MAX_AR1_TIME, times)
+        abort("AR1 `time` must contain finite integer-valued occasions.";
+            info="Found an occasion beyond 2^53 in absolute value, where integer occasions are no longer exact.")
     end
     if any(_temporal_isna, cols[series]) || any(_temporal_isna, cols[trait])
         abort("Temporal series and trait identifiers must be complete.")
