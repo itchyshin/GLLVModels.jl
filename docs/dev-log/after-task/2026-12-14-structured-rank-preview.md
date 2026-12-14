@@ -21,3 +21,10 @@ passed with 24 reader pages.
 The full test matrix, strict rendered-documentation check, and independent
 review are tracked as separate gates for the paired draft. Mixed responses and
 predictive scoring for count responses remain follow-up work.
+
+## Review follow-up
+
+Fold and site labels use the same validation for `missing` and `NaN`. The
+structured grid suite passed 62 assertions, including a new `NaN` fold-label
+regression. The tutorial clarifies point-fit uncertainty, source identification,
+and the bounded Poisson result. The reader source and landing checks passed.

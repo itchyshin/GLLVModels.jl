@@ -10,7 +10,12 @@ and nonphylogenetic kernels.
 The synthetic example has five traits measured on 24 units. Rank zero
 for the phylogenetic source keeps a separate phylogenetic variance
 for each trait. It sets cross-trait phylogenetic covariances to zero.
-The observation SD is fixed at 0.1 across all candidates.
+The observation SD is fixed at 0.1 across all candidates. When an
+identity kernel with free trait variances can absorb the same variance as
+a free observation SD, use a justified finite positive `sigma_eps_fixed`.
+Distinct source names label the model components. Check whether the
+projected kernels and variance terms allow those components to be estimated
+separately.
 
 ```@example structured_rank
 using DelimitedFiles, GLLVModels, LinearAlgebra
@@ -39,8 +44,8 @@ println("Selected ranks ", grid.best.ranks)
 BIC uses 120 observed cells in this example. Omit a source from
 `ranks` to keep its specified rank. To compare scores within a small
 tolerance, examine `grid.ties` and the differences from the best
-eligible score. Intervals from `grid.best.fit` are conditional on
-the selected ranks.
+eligible score. This grid supplies point fits. Any later uncertainty
+analysis conditional on the chosen ranks omits rank-selection uncertainty.
 
 ## Inspect a grid with failed fits
 
@@ -76,8 +81,17 @@ grid = select_lv(Y, sources; ranks=(phy=0:2, tip=1:2), criterion=:bic,
 [(ranks=a.ranks, status=a.status, bic=a.bic) for a in grid.attempts]
 ```
 
-The verified information-criterion examples use Gaussian identity,
-Poisson log, multi-trial binomial logit and replicated NB2 log data.
-For repeated measurements, `site_groups` supplies the group labels
-for the optional `:bic_sites` penalty. The structured fitter currently
-requires complete responses.
+## Model and score limits
+
+The structured fitter requires complete responses. The dense count-response
+route uses linearly independent projected kernels and requires latent sources
+to include diagonal trait variances. The Julia selector checks convergence,
+score comparability, and NB2 size. Prevalence and loading screens are outside
+that set.
+
+The tested information-criterion cases cover Gaussian identity, multi-trial
+binomial logit, replicated NB2 log and a small Poisson log grid. Three of six
+Poisson candidates were eligible on that grid, giving a provisional winner.
+For repeated measurements, pass `site_groups` to count distinct groups in
+`:bic_sites`. Gaussian `:blocked_cv` compares joint conditional scores on
+held-out units. Supply fold labels without `missing` or `NaN`.

@@ -89,6 +89,8 @@ end
     @test occursin("injected refit failure", refit_failure.refit_message)
     @test_throws ArgumentError select_lv(zeros(3, 4), sources; ranks=(phy=0:1,),
                                         criterion=:blocked_cv, folds=[1, 1, 1, 2])
+    @test_throws ArgumentError select_lv(zeros(3, 4), sources; ranks=(phy=0:1,),
+                                        criterion=:blocked_cv, folds=[1, 1, NaN, NaN])
 end
 
 struct StructuredScoreFixture

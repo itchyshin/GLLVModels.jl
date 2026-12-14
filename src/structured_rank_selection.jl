@@ -110,6 +110,8 @@ function _nb2_rank_diagnostic(fit, ntraits)
            join(flagged, ", ")
 end
 
+_valid_structured_group_label(label) = !ismissing(label) && !(label isa AbstractFloat && isnan(label))
+
 """
     select_lv(Y, sources; ranks, criterion, family=Normal(), N=nothing,
               folds=nothing, site_groups=nothing, tie_atol=1e-8, kwargs...)
@@ -120,7 +122,10 @@ Set `ranks` to a named collection
 such as `(phy=0:1, tip=1:2)`. Sources omitted from `ranks` keep their
 existing ranks. A rank-zero candidate retains the source's diagonal trait
 covariance. Each candidate uses the same fixed effects, data and residual
-specification.
+specification. Distinct names label the sources. Check that their projected
+covariances permit the individual variance components to be estimated. If a
+Gaussian identity kernel with free trait variances is confounded with the
+observation SD, supply a justified finite positive `sigma_eps_fixed`.
 
 Use `:aic`, `:bic` (measured cells), or `:bic_sites`. By default the
 sample size for `:bic_sites` is the number of columns in `Y`. Supply
@@ -134,7 +139,8 @@ winner is best among the eligible subset of the grid. Numerical ties within
 For Gaussian responses, set `criterion=:blocked_cv` and supply one fold label per measurement unit
 to compare joint conditional log scores on held-out units. Lower scores in
 the result represent smaller negative total held-out log density. Covariance
-kernels and any supplied design are treated as fixed. A failed fold withholds
+kernels and any supplied design are treated as fixed. Fold labels must exclude
+`missing` and `NaN`. A failed fold withholds
 the grid winner. When no optimizer is specified, a nonconverged training fit
 gets one BFGS retry on the same training data and convergence tolerance.
 Information criteria use the log link for `Poisson()` and
@@ -142,7 +148,12 @@ Information criteria use the log link for `Poisson()` and
 `N` of at least two integer trials per cell for binomial successes in
 `Y`. NB2 uses `r` as an initial size and estimates a size for each trait.
 The selector retains scores for fits with an NB2 size of 10000 or
-higher and marks them as ineligible for selection.
+higher and marks them as ineligible for selection. The dense count-response
+fitter requires linearly independent projected covariance patterns and trait
+variances for each source, including a diagonal variance term for every latent
+source. Its selection diagnostics cover convergence, score comparability and
+the NB2 size check. Prevalence and loading screens are outside this diagnostic
+set. The selector supplies point fits.
 """
 function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
@@ -161,8 +172,8 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
     if site_groups !== nothing
         criterion === :blocked_cv && throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
-            all(label -> !ismissing(label) && !(label isa AbstractFloat && isnan(label)), site_groups) ||
-            throw(ArgumentError("supply one nonmissing site group label per measurement column"))
+            all(_valid_structured_group_label, site_groups) ||
+            throw(ArgumentError("supply one site group label per measurement column, excluding missing and NaN"))
         sites = length(unique(site_groups))
         sites >= 2 || throw(ArgumentError("supply at least two distinct site groups"))
     end
@@ -205,8 +216,8 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
 end
 
 function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol)
-    folds isa AbstractVector && length(folds) == n && !any(ismissing, folds) ||
-        throw(ArgumentError("supply one nonmissing fold label per measurement unit"))
+    folds isa AbstractVector && length(folds) == n && all(_valid_structured_group_label, folds) ||
+        throw(ArgumentError("supply one fold label per measurement unit, excluding missing and NaN"))
     labels = unique(folds)
     training = [findall(x -> !isequal(x, label), folds) for label in labels]
     length(labels) >= 2 && all(units -> length(units) >= 2, training) ||

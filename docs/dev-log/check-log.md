@@ -22528,3 +22528,5 @@ with one Julia and BLAS thread. The four structured tests in `test/auto/`
 passed 260 assertions. `test_select_lv_759.jl` passed seven assertions.
 `python3 tools/check_reader_surface.py --landing-contract` passed with 24 source
 pages. See [structured rank selection draft](after-task/2026-12-14-structured-rank-preview.md).
+The review follow-up shared site and fold label validation. The affected
+structured suite passed 62 assertions, including the `NaN` fold-label regression.
