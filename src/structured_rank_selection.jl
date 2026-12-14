@@ -293,6 +293,11 @@ recomputed at the training fit with their own conditional latent modes.
 The resulting held-block log density is approximate. All required folds
 must succeed before choosing ranks. The default Poisson training fit
 can retry with a derivative-based line search and a perturbed start.
+Zero-truncated Poisson `:blocked_cv` uses complete positive counts and
+explicit `site_groups`. Keep all measurements of each group in the same
+fold. Every training fold needs at least two groups and a count above one
+for each trait. Both terms of the joint held score condition on positive
+counts at the training fit.
 NB2 `:blocked_cv` requires explicit `site_groups`. Keep repeated measurements
 of a group in the same fold. The joint held score uses the observed-curvature
 Laplace likelihood and the trait sizes estimated in that fold. A size at or
@@ -389,16 +394,17 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     sites = count(observed_units)
     lognormal = family isa Lognormal
     poisson = family isa Poisson
+    truncated = family isa TruncatedPoisson
     nb2 = family isa NegativeBinomial
     gamma = family isa Gamma
     binomial = family isa Binomial
     dispersed_cv = nb2 || gamma || mixed
-    if criterion === :blocked_cv && (dispersed_cv || binomial) && site_groups === nothing
-        label = binomial ? "binomial" : _structured_dispersed_cv_label(family)
+    if criterion === :blocked_cv && (dispersed_cv || binomial || truncated) && site_groups === nothing
+        label = binomial ? "binomial" : truncated ? "zero-truncated Poisson" : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
     end
     if site_groups !== nothing
-        criterion === :blocked_cv && !(lognormal || poisson || dispersed_cv || binomial) &&
+        criterion === :blocked_cv && !(lognormal || poisson || truncated || dispersed_cv || binomial) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
@@ -411,8 +417,10 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if masked
-        gamma && criterion === :blocked_cv &&
-            throw(ArgumentError("Gamma blocked CV requires complete responses"))
+        if (gamma || truncated) && criterion === :blocked_cv
+            label = gamma ? "Gamma" : "Zero-truncated Poisson"
+            throw(ArgumentError("$label blocked CV requires complete responses"))
+        end
         family isa Normal ||
             throw(ArgumentError("structured observation masks are supported for Gaussian information criteria"))
         criterion in (:aic, :bic, :bic_sites) && folds === nothing ||
@@ -433,8 +441,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("structured rank selection requires finite observed responses"))
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
-        criterion === :blocked_cv && !(poisson || dispersed_cv || binomial) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2, Gamma, binomial or mixed Gaussian and Poisson responses"))
+        criterion === :blocked_cv && !(poisson || truncated || dispersed_cv || binomial) &&
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated Poisson, NB2, Gamma, binomial or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -442,6 +450,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         N = binomial && N === nothing ? ones(Int, size(Y)) : N
         if binomial && criterion === :blocked_cv
             _laplace_rank_trials(family, Y, N; allow_constant_bernoulli=true)
+        elseif truncated && criterion === :blocked_cv
+            _laplace_rank_trials(family, Y, N; check_above_one=false)
         else
             _laplace_rank_trials(family, Y, N)
         end
@@ -491,8 +501,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             end
             fit_poisson_training(data, candidate, train_design) =
                 _fit_structured_poisson_cv(data, candidate, train_design, family, g_tol, iterations, optimizer)
-            evaluate_poisson(candidate, training) =
-                _structured_poisson_cv_score(Y, design, training, candidate, fit_poisson_training)
+            function evaluate_poisson(candidate, training)
+                truncated && length(unique(site_groups[training])) < 2 &&
+                    error("each zero-truncated Poisson training fold requires at least two groups")
+                return _structured_poisson_cv_score(Y, design, training, candidate, fit_poisson_training; family)
+            end
             return _structured_blocked_grid(evaluate_poisson, fit_laplace, sources, ranks, folds, p, n, tie_atol;
                                             groups=site_groups)
         end
@@ -677,14 +690,18 @@ function _structured_cv_covariance(sources, covariances, nobs; residual_variance
     return covariance
 end
 
-function _structured_poisson_cv_score(Y, design, training, sources, fit_candidate)
+function _structured_poisson_cv_score(Y, design, training, sources, fit_candidate; family=Poisson())
     fit_poisson(data, _, candidate, mean_design) = fit_candidate(data, candidate, mean_design)
-    return _structured_canonical_cv_score(Y, ones(size(Y)), design, training, sources, Poisson(), fit_poisson)
+    return _structured_canonical_cv_score(Y, ones(size(Y)), design, training, sources, family, fit_poisson)
 end
 
 function _structured_canonical_cv_score(Y, N, design, training, sources, family, fit_candidate)
     p, n = size(Y)
-    label = family isa Binomial ? (all(isone, N) ? "Bernoulli" : "Grouped-binomial") : "Poisson"
+    label = if family isa Binomial
+        all(isone, N) ? "Bernoulli" : "Grouped-binomial"
+    else
+        family isa TruncatedPoisson ? "Zero-truncated Poisson" : "Poisson"
+    end
     cells = vec(reshape(1:length(Y), p, n)[:, training])
     training_sources = _structured_training_sources(sources, training)
     fit = fit_candidate(Y[:, training], N[:, training], training_sources, design[cells, :])

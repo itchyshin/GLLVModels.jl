@@ -621,11 +621,11 @@ function _laplace_rank_trials(::CensoredPoisson, Y, N)
     return vec(Float64.(N))
 end
 
-function _laplace_rank_trials(::TruncatedPoisson, Y, N)
+function _laplace_rank_trials(::TruncatedPoisson, Y, N; check_above_one=true)
     N === nothing || throw(ArgumentError("truncated Poisson rank fitting does not use trial counts"))
     all(y -> 1 <= y <= min(maxintfloat(Float64), typemax(Int)) && isinteger(y), Y) ||
         throw(ArgumentError("truncated Poisson rank fitting requires exactly representable positive integer counts"))
-    all(any(Y .> 1; dims=2)) ||
+    (!check_above_one || all(any(Y .> 1; dims=2))) ||
         throw(ArgumentError("truncated Poisson rank fitting requires a count above one in every trait"))
     return ones(length(Y))
 end

@@ -44,3 +44,34 @@ using GLLVModels, LinearAlgebra, Test
     @test_throws ArgumentError select_lv(Y .- 1, sources; rank_arguments..., criterion=:bic)
     @test_throws ArgumentError select_lv(Y, sources; rank_arguments..., criterion=:blocked_cv)
 end
+
+@testset "Zero-truncated Poisson blocked fold eligibility" begin
+    family = TruncatedPoisson()
+    Y = [2 3 1 2 1 2 1 5; 3 2 4 1 1 2 2 1; 2 1 3 2 4 1 2 2]
+    groups = repeat(1:4; inner=2)
+    K = [0.6^abs(i-j) for i in 1:4, j in 1:4]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)]
+    ranks = (phy=[0], tip=[1])
+    options = (; ranks, family, criterion=:blocked_cv, site_groups=groups, iterations=0)
+    folds = repeat(1:2; inner=4)
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds=repeat(1:2, 4))
+    @test_throws ArgumentError select_lv(Y .- 1, sources; options..., folds)
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds, N=ones(size(Y)))
+    masked = Matrix{Union{Missing,Int}}(Y)
+    masked[1, 1] = missing
+    @test_throws ArgumentError select_lv(masked, sources; options..., folds)
+    one_group = select_lv(Y, sources; options..., folds=repeat([1, 2, 2, 2]; inner=2))
+    @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
+    @test one_group.best === nothing
+    weak = copy(Y)
+    weak[1, 5:8] .= 1
+    result = select_lv(weak, sources; options..., folds)
+    @test !result.complete && result.best === nothing
+    @test length(only(result.attempts).folds) == 2
+    @test occursin("a count above one", only(result.attempts).folds[1].message)
+    all_ones = select_lv(fill(1, size(Y)), sources; options..., folds)
+    @test !all_ones.complete && all_ones.best === nothing
+    @test all(row -> ismissing(row.log_score) && occursin("a count above one", row.message),
+              only(all_ones.attempts).folds)
+end

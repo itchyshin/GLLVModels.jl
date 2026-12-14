@@ -162,6 +162,12 @@ fold. Inspect `attempts[i].folds` for individual scores and messages.
 If a required fold fails, the comparison withholds a winner. See
 [`select_lv`](@ref) for admission rules and scoring methods.
 
+For complete zero-truncated Poisson counts, pass
+`family=GLLVModels.TruncatedPoisson()`, `criterion=:blocked_cv`, `folds`
+and `site_groups`. Keep each group's observations in one fold. A
+training fold needs a count above one for every trait. The score
+compares joint held masses conditional on positive counts.
+
 For complete positive Gamma responses, pass `family=GLLVModels.Gamma(2.0, 1.0)`
 with `criterion=:blocked_cv`, `folds`, and `site_groups`. Assign each group
 to one fold. The selector estimates a shape for each trait in each training
