@@ -390,6 +390,30 @@ function _profile_bisect_side(D::Function, x0::Real, step_init::Real,
                                   max_iter = max_bisect, tol_x = tol_x, tol_D = tol_D)
 end
 
+# First step of the bracket walk and the stopping tolerances of the root finder,
+# on the parameter's own scale.
+#
+# The step used to be `max(min(√cutoff, grid_extent)·SE, 1e-3)` and the root
+# finder stopped at a bracket narrower than 1e-4, both absolute. For a parameter
+# whose SE is far below 1e-4 on the working scale (a coefficient of a covariate in
+# large units, a loading when `y` is in small units) the first candidate was many
+# SEs out and the bracket was "narrow enough" while still many SEs wide, so the
+# midpoint was returned as the bound: 20% too narrow at SE ≈ 3e-5, 3 times too
+# wide at 3e-6, with `method = :profile`. The step is now the Wald step itself
+# (1e-3 only when that is not a positive finite number), and the x tolerance is
+# capped at 1e-3 of the step. At a step of 0.1 or more the tolerance is the old
+# 1e-4. The deviance tolerance stays 1e-3 for cutoffs of 1 or more (levels from
+# 0.683) and scales with the cutoff below that. The constrained refits stop on a
+# step below `x_tol`, absolute as well; it is 1e-2 of the x tolerance, which is
+# the previous 1e-6 at a step of 0.1 or more.
+function _profile_step_init(cutoff::Real, grid_extent::Real, se::Real)
+    step = min(sqrt(cutoff), grid_extent) * se
+    return (isfinite(step) && step > 0) ? float(step) : 1e-3
+end
+
+_profile_tolerances(cutoff::Real, step_init::Real) =
+    (min(1e-4, 1e-3 * step_init), 1e-3 * min(1.0, cutoff))
+
 """
     profile_ci(fit::GllvmFit, param_index::Integer;
                level = 0.95, grid_extent = 5, max_expand = 20,
@@ -500,6 +524,16 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
         se_i = max(abs(θ̂_i) / 2, 0.1)
     end
 
+    # Initial step: aim the first candidate near the Wald bound (θ̂ ± √cutoff·SE),
+    # where D ≈ cutoff, so the bracket is found in ~1 refit; geometric expansion
+    # inside _profile_bisect_side handles asymmetric / non-quadratic deviances.
+    step_init = _profile_step_init(cutoff, grid_extent, se_i)
+    tol_x, tol_D = _profile_tolerances(cutoff, step_init)
+
+    # The refits stop on a step smaller than `x_tol`; that is absolute too, so it
+    # follows the same scale (1e-6, the previous value, at ordinary scales).
+    refit_x_tol = min(1e-6, 1e-2 * tol_x)
+
     # Warm-start cache for the constrained refits. Re-using the previous
     # θ_red on each step typically cuts LBFGS iterations to ~5–15 because
     # the constrained MLE is a smooth function of c.
@@ -510,6 +544,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
         ll_c, ok, θ_red_new = _profile_refit_with_fixed(
             fit, param_index, c, y, X, Σ_phy;
             θ_red_warm = θ_red_warm_lower,
+            x_tol = refit_x_tol,
             g_tol = profile_g_tol,
             iterations = profile_iterations)
         if ok
@@ -524,6 +559,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
         ll_c, ok, θ_red_new = _profile_refit_with_fixed(
             fit, param_index, c, y, X, Σ_phy;
             θ_red_warm = θ_red_warm_upper,
+            x_tol = refit_x_tol,
             g_tol = profile_g_tol,
             iterations = profile_iterations)
         if ok
@@ -534,17 +570,14 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
         end
     end
 
-    # Initial step: aim the first candidate near the Wald bound (θ̂ ± √cutoff·SE),
-    # where D ≈ cutoff, so the bracket is found in ~1 refit; geometric expansion
-    # inside _profile_bisect_side handles asymmetric / non-quadratic deviances.
-    step_init = max(min(sqrt(cutoff), grid_extent) * se_i, 1e-3)
-
     lower = _profile_bisect_side(deviance_lower, θ̂_i, -step_init, cutoff;
                                  max_expand = max_expand_eff,
-                                 max_bisect = max_bisect_eff)
+                                 max_bisect = max_bisect_eff,
+                                 tol_x = tol_x, tol_D = tol_D)
     upper = _profile_bisect_side(deviance_upper, θ̂_i,  step_init, cutoff;
                                  max_expand = max_expand_eff,
-                                 max_bisect = max_bisect_eff)
+                                 max_bisect = max_bisect_eff,
+                                 tol_x = tol_x, tol_D = tol_D)
 
     # Raw-scale conversion for log-SD parameters (σ_eps etc.).
     _, kinds = _profile_all_term_names(fit)
@@ -644,7 +677,8 @@ function _tmbprofile_curve(fit::GllvmFit, param_index::Integer;
     if isnan(se_i) || se_i ≤ 0
         se_i = max(abs(θ̂_i) / 2, 0.1)
     end
-    step_init = max(min(sqrt(cutoff), grid_extent) * se_i, 1e-3)
+    step_init = _profile_step_init(cutoff, grid_extent, se_i)
+    refit_x_tol = min(1e-6, 1e-2 * _profile_tolerances(cutoff, step_init)[1])
 
     theta = Float64[θ̂_i]
     nll   = Float64[-ll_full]
@@ -658,7 +692,7 @@ function _tmbprofile_curve(fit::GllvmFit, param_index::Integer;
             x_out = x_in + sgn * abs_step
             ll_c, ok, warm_new = _profile_refit_with_fixed(
                 fit, param_index, x_out, y, X, Σ_phy;
-                θ_red_warm = warm, g_tol = profile_g_tol,
+                θ_red_warm = warm, x_tol = refit_x_tol, g_tol = profile_g_tol,
                 iterations = profile_iterations)
             ok || break
             push!(theta, x_out)
