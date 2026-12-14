@@ -300,7 +300,7 @@ below `1e-6` or at or above `10000` makes the fit ineligible for prediction.
 Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
 trial matrix `N` and `site_groups`. All cells must have at least two trials.
 Keep repeated measurements in one fold. Each training fit uses only its
-training counts and their denominators.
+training counts and their denominators, with at least two training groups.
 Information criteria use the log link for `Poisson()`, `TruncatedPoisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
 of at least two integer trials per cell for grouped binomial successes in `Y`.
@@ -428,8 +428,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                     _fit_laplace_rank_sources(data; N=trials, sources=candidate, X=mean_design,
                                               family, g_tol, iterations, optimizer, warm_optimizer=warm,
                                               allow_roundoff_psd=true)
-                evaluate_grouped(candidate, training) =
-                    _structured_canonical_cv_score(Y, N, design, training, candidate, family, fit_grouped)
+                function evaluate_grouped(candidate, training)
+                    length(unique(site_groups[training])) >= 2 ||
+                        error("each grouped-binomial training fold requires at least two groups")
+                    return _structured_canonical_cv_score(Y, N, design, training, candidate, family, fit_grouped)
+                end
                 return _structured_blocked_grid(evaluate_grouped, candidates -> fit_grouped(Y, N, candidates, design),
                                                 sources, ranks, folds, p, n, tie_atol; groups=site_groups)
             end

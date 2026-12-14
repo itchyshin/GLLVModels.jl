@@ -38,4 +38,12 @@ using GLLVModels, LinearAlgebra, Test
     @test !result.complete && result.best === nothing
     @test length(result.attempts) == 2
     @test all(row -> row.status === :incomplete && length(row.folds) == 2, result.attempts)
+
+    two_groups = repeat(1:2; inner=4)
+    shared = SourceCovariance([1.0 0.8; 0.8 1.0]; groups=two_groups, name=:phy, mode=:indep)
+    insufficient = select_lv(data, [shared]; family, criterion=:blocked_cv, N,
+                              ranks=(phy=[0],), folds=two_groups, site_groups=two_groups, iterations=0)
+    @test !insufficient.complete && insufficient.best === nothing
+    @test all(fold -> ismissing(fold.log_score) && occursin("at least two groups", fold.message),
+              only(insufficient.attempts).folds)
 end
