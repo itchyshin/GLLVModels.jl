@@ -104,14 +104,47 @@ and `R'` is lower-trapezoidal; columns are sign-flipped so the diagonal is
 non-negative (#865). K < 2 is returned unchanged.
 """
 function _lower_triangular_loadings(Λ::AbstractMatrix)
-    p, K = size(Λ)
-    K < 2 && return Matrix(Λ)               # K = 0, 1: already lower-triangular
-    L = Matrix(qr(Matrix(Λ')).R')          # p × K, strict upper = 0
-    @inbounds for k in 1:min(p, K)
-        L[k, k] < 0 && (L[:, k] .*= -1)
-    end
-    return L
+    return _lower_triangular_rotation(Λ)[1]
 end
+
+"""
+    _lower_triangular_rotation(Λ::AbstractMatrix) -> (L, Q)
+
+[`_lower_triangular_loadings`](@ref) plus the K × K orthogonal matrix `Q` (sign flips
+included) with `L = Λ Q`. Latent-mean coefficients `alpha_lv` (q × K, scores `X_lv * alpha_lv`)
+must be rotated with the same `Q` (`alpha_lv * Q`) so that `L * (alpha_lv*Q)' = Λ * alpha_lv'`.
+"""
+function _lower_triangular_rotation(Λ::AbstractMatrix)
+    p, K = size(Λ)
+    K < 2 && return Matrix(Λ), Matrix{Float64}(I, K, K)   # K = 0, 1: already lower-triangular
+    F = qr(Matrix(Λ'))
+    L = Matrix(F.R')                       # p × K, strict upper = 0
+    Q = Matrix(F.Q * Matrix{Float64}(I, K, K))
+    @inbounds for k in 1:min(p, K)
+        if L[k, k] < 0
+            L[:, k] .*= -1
+            Q[:, k] .*= -1
+        end
+    end
+    return L, Q
+end
+
+"""
+    _pack_lambda_start(Λ0::AbstractMatrix) -> Vector
+
+`pack_lambda(_lower_triangular_loadings(Λ0))`: pack an SVD-derived loadings
+start without distorting `Λ0 Λ0'` for K ≥ 2 (#865).
+"""
+_pack_lambda_start(Λ0::AbstractMatrix) = pack_lambda(_lower_triangular_loadings(Λ0))
+
+"""
+    _rotate_alpha_start(Λ0, alpha0) -> Matrix
+
+`alpha0 * Q` for the `Q` that [`_pack_lambda_start`](@ref) applies to `Λ0`, so the start's
+latent-mean predictor `Λ alpha_lv'` is unchanged by the rotation.
+"""
+_rotate_alpha_start(Λ0::AbstractMatrix, alpha0::AbstractMatrix) =
+    alpha0 * _lower_triangular_rotation(Λ0)[2]
 
 """
     init_theta_rr(p::Integer, K::Integer) -> Vector{Float64}
