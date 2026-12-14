@@ -60,12 +60,13 @@ function _select_structured_ranks(fit_candidate, sources, ranks;
     attempts = map(grid) do candidate
         configuration = NamedTuple{Tuple(selected)}(candidate)
         try
-            fit = fit_candidate(_structured_candidate_sources(sources, configuration))
+            candidate_sources = _structured_candidate_sources(sources, configuration)
+            fit = fit_candidate(candidate_sources)
             ll = loglikelihood(fit)
             npar = dof(fit)
             observed = nobs(fit)
             comparable = observed == cells && isfinite(ll) && npar >= 0
-            diagnostic = comparable ? check_fit(fit) : nothing
+            diagnostic = comparable ? check_fit(fit, candidate_sources) : nothing
             status = if !comparable
                 :incomparable
             elseif !fit.converged
@@ -96,6 +97,49 @@ function _select_structured_ranks(fit_candidate, sources, ranks;
     # Compare rank tuples in the caller’s source declaration order.
     best = argmin(row -> (sum(values(row.ranks)), Tuple(row.ranks)), ties)
     return (; attempts, criterion, best, ties, complete, provisional=!complete)
+end
+
+function _bernoulli_rank_diagnostic(fit, Y, sources, X)
+    fit.converged || return nothing
+    p, n = size(Y)
+    max_loading = zeros(p)
+    first_source = length(fit.beta) + 1
+    for source in sources
+        if source.mode === :latent
+            last_loading = first_source + rr_theta_len(p, source.rank) - 1
+            L = unpack_lambda(view(fit.parameters, first_source:last_loading), p, source.rank)
+            max_loading .= max.(max_loading, vec(maximum(abs, L; dims=2)))
+        end
+        first_source += _source_nparams(source, p)
+    end
+    positive = filter(>(0), max_loading)
+    relative = if isempty(positive)
+        zeros(p)
+    else
+        typical = median(positive)
+        spread = median(abs.(positive .- typical))
+        max_loading ./ max(typical, spread)
+    end
+    runaway = findall(>=(25), relative)
+    isempty(runaway) || return "Bernoulli loading ratio reached 25 for trait rows " * join(runaway, ", ")
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    link_variance = sum(diag(K) * diag(B)' for (K, B) in zip(projected, fit.trait_covariances))
+    inflated = findall(>=(8^2), vec(maximum(link_variance; dims=1)))
+    isempty(inflated) || return "Bernoulli latent link-scale SD reached 8 for trait rows " * join(inflated, ", ")
+    prevalence = vec(mean(Y; dims=2))
+    prevalence_limit = 0.9
+    extreme = findall(x -> x <= 1 - prevalence_limit || x >= prevalence_limit, prevalence)
+    isempty(extreme) && return nothing
+    design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+    covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))
+    mode = _laplace_rank_mode_value(Binomial(), vec(Float64.(Y)), ones(length(Y)), design,
+                                    covariance, fit.beta; allow_roundoff_psd=true)
+    mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
+    logits = reshape(mode.eta, p, n)
+    saturated = vec(mean(abs.(logits) .>= log(99); dims=2))
+    flagged = filter(j -> relative[j] >= 8 || saturated[j] >= 0.5, extreme)
+    isempty(flagged) && return nothing
+    return "Bernoulli extreme prevalence with loading or saturation diagnostic for trait rows " * join(flagged, ", ")
 end
 
 function _nb2_rank_diagnostic(fit, ntraits)
@@ -242,7 +286,10 @@ must succeed before choosing ranks. The default Poisson training fit
 can retry with a derivative-based line search and a perturbed start.
 Information criteria use the log link for `Poisson()`, `TruncatedPoisson()`, `NegativeBinomial(r, p)`,
 and `Gamma(α, θ)`, and the logit link for `Binomial()` and `Beta(α, β)`. Supply a matrix `N`
-of at least two integer trials per cell for binomial successes in `Y`. NB2
+of at least two integer trials per cell for grouped binomial successes in `Y`.
+For ordinary Bernoulli responses omit `N` or supply a matrix of ones.
+The named selector uses an unpenalized likelihood and flags extreme
+loadings or fitted saturation. NB2
 uses `r` as an initial size and estimates a size for each trait. Gamma requires
 positive responses and uses `α` to initialize the per-trait shapes. The Gamma
 scale `θ` does not enter the fit. Beta requires interior proportions away
@@ -275,9 +322,10 @@ and fixed covariance kernels.
 The dense Laplace fitter requires linearly independent projected covariance
 patterns and trait variances for each source, including a diagonal variance
 term for every latent source. Its selection diagnostics cover convergence,
-score comparability, and dispersion checks for NB2, NB1, Gamma, Beta, and beta-binomial. Prevalence and
-loading screens are outside this diagnostic set. The selector supplies point
-fits.
+score comparability, and dispersion checks for NB2, NB1, Gamma, Beta, and beta-binomial.
+Bernoulli fits also check loading ratios, projected latent standard deviations,
+and fitted saturation near extreme prevalence. Grouped binomial fits use the
+convergence and score-comparability checks. The selector supplies point fits.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
@@ -336,10 +384,12 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
         coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
+        N = family isa Binomial && N === nothing ? ones(Int, size(Y)) : N
         _laplace_rank_trials(family, Y, N)
+        bernoulli = family isa Binomial && all(isone, N)
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer,
-                                      allow_roundoff_psd=criterion === :blocked_cv || family isa TruncatedPoisson)
+                                      allow_roundoff_psd=criterion === :blocked_cv || family isa TruncatedPoisson || bernoulli)
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
             fit_poisson_training(data, candidate, train_design) =
@@ -350,15 +400,17 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                             groups=site_groups)
         end
         check_fit = if family isa NegativeBinomial
-            fit -> _nb2_rank_diagnostic(fit, p)
+            (fit, _) -> _nb2_rank_diagnostic(fit, p)
         elseif family isa NB1
-            fit -> _nb1_rank_diagnostic(fit, p)
+            (fit, _) -> _nb1_rank_diagnostic(fit, p)
         elseif family isa Gamma
-            fit -> _gamma_rank_diagnostic(fit, p)
+            (fit, _) -> _gamma_rank_diagnostic(fit, p)
         elseif family isa Beta
-            fit -> _beta_rank_diagnostic(fit, p)
+            (fit, _) -> _beta_rank_diagnostic(fit, p)
         elseif family isa BetaBinom
-            fit -> _betabinomial_rank_diagnostic(fit, p)
+            (fit, _) -> _betabinomial_rank_diagnostic(fit, p)
+        elseif bernoulli
+            (fit, candidate) -> _bernoulli_rank_diagnostic(fit, Y, candidate, X)
         else
             Returns(nothing)
         end
@@ -366,7 +418,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, truncated Poisson, multi-trial binomial, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, truncated Poisson, binomial logit, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
@@ -421,7 +473,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     return _select_structured_ranks(refit, sources, ranks;
                                    ntraits=p, cells=length(Y), sites,
-                                   criterion, tie_atol, check_fit)
+                                   criterion, tie_atol, check_fit=(fit, _) -> check_fit(fit))
 end
 
 """

@@ -97,7 +97,7 @@ function _laplace_rank_mode_value(family, y, trials, design, covariance, beta;
     norm(loading' * terms.score - mode, Inf) <= 1e-6 || return nothing
     value = laplace_loglik_site(family, y, trials, loading, intercept, link;
                                 z_precomputed=mode)
-    return (; value, terms...)
+    return (; value, eta, terms...)
 end
 
 function _laplace_rank_point(y, trials, design, covariance, beta; family=Poisson(),
@@ -495,8 +495,11 @@ function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N)
     N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
         throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
     max_trials = min(maxintfloat(Float64), typemax(Int))
-    all(k -> isfinite(k) && 2 <= k <= max_trials && isinteger(k), N) ||
-        throw(ArgumentError("binomial rank fitting requires at least two exactly representable integer trials in every cell"))
+    minimum_trials = family isa Binomial ? 1 : 2
+    all(k -> isfinite(k) && minimum_trials <= k <= max_trials && isinteger(k), N) ||
+        throw(ArgumentError("binomial rank fitting requires at least $minimum_trials exactly representable integer trials in every cell"))
+    all(isone, N) || all(>=(2), N) ||
+        throw(ArgumentError("structured binomial rank fitting requires all single trials or all grouped trials"))
     _check_response_support(:binomial, Y, nothing; caller="structured binomial rank fitting", N)
     all(any(Y .> 0; dims=2)) && all(any(Y .< N; dims=2)) ||
         throw(ArgumentError("every binomial trait must have both successes and failures"))
