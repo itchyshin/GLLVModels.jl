@@ -22,3 +22,9 @@ unchanged. The reference grid compares the calculation at six saved native
 R parameter points. The focused tests also check a singular latent covariance
 for which the marginal likelihood follows directly from the Gaussian and
 Poisson terms.
+
+The residual alias check includes latent sources with a common diagonal.
+For two traits at one observation per unit, changing the loadings and
+the common diagonal can offset a change in Gaussian residual variance
+while preserving the joint response covariance. An independent source
+with only a common diagonal cannot make that exchange by itself.

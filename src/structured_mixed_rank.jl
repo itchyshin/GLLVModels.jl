@@ -26,7 +26,11 @@ function _laplace_rank_trials(family::_MixedRankResponse, Y, N)
 end
 
 function _validate_mixed_rank_residual(projected, sources, n)
-    adjustable = [vec(K) ./ norm(K) for (K, source) in zip(projected, sources) if !source.common]
+    # A common independent diagonal shifts Gaussian and count variances
+    # together. A latent source can trade loading variance against that
+    # common diagonal and leave a shift on the Gaussian traits alone.
+    adjustable = [vec(K) ./ norm(K) for (K, source) in zip(projected, sources)
+                  if !source.common || source.mode === :latent]
     isempty(adjustable) && return
     identity = vec(Matrix{Float64}(I, n, n)) / sqrt(n)
     rank(hcat(adjustable..., identity)) > length(adjustable) ||

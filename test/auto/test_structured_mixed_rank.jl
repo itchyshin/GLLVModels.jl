@@ -69,4 +69,17 @@ using Test
     refused = select_lv(Y, confounded; ranks=(phy=[0],), criterion=:bic, family=families)
     @test refused.best === nothing
     @test occursin("residual variance is aliased", only(refused.attempts).message)
+
+    two_traits = Y[1:2, :]
+    two_families = families[1:2]
+    identity = Matrix{Float64}(I, n, n)
+    common_latent = SourceCovariance(identity; groups=1:n, name=:tip, rank=1, unique=true, common=true)
+    aliased = select_lv(two_traits, [common_latent]; ranks=(tip=[1],), criterion=:bic,
+                        family=two_families, iterations=0)
+    @test aliased.best === nothing
+    @test occursin("residual variance is aliased", only(aliased.attempts).message)
+    common_independent = SourceCovariance(identity; groups=1:n, name=:tip, mode=:indep, common=true)
+    admissible = select_lv(two_traits, [common_independent]; ranks=(tip=[0],), criterion=:bic,
+                           family=two_families, iterations=0)
+    @test only(admissible.attempts).status === :nonconverged
 end
