@@ -22530,3 +22530,14 @@ passed 260 assertions. `test_select_lv_759.jl` passed seven assertions.
 pages. See [structured rank selection draft](after-task/2026-12-14-structured-rank-preview.md).
 The review follow-up shared site and fold label validation. The affected
 structured suite passed 62 assertions, including the `NaN` fold-label regression.
+
+## 2026-12-14 NB2 blocked rank selection
+
+Julia `3ed37a63b` on Julia 1.13.4 passed 346 focused assertions with
+one Julia and one BLAS thread. The replicated NB2 fixture scored all
+16 folds and refit ranks (0,2) on 400 cells. The selected refit gradient
+was `9.846e-7`. R agreed on the selected ranks, and the largest held
+log-score difference was 0.000413. The landing contract passed at the
+local integration `5a692fa4f`. Both package tutorials replayed their
+Gaussian and grouped-binomial examples and the automatic shortcut. See the
+[NB2 checkpoint](after-task/2026-12-14-structured-nb2-prediction.md).
