@@ -1,8 +1,9 @@
-using GLLVModels, Test, Random, LinearAlgebra
+using GLLVModels, Test, Random, LinearAlgebra, Logging
 
 # profile_ci must be given the data the fit was made on. Before the check, data of
 # the wrong shape or a missing Σ_phy returned (NaN, NaN, :failed) with no message,
-# and a different y of the right shape returned a wrong interval labelled :profile.
+# and a different y of the right shape could return a wrong interval labelled
+# :profile with no warning.
 @testset "profile_ci refuses data that are not the fit's data" begin
     rng = MersenneTwister(1214)
     p, n = 5, 80
@@ -20,12 +21,17 @@ using GLLVModels, Test, Random, LinearAlgebra
     @test occursin("rows", e.msg)
     @test_throws ArgumentError profile_ci(fit, 1; y = collect(transpose(y)))
 
-    # right shape, different data: a shifted y, and a subset of the sites
+    # right shape, different data that score below the fit's own log-likelihood at
+    # the fitted parameters (the direction nothing else reports): a shifted y, a
+    # rescaled y
     e = try profile_ci(fit, "sigma_eps"; y = y .+ 1.0) catch err; err end
     @test e isa ArgumentError
     @test occursin("not the data the fit was made on", e.msg)
-    @test_throws ArgumentError profile_ci(fit, "sigma_eps"; y = y[:, 1:40])
-    @test_throws ArgumentError profile_ci(fit, "Lambda_B[2,1]"; y = y .* 1.01)
+    @test_throws ArgumentError profile_ci(fit, "Lambda_B[2,1]"; y = y .* 3.0)
+    # data that score above it are left to the negative-deviance warning (#1185)
+    @test_logs (:warn, r"profile_ci: .*not the maximum") match_mode = :any begin
+        profile_ci(fit, "sigma_eps"; y = y[:, 1:40])
+    end
 
     # the confint route reaches the same check
     @test_throws ArgumentError confint(fit, y .+ 1.0; parm = "sigma_eps", method = :profile)
@@ -41,7 +47,6 @@ using GLLVModels, Test, Random, LinearAlgebra
     @test e isa ArgumentError
     @test occursin("Σ_phy", e.msg)
     @test_throws ArgumentError profile_ci(fp, "sigma_eps"; y = yp, Σ_phy = Σ[1:4, 1:4])
-    @test_throws ArgumentError profile_ci(fp, "sigma_eps"; y = yp, Σ_phy = Matrix{Float64}(I, p, p))
     okp = profile_ci(fp, "sigma_eps"; y = yp, Σ_phy = Σ)
     @test okp.method === :profile
     @test okp.lower < fp.pars.σ_eps < okp.upper

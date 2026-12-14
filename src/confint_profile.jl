@@ -181,9 +181,12 @@ end
 # `X` and `Σ_phy`, and the refits swallow their errors, so data of the wrong
 # shape or a missing `Σ_phy` gave (NaN, NaN, :failed) with no message, and a
 # different `y` of the right shape gave a wrong interval labelled `:profile`.
-# This evaluates the objective once at θ̂, outside any `try`, and requires it to
-# reproduce `fit.logLik`. A fit whose `logLik` is not finite is left to the
-# walk, which reports `:failed`.
+# This evaluates the objective once at θ̂, outside any `try`. If the supplied
+# data give a log-likelihood at θ̂ below the one the fit reports, every deviance
+# starts above zero and nothing else reports it, so that is refused here. The
+# opposite case (the data give a higher value than the fit reports) is the one
+# `_profile_deviance` already warns about (#1185) and is left to it. A fit whose
+# `logLik` is not finite is left to the walk, which reports `:failed`.
 const _PROFILE_DATA_RTOL = 1e-6
 function _profile_check_data(fit::GllvmFit, y::AbstractMatrix,
                              X::Union{Nothing, AbstractArray{<:Real, 3}},
@@ -208,11 +211,11 @@ function _profile_check_data(fit::GllvmFit, y::AbstractMatrix,
     isfinite(ll) || return nothing
     nll_hat = gaussian_nll_packed(fit.pars.θ_packed, y; spec = _profile_spec(fit),
                                   X = _profile_free_X(fit, X), Σ_phy = Σ_phy)
-    if !(isfinite(nll_hat) && abs(nll_hat + ll) ≤ _PROFILE_DATA_RTOL * max(1.0, abs(ll)))
+    if !(isfinite(nll_hat) && -nll_hat ≥ ll - _PROFILE_DATA_RTOL * max(1.0, abs(ll)))
         throw(ArgumentError(
             "$caller: the supplied `y`, `X` and `Σ_phy` give log-likelihood $(-nll_hat) at " *
-            "the fitted parameters, but the fit reports $(ll). They are not the data the " *
-            "fit was made on, so the profile deviance would be measured from the wrong " *
+            "the fitted parameters, below the $(ll) the fit reports. They are not the data " *
+            "the fit was made on, so the profile deviance would be measured from the wrong " *
             "maximum. Pass the same `y` (and `X`, `Σ_phy`) as in the fit call."))
     end
     return nothing
