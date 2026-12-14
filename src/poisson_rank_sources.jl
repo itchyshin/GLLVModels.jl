@@ -10,11 +10,18 @@ struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     optimizer_attempts::Int
     optimizer_diagnostics::Vector{NamedTuple}
     sizes::Vector{Float64}
+    shapes::Vector{Float64}
 end
 
 loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
+
+const _LaplaceRankFamily = Union{Poisson,Binomial,NegativeBinomial,Gamma}
+const _DispersedRankFamily = Union{NegativeBinomial,Gamma}
+
+_rank_initial_dispersion(family::NegativeBinomial) = family.r
+_rank_initial_dispersion(family::Gamma) = Float64(family.α)
 
 _rank_family_link(::Poisson) = LogLink()
 _rank_family_link(::Binomial) = LogitLink()
@@ -81,43 +88,92 @@ function _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, li
     return (; value, score, weight, loading, weighted_loading, curvature, sizes, mean, families)
 end
 
-function _nb2_rank_gradient(result, y, trials, lift)
-    (; score, weight, loading, weighted_loading, curvature, sizes, mean, families) = result
-    posterior_diag = vec(sum(loading .* transpose(curvature \ loading'); dims=2))
+_dispersed_rank_mode_value(::NegativeBinomial, y, trials, design, covariance, beta, log_sizes, lift) =
+    _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift)
+
+function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta, log_shapes, lift)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    shapes = repeat(exp.(log_shapes); outer=length(y) ÷ length(log_shapes))
+    all(shape -> isfinite(shape) && shape > 0, shapes) || return nothing
+    factor = cholesky(Symmetric(covariance); check=false)
+    isposdef(factor) || return nothing
+    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    intercept = design * beta
+    families = [Gamma(shape, 1.0) for shape in shapes]
+    links = fill(LogLink(), length(y))
+    mode, _ = _mixed_laplace_mode(families, links, y, trials, loading, intercept;
+                                   tol=1e-10, maxiter=300)
+    eta = intercept + loading * mode
+    all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
+    mean = exp.(eta)
+    all(>=(1e-12), mean) || return nothing
+    score = shapes .* ((y .- mean) ./ mean)
+    norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
+    weight = shapes .* y ./ mean
+    all(isfinite, weight) || return nothing
+    weighted_loading = weight .* loading
+    curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
+    isposdef(curvature) || return nothing
+    value = sum(_gamma_logker.(mean, shapes, y)) -
+            (dot(mode, mode) + logdet(curvature)) / 2
+    isfinite(value) || return nothing
+    return (; value, score, weight, loading, weighted_loading, curvature, shapes, mean)
+end
+
+function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
+    (; score, weight, sizes, mean, families) = result
     mean_fraction = mean ./ (sizes + mean)
     weight_eta = weight .* (1 .- 2 .* mean_fraction)
+    score_dispersion = score .* mean_fraction
+    weight_dispersion = weight .* (2 .* mean_fraction - y ./ (sizes + y))
+    density_dispersion = sizes .* _glm_logpdf_dphi.(families, mean, trials, Int.(y))
+    return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                        weight_dispersion, density_dispersion)
+end
+
+_gamma_rank_shape_score(mean, shape, y) =
+    ForwardDiff.derivative(log_shape -> _gamma_logker(mean, exp(log_shape), y), log(shape))
+
+function _dispersed_rank_gradient(::Gamma, result, y, trials, lift)
+    (; score, weight, shapes, mean) = result
+    density_dispersion = _gamma_rank_shape_score.(mean, shapes, y)
+    return _dispersed_rank_sensitivities(result, lift, -weight, score, weight, density_dispersion)
+end
+
+function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                      weight_dispersion, density_dispersion)
+    (; score, weight, loading, weighted_loading, curvature) = result
+    posterior_diag = vec(sum(loading .* transpose(curvature \ loading'); dims=2))
     correction = 0.5 .* weight_eta .* posterior_diag
     covariance_mul(v) = loading * (loading' * v)
     vc = covariance_mul(correction)
     adjoint = correction - weight .* vc + weighted_loading * (curvature \ (weighted_loading' * vc))
-    score_size = score .* mean_fraction
-    weight_size = weight .* (2 .* mean_fraction - y ./ (sizes + y))
-    density_size = sizes .* _glm_logpdf_dphi.(families, mean, trials, Int.(y))
-    log_size_gradient = density_size - 0.5 .* posterior_diag .* weight_size -
-                        covariance_mul(adjoint) .* score_size
+    log_dispersion_gradient = density_dispersion - 0.5 .* posterior_diag .* weight_dispersion -
+                              covariance_mul(adjoint) .* score_dispersion
 
     # Project the covariance gradient back into the source span. The mean
-    # and size gradients above stay in the original observation coordinates.
+    # and dispersion gradients stay in the original observation coordinates.
     W = lift === nothing ? Diagonal(weight) : lift' * (weight .* lift)
     WL = lift === nothing ? weighted_loading : lift' * weighted_loading
     G = W - WL * (curvature \ WL')
     a = lift === nothing ? score : lift' * score
     b = lift === nothing ? adjoint : lift' * adjoint
     return (; mean_score=score - adjoint, covariance_score=(a*a' - G - b*a' - a*b') / 2,
-             log_size_gradient)
+             log_dispersion_gradient)
 end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
                            family=Poisson(), lift=nothing)
     q = size(design, 2)
-    nb2 = family isa NegativeBinomial
-    covariance_end = length(theta) - (nb2 ? p : 0)
+    fit_dispersion = family isa _DispersedRankFamily
+    covariance_end = length(theta) - (fit_dispersion ? p : 0)
     coordinates = view(theta, q+1:covariance_end)
     trait_covariances = _source_trait_covariances(sources, p, coordinates)
     covariance = sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
     beta = view(theta, 1:q)
-    result = if nb2
-        _nb2_rank_mode_value(y, trials, design, covariance, beta, view(theta, covariance_end+1:length(theta)), lift)
+    result = if fit_dispersion
+        log_dispersion = view(theta, covariance_end+1:length(theta))
+        _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift)
     else
         _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
     end
@@ -126,11 +182,11 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         return F === nothing ? nothing : Inf
     end
     if gradient !== nothing
-        covariance_gradient = if nb2
-            sensitivities = _nb2_rank_gradient(result, y, trials, lift)
+        covariance_gradient = if fit_dispersion
+            sensitivities = _dispersed_rank_gradient(family, result, y, trials, lift)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
             view(gradient, covariance_end+1:length(theta)) .=
-                -vec(sum(reshape(sensitivities.log_size_gradient, p, :); dims=2))
+                -vec(sum(reshape(sensitivities.log_dispersion_gradient, p, :); dims=2))
             sensitivities.covariance_score
         else
             # At the mode eta = X*beta + V*a. Work through
@@ -164,6 +220,7 @@ end
 
 _rank_start_response(::Union{Poisson,NegativeBinomial}, Y, N) = log.(Y .+ 0.5)
 _rank_start_response(::Binomial, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
+_rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
 
 function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
     p, _ = size(Y)
@@ -175,7 +232,7 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
         end
         append!(coordinates, fill(log(0.4), source.common ? 1 : p))
     end
-    family isa NegativeBinomial && append!(coordinates, fill(log(family.r), p))
+    family isa _DispersedRankFamily && append!(coordinates, fill(log(_rank_initial_dispersion(family)), p))
     return coordinates
 end
 
@@ -200,6 +257,16 @@ function _laplace_rank_trials(::Binomial, Y, N)
     return vec(Float64.(N))
 end
 
+function _laplace_rank_trials(family::Gamma, Y, N)
+    N === nothing || throw(ArgumentError("Gamma rank fitting does not use trial counts"))
+    all(y -> isfinite(Float64(y)) && Float64(y) > 0, Y) ||
+        throw(ArgumentError("Gamma rank fitting requires positive finite responses representable as Float64"))
+    shape = _rank_initial_dispersion(family)
+    isfinite(shape) && shape > 0 ||
+        throw(ArgumentError("Gamma rank fitting requires a positive finite initial shape"))
+    return ones(length(Y))
+end
+
 function _rank_source_span(sources, projected, p)
     factors = [s.projection * cholesky(Symmetric(s.covariance)).L for s in sources]
     projections = hcat((factor ./ maximum(abs, factor) for factor in factors)...)
@@ -215,13 +282,13 @@ function _rank_source_span(sources, projected, p)
 end
 
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
-                                    family::Union{Poisson,Binomial,NegativeBinomial}=Poisson(), N=nothing,
+                                    family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
-    nb2 = family isa NegativeBinomial
-    !nb2 || (isfinite(family.r) && family.r > 0) ||
+    fit_dispersion = family isa _DispersedRankFamily
+    !(family isa NegativeBinomial) || (isfinite(family.r) && family.r > 0) ||
         throw(ArgumentError("negative binomial rank fitting requires a positive finite initial size"))
     isempty(sources) && throw(ArgumentError("supply at least one fitted covariance source"))
     length(unique(s.name for s in sources)) == length(sources) ||
@@ -237,7 +304,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     patterns = hcat(vec.(projected)...)
     rank(patterns) == length(sources) ||
         throw(ArgumentError("projected covariance sources must be linearly independent"))
-    projected, lift = nb2 ? _rank_source_span(sources, projected, p) : (projected, nothing)
+    projected, lift = fit_dispersion ? _rank_source_span(sources, projected, p) : (projected, nothing)
     y = vec(Float64.(Y))
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p; family, lift)
     initial = _laplace_rank_start(Y, design, sources; family, N)
@@ -285,9 +352,12 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
             end
         end
     end
-    covariance_end = length(best.theta) - (nb2 ? p : 0)
+    covariance_end = length(best.theta) - (fit_dispersion ? p : 0)
     trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))
-    sizes = nb2 ? exp.(best.theta[covariance_end+1:end]) : Float64[]
+    dispersion = exp.(best.theta[covariance_end+1:end])
+    sizes = family isa NegativeBinomial ? dispersion : Float64[]
+    shapes = family isa Gamma ? dispersion : Float64[]
     return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
-                                length(y), best.ok, best.gradient, length(diagnostics), diagnostics, sizes)
+                                length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
+                                sizes, shapes)
 end

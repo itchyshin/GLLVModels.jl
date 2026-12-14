@@ -110,6 +110,18 @@ function _nb2_rank_diagnostic(fit, ntraits)
            join(flagged, ", ")
 end
 
+function _gamma_rank_diagnostic(fit, ntraits)
+    shapes = fit.shapes
+    length(shapes) == ntraits && all(shape -> isfinite(shape) && shape > 0, shapes) ||
+        return "Gamma fit did not return a finite positive shape for every trait"
+    lower = 1e-6
+    upper = _GAMMA_SHAPE_UPPER_WARN
+    flagged = findall(shape -> shape <= lower || shape >= upper, shapes)
+    isempty(flagged) && return nothing
+    return "Gamma shape reached a dispersion diagnostic (shape <= $lower or >= $upper) for trait rows " *
+           join(flagged, ", ")
+end
+
 _valid_structured_group_label(label) = !ismissing(label) && !(label isa AbstractFloat && isnan(label))
 
 """
@@ -143,17 +155,22 @@ kernels and any supplied design are treated as fixed. Fold labels must exclude
 `missing` and `NaN`. A failed fold withholds
 the grid winner. When no optimizer is specified, a nonconverged training fit
 gets one BFGS retry on the same training data and convergence tolerance.
-Information criteria use the log link for `Poisson()` and
-`NegativeBinomial(r, p)`, and logit for `Binomial()`. Supply a matrix
-`N` of at least two integer trials per cell for binomial successes in
-`Y`. NB2 uses `r` as an initial size and estimates a size for each trait.
-The selector retains scores for fits with an NB2 size of 10000 or
-higher and marks them as ineligible for selection. The dense count-response
-fitter requires linearly independent projected covariance patterns and trait
-variances for each source, including a diagonal variance term for every latent
-source. Its selection diagnostics cover convergence, score comparability and
-the NB2 size check. Prevalence and loading screens are outside this diagnostic
-set. The selector supplies point fits.
+Information criteria use the log link for `Poisson()`, `NegativeBinomial(r, p)`,
+and `Gamma(α, θ)`, and the logit link for `Binomial()`. Supply a matrix `N`
+of at least two integer trials per cell for binomial successes in `Y`. NB2
+uses `r` as an initial size and estimates a size for each trait. Gamma requires
+positive responses and uses `α` to initialize the per-trait shapes. The Gamma
+scale `θ` does not enter the fit. The selector keeps scores but excludes fits
+with an NB2 size of 10000 or higher, or a Gamma shape at or below 1e-6 or at
+or above 1e5. Gamma information-criterion comparisons have been checked with
+replicated measurements and fixed covariance kernels.
+
+The dense Laplace fitter requires linearly independent projected covariance
+patterns and trait variances for each source, including a diagonal variance
+term for every latent source. Its selection diagnostics cover convergence,
+score comparability, and the NB2 and Gamma dispersion checks. Prevalence and
+loading screens are outside this diagnostic set. The selector supplies point
+fits.
 """
 function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
@@ -179,19 +196,25 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
     end
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
-    if family isa Union{Poisson,Binomial,NegativeBinomial}
+    if family isa _LaplaceRankFamily
         criterion === :blocked_cv && throw(ArgumentError("structured blocked CV requires Gaussian responses"))
         folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
-        sigma_eps_fixed === nothing || throw(ArgumentError("count-response rank selection has no Gaussian residual SD"))
-        coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these count-response fits"))
+        sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
+        coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
         _laplace_rank_trials(family, Y, N)
-        fit_count(candidate) =
+        fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer)
-        check_fit = family isa NegativeBinomial ? (fit -> _nb2_rank_diagnostic(fit, p)) : Returns(nothing)
-        return _select_structured_ranks(fit_count, sources, ranks;
+        check_fit = if family isa NegativeBinomial
+            fit -> _nb2_rank_diagnostic(fit, p)
+        elseif family isa Gamma
+            fit -> _gamma_rank_diagnostic(fit, p)
+        else
+            Returns(nothing)
+        end
+        return _select_structured_ranks(fit_laplace, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
-    family isa Normal || throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial or NB2 responses"))
+    family isa Normal || throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial, NB2 or Gamma responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     fit_candidate(data, candidate, design, method=optimizer) =
         fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,

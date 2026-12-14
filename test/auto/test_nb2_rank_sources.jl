@@ -80,7 +80,7 @@ end
     @test GLLVModels._nb2_rank_diagnostic(good, p) === nothing
     @test GLLVModels._nb2_rank_diagnostic((; sizes=[1.0, Inf, 2.0]), p) !== nothing
     flagged = GLLVModels.LaplaceRankSourcesFit(good.beta, good.trait_covariances, good.parameters,
-        good.loglik, good.observations, true, 0.0, 0, NamedTuple[], [1.0, 1e4, 2.0])
+        good.loglik, good.observations, true, 0.0, 0, NamedTuple[], [1.0, 1e4, 2.0], Float64[])
     result = GLLVModels._select_structured_ranks(_ -> flagged, [source], (tip=[0],);
         criterion=:bic, ntraits=p, cells=length(Y), sites=n÷2,
         check_fit=fit -> GLLVModels._nb2_rank_diagnostic(fit, p))
