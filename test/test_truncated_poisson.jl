@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random, Distributions, ForwardDiff
+using GLLVModels, Test, Random, Distributions, ForwardDiff, SpecialFunctions
 
 # Draw zero-truncated Poisson(μ): reject zeros.
 function _rtruncpois(μ)
@@ -98,4 +98,32 @@ end
         end
         @test maximum(abs, g_ad .- g_fd) ≤ 1e-6
     end
+
+    # Regression: at small μ the literal `1 − e^{−μ}` and `1 + μ − μ_tr` cancelled. On main
+    # the variance weight was −2.2e-5 at μ = 1e-12 (exact 5e-13) and 8.3e-8 at μ = 1e-10
+    # (exact 5e-11). Reference values are BigFloat evaluations of the same formulas.
+    @testset "small-μ mean, variance, score, weight and log-density" begin
+        tp = TruncatedPoisson()
+        for μ in (1e-12, 1e-10, 1e-8, 1e-6, 1e-4, 1e-3, 9.99e-3, 1e-2, 1.01e-2, 0.1, 2.5, 40.0)
+            b = big(μ); p0 = exp(-b); mtr = b / (1 - p0); vtr = mtr * (1 + b - mtr)
+            μtr, var_tr = GLLVModels._truncpois_mean_var(μ)
+            @test μtr ≈ Float64(mtr) rtol = 1e-13
+            @test var_tr > 0
+            @test var_tr ≈ Float64(vtr) rtol = 1e-9
+            # log link: me = μ, so W = var_tr and s = y − μ_tr
+            @test GLLVModels._glm_weight(tp, μ, 1, μ) ≈ Float64(vtr) rtol = 1e-9
+            @test GLLVModels._glm_score(tp, μ, 1, μ, 3) ≈ Float64(3 - mtr) rtol = 1e-13
+            for y in (1, 2, 5)
+                ref = Float64(y * log(b) - b - SpecialFunctions.logfactorial(y) - log(1 - p0))
+                @test GLLVModels._glm_logpdf(tp, μ, 1, y) ≈ ref atol = 1e-13 * max(1, abs(ref))
+            end
+        end
+        # tight where it used to fail outright
+        @test GLLVModels._truncpois_mean_var(1e-12)[2] ≈ 5.000000000001667e-13 rtol = 1e-12
+        @test GLLVModels._truncpois_mean_var(1e-10)[2] ≈ 5.000000000166667e-11 rtol = 1e-12
+        # dual numbers still flow through the small-μ branch
+        d = ForwardDiff.derivative(m -> GLLVModels._truncpois_mean_var(m)[1], 1e-6)
+        @test d ≈ 0.5 rtol = 1e-5
+    end
+
 end
