@@ -368,7 +368,11 @@ type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry):
     across parameterisations by orders of magnitude; comparing everything
     on the variance scale avoids that.
   - `correlation_near_boundary` — any off-diagonal entry of the
-    Σ_y-implied correlation matrix with `|ρ| > corr_tol`.
+    Σ_y-implied correlation matrix with `|ρ| > corr_tol`. Scanned only when
+    Σ_y has a residual tier. A fit type that carries loadings alone (the
+    non-Gaussian families) has `Σ_y = ΛΛᵀ` of rank `K`, whose correlations
+    are ±1 for every pair at `K = 1` by construction, so the scan is
+    skipped there and raises no flag.
 
 **Gap vs R**: R's `.gllvmTMB_build_fit_health()` (`diagnose.R:15-127`)
 also inspects TMB `sdreport` estimability flags, per-family boundary
@@ -410,7 +414,7 @@ function gllvmTMB_diagnose(fit; y = nothing, X = nothing, Σ_phy = nothing,
 
     Σy = _implied_Sigma_y(fit)
     d = sqrt.(diag(Σy))
-    if all(isfinite, d) && all(d .> 0)
+    if _has_residual_tier(fit) && all(isfinite, d) && all(d .> 0)
         R = Σy ./ (d * d')
         pcount = size(R, 1)
         for i in 1:pcount, j in (i + 1):pcount
@@ -590,6 +594,14 @@ _sigma_eps_or_zero(fit) = (hasfield(typeof(fit), :pars) && haskey(fit.pars, :σ_
 # on a genuinely well-separated multi-tier fit. Other fit types (single-Λ,
 # single-σ_eps by construction) keep the exact ΛΛᵀ + diag(σ_eps²) formula.
 _implied_Sigma_y(fit::GllvmFit) = sigma_y_site(fit)
+
+# Whether the implied Σ_y has a residual tier on its diagonal. A fit type that carries only
+# loadings (the non-Gaussian families: no `σ_eps`) has Σ_y = ΛΛᵀ of rank K < p. Its
+# correlations are ±1 for every pair at K = 1, and at K ≥ 2 they pass any `corr_tol`
+# whenever two loading rows are nearly parallel. That is the rank of the model, not an
+# estimate at a boundary, so the correlation scan of `gllvmTMB_diagnose` does not apply.
+_has_residual_tier(fit::GllvmFit) = true
+_has_residual_tier(fit) = !all(iszero, _sigma_eps_or_zero(fit))
 _implied_Sigma_y(fit) = begin
     Λ = _loadings(fit)
     σ = _sigma_eps_or_zero(fit)

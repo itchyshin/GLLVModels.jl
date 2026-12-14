@@ -1,0 +1,38 @@
+using Test, GLLVModels, Random
+using Distributions: Poisson, Normal
+using StableRNGs
+
+# gllvmTMB_diagnose scans the implied correlation matrix of Σ_y for |ρ| > corr_tol. A
+# non-Gaussian fit carries loadings only, so its Σ_y was taken as ΛΛᵀ, of rank K. At
+# K = 1 every pair has |ρ| = 1 exactly: each healthy fit got p(p-1)/2 flags and
+# check_gllvmTMB(fit).pass was false.
+@testset "gllvmTMB_diagnose: no correlation flags from a loadings-only Σ_y" begin
+    rng = StableRNG(20261214)
+    p, n = 6, 200
+    lam = [0.6, -0.4, 0.5, 0.3, -0.5, 0.4]
+    Y = [rand(rng, Poisson(exp(1.0 + lam[t] * z))) for t in 1:p, z in randn(rng, n)]
+
+    fit = fit_gllvm(Y; family = Poisson(), K = 1)
+    @test fit.converged
+    d = gllvmTMB_diagnose(fit)
+    @test !any(f -> startswith(f, "correlation_near_boundary"), d.boundary_flags)
+    @test d.pass
+    @test check_gllvmTMB(fit).pass
+    tbl = fit_diagnostic_table(fit)
+    @test tbl.status[findfirst(==("correlation_boundary"), tbl.check)] === :pass
+
+    # K = 2: two parallel loading rows are a rank statement as well, not a boundary
+    fit2 = fit_gllvm(Y; family = Poisson(), K = 2)
+    Λ2 = copy(fit2.Λ)
+    Λ2[2, :] .= 2 .* Λ2[1, :]
+    par2 = GLLVModels.PoissonFit((f === :Λ ? Λ2 : getfield(fit2, f) for f in fieldnames(GLLVModels.PoissonFit))...)
+    @test !any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(par2).boundary_flags)
+
+    # A Gaussian fit has a residual tier: the scan still runs and still flags.
+    Yg = lam * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
+    g = fit_gaussian_gllvm(Yg; K = 1)
+    @test gllvmTMB_diagnose(g; y = Yg).pass
+    tight = GLLVModels.GllvmFit(g.model, merge(g.pars, (Λ = reshape(fill(3.0, p), p, 1), σ_eps = 0.05)),
+                                g.logLik, g.n_iter, g.converged, g.optim_result, g.cputime)
+    @test any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(tight).boundary_flags)
+end
