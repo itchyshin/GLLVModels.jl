@@ -215,6 +215,40 @@ end
 _dispersed_rank_mode_value(::NegativeBinomial, y, trials, design, covariance, beta, log_sizes, lift) =
     _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift)
 
+function _gamma_observed_rank_mode(y, shapes, loading, intercept)
+    mode = zeros(size(loading, 2))
+    function log_joint(eta, candidate)
+        all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return -Inf
+        mean = exp.(eta)
+        all(>=(1e-12), mean) || return -Inf
+        return sum(_gamma_logker.(mean, shapes, y)) - dot(candidate, candidate) / 2
+    end
+    for _ in 1:100
+        eta = intercept + loading * mode
+        current = log_joint(eta, mode)
+        isfinite(current) || return nothing
+        ratio = y ./ exp.(eta)
+        gradient = loading' * (shapes .* (ratio .- 1)) - mode
+        maximum(abs, gradient) <= 1e-10 && return mode
+        weight = shapes .* ratio
+        curvature = cholesky(Symmetric(I + loading' * (weight .* loading)); check=false)
+        isposdef(curvature) || return nothing
+        direction = curvature \ gradient
+        norm(direction, Inf) <= 8eps(Float64) * (1 + norm(mode, Inf)) &&
+            norm(gradient, Inf) <= 1e-6 && return mode
+        eta_direction = loading * direction
+        slack = 8eps(Float64) * (1 + abs(current))
+        powers = 0:24
+        accepted = findfirst(powers) do power
+            scale = exp2(-power)
+            return log_joint(eta + scale * eta_direction, mode + scale * direction) >= current - slack
+        end
+        accepted === nothing && return nothing
+        mode += exp2(-powers[accepted]) * direction
+    end
+    return nothing
+end
+
 function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta, log_shapes, lift)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
     shapes = repeat(exp.(log_shapes); outer=length(y) ÷ length(log_shapes))
@@ -223,10 +257,8 @@ function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta
     isposdef(factor) || return nothing
     loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
     intercept = design * beta
-    families = [Gamma(shape, 1.0) for shape in shapes]
-    links = fill(LogLink(), length(y))
-    mode, _ = _mixed_laplace_mode(families, links, y, trials, loading, intercept;
-                                   tol=1e-10, maxiter=300)
+    mode = _gamma_observed_rank_mode(y, shapes, loading, intercept)
+    mode === nothing && return nothing
     eta = intercept + loading * mode
     all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
     mean = exp.(eta)
@@ -721,9 +753,13 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
             Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)
-        if !best.ok && family isa BetaBinom
+        if !best.ok && family isa Union{Gamma,BetaBinom}
             backtracking = Optim.LineSearches.BackTracking()
             consider_retry(Optim.BFGS(; linesearch=backtracking), initial, :backtracking)
+            if !best.ok && family isa Gamma
+                # A cold restart also lets the derivative-based search take a different path.
+                consider_retry(warm, initial, :cold_wolfe)
+            end
         end
         if !best.ok
             perturbed = initial + 0.2 .* sin.(eachindex(initial))

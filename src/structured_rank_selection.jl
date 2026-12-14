@@ -301,7 +301,8 @@ Gamma log `:blocked_cv` uses complete positive responses and explicit
 `site_groups`, with each group assigned to one fold and at least two training
 groups. The joint held score uses the per-trait shapes from that training fit
 and the observed-curvature Laplace likelihood. The shape diagnostic also
-applies to the full-data refit.
+applies to the full-data refit. If needed, the default optimizer retries with
+backtracking or a derivative-based line search from a training-only start.
 Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
 trial matrix `N` and `site_groups`. All cells must have at least two trials.
 Keep repeated measurements in one fold. Each training fit uses only its
