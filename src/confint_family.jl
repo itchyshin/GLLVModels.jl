@@ -3936,7 +3936,15 @@ function _lv_wald_from_hessian(H::AbstractMatrix, x::AbstractVector, p::Integer,
                                K::Integer, q_lv::Integer, level::Real, extractor;
                                method::Symbol = :wald,
                                critical_df::Union{Nothing, Integer} = nothing)
-    Σ = all(isfinite, H) ? (try inv(Symmetric((H .+ H') ./ 2)) catch; nothing end) : nothing
+    # The observed information must be positive definite for inv(H) to be a covariance. A bare
+    # `inv` succeeds on any nonsingular symmetric matrix, so an indefinite Hessian (a saddle, or a
+    # fit that stopped early) used to be reported as `pd_hessian = true` with standard errors
+    # read off a matrix that is not a covariance. Same test as `_family_wald`: a Cholesky attempt.
+    Σ = nothing
+    if all(isfinite, H)
+        Hs = Symmetric((H .+ H') ./ 2)
+        isposdef(Hs) && (Σ = try inv(Hs) catch; nothing end)
+    end
     b̂ = extractor(x, p, K, q_lv)
     nb = length(b̂); se = fill(NaN, nb); pd = Σ !== nothing
     if pd
