@@ -385,6 +385,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
 
     if q == 0
         if family isa Normal && prior_controls !== nothing
+            # This branch returns before the weights refusal below, so weights (even NaN)
+            # were accepted and dropped. `fit_gllvm` refuses the same call.
+            weights === nothing || _refuse_weights("gllvm", "Gaussian prior tables")
             unsupported = filter(k -> !(k in (:priors, :response_names, :g_tol, :iterations, :optimizer)), keys(kwargs))
             isempty(unsupported) || throw(ArgumentError(
                 "gllvm: the Gaussian intercept-only prior route does not accept: $(join(string.(unsupported), ", "))"))
