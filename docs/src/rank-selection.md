@@ -162,6 +162,13 @@ fold. Inspect `attempts[i].folds` for individual scores and messages.
 If a required fold fails, the comparison withholds a winner. See
 [`select_lv`](@ref) for admission rules and scoring methods.
 
+For complete NB1 log-link counts, pass `family=GLLVModels.NB1()`,
+`criterion=:blocked_cv`, `folds` and `site_groups`. Keep a group's
+measurements in the same fold. Each training set needs at least two
+groups and a positive count for every trait. The selector estimates
+each trait's dispersion on training data and holds it fixed for the
+joint held score. Inspect `attempts[i].folds` for scores and messages.
+
 For complete zero-truncated Poisson counts, pass
 `family=GLLVModels.TruncatedPoisson()`, `criterion=:blocked_cv`, `folds`
 and `site_groups`. Keep each group's observations in one fold. A

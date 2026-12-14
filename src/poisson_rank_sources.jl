@@ -594,12 +594,14 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
     return coordinates
 end
 
-function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N)
+function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N; require_positive_trait=true)
     N === nothing || throw(ArgumentError("count rank fitting does not use trial counts"))
     _check_response_support(:count, Y, nothing; caller="structured count rank fitting")
     all(y -> y <= min(maxintfloat(Float64), typemax(Int)), Y) ||
         throw(ArgumentError("count rank fitting requires counts exactly representable as Float64"))
-    all(any(Y .> 0; dims=2)) || throw(ArgumentError("every trait must have positive total count"))
+    if require_positive_trait
+        all(any(Y .> 0; dims=2)) || throw(ArgumentError("every trait must have positive total count"))
+    end
     return ones(length(Y))
 end
 

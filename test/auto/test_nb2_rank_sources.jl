@@ -46,6 +46,40 @@ using Test
     end
 end
 
+@testset "NB1 blocked fold eligibility" begin
+    family = GLLVModels.NB1()
+    Y = [0 1 3 4 2 1 5 17; 2 4 3 5 1 8 2 4; 5 3 1 0 3 1 2 8]
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    K = [0.7^abs(i-j) for i in 1:4, j in 1:4]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)]
+    ranks = (phy=[0], tip=[1])
+    options = (; ranks, family, criterion=:blocked_cv, site_groups=groups, iterations=0)
+    @test_throws ArgumentError select_lv(Y, sources; ranks, family, folds, criterion=:blocked_cv)
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds=repeat(1:2, 4))
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds, N=ones(Int, size(Y)))
+    masked = Matrix{Union{Missing,Int}}(Y)
+    masked[1, 1] = missing
+    @test_throws ArgumentError select_lv(masked, sources; options..., folds)
+    one_group = select_lv(Y, sources; options..., folds=repeat([1, 2, 2, 2]; inner=2))
+    @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
+    @test !one_group.complete && one_group.best === nothing
+
+    no_training_count = copy(Y)
+    no_training_count[1, 5:8] .= 0
+    retained = select_lv(no_training_count, sources; options..., folds)
+    @test length(only(retained.attempts).folds) == 2
+    @test occursin("positive total count", only(retained.attempts).folds[1].message)
+    @test !retained.complete && retained.best === nothing
+    no_training_count[1, :] .= 0
+    all_failed = select_lv(no_training_count, sources; options..., folds)
+    @test all(row -> ismissing(row.log_score) && occursin("positive total count", row.message),
+              only(all_failed.attempts).folds)
+    @test all_failed.best === nothing
+    @test_throws ArgumentError select_lv(no_training_count, sources; ranks, criterion=:bic, family)
+end
+
 @testset "structured NB2 rank fit and log-size gradients" begin
     Y = [0 2 6 0 8 1 0 5; 4 0 7 1 0 2 0 6; 2 1 0 3 11 0 1 2]
     family = GLLVModels.NegativeBinomial(1.5, 0.5)
