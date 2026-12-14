@@ -121,8 +121,10 @@ give `family` as a vector in trait-row order. For example,
 `[GLLVModels.Normal(), GLLVModels.Poisson()]` assigns an identity link
 to the first trait and a log link to the second. The Gaussian traits
 share one estimated residual SD, available as `grid.best.fit.gaussian_sd`
-when the comparison returns a winner. Use AIC or either BIC convention
-for this mixed response.
+when the comparison returns a winner. Use AIC or either BIC convention,
+or pass `criterion=:blocked_cv`, `folds` and `site_groups`. Keep all
+measurements from each group in one fold. The held-block comparison
+uses the fitted residual SD from the corresponding training fold.
 
 Gaussian information criteria accept missing response cells or a Boolean
 `mask`. The result records `observation_mask`. Use `sigma_eps_fixed` if

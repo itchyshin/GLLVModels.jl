@@ -352,8 +352,11 @@ convergence and score-comparability checks. The selector supplies point fits.
 For complete mixed Gaussian and Poisson responses, give `family` as a vector
 of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
 use one fitted residual SD (`gaussian_sd`), and the Poisson traits use the log
-link. Use an information criterion. A projected covariance direction that
-can absorb the Gaussian residual variance makes the fit ineligible.
+link. Compare information criteria or use `:blocked_cv` with `site_groups`
+and whole-group folds. The held score uses joint minus training Laplace
+likelihoods at the training fit, including its Gaussian residual SD.
+A projected covariance direction that can absorb the Gaussian residual
+variance makes the fit ineligible.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
@@ -367,12 +370,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
-    if family isa _MixedRankResponse
-        criterion === :blocked_cv &&
-            throw(ArgumentError("mixed Gaussian and Poisson rank selection requires an information criterion"))
-        sigma_eps_fixed === nothing ||
-            throw(ArgumentError("mixed rank selection requires an estimated Gaussian residual SD"))
-    end
+    mixed = family isa _MixedRankResponse
+    mixed && sigma_eps_fixed !== nothing &&
+        throw(ArgumentError("mixed rank selection requires an estimated Gaussian residual SD"))
     resolved_mask = _derive_obs_mask(mask, Y; caller="structured rank selection")
     masked = resolved_mask !== nothing && !all(resolved_mask)
     observed_units = masked ? vec(any(resolved_mask; dims=1)) : trues(n)
@@ -381,10 +381,12 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     poisson = family isa Poisson
     nb2 = family isa NegativeBinomial
     binomial = family isa Binomial
-    criterion === :blocked_cv && (nb2 || binomial) && site_groups === nothing &&
-        throw(ArgumentError("$(nb2 ? "NB2" : "grouped-binomial") blocked CV requires site_groups for the measurement columns"))
+    if criterion === :blocked_cv && (nb2 || binomial || mixed) && site_groups === nothing
+        label = mixed ? "mixed Gaussian and Poisson" : nb2 ? "NB2" : "grouped-binomial"
+        throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
+    end
     if site_groups !== nothing
-        criterion === :blocked_cv && !(lognormal || poisson || nb2 || binomial) &&
+        criterion === :blocked_cv && !(lognormal || poisson || nb2 || binomial || mixed) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
@@ -417,8 +419,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("structured rank selection requires finite observed responses"))
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
-        criterion === :blocked_cv && !(poisson || nb2 || binomial) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2 or grouped-binomial responses"))
+        criterion === :blocked_cv && !(poisson || nb2 || binomial || mixed) &&
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, NB2, grouped-binomial or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -449,15 +451,19 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                 return _structured_blocked_grid(evaluate_grouped, candidates -> fit_grouped(Y, N, candidates, design),
                                                 sources, ranks, folds, p, n, tie_atol; groups=site_groups)
             end
-            if nb2
+            if nb2 || mixed
                 warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
-                fit_nb2_training(data, candidate, train_design) =
+                fit_dispersed_training(data, candidate, train_design) =
                     _fit_laplace_rank_sources(data; sources=candidate, X=train_design,
                                               family, g_tol, iterations, optimizer, warm_optimizer=warm, nb2_predictive)
-                evaluate_nb2(candidate, training) =
-                    _structured_nb2_cv_score(Y, design, training, candidate, fit_nb2_training)
-                return _structured_blocked_grid(evaluate_nb2, fit_laplace, sources, ranks, folds, p, n, tie_atol;
-                                                groups=site_groups, check_refit=fit -> _nb2_cv_diagnostic(fit, p))
+                function evaluate_dispersed(candidate, training)
+                    mixed && length(unique(site_groups[training])) < 2 &&
+                        error("each mixed training fold requires at least two groups")
+                    return _structured_dispersed_cv_score(Y, design, training, candidate, fit_dispersed_training, family)
+                end
+                check_refit(fit) = _structured_dispersed_cv_diagnostic(family, fit, p)
+                return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
+                                                groups=site_groups, check_refit)
             end
             fit_poisson_training(data, candidate, train_design) =
                 _fit_structured_poisson_cv(data, candidate, train_design, family, g_tol, iterations, optimizer)
@@ -678,30 +684,46 @@ function _fit_structured_poisson_cv(data, candidate, design, family, g_tol, iter
                                       allow_roundoff_psd=true)
 end
 
-function _structured_nb2_cv_point(Y, design, sources, fit)
+function _structured_dispersed_cv_point(Y, design, sources, fit, family)
     p = size(Y, 1)
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     projected, lift = _rank_source_span(sources, projected, p)
     covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))
-    return _nb2_rank_mode_value(vec(Float64.(Y)), ones(length(Y)), design, covariance,
-                                fit.beta, log.(fit.sizes), lift; predictive=true)
+    y, trials = vec(Float64.(Y)), ones(length(Y))
+    if family isa NegativeBinomial
+        return _nb2_rank_mode_value(y, trials, design, covariance, fit.beta, log.(fit.sizes), lift; predictive=true)
+    end
+    return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, [log(fit.gaussian_sd)], lift)
 end
 
-function _structured_nb2_cv_score(Y, design, training, sources, fit_candidate)
+_structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagnostic(fit, p)
+
+function _structured_dispersed_cv_diagnostic(::_MixedRankResponse, fit, p)
+    sd = fit.gaussian_sd
+    sd !== nothing && isfinite(sd^2) && sd^2 > 0 && return nothing
+    return "mixed fit did not retain a finite positive Gaussian residual variance"
+end
+
+_structured_nb2_cv_score(Y, design, training, sources, fit_candidate) =
+    _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, NegativeBinomial(1.0, 0.5))
+
+function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family)
+    label = family isa NegativeBinomial ? "NB2" : "mixed Gaussian and Poisson"
     p = size(Y, 1)
     columns = vec(reshape(1:length(Y), size(Y))[:, training])
     training_sources = _structured_training_sources(sources, training)
     training_data = Y[:, training]
     training_design = design[columns, :]
     fit = fit_candidate(training_data, training_sources, training_design)
-    fit.converged || error("NB2 training fit did not converge: gradient $(fit.gradient_norm)")
-    diagnostic = _nb2_cv_diagnostic(fit, p)
+    fit.converged || error("$label training fit did not converge: gradient $(fit.gradient_norm)")
+    nobs(fit) == length(training_data) || error("$label training fit returned the wrong observation count")
+    diagnostic = _structured_dispersed_cv_diagnostic(family, fit, p)
     diagnostic === nothing || error(diagnostic)
-    training_point = _structured_nb2_cv_point(training_data, training_design, training_sources, fit)
+    training_point = _structured_dispersed_cv_point(training_data, training_design, training_sources, fit, family)
     training_point !== nothing && isapprox(training_point.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
-        error("NB2 training fit and joint predictive model have different likelihoods")
-    full = _structured_nb2_cv_point(Y, design, sources, fit)
-    full === nothing && error("joint NB2 Laplace likelihood failed at the training parameters")
+        error("$label training fit and joint predictive model have different likelihoods")
+    full = _structured_dispersed_cv_point(Y, design, sources, fit, family)
+    full === nothing && error("joint $label Laplace likelihood failed at the training parameters")
     return full.value - training_point.value
 end
 

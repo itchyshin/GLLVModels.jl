@@ -57,6 +57,22 @@ using Test
                                          family=reverse(families))
     @test_throws ArgumentError select_lv(Y, sources; ranks=(phy=[0],), criterion=:blocked_cv,
                                          family=families)
+    folds = repeat(1:2; inner=4)
+    @test_throws ArgumentError select_lv(Y, sources; ranks=(phy=[0],), criterion=:blocked_cv,
+                                         family=families, site_groups=groups,
+                                         folds=[1, 2, 1, 1, 2, 2, 2, 2])
+    blocked = select_lv(Y, sources; ranks=(phy=0:1,), criterion=:blocked_cv,
+                         family=families, site_groups=groups, folds, iterations=0)
+    @test blocked.best === nothing && !blocked.complete
+    @test all(row -> row.status === :incomplete && all(f -> ismissing(f.log_score), row.folds), blocked.attempts)
+
+    two_groups = repeat(1:2; inner=4)
+    shared = SourceCovariance([1.0 0.7; 0.7 1.0]; groups=two_groups, name=:phy, mode=:indep)
+    insufficient = select_lv(Y, [shared]; ranks=(phy=[0],), criterion=:blocked_cv,
+                              family=families, folds=two_groups, site_groups=two_groups)
+    @test insufficient.best === nothing && !insufficient.complete
+    @test all(f -> ismissing(f.log_score) && occursin("at least two groups", f.message),
+              only(insufficient.attempts).folds)
     @test_throws ArgumentError select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic,
                                          family=families, N=ones(size(Y)))
     @test_throws ArgumentError select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic,
@@ -82,4 +98,25 @@ using Test
     admissible = select_lv(two_traits, [common_independent]; ranks=(tip=[0],), criterion=:bic,
                            family=two_families, iterations=0)
     @test only(admissible.attempts).status === :nonconverged
+end
+
+@testset "Mixed held-block score uses training parameters and a joint density" begin
+    G = GLLVModels
+    Y = [0.3 -0.65; 2.0 5.0]
+    family = G._mixed_rank_response([G.Normal(), G.Poisson()], 2)
+    source = SourceCovariance([1.0 0.75; 0.75 1.0]; groups=1:2, name=:tip, mode=:indep)
+    design = G._trait_mean_design(2, 2)
+    beta = [-0.15, log(2.6)]
+    covariance = 0.55 .* [1.0 0.55; 0.55 1.0]
+    function training_fit(data, restricted, train_design)
+        @test data == reshape([0.3, 2.0], 2, 1)
+        @test size(restricted[1].projection, 1) == 1
+        @test train_design == Matrix{Float64}(I, 2, 2)
+        return G.LaplaceRankSourcesFit(beta, [covariance], Float64[], -2.75467616060213,
+            2, true, 0.0, 1, NamedTuple[], Float64[], Float64[], Float64[], Float64[], 0.6)
+    end
+    evaluate(data) = G._structured_dispersed_cv_score(data, design, [1], [source], training_fit, family)
+    @test evaluate(Y) ≈ -3.87624951260333 atol=1e-9
+    @test evaluate([0.3 0.45; 2.0 5.0]) ≈ -3.40404499078897 atol=1e-9
+    @test evaluate([0.3 -0.65; 2.0 8.0]) ≈ -5.48624928235838 atol=1e-9
 end

@@ -28,3 +28,11 @@ For two traits at one observation per unit, changing the loadings and
 the common diagonal can offset a change in Gaussian residual variance
 while preserving the joint response covariance. An independent source
 with only a common diagonal cannot make that exchange by itself.
+
+In blocked selection, the training fit uses all responses from training
+groups only. The Gaussian residual SD and both source covariances stay
+fixed when computing the joint likelihood of the training and held
+responses. The training and joint likelihoods have their own conditional
+modes. Their difference approximates the joint log density of the full
+held block. The fixed-point check compares this calculation to Gaussian
+conditioning followed by independent quadrature for the Poisson terms.
