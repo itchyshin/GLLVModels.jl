@@ -230,6 +230,7 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
         N::Union{Nothing, AbstractMatrix} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_binomial_family_ntrials(family, N, "fit_quadratic_gllvm")
     _refuse_mask_route("fit_quadratic_gllvm", mask)
     p, n = size(Y)
     rr = rr_theta_len(p, K)

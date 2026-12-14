@@ -296,6 +296,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             _refuse_optimizer(requested, "gllvm", "this formula family")
         end
     end
+    _check_binomial_family_ntrials(family, get(kwargs, :N, nothing), "gllvm")
     p, n = size(Y)
     # Observation weights reach only the no-covariate Poisson route (through `fit_gllvm`,
     # which owns the shape rules); every other formula route refuses them. `nothing` never

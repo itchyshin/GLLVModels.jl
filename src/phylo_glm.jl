@@ -211,6 +211,7 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         N = nothing, σ²_phy_init::Real = 1.0,
         g_tol::Real = 1e-5, iterations::Integer = 300,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
+    _check_binomial_family_ntrials(family, N, "fit_phylo_glm")
     _refuse_mask_route("fit_phylo_glm", mask, Y)
     p, n = size(Y)
     p == phy.n_leaves || throw(ArgumentError("size(Y,1)=$p must equal phy.n_leaves=$(phy.n_leaves)"))
