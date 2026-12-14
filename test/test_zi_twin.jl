@@ -107,6 +107,45 @@ end
           occursin("Binomial()", err.msg)
 end
 
+# Direct calls are admitted like the fitter's data (2026-12-14). The count kernels branch
+# on `y > 0`, so `zi_marginal_loglik_laplace` scored a negative or NaN count as an observed
+# zero and returned a finite value; a half count, a non-positive `phi` and a non-integer
+# `trials` failed with a raw InexactError / DomainError from inside the kernel.
+@testset "zi_marginal_loglik_laplace refuses out-of-support input" begin
+    Y = [0 1 3 0 2 5 0 1
+         2 0 0 1 4 0 3 0]
+    p, n = size(Y)
+    β = [0.4, 0.1]; lz = [-1.0, -0.3]; phi = [1.7, 3.2]; N = fill(6, p, n)
+    Λ = reshape([0.3, -0.2], p, 1)
+    calls = (
+        ("zi_poisson", (Y; kw...) -> zi_marginal_loglik_laplace(zi_poisson(), Y, Λ, β, lz)),
+        ("zi_nbinom2", (Y; phi = phi) -> zi_marginal_loglik_laplace(zi_nbinom2(), Y, Λ, β, lz; phi = phi)),
+        ("zi_binomial", (Y; trials = N) -> zi_marginal_loglik_laplace(zi_binomial(), Y, Λ, β, lz; trials = trials)),
+    )
+    @testset "$label" for (label, ll) in calls
+        @test isfinite(ll(Y))                                   # valid data: unchanged
+        @test ll(Float64.(Y)) == ll(Y)                          # integer-valued floats stay admitted
+        for v in (-1.0, NaN, 0.5, Inf)
+            B = Float64.(Y); B[1, 2] = v
+            err = try ll(B); nothing catch e; e end
+            @test err isa ArgumentError
+            err isa ArgumentError && @test occursin(label, err.msg) && occursin("Y must hold", err.msg)
+        end
+    end
+    llnb = calls[2][2]
+    for bad in ([-1.0, 3.2], [0.0, 3.2], [NaN, 3.2])
+        @test_throws ArgumentError llnb(Y; phi = bad)
+    end
+    @test isfinite(llnb(Y; phi = [1e8, 3.2]))                   # a large dispersion is fine
+    llb = calls[3][2]
+    Nbad = Float64.(N); Nbad[2, 1] = 5.5
+    @test_throws ArgumentError llb(Y; trials = Nbad)
+    Nbad[2, 1] = NaN
+    @test_throws ArgumentError llb(Y; trials = Nbad)
+    @test llb(Y; trials = Float64.(N)) == llb(Y)                # integer-valued floats stay admitted
+    @test llb(Y; trials = fill(2, p, n)) == -Inf                # y > trials: zero likelihood, as before
+end
+
 @testset "zi_marginal_loglik_laplace: exact at Λ = 0, observed curvature" begin
     Y = [0 1 3 0 2 5 0 1 0 4 2 0
          2 0 0 1 4 0 3 0 1 0 0 2]
