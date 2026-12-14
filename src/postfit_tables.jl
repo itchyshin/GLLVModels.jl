@@ -27,20 +27,25 @@ StatsAPI.deviance(fit::AnyGllvmFit) = -2 * StatsAPI.loglikelihood(fit)
 # ---------------------------------------------------------------------------
 
 # Linear-interpolation crossing of the line through (x1,y1)-(x2,y2) at y=threshold.
+# Equal ordinates have no crossing to interpolate: return x1, as R's `interp()` does.
 function _cross_rho_interp(x1::Real, y1::Real, x2::Real, y2::Real, threshold::Real)
+    y2 == y1 && return x1
     return x1 + (threshold - y1) * (x2 - x1) / (y2 - y1)
 end
 
 # Walk the (sorted-by-rho) grid away from `best_i` in direction `dir` (:down
-# decreasing index / :up increasing index) looking for the first point whose
-# delta_deviance crosses `threshold`. Returns (bound, bounded::Bool).
+# decreasing index / :up increasing index) looking for the first PAIR of
+# neighbours that brackets `threshold` (inner point at or below it, outer point
+# at or above it), as R does (`kernel-helpers.R`). Requiring only the outer point
+# to be above the threshold extrapolated when the best point itself was above it,
+# which gave a bound on the wrong side of the estimate. Returns (bound, bounded::Bool).
 function _cross_rho_bracket(r::AbstractVector, dd::AbstractVector, best_i::Integer,
                             threshold::Real, dir::Symbol)
     n = length(r)
     if dir === :down
         j = best_i - 1
         while j >= 1
-            if dd[j] >= threshold
+            if dd[j] >= threshold && dd[j + 1] <= threshold
                 return _cross_rho_interp(r[j], dd[j], r[j + 1], dd[j + 1], threshold), true
             end
             j -= 1
@@ -49,7 +54,7 @@ function _cross_rho_bracket(r::AbstractVector, dd::AbstractVector, best_i::Integ
     else
         j = best_i + 1
         while j <= n
-            if dd[j] >= threshold
+            if dd[j] >= threshold && dd[j - 1] <= threshold
                 return _cross_rho_interp(r[j - 1], dd[j - 1], r[j], dd[j], threshold), true
             end
             j += 1
