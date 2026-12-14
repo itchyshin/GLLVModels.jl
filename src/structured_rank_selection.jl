@@ -326,6 +326,32 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
                                    criterion, tie_atol, check_fit)
 end
 
+"""
+    fit_gllvm(Y, sources; ranks, criterion, kwargs...)
+
+Choose ranks for the named covariance sources with [`select_lv`](@ref) and
+return the selected fit. `ranks` and `criterion` are required. If selection
+finds no eligible rank combination or the full-data refit fails, return
+`nothing`. The information log includes the full selector result under
+`selection`, including failed attempts and provisional status.
+"""
+function fit_gllvm(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCovariance};
+                   ranks, criterion, kwargs...)
+    selection = select_lv(Y, sources; ranks, criterion, kwargs...)
+    best = selection.best
+    message = if best === nothing
+        "fit_gllvm: no eligible structured rank combination by $criterion."
+    elseif best.fit === nothing
+        "fit_gllvm: chose structured ranks $(best.ranks) by $criterion. The full-data refit failed."
+    elseif selection.provisional
+        "fit_gllvm: provisionally chose structured ranks $(best.ranks) by $criterion."
+    else
+        "fit_gllvm: chose structured ranks $(best.ranks) by $criterion."
+    end
+    @info message selection
+    return best === nothing ? nothing : best.fit
+end
+
 function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
                                   groups=nothing, check_refit=Returns(nothing))
     folds isa AbstractVector && length(folds) == n && all(_valid_structured_group_label, folds) ||
