@@ -151,6 +151,8 @@ include("families/variational_exponential.jl") # VA/ELBO marginal — Exponentia
 # (joint Laplace over the spatial GMRF). Depends on the SPDE FEM machinery
 # (src/spde.jl) and the family Laplace pieces above.
 include("spde_latent.jl")
+include("spatial_latent.jl")            # spatial_latent(): R formula term → fit_spde_latent_gllvm
+include("spatial_modes.jl")              # spatial_indep / spatial_scalar / spatial_dep
 include("spde_latent_postfit.jl")
 include("phylo_glm.jl")                   # phylogenetic GLLVM for non-Gaussian families (issue #61, working fit)
 include("phylo_poisson_xlv.jl")           # internal S1 proof: phylo + Poisson + predictor-informed LV
@@ -263,6 +265,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        GllvmTMBMesh, make_mesh, get_crs, add_utm_columns,
        spde_gaussian_marginal_loglik, fit_spde_gaussian, SPDEGaussianFit,
        spde_latent_marginal_loglik, fit_spde_latent_gllvm, SPDELatentFit,
+       spatial_latent, spatial_indep, spatial_scalar, spatial_dep, SPDEIndepFit,
        confint_spde_latent,
        confint_speciescov, confint_fourthcorner, confint_rrr, confint_constrained,
        confint_lv_effects,
