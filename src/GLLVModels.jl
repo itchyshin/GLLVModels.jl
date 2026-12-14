@@ -54,6 +54,7 @@ include("coevolution_blockna.jl")        # fit_coevolution_blockna: block-NA coe
 include("spde.jl")                        # SPDE / Matérn-GMRF FEM spatial field (shared-ready with DRM.jl)
 include("spde_mesh.jl")                   # SPDE grid auto-mesher
 include("spde_delaunay.jl")               # SPDE Delaunay triangulation (Bowyer–Watson)
+include("spde_mesh_r_api.jl")             # make_mesh / get_crs / add_utm_columns (R parity)
 include("spde_fit.jl")                    # Gaussian SPDE spatial-field model + ML fit
 
 # Sparse phylogenetic path (evaluation-only — see docstring for AD limitation)
@@ -107,6 +108,7 @@ include("families/aghq_tweedie.jl")      # Tweedie (per-group phi, fixed/shared/
 include("families/exponential.jl")       # Exponential (positive continuous, no dispersion) — Gamma(α=1)
 include("families/studentt.jl")          # Student-t (heavy-tailed continuous, fixed ν) family pieces
 include("families/lognormal.jl")         # one-part lognormal (twin fid 3)
+include("families/gengamma.jl")          # generalised gamma, Prentice mean parameterisation (experimental)
 include("families/multinomial.jl")       # unordered categorical FE softmax (twin fid 16; v1 no LV)
 include("families/twopart.jl")           # Two-part substrate + Delta-lognormal / Delta-Gamma / Hurdle (Phase 3)
 include("families/aghq_delta_gamma.jl")  # Delta-Gamma (shared latent, per-trait alpha) AGHQ problem + fitter
@@ -260,6 +262,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        spatial_cov, relatedness_cov, pedigree_to_A, pedigree_to_Ainv_sparse,
        spde_fem, spde_precision, spde_projector, matern_correlation,
        spde_mesh_grid, spde_mesh_delaunay,
+       GllvmTMBMesh, make_mesh, get_crs, add_utm_columns,
        spde_gaussian_marginal_loglik, fit_spde_gaussian, SPDEGaussianFit,
        spde_latent_marginal_loglik, fit_spde_latent_gllvm, SPDELatentFit,
        spatial_latent, spatial_indep, spatial_scalar, spatial_dep, SPDEIndepFit,
@@ -325,7 +328,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        edge_W_diag, Q_perbranch, simulate_relaxed_bm, estep_edge_moments,
        shrink_logrates, RelaxedClockFit, fit_relaxed_clock,
        spearman, shrinkage_factor, clade_detection,
-       LogitLink, ProbitLink, CLogLogLink, IdentityLink, LogLink,
+       LogitLink, ProbitLink, CLogLogLink, IdentityLink, LogLink, InverseLink,
        fit_mixed_gllvm, MixedFamilyFit, mixed_marginal_loglik_laplace,
        fit_binomial_gllvm, BinomialFit, fit_poisson_gllvm, PoissonFit,
        TruncatedPoisson, fit_truncated_poisson_gllvm, TruncatedPoissonFit,
@@ -352,6 +355,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        StudentTFamily, StudentT, fit_studentt_gllvm, StudentTFit, studentt_marginal_loglik_laplace,
        Lognormal, LognormalFit, fit_lognormal_gllvm,
        lognormal_marginal_loglik, lognormal_response_mean,
+       gengamma, GenGamma, GenGammaFit, gengamma_logpdf,
+       gengamma_independent_loglik, fit_gengamma_independent,
        Multinomial, MultinomialFit, fit_multinomial_gllvm,
        Ordinal, ordinal_logit, OrdinalLogit, fit_ordinal_gllvm, OrdinalFit,
        fit_ordinal_gllvm_pertrait, OrdinalPerTraitFit,
