@@ -300,3 +300,12 @@ GLLVModels._fit_fd_gradient
 GLLVModels._fit_natural_positive_score
 GLLVModels._fit_objective_verdict
 ```
+
+## Ridge-path helper
+
+[`ridge_path`](@ref) uses this per-trait absolute loading. The function is an
+implementation detail and does not extend the public fitting interface.
+
+```@docs
+GLLVModels._max_loading_by_trait
+```
