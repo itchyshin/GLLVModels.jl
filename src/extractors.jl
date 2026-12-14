@@ -578,6 +578,11 @@ With `has_diag = true` and `K_W == 0`, the denominator is the identified
 depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
 """
 function extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::Symbol = :unit)
+    # Only the :unit tier-scoped row and the :total composition exist here. Any other
+    # level used to be read as :unit without a word.
+    level === :total || _canonical_level(level) === :unit || throw(ArgumentError(
+        "extract_proportions(::GllvmFit) supports level = :unit (or legacy :B) and " *
+        "level = :total; got :$level"))
     (component !== :shared || level === :total) && return proportions(fit; component = component)
     total = zeros(Float64, fit.model.p)
     _r_tier_present(fit, :unit) && (total .+= diag(_r_tier_total(fit, :unit)))
