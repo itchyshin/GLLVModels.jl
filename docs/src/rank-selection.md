@@ -73,8 +73,11 @@ isnothing(fit) ? nothing : loglikelihood(fit)
 
 The shortcut returns `nothing` if no fit qualifies or the full-data
 refit fails. Use `select_lv` when you need the full comparison as a
-return value. For one ordinary latent term, omitting `K` from
-`fit_gllvm(Y; ...)` searches positive ranks with the single-term selector.
+return value. For blocked selection, pass the same `folds` and
+`criterion=:blocked_cv` to `fit_gllvm`. The logged result includes each
+candidate's fold scores and diagnostics. For one ordinary latent term,
+omitting `K` from `fit_gllvm(Y; ...)` searches positive ranks with the
+single-term selector.
 
 ## Compare ranks for grouped binomial responses
 

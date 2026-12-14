@@ -52,6 +52,28 @@ using Test
     @test_throws UndefKeywordError fit_gllvm(Y, sources; ranks=(phy=0:1,))
     @test_throws ArgumentError fit_gllvm(Y, sources; ranks=[0, 1], criterion=:bic)
 
+    folds = repeat(1:2; inner=5)
+    cv_options = (; ranks=(phy=0:1,), criterion=:blocked_cv, sigma_eps_fixed=0.15, folds)
+    direct_cv = select_lv(Y, sources; cv_options...)
+    cv_logger = Test.TestLogger()
+    fitted_cv = with_logger(cv_logger) do
+        fit_gllvm(Y, sources; cv_options...)
+    end
+    recorded_cv = only(cv_logger.logs).kwargs[:selection]
+    @test direct_cv.complete && direct_cv.best.fit !== nothing
+    @test recorded_cv.attempts == direct_cv.attempts
+    @test recorded_cv.best.ranks == direct_cv.best.ranks
+    @test fitted_cv === recorded_cv.best.fit
+    @test fitted_cv.parameters == direct_cv.best.fit.parameters
+
+    failed_cv_logger = Test.TestLogger()
+    no_cv_fit = with_logger(failed_cv_logger) do
+        fit_gllvm(Y, sources; cv_options..., iterations=0)
+    end
+    failed_cv = only(failed_cv_logger.logs).kwargs[:selection]
+    @test no_cv_fit === nothing && failed_cv.best === nothing && !failed_cv.complete
+    @test isequal(failed_cv.attempts, select_lv(Y, sources; cv_options..., iterations=0).attempts)
+
     legacy_logger = Test.TestLogger()
     estimated = with_logger(legacy_logger) do
         fit_gllvm(Y; Kmax=1)
