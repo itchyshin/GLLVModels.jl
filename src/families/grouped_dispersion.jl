@@ -291,6 +291,42 @@ function _grouped_laplace_mode(fams::AbstractVector, y::AbstractVector,
     return z
 end
 
+# Shape contract of the grouped kernels. The per-site loops take `@inbounds` column views of
+# `mask` and `offset`, so a matrix with fewer columns than `Y` was read past its end: the
+# result was a finite value that could differ from one call to the next. A length-1 `β` was
+# broadcast as one shared intercept. Refused here instead, before any site is evaluated.
+function _check_grouped_shapes(caller::AbstractString, Y::AbstractMatrix, Λ::AbstractMatrix,
+                               β::AbstractVector; mask = nothing, offset = nothing)
+    p = size(Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "$caller: Y has $(size(Y, 1)) rows (traits) but Λ has $p"))
+    length(β) == p || throw(DimensionMismatch(
+        "$caller: β has length $(length(β)) but Λ has $p rows (traits)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $(size(Y)). `mask` must have the shape of Y " *
+        "(traits × units, true = observed)."))
+    offset === nothing || size(offset) == size(Y) || throw(DimensionMismatch(
+        "$caller: offset is $(size(offset)); Y is $(size(Y))"))
+    return nothing
+end
+
+# Trait count of a grouped fit, after checking that `Y` has one row per fitted trait (more
+# rows used to be a raw BoundsError on `fit.group`).
+function _grouped_fit_rows(fit, Y::AbstractMatrix, caller::AbstractString)
+    p = size(fit.Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "$caller: Y has $(size(Y, 1)) rows (traits) but the fit has $p"))
+    return p
+end
+
+# The same check for the design array of a grouped covariate fit: `X` is (p, n, q).
+function _check_grouped_X(caller::AbstractString, Y::AbstractMatrix, X::AbstractArray{<:Real, 3})
+    p, n = size(Y)
+    size(X, 1) == p && size(X, 2) == n ||
+        throw(DimensionMismatch("$caller: X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
+    return nothing
+end
+
 # getLV must return the z at which the fit's Laplace objective was evaluated. Families
 # whose likelihood kernel has its own mode chain (NB2, NB1, Gamma, Beta) reuse it; where
 # that chain fails (the likelihood returned -Inf there) keep the generic kernel's z.
@@ -313,6 +349,7 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     length(fams) == p || throw(ArgumentError("length(fams)=$(length(fams)) must equal p=$p"))
     Nm = N === nothing ? ones(Int, p, n) : N
     size(Nm) == (p, n) || throw(ArgumentError("N must have size $(p)×$(n); got $(size(Nm))"))
+    _check_grouped_shapes("getLV", Y, Λ, β; mask = mask, offset = offset)
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
@@ -359,6 +396,7 @@ function nb_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatri
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(rvec) == p || throw(ArgumentError("length(rvec)=$(length(rvec)) must equal p=$p"))
+    _check_grouped_shapes("nb_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
     N = ones(Int, size(Y))
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
     acc = 0.0
@@ -621,7 +659,7 @@ the offset variable.
 function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
@@ -860,9 +898,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion
 function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -1227,6 +1266,7 @@ function beta_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMat
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    _check_grouped_shapes("beta_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
     N = ones(Int, size(Y))
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -1315,7 +1355,7 @@ the offset variable.
 """
 function getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real};
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
@@ -1575,9 +1615,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait Beta precision
 function getLV(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -1825,6 +1866,7 @@ function gamma_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMa
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(αvec) == p || throw(ArgumentError("length(αvec)=$(length(αvec)) must equal p=$p"))
+    _check_grouped_shapes("gamma_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
     N = ones(Int, size(Y))
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -1924,7 +1966,7 @@ the offset variable.
 """
 function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
@@ -2093,9 +2135,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait Gamma shape.
 function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -2360,6 +2403,7 @@ function nb1_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatr
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    _check_grouped_shapes("nb1_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
     N = ones(Int, size(Y))
     fams = [NB1(float(φvec[t])) for t in 1:p]
     acc = 0.0
@@ -2449,7 +2493,7 @@ the offset variable.
 function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
@@ -2626,9 +2670,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
 function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -2892,6 +2937,7 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power)) for t in 1:p]
     acc = 0.0
@@ -2916,6 +2962,7 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
     length(power) == p || throw(ArgumentError("length(power)=$(length(power)) must equal p=$p"))
     all(x -> isfinite(x) && 1.0 < x < 2.0, power) ||
         throw(ArgumentError("each Tweedie power must be finite and strictly between 1 and 2"))
+    _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power[t])) for t in 1:p]
     acc = 0.0
