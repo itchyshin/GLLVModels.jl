@@ -311,9 +311,10 @@ and fixed covariance kernels.
 The dense Laplace fitter requires linearly independent projected covariance
 patterns and trait variances for each source, including a diagonal variance
 term for every latent source. Its selection diagnostics cover convergence,
-score comparability, and dispersion checks for NB2, NB1, Gamma, Beta, and beta-binomial. Prevalence and
-loading screens are outside this diagnostic set. The selector supplies point
-fits.
+score comparability, and dispersion checks for NB2, NB1, Gamma, Beta, and beta-binomial.
+Bernoulli fits also check loading ratios, projected latent standard deviations,
+and fitted saturation near extreme prevalence. Grouped binomial fits use the
+convergence and score-comparability checks. The selector supplies point fits.
 """
 function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
