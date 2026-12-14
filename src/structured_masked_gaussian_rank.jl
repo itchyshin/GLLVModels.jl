@@ -55,7 +55,7 @@ function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma
                for s in fitted_sources]
     fixed_sd = sigma_eps_fixed === nothing ? nothing : _source_fixed_sigma(sigma_eps_fixed)
     fixed_sd === nothing && _masked_rank_residual_aliased(fitted_sources, kernels, traits, p) &&
-        throw(ArgumentError("residual variance cannot be separated on observed cells; supply sigma_eps_fixed"))
+        throw(ArgumentError("the observed-cell diagonal check cannot rule out residual confounding; supply sigma_eps_fixed"))
     beta = design \ y
     if fixed_sd === nothing
         (q >= length(y) || sum(abs2, y - design * beta) == 0) &&
