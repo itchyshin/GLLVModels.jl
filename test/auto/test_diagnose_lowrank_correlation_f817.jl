@@ -28,6 +28,12 @@ using StableRNGs
     par2 = GLLVModels.PoissonFit((f === :Λ ? Λ2 : getfield(fit2, f) for f in fieldnames(GLLVModels.PoissonFit))...)
     @test !any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(par2).boundary_flags)
 
+    # A per-trait-variance Gaussian fit keeps its residual variances in `ψ²`, which the scan
+    # does not read, so it saw ΛΛᵀ alone as well (10 flags at p = 5 before).
+    Yp = lam[1:5] * randn(rng, 1, n) .+ 0.5 .* randn(rng, 5, n)
+    fp = fit_gllvm(Yp; family = Normal(), K = 1, pervar = true)
+    @test !any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(fp).boundary_flags)
+
     # A Gaussian fit has a residual tier: the scan still runs and still flags.
     Yg = lam * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
     g = fit_gaussian_gllvm(Yg; K = 1)
