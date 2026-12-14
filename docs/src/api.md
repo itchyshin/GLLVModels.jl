@@ -78,6 +78,18 @@ fit_gllvm_mi
 fit_gllvm_mi_multi
 ```
 
+### Loading ridge path
+
+`ridge_path` cold-refits the closed-form Gaussian model at each positive ridge
+scale in `tau`, including `Inf` for unpenalised maximum likelihood, and records
+the per-trait maximum absolute loading and unit-tier communality. A finite
+`tau` is supported on the intercept-only Gaussian route only.
+
+```@docs
+ridge_path
+GllvmRidgePath
+```
+
 ### Discrete & Count Response Fitters
 
 ```@docs
