@@ -298,6 +298,11 @@ The second Beta marker parameter `β` does not enter the fit.
 `TruncatedPoisson()` requires positive integer counts and at least one
 count above one per trait. Its log link applies to the untruncated rate
 and its likelihood conditions on positive counts, with no free dispersion.
+`CensoredPoisson()` uses the log link and a matching censor-limit matrix
+`N` with zero for exact counts and `N == Y` for positive right-censoring
+limits. Each trait needs an exact count and at least one positive count
+or limit. These information criteria use the exact count mass or upper
+tail probability for each cell. There are no censoring parameters.
 `NB1()` uses the log link and estimates one dispersion `φ` per trait,
 with response variance `μ * (1 + φ)`. Its dispersion estimates start at 1
 and are available as `nb1_dispersion`. Scores with a dispersion at or below
@@ -387,9 +392,10 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         N = family isa Binomial && N === nothing ? ones(Int, size(Y)) : N
         _laplace_rank_trials(family, Y, N)
         bernoulli = family isa Binomial && all(isone, N)
+        roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson} || bernoulli
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer,
-                                      allow_roundoff_psd=criterion === :blocked_cv || family isa TruncatedPoisson || bernoulli)
+                                      allow_roundoff_psd=roundoff_psd)
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
             fit_poisson_training(data, candidate, train_design) =
@@ -418,7 +424,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, truncated Poisson, binomial logit, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))

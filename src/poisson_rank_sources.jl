@@ -31,7 +31,7 @@ loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
 nobs(fit::LaplaceRankSourcesFit) = fit.observations
 dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 
-const _LaplaceRankFamily = Union{Poisson,TruncatedPoisson,Binomial,NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
+const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
 const _DispersedRankFamily = Union{NegativeBinomial,NB1,Gamma,Beta,BetaBinom}
 
 _rank_initial_dispersion(family::NegativeBinomial) = family.r
@@ -39,7 +39,7 @@ _rank_initial_dispersion(::NB1) = 1.0
 _rank_initial_dispersion(family::Union{Gamma,Beta}) = Float64(family.α)
 _rank_initial_dispersion(family::BetaBinom) = family.φ
 
-_rank_family_link(::Union{Poisson,TruncatedPoisson}) = LogLink()
+_rank_family_link(::Union{Poisson,TruncatedPoisson,CensoredPoisson}) = LogLink()
 _rank_family_link(::Binomial) = LogitLink()
 
 function _rank_conditional_terms(::Poisson, y, trials, mean)
@@ -61,6 +61,24 @@ function _rank_conditional_terms(::TruncatedPoisson, y, trials, rate)
     excess, weight = first.(moments), last.(moments)
     return (; score=(y .- 1) .- excess, weight,
              dweight=_truncpois_weight_slope.(rate, excess, weight))
+end
+
+function _censored_rank_cell_terms(y, limit, rate)
+    iszero(limit) && return (; score=y - rate, weight=rate, dweight=rate)
+    score = _censored_poisson_G(rate, Int(limit))
+    excess = score + rate - limit
+    # Match the curvature used by the native censored-Poisson likelihood.
+    # The exact weight is nonnegative. The native clamp can bind after
+    # subtractive rounding in the far tail.
+    weight = max(score * excess, zero(rate))
+    dweight = weight > 0 ? score * rate - weight * (score + excess) : zero(rate)
+    return (; score, weight, dweight)
+end
+
+function _rank_conditional_terms(::CensoredPoisson, y, limits, rate)
+    cells = _censored_rank_cell_terms.(y, limits, rate)
+    return (; score=getproperty.(cells, :score), weight=getproperty.(cells, :weight),
+             dweight=getproperty.(cells, :dweight))
 end
 
 function _rank_conditional_terms(::Binomial, y, trials, mean)
@@ -450,7 +468,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     return F === nothing ? nothing : -result.value
 end
 
-_rank_start_response(::Union{Poisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
+_rank_start_response(::Union{Poisson,CensoredPoisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
 _rank_start_response(::TruncatedPoisson, Y, N) = log.(Y .- 0.5)
 _rank_start_response(::Union{Binomial,BetaBinom}, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
 _rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
@@ -480,6 +498,24 @@ function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N)
         throw(ArgumentError("count rank fitting requires counts exactly representable as Float64"))
     all(any(Y .> 0; dims=2)) || throw(ArgumentError("every trait must have positive total count"))
     return ones(length(Y))
+end
+
+function _laplace_rank_trials(::CensoredPoisson, Y, N)
+    N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
+        throw(ArgumentError("censored Poisson rank fitting requires a censor-limit matrix N matching Y"))
+    _check_response_support(:count, Y, nothing; caller="censored Poisson rank fitting")
+    max_count = min(maxintfloat(Float64), typemax(Int))
+    all(y -> y <= max_count, Y) ||
+        throw(ArgumentError("censored Poisson counts must be exactly representable as Float64"))
+    all(c -> isfinite(c) && 0 <= c <= max_count && isinteger(c), N) ||
+        throw(ArgumentError("use 0 for exact counts and a positive integer censor limit in N"))
+    all(iszero(N[i]) || N[i] == Y[i] for i in eachindex(N, Y)) ||
+        throw(ArgumentError("a right-censored cell must record its censor limit in both Y and N"))
+    all(any(iszero.(N); dims=2)) ||
+        throw(ArgumentError("censored Poisson rank fitting requires an exact count for every trait"))
+    all(any(Y .> 0; dims=2)) ||
+        throw(ArgumentError("censored Poisson rank fitting requires a positive count or censor limit for every trait"))
+    return vec(Float64.(N))
 end
 
 function _laplace_rank_trials(::TruncatedPoisson, Y, N)
@@ -614,7 +650,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson} ?
+        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,CensoredPoisson} ?
             Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)
