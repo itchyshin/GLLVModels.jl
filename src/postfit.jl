@@ -717,6 +717,9 @@ function _nparams(fit::GllvmFit)
     k = q + 1                                          # fixed effects + σ_eps
     _has_lv_predictor(fit) && (k += length(fit.pars.alpha_lv))
     k += p * m.K - div(m.K * (m.K - 1), 2)            # Λ_B
+    # Loadings pinned by `lambda_constraint` are fixed constants, not parameters (#794): the
+    # Wald routes already drop them (SE 0), and gllvmTMB's df is the free-parameter count.
+    k -= length(_lambda_constraint_pinned_theta_indices(fit))
     m.K_W > 0        && (k += p * m.K_W - div(m.K_W * (m.K_W - 1), 2))
     m.has_diag       && (k += 2p)                      # σ²_B, σ²_W
     m.K_phy > 0      && (k += p * m.K_phy - div(m.K_phy * (m.K_phy - 1), 2))
