@@ -2161,38 +2161,68 @@ function _check_zerotrunc_Y(Y::AbstractMatrix, mask, caller::AbstractString)
     return nothing
 end
 
+# Zero-truncated Poisson mean and variance at the untruncated mean μ, safe for tiny μ.
+# `_truncpois_mean_var` forms 1 - exp(-μ) and 1 + μ - μ_tr by subtraction; at μ = exp(-30) that
+# gave a mean below 1 and a variance 1e9 times too large. Here 1 - P(0) uses `expm1` and the
+# variance factor 1 - P(0) - μ P(0) uses its series below μ = 0.01 (truncation error < 1e-13 relative).
+function _zt_pois_meanvar(μ)
+    s0 = -expm1(-μ)                                   # 1 - P(0)
+    m = μ / s0
+    num = μ < 1e-2 ? μ^2 * (1/2 - μ * (1/3 - μ * (1/8 - μ * (1/30 - μ / 144)))) :
+                     s0 - μ * exp(-μ)                 # 1 - P(0) - μ P(0)
+    return m, m * num / s0
+end
+
 # Zero-truncated mean E[y | y >= 1] for the untruncated mean μ (log-link μ = exp(η)).
-_zt_mean(::TruncatedPoissonFit, μ, t) = first(_truncpois_mean_var(μ))
-_zt_mean(fit::TruncatedNegBin2Fit, μ, t) = first(_truncnb2_mean_var(μ, fit.r))
-_zt_mean(fit::TruncatedNegBin2PerTraitFit, μ, t) = first(_truncnb2_mean_var(μ, fit.r[t]))
-_zt_meanvar(::TruncatedPoissonFit, μ, t) = _truncpois_mean_var(μ)
+_zt_mean(fit::_ZTCountFit, μ, t) = first(_zt_meanvar(fit, μ, t))
+_zt_meanvar(::TruncatedPoissonFit, μ, t) = _zt_pois_meanvar(μ)
 _zt_meanvar(fit::TruncatedNegBin2Fit, μ, t) = _truncnb2_mean_var(μ, fit.r)
 _zt_meanvar(fit::TruncatedNegBin2PerTraitFit, μ, t) = _truncnb2_mean_var(μ, fit.r[t])
 
-# Untruncated count law at mean μ for trait t (used for the truncated CDF).
-_zt_dist(::TruncatedPoissonFit, μ, t) = Poisson(μ)
-_zt_dist(fit::TruncatedNegBin2Fit, μ, t) = NegativeBinomial(fit.r, fit.r / (fit.r + μ))
-_zt_dist(fit::TruncatedNegBin2PerTraitFit, μ, t) = NegativeBinomial(fit.r[t], fit.r[t] / (fit.r[t] + μ))
-
-# Dunn-Smyth z for y >= 1 under the zero-truncated version of the count law `d`:
-# F(k) = (P(Y <= k) - P(0)) / (1 - P(0)). Each end is formed from the smaller tail to avoid
-# cancellation, then handed to the shared tail-safe `_ds_z`.
-function _ds_z_zerotrunc(d, y, v)
-    s0 = ccdf(d, 0)                                   # P(Y >= 1)
+# Dunn-Smyth z for y >= 1 under the zero-truncated version of a count law:
+# F(k) = (P(Y <= k) - P(0)) / (1 - P(0)). `cdfs(k)` returns (P(Y <= k), P(Y > k)) of the
+# untruncated law, `p0` and `s0` are P(0) and 1 - P(0), and `lmass` is the log of the truncated
+# mass at y. Each end is formed from the smaller tail to avoid cancellation, then handed to the
+# shared tail-safe `_ds_z`.
+function _ds_z_zerotrunc(cdfs, p0, s0, lmass, y, v)
     function ends(k)                                  # (F(k), 1 - F(k)) of the truncated law
         k < 1 && return 0.0, 1.0
-        c = cdf(d, k)
+        c, cc = cdfs(k)
         if c <= 0.5
-            F = (c - cdf(d, 0)) / s0
+            F = (c - p0) / s0
             return F, 1 - F
         end
-        C = ccdf(d, k) / s0
+        C = cc / s0
         return 1 - C, C
     end
     Fy, Cy = ends(y)
     Fm, Cm = ends(y - 1)
-    return _ds_z(Fm, Fy, Cm, Cy, v; lmass = logpdf(d, y) - log(s0))
+    return _ds_z(Fm, Fy, Cm, Cy, v; lmass = lmass)
 end
+
+# The same from a Distributions.jl count law `d` whose `cdf` / `ccdf` are accurate (Poisson).
+function _ds_z_zerotrunc(d, y, v)
+    s0 = ccdf(d, 0)                                   # P(Y >= 1)
+    return _ds_z_zerotrunc(k -> (cdf(d, k), ccdf(d, k)), cdf(d, 0), s0,
+                           logpdf(d, y) - log(s0), y, v)
+end
+_ds_z_zt(::TruncatedPoissonFit, μ, t, y, v) = _ds_z_zerotrunc(Poisson(μ), y, v)
+
+# Zero-truncated NB2(μ, r). `NegativeBinomial(r, r/(r+μ))` cannot be used: its success
+# probability rounds to 1 once μ/r < 1e-16 (a large fitted r, or η at the lower clamp), which
+# made 1 - P(0) zero and every residual NaN, and it is already inaccurate well before that
+# (relative CDF error 1e-6 at r = 1e10). The regularized incomplete beta is given both
+# p = r/(r+μ) and q = μ/(r+μ), each computed from μ/r, so neither is formed by subtraction.
+function _ds_z_zt_nb2(μ, r, y, v)
+    a = μ / r
+    p = inv(1 + a); q = a / (1 + a)
+    logp0 = -r * log1p(a)
+    cdfs(k) = (bi = beta_inc(r, k + 1.0, p, q); (bi[1], bi[2]))
+    return _ds_z_zerotrunc(cdfs, exp(logp0), -expm1(logp0),
+                           _glm_logpdf(TruncatedNegBin2(float(r)), μ, 1, y), y, v)
+end
+_ds_z_zt(fit::TruncatedNegBin2Fit, μ, t, y, v) = _ds_z_zt_nb2(μ, fit.r, y, v)
+_ds_z_zt(fit::TruncatedNegBin2PerTraitFit, μ, t, y, v) = _ds_z_zt_nb2(μ, fit.r[t], y, v)
 
 """
     getLV(fit::TruncatedPoissonFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
@@ -2240,10 +2270,12 @@ end
 In-sample fitted values at the Laplace mode, for a zero-truncated count fit. With `η = β + offset + Λ ẑ`:
 
 - `type = :link` returns `η`, the linear predictor of the **untruncated** count law.
-- `type = :response` (default) returns `exp(η)`, the **untruncated** mean `μ`. This is what
-  gllvmTMB's `predict(type = "response")` returns for `truncated_poisson()` and
+- `type = :response` (default) returns `exp(η)`, the **untruncated** mean `μ`, with `η` first
+  clamped to `[-30, 30]` as in every other `predict` method here. gllvmTMB's
+  `predict(type = "response")` returns the unclamped `exp(η)` for `truncated_poisson()` and
   `truncated_nbinom2()` (its inverse-link rule is `exp(η)` for every log-link family), so the two
-  agree. It is not the mean of the observed (zero-truncated) counts.
+  agree whenever `|η| ≤ 30` and differ beyond it (`type = :link` is never clamped). It is not the
+  mean of the observed (zero-truncated) counts.
 - `type = :mean` returns the **zero-truncated mean** `E[y | y ≥ 1] = μ / (1 − P(0))`, with
   `P(0) = exp(−μ)` for Poisson and `(r / (r + μ))^r` for NB2 (trait-specific `r` for the per-trait
   fit). This is the mean of the data the fit models, and always exceeds both `μ` and 1.
@@ -2294,7 +2326,7 @@ function residuals(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :
             m, v = _zt_meanvar(fit, μ[t, s], t)
             R[t, s] = (Y[t, s] - m) / sqrt(v)
         else
-            R[t, s] = _ds_z_zerotrunc(_zt_dist(fit, μ[t, s], t), Int(Y[t, s]), rand(rng))
+            R[t, s] = _ds_z_zt(fit, μ[t, s], t, Int(Y[t, s]), rand(rng))
         end
     end
     return R

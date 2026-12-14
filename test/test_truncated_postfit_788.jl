@@ -163,3 +163,82 @@ end
         @test abs(std(z) - 1) < 0.04
     end
 end
+
+# Audit follow-up on this PR. (1) The zero-truncated NB2 Dunn-Smyth residual was built from
+# NegativeBinomial(r, r/(r+mu)); once mu/r < 1e-16 that success probability is exactly 1, so
+# 1 - P(0) was 0 and every residual of the trait was NaN. (2) The zero-truncated Poisson mean and
+# variance were formed by subtraction and were wrong at a tiny mu (mean below 1).
+@testset "zero-truncated residuals and mean stay defined at a large r or a tiny mu" begin
+    setprecision(BigFloat, 256) do
+        # truncated NB2 CDF ends from a BigFloat pmf recursion
+        function ref_ends(μ, r, k)
+            μb, rb = big(μ), big(r)
+            q = μb / (rb + μb)
+            p0 = exp(-rb * log1p(μb / rb))
+            t = p0; F = big(0.0)
+            for j in 0:(k - 1)
+                t *= q * (j + rb) / (j + 1); F += t
+            end
+            C = big(0.0)
+            for j in k:(k + 3000)
+                t *= q * (j + rb) / (j + 1); C += t
+            end
+            return F / (1 - p0), C / (1 - p0)
+        end
+        # v = 1 puts u at F(y); compare with the reference on whichever tail is smaller
+        for (μ, r) in ((5.0, 1e17), (5.0, 1e10), (1e-3, 1e14), (exp(-30.0), 1e4), (1e-10, 1e8),
+                       (3.0, 0.7), (0.4, 25.0), (200.0, 3.0)), y in (1, 2, 7)
+            z = GM._ds_z_zt_nb2(μ, r, y, 1.0)
+            @test isfinite(z)
+            F, C = ref_ends(μ, r, y)
+            if F <= 0.5
+                @test cdf(Normal(), z) ≈ Float64(F) rtol = 1e-9
+            else
+                @test ccdf(Normal(), z) ≈ Float64(C) rtol = 1e-9
+            end
+        end
+    end
+    # a large r is the Poisson limit: the NB2 residual meets the zero-truncated Poisson one
+    for y in (1, 3, 9), v in (0.2, 0.7)
+        @test GM._ds_z_zt_nb2(5.0, 1e17, y, v) ≈ GM._ds_z_zerotrunc(Poisson(5.0), y, v) atol = 1e-9
+    end
+
+    # end to end: hand-built fits whose first trait sits below the eta clamp (mu = exp(-30))
+    p, n = 3, 6
+    Y = ones(Int, p, n); Y[1, 1] = 2
+    β = [-40.0, 0.0, 0.5]; Λ = zeros(p, 1)
+    fnb = GM.TruncatedNegBin2Fit(β, Λ, 1e6, GM.LogLink(), -1.0, true, 1, zeros(1), 1.0, :observed)
+    fpt = GM.TruncatedNegBin2PerTraitFit(β, Λ, [1e6, 2.0, 1e17], GM.LogLink(), -1.0, true, 1,
+                                         zeros(1), :observed)
+    fpo = GM.TruncatedPoissonFit(β, Λ, GM.LogLink(), -1.0, true, 1, zeros(1))
+    for f in (fnb, fpt, fpo), ty in (:dunnsmyth, :pearson)
+        @test all(isfinite, residuals(f, Y; type = ty, rng = MersenneTwister(3)))
+    end
+    # y = 2 where P(y >= 2) is about mu / 2 = 4.7e-14: a far upper-tail residual, not NaN
+    for f in (fnb, fpt, fpo)
+        @test 7.0 < residuals(f, Y; rng = MersenneTwister(3))[1, 1] < 8.0
+    end
+
+    # zero-truncated Poisson mean / variance: mean = 1 + mu/2 + O(mu^2) > 1, variance = mu/2 + O(mu^2)
+    for μ in (exp(-30.0), 1e-10, 1e-6)
+        m, v = GM._zt_pois_meanvar(μ)
+        @test m > 1
+        @test m - 1 ≈ μ / 2 rtol = 1e-3 atol = 3e-16
+        @test v ≈ μ / 2 rtol = 1e-5
+    end
+    for μ in (0.005, 0.02, 0.7, 4.0, 60.0)      # both branches agree with the textbook form
+        m, v = GM._zt_pois_meanvar(μ)
+        m0 = μ / (1 - exp(-μ))
+        @test m ≈ m0 rtol = 1e-12
+        @test v ≈ m0 * (1 + μ - m0) rtol = 1e-8
+    end
+    M = predict(fpo, Y; type = :mean)
+    @test all(>(1), M) && all(M .> predict(fpo, Y; type = :response))
+    @test residuals(fpo, Y; type = :pearson)[1, 2] ≈ 0 atol = 1e-6      # y = 1 at a mean of 1
+    @test residuals(fpo, Y; type = :pearson)[1, 1] > 1e6                # y = 2, sd about 2e-7
+
+    # :response is exp(eta) with eta clamped to [-30, 30]; :link is not clamped
+    @test predict(fpo, Y; type = :link)[1, 1] == -40.0
+    @test predict(fpo, Y; type = :response)[1, 1] == exp(-30.0)
+    @test predict(fpo, Y; type = :response)[3, 1] == exp(0.5)
+end
