@@ -385,7 +385,7 @@ function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCo
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, truncated Poisson, multi-trial binomial, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, truncated Poisson, binomial logit, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
