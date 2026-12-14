@@ -22576,3 +22576,14 @@ The shortcut with the trial matrix omitted reproduced the explicit
 grid and refit with a matrix of ones. A one-class training trait
 withheld the affected fold and the comparison winner. See the
 [checkpoint](after-task/2026-12-14-structured-bernoulli-prediction.md).
+
+## 2026-12-14 Gamma held-group prediction
+
+`ee64d5cdf` passed 348 focused assertions. Four candidate rank pairs
+scored across four whole-group folds and refit (1,1) on 400 responses.
+The shortcut reproduced the full comparison. One held block reached a
+rounding-scale covariance boundary and the fixed-point score agreed
+with the independent calculation. Six Gamma information-criterion
+candidates qualified. The new optimizer reached a higher likelihood at
+(1,1) and changed the close cell-BIC minimum. See the
+[checkpoint](after-task/2026-12-14-structured-gamma-prediction.md).
