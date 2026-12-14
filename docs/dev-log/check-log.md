@@ -22520,3 +22520,11 @@ python3 tools/check_reader_surface.py --rendered docs/build/1
 `GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
 `GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
 JET, Allocs, and Aqua were not re-run.
+
+## 2026-12-14 structured rank selection draft
+
+Julia 1.13.4 loaded the package from the draft worktree based on `a88b78d8f`
+with one Julia and BLAS thread. The four structured tests in `test/auto/`
+passed 260 assertions. `test_select_lv_759.jl` passed seven assertions.
+`python3 tools/check_reader_surface.py --landing-contract` passed with 24 source
+pages. See [structured rank selection draft](after-task/2026-12-14-structured-rank-preview.md).

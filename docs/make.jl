@@ -44,6 +44,7 @@ makedocs(;
             "Worked example: bootstrap_Sigma_r" => "bootstrap-sigma-r-example.md",
             "Worked example: bootstrap_Sigma_r, phylogenetic tier" => "bootstrap-sigma-r-phy-example.md",
             "Diagnostics and model comparison" => "diagnostics.md",
+            "Choose latent ranks" => "rank-selection.md",
         ],
         "Tested models and limits" => [
             "What can I fit today?" => "what-can-i-fit-today.md",

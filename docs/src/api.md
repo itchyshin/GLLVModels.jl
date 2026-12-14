@@ -201,6 +201,9 @@ GLLVModels.LowRankPlusDiagChol
 
 ## Post-Fit & Ordination
 
+For named covariance sources, see [Choose latent ranks](rank-selection.md)
+for complete candidate grids, failed fits, and selection diagnostics.
+
 ```@docs
 getLV
 getLoadings

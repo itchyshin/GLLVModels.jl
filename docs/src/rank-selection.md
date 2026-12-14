@@ -1,0 +1,83 @@
+# Choose phylogenetic and nonphylogenetic latent ranks
+
+Use `select_lv(Y, sources; ranks, criterion)` when more than one
+covariance source can carry shared trait axes. Rows of `Y` are traits
+and columns are measurement units. The examples use fixed phylogenetic
+and nonphylogenetic kernels.
+
+## Compare a Gaussian rank grid
+
+The synthetic example has five traits measured on 24 units. Rank zero
+for the phylogenetic source keeps a separate phylogenetic variance
+for each trait. It sets cross-trait phylogenetic covariances to zero.
+The observation SD is fixed at 0.1 across all candidates.
+
+```@example structured_rank
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+read_traits(name) = readdlm(joinpath(assets, name), ','; header=true)[1]
+Y = permutedims(Float64.(read_traits("structured-rank-gaussian.csv")))
+n = size(Y, 2)
+K = [0.82^abs(i-j) for i in 1:n, j in 1:n]
+sources = [
+    SourceCovariance(K; groups=1:n, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, n, n);
+                     groups=1:n, name=:tip, rank=1, unique=true),
+]
+grid = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2),
+                 criterion=:bic, sigma_eps_fixed=0.1)
+[(ranks=a.ranks, status=a.status, bic=a.bic) for a in grid.attempts]
+```
+
+```@example structured_rank
+println("Selected ranks ", grid.best.ranks)
+[(ranks=a.ranks, delta_bic=a.bic - grid.best.bic)
+ for a in grid.attempts if a.status === :ok]
+```
+
+BIC uses 120 observed cells in this example. Omit a source from
+`ranks` to keep its specified rank. To compare scores within a small
+tolerance, examine `grid.ties` and the differences from the best
+eligible score. Intervals from `grid.best.fit` are conditional on
+the selected ranks.
+
+## Inspect a grid with failed fits
+
+The short run below stops before optimisation and keeps each attempt
+in the result. An information-criterion winner from an incomplete
+grid has `provisional = true`. If every candidate fails, `best` is
+`nothing`.
+
+```@example structured_rank
+short = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2), criterion=:bic,
+                  sigma_eps_fixed=0.1, iterations=0)
+[(ranks=a.ranks, status=a.status, message=a.message) for a in short.attempts]
+```
+
+## Compare ranks for grouped binomial responses
+
+Supply integer successes in `Y` and trial sizes in `N`. Each
+observed group of trials contributes one cell to the BIC sample size.
+The example uses 12 to 15 trials per trait and unit.
+
+```@example structured_rank
+Y = permutedims(Int.(read_traits("structured-rank-binomial.csv")))
+p, n = size(Y)
+N = [12 + mod(i+j, 4) for j in 1:p, i in 1:n]
+K = [0.65^abs(i-j) for i in 1:n, j in 1:n]
+sources = [
+    SourceCovariance(K; groups=1:n, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, n, n);
+                     groups=1:n, name=:tip, rank=1, unique=true),
+]
+grid = select_lv(Y, sources; ranks=(phy=0:2, tip=1:2), criterion=:bic,
+                 family=GLLVModels.Binomial(), N)
+[(ranks=a.ranks, status=a.status, bic=a.bic) for a in grid.attempts]
+```
+
+The verified information-criterion examples use Gaussian identity,
+Poisson log, multi-trial binomial logit and replicated NB2 log data.
+For repeated measurements, `site_groups` supplies the group labels
+for the optional `:bic_sites` penalty. The structured fitter currently
+requires complete responses.

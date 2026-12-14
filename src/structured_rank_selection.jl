@@ -1,0 +1,281 @@
+# Structured rank search for explicitly specified covariance sources.
+function _structured_rank_grid(sources, ranks, ntraits)
+    names = [source.name for source in sources]
+    length(unique(names)) == length(names) ||
+        throw(ArgumentError("source names must be unique"))
+    choices = Dict{Symbol,Vector{Int}}()
+    for (name, values) in pairs(ranks)
+        name isa Symbol && name in names ||
+            throw(ArgumentError("unrecognized structured rank term: $name"))
+        values isa AbstractVector && !isempty(values) ||
+            throw(ArgumentError("ranks for $name must be a nonempty integer vector"))
+        all(d -> d isa Integer && !(d isa Bool) && 0 <= d <= ntraits, values) ||
+            throw(ArgumentError("ranks for $name must be integers in 0:$ntraits"))
+        length(unique(values)) == length(values) ||
+            throw(ArgumentError("duplicate candidate rank for $name"))
+        source = sources[findfirst(==(name), names)]
+        source.mode in (:indep, :latent) ||
+            throw(ArgumentError("rank search requires an independent or latent source: $name"))
+        0 in values && source.mode === :latent && !source.unique &&
+            throw(ArgumentError("rank zero for $name requires trait-specific variances"))
+        if source.mode === :indep || source.unique
+            diagonals = source.common ? 1 : ntraits
+            covariance_entries = ntraits * (ntraits + 1) ÷ 2
+            for rank in values
+                loadings = ntraits * rank - rank * (rank - 1) ÷ 2
+                loadings + diagonals <= covariance_entries ||
+                    throw(ArgumentError("rank $rank for $name has more free coordinates than covariance entries"))
+            end
+        end
+        choices[name] = sort!(Int.(values))
+    end
+    isempty(choices) && throw(ArgumentError("supply ranks for at least one source"))
+    selected = [name for name in names if haskey(choices, name)]
+    grid = sort!(vec(collect(Iterators.product((choices[name] for name in selected)...))))
+    return selected, grid
+end
+
+function _structured_candidate_sources(sources, configuration)
+    map(sources) do source
+        haskey(configuration, source.name) || return source
+        rank = configuration[source.name]
+        if iszero(rank)
+            return SourceCovariance(source.covariance, source.projection;
+                                    name=source.name, mode=:indep, common=source.common)
+        end
+        return SourceCovariance(source.covariance, source.projection;
+                                name=source.name, rank, common=source.common,
+                                unique=source.mode === :indep || source.unique)
+    end
+end
+
+function _select_structured_ranks(fit_candidate, sources, ranks;
+                                  ntraits, cells, sites, criterion, tie_atol=1e-8,
+                                  check_fit=Returns(nothing))
+    criterion in (:aic, :bic, :bic_sites) ||
+        throw(ArgumentError("criterion must be :aic, :bic or :bic_sites"))
+    isfinite(tie_atol) && tie_atol >= 0 ||
+        throw(ArgumentError("tie_atol must be finite and nonnegative"))
+    selected, grid = _structured_rank_grid(sources, ranks, ntraits)
+    attempts = map(grid) do candidate
+        configuration = NamedTuple{Tuple(selected)}(candidate)
+        try
+            fit = fit_candidate(_structured_candidate_sources(sources, configuration))
+            ll = loglikelihood(fit)
+            npar = dof(fit)
+            observed = nobs(fit)
+            comparable = observed == cells && isfinite(ll) && npar >= 0
+            diagnostic = comparable ? check_fit(fit) : nothing
+            status = if !comparable
+                :incomparable
+            elseif !fit.converged
+                :nonconverged
+            elseif diagnostic !== nothing
+                :diagnostic_failure
+            else
+                :ok
+            end
+            message = comparable ? diagnostic : "likelihood, parameter count or observation count is unavailable or incompatible"
+            aic = comparable ? -2ll + 2npar : missing
+            bic = comparable ? -2ll + log(cells) * npar : missing
+            bic_sites = comparable ? -2ll + log(sites) * npar : missing
+            return (; ranks=configuration, status, message, loglik=ll, npar,
+                    nobs=observed, aic, bic, bic_sites, fit)
+        catch err
+            err isa InterruptException && rethrow()
+            return (; ranks=configuration, status=:error, message=sprint(showerror, err),
+                    loglik=missing, npar=missing, nobs=missing, aic=missing,
+                    bic=missing, bic_sites=missing, fit=nothing)
+        end
+    end
+    eligible = filter(row -> row.status === :ok, attempts)
+    complete = length(eligible) == length(attempts)
+    isempty(eligible) && return (; attempts, criterion, best=nothing, ties=eligible, complete, provisional=false)
+    best_score = minimum(row -> getproperty(row, criterion), eligible)
+    ties = filter(row -> getproperty(row, criterion) - best_score <= tie_atol, eligible)
+    # Compare rank tuples in the caller’s source declaration order.
+    best = argmin(row -> (sum(values(row.ranks)), Tuple(row.ranks)), ties)
+    return (; attempts, criterion, best, ties, complete, provisional=!complete)
+end
+
+function _nb2_rank_diagnostic(fit, ntraits)
+    sizes = fit.sizes
+    length(sizes) == ntraits && all(r -> isfinite(r) && r > 0, sizes) ||
+        return "NB2 fit did not return a finite positive size for every trait"
+    # Same cutoff as gllvmTMB's check_gllvmTMB NB2 dispersion diagnostic.
+    cutoff = 10000
+    flagged = findall(>=(cutoff), sizes)
+    isempty(flagged) && return nothing
+    return "NB2 size reached the Poisson-limit diagnostic (size >= $cutoff) for trait rows " *
+           join(flagged, ", ")
+end
+
+"""
+    select_lv(Y, sources; ranks, criterion, family=Normal(), N=nothing,
+              folds=nothing, site_groups=nothing, tie_atol=1e-8, kwargs...)
+
+Compare independent ranks for covariance sources in complete response
+matrices. Rows of `Y` are traits and columns are measurement units.
+Set `ranks` to a named collection
+such as `(phy=0:1, tip=1:2)`. Sources omitted from `ranks` keep their
+existing ranks. A rank-zero candidate retains the source's diagonal trait
+covariance. Each candidate uses the same fixed effects, data and residual
+specification.
+
+Use `:aic`, `:bic` (measured cells), or `:bic_sites`. By default the
+sample size for `:bic_sites` is the number of columns in `Y`. Supply
+`site_groups`, one label per column, to use the number of distinct
+groups for repeated measurements.
+The result contains `attempts`, `best`, `ties`, `complete`, and
+`provisional`. A failed or nonconverged fit stays in `attempts` without
+becoming the winner. If every fit fails, `best` is `nothing`. A provisional
+winner is best among the eligible subset of the grid. Numerical ties within
+`tie_atol` favor smaller total rank, then ranks in source declaration order.
+For Gaussian responses, set `criterion=:blocked_cv` and supply one fold label per measurement unit
+to compare joint conditional log scores on held-out units. Lower scores in
+the result represent smaller negative total held-out log density. Covariance
+kernels and any supplied design are treated as fixed. A failed fold withholds
+the grid winner. When no optimizer is specified, a nonconverged training fit
+gets one BFGS retry on the same training data and convergence tolerance.
+Information criteria use the log link for `Poisson()` and
+`NegativeBinomial(r, p)`, and logit for `Binomial()`. Supply a matrix
+`N` of at least two integer trials per cell for binomial successes in
+`Y`. NB2 uses `r` as an initial size and estimates a size for each trait.
+The selector retains scores for fits with an NB2 size of 10000 or
+higher and marks them as ineligible for selection.
+"""
+function select_lv(Y::AbstractMatrix{<:Real}, sources::AbstractVector{<:SourceCovariance};
+                   ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
+                   site_groups=nothing, tie_atol=1e-8,
+                   X=nothing, coefficient_names=nothing,
+                   sigma_eps_fixed=nothing, g_tol=1e-6, iterations=500,
+                   optimizer=nothing)
+    all(isfinite, Y) ||
+        throw(ArgumentError("structured rank selection currently requires finite complete responses"))
+    size(Y, 1) > 0 && size(Y, 2) >= 2 ||
+        throw(ArgumentError("structured rank selection requires traits and at least two sites"))
+    isfinite(tie_atol) && tie_atol >= 0 ||
+        throw(ArgumentError("tie_atol must be finite and nonnegative"))
+    p, n = size(Y)
+    sites = n
+    if site_groups !== nothing
+        criterion === :blocked_cv && throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
+        site_groups isa AbstractVector && length(site_groups) == n &&
+            all(label -> !ismissing(label) && !(label isa AbstractFloat && isnan(label)), site_groups) ||
+            throw(ArgumentError("supply one nonmissing site group label per measurement column"))
+        sites = length(unique(site_groups))
+        sites >= 2 || throw(ArgumentError("supply at least two distinct site groups"))
+    end
+    all(source -> size(source.projection, 1) == n, sources) ||
+        throw(DimensionMismatch("source projection rows must equal Y's unit count"))
+    if family isa Union{Poisson,Binomial,NegativeBinomial}
+        criterion === :blocked_cv && throw(ArgumentError("structured blocked CV requires Gaussian responses"))
+        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        sigma_eps_fixed === nothing || throw(ArgumentError("count-response rank selection has no Gaussian residual SD"))
+        coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these count-response fits"))
+        _laplace_rank_trials(family, Y, N)
+        fit_count(candidate) =
+            _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer)
+        check_fit = family isa NegativeBinomial ? (fit -> _nb2_rank_diagnostic(fit, p)) : Returns(nothing)
+        return _select_structured_ranks(fit_count, sources, ranks;
+                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
+    end
+    family isa Normal || throw(ArgumentError("structured rank selection supports Gaussian, Poisson, multi-trial binomial or NB2 responses"))
+    N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
+    fit_candidate(data, candidate, design, method=optimizer) =
+        fit_gaussian_sources(data; sources=candidate, X=design, coefficient_names,
+                             sigma_eps_fixed, g_tol, iterations, optimizer=method)
+    refit(candidate) = fit_candidate(Y, candidate, X)
+    if criterion === :blocked_cv
+        design = X === nothing ? nothing : _source_mean_design(X, p, n)
+        function fit_training(data, candidate, design)
+            first = fit_candidate(data, candidate, design)
+            if optimizer === nothing && !first.converged
+                return fit_candidate(data, candidate, design, Optim.BFGS())
+            end
+            return first
+        end
+        evaluate(candidate, training) = _structured_cv_score(Y, design, training, candidate, fit_training)
+        return _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol)
+    end
+    folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+    return _select_structured_ranks(refit, sources, ranks;
+                                   ntraits=p, cells=length(Y), sites,
+                                   criterion, tie_atol)
+end
+
+function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol)
+    folds isa AbstractVector && length(folds) == n && !any(ismissing, folds) ||
+        throw(ArgumentError("supply one nonmissing fold label per measurement unit"))
+    labels = unique(folds)
+    training = [findall(x -> !isequal(x, label), folds) for label in labels]
+    length(labels) >= 2 && all(units -> length(units) >= 2, training) ||
+        throw(ArgumentError("supply at least two folds, each retaining at least two training units"))
+    selected, grid = _structured_rank_grid(sources, ranks, p)
+    attempts = map(grid) do candidate
+        configuration = NamedTuple{Tuple(selected)}(candidate)
+        candidate_sources = _structured_candidate_sources(sources, configuration)
+        scores = map(eachindex(labels)) do j
+            fold = labels[j]
+            try
+                value = evaluate(candidate_sources, training[j])
+                isfinite(value) || error("prediction score is not finite")
+                return (; fold, log_score=value, message=nothing)
+            catch err
+                err isa InterruptException && rethrow()
+                return (; fold, log_score=missing, message=sprint(showerror, err))
+            end
+        end
+        loss = -sum(row -> row.log_score, scores)
+        ok = !ismissing(loss) && isfinite(loss)
+        return (; ranks=configuration, folds=scores, status=ok ? :ok : :incomplete,
+                blocked_cv=ok ? loss : missing)
+    end
+    criterion = :blocked_cv
+    complete = all(row -> row.status === :ok, attempts)
+    base = (; attempts, criterion, complete, provisional=false)
+    complete || return (; base..., best=nothing, ties=empty(attempts), refit_message=nothing)
+    score = minimum(row -> row.blocked_cv, attempts)
+    ties = filter(row -> row.blocked_cv - score <= tie_atol, attempts)
+    best = argmin(row -> (sum(values(row.ranks)), Tuple(row.ranks)), ties)
+    fit, refit_message = try
+        result = refit(_structured_candidate_sources(sources, best.ranks))
+        result.converged || error("full-data refit did not converge")
+        result, nothing
+    catch err
+        err isa InterruptException && rethrow()
+        nothing, sprint(showerror, err)
+    end
+    return (; base..., best=(; best..., fit), ties, refit_message)
+end
+
+function _structured_normal_score(covariance, centered)
+    lower = cholesky(Symmetric(covariance)).L
+    whitened = lower \ centered
+    return -(length(centered) * log(2pi) + 2sum(log, diag(lower)) + sum(abs2, whitened)) / 2
+end
+
+function _structured_cv_score(Y, design, training, sources, fit_candidate)
+    p, n = size(Y)
+    cells = vec(reshape(1:length(Y), p, n)[:, training])
+    training_sources = map(sources) do source
+        rank = source.mode === :latent ? source.rank : nothing
+        SourceCovariance(source.covariance, source.projection[training, :];
+                         source.name, source.mode, rank, source.unique, source.common)
+    end
+    train_design = design === nothing ? nothing : design[cells, :]
+    fit = fit_candidate(Y[:, training], training_sources, train_design)
+    if !fit.converged
+        error("training fit did not converge: $(fit.stopping_reason), gradient $(fit.gradient_norm)")
+    end
+    covariance = Matrix{Float64}(I, p*n, p*n) .* fit.sigma_eps^2
+    for (source, trait_covariance) in zip(sources, fit.trait_covariances)
+        projected = source.projection * source.covariance * source.projection'
+        covariance .+= kron(projected, trait_covariance)
+    end
+    centered = design === nothing ? vec(Y .- fit.beta) : vec(Y) - design * fit.beta
+    training_ll = _structured_normal_score(covariance[cells, cells], centered[cells])
+    isapprox(training_ll, loglikelihood(fit); atol=1e-7, rtol=0) ||
+        error("training fit and joint predictive model have different likelihoods")
+    return _structured_normal_score(covariance, centered) - training_ll
+end

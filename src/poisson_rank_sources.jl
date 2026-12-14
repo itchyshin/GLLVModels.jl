@@ -1,0 +1,293 @@
+# Dense Laplace reference fit for complete data with fixed source kernels.
+struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
+    beta::Vector{Float64}
+    trait_covariances::Vector{Matrix{Float64}}
+    parameters::Vector{Float64}
+    loglik::Float64
+    observations::Int
+    converged::Bool
+    gradient_norm::Float64
+    optimizer_attempts::Int
+    optimizer_diagnostics::Vector{NamedTuple}
+    sizes::Vector{Float64}
+end
+
+loglikelihood(fit::LaplaceRankSourcesFit) = fit.loglik
+nobs(fit::LaplaceRankSourcesFit) = fit.observations
+dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
+
+_rank_family_link(::Poisson) = LogLink()
+_rank_family_link(::Binomial) = LogitLink()
+
+function _rank_conditional_terms(::Poisson, y, trials, mean)
+    return (; score=y - mean, weight=mean, dweight=mean)
+end
+
+function _rank_conditional_terms(::Binomial, y, trials, mean)
+    weight = trials .* mean .* (1 .- mean)
+    return (; score=y - trials .* mean, weight, dweight=weight .* (1 .- 2 .* mean))
+end
+
+function _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    factor = cholesky(Symmetric(covariance); check=false)
+    isposdef(factor) || return nothing
+    loading = Matrix(factor.L)
+    intercept = design * beta
+    link = _rank_family_link(family)
+    mode = _laplace_mode(family, y, trials, loading, intercept, link; tol=1e-10)
+    eta = intercept + loading * mode
+    all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
+    mean = linkinv.(Ref(link), eta)
+    all(x -> _clamp_mu(family, x) == x, mean) || return nothing
+    terms = _rank_conditional_terms(family, y, trials, mean)
+    norm(loading' * terms.score - mode, Inf) <= 1e-6 || return nothing
+    value = laplace_loglik_site(family, y, trials, loading, intercept, link;
+                                z_precomputed=mode)
+    return (; value, terms...)
+end
+
+function _laplace_rank_point(y, trials, design, covariance, beta; family=Poisson())
+    result = _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
+    return result === nothing ? -Inf : result.value
+end
+
+function _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    sizes = repeat(exp.(log_sizes); outer=length(y) ÷ length(log_sizes))
+    all(size -> isfinite(size) && size > 0, sizes) || return nothing
+    factor = cholesky(Symmetric(covariance); check=false)
+    isposdef(factor) || return nothing
+    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    intercept = design * beta
+    families = [NegativeBinomial(size, 0.5) for size in sizes]
+    links = fill(LogLink(), length(y))
+    mode, _ = _mixed_laplace_mode(families, links, y, trials, loading, intercept;
+                                   tol=1e-10, maxiter=300)
+    eta = intercept + loading * mode
+    all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
+    mean = exp.(eta)
+    all(>=(1e-12), mean) || return nothing
+    ratio = mean ./ sizes
+    score = (y - mean) ./ (1 .+ ratio)
+    norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
+    weight = _nb2_observed_weight.(mean, sizes, y)
+    weighted_loading = weight .* loading
+    curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
+    isposdef(curvature) || return nothing
+    value = sum(_nb2_logpdf_mean.(mean, sizes, Int.(y))) -
+            (dot(mode, mode) + logdet(curvature)) / 2
+    isfinite(value) || return nothing
+    return (; value, score, weight, loading, weighted_loading, curvature, sizes, mean, families)
+end
+
+function _nb2_rank_gradient(result, y, trials, lift)
+    (; score, weight, loading, weighted_loading, curvature, sizes, mean, families) = result
+    posterior_diag = vec(sum(loading .* transpose(curvature \ loading'); dims=2))
+    mean_fraction = mean ./ (sizes + mean)
+    weight_eta = weight .* (1 .- 2 .* mean_fraction)
+    correction = 0.5 .* weight_eta .* posterior_diag
+    covariance_mul(v) = loading * (loading' * v)
+    vc = covariance_mul(correction)
+    adjoint = correction - weight .* vc + weighted_loading * (curvature \ (weighted_loading' * vc))
+    score_size = score .* mean_fraction
+    weight_size = weight .* (2 .* mean_fraction - y ./ (sizes + y))
+    density_size = sizes .* _glm_logpdf_dphi.(families, mean, trials, Int.(y))
+    log_size_gradient = density_size - 0.5 .* posterior_diag .* weight_size -
+                        covariance_mul(adjoint) .* score_size
+
+    # Project the covariance gradient back into the source span. The mean
+    # and size gradients above stay in the original observation coordinates.
+    W = lift === nothing ? Diagonal(weight) : lift' * (weight .* lift)
+    WL = lift === nothing ? weighted_loading : lift' * weighted_loading
+    G = W - WL * (curvature \ WL')
+    a = lift === nothing ? score : lift' * score
+    b = lift === nothing ? adjoint : lift' * adjoint
+    return (; mean_score=score - adjoint, covariance_score=(a*a' - G - b*a' - a*b') / 2,
+             log_size_gradient)
+end
+
+function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
+                           family=Poisson(), lift=nothing)
+    q = size(design, 2)
+    nb2 = family isa NegativeBinomial
+    covariance_end = length(theta) - (nb2 ? p : 0)
+    coordinates = view(theta, q+1:covariance_end)
+    trait_covariances = _source_trait_covariances(sources, p, coordinates)
+    covariance = sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
+    beta = view(theta, 1:q)
+    result = if nb2
+        _nb2_rank_mode_value(y, trials, design, covariance, beta, view(theta, covariance_end+1:length(theta)), lift)
+    else
+        _laplace_rank_mode_value(family, y, trials, design, covariance, beta)
+    end
+    if result === nothing
+        gradient === nothing || fill!(gradient, NaN)
+        return F === nothing ? nothing : Inf
+    end
+    if gradient !== nothing
+        covariance_gradient = if nb2
+            sensitivities = _nb2_rank_gradient(result, y, trials, lift)
+            view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
+            view(gradient, covariance_end+1:length(theta)) .=
+                -vec(sum(reshape(sensitivities.log_size_gradient, p, :); dims=2))
+            sensitivities.covariance_score
+        else
+            # At the mode eta = X*beta + V*a. Work through
+            # I + sqrt(W)*V*sqrt(W) to avoid inverting V.
+            a = result.score
+            S = Diagonal(sqrt.(result.weight))
+            chol = cholesky(Symmetric(I + S * covariance * S))
+            G = S * (chol \ Matrix(S))
+            post_diag = diag(covariance) - vec(sum((covariance * G) .* covariance; dims=2))
+            correction = 0.5 .* result.dweight .* post_diag
+            adjoint = correction - G * (covariance * correction)
+            view(gradient, 1:q) .= -(design' * (a - adjoint))
+            (a*a' - G - adjoint*a' - a*adjoint') / 2
+        end
+        n = size(first(projected), 1)
+        weights = map(projected) do K
+            weight = zeros(p, p)
+            for j in 1:n, i in 1:n
+                rows = (i-1)*p+1:i*p
+                cols = (j-1)*p+1:j*p
+                @views weight .+= K[i,j] .* covariance_gradient[rows, cols]
+            end
+            weight
+        end
+        score(coordinates) = -sum(sum(W .* C) for (W,C) in
+            zip(weights, _source_trait_covariances(sources, p, coordinates)))
+        view(gradient, q+1:covariance_end) .= ForwardDiff.gradient(score, coordinates)
+    end
+    return F === nothing ? nothing : -result.value
+end
+
+_rank_start_response(::Union{Poisson,NegativeBinomial}, Y, N) = log.(Y .+ 0.5)
+_rank_start_response(::Binomial, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
+
+function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
+    p, _ = size(Y)
+    coordinates = collect(design \ vec(_rank_start_response(family, Y, N)))
+    for source in sources
+        if source.mode === :latent
+            loading = Matrix(Diagonal(fill(0.3, p)))[:, 1:source.rank]
+            append!(coordinates, pack_lambda(loading))
+        end
+        append!(coordinates, fill(log(0.4), source.common ? 1 : p))
+    end
+    family isa NegativeBinomial && append!(coordinates, fill(log(family.r), p))
+    return coordinates
+end
+
+function _laplace_rank_trials(::Union{Poisson,NegativeBinomial}, Y, N)
+    N === nothing || throw(ArgumentError("count rank fitting does not use trial counts"))
+    _check_response_support(:count, Y, nothing; caller="structured count rank fitting")
+    all(y -> y <= min(maxintfloat(Float64), typemax(Int)), Y) ||
+        throw(ArgumentError("count rank fitting requires counts exactly representable as Float64"))
+    all(any(Y .> 0; dims=2)) || throw(ArgumentError("every trait must have positive total count"))
+    return ones(length(Y))
+end
+
+function _laplace_rank_trials(::Binomial, Y, N)
+    N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
+        throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
+    max_trials = min(maxintfloat(Float64), typemax(Int))
+    all(k -> isfinite(k) && 2 <= k <= max_trials && isinteger(k), N) ||
+        throw(ArgumentError("binomial rank fitting requires at least two exactly representable integer trials in every cell"))
+    _check_response_support(:binomial, Y, nothing; caller="structured binomial rank fitting", N)
+    all(any(Y .> 0; dims=2)) && all(any(Y .< N; dims=2)) ||
+        throw(ArgumentError("every binomial trait must have both successes and failures"))
+    return vec(Float64.(N))
+end
+
+function _rank_source_span(sources, projected, p)
+    factors = [s.projection * cholesky(Symmetric(s.covariance)).L for s in sources]
+    projections = hcat((factor ./ maximum(abs, factor) for factor in factors)...)
+    F = svd(projections)
+    k = count(>(maximum(F.S) * maximum(size(projections)) * eps(Float64)), F.S)
+    k > 0 || throw(ArgumentError("covariance source projections have no shared observation span"))
+    k == size(projections, 1) && return projected, nothing
+    basis = F.U[:, 1:k]
+    reduced = [basis' * K * basis for K in projected]
+    all(isapprox(K, basis * R * basis'; rtol=1e-12, atol=0) for (K, R) in zip(projected, reduced)) ||
+        throw(ArgumentError("source covariance cannot be represented in a common numerical span"))
+    return reduced, kron(basis, Matrix{Float64}(I, p, p))
+end
+
+function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
+                                    family::Union{Poisson,Binomial,NegativeBinomial}=Poisson(), N=nothing,
+                                    g_tol=1e-5, iterations=500, optimizer=nothing)
+    p, n = size(Y)
+    p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
+    trials = _laplace_rank_trials(family, Y, N)
+    nb2 = family isa NegativeBinomial
+    !nb2 || (isfinite(family.r) && family.r > 0) ||
+        throw(ArgumentError("negative binomial rank fitting requires a positive finite initial size"))
+    isempty(sources) && throw(ArgumentError("supply at least one fitted covariance source"))
+    length(unique(s.name for s in sources)) == length(sources) ||
+        throw(ArgumentError("source names must be distinct"))
+    all(s -> (s.mode === :indep || s.mode === :latent && s.unique) &&
+             size(s.projection, 1) == n, sources) ||
+        throw(ArgumentError("Laplace rank fitting requires source projections over Y and trait diagonals"))
+    g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
+        throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
+    design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+    q = size(design, 2)
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    patterns = hcat(vec.(projected)...)
+    rank(patterns) == length(sources) ||
+        throw(ArgumentError("projected covariance sources must be linearly independent"))
+    projected, lift = nb2 ? _rank_source_span(sources, projected, p) : (projected, nothing)
+    y = vec(Float64.(Y))
+    fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p; family, lift)
+    initial = _laplace_rank_start(Y, design, sources; family, N)
+    isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
+    default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
+    method = _optimizer_method(optimizer, default_method; route="structured Laplace rank")
+    run(method, start) =
+        Optim.optimize(Optim.only_fg!(fg!), start, method, Optim.Options(; g_tol, iterations))
+    function diagnose(result, method, start_kind)
+        theta = Optim.minimizer(result)
+        fresh = similar(theta)
+        value = fg!(true, fresh, theta)
+        gradient = norm(fresh, Inf)
+        ok = Optim.converged(result) && isfinite(value) && isfinite(gradient) && gradient <= g_tol
+        termination = isdefined(Optim, :termination_code) ?
+            string(Optim.termination_code(result)) : "unavailable"
+        diagnostic = (; start_kind, optimizer=string(nameof(typeof(method))), termination,
+                      iterations=Optim.iterations(result), loglik=-value, gradient, accepted=ok, message="")
+        return (; theta, value, gradient, ok, diagnostic)
+    end
+    best = diagnose(run(method, initial), method, :initial)
+    diagnostics = NamedTuple[best.diagnostic]
+    function consider_retry(retry_method, start, start_kind)
+        retry = try
+            diagnose(run(retry_method, start), retry_method, start_kind)
+        catch err
+            err isa InterruptException && rethrow()
+            push!(diagnostics, (; start_kind, optimizer=string(nameof(typeof(retry_method))),
+                termination="Error", iterations=missing, loglik=missing, gradient=missing,
+                accepted=false, message=sprint(showerror, err)))
+            return nothing
+        end
+        push!(diagnostics, retry.diagnostic)
+        if retry.value <= best.value + 1e-8 && (retry.ok || retry.value < best.value)
+            best = retry
+        end
+    end
+    if optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
+        retry_method = Optim.BFGS(linesearch=Optim.LineSearches.BackTracking())
+        consider_retry(retry_method, best.theta, :warm)
+        if !best.ok
+            perturbed = initial + 0.2 .* sin.(eachindex(initial))
+            if isfinite(fg!(true, nothing, perturbed))
+                consider_retry(method, perturbed, :perturbed)
+            end
+        end
+    end
+    covariance_end = length(best.theta) - (nb2 ? p : 0)
+    trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))
+    sizes = nb2 ? exp.(best.theta[covariance_end+1:end]) : Float64[]
+    return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
+                                length(y), best.ok, best.gradient, length(diagnostics), diagnostics, sizes)
+end

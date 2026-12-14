@@ -311,6 +311,10 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   "Choosing the number of latent dimensions" section — the chosen `K` is
   an estimate, not ground truth, and downstream intervals are conditional
   on it.
+- Structured latent-rank selection: use `select_lv(Y, sources; ranks, criterion)`
+  to compare named covariance-source ranks and inspect candidate fits and scores.
+  The [rank selection tutorial](docs/src/rank-selection.md) walks through Gaussian
+  and grouped binomial examples.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
   NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
   ordinal, and bridge-only edge rows remain status-gated before promotion
