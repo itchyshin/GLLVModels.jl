@@ -72,6 +72,9 @@ function _va_site_gamma(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMatr
         β::AbstractVector, α::Real; maxiter::Integer = 100, tol::Real = 1e-9,
         obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_gamma_elbo(Float64[], y, Λ, Λ2, β, α; obs = obs)
     negelbo(ψ) = -_va_site_gamma_elbo(ψ, y, Λ, Λ2, β, α; obs = obs)
     g!(G, ψ) = _va_site_gamma_grad!(G, ψ, y, Λ, Λ2, β, α; obs = obs)
     res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(),
