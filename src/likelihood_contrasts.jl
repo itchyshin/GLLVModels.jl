@@ -94,6 +94,8 @@ function gaussian_marginal_loglik_contrasts(y::AbstractMatrix,
     p == tree.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal tree.n_leaves " *
                             "($(tree.n_leaves))"))
+    n > 0 ||
+        throw(ArgumentError("y must have at least one site (size(y, 2) == 0)"))
 
     # Promote AD-aware element type.
     T_el = promote_type(eltype(y), eltype(Λ_B), typeof(σ²), typeof(float(σ²_phy)))
