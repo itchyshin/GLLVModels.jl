@@ -1,4 +1,4 @@
-using GLLVModels, LinearAlgebra, Test
+using DelimitedFiles, GLLVModels, LinearAlgebra, Logging, Test
 
 @testset "Complete structured ordinal information criteria" begin
     G = GLLVModels
@@ -39,6 +39,20 @@ using GLLVModels, LinearAlgebra, Test
             minus[j] -= 2e-5
             @test g[j] ≈ (fg(plus) - fg(minus)) / 4e-5 atol=4e-6
         end
+
+        # Zero codes are private placeholders for missing cells. The same
+        # masked objective supplies gradients for intercepts, SDs and cutpoints.
+        measured = copy(Y)
+        measured[1, 1] = measured[2, 2] = 0
+        masked_fg(t, gradient=nothing) = G._ordinal_rank_fg!(true, gradient, t, measured, levels,
+            reduced, sources, p; family_link.link, lift, kernel_factors=factors)
+        @test masked_fg(θ, g) < fg(θ)
+        for j in eachindex(θ)
+            plus, minus = copy(θ), copy(θ)
+            plus[j] += 2e-5
+            minus[j] -= 2e-5
+            @test g[j] ≈ (masked_fg(plus) - masked_fg(minus)) / 4e-5 atol=4e-6
+        end
     end
     logit = select_lv(Y, sources; options..., family=Ordinal())
     @test only(logit.attempts).fit.link isa LogitLink
@@ -47,7 +61,8 @@ using GLLVModels, LinearAlgebra, Test
     @test_throws r"ordinal.*blocked CV" select_lv(Y, sources; ranks=options.ranks, criterion=:blocked_cv, family=Ordinal())
     missing_y = Matrix{Union{Missing,Int}}(Y)
     missing_y[1, 1] = missing
-    @test_throws r"ordinal.*complete responses" select_lv(missing_y, sources; options..., family=Ordinal())
+    masked = select_lv(missing_y, sources; options..., family=Ordinal())
+    @test only(masked.attempts).nobs == length(Y) - 1
     gap = copy(Y)
     gap[1, gap[1, :] .== 2] .= 1
     @test_throws r"contiguous" select_lv(gap, sources; options..., family=Ordinal())
@@ -151,7 +166,22 @@ end
     @test occursin("at least two groups", candidate.folds[2].message)
     missing_y = Matrix{Union{Missing,Int}}(Y)
     missing_y[1, 1] = missing
-    @test_throws r"ordinal.*complete responses" select_lv(missing_y, sources; options...)
+    masked = select_lv(missing_y, sources; options...)
+    fold = first(only(masked.attempts).folds)
+    @test ismissing(fold.log_score)
+    @test occursin("held category", fold.message)
+    @test (fold.n_train, fold.n_held, fold.groups_train, fold.groups_held) == (8, 7, 2, 2)
+    @test masked.best === nothing && !masked.complete
+
+    mask = trues(size(Y))
+    mask[:, 1:4] .= false
+    masked = select_lv(Y, sources; options..., mask)
+    folds_without_data = only(masked.attempts).folds
+    @test occursin("no observed held responses", folds_without_data[1].message)
+    @test (folds_without_data[1].n_held, folds_without_data[1].groups_held) == (0, 0)
+    @test occursin("at least two groups", folds_without_data[2].message)
+    @test (folds_without_data[2].n_train, folds_without_data[2].groups_train) == (0, 0)
+    @test masked.best === nothing && !masked.complete
 end
 
 @testset "Ordinal held-block score matches independent fixed-point controls" begin
@@ -182,5 +212,69 @@ end
         @test score(changed, 0.55) ≈ changed_ref atol=2e-10
         held_point = G._ordinal_rank_cv_point(Y[:, 5:7], G._structured_training_sources(sources(0.0), 5:7), fit)
         @test score(Y, 0.0) ≈ held_point.value atol=2e-10
+    end
+end
+
+@testset "Structured ordinal fits with unmeasured categories" begin
+    G = GLLVModels
+    assets = joinpath(@__DIR__, "..", "..", "docs", "src", "assets")
+    table, _ = readdlm(joinpath(assets, "structured-rank-ordinal-responses.csv"), ',', Int; header=true)
+    kernel, _ = readdlm(joinpath(assets, "structured-rank-ordinal-kernel.csv"), ',', Float64; header=true)
+    Y = permutedims(table[:, 2:end])
+    groups = table[:, 1]
+    folds = cld.(groups, 6)
+    sources = [SourceCovariance(kernel; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, size(kernel)...); groups, name=:tip, mode=:indep)]
+    mask = trues(size(Y))
+    for fold in unique(folds)
+        i = findfirst(==(fold), folds)
+        mask[1, i] = mask[3, i+1] = false
+    end
+    missing_y = Matrix{Union{Missing,Int}}(Y)
+    missing_y[.!mask] .= missing
+    placeholders = copy(Y)
+    placeholders[.!mask] .= -100
+    training = findall(!=(1), folds)
+    changed = copy(Y)
+    changed[1, 2] = Y[1, 2] == 1 ? 2 : 1
+    ranks = (phy=[0], tip=[0])
+    for link in (LogitLink(), ProbitLink())
+        options = (; family=Ordinal(), link, ranks, site_groups=groups)
+        initial_mask = select_lv(placeholders, sources; options..., criterion=:bic_sites, mask, iterations=0)
+        initial_missing = select_lv(missing_y, sources; options..., criterion=:bic_sites, iterations=0)
+        initial, missing_initial = only(initial_mask.attempts), only(initial_missing.attempts)
+        @test initial_mask.observation_mask == initial_missing.observation_mask == mask
+        @test initial.nobs == 568
+        @test initial.fit.parameters == missing_initial.fit.parameters
+        @test initial.loglik == missing_initial.loglik
+        @test initial.bic ≈ -2initial.loglik + log(568) * initial.npar
+        @test initial.bic_sites ≈ -2initial.loglik + log(24) * initial.npar
+
+        fit_candidate(data, levels, candidate) =
+            G._fit_ordinal_rank_sources(data, levels, candidate, link; g_tol=1e-6, iterations=500, optimizer=nothing)
+        baseline = G._structured_ordinal_cv_point(Y, training, sources, fit_candidate; mask)
+        perturbed = G._structured_ordinal_cv_point(changed, training, sources, fit_candidate; mask)
+        @test baseline.fit.parameters == perturbed.fit.parameters
+        @test baseline.fit.cutpoints == perturbed.fit.cutpoints
+        @test baseline.training_loglik == perturbed.training_loglik
+        @test baseline.held_score != perturbed.held_score
+        @test G.nobs(baseline.fit) == 426
+        @test length.(baseline.fit.cutpoints) == [2, 3, 2]
+
+        selected = select_lv(missing_y, sources; options..., criterion=:blocked_cv, folds)
+        @test selected.observation_mask == mask
+        @test selected.complete && selected.best !== nothing
+        @test selected.refit_message === nothing
+        scores = only(selected.attempts).folds
+        @test all(f -> (f.n_train, f.n_held, f.groups_train, f.groups_held) == (426, 142, 18, 6), scores)
+        @test first(scores).log_score ≈ baseline.held_score atol=1e-8 rtol=0
+        @test all(C -> C ≈ Diagonal(diag(C)), selected.best.fit.trait_covariances)
+        @test G.nobs(selected.best.fit) == 568
+        shortcut = with_logger(NullLogger()) do
+            fit_gllvm(placeholders, sources; options..., criterion=:blocked_cv, folds, mask)
+        end
+        @test shortcut !== nothing
+        @test shortcut.parameters == selected.best.fit.parameters
+        @test G.loglikelihood(shortcut) == G.loglikelihood(selected.best.fit)
     end
 end

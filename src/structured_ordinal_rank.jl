@@ -1,4 +1,4 @@
-# Complete, per-trait cumulative-link source models. The legacy ordinal
+# Per-trait cumulative-link source models. The legacy ordinal
 # fitter has its own clamped scalar probabilities and remains independent.
 struct OrdinalRankSourcesFit{L<:Link} <: StatsAPI.StatisticalModel
     beta::Vector{Float64}
@@ -26,6 +26,7 @@ _ordinal_rank_logccdf(x, link) = _ordinal_rank_logcdf(-x, link)
 const _ORDINAL_RANK_LOG_FLOOR = log(1e-300)
 const _ORDINAL_RANK_SATURATED = (; logmass=_ORDINAL_RANK_LOG_FLOOR, score=0.0, weight=0.0, weight_eta=0.0,
     density_lower=0.0, density_upper=0.0, score_lower=0.0, score_upper=0.0, weight_lower=0.0, weight_upper=0.0)
+const _ORDINAL_RANK_UNMEASURED = merge(_ORDINAL_RANK_SATURATED, (; logmass=0.0))
 
 # The native log-difference ceiling only acts when two log endpoints are
 # indistinguishable at working precision. Its clipped factor is constant.
@@ -105,17 +106,24 @@ end
 function _ordinal_rank_mode_value(Y, loading, beta, cutpoints, link)
     p, n = size(Y)
     all(isfinite, beta) || return nothing
+    # Zero is internal only. Unmeasured cells have unit likelihood and zero
+    # derivatives, while retaining the original source projection geometry.
+    codes = vec(Y)
     lower = Vector{Float64}(undef, length(Y))
     upper = similar(lower)
     for i in 1:n, j in 1:p
         c, cuts = Y[j, i], cutpoints[j]
+        iszero(c) && continue
         cell = (i - 1) * p + j
         lower[cell] = c == 1 ? -Inf : cuts[c-1] - beta[j]
         upper[cell] = c > length(cuts) ? Inf : cuts[c] - beta[j]
     end
     function at_mode(z)
         shift = loading * z
-        terms = _ordinal_rank_cell.(lower .- shift, upper .- shift, Ref(link))
+        terms = map(eachindex(codes)) do cell
+            iszero(codes[cell]) ? _ORDINAL_RANK_UNMEASURED :
+                _ordinal_rank_cell(lower[cell] - shift[cell], upper[cell] - shift[cell], link)
+        end
         joint = sum(t -> t.logmass, terms) - dot(z, z) / 2
         score = getproperty.(terms, :score)
         gradient = loading' * score - z
@@ -173,6 +181,7 @@ function _ordinal_rank_cutpoint_gradient!(gradient, Y, levels, result, sensitivi
     for i in 1:n, j in 1:p
         cell = (i - 1) * p + j
         c = Y[j, i]
+        iszero(c) && continue
         terms = result.terms[cell]
         posterior_half = sensitivities.posterior_diag[cell] / 2
         adjoint = sensitivities.mode_adjoint[cell]
@@ -220,27 +229,32 @@ function _ordinal_rank_fg!(F, gradient, theta, Y, levels, projected, sources, p;
     return F === nothing ? nothing : -result.value
 end
 
-function _ordinal_rank_levels(Y; caller="structured ordinal rank selection")
-    _check_ordinal_levels(Y, nothing; caller)
-    result = map(eachrow(Y)) do row
-        count = length(unique(row))
-        count >= 2 && minimum(row) == 1 && maximum(row) == count ||
-            throw(ArgumentError("$caller requires contiguous levels starting at 1 and at least two levels in every trait"))
-        count
+function _ordinal_rank_levels(Y; mask=nothing, caller="structured ordinal rank selection")
+    _check_ordinal_levels(Y, mask; caller)
+    return map(axes(Y, 1)) do j
+        row = view(Y, j, :)
+        measured = mask === nothing ? row : row[view(mask, j, :)]
+        K = length(unique(measured))
+        K >= 2 && minimum(measured) == 1 && maximum(measured) == K ||
+            throw(ArgumentError("$caller requires contiguous levels starting at 1 and at least two measured levels in trait row $j"))
+        K
     end
-    return result
 end
 
+_ordinal_rank_codes(Y, ::Nothing) = Int.(Y)
+_ordinal_rank_codes(Y, mask) = map((y, observed) -> observed ? Int(y) : 0, Y, mask)
+
 function _ordinal_rank_start(Y, levels, sources, link)
-    p, n = size(Y)
+    p = size(Y, 1)
     beta = zeros(p)
     logspacings = Float64[]
     for j in 1:p
         counts = zeros(Int, levels[j])
         for c in view(Y, j, :)
+            iszero(c) && continue
             counts[c] += 1
         end
-        cdf_points = cumsum(counts)[1:end-1] ./ n
+        cdf_points = cumsum(counts)[1:end-1] ./ sum(counts)
         quantiles = _ord_quantile.(cdf_points, Ref(link))
         beta[j] = -first(quantiles)
         append!(logspacings, log.(diff(quantiles)))
@@ -262,13 +276,31 @@ function _fit_ordinal_rank_sources(Y, levels, sources, link; g_tol, iterations, 
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
     projected = [s.projection * s.covariance * s.projection' for s in sources]
-    for (source, kernel) in zip(sources, projected)
-        diagonal = Matrix{Float64}(I, n, n) .* (tr(kernel) / n)
-        isapprox(kernel, diagonal; rtol=1e-10, atol=0) &&
-            throw(ArgumentError("ordinal covariance source $(source.name) projects to independent observation-level variance; use a correlated or replicated source"))
+    observed = Y .!= 0
+    complete = all(observed)
+    function independent_variance(kernel)
+        diagonal = Matrix{Float64}(I, size(kernel)...) .* (tr(kernel) / size(kernel, 1))
+        return isapprox(kernel, diagonal; rtol=1e-10, atol=0)
     end
-    rank(hcat(vec.(projected)...)) == length(sources) ||
-        throw(ArgumentError("projected covariance sources must be linearly independent"))
+    for (source, kernel) in zip(sources, projected)
+        independent = if complete
+            independent_variance(kernel)
+        else
+            by_trait = map(eachrow(observed)) do measured
+                independent_variance(kernel[measured, measured])
+            end
+            source.common ? all(by_trait) : any(by_trait)
+        end
+        independent && throw(ArgumentError("ordinal covariance source $(source.name) projects to independent observation-level variance; use a correlated or replicated source"))
+    end
+    if complete
+        rank(hcat(vec.(projected)...)) == length(sources) ||
+            throw(ArgumentError("projected covariance sources must be linearly independent"))
+    else
+        cells = findall(observed)
+        _check_masked_canonical_source_diagonals(projected, sources,
+            (; units=getindex.(cells, 2), traits=getindex.(cells, 1)), p, "structured ordinal")
+    end
     projected, lift = _rank_source_span(sources, projected, p)
     kernel_factors = _rank_kernel_factors(sources, lift, p)
     fg!(F, g, theta) = _ordinal_rank_fg!(F, g, theta, Y, levels, projected, sources, p;
@@ -315,7 +347,7 @@ function _fit_ordinal_rank_sources(Y, levels, sources, link; g_tol, iterations, 
     covariances = _source_trait_covariances(sources, p, view(best.theta, p+1:covariance_end))
     cuts = _ordinal_rank_cutpoints(view(best.theta, covariance_end+1:length(best.theta)), levels)
     return OrdinalRankSourcesFit(best.theta[1:p], covariances, cuts, link, best.theta, -best.value,
-                                 length(Y), best.ok, best.gradient, diagnostics)
+                                 count(observed), best.ok, best.gradient, diagnostics)
 end
 
 
@@ -332,26 +364,70 @@ function _ordinal_rank_cv_point(Y, sources, fit)
     return point
 end
 
-function _structured_ordinal_cv_score(Y, training, sources, fit_candidate)
+function _structured_ordinal_cv_point(Y, training, sources, fit_candidate; mask=nothing)
     training_data = Y[:, training]
-    levels = _ordinal_rank_levels(training_data; caller="structured ordinal training fold")
+    train_mask = mask === nothing ? nothing : mask[:, training]
+    levels = _ordinal_rank_levels(training_data; mask=train_mask, caller="structured ordinal training fold")
     held = setdiff(axes(Y, 2), training)
+    mask !== nothing && !any(view(mask, :, held)) &&
+        error("ordinal fold has no observed held responses")
     for (j, K) in enumerate(levels)
-        all(c -> c isa Real && isfinite(c) && isinteger(c) && 1 <= c <= K, view(Y, j, held)) ||
-            throw(ArgumentError("ordinal held category outside the training map 1:$K for trait $j"))
+        for i in held
+            (mask === nothing || mask[j, i]) || continue
+            c = Y[j, i]
+            c isa Real && isfinite(c) && isinteger(c) && 1 <= c <= K ||
+                throw(ArgumentError("ordinal held category outside the training map 1:$K for trait $j"))
+        end
     end
     training_sources = _structured_training_sources(sources, training)
-    codes = Int.(training_data)
+    codes = _ordinal_rank_codes(training_data, train_mask)
     fit = fit_candidate(codes, levels, training_sources)
     fit.converged || error("ordinal training fit did not converge: gradient $(fit.gradient_norm)")
-    nobs(fit) == length(codes) || error("ordinal training fit returned the wrong observation count")
+    nobs(fit) == count(!iszero, codes) || error("ordinal training fit returned the wrong observation count")
     length.(fit.cutpoints) == levels .- 1 || error("ordinal training cutpoints do not match the training category map")
     train = _ordinal_rank_cv_point(codes, training_sources, fit)
     isapprox(train.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
         error("ordinal training fit and joint predictive model have different likelihoods")
-    joint = _ordinal_rank_cv_point(Int.(Y), sources, fit)
+    joint = _ordinal_rank_cv_point(_ordinal_rank_codes(Y, mask), sources, fit)
     score = joint.value - train.value
     isfinite(score) && score <= 0 ||
         error("ordinal held log probability must be finite and nonpositive; got $score")
-    return score
+    return (; fit, training_loglik=train.value, joint_loglik=joint.value, held_score=score)
+end
+
+_structured_ordinal_cv_score(Y, training, sources, fit_candidate; mask=nothing) =
+    _structured_ordinal_cv_point(Y, training, sources, fit_candidate; mask).held_score
+
+function _select_ordinal_ranks(Y, mask, sources, link; ranks, criterion, folds, site_groups, sites,
+                              tie_atol, g_tol, iterations, optimizer)
+    p, n = size(Y)
+    fit_candidate(data, levels, candidate) =
+        _fit_ordinal_rank_sources(data, levels, candidate, link; g_tol, iterations, optimizer)
+    refit(candidate) = fit_candidate(_ordinal_rank_codes(Y, mask), _ordinal_rank_levels(Y; mask), candidate)
+    result = if criterion === :blocked_cv
+        observed_units = mask === nothing ? trues(n) : vec(any(mask; dims=1))
+        function counts(training)
+            held = setdiff(axes(Y, 2), training)
+            n_train = count(view(mask, :, training))
+            n_held = count(view(mask, :, held))
+            groups_train = length(unique(site_groups[training[observed_units[training]]]))
+            groups_held = length(unique(site_groups[held[observed_units[held]]]))
+            return (; n_train, n_held, groups_train, groups_held)
+        end
+        function evaluate(candidate, training)
+            length(unique(site_groups[training[observed_units[training]]])) >= 2 ||
+                error("each ordinal training fold requires at least two groups with measured responses")
+            return _structured_ordinal_cv_score(Y, training, candidate, fit_candidate; mask)
+        end
+        _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
+            groups=site_groups, fold_counts=mask === nothing ? Returns((;)) : counts)
+    else
+        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        levels = _ordinal_rank_levels(Y; mask)
+        codes = _ordinal_rank_codes(Y, mask)
+        fit_all(candidate) = fit_candidate(codes, levels, candidate)
+        _select_structured_ranks(fit_all, sources, ranks;
+            ntraits=p, cells=mask === nothing ? length(Y) : count(mask), sites, criterion, tie_atol)
+    end
+    return mask === nothing ? result : merge(result, (; observation_mask=copy(mask)))
 end

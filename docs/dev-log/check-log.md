@@ -22802,3 +22802,6 @@ two-link, 66 masked logit and 28 Bernoulli assertions. The extracted
 grouped cloglog tutorial ran all four BIC fits and 16 held folds on
 the paired mask. The reader source check passed for 24 files.
 [After-task record](after-task/2026-12-15-masked-binomial-links-rank.md).
+
+2026-12-15: G22b measured ordinal structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 255 focused assertions. The exact logit tutorial ran four BIC fits on 568 measured cells and 16 held folds on 426 training and 142 held cells per fold. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-ordinal-rank.md).

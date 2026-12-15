@@ -762,51 +762,64 @@ Intervals from the selected fit are conditional on those ranks.
 
 ## Compare ranks for ordinal responses
 
-Use the same two-source structure with repeated measurements within
-each group. Each row of `Y_ordinal` contains consecutive integer
-codes starting at one for a trait. Each column corresponds to one
-entry in `groups`, which indexes the rows of the phylogenetic
-kernel `K_ordinal`. All categories must appear and all cells must
-be observed. Traits can have different numbers of categories.
+Compare the contribution of a phylogenetic covariance source and a
+group-specific covariance source to three simulated ordinal traits.
+Save the [response table](assets/structured-rank-ordinal-responses.csv)
+and [phylogenetic kernel](assets/structured-rank-ordinal-kernel.csv)
+in your working directory. Each trait uses consecutive integer codes
+starting at one. Traits can have different numbers of categories.
 
 ```julia
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+ordinal_table, _ = readdlm("structured-rank-ordinal-responses.csv", ',', Int; header=true)
+K_ordinal, _ = readdlm("structured-rank-ordinal-kernel.csv", ',', Float64; header=true)
+Y_ordinal = permutedims(ordinal_table[:, 2:end])
+groups = ordinal_table[:, 1]
+ordinal_folds = cld.(groups, 6)
 ordinal_sources = [SourceCovariance(K_ordinal; groups, name=:phy, mode=:indep),
                    SourceCovariance(Matrix{Float64}(I, size(K_ordinal)...);
                                     groups, name=:tip, mode=:indep)]
-ordinal_grid = select_lv(Y_ordinal, ordinal_sources; ranks=(phy=0:1, tip=0:1),
-                         family=GLLVModels.Ordinal(), link=ProbitLink(),
-                         criterion=:bic, site_groups=groups)
-[(a.ranks, a.status, a.message, a.npar, a.bic) for a in ordinal_grid.attempts]
-[a.ranks for a in ordinal_grid.ties]
+
+ordinal_mask = trues(size(Y_ordinal))
+for fold in unique(ordinal_folds)
+    i = findfirst(==(fold), ordinal_folds)
+    ordinal_mask[1, i] = false
+    ordinal_mask[3, i + 1] = false
+end
+ordinal_options = (; ranks=(phy=0:1, tip=0:1), family=GLLVModels.Ordinal(),
+                    link=LogitLink(), site_groups=groups, mask=ordinal_mask)
+ordinal_grid = select_lv(Y_ordinal, ordinal_sources; ordinal_options..., criterion=:bic)
+[(a.ranks, a.status, a.nobs, a.bic, a.message) for a in ordinal_grid.attempts]
 ordinal_grid.best === nothing ? nothing : ordinal_grid.best.ranks
 ```
 
-Use `LogitLink()` for cumulative logit. Keep the link fixed
-across candidates. Each trait has a fitted intercept and its first
-finite cutpoint fixed at zero. Rank zero retains trait-specific
-variances. Repeated measurements help estimate these variances,
-and the two group kernels must allow the sources to be separated.
+The mask omits two cells per fold, leaving 568 measured cells for BIC.
+You can also enter `missing` in those cells and omit the `mask` argument.
+To use cumulative probit, set `link=ProbitLink()` for every candidate.
+Each trait has a fitted intercept and its first finite cutpoint fixed at
+zero. Rank zero retains trait-specific variances. Measurements repeated
+within groups help estimate these variances, and the two group kernels
+must allow the sources to be separated.
 
 For predictive selection, give all measurements from each group
-the same fold label. `ordinal_folds` has one entry per column of
-`Y_ordinal`. Each training fit estimates its own thresholds and
-covariances. A category outside the training map leaves that fold
-without a score.
+the same fold label. Each training fit estimates its own cutpoints and
+covariances from the measured training responses. A measured held category
+outside the training map leaves that fold without a score.
 
 ```julia
-ordinal_cv = select_lv(Y_ordinal, ordinal_sources; ranks=(phy=0:1, tip=0:1),
-                       family=GLLVModels.Ordinal(), link=ProbitLink(),
-                       criterion=:blocked_cv, folds=ordinal_folds, site_groups=groups)
+ordinal_cv = select_lv(Y_ordinal, ordinal_sources; ordinal_options...,
+                       criterion=:blocked_cv, folds=ordinal_folds)
 [(a.ranks, a.status, a.blocked_cv) for a in ordinal_cv.attempts]
-[(a.ranks, f.fold, f.message) for a in ordinal_cv.attempts for f in a.folds
- if ismissing(f.log_score)]
+[(a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for a in ordinal_cv.attempts for f in a.folds]
 ordinal_cv.best === nothing ? nothing : ordinal_cv.best.ranks
 ```
 
-The fold score approximates the joint log probability of all
-held categories using the training fit. An incomplete fold table
-withholds the selected ranks. Intervals from the selected fit
-are conditional on those ranks.
+Each fold has 426 measured training cells and 142 measured held cells.
+The score approximates the joint log probability of the measured held
+categories at the training estimates. An incomplete score table leaves the
+selection without a winner.
 
 ## Compare right-censored Poisson ranks with missing counts
 

@@ -590,17 +590,19 @@ measured cells make the fit ineligible.
 
 `Ordinal()` uses an ordinal logit link by default or probit with
 `link=ProbitLink()`. `OrdinalLogit()` uses the logit link. The structured
-ordinal model supports information criteria for complete, contiguous
-integer codes `1:K` with at least two levels in each trait. It fits a
+ordinal model supports information criteria and blocked CV for contiguous
+measured integer codes `1:K` with at least two levels in each trait.
+Use a Boolean `mask` or `missing` entries for unmeasured cells. It fits a
 trait intercept, fixes the first cutpoint at zero, and estimates `K - 2`
 positive successive spacings per trait. It uses the fixed link scale and
 observed conditional curvature. The fitted thresholds are in `cutpoints`.
 Correlated or replicated projections are required for each covariance
 source. Ordinal `:blocked_cv` requires `site_groups` and whole-group folds.
-Each fold learns the category map from the training groups. An unrecognized
-held category makes the fold ineligible. The score subtracts the training
-Laplace log likelihood from the combined Laplace log likelihood at the
-training fit. Both use the same fitted cutpoints and covariance parameters.
+Each fold needs at least two measured training groups and learns the category
+map from the measured training responses. A measured held category outside
+that map makes the fold ineligible. The score subtracts the measured training
+Laplace log likelihood from the combined measured Laplace log likelihood at
+the training fit. Both use the same fitted cutpoints and covariance parameters.
 
 Use `DeltaLogNormal()` or `DeltaGamma()` for delta responses with
 `predictor=:shared` (the default for structured Delta). Both parts share a trait
@@ -731,7 +733,6 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if ordinal
-        masked && throw(ArgumentError("structured ordinal rank selection requires complete responses"))
         X === nothing && coefficient_names === nothing ||
             throw(ArgumentError("structured ordinal rank selection uses a separate intercept per trait"))
         N === nothing && sigma_eps_fixed === nothing ||
@@ -740,25 +741,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         ordinal_link isa Union{LogitLink,ProbitLink} ||
             throw(ArgumentError("structured ordinal rank selection supports LogitLink or ProbitLink"))
         family isa OrdinalLogit && _check_ordinal_logit_link((; link=ordinal_link))
-        if criterion === :blocked_cv
-            fit_ordinal_training(data, levels, candidate) = _fit_ordinal_rank_sources(data, levels, candidate, ordinal_link;
-                                                                                    g_tol, iterations, optimizer)
-            function evaluate_ordinal(candidate, training)
-                length(unique(site_groups[training])) >= 2 ||
-                    error("each ordinal training fold requires at least two groups")
-                return _structured_ordinal_cv_score(Y, training, candidate, fit_ordinal_training)
-            end
-            refit_ordinal(candidate) = fit_ordinal_training(Int.(Y), _ordinal_rank_levels(Y), candidate)
-            return _structured_blocked_grid(evaluate_ordinal, refit_ordinal, sources, ranks, folds, p, n, tie_atol;
-                                            groups=site_groups)
-        end
-        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
-        levels = _ordinal_rank_levels(Y)
-        codes = Int.(Y)
-        fit_ordinal(candidate) = _fit_ordinal_rank_sources(codes, levels, candidate, ordinal_link;
-                                                           g_tol, iterations, optimizer)
-        return _select_structured_ranks(fit_ordinal, sources, ranks;
-                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol)
+        ordinal_mask = masked ? resolved_mask : nothing
+        return _select_ordinal_ranks(Y, ordinal_mask, sources, ordinal_link;
+            ranks, criterion, folds, site_groups, sites, tie_atol, g_tol, iterations, optimizer)
     end
     if masked && !zero_inflated
         if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed || binomial
