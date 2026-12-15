@@ -187,7 +187,7 @@ function _aghq_select_run(runs)
 end
 
 # Laplace-retention policy for the selected usable run of an AGHQ fitter. Every AGHQ
-# fitter calls _aghq_unmoved_unconverged; only the ordinal fitter also calls
+# fitter calls _aghq_unmoved_unconverged; the ordinal, NB2 and Poisson fitters also call
 # _aghq_failure_stop. A fitter that retains Laplace records actual=:laplace with the
 # selected run's own stop_reason, so the record differs from the no-usable-run fallback
 # (integration.result.usable is true) and from an AGHQ estimate (actual is :laplace).
@@ -205,8 +205,9 @@ end
 # AGHQ fit, and the returned Laplace fit keeps its own convergence flag.
 _aghq_unmoved_unconverged(run)=run.parameter_shift==0 && !run.converged
 
-# Rule 2, ordinal only (evidence: separated trait 3 of the test_convergence_sweep seed-4
-# fixture under OpenBLAS Haswell/Zen kernels; no sibling case has been examined). A run
+# Rule 2, ordinal, NB2 and Poisson only (evidence: separated trait 3 of the test_convergence_sweep
+# seed-4 fixture under OpenBLAS Haswell/Zen kernels; an NB2 case with r = 0.005 and a Poisson case
+# with log-exposure offset 15; the binomial, Gaussian, Tweedie and Delta-Gamma fitters are unexamined). A run
 # that moved but ended on a failure stop, :adaptation_failed or :optimizer_failed, before
 # converging has no stationarity certificate. The caller retains Laplace only when Laplace
 # converged, because here a moved AGHQ point exists and is discarded only for a certified
