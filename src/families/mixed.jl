@@ -649,6 +649,11 @@ function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVe
 
     _check_mixed_offset_admission(offset, families)
     _check_mixed_response_support(families, Y, N; caller = "fit_mixed_gllvm")
+    # A trait whose cells are all `missing` has no data for its intercept, loading or
+    # dispersion: the NA-aware objective drops every one of its cells, so the fit kept them at
+    # their start values, reported convergence and counted them in `dof`. Same rule and
+    # message as the Laplace and VA fitters (`_check_every_trait_observed`, #1134).
+    any(ismissing, Y) && _check_every_trait_observed(observed_mask(Y), Y)
 
     # Family-aware PPCA warm start: per-trait link-scale pseudodata, one SVD.
     Zemp = Matrix{Float64}(undef, p, n)
