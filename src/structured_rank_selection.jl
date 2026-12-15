@@ -477,8 +477,11 @@ likelihood at the training fit, using the supplied trial counts in both.
 For complete zero-inflated Poisson data, use `family=zi_poisson()` with
 AIC or BIC. Each trait has a count intercept, a structural-zero logit, and
 both zero and positive observed counts. Covariance sources apply to the
-count predictor. The fit records `zi` and `logit_zi` by trait. Blocked CV
-is unavailable for this family.
+count predictor. The fit records `zi` and `logit_zi` by trait.
+For `:blocked_cv`, supply `site_groups` and whole-group folds. Each training
+trait needs zero and positive counts. The held-group score subtracts the
+training Laplace log likelihood from the joint Laplace log likelihood at the
+training fit, using the same count and structural-zero intercepts in both.
 
 For complete mixed Gaussian and Poisson responses, give `family` as a vector
 of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
@@ -521,8 +524,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     !(ordinal || binomial || zip_family) && link !== nothing &&
         throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated Poisson rank selection"))
     zip_family && link !== nothing && _zi_check_link(family, link)
-    zip_family && criterion === :blocked_cv &&
-        throw(ArgumentError("structured zero-inflated Poisson blocked CV is unavailable; use :aic, :bic or :bic_sites"))
+    zip_family && criterion === :blocked_cv && site_groups === nothing &&
+        throw(ArgumentError("structured zero-inflated Poisson blocked CV requires site_groups for the measurement columns"))
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
         throw(ArgumentError("structured binomial rank selection supports LogitLink, ProbitLink or CLogLogLink"))
     binomial_link = binomial && link isa _NoncanonicalBinomialRankLink ? link : nothing
@@ -554,7 +557,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
     end
     if site_groups !== nothing
-        criterion === :blocked_cv && !(lognormal || poisson || grouped_poisson || dispersed_cv || binomial || ordinal) &&
+        criterion === :blocked_cv && !(lognormal || poisson || grouped_poisson || dispersed_cv || binomial || ordinal || zip_family) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
@@ -628,10 +631,20 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured zero-inflated Poisson rank selection uses count and structural-zero intercepts per trait"))
         N === nothing && sigma_eps_fixed === nothing ||
             throw(ArgumentError("structured zero-inflated Poisson responses use no trial counts or Gaussian residual scale"))
-        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         _zip_rank_validate(Y)
-        fit_zip(candidate) = _fit_zip_rank_sources(Y, candidate; g_tol, iterations, optimizer)
-        return _select_structured_ranks(fit_zip, sources, ranks;
+        fit_zip(data, candidate) = _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer)
+        refit_zip(candidate) = fit_zip(Y, candidate)
+        if criterion === :blocked_cv
+            function evaluate_zip(candidate, training)
+                length(unique(site_groups[training])) >= 2 ||
+                    error("each ZIP training fold requires at least two groups")
+                return _structured_zip_cv_score(Y, training, candidate, fit_zip)
+            end
+            return _structured_blocked_grid(evaluate_zip, refit_zip, sources, ranks, folds, p, n, tie_atol;
+                                            groups=site_groups, check_refit=_zip_rank_diagnostic)
+        end
+        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        return _select_structured_ranks(refit_zip, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol,
                                        check_fit=_zip_rank_diagnostic)
     end

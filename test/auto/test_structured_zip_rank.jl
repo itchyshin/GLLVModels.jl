@@ -1,4 +1,4 @@
-using ForwardDiff, GLLVModels, LinearAlgebra, Test
+using ForwardDiff, GLLVModels, LinearAlgebra, Logging, Test
 
 @testset "Structured zero-inflated Poisson observed cell derivatives" begin
     G = GLLVModels
@@ -127,12 +127,122 @@ end
     @test row.fit.minimum >= 0.1
     @test row.fit.optimizer_attempts == 1
     @test !only(row.fit.optimizer_diagnostics).accepted
-    @test_throws r"blocked CV is unavailable" select_lv(Y, sources; family=opts.family, ranks, criterion=:blocked_cv)
-    @test_throws r"blocked CV is unavailable" fit_gllvm(Y, sources; family=opts.family, ranks, criterion=:blocked_cv)
+    @test_throws r"blocked CV requires site_groups" select_lv(Y, sources; family=opts.family, ranks, criterion=:blocked_cv)
+    @test_throws r"blocked CV requires site_groups" fit_gllvm(Y, sources; family=opts.family, ranks, criterion=:blocked_cv)
     @test_throws r"complete responses" select_lv(Y, sources; opts..., mask=Y .> 0)
     @test_throws r"zero and positive counts" select_lv(Y .+ 1, sources; opts...)
     @test_throws r"zero and positive counts" select_lv(zeros(Int, size(Y)), sources; opts...)
     @test_throws ArgumentError select_lv(Y .+ 0.15, sources; opts...)
     @test_throws r"no trial counts" select_lv(Y, sources; opts..., N=ones(Int, size(Y)))
     @test_throws r"intercepts per trait" select_lv(Y, sources; opts..., X=ones(length(Y), 1))
+end
+
+@testset "Structured ZIP blocked scores match the four fixed held controls" begin
+    G = GLLVModels
+    train_y = [0 1 3 0 4]
+    training = collect(1:5)
+    groups = [ones(Int, 5); fill(2, 4)]
+    beta = log(2.8)
+    zero_logit = log(0.29 / 0.71)
+    theta = [beta, 0.0, zero_logit]
+    train_ll = -8.78032973002786
+    sd = sqrt.([0.24, 0.31])
+    fixtures = ((0.0, [0 2 3 0], -6.09851270979278),
+                (0.42, [0 2 3 0], -6.03764433106651),
+                (0.42, [0 5 3 0], -7.17179567642766),
+                (0.42, [4 2 3 0], -7.50915329367648))
+    for (rho, held, expected) in fixtures
+        K = (sd * sd') .* [1.0 rho; rho 1.0]
+        sources = [SourceCovariance(K; groups, name=:phy, mode=:indep)]
+        function fixed(data, train_sources)
+            @test data == train_y
+            @test only(train_sources).projection == only(sources).projection[training, :]
+            point = G._zip_rank_cv_point(data, train_sources, theta)
+            @test point.value ≈ train_ll atol=1e-9
+            return G.ZIPRankSourcesFit([beta], [zero_logit], [0.29], [ones(1, 1)], theta,
+                train_ll, length(data), true, 0.0, point.mode_gradient, point.minimum, 0, NamedTuple[])
+        end
+        Y = hcat(train_y, held)
+        @test G._structured_zip_cv_score(Y, training, sources, fixed) ≈ expected atol=1e-8 rtol=0
+    end
+end
+
+@testset "Structured ZIP rejects a positive held score above the precision floor" begin
+    G = GLLVModels
+    # This held group's isolated Laplace log mass is +0.382. The
+    # independent training group keeps the full joint log mass negative.
+    sources = [SourceCovariance(Diagonal([0.24, 3.3258555333285]); groups=[1, 1, 2],
+                                name=:phy, mode=:indep)]
+    Y = [0 4 0]
+    theta = [1.5692632923285, 0.0, 0.0]
+    function fixed(data, train_sources)
+        point = G._zip_rank_cv_point(data, train_sources, theta)
+        return G.ZIPRankSourcesFit(theta[1:1], theta[3:3], [0.5], [ones(1, 1)], theta,
+            point.value, length(data), true, 0.0, point.mode_gradient, point.minimum, 0, NamedTuple[])
+    end
+    joint = G._zip_rank_cv_point(Y, sources, theta)
+    @test joint.message === nothing && joint.value < 0
+    @test joint.minimum ≈ 0.12 atol=1e-8
+    @test_throws r"held log probability must be finite and nonpositive" G._structured_zip_cv_score(Y, [1, 2], sources, fixed)
+end
+
+@testset "Structured ZIP blocked CV fits training counts only" begin
+    G = GLLVModels
+    group_counts = [0 0 2 4 2 3; 0 1 4 5 7 6; 0 0 1 2 2 3; 0 3 4 6 4 6;
+                    0 1 2 3 3 4; 0 0 3 5 5 5; 0 2 3 4 4 4; 0 1 2 2 3 4]
+    Y = reshape(vec(permutedims(group_counts)), 1, :)
+    groups = repeat(1:8; inner=6)
+    folds = repeat(1:4; inner=12)
+    training = findall(!=(2), folds)
+    changed = copy(Y)
+    changed[findfirst(==(2), folds)] = 5
+    sources = [SourceCovariance([0.62^abs(i-j) for i in 1:8, j in 1:8]; groups, name=:phy, mode=:indep)]
+    fitted = G.ZIPRankSourcesFit[]
+    function train(data, candidates)
+        @test data == Y[:, training]
+        fit = G._fit_zip_rank_sources(data, candidates; g_tol=1e-6, iterations=500, optimizer=nothing)
+        push!(fitted, fit)
+        return fit
+    end
+    base = G._structured_zip_cv_score(Y, training, sources, train)
+    perturb = G._structured_zip_cv_score(changed, training, sources, train)
+    @test isfinite(base) && isfinite(perturb) && max(base, perturb) <= 0
+    @test abs(base - perturb) > 1e-6
+    @test fitted[1].parameters == fitted[2].parameters
+    @test fitted[1].logit_zi == fitted[2].logit_zi
+    @test fitted[1].loglik == fitted[2].loglik
+    @test fitted[1].trait_covariances == fitted[2].trait_covariances
+
+    options = (; family=zi_poisson(), ranks=(phy=[0],), criterion=:blocked_cv, site_groups=groups, folds)
+    selected = select_lv(Y, sources; options...)
+    @test selected.complete && selected.best.fit.converged
+    @test selected.best.folds[2].log_score == base
+    @test selected.best.blocked_cv ≈ -sum(f -> f.log_score, selected.best.folds)
+    shortcut = with_logger(NullLogger()) do
+        fit_gllvm(Y, sources; options...)
+    end
+    @test shortcut.parameters == selected.best.fit.parameters
+    @test shortcut.loglik == selected.best.fit.loglik
+end
+
+@testset "Structured ZIP declines a required training fold without both count outcomes" begin
+    source = SourceCovariance([0.5^abs(i-j) for i in 1:4, j in 1:4];
+                              groups=repeat(1:4; inner=2), name=:phy, mode=:indep)
+    site_groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    no_training_zero = [0 0 0 0 1 2 3 1; 0 1 0 2 0 1 0 2]
+    no_training_positive = [1 2 3 1 0 0 0 0; 0 1 0 2 0 1 0 2]
+    options = (; family=zi_poisson(), ranks=(phy=[0],), criterion=:blocked_cv, site_groups, folds, iterations=0)
+    for Y in (no_training_zero, no_training_positive)
+        result = select_lv(Y, [source]; options...)
+        row = only(result.attempts)
+        @test !result.complete && result.best === nothing && row.status === :incomplete
+        @test ismissing(row.blocked_cv)
+        @test ismissing(row.folds[1].log_score) && occursin("zero and positive counts", row.folds[1].message)
+        @test with_logger(NullLogger()) do
+            fit_gllvm(Y, [source]; options...) === nothing
+        end
+    end
+    @test_throws r"more than one fold" select_lv(no_training_zero, [source];
+        options..., folds=[1, 2, 1, 1, 2, 2, 2, 2])
 end
