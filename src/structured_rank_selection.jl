@@ -190,13 +190,20 @@ function _truncnb2_rank_diagnostic(fit, Y, sources, X)
     return _truncnb2_precision_diagnostic(_truncnb2_rank_point(Y, design, sources, fit))
 end
 
-function _student_rank_diagnostic(fit, response_spread)
+function _student_rank_diagnostic(fit, response_spread, family::StudentTFamily)
     scales = fit.scales
     length(scales) == length(response_spread) && all(s -> isfinite(s) && s > 0, scales) ||
         return "Student-t fit did not return a finite positive scale for every trait"
     bad = findall(scales .<= sqrt(eps(Float64)) .* response_spread)
     isempty(bad) || return "Student-t scale is numerically near zero relative to the response spread for trait rows " *
                            join(bad, ", ")
+    if family.ν === nothing
+        length(fit.dfs) == length(scales) && all(df -> isfinite(df) && df > 1, fit.dfs) ||
+            return "Student-t fit did not return finite estimated degrees of freedom greater than one for every trait"
+        boundary = _student_rank_large_dfs(fit.dfs)
+        isempty(boundary) || return "estimated Student-t degrees of freedom reached the Gaussian limit diagnostic (df >= 1000) for trait rows " *
+                                    join(boundary, ", ")
+    end
     return nothing
 end
 
@@ -414,7 +421,12 @@ and are available as `nb1_dispersion`. Scores with a dispersion at or below
 It estimates a separate precision for each trait from the supplied
 positive initial value `φ`. Scores with a precision of 10000 or higher
 are ineligible under the binomial-limit diagnostic. Conditional-mode
-scores use the observed joint curvature. `Lognormal()`
+scores use the observed joint curvature. `StudentTFamily(ν, σ)` uses identity
+means and fixed finite `ν > 1`. `StudentTFamily()` estimates a separate `ν`
+for each trait on the `log(ν - 1)` scale and leaves an estimated `ν >= 1000`
+ineligible under the Gaussian-limit diagnostic. Both modes estimate separate
+scales and expose the fitted `scales` and `dfs`. Student-t information
+criteria use the signed observed conditional curvature. `Lognormal()`
 fits strictly positive responses on the log scale with a common residual SD.
 Its likelihood, AIC, and BIC include the change-of-variables term for the
 original response scale. The candidate fit exposes the underlying fit as
@@ -478,7 +490,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     betabinomial = family isa BetaBinom
     dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || mixed
     criterion === :blocked_cv && family isa StudentTFamily &&
-        throw(ArgumentError("fixed-df Student-t structured rank selection currently supports information criteria; blocked CV has not been verified"))
+        throw(ArgumentError("Student-t structured rank selection currently supports information criteria; blocked CV has not been verified"))
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
         label = binomial ? "binomial" : grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
@@ -612,7 +624,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             (fit, _) -> _betabinomial_rank_diagnostic(fit, p)
         elseif family isa StudentTFamily
             spread = vec(std(Float64.(Y); dims=2))
-            (fit, _) -> _student_rank_diagnostic(fit, spread)
+            (fit, _) -> _student_rank_diagnostic(fit, spread, family)
         elseif bernoulli
             (fit, candidate) -> _bernoulli_rank_diagnostic(fit, Y, candidate, X)
         else
@@ -622,7 +634,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, fixed-df Student-t or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))

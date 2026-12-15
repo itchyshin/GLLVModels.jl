@@ -17,7 +17,15 @@ struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     nb1_dispersion::Vector{Float64}
     gaussian_sd::Union{Nothing,Float64}
     scales::Vector{Float64}
+    dfs::Vector{Float64}
 end
+
+LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                      gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion,
+                      gaussian_sd, scales) =
+    LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                          gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion,
+                          gaussian_sd, scales, Float64[])
 
 LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
                       gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion,
@@ -55,6 +63,11 @@ const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomi
 _rank_dispersion_count(family, p) = 0
 _rank_dispersion_count(::_DispersedRankFamily, p) = p
 _rank_dispersion_count(::_MixedRankResponse, p) = 1
+_rank_dispersion_count(family::StudentTFamily, p) = family.ν === nothing ? 2p : p
+
+const _STUDENT_RANK_DF_LIMIT = 1000.0
+_student_rank_dfs(log_df_minus_one) = 1 .+ exp.(log_df_minus_one)
+_student_rank_large_dfs(dfs) = findall(>=(_STUDENT_RANK_DF_LIMIT), dfs)
 
 _rank_initial_dispersion(family::Union{NegativeBinomial,TruncatedNegBin2}) = family.r
 _rank_initial_dispersion(::NB1) = 1.0
@@ -270,22 +283,33 @@ function _dispersed_rank_mode_value(family::StudentTFamily, y, trials, design, c
     return _student_rank_loading_value(family, y, trials, loading, y - design * beta, log_scales)
 end
 
-function _student_rank_loading_value(family, y, trials, loading, centered, log_scales)
+function _student_rank_loading_value(family, y, trials, loading, centered, dispersion)
     all(isfinite, centered) || return nothing
-    scales = repeat(exp.(log_scales); outer=length(y) ÷ length(log_scales))
-    ν = Float64(family.ν)
+    estimated_df = family.ν === nothing
+    p = estimated_df ? length(dispersion) ÷ 2 : length(dispersion)
+    n = length(y) ÷ p
+    scales = repeat(exp.(view(dispersion, 1:p)); outer=n)
+    df_offsets = estimated_df ? exp.(view(dispersion, p+1:length(dispersion))) : nothing
+    ν = if estimated_df
+        trait_df = 1 .+ df_offsets
+        all(df -> isfinite(df) && df > 1, trait_df) || return nothing
+        repeat(trait_df; outer=n)
+    else
+        Float64(family.ν)
+    end
     a = ν .* scales.^2
     all(x -> isfinite(x) && x > 0, a) || return nothing
     families = StudentTFamily.(ν, scales)
-    fisher = (ν + 1) ./ ((ν + 3) .* scales.^2)
+    ν_plus_one = ν .+ 1
+    fisher = ν_plus_one ./ ((ν .+ 3) .* scales.^2)
     fisher_factor = cholesky(Symmetric(I + loading' * (fisher .* loading)); check=false)
     isposdef(fisher_factor) || return nothing
 
     function point(mode)
         residual = centered - loading * mode
         denominator = a + residual.^2
-        score = (ν + 1) .* residual ./ denominator
-        weight = (ν + 1) .* (a .- residual.^2) ./ denominator.^2
+        score = ν_plus_one .* residual ./ denominator
+        weight = ν_plus_one .* (a .- residual.^2) ./ denominator.^2
         gradient = loading' * score - mode
         joint = sum(_glm_logpdf.(families, 0.0, trials, residual)) - dot(mode, mode) / 2
         return (; residual, denominator, score, weight, gradient, joint)
@@ -312,7 +336,8 @@ function _student_rank_loading_value(family, y, trials, loading, centered, log_s
             logdet_change <= 1e-7 || return nothing
             value = at.joint - logdet(curvature) / 2
             return (; value, at.score, at.weight, loading, weighted_loading, curvature, precision,
-                     at.residual, at.denominator, a, ν, mode_gradient=norm(at.gradient, Inf), logdet_change)
+                     at.residual, at.denominator, a, ν, df_offsets,
+                     mode_gradient=norm(at.gradient, Inf), logdet_change)
         end
 
         old_gradient = norm(at.gradient, Inf)
@@ -645,15 +670,16 @@ function _dispersed_rank_gradient(::NB1, result, y, trials, lift)
 end
 
 function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
-                                      weight_dispersion, density_dispersion)
+                                      weight_dispersion, density_dispersion; df_terms=nothing)
     (; score, weight, loading, weighted_loading, curvature) = result
     posterior_diag = vec(sum(loading .* transpose(curvature \ loading'); dims=2))
     correction = 0.5 .* weight_eta .* posterior_diag
     covariance_mul(v) = loading * (loading' * v)
     vc = covariance_mul(correction)
     adjoint = correction - weight .* vc + weighted_loading * (curvature \ (weighted_loading' * vc))
+    mode_adjoint = covariance_mul(adjoint)
     log_dispersion_gradient = density_dispersion - 0.5 .* posterior_diag .* weight_dispersion -
-                              covariance_mul(adjoint) .* score_dispersion
+                              mode_adjoint .* score_dispersion
 
     # Project the covariance gradient back into the source span. The mean
     # and dispersion gradients stay in the original observation coordinates.
@@ -662,21 +688,41 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
     G = W - WL * (curvature \ WL')
     a = lift === nothing ? score : lift' * score
     b = lift === nothing ? adjoint : lift' * adjoint
-    return (; mean_score=score - adjoint, covariance_score=(a*a' - G - b*a' - a*b') / 2,
-             log_dispersion_gradient)
+    sensitivities = (; mean_score=score - adjoint, covariance_score=(a*a' - G - b*a' - a*b') / 2,
+                      log_dispersion_gradient)
+    df_terms === nothing && return sensitivities
+    log_df_gradient = df_terms.density - 0.5 .* posterior_diag .* df_terms.weight -
+                      mode_adjoint .* df_terms.score
+    return (; sensitivities..., log_df_gradient)
 end
 
 function _dispersed_rank_gradient(::StudentTFamily, result, y, trials, lift)
-    (; score, residual, denominator, a, ν) = result
+    (; score, weight, residual, denominator, a, ν, df_offsets) = result
     residual_fraction = residual.^2 ./ denominator
     scale_fraction = a ./ denominator
+    ν_plus_one = ν .+ 1
     weight_eta = 2 .* score ./ denominator .* (3 .* scale_fraction .- residual_fraction)
     score_dispersion = -2 .* scale_fraction .* score
-    weight_dispersion = 2(ν + 1) .* scale_fraction ./ denominator .*
+    weight_dispersion = 2 .* ν_plus_one .* scale_fraction ./ denominator .*
                         (3 .* residual_fraction .- scale_fraction)
-    density_dispersion = (ν + 1) .* residual_fraction .- 1
+    density_dispersion = ν_plus_one .* residual_fraction .- 1
+    df_terms = if df_offsets !== nothing
+        # Differentiate the same normalizer as the density, including its
+        # stable large-df expansion. Each derivative is needed once per trait.
+        p = length(df_offsets)
+        n = length(y) ÷ p
+        normalizer_derivative = ForwardDiff.derivative.(Ref(_studentt_log_normalizer), view(ν, 1:p))
+        dν = repeat(df_offsets; outer=n)
+        scale_ratio = scale_fraction ./ ν
+        df_score = dν .* (residual ./ denominator .- scale_ratio .* score)
+        df_weight = dν .* (weight ./ ν_plus_one .+
+            ν_plus_one .* scale_ratio ./ denominator .* (3 .* residual_fraction .- scale_fraction))
+        df_density = dν .* (repeat(normalizer_derivative; outer=n) .+
+            (ν_plus_one .* residual_fraction ./ ν .- log1p.(residual.^2 ./ a)) ./ 2)
+        (; score=df_score, weight=df_weight, density=df_density)
+    end
     return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
-                                        weight_dispersion, density_dispersion)
+                                        weight_dispersion, density_dispersion; df_terms)
 end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
@@ -724,8 +770,15 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         covariance_gradient = if ndisp > 0
             sensitivities = _dispersed_rank_gradient(family, result, y, trials, lift)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
-            view(gradient, covariance_end+1:length(theta)) .=
-                -vec(sum(reshape(sensitivities.log_dispersion_gradient, ndisp, :); dims=2))
+            if family isa StudentTFamily && family.ν === nothing
+                view(gradient, covariance_end+1:covariance_end+p) .=
+                    -vec(sum(reshape(sensitivities.log_dispersion_gradient, p, :); dims=2))
+                view(gradient, covariance_end+p+1:length(theta)) .=
+                    -vec(sum(reshape(sensitivities.log_df_gradient, p, :); dims=2))
+            else
+                view(gradient, covariance_end+1:length(theta)) .=
+                    -vec(sum(reshape(sensitivities.log_dispersion_gradient, ndisp, :); dims=2))
+            end
             sensitivities.covariance_score
         else
             # At the mode eta = X*beta + V*a. Work through
@@ -778,7 +831,12 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
         append!(coordinates, fill(log(0.4), source.common ? 1 : p))
     end
     ndisp = _rank_dispersion_count(family, p)
-    ndisp > 0 && append!(coordinates, fill(log(_rank_initial_dispersion(family)), ndisp))
+    if family isa StudentTFamily && family.ν === nothing
+        append!(coordinates, fill(log(_rank_initial_dispersion(family)), p))
+        append!(coordinates, fill(log(2.0), p))
+    elseif ndisp > 0
+        append!(coordinates, fill(log(_rank_initial_dispersion(family)), ndisp))
+    end
     return coordinates
 end
 
@@ -878,7 +936,7 @@ function _laplace_rank_trials(family::StudentTFamily, Y, N)
     N === nothing || throw(ArgumentError("Student-t rank fitting does not use trial counts"))
     all(y -> isfinite(Float64(y)), Y) ||
         throw(ArgumentError("Student-t rank fitting requires finite responses representable as Float64"))
-    family.ν !== nothing && isfinite(Float64(family.ν)) && Float64(family.ν) > 1 ||
+    (family.ν === nothing || isfinite(Float64(family.ν)) && Float64(family.ν) > 1) ||
         throw(ArgumentError("structured Student-t rank fitting requires fixed finite degrees of freedom greater than one"))
     scale = _rank_initial_dispersion(family)
     isfinite(scale) && scale > 0 ||
@@ -976,7 +1034,8 @@ function _student_rank_moment_start(Y, design, sources, kernels, initial, family
         scales[i] = isfinite(scale) && scale > 0 ? scale : marginal_scale[i]
         isfinite(scales[i]) && scales[i] > 0 || (scales[i] = _rank_initial_dispersion(family))
     end
-    seed[end-p+1:end] .= log.(scales)
+    dispersion_end = length(seed) - _rank_dispersion_count(family, p)
+    seed[dispersion_end+1:dispersion_end+p] .= log.(scales)
     clipped = clamp.(residual, -3 .* scales, 3 .* scales)
     basis = hcat(vec.(kernels)..., vec(Matrix{Float64}(I, n, n)))
     coefficients = zeros(length(sources) + 1, p, p)
@@ -1031,6 +1090,10 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
     ndisp = _rank_dispersion_count(family, p)
+    estimated_df = family isa StudentTFamily && family.ν === nothing
+    df_boundary(theta) = estimated_df ?
+        _student_rank_large_dfs(_student_rank_dfs(view(theta, length(theta)-p+1:length(theta)))) : Int[]
+    student_eligible(attempt) = attempt.ok && isempty(df_boundary(attempt.theta))
     !(family isa NegativeBinomial) || (isfinite(family.r) && family.r > 0) ||
         throw(ArgumentError("negative binomial rank fitting requires a positive finite initial size"))
     isempty(sources) && throw(ArgumentError("supply at least one fitted covariance source"))
@@ -1072,7 +1135,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         diagnostic = (; start_kind, optimizer=string(nameof(typeof(method))), termination,
                       iterations=Optim.iterations(result), loglik=-value, gradient, accepted=ok, message="")
         if family isa StudentTFamily
-            covariance_end = length(theta) - p
+            covariance_end = length(theta) - ndisp
             coordinates = view(theta, q+1:covariance_end)
             loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
             point = loading === nothing ? nothing : _student_rank_loading_value(family, y, trials,
@@ -1084,6 +1147,10 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
                 (; point.mode_gradient, point.logdet_change, curvature_ratio=first(spectrum) / last(spectrum))
             end
             diagnostic = (; diagnostic..., inner...)
+            if estimated_df
+                at_df_boundary = !isempty(df_boundary(theta))
+                diagnostic = (; diagnostic..., accepted=ok && !at_df_boundary, at_df_boundary)
+            end
         end
         return (; theta, value, gradient, ok, diagnostic)
     end
@@ -1096,6 +1163,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         if family isa StudentTFamily
             failure = (; failure..., mode_gradient=missing, logdet_change=missing, curvature_ratio=missing)
         end
+        estimated_df && (failure = (; failure..., at_df_boundary=missing))
         push!(diagnostics, failure)
         return nothing
     end
@@ -1112,7 +1180,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         end
         push!(diagnostics, retry.diagnostic)
         if family isa StudentTFamily
-            _prefer_student_rank_retry(retry, best) && (best = retry)
+            _prefer_student_rank_retry((; ok=student_eligible(retry), retry.value),
+                                       (; ok=student_eligible(best), best.value)) && (best = retry)
         elseif retry.value <= best.value + 1e-8 && (retry.ok || retry.value < best.value)
             best = retry
         end
@@ -1139,10 +1208,22 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         end
         if robust !== nothing
             warm_student(consider_retry(method, robust, :moments; check_start=true), :moments_warm)
-            if !best.ok
+            if !student_eligible(best)
                 narrow = copy(robust)
-                narrow[end-p+1:end] .+= log(0.75)
+                dispersion_end = length(narrow) - ndisp
+                narrow[dispersion_end+1:dispersion_end+p] .+= log(0.75)
                 warm_student(consider_retry(method, narrow, :moments_narrow; check_start=true), :moments_narrow_warm)
+            end
+        end
+        if estimated_df && !student_eligible(best)
+            boundary = df_boundary(best.theta)
+            for df_start in (20, 50)
+                isempty(boundary) && break
+                restart = copy(best.theta)
+                restart[length(restart)-p .+ boundary] .= log(df_start - 1.0)
+                kind = Symbol(:df_boundary_, df_start)
+                warm_student(consider_retry(method, restart, kind; check_start=true), Symbol(kind, :_warm))
+                student_eligible(best) && break
             end
         end
     elseif optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
@@ -1179,8 +1260,15 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]
     gaussian_sd = family isa _MixedRankResponse ? only(dispersion) : nothing
-    scales = family isa StudentTFamily ? dispersion : Float64[]
+    scales = family isa StudentTFamily ? dispersion[1:p] : Float64[]
+    dfs = if estimated_df
+        _student_rank_dfs(view(best.theta, length(best.theta)-p+1:length(best.theta)))
+    elseif family isa StudentTFamily
+        fill(Float64(family.ν), p)
+    else
+        Float64[]
+    end
     return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
                                 length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
-                                sizes, shapes, precisions, nb1_dispersion, gaussian_sd, scales)
+                                sizes, shapes, precisions, nb1_dispersion, gaussian_sd, scales, dfs)
 end
