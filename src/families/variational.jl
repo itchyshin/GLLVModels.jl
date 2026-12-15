@@ -69,6 +69,7 @@ function _va_check_mask(mask, Y)
     mask === nothing && return nothing
     size(mask) == size(Y) || throw(DimensionMismatch(
         "mask is $(size(mask)); Y is $(size(Y))"))
+    _check_mask_bool(mask, "variational (ELBO) objective")
     return mask
 end
 
