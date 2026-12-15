@@ -22785,3 +22785,11 @@ on 424 measured cells using the archived interleaved folds. The
 reader source check passed for 24 files. Paired production fits are
 tracked separately.
 [After-task record](after-task/2026-12-15-masked-delta-rank.md).
+
+2026-12-15: Measured Tweedie rank selection uses the measured pairs
+of mean, dispersion and power derivatives for both fixed common
+and estimated per-response powers. Julia 1.13.4 with one Julia and
+BLAS thread passed 206 Tweedie assertions and 210 adjacent Delta
+assertions. The reader source check passed for 24 files. Paired
+production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-tweedie-rank.md).

@@ -641,6 +641,42 @@ is estimated, each fold learns it from the training groups. A positive
 amount contributes a density, so its log density can be positive.
 A missing required fold score withholds the winner.
 
+Either power specification accepts a Boolean `mask` or `missing`
+responses. A measured zero contributes its Tweedie probability mass.
+This example omits the first measurement of trait 1 and the second
+measurement of trait 3 within each recorded fold.
+
+```julia
+tweedie_mask = trues(size(Y_tweedie))
+for fold in unique(tweedie_cv_options.folds)
+    columns = findall(==(fold), tweedie_cv_options.folds)
+    tweedie_mask[1, columns[1]] = false
+    tweedie_mask[3, columns[2]] = false
+end
+masked_tweedie_fixed = select_lv(Y_tweedie, tweedie_sources; tweedie_options..., mask=tweedie_mask)
+masked_tweedie_free = select_lv(Y_tweedie, tweedie_sources; tweedie_options...,
+    mask=tweedie_mask, power_group=:species)
+[(a.ranks, a.status, a.nobs, a.bic, a.message) for a in masked_tweedie_fixed.attempts]
+[(a.ranks, a.status, a.nobs, a.bic, a.message) for a in masked_tweedie_free.attempts]
+```
+
+Cell BIC counts the 424 measured observations. Site BIC counts groups
+with measurements. Use the same mask for whole-group prediction. Each
+training split needs replicated measured groups and two distinct
+positive amounts per trait.
+
+```julia
+masked_tweedie_cv = select_lv(Y_tweedie, tweedie_sources; tweedie_cv_options..., mask=tweedie_mask)
+masked_tweedie_cv_free = select_lv(Y_tweedie, tweedie_sources; tweedie_cv_options...,
+    mask=tweedie_mask, power_group=:species)
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.zeros_train, f.zeros_held, f.log_score, f.message)
+ for a in masked_tweedie_cv_free.attempts for f in a.folds]
+```
+
+Each fold has 318 measured training and 106 measured held cells. Inspect
+the message for any missing score. Use the same options with
+`fit_gllvm(Y_tweedie, tweedie_sources; ...)` to return the selected fit.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`

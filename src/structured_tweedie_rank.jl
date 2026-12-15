@@ -110,7 +110,8 @@ function _tweedie_rank_normalizer(y, dispersion, power, free_power, differentiat
              power=weighted_power / total)
 end
 
-function _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; differentiate=false)
+function _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; differentiate=false,
+                             observed=nothing, lift=_delta_rank_measurement_lift(geometry.lift, observed))
     p, n = size(Y)
     free_power = fixed_power === nothing
     end_source = length(theta) - (free_power ? 2p : p)
@@ -118,14 +119,19 @@ function _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; different
     dispersion = exp.(view(theta, end_source+1:end_source+p))
     raw_powers = view(theta, end_source+p+1:length(theta))
     powers = free_power ? _tweedie_rank_power.(raw_powers) : fill(fixed_power, p)
-    y, phi, power = vec(Y), repeat(dispersion, n), repeat(powers, n)
+    beta = view(theta, 1:p)
+    y, phi, power, intercept = if observed === nothing
+        (vec(Y), repeat(dispersion, n), repeat(powers, n), repeat(beta, n))
+    else
+        traits = observed.traits
+        (observed.y, dispersion[traits], powers[traits], beta[traits])
+    end
     # In the allowed numerical region, the native summation's 5000 terms on
     # either side include even a wide positive-count series.
     valid = all(isfinite, theta) && all(d -> 1e-6 < d < 1e8, dispersion) &&
         all(i -> y[i] == 0 || y[i]^(2 - power[i]) / (phi[i] * (2 - power[i])) < 1e5, eachindex(y))
-    loading = valid ? _rank_source_loading(sources, p, coordinates, geometry.kernel_factors, geometry.lift) : nothing
-    point = loading === nothing ? nothing :
-        _tweedie_rank_mode(y, loading, repeat(view(theta, 1:p), n), phi, power)
+    loading = valid ? _rank_source_loading(sources, p, coordinates, geometry.kernel_factors, lift) : nothing
+    point = loading === nothing ? nothing : _tweedie_rank_mode(y, loading, intercept, phi, power)
     point === nothing && return nothing
     terms = _tweedie_rank_normalizer.(y, phi, power, free_power, differentiate)
     value = -(point.penalty + logdet(point.curvature) / 2 -
@@ -134,8 +140,22 @@ function _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; different
     return (; point..., terms, value, coordinates, raw_powers, end_source)
 end
 
-function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power)
-    point = _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; differentiate=gradient !== nothing)
+function _tweedie_rank_trait_gradient!(gradient, derivative, observed)
+    if observed === nothing
+        gradient .= -vec(sum(reshape(derivative, length(gradient), :); dims=2))
+    else
+        fill!(gradient, 0)
+        for (i, trait) in enumerate(observed.traits)
+            gradient[trait] -= derivative[i]
+        end
+    end
+    return gradient
+end
+
+function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power;
+                           observed=nothing, lift=_delta_rank_measurement_lift(geometry.lift, observed))
+    point = _tweedie_rank_point(theta, Y, sources, geometry, fixed_power;
+                                 differentiate=gradient !== nothing, observed, lift)
     if point === nothing
         gradient === nothing || fill!(gradient, NaN)
         return F === nothing ? nothing : Inf
@@ -145,31 +165,38 @@ function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power
         (; terms, coordinates, raw_powers, end_source) = point
         (; a, b, u, v, eta, score, weight, kernel) = point
         weight_eta = b.^2 .* v .- a.^2 .* u
-        sensitivity = _dispersed_rank_base_sensitivities(point, geometry.lift, weight_eta)
-        view(gradient, 1:p) .= -vec(sum(reshape(sensitivity.mean_score, p, :); dims=2))
+        sensitivity = _dispersed_rank_base_sensitivities(point, lift, weight_eta)
+        _tweedie_rank_trait_gradient!(view(gradient, 1:p), sensitivity.mean_score, observed)
         _laplace_rank_covariance_gradient!(view(gradient, p+1:end_source), coordinates,
             sensitivity.covariance_score, geometry.projected, sources, p)
         phi_derivative = getproperty.(terms, :logphi) .- kernel .+
             sensitivity.posterior_diag ./ 2 .* weight .+ sensitivity.mode_adjoint .* score
-        view(gradient, end_source+1:end_source+p) .=
-            -vec(sum(reshape(phi_derivative, p, :); dims=2))
+        _tweedie_rank_trait_gradient!(view(gradient, end_source+1:end_source+p), phi_derivative, observed)
         if fixed_power === nothing
             density = u .* (inv.(a.^2) .- eta ./ a) .- v .* (inv.(b.^2) .- eta ./ b) .+
                 getproperty.(terms, :power)
             power_derivative = density .- sensitivity.posterior_diag ./ 2 .* (score .- eta .* weight) .+
                 sensitivity.mode_adjoint .* eta .* score
-            view(gradient, end_source+p+1:length(theta)) .=
-                -_tweedie_rank_dpower.(raw_powers) .* vec(sum(reshape(power_derivative, p, :); dims=2))
+            power_gradient = view(gradient, end_source+p+1:length(theta))
+            _tweedie_rank_trait_gradient!(power_gradient, power_derivative, observed)
+            power_gradient .*= _tweedie_rank_dpower.(raw_powers)
         end
     end
     return F === nothing ? nothing : -point.value
 end
 
-function _tweedie_rank_start(Y, sources, geometry, power)
+function _tweedie_rank_start(Y, sources, geometry, power; observed=nothing)
     p = size(Y, 1)
-    start = log.(vec(mean(Y; dims=2)))
-    by_group = hcat([vec(mean(log.(Y[:, geometry.ids .== g] .+ _tweedie_log_offset(Y, nothing)); dims=2))
-                     for g in 1:geometry.sites]...)
+    start, by_group = if observed === nothing
+        offset = _tweedie_log_offset(Y, nothing)
+        (log.(vec(mean(Y; dims=2))),
+         hcat([vec(mean(log.(Y[:, geometry.ids .== g] .+ offset); dims=2)) for g in 1:geometry.sites]...))
+    else
+        rows = _delta_rank_trait_rows(Y, observed)
+        offset = _tweedie_log_offset(reshape(observed.y, :, 1), nothing)
+        proxy(y, _) = log(y + offset)
+        (log.(mean.(rows)), _structured_rank_measured_group_means(proxy, rows, observed, geometry.ids))
+    end
     direction = eigvecs(Symmetric(cov(by_group; dims=2)))[:, end]
     direction[1] < 0 && (direction .*= -1)
     for source in sources
@@ -219,11 +246,13 @@ function _tweedie_rank_refine(fg!, best, g_tol)
     return best
 end
 
-function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_power; g_tol, iterations, optimizer)
+function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_power;
+                                  g_tol, iterations, optimizer, observed=nothing)
     p = size(Y, 1)
-    fg!(F, G, theta) = _tweedie_rank_fg!(F, G, theta, Y, sources, geometry, fixed_power)
+    lift = _delta_rank_measurement_lift(geometry.lift, observed)
+    fg!(F, G, theta) = _tweedie_rank_fg!(F, G, theta, Y, sources, geometry, fixed_power; observed, lift)
     objective(theta) = fg!(true, nothing, theta)
-    start = _tweedie_rank_start(Y, sources, geometry, fixed_power === nothing ? start_power : nothing)
+    start = _tweedie_rank_start(Y, sources, geometry, fixed_power === nothing ? start_power : nothing; observed)
     isfinite(objective(start)) || throw(ArgumentError("initial structured Tweedie Laplace likelihood is unavailable"))
     linesearch() = Optim.LineSearches.BackTracking()
     default = Optim.LBFGS(; linesearch=linesearch())
@@ -281,14 +310,15 @@ function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_powe
     covariance = _source_trait_covariances(sources, p, coordinates)
     phi = exp.(theta[end_source+1:end_source+p])
     powers = fixed_power === nothing ? _tweedie_rank_power.(theta[end_source+p+1:end]) : fill(fixed_power, p)
-    point = _tweedie_rank_point(theta, Y, sources, geometry, fixed_power)
-    return TweedieRankSourcesFit(theta[1:p], covariance, phi, powers, theta, -best.value, length(Y),
+    point = _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; observed, lift)
+    observations = observed === nothing ? length(Y) : length(observed.cells)
+    return TweedieRankSourcesFit(theta[1:p], covariance, phi, powers, theta, -best.value, observations,
         best.ok && release === nothing && point !== nothing, best.residual,
         point === nothing ? Inf : point.mode_gradient, diagnostics)
 end
 
-function _tweedie_rank_validate_support(Y, label)
-    for (trait, row) in enumerate(eachrow(Y))
+function _tweedie_rank_validate_support(Y, label; observed=nothing)
+    for (trait, row) in enumerate(_delta_rank_trait_rows(Y, observed))
         length(unique(filter(>(0), row))) >= 2 ||
             throw(ArgumentError("$label requires at least two distinct positive amounts in trait row $trait"))
     end
@@ -309,11 +339,14 @@ function _tweedie_rank_diagnostic(fit, candidate, p, g_tol, fixed_power)
     return nothing
 end
 
-function _tweedie_rank_held_point(theta, Y, candidate, geometry, Y_train, training_geometry, fixed_power, fit_loglik)
-    train = _tweedie_rank_point(theta, Y_train, candidate, training_geometry, fixed_power)
+function _tweedie_rank_held_point(theta, Y, candidate, geometry, Y_train, training_geometry, fixed_power, fit_loglik;
+                                 mask=nothing, training_mask=nothing)
+    observed_training = _delta_rank_observed(Y_train, training_mask)
+    train = _tweedie_rank_point(theta, Y_train, candidate, training_geometry, fixed_power; observed=observed_training)
     train !== nothing && isapprox(train.value, fit_loglik; atol=1e-7, rtol=0) ||
         error("structured Tweedie training fit and predictive likelihood disagree")
-    joint = _tweedie_rank_point(theta, Y, candidate, geometry, fixed_power)
+    observed = _delta_rank_observed(Y, mask)
+    joint = _tweedie_rank_point(theta, Y, candidate, geometry, fixed_power; observed)
     joint === nothing && error("structured Tweedie joint Laplace likelihood failed at the training parameters")
     score = joint.value - train.value
     isfinite(score) || error("structured Tweedie held log score is not finite")
@@ -321,18 +354,25 @@ function _tweedie_rank_held_point(theta, Y, candidate, geometry, Y_train, traini
              joint_mode_gradient=joint.mode_gradient)
 end
 
-function _tweedie_rank_cv_point(Y, candidate, geometry, training, start_power, fixed_power; g_tol, iterations, optimizer)
+function _tweedie_rank_cv_point(Y, candidate, geometry, training, start_power, fixed_power;
+                                g_tol, iterations, optimizer, mask=nothing)
     p = size(Y, 1)
     Y_train = Y[:, training]
-    _tweedie_rank_validate_support(Y_train, "structured Tweedie training data")
+    training_mask = mask === nothing ? nothing : mask[:, training]
+    observed = _delta_rank_observed(Y_train, training_mask)
+    observations = observed === nothing ? length(Y_train) : length(observed.cells)
+    mask === nothing || observations < count(mask) || error("structured Tweedie fold has no observed held responses")
+    label = "structured Tweedie training data"
+    _tweedie_rank_validate_support(Y_train, label; observed)
     training_geometry = _delta_rank_training_geometry(geometry, training, p; label="structured Tweedie")
+    _delta_rank_validate_measured_groups(training_geometry, observed, candidate, p, label)
     fit = _fit_tweedie_rank_sources(Y_train, candidate, training_geometry, start_power, fixed_power;
-                                     g_tol, iterations, optimizer)
+                                     g_tol, iterations, optimizer, observed)
     diagnostic = _tweedie_rank_diagnostic(fit, candidate, p, g_tol, fixed_power)
     diagnostic === nothing || error("structured Tweedie training fold: $diagnostic")
-    nobs(fit) == length(Y_train) || error("structured Tweedie training fit returned the wrong observation count")
+    nobs(fit) == observations || error("structured Tweedie training fit returned the wrong observation count")
     point = _tweedie_rank_held_point(fit.parameters, Y, candidate, geometry, Y_train, training_geometry,
-                                    fixed_power, loglikelihood(fit))
+                                    fixed_power, loglikelihood(fit); mask, training_mask)
     return (; point..., fit)
 end
 
@@ -347,8 +387,8 @@ function _select_tweedie_ranks(Y, sources, family; ranks, criterion, site_groups
         throw(ArgumentError("structured Tweedie rank selection uses one log mean intercept per trait"))
     N === nothing && sigma_eps_fixed === nothing ||
         throw(ArgumentError("structured Tweedie rank selection estimates one dispersion per trait and uses no trials"))
-    mask === nothing && !any(ismissing, Y) ||
-        throw(ArgumentError("structured Tweedie rank selection requires complete responses without an observation mask"))
+    mask === nothing || mask isa AbstractMatrix{Bool} ||
+        throw(ArgumentError("structured Tweedie mask must be a Boolean matrix"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
     power_group in (nothing, :shared, :species) ||
@@ -361,28 +401,47 @@ function _select_tweedie_ranks(Y, sources, family; ranks, criterion, site_groups
         throw(ArgumentError("structured Tweedie power must lie within the native interior power interval"))
     free_power && !(_TWEEDIE_RANK_POWER_LO < value < _TWEEDIE_RANK_POWER_HI) &&
         throw(ArgumentError("structured Tweedie free power must start strictly inside the native power interval"))
-    Y = Float64.(Y)
-    all(y -> isfinite(y) && y >= 0, Y) ||
-        throw(ArgumentError("structured Tweedie responses must be finite and nonnegative"))
-    _tweedie_rank_validate_support(Y, "structured Tweedie")
+    resolved_mask = _derive_obs_mask(mask, Y; caller="structured Tweedie rank selection")
+    mask = resolved_mask === nothing || all(resolved_mask) ? nothing : resolved_mask
+    values = Float64.(mask === nothing ? Y : Y[mask])
+    all(y -> isfinite(y) && y >= 0, values) ||
+        throw(ArgumentError("structured Tweedie measured responses must be finite and nonnegative"))
+    Y = if mask === nothing
+        values
+    else
+        data = fill(NaN, size(Y))
+        data[mask] = values
+        data
+    end
+    observed = _delta_rank_observed(Y, mask)
+    label = "structured Tweedie"
+    _tweedie_rank_validate_support(Y, label; observed)
     p, n = size(Y)
     _, grid = _structured_rank_grid(sources, ranks, p)
     all(configuration -> all(<=(1), configuration), grid) ||
         throw(ArgumentError("structured Tweedie rank selection supports ranks zero or one"))
-    geometry = _delta_rank_sources(sources, site_groups, n, p; label="structured Tweedie")
+    geometry = _delta_rank_sources(sources, site_groups, n, p; label)
+    _delta_rank_validate_measured_groups(geometry, observed, sources, p, label)
     fixed_power = free_power ? nothing : Float64(value)
     fit_candidate(candidate) =
-        _fit_tweedie_rank_sources(Y, candidate, geometry, Float64(value), fixed_power; g_tol, iterations, optimizer)
+        _fit_tweedie_rank_sources(Y, candidate, geometry, Float64(value), fixed_power;
+                                   g_tol, iterations, optimizer, observed)
     check_fit(fit, candidate) = _tweedie_rank_diagnostic(fit, candidate, p, g_tol, fixed_power)
-    if criterion === :blocked_cv
+    result = if criterion === :blocked_cv
         function evaluate(candidate, training)
             point = _tweedie_rank_cv_point(Y, candidate, geometry, training, Float64(value), fixed_power;
-                                           g_tol, iterations, optimizer)
+                                           g_tol, iterations, optimizer, mask)
             return point.held_score
         end
-        return _structured_blocked_grid(evaluate, fit_candidate, sources, ranks, folds, p, n, tie_atol;
-                                        groups=site_groups, check_refit=check_fit)
+        counts(training) = _structured_rank_measured_fold_counts(observed, geometry.ids, training, iszero)
+        _structured_blocked_grid(evaluate, fit_candidate, sources, ranks, folds, p, n, tie_atol;
+                                  groups=site_groups, check_refit=check_fit,
+                                  fold_counts=observed === nothing ? Returns((;)) : counts)
+    else
+        cells = observed === nothing ? length(Y) : length(observed.cells)
+        sites = observed === nothing ? geometry.sites : length(unique(geometry.ids[observed.units]))
+        _select_structured_ranks(fit_candidate, sources, ranks; ntraits=p, cells, sites,
+                                 criterion, tie_atol, check_fit)
     end
-    return _select_structured_ranks(fit_candidate, sources, ranks; ntraits=p, cells=length(Y),
-        geometry.sites, criterion, tie_atol, check_fit)
+    return mask === nothing ? result : merge(result, (; observation_mask=copy(mask)))
 end

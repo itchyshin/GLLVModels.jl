@@ -236,6 +236,27 @@ end
 _delta_rank_trait_rows(log_Y, observed) = observed === nothing ? eachrow(log_Y) :
     [observed.y[observed.traits .== j] for j in axes(log_Y, 1)]
 
+function _structured_rank_measured_group_means(proxy, rows, observed, ids)
+    trait_ids = ids[observed.units]
+    overall = [mean(y -> proxy(y, j), row) for (j, row) in enumerate(rows)]
+    return hcat(map(unique(trait_ids)) do group
+        group_cells = trait_ids .== group
+        map(eachindex(rows)) do trait
+            values = observed.y[group_cells .& (observed.traits .== trait)]
+            isempty(values) ? overall[trait] : mean(y -> proxy(y, trait), values)
+        end
+    end...)
+end
+
+function _structured_rank_measured_fold_counts(observed, ids, training, iszero_response)
+    train = in.(observed.units, Ref(BitSet(training)))
+    zeros = iszero_response.(observed.y)
+    return (; n_train=count(train), n_held=count(!, train),
+        groups_train=length(unique(ids[observed.units[train]])),
+        groups_held=length(unique(ids[observed.units[.!train]])),
+        zeros_train=count(train .& zeros), zeros_held=count(.!train .& zeros))
+end
+
 function _delta_rank_validate_fit_support(log_Y, label; observed=nothing)
     for (trait, row) in enumerate(_delta_rank_trait_rows(log_Y, observed))
         if !any(==(-Inf), row) || length(unique(filter(isfinite, row))) < 2
@@ -261,15 +282,7 @@ function _delta_rank_start(family, log_Y, sources, ids; observed=nothing)
             [mean(y -> proxy(y, j), view(log_Y, j, cells)) for j in 1:p]
         end...)
     else
-        trait_ids = ids[observed.units]
-        overall = [mean(y -> proxy(y, j), rows[j]) for j in 1:p]
-        hcat(map(unique(trait_ids)) do group
-            group_cells = trait_ids .== group
-            map(1:p) do trait
-                values = observed.y[group_cells .& (observed.traits .== trait)]
-                isempty(values) ? overall[trait] : mean(y -> proxy(y, trait), values)
-            end
-        end...)
+        _structured_rank_measured_group_means(proxy, rows, observed, ids)
     end
     direction = eigvecs(Symmetric(cov(by_group; dims=2)))[:, end]
     direction[1] < 0 && (direction .*= -1)
@@ -488,14 +501,7 @@ function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, 
                                           g_tol, iterations, optimizer, mask)
             return result.held_score
         end
-        function counts(training)
-            train = in.(observed.units, Ref(BitSet(training)))
-            zeros = observed.y .== -Inf
-            return (; n_train=count(train), n_held=count(!, train),
-                groups_train=length(unique(geometry.ids[observed.units[train]])),
-                groups_held=length(unique(geometry.ids[observed.units[.!train]])),
-                zeros_train=count(train .& zeros), zeros_held=count(.!train .& zeros))
-        end
+        counts(training) = _structured_rank_measured_fold_counts(observed, geometry.ids, training, ==(-Inf))
         _structured_blocked_grid(evaluate, fit_candidate, sources, ranks, folds, p, n, tie_atol;
                                   groups=site_groups, check_refit=check_fit,
                                   fold_counts=observed === nothing ? Returns((;)) : counts)

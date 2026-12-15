@@ -619,7 +619,7 @@ from the joint Laplace log likelihood. Positive held log densities are valid.
 Measured fold rows include counts of cells, groups and zeros. A failed
 required fold withholds the winner.
 
-For complete replicated Tweedie responses, use `GLLVModels.TweedieED(1.0, 1.5)`
+For replicated Tweedie responses, use `GLLVModels.TweedieED(1.0, 1.5)`
 or another interior power, with a log link and one estimated dispersion per
 trait. The family marker supplies the fixed common power. The keyword `power`
 can override it. Use `power_group=:species` to estimate one power per trait,
@@ -627,11 +627,14 @@ starting from the family marker's power. Supply the identity and kernel sources
 on the same replicated `site_groups`, with both trait diagonals retained and
 ranks zero or one. The fitted powers and dispersions are in `powers` and
 `dispersion`. Use `:aic`, `:bic`, or `:bic_sites` for information criteria.
-For `:blocked_cv`, supply whole-group `folds`. Each training split must contain
-replicated groups and at least two distinct positive amounts per trait. Each
-fold estimates its own dispersions and, when requested, powers from the training
-groups. Its score subtracts the training Laplace log likelihood from the joint
-Laplace log likelihood at those training estimates. Positive held log
+Pass a Boolean `mask` or use `missing` for unmeasured cells. A measured
+zero contributes its Tweedie point mass. Cell BIC and site BIC count measured
+cells and groups. For `:blocked_cv`, supply whole-group `folds`. Each training
+split needs replicated measured groups and two distinct positive amounts per
+trait. Each fold estimates its own dispersions and, when requested, powers
+from the measured training data. Its score subtracts the training Laplace log
+likelihood from the joint Laplace log likelihood at those training estimates.
+Measured fold rows include cell, group and zero counts. Positive held log
 densities are valid. A failed required fold withholds the winner.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};

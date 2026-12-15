@@ -1,4 +1,4 @@
-using GLLVModels, LinearAlgebra, Random, Test
+using GLLVModels, LinearAlgebra, Logging, Random, Test
 using Distributions: Gamma, Poisson
 
 @testset "Complete replicated Tweedie structured ranks" begin
@@ -50,10 +50,36 @@ using Distributions: Gamma, Poisson
             minus[j] -= 2e-5
             @test gradient[j] ≈ (objective(plus) - objective(minus)) / 4e-5 atol=4e-6
         end
+
+        mask = trues(size(Y))
+        mask[1, [2, 11]] .= false
+        mask[3, 5] = false
+        omitted = copy(Y)
+        omitted[.!mask] .= -9.0
+        observed = G._delta_rank_observed(omitted, mask)
+        measured(t, g=nothing) = G._tweedie_rank_fg!(true, g, t, omitted, candidate, geometry, fixed_power; observed)
+        @test isfinite(measured(theta, gradient))
+        for j in eachindex(theta)
+            step = zeros(length(theta))
+            step[j] = 2e-5
+            @test gradient[j] ≈ (measured(theta + step) - measured(theta - step)) / 4e-5 atol=4e-6
+        end
+        powers = fixed_power === nothing ? G._tweedie_rank_power.(theta[end-p+1:end]) : fill(fixed_power, p)
+        native = G.tweedie_grouped_marginal_loglik_laplace(reshape(Y[mask], :, 1), L[observed.cells, :],
+            fit.beta[observed.traits], fit.dispersion[observed.traits], powers[observed.traits];
+            hessian=:observed, maxiter=400, tol=1e-9)
+        @test -measured(theta) ≈ native atol=1e-8 rtol=0
     end
     fixed = select_lv(Y .+ 0.01, sources; opts..., power=1.45, ranks=(phy=[0], tip=[0]))
     @test only(fixed.attempts).fit.powers == fill(1.45, p)
-    @test_throws r"complete responses" select_lv(Y,sources; opts..., mask=trues(size(Y)))
+    all_measured = select_lv(Y, sources; opts..., mask=trues(size(Y)))
+    @test all(row -> row.nobs == length(Y), all_measured.attempts)
+    @test_throws ArgumentError select_lv(Y, sources; opts..., mask=ones(Int, size(Y)))
+    missing_y = Matrix{Union{Missing,Float64}}(Y)
+    missing_y[1, 1] = missing
+    @test_throws r"marks.*observed" select_lv(missing_y, sources; opts..., mask=trues(size(Y)))
+    positive_only = select_lv(Y, sources; opts..., mask=Y .> 0)
+    @test all(row -> row.nobs == count(>(0), Y), positive_only.attempts)
     @test_throws r"native interior power" select_lv(Y,sources; opts..., power=1.0)
     @test_throws r"power cannot fix" select_lv(Y,sources; opts..., power=1.5, power_group=:species)
     @test_throws r"requires LogLink" select_lv(Y,sources; opts..., link=ProbitLink())
@@ -109,6 +135,90 @@ end
         @test original.held_score ≈ candidate.folds[1].log_score atol=1e-8 rtol=0
         @test G.nobs(original.fit) == length(training) * p
         @test G.dof(original.fit) == (fixed_power === nothing ? 5p : 4p)
+    end
+
+    @testset "Measured Tweedie fits and predicts with both power specifications" begin
+        mask = trues(size(Y))
+        for fold in unique(folds)
+            cols = findall(==(fold), folds)
+            mask[1, cols[1]] = false
+            mask[3, cols[2]] = false
+        end
+        mask[1, 4] = false
+        omitted = copy(Y)
+        omitted[.!mask] .= -9.0
+        missing_y = Matrix{Union{Missing,Float64}}(Y)
+        missing_y[.!mask] .= missing
+        ic_options = (; options..., criterion=:bic_sites, folds=nothing)
+
+        for (power_group, fixed_power) in ((:shared, 1.5), (:species, nothing))
+            explicit = select_lv(omitted, sources; ic_options..., power_group, mask)
+            implicit = select_lv(missing_y, sources; ic_options..., power_group, criterion=:bic)
+            @test explicit.complete && implicit.complete
+            @test explicit.observation_mask == implicit.observation_mask == mask
+            @test explicit.best.fit.parameters == implicit.best.fit.parameters
+            row = explicit.best
+            @test row.nobs == count(mask) && row.npar == (fixed_power === nothing ? 5p : 4p)
+            @test row.aic ≈ -2row.loglik + 2row.npar
+            @test row.bic ≈ -2row.loglik + log(count(mask)) * row.npar
+            @test row.bic_sites ≈ -2row.loglik + log(n_groups) * row.npar
+            @test all(B -> isdiag(B) && all(>(0), diag(B)), row.fit.trait_covariances)
+            if fixed_power === nothing
+                @test length(unique(row.fit.powers)) == p && all(x -> 1 < x < 2, row.fit.powers)
+            else
+                @test row.fit.powers == fill(fixed_power, p)
+            end
+
+            comparison = select_lv(omitted, sources; options..., power_group, mask)
+            @test comparison.complete && comparison.best.fit.parameters == row.fit.parameters
+            @test comparison.best.blocked_cv ≈ -sum(f -> f.log_score, comparison.best.folds)
+            for fold in comparison.best.folds
+                held_mask = mask .& reshape(folds .== fold.fold, 1, :)
+                train_mask = mask .& .!held_mask
+                @test fold.n_train == count(train_mask) && fold.n_held == count(held_mask)
+                @test fold.groups_train + fold.groups_held == n_groups
+                @test fold.zeros_train == count(iszero, Y[train_mask])
+                @test fold.zeros_held == count(iszero, Y[held_mask])
+            end
+            shortcut = with_logger(NullLogger()) do
+                fit_gllvm(missing_y, sources; options..., power_group)
+            end
+            @test shortcut.parameters == comparison.best.fit.parameters
+
+            cv_point(data) = G._tweedie_rank_cv_point(data, sources, geometry, training, 1.5, fixed_power;
+                                                     g_tol=1e-6, iterations=500, optimizer=nothing, mask)
+            original = cv_point(omitted)
+            changed = copy(omitted)
+            held_positive = findfirst(mask .& reshape(folds .== 1, 1, :) .& (Y .> 0))
+            changed[held_positive] *= 1.7
+            perturbed = cv_point(changed)
+            @test original.fit.parameters == perturbed.fit.parameters
+            @test original.training_loglik == perturbed.training_loglik
+            @test abs(original.held_score - perturbed.held_score) > 1e-6
+            @test original.held_score == first(comparison.best.folds).log_score
+        end
+
+        one_positive = copy(mask)
+        many = [col for col in training if mask[1, col] && Y[1, col] > 0]
+        one_positive[1, many[2:end]] .= false
+        failed = select_lv(Y, sources; options..., mask=one_positive)
+        failed_fold = first(only(failed.attempts).folds)
+        @test !failed.complete && failed.best === nothing && ismissing(failed_fold.log_score)
+        @test failed_fold.n_train == count(one_positive[:, training])
+        @test occursin("training data requires at least two distinct positive amounts", failed_fold.message)
+        @test isfinite(last(only(failed.attempts).folds).log_score)
+        no_fit = @test_logs (:info, r"no eligible structured rank combination") begin
+            fit_gllvm(Y, sources; options..., mask=one_positive)
+        end
+        @test no_fit === nothing
+
+        no_held = copy(mask)
+        no_held[:, held] .= false
+        failed_held = select_lv(Y, sources; options..., mask=no_held, iterations=0)
+        fold = first(only(failed_held.attempts).folds)
+        @test !failed_held.complete && failed_held.best === nothing && ismissing(fold.log_score)
+        @test fold.n_held == fold.groups_held == 0
+        @test occursin("no observed held responses", fold.message)
     end
 
     unsupported = copy(Y)
