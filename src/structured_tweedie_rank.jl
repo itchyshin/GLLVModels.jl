@@ -110,7 +110,7 @@ function _tweedie_rank_normalizer(y, dispersion, power, free_power, differentiat
              power=weighted_power / total)
 end
 
-function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power)
+function _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; differentiate=false)
     p, n = size(Y)
     free_power = fixed_power === nothing
     end_source = length(theta) - (free_power ? 2p : p)
@@ -126,14 +126,23 @@ function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power
     loading = valid ? _rank_source_loading(sources, p, coordinates, geometry.kernel_factors, geometry.lift) : nothing
     point = loading === nothing ? nothing :
         _tweedie_rank_mode(y, loading, repeat(view(theta, 1:p), n), phi, power)
+    point === nothing && return nothing
+    terms = _tweedie_rank_normalizer.(y, phi, power, free_power, differentiate)
+    value = -(point.penalty + logdet(point.curvature) / 2 -
+              sum(point.kernel .+ getproperty.(terms, :value)))
+    isfinite(value) || return nothing
+    return (; point..., terms, value, coordinates, raw_powers, end_source)
+end
+
+function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power)
+    point = _tweedie_rank_point(theta, Y, sources, geometry, fixed_power; differentiate=gradient !== nothing)
     if point === nothing
         gradient === nothing || fill!(gradient, NaN)
         return F === nothing ? nothing : Inf
     end
-    terms = _tweedie_rank_normalizer.(y, phi, power, free_power, gradient !== nothing)
-    objective = point.penalty + logdet(point.curvature) / 2 -
-        sum(point.kernel .+ getproperty.(terms, :value))
     if gradient !== nothing
+        p = size(Y, 1)
+        (; terms, coordinates, raw_powers, end_source) = point
         (; a, b, u, v, eta, score, weight, kernel) = point
         weight_eta = b.^2 .* v .- a.^2 .* u
         sensitivity = _dispersed_rank_base_sensitivities(point, geometry.lift, weight_eta)
@@ -144,7 +153,7 @@ function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power
             sensitivity.posterior_diag ./ 2 .* weight .+ sensitivity.mode_adjoint .* score
         view(gradient, end_source+1:end_source+p) .=
             -vec(sum(reshape(phi_derivative, p, :); dims=2))
-        if free_power
+        if fixed_power === nothing
             density = u .* (inv.(a.^2) .- eta ./ a) .- v .* (inv.(b.^2) .- eta ./ b) .+
                 getproperty.(terms, :power)
             power_derivative = density .- sensitivity.posterior_diag ./ 2 .* (score .- eta .* weight) .+
@@ -153,7 +162,7 @@ function _tweedie_rank_fg!(F, gradient, theta, Y, sources, geometry, fixed_power
                 -_tweedie_rank_dpower.(raw_powers) .* vec(sum(reshape(power_derivative, p, :); dims=2))
         end
     end
-    return F === nothing ? nothing : objective
+    return F === nothing ? nothing : -point.value
 end
 
 function _tweedie_rank_start(Y, sources, geometry, power)
@@ -211,7 +220,7 @@ function _tweedie_rank_refine(fg!, best, g_tol)
 end
 
 function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_power; g_tol, iterations, optimizer)
-    p, n = size(Y)
+    p = size(Y, 1)
     fg!(F, G, theta) = _tweedie_rank_fg!(F, G, theta, Y, sources, geometry, fixed_power)
     objective(theta) = fg!(true, nothing, theta)
     start = _tweedie_rank_start(Y, sources, geometry, fixed_power === nothing ? start_power : nothing)
@@ -267,19 +276,66 @@ function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_powe
     covariance = _source_trait_covariances(sources, p, coordinates)
     phi = exp.(theta[end_source+1:end_source+p])
     powers = fixed_power === nothing ? _tweedie_rank_power.(theta[end_source+p+1:end]) : fill(fixed_power, p)
-    loading = _rank_source_loading(sources, p, coordinates, geometry.kernel_factors, geometry.lift)
-    point = loading === nothing ? nothing :
-        _tweedie_rank_mode(vec(Y), loading, repeat(theta[1:p], n), repeat(phi, n), repeat(powers, n))
+    point = _tweedie_rank_point(theta, Y, sources, geometry, fixed_power)
     return TweedieRankSourcesFit(theta[1:p], covariance, phi, powers, theta, -best.value, length(Y),
         best.ok && release === nothing && point !== nothing, best.residual,
         point === nothing ? Inf : point.mode_gradient, diagnostics)
 end
 
+function _tweedie_rank_validate_support(Y, label)
+    for (trait, row) in enumerate(eachrow(Y))
+        length(unique(filter(>(0), row))) >= 2 ||
+            throw(ArgumentError("$label requires at least two distinct positive amounts in trait row $trait"))
+    end
+    return nothing
+end
+
+function _tweedie_rank_diagnostic(fit, candidate, p, g_tol, fixed_power)
+    free_power = fixed_power === nothing
+    dof(fit) == (free_power ? 3p : 2p) + sum(s -> _source_nparams(s, p), candidate) ||
+        return "structured Tweedie fit returned the wrong parameter count"
+    last(fit.optimizer_diagnostics).stage === :variance_boundary &&
+        return "increasing a near-zero source variance improved the structured Tweedie likelihood"
+    fit.converged ||
+        return "structured Tweedie optimization did not converge (outer gradient $(fit.gradient_norm), target $g_tol)"
+    all(>=(0.1), fit.dispersion) || return "structured Tweedie fitted dispersion is below 0.1"
+    free_power && !all(x -> _TWEEDIE_RANK_POWER_LO + 1e-5 < x < _TWEEDIE_RANK_POWER_HI - 1e-5, fit.powers) &&
+        return "structured Tweedie fitted power reached the numerical boundary"
+    return nothing
+end
+
+function _tweedie_rank_held_point(theta, Y, candidate, geometry, Y_train, training_geometry, fixed_power, fit_loglik)
+    train = _tweedie_rank_point(theta, Y_train, candidate, training_geometry, fixed_power)
+    train !== nothing && isapprox(train.value, fit_loglik; atol=1e-7, rtol=0) ||
+        error("structured Tweedie training fit and predictive likelihood disagree")
+    joint = _tweedie_rank_point(theta, Y, candidate, geometry, fixed_power)
+    joint === nothing && error("structured Tweedie joint Laplace likelihood failed at the training parameters")
+    score = joint.value - train.value
+    isfinite(score) || error("structured Tweedie held log score is not finite")
+    return (; training_loglik=train.value, joint_loglik=joint.value, held_score=score,
+             joint_mode_gradient=joint.mode_gradient)
+end
+
+function _tweedie_rank_cv_point(Y, candidate, geometry, training, start_power, fixed_power; g_tol, iterations, optimizer)
+    p = size(Y, 1)
+    Y_train = Y[:, training]
+    _tweedie_rank_validate_support(Y_train, "structured Tweedie training data")
+    training_geometry = _delta_rank_training_geometry(geometry, training, p; label="structured Tweedie")
+    fit = _fit_tweedie_rank_sources(Y_train, candidate, training_geometry, start_power, fixed_power;
+                                     g_tol, iterations, optimizer)
+    diagnostic = _tweedie_rank_diagnostic(fit, candidate, p, g_tol, fixed_power)
+    diagnostic === nothing || error("structured Tweedie training fold: $diagnostic")
+    nobs(fit) == length(Y_train) || error("structured Tweedie training fit returned the wrong observation count")
+    point = _tweedie_rank_held_point(fit.parameters, Y, candidate, geometry, Y_train, training_geometry,
+                                    fixed_power, loglikelihood(fit))
+    return (; point..., fit)
+end
+
 function _select_tweedie_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol, mask,
                                X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer,
                                link, predictor, folds, power, power_group)
-    criterion === :blocked_cv && throw(ArgumentError("structured Tweedie rank selection does not support blocked CV"))
-    folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+    criterion === :blocked_cv || folds === nothing ||
+        throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     link isa Union{Nothing,LogLink} ||
         throw(ArgumentError("structured Tweedie rank selection requires LogLink()"))
     predictor === nothing && X === nothing && coefficient_names === nothing ||
@@ -303,8 +359,7 @@ function _select_tweedie_ranks(Y, sources, family; ranks, criterion, site_groups
     Y = Float64.(Y)
     all(y -> isfinite(y) && y >= 0, Y) ||
         throw(ArgumentError("structured Tweedie responses must be finite and nonnegative"))
-    all(row -> length(unique(filter(>(0), row))) >= 2, eachrow(Y)) ||
-        throw(ArgumentError("structured Tweedie requires at least two distinct positive amounts per trait"))
+    _tweedie_rank_validate_support(Y, "structured Tweedie")
     p, n = size(Y)
     _, grid = _structured_rank_grid(sources, ranks, p)
     all(configuration -> all(<=(1), configuration), grid) ||
@@ -313,16 +368,15 @@ function _select_tweedie_ranks(Y, sources, family; ranks, criterion, site_groups
     fixed_power = free_power ? nothing : Float64(value)
     fit_candidate(candidate) =
         _fit_tweedie_rank_sources(Y, candidate, geometry, Float64(value), fixed_power; g_tol, iterations, optimizer)
-    function check_fit(fit, candidate)
-        dof(fit) == (free_power ? 3p : 2p) + sum(s -> _source_nparams(s, p), candidate) ||
-            return "structured Tweedie fit returned the wrong parameter count"
-        last(fit.optimizer_diagnostics).stage === :variance_boundary &&
-            return "increasing a near-zero source variance improved the structured Tweedie likelihood"
-        fit.converged || return "structured Tweedie optimization did not converge (outer gradient $(fit.gradient_norm), target $g_tol)"
-        all(>=(0.1), fit.dispersion) || return "structured Tweedie fitted dispersion is below 0.1"
-        free_power && !all(x -> _TWEEDIE_RANK_POWER_LO + 1e-5 < x < _TWEEDIE_RANK_POWER_HI - 1e-5, fit.powers) &&
-            return "structured Tweedie fitted power reached the numerical boundary"
-        return nothing
+    check_fit(fit, candidate) = _tweedie_rank_diagnostic(fit, candidate, p, g_tol, fixed_power)
+    if criterion === :blocked_cv
+        function evaluate(candidate, training)
+            point = _tweedie_rank_cv_point(Y, candidate, geometry, training, Float64(value), fixed_power;
+                                           g_tol, iterations, optimizer)
+            return point.held_score
+        end
+        return _structured_blocked_grid(evaluate, fit_candidate, sources, ranks, folds, p, n, tie_atol;
+                                        groups=site_groups, check_refit=check_fit)
     end
     return _select_structured_ranks(fit_candidate, sources, ranks; ntraits=p, cells=length(Y),
         geometry.sites, criterion, tie_atol, check_fit)

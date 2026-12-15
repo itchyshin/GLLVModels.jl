@@ -541,7 +541,13 @@ can override it. Use `power_group=:species` to estimate one power per trait,
 starting from the family marker's power. Supply the identity and kernel sources
 on the same replicated `site_groups`, with both trait diagonals retained and
 ranks zero or one. The fitted powers and dispersions are in `powers` and
-`dispersion`. The available criteria are `:aic`, `:bic`, and `:bic_sites`.
+`dispersion`. Use `:aic`, `:bic`, or `:bic_sites` for information criteria.
+For `:blocked_cv`, supply whole-group `folds`. Each training split must contain
+replicated groups and at least two distinct positive amounts per trait. Each
+fold estimates its own dispersions and, when requested, powers from the training
+groups. Its score subtracts the training Laplace log likelihood from the joint
+Laplace log likelihood at those training estimates. Positive held log
+densities are valid. A failed required fold withholds the winner.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,

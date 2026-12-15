@@ -188,15 +188,15 @@ function _delta_rank_geometry(projected, ids, p; label="structured Delta")
     return (; projected, lift, kernel_factors, sites, ids)
 end
 
-function _delta_rank_training_geometry(geometry, training, p)
+function _delta_rank_training_geometry(geometry, training, p; label="structured Delta")
     ids = geometry.ids[training]
     groups = unique(ids)
     length(groups) >= 2 ||
-        throw(ArgumentError("structured Delta blocked CV requires at least two training groups in each fold"))
+        throw(ArgumentError("$label blocked CV requires at least two training groups in each fold"))
     length(ids) > length(groups) ||
-        throw(ArgumentError("structured Delta blocked CV requires replicated training groups in each fold"))
+        throw(ArgumentError("$label blocked CV requires replicated training groups in each fold"))
     index = Dict(group => j for (j, group) in enumerate(groups))
-    return _delta_rank_geometry([K[groups, groups] for K in geometry.projected], [index[g] for g in ids], p)
+    return _delta_rank_geometry([K[groups, groups] for K in geometry.projected], [index[g] for g in ids], p; label)
 end
 
 function _delta_rank_validate_fit_support(log_Y, label)

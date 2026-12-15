@@ -1,4 +1,5 @@
-using GLLVModels, LinearAlgebra, Test
+using GLLVModels, LinearAlgebra, Random, Test
+using Distributions: Gamma, Poisson
 
 @testset "Complete replicated Tweedie structured ranks" begin
     G = GLLVModels
@@ -52,7 +53,6 @@ using GLLVModels, LinearAlgebra, Test
     end
     fixed = select_lv(Y .+ 0.01, sources; opts..., power=1.45, ranks=(phy=[0], tip=[0]))
     @test only(fixed.attempts).fit.powers == fill(1.45, p)
-    @test_throws r"blocked CV" select_lv(Y,sources; opts..., criterion=:blocked_cv)
     @test_throws r"complete responses" select_lv(Y,sources; opts..., mask=trues(size(Y)))
     @test_throws r"native interior power" select_lv(Y,sources; opts..., power=1.0)
     @test_throws r"power cannot fix" select_lv(Y,sources; opts..., power=1.5, power_group=:species)
@@ -62,4 +62,95 @@ using GLLVModels, LinearAlgebra, Test
         fit_gllvm(Y,sources; opts...)
     end
     @test shortcut === nothing
+end
+
+@testset "Replicated Tweedie blocked CV" begin
+    G = GLLVModels
+    p, n_groups, reps = 3, 24, 6
+    rng = MersenneTwister(123192)
+    groups = repeat(1:n_groups; inner=reps)
+    folds = mod1.(groups, 2)
+    K = [0.6^abs(i-j) for i in 1:n_groups, j in 1:n_groups]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, n_groups, n_groups); groups, name=:tip, mode=:indep)]
+    eta = 0.38 .* (randn(rng, p, n_groups) * cholesky(K).U) + 0.33 .* randn(rng, p, n_groups)
+    mu = exp.(eta[:, groups])
+    powers, dispersions = [1.44, 1.52, 1.59], [0.63, 0.89, 1.1]
+    Y = map(CartesianIndices(mu)) do cell
+        trait = cell[1]
+        pw, phi, mean = powers[trait], dispersions[trait], mu[cell]
+        events = rand(rng, Poisson(mean^(2-pw) / (phi * (2-pw))))
+        return iszero(events) ? 0.0 : rand(rng, Gamma(events * (2-pw) / (pw-1), phi * (pw-1) * mean^(pw-1)))
+    end
+    training = findall(!=(1), folds)
+    held = findall(==(1), folds)
+    geometry = G._delta_rank_sources(sources, groups, length(groups), p)
+    options = (; ranks=(phy=[0], tip=[0]), site_groups=groups,
+                family=G.TweedieED(1.0, 1.5), criterion=:blocked_cv, folds)
+
+    for (power_group, fixed_power) in ((:shared, 1.5), (:species, nothing))
+        result = select_lv(Y, sources; options..., power_group)
+        @test result.complete && result.best.fit !== nothing
+        candidate = only(result.attempts)
+        @test candidate.status === :ok
+        @test candidate.blocked_cv == -sum(row -> row.log_score, candidate.folds)
+
+        training_fit(data) = G._tweedie_rank_cv_point(data, sources, geometry, training, 1.5, fixed_power;
+                                                     g_tol=1e-6, iterations=500, optimizer=nothing)
+        original = training_fit(Y)
+        changed = copy(Y)
+        changed[1, first(held)] += 0.47
+        perturbed = training_fit(changed)
+        @test original.fit.parameters == perturbed.fit.parameters
+        @test original.fit.dispersion == perturbed.fit.dispersion
+        @test original.fit.powers == perturbed.fit.powers
+        @test original.training_loglik == perturbed.training_loglik
+        @test original.joint_loglik != perturbed.joint_loglik
+        @test original.held_score ≈ candidate.folds[1].log_score atol=1e-8 rtol=0
+        @test G.nobs(original.fit) == length(training) * p
+        @test G.dof(original.fit) == (fixed_power === nothing ? 5p : 4p)
+    end
+
+    unsupported = copy(Y)
+    unsupported[1, training] .= 0.3
+    result = select_lv(unsupported, sources; options...)
+    row = only(result.attempts)
+    @test !result.complete && result.best === nothing
+    @test row.status === :incomplete && ismissing(row.blocked_cv)
+    @test ismissing(row.folds[1].log_score)
+    @test occursin("training data requires at least two distinct positive amounts", row.folds[1].message)
+    @test isfinite(row.folds[2].log_score)
+    no_winner = @test_logs (:info, r"no eligible structured rank combination") begin
+        fit_gllvm(unsupported, sources; options...)
+    end
+    @test no_winner === nothing
+    split = copy(folds)
+    split[1] = 2
+    @test_throws r"group .* belongs to more than one fold" select_lv(Y, sources; options..., folds=split)
+    @test_throws r"supply one fold label" select_lv(Y, sources; options..., folds=nothing)
+    @test_throws r"fold assignments require" select_lv(Y, sources; options..., criterion=:aic)
+end
+
+@testset "Tweedie blocked score admits positive log density" begin
+    G = GLLVModels
+    groups = [1, 1, 2, 2, 3]
+    K = [0.6^abs(i-j) for i in 1:3, j in 1:3]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 3, 3); groups, name=:tip, mode=:indep)]
+    Y = reshape([0.07, 0.09, 0.084, 0.062, 0.025], 1, :)
+    geometry = G._delta_rank_sources(sources, groups, length(groups), 1)
+    training = 1:4
+    Y_train = Y[:, training]
+    training_geometry = G._delta_rank_training_geometry(geometry, training, 1)
+    sd = log(sqrt(0.0026))
+    for (phi, power, fixed) in ((0.43, 1.5, true), (0.62, 1.7, false))
+        theta = [-2.2, sd, sd, log(phi)]
+        power_spec = fixed ? power : nothing
+        fixed || push!(theta, G._tweedie_rank_raw(power))
+        train = G._tweedie_rank_point(theta, Y_train, sources, training_geometry, power_spec)
+        point = G._tweedie_rank_held_point(theta, Y, sources, geometry, Y_train, training_geometry,
+                                           power_spec, train.value)
+        @test point.held_score > 0
+        @test point.held_score == point.joint_loglik - point.training_loglik
+    end
 end
