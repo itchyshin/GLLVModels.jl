@@ -579,6 +579,67 @@ held categories using the training fit. An incomplete fold table
 withholds the selected ranks. Intervals from the selected fit
 are conditional on those ranks.
 
+## Compare right-censored Poisson ranks with missing counts
+
+This example compares four rank pairs on the same five-response, 40-group
+fixture used in the R tutorial. Two measurements from each group stay
+together in one of four folds. The phylogenetic rank-zero candidate
+retains a phylogenetic variance for each response.
+
+`N` is zero for exact counts and holds the smallest possible count for
+right-censored cells. For those cells `Y` also holds the limit. A Boolean
+`mask` marks measured cells. You can also mark a cell as `missing` in
+`Y` or `N`. Each training fold needs two observed groups, an exact count
+and a positive count or limit for each response. The two covariance
+kernels must stay distinct on each response's observed training groups.
+
+```julia
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+counts = first(readdlm(joinpath(assets, "structured-rank-censored-poisson.csv"),
+    ',', Int; header=true))
+site_groups = counts[:, 1]
+folds = counts[:, 2]
+Y = permutedims(counts[:, 3:7])
+N = permutedims(counts[:, 8:12])
+mask = permutedims(counts[:, 13:17] .== 1)
+
+# The saved kernel gives the correlation at each distance between groups.
+lag_correlation = vec(readdlm(joinpath(assets, "structured-rank-censored-poisson-kernel.csv"), ','))
+n_groups = maximum(site_groups)
+K = [lag_correlation[abs(i - j) + 1] for i in 1:n_groups, j in 1:n_groups]
+sources = [
+    SourceCovariance(K + 1e-8I; groups=site_groups, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, n_groups, n_groups);
+        groups=site_groups, name=:tip, rank=1, unique=true)
+]
+options = (; family=CensoredPoisson(), N, mask, ranks=(phy=0:1, tip=1:2),
+    criterion=:blocked_cv, folds, site_groups)
+result = select_lv(Y, sources; options...)
+result.best === nothing ? nothing : result.best.ranks
+[(; row.ranks, row.blocked_cv, row.status) for row in result.attempts]
+[(ranks=row.ranks, fold=fold.fold, n_train=fold.n_train, n_held=fold.n_held,
+  log_score=fold.log_score, message=fold.message)
+ for row in result.attempts for fold in row.folds]
+```
+
+The recorded run selected `phy = 1` and `tip = 1`. All 16 fold scores
+used 294 measured training cells and 98 measured held cells per fit.
+The held score subtracts the training Laplace log likelihood from the
+joint one at the same training parameters. It uses exact count
+probabilities and the probability of observing at least each recorded
+limit. A failed required fold leaves a message in `row.folds` and
+withholds the winner.
+
+Use `result.best.fit` when a winner is available or request the
+same full-data refit directly.
+Any intervals computed from this model are conditional on the selected ranks.
+
+```julia
+fit = fit_gllvm(Y, sources; options...)
+```
+
 ## Model and score limits
 
 For a complete response matrix with both continuous traits and counts,
@@ -737,28 +798,6 @@ conditional on positive counts. The NB2 fit estimates one size per
 trait and uses signed conditional curvature. Inspect `attempts[i].folds`
 for measured cell and group counts, log scores and diagnostic messages.
 A failed required fold withholds the winner.
-
-For right-censored counts with a log link, keep each group in one fold.
-The following call compares four rank pairs on two grouped sources
-named `phy` and `tip`. Use a Boolean matrix for `mask` or mark unmeasured
-cells as `missing` in `Y` or `N`. Phylogenetic rank zero keeps the
-trait-specific phylogenetic variances. The checked grid used 40 groups
-with two measurements per group, five traits, and four folds.
-
-```julia
-result = select_lv(Y, sources; family=GLLVModels.CensoredPoisson(), N, mask,
-    ranks=(phy=0:1, tip=1:2), criterion=:blocked_cv, folds, site_groups)
-```
-
-Each training set needs measurements in at least two groups and, for
-each trait, an exact count and a positive count or censor limit. Each
-held fold needs a measured cell. The joint and training Laplace
-likelihoods both use the training estimates, with a separate conditional
-mode for each likelihood. Their difference is an approximate log
-probability of the held measurements, with exact masses and inclusive
-tail probabilities. Inspect `attempts[i].folds` for measured counts and
-messages. A failed required fold withholds the winner. Use the same
-arguments with `fit_gllvm` to get the selected model's full-data refit.
 
 For positive Gamma responses, pass `family=GLLVModels.Gamma(2.0, 1.0)`
 with `criterion=:blocked_cv`, `folds`, and `site_groups`. Use `missing`
