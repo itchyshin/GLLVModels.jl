@@ -283,6 +283,26 @@ counts groups. Read the diagnostics alongside the scores before using
 the selected fit. Intervals from that fit are conditional on the
 selected ranks.
 
+For whole-group prediction, assign all columns of a group to the
+same fold. Every training trait needs zeros, positive counts and at
+least one cell with two or more trials.
+
+```julia
+zib_folds = cld.(zib_groups, 6)
+zib_cv = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
+                   criterion=:blocked_cv, family=GLLVModels.zi_binomial(),
+                   N=N_zib, site_groups=zib_groups, folds=zib_folds)
+[(a.ranks, a.status, a.blocked_cv) for a in zib_cv.attempts]
+[(a.ranks, f.fold, f.message) for a in zib_cv.attempts for f in a.folds
+ if ismissing(f.log_score)]
+zib_cv.best === nothing ? nothing : zib_cv.best.ranks
+```
+
+The held score subtracts the training Laplace log likelihood from
+the joint Laplace log likelihood at that fold's training estimates.
+Both calculations use the successes and trial counts for their own
+cells. A failed required fold leaves the comparison without a winner.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
