@@ -201,7 +201,10 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # component=:shared)` forward. Same degeneracy as
         # extract_communality above (K > 0, no diag, no W tier): shared ==
         # total tier sum exactly -- algebraic identity, exact tolerance.
-        @test extract_proportions(fit) ≈ ones(p) atol = 1e-10
+        # Q-F5P2-1 (15 Dec 2026): sigma_eps^2 is in the default denominator, as R's
+        # `residual` component, so the default equals the :total route.
+        @test extract_proportions(fit) ≈ GLLVModels.proportions(fit; component = :shared) atol = 1e-10
+        @test all(extract_proportions(fit) .< 1)
         @test extract_proportions(fit; level = :total) ≈
               GLLVModels.proportions(fit; component = :shared)
         # Any non-:shared component forwards unchanged regardless of level
@@ -420,7 +423,10 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # -- and GLLVModels.jl's new tier-scoped default reproduces that
         # degeneracy exactly.
         @test extract_communality(fit_g) ≈ ones(p_g) atol = 1e-10
-        @test extract_proportions(fit_g) ≈ ones(p_g) atol = 1e-10
+        # (Q-F5P2-1: extract_proportions now adds sigma_eps^2, R's `residual`
+        # component, to the default denominator, so it no longer degenerates to 1.)
+        @test extract_proportions(fit_g) ≈ extract_proportions(fit_g; level = :total) atol = 1e-10
+        @test extract_proportions(fit_g) ≈ diag(Σ_R) ./ (diag(Σ_R) .+ fit_g.pars.σ_eps^2) atol = 1e-4   # R shared_unit / (shared_unit + residual)
 
         # extract_correlations default (level = :unit) pins against R's
         # traced GETRESIDUALCOR / EXTRACT-SIGMA-derived correlation matrix.

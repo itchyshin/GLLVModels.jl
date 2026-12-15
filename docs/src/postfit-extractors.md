@@ -27,9 +27,11 @@ gives the details.
 
 Choose the denominator to match your biological question:
 
-- `extract_communality`, `extract_correlations`, and `extract_proportions`
-  default to `level = :unit`. They describe the selected source alone and
-  exclude Gaussian observation noise `σ_eps²`. The exception is a Gaussian
+- `extract_communality` and `extract_correlations` default to
+  `level = :unit`. They describe the selected source alone and exclude
+  Gaussian observation noise `σ_eps²`. `extract_proportions` also defaults to
+  `level = :unit` but, as `gllvmTMB` does, counts `σ_eps²` as its `residual`
+  component in the denominator. The exception is a Gaussian
   fit with `has_diag = true` and `K_W == 0`: the data identify only the sum
   `σ²_B + σ²_W + σ_eps²`, so the `:unit` source uses the identified
   denominator `sigma_y_site(fit)`, as `gllvmTMB` does, and
