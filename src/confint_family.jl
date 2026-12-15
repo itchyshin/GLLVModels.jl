@@ -2441,16 +2441,44 @@ function _family_ci(fit::HurdleNBFit, Y::AbstractMatrix;
 end
 
 # --- Zero-inflated Poisson -------------------------------------------------
+# The Laplace curvature a ZIP fit was made with. For ZIP, `hessian = :observed` (the default
+# of `fit_zip_gllvm`) and `:fisher` are two different objectives (#739), and `ZIPFit` does not
+# record which one the fitter used. It is read off the fit: the curvature whose marginal
+# reproduces `fit.loglik` at the fitted values. `:observed` wins when both do (no loadings,
+# where the two coincide), and is kept when neither does, so that `_check_ci_objective`
+# still refuses a call whose data are not the fit's (an offset that was not passed, another
+# `Y`). Before this, the adapter always rebuilt the `:observed` objective: a fit made with
+# `hessian = :fisher`, which the fitter's own warning recommends when the observed-curvature
+# surface has no interior maximum, had every interval call refused with a message about an
+# offset, `N`, `X` or a mask, and its bootstrap refits would have been `:observed` fits.
+function _zip_fit_curvature(fit::ZIPFit, Y::AbstractMatrix, offset, maxiter::Integer, tol::Real)
+    ll = fit.loglik
+    isfinite(ll) || return :observed
+    for h in (:observed, :fisher)
+        v = try
+            zip_marginal_loglik_laplace(Y, fit.Λc, fit.βz, fit.βc; offsetc = offset, hessian = h,
+                                        maxiter = maxiter, tol = tol)
+        catch e
+            e isa InterruptException && rethrow()
+            NaN
+        end
+        _ci_reproduces(v, ll) && return h
+    end
+    return :observed
+end
+
 function _family_ci(fit::ZIPFit, Y::AbstractMatrix;
                     offset = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λc); n = size(Y, 2); rr = rr_theta_len(p, K)
     θ = vcat(fit.βz, fit.βc, pack_lambda(fit.Λc))
+    hess = _zip_fit_curvature(fit, Y, offset, newton_maxiter, newton_tol)
     nll = function (θv)
         βz = θv[1:p]; βc = θv[(p + 1):(2p)]
         Λc = unpack_lambda(θv[(2p + 1):(2p + rr)], p, K)
         v = try
-            -zip_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, maxiter = newton_maxiter, tol = newton_tol)
+            -zip_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, hessian = hess,
+                                         maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -2468,7 +2496,7 @@ function _family_ci(fit::ZIPFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_zip_gllvm(Yb; K = K, offset = offset, _warn_zero_columns = false) catch; return nothing end
+        fb = try fit_zip_gllvm(Yb; K = K, offset = offset, hessian = hess, _warn_zero_columns = false) catch; return nothing end
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc)), converged = fb.converged,
                 loglik = fb.loglik)
     end
