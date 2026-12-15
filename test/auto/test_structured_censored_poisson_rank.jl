@@ -1,5 +1,22 @@
 using GLLVModels, LinearAlgebra, Test
 
+@testset "Bounded continuation after a censored Poisson gradient stall" begin
+    continuation = GLLVModels._masked_censored_stall_options
+    attempt(termination, gradient) = (; diagnostic=(; termination), gradient)
+    g_tol = 1e-6
+    stalled = attempt("NoObjectiveChange", 1.5e-6)
+    options = continuation(stalled, g_tol, 500)
+    @test options.g_abstol == g_tol
+    @test options.iterations == 60
+    @test options.successive_f_tol == 8
+    @test continuation(attempt("NoXChange", 1.5e-6), g_tol, 12).iterations == 12
+    @test continuation(nothing, g_tol, 500) === nothing
+    @test continuation(attempt("IterationLimit", 1.5e-6), g_tol, 500) === nothing
+    @test continuation(attempt("NoObjectiveChange", g_tol), g_tol, 500) === nothing
+    @test continuation(attempt("NoObjectiveChange", 2e-4), g_tol, 500) === nothing
+    @test continuation(attempt("NoObjectiveChange", NaN), g_tol, 500) === nothing
+end
+
 @testset "Right-censored Poisson rank derivatives" begin
     family = GLLVModels.CensoredPoisson()
     for (y, limit, rate) in ((0, 0, 0.3), (5, 0, 3.4), (6, 6, 0.05),

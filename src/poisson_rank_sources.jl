@@ -947,6 +947,15 @@ function _masked_canonical_boundary_start(objective, theta, value, sources, p, q
     return best
 end
 
+function _masked_censored_stall_options(warm_attempt, g_tol, iterations)
+    warm_attempt === nothing && return nothing
+    warm_attempt.diagnostic.termination in ("NoObjectiveChange", "NoXChange") || return nothing
+    g_tol < warm_attempt.gradient <= 1e-4 || return nothing
+    # Several unchanged objective values can occur before the fresh gradient
+    # reaches its cutoff. Give the line search more chances to resolve them.
+    return Optim.Options(; g_tol, iterations=min(iterations, 60), successive_f_tol=8)
+end
+
 function _laplace_rank_covariance_gradient!(gradient, coordinates, covariance_gradient, projected, sources, p;
                                             observed=nothing)
     n = size(first(projected), 1)
@@ -1438,8 +1447,9 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
     method = _optimizer_method(optimizer, default_method; route="structured Laplace rank")
-    run(method, start) =
-        Optim.optimize(Optim.only_fg!(fg!), start, method, Optim.Options(; g_tol, iterations))
+    default_options = Optim.Options(; g_tol, iterations)
+    run(method, start, options=default_options) =
+        Optim.optimize(Optim.only_fg!(fg!), start, method, options)
     function diagnose(result, method, start_kind)
         theta = Optim.minimizer(result)
         fresh = similar(theta)
@@ -1493,13 +1503,13 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         push!(diagnostics, failure)
         return nothing
     end
-    function consider_retry(retry_method, start, start_kind; check_start=false)
+    function consider_retry(retry_method, start, start_kind; check_start=false, options=default_options)
         retry = try
             if check_start && !isfinite(fg!(true, nothing, start))
                 return record_retry_failure(retry_method, start_kind, "InvalidStart",
                                             "initial Laplace likelihood is unavailable")
             end
-            diagnose(run(retry_method, start), retry_method, start_kind)
+            diagnose(run(retry_method, start, options), retry_method, start_kind)
         catch err
             err isa InterruptException && rethrow()
             return record_retry_failure(retry_method, start_kind, "Error", sprint(showerror, err))
@@ -1560,7 +1570,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
             binomial_link !== nothing
         linesearch = use_wolfe ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
-        consider_retry(warm, best.theta, :warm)
+        warm_attempt = consider_retry(warm, best.theta, :warm)
         if !best.ok && (family isa Union{Gamma,BetaBinom} || beta_predictive)
             backtracking = Optim.LineSearches.BackTracking()
             consider_retry(Optim.BFGS(; linesearch=backtracking), initial, :backtracking)
@@ -1577,6 +1587,12 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         end
         if !best.ok && family isa _MixedRankResponse
             consider_retry(warm, best.theta, :final_warm)
+        end
+        if !best.ok && observed !== nothing && family isa CensoredPoisson
+            continuation = _masked_censored_stall_options(warm_attempt, g_tol, iterations)
+            if continuation !== nothing
+                consider_retry(warm, best.theta, :warm_continuation; options=continuation)
+            end
         end
     end
     if observed !== nothing && best.ok
