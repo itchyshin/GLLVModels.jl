@@ -705,11 +705,13 @@ one fold. The joint score uses exact masses and inclusive upper-tail
 probabilities. Each training trait needs an exact count and a positive
 count or censor limit.
 
-For complete positive Gamma responses, pass `family=GLLVModels.Gamma(2.0, 1.0)`
-with `criterion=:blocked_cv`, `folds`, and `site_groups`. Assign each group
-to one fold. The selector estimates a shape for each trait in each training
-set. It holds those shapes fixed when approximating the joint held density.
-Inspect `attempts[i].folds` for scores and diagnostic messages.
+For positive Gamma responses, pass `family=GLLVModels.Gamma(2.0, 1.0)`
+with `criterion=:blocked_cv`, `folds`, and `site_groups`. Use `missing`
+or a Boolean `mask` for unmeasured cells. Assign each group to one fold
+and retain observations for every response and at least two training
+groups. Each training set estimates a shape per response. The held
+score uses those shapes and the training covariance estimates.
+Inspect `attempts[i].folds` for measured counts and diagnostic messages.
 
 For complete Beta logit responses in the supported interval, pass
 `family=GLLVModels.Beta(12.0, 1.0)`, `criterion=:blocked_cv`, `folds`
@@ -739,3 +741,12 @@ selection. Both outcomes must occur in every trait in a training fold.
 The selector applies its loading and saturation checks to the training
 fit before scoring the held groups. If a required fold fails, inspect
 its message in `attempts[i].folds`.
+
+For the two-source Gaussian–Poisson workflow, pass one
+`GLLVModels.Normal()` or `GLLVModels.Poisson()` family per row of `Y`.
+Use the same group folds for all candidates and mark unmeasured cells
+with `missing` or a Boolean `mask`. In the replicated design, repeated
+measured Gaussian responses within a group distinguish the shared
+Gaussian residual SD from the group covariance. Each training set needs
+a positive measured count for every Poisson response. Inspect
+`attempts[i].folds` for measured counts and failed folds.
