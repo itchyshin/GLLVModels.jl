@@ -22676,3 +22676,11 @@ grouped 16-fold shortcut. The paired observed-cell fixture
 compares four rank pairs and 16 blocked scores. All criteria
 choose (1,1) and blocked CV refits 195 measured response cells.
 [After-task record](after-task/2026-12-15-masked-binomial-rank.md).
+
+## 2026-12-15 Masked NB1 eligibility regression check
+
+The prior complete-data checkpoint expected the selector to refuse a
+missing count. Masked NB1 now reports observed cells when a fit fails.
+The updated check verifies both fold counts, both failed scores and
+the empty choice when the iteration limit is zero.
+[After-task record](after-task/2026-12-15-masked-nb1-eligibility.md).

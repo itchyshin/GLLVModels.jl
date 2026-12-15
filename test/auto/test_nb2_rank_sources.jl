@@ -61,7 +61,11 @@ end
     @test_throws ArgumentError select_lv(Y, sources; options..., folds, N=ones(Int, size(Y)))
     masked = Matrix{Union{Missing,Int}}(Y)
     masked[1, 1] = missing
-    @test_throws ArgumentError select_lv(masked, sources; options..., folds)
+    masked_result = select_lv(masked, sources; options..., folds)
+    masked_folds = only(masked_result.attempts).folds
+    @test [(row.n_train, row.n_held) for row in masked_folds] == [(12, 11), (11, 12)]
+    @test all(row -> ismissing(row.log_score) && occursin("did not converge", row.message), masked_folds)
+    @test !masked_result.complete && masked_result.best === nothing
     one_group = select_lv(Y, sources; options..., folds=repeat([1, 2, 2, 2]; inner=2))
     @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
     @test !one_group.complete && one_group.best === nothing
