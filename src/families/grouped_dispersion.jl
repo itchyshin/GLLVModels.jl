@@ -327,6 +327,20 @@ function _check_grouped_X(caller::AbstractString, Y::AbstractMatrix, X::Abstract
     return nothing
 end
 
+# The dispersion vector of a grouped kernel: one finite, positive entry per trait. An `Inf`
+# gave NaN or -Inf, and a zero, negative or NaN entry was a raw DomainError from the density.
+# The fitters pass `exp(θ)`; a trial point whose exp overflows reaches this check as an
+# ArgumentError, which their objectives catch with the other kernel failures (their `try`
+# blocks return the failure value for any exception).
+function _check_grouped_dispersion(caller::AbstractString, d::AbstractVector, name::AbstractString)
+    @inbounds for t in eachindex(d)
+        x = d[t]
+        (x isa Real && isfinite(x) && x > 0) || throw(ArgumentError(
+            "$caller: $name must be finite and positive at every trait; $name[$t] = $x"))
+    end
+    return nothing
+end
+
 # getLV must return the z at which the fit's Laplace objective was evaluated. Families
 # whose likelihood kernel has its own mode chain (NB2, NB1, Gamma, Beta) reuse it; where
 # that chain fails (the likelihood returned -Inf there) keep the generic kernel's z.
@@ -397,6 +411,7 @@ function nb_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatri
     p = size(Λ, 1)
     length(rvec) == p || throw(ArgumentError("length(rvec)=$(length(rvec)) must equal p=$p"))
     _check_grouped_shapes("nb_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("nb_grouped_marginal_loglik_laplace", rvec, "rvec")
     N = ones(Int, size(Y))
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
     acc = 0.0
@@ -1267,6 +1282,7 @@ function beta_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMat
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
     _check_grouped_shapes("beta_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("beta_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -1867,6 +1883,7 @@ function gamma_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMa
     p = size(Λ, 1)
     length(αvec) == p || throw(ArgumentError("length(αvec)=$(length(αvec)) must equal p=$p"))
     _check_grouped_shapes("gamma_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("gamma_grouped_marginal_loglik_laplace", αvec, "αvec")
     N = ones(Int, size(Y))
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -2404,6 +2421,7 @@ function nb1_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatr
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
     _check_grouped_shapes("nb1_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("nb1_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [NB1(float(φvec[t])) for t in 1:p]
     acc = 0.0
@@ -2938,6 +2956,7 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
     _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("tweedie_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power)) for t in 1:p]
     acc = 0.0
@@ -2963,6 +2982,7 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
     all(x -> isfinite(x) && 1.0 < x < 2.0, power) ||
         throw(ArgumentError("each Tweedie power must be finite and strictly between 1 and 2"))
     _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("tweedie_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power[t])) for t in 1:p]
     acc = 0.0
