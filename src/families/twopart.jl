@@ -885,7 +885,7 @@ function _tp_pieces(f::HurdleNB, y, ηz, ηc)
         # mode search converged to a point that is not the posterior mode.
         a = r / (r + μ)
         Wc = a^2 * ((V + μ^2) / (1 - p0) - μtr^2)
-        logf = log(π) + logpdf(NegativeBinomial(r, r / (r + μ)), Int(y)) - log1p(-p0)
+        logf = log(π) + _nb2_logpdf_mean(μ, r, Int(y)) - log1p(-p0)
         return (one(π) - π, a * (y - μtr), Wz, Wc, logf)
     else
         return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
@@ -1778,7 +1778,7 @@ function _tp_pieces(f::ZINB, y, ηz, ηc)
     Wcc = _zi_Icc_nb(π, μ, r)
     if y > 0
         sc = r * (y - μ) / (r + μ)
-        logf = log1p(-π) + logpdf(NegativeBinomial(r, r / (r + μ)), Int(y))
+        logf = log1p(-π) + _nb2_logpdf_mean(μ, r, Int(y))
         return (-π, sc, Wz, Wcc, logf)
     else
         p0 = (r / (r + μ))^r

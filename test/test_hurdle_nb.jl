@@ -116,3 +116,21 @@ end
         @test ff.loglik ≈ direct.loglik atol = 1e-8
     end
 end
+
+# Q-F28-4: the NB2 density inside the hurdle-NB2 and ZINB pieces is the stable `_nb2_logpdf_mean`.
+# `logpdf(NegativeBinomial(r, r / (r + mu)), y)` returns -Inf for a positive count once r is above
+# about 1e16 mu; at a huge r the NB2 count is Poisson.
+@testset "hurdle-NB2 / ZINB log-density at a huge size r" begin
+    μ, y, ηz = 2.0, 3, 0.4
+    π = inv(1 + exp(-ηz))
+    for r in (1e6, 1e12, 1e17, 1e20)
+        pois = logpdf(Poisson(μ), y)
+        # the hurdle also needs p0 = (r / (r + mu))^r, which is itself inexact above about 1e8
+        r <= 1e8 && @test GLLVModels._tp_pieces(GLLVModels.HurdleNB(r), y, ηz, log(μ))[5] ≈
+                          log(π) + pois - log1p(-exp(-μ)) atol = 1e-5
+        lz = GLLVModels._tp_pieces(GLLVModels.ZINB(r), y, ηz, log(μ))[5]
+        @test lz ≈ log1p(-π) + pois atol = 1e-5
+    end
+    @test GLLVModels._tp_pieces(GLLVModels.HurdleNB(5.0), 3, ηz, log(μ))[5] ≈
+          log(π) + logpdf(NegativeBinomial(5.0, 5.0 / (5.0 + μ)), 3) - log1p(-(5.0 / (5.0 + μ))^5) atol = 1e-12
+end
