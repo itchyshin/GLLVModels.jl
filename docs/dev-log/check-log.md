@@ -22712,3 +22712,13 @@ All four IC fits qualified. AIC and site BIC selected (1,1), and cell BIC
 selected (0,2), matching the R BFGS choices. The reader surface passed across
 24 source files.
 [After-task record](after-task/2026-12-15-structured-masked-lognormal.md).
+
+## 2026-12-15 Masked Beta structured ranks
+
+The masked selector estimates one precision per response. Its blocked
+score uses measured training and held cells and signed observed
+curvature. All 144 focused assertions passed on Julia 1.13.4, including
+the complete Beta regressions, mask and missing equivalence, and the
+negative curvature and failed-fold controls. All four candidate pairs
+qualified on the 392-cell fixture. AIC, cell BIC and site BIC selected
+(0,2), with 29 free parameters.
