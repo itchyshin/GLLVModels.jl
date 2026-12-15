@@ -79,6 +79,33 @@ candidate's fold scores and diagnostics. For one ordinary latent term,
 omitting `K` from `fit_gllvm(Y; ...)` searches positive ranks with the
 single-term selector.
 
+## Compare Gaussian ranks with missing responses
+
+Hold out blocks of six units from the same Gaussian example. This
+version has one missing response. Each fit uses the observed training
+cells, and each score uses the joint conditional density of the observed
+held cells. A required fold without a score leaves the comparison
+without a winner.
+
+```@example structured_rank
+gaussian_mask = trues(size(Y))
+gaussian_mask[4, 8] = false
+gaussian_folds = repeat(1:4; inner=6)
+gaussian_cv = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2),
+                        criterion=:blocked_cv, folds=gaussian_folds,
+                        mask=gaussian_mask, sigma_eps_fixed=0.1)
+[(ranks=a.ranks, status=a.status, blocked_cv=a.blocked_cv) for a in gaussian_cv.attempts]
+```
+
+```@example structured_rank
+last(gaussian_cv.attempts).folds
+```
+
+Each candidate uses the same 119 observed cells. The second fold
+holds out 29 observations and the other three hold out 30 each.
+Lower `blocked_cv` means higher total held log density.
+
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
@@ -572,55 +599,42 @@ If a required fold fails, the comparison withholds a winner. See
 
 ### Positive continuous responses with missing measurements
 
-For Lognormal responses, define a `mask` of measured cells or use `missing`
-in `Y`. The example measures three positive traits twice in each of 16 groups,
-with four cells missing. Both group kernels are held fixed across candidates.
-The observation SD is set to the
-log-scale SD used to simulate the example. With an estimated observation
-SD, the observed cells must identify it separately from the source variances.
+For Lognormal responses, use `missing` in `Y` or pass a Boolean `mask`.
+This synthetic example measures three positive traits twice in each of
+16 groups. Four responses are missing. The group kernels stay fixed,
+and each training fit estimates the log-scale residual SD.
 
 ```@example masked_lognormal_rank
-using GLLVModels, LinearAlgebra, Random
+using DelimitedFiles, GLLVModels, LinearAlgebra
 
-rng = MersenneTwister(54821)
-p, g = 3, 16
+asset = joinpath(pkgdir(GLLVModels), "docs", "src", "assets", "structured-rank-lognormal.csv")
+values = readdlm(asset, ','; header=true)[1]
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), values))
+g = 16
 groups = repeat(1:g; inner=2)
 folds = repeat(1:4; inner=8)
 K = [0.6^abs(i-j) for i in 1:g, j in 1:g]
-phy = 0.65 .* randn(rng, p, g) * cholesky(Symmetric(K)).U
-tip = 0.55 .* randn(rng, p, g)
-sigma = 0.26
-Y = exp.(0.4 .+ phy[:, groups] + tip[:, groups] +
-        sigma .* randn(rng, p, length(groups)))
 sources = [
     SourceCovariance(K + 1e-8I; groups, name=:phy, mode=:indep),
     SourceCovariance(Matrix{Float64}(I, g, g); groups, name=:tip, mode=:indep),
 ]
-mask = trues(size(Y))
-mask[1, 2] = mask[2, 9] = mask[3, 21] = mask[1, 29] = false
-options = (; family=Lognormal(), ranks=(phy=0:1, tip=[0]), mask,
-            site_groups=groups, sigma_eps_fixed=sigma)
-ic = select_lv(Y, sources; options..., criterion=:bic_sites)
-[(a.ranks, a.status, a.nobs, a.bic_sites) for a in ic.attempts]
-```
-
-Use the same fold label for both columns of a group. Each training split
-needs at least two observed groups and a measured response for every trait. Each held split needs at least one measured response. The
-fitter uses the training log responses. To score a held block, it subtracts
-the Gaussian training log likelihood from the joint log likelihood at the
-training estimates, then subtracts the sum of the measured held log
-responses. This last term puts the score on the original response scale.
-Inspect the measured cell counts and the fold messages before reading
-the selected ranks.
-
-```@example masked_lognormal_rank
-cv = select_lv(Y, sources; options..., criterion=:blocked_cv, folds)
+cv = select_lv(Y, sources; family=Lognormal(), ranks=(phy=0:1, tip=[0]),
+                site_groups=groups, criterion=:blocked_cv, folds)
 [(a.ranks, a.status, a.blocked_cv) for a in cv.attempts]
 ```
 
 ```@example masked_lognormal_rank
-first(cv.attempts).folds
+[a.folds for a in cv.attempts]
 ```
+
+Give both measurements from a group the same fold label. Each training
+fold needs two observed groups and a measured response from every trait. The score
+conditions the measured log responses jointly and includes the change
+of variables to the original scale. Each fold uses 69 measured
+responses from 12 training groups and 23 measured responses from four
+held groups. Examine the fold scores before interpreting a close
+comparison. Separate optimizers can reach different estimates on the
+same training data.
 
 ### Poisson counts with missing responses
 
