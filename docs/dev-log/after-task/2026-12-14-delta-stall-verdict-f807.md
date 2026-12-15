@@ -6,11 +6,11 @@ Stop `fit_delta_gamma_gllvm` and `fit_delta_lognormal_gllvm` from returning `con
 
 ## Implemented
 
-`src/families/twopart.jl` gains `_tp_stall_verdict(conv, res; caller)`, called after `_eta_cap_verdict` in the two delta fitters. It keeps `conv` only if `Optim.g_residual(res) <= 1e-5 * max(1, |Optim.minimum(res)|)` and warns otherwise. Nothing else in the fit changes: start values, objective, optimiser options and returned parameters are the same.
+`src/families/twopart.jl` gains `_tp_stall_verdict(conv, res; caller)`, called after `_eta_cap_verdict` in the two delta fitters. It keeps `conv` only if `Optim.g_residual(res) <= 1e-3 * max(1, |Optim.minimum(res)|)` and warns otherwise. Nothing else in the fit changes: start values, objective, optimiser options and returned parameters are the same.
 
 ## Mathematical Contract
 
-No model change. The added condition is the relative-gradient test of `_fit_convergence` in `src/fit_verdict.jl` (max-absolute gradient over `max(1, |objective|)`, tolerance 1e-5), applied to the gradient Optim already holds at the last iterate. The Hessian and boundary parts of that contract are not applied here.
+No model change. The added condition uses the relative gradient of `_fit_convergence` in `src/fit_verdict.jl` (max-absolute gradient over `max(1, |objective|)`), applied to the gradient Optim already holds at the last iterate, with a cut of 1e-3. It is a stall detector, not a convergence certificate: the contract's own tolerance (1e-5) and its Hessian and boundary parts are not applied here.
 
 ## Files Changed
 
@@ -28,7 +28,9 @@ None. The check reads two numbers from the Optim result.
 
 ## R-Parity Verdict
 
-gllvmTMB 0.9.0 on Totoro, `delta_gamma()` and `delta_lognormal()`, K = 1. 24 simulated 4 × 60 datasets (12 per family, positives multiplied by e^0, e^9, e^12, e^14, e^16, e^18). On main, 9 of the 20 large-unit Julia fits returned `converged = true` between 19 and 347000 log-likelihood units below R's optimum with a finite-difference slope of 0.1 to 3e5 in an intercept; on the branch all 9 return `converged = false`. The 4 unit-scale fits and the large-unit fits that agree with R to 5e-5 keep `converged = true`. Four large-unit fits that end at a different stationary point (12.9 below to 22.6 above R) also keep it.
+gllvmTMB 0.9.0 on Totoro, `delta_gamma()` and `delta_lognormal()`, K = 1. 24 simulated 4 × 60 datasets (12 per family, positives multiplied by e^0, e^9, e^12, e^14, e^16, e^18). On main, 9 of the 20 large-unit Julia fits returned `converged = true` between 19 and 347000 log-likelihood units below R's optimum; on the branch all 9 return `converged = false`. The 4 unit-scale fits and the large-unit fits that agree with R to 5e-5 keep `converged = true`. Four large-unit fits that end at a different stationary point (12.9 below to 22.6 above R) also keep it.
+
+Calibration of the cut (176 fits: 44 datasets, both families fitted to each, both predictor modes; 132 of them reported `converged = true` on main). Optim's relative gradient at the last iterate: at most 2.2e-6 for 113 fits; 1.3e-5 and 5.1e-5 for two delta-Gamma fits that stopped at the noise level of a shape near 1e7 (no downhill step left: a line probe along the gradient gains under 1e-7); at least 2.7e-2 for the 17 stalled fits. With the cut at 1e-3 the 64 unit-scale fits (all predictor and dispersion modes) have the same verdict as on main and exactly the 17 stalled fits change.
 
 ## JET / Allocs / Aqua Verdicts
 
@@ -48,7 +50,7 @@ No issue opened or closed.
 
 ## What Did Not Go Smoothly
 
-A first control dataset built from smooth sine terms had almost no noise, so the Gamma shape ran away and the new check flagged those fits as well. They were degenerate fits, not ordinary ones; the control data now carry pseudo-random noise.
+The first version used the contract's 1e-5 as the cut. A cross-check over all predictor and dispersion modes then showed two ordinary fits changing verdict (relative gradient 1.3e-5 and 5.1e-5, a Gamma shape near 1e7, nothing left to gain). The cut was recalibrated on Optim's own gradient values before any counts were reported. A first control dataset built from smooth sine terms had almost no noise, so the Gamma shape ran away and the new check flagged those fits as well. They were degenerate fits, not ordinary ones; the control data now carry pseudo-random noise.
 
 ## Team Learning
 
@@ -56,7 +58,7 @@ A zero step is not a small gradient. Read `Optim.g_residual` before trusting `Op
 
 ## Remaining Risks
 
-A fit that used to be reported converged with a relative gradient above 1e-5 is now reported not converged. None of the package's delta tests contains such a fit.
+A fit that used to be reported converged with a relative gradient above 1e-3 is now reported not converged. None of the package's delta tests contains such a fit, and none of the 115 non-stalled fits in the calibration set comes within a factor of 19 of the cut.
 
 ## Known Limitations
 

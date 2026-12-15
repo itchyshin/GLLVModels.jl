@@ -537,16 +537,22 @@ function _check_twopart_support(fname::AbstractString, Y::AbstractMatrix, ok,
     return nothing
 end
 
-# Gradient check for the delta fitters' verdict. Where a site's mode search fails the
-# objective is the 1e12 sentinel; a backtracking line search that runs into it takes a zero
-# step, and Optim then reports `converged = true` (zero change in x) whatever the gradient
-# is. On positive data in large units (values near 1e7, `predictor = :shared`) that happened
-# after 1 to 3 iterations, with a gradient of 1e4 to 1e5 and a log-likelihood 3e5 below
-# gllvmTMB's `delta_gamma()` optimum. The test is the relative gradient of the staged
-# contract in fit_verdict.jl (`_fit_convergence`): max|∇| / max(1, |objective|) <= 1e-5.
-# It is far looser than `g_tol`, so a fit that stopped at finite-difference noise level
-# keeps its verdict.
-const _TP_STALL_RELATIVE_GRADIENT = 1e-5
+# Stalled-line-search check for the delta fitters' verdict. Where a site's mode search fails
+# the objective is the 1e12 sentinel; a backtracking line search that runs into it takes a
+# zero step, and Optim then reports `converged = true` (zero change in x) whatever the
+# gradient is. On positive data in large units (values near 1e7, `predictor = :shared`) that
+# happened after 1 to 3 iterations, with a gradient of 1e4 to 1e5 and a log-likelihood 3e5
+# below gllvmTMB's `delta_gamma()` optimum.
+#
+# The test is on the gradient Optim holds at the last iterate, relative to
+# max(1, |objective|) (the scaling of `_fit_convergence` in fit_verdict.jl). The cut is
+# 1e-3, not that contract's 1e-5, because this is a stall detector and not a convergence
+# certificate: measured on 132 delta fits (both families, both predictor modes, unit-scale
+# and large-unit data), every fit that reached an optimum had a relative gradient of at
+# most 5.2e-5 (2.2e-6 without the two that stopped at the noise level of a Gamma shape
+# near 1e7), and every stalled fit had at least 2.7e-2. A cut at 1e-5 would also have
+# flagged the two noise-limited fits, which have no downhill step left.
+const _TP_STALL_RELATIVE_GRADIENT = 1e-3
 
 function _tp_stall_verdict(conv::Bool, res; caller::AbstractString)
     conv || return false
