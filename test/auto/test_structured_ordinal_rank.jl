@@ -119,3 +119,68 @@ end
     @test iszero(probit.score_upper)
     @test iszero(probit.weight_upper)
 end
+
+@testset "Ordinal blocked rank selection retains unavailable folds" begin
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    kernel = [0.6^abs(i-j) for i in 1:4, j in 1:4]
+    sources = [SourceCovariance(kernel; groups, name=:phy, mode=:indep)]
+    options = (; ranks=(phy=[0],), criterion=:blocked_cv, family=Ordinal(),
+                site_groups=groups, folds, iterations=0)
+    Y = [1 1 2 3 1 2 1 2; 1 2 2 1 1 2 1 2]
+    result = select_lv(Y, sources; options...)
+    candidate = only(result.attempts)
+    @test candidate.status === :incomplete && ismissing(candidate.blocked_cv)
+    @test result.best === nothing && !result.complete
+    @test ismissing(candidate.folds[1].log_score)
+    @test occursin("held category", candidate.folds[1].message)
+    @test occursin("training", candidate.folds[1].message)
+    @test occursin("did not converge", candidate.folds[2].message)
+    @test fit_gllvm(Y, sources; options...) === nothing
+
+    gap = copy(Y)
+    gap[1, 5:8] .= [1, 3, 1, 3]
+    candidate = only(select_lv(gap, sources; options...).attempts)
+    @test ismissing(candidate.folds[1].log_score)
+    @test occursin("contiguous", candidate.folds[1].message)
+    @test occursin("training", candidate.folds[1].message)
+
+    @test_throws r"belongs to more than one fold" select_lv(Y, sources; options..., folds=repeat(1:2, 4))
+    single_group_training = repeat([1, 2, 2, 2]; inner=2)
+    candidate = only(select_lv(Y, sources; options..., folds=single_group_training).attempts)
+    @test occursin("at least two groups", candidate.folds[2].message)
+    missing_y = Matrix{Union{Missing,Int}}(Y)
+    missing_y[1, 1] = missing
+    @test_throws r"ordinal.*complete responses" select_lv(missing_y, sources; options...)
+end
+
+@testset "Ordinal held-block score matches independent fixed-point controls" begin
+    G = GLLVModels
+    # Native R and independent grouped Laplace controls, coevolution f0bf719d.
+    Y = [1 2 2 3 3 3 1]
+    groups = [1, 1, 1, 1, 2, 2, 2]
+    training = 1:4
+    changed = [1 2 2 3 1 3 1]
+    controls = ((LogitLink(), -5.28040092492467, -2.99950607126398, -3.03484865004055, -2.94796743342369),
+                (ProbitLink(), -4.99783547159509, -3.7022801108626, -3.78178950581557, -3.65728754505631))
+    for (link, train_ll, correlated_ref, independent_ref, changed_ref) in controls
+        fit = G.OrdinalRankSourcesFit([0.35], [ones(1, 1)], [[0.0, 0.9]], link, [0.35, 0.0, log(0.9)],
+                                      train_ll, 4, true, 0.0, NamedTuple[])
+        function frozen(input, levels, train_sources)
+            @test input == Y[:, training]
+            @test levels == [3]
+            @test only(train_sources).projection == [ones(4) zeros(4)]
+            return fit
+        end
+        function sources(rho)
+            cross = rho * sqrt(0.78 * 1.05)
+            [SourceCovariance([0.78 cross; cross 1.05]; groups, name=:phy, mode=:indep)]
+        end
+        score(y, rho) = G._structured_ordinal_cv_score(y, training, sources(rho), frozen)
+        @test score(Y, 0.55) ≈ correlated_ref atol=2e-10
+        @test score(Y, 0.0) ≈ independent_ref atol=2e-10
+        @test score(changed, 0.55) ≈ changed_ref atol=2e-10
+        held_point = G._ordinal_rank_cv_point(Y[:, 5:7], G._structured_training_sources(sources(0.0), 5:7), fit)
+        @test score(Y, 0.0) ≈ held_point.value atol=2e-10
+    end
+end

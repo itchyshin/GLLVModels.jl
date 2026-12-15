@@ -474,7 +474,11 @@ trait intercept, fixes the first cutpoint at zero, and estimates `K - 2`
 positive successive spacings per trait. It uses the fixed link scale and
 observed conditional curvature. The fitted thresholds are in `cutpoints`.
 Correlated or replicated projections are required for each covariance
-source. Ordinal blocked CV is unavailable.
+source. Ordinal `:blocked_cv` requires `site_groups` and whole-group folds.
+Each fold learns the category map from the training groups. An unrecognized
+held category makes the fold ineligible. The score subtracts the training
+Laplace log likelihood from the combined Laplace log likelihood at the
+training fit. Both use the same fitted cutpoints and covariance parameters.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
@@ -490,8 +494,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
     ordinal = family isa Union{Ordinal,OrdinalLogit}
     !ordinal && link !== nothing && throw(ArgumentError("link is available for structured ordinal rank selection"))
-    ordinal && criterion === :blocked_cv &&
-        throw(ArgumentError("structured ordinal rank selection supports information criteria; ordinal blocked CV is unavailable"))
+    ordinal && criterion === :blocked_cv && site_groups === nothing &&
+        throw(ArgumentError("structured ordinal blocked CV requires site_groups for the measurement columns"))
     mixed = family isa _MixedRankResponse
     mixed && sigma_eps_fixed !== nothing &&
         throw(ArgumentError("mixed rank selection requires an estimated Gaussian residual SD"))
@@ -519,7 +523,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
     end
     if site_groups !== nothing
-        criterion === :blocked_cv && !(lognormal || poisson || grouped_poisson || dispersed_cv || binomial) &&
+        criterion === :blocked_cv && !(lognormal || poisson || grouped_poisson || dispersed_cv || binomial || ordinal) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
@@ -537,11 +541,23 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured ordinal rank selection uses a separate intercept per trait"))
         N === nothing && sigma_eps_fixed === nothing ||
             throw(ArgumentError("structured ordinal responses use the fixed link scale and no trial counts"))
-        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         ordinal_link = link === nothing ? default_link(family) : link
         ordinal_link isa Union{LogitLink,ProbitLink} ||
             throw(ArgumentError("structured ordinal rank selection supports LogitLink or ProbitLink"))
         family isa OrdinalLogit && _check_ordinal_logit_link((; link=ordinal_link))
+        if criterion === :blocked_cv
+            fit_ordinal_training(data, levels, candidate) = _fit_ordinal_rank_sources(data, levels, candidate, ordinal_link;
+                                                                                    g_tol, iterations, optimizer)
+            function evaluate_ordinal(candidate, training)
+                length(unique(site_groups[training])) >= 2 ||
+                    error("each ordinal training fold requires at least two groups")
+                return _structured_ordinal_cv_score(Y, training, candidate, fit_ordinal_training)
+            end
+            refit_ordinal(candidate) = fit_ordinal_training(Int.(Y), _ordinal_rank_levels(Y), candidate)
+            return _structured_blocked_grid(evaluate_ordinal, refit_ordinal, sources, ranks, folds, p, n, tie_atol;
+                                            groups=site_groups)
+        end
+        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         levels = _ordinal_rank_levels(Y)
         codes = Int.(Y)
         fit_ordinal(candidate) = _fit_ordinal_rank_sources(codes, levels, candidate, ordinal_link;

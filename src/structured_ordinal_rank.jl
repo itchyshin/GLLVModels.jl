@@ -220,12 +220,12 @@ function _ordinal_rank_fg!(F, gradient, theta, Y, levels, projected, sources, p;
     return F === nothing ? nothing : -result.value
 end
 
-function _ordinal_rank_levels(Y)
-    _check_ordinal_levels(Y, nothing; caller="structured ordinal rank selection")
+function _ordinal_rank_levels(Y; caller="structured ordinal rank selection")
+    _check_ordinal_levels(Y, nothing; caller)
     result = map(eachrow(Y)) do row
         count = length(unique(row))
         count >= 2 && minimum(row) == 1 && maximum(row) == count ||
-            throw(ArgumentError("structured ordinal rank selection requires contiguous levels starting at 1 and at least two levels in every trait"))
+            throw(ArgumentError("$caller requires contiguous levels starting at 1 and at least two levels in every trait"))
         count
     end
     return result
@@ -316,4 +316,42 @@ function _fit_ordinal_rank_sources(Y, levels, sources, link; g_tol, iterations, 
     cuts = _ordinal_rank_cutpoints(view(best.theta, covariance_end+1:length(best.theta)), levels)
     return OrdinalRankSourcesFit(best.theta[1:p], covariances, cuts, link, best.theta, -best.value,
                                  length(Y), best.ok, best.gradient, diagnostics)
+end
+
+
+function _ordinal_rank_cv_point(Y, sources, fit)
+    p = size(Y, 1)
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    _, lift = _rank_source_span(sources, projected, p)
+    covariance_end = length(fit.parameters) - sum(cuts -> length(cuts) - 1, fit.cutpoints)
+    coordinates = view(fit.parameters, p+1:covariance_end)
+    loading = _rank_source_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
+    loading === nothing && error("ordinal predictive covariance factor could not be verified")
+    point = _ordinal_rank_mode_value(Y, loading, fit.beta, fit.cutpoints, fit.link)
+    point === nothing && error("ordinal predictive conditional mode or signed curvature could not be verified")
+    return point
+end
+
+function _structured_ordinal_cv_score(Y, training, sources, fit_candidate)
+    training_data = Y[:, training]
+    levels = _ordinal_rank_levels(training_data; caller="structured ordinal training fold")
+    held = setdiff(axes(Y, 2), training)
+    for (j, K) in enumerate(levels)
+        all(c -> c isa Real && isfinite(c) && isinteger(c) && 1 <= c <= K, view(Y, j, held)) ||
+            throw(ArgumentError("ordinal held category outside the training map 1:$K for trait $j"))
+    end
+    training_sources = _structured_training_sources(sources, training)
+    codes = Int.(training_data)
+    fit = fit_candidate(codes, levels, training_sources)
+    fit.converged || error("ordinal training fit did not converge: gradient $(fit.gradient_norm)")
+    nobs(fit) == length(codes) || error("ordinal training fit returned the wrong observation count")
+    length.(fit.cutpoints) == levels .- 1 || error("ordinal training cutpoints do not match the training category map")
+    train = _ordinal_rank_cv_point(codes, training_sources, fit)
+    isapprox(train.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
+        error("ordinal training fit and joint predictive model have different likelihoods")
+    joint = _ordinal_rank_cv_point(Int.(Y), sources, fit)
+    score = joint.value - train.value
+    isfinite(score) && score <= 0 ||
+        error("ordinal held log probability must be finite and nonpositive; got $score")
+    return score
 end
