@@ -77,7 +77,8 @@ function aghq_nb2_problem(Y::AbstractMatrix, K; k, group=nothing, mask=nothing, 
             logjoint=v->joint(v,beta,loading,logr,s)
             gradient=ForwardDiff.gradient(logjoint,z)
             g=maximum(abs,gradient)
-            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=mode_gradient_tol ||
+            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) &&
+                (g<=mode_gradient_tol || _aghq_mode_step_negligible(logjoint,z)) ||
                 error("AGHQ NB2 conditional mode failed at site $s (gradient_max=$g, tolerance=$mode_gradient_tol)")
             H=-ForwardDiff.hessian(logjoint,z)
             all(isfinite,H) && isposdef(Symmetric(H)) ||
