@@ -137,6 +137,26 @@ function _ci_refuse_mask(fit, mask, Y::AbstractMatrix)
         "Drop the mask keyword; intervals for a fit made with a mask are not available for this fit type."))
 end
 
+# A fit made from a `Y` with `missing` cells, for an adapter that has a mask route. The
+# fitters read `missing` as unobserved (`_resolve_obs_mask`), and the Poisson adapter rebuilds
+# the same objective from that `Y` (`_laplace_count_postfit`). The Binomial, Beta and Gamma
+# per-trait adapters did not: Binomial evaluated the marginal on the `missing` cells, got its
+# 1e12 sentinel and refused with the offset-mismatch message, and the Beta and Gamma ones
+# stopped at `Float64.(Y)` with a raw `MethodError`. The `missing` cells are now unobserved
+# here too: they are added to `mask` and hold `placeholder`, a value valid for the family
+# that the masked marginal never reads. A `Y` without `missing` is returned with `mask`
+# unchanged, so that call is as before.
+function _ci_missing_response(Y::AbstractMatrix, mask, placeholder::Real)
+    any(ismissing, Y) || return Y, mask
+    obs = Matrix{Bool}(observed_mask(Y))
+    if mask !== nothing
+        size(mask) == size(Y) || throw(ArgumentError(
+            "confint mask must have size $(size(Y)); got $(size(mask))"))
+        obs .&= Matrix{Bool}(mask)
+    end
+    return _sanitize_unobserved(Y, obs, placeholder), obs
+end
+
 # ---------------------------------------------------------------------------
 # Offsets (known additive term in η = β + offset + Λz, e.g. log-exposure).
 #
@@ -375,14 +395,15 @@ function _family_ci(fit::BinomialFit, Y::AbstractMatrix;
         "or extract_lv_effects(fit) for point estimates"))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
     Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
-    M = _ci_mask(mask, Y)
+    Yo, mraw = _ci_missing_response(Y, mask, 0)     # `missing` cells are unobserved, as in the fitter
+    M = _ci_mask(mraw, Yo)
     θ = vcat(fit.β, pack_lambda(fit.Λ))
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         v = try
             objective === :va ?
-                -binomial_marginal_loglik_va(Y, Nm, Λ, β; maxiter = newton_maxiter, tol = newton_tol) :
-                -binomial_marginal_loglik_laplace(Y, Nm, Λ, β, link; mask = M, offset = offset, hessian = fit.hessian,
+                -binomial_marginal_loglik_va(Yo, Nm, Λ, β; maxiter = newton_maxiter, tol = newton_tol) :
+                -binomial_marginal_loglik_laplace(Yo, Nm, Λ, β, link; mask = M, offset = offset, hessian = fit.hessian,
                                                   maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -1006,8 +1027,9 @@ function _family_ci(fit::BetaGroupedFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
     # Not clamped here: the Beta grouped kernel clamps y at [1e-12, 1 - 1e-12] itself (gllvmTMB's
     # y_safe), so the objective the fitter optimised is rebuilt only if `Y` reaches it as given (#1155).
-    Yf = Float64.(Y)
-    M = _ci_mask(mask, Y)
+    Yo, mraw = _ci_missing_response(Y, mask, 0.5)   # `missing` cells are unobserved, as in the fitter
+    Yf = Float64.(Yo)
+    M = _ci_mask(mraw, Yo)
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
         β = θv[1:p]
@@ -1370,8 +1392,9 @@ function _family_ci(fit::GammaGroupedFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.α)
     # Not floored here: the Gamma grouped kernel and fitter use `Y` as given (the fitter refuses y <= 0), so the
     # objective the fitter optimised is rebuilt only if `Y` reaches the kernel unchanged (refs #1155).
-    Yf = Float64.(Y)
-    M = _ci_mask(mask, Y)
+    Yo, mraw = _ci_missing_response(Y, mask, 1.0)   # `missing` cells are unobserved, as in the fitter
+    Yf = Float64.(Yo)
+    M = _ci_mask(mraw, Yo)
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.α))
     nll = function (θv)
         β = θv[1:p]
