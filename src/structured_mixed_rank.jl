@@ -37,8 +37,77 @@ function _validate_mixed_rank_residual(projected, sources, n)
         throw(ArgumentError("the Gaussian residual variance is aliased with adjustable source diagonals"))
 end
 
+_masked_canonical_label(::_MixedRankResponse) = "masked mixed Gaussian and Poisson"
+
+function _masked_canonical_rank_data(family::_MixedRankResponse, Y, mask, N=nothing)
+    label = _masked_canonical_label(family)
+    size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
+    N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
+    p = size(Y, 1)
+    cells = findall(vec(mask))
+    traits, units = mod1.(cells, p), cld.(cells, p)
+    values = vec(Y)[cells]
+    any(ismissing, values) && throw(ArgumentError("$label cannot include missing observed responses"))
+    y = Float64.(values)
+    all(isfinite, y) || throw(ArgumentError("$label requires finite observed responses representable as Float64"))
+    gaussian = family.gaussian[traits]
+    max_count = min(maxintfloat(Float64), typemax(Int))
+    for trait in 1:p
+        trait_cells = findall(==(trait), traits)
+        isempty(trait_cells) &&
+            throw(ArgumentError("$label requires observations for every trait; trait row $trait has none"))
+        family.gaussian[trait] && continue
+        counts = view(values, trait_cells)
+        all(value -> _in_support(:count, value, 1) && value <= max_count, counts) ||
+            throw(ArgumentError("$label requires nonnegative exactly representable integer counts in trait row $trait"))
+        any(>(0), counts) ||
+            throw(ArgumentError("$label requires a positive observed count in each Poisson trait; trait row $trait has none"))
+    end
+    return (; cells, traits, units, y, trials=ones(length(cells)), gaussian)
+end
+
+function _mixed_masked_rank_start(observed)
+    response = copy(observed.y)
+    counts = .!observed.gaussian
+    response[counts] .= _rank_start_response(Poisson(), view(response, counts), nothing)
+    return response
+end
+
+function _validate_mixed_rank_residual(projected, sources, family::_MixedRankResponse, observed)
+    # On each observed trait block, use the source diagonals as nuisance
+    # directions. A common independent source ties its coefficient across
+    # traits. Allow latent sources arbitrary diagonal shifts, as in the
+    # complete-data alias check.
+    shared = [s.common && s.mode === :indep for s in sources]
+    p = length(family.gaussian)
+    offsets = cumsum(vcat(0, ifelse.(shared, 1, p)))
+    blocks = map(1:p) do trait
+        units = observed.units[observed.traits .== trait]
+        n = length(units)
+        residual = family.gaussian[trait] ? vec(Matrix{Float64}(I, n, n)) : zeros(n^2)
+        patterns = hcat((vec(K[units, units]) for K in projected)..., residual)
+        # Compress each block before testing the joint source/residual span.
+        factor = qr(patterns).R
+        block = zeros(size(factor, 1), offsets[end] + 1)
+        for j in eachindex(sources)
+            block[:, offsets[j] + (shared[j] ? 1 : trait)] .= view(factor, :, j)
+        end
+        block[:, end] .= view(factor, :, size(factor, 2))
+        return block
+    end
+    coordinates = vcat(blocks...)
+    for column in eachcol(coordinates)
+        scale = norm(column)
+        iszero(scale) || (column ./= scale)
+    end
+    rank(coordinates) > rank(view(coordinates, :, 1:size(coordinates, 2)-1)) ||
+        throw(ArgumentError("the Gaussian residual variance is aliased with source diagonals on the observed cells"))
+    return nothing
+end
+
 function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, design, covariance,
-                                    beta, log_sd, lift)
+                                    beta, log_sd, lift;
+                                    gaussian=repeat(family.gaussian; outer=length(y) ÷ length(family.gaussian)))
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
     sigma = exp(only(log_sd))
     variance = sigma^2
@@ -47,7 +116,6 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     factor === nothing && return nothing
     loading = lift === nothing ? factor : lift * factor
     intercept = design * beta
-    gaussian = repeat(family.gaussian; outer=length(y) ÷ length(family.gaussian))
     counts = .!gaussian
 
     # Condition the Gaussian prior on the continuous responses exactly.
@@ -81,6 +149,10 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     isfinite(value) || return nothing
     return (; value, score, weight, loading, weighted_loading, curvature, gaussian, residual, variance)
 end
+
+_masked_dispersed_rank_point(family::_MixedRankResponse, y, trials, design, covariance, beta, log_sd, lift, traits) =
+    _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_sd, lift;
+                               gaussian=family.gaussian[traits])
 
 function _dispersed_rank_gradient(::_MixedRankResponse, result, y, trials, lift)
     (; gaussian, residual, variance, score, weight) = result

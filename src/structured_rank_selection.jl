@@ -532,14 +532,20 @@ in the original data and in each blocked-CV training split. The training
 likelihood uses only the training trial counts. The joint likelihood
 uses the original trial counts and evaluates the training fit's parameters.
 
-For complete mixed Gaussian and Poisson responses, give `family` as a vector
-of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
-use one fitted residual SD (`gaussian_sd`), and the Poisson traits use the log
-link. Compare information criteria or use `:blocked_cv` with `site_groups`
-and whole-group folds. The held score uses joint minus training Laplace
-likelihoods at the training fit, including its Gaussian residual SD.
-A projected covariance direction that can absorb the Gaussian residual
-variance makes the fit ineligible.
+For mixed Gaussian and Poisson responses, give `family` as a vector of
+`Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
+share one fitted residual SD (`gaussian_sd`), and the Poisson traits use the
+log link. Compare information criteria or use `:blocked_cv` with
+`site_groups` and whole-group folds. Use a Boolean `mask` or `missing`
+entries for unmeasured cells. The likelihood and sample-size counts use
+the measured cells. A masked training split needs at least two observed
+groups, a measured response for every trait, and a positive observed
+count for every Poisson trait. A held split needs a measured response.
+The held score subtracts the training Laplace log likelihood from the
+joint log likelihood at the training estimates, including the fitted
+Gaussian residual SD. The score may be positive. Covariance source
+directions that can absorb the Gaussian residual variance on the
+measured cells make the fit ineligible.
 
 `Ordinal()` uses an ordinal logit link by default or probit with
 `link=ProbitLink()`. `OrdinalLogit()` uses the logit link. The structured
@@ -697,7 +703,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson || nb1 || nb2 || (binomial && binomial_link === nothing)
+        if poisson || nb1 || nb2 || mixed || (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
@@ -1181,6 +1187,8 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
         return predictive ? _nb2_cv_diagnostic(fit, p) : _nb2_rank_diagnostic(fit, p)
     elseif family isa NB1
         return _nb1_rank_diagnostic(fit, size(Y, 1))
+    elseif family isa _MixedRankResponse
+        return _structured_dispersed_cv_diagnostic(family, fit, size(Y, 1))
     end
     return nothing
 end
@@ -1208,7 +1216,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
 
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     D = design[observed.cells, :]
-    train, joint = if family isa Union{NB1,NegativeBinomial}
+    train, joint = if family isa Union{NB1,NegativeBinomial,_MixedRankResponse}
         _masked_dispersed_cv_likelihoods(family, observed, D, projected, sources, fit, training_rows, p)
     else
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
@@ -1221,7 +1229,11 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         error("$label training fit and joint predictive model have different likelihoods")
     isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
-    isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
+    if family isa _MixedRankResponse
+        isfinite(score) || error("$label held log density must be finite")
+    else
+        isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
+    end
     return (; fit, training_loglik=train, joint_loglik=joint, held_score=score)
 end
 
@@ -1235,7 +1247,8 @@ function _masked_dispersed_cv_likelihoods(family, observed, design, projected, s
         lift = lift[observed.cells, :]
         training_covariance, training_lift = covariance, lift[training, :]
     end
-    log_dispersion = log.(family isa NB1 ? fit.nb1_dispersion : fit.sizes)
+    log_dispersion = family isa _MixedRankResponse ? [log(fit.gaussian_sd)] :
+        log.(family isa NB1 ? fit.nb1_dispersion : fit.sizes)
     train = _masked_dispersed_rank_point(family, observed.y[training], observed.trials[training],
         design[training, :], training_covariance, fit.beta, log_dispersion, training_lift, observed.traits[training])
     joint = _masked_dispersed_rank_point(family, observed.y, observed.trials, design, covariance, fit.beta,

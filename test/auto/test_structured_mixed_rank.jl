@@ -75,8 +75,10 @@ using Test
               only(insufficient.attempts).folds)
     @test_throws ArgumentError select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic,
                                          family=families, N=ones(size(Y)))
-    @test_throws ArgumentError select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic,
-                                         family=families, mask=Y .> 0)
+    missing_trait = trues(size(Y))
+    missing_trait[1, :] .= false
+    @test_throws r"trait 1 .*has no observed cell" select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic,
+                                                 family=families, mask=missing_trait)
 
     A = zeros(n, n)
     A[1, 2] = A[2, 1] = 0.2

@@ -843,7 +843,9 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         elseif ndisp > 0
             sensitivities = _dispersed_rank_gradient(family, result, y, trials, lift)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
-            if observed !== nothing
+            if observed !== nothing && family isa _MixedRankResponse
+                gradient[end] = -sum(sensitivities.log_dispersion_gradient)
+            elseif observed !== nothing
                 dispersion_gradient = view(gradient, covariance_end+1:length(theta))
                 fill!(dispersion_gradient, 0)
                 for (trait, cell_gradient) in zip(observed.traits, sensitivities.log_dispersion_gradient)
@@ -975,7 +977,9 @@ end
 function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, binomial_link=nothing,
                              observed=nothing)
     p, _ = size(Y)
-    response = if observed !== nothing
+    response = if observed !== nothing && family isa _MixedRankResponse
+        _mixed_masked_rank_start(observed)
+    elseif observed !== nothing
         _rank_start_response(family, observed.y, observed.trials)
     elseif binomial_link === nothing
         _rank_start_response(family, Y, N)
@@ -1307,8 +1311,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Union{Poisson,Binomial,NB1,NegativeBinomial} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, or NB2"))
+        family isa Union{Poisson,Binomial,NB1,NegativeBinomial,_MixedRankResponse} && binomial_link === nothing ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, NB2, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
@@ -1344,7 +1348,13 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     else
         _check_masked_canonical_source_diagonals(projected, sources, observed, p, _masked_canonical_label(family))
     end
-    family isa _MixedRankResponse && _validate_mixed_rank_residual(projected, sources, n)
+    if family isa _MixedRankResponse
+        if observed === nothing
+            _validate_mixed_rank_residual(projected, sources, n)
+        else
+            _validate_mixed_rank_residual(projected, sources, family, observed)
+        end
+    end
     kernels = projected
     projected, lift = ndisp > 0 || binomial_link !== nothing ?
         _rank_source_span(sources, projected, p) : (projected, nothing)
