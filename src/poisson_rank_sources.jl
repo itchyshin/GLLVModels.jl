@@ -284,13 +284,21 @@ function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta
     return (; value, score, weight, loading, weighted_loading, curvature, shapes, mean)
 end
 
-function _dispersed_rank_mode_value(family::Beta, y, trials, design, covariance, beta, log_precisions, lift)
+function _dispersed_rank_mode_value(family::Beta, y, trials, design, covariance, beta, log_precisions, lift;
+                                    allow_roundoff_psd=false)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
     precisions = repeat(exp.(log_precisions); outer=length(y) ÷ length(log_precisions))
     all(precision -> isfinite(precision) && precision > 0, precisions) || return nothing
     factor = cholesky(Symmetric(covariance); check=false)
-    isposdef(factor) || return nothing
-    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    basis = if isposdef(factor)
+        factor.L
+    else
+        allow_roundoff_psd || return nothing
+        rounded = _rank_covariance_loading(covariance, true)
+        rounded === nothing && return nothing
+        rounded
+    end
+    loading = lift === nothing ? Matrix(basis) : lift * basis
     intercept = design * beta
     families = [Beta(precision, 1.0) for precision in precisions]
     link = LogitLink()
@@ -512,7 +520,8 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
 end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
-                           family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false)
+                           family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false,
+                           beta_predictive=false)
     q = size(design, 2)
     ndisp = _rank_dispersion_count(family, p)
     covariance_end = length(theta) - ndisp
@@ -525,7 +534,11 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
     elseif ndisp > 0
         log_dispersion = view(theta, covariance_end+1:length(theta))
-        _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift)
+        if beta_predictive
+            _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift; allow_roundoff_psd=true)
+        else
+            _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift)
+        end
     else
         _laplace_rank_mode_value(family, y, trials, design, covariance, beta; allow_roundoff_psd)
     end
@@ -696,7 +709,8 @@ end
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
-                                    warm_optimizer=nothing, allow_roundoff_psd=false, nb2_predictive=false)
+                                    warm_optimizer=nothing, allow_roundoff_psd=false, nb2_predictive=false,
+                                    beta_predictive=false)
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
@@ -721,7 +735,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     projected, lift = ndisp > 0 ? _rank_source_span(sources, projected, p) : (projected, nothing)
     y = vec(Float64.(Y))
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
-                                       family, lift, allow_roundoff_psd, nb2_predictive)
+                                       family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive)
     initial = _laplace_rank_start(Y, design, sources; family, N)
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
@@ -765,10 +779,10 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
             Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)
-        if !best.ok && family isa Union{Gamma,BetaBinom}
+        if !best.ok && (family isa Union{Gamma,BetaBinom} || beta_predictive)
             backtracking = Optim.LineSearches.BackTracking()
             consider_retry(Optim.BFGS(; linesearch=backtracking), initial, :backtracking)
-            if !best.ok && family isa Gamma
+            if !best.ok && (family isa Gamma || beta_predictive)
                 # A cold restart also lets the derivative-based search take a different path.
                 consider_retry(warm, initial, :cold_wolfe)
             end
@@ -782,6 +796,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         if !best.ok && family isa _MixedRankResponse
             consider_retry(warm, best.theta, :final_warm)
         end
+
     end
     covariance_end = length(best.theta) - ndisp
     trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))

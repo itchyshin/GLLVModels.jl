@@ -74,6 +74,40 @@ using Test
     @test result.best === nothing
 end
 
+@testset "Beta logit blocked fold eligibility" begin
+    family = GLLVModels.Beta(12.0, 1.0)
+    Y = [0.19 0.32 0.64 0.20 0.71 0.55 0.49 0.72;
+         0.51 0.20 0.46 0.31 0.45 0.53 0.29 0.75;
+         0.33 0.35 0.34 0.52 0.77 0.20 0.54 0.45]
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    K = [0.7^abs(i-j) for i in 1:4, j in 1:4]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)]
+    ranks = (phy=[0], tip=[1])
+    options = (; ranks, family, criterion=:blocked_cv, site_groups=groups, iterations=0)
+    @test_throws ArgumentError select_lv(Y, sources; ranks, family, folds, criterion=:blocked_cv)
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds=repeat(1:2, 4))
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds, N=ones(Int, size(Y)))
+    masked = Matrix{Union{Missing, Float64}}(Y)
+    masked[1, 1] = missing
+    @test_throws ArgumentError select_lv(masked, sources; options..., folds)
+    for value in (0.0, 1.0, 0.5e-12, 1-0.5e-12)
+        invalid = copy(Y)
+        invalid[1, 1] = value
+        @test_throws ArgumentError select_lv(invalid, sources; options..., folds)
+    end
+
+    one_group = select_lv(Y, sources; options..., folds=repeat([1, 2, 2, 2]; inner=2))
+    @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
+    @test !one_group.complete && one_group.best === nothing
+    unfinished = select_lv(Y, sources; options..., folds)
+    @test length(only(unfinished.attempts).folds) == 2
+    @test all(row -> ismissing(row.log_score) && occursin("did not converge", row.message),
+              only(unfinished.attempts).folds)
+    @test !unfinished.complete && unfinished.best === nothing
+end
+
 @testset "Beta signed observed weights and clamp fence" begin
     y = [0.002, 0.004, 0.006, 0.009]
     design = ones(4, 1)
@@ -98,6 +132,27 @@ end
     end
     @test GLLVModels._dispersed_rank_mode_value(family, y, trials, design, covariance,
                                                 [15.0], [log(10.0)], nothing) === nothing
+end
+
+@testset "Beta predictive mode retains signed curvature" begin
+    family = GLLVModels.Beta(12.0, 1.0)
+    y = [0.58, 0.95, 0.35]
+    X = Matrix{Float64}(I, 3, 3)
+    covariance = 0.25 .* [0.7^abs(i-j) for i in 1:3, j in 1:3]
+    eta = [-0.15, -3.0, 0.5]
+    log_precision = log.([5.0, 5.0, 9.0])
+    point = GLLVModels._dispersed_rank_mode_value(family, y, ones(3), X, covariance,
+                                                  eta, log_precision, nothing; allow_roundoff_psd=true)
+    @test point !== nothing
+    @test minimum(point.weight) < -0.9 && isposdef(point.curvature)
+    @test point.value ≈ -12.1048397550395 atol=1e-10
+
+    boundary = [0.25 0.25 0.0; 0.25 nextfloat(0.25, -1) 0.0; 0.0 0.0 0.25]
+    @test GLLVModels._dispersed_rank_mode_value(family, y, ones(3), X, boundary,
+                                                eta, log_precision, nothing) === nothing
+    rounded = GLLVModels._dispersed_rank_mode_value(family, y, ones(3), X, boundary,
+                                     eta, log_precision, nothing; allow_roundoff_psd=true)
+    @test rounded !== nothing && isfinite(rounded.value)
 end
 
 @testset "Beta log-precision score at high precision" begin

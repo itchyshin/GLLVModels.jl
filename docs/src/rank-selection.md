@@ -189,6 +189,13 @@ to one fold. The selector estimates a shape for each trait in each training
 set. It holds those shapes fixed when approximating the joint held density.
 Inspect `attempts[i].folds` for scores and diagnostic messages.
 
+For complete Beta logit responses in the supported interval, pass
+`family=GLLVModels.Beta(12.0, 1.0)`, `criterion=:blocked_cv`, `folds`
+and `site_groups`. Give each group one fold and retain at least two
+groups for training. The training fit estimates one precision per
+trait. The joint held score uses those precisions at the training
+estimates. Inspect `attempts[i].folds` for scores and messages.
+
 For grouped-binomial counts, pass `N`, `folds`, and `site_groups` with
 `criterion=:blocked_cv`. Every cell must have at least two trials.
 The selector keeps the successes and their denominators together when
