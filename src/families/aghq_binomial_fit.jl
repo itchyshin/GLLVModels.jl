@@ -17,6 +17,14 @@ probabilities and `simulate` returns counts using retained trials. At new sites,
 provide trials and offsets explicitly when training used nonunit/nonzero values.
 The original seed43 five-node R/Julia comparison remains a known failed gate;
 this API is not a full parity or calibrated-inference claim.
+
+**Laplace audit (warning only).** With the default `aghq=false`, a fit with `1 <= K <= 3`, a supported link (logit, probit or cloglog) and no `X_lv` is
+checked after fitting: the 9-node adaptive Gauss-Hermite marginal likelihood is evaluated at the fitted parameters
+(no refit), and one warning is issued if the Laplace `loglik` is more than 2 units above it, the threshold of
+gllvmTMB's Laplace audit. gllvmTMB then refits by default (`laplace_auto_refit = TRUE`); this package does not: the
+returned fit, `loglik` and `converged` are unchanged. Refit with `aghq = 9` to compare. A failed or non-finite
+quadrature gives no warning. Families without an existing quadrature marginal evaluated at given parameters
+(NB2, Tweedie, ordinal, delta-Gamma, Gaussian, and every other Laplace fitter) are not audited.
 """
 function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),kwargs...)
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
@@ -24,7 +32,14 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
         throw(ArgumentError("fit_binomial_gllvm: loading_ridge is not supported together with aghq (aghq != false)"))
     end
-    request===:off && return _fit_binomial_gllvm_laplace(Y;K=K,kwargs...)
+    if request===:off
+        fit=_fit_binomial_gllvm_laplace(Y;K=K,kwargs...)
+        _laplace_audit_warn(fit,"fit_binomial_gllvm") do
+            get(kwargs,:X_lv,nothing)===nothing && 1<=K<=3 && fit.link isa Union{LogitLink,ProbitLink,CLogLogLink} ?
+                aghq_binomial_problem(Y,K;k=9,N=get(kwargs,:N,nothing),link=fit.link,mask=get(kwargs,:mask,nothing),offset=fit.offset) : nothing
+        end
+        return fit
+    end
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))
     base_controls=deepcopy((;kwargs...))
     p,n=size(Y);k=request===:auto ? 5 : request

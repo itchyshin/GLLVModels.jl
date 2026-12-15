@@ -119,3 +119,24 @@ _aghq_data_digest(d::AGHQTweedieData)=bytes2hex(SHA.sha256(
 _aghq_data_digest(d::AGHQDeltaGammaData)=bytes2hex(SHA.sha256(
     string(size(d.responses))*"|"*join(vec(d.responses),",")*"|"*join(vec(d.offset),",")*
     "|"*string(d.predictor)*"|"*string(d.disp_group)))
+
+# Post-fit audit of a Laplace fit (warning only; gllvmTMB `laplace_auto_refit` audit, 2-unit rule).
+# `build()` returns the 9-node adaptive Gauss-Hermite problem of an existing `aghq_*_problem`
+# for this fit, or `nothing` where the family or settings have none. The quadrature marginal is
+# evaluated at the fitted `theta_packed` only: nothing is refit and no returned number changes.
+# Any error or non-finite value gives no warning, so the audit can never make a fit fail.
+const _LAPLACE_AUDIT_THRESHOLD = 2.0
+function _laplace_audit_warn(build, fit, caller::AbstractString)
+    try
+        isfinite(fit.loglik) || return nothing
+        q = build()
+        q === nothing && return nothing
+        theta = vcat(fit.β, pack_lambda(fit.Λ))
+        quad = -q.objective(theta, q.adapt(theta))
+        (isfinite(quad) && fit.loglik - quad > _LAPLACE_AUDIT_THRESHOLD) || return nothing
+        @warn "$caller: the Laplace log-likelihood is more than 2 units above the 9-node adaptive Gauss-Hermite value at the fitted parameters; the Laplace fit may be over-optimistic. Refit with `aghq = 9` to check (the fit returned is unchanged)." laplace_loglik = fit.loglik quadrature_loglik = quad gap = fit.loglik - quad
+    catch e
+        e isa InterruptException && rethrow()
+    end
+    return nothing
+end
