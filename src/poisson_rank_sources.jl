@@ -57,7 +57,9 @@ dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 
 struct _MixedRankResponse
     gaussian::BitVector
+    exponential::BitVector
 end
+_MixedRankResponse(gaussian::BitVector) = _MixedRankResponse(gaussian, falses(length(gaussian)))
 
 const _DispersedRankFamily = Union{NegativeBinomial,TruncatedNegBin2,NB1,Gamma,Beta,BetaBinom,StudentTFamily,_MixedRankResponse}
 const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,Exponential,_DispersedRankFamily}
@@ -1442,7 +1444,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     else
         family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
                          Gamma,Exponential,Beta,BetaBinom,StudentTFamily,_MixedRankResponse} ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Exponential, Beta, beta-binomial, Student-t, or mixed Gaussian and Poisson"))
+            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Exponential, Beta, beta-binomial, Student-t, or a supported Gaussian–Poisson mixture"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))

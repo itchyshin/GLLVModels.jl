@@ -849,6 +849,50 @@ held predictions. If any required fold lacks a score, the selector withholds
 the winner and records the reason in that fold's `message`. Use the same
 options with `fit_gllvm` to return the selected full-data fit.
 
+## Compare ranks across three response families
+
+Use the [simulated response table](assets/structured-rank-mixed-exponential-responses.csv),
+[group kernel](assets/structured-rank-mixed-exponential-kernel.csv) and
+[omitted cells](assets/structured-rank-exponential-omissions.csv) to compare ranks
+for two Gaussian traits, one count and two positive amounts. Save the files
+in your working directory. The first two traits share an estimated Gaussian
+residual SD. The Poisson and Exponential means use log links. The Exponential
+shape is fixed at one.
+
+```julia
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+values, _ = readdlm("structured-rank-mixed-exponential-responses.csv", ',', Float64; header=true)
+kernel, _ = readdlm("structured-rank-mixed-exponential-kernel.csv", ',', Float64; header=true)
+omissions, _ = readdlm("structured-rank-exponential-omissions.csv", ',', Int; header=true)
+Y = permutedims(values)
+groups = repeat(1:40; inner=2)
+folds = cld.(groups, 10)
+mask = trues(size(Y))
+for (measurement, trait) in eachrow(omissions)
+    mask[trait, measurement] = false
+end
+sources = [
+    SourceCovariance(kernel + 1e-8I; groups, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, 40, 40); groups, name=:tip, mode=:indep),
+]
+family = [GLLVModels.Normal(), GLLVModels.Normal(), GLLVModels.Poisson(),
+          GLLVModels.Exponential(), GLLVModels.Exponential()]
+options = (; family, ranks=(phy=0:1, tip=1:2), mask, site_groups=groups)
+bic = select_lv(Y, sources; options..., criterion=:bic)
+cv = select_lv(Y, sources; options..., criterion=:blocked_cv, folds)
+[(; row.ranks, row.status, row.nobs, row.npar, row.bic) for row in bic.attempts]
+[(; row.ranks, row.status, row.blocked_cv) for row in cv.attempts]
+[(; row.ranks, fold.fold, fold.n_train, fold.n_held, fold.log_score, fold.message)
+ for row in cv.attempts for fold in row.folds]
+```
+
+Cell BIC uses all 392 measured responses and favors `(phy=0, tip=2)`
+on this fixture. Blocked CV favors `(phy=1, tip=1)` when both replicates
+of each group stay in the same fold. Each fold uses 294 training and
+98 held responses. For a selected full-data fit, use the same options
+with `fit_gllvm` and your chosen criterion.
+
 ## Compare ranks for ordinal responses
 
 Compare the contribution of a phylogenetic covariance source and a
@@ -1185,11 +1229,20 @@ The selector applies its loading and saturation checks to the training
 fit before scoring the held groups. If a required fold fails, inspect
 its message in `attempts[i].folds`.
 
-For the two-source Gaussian–Poisson workflow, pass one
-`GLLVModels.Normal()` or `GLLVModels.Poisson()` family per row of `Y`.
-Use the same group folds for all candidates and mark unmeasured cells
-with `missing` or a Boolean `mask`. In the replicated design, repeated
-measured Gaussian responses within a group distinguish the shared
-Gaussian residual SD from the group covariance. Each training set needs
-a positive measured count for every Poisson response. Inspect
-`attempts[i].folds` for measured counts and failed folds.
+For mixed Gaussian and Poisson responses, pass a family marker for each
+trait row of `Y`. Use `GLLVModels.Normal()` for Gaussian traits and
+`GLLVModels.Poisson()` for counts. A composition containing both can
+also include `GLLVModels.Exponential()` traits, which need positive
+measured responses. Poisson and Exponential traits use log links. The
+Exponential shape is fixed at one, so it adds no dispersion parameter.
+Repeated measured Gaussian responses within a group can distinguish the
+shared Gaussian residual SD from the group covariance.
+
+Use `criterion=:bic` to compare information criteria and
+`criterion=:blocked_cv` to evaluate held groups. Mark unmeasured cells with
+`missing` or a Boolean `mask`. Use the same group folds for every candidate.
+Each training set needs measured data for every trait and a positive
+measured count for every Poisson trait. The held score subtracts the
+training log likelihood from the joint log likelihood at that fold's
+training estimates. Inspect `attempts[i].folds` for measured counts,
+scores and any failed folds.

@@ -318,9 +318,9 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   for Poisson, right-censored Poisson, zero-inflated Poisson, grouped binomial
   counts, and replicated Lognormal, Exponential, and Student-t responses with
   missing measurements.
-  It also describes blocked selection for
-  complete NB2 counts and information criteria for mixed Gaussian and
-  Poisson responses.
+  It also describes blocked selection for complete NB2 counts and rank
+  selection for mixed Gaussian and Poisson responses, with optional
+  Exponential traits.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
   NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
   ordinal, and bridge-only edge rows remain status-gated before promotion

@@ -581,10 +581,12 @@ their own measured pairs of successes and trial counts, evaluated at
 the training fit's parameters. Measured fold rows report totals of
 cells, groups, successes and trials.
 
-For mixed Gaussian and Poisson responses, give `family` as a vector of
-`Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
-share one fitted residual SD (`gaussian_sd`), and the Poisson traits use the
-log link. Compare information criteria or use `:blocked_cv` with
+For mixed Gaussian and Poisson responses, with or without Exponential
+traits, give `family` as a vector of `Normal()`, `Poisson()` and optional
+`Exponential()` markers in trait-row order. The Gaussian traits share
+one fitted residual SD (`gaussian_sd`). Poisson and Exponential traits
+use the log link. Exponential responses must be positive and have fixed
+shape one, so they add no dispersion parameter. Compare information criteria or use `:blocked_cv` with
 `site_groups` and whole-group folds. Use a Boolean `mask` or `missing`
 entries for unmeasured cells. The likelihood and sample-size counts use
 the measured cells. A masked training split needs at least two observed
@@ -843,7 +845,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     end
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Exponential, Beta, binomial, beta-binomial, Student-t or mixed Gaussian and Poisson responses"))
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Exponential, Beta, binomial, beta-binomial, Student-t or a supported Gaussian–Poisson mixture"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -1572,7 +1574,8 @@ _structured_dispersed_cv_label(::Exponential) = "Exponential"
 _structured_dispersed_cv_label(::Beta) = "Beta"
 _structured_dispersed_cv_label(::BetaBinom) = "Beta-binomial"
 _structured_dispersed_cv_label(::StudentTFamily) = "Student-t"
-_structured_dispersed_cv_label(::_MixedRankResponse) = "mixed Gaussian and Poisson"
+_structured_dispersed_cv_label(family::_MixedRankResponse) =
+    any(family.exponential) ? "mixed Gaussian, Poisson and Exponential" : "mixed Gaussian and Poisson"
 
 _structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::TruncatedNegBin2, fit, p) = _truncnb2_size_diagnostic(fit, p)
