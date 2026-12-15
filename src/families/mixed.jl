@@ -522,6 +522,12 @@ MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
     MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
                    loglik, converged, iterations, offset, nothing)
 
+# Trials to keep on the fit: an Int copy when every count is a finite whole number, else
+# `nothing` (a fit given fractional or non-finite counts keeps its old outcome and stores no N).
+_mixed_stored_trials(::Nothing) = nothing
+_mixed_stored_trials(N::AbstractMatrix) =
+    all(x -> x isa Real && isfinite(x) && x == round(x), N) ? Matrix{Int}(N) : nothing
+
 # Trial counts for a post-fit call: an explicit `N` wins; otherwise the stored `N`
 # (when `Y` has its number of sites); otherwise one trial per cell if the fit was given
 # none. A site-count mismatch with the stored `N` is an error, never a silent N = 1.
@@ -735,7 +741,7 @@ function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVe
     end
     return MixedFamilyFit(β̂, Λ̂, families_bare, links_v, dispersion, disp_index,
                           n_disp, links_v[1], _fit_verdict(res)..., _stored_offset(offset),
-                          N === nothing ? nothing : Matrix{Int}(N))
+                          _mixed_stored_trials(N))
 end
 
 # ===========================================================================
