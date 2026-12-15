@@ -732,12 +732,14 @@ function _nparams(fit::BinomialFit)
 end
 
 _nparams(f::CensoredPoissonFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); p + (p * K - div(K * (K - 1), 2)))
-_nparams(f::CoevolutionGLMFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + 1 + length(f.dispersion))
+# The stored dispersion is NaN on a family without one (Poisson, binomial): not a parameter then. The
+# coevolution fitter holds σ²_phy at 1 (folded into Λ), so it is not counted either.
+_nparams(f::CoevolutionGLMFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + (isnan(f.dispersion) ? 0 : 1))
 _nparams(f::GaussianREMLFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (f.β === nothing ? 0 : length(f.β)) + 1 + (p * K - div(K * (K - 1), 2)))
 _nparams(f::GaussianRandomSlopeFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (p * K - div(K * (K - 1), 2)) + 1 + div(f.q * (f.q + 1), 2))
 _nparams(f::LognormalFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (p * K - div(K * (K - 1), 2)) + length(f.β) + length(f.σ))
 _nparams(f::MultinomialFit) = length(f.β) + (f.γ === nothing ? 0 : length(f.γ))
-_nparams(f::PhyloGLMFit) = length(f.β) + 1 + length(f.dispersion)
+_nparams(f::PhyloGLMFit) = length(f.β) + 1 + (isnan(f.dispersion) ? 0 : 1)   # β + σ²_phy + dispersion, when the family has one
 _nparams(f::PhyloGaussianFit) = 3
 _nparams(f::PoissonRandomSlopeFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + div(f.q * (f.q + 1), 2))
 _nparams(f::SPDEGaussianFit) = 4
