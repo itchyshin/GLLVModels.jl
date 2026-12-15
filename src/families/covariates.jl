@@ -392,6 +392,17 @@ _cov_sample(::Exponential, μ, nt, rng)      = rand(rng, Exponential(max(μ, 1e-
 _cov_placeholder(::Beta) = 0.5                       # in (0,1)
 _cov_placeholder(f)      = 0.0                        # counts / Gamma (Zemp uses max(·,ε))
 
+# Post-fit `Y` / `mask` for the covariate-kernel fits (GllvmCovFit, RowEffectFit,
+# GllvmSpeciesCovFit, FourthCornerFit): the mask is derived from `missing` cells of `Y` and
+# combined with an explicit `mask` as the fitters do (`_resolve_obs_mask_cells`); `missing`
+# cells are replaced by the fitters' placeholder so the typed methods run (the mask keeps
+# those cells out of the mode search). Complete `Y`, `mask = nothing`: `(Y, nothing)`.
+function _cov_postfit_Y_mask(fam, Y::AbstractMatrix, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Missing <: eltype(Y) && (Y = map(y -> ismissing(y) ? _cov_placeholder(fam) : y, Y))
+    return Y, msk
+end
+
 # Link-scale latent proxy for the warm start (per family).
 function _cov_zemp(family, Y::AbstractMatrix, N::AbstractMatrix, link::Link)
     p, n = size(Y)
