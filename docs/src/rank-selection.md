@@ -395,7 +395,25 @@ and supplies the starting value in the second. Estimating the power
 adds one free parameter per trait. Measured zeros count toward BIC,
 and `bic_sites` counts groups. Read the candidate statuses alongside
 the scores. Intervals from a selected fit condition on its ranks.
-This workflow compares information criteria for complete replicated data.
+
+Assign all measurements of a group to one fold to compare predictive
+scores. Each training trait needs at least two distinct positive amounts.
+
+```julia
+tweedie_cv_options = merge(tweedie_options, (; criterion=:blocked_cv, folds=Int.(tweedie_data[:, 2])))
+tweedie_cv = select_lv(Y_tweedie, tweedie_sources; tweedie_cv_options...)
+tweedie_cv_free = select_lv(Y_tweedie, tweedie_sources; tweedie_cv_options..., power_group=:species)
+[(a.ranks, a.status, a.blocked_cv) for a in tweedie_cv.attempts]
+[(a.ranks, a.status, a.blocked_cv) for a in tweedie_cv_free.attempts]
+[(a.ranks, f.fold, f.message) for a in tweedie_cv_free.attempts for f in a.folds
+ if ismissing(f.log_score)]
+```
+
+Each score subtracts the training Laplace log likelihood from the
+joint Laplace log likelihood at the training estimates. If the power
+is estimated, each fold learns it from the training groups. A positive
+amount contributes a density, so its log density can be positive.
+A missing required fold score withholds the winner.
 
 ## Compare ranks for Student-t measurements
 
