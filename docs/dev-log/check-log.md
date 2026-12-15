@@ -22733,3 +22733,14 @@ two-source fixture qualified all four candidate pairs on 392
 measured cells. AIC and blocked CV selected (0,2). Both BIC
 conventions selected (0,1). All 16 required blocked scores were
 finite, and the full-data blocked refit used 29 free parameters.
+
+## 2026-12-15 Masked zero-truncated rank checks
+
+The measured count paths retain observed ones and apply the
+training support checks after omitting missing cells. The NB2
+likelihood maps each measured cell to its response size and
+keeps the signed conditional curvature check. All 322 focused
+assertions passed. The measured zero-truncated Poisson grid
+qualifies all four information-criterion pairs on 392 cells
+and scores all 16 whole-group folds. Group BIC and blocked
+CV choose (0,2). The local NB2 fixture checks are in progress.
