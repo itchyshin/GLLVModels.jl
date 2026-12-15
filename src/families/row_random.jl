@@ -242,5 +242,5 @@ function predict(fit::RowRandomFit, Y::AbstractMatrix{<:Real};
     Λ̃ = _augment_lambda(fit.Λ, fit.σ_row)
     η = fit.β .+ Λ̃ * W                             # p×n, includes the row-effect column
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end

@@ -108,7 +108,7 @@ function predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Real},
     O = _build_offset_fourthcorner(Xenv, TR, fit.C)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
