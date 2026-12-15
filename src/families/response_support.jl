@@ -128,8 +128,11 @@ end
 # holding `missing` (e.g. from `readdlm`), are narrowed to the promoted value type, as the
 # objectives cannot work on an abstract element type.
 function _sanitize_unobserved(Y::AbstractMatrix, mask, placeholder)
-    mask === nothing && return _sanitize_missing(Y, placeholder)
-    out = [(mask[t, i] && !ismissing(Y[t, i])) ? Y[t, i] : placeholder
+    # No mask: the matrix used to go back as it came, so a `Matrix{Any}` or
+    # `Matrix{Real}` of ordinary numbers kept its abstract element type, against the
+    # promise above (the Gamma fitters then returned `loglik = -Inf`).
+    out = mask === nothing ? _sanitize_missing(Y, placeholder) :
+          [(mask[t, i] && !ismissing(Y[t, i])) ? Y[t, i] : placeholder
            for t in axes(Y, 1), i in axes(Y, 2)]
     isconcretetype(eltype(out)) && return out
     return convert(Matrix{mapreduce(typeof, promote_type, out; init = typeof(placeholder))}, out)
