@@ -133,9 +133,25 @@ binomial_grid = select_lv(Y_link, binomial_sources; ranks=(phy=0:1, tip=0:1),
 binomial_grid.best === nothing ? nothing : binomial_grid.best.ranks
 ```
 
-Use `ProbitLink()` for probit. Both links use information criteria
-in this workflow. Cell BIC counts each measured successes-and-trials
-pair once. Binomial blocked CV requires the logit link.
+Use `ProbitLink()` for probit. Cell BIC counts each measured
+successes-and-trials pair once. Both links also support blocked
+CV in this model. Give every column from a group the same
+fold label in `binomial_fold`.
+
+```julia
+binomial_cv = select_lv(Y_link, binomial_sources; ranks=(phy=0:1, tip=0:1),
+                        criterion=:blocked_cv, family=GLLVModels.Binomial(),
+                        N=N_link, link=CLogLogLink(), folds=binomial_fold,
+                        site_groups=groups_link)
+[(a.ranks, a.folds) for a in binomial_cv.attempts]
+binomial_cv.best === nothing ? nothing : binomial_cv.best.ranks
+```
+
+The selector fits on the training groups in each fold. It
+uses the held trial totals in the approximate joint log
+probability of the held groups. If a fold cannot be fitted
+or scored, its row carries a message and selection returns
+without a winner.
 
 ## Compare ranks for Student-t measurements
 
