@@ -153,6 +153,37 @@ probability of the held groups. If a fold cannot be fitted
 or scored, its row carries a message and selection returns
 without a winner.
 
+## Compare ranks for zero-inflated counts
+
+Use `zi_poisson()` when the model has structural zeros in addition
+to zeros that occur in the Poisson count process. Each trait has
+its own probability of a structural zero. The two covariance
+ranks act on the count predictor. Supply complete counts with
+zeros and positive observations for every trait.
+
+```julia
+using DelimitedFiles, LinearAlgebra
+
+zip_file = joinpath(pkgdir(GLLVModels), "docs", "src", "assets", "structured-rank-zip.csv")
+zip_data = first(readdlm(zip_file, ',', Int; header=true))
+zip_groups = zip_data[:, 1]
+Y_zip = permutedims(zip_data[:, 2:end])
+units = sort(unique(zip_groups))
+K_zip = 0.48 .^ abs.(units .- units')
+zip_sources = [SourceCovariance(K_zip + 1e-8I; groups=zip_groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, size(K_zip)...);
+                                groups=zip_groups, name=:tip, mode=:indep)]
+zip_grid = select_lv(Y_zip, zip_sources; ranks=(phy=0:1, tip=0:1),
+                    criterion=:bic, family=GLLVModels.zi_poisson(), site_groups=zip_groups)
+[(row.ranks, row.status, row.message, row.aic, row.bic) for row in zip_grid.attempts]
+zip_grid.best === nothing ? nothing : zip_grid.best.ranks
+```
+
+The simulated example has six measurements per group. For your
+data, inspect the fit messages and close scores before interpreting
+the selected model. This workflow compares approximate likelihoods
+using AIC or BIC.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
