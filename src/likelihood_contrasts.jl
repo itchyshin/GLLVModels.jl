@@ -94,6 +94,11 @@ function gaussian_marginal_loglik_contrasts(y::AbstractMatrix,
     p == tree.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal tree.n_leaves " *
                             "($(tree.n_leaves))"))
+    # Same check as the dense `gaussian_marginal_loglik`. `Λ_B[t, k]` is read for
+    # `t in 1:p` under `@inbounds` below, so a `Λ_B` with too few rows was read out
+    # of bounds, and one with no columns and the wrong row count was accepted.
+    size(Λ_B, 1) == p ||
+        throw(ArgumentError("Λ_B first dim ($(size(Λ_B, 1))) must equal p ($p)"))
 
     # Promote AD-aware element type.
     T_el = promote_type(eltype(y), eltype(Λ_B), typeof(σ²), typeof(float(σ²_phy)))
