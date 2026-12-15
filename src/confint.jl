@@ -280,7 +280,6 @@ end
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
                                            Σ_phy::Union{Nothing, AbstractMatrix})
-    _check_unpenalised_gaussian(fit, "The observed-information covariance (confint, vcov)")
     _has_lv_predictor(fit) && throw(ArgumentError(
         "confint for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path; use extract_lv_effects for point estimates"))
     y === nothing && throw(ArgumentError(
@@ -289,6 +288,7 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
 
     θ̂ = fit.pars.θ_packed
     n_par = length(θ̂)
+    _check_unpenalised_gaussian(fit, "The observed-information covariance (confint, vcov)")
 
     terms, kinds = _confint_all_term_names(fit)
     length(terms) == n_par || error(
