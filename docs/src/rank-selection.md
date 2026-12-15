@@ -562,6 +562,7 @@ masked_delta_grid = select_lv(Y_delta, delta_sources; ranks=(phy=0:1, tip=0:1),
     criterion=:bic_sites, family=DeltaLogNormal(), predictor=:shared,
     site_groups=delta_groups, mask=delta_mask)
 [(a.ranks, a.status, a.nobs, a.bic_sites, a.message) for a in masked_delta_grid.attempts]
+masked_delta_grid.best === nothing ? nothing : masked_delta_grid.best.ranks
 ```
 
 Cell BIC counts the 424 measured cells. Site BIC counts groups with
@@ -575,10 +576,12 @@ masked_delta_cv = select_lv(Y_delta, delta_sources; ranks=(phy=0:1, tip=0:1),
     site_groups=delta_groups, folds=delta_folds, mask=delta_mask)
 [(; a.ranks, f.fold, f.n_train, f.n_held, f.zeros_train, f.zeros_held, f.log_score, f.message)
  for a in masked_delta_cv.attempts for f in a.folds]
+masked_delta_cv.best === nothing ? nothing : masked_delta_cv.best.ranks
 ```
 
 Each fold has 318 measured training cells and 106 measured held cells.
-When a score is `missing`, inspect the fold's message. Pass the same
+In the checked run all required folds scored, and blocked CV selected
+`(phy = 1, tip = 1)`. When a score is `missing`, inspect the fold's message. Pass the same
 options to `fit_gllvm(Y_delta, delta_sources; ...)` to return the
 selected fit, or `nothing` if a required fold fails.
 
