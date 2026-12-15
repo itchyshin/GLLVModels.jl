@@ -292,9 +292,16 @@ function _fit_delta_rank_sources(family, log_Y, sources, geometry; g_tol, iterat
     best = attempt(method, initial, :initial)
     retries = optimizer === nothing && iterations > 0
     if retries && !best.accepted && isfinite(best.value)
-        retry = try_attempt(Optim.BFGS(linesearch=Optim.LineSearches.BackTracking()), best.theta, :warm_retry)
-        if retry !== nothing && retry.value <= best.value + 1e-8 && (retry.accepted || retry.value < best.value)
-            best = retry
+        # Near a stationary point, the objective can round to the same value
+        # even as the gradient improves. Try a Wolfe line search if the
+        # backtracking restart still falls short of the gradient tolerance.
+        for (stage, linesearch) in ((:warm_retry, Optim.LineSearches.BackTracking()),
+                                    (:warm_wolfe_retry, Optim.LineSearches.HagerZhang()))
+            retry = try_attempt(Optim.BFGS(; linesearch), best.theta, stage)
+            if retry !== nothing && retry.value <= best.value + 1e-8 && (retry.accepted || retry.value < best.value)
+                best = retry
+            end
+            best.accepted && break
         end
     end
     objective(theta) = fg!(true, nothing, theta)
