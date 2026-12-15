@@ -46,3 +46,42 @@ using GLLVModels, LinearAlgebra, Test
     @test_throws ArgumentError select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic,
                                          family, N=ones(Int, p, n))
 end
+
+@testset "beta-binomial blocked eligibility and trial data" begin
+    Y = [1 2 3 0 2 3 1 4; 8 4 5 5 4 7 3 9; 7 10 5 8 12 10 7 5]
+    N = [12 + mod(t+i, 4) for t in 1:3, i in 1:8]
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    family = BetaBinom(4.0)
+    ranks = (phy=[0], tip=[1])
+    sources = [SourceCovariance([0.7^abs(i-j) for i in 1:4, j in 1:4]; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)]
+    options = (; family, ranks, criterion=:blocked_cv, site_groups=groups, iterations=0)
+    @test_throws ArgumentError select_lv(Y, sources; family, ranks, criterion=:blocked_cv, N, folds)
+    @test_throws ArgumentError select_lv(Y, sources; options..., N, folds=repeat(1:2, 4))
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds)
+    @test_throws ArgumentError select_lv(Y, sources; options..., N=N[:, 2:end], folds)
+    @test_throws ArgumentError select_lv(Y, sources; options..., N=ones(Int, size(Y)), folds)
+    invalid = copy(Y)
+    invalid[1, 1] = N[1, 1] + 1
+    @test_throws ArgumentError select_lv(invalid, sources; options..., N, folds)
+    masked = Matrix{Union{Missing,Int}}(Y)
+    masked[1, 1] = missing
+    @test_throws ArgumentError select_lv(masked, sources; options..., N, folds)
+    one_group = select_lv(Y, sources; options..., N, folds=repeat([1, 2, 2, 2]; inner=2))
+    @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
+    @test !one_group.complete && one_group.best === nothing
+
+    no_events = copy(Y)
+    no_events[1, 5:8] .= 0
+    no_events[2, 5:8] .= N[2, 5:8]
+    failed = select_lv(no_events, sources; options..., N, folds)
+    @test occursin("both successes and failures", only(failed.attempts).folds[1].message)
+    @test !failed.complete && failed.best === nothing
+    no_events[1, :] .= 0
+    all_failed = select_lv(no_events, sources; options..., N, folds)
+    @test all(row -> ismissing(row.log_score) && occursin("both successes and failures", row.message),
+              only(all_failed.attempts).folds)
+    @test all_failed.best === nothing
+    @test_throws ArgumentError select_lv(no_events, sources; family, N, ranks, criterion=:bic)
+end

@@ -353,13 +353,20 @@ function _rank_rising_harmonics(shape, count)
 end
 
 function _dispersed_rank_mode_value(::BetaBinom, y, trials, design, covariance, beta,
-                                    log_precisions, lift)
+                                    log_precisions, lift; allow_roundoff_psd=false)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
     precisions = repeat(exp.(log_precisions); outer=length(y) ÷ length(log_precisions))
     all(x -> isfinite(x) && x > 0, precisions) || return nothing
     factor = cholesky(Symmetric(covariance); check=false)
-    isposdef(factor) || return nothing
-    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    basis = if isposdef(factor)
+        factor.L
+    else
+        allow_roundoff_psd || return nothing
+        rounded = _rank_covariance_loading(covariance, true)
+        rounded === nothing && return nothing
+        rounded
+    end
+    loading = lift === nothing ? Matrix(basis) : lift * basis
     intercept = design * beta
     mode, converged = _beta_binomial_mode_search(y, trials, loading, intercept, precisions;
                                                tol=1e-10, maxiter=300)
@@ -647,7 +654,8 @@ function _laplace_rank_trials(::TruncatedPoisson, Y, N; check_above_one=true)
     return ones(length(Y))
 end
 
-function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N; allow_constant_bernoulli=false)
+function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N; allow_constant_bernoulli=false,
+                              require_both_outcomes=true)
     N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
         throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
     max_trials = min(maxintfloat(Float64), typemax(Int))
@@ -658,7 +666,7 @@ function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N; allow_con
     bernoulli || all(>=(2), N) ||
         throw(ArgumentError("structured binomial rank fitting requires all single trials or all grouped trials"))
     _check_response_support(:binomial, Y, nothing; caller="structured binomial rank fitting", N)
-    if !(allow_constant_bernoulli && bernoulli)
+    if require_both_outcomes && !(allow_constant_bernoulli && bernoulli)
         all(any(Y .> 0; dims=2)) && all(any(Y .< N; dims=2)) ||
             throw(ArgumentError("every binomial trait must have both successes and failures"))
     end
@@ -796,7 +804,6 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         if !best.ok && family isa _MixedRankResponse
             consider_retry(warm, best.theta, :final_warm)
         end
-
     end
     covariance_end = length(best.theta) - ndisp
     trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))

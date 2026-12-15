@@ -203,6 +203,14 @@ it builds each training set. It uses the held denominators when it
 evaluates the joint held-block density. Inspect `attempts[i].folds`
 to compare fold scores and messages.
 
+For beta-binomial logit responses, pass `family=GLLVModels.BetaBinom(4.0)`
+with `N`, `criterion=:blocked_cv`, `folds` and `site_groups`. Use one
+success count and its trial denominator per cell, with at least
+two trials. Each training fold needs at least two groups and both
+successes and failures for every trait. The joint held score uses
+the held trial denominators and the precisions estimated in training.
+Inspect `attempts[i].folds` for scores and messages.
+
 For Bernoulli data, use zero or one in each response cell and omit `N`
 or supply a matrix of ones. Pass `folds` and `site_groups` for blocked
 selection. Both outcomes must occur in every trait in a training fold.

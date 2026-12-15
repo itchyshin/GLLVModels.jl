@@ -327,6 +327,12 @@ Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
 trial matrix `N` and `site_groups`. All cells must have at least two trials.
 Keep repeated measurements in one fold. Each training fit uses only its
 training counts and their denominators, with at least two training groups.
+Beta-binomial `:blocked_cv` uses complete successes in `Y`, with
+at least two trials per cell in `N`. Assign measurements from the same
+`site_groups` group to a single fold. Each training set needs at
+least two groups, with success and failure counts for each trait.
+The joint held score uses the supplied trials and the trait-specific
+precisions estimated in that training fold.
 For Bernoulli `:blocked_cv`, omit `N` or supply a matrix of ones and give
 `site_groups` and whole-group folds. Each training trait must have both
 outcomes. The Bernoulli loading and saturation diagnostics use the
@@ -418,7 +424,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     gamma = family isa Gamma
     beta = family isa Beta
     binomial = family isa Binomial
-    dispersed_cv = nb2 || nb1 || gamma || beta || mixed
+    betabinomial = family isa BetaBinom
+    dispersed_cv = nb2 || nb1 || gamma || beta || betabinomial || mixed
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
         label = binomial ? "binomial" : grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
@@ -437,7 +444,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if masked
-        if (gamma || nb1 || beta || grouped_poisson) && criterion === :blocked_cv
+        if (gamma || nb1 || beta || betabinomial || grouped_poisson) && criterion === :blocked_cv
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
@@ -462,7 +469,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, NB1, Gamma, Beta, binomial or mixed Gaussian and Poisson responses"))
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, NB1, Gamma, Beta, binomial, beta-binomial or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -476,12 +483,14 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             _laplace_rank_trials(family, Y, N; require_positive_trait=false)
         elseif censored && criterion === :blocked_cv
             _laplace_rank_trials(family, Y, N; check_trait_support=false)
+        elseif betabinomial && criterion === :blocked_cv
+            _laplace_rank_trials(family, Y, N; require_both_outcomes=false)
         else
             _laplace_rank_trials(family, Y, N)
         end
         bernoulli = binomial && all(isone, N)
         nb2_predictive = nb2 && criterion === :blocked_cv
-        beta_predictive = beta && criterion === :blocked_cv
+        beta_predictive = (beta || betabinomial) && criterion === :blocked_cv
         roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson} || bernoulli
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer, nb2_predictive,
@@ -512,14 +521,14 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                                 sources, ranks, folds, p, n, tie_atol; groups=site_groups)
             end
             if dispersed_cv
-                fit_dispersed_training(data, candidate, train_design) =
-                    _fit_structured_dispersed_cv(data, candidate, train_design, family, g_tol, iterations, optimizer)
+                fit_dispersed_training(data, candidate, train_design; N=nothing) =
+                    _fit_structured_dispersed_cv(data, candidate, train_design, family, g_tol, iterations, optimizer; N)
                 function evaluate_dispersed(candidate, training)
                     if !nb2 && length(unique(site_groups[training])) < 2
                         label = _structured_dispersed_cv_label(family)
                         error("each $label training fold requires at least two groups")
                     end
-                    return _structured_dispersed_cv_score(Y, design, training, candidate, fit_dispersed_training, family)
+                    return _structured_dispersed_cv_score(Y, design, training, candidate, fit_dispersed_training, family; N)
                 end
                 check_refit(fit) = _structured_dispersed_cv_diagnostic(family, fit, p)
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
@@ -753,19 +762,20 @@ function _fit_structured_poisson_cv(data, candidate, design, family, g_tol, iter
                                       allow_roundoff_psd=true)
 end
 
-function _fit_structured_dispersed_cv(data, candidate, design, family, g_tol, iterations, optimizer)
+function _fit_structured_dispersed_cv(data, candidate, design, family, g_tol, iterations, optimizer; N=nothing)
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
-    return _fit_laplace_rank_sources(data; sources=candidate, X=design, family, g_tol, iterations,
+    return _fit_laplace_rank_sources(data; sources=candidate, X=design, family, N, g_tol, iterations,
                                      optimizer, warm_optimizer=warm, nb2_predictive=family isa NegativeBinomial,
-                                     beta_predictive=family isa Beta)
+                                     beta_predictive=family isa Union{Beta,BetaBinom})
 end
 
-function _structured_dispersed_cv_point(Y, design, sources, fit, family)
+function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothing)
     p = size(Y, 1)
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     projected, lift = _rank_source_span(sources, projected, p)
     covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))
-    y, trials = vec(Float64.(Y)), ones(length(Y))
+    y = vec(Float64.(Y))
+    trials = N === nothing ? ones(length(Y)) : vec(Float64.(N))
     if family isa NegativeBinomial
         return _nb2_rank_mode_value(y, trials, design, covariance, fit.beta, log.(fit.sizes), lift; predictive=true)
     elseif family isa NB1
@@ -773,7 +783,7 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family)
     elseif family isa Gamma
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.shapes), lift;
                                           allow_roundoff_psd=true)
-    elseif family isa Beta
+    elseif family isa Union{Beta,BetaBinom}
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.precisions), lift;
                                           allow_roundoff_psd=true)
     end
@@ -784,12 +794,14 @@ _structured_dispersed_cv_label(::NegativeBinomial) = "NB2"
 _structured_dispersed_cv_label(::NB1) = "NB1"
 _structured_dispersed_cv_label(::Gamma) = "Gamma"
 _structured_dispersed_cv_label(::Beta) = "Beta"
+_structured_dispersed_cv_label(::BetaBinom) = "Beta-binomial"
 _structured_dispersed_cv_label(::_MixedRankResponse) = "mixed Gaussian and Poisson"
 
 _structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::NB1, fit, p) = _nb1_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::Gamma, fit, p) = _gamma_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::Beta, fit, p) = _beta_rank_diagnostic(fit, p)
+_structured_dispersed_cv_diagnostic(::BetaBinom, fit, p) = _betabinomial_rank_diagnostic(fit, p)
 
 function _structured_dispersed_cv_diagnostic(::_MixedRankResponse, fit, p)
     sd = fit.gaussian_sd
@@ -800,22 +812,27 @@ end
 _structured_nb2_cv_score(Y, design, training, sources, fit_candidate) =
     _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, NegativeBinomial(1.0, 0.5))
 
-function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family)
+function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family; N=nothing)
     label = _structured_dispersed_cv_label(family)
     p = size(Y, 1)
     columns = vec(reshape(1:length(Y), size(Y))[:, training])
     training_sources = _structured_training_sources(sources, training)
     training_data = Y[:, training]
     training_design = design[columns, :]
-    fit = fit_candidate(training_data, training_sources, training_design)
+    training_trials = N === nothing ? nothing : N[:, training]
+    fit = if training_trials === nothing
+        fit_candidate(training_data, training_sources, training_design)
+    else
+        fit_candidate(training_data, training_sources, training_design; N=training_trials)
+    end
     fit.converged || error("$label training fit did not converge: gradient $(fit.gradient_norm)")
     nobs(fit) == length(training_data) || error("$label training fit returned the wrong observation count")
     diagnostic = _structured_dispersed_cv_diagnostic(family, fit, p)
     diagnostic === nothing || error(diagnostic)
-    training_point = _structured_dispersed_cv_point(training_data, training_design, training_sources, fit, family)
+    training_point = _structured_dispersed_cv_point(training_data, training_design, training_sources, fit, family; N=training_trials)
     training_point !== nothing && isapprox(training_point.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
         error("$label training fit and joint predictive model have different likelihoods")
-    full = _structured_dispersed_cv_point(Y, design, sources, fit, family)
+    full = _structured_dispersed_cv_point(Y, design, sources, fit, family; N)
     full === nothing && error("joint $label Laplace likelihood failed at the training parameters")
     return full.value - training_point.value
 end
