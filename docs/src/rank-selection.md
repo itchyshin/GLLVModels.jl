@@ -315,13 +315,13 @@ is the mean of the positive amounts.
 ```julia
 using DelimitedFiles, LinearAlgebra
 
-delta_file = joinpath(pkgdir(GLLVModels), "docs", "src", "assets", "structured-rank-delta.csv")
-delta_data = first(readdlm(delta_file, ','; header=true))
+delta_dir = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+delta_data = first(readdlm(joinpath(delta_dir, "structured-rank-delta.csv"), ','; header=true))
 delta_groups = String.(delta_data[:, 1])
-delta_units = sort(unique(delta_groups))
+delta_kernel = readdlm(joinpath(delta_dir, "structured-rank-delta-kernel.csv"), ',')
+delta_units = String.(delta_kernel[2:end, 1])
 delta_index = [findfirst(==(g), delta_units)::Int for g in delta_groups]
-delta_indices = collect(eachindex(delta_units))
-K_delta = 0.76 .^ abs.(delta_indices .- delta_indices')
+K_delta = Float64.(delta_kernel[2:end, 2:end])
 delta_sources = [SourceCovariance(K_delta + 1e-8I; groups=delta_index, name=:phy, mode=:indep),
                  SourceCovariance(Matrix{Float64}(I, size(K_delta)...);
                                   groups=delta_index, name=:tip, mode=:indep)]
@@ -335,7 +335,7 @@ delta_grid.best === nothing ? nothing : delta_grid.best.ranks
 
 Use `DeltaGamma()` for positive amounts with a Gamma distribution.
 The information-criterion comparison requires complete repeated
-measurements, zeros and at least two positive values per trait.
+measurements, zeros and at least two distinct positive amounts per trait.
 Both sources retain a diagonal variance term per trait at rank zero.
 BIC counts zeros as observed cells, and `bic_sites` counts groups.
 Inspect each candidate's status and score before using the selected

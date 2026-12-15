@@ -334,6 +334,9 @@ function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, 
             return "structured Delta fit returned the wrong parameter count"
         last_attempt = last(fit.optimizer_diagnostics)
         last_attempt.stage === :variance_boundary && return last_attempt.message
+        if !fit.converged
+            return "structured Delta optimization did not converge (maximum outer gradient $(fit.gradient_norm), target $g_tol)"
+        end
         if family isa DeltaGamma
             all(x -> 1e-6 < x < _GAMMA_SHAPE_UPPER_WARN, fit.dispersion) ||
                 return "structured Delta Gamma shape reached a numerical boundary"

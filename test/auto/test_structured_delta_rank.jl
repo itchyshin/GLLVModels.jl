@@ -22,6 +22,7 @@ using GLLVModels, LinearAlgebra, Random, Test
         initial = select_lv(Y, sources; options..., ranks, family, iterations=0)
         @test [row.npar for row in initial.attempts] == [12, 15, 15, 18]
         @test all(row -> row.status === :nonconverged && row.nobs == length(Y), initial.attempts)
+        @test all(row -> occursin("maximum outer gradient", row.message), initial.attempts)
         @test initial.best === nothing && !initial.complete
         candidate = last(initial.attempts)
         fit = candidate.fit
