@@ -1,5 +1,6 @@
 include("structured_ordinal_rank.jl")
 include("structured_zip_rank.jl")
+include("structured_delta_rank.jl")
 
 # Structured rank search for explicitly specified covariance sources.
 function _structured_rank_grid(sources, ranks, ntraits)
@@ -516,18 +517,35 @@ Each fold learns the category map from the training groups. An unrecognized
 held category makes the fold ineligible. The score subtracts the training
 Laplace log likelihood from the combined Laplace log likelihood at the
 training fit. Both use the same fitted cutpoints and covariance parameters.
+
+Use `DeltaLogNormal()` or `DeltaGamma()` for complete delta responses with
+`predictor=:shared` (the default for structured Delta). Both parts share a trait
+intercept and the two group effects. Occurrence uses a logit link. Positive
+amounts use the standard lognormal or log-link Gamma density with one estimated
+dispersion per trait. The fit's `dispersion` contains lognormal log-scale
+standard deviations or Gamma shapes. Supply both an identity group source and
+a distinct kernel source with one-hot projections matching the replicated
+`site_groups`. Ranks zero and one keep both source trait diagonals. The supported
+criteria are `:aic`, `:bic`, and `:bic_sites`.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
                    site_groups=nothing, tie_atol=1e-8, mask=nothing,
                    X=nothing, coefficient_names=nothing,
                    sigma_eps_fixed=nothing, g_tol=1e-6, iterations=500,
-                   optimizer=nothing, link=nothing)
+                   optimizer=nothing, link=nothing, predictor=nothing)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
+    if family isa _DeltaRankFamily
+        return _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol,
+            mask, X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
+            predictor, folds)
+    end
+    predictor === nothing ||
+        throw(ArgumentError("predictor is available for structured Delta rank selection"))
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
     ordinal = family isa Union{Ordinal,OrdinalLogit}
     binomial = family isa Binomial
