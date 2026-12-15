@@ -363,7 +363,11 @@ Returns `(table, best_rho, fits)`, `fits === nothing` unless `keep_fits`.
 `table` is a `NamedTuple` of equal-length vectors with columns `rho, logLik,
 relative_logLik, delta_deviance, is_best, convergence, pd_hessian, status,
 error` (+ any `metrics` columns) — `relative_logLik = logLik - max(logLik)`,
-`delta_deviance = 2*(max(logLik) - logLik)`, `is_best` flags the eligible maximiser,
+`delta_deviance = 2*(max(logLik) - logLik)`, where the maximum is taken over the
+eligible refits only (as in gllvmTMB); both columns are `NaN` on rows that are not
+eligible (errored, non-finite `logLik`, not converged, or non-PD Hessian), so
+`profile_cross_rho_ci(table.rho, table.delta_deviance)` is centred on the eligible
+maximiser. `is_best` flags the eligible maximiser,
 `status` is `:ok`/`:error`, `error` the caught exception message (empty
 string on success).
 """
@@ -412,14 +416,17 @@ function profile_cross_rho(A_H, A_P, W, refit;
     finite_ll = findall(isfinite, logLik)
     isempty(finite_ll) &&
         throw(ArgumentError("every refit failed or returned a non-finite logLik; see the `error` column."))
-    maxll = maximum(view(logLik, finite_ll))
-    relative_logLik = logLik .- maxll
-    delta_deviance = 2 .* (maxll .- logLik)
     eligible = findall(i -> status[i] == :ok && convergence[i] && pd_hessian[i], 1:n)
     eligible = intersect(eligible, finite_ll)
     isempty(eligible) && throw(ArgumentError(
         "no refit with finite logLik, converged=true, and pd_hessian=true; " *
         "see the table columns convergence, pd_hessian, and error"))
+    # Reference is the best ELIGIBLE refit (as gllvmTMB kernel-helpers.R); other rows get NaN.
+    maxll = maximum(view(logLik, eligible))
+    relative_logLik = fill(NaN, n)
+    delta_deviance = fill(NaN, n)
+    relative_logLik[eligible] = logLik[eligible] .- maxll
+    delta_deviance[eligible] = 2 .* (maxll .- logLik[eligible])
     is_best = falses(n)
     is_best[eligible[argmax(view(logLik, eligible))]] = true
     best_rho = rho[findfirst(is_best)]
