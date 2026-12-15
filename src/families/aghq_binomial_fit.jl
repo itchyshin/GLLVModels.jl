@@ -8,10 +8,11 @@ or cloglog link. Automatic selection declines at 20 traits; dimensions above
 five or predictor-informed scores retain Laplace with warning and provenance.
 
 `aghq_control` uses the controls documented by [`fit_poisson_gllvm`](@ref).
-Adaptation uses observed curvature, no ridge, and the frozen-reference outer
-loop. Metadata retains trials, masks, offsets, starts, caches and convergence;
-a usable nonconverged quadrature result is reported as nonconverged. Convergence
-means the frozen-node gradient rule, not total re-adapted stationarity.
+Adaptation uses observed curvature without a ridge. Complete rank-two
+Bernoulli-logit fits with at least four nodes and the default outer controls
+can use the total gradient of the re-adapted likelihood. When a candidate
+cannot be certified with that gradient, the fit uses the frozen-node outer
+loop. Fit metadata records which gradient certified convergence.
 `confint(fit,Y)` uses the fitted frozen objective; `predict` returns success
 probabilities and `simulate` returns counts using retained trials. At new sites,
 provide trials and offsets explicitly when training used nonunit/nonzero values.
@@ -61,8 +62,12 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         end
         push!(starts,alt)
     end
-    result=merge(aghq_multistart_optimize(starts,problem.adapt,problem.objective;_aghq_outer_controls(c)...),
-        (starts=deepcopy(starts),))
+    outer_controls = _aghq_outer_controls(c)
+    direct = K == 2 && k >= 4 && link isa LogitLink && all(problem.data.mask) &&
+        all(isone, problem.data.trials) && outer_controls == _aghq_outer_controls(_aghq_controls((;)))
+    run = direct ? _aghq_logit2_multistart(starts, problem, c) :
+        aghq_multistart_optimize(starts, problem.adapt, problem.objective; outer_controls...)
+    result = merge(run, (starts=deepcopy(starts),))
     if !result.usable
         @warn "AGHQ failed; retained Laplace" requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,:adaptation_failed,false,Inf,c,base_controls,result,

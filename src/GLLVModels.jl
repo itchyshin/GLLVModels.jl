@@ -94,6 +94,7 @@ include("families/aghq_binomial.jl")      # Checked normalized three-link binomi
 include("families/poisson.jl")           # Poisson family pieces (Phase 3)
 include("families/aghq_poisson.jl")      # Internal checked-mode Poisson AGHQ adapter
 include("families/aghq_poisson_fit.jl")
+include("families/aghq_binomial_gradient.jl")
 include("families/aghq_binomial_fit.jl")
 include("families/truncated_poisson.jl") # Zero-truncated Poisson (twin fid 10)
 include("families/censored_poisson.jl") # Right-censored Poisson (Julia-forward; twin constructor-only)
