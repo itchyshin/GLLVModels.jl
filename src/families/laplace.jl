@@ -665,6 +665,51 @@ function _resolve_obs_mask_cells(mask, Y)
                         "(or omit `mask`) to derive it from `missing`."))
 end
 
+# Trial counts `N` given as a real matrix (R sends doubles unless the user wrote `6L`), or with
+# `missing` / `NaN` at unobserved cells, as data read from a table usually are. Returns a fresh
+# Int matrix: an observed cell must hold a finite whole number >= 0 (`ArgumentError` naming `N`
+# and the first offending cell otherwise); an unobserved cell (`mask` false, or `missing` in `Y`)
+# is ignored whatever it holds and filled with 1. `nothing` and an Integer matrix come back
+# untouched, so existing fits are bit-identical. Shared by the Binomial fitters and post-fit methods.
+function _whole_trials(N, Y::AbstractMatrix, mask; caller::AbstractString = "fit")
+    (N === nothing || N isa AbstractMatrix{<:Integer}) && return N
+    N isa AbstractMatrix || return N          # the callers' own shape checks refuse it
+    size(N) == size(Y) || throw(DimensionMismatch("N must be $(size(Y, 1))×$(size(Y, 2))"))
+    obs = _resolve_obs_mask_cells(mask, Y)
+    out = ones(Int, size(N))
+    for I in CartesianIndices(N)
+        (obs === nothing || obs[I]) || continue
+        v = N[I]
+        ok = v isa Real && isfinite(v) && v >= 0 && v == round(v) && v < 2.0^62
+        ok || throw(ArgumentError("$caller: `N` must hold finite whole-number trial counts >= 0 " *
+                                  "at observed cells; N[$(I[1]), $(I[2])] = $v. Unobserved cells " *
+                                  "(`mask` false or `missing` in `Y`) may hold `missing` or `NaN`."))
+        out[I] = Int(v)
+    end
+    return out
+end
+
+# Same for a `N` keyword inside `kwargs` (entry of the named fitters that take `kwargs...`).
+function _entry_trials_kwargs(kwargs, Y::AbstractMatrix, caller::AbstractString)
+    (haskey(kwargs, :N) && kwargs[:N] !== nothing) || return kwargs
+    Nw = _whole_trials(kwargs[:N], Y, get(kwargs, :mask, nothing); caller = caller)
+    return merge(NamedTuple(kwargs), (N = Nw,))
+end
+
+# Group ids given as whole-valued reals (`[1.0, 1.0, 2.0]`): returns an Int vector. A fractional or
+# non-finite id is an `ArgumentError` naming the argument, the position and the value. An Integer
+# vector comes back untouched.
+function _whole_ids(g::AbstractVector, name::AbstractString)
+    g isa AbstractVector{<:Integer} && return g
+    out = Vector{Int}(undef, length(g))
+    for (j, v) in pairs(g)
+        (v isa Real && isfinite(v) && v == round(v) && abs(v) < 2.0^62) ||
+            throw(ArgumentError("`$name` must hold whole-number ids; $name[$j] = $v"))
+        out[j] = Int(v)
+    end
+    return out
+end
+
 # Mask-respecting warm start: overwrite the masked cells of a link-scale empirical
 # matrix `Zemp` with their row's observed mean, so the intercept and SVD loadings
 # warm start ignore missing (and placeholder) values — the fit then depends only on

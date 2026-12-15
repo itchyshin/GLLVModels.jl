@@ -291,7 +291,7 @@ end
 
 Conditional latent-variable scores: the per-site Laplace mode `ẑₛ` (the inner
 Fisher-scoring solve of the marginal). `Y` is the p×n integer response matrix;
-`N` the trial counts (default all-ones, i.e. Bernoulli).
+`N` the trial counts (default all-ones, i.e. Bernoulli). `N` may be a real matrix of whole numbers (`missing` / `NaN` allowed at unobserved cells); a bad count at an observed cell is an `ArgumentError`.
 
 For fits with `X_lv`, `component` chooses which latent-score layer to return:
 `:mean` is `X_lv * alpha_lv`, `:innovation` is the zero-mean Laplace mode, and
@@ -309,12 +309,13 @@ cells are left out of the mode search. A supplied `offset` must be finite at eve
 observed cell (`ArgumentError` otherwise).
 """
 function getLV(fit::BinomialFit, Y::AbstractMatrix;
-               N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+               N::Union{Nothing, AbstractMatrix} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing,offset=nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    N = _whole_trials(N, Y, mask; caller = "getLV")
     if _is_binomial_aghq(fit)
         X_lv===nothing || throw(ArgumentError("AGHQ loadings-only prediction does not use X_lv"))
         if component===:mean
@@ -399,11 +400,12 @@ otherwise). `modes` other than `:refit` or `:training` throws an `ArgumentError`
 """
 function predict(fit::BinomialFit, Y::AbstractMatrix;
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing,mask=nothing,offset=nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
+    N = _whole_trials(N, Y, mask; caller = "predict")
     if _is_binomial_aghq(fit)
         X_lv===nothing || throw(ArgumentError("AGHQ loadings-only prediction does not use X_lv"))
         _check_prediction_modes(modes)
@@ -635,11 +637,12 @@ reproducibility). `:pearson` returns `(Y − Nμ) / √(Nμ(1−μ))`.
 """
 function residuals(fit::BinomialFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
-                   N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                   N::Union{Nothing, AbstractMatrix} = nothing,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    rng::AbstractRNG = Random.default_rng(),mask=nothing,offset=nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    N = _whole_trials(N, Y, mask; caller = "residuals")
     if _is_binomial_aghq(fit)
         q,_=_binomial_aghq_problem(fit,Y;N=N,mask=mask,offset=offset)
         mu=predict(fit,Y;N=N,X_lv=X_lv,mask=mask,offset=offset)
@@ -1088,7 +1091,7 @@ cells are left out of the mode search. A supplied `offset` must be finite at eve
 observed cell (`ArgumentError` otherwise).
 """
 function getLV(fit::PoissonFit, Y::AbstractMatrix;
-               N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+               N::Union{Nothing, AbstractMatrix} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset=nothing)
@@ -1159,7 +1162,7 @@ otherwise). `modes` other than `:refit` or `:training` throws an `ArgumentError`
 """
 function predict(fit::PoissonFit, Y::AbstractMatrix;
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing, mask=nothing,offset=nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
@@ -1276,7 +1279,7 @@ New units from an offset fit without an `offset` are refused, as gllvmTMB refuse
 `newdata` that lacks the offset variable.
 """
 function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
-               N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+               N::Union{Nothing, AbstractMatrix} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
@@ -1320,7 +1323,7 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 """
 function predict(fit::NBFit, Y::AbstractMatrix{<:Integer};
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
@@ -1399,7 +1402,7 @@ New units from an offset fit without an `offset` are refused, as gllvmTMB refuse
 `newdata` that lacks the offset variable.
 """
 function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
-               N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+               N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
@@ -1433,7 +1436,7 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 """
 function predict(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
@@ -1510,7 +1513,7 @@ New units from an offset fit without an `offset` are refused, as gllvmTMB refuse
 `newdata` that lacks the offset variable.
 """
 function getLV(fit::GP1Fit, Y::AbstractMatrix{<:Integer};
-               N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+               N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
@@ -1544,7 +1547,7 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 """
 function predict(fit::GP1Fit, Y::AbstractMatrix{<:Integer};
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
