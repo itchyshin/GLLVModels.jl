@@ -114,6 +114,32 @@ blocked = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2), criterion=:blocked_cv,
 [(ranks=a.ranks, score=a.blocked_cv, folds=a.folds) for a in blocked.attempts]
 ```
 
+## Compare ranks for Student-t measurements
+
+Use a complete trait-by-measurement matrix `Y` and the two `sources`
+from the Gaussian example. Give all measurements of a group the
+same fold. Here `groups` and `fold_id` each have one entry per
+column of `Y`.
+
+```julia
+cv = select_lv(Y, sources; ranks=(phy=0:1, tip=0:1),
+               family=StudentTFamily(7.0), criterion=:blocked_cv,
+               folds=fold_id, site_groups=groups)
+[(a.ranks, a.status, a.blocked_cv) for a in cv.attempts]
+[(a.ranks, f.fold, f.message) for a in cv.attempts for f in a.folds
+ if ismissing(f.log_score)]
+cv.best === nothing ? nothing : cv.best.ranks
+```
+
+Use `StudentTFamily()` to estimate degrees of freedom for each trait.
+Either way, each fold estimates scales from its training groups.
+The score approximates the joint log density of the held measurements
+using separate signed-curvature Laplace calculations for the training
+and full datasets. A probe that finds a higher conditional log joint
+invalidates the fold. Other modes can go undetected. Inspect failed
+folds before using the selected ranks.
+Intervals from the selected fit are conditional on those ranks.
+
 ## Model and score limits
 
 For a complete response matrix with both continuous traits and counts,

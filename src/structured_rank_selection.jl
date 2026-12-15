@@ -431,6 +431,9 @@ Student-t blocked CV requires complete responses and whole-group folds
 specified with `site_groups`. Each fold scores the combined minus training
 Laplace log likelihood at the training-only estimates. A constant training
 trait or fewer than two training groups makes the fold ineligible.
+A residual probe that finds a higher conditional log joint also invalidates
+the fold. The probes check selected directions, and the score remains a
+local Laplace approximation.
 `Lognormal()`
 fits strictly positive responses on the log scale with a common residual SD.
 Its likelihood, AIC, and BIC include the change-of-variables term for the
