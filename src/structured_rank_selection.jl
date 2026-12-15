@@ -139,17 +139,17 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X; observed=nothing)
     extreme = findall(x -> x <= 1 - prevalence_limit || x >= prevalence_limit, prevalence)
     isempty(extreme) && return nothing
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
-    saturated_cells = if observed !== nothing
+    saturated_cells = if fit isa BinomialRankSourcesFit
+        mode = _binomial_rank_cv_point(Y, fit.trials, design, sources, fit; observed)
+        mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
+        probabilities = linkinv.(Ref(fit.link), mode.eta)
+        (probabilities .<= 0.01) .| (probabilities .>= 0.99)
+    elseif observed !== nothing
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
         mode = _laplace_rank_mode_value(Binomial(), observed.y, observed.trials, design[observed.cells, :],
                                        covariance, fit.beta; allow_roundoff_psd=true)
         mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
         abs.(mode.eta) .>= log(99)
-    elseif fit isa BinomialRankSourcesFit
-        mode = _binomial_rank_cv_point(fit.successes, fit.trials, design, sources, fit)
-        mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
-        probabilities = linkinv.(Ref(fit.link), mode.eta)
-        (probabilities .<= 0.01) .| (probabilities .>= 0.99)
     else
         covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))
         mode = _laplace_rank_mode_value(Binomial(), vec(Float64.(Y)), ones(length(Y)), design,
@@ -534,14 +534,16 @@ Bernoulli fits also check loading ratios, projected latent standard deviations,
 and fitted saturation near extreme prevalence. Grouped binomial fits use the
 convergence and score-comparability checks. The selector supplies point fits.
 
-Complete binomial responses use logit by default. Information criteria and
+Binomial responses use logit by default. Information criteria and
 `:blocked_cv` also support `link=ProbitLink()` and `link=CLogLogLink()` for
 both Bernoulli and grouped responses. These links use observed conditional
-curvature at a fixed link scale. Each successes-and-trials cell counts once
-for BIC. The fit records `link`, `successes`, and `trials`. For blocked CV,
-each training trait needs both successes and failures. The held-group score
-subtracts the training Laplace log likelihood from the joint Laplace log
-likelihood at the training fit, using the supplied trial counts in both.
+curvature at a fixed link scale. With either link, use a Boolean `mask`
+or missing successes or trial counts to omit pairs. Each measured pair counts once
+for cell BIC. The fit records `link`, `successes`, and `trials`.
+For blocked CV, each training trait needs measured successes and
+failures. The held-group score subtracts the training Laplace log
+likelihood from the joint Laplace log likelihood at the training fit.
+Each likelihood uses the trial counts for its own measured pairs.
 
 Use `family=zi_poisson()` with `:aic`, `:bic`, `:bic_sites` or
 `:blocked_cv`. Each trait has a count intercept and a structural-zero
@@ -688,6 +690,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         _beta_binomial_rank_mask(Y, N, mask)
     elseif zib
         _zib_rank_mask(Y, N, mask)
+    elseif binomial_link !== nothing
+        _binomial_rank_mask(Y, N, mask)
     else
         _derive_obs_mask(mask, Y; caller="structured rank selection")
     end
@@ -757,13 +761,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked && !zero_inflated
-        if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed ||
-           (binomial && binomial_link === nothing)
+        if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed || binomial
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
-                site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+                site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
+                optimizer, binomial_link)
         end
-        binomial_link === nothing ||
-            throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
         if student && criterion === :blocked_cv
             label = _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
@@ -1305,7 +1307,8 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
     return nothing
 end
 
-function _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, sources, fit_candidate)
+function _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, sources, fit_candidate;
+                                    binomial_link=nothing)
     p, n = size(Y)
     label = _masked_canonical_label(family)
     training_rows = findall(in(BitSet(training)), observed.units)
@@ -1327,7 +1330,15 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         error("$label training fit returned the wrong parameter count")
 
     D = design[observed.cells, :]
-    train, joint = if family isa TruncatedNegBin2
+    train, joint = if binomial_link !== nothing
+        fit.link isa typeof(binomial_link) || error("binomial training fit returned a different link")
+        isequal(fit.successes[obs_train.cells], obs_train.y) &&
+            isequal(fit.trials[obs_train.cells], obs_train.trials) ||
+            error("binomial training fit returned different measured successes or trial counts")
+        train_point = _binomial_rank_cv_point(Y_train, N_train, D_train, training_sources, fit; observed=obs_train)
+        joint_point = _binomial_rank_cv_point(Y, N, design, sources, fit; observed)
+        (train_point === nothing ? -Inf : train_point.value, joint_point === nothing ? -Inf : joint_point.value)
+    elseif family isa TruncatedNegBin2
         _masked_truncnb2_cv_likelihoods(observed, D, sources, fit, training_rows, p)
     elseif family isa Union{NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse}
         projected = [s.projection * s.covariance * s.projection' for s in sources]
@@ -1397,7 +1408,8 @@ function _masked_poisson_cv_point(Y, mask, observed, design, training, sources, 
 end
 
 function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criterion, site_groups, sites, tie_atol,
-                                        folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+                                        folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
+                                        optimizer, binomial_link=nothing)
     criterion === :blocked_cv || folds === nothing ||
         throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
@@ -1406,7 +1418,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
     sites >= 2 || throw(ArgumentError("$label requires at least two observed sites"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    observed = if family isa BetaBinom && criterion === :blocked_cv
+    observed = if criterion === :blocked_cv && (family isa BetaBinom || binomial_link !== nothing)
         _masked_canonical_rank_data(family, Y, mask, N; require_both_outcomes=false)
     elseif family isa Union{TruncatedPoisson,TruncatedNegBin2} && criterion === :blocked_cv
         _masked_canonical_rank_data(family, Y, mask, N; check_above_one=false)
@@ -1421,7 +1433,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
     fit_observed(data, trials, obs_mask, candidate, mean_design) =
         _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask, N=trials,
             family, g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true,
-            beta_predictive=family isa Union{Beta,BetaBinom})
+            beta_predictive=family isa Union{Beta,BetaBinom}, binomial_link)
     refit(candidate) = fit_observed(Y, N, mask, candidate, design)
     check_fit(fit, candidate) = _masked_canonical_rank_diagnostic(fit, family, Y, observed, candidate, design;
                                                                  predictive=criterion === :blocked_cv)
@@ -1449,7 +1461,9 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
                         error("$label training fold requires at least two observed groups for trait row $trait")
                 end
             end
-            return _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, candidate, fit_observed).held_score
+            point = _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, candidate,
+                                                fit_observed; binomial_link)
+            return point.held_score
         end
         function refit_cv(candidate)
             fit = refit(candidate)

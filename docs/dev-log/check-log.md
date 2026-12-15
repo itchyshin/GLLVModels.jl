@@ -22793,3 +22793,12 @@ BLAS thread passed 206 Tweedie assertions and 210 adjacent Delta
 assertions. The reader source check passed for 24 files. Paired
 production fits are tracked separately.
 [After-task record](after-task/2026-12-15-masked-tweedie-rank.md).
+
+2026-12-15: Measured probit and complementary log-log structured
+binomial rank selection accepts masks and missing success or trial
+counts for information criteria, whole-group scoring and the fitted
+shortcut. Julia 1.13.4 with one Julia and BLAS thread passed 482
+two-link, 66 masked logit and 28 Bernoulli assertions. The extracted
+grouped cloglog tutorial ran all four BIC fits and 16 held folds on
+the paired mask. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-binomial-links-rank.md).

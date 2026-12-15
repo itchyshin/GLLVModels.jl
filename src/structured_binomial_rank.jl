@@ -2,7 +2,7 @@ import SpecialFunctions: erfcx, logbeta
 
 const _NoncanonicalBinomialRankLink = Union{ProbitLink,CLogLogLink}
 
-struct BinomialRankSourcesFit{L<:_NoncanonicalBinomialRankLink} <: StatsAPI.StatisticalModel
+struct BinomialRankSourcesFit{L<:_NoncanonicalBinomialRankLink,T<:Union{Missing,Float64}} <: StatsAPI.StatisticalModel
     beta::Vector{Float64}
     trait_covariances::Vector{Matrix{Float64}}
     parameters::Vector{Float64}
@@ -13,8 +13,8 @@ struct BinomialRankSourcesFit{L<:_NoncanonicalBinomialRankLink} <: StatsAPI.Stat
     optimizer_attempts::Int
     optimizer_diagnostics::Vector{NamedTuple}
     link::L
-    successes::Matrix{Float64}
-    trials::Matrix{Float64}
+    successes::Matrix{T}
+    trials::Matrix{T}
 end
 
 coef(fit::BinomialRankSourcesFit) = fit.beta
@@ -170,14 +170,51 @@ function _binomial_rank_loading_value(y, trials, loading, intercept, link::_Nonc
     return nothing
 end
 
-function _binomial_rank_cv_point(Y, N, design, sources, fit)
+function _binomial_rank_mask(Y, N, mask)
+    N === nothing || (N isa AbstractMatrix && size(N) == size(Y)) ||
+        throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
+    mask === nothing || mask isa AbstractMatrix{Bool} ||
+        throw(ArgumentError("binomial rank mask must be a Boolean matrix"))
+    missing_trials = N !== nothing && Missing <: eltype(N) && any(ismissing, N)
+    if mask === nothing && missing_trials
+        @info "structured binomial rank selection: derived the observation mask from missing successes or trial counts" maxlog=1
+        return observed_mask(Y) .& observed_mask(N)
+    end
+    resolved = _derive_obs_mask(mask, Y; caller="structured binomial rank selection")
+    if missing_trials && any(ismissing, N[resolved])
+        throw(ArgumentError("binomial rank mask marks a missing trial count as observed"))
+    end
+    return resolved
+end
+
+function _binomial_rank_record_observed(Y, cells, values)
+    recorded = Matrix{Union{Missing,Float64}}(missing, size(Y))
+    recorded[cells] = values
+    return recorded
+end
+
+function _binomial_rank_source_loading(sources, p, coordinates, kernel_factors, lift, observed)
+    loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
+    if loading !== nothing && lift === nothing && observed !== nothing
+        loading = loading[observed.cells, :]
+    end
+    return loading
+end
+
+function _binomial_rank_cv_point(Y, N, design, sources, fit; observed=nothing)
     p = size(Y, 1)
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     _, lift = _rank_source_span(sources, projected, p)
+    kernel_factors = _rank_kernel_factors(sources, lift, p)
     coordinates = view(fit.parameters, length(fit.beta)+1:length(fit.parameters))
-    loading = _rank_source_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
+    if observed !== nothing && lift !== nothing
+        lift = lift[observed.cells, :]
+    end
+    loading = _binomial_rank_source_loading(sources, p, coordinates, kernel_factors, lift, observed)
     loading === nothing && return nothing
-    return _binomial_rank_loading_value(vec(Float64.(Y)), vec(Float64.(N)), loading, design * fit.beta, fit.link)
+    y, trials, D = observed === nothing ? (vec(Float64.(Y)), vec(Float64.(N)), design) :
+        (observed.y, observed.trials, design[observed.cells, :])
+    return _binomial_rank_loading_value(y, trials, loading, D * fit.beta, fit.link)
 end
 
 function _structured_binomial_cv_score(Y, N, design, training, sources, link, fit_candidate)

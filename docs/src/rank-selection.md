@@ -175,13 +175,23 @@ observed-cell BIC.
 
 ## Compare binomial ranks with a complementary log-log link
 
-Keep the link fixed across the rank grid and use complete
-success and trial counts. `Y_link` and `N_link` are matrices
-with one row per trait and one column per measurement. Repeated
-measurements share a label in `groups_link`, which indexes the
-rows of the phylogenetic kernel `K_link`.
+Keep the link fixed across the rank grid. This example has
+24 groups with six measurements each. The rows of `Y_link`
+and `N_link` correspond to traits, and the columns correspond
+to measurements.
 
 ```julia
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+link_dir = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+link_counts = first(readdlm(joinpath(link_dir, "structured-rank-cloglog.csv"), ',', Int; header=true))
+link_trials = first(readdlm(joinpath(link_dir, "structured-rank-cloglog-trials.csv"), ',', Int; header=true))
+@assert link_counts[:, 1] == link_trials[:, 1]
+groups_link = link_counts[:, 1]
+Y_link = permutedims(link_counts[:, 2:end])
+N_link = permutedims(link_trials[:, 2:end])
+link_units = sort(unique(groups_link))
+K_link = 0.58 .^ abs.(link_units .- link_units')
 binomial_sources = [SourceCovariance(K_link; groups=groups_link, name=:phy, mode=:indep),
                     SourceCovariance(Matrix{Float64}(I, size(K_link)...);
                                      groups=groups_link, name=:tip, mode=:indep)]
@@ -192,12 +202,13 @@ binomial_grid = select_lv(Y_link, binomial_sources; ranks=(phy=0:1, tip=0:1),
 binomial_grid.best === nothing ? nothing : binomial_grid.best.ranks
 ```
 
-Use `ProbitLink()` for probit. Cell BIC counts each measured
-successes-and-trials pair once. Both links also support blocked
-CV in this model. Give every column from a group the same
+Use `ProbitLink()` for probit. For single trials, supply a
+matrix of zeros and ones and omit `N`. Cell BIC counts each
+measured pair once. Give every column from a group the same
 fold label in `binomial_fold`.
 
 ```julia
+binomial_fold = cld.(groups_link, 6)
 binomial_cv = select_lv(Y_link, binomial_sources; ranks=(phy=0:1, tip=0:1),
                         criterion=:blocked_cv, family=GLLVModels.Binomial(),
                         N=N_link, link=CLogLogLink(), folds=binomial_fold,
@@ -211,6 +222,47 @@ uses the held trial totals in the approximate joint log
 probability of the held groups. If a fold cannot be fitted
 or scored, its row carries a message and selection returns
 without a winner.
+
+### Omit unmeasured success–trial pairs
+
+With either link, a Boolean `mask` omits both members of a pair.
+A measured zero still contributes its denominator. Omit the first
+measurement of trait 1 and the second measurement of trait 3 in
+each fold. The comparison counts 424 measured cells.
+
+```julia
+link_mask = trues(size(Y_link))
+for fold in unique(binomial_fold)
+    columns = findall(==(fold), binomial_fold)
+    link_mask[1, columns[1]] = false
+    link_mask[3, columns[2]] = false
+end
+masked_link_grid = select_lv(Y_link, binomial_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:bic, family=GLLVModels.Binomial(), N=N_link, link=CLogLogLink(),
+    site_groups=groups_link, mask=link_mask)
+[(a.ranks, a.nobs, a.status, a.message, a.bic) for a in masked_link_grid.attempts]
+```
+
+The selector can also infer the same omissions from a missing
+success or trial count. Each training trait needs measured successes
+and failures, and each fold here has 318 measured training cells
+and 106 measured held cells.
+
+```julia
+Y_link_missing = Matrix{Union{Missing,Int}}(Y_link)
+N_link_missing = Matrix{Union{Missing,Int}}(N_link)
+Y_link_missing[1, .!link_mask[1, :]] .= missing
+N_link_missing[3, .!link_mask[3, :]] .= missing
+masked_link_cv = select_lv(Y_link_missing, binomial_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=GLLVModels.Binomial(), N=N_link_missing,
+    link=CLogLogLink(), site_groups=groups_link, folds=binomial_fold)
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.trials_train, f.trials_held, f.log_score, f.message)
+ for a in masked_link_cv.attempts for f in a.folds]
+```
+
+Inspect the message for each missing score. Pass the same options
+to `fit_gllvm(Y_link_missing, binomial_sources; ...)` to return the
+selected fit.
 
 ## Compare ranks for zero-inflated counts
 

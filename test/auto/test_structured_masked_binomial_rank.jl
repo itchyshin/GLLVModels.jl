@@ -139,7 +139,7 @@ using GLLVModels, LinearAlgebra, Test
     mixed_layout = copy(N)
     mixed_layout[1,1] = 1
     @test_throws r"all single trials or all grouped trials" select_lv(Y,sources;opts...,mask,N=mixed_layout)
-    @test_throws r"requires complete responses" select_lv(Y,sources;opts...,mask,N,link=ProbitLink())
+    @test_throws r"supports LogitLink, ProbitLink or CLogLogLink" select_lv(Y,sources;opts...,mask,N,link=LogLink())
     @test_throws r"finite observed responses" select_lv(hidden_successes,sources;opts...,N)
 end
 

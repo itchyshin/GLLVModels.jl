@@ -810,7 +810,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     beta = view(theta, 1:q)
     result = if source_factorized
         factors = kernel_factors === nothing ? _rank_kernel_factors(sources, lift, p) : kernel_factors
-        loading = _rank_source_loading(sources, p, coordinates, factors, lift)
+        loading = binomial_link === nothing ? _rank_source_loading(sources, p, coordinates, factors, lift) :
+            _binomial_rank_source_loading(sources, p, coordinates, factors, lift, observed)
         dispersion = view(theta, covariance_end+1:length(theta))
         if loading === nothing
             nothing
@@ -999,7 +1000,8 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, bi
     response = if observed !== nothing && family isa _MixedRankResponse
         _mixed_masked_rank_start(observed)
     elseif observed !== nothing
-        _rank_start_response(family, observed.y, observed.trials)
+        binomial_link === nothing ? _rank_start_response(family, observed.y, observed.trials) :
+            _binomial_rank_start_eta.(observed.y, observed.trials, Ref(binomial_link))
     elseif binomial_link === nothing
         _rank_start_response(family, Y, N)
     else
@@ -1180,7 +1182,7 @@ end
 
 function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N; allow_constant_bernoulli=false,
                               require_both_outcomes=true)
-    N isa AbstractMatrix && size(N) == size(Y) && (family isa BetaBinom || eltype(N) <: Real) ||
+    N isa AbstractMatrix && size(N) == size(Y) && (family isa BetaBinom || eltype(N) <: Union{Missing,Real}) ||
         throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
     max_trials = min(maxintfloat(Float64), typemax(Int))
     minimum_trials = family isa Binomial ? 1 : 2
@@ -1385,8 +1387,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         nothing
     else
         family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
-                         Gamma,Beta,BetaBinom,_MixedRankResponse} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, logit Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
+                         Gamma,Beta,BetaBinom,_MixedRankResponse} ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
@@ -1462,7 +1464,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
                       iterations=Optim.iterations(result), loglik=-value, gradient, accepted=ok, message="")
         if binomial_link !== nothing
             coordinates = view(theta, q+1:length(theta))
-            loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
+            loading = _binomial_rank_source_loading(sources, p, coordinates, kernel_factors, lift, observed)
             point = loading === nothing ? nothing : _binomial_rank_loading_value(y, trials, loading,
                 design * view(theta, 1:q), binomial_link)
             inner = point === nothing ? (; mode_gradient=missing, logdet_curvature=missing) :
@@ -1627,9 +1629,15 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     covariance_end = length(best.theta) - ndisp
     trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))
     if binomial_link !== nothing
+        recorded_successes, recorded_trials = if observed === nothing
+            (Matrix{Float64}(Y), Matrix{Float64}(N))
+        else
+            (_binomial_rank_record_observed(Y, observed.cells, y),
+             _binomial_rank_record_observed(Y, observed.cells, trials))
+        end
         return BinomialRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
                                       length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
-                                      binomial_link, Matrix{Float64}(Y), Matrix{Float64}(N))
+                                      binomial_link, recorded_successes, recorded_trials)
     end
     dispersion = exp.(best.theta[covariance_end+1:end])
     sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ? dispersion : Float64[]

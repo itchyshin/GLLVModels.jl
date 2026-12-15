@@ -88,8 +88,8 @@ end
                 @test grad[j] ≈ (fg(point + step) - fg(point - step)) / 4e-5 atol=1e-6 rtol=1e-6
             end
         end
-        @test_throws r"complete responses" select_lv(Y, sources; family, link, ranks, criterion=:aic,
-                                                      mask=Y .> 0, N=trials)
+        @test_throws r"observed success and failure" select_lv(Y, sources; family, link, ranks,
+            criterion=:aic, mask=Y .== 0, N=trials)
         @test_throws r"all single trials or all grouped trials" select_lv(binary, sources; family, link, ranks,
             criterion=:aic, N=ifelse.(trials .== 3, 1, trials))
         @test_throws r"integer trials" select_lv(Y, sources; family, link, ranks, criterion=:aic, N=trials .+ 0.5)
@@ -169,6 +169,81 @@ end
         end
         @test fitted.parameters == selected.best.fit.parameters
         @test fitted.loglik == selected.best.fit.loglik
+
+        mask = trues(size(Y))
+        mask[1, [2, 15, 29, 48]] .= false
+        omitted_y, omitted_n = copy(Y), copy(N)
+        omitted_y[.!mask] .= -9
+        omitted_n[.!mask] .= -8
+        missing_y = Matrix{Union{Missing,Int}}(Y)
+        missing_n = public_trials === nothing ? nothing : Matrix{Union{Missing,Int}}(N)
+        if missing_n === nothing
+            missing_y[.!mask] .= missing
+        else
+            missing_y[1, [2, 29]] .= missing
+            missing_n[1, [15, 48]] .= missing
+            @test_throws r"missing trial count as observed" select_lv(Y, sources; options..., N=missing_n,
+                mask=trues(size(Y)))
+        end
+        measured_n = public_trials === nothing ? nothing : omitted_n
+        explicit = select_lv(omitted_y, sources; options..., criterion=:bic_sites, folds=nothing, N=measured_n, mask)
+        inferred = select_lv(missing_y, sources; options..., criterion=:bic, folds=nothing, N=missing_n)
+        @test explicit.complete && inferred.complete
+        @test explicit.observation_mask == inferred.observation_mask == mask
+        @test explicit.best.fit.parameters == inferred.best.fit.parameters
+        @test explicit.observed_trials == inferred.observed_trials == sum(N[mask])
+        @test explicit.observed_successes == inferred.observed_successes == sum(Y[mask])
+        @test explicit.best.nobs == count(mask) && explicit.best.npar == 2
+        @test explicit.best.bic ≈ -2explicit.best.loglik + log(count(mask)) * explicit.best.npar
+        @test explicit.best.bic_sites ≈ -2explicit.best.loglik + log(length(unique(groups))) * explicit.best.npar
+        @test explicit.best.fit.successes[mask] == Y[mask] && explicit.best.fit.trials[mask] == N[mask]
+        @test all(ismissing, explicit.best.fit.successes[.!mask]) && all(ismissing, explicit.best.fit.trials[.!mask])
+
+        cv = select_lv(omitted_y, sources; options..., N=measured_n, mask)
+        @test cv.complete && cv.best.fit.parameters == explicit.best.fit.parameters
+        @test cv.best.blocked_cv ≈ -sum(row -> row.log_score, cv.best.folds)
+        for row in cv.best.folds
+            held_pairs = mask .& reshape(folds .== row.fold, 1, :)
+            training_pairs = mask .& .!held_pairs
+            @test row.n_train == count(training_pairs) && row.n_held == count(held_pairs)
+            @test row.groups_train + row.groups_held == length(unique(groups))
+            @test row.trials_train == sum(N[training_pairs]) && row.trials_held == sum(N[held_pairs])
+            @test row.successes_train == sum(Y[training_pairs]) && row.successes_held == sum(Y[held_pairs])
+        end
+        shortcut = with_logger(NullLogger()) do
+            fit_gllvm(missing_y, sources; options..., N=missing_n)
+        end
+        @test shortcut.parameters == cv.best.fit.parameters
+        @test isequal(shortcut.successes, cv.best.fit.successes) && isequal(shortcut.trials, cv.best.fit.trials)
+
+        function fit_measured(data, trials, training_mask, candidates, train_design)
+            @test data == omitted_y[:, training] && training_mask == mask[:, training]
+            @test trials == (measured_n === nothing ? nothing : measured_n[:, training])
+            return G._fit_laplace_rank_sources(data; N=trials, X=train_design, family,
+                mask=training_mask, sources=candidates, binomial_link=link, g_tol=1e-6)
+        end
+        function measured_score(data, trials)
+            observed = G._masked_canonical_rank_data(family, data, mask, trials; require_both_outcomes=false)
+            return G._masked_canonical_cv_point(family, data, trials, mask, observed, design, training, sources,
+                                                 fit_measured; binomial_link=link)
+        end
+        @test mask[held]
+        changed_y = copy(omitted_y)
+        changed_y[held] = Y_changed[held]
+        measured_base = measured_score(omitted_y, measured_n)
+        measured_changed = measured_score(changed_y, measured_n)
+        @test measured_base.fit.parameters == measured_changed.fit.parameters
+        @test measured_base.training_loglik == measured_changed.training_loglik
+        @test abs(measured_base.held_score - measured_changed.held_score) > 1e-6
+        @test measured_base.held_score == cv.best.folds[2].log_score
+        if measured_n !== nothing
+            changed_n = copy(measured_n)
+            changed_n[held] += 2
+            measured_changed_trials = measured_score(omitted_y, changed_n)
+            @test measured_base.fit.parameters == measured_changed_trials.fit.parameters
+            @test measured_base.training_loglik == measured_changed_trials.training_loglik
+            @test abs(measured_base.held_score - measured_changed_trials.held_score) > 1e-6
+        end
     end
 end
 
@@ -194,5 +269,99 @@ end
         @test with_logger(NullLogger()) do
             fit_gllvm(Y, [source]; options..., site_groups=groups, folds) === nothing
         end
+        mask = trues(size(Y))
+        mask[2, 2] = false
+        measured = select_lv(Y, [source]; options..., site_groups=groups, folds, mask)
+        failed = first(only(measured.attempts).folds)
+        @test !measured.complete && measured.best === nothing && ismissing(failed.log_score)
+        @test occursin("observed success and failure", failed.message)
+        @test failed.n_train == count(mask[:, folds .!= 1])
+        @test failed.n_held == count(mask[:, folds .== 1])
+        @test with_logger(NullLogger()) do
+            fit_gllvm(Y, [source]; options..., site_groups=groups, folds, mask) === nothing
+        end
+        no_held = copy(mask)
+        no_held[:, folds .== 1] .= false
+        held_failure = select_lv(Y, [source]; options..., site_groups=groups, folds, mask=no_held)
+        fold = first(only(held_failure.attempts).folds)
+        @test !held_failure.complete && held_failure.best === nothing && ismissing(fold.log_score)
+        @test fold.n_held == fold.trials_held == 0
+        @test occursin("no observed held responses", fold.message)
+    end
+end
+
+@testset "Measured binomial link gradients and source geometry" begin
+    G = GLLVModels
+    family = G.Binomial()
+    Y = [0 1 -9 2 3 1; 3 -9 0 1 0 2]
+    N = [3 4 -8 5 3 4; 3 -8 5 3 4 5]
+    mask = Y .>= 0
+    p, n = size(Y)
+    observed = G._masked_canonical_rank_data(family, Y, mask, N)
+    full_design = G._trait_mean_design(p, n)
+    design = full_design[observed.cells, :]
+    theta = [0.15, -0.3, 0.29, -0.38, log(0.31), log(0.24)]
+    for groups in (1:n, repeat(1:3; inner=2)), link in (ProbitLink(), CLogLogLink())
+        ngroups = length(unique(groups))
+        K = [0.45^abs(i-j) for i in 1:ngroups, j in 1:ngroups]
+        sources = [SourceCovariance(K; groups, name=:phy, rank=1, unique=true)]
+        raw = [s.projection * s.covariance * s.projection' for s in sources]
+        projected, lift = G._rank_source_span(sources, raw, p)
+        factors = G._rank_kernel_factors(sources, lift, p)
+        @test (lift === nothing) == (ngroups == n)
+        lift === nothing || (lift = lift[observed.cells, :])
+        beta = theta[1:p]
+        B = only(G._source_trait_covariances(sources, p, theta[p+1:end]))
+        group_factor = kron(Matrix(cholesky(Symmetric(K)).L), Matrix(cholesky(Symmetric(B)).L))
+        group_rows = (groups[observed.units] .- 1) .* p .+ observed.traits
+        L = group_factor[group_rows, :]
+        expected = G._binomial_rank_loading_value(observed.y, observed.trials, L, design * beta, link)
+        obj(t, grad=nothing) = G._laplace_rank_fg!(true, grad, t, observed.y, observed.trials,
+            design, projected, sources, p; family, lift, binomial_link=link, kernel_factors=factors, observed)
+        gradient = similar(theta)
+        @test obj(theta, gradient) ≈ -expected.value atol=1e-9 rtol=0
+        for j in eachindex(theta)
+            step = zeros(length(theta))
+            step[j] = 2e-5
+            @test gradient[j] ≈ (obj(theta + step) - obj(theta - step)) / 4e-5 atol=1e-6 rtol=1e-6
+        end
+        fit = (; link, beta, parameters=theta)
+        @test G._binomial_rank_cv_point(Y, N, full_design, sources, fit; observed).value ≈ expected.value atol=1e-9
+    end
+
+    # Masking the only unit with off-diagonal support leaves two confounded sources.
+    groups = 1:4
+    iid = Matrix{Float64}(I, 4, 4)
+    K = copy(iid)
+    K[1, 4] = K[4, 1] = 0.5
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(iid; groups, name=:tip, mode=:indep)]
+    for link in (ProbitLink(), CLogLogLink())
+        y = [0 1 0 1; 0 0 1 0]
+        m = trues(size(y))
+        m[1, 4] = false
+        result = select_lv(y, sources; family, link, ranks=(phy=[0], tip=[0]),
+                           criterion=:bic, mask=m, iterations=0)
+        @test !result.complete && result.best === nothing
+        @test occursin("source diagonals are confounded", only(result.attempts).message)
+    end
+end
+
+@testset "Measured Bernoulli saturation uses the fitted link" begin
+    G = GLLVModels
+    Y = ones(1, 20)
+    Y[end] = 0.0
+    mask = trues(size(Y))
+    mask[1] = false
+    groups = repeat(1:10; inner=2)
+    sources = [SourceCovariance(Matrix{Float64}(I, 10, 10); groups, mode=:indep)]
+    observed = G._masked_canonical_rank_data(G.Binomial(), Y, mask)
+    for (link, beta) in ((ProbitLink(), 3.0), (CLogLogLink(), 2.0))
+        successes = G._binomial_rank_record_observed(Y, observed.cells, observed.y)
+        trials = G._binomial_rank_record_observed(Y, observed.cells, observed.trials)
+        fit = G.BinomialRankSourcesFit([beta], [fill(1e-6, 1, 1)], [beta, log(1e-3)],
+            -2.0, count(mask), true, 0.0, 0, NamedTuple[], link, successes, trials)
+        @test occursin("extreme prevalence with loading or saturation",
+                      G._bernoulli_rank_diagnostic(fit, Y, sources, nothing; observed))
     end
 end
