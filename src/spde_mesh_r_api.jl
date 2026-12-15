@@ -79,7 +79,13 @@ function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     N = a / sqrt(1 - e2 * sinφ^2)
     T = tanφ^2
     C = ep2 * cosφ^2
-    A = (λ - lon0) * cosφ
+    # Longitude difference from the central meridian, wrapped to [-180°, 180°] as PROJ
+    # wraps it. Unwrapped, a point across the 180° meridian from its zone's central
+    # meridian (zone 60 with longitude -179.5, zone 1 with longitude 179.5) was about 356°
+    # away, and the series below returned coordinates some 1.5e6 km off with no error.
+    Δλ = λ - lon0
+    abs(Δλ) > π && (Δλ = rem2pi(Δλ, RoundNearest))
+    A = Δλ * cosφ
     ee2 = e2 * e2
     ee3 = ee2 * e2
     M = a * (
