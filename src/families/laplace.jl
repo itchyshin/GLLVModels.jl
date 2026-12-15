@@ -375,14 +375,24 @@ end
 # the log posterior, and the search ends on the Newton step itself. Sites the first stage
 # already solved never reach this, so their modes are unchanged bit for bit. The start is
 # the better of the first stage's end point and z = 0.
+# The first stage can end at a point where the log density itself cannot be evaluated (a
+# Beta shape that underflowed to 0 throws a DomainError), a point it never evaluated. An
+# evaluation that throws counts as -Inf here and a Newton step that cannot be built ends the
+# search, so this stage raises nothing the first stage did not: the worst case is the first
+# stage's own answer.
 function _laplace_mode_rescue(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, β::AbstractVector, link::Link, z::AbstractVector;
         mask = nothing, offset = nothing, weights = nothing, maxiter::Integer = 200,
         tol::Real = 1e-9)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
-    logpost(zz) = _laplace_mode_logpost(family, y, n, Λ, β, link, zz;
-                                        mask = mask, offset = offset, weights = weights)
+    logpost(zz) = try
+        _laplace_mode_logpost(family, y, n, Λ, β, link, zz;
+                              mask = mask, offset = offset, weights = weights)
+    catch err
+        err isa InterruptException && rethrow()
+        -Inf
+    end
     q0 = logpost(z)
     z00 = zero(z)
     q00 = logpost(z00)
@@ -390,8 +400,8 @@ function _laplace_mode_rescue(family, y::AbstractVector, n::AbstractVector,
         z, q0 = z00, q00
     end
     isfinite(q0) || return z
-    for _ in 1:maxiter
-        η  = _clamp_eta.(β .+ off .+ Λ * z)
+    function newton_step(zc)
+        η  = _clamp_eta.(β .+ off .+ Λ * zc)
         μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(Ref(family), μ, n, me, y)
@@ -411,7 +421,15 @@ function _laplace_mode_rescue(family, y::AbstractVector, n::AbstractVector,
             s = ifelse.(iszero.(weights), zero(eltype(s)), weights .* s)
             W = ifelse.(iszero.(weights), zero(eltype(W)), weights .* W)
         end
-        Δ = _safe_solve(Symmetric(Λ' * (W .* Λ) + I), Λ' * s .- z)
+        return _safe_solve(Symmetric(Λ' * (W .* Λ) + I), Λ' * s .- zc)
+    end
+    for _ in 1:maxiter
+        Δ = try
+            newton_step(z)
+        catch err
+            err isa InterruptException && rethrow()
+            nothing
+        end
         (Δ === nothing || !all(isfinite, Δ)) && break
         slack = 1e-12 * (1 + abs(q0))     # rounding must not reject the last polishing steps
         step = 1.0
