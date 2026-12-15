@@ -330,6 +330,13 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
             end
         end
     end
+    # The Hessian is that of the likelihood of the supplied `y`, `X`, `Σ_phy`. When it is
+    # positive definite a finite interval is about to be returned, so the data must
+    # be the fit's own: their log-likelihood at θ̂ must equal `fit.logLik` (relative
+    # 1e-6, either direction). A non-PD Hessian keeps its all-NaN row. Retained-record
+    # fits check their own data.
+    pd && !_has_gaussian_record(fit) && y isa AbstractMatrix &&
+        _check_data_loglik(fit, y, X, Σ_phy, "confint")
     return θ̂, terms, kinds, V, se_all, pd
 end
 

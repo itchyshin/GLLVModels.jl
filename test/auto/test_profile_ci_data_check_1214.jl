@@ -21,17 +21,19 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
     @test occursin("rows", e.msg)
     @test_throws ArgumentError profile_ci(fit, 1; y = collect(transpose(y)))
 
-    # right shape, different data that score below the fit's own log-likelihood at
-    # the fitted parameters (the direction nothing else reports): a shifted y, a
-    # rescaled y
+    # right shape, different data: a shifted y, a rescaled y, and a subset of the
+    # sites (which scores ABOVE the fit's own log-likelihood at the fitted
+    # parameters, and used to warn and return a wrong interval). The check is
+    # two-sided.
     e = try profile_ci(fit, "sigma_eps"; y = y .+ 1.0) catch err; err end
     @test e isa ArgumentError
-    @test occursin("not the data the fit was made on", e.msg)
+    @test occursin("not the data", e.msg)
+    @test occursin("where the fit reports", e.msg)
     @test_throws ArgumentError profile_ci(fit, "Lambda_B[2,1]"; y = y .* 3.0)
-    # data that score above it are left to the negative-deviance warning (#1185)
-    @test_logs (:warn, r"profile_ci: .*not the maximum") match_mode = :any begin
-        profile_ci(fit, "sigma_eps"; y = y[:, 1:40])
-    end
+    @test_throws ArgumentError profile_ci(fit, 1; y = y[:, 1:40])
+    @test_throws ArgumentError tmbprofile_wrapper(fit, 1; y = y[:, 1:40])
+    @test_throws ArgumentError tmbprofile_wrapper(fit, "sigma_eps"; y = y .+ 1.0)
+    @test tmbprofile_wrapper(fit, "sigma_eps"; y = y).method === :profile
 
     # the confint route reaches the same check
     @test_throws ArgumentError confint(fit, y .+ 1.0; parm = "sigma_eps", method = :profile)
