@@ -1,33 +1,54 @@
 function _mixed_rank_response(families, ntraits)
     length(families) == ntraits || throw(DimensionMismatch("supply one family per trait row"))
-    supported = "mixed structured rank selection supports Normal and Poisson, with optional Exponential traits"
-    all(family -> family isa Union{Normal,Poisson,Exponential}, families) ||
+    supported = "mixed structured rank selection requires Normal and Poisson. Add Exponential traits, or add both Exponential and Bernoulli traits"
+    all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli}, families) ||
         throw(ArgumentError(supported))
     gaussian = BitVector(family isa Normal for family in families)
     poisson = BitVector(family isa Poisson for family in families)
     exponential = BitVector(family isa Exponential for family in families)
-    (all(gaussian) || all(poisson) || all(exponential)) &&
+    bernoulli = BitVector(family isa Bernoulli for family in families)
+    (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli)) &&
         throw(ArgumentError("use a single family marker for a homogeneous response matrix"))
-    any(gaussian) && any(poisson) || throw(ArgumentError(supported))
-    return _MixedRankResponse(gaussian, exponential)
+    any(gaussian) && any(poisson) && (!any(bernoulli) || any(exponential)) ||
+        throw(ArgumentError(supported))
+    return _MixedRankResponse(gaussian, exponential, bernoulli)
 end
 
 _rank_initial_dispersion(::_MixedRankResponse) = 0.5
 
 function _rank_start_response(family::_MixedRankResponse, Y, N)
     response = Float64.(Y)
-    counts = .!family.gaussian .& .!family.exponential
+    counts = .!family.gaussian .& .!family.exponential .& .!family.bernoulli
     response[counts, :] .= _rank_start_response(Poisson(), Y[counts, :], nothing)
     response[family.exponential, :] .= _rank_start_response(Exponential(), Y[family.exponential, :], nothing)
+    response[family.bernoulli, :] .= _rank_start_response(Binomial(), Y[family.bernoulli, :], 1)
     return response
 end
 
+function _check_mixed_rank_trials(family, N, label)
+    N === nothing && return nothing
+    any(family.bernoulli) &&
+        throw(ArgumentError("$label Bernoulli implicitly uses one trial per measured cell. Omit N"))
+    throw(ArgumentError("$label rank fitting does not use trial counts"))
+end
+
+function _check_mixed_rank_bernoulli(values, trait, label)
+    all(value -> !ismissing(value) && (iszero(value) || isone(value)), values) ||
+        throw(ArgumentError("$label requires Bernoulli responses of zero or one in trait row $trait"))
+    any(iszero, values) && any(isone, values) ||
+        throw(ArgumentError("$label requires Bernoulli responses with both outcomes in trait row $trait"))
+    return nothing
+end
+
 function _laplace_rank_trials(family::_MixedRankResponse, Y, N)
-    N === nothing ||
-        throw(ArgumentError("$(_structured_dispersed_cv_label(family)) rank fitting does not use trial counts"))
+    label = _structured_dispersed_cv_label(family)
+    _check_mixed_rank_trials(family, N, label)
+    for trait in findall(family.bernoulli)
+        _check_mixed_rank_bernoulli(view(Y, trait, :), trait, label)
+    end
     all(y -> isfinite(Float64(y)), Y) ||
         throw(ArgumentError("mixed rank fitting requires finite responses representable as Float64"))
-    counts = .!family.gaussian .& .!family.exponential
+    counts = .!family.gaussian .& .!family.exponential .& .!family.bernoulli
     _laplace_rank_trials(Poisson(), view(Y, counts, :), nothing)
     _laplace_rank_trials(Exponential(), view(Y, family.exponential, :), nothing)
     return ones(length(Y))
@@ -50,7 +71,7 @@ _masked_canonical_label(family::_MixedRankResponse) = "masked $(_structured_disp
 function _masked_canonical_rank_data(family::_MixedRankResponse, Y, mask, N=nothing)
     label = _masked_canonical_label(family)
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
-    N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
+    _check_mixed_rank_trials(family, N, label)
     p = size(Y, 1)
     cells = findall(vec(mask))
     traits, units = mod1.(cells, p), cld.(cells, p)
@@ -59,7 +80,8 @@ function _masked_canonical_rank_data(family::_MixedRankResponse, Y, mask, N=noth
     y = Float64.(values)
     gaussian = family.gaussian[traits]
     exponential = family.exponential[traits]
-    all(isfinite, view(y, .!exponential)) ||
+    bernoulli = family.bernoulli[traits]
+    all(isfinite, view(y, .!exponential .& .!bernoulli)) ||
         throw(ArgumentError("$label requires finite observed responses representable as Float64"))
     max_count = min(maxintfloat(Float64), typemax(Int))
     for trait in 1:p
@@ -67,6 +89,10 @@ function _masked_canonical_rank_data(family::_MixedRankResponse, Y, mask, N=noth
         isempty(trait_cells) &&
             throw(ArgumentError("$label requires observations for every trait; trait row $trait has none"))
         family.gaussian[trait] && continue
+        if family.bernoulli[trait]
+            _check_mixed_rank_bernoulli(view(values, trait_cells), trait, label)
+            continue
+        end
         if family.exponential[trait]
             all(i -> 0 < y[i] < Inf, trait_cells) ||
                 throw(ArgumentError("$label requires positive finite Exponential responses in trait row $trait"))
@@ -78,15 +104,16 @@ function _masked_canonical_rank_data(family::_MixedRankResponse, Y, mask, N=noth
         any(>(0), counts) ||
             throw(ArgumentError("$label requires a positive observed count in each Poisson trait; trait row $trait has none"))
     end
-    return (; cells, traits, units, y, trials=ones(length(cells)), gaussian, exponential)
+    return (; cells, traits, units, y, trials=ones(length(cells)), gaussian, exponential, bernoulli)
 end
 
 function _mixed_masked_rank_start(observed)
     response = copy(observed.y)
-    counts = .!observed.gaussian .& .!observed.exponential
+    counts = .!observed.gaussian .& .!observed.exponential .& .!observed.bernoulli
     response[counts] .= _rank_start_response(Poisson(), view(response, counts), nothing)
     response[observed.exponential] .= _rank_start_response(Exponential(),
                                                           view(response, observed.exponential), nothing)
+    response[observed.bernoulli] .= _rank_start_response(Binomial(), view(response, observed.bernoulli), 1)
     return response
 end
 
@@ -122,22 +149,40 @@ function _validate_mixed_rank_residual(projected, sources, family::_MixedRankRes
     return nothing
 end
 
-# After exact Gaussian conditioning, optimize the concave log likelihood
-# of the Poisson and Exponential cells with observed curvature.
-function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential)
-    any(exponential) ||
+function _mixed_rank_bernoulli_terms(y, eta)
+    success = linkinv(LogitLink(), eta)
+    failure = linkinv(LogitLink(), -eta)
+    signed_eta = isone(y) ? eta : -eta
+    density = min(signed_eta, 0) - log1p(exp(-abs(signed_eta)))
+    weight = success * failure
+    score = isone(y) ? failure : -success
+    return (; density, score, weight, weight_eta=weight * (failure - success))
+end
+
+# After exact Gaussian conditioning, use observed curvature to optimize
+# the concave joint log density of the remaining cells.
+function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential, bernoulli)
+    has_bernoulli = any(bernoulli)
+    (any(exponential) || has_bernoulli) ||
         return _laplace_mode(Poisson(), y, trials, loading, intercept, LogLink(); tol=1e-12, maxiter=150)
-    counts = .!exponential
+    log_link = .!bernoulli
+    counts = log_link .& .!exponential
     mode = zeros(size(loading, 2))
+    mode_tolerance = 1e-10
     function terms(eta)
-        all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
-        mean = exp.(eta)
+        all(isfinite, eta) && all(x -> _clamp_eta(x) == x, view(eta, log_link)) || return nothing
+        mean = exp.(ifelse.(bernoulli, 0.0, eta))
         all(>=(1e-12), mean) || return nothing
         weight = ifelse.(exponential, y ./ mean, mean)
+        score = ifelse.(exponential, weight .- 1, y .- weight)
+        binary = _mixed_rank_bernoulli_terms.(view(y, bernoulli), view(eta, bernoulli))
+        weight[bernoulli] .= getproperty.(binary, :weight)
+        score[bernoulli] .= getproperty.(binary, :score)
         # The factorials are constant in the latent mode and are restored
         # in the final Poisson log density.
-        density = dot(y[counts], eta[counts]) - sum(eta[exponential]) - sum(weight)
-        return (; weight, density)
+        density = dot(y[counts], eta[counts]) - sum(eta[exponential]) - sum(view(weight, log_link)) +
+                  sum(cell -> cell.density, binary; init=0.0)
+        return (; weight, score, density)
     end
     for _ in 1:100
         eta = intercept + loading * mode
@@ -145,14 +190,23 @@ function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential
         current === nothing && return nothing
         objective = current.density - dot(mode, mode) / 2
         isfinite(objective) || return nothing
-        score = ifelse.(exponential, current.weight .- 1, y .- current.weight)
-        gradient = loading' * score - mode
-        norm(gradient, Inf) <= 1e-10 && return mode
+        gradient = loading' * current.score - mode
+        norm(gradient, Inf) <= mode_tolerance && return mode
         curvature = cholesky(Symmetric(I + loading' * (current.weight .* loading)); check=false)
         isposdef(curvature) || return nothing
         direction = curvature \ gradient
         eta_direction = loading * direction
         slack = 8eps(Float64) * (1 + abs(objective))
+        if has_bernoulli && dot(gradient, direction) <= 2slack
+            # At roundoff-scale improvement, verify the final step by its
+            # recomputed score instead of comparing rounded objective values.
+            candidate = mode + direction
+            refined = terms(intercept + loading * candidate)
+            if refined !== nothing && isfinite(refined.density) &&
+               norm(loading' * refined.score - candidate, Inf) <= mode_tolerance
+                return candidate
+            end
+        end
         powers = 0:24
         accepted = findfirst(powers) do power
             step = exp2(-power)
@@ -179,8 +233,10 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     intercept = design * beta
     gaussian = family.gaussian[traits]
     exponential = family.exponential[traits]
+    bernoulli = family.bernoulli[traits]
     nongaussian = .!gaussian
-    counts = nongaussian .& .!exponential
+    log_link = nongaussian .& .!bernoulli
+    counts = log_link .& .!exponential
 
     # Condition on the Gaussian observations exactly, then standardize the
     # resulting Gaussian prior before solving the remaining mode.
@@ -191,43 +247,48 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     other_loading = loading[nongaussian, :] / normal_precision.U
     other_intercept = intercept[nongaussian] + loading[nongaussian, :] * normal_mode
     other_mode = _mixed_rank_nongaussian_mode(y[nongaussian], trials[nongaussian], other_loading,
-                                              other_intercept, exponential[nongaussian])
+                                              other_intercept, exponential[nongaussian], bernoulli[nongaussian])
     other_mode === nothing && return nothing
     mode = normal_mode + normal_precision.U \ other_mode
     eta = intercept + loading * mode
-    all(isfinite, eta) && all(x -> _clamp_eta(x) == x, eta[nongaussian]) || return nothing
+    all(isfinite, eta) && all(x -> _clamp_eta(x) == x, eta[log_link]) || return nothing
     count_mean = exp.(eta[counts])
     all(x -> _clamp_mu(Poisson(), x) == x, count_mean) || return nothing
     exponential_mean = exp.(eta[exponential])
     all(>=(1e-12), exponential_mean) || return nothing
     ratio = y[exponential] ./ exponential_mean
     all(isfinite, ratio) || return nothing
+    binary = _mixed_rank_bernoulli_terms.(view(y, bernoulli), view(eta, bernoulli))
     residual = y - eta
     residual[counts] .= y[counts] .- count_mean
     score = copy(residual)
     score[gaussian] ./= variance
     score[exponential] .= ratio .- 1
+    score[bernoulli] .= getproperty.(binary, :score)
     norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
     weight = fill(inv(variance), length(y))
     weight[counts] .= count_mean
     weight[exponential] .= ratio
+    weight[bernoulli] .= getproperty.(binary, :weight)
+    weight_eta = ifelse.(gaussian, 0.0, ifelse.(exponential, -weight, weight))
+    weight_eta[bernoulli] .= getproperty.(binary, :weight_eta)
     weighted_loading = weight .* loading
     curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
     isposdef(curvature) || return nothing
     normal_ll = sum(logpdf.(Normal(0.0, sigma), residual[gaussian]))
     count_ll = sum(logpdf.(Poisson.(count_mean), Int.(y[counts])))
     exponential_ll = -sum(eta[exponential]) - sum(ratio)
-    value = normal_ll + count_ll + exponential_ll - (dot(mode, mode) + logdet(curvature)) / 2
+    bernoulli_ll = sum(cell -> cell.density, binary; init=0.0)
+    value = normal_ll + count_ll + exponential_ll + bernoulli_ll - (dot(mode, mode) + logdet(curvature)) / 2
     isfinite(value) || return nothing
-    return (; value, score, weight, loading, weighted_loading, curvature, gaussian, exponential, residual, variance)
+    return (; value, score, weight, weight_eta, loading, weighted_loading, curvature, gaussian, residual, variance)
 end
 
 _masked_dispersed_rank_point(family::_MixedRankResponse, y, trials, design, covariance, beta, log_sd, lift, traits) =
     _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_sd, lift; traits)
 
 function _dispersed_rank_gradient(::_MixedRankResponse, result, y, trials, lift)
-    (; gaussian, exponential, residual, variance, score, weight) = result
-    weight_eta = ifelse.(gaussian, 0.0, ifelse.(exponential, -weight, weight))
+    (; gaussian, residual, variance, score, weight, weight_eta) = result
     score_dispersion = ifelse.(gaussian, -2 .* score, 0.0)
     weight_dispersion = ifelse.(gaussian, -2 .* weight, 0.0)
     density_dispersion = ifelse.(gaussian, residual.^2 ./ variance .- 1, 0.0)

@@ -58,8 +58,11 @@ dof(fit::LaplaceRankSourcesFit) = length(fit.parameters)
 struct _MixedRankResponse
     gaussian::BitVector
     exponential::BitVector
+    bernoulli::BitVector
 end
 _MixedRankResponse(gaussian::BitVector) = _MixedRankResponse(gaussian, falses(length(gaussian)))
+_MixedRankResponse(gaussian::BitVector, exponential::BitVector) =
+    _MixedRankResponse(gaussian, exponential, falses(length(gaussian)))
 
 const _DispersedRankFamily = Union{NegativeBinomial,TruncatedNegBin2,NB1,Gamma,Beta,BetaBinom,StudentTFamily,_MixedRankResponse}
 const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,Exponential,_DispersedRankFamily}

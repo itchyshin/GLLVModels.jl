@@ -320,7 +320,8 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   missing measurements.
   It also describes blocked selection for complete NB2 counts and rank
   selection for mixed Gaussian and Poisson responses, with optional
-  Exponential traits.
+  Exponential traits. A mixture containing all three can also include
+  Bernoulli traits with a logit link.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
   NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
   ordinal, and bridge-only edge rows remain status-gated before promotion

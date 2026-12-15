@@ -586,7 +586,12 @@ traits, give `family` as a vector of `Normal()`, `Poisson()` and optional
 `Exponential()` markers in trait-row order. The Gaussian traits share
 one fitted residual SD (`gaussian_sd`). Poisson and Exponential traits
 use the log link. Exponential responses must be positive and have fixed
-shape one, so they add no dispersion parameter. Compare information criteria or use `:blocked_cv` with
+shape one, so they add no dispersion parameter. With all three families
+present, `Bernoulli()` markers add binary traits with a logit link. Each
+measured Bernoulli response is zero or one. The full data and each
+training fold need both outcomes for every Bernoulli trait. Bernoulli
+traits use one implicit trial per cell. Omit `N` for a mixed family
+vector. Compare information criteria or use `:blocked_cv` with
 `site_groups` and whole-group folds. Use a Boolean `mask` or `missing`
 entries for unmeasured cells. The likelihood and sample-size counts use
 the measured cells. A masked training split needs at least two observed
@@ -1574,8 +1579,10 @@ _structured_dispersed_cv_label(::Exponential) = "Exponential"
 _structured_dispersed_cv_label(::Beta) = "Beta"
 _structured_dispersed_cv_label(::BetaBinom) = "Beta-binomial"
 _structured_dispersed_cv_label(::StudentTFamily) = "Student-t"
-_structured_dispersed_cv_label(family::_MixedRankResponse) =
-    any(family.exponential) ? "mixed Gaussian, Poisson and Exponential" : "mixed Gaussian and Poisson"
+function _structured_dispersed_cv_label(family::_MixedRankResponse)
+    any(family.bernoulli) && return "mixed Gaussian, Poisson, Exponential and Bernoulli"
+    return any(family.exponential) ? "mixed Gaussian, Poisson and Exponential" : "mixed Gaussian and Poisson"
+end
 
 _structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::TruncatedNegBin2, fit, p) = _truncnb2_size_diagnostic(fit, p)

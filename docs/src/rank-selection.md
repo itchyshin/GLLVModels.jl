@@ -893,6 +893,51 @@ of each group stay in the same fold. Each fold uses 294 training and
 98 held responses. For a selected full-data fit, use the same options
 with `fit_gllvm` and your chosen criterion.
 
+## Compare ranks with a Bernoulli trait
+
+The [mixed response table](assets/structured-rank-mixed-bernoulli-responses.csv)
+replaces the fifth trait of the previous example with a binary response.
+Save it in your working directory with the
+[group kernel](assets/structured-rank-mixed-exponential-kernel.csv) and
+[omitted cells](assets/structured-rank-exponential-omissions.csv).
+`Bernoulli()` uses a logit link and one implicit trial per measured cell.
+Each training set needs both outcomes for the binary trait.
+
+```julia
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+values, _ = readdlm("structured-rank-mixed-bernoulli-responses.csv", ',', Float64; header=true)
+kernel, _ = readdlm("structured-rank-mixed-exponential-kernel.csv", ',', Float64; header=true)
+omissions, _ = readdlm("structured-rank-exponential-omissions.csv", ',', Int; header=true)
+Y_binary = permutedims(values)
+groups = repeat(1:40; inner=2)
+folds = cld.(groups, 10)
+mask = trues(size(Y_binary))
+for (measurement, trait) in eachrow(omissions)
+    mask[trait, measurement] = false
+end
+sources = [
+    SourceCovariance(kernel + 1e-8I; groups, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, 40, 40); groups, name=:tip, mode=:indep),
+]
+family = [GLLVModels.Normal(), GLLVModels.Normal(), GLLVModels.Poisson(),
+          GLLVModels.Exponential(), GLLVModels.Bernoulli()]
+options = (; family, ranks=(phy=0:1, tip=1:2), mask, site_groups=groups)
+bic_binary = select_lv(Y_binary, sources; options..., criterion=:bic)
+cv_binary = select_lv(Y_binary, sources; options..., criterion=:blocked_cv, folds)
+[(; row.ranks, row.status, row.nobs, row.npar, row.bic) for row in bic_binary.attempts]
+[(; row.ranks, row.status, row.blocked_cv) for row in cv_binary.attempts]
+[(; row.ranks, fold.fold, fold.n_train, fold.n_held, fold.log_score, fold.message)
+ for row in cv_binary.attempts for fold in row.folds]
+```
+
+The Bernoulli trait adds no dispersion parameter. Cell BIC compares 392
+measured cells and selects `(phy=0, tip=1)` on this fixture. Blocked CV
+selects `(phy=1, tip=1)` with 294 training cells and 98 held cells per
+fold. If training for a fold contains only zeros or only ones for the
+binary trait, inspect that fold's `message`. A failed required fold
+withholds the blocked-CV winner.
+
 ## Compare ranks for ordinal responses
 
 Compare the contribution of a phylogenetic covariance source and a
