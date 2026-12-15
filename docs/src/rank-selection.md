@@ -401,7 +401,7 @@ zib_groups = zib_data[:, 1]
 Y_zib = permutedims(zib_data[:, 2:4])
 N_zib = permutedims(zib_data[:, 5:7])
 units = sort(unique(zib_groups))
-K_zib = 0.48 .^ abs.(units .- units')
+K_zib = round.(0.48 .^ abs.(units .- units'); sigdigits=15)
 zib_sources = [SourceCovariance(K_zib + 1e-8I; groups=zib_groups, name=:phy, mode=:indep),
                SourceCovariance(Matrix{Float64}(I, size(K_zib)...);
                                 groups=zib_groups, name=:tip, mode=:indep)]
@@ -448,18 +448,19 @@ zib_mask = trues(size(Y_zib))
 zib_mask[1, 1:36:end] .= false
 zib_mask[3, 2:36:end] .= false
 masked_zib_grid = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
-    criterion=:bic_sites, family=GLLVModels.zi_binomial(), N=N_zib,
+    criterion=:bic, family=GLLVModels.zi_binomial(), N=N_zib,
     site_groups=zib_groups, mask=zib_mask)
-[(a.ranks, a.status, a.nobs, a.bic_sites, a.message) for a in masked_zib_grid.attempts]
+[(a.ranks, a.status, a.nobs, a.bic, a.bic_sites, a.message) for a in masked_zib_grid.attempts]
 ```
 
 You can also mark the successes or trial counts as `missing` and
-leave out the mask. For example, use `N=N_zib_missing` for the same
-omissions as above.
+leave out the mask. Omitting either value drops the whole pair.
 
 ```julia
+Y_zib_missing = Matrix{Union{Missing,Int}}(Y_zib)
 N_zib_missing = Matrix{Union{Missing,Int}}(N_zib)
-N_zib_missing[.!zib_mask] .= missing
+Y_zib_missing[1, 1:36:end] .= missing
+N_zib_missing[3, 2:36:end] .= missing
 ```
 
 In blocked CV, the measured success and trial counts must provide
@@ -469,7 +470,7 @@ each measured held cell's own denominator. The fold table reports
 318 training and 106 held cells per fold, along with total trials.
 
 ```julia
-masked_zib_cv = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
+masked_zib_cv = select_lv(Y_zib_missing, zib_sources; ranks=(phy=0:1, tip=0:1),
     criterion=:blocked_cv, family=GLLVModels.zi_binomial(), N=N_zib_missing,
     site_groups=zib_groups, folds=zib_folds)
 [(; a.ranks, f.fold, f.n_train, f.n_held, f.trials_train, f.trials_held, f.log_score, f.message)
@@ -478,8 +479,13 @@ masked_zib_cv = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
 
 When a score is `missing`, inspect the fold's message. A failed
 required fold leaves `masked_zib_cv.best` as `nothing`. Pass the same
-options to `fit_gllvm(Y_zib, zib_sources; ...)` to return the selected
+options to `fit_gllvm(Y_zib_missing, zib_sources; ...)` to return the selected
 fit directly.
+
+In the checked local runs, both packages compared all four BIC
+candidates and scored all 16 held folds. Cell BIC and blocked CV
+selected `(phy = 0, tip = 0)`. Each fold had 4,293 training trials
+and 1,431 held trials.
 
 ## Compare ranks for delta responses
 
