@@ -363,11 +363,22 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
     isobs = [!(ismissing(X[s, j]) || (X[s, j] isa Real && isnan(X[s, j])))
              for s in 1:n, j in 1:q]
     any(isobs) || throw(ArgumentError("X has no observed values."))
-    μ0 = Vector{Float64}(undef, q)
+    # The optimiser works on standardised predictor columns (x_j − m_j) / s_j and the estimates
+    # are mapped back at the end (`_mi_center_scale`). The model is equivariant under an affine
+    # change of each column, so the maximum is the same one; only the L-BFGS path no longer
+    # depends on the units and origin of the predictors.
+    x_m = zeros(Float64, q)
+    x_s = ones(Float64, q)
     for j in 1:q
         col = Float64[Float64(X[s, j]) for s in 1:n if isobs[s, j]]
         isempty(col) && throw(ArgumentError("Predictor column $j has no observed values."))
-        μ0[j] = Statistics.mean(col)
+        x_m[j], x_s[j] = _mi_center_scale(col)
+    end
+    X = Union{Missing,Float64}[isobs[s, j] ? (Float64(X[s, j]) - x_m[j]) / x_s[j] : missing
+                               for s in 1:n, j in 1:q]
+    μ0 = Vector{Float64}(undef, q)
+    for j in 1:q
+        μ0[j] = Statistics.mean(Float64[X[s, j] for s in 1:n if isobs[s, j]])
     end
     # Covariance warm start over complete-predictor sites; fall back to a diagonal.
     complete = [all(isobs[s, :]) for s in 1:n]
@@ -417,14 +428,18 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
                          Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :forward)
     θ = Optim.minimizer(res)
-    β = θ[1:p]
     Λ = reshape(θ[(p + 1):base], p, K)
-    b = θ[(base + 1):(base + q)]
-    μ = θ[(base + q + 1):(base + 2q)]
-    Lx = _mi_unpack_cholesky(θ[(base + 2q + 1):(base + 2q + nchol)], q)
+    # Back to the units of X: η = β_s + Σ_j b_s[j] (x_j − m_j) / s_j, Σ_x = D Σ_s D with
+    # D = diag(s) (D L_s is still lower triangular), and each observed cell of column j adds
+    # −log(s_j) to the log-density.
+    b = θ[(base + 1):(base + q)] ./ x_s
+    β = θ[1:p] .- dot(b, x_m)
+    μ = x_m .+ x_s .* θ[(base + q + 1):(base + 2q)]
+    Lx = x_s .* _mi_unpack_cholesky(θ[(base + 2q + 1):(base + 2q + nchol)], q)
     Σx = Lx * Lx'
     dispersion = has_disp ? exp(θ[dispidx]) : nothing
+    logjac = sum(count(view(isobs, :, j)) * log(x_s[j]) for j in 1:q)
     return (β = β, Λ = Λ, b = b, μ = μ, Σx = Σx, Lx = Lx, dispersion = dispersion,
-            logLik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
+            logLik = _fit_verdict(res)[1] - logjac, converged = _fit_verdict(res)[2],
             n_missing = count(!, isobs))
 end

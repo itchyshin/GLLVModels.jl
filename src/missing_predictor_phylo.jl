@@ -123,6 +123,11 @@ function fit_gaussian_mi_phylo(y::AbstractMatrix, x::AbstractVector,
     mis = findall(!, isobs)
     length(obs) ≥ 1 || throw(ArgumentError("x has no observed values."))
     xo = Float64[Float64(x[i]) for i in obs]
+    # The optimiser works on the standardised predictor (x − x_m) / x_sc and the estimates are
+    # mapped back at the end (`_mi_center_scale`); the model is equivariant under an affine
+    # change of x, so the maximum is the same one.
+    x_m, x_sc = _mi_center_scale(xo)
+    xo = (xo .- x_m) ./ x_sc
     pc = _mi_phylo_precompute(Float64.(A), obs, mis)
 
     # warm start
@@ -172,7 +177,15 @@ function fit_gaussian_mi_phylo(y::AbstractMatrix, x::AbstractVector,
         eblup[mis] = prec \ rhs
     end
 
+    # Back to the units of x: mean a_s + b_s (x − x_m) / x_sc, x = x_m + x_sc x_s, and the
+    # observed x add −log(x_sc) each to the log-density.
+    a = a - (b_x / x_sc) * x_m
+    b_x = b_x / x_sc
+    α = x_m + x_sc * α
+    σ_x = x_sc * σ_x
+    eblup = [isobs[t] ? Float64(x[t]) : x_m + x_sc * eblup[t] for t in 1:p]
+
     return (b_x = b_x, a = a, α = α, σ_x = σ_x, σ_eps = σ_eps, Λ = Λ,
-            eblup_x = eblup, logLik = _fit_verdict(res)[1],
+            eblup_x = eblup, logLik = _fit_verdict(res)[1] - length(obs) * log(x_sc),
             converged = _fit_verdict(res)[2], n_missing = length(mis))
 end

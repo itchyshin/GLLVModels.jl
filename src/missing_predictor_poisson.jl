@@ -343,6 +343,13 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     any(isobs) || throw(ArgumentError("x has no observed values."))
     xo = Float64[Float64(x[i]) for i in findall(isobs)]
+    # The optimiser works on the standardised predictor (x − x_m) / x_s and the estimates are
+    # mapped back at the end (`_mi_center_scale`). The model is equivariant under an affine
+    # change of x, so the maximum is the same one; only the L-BFGS path no longer depends on
+    # the units and origin of x.
+    x_m, x_s = _mi_center_scale(xo)
+    xo = (xo .- x_m) ./ x_s
+    x = Union{Missing,Float64}[isobs[i] ? (Float64(x[i]) - x_m) / x_s : missing for i in eachindex(x)]
     μ_x0 = Statistics.mean(xo)
     σ_x0 = max(Statistics.std(xo), 1e-2)
 
@@ -381,13 +388,16 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
                          Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :forward)
     θ = Optim.minimizer(res)
-    β = θ[1:p]
     Λ = reshape(θ[(p + 1):base], p, K)
-    b_x = θ[base + 1]
-    μ_x = θ[base + 2]
-    σ_x = exp(0.5 * θ[base + 3])
+    # Back to the units of x: η = β_s + b_s (x − x_m) / x_s, and each observed x adds
+    # −log(x_s) to the log-density.
+    b_x = θ[base + 1] / x_s
+    β = θ[1:p] .- b_x * x_m
+    μ_x = x_m + x_s * θ[base + 2]
+    σ_x = x_s * exp(0.5 * θ[base + 3])
     dispersion = has_disp ? exp(θ[base + 4]) : nothing
     return (β = β, Λ = Λ, b_x = b_x, μ_x = μ_x, σ_x = σ_x, dispersion = dispersion,
-            logLik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
+            logLik = _fit_verdict(res)[1] - count(isobs) * log(x_s),
+            converged = _fit_verdict(res)[2],
             n_missing = count(!, isobs))
 end

@@ -106,6 +106,17 @@ end
 _mi_fiml_nll(params, y, xobs, isobs, p::Int, n::Int, K::Int) =
     _mi_fiml_nll(params, y, xobs, isobs, nothing, p, n, K, 0)
 
+# Centre and scale used to standardise a predictor inside the missing-predictor fitters: the
+# mean and SD of its observed values. The scale is 1 when the SD is zero or cannot be computed
+# (one observed value, a constant column, non-finite entries), so the predictor is then only
+# centred, or left as given.
+function _mi_center_scale(xo::AbstractVector{<:Real})
+    m = Statistics.mean(xo)
+    isfinite(m) || return (0.0, 1.0)
+    s = length(xo) > 1 ? Statistics.std(xo) : 1.0
+    return (isfinite(s) && s > 0) ? (m, s) : (m, 1.0)
+end
+
 """
     fit_gaussian_mi_fiml(y, x; K, Z=nothing, g_tol=1e-8, iterations=1000)
         -> NamedTuple
@@ -155,7 +166,12 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
 
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     any(isobs) || throw(ArgumentError("x has no observed values."))
-    xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
+    # The optimiser works on the standardised predictor (x − x_m) / x_sc and the estimates are
+    # mapped back at the end (`_mi_center_scale`). The model is equivariant under an affine
+    # change of x, so the maximum is the same one; only the L-BFGS path no longer depends on
+    # the units and origin of x.
+    x_m, x_sc = _mi_center_scale(Float64[Float64(x[s]) for s in 1:n if isobs[s]])
+    xobs = [isobs[s] ? (Float64(x[s]) - x_m) / x_sc : 0.0 for s in 1:n]
     n_missing = count(!, isobs)
 
     # warm start
@@ -229,8 +245,17 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
         end
     end
 
+    # Back to the units of x: mean a_s + b_s (x − x_m) / x_sc, x = x_m + x_sc x_s, and each
+    # observed x adds −log(x_sc) to the log-density.
+    a = a .- (b_x / x_sc) * x_m
+    b_x = b_x / x_sc
+    μ_x = x_m + x_sc * μ_x
+    γ = x_sc .* γ
+    σ_x = x_sc * σ_x
+    eblup = [isobs[s] ? Float64(x[s]) : x_m + x_sc * eblup[s] for s in 1:n]
+
     _ll, _cv, _it = _fit_verdict(res)
     return (b_x = b_x, a = a, μ_x = μ_x, γ = γ, σ_x = σ_x, σ_eps = σ_eps, Λ = Λ,
-            eblup_x = eblup, logLik = _ll,
+            eblup_x = eblup, logLik = _ll - count(isobs) * log(x_sc),
             converged = _cv, n_missing = n_missing, n_missing_y = n_missing_y)
 end
