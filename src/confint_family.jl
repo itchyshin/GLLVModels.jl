@@ -169,7 +169,7 @@ const _OffsetCIFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaF
                            TruncatedNegBin2PerTraitFit, NBGroupedFit, NB1GroupedFit,
                            BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit,
                            TweediePerTraitPowerFit, DeltaLogNormalFit, DeltaGammaFit,
-                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit}
+                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit, LognormalFit}
 
 # Offset column for unit `s` in a simulation (0 when there is no offset).
 _ci_offcol(::Nothing, s::Integer) = 0.0
@@ -619,15 +619,22 @@ end
 # One-part lognormal: packing [β; pack(Λ); log σ]; closed-form y-scale NLL
 # (`lognormal_marginal_loglik`). No public docstring — keeps Documenter
 # `:missing_docs` clean (adapters are internal).
-function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
+#
+# `offset` is the fit's offset (p×n, or `nothing`): `log(y) = β + offset + Λz + ε`, so the
+# objective is that of the offset-removed response `y · exp(−offset)`, whose own Jacobian
+# term `Σ(log y − offset)` is brought back to the y scale by subtracting `Σ offset`. The
+# parametric bootstrap draws with the offset and refits with it.
+function _family_ci(fit::LognormalFit, Y::AbstractMatrix; offset = nothing, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.σ))
+    Yo = offset === nothing ? Y : Y ./ exp.(offset)
+    sumO = offset === nothing ? 0.0 : sum(offset)
     nll = function (θv)
         β = θv[1:p]
         Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         σ = exp(θv[p + rr + 1])
         v = try
-            -lognormal_marginal_loglik(Y, Λ, β, σ)
+            -(lognormal_marginal_loglik(Yo, Λ, β, σ) - sumO)
         catch
             return 1e12
         end
@@ -637,7 +644,7 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
         Yb = Matrix{Float64}(undef, p, n)
         σ = fit.σ
         @inbounds for s in 1:n
-            η = fit.β .+ fit.Λ * randn(rng, K)
+            η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
                 Yb[t, s] = exp(η[t] + σ * randn(rng))
             end
@@ -645,7 +652,7 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_lognormal_gllvm(Yb; K = K) catch; return nothing end
+        fb = try fit_lognormal_gllvm(Yb; K = K, offset = offset) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.σ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
