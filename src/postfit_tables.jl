@@ -446,8 +446,11 @@ end
 
 # Kaiser-normalized orthogonal varimax (standard SVD-iteration algorithm).
 # Returns (Λ_rotated, T) with T orthogonal, T'T ≈ I.
+# Same iteration and stopping rule as R `stats::varimax` (which gllvmTMB's
+# rotate_loadings calls), including its default `eps = 1e-5`, so both packages
+# stop at the same iterate (card Q-E2).
 function _varimax_rotation(Λ::AbstractMatrix; normalize::Bool = true,
-                           maxit::Integer = 1000, tol::Real = 1e-6)
+                           maxit::Integer = 1000, tol::Real = 1e-5)
     p, k = size(Λ)
     if k <= 1
         return Matrix{Float64}(Λ), Matrix{Float64}(I, k, k)
@@ -480,7 +483,11 @@ function _promax_rotation(Λ::AbstractMatrix; m::Real = 4)
     k <= 1 && return Λv, Tv
     Q = Λv .* abs.(Λv) .^ (m - 1)
     U = (Λv' * Λv) \ (Λv' * Q)
-    dscale = 1.0 ./ diag(U' * U)
+    # Column scaling as in R `stats::promax`: d = diag(solve(U'U)). Computed as
+    # the squared row norms of inv(U) (identical in exact arithmetic) so the
+    # condition number of U is not squared by forming the Gram matrix U'U.
+    Uinv = U \ Matrix{Float64}(I, k, k)
+    dscale = vec(sum(abs2, Uinv; dims = 2))
     U = U * Diagonal(sqrt.(dscale))
     T = Tv * U
     return Λ * T, T
@@ -494,7 +501,12 @@ end
 Rotate a fitted GLLVM's loadings, mirroring `gllvmTMB::rotate_loadings`
 (`rotate-loadings.R:90-217`). `method`: `:varimax` (orthogonal, Kaiser-
 normalized), `:promax` (oblique, `m = 4`), or `:none` (identity — also the
-automatic short-circuit at `d = 1`). `order_axes = true` reorders axes by
+automatic short-circuit at `d = 1`). Both follow R's `stats::varimax` /
+`stats::promax`: the varimax iteration stops when the sum of singular values
+grows by less than a factor `1 + 1e-5` (R's `eps = 1e-5`, `maxit = 1000`), and
+promax uses the varimax start with power `m = 4` and column scaling
+`sqrt(diag(solve(U'U)))`; varimax loadings can therefore differ from R by about
+`1e-5` on start-sensitive fits. `order_axes = true` reorders axes by
 decreasing loading sum-of-squares (`colSums(Λ²)`, computed on the raw
 rotated `Λ` before any standardization); `sign_anchor = :auto` flips each
 axis's sign so its anchor trait (the largest-`|loading|` trait, or
