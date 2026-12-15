@@ -658,6 +658,8 @@ masked_tweedie_free = select_lv(Y_tweedie, tweedie_sources; tweedie_options...,
     mask=tweedie_mask, power_group=:species)
 [(a.ranks, a.status, a.nobs, a.bic, a.message) for a in masked_tweedie_fixed.attempts]
 [(a.ranks, a.status, a.nobs, a.bic, a.message) for a in masked_tweedie_free.attempts]
+[result.best === nothing ? nothing : result.best.ranks
+ for result in (masked_tweedie_fixed, masked_tweedie_free)]
 ```
 
 Cell BIC counts the 424 measured observations. Site BIC counts groups
@@ -671,10 +673,13 @@ masked_tweedie_cv_free = select_lv(Y_tweedie, tweedie_sources; tweedie_cv_option
     mask=tweedie_mask, power_group=:species)
 [(; a.ranks, f.fold, f.n_train, f.n_held, f.zeros_train, f.zeros_held, f.log_score, f.message)
  for a in masked_tweedie_cv_free.attempts for f in a.folds]
+[result.best === nothing ? nothing : result.best.ranks
+ for result in (masked_tweedie_cv, masked_tweedie_cv_free)]
 ```
 
-Each fold has 318 measured training and 106 measured held cells. Inspect
-the message for any missing score. Use the same options with
+Each fold has 318 measured training and 106 measured held cells.
+The checked comparison selects `(phy = 0, tip = 1)` by blocked CV
+in both power modes. Inspect the message for any missing score. Use the same options with
 `fit_gllvm(Y_tweedie, tweedie_sources; ...)` to return the selected fit.
 
 ## Compare ranks for Student-t measurements
