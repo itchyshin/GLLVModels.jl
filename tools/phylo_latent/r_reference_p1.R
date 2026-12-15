@@ -90,6 +90,8 @@ fit_case <- function(lib, case, data_path, julia_path, output) {
   stopifnot(as.character(packageVersion("gllvmTMB")) == "0.7.1",
             startsWith(package_path, paste0(lib, "/")),
             startsWith(dll_path, paste0(lib, "/")))
+  source("test/fixtures/p1_gllvmtmb_guard.R")
+  p1_assert_gllvmtmb()
   fx <- jsonlite::fromJSON(data_path, simplifyVector = FALSE)
   stopifnot(identical(fx$fixture, if (case == "cov_phylo_latent_rsz") "a15" else "a14"))
   Y <- as_matrix(fx$Y_traits_by_observations)
