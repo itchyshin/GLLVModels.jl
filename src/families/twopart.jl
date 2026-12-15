@@ -655,7 +655,7 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
             isfinite(v) ? v : 1e12
         end
     else # :shared — one η = β + Λz drives both parts; offset threads to both parts symmetrically.
-        β0 = 0.5 .* (βz0 .+ βc0)
+        β0 = copy(βc0)   # positive-part start: that part dominates the likelihood at any scale (the midpoint start stalls for positives near e^16)
         θ0 = vcat(β0, pack_lambda(Λc0), logσ0)
         negll = θ -> begin
             β = θ[1:p]
@@ -1286,7 +1286,7 @@ function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
             isfinite(v) ? v : 1e12
         end
     else # :shared — one η = β + Λz drives both parts; offset threads to both parts symmetrically.
-        β0 = 0.5 .* (βz0 .+ βc0)
+        β0 = copy(βc0)   # positive-part start: that part dominates the likelihood at any scale (the midpoint start stalls for positives near e^16)
         θ0 = vcat(β0, pack_lambda(Λc0), logα0)
         negll = θ -> begin
             β = θ[1:p]
