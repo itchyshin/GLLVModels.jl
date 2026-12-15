@@ -445,6 +445,11 @@ GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, i
     GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
                 prior_metadata, convergence, nothing)
 
+# Trials to keep on the fit: an Int copy when every count is a finite whole number, else
+# `nothing` (a fit on fractional or non-finite counts keeps its old outcome: no stored N).
+_cov_stored_trials(Nm::AbstractMatrix) =
+    all(x -> x isa Real && isfinite(x) && x == round(x), Nm) ? Matrix{Int}(Nm) : nothing
+
 # Trial matrix for a covariate-fit post-fit call that was given no `N`: the stored
 # training trials when they fit the `n` sites, one trial when none were stored or all are
 # one, and an error when multi-trial training counts cannot be reused at a new `n`.
@@ -811,5 +816,5 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     end
     return GllvmCovFit(family, β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, disp̂,
         lk, loglik, conv, iters, prior_metadata, diagnostics,
-        family isa Binomial ? Matrix{Int}(Nm) : nothing)
+        family isa Binomial ? _cov_stored_trials(Nm) : nothing)
 end
