@@ -23,6 +23,12 @@ const _SLC_EVIDENCE_RANK = Dict{Symbol, Int}(
     :wald_retention => 4,
     :profile_retention => 5,
 )
+# Negative curvature below this fraction of max(max |eigenvalue|, 1) is
+# numerical zero. gllvmTMB's profile skip is nlminb convergence or pdHess;
+# on a near-stationary Hessian that Cholesky flips with the BLAS.
+const _SLC_HESS_REL_TOL = 1e-8
+const _SLC_WALD_NONPD_NOTE =
+    "wald_retention: the observed information is not positive definite; returning NaN entries (hessian_pd = false) instead of Wald pins."
 
 """
 EXPERIMENTAL: confirmatory loading constraints are experimental.
@@ -302,6 +308,17 @@ default `convention` stays `:lower_triangular`, which is gllvmTMB's
 `site` warns and is the deprecated alias of `unit`; neither changes the matrix
 once `d` and the trait names are known (there is no gllvmTMB formula object
 to parse).
+
+A `wald_retention` suggestion whose observed information is not positive
+definite does not throw. That return has an all-`NaN` `constraint`,
+`n_pins = 0`, `hessian_pd = false`, and the note names the flag; a warning
+is issued. Other conventions omit `hessian_pd`. `profile_retention` still
+follows gllvmTMB: a test refit that does not converge, or whose free Hessian
+is not positive definite, is skipped (`NaN` likelihood ratio, entry kept
+free). On a repeated-measures fit the free Hessian is positive definite when
+its smallest eigenvalue is at least `-1e-8 * max(max |eigenvalue|, 1)`;
+curvature below that is numerical zero, so a Cholesky coin-flip does not
+change which likelihood ratios are recorded.
 """
 function suggest_lambda_constraint(trait_names::AbstractVector{<:AbstractString},
                                   d::Real;
@@ -700,12 +717,13 @@ function _slc_wald_numbers(fit::GllvmFit, y::AbstractMatrix, threshold::Real;
     θ̂ = fit.pars.θ_packed
     rho = _slc_rho_rotated(θ̂, spec, T, level)
     Σθ, pd = _tw_sigma_from_hessian(fit, y, nothing, nothing)
-    (Σθ === nothing || !pd) && throw(ArgumentError(
-        "wald_retention needs a positive-definite observed information. This fit's Hessian is not positive definite."))
+    if Σθ === nothing || !pd
+        return _slc_wald_blank(Λ)
+    end
     J = ForwardDiff.jacobian(θ -> vec(_slc_rho_rotated(θ, spec, T, level)), θ̂)
     se = reshape(sqrt.(max.(diag(J * Σθ * J'), 0.0)), size(Λ))
     prob = _slc_salience_prob(rho, se, threshold)
-    return (; rho = rho, se = se, prob = prob)
+    return (; rho = rho, se = se, prob = prob, hessian_pd = true)
 end
 
 # Per-entry 2 ΔlogLik against a zero pin. NaN marks an engine upper-triangle
@@ -759,9 +777,34 @@ function _slc_profile_numbers(fit::GllvmFit, y::AbstractMatrix, retention_prob::
 end
 
 function _slc_result(M::Matrix{Float64}, conv::Symbol, K::Int, n_pins::Int,
-                     note::AbstractString, level::Symbol)
-    return (; constraint = M, convention = String(conv), d = K,
+                     note::AbstractString, level::Symbol;
+                     hessian_pd::Union{Nothing,Bool} = nothing)
+    base = (; constraint = M, convention = String(conv), d = K,
             n_pins = n_pins, note = String(note), usage_hint = _slc_usage_hint(level, K))
+    return hessian_pd === nothing ? base : (; base..., hessian_pd)
+end
+
+function _slc_wald_blank(Λ)
+    nan = fill(NaN, size(Λ))
+    return (; rho = nan, se = nan, prob = nan, hessian_pd = false)
+end
+
+function _slc_wald_nonpd(M::Matrix{Float64}, K::Int, level::Symbol)
+    @warn _SLC_WALD_NONPD_NOTE
+    return _slc_result(M, :wald_retention, K, 0, _SLC_WALD_NONPD_NOTE, level;
+                       hessian_pd = false)
+end
+
+# Positive definite up to `_SLC_HESS_REL_TOL`. A raw `isposdef` on a
+# near-stationary profile Hessian changes which likelihood ratios are `NaN`.
+function _slc_free_hessian_pd(H)
+    (H === nothing || !(H isa AbstractMatrix) || isempty(H)) && return false
+    size(H, 1) == size(H, 2) || return false
+    all(isfinite, H) || return false
+    Hs = Symmetric((H .+ transpose(H)) ./ 2)
+    ev = eigvals(Hs)
+    sc = max(maximum(abs, ev), 1.0)
+    return minimum(ev) >= -_SLC_HESS_REL_TOL * sc && maximum(ev) > _SLC_HESS_REL_TOL * sc
 end
 
 function _slc_is_ordinary_unit(fit::GllvmFit, level::Symbol)
@@ -828,6 +871,7 @@ function _suggest_lambda_retention(fit::GllvmFit, trait_names::Vector{String}, K
     elseif convention === :wald_retention
         y = _slc_require_y(y, fit, convention)
         numbers = _slc_wald_numbers(fit, y, threshold; level = level)
+        numbers.hessian_pd || return _slc_wald_nonpd(M, K, level)
         mask = numbers.prob .< retention_prob
         M[mask] .= 0.0
         n_pins = count(mask)
@@ -921,17 +965,15 @@ function _slc_twolevel_wald(fit::TwoLevelFit, y, individual, threshold::Real, le
         ForwardDiff.hessian(nll, θ̂)
     catch e
         e isa InterruptException && rethrow()
-        throw(ArgumentError(
-            "wald_retention needs a positive-definite observed information. This fit's Hessian is not positive definite."))
+        return _slc_wald_blank(Λ)
     end
     Σθ, pd = _tw_sigma_from_hessian_matrix(H)
-    (Σθ === nothing || !pd) && throw(ArgumentError(
-        "wald_retention needs a positive-definite observed information. This fit's Hessian is not positive definite."))
+    (Σθ === nothing || !pd) && return _slc_wald_blank(Λ)
     rho = _slc_twolevel_rho(θ̂, p, K_B, K_W, T, level)
     J = ForwardDiff.jacobian(θ -> vec(_slc_twolevel_rho(θ, p, K_B, K_W, T, level)), θ̂)
     se = reshape(sqrt.(max.(diag(J * Σθ * J'), 0.0)), size(Λ))
     prob = _slc_salience_prob(rho, se, threshold)
-    return (; rho = rho, se = se, prob = prob)
+    return (; rho = rho, se = se, prob = prob, hessian_pd = true)
 end
 
 function _slc_twolevel_profile(fit::TwoLevelFit, y, individual, retention_prob::Real, level::Symbol)
@@ -970,12 +1012,7 @@ function _slc_twolevel_profile(fit::TwoLevelFit, y, individual, retention_prob::
                 e isa InterruptException && rethrow()
                 H = nothing
             end
-            if H === nothing
-                ok = false
-            else
-                _, pd = _tw_sigma_from_hessian_matrix(H[free, free])
-                ok = pd
-            end
+            ok = _slc_free_hessian_pd(H === nothing ? nothing : H[free, free])
         end
         if !ok
             n_skipped += 1
@@ -1063,6 +1100,7 @@ function _suggest_lambda_retention_twolevel(fit::TwoLevelFit, trait_names::Vecto
         return _slc_result(M, convention, K, n_pins, note, level)
     elseif convention === :wald_retention
         numbers = _slc_twolevel_wald(fit, y, individual, threshold, level)
+        numbers.hessian_pd || return _slc_wald_nonpd(M, K, level)
         mask = numbers.prob .< retention_prob
         M[mask] .= 0.0
         n_pins = count(mask)
