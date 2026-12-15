@@ -248,6 +248,41 @@ estimates. A required fold failure leaves the comparison without a
 winner. Intervals from the full-data refit are conditional on the
 selected ranks.
 
+## Compare ranks for zero-inflated binomial counts
+
+Use `zi_binomial()` when each cell counts successes from a known
+number of trials and a structural-zero component is part of the
+model. Supply complete responses, with zeros and positive counts
+for each trait. Each trait needs at least one cell with two or
+more trials. The rank acts on the binomial success predictor.
+Each trait also has a structural-zero intercept.
+
+```julia
+using DelimitedFiles, LinearAlgebra
+
+zib_file = joinpath(pkgdir(GLLVModels), "docs", "src", "assets", "structured-rank-zib.csv")
+zib_data = first(readdlm(zib_file, ',', Int; header=true))
+zib_groups = zib_data[:, 1]
+Y_zib = permutedims(zib_data[:, 2:4])
+N_zib = permutedims(zib_data[:, 5:7])
+units = sort(unique(zib_groups))
+K_zib = 0.48 .^ abs.(units .- units')
+zib_sources = [SourceCovariance(K_zib + 1e-8I; groups=zib_groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, size(K_zib)...);
+                                groups=zib_groups, name=:tip, mode=:indep)]
+zib_grid = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
+                    criterion=:bic, family=GLLVModels.zi_binomial(),
+                    N=N_zib, site_groups=zib_groups)
+[(a.ranks, a.status, a.message, a.aic, a.bic, a.bic_sites) for a in zib_grid.attempts]
+zib_grid.best === nothing ? nothing : zib_grid.best.ranks
+```
+
+`N_zib` holds the trial counts in the same order as the successes
+in `Y_zib`. BIC counts the observed trait cells, and `bic_sites`
+counts groups. Read the diagnostics alongside the scores before using
+the selected fit. Intervals from that fit are conditional on the
+selected ranks.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
