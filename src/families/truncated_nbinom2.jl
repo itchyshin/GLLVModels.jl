@@ -355,6 +355,7 @@ function fit_truncated_nbinom2_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_truncated_nbinom2_gllvm")
     logr0 = r_init === nothing ? log(10.0) : log(float(r_init))
 
     function negll(θ)
@@ -653,6 +654,7 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_truncated_nbinom2_gllvm_pertrait")
     logr0 = if r_init === nothing
         fill(log(10.0), p)
     elseif r_init isa AbstractVector
