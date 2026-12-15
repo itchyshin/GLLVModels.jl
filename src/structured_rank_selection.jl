@@ -426,7 +426,12 @@ means and fixed finite `ν > 1`. `StudentTFamily()` estimates a separate `ν`
 for each trait on the `log(ν - 1)` scale and leaves an estimated `ν >= 1000`
 ineligible under the Gaussian-limit diagnostic. Both modes estimate separate
 scales and expose the fitted `scales` and `dfs`. Student-t information
-criteria use the signed observed conditional curvature. `Lognormal()`
+criteria and `:blocked_cv` use the signed observed conditional curvature.
+Student-t blocked CV requires complete responses and whole-group folds
+specified with `site_groups`. Each fold scores the combined minus training
+Laplace log likelihood at the training-only estimates. A constant training
+trait or fewer than two training groups makes the fold ineligible.
+`Lognormal()`
 fits strictly positive responses on the log scale with a common residual SD.
 Its likelihood, AIC, and BIC include the change-of-variables term for the
 original response scale. The candidate fit exposes the underlying fit as
@@ -488,9 +493,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     beta = family isa Beta
     binomial = family isa Binomial
     betabinomial = family isa BetaBinom
-    dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || mixed
-    criterion === :blocked_cv && family isa StudentTFamily &&
-        throw(ArgumentError("Student-t structured rank selection currently supports information criteria; blocked CV has not been verified"))
+    student = family isa StudentTFamily
+    dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || student || mixed
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
         label = binomial ? "binomial" : grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
@@ -509,7 +513,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if masked
-        if (gamma || nb1 || beta || betabinomial || grouped_poisson || truncated_nb2) && criterion === :blocked_cv
+        if (gamma || nb1 || beta || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
@@ -534,7 +538,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Beta, binomial, beta-binomial or mixed Gaussian and Poisson responses"))
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Beta, binomial, beta-binomial, Student-t or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -596,7 +600,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                     return _structured_dispersed_cv_score(Y, design, training, candidate, fit_dispersed_training, family; N)
                 end
                 check_refit(fit, candidate) = truncated_nb2 ?
-                    _truncnb2_rank_diagnostic(fit, Y, candidate, X) : _structured_dispersed_cv_diagnostic(family, fit, p)
+                    _truncnb2_rank_diagnostic(fit, Y, candidate, X) : _structured_dispersed_cv_diagnostic(family, fit, p, Y)
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
                                                 groups=site_groups, check_refit)
             end
@@ -868,6 +872,7 @@ _structured_dispersed_cv_label(::NB1) = "NB1"
 _structured_dispersed_cv_label(::Gamma) = "Gamma"
 _structured_dispersed_cv_label(::Beta) = "Beta"
 _structured_dispersed_cv_label(::BetaBinom) = "Beta-binomial"
+_structured_dispersed_cv_label(::StudentTFamily) = "Student-t"
 _structured_dispersed_cv_label(::_MixedRankResponse) = "mixed Gaussian and Poisson"
 
 _structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagnostic(fit, p)
@@ -876,6 +881,9 @@ _structured_dispersed_cv_diagnostic(::NB1, fit, p) = _nb1_rank_diagnostic(fit, p
 _structured_dispersed_cv_diagnostic(::Gamma, fit, p) = _gamma_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::Beta, fit, p) = _beta_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::BetaBinom, fit, p) = _betabinomial_rank_diagnostic(fit, p)
+_structured_dispersed_cv_diagnostic(family, fit, p, Y) = _structured_dispersed_cv_diagnostic(family, fit, p)
+_structured_dispersed_cv_diagnostic(family::StudentTFamily, fit, p, Y) =
+    _student_rank_diagnostic(fit, vec(std(Float64.(Y); dims=2)), family)
 
 function _structured_dispersed_cv_diagnostic(::_MixedRankResponse, fit, p)
     sd = fit.gaussian_sd
@@ -893,12 +901,31 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, ::TruncatedNegB
     return point
 end
 
+function _structured_dispersed_cv_point(Y, design, sources, fit, family::StudentTFamily; N=nothing)
+    p = size(Y, 1)
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    _, lift = _rank_source_span(sources, projected, p)
+    covariance_end = length(fit.parameters) - _rank_dispersion_count(family, p)
+    coordinates = view(fit.parameters, length(fit.beta)+1:covariance_end)
+    loading = _rank_source_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
+    loading === nothing && error("Student-t covariance factor could not be verified")
+    y = vec(Float64.(Y))
+    dispersion = view(fit.parameters, covariance_end+1:length(fit.parameters))
+    point = _student_rank_loading_value(family, y, ones(length(y)), loading, y - design * fit.beta, dispersion)
+    point === nothing && error("Student-t conditional mode or signed curvature could not be verified")
+    return point
+end
+
 function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family; N=nothing)
     label = _structured_dispersed_cv_label(family)
     p = size(Y, 1)
     columns = vec(reshape(1:length(Y), size(Y))[:, training])
     training_sources = _structured_training_sources(sources, training)
     training_data = Y[:, training]
+    if family isa StudentTFamily
+        constant = findall(row -> all(==(first(row)), row), eachrow(training_data))
+        isempty(constant) || error("Student-t training fold has constant response trait rows " * join(constant, ", "))
+    end
     training_design = design[columns, :]
     training_trials = N === nothing ? nothing : N[:, training]
     fit = if training_trials === nothing
@@ -908,7 +935,7 @@ function _structured_dispersed_cv_score(Y, design, training, sources, fit_candid
     end
     fit.converged || error("$label training fit did not converge: gradient $(fit.gradient_norm)")
     nobs(fit) == length(training_data) || error("$label training fit returned the wrong observation count")
-    diagnostic = _structured_dispersed_cv_diagnostic(family, fit, p)
+    diagnostic = _structured_dispersed_cv_diagnostic(family, fit, p, training_data)
     diagnostic === nothing || error(diagnostic)
     training_point = _structured_dispersed_cv_point(training_data, training_design, training_sources, fit, family; N=training_trials)
     training_point !== nothing && isapprox(training_point.value, loglikelihood(fit); atol=1e-7, rtol=0) ||

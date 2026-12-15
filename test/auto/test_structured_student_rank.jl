@@ -121,3 +121,82 @@ end
     @test occursin("Gaussian limit", G._student_rank_diagnostic(large, ones(p), family))
     @test G._student_rank_diagnostic(large, ones(p), StudentTFamily(1200.0)) === nothing
 end
+
+@testset "Student-t blocked CV admits only complete whole-group folds" begin
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    Y = [0.2 0.55 0.8 1.15 -0.65 -0.23 -0.32 2.8;
+         0.8 0.45 -0.46 -0.82 0.61 0.2 -0.9 -0.47]
+    source = SourceCovariance([0.7^abs(i-j) for i in 1:4, j in 1:4]; groups, name=:phy, mode=:indep)
+    sources = [source]
+    for family in (StudentTFamily(7.0), StudentTFamily())
+        args = (; family, ranks=(phy=[0],), criterion=:blocked_cv, site_groups=groups, iterations=0)
+        split = repeat(1:2, 4)
+        @test_throws r"belongs to more than one fold" select_lv(Y, sources; args..., folds=split)
+        missing_y = Matrix{Union{Missing,Float64}}(Y)
+        missing_y[1, 1] = missing
+        @test_throws r"Student-t blocked CV requires complete responses" select_lv(missing_y, sources; args..., folds)
+        @test_throws ArgumentError select_lv(Y, sources; args..., folds, N=ones(size(Y)))
+
+        result = select_lv(Y, sources; args..., folds)
+        attempt = only(result.attempts)
+        @test !result.complete && result.best === nothing
+        @test attempt.status === :incomplete && ismissing(attempt.blocked_cv)
+        @test length(attempt.folds) == 2
+        @test all(f -> ismissing(f.log_score) && occursin("training fit did not converge", f.message), attempt.folds)
+
+        constant = copy(Y)
+        constant[1, 1:4] .= 0.5
+        weak = select_lv(constant, sources; args..., folds)
+        rejected = only(weak.attempts).folds[2]
+        @test ismissing(rejected.log_score)
+        @test occursin("constant response", rejected.message)
+        single = select_lv(Y, sources; args..., folds=repeat([1, 2, 2, 2]; inner=2))
+        rejected = only(single.attempts).folds[2]
+        @test ismissing(rejected.log_score)
+        @test occursin("at least two groups", rejected.message)
+    end
+end
+
+@testset "Student-t blocked CV joint likelihood at fixed training parameters" begin
+    G = GLLVModels
+    Y = [0.2 -0.7 1.3 0.8 0.25 2.7; 0.8 -0.2 0.45 0.6 -0.5 1.1]
+    p, n = size(Y)
+    training = 1:4
+    held = 5:6
+    groups = repeat(1:3; inner=2)
+    design = G._trait_mean_design(p, n)
+    train_cells = vec(reshape(1:length(Y), size(Y))[:, training])
+    kernel = [1.0 0.2 0.0; 0.2 1.0 0.0; 0.0 0.0 1.0]
+    crossed = [1.0 0.2 0.35; 0.2 1.0 0.35; 0.35 0.35 1.0]
+    tip = SourceCovariance(Matrix{Float64}(I, 3, 3); groups, name=:tip, mode=:indep)
+    sources(K) = [SourceCovariance(K; groups, name=:phy, mode=:indep), tip]
+    for family in (StudentTFamily(7.0, 0.6), StudentTFamily(nothing, 0.6))
+        restricted = G._structured_training_sources(sources(kernel), training)
+        raw = G._fit_laplace_rank_sources(Y[:, training]; sources=restricted, X=design[train_cells, :], family, iterations=0)
+        # Inject a fixed parameter point to isolate the prediction calculation from optimization.
+        point(loglik) = G.LaplaceRankSourcesFit(raw.beta, raw.trait_covariances, raw.parameters, loglik,
+            raw.observations, true, 0.0, raw.optimizer_attempts, raw.optimizer_diagnostics,
+            raw.sizes, raw.shapes, raw.precisions, raw.nb1_dispersion, raw.gaussian_sd, raw.scales, raw.dfs)
+        function training_point(data, train_sources, train_design)
+            @test data == Y[:, training]
+            @test train_design == design[train_cells, :]
+            @test all(a.projection == b.projection for (a, b) in zip(train_sources, restricted))
+            @test all(a.covariance[1:2, 1:2] == b.covariance[1:2, 1:2] for (a, b) in zip(train_sources, restricted))
+            return point(raw.loglik)
+        end
+        independent = G._structured_dispersed_cv_score(Y, design, training, sources(kernel), training_point, family)
+        held_cells = vec(reshape(1:length(Y), size(Y))[:, held])
+        isolated = G._structured_dispersed_cv_point(Y[:, held], design[held_cells, :],
+            G._structured_training_sources(sources(kernel), held), point(raw.loglik), family)
+        @test independent ≈ isolated.value atol=1e-9
+        correlated = G._structured_dispersed_cv_score(Y, design, training, sources(crossed), training_point, family)
+        @test abs(correlated - independent) > 1e-4
+        changed = copy(Y)
+        changed[:, held] .+= 0.7
+        perturbed = G._structured_dispersed_cv_score(changed, design, training, sources(crossed), training_point, family)
+        @test abs(perturbed - correlated) > 1e-4
+        @test_throws r"different likelihoods" G._structured_dispersed_cv_score(Y, design, training,
+            sources(kernel), (args...) -> point(raw.loglik + 0.2), family)
+    end
+end
