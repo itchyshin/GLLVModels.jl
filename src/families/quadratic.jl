@@ -298,6 +298,7 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
     # Binomial trial counts are kept so `getLV` / `predict` can default to them.
-    Nstore = (N !== nothing && family isa Binomial) ? Matrix{Int}(N) : nothing
+    Nstore = (N !== nothing && family isa Binomial &&
+              all(x -> x isa Real && isfinite(x) && x == round(x), N)) ? Matrix{Int}(N) : nothing
     return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res)..., Nstore)
 end
