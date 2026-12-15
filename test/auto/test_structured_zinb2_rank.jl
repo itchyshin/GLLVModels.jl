@@ -1,4 +1,5 @@
-using ForwardDiff, GLLVModels, LinearAlgebra, Test
+using Distributions: NegativeBinomial
+using ForwardDiff, GLLVModels, LinearAlgebra, Random, Test
 
 @testset "Structured ZINB2 observed cell derivatives" begin
     G = GLLVModels
@@ -141,12 +142,122 @@ end
     @test all(r -> 1e-6 < r < 1e4, row.fit.sizes)
     @test all(z -> 0 < z < 1, row.fit.zi)
     @test row.fit.mode_gradient <= 1e-10 && row.fit.minimum >= 0.1
-    @test_throws r"zero-inflated NB2 blocked CV is unavailable" select_lv(Y, sources;
-        family=opts.family, ranks, criterion=:blocked_cv, site_groups=groups, folds=repeat(1:2; inner=6))
-    @test_throws r"zero-inflated NB2 blocked CV is unavailable" fit_gllvm(Y, sources;
+    @test_throws r"zero-inflated NB2 blocked CV requires site_groups" select_lv(Y, sources;
+        family=opts.family, ranks, criterion=:blocked_cv)
+    @test_throws r"zero-inflated NB2 blocked CV requires site_groups" fit_gllvm(Y, sources;
         family=opts.family, ranks, criterion=:blocked_cv)
     @test_throws r"complete responses" select_lv(Y, sources; opts..., mask=Y .> 0)
     @test_throws r"zero and positive counts" select_lv(Y .+ 1, sources; opts...)
     @test_throws r"zero and positive counts" select_lv(zeros(Int, size(Y)), sources; opts...)
     @test_throws r"no trial counts" select_lv(Y, sources; opts..., N=ones(Int, size(Y)))
+end
+
+@testset "Structured ZINB2 blocked scores match signed held controls" begin
+    G = GLLVModels
+    family = zi_nbinom2()
+    train_y = [0 1 3 0 4]
+    training = 1:5
+    groups = [ones(Int, 5); fill(2, 4)]
+    beta = log(2.8)
+    zero_logit = log(0.29 / 0.71)
+    size_nb = 4.3
+    theta = [beta, 0.0, zero_logit, log(size_nb)]
+    train_ll = -8.811138139195
+    sd = sqrt.([0.24, 0.31])
+    fixtures = ((0.0, [0 2 3 0], -6.22094733357396),
+                (0.42, [0 2 3 0], -6.17224707496265),
+                (0.42, [0 5 3 0], -7.28539538917996),
+                (0.42, [4 2 3 0], -7.91364186098097))
+    for (rho, held, expected) in fixtures
+        K = (sd * sd') .* [1.0 rho; rho 1.0]
+        sources = [SourceCovariance(K; groups, name=:phy, mode=:indep)]
+        function fixed(data, train_sources)
+            @test data == train_y
+            @test only(train_sources).projection == only(sources).projection[training, :]
+            point = G._zip_rank_cv_point(data, train_sources, theta; family)
+            @test point.value ≈ train_ll atol=1e-9
+            @test any(<(0), point.weight)
+            return G.ZINB2RankSourcesFit([beta], [zero_logit], [0.29], [ones(1, 1)], theta,
+                train_ll, length(data), true, 0.0, point.mode_gradient, point.minimum, 0, NamedTuple[], [size_nb])
+        end
+        Y = hcat(train_y, held)
+        @test G._structured_zip_cv_score(Y, training, sources, fixed; family) ≈ expected atol=1e-8 rtol=0
+    end
+end
+
+@testset "Structured ZINB2 rejects positive held mass" begin
+    G = GLLVModels
+    family = zi_nbinom2()
+    sources = [SourceCovariance(Diagonal([0.24, 5.1278598318698547]); groups=[1, 1, 2],
+                                name=:phy, mode=:indep)]
+    Y = [0 4 0]
+    theta = [1.960418316670234, 0.0, 0.0, log(4.3)]
+    function fixed(data, train_sources)
+        point = G._zip_rank_cv_point(data, train_sources, theta; family)
+        return G.ZINB2RankSourcesFit(theta[1:1], theta[3:3], [0.5], [ones(1, 1)], theta,
+            point.value, length(data), true, 0.0, point.mode_gradient, point.minimum, 0, NamedTuple[], [4.3])
+    end
+    joint = G._zip_rank_cv_point(Y, sources, theta; family)
+    @test joint.message === nothing && joint.value < 0
+    @test joint.minimum ≈ 0.12 atol=1e-8
+    @test_throws r"ZINB2 held log probability must be finite and nonpositive" G._structured_zip_cv_score(
+        Y, [1, 2], sources, fixed; family)
+end
+
+@testset "Structured ZINB2 blocked CV fits training counts only" begin
+    G = GLLVModels
+    family = zi_nbinom2()
+    rng = MersenneTwister(15061)
+    ngroups = 16
+    groups = repeat(1:ngroups; inner=12)
+    means = exp.(log(5) .+ 0.45 .* randn(rng, ngroups))
+    Y = reshape([rand(rng) < 0.23 ? 0 : rand(rng, NegativeBinomial(2.0, 2 / (2 + means[j])))
+                 for j in groups], 1, :)
+    folds = 1 .+ iseven.(groups)
+    training = findall(==(1), folds)
+    changed = copy(Y)
+    changed[findfirst(==(2), folds)] += 6
+    K = [0.62^abs(i-j) for i in 1:ngroups, j in 1:ngroups]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep)]
+    fitted = G.ZINB2RankSourcesFit[]
+    function train(data, candidates)
+        @test data == Y[:, training]
+        fit = G._fit_zip_rank_sources(data, candidates; g_tol=1e-6, iterations=500, optimizer=nothing, family)
+        push!(fitted, fit)
+        return fit
+    end
+    base = G._structured_zip_cv_score(Y, training, sources, train; family)
+    perturb = G._structured_zip_cv_score(changed, training, sources, train; family)
+    @test isfinite(base) && isfinite(perturb) && max(base, perturb) <= 0
+    @test abs(base - perturb) > 1e-6
+    @test fitted[1].parameters == fitted[2].parameters
+    @test fitted[1].loglik == fitted[2].loglik
+    @test fitted[1].sizes == fitted[2].sizes
+    @test fitted[1].logit_zi == fitted[2].logit_zi
+    @test fitted[1].trait_covariances == fitted[2].trait_covariances
+    @test G.nobs(fitted[1]) == length(training) && G.dof(fitted[1]) == 4
+
+    options = (; family, ranks=(phy=[0],), criterion=:blocked_cv, site_groups=groups, folds)
+    selected = select_lv(Y, sources; options...)
+    @test selected.complete && selected.best.fit isa G.ZINB2RankSourcesFit
+    @test only(filter(f -> f.fold == 2, selected.best.folds)).log_score == base
+    @test selected.best.blocked_cv ≈ -sum(f -> f.log_score, selected.best.folds)
+    @test G.nobs(selected.best.fit) == length(Y) && G.dof(selected.best.fit) == 4
+end
+
+@testset "Structured ZINB2 declines a degenerate training fold" begin
+    site_groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    source = SourceCovariance([0.5^abs(i-j) for i in 1:4, j in 1:4];
+                              groups=site_groups, name=:phy, mode=:indep)
+    options = (; family=zi_nbinom2(), ranks=(phy=[0],), criterion=:blocked_cv, site_groups, folds, iterations=0)
+    for Y in ([0 0 0 0 1 2 3 1], [1 2 3 1 0 0 0 0])
+        result = select_lv(Y, [source]; options...)
+        row = only(result.attempts)
+        @test !result.complete && result.best === nothing && row.status === :incomplete
+        @test ismissing(row.blocked_cv)
+        @test ismissing(row.folds[1].log_score) && occursin("zero and positive counts", row.folds[1].message)
+    end
+    @test_throws r"more than one fold" select_lv([0 0 0 0 1 2 3 1], [source];
+        options..., folds=[1, 2, 1, 1, 2, 2, 2, 2])
 end

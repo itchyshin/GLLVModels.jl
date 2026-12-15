@@ -380,40 +380,48 @@ function _zinb2_rank_diagnostic(fit, sources)
     return _zip_rank_diagnostic(fit, sources; label="ZINB2")
 end
 
-function _zip_rank_cv_point(Y, sources, theta)
+function _zip_rank_nparams(family::_ZIRankFamily, sources, p)
+    count_parameters = family isa ZiNbinom2 ? 3p : 2p
+    return count_parameters + sum(s -> _source_nparams(s, p), sources)
+end
+
+function _zip_rank_cv_point(Y, sources, theta; family::_ZIRankFamily=ZiPoisson())
     p, n = size(Y)
-    length(theta) == 2p + sum(s -> _source_nparams(s, p), sources) ||
-        return _zip_rank_failure("ZIP predictive parameters do not match the covariance source configuration")
+    label = _zip_rank_name(family)
+    length(theta) == _zip_rank_nparams(family, sources, p) ||
+        return _zip_rank_failure("$label predictive parameters do not match the covariance source configuration")
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     _, lift = _rank_source_span(sources, projected, p)
     kernel_factors = _rank_kernel_factors(sources, lift, p)
     design = _trait_mean_design(p, n)
     y = vec(Float64.(Y))
-    return _zip_rank_point(theta, y, design, sources, p, loggamma.(y .+ 1); lift, kernel_factors)
+    return _zip_rank_point(theta, y, design, sources, p, loggamma.(y .+ 1); lift, kernel_factors, family)
 end
 
-function _structured_zip_cv_score(Y, training, sources, fit_candidate)
+function _structured_zip_cv_score(Y, training, sources, fit_candidate; family::_ZIRankFamily=ZiPoisson())
     p = size(Y, 1)
+    label = _zip_rank_name(family)
     training_data = Y[:, training]
     training_sources = _structured_training_sources(sources, training)
     fit = fit_candidate(training_data, training_sources)
-    fit.converged || error("ZIP training fit did not converge: gradient $(fit.gradient_norm)")
-    nobs(fit) == length(training_data) || error("ZIP training fit returned the wrong observation count")
-    dof(fit) == 2p + sum(s -> _source_nparams(s, p), training_sources) ||
-        error("ZIP training fit returned the wrong parameter count")
-    diagnostic = _zip_rank_diagnostic(fit, training_sources)
+    fit.converged || error("$label training fit did not converge: gradient $(fit.gradient_norm)")
+    nobs(fit) == length(training_data) || error("$label training fit returned the wrong observation count")
+    dof(fit) == _zip_rank_nparams(family, training_sources, p) ||
+        error("$label training fit returned the wrong parameter count")
+    diagnostic = family isa ZiNbinom2 ? _zinb2_rank_diagnostic(fit, training_sources) :
+        _zip_rank_diagnostic(fit, training_sources)
     diagnostic === nothing || error(diagnostic)
 
-    train = _zip_rank_cv_point(training_data, training_sources, fit.parameters)
-    train.message === nothing || error("ZIP training Laplace likelihood failed: $(train.message)")
+    train = _zip_rank_cv_point(training_data, training_sources, fit.parameters; family)
+    train.message === nothing || error("$label training Laplace likelihood failed: $(train.message)")
     train.minimum >= _ZIP_RANK_FIT_FLOOR ||
-        error("ZIP training precision is below the 0.11 fit threshold")
+        error("$label training precision is below the 0.11 fit threshold")
     isapprox(train.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
-        error("ZIP training fit and joint predictive model have different likelihoods")
-    joint = _zip_rank_cv_point(Y, sources, fit.parameters)
-    joint.message === nothing || error("joint ZIP Laplace likelihood failed: $(joint.message)")
+        error("$label training fit and joint predictive model have different likelihoods")
+    joint = _zip_rank_cv_point(Y, sources, fit.parameters; family)
+    joint.message === nothing || error("joint $label Laplace likelihood failed: $(joint.message)")
     score = joint.value - train.value
     isfinite(score) && score <= 0 ||
-        error("ZIP held log probability must be finite and nonpositive; got $score")
+        error("$label held log probability must be finite and nonpositive; got $score")
     return score
 end
