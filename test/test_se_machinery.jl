@@ -13,6 +13,7 @@ using Random
 using LinearAlgebra
 using GLLVModels
 using Distributions: Poisson
+import Distributions
 
 @testset "core070 E-cluster: SE machinery" begin
 
@@ -135,6 +136,50 @@ using Distributions: Poisson
             A = Λ̂' * Diagonal(W) * Λ̂ + I
             sd_direct = sqrt.(max.(diag(inv(Symmetric(A))), 0.0))
             @test isapprox(collect(sd[s, :]), sd_direct; atol = 1e-8, rtol = 1e-6)
+        end
+    end
+
+    # -----------------------------------------------------------------
+    # Q-F5P2-2 (15 Dec 2026): the five Laplace families take `rotate`
+    # (default true, as the Gaussian method and getLV).
+    # -----------------------------------------------------------------
+    @testset "latent_score_sd Laplace families: rotate keyword (default true), K = 2" begin
+        rng = MersenneTwister(31)
+        p, n, K = 8, 100, 2
+        Λt = 0.7 .* randn(rng, p, K); βt = 0.3 .* randn(rng, p)
+        η = βt .+ Λt * randn(rng, K, n)
+        Yp = [rand(rng, Poisson(exp(η[t, s]))) for t in 1:p, s in 1:n]
+        fp = fit_poisson_gllvm(Yp; K = K, iterations = 60)
+
+        # Poisson: against a direct per-site Hessian inversion, rotated by R = rotation(fit).
+        Rm = rotation(fp)
+        sd_def = latent_score_sd(fp, Yp)
+        sd_rot = latent_score_sd(fp, Yp; rotate = true)
+        sd_unr = latent_score_sd(fp, Yp; rotate = false)
+        @test sd_def == sd_rot
+        @test !isapprox(sd_rot, sd_unr; rtol = 1e-3)
+        for s in (1, 17, 60)
+            z = getLV(fp, Yp; rotate = false)[s, :]
+            W = exp.(fp.β .+ fp.Λ * z)
+            A = fp.Λ' * Diagonal(W) * fp.Λ + I
+            @test collect(sd_unr[s, :]) ≈ sqrt.(diag(inv(Symmetric(A)))) atol = 1e-8 rtol = 1e-6
+            @test collect(sd_rot[s, :]) ≈ sqrt.(diag(Rm' * inv(Symmetric(A)) * Rm)) atol = 1e-8 rtol = 1e-6
+        end
+
+        # The other four: default is rotate = true, the unrotated call is still available, and
+        # rotation leaves the total variance (trace) of each site unchanged.
+        Yb = Int.(rand(rng, p, n) .< 1 ./ (1 .+ exp.(-η)))
+        Yn = [rand(rng, Poisson(exp(η[t, s]) * rand(rng, Distributions.Gamma(4, 0.25)))) for t in 1:p, s in 1:n]
+        Yg = [rand(rng, Distributions.Gamma(3.0, exp(η[t, s]) / 3.0)) for t in 1:p, s in 1:n]
+        Ybe = [clamp(rand(rng, Distributions.Beta(5 / (1 + exp(-η[t, s])), 5 / (1 + exp(η[t, s])))), 1e-3, 1 - 1e-3) for t in 1:p, s in 1:n]
+        for (fit, Y) in ((fit_binomial_gllvm(Yb; K = K), Yb), (fit_nb_gllvm(Yn; K = K), Yn),
+                         (fit_gamma_gllvm(Yg; K = K), Yg), (fit_beta_gllvm(Ybe; K = K), Ybe))
+            d = latent_score_sd(fit, Y)
+            r = latent_score_sd(fit, Y; rotate = true)
+            u = latent_score_sd(fit, Y; rotate = false)
+            @test d == r
+            @test !isapprox(r, u; rtol = 1e-3)
+            @test vec(sum(abs2, r; dims = 2)) ≈ vec(sum(abs2, u; dims = 2)) rtol = 1e-8
         end
     end
 
