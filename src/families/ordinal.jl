@@ -821,6 +821,47 @@ function Base.show(io::IO, f::OrdinalPerTraitCovFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
+# Affine reparametrisation of a covariate design for the optimiser:
+# `Xs[t, i, j] = (X[t, i, j] - centre[t, j]) / scale[j]`, with `centre[t, j]` the mean of
+# column `j` over the observed cells of trait `t` and `scale[j]` the largest per-trait
+# standard deviation of that column. Each trait has its own intercept, so
+# `β + Xγ = β̃ + Xs γ̃` with `γ = γ̃ ./ scale` and `β = β̃ - centre * γ`: the model and
+# its maximum are unchanged, only the coordinates the optimiser works in. A column that
+# is constant within every trait (it is aliased with the intercepts) is left as it is.
+# Cells the mask marks unobserved are transformed like the others and never read.
+function _standardise_cov_design(X::AbstractArray{<:Real, 3}, obs::AbstractMatrix)
+    p, n, q = size(X)
+    Xs = Array{Float64}(X)
+    centre = zeros(p, q)
+    scale = ones(q)
+    for j in 1:q
+        m = zeros(p)
+        s2 = 0.0
+        for t in 1:p
+            cnt = 0; acc = 0.0
+            for i in 1:n
+                obs[t, i] || continue
+                cnt += 1; acc += X[t, i, j]
+            end
+            cnt == 0 && continue
+            m[t] = acc / cnt
+            v = 0.0
+            for i in 1:n
+                obs[t, i] && (v += abs2(X[t, i, j] - m[t]))
+            end
+            s2 = max(s2, v / cnt)
+        end
+        sj = sqrt(s2)
+        (isfinite(sj) && sj > 0 && all(isfinite, m)) || continue
+        centre[:, j] .= m
+        scale[j] = sj
+        for t in 1:p, i in 1:n
+            Xs[t, i, j] = (X[t, i, j] - m[t]) / sj
+        end
+    end
+    return Xs, centre, scale
+end
+
 """
     fit_ordinal_gllvm_pertrait_cov(Y; X, K, link=LogitLink(), mask=nothing,
                                    γ_fixed=nothing, …) -> OrdinalPerTraitCovFit
@@ -834,6 +875,10 @@ log-spacings; offset `O = Xγ` enters the per-trait Laplace marginal as
 [`fit_ordinal_gllvm`](@ref) as an explicit comparator — do not route public X
 through shared cutpoints. Only `LogitLink()` and `ProbitLink()` are supported;
 other links throw `ArgumentError` before response access.
+
+The optimiser works on a centred and scaled copy of `X` and the estimates are
+transformed back, so the fit does not depend on the units or origin of a covariate;
+`β` and `γ` are reported for `X` as supplied.
 """
 function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         X::AbstractArray{<:Real, 3}, K::Integer,
@@ -853,6 +898,10 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     _check_ordinal_trait_observed(obs, "fit_ordinal_gllvm_pertrait_cov")
     _check_ordinal_levels(Y, obs; caller = "fit_ordinal_gllvm_pertrait_cov")
     _check_finite_covariates(X, "fit_ordinal_gllvm_pertrait_cov"; obs = obs)
+    # With γ on the raw scale of a covariate recorded in large units (mean 1500, sd 300)
+    # the L-BFGS search stopped unconverged 1.8 to 3.9 log-likelihood units below the
+    # maximum; see `_standardise_cov_design`.
+    X_std, x_centre, x_scale = _standardise_cov_design(X_fit, obs)
     C = zeros(Int, p)
     @inbounds for t in 1:p, i in 1:n
         obs[t, i] && (C[t] = max(C[t], Int(Y[t, i])))
@@ -884,7 +933,7 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         γ = @view θ[(p + 1):(p + q)]
         Λ = unpack_lambda(@view(θ[(p + q + 1):(p + q + rr)]), p, K)
         τ = _unpack_cutpoints_pertrait(@view(θ[(p + q + rr + 1):(p + q + rr + ncut)]), C)
-        O = _build_offset(X_fit, γ)
+        O = _build_offset(X_std, γ)
         v = try
             -ordinal_marginal_loglik_laplace_pertrait(Y, Λ, β, τ, C;
                 link = link, mask = mask, offset = O,
@@ -899,8 +948,9 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = collect(@view θ̂[1:p])
-    γ̂_free = @view θ̂[(p + 1):(p + q)]
+    # Back to the scale of `X` as supplied.
+    γ̂_free = θ̂[(p + 1):(p + q)] ./ x_scale
+    β̂ = θ̂[1:p] .- x_centre * γ̂_free
     γ̂ = collect(Float64, _expand_fixed_zero(γ̂_free, γ_fixed_mask))
     Λ̂ = unpack_lambda(@view(θ̂[(p + q + 1):(p + q + rr)]), p, K)
     τ̂ = _unpack_cutpoints_pertrait(@view(θ̂[(p + q + rr + 1):(p + q + rr + ncut)]), C)
