@@ -1,4 +1,5 @@
 include("structured_ordinal_rank.jl")
+include("structured_zip_rank.jl")
 
 # Structured rank search for explicitly specified covariance sources.
 function _structured_rank_grid(sources, ranks, ntraits)
@@ -473,6 +474,12 @@ each training trait needs both successes and failures. The held-group score
 subtracts the training Laplace log likelihood from the joint Laplace log
 likelihood at the training fit, using the supplied trial counts in both.
 
+For complete zero-inflated Poisson data, use `family=zi_poisson()` with
+AIC or BIC. Each trait has a count intercept, a structural-zero logit, and
+both zero and positive observed counts. Covariance sources apply to the
+count predictor. The fit records `zi` and `logit_zi` by trait. Blocked CV
+is unavailable for this family.
+
 For complete mixed Gaussian and Poisson responses, give `family` as a vector
 of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
 use one fitted residual SD (`gaussian_sd`), and the Poisson traits use the log
@@ -510,8 +517,12 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
     ordinal = family isa Union{Ordinal,OrdinalLogit}
     binomial = family isa Binomial
-    !(ordinal || binomial) && link !== nothing &&
-        throw(ArgumentError("link is available for structured ordinal or binomial rank selection"))
+    zip_family = family isa ZiPoisson
+    !(ordinal || binomial || zip_family) && link !== nothing &&
+        throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated Poisson rank selection"))
+    zip_family && link !== nothing && _zi_check_link(family, link)
+    zip_family && criterion === :blocked_cv &&
+        throw(ArgumentError("structured zero-inflated Poisson blocked CV is unavailable; use :aic, :bic or :bic_sites"))
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
         throw(ArgumentError("structured binomial rank selection supports LogitLink, ProbitLink or CLogLogLink"))
     binomial_link = binomial && link isa _NoncanonicalBinomialRankLink ? link : nothing
@@ -586,6 +597,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
+        zip_family && throw(ArgumentError("structured zero-inflated Poisson rank selection requires complete responses"))
         binomial_link === nothing ||
             throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
         if (gamma || nb1 || beta || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
@@ -611,6 +623,18 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(isfinite, Y) ||
         throw(ArgumentError("structured rank selection requires finite observed responses"))
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
+    if zip_family
+        X === nothing && coefficient_names === nothing ||
+            throw(ArgumentError("structured zero-inflated Poisson rank selection uses count and structural-zero intercepts per trait"))
+        N === nothing && sigma_eps_fixed === nothing ||
+            throw(ArgumentError("structured zero-inflated Poisson responses use no trial counts or Gaussian residual scale"))
+        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        _zip_rank_validate(Y)
+        fit_zip(candidate) = _fit_zip_rank_sources(Y, candidate; g_tol, iterations, optimizer)
+        return _select_structured_ranks(fit_zip, sources, ranks;
+                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol,
+                                       check_fit=_zip_rank_diagnostic)
+    end
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&
             throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Beta, binomial, beta-binomial, Student-t or mixed Gaussian and Poisson responses"))
@@ -730,7 +754,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored, truncated or zero-inflated Poisson, binomial, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
