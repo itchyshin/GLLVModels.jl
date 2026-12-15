@@ -93,10 +93,9 @@
 # Confidence intervals (Wald / profile / bootstrap) route
 # through `options["ci_method"]` for scalar-CI one-part families (Gaussian,
 # Poisson, Binomial) and grouped-dispersion NB2/NB1/Beta/Gamma rows. NB2, NB1,
-# and Beta default to per-trait grouped
-# dispersion for R-twin parity. Gamma uses the same grouped engine with one
-# shared group, matching current native gllvmTMB's scalar-CV Gamma oracle until
-# a native per-trait Gamma expansion lands. Ordinal/ordinal_probit default to
+# Beta, and Gamma default to per-trait grouped
+# dispersion for R-twin parity (the Gamma predictor-informed X_lv route still
+# fits one shared shape). Ordinal/ordinal_probit default to
 # per-trait cutpoints (no-X and complete-response fixed-effect-X); these
 # cutpoint routes currently reject CI routing loudly until matching CI engines
 # land. Mixed-family and REML paths skip-with-note since their fits have no
@@ -893,7 +892,7 @@ function bridge_capabilities()
                 f == "nb1" ?
                     "one-part reduced-rank bridge family; default no-X route uses per-trait grouped dispersion; no-X and masked no-X Wald/profile/bootstrap CI payloads are routed; fixed-effect-X remains a follow-up" :
                 f == "gamma" ?
-                    "one-part reduced-rank bridge family; default no-X route uses shared Gamma grouped dispersion to match current native scalar-CV Gamma; no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed; predictor-informed latent-score X_lv via the shared-shape fitter is wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs remain follow-ups; per-trait Gamma is a native-expansion follow-up" :
+                    "one-part reduced-rank bridge family; default no-X route uses per-trait Gamma grouped dispersion (one shape per trait, as gllvmTMB); no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed; predictor-informed latent-score X_lv via the shared-shape fitter is wired for complete-response point fits; X_lv Wald B_lv CI payloads are routed; profile/bootstrap X_lv CIs remain follow-ups; the X_lv route keeps one shared Gamma shape" :
                 f == "betabinomial" ?
                     "one-part reduced-rank bridge family; default no-X and complete-response fixed-effect-X routes use per-trait Beta-binomial precision (disp.group) with binomial-style cbind(success, failure) trial counts N; missing-response masks are wired for the no-X route; no-X, masked no-X, and complete-response fixed-effect-X Wald/profile/bootstrap CI payloads are routed (finite-difference Hessian; no analytic OH); residuals/simulate are not wired (no scalar-mean postfit extractor yet); route support is narrower than full R-user parity" :
                 f in _BRIDGE_PERTRAIT_ORDINAL_FAMILIES ?
@@ -1487,8 +1486,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 "bridge_fit: X_lv must be n×q_lv ($(n)×q_lv); got $(size(Xlv))"))
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
-            # X_lv route uses the shared-shape Gamma fitter (consistent with the
-            # no-X shared-shape bridge route) — a narrow point-estimate slice.
+            # X_lv route uses the shared-shape Gamma fitter (a narrow
+            # point-estimate slice; the no-X route is per-trait).
             fit = fit_gamma_gllvm(Yf; K = K, X_lv = Xlv)
             ci_extra = ci_method == "wald" ?
                 _bridge_lv_ci_fields(confint_lv_effects(fit, Yf, Xlv; level = ci_level),
@@ -1517,11 +1516,9 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                                 scores_mean = scores_mean,
                                 scores_innovation = scores_innovation), ci_extra)
         end
-        # Native gllvmTMB ordinary Gamma currently has one scalar sigma_eps/CV for
-        # all Gamma traits. Use a single grouped-Gamma shape here for R-oracle
-        # parity; the per-trait grouped Gamma engine remains available for a later
-        # native per-trait Gamma expansion.
-        fit = fit_gamma_gllvm_grouped(Yf; K = K, group = fill(1, p), mask = M)
+        # One Gamma shape per trait, as gllvmTMB (ordinary Gamma, fid 4, has a
+        # per-trait log_phi_gamma) and as the Gamma + X, NB2 and Beta routes do.
+        fit = fit_gamma_gllvm_grouped(Yf; K = K, group = collect(1:p), mask = M)
         disp = _bridge_dispersion_payload(fit.α, fit.group, "alpha",
             "Var = mu^2 / alpha",
             "gllvmTMB sigma = 1 / sqrt(alpha)")
