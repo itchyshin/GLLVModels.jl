@@ -111,10 +111,10 @@ jobs:
           # Threads.nthreads() >= 2 and >= 4, and otherwise logs an @info and skips
           # them. Giving every shard 4 threads (ubuntu runners have 4 cores) keeps
           # that coverage independent of the file count. The shard-less full_matrix
-          # combos keep the Julia default (empty value = unset, same convention as
-          # GLLVM_TEST_SHARD above). test/runtests.jl fails the job
-          # (GLLVM_TEST_REQUIRE_THREADS) if the threaded file ever runs with fewer.
-          JULIA_NUM_THREADS: ${{ matrix.shard && '4' || '' }}
+          # combos use one thread. Pkg.test rejects an explicitly empty
+          # JULIA_NUM_THREADS when it starts its test worker. The test driver
+          # enforces four threads for the sharded jobs.
+          JULIA_NUM_THREADS: ${{ matrix.shard && '4' || '1' }}
           GLLVM_TEST_REQUIRE_THREADS: ${{ matrix.shard && '4' || '' }}
         with:
           # Coverage is off on routine (push/PR) runs — instrumentation cost
