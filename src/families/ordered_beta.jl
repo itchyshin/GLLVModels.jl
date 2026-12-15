@@ -385,6 +385,12 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     _check_response_support(:unit_closed, Y, _resolve_obs_mask(mask, Y); caller = "fit_ordered_beta_gllvm")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
+    # Starting values are packed by position: check them before they are (see
+    # `_bb_check_init_shapes` / `_bb_log_phi_init` in families/beta_binomial.jl).
+    _bb_check_init_shapes(β_init, Λ_init, p, K, "fit_ordered_beta_gllvm")
+    (isfinite(c0_init) && isfinite(c1_init)) || throw(ArgumentError(
+        "fit_ordered_beta_gllvm: c0_init and c1_init must be finite; got c0_init = " *
+        "$c0_init, c1_init = $c1_init."))
 
     # NA handling: derive the observation mask (explicit `mask`, else from `missing`)
     # and a sanitized response matrix with an in-(0,1) placeholder in masked cells.
@@ -408,7 +414,7 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
-    logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
+    logφ0 = _bb_log_phi_init(φ_init, "fit_ordered_beta_gllvm")
     c0_0  = float(c0_init)
     Δ0    = log(max(float(c1_init) - c0_0, 1e-3))      # c1 = c0 + exp(Δ)
 
