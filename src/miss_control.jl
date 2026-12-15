@@ -179,6 +179,23 @@ function _standardize_impute(impute)
         "impute must be an impute_model() value or a formula such as @formula(x ~ z)."))
 end
 
+# Value checks on a predictor `x` for the missing-predictor fitters. `label(s)` names entry s in a
+# message. A predictor with a single observed value has no spread to start σ_x from (the start was
+# the std of one number, NaN, and the fit returned logLik = -Inf with no message), and an Inf entry
+# is neither observed nor missing (missing and NaN mark a missing value).
+function _check_mi_x_values(caller::AbstractString, x, label::Function)
+    isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
+    for s in findall(isobs)
+        isfinite(x[s]) || throw(ArgumentError(
+            "$caller: $(label(s)) = $(x[s]) is not finite; mark a missing predictor value as " *
+            "`missing` or NaN."))
+    end
+    count(isobs) == 1 && throw(ArgumentError(
+        "$caller: the predictor has a single observed value ($(label(findfirst(isobs)))); " *
+        "at least two are needed to start its standard deviation."))
+    return nothing
+end
+
 # _check_mi_front_end(ctrl, imp, x, Z)
 #
 # Apply a miss_control / impute_model pair before fit_gaussian_mi_fiml. Both

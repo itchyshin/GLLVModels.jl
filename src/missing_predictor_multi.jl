@@ -363,6 +363,9 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
     isobs = [!(ismissing(X[s, j]) || (X[s, j] isa Real && isnan(X[s, j])))
              for s in 1:n, j in 1:q]
     any(isobs) || throw(ArgumentError("X has no observed values."))
+    for j in 1:q
+        _check_mi_x_values("fit_gllvm_mi_multi", view(X, :, j), s -> "X[$s, $j]")
+    end
     μ0 = Vector{Float64}(undef, q)
     for j in 1:q
         col = Float64[Float64(X[s, j]) for s in 1:n if isobs[s, j]]
