@@ -537,6 +537,42 @@ fold. Inspect `attempts[i].folds` for individual scores and messages.
 If a required fold fails, the comparison withholds a winner. See
 [`select_lv`](@ref) for admission rules and scoring methods.
 
+### Poisson counts with missing responses
+
+For one observation column per unit, pass a Boolean `mask` or put
+`missing` in the response matrix. Observed counts, including zeros,
+contribute to the likelihood. Keep the same unit folds across ranks.
+Each fold needs a positive training count for every trait and at least
+one observed held count.
+
+```@example structured_rank
+poisson_y = permutedims(Float64.(read_traits("structured-rank-poisson.csv")))
+poisson_units = collect(axes(poisson_y, 2))
+poisson_mask = trues(size(poisson_y))
+for (trait, unit) in enumerate((3, 13, 24, 35, 38))
+    poisson_mask[trait, unit] = false
+end
+poisson_kernel = [0.65^abs(i - j) for i in poisson_units, j in poisson_units] + 1e-8I
+poisson_sources = [
+    SourceCovariance(poisson_kernel; groups=poisson_units, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, length(poisson_units), length(poisson_units));
+                     groups=poisson_units, name=:tip, mode=:indep),
+]
+poisson_cv = select_lv(poisson_y, poisson_sources; ranks=(phy=0:1, tip=0:1),
+                       family=GLLVModels.Poisson(), criterion=:blocked_cv,
+                       mask=poisson_mask, site_groups=poisson_units,
+                       folds=repeat(1:4; inner=10))
+[(attempt.ranks, attempt.status, attempt.blocked_cv) for attempt in poisson_cv.attempts]
+```
+
+```@example structured_rank
+poisson_cv.attempts[1].folds
+```
+
+The fold table records observed training and held counts alongside
+the log scores and messages. For observed-cell BIC, use
+`criterion=:bic` and omit `folds`.
+
 For complete NB1 log-link counts, pass `family=GLLVModels.NB1()`,
 `criterion=:blocked_cv`, `folds` and `site_groups`. Keep a group's
 measurements in the same fold. Each training set needs at least two
