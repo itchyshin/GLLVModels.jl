@@ -38,7 +38,7 @@ function _quadratic_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         for k in eachindex(z)
             η += Λ[t, k] * z[k] + D[t, k] * z[k]^2
         end
-        μ = _clamp_mu(family, linkinv(link, _clamp_eta(η)))
+        μ = _clamp_mu(family, linkinv(link, _clamp_eta(link, η)))
         q += _glm_logpdf(family, μ, n[t], y[t])
     end
     return q
@@ -71,7 +71,7 @@ function _quadratic_mode_conv(family, y::AbstractVector, n::AbstractVector,
     z = zeros(K)
     canonical = _glm_weight_matches_observed(family, link)
     for _ in 1:maxiter
-        η  = _clamp_eta.(β .+ Λ * z .+ D * (z .^ 2))
+        η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
         μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(Ref(family), μ, n, me, y)
@@ -143,7 +143,7 @@ function quadratic_loglik_site(family, y::AbstractVector, n::AbstractVector,
     # No certified mode ⇒ no Laplace value: −Inf, so the fitter's failure sentinel fires
     # (the rule of the linear kernels, `_laplace_site_off` and `_mixed_loglik_site`).
     ok || return -Inf
-    η  = _clamp_eta.(β .+ Λ * z .+ D * (z .^ 2))
+    η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # This kernel builds its own J'WJ + I and logdet, so the generic core's
