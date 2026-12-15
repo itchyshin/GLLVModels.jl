@@ -288,6 +288,7 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
 
     θ̂ = fit.pars.θ_packed
     n_par = length(θ̂)
+    _check_unpenalised_gaussian(fit, "The observed-information covariance (confint, vcov)")
 
     terms, kinds = _confint_all_term_names(fit)
     length(terms) == n_par || error(
@@ -418,6 +419,9 @@ accepted and ignored, as in the non-Gaussian `confint`. `mask`, `offset`, `N`,
 accepted on a fit without a record only at their "not used" value. A fit made
 with `lambda_constraint` pins takes `:wald` only, because the profile and
 bootstrap refits would drop the pins.
+A fit made with a finite `loading_ridge` (recorded in `fit.pars.loading_ridge`) is a
+penalised estimate, and every method, `profile_ci`, `tmbprofile_wrapper`, `bootstrap_ci`,
+their derived-quantity forms and `vcov` throw an `ArgumentError` for it.
 
 # Derived quantities
 
@@ -562,11 +566,27 @@ function _confint_check_unpinned(fit::GllvmFit, method::Symbol, label::AbstractS
         "(profile and bootstrap refits would drop the pins and fit a different model)"))
 end
 
+# A fit made with a finite `loading_ridge` is a penalised (MAP) estimate; the fit records the
+# ridge in `pars.loading_ridge` (absent or `Inf` means no ridge). The intervals here use the
+# unpenalised likelihood, which is not maximised at that estimate, and a bootstrap or profile
+# refit drops the ridge, so they would describe a different estimator. Refuse, as
+# `_binomial_ridge_ci_guard` does for `BinomialFit`.
+function _check_unpenalised_gaussian(fit::GllvmFit, fname::AbstractString)
+    ridge = get(fit.pars, :loading_ridge, Inf)
+    (isfinite(ridge) && ridge > 0) || return nothing
+    throw(ArgumentError(
+        "$fname is not available for a fit with a finite loading_ridge " *
+        "(loading_ridge = $ridge): intervals of a penalised fit are not available, " *
+        "because this fit is a penalised estimate. The point estimates stand; for intervals, " *
+        "refit with loading_ridge = Inf and check that the fit is not a runaway."))
+end
+
 # The same refusal for the direct entry points (`profile_ci`, `tmbprofile_wrapper`,
 # `bootstrap_ci`, `bootstrap_ci_derived`, `profile_ci_derived`), which are public and
 # would otherwise refit a pinned fit without its pins (refs #794).
 function _check_unpinned_refit(fit::GllvmFit, fname::AbstractString)
     _check_optimizer_refit(fit, fname)
+    _check_unpenalised_gaussian(fit, fname)
     isempty(_lambda_constraint_pinned_theta_indices(fit)) && return nothing
     throw(ArgumentError(
         "$fname is not available for a fit with lambda_constraint pins: its refits " *
@@ -581,6 +601,7 @@ function _confint_gaussian(fit::GllvmFit, y, level::Real, parm, X, Σ_phy,
         "confint: method must be a Symbol, one of $(_confint_list(_CONFINT_METHODS)); " *
         "got $(repr(method))"))
     kw = (; kwargs...)
+    _check_unpenalised_gaussian(fit, "confint")
     _has_gaussian_record(fit) || _require_complete_y("confint", y)
     targets = _confint_derived_targets(fit, parm)
     targets === nothing || return _confint_derived(fit, targets, y, level, X, Σ_phy,
