@@ -338,3 +338,20 @@ function _fit_verdict(nll::Real, converged::Bool, iterations::Integer)
     _nll_failed(nll) && return (-Inf, false, Int(iterations))
     return (-Float64(nll), converged, Int(iterations))
 end
+
+# An all-zero `Λ_init` (K >= 1) is a stationary point of every latent-variable objective:
+# each site's mode stays at 0, so the gradient with respect to the loadings is exactly 0 and
+# the optimiser stops at once with `Optim.converged = true` (Poisson, Binomial and GP-1
+# measured: loglik -633.40 against -592.07 from the default start, and so on). The numbers
+# are kept; the fit is reported as not converged, with one warning that names `Λ_init`.
+# Only fires when the caller supplied the zero start AND every fitted loading is exactly 0,
+# so a default start, or a zero start the optimiser moved off, is untouched.
+function _zero_lambda_init_verdict(conv::Bool, Λ_init, Λ̂::AbstractMatrix; caller::AbstractString)
+    (Λ_init === nothing || isempty(Λ̂)) && return conv
+    (all(iszero, Λ_init) && all(iszero, Λ̂)) || return conv
+    @warn string(caller, ": the supplied Λ_init is all zeros and the fit ended with every loading ",
+        "exactly zero. Zero loadings are a stationary point (the gradient with respect to the ",
+        "loadings is zero there), so the optimiser stopped at its start. Returning converged = ",
+        "false; pass a non-zero Λ_init (for example 0.01 in every entry) or leave Λ_init unset.")
+    return false
+end
