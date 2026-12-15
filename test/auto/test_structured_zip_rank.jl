@@ -129,7 +129,7 @@ end
     @test !only(row.fit.optimizer_diagnostics).accepted
     @test_throws r"blocked CV requires site_groups" select_lv(Y, sources; family=opts.family, ranks, criterion=:blocked_cv)
     @test_throws r"blocked CV requires site_groups" fit_gllvm(Y, sources; family=opts.family, ranks, criterion=:blocked_cv)
-    @test_throws r"complete responses" select_lv(Y, sources; opts..., mask=Y .> 0)
+    @test_throws r"zero and positive counts" select_lv(Y, sources; opts..., mask=Y .> 0)
     @test_throws r"zero and positive counts" select_lv(Y .+ 1, sources; opts...)
     @test_throws r"zero and positive counts" select_lv(zeros(Int, size(Y)), sources; opts...)
     @test_throws ArgumentError select_lv(Y .+ 0.15, sources; opts...)
@@ -245,4 +245,117 @@ end
     end
     @test_throws r"more than one fold" select_lv(no_training_zero, [source];
         options..., folds=[1, 2, 1, 1, 2, 2, 2, 2])
+end
+
+@testset "Masked ZIP likelihood and gradients gather cells in both source spans" begin
+    G = GLLVModels
+    Y = [0 2 -9 5 0 2; 4 0 2 0 -9 0]
+    mask = Y .>= 0
+    observed = G._zip_rank_observed(Y, mask)
+    p, n = size(Y)
+    design = G._trait_mean_design(p, n)[observed.cells, :]
+    normalizers = G._zi_rank_normalizers(observed.y, nothing)
+    theta = [log(2.1), log(2.5), 0.18, -0.23, log(0.31), log(0.27), -0.23, 0.41]
+    for groups in (1:n, repeat(1:3; inner=2))
+        q = length(unique(groups))
+        K = [0.45^abs(i-j) for i in 1:q, j in 1:q]
+        sources = [SourceCovariance(K; groups, name=:phy, rank=1, unique=true)]
+        raw = [s.projection * s.covariance * s.projection' for s in sources]
+        projected, lift = G._rank_source_span(sources, raw, p)
+        kernel_factors = G._rank_kernel_factors(sources, lift, p)
+        @test (lift === nothing) == (q == n)
+        lift === nothing || (lift = lift[observed.cells, :])
+        trait_covariance = only(G._source_trait_covariances(sources, p, theta[3:6]))
+        V = kron(only(raw), trait_covariance)[observed.cells, observed.cells]
+        factor = eigen(Symmetric(V))
+        active = factor.values .> 0
+        loading = factor.vectors[:, active] .* sqrt.(factor.values[active])'
+        expected = G._zip_rank_loading_value(observed.y, loading, theta[observed.traits],
+                                             theta[6 .+ observed.traits])
+        @test expected.message === nothing
+        point = G._zip_rank_cv_point(Y, sources, theta; mask)
+        @test point.message === nothing
+        @test point.value ≈ expected.value atol=1e-9 rtol=0
+        fg(v, grad=nothing) = G._zip_rank_fg!(true, grad, v, observed.y, design, projected, sources, p;
+                                               lift, kernel_factors, logfactorials=normalizers, observed)
+        gradient = similar(theta)
+        @test fg(theta, gradient) ≈ -point.value atol=1e-9 rtol=0
+        for j in eachindex(theta)
+            step = zeros(length(theta))
+            step[j] = 1e-5
+            numeric = (fg(theta + step) - fg(theta - step)) / 2e-5
+            @test gradient[j] ≈ numeric atol=1e-6 rtol=1e-6
+        end
+    end
+end
+
+@testset "Masked ZIP public rank criteria and blocked prediction" begin
+    G = GLLVModels
+    group_counts = [0 0 2 4 2 3; 0 1 4 5 7 6; 0 0 1 2 2 3; 0 3 4 6 4 6;
+                    0 1 2 3 3 4; 0 0 3 5 5 5; 0 2 3 4 4 4; 0 1 2 2 3 4]
+    Y = reshape(Float64.(vec(permutedims(group_counts))), 1, :)
+    groups = repeat(1:8; inner=6)
+    folds = repeat(1:4; inner=12)
+    mask = trues(size(Y))
+    mask[:, 7:12] .= false
+    mask[:, [4, 17, 27, 42]] .= false
+    Y[.!mask] .= NaN
+    missing_y = Matrix{Union{Missing,Float64}}(Y)
+    missing_y[.!mask] .= missing
+    sources = [SourceCovariance([0.62^abs(i-j) for i in 1:8, j in 1:8]; groups, name=:phy, mode=:indep)]
+    options = (; family=zi_poisson(), ranks=(phy=[0],), site_groups=groups)
+    explicit = select_lv(Y, sources; options..., criterion=:bic_sites, mask)
+    inferred = select_lv(missing_y, sources; options..., criterion=:bic)
+    @test explicit.complete && inferred.complete
+    @test explicit.observation_mask == inferred.observation_mask == mask
+    ic = explicit.best
+    @test ic.fit.parameters == inferred.best.fit.parameters
+    @test ic.nobs == count(mask) && ic.npar == 3
+    @test ic.aic ≈ -2ic.loglik + 2ic.npar
+    @test ic.bic ≈ -2ic.loglik + log(count(mask)) * ic.npar
+    @test ic.bic_sites ≈ -2ic.loglik + log(7) * ic.npar
+
+    cv_options = (; options..., criterion=:blocked_cv, folds)
+    cv = select_lv(Y, sources; cv_options..., mask)
+    @test cv.complete && cv.best.fit.converged
+    @test cv.best.folds[1].n_train == count(mask[:, folds .!= 1])
+    @test cv.best.folds[1].n_held == count(mask[:, folds .== 1])
+    @test cv.best.folds[1].groups_train == 6 && cv.best.folds[1].groups_held == 1
+    @test cv.best.blocked_cv ≈ -sum(row -> row.log_score, cv.best.folds)
+    shortcut = with_logger(NullLogger()) do
+        fit_gllvm(missing_y, sources; cv_options...)
+    end
+    @test shortcut.parameters == cv.best.fit.parameters
+
+    training = findall(!=(2), folds)
+    changed = copy(Y)
+    changed[findfirst(==(2), folds)] = 4
+    function train(data, candidates, trials, measured)
+        @test trials === nothing
+        @test isequal(data, Y[:, training])
+        @test measured == mask[:, training]
+        @test only(candidates).projection == only(sources).projection[training, :]
+        return G._fit_zip_rank_sources(data, candidates; g_tol=1e-6, iterations=500,
+                                      optimizer=nothing, mask=measured)
+    end
+    base = G._structured_zip_cv_point(Y, training, sources, train; mask)
+    perturbed = G._structured_zip_cv_point(changed, training, sources, train; mask)
+    @test base.fit.parameters == perturbed.fit.parameters
+    @test base.train.value == perturbed.train.value
+    @test base.held_score == cv.best.folds[2].log_score
+    @test perturbed.held_score < 0 && abs(base.held_score - perturbed.held_score) > 1e-6
+
+    no_hold = copy(mask)
+    no_hold[:, folds .== 1] .= false
+    failed = select_lv(Y, sources; cv_options..., mask=no_hold, iterations=0)
+    first_fold = first(only(failed.attempts).folds)
+    @test !failed.complete && failed.best === nothing
+    @test first_fold.n_held == first_fold.groups_held == 0 && ismissing(first_fold.log_score)
+    @test occursin("no observed held responses", first_fold.message)
+    @test_throws r"more than one fold" select_lv(Y, sources; cv_options..., mask,
+        folds=[2; folds[2:end]])
+    @test_throws r"complete responses" select_lv(Y, sources; options..., criterion=:bic,
+        family=zi_nbinom2(), mask)
+    @test_throws r"marks.*missing|missing.*observed" select_lv(missing_y, sources; options...,
+        criterion=:bic, mask=trues(size(Y)))
 end

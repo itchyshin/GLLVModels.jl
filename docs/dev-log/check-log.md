@@ -22744,3 +22744,15 @@ assertions passed. The measured zero-truncated Poisson grid
 qualifies all four information-criterion pairs on 392 cells
 and scores all 16 whole-group folds. Group BIC and blocked
 CV choose (0,2). The local NB2 fixture checks are in progress.
+
+## 2026-12-15 Measured ZIP structured ranks
+
+The selector uses measured zero and positive counts for the ZIP
+likelihood, cell and site BIC, and held-group scoring. Julia 1.13.4
+passed 388 focused ZIP assertions, covering the two covariance
+factor layouts, the signed precision gates, mask and missing
+equivalence, measured fold counts, and the fitting shortcut.
+Complete ZINB2 and grouped zero-inflated binomial checks passed
+802 assertions. The reader source check covered 24 files. The
+fitted R and Julia comparison remains open.
+[After-task record](after-task/2026-12-15-masked-zip-rank.md).

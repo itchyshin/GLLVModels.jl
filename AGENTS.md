@@ -93,6 +93,7 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Measured ZIP structured ranks (2026-12-15, local candidate).** The intercept-only selector supports measured counts for information criteria and whole-group CV. Julia passed 388 ZIP assertions and 802 complete ZINB2 and zero-inflated binomial assertions. The fitted R and Julia comparison remains open. After-task: `docs/dev-log/after-task/2026-12-15-masked-zip-rank.md`.
 - **Documenter miss_control missing docs (2026-12-13).** On `cursor/parity-1205-miss-miss-control-f838`, `makedocs` stopped on `:missing_docs` for `MissControl`, `ImputeModel`, `_check_mi_front_end`, and `_standardize_impute`. The types are in `docs/src/api.md`; the two internal helpers are comments. Local `docs/make.jl` exited 0. Reader-surface landing contract and rendered `docs/build/1` both passed with 0 findings. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-control.md`.
 - **PR #1665 Documenter repair (2026-12-13).** The four unexported known-V
   docstrings (`_fit_gaussian_known_v`, `_fit_poisson_known_v`,

@@ -543,14 +543,18 @@ each training trait needs both successes and failures. The held-group score
 subtracts the training Laplace log likelihood from the joint Laplace log
 likelihood at the training fit, using the supplied trial counts in both.
 
-For complete zero-inflated Poisson data, use `family=zi_poisson()` with
-AIC or BIC. Each trait has a count intercept, a structural-zero logit, and
-both zero and positive observed counts. Covariance sources apply to the
-count predictor. The fit records `zi` and `logit_zi` by trait.
-For `:blocked_cv`, supply `site_groups` and whole-group folds. Each training
-trait needs zero and positive counts. The held-group score subtracts the
-training Laplace log likelihood from the joint Laplace log likelihood at the
-training fit, using the same count and structural-zero intercepts in both.
+Use `family=zi_poisson()` with `:aic`, `:bic`, `:bic_sites` or
+`:blocked_cv`. Each trait has a count intercept and a structural-zero
+logit. Covariance sources apply to the count predictor. The fit records
+`zi` and `logit_zi` by trait.
+Mark unmeasured counts with a Boolean `mask` or `missing`. Measured
+zeros contribute to the mixture. Cell BIC counts measured responses and
+site BIC counts groups with measurements.
+For `:blocked_cv`, supply `site_groups` and whole-group folds. Training
+requires at least two measured groups and a measured zero and positive
+count in every trait. Each held fold needs at least one measured count.
+The held score is the difference between the joint and training Laplace
+log likelihoods on measured cells, both evaluated at the training fit.
 Use `family=zi_nbinom2()` for the same criteria with complete zero-inflated
 NB2 counts. This adds one NB2 size per trait, recorded in `sizes`, and
 requires sizes strictly between 1e-6 and 10000. Each fold also uses the
@@ -739,7 +743,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         return _select_structured_ranks(fit_ordinal, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
-    if masked
+    if masked && !(family isa ZiPoisson)
         if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed ||
            (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
@@ -777,9 +781,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                           ntraits=p, cells=count(resolved_mask), sites, criterion, tie_atol)
         return merge(result, (; observation_mask=copy(resolved_mask)))
     end
-    all(isfinite, Y) ||
-        throw(ArgumentError("structured rank selection requires finite observed responses"))
-    Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
+    if !masked
+        all(isfinite, Y) ||
+            throw(ArgumentError("structured rank selection requires finite observed responses"))
+        Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
+    end
     if zero_inflated
         X === nothing && coefficient_names === nothing ||
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection uses count and structural-zero intercepts per trait"))
@@ -789,24 +795,37 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         elseif N !== nothing || sigma_eps_fixed !== nothing
             throw(ArgumentError("structured $(_zip_rank_description(family)) responses use no trial counts or Gaussian residual scale"))
         end
-        trials = _zip_rank_validate(Y; family, trials=N)
-        fit_zip(data, candidate, fit_trials=nothing) =
-            _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family, trials=fit_trials)
-        refit_zip(candidate) = fit_zip(Y, candidate, trials)
+        zip_mask = masked ? resolved_mask : nothing
+        measured = masked ? _zip_rank_observed(Y, zip_mask) : nothing
+        trials = masked ? nothing : _zip_rank_validate(Y; family, trials=N)
+        fit_zip(data, candidate, fit_trials=nothing, fit_mask=nothing) =
+            _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family,
+                                  trials=fit_trials, mask=fit_mask)
+        refit_zip(candidate) = fit_zip(Y, candidate, trials, zip_mask)
         diagnostic = zib ? _zib_rank_diagnostic :
             family isa ZiNbinom2 ? _zinb2_rank_diagnostic : _zip_rank_diagnostic
-        if criterion === :blocked_cv
-            function evaluate_zip(candidate, training)
-                length(unique(site_groups[training])) >= 2 ||
-                    error("each $(_zip_rank_name(family)) training fold requires at least two groups")
-                return _structured_zip_cv_score(Y, training, candidate, fit_zip; family, trials)
+        result = if criterion === :blocked_cv
+            function counts_zip(training)
+                train = in.(measured.units, Ref(BitSet(training)))
+                return (; n_train=count(train), n_held=count(!, train),
+                    groups_train=length(unique(site_groups[measured.units[train]])),
+                    groups_held=length(unique(site_groups[measured.units[.!train]])))
             end
-            return _structured_blocked_grid(evaluate_zip, refit_zip, sources, ranks, folds, p, n, tie_atol;
-                                            groups=site_groups, check_refit=diagnostic)
+            function evaluate_zip(candidate, training)
+                groups_train = masked ? counts_zip(training).groups_train : length(unique(site_groups[training]))
+                groups_train >= 2 ||
+                    error("each $(_zip_rank_name(family)) training fold requires at least two observed groups")
+                return _structured_zip_cv_score(Y, training, candidate, fit_zip; family, trials, mask=zip_mask)
+            end
+            _structured_blocked_grid(evaluate_zip, refit_zip, sources, ranks, folds, p, n, tie_atol;
+                groups=site_groups, check_refit=diagnostic, fold_counts=masked ? counts_zip : Returns((;)))
+        else
+            folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+            cells = masked ? length(measured.cells) : length(Y)
+            _select_structured_ranks(refit_zip, sources, ranks;
+                                     ntraits=p, cells, sites, criterion, tie_atol, check_fit=diagnostic)
         end
-        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
-        return _select_structured_ranks(refit_zip, sources, ranks;
-                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit=diagnostic)
+        return masked ? merge(result, (; observation_mask=copy(zip_mask))) : result
     end
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&

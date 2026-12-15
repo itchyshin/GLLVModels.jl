@@ -217,8 +217,8 @@ without a winner.
 Use `zi_poisson()` when the model has structural zeros in addition
 to zeros that occur in the Poisson count process. Each trait has
 its own probability of a structural zero. The two covariance
-ranks act on the count predictor. Supply complete counts with
-zeros and positive observations for every trait.
+ranks act on the count predictor. Supply a measured zero and a
+positive count for every trait.
 
 ```julia
 using DelimitedFiles, LinearAlgebra
@@ -256,6 +256,26 @@ probabilities. The selector uses those estimates for the approximate
 joint log probability of the held groups. Inspect the fold messages
 and compare close scores before interpreting the selected model. Any
 required fold failure leaves the grid without a winner.
+
+For incomplete ZIP responses, pass a Boolean `mask` with the same
+shape as `Y_zip`, or use `missing` for unmeasured counts. For example,
+the following comparison omits four measurements from the first trait.
+
+```julia
+zip_mask = trues(size(Y_zip))
+zip_mask[1, 1:36:size(Y_zip, 2)] .= false
+masked_zip_grid = select_lv(Y_zip, zip_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:bic_sites, family=GLLVModels.zi_poisson(), site_groups=zip_groups,
+    mask=zip_mask)
+```
+
+Use the same `mask` with `zip_cv`'s options to compare held-group
+predictions on measured cells. The training split needs at least two
+groups with measurements and both a measured zero and a positive count
+for every trait. The held split needs at least one measured count.
+Measured zeros contribute to the mixture. Cell BIC uses the number of
+measured counts, and site BIC uses the number of groups with
+measurements. Fold rows report measured counts and group totals.
 
 ## Compare ranks for zero-inflated NB2 counts
 
