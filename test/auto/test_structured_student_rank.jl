@@ -63,3 +63,14 @@ end
     @test only(regular.precision) ≈ 1e-4 atol=1e-14
     @test score(1e-12) === nothing
 end
+
+@testset "Student-t retry prefers a stationary likelihood" begin
+    prefer = GLLVModels._prefer_student_rank_retry
+    qualified = (ok=true, value=10.0)
+    unresolved = (ok=false, value=8.0)
+    @test !prefer(unresolved, qualified)
+    @test prefer(qualified, unresolved)
+    @test prefer((ok=true, value=9.0), qualified)
+    @test !prefer((ok=true, value=11.0), qualified)
+    @test prefer(unresolved, (ok=false, value=NaN))
+end

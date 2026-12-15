@@ -1017,6 +1017,11 @@ function _student_rank_moment_start(Y, design, sources, kernels, initial, family
     return seed
 end
 
+function _prefer_student_rank_retry(retry, best)
+    retry.ok != best.ok && return retry.ok
+    return isfinite(retry.value) && (!isfinite(best.value) || retry.value < best.value)
+end
+
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
@@ -1084,22 +1089,31 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     end
     best = diagnose(run(method, initial), method, :initial)
     diagnostics = NamedTuple[best.diagnostic]
-    function consider_retry(retry_method, start, start_kind)
+    function record_retry_failure(retry_method, start_kind, termination, message)
+        failure = (; start_kind, optimizer=string(nameof(typeof(retry_method))),
+            termination, iterations=missing, loglik=missing, gradient=missing,
+            accepted=false, message)
+        if family isa StudentTFamily
+            failure = (; failure..., mode_gradient=missing, logdet_change=missing, curvature_ratio=missing)
+        end
+        push!(diagnostics, failure)
+        return nothing
+    end
+    function consider_retry(retry_method, start, start_kind; check_start=false)
         retry = try
+            if check_start && !isfinite(fg!(true, nothing, start))
+                return record_retry_failure(retry_method, start_kind, "InvalidStart",
+                                            "initial Laplace likelihood is unavailable")
+            end
             diagnose(run(retry_method, start), retry_method, start_kind)
         catch err
             err isa InterruptException && rethrow()
-            failure = (; start_kind, optimizer=string(nameof(typeof(retry_method))),
-                termination="Error", iterations=missing, loglik=missing, gradient=missing,
-                accepted=false, message=sprint(showerror, err))
-            if family isa StudentTFamily
-                failure = (; failure..., mode_gradient=missing, logdet_change=missing, curvature_ratio=missing)
-            end
-            push!(diagnostics, failure)
-            return nothing
+            return record_retry_failure(retry_method, start_kind, "Error", sprint(showerror, err))
         end
         push!(diagnostics, retry.diagnostic)
-        if retry.value <= best.value + 1e-8 && (retry.ok || retry.value < best.value)
+        if family isa StudentTFamily
+            _prefer_student_rank_retry(retry, best) && (best = retry)
+        elseif retry.value <= best.value + 1e-8 && (retry.ok || retry.value < best.value)
             best = retry
         end
         return retry
@@ -1114,17 +1128,21 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
                     consider_retry(backtrack, attempt.theta, Symbol(kind, :_backtracking))
                 end
             end
+            return nothing
         end
         warm_student(best, :warm)
-        robust = _student_rank_moment_start(Y, design, sources, kernels, initial, family; intercept_only=X === nothing)
-        if isfinite(fg!(true, nothing, robust))
-            warm_student(consider_retry(method, robust, :moments), :moments_warm)
+        robust = try
+            _student_rank_moment_start(Y, design, sources, kernels, initial, family; intercept_only=X === nothing)
+        catch err
+            err isa InterruptException && rethrow()
+            record_retry_failure(method, :moments, "Error", sprint(showerror, err))
         end
-        if !best.ok
-            narrow = copy(robust)
-            narrow[end-p+1:end] .+= log(0.75)
-            if isfinite(fg!(true, nothing, narrow))
-                warm_student(consider_retry(method, narrow, :moments_narrow), :moments_narrow_warm)
+        if robust !== nothing
+            warm_student(consider_retry(method, robust, :moments; check_start=true), :moments_warm)
+            if !best.ok
+                narrow = copy(robust)
+                narrow[end-p+1:end] .+= log(0.75)
+                warm_student(consider_retry(method, narrow, :moments_narrow; check_start=true), :moments_narrow_warm)
             end
         end
     elseif optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
