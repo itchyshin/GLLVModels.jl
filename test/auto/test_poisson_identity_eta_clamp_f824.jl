@@ -47,3 +47,29 @@ using Test, GLLVModels, Random, Statistics, Distributions, LinearAlgebra
     @test GLLVModels.poisson_marginal_loglik_laplace(Yl, zeros(2, 1), [31.0, 1.0], LogLink()) ==
           GLLVModels.poisson_marginal_loglik_laplace(Yl, zeros(2, 1), [30.0, 1.0], LogLink())
 end
+
+# The kernels are family-generic, so the same cap hit every family fitted with the identity
+# link (Gamma, NB2, NB1, Tweedie, GP-1, the row-effect fitters, `fit_gllvm`).
+@testset "identity link, other families: zero-loading closed form above 30 (f8-24)" begin
+    rng = MersenneTwister(77)
+    p, n = 3, 40
+    β = [75.0, 40.0, 9.0]
+    Λ0 = zeros(p, 1)
+    link = IdentityLink()
+    Yg = [rand(rng, Gamma(20.0, β[t] / 20.0)) for t in 1:p, s in 1:n]
+    @test GLLVModels.gamma_marginal_loglik_laplace(Yg, Λ0, β, 20.0; link = link) ≈
+          sum(logpdf(Gamma(20.0, β[t] / 20.0), Yg[t, s]) for t in 1:p, s in 1:n) rtol = 1e-10
+    Yn = [rand(rng, NegativeBinomial(8.0, 8.0 / (8.0 + β[t]))) for t in 1:p, s in 1:n]
+    @test GLLVModels.nb_marginal_loglik_laplace(Yn, Λ0, β, 8.0; link = link) ≈
+          sum(logpdf(NegativeBinomial(8.0, 8.0 / (8.0 + β[t])), Yn[t, s]) for t in 1:p, s in 1:n) rtol = 1e-10
+
+    # A Gamma fit recovers the loadings instead of returning Λ = 0.
+    Λ = reshape([3.0, -2.0, 1.0], p, 1)
+    M = max.(β .+ Λ * randn(rng, 1, 250), 0.5)
+    Y = [rand(rng, Gamma(20.0, m / 20.0)) for m in M]
+    fit = fit_gamma_gllvm(Y; K = 1, link = link)
+    @test fit.converged
+    @test maximum(abs.(fit.β .- vec(mean(Y; dims = 2)))) < 1.5
+    @test norm(fit.Λ) > 1.5
+    @test fit.loglik > GLLVModels.gamma_marginal_loglik_laplace(Y, Λ0, vec(mean(Y; dims = 2)), fit.α; link = link)
+end
