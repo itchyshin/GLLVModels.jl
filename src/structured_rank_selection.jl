@@ -354,9 +354,9 @@ trial counts in `N`, with single trials when `N` is omitted. With `:blocked_cv`,
 each training fold needs at least two observed groups and positive Poisson,
 NB1 or NB2 counts or both Binomial outcomes in every trait. NB1 dispersion
 and NB2 size are estimated separately for each trait using its observed
-training cells. Each held fold needs observed
-responses. Fold scores use only observed cells, with cell counts and Binomial
-trial totals retained when a fold fails.
+training cells. Each held fold needs at least one observed response. Fold
+scores use only measured cells, with cell counts and Binomial trial totals
+retained when a fold fails.
 For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
 supply one fold label per measurement column to compare joint conditional
 log scores on held-out units. Keep all measurements of a unit in the same
@@ -397,10 +397,10 @@ NB2 `:blocked_cv` requires explicit `site_groups`. Keep repeated measurements
 of a group in the same fold. The joint held score uses the observed-curvature
 Laplace likelihood and the trait sizes estimated in that fold. A size at or
 below `1e-6` or at or above `10000` makes the fit ineligible for prediction.
-NB1 `:blocked_cv` requires complete counts and explicit `site_groups`.
-Each training set requires at least two groups and a positive count
-for each trait. The joint held score uses the fold's trait-specific
-dispersions and signed observed curvature.
+NB1 `:blocked_cv` requires explicit `site_groups`. Each training set
+needs at least two groups and an observed positive count for each trait.
+The joint held score uses the fold's trait-specific dispersions and signed
+observed curvature.
 Gamma log `:blocked_cv` uses complete positive responses and explicit
 `site_groups`, with each group assigned to one fold and at least two training
 groups. The joint held score uses the per-trait shapes from that training fit
