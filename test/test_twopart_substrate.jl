@@ -75,12 +75,12 @@ end
              (G.ZINB(3.0), 2), (G.ZIB(6), 2)]
     for (fam, y) in cases, ηc in (-0.5, 1.2)
         base = G._tp_pieces(fam, y, 0.0, ηc)[5] - ref(0.0)   # the part that does not depend on η^z
-        for ηz in (-30.0, -8.0, -0.3, 0.3, 5.0, 12.0, 16.0, 20.0, 25.0, 28.0, 30.0)
+        for ηz in (-30.0, -8.0, -0.3, 0.3, 5.0, 8.0, 8.5, 12.0, 16.0, 20.0, 25.0, 28.0, 30.0)
             @test G._tp_pieces(fam, y, ηz, ηc)[5] - base ≈ ref(ηz) atol = 1e-12 rtol = 4eps()
         end
     end
-    # η^z <= 0 keeps the old expression, so those values are bit-identical.
-    for ηz in (-30.0, -3.0, -1e-9, 0.0)
+    # Up to η^z = 8 the old expression is kept, so those values are bit-identical.
+    for ηz in (-30.0, -3.0, -1e-9, 0.0, 0.3, 5.0, 8.0)
         π = inv(1 + exp(-ηz))
         @test G._tp_log1m_logistic(ηz, π) === log1p(-π)
     end

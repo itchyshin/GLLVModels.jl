@@ -33,9 +33,11 @@
 # that difference carries the rounding of π (about 1e-16 absolute), so its error is about
 # eps·e^η: 1e-7 at η = 20 and 2e-3 at the η clamp. A site log-posterior that noisy fails
 # the mode search's `q1 >= q0` step check, and the site's Laplace value becomes -Inf where
-# gllvmTMB returns a finite number. For η <= 0 the old form is accurate and is kept, so
-# those values are bit-identical.
-@inline _tp_log1m_logistic(η, π) = η > 0 ? -(η + log1p(exp(-η))) : log1p(-π)
+# gllvmTMB returns a finite number. Up to `_TP_LOG1M_STABLE_FROM` the old form is accurate
+# to 3e-13 and is kept unchanged, so ordinary fits are bit-identical (the convention of
+# `_GAMMA_STIRLING_FROM`); above it the term is −η − log(1 + e^{−η}).
+const _TP_LOG1M_STABLE_FROM = 8.0
+@inline _tp_log1m_logistic(η, π) = η > _TP_LOG1M_STABLE_FROM ? -(η + log1p(exp(-η))) : log1p(-π)
 
 # Site log-posterior q(z) = Σ_t logf_t − ½z'z: the objective the mode search climbs.
 function _twopart_logpost(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,

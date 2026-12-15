@@ -6,7 +6,7 @@ Remove the rounding loss in `log(1 − π)`, π = logistic(η^z), from every two
 
 ## Implemented
 
-`src/families/twopart.jl` gains `_tp_log1m_logistic(η, π)`: `-(η + log1p(exp(-η)))` for η > 0 and the old `log1p(-π)` for η ≤ 0. It replaces `log1p(-π)` in the absence branch of `DeltaLogNormal`, `HurdlePoisson`, `HurdleNB`, `DeltaGamma` and (in `src/families/beta_hurdle.jl`) `BetaHurdle`, and in the positive-count branch of `ZIPoisson`, `ZINB` and `ZIB`. The `zi_poisson()` / `zi_nbinom2()` / `zi_binomial()` cells delegate to those three, so they are covered.
+`src/families/twopart.jl` gains `_tp_log1m_logistic(η, π)`: `-(η + log1p(exp(-η)))` for η > 8 (`_TP_LOG1M_STABLE_FROM`) and the old `log1p(-π)` up to 8, where it is accurate to 3e-13. It replaces `log1p(-π)` in the absence branch of `DeltaLogNormal`, `HurdlePoisson`, `HurdleNB`, `DeltaGamma` and (in `src/families/beta_hurdle.jl`) `BetaHurdle`, and in the positive-count branch of `ZIPoisson`, `ZINB` and `ZIB`. The `zi_poisson()` / `zi_nbinom2()` / `zi_binomial()` cells delegate to those three, so they are covered.
 
 ## Mathematical Contract
 
@@ -21,7 +21,7 @@ Unchanged model. log(1 − logistic(η)) = −log(1 + e^η) = −η − log(1 + 
 
 ## Tests Added
 
-One testset in `test/test_twopart_substrate.jl` (184 assertions): the η^z-dependent part of the log-density of all eight kernels at η^z from −30 to 30 against −log(1 + e^η) in 256-bit arithmetic (absolute tolerance 1e-12); bit-identity with `log1p(-π)` at η ≤ 0; and one shared-predictor delta-Gamma site taken from a gllvmTMB comparison, where the mode search must converge to the exact-Hessian Newton mode and the site and marginal values must be finite. On main (28236ce91): 80 pass, 100 fail, 4 error. On the branch: 184 of 184 pass.
+One testset in `test/test_twopart_substrate.jl` (219 assertions): the η^z-dependent part of the log-density of all eight kernels at η^z from −30 to 30 against −log(1 + e^η) in 256-bit arithmetic (absolute tolerance 1e-12); bit-identity with `log1p(-π)` at η ≤ 8; and one shared-predictor delta-Gamma site taken from a gllvmTMB comparison, where the mode search must converge to the exact-Hessian Newton mode and the site and marginal values must be finite. On main (28236ce91): the assertions at η > 12 fail and the helper is undefined. On the branch: all pass (counts in the pull request body).
 
 ## Benchmark Numbers
 
@@ -49,7 +49,7 @@ No issue opened or closed.
 
 ## What Did Not Go Smoothly
 
-The symptom looked like the mode-search rounding case of draft #1686, but that branch does not repair it: the noise here is 9e-8, six orders above one ulp of q.
+The first version switched to the stable form for every η > 0. Fits then moved at rounding level, and one existing test that compares two independently optimised ZIP fits to 1e-6 (`test/test_offset.jl`, scalar offset against no offset) failed by 6e-8. The switch point is now 8, so every existing fit is bit-identical and the change only acts where the old form is wrong. The first news fragment also missed the required bold first line. The symptom looked like the mode-search rounding case of draft #1686, but that branch does not repair it: the noise here is 9e-8, six orders above one ulp of q.
 
 ## Team Learning
 
@@ -57,7 +57,7 @@ When a Newton step is refused near the mode, compare the size of the refused gai
 
 ## Remaining Risks
 
-Values at η^z > 0 move at rounding level (a few ulps). Draft #1725 edits the same ZINB positive-count line; whichever merges second has a one-line conflict.
+Values at η^z > 8 change by up to the old error (3e-13 at 8, 2e-3 at 30); values up to 8 are bit-identical. Draft #1725 edits the same ZINB positive-count line; whichever merges second has a one-line conflict.
 
 ## Known Limitations
 
