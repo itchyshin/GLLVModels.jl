@@ -22722,3 +22722,14 @@ the complete Beta regressions, mask and missing equivalence, and the
 negative curvature and failed-fold controls. All four candidate pairs
 qualified on the 392-cell fixture. AIC, cell BIC and site BIC selected
 (0,2), with 29 free parameters.
+
+## 2026-12-15 Masked beta-binomial structured ranks
+
+The selector pairs measured successes with their trial totals and
+maps each cell to its response precision. A blocked fold retains
+the observed cells, groups, successes and trials alongside its
+signed log score. All 294 focused assertions passed. The matching
+two-source fixture qualified all four candidate pairs on 392
+measured cells. AIC and blocked CV selected (0,2). Both BIC
+conventions selected (0,1). All 16 required blocked scores were
+finite, and the full-data blocked refit used 29 free parameters.
