@@ -303,6 +303,46 @@ the joint Laplace log likelihood at that fold's training estimates.
 Both calculations use the successes and trial counts for their own
 cells. A failed required fold leaves the comparison without a winner.
 
+## Compare ranks for delta responses
+
+Use a delta model for nonnegative measurements with genuine zeros
+and continuous positive amounts. With `predictor=:shared`, the
+linear predictor gives the log odds of occurrence and the location
+of the positive amounts. For delta lognormal it is the mean of
+`log(y)` among positive amounts. For delta Gamma its exponential
+is the mean of the positive amounts.
+
+```julia
+using DelimitedFiles, LinearAlgebra
+
+delta_file = joinpath(pkgdir(GLLVModels), "docs", "src", "assets", "structured-rank-delta.csv")
+delta_data = first(readdlm(delta_file, ','; header=true))
+delta_groups = String.(delta_data[:, 1])
+delta_units = sort(unique(delta_groups))
+delta_index = [findfirst(==(g), delta_units)::Int for g in delta_groups]
+delta_indices = collect(eachindex(delta_units))
+K_delta = 0.76 .^ abs.(delta_indices .- delta_indices')
+delta_sources = [SourceCovariance(K_delta + 1e-8I; groups=delta_index, name=:phy, mode=:indep),
+                 SourceCovariance(Matrix{Float64}(I, size(K_delta)...);
+                                  groups=delta_index, name=:tip, mode=:indep)]
+Y_delta = permutedims(Float64.(delta_data[:, 3:5]))
+delta_grid = select_lv(Y_delta, delta_sources; ranks=(phy=0:1, tip=0:1),
+                      criterion=:bic, family=DeltaLogNormal(), predictor=:shared,
+                      site_groups=delta_groups)
+[(a.ranks, a.status, a.message, a.aic, a.bic, a.bic_sites) for a in delta_grid.attempts]
+delta_grid.best === nothing ? nothing : delta_grid.best.ranks
+```
+
+Use `DeltaGamma()` for positive amounts with a Gamma distribution.
+The information-criterion comparison requires complete repeated
+measurements, zeros and at least two positive values per trait.
+Both sources retain a diagonal variance term per trait at rank zero.
+BIC counts zeros as observed cells, and `bic_sites` counts groups.
+Inspect each candidate's status and score before using the selected
+fit. Intervals from the selected model condition on its ranks.
+
+Delta blocked cross-validation requires a separate predictive check.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
