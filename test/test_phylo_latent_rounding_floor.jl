@@ -107,3 +107,39 @@ end
     @test st.gmax <= 1e-4
     @test abs(fit.loglik - Float64(fx["dep"]["loglik"])) <= 1e-6
 end
+
+# The dense route factorises `Symmetric(vcv)`, which reads the upper triangle
+# only: a non-symmetric vcv was fitted as if its lower triangle did not exist
+# (R's `solve()` reads the whole matrix), and a NaN or Inf reached LAPACK.
+@testset "phylo_latent refuses a non-symmetric or non-finite vcv / Ainv" begin
+    labels = ["A", "B", "C", "D", "E", "F"]
+    # Balanced-pair tip correlation: unit diagonal, 0.5 within (A,B), (C,D), (E,F).
+    V = Matrix{Float64}(I, 6, 6)
+    for (i, j) in ((1, 2), (3, 4), (5, 6))
+        V[i, j] = V[j, i] = 0.5
+    end
+    species = repeat(labels, 4)
+    Y = [sin(1.7 * t + 0.9 * o) + 0.3 * cos(0.4 * t * o) for t in 1:3, o in 1:24]
+    fit = fit_phylo_latent_gllvm(Y, species; d = 1, vcv = V, tip_labels = labels)
+    @test isfinite(fit.loglik)
+    # A precision that is symmetric only to rounding (an inverse) is admitted.
+    fit_inv = fit_phylo_latent_gllvm(Y, species; d = 1, Ainv = inv(V), tip_labels = labels)
+    @test isapprox(fit_inv.loglik, fit.loglik; atol = 1e-6)
+    lower = copy(V); lower[2, 1] = 0.9
+    upper = copy(V); upper[1, 2] = 0.9
+    for bad in (lower, upper)
+        @test_throws r"phylo_vcv must be symmetric.*GJL-GATE-PHYLO-LATENT-VCV" fit_phylo_latent_gllvm(
+            Y, species; d = 1, vcv = bad, tip_labels = labels)
+        @test_throws r"phylo_vcv must be symmetric" fit_phylo_latent_gllvm(
+            Y, species; d = 1, A = bad, tip_labels = labels)
+        @test_throws r"Ainv must be symmetric" fit_phylo_latent_gllvm(
+            Y, species; d = 1, Ainv = bad, tip_labels = labels)
+    end
+    for v in (NaN, Inf)
+        bad = copy(V); bad[3, 3] = v
+        @test_throws r"phylo_vcv must contain only finite values" fit_phylo_latent_gllvm(
+            Y, species; d = 1, vcv = bad, tip_labels = labels)
+        @test_throws r"Ainv must contain only finite values" fit_phylo_latent_gllvm(
+            Y, species; d = 1, Ainv = bad, tip_labels = labels)
+    end
+end
