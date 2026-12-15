@@ -61,6 +61,13 @@ function fit_phylo_dep_gllvm(Y::AbstractMatrix, phy::AugmentedPhy;
                 "(phylo × dep forces K = 1, K_phy = p = $p)."))
         end
     end
+    (isfinite(σ²_phy) && σ²_phy > 0) ||
+        throw(ArgumentError(
+            "fit_phylo_dep_gllvm: σ²_phy must be finite and positive; got $σ²_phy"))
+    Σ_phy !== nothing && σ²_phy != 1.0 &&
+        throw(ArgumentError(
+            "fit_phylo_dep_gllvm: give either Σ_phy or σ²_phy, not both " *
+            "(σ²_phy = $σ²_phy would be ignored when Σ_phy is supplied; scale Σ_phy instead)"))
     if Σ_phy === nothing
         Σ_phy = sigma_phy_dense(phy; σ²_phy = σ²_phy)
     else
