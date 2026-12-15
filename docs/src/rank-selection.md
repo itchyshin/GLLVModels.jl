@@ -562,7 +562,7 @@ observation column per unit, the score is an approximation to the joint
 held density from two Laplace evaluations at the training parameters.
 NB2 with a log link uses the same joint target and an observed-curvature
 Laplace approximation. Each fold estimates one negative-binomial size per
-trait using its training groups. With complete NB2 counts in `Y`, pass
+trait using its training groups. With NB2 counts in `Y`, pass
 `family=GLLVModels.NegativeBinomial(1.0, 0.5)`, `criterion=:blocked_cv`,
 `folds`, and `site_groups`. Give all measurements from a group the same
 fold. Inspect `attempts[i].folds` for individual scores and messages.
@@ -605,12 +605,18 @@ The fold table records observed training and held counts alongside
 the log scores and messages. For observed-cell BIC, use
 `criterion=:bic` and omit `folds`.
 
-For complete NB1 log-link counts, pass `family=GLLVModels.NB1()`,
+For NB1 log-link counts, pass `family=GLLVModels.NB1()`,
 `criterion=:blocked_cv`, `folds` and `site_groups`. Keep a group's
 measurements in the same fold. Each training set needs at least two
 groups and a positive count for every trait. The selector estimates
 each trait's dispersion on training data and holds it fixed for the
 joint held score. Inspect `attempts[i].folds` for scores and messages.
+
+For both NB1 and NB2, mark unmeasured cells with `missing` or a
+Boolean `mask`. Observed zeros contribute to the likelihood. Keep
+replicates of each group in the same fold and include at least one
+measured count in each held fold. The fold table records training
+and held cell counts alongside the scores.
 
 For complete zero-truncated Poisson counts, pass
 `family=GLLVModels.TruncatedPoisson()`, `criterion=:blocked_cv`, `folds`
