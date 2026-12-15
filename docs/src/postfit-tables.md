@@ -23,9 +23,10 @@ statistic, defined across the full family surface.
 
 ## Loadings rotation
 
-`rotate_loadings(fit, Y)` (varimax/promax) and its tidy wrapper
-`extract_rotated_loadings_table(fit, Y; loading_scale = :raw | :standardized)`
-accept `GllvmFit` at `level = :unit`. They do not accept `TwoLevelFit`.
+`rotate_loadings(fit, Y; X = nothing)` (varimax/promax) and its tidy wrapper
+`extract_rotated_loadings_table(fit, Y; X = nothing, loading_scale = :raw | :standardized)`
+accept `GllvmFit` at `level = :unit`. They do not accept `TwoLevelFit`. For a fit
+made with fixed effects, pass the same `X` you gave `fit_gaussian_gllvm`.
 
 ## Prediction and imputation
 
