@@ -114,6 +114,29 @@ blocked = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2), criterion=:blocked_cv,
 [(ranks=a.ranks, score=a.blocked_cv, folds=a.folds) for a in blocked.attempts]
 ```
 
+## Compare binomial ranks with a complementary log-log link
+
+Keep the link fixed across the rank grid and use complete
+success and trial counts. `Y_link` and `N_link` are matrices
+with one row per trait and one column per measurement. Repeated
+measurements share a label in `groups_link`, which indexes the
+rows of the phylogenetic kernel `K_link`.
+
+```julia
+binomial_sources = [SourceCovariance(K_link; groups=groups_link, name=:phy, mode=:indep),
+                    SourceCovariance(Matrix{Float64}(I, size(K_link)...);
+                                     groups=groups_link, name=:tip, mode=:indep)]
+binomial_grid = select_lv(Y_link, binomial_sources; ranks=(phy=0:1, tip=0:1),
+                          criterion=:bic, family=GLLVModels.Binomial(),
+                          N=N_link, link=CLogLogLink(), site_groups=groups_link)
+[(a.ranks, a.nobs, a.status, a.message, a.bic) for a in binomial_grid.attempts]
+binomial_grid.best === nothing ? nothing : binomial_grid.best.ranks
+```
+
+Use `ProbitLink()` for probit. Both links use information criteria
+in this workflow. Cell BIC counts each measured successes-and-trials
+pair once.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
