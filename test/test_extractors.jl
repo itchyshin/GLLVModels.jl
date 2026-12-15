@@ -474,4 +474,35 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # Omega: the diagonal W tier is already inside the unit total.
         @test diag(extract_Omega(fit)) ≈ diag(Σ) atol = 1e-10
     end
+
+    @testset "extract_ICC_site: NaN without a separate within-unit tier (has_diag, K_W = 0)" begin
+        # With has_diag = true and K_W = 0 the data identify only sigma2_B + sigma2_W +
+        # sigma2_eps, so the unit / within-unit split behind the ICC is the starting
+        # split. gllvmTMB returns NULL for a fit without a within-unit tier.
+        Random.seed!(99)
+        p, n = 4, 300
+        Λ0 = [0.9, 0.7, 0.4, 0.6]
+        Y = Λ0 * randn(1, n) .+ sqrt.([0.1, 0.4, 1.5, 0.7]) .* randn(p, n)
+        Y .-= sum(Y; dims = 2) ./ n
+        fit = fit_gaussian_gllvm(Y; K = 1, has_diag = true)
+        @test fit.model.K_W == 0 && fit.model.has_diag
+        @test !GLLVModels._r_tier_present(fit, :unit_obs)
+        icc = extract_ICC_site(fit)
+        @test icc isa Vector{Float64} && length(icc) == p
+        @test all(isnan, icc)
+        s = summary(fit, Y)
+        @test all(isnan, s.ICC) && length(s.ICC) == p
+        @test all(isfinite, s.communality)   # the other summary fields still carry numbers
+
+        # K_W = 0 without a diagonal: identified, left as it is
+        fit0 = fit_gaussian_gllvm(Y; K = 1)
+        icc0 = extract_ICC_site(fit0)
+        @test all(isfinite, icc0)
+        ΛΛ = diag(fit0.pars.Λ * fit0.pars.Λ')
+        @test icc0 ≈ ΛΛ ./ (ΛΛ .+ fit0.pars.σ_eps^2) atol = 1e-8
+
+        # a genuine W loading block keeps its numbers
+        fitW = fit_gaussian_gllvm(Y; K = 1, K_W = 1, has_diag = true)
+        @test all(isfinite, extract_ICC_site(fitW))
+    end
 end

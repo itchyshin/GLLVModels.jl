@@ -241,11 +241,14 @@ end
         @test isequal((rho.estimate[1], rho.lower[1], rho.upper[1]), (dr.estimate, dr.lower, dr.upper))
         @test rho.term == ["rho[1,2]"] && rho.transform == [:fisher_z]
 
-        # icc is extract_ICC_site; its interval is icc_wald_ci on the packed icc closure
-        icc = confint(fitS, YS; parm = "icc[2]", method = :wald, kw...)
-        di = icc_wald_ci(fitS, GLLVModels._make_icc_closure(spec, 2); y = YS, Σ_phy = Σ_phy)
+        # icc is extract_ICC_site; its interval is icc_wald_ci on the packed icc closure.
+        # Run on the plain fit (K_W = 0, has_diag = false), where the ICC is identified:
+        # fitS has has_diag = true and K_W = 0, where icc[t] is refused (see below).
+        specP = GLLVModels._derived_spec(fitP)
+        icc = confint(fitP, YP; parm = "icc[2]", method = :wald)
+        di = icc_wald_ci(fitP, GLLVModels._make_icc_closure(specP, 2); y = YP)
         @test isequal((icc.estimate[1], icc.lower[1], icc.upper[1]), (di.estimate, di.lower, di.upper))
-        @test icc.estimate[1] ≈ extract_ICC_site(fitS)[2] atol = 1e-12
+        @test icc.estimate[1] ≈ extract_ICC_site(fitP)[2] atol = 1e-12
 
         # proportion components
         pshared = confint(fitS, YS; parm = "proportion:shared[1]", method = :wald, kw...)
@@ -269,7 +272,7 @@ end
                     "proportion:shared_unit[1]", "proportion:unique_unit[1]")
             @test_throws ArgumentError confint(fitS, YS; parm = bad, method = :wald, kw...)
         end
-        @test isequal(confint(fitS, YS; parm = "repeatability[2]", method = :wald, kw...).lower, icc.lower)
+        @test isequal(confint(fitP, YP; parm = "repeatability[2]", method = :wald).lower, icc.lower)
         @test isequal(confint(fitS, YS; parm = "correlation[1,2]", method = :wald, kw...).lower, rho.lower)
         # a vector of derived names concatenates in order
         two = confint(fitS, YS; parm = ["communality[1]", "rho[1,2]"], method = :wald, kw...)
@@ -324,8 +327,25 @@ end
         @test occursin("withdrawn", _argument_error_message(
             () -> confint(fitA, YA; X = XA, parm = "icc[1]", method = :profile)))
         # the other methods of the same quantities still run
-        @test _route_tag(confint(fitS, YS; parm = "icc[1]", method = :wald, kw...)) == :wald_derived
+        @test _route_tag(confint(fitP, YP; parm = "icc[1]", method = :wald)) == :wald_derived
         @test _route_tag(confint(fitS, YS; parm = "proportion:shared[1]", method = :wald, kw...)) == :wald_derived
+    end
+
+    @testset "icc[t] is refused without a separate within-unit tier (has_diag, K_W = 0)" begin
+        @test fitS.model.has_diag && fitS.model.K_W == 0
+        for parm in ("icc[2]", "icc", "repeatability[1]", ["icc[1]", "icc[3]"])
+            for method in (:wald, :bootstrap)
+                msg = _argument_error_message(
+                    () -> confint(fitS, YS; parm = parm, method = method, n_boot = 3, seed = 1, kw...))
+                @test msg !== nothing
+                @test occursin("no separate within-unit tier", msg) && occursin("not identified", msg)
+            end
+        end
+        # the fit without a diagonal keeps its identified ICC and its interval
+        @test all(isfinite, extract_ICC_site(fitP))
+        @test all(isfinite, confint(fitP, YP; parm = "icc", method = :wald).estimate)
+        # other derived quantities of fitS are unaffected
+        @test _route_tag(confint(fitS, YS; parm = "communality[1]", method = :wald, kw...)) == :wald_derived
     end
 
     @testset "rho: method = :fisher_z is the :wald Fisher-z interval" begin
@@ -359,8 +379,8 @@ end
                                                n_boot = 10, seed = 10)
         @test isequal((rho.lower[1], rho.upper[1]), (drho.lower, drho.upper))
 
-        ic = confint(fitS, YS; parm = "icc[1]", method = :bootstrap, n_boot = 10, seed = 12, kw...)
-        dic = GLLVModels.bootstrap_ci_derived(fitS, f -> extract_ICC_site(f)[1]; y = YS, Σ_phy = Σ_phy,
+        ic = confint(fitP, YP; parm = "icc[1]", method = :bootstrap, n_boot = 10, seed = 12)
+        dic = GLLVModels.bootstrap_ci_derived(fitP, f -> extract_ICC_site(f)[1]; y = YP,
                                               n_boot = 10, seed = 12)
         @test isequal((ic.lower[1], ic.upper[1]), (dic.lower, dic.upper))
     end
