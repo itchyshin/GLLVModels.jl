@@ -301,9 +301,29 @@ _grouped_site_mode(fams::AbstractVector{<:Gamma}, a...; kw...)            = _gam
 _grouped_site_mode(fams::AbstractVector{<:Beta}, a...; kw...)             = _beta_grouped_site_mode(fams, a...; kw...)
 _grouped_site_mode(fams::AbstractVector, a...; kw...)                     = (_grouped_laplace_mode(fams, a...; kw...), true)
 function _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = nothing, offset = nothing)
-    size(Λ, 2) == 0 && return zeros(Float64, 0)
+    size(Λ, 2) == 0 && return zeros(Float64, 0), true
     z, ok = _grouped_site_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
-    return ok ? z : _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
+    ok && return z, true
+    z = _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
+    return z, _grouped_getLV_stationary(fams, y, n, Λ, β, link, z; mask = mask, offset = offset)
+end
+
+# The generic mode search returns its last z without a convergence flag. A unit counts as
+# converged when the score is finite and the gradient of the per-site log-posterior at z is
+# small against its own terms (1e-6 relative). A response that is valid but extreme (a Gamma
+# 1e30) leaves the search at its start, where this gradient is huge or not finite.
+function _grouped_getLV_stationary(fams, y, n, Λ, β, link, z; mask = nothing, offset = nothing)
+    all(isfinite, z) || return false
+    off = offset === nothing ? false : offset
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
+    μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
+    me = mu_eta.(Ref(link), η)
+    s  = _glm_score.(fams, μ, n, me, y)
+    mask === nothing || (s = ifelse.(mask, s, 0.0))
+    g = Λ' * s .- z
+    all(isfinite, g) || return false
+    scale = 1 + maximum(abs, z) + maximum(abs, Λ' * abs.(s))
+    return maximum(abs, g) <= 1e-6 * scale
 end
 
 function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
@@ -316,12 +336,19 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
     _check_grouped_getLV_values(fams, Y, mask, offset)
+    unconverged = Int[]
     @inbounds for s in 1:n
         mi = mask === nothing ? nothing : view(mask, :, s)
         oi = offset === nothing ? nothing : view(offset, :, s)
-        Z[:, s] = _grouped_getLV_mode(fams, view(Y, :, s), view(Nm, :, s),
-                                      Λ, β, link; mask = mi, offset = oi)
+        Z[:, s], ok = _grouped_getLV_mode(fams, view(Y, :, s), view(Nm, :, s),
+                                          Λ, β, link; mask = mi, offset = oi)
+        ok || push!(unconverged, s)
     end
+    isempty(unconverged) || @warn string(
+        "getLV: the mode search did not converge for ", length(unconverged), " of ", n,
+        " units (unit ", join(first(unconverged, 10), ", "),
+        length(unconverged) > 10 ? ", ..." : "",
+        "). Their scores are returned as the search left them and may not be the posterior mode.")
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(Λ) : Zt
 end
