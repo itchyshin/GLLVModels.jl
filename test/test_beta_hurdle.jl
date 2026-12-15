@@ -328,3 +328,35 @@ using GLLVModels, Test, Random, Distributions, Statistics, LinearAlgebra
     end
 
 end  # @testset "beta-hurdle GLLVModels"
+
+# The positive part clamped y to [1e-6, 1 − 1e-6], so an in-support response below 1e-6
+# (or above 1 − 1e-6) was scored at the clamp: at Λ = 0 the marginal of a single y = 1e-8
+# cell was 2.30 above the exact independent log-likelihood. The plain Beta kernel guards
+# only exact 0/1 data, at 1e-12.
+@testset "Beta-hurdle: responses below 1e-6 and above 1 − 1e-6 keep their own density" begin
+    G = GLLVModels
+    βz = [0.4]; μ = 0.3; βc = [log(μ / (1 - μ))]; φ = 5.0
+    π = inv(1 + exp(-βz[1]))
+    for y in (1e-7, 1e-8, 1e-10, 1 - 1e-8, 1 - 1e-10)
+        exact = log(π) + logpdf(Beta(μ * φ, (1 - μ) * φ), y)
+        # the docstring's Λ = 0 anchor
+        @test G.beta_hurdle_marginal_loglik_laplace(fill(y, 1, 1), zeros(1, 1), βz, βc, φ) ≈ exact atol = 1e-9
+        # the same positive-part value as the plain Beta family kernel
+        @test G._tp_pieces(G.BetaHurdle(φ), y, βz[1], βc[1])[5] - log(π) ≈
+              G._glm_logpdf(Beta(φ, 1.0), μ, 1, y) atol = 1e-10
+    end
+    # interior responses are bit-identical to the former clamp (a no-op there)
+    μk = inv(1 + exp(-βc[1]))                  # the kernel's own rounding of μ
+    for y in (1e-6, 1e-3, 0.4, 1 - 1e-6)
+        @test G._tp_pieces(G.BetaHurdle(φ), y, 0.4, βc[1])[5] ===
+              log(π) + G._beta_logpdf(μk * φ, (1 - μk) * φ, y)
+    end
+    # exact 0/1 data handed straight to the kernel are still guarded
+    @test isfinite(G._tp_pieces(G.BetaHurdle(φ), 1.0, 0.4, βc[1])[5])
+    # Dunn-Smyth residuals follow the response below 1e-6 instead of sitting at the clamp
+    fit = G.BetaHurdleFit(βz, βc, zeros(1, 1), φ, 0.0, true, 0)
+    r(y) = residuals(fit, fill(y, 1, 1))[1, 1]
+    @test isfinite(r(1e-10))
+    @test r(1e-10) < r(1e-8) < r(1e-6) < r(1e-3)
+    @test r(1 - 1e-3) < r(1 - 1e-6) < r(1 - 1e-9)
+end
