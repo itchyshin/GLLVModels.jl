@@ -728,7 +728,7 @@ Fit a cumulative ordinal GLLVM with one ordered cutpoint vector per trait. The
 cutpoint contribution to the degrees of freedom is `sum(C_t - 1)`, matching the
 native `gllvmTMB` ordinal bridge target. Only `LogitLink()` and `ProbitLink()`
 are supported; other links throw `ArgumentError` before response access. The shared-cutpoint
-[`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests.`Y` may also be a `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats
+[`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests. `Y` may also be a `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats
 are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
 """
 function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
