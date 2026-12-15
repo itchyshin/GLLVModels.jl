@@ -275,7 +275,7 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
     τ̂ = common ? fill(exp(logτ̂[1]), p) : exp.(logτ̂)
     κ̂ = exp(θ̂[p + nτ + 1])
     σ2̂ = exp(θ̂[p + nτ + 2])
-    ll, conv, it = _spde_fit_verdict(res, θ0)
+    ll, conv, it = _spde_kappa_ridge_verdict(res, θ0, κ̂, nodes, tris, "spatial_indep / spatial_scalar")
     return SPDEIndepFit(β̂, τ̂, κ̂, σ2̂, common, ll, conv, it, nodes, tris, Int(α))
 end
 
