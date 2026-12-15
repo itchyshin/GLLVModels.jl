@@ -482,6 +482,10 @@ For `:blocked_cv`, supply `site_groups` and whole-group folds. Each training
 trait needs zero and positive counts. The held-group score subtracts the
 training Laplace log likelihood from the joint Laplace log likelihood at the
 training fit, using the same count and structural-zero intercepts in both.
+For complete zero-inflated NB2 counts, use `family=zi_nbinom2()` with
+AIC or BIC. This adds one NB2 size per trait, recorded in `sizes`, and
+requires sizes strictly between 1e-6 and 10000. Blocked CV is unavailable
+for zero-inflated NB2.
 
 For complete mixed Gaussian and Poisson responses, give `family` as a vector
 of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
@@ -521,9 +525,13 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     ordinal = family isa Union{Ordinal,OrdinalLogit}
     binomial = family isa Binomial
     zip_family = family isa ZiPoisson
-    !(ordinal || binomial || zip_family) && link !== nothing &&
-        throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated Poisson rank selection"))
-    zip_family && link !== nothing && _zi_check_link(family, link)
+    zinb2_family = family isa ZiNbinom2
+    zero_inflated = zip_family || zinb2_family
+    !(ordinal || binomial || zero_inflated) && link !== nothing &&
+        throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated count rank selection"))
+    zero_inflated && link !== nothing && _zi_check_link(family, link)
+    zinb2_family && criterion === :blocked_cv &&
+        throw(ArgumentError("structured zero-inflated NB2 blocked CV is unavailable; use :aic, :bic or :bic_sites"))
     zip_family && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured zero-inflated Poisson blocked CV requires site_groups for the measurement columns"))
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
@@ -600,7 +608,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        zip_family && throw(ArgumentError("structured zero-inflated Poisson rank selection requires complete responses"))
+        zero_inflated &&
+            throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
         binomial_link === nothing ||
             throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
         if (gamma || nb1 || beta || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
@@ -626,13 +635,13 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(isfinite, Y) ||
         throw(ArgumentError("structured rank selection requires finite observed responses"))
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
-    if zip_family
+    if zero_inflated
         X === nothing && coefficient_names === nothing ||
-            throw(ArgumentError("structured zero-inflated Poisson rank selection uses count and structural-zero intercepts per trait"))
+            throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection uses count and structural-zero intercepts per trait"))
         N === nothing && sigma_eps_fixed === nothing ||
-            throw(ArgumentError("structured zero-inflated Poisson responses use no trial counts or Gaussian residual scale"))
-        _zip_rank_validate(Y)
-        fit_zip(data, candidate) = _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer)
+            throw(ArgumentError("structured $(_zip_rank_description(family)) responses use no trial counts or Gaussian residual scale"))
+        _zip_rank_validate(Y; family)
+        fit_zip(data, candidate) = _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family)
         refit_zip(candidate) = fit_zip(Y, candidate)
         if criterion === :blocked_cv
             function evaluate_zip(candidate, training)
@@ -644,9 +653,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                             groups=site_groups, check_refit=_zip_rank_diagnostic)
         end
         folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        diagnostic = zinb2_family ? _zinb2_rank_diagnostic : _zip_rank_diagnostic
         return _select_structured_ranks(refit_zip, sources, ranks;
-                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol,
-                                       check_fit=_zip_rank_diagnostic)
+                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit=diagnostic)
     end
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&
@@ -767,7 +776,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored, truncated or zero-inflated Poisson, binomial, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored, truncated or zero-inflated Poisson, binomial, NB2, truncated or zero-inflated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
