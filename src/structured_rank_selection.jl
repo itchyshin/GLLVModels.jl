@@ -154,6 +154,28 @@ function _nb2_rank_diagnostic(fit, ntraits)
            join(flagged, ", ")
 end
 
+function _truncnb2_rank_diagnostic(fit, Y, sources, X)
+    fit.converged || return nothing
+    p, n = size(Y)
+    length(fit.sizes) == p && all(s -> isfinite(s) && s > 0, fit.sizes) ||
+        return "truncated NB2 fit did not return one finite positive size per trait"
+    flagged = findall(s -> s <= 1e-6 || s >= 1e4, fit.sizes)
+    isempty(flagged) || return "truncated NB2 size reached the dispersion boundary (size <= 1e-6 or >= 1e4) for trait rows " *
+                               join(flagged, ", ")
+    _, lift = _rank_source_span(sources, [s.projection * s.covariance * s.projection' for s in sources], p)
+    coordinates = view(fit.parameters, length(fit.beta)+1:length(fit.parameters)-p)
+    loading = _truncnb2_rank_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
+    loading === nothing && return "truncated NB2 covariance factor could not be verified"
+    design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+    result = _truncnb2_rank_loading_value(vec(Float64.(Y)), ones(length(Y)), loading,
+                                          design * fit.beta, log.(fit.sizes))
+    result === nothing && return "truncated NB2 conditional mode or curvature could not be verified"
+    precision = Symmetric(I + result.loading' * result.weighted_loading)
+    eigmin(precision) > 1.1 * TRUNCNB2_LAPLACE_EIGMIN_FLOOR ||
+        return "truncated NB2 conditional precision reached the Laplace curvature diagnostic"
+    return nothing
+end
+
 function _nb2_cv_diagnostic(fit, ntraits)
     reason = _nb2_rank_diagnostic(fit, ntraits)
     reason === nothing || return reason
@@ -426,6 +448,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     binomial = family isa Binomial
     betabinomial = family isa BetaBinom
     dispersed_cv = nb2 || nb1 || gamma || beta || betabinomial || mixed
+    criterion === :blocked_cv && family isa TruncatedNegBin2 &&
+        throw(ArgumentError("zero-truncated NB2 structured rank selection currently supports information criteria; blocked CV has not been verified"))
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
         label = binomial ? "binomial" : grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
@@ -546,6 +570,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         end
         check_fit = if family isa NegativeBinomial
             (fit, _) -> _nb2_rank_diagnostic(fit, p)
+        elseif family isa TruncatedNegBin2
+            (fit, candidate) -> _truncnb2_rank_diagnostic(fit, Y, candidate, X)
         elseif family isa NB1
             (fit, _) -> _nb1_rank_diagnostic(fit, p)
         elseif family isa Gamma
@@ -563,7 +589,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))

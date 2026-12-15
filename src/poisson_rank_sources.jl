@@ -41,14 +41,14 @@ struct _MixedRankResponse
     gaussian::BitVector
 end
 
-const _DispersedRankFamily = Union{NegativeBinomial,NB1,Gamma,Beta,BetaBinom,_MixedRankResponse}
+const _DispersedRankFamily = Union{NegativeBinomial,TruncatedNegBin2,NB1,Gamma,Beta,BetaBinom,_MixedRankResponse}
 const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,_DispersedRankFamily}
 
 _rank_dispersion_count(family, p) = 0
 _rank_dispersion_count(::_DispersedRankFamily, p) = p
 _rank_dispersion_count(::_MixedRankResponse, p) = 1
 
-_rank_initial_dispersion(family::NegativeBinomial) = family.r
+_rank_initial_dispersion(family::Union{NegativeBinomial,TruncatedNegBin2}) = family.r
 _rank_initial_dispersion(::NB1) = 1.0
 _rank_initial_dispersion(family::Union{Gamma,Beta}) = Float64(family.α)
 _rank_initial_dispersion(family::BetaBinom) = family.φ
@@ -214,6 +214,43 @@ end
 
 _dispersed_rank_mode_value(::NegativeBinomial, y, trials, design, covariance, beta, log_sizes, lift) =
     _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift)
+
+function _dispersed_rank_mode_value(::TruncatedNegBin2, y, trials, design, covariance, beta, log_sizes, lift)
+    all(isfinite, covariance) || return nothing
+    factor = _rank_covariance_loading(covariance, false)
+    factor === nothing && return nothing
+    loading = lift === nothing ? factor : lift * factor
+    return _truncnb2_rank_loading_value(y, trials, loading, design * beta, log_sizes)
+end
+
+function _truncnb2_rank_loading_value(y, trials, loading, intercept, log_sizes)
+    all(isfinite, intercept) || return nothing
+    sizes = repeat(exp.(log_sizes); outer=length(y) ÷ length(log_sizes))
+    all(size -> isfinite(size) && size > 0, sizes) || return nothing
+    families = TruncatedNegBin2.(sizes)
+    link = LogLink()
+    mode, _ = _mixed_laplace_mode(families, fill(link, length(y)), y, trials, loading, intercept;
+                                   tol=1e-10, maxiter=300)
+    eta = intercept + loading * mode
+    all(x -> isfinite(x) && _clamp_eta(x) == x, eta) || return nothing
+    mean = exp.(eta)
+    all(>=(1e-12), mean) || return nothing
+    score = _glm_score.(families, mean, trials, mean, y)
+    norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
+    weight = _truncnb2_observed_weight.(families, mean, y, Ref(link))
+    all(isfinite, weight) || return nothing
+    weighted_loading = weight .* loading
+    conditional_precision = Symmetric(I + loading' * weighted_loading)
+    # The native truncated NB2 fitter excludes a nearly singular Laplace
+    # posterior. Apply its bound in the structured latent coordinates.
+    isposdef(Symmetric(conditional_precision - TRUNCNB2_LAPLACE_EIGMIN_FLOOR * I)) ||
+        return nothing
+    curvature = cholesky(conditional_precision)
+    value = sum(_glm_logpdf.(families, mean, trials, y)) -
+            (dot(mode, mode) + logdet(curvature)) / 2
+    isfinite(value) || return nothing
+    return (; value, score, weight, loading, weighted_loading, curvature, sizes, mean, families)
+end
 
 function _gamma_observed_rank_mode(y, shapes, loading, intercept)
     mode = zeros(size(loading, 2))
@@ -444,6 +481,28 @@ function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
                                         weight_dispersion, density_dispersion)
 end
 
+function _truncnb2_rank_cell_derivatives(rate, size, y)
+    family = TruncatedNegBin2(size)
+    link = LogLink()
+    weight_eta = ForwardDiff.derivative(log_rate ->
+        _truncnb2_observed_weight(family, exp(log_rate), y, link), log(rate))
+    log_size = log(size)
+    weight_dispersion = ForwardDiff.derivative(s ->
+        _truncnb2_observed_weight(TruncatedNegBin2(exp(s)), rate, y, link), log_size)
+    score_dispersion = ForwardDiff.derivative(s ->
+        _glm_score(TruncatedNegBin2(exp(s)), rate, 1, rate, y), log_size)
+    density_dispersion = ForwardDiff.derivative(s ->
+        _glm_logpdf(TruncatedNegBin2(exp(s)), rate, 1, y), log_size)
+    return (; weight_eta, score_dispersion, weight_dispersion, density_dispersion)
+end
+
+function _dispersed_rank_gradient(::TruncatedNegBin2, result, y, trials, lift)
+    derivatives = _truncnb2_rank_cell_derivatives.(result.mean, result.sizes, y)
+    return _dispersed_rank_sensitivities(result, lift, getproperty.(derivatives, :weight_eta),
+        getproperty.(derivatives, :score_dispersion), getproperty.(derivatives, :weight_dispersion),
+        getproperty.(derivatives, :density_dispersion))
+end
+
 _gamma_rank_shape_score(mean, shape, y) =
     ForwardDiff.derivative(log_shape -> _gamma_logker(mean, exp(log_shape), y), log(shape))
 
@@ -528,15 +587,23 @@ end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
                            family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false,
-                           beta_predictive=false)
+                           beta_predictive=false, kernel_factors=nothing)
     q = size(design, 2)
     ndisp = _rank_dispersion_count(family, p)
     covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
-    trait_covariances = _source_trait_covariances(sources, p, coordinates)
-    covariance = sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
+    truncated_nb2 = family isa TruncatedNegBin2
+    covariance = if !truncated_nb2
+        trait_covariances = _source_trait_covariances(sources, p, coordinates)
+        sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
+    end
     beta = view(theta, 1:q)
-    result = if nb2_predictive
+    result = if truncated_nb2
+        factors = kernel_factors === nothing ? _rank_kernel_factors(sources, lift, p) : kernel_factors
+        loading = _truncnb2_rank_loading(sources, p, coordinates, factors, lift)
+        loading === nothing ? nothing : _truncnb2_rank_loading_value(y, trials, loading,
+            design * beta, view(theta, covariance_end+1:length(theta)))
+    elseif nb2_predictive
         log_sizes = view(theta, covariance_end+1:length(theta))
         _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
     elseif ndisp > 0
@@ -591,7 +658,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
 end
 
 _rank_start_response(::Union{Poisson,CensoredPoisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
-_rank_start_response(::TruncatedPoisson, Y, N) = log.(Y .- 0.5)
+_rank_start_response(::Union{TruncatedPoisson,TruncatedNegBin2}, Y, N) = log.(Y .- 0.5)
 _rank_start_response(::Union{Binomial,BetaBinom}, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
 _rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
 function _rank_start_response(::Beta, Y, N)
@@ -645,12 +712,18 @@ function _laplace_rank_trials(::CensoredPoisson, Y, N; check_trait_support=true)
     return vec(Float64.(N))
 end
 
-function _laplace_rank_trials(::TruncatedPoisson, Y, N; check_above_one=true)
-    N === nothing || throw(ArgumentError("truncated Poisson rank fitting does not use trial counts"))
+function _laplace_rank_trials(family::Union{TruncatedPoisson,TruncatedNegBin2}, Y, N;
+                              check_above_one=true)
+    label = family isa TruncatedNegBin2 ? "truncated NB2" : "truncated Poisson"
+    N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
     all(y -> 1 <= y <= min(maxintfloat(Float64), typemax(Int)) && isinteger(y), Y) ||
-        throw(ArgumentError("truncated Poisson rank fitting requires exactly representable positive integer counts"))
+        throw(ArgumentError("$label rank fitting requires exactly representable positive integer counts"))
     (!check_above_one || all(any(Y .> 1; dims=2))) ||
-        throw(ArgumentError("truncated Poisson rank fitting requires a count above one in every trait"))
+        throw(ArgumentError("$label rank fitting requires a count above one in every trait"))
+    if family isa TruncatedNegBin2
+        isfinite(family.r) && family.r > 0 ||
+            throw(ArgumentError("truncated NB2 rank fitting requires a positive finite initial size"))
+    end
     return ones(length(Y))
 end
 
@@ -714,6 +787,43 @@ function _rank_source_span(sources, projected, p)
     return reduced, kron(basis, Matrix{Float64}(I, p, p))
 end
 
+# Reduce the original rectangular kernel factors in the same basis used by
+# the covariance derivatives. An individual kernel may have a smaller span.
+function _rank_kernel_factors(sources, lift, p)
+    basis = lift === nothing ? nothing : view(lift, 1:p:size(lift, 1), 1:p:size(lift, 2))
+    return map(sources) do source
+        factor = source.projection * cholesky(Symmetric(source.covariance)).L
+        reduced = basis === nothing ? factor : basis' * factor
+        return Matrix(transpose(qr!(Matrix(reduced')).R))
+    end
+end
+
+# Form a Gram factor before adding low-rank and trait-specific variances.
+# A Cholesky of the dense sum can round away the small positive variances.
+function _truncnb2_rank_loading(sources, p, coordinates, kernel_factors, lift)
+    offset = 0
+    blocks = map(sources, kernel_factors) do source, kernel_factor
+        nloading = source.mode === :latent ? rr_theta_len(p, source.rank) : 0
+        loadings = iszero(nloading) ? zeros(eltype(coordinates), p, 0) :
+            unpack_lambda(view(coordinates, offset+1:offset+nloading), p, source.rank)
+        nparam = _source_nparams(source, p)
+        log_sd = view(coordinates, offset+nloading+1:offset+nparam)
+        offset += nparam
+        trait_factor = if isempty(log_sd)
+            loadings
+        else
+            sd = source.common ? fill(exp(only(log_sd)), p) : exp.(log_sd)
+            hcat(loadings, Diagonal(sd))
+        end
+        return kron(kernel_factor, trait_factor)
+    end
+    rectangular = hcat(blocks...)
+    all(isfinite, rectangular) || return nothing
+    factor = transpose(qr!(Matrix(rectangular')).R)
+    all(isfinite, factor) || return nothing
+    return lift === nothing ? Matrix(factor) : lift * factor
+end
+
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
@@ -741,9 +851,11 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         throw(ArgumentError("projected covariance sources must be linearly independent"))
     family isa _MixedRankResponse && _validate_mixed_rank_residual(projected, sources, n)
     projected, lift = ndisp > 0 ? _rank_source_span(sources, projected, p) : (projected, nothing)
+    kernel_factors = family isa TruncatedNegBin2 ? _rank_kernel_factors(sources, lift, p) : nothing
     y = vec(Float64.(Y))
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
-                                       family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive)
+                                       family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive,
+                                       kernel_factors)
     initial = _laplace_rank_start(Y, design, sources; family, N)
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
@@ -783,7 +895,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,CensoredPoisson,_MixedRankResponse} ?
+        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,TruncatedNegBin2,CensoredPoisson,_MixedRankResponse} ?
             Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)
@@ -808,7 +920,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     covariance_end = length(best.theta) - ndisp
     trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))
     dispersion = exp.(best.theta[covariance_end+1:end])
-    sizes = family isa NegativeBinomial ? dispersion : Float64[]
+    sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ? dispersion : Float64[]
     shapes = family isa Gamma ? dispersion : Float64[]
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]
