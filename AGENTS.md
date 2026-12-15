@@ -93,6 +93,12 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **PR #1665 Documenter repair (2026-12-13).** The four unexported known-V
+  docstrings (`_fit_gaussian_known_v`, `_fit_poisson_known_v`,
+  `_exact_pair_marginal_nll`, `_fit_gaussian_exact_pair`) are listed in
+  `docs/src/api.md`. Local `docs/make.jl` exit 0 and reader-surface
+  landing plus rendered checks passed. `Project.toml` stays **`0.3.0`**.
+  After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-meta-v.md`.
 - **column_coef Documenter repair (2026-12-13).** The API reference lists `ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit`. `extract_Sigma` stays on the post-fit extractors page only. Local `docs/make.jl` exited 0. Reader surface passed the landing contract (23 source files) and the rendered site (37 pages). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-miss-column-coef-documenter.md`.
 - **column_coef IID slice (2026-12-06, draft).** `column_coef` and `fit_gaussian_column_coef` fit the Gaussian IID response-column coefficient model. Estimate, Std.Err, Sigma, sigma_eps, and logLik are pinned to gllvmTMB 0.9.1 (`1763c294`) on one deterministic design. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are not routed onto the existing dependence fitters. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-column-coef.md`.
 - **Main Documenter deployment correction (2026-12-02, in progress).** Main
