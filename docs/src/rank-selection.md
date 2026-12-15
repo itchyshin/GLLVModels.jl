@@ -179,10 +179,24 @@ zip_grid = select_lv(Y_zip, zip_sources; ranks=(phy=0:1, tip=0:1),
 zip_grid.best === nothing ? nothing : zip_grid.best.ranks
 ```
 
-The simulated example has six measurements per group. For your
-data, inspect the fit messages and close scores before interpreting
-the selected model. This workflow compares approximate likelihoods
-using AIC or BIC.
+The simulated example has six measurements per group. To compare
+held-group prediction, assign all six columns of each group to the
+same fold. Here each fold holds out six groups.
+
+```julia
+zip_folds = cld.(zip_groups, 6)
+zip_cv = select_lv(Y_zip, zip_sources; ranks=(phy=0:1, tip=0:1),
+                  criterion=:blocked_cv, family=GLLVModels.zi_poisson(),
+                  folds=zip_folds, site_groups=zip_groups)
+[(row.ranks, row.folds) for row in zip_cv.attempts]
+zip_cv.best === nothing ? nothing : zip_cv.best.ranks
+```
+
+Each training fit estimates the count predictor and the structural-zero
+probabilities. The selector uses those estimates for the approximate
+joint log probability of the held groups. Inspect the fold messages
+and compare close scores before interpreting the selected model. Any
+required fold failure leaves the grid without a winner.
 
 ## Compare ranks for Student-t measurements
 
