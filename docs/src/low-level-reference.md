@@ -35,6 +35,8 @@ GLLVModels.fit_joint_phylo_grouped_gaussian
 GLLVModels._joint_covariance_identification
 GLLVModels._validate_precision_fit_input
 GLLVModels.joint_phylo_grouped_population_predict
+GLLVModels._parse_spatial_latent_term
+GLLVModels._parse_spatial_mode_term
 ```
 
 Names beginning with an underscore are internal. They can change without the
