@@ -154,26 +154,40 @@ function _nb2_rank_diagnostic(fit, ntraits)
            join(flagged, ", ")
 end
 
-function _truncnb2_rank_diagnostic(fit, Y, sources, X)
-    fit.converged || return nothing
-    p, n = size(Y)
+function _truncnb2_size_diagnostic(fit, p)
     length(fit.sizes) == p && all(s -> isfinite(s) && s > 0, fit.sizes) ||
         return "truncated NB2 fit did not return one finite positive size per trait"
     flagged = findall(s -> s <= 1e-6 || s >= 1e4, fit.sizes)
     isempty(flagged) || return "truncated NB2 size reached the dispersion boundary (size <= 1e-6 or >= 1e4) for trait rows " *
                                join(flagged, ", ")
+    return nothing
+end
+
+function _truncnb2_rank_point(Y, design, sources, fit)
+    p = size(Y, 1)
     _, lift = _rank_source_span(sources, [s.projection * s.covariance * s.projection' for s in sources], p)
     coordinates = view(fit.parameters, length(fit.beta)+1:length(fit.parameters)-p)
     loading = _truncnb2_rank_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
-    loading === nothing && return "truncated NB2 covariance factor could not be verified"
-    design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
-    result = _truncnb2_rank_loading_value(vec(Float64.(Y)), ones(length(Y)), loading,
+    loading === nothing && return nothing
+    return _truncnb2_rank_loading_value(vec(Float64.(Y)), ones(length(Y)), loading,
                                           design * fit.beta, log.(fit.sizes))
+end
+
+function _truncnb2_precision_diagnostic(result)
     result === nothing && return "truncated NB2 conditional mode or curvature could not be verified"
     precision = Symmetric(I + result.loading' * result.weighted_loading)
     eigmin(precision) > 1.1 * TRUNCNB2_LAPLACE_EIGMIN_FLOOR ||
         return "truncated NB2 conditional precision reached the Laplace curvature diagnostic"
     return nothing
+end
+
+function _truncnb2_rank_diagnostic(fit, Y, sources, X)
+    fit.converged || return nothing
+    p, n = size(Y)
+    diagnostic = _truncnb2_size_diagnostic(fit, p)
+    diagnostic === nothing || return diagnostic
+    design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+    return _truncnb2_precision_diagnostic(_truncnb2_rank_point(Y, design, sources, fit))
 end
 
 function _nb2_cv_diagnostic(fit, ntraits)
@@ -320,6 +334,10 @@ explicit `site_groups`. Keep all measurements of each group in the same
 fold. Every training fold needs at least two groups and a count above one
 for each trait. Both terms of the joint held score condition on positive
 counts at the training fit.
+Zero-truncated NB2 `:blocked_cv` uses the same positive-count support and
+whole-group folds. Each trait size is estimated on the training groups.
+The joint held score retains signed observed curvature and applies the
+conditional precision diagnostic to the training and combined likelihoods.
 Right-censored Poisson `:blocked_cv` requires complete count and limit
 matrices and explicit `site_groups`. Give every measurement of a group
 the same fold. Each training set needs at least two groups, an exact count
@@ -442,14 +460,13 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     grouped_poisson = truncated || censored
     poisson_label = censored ? "Right-censored Poisson" : "Zero-truncated Poisson"
     nb2 = family isa NegativeBinomial
+    truncated_nb2 = family isa TruncatedNegBin2
     nb1 = family isa NB1
     gamma = family isa Gamma
     beta = family isa Beta
     binomial = family isa Binomial
     betabinomial = family isa BetaBinom
-    dispersed_cv = nb2 || nb1 || gamma || beta || betabinomial || mixed
-    criterion === :blocked_cv && family isa TruncatedNegBin2 &&
-        throw(ArgumentError("zero-truncated NB2 structured rank selection currently supports information criteria; blocked CV has not been verified"))
+    dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || mixed
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
         label = binomial ? "binomial" : grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
@@ -468,7 +485,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if masked
-        if (gamma || nb1 || beta || betabinomial || grouped_poisson) && criterion === :blocked_cv
+        if (gamma || nb1 || beta || betabinomial || grouped_poisson || truncated_nb2) && criterion === :blocked_cv
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
@@ -493,7 +510,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     Y = eltype(Y) <: Real ? Y : Matrix{Float64}(Y)
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, NB1, Gamma, Beta, binomial, beta-binomial or mixed Gaussian and Poisson responses"))
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Beta, binomial, beta-binomial or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -501,7 +518,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         N = binomial && N === nothing ? ones(Int, size(Y)) : N
         if binomial && criterion === :blocked_cv
             _laplace_rank_trials(family, Y, N; allow_constant_bernoulli=true)
-        elseif truncated && criterion === :blocked_cv
+        elseif (truncated || truncated_nb2) && criterion === :blocked_cv
             _laplace_rank_trials(family, Y, N; check_above_one=false)
         elseif nb1 && criterion === :blocked_cv
             _laplace_rank_trials(family, Y, N; require_positive_trait=false)
@@ -554,7 +571,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                     end
                     return _structured_dispersed_cv_score(Y, design, training, candidate, fit_dispersed_training, family; N)
                 end
-                check_refit(fit) = _structured_dispersed_cv_diagnostic(family, fit, p)
+                check_refit(fit, candidate) = truncated_nb2 ?
+                    _truncnb2_rank_diagnostic(fit, Y, candidate, X) : _structured_dispersed_cv_diagnostic(family, fit, p)
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
                                                 groups=site_groups, check_refit)
             end
@@ -639,7 +657,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         evaluate(candidate, training) =
             _structured_cv_score(model_data, design, training, candidate, fit_training; lognormal)
         return _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
-                                        groups=site_groups, check_refit=check_fit)
+                                        groups=site_groups, check_refit=(fit, _) -> check_fit(fit))
     end
     folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     return _select_structured_ranks(refit, sources, ranks;
@@ -716,9 +734,10 @@ function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, 
     ties = filter(row -> row.blocked_cv - score <= tie_atol, attempts)
     best = argmin(row -> (sum(values(row.ranks)), Tuple(row.ranks)), ties)
     fit, refit_message = try
-        result = refit(_structured_candidate_sources(sources, best.ranks))
+        selected_sources = _structured_candidate_sources(sources, best.ranks)
+        result = refit(selected_sources)
         result.converged || error("full-data refit did not converge")
-        diagnostic = check_refit(result)
+        diagnostic = check_refit(result, selected_sources)
         diagnostic === nothing || error(diagnostic)
         result, nothing
     catch err
@@ -817,6 +836,7 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothi
 end
 
 _structured_dispersed_cv_label(::NegativeBinomial) = "NB2"
+_structured_dispersed_cv_label(::TruncatedNegBin2) = "zero-truncated NB2"
 _structured_dispersed_cv_label(::NB1) = "NB1"
 _structured_dispersed_cv_label(::Gamma) = "Gamma"
 _structured_dispersed_cv_label(::Beta) = "Beta"
@@ -824,6 +844,7 @@ _structured_dispersed_cv_label(::BetaBinom) = "Beta-binomial"
 _structured_dispersed_cv_label(::_MixedRankResponse) = "mixed Gaussian and Poisson"
 
 _structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagnostic(fit, p)
+_structured_dispersed_cv_diagnostic(::TruncatedNegBin2, fit, p) = _truncnb2_size_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::NB1, fit, p) = _nb1_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::Gamma, fit, p) = _gamma_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::Beta, fit, p) = _beta_rank_diagnostic(fit, p)
@@ -837,6 +858,13 @@ end
 
 _structured_nb2_cv_score(Y, design, training, sources, fit_candidate) =
     _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, NegativeBinomial(1.0, 0.5))
+
+function _structured_dispersed_cv_point(Y, design, sources, fit, ::TruncatedNegBin2; N=nothing)
+    point = _truncnb2_rank_point(Y, design, sources, fit)
+    diagnostic = _truncnb2_precision_diagnostic(point)
+    diagnostic === nothing || error(diagnostic)
+    return point
+end
 
 function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family; N=nothing)
     label = _structured_dispersed_cv_label(family)

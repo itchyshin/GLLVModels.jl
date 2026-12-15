@@ -17,8 +17,18 @@ using GLLVModels, LinearAlgebra, Test
     @test forced.best === nothing
     @test_throws ArgumentError select_lv(fill(1, size(Y)), sources; arguments...)
     @test_throws ArgumentError select_lv(Y .- 1, sources; arguments...)
-    @test_throws r"zero-truncated NB2.*blocked CV" select_lv(Y, sources;
-        ranks=arguments.ranks, family, criterion=:blocked_cv, site_groups=phy_groups)
+    folds = repeat(1:2; inner=4)
+    cv_arguments = (; ranks=arguments.ranks, family, criterion=:blocked_cv, site_groups=phy_groups, folds)
+    @test_throws r"belongs to more than one fold" select_lv(Y, sources; cv_arguments..., folds=repeat(1:2, 4))
+    masked = Matrix{Union{Missing,Int}}(Y)
+    masked[1, 1] = missing
+    @test_throws r"zero-truncated NB2 blocked CV requires complete responses" select_lv(masked, sources; cv_arguments...)
+    incomplete = select_lv(fill(1, size(Y)), sources; cv_arguments...)
+    @test !incomplete.complete
+    @test incomplete.best === nothing
+    @test all(row -> row.status === :incomplete && length(row.folds) == 2, incomplete.attempts)
+    @test all(row -> all(fold -> occursin("count above one in every trait", fold.message), row.folds),
+              incomplete.attempts)
 
     design = GLLVModels._trait_mean_design(p, n)
     kernels = [s.projection * s.covariance * s.projection' for s in sources]
