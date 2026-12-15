@@ -13,7 +13,7 @@
 Standalone **row-relatedness** Gaussian fit: the `p` rows of `Y` are the
 individuals indexed by `A`, and the relatedness block of the row covariance is the
 Hadamard product `(Λ_phy Λ_phy') .* A`, with full-rank loadings (`K_phy = p`,
-packed lower-triangular Λ_phy with `p(p + 1)/2` parameters), a fixed p × p
+packed lower-triangular `Λ_phy` with `p(p + 1)/2` parameters), a fixed p × p
 relatedness / GRM matrix passed as `Σ_phy` internally, and a minimal unit-tier
 factor (`K = 1`).
 

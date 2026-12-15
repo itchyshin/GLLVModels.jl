@@ -485,7 +485,7 @@ For native `gllvmTMB` bridge parity, use `fit_ordinal_gllvm_pertrait()` (no-X)
 or `fit_ordinal_gllvm_pertrait_cov()` / `@formula`+X / bridge X (shared site-X):
 per-trait cutpoints with τ₁=0 fixed and K−2 free log-spacings, plus shared `γ`
 under X (twin API B). [`ordinal_logit()`](@ref) is the name-twin of
-gllvmTMB's `ordinal_logit()` (family_id 20, gllvmTMB ≥ 0.7.1): it fits the
+gllvmTMB's `ordinal_logit()` (`family_id` 20, gllvmTMB ≥ 0.7.1): it fits the
 identical model through this same per-trait route with `link = LogitLink()`,
 so it changes no numerics, but returns its own [`OrdinalLogit`](@ref) marker
 rather than `Ordinal()` itself, so the link stays pinned — `Ordinal()` carries
@@ -517,7 +517,7 @@ fit = fit_gllvm(Y; family = GLLVModels.Multinomial())        # same route; Y mus
 fit = fit_multinomial_gllvm(Y; X = X, n_categories = K) # + site covariates (n×p, no intercept column)
 ```
 
-Unordered categorical responses (twin `multinomial()`, family_id 16) via
+Unordered categorical responses (twin `multinomial()`, `family_id` 16) via
 fixed-effects baseline-category softmax: `η₁ ≡ 0`, `η_k = β_k + xᵀγ_k` for
 `k = 2,…,K`, `P(y=k) = softmax(η)_k`. **Unlike every other family in this
 table, `Y` here is one categorical trait, not a species-by-site matrix**:
@@ -686,7 +686,7 @@ fit = fit_gllvm(Y; family = Lognormal(), K = 2)   # Y > 0; log link on E[log y] 
 fit = fit_lognormal_gllvm(Y; K = 2)               # same route, called directly
 ```
 
-A one-part lognormal GLLVM (twin `lognormal()`, family_id 3): `log(y) ~
+A one-part lognormal GLLVM (twin `lognormal()`, `family_id` 3): `log(y) ~
 Normal(η, σ²)` with `η = β + Λz`. On the log scale this is exactly the
 Gaussian GLLVM, so `fit_lognormal_gllvm` **reuses the closed-form Gaussian
 fitter** on `log(Y)` rather than a Laplace approximation: per-trait intercepts

@@ -372,7 +372,7 @@ matrix (responses × sites); `N` the matching trial counts (default all-ones,
 i.e. Bernoulli / binary). `K` is the latent dimension. Optimises the intercepts
 `β` and loadings `Λ`.
 
-`X_lv` (n×q_lv) activates the predictor-informed latent-score mean
+`X_lv` (n×`q_lv`) activates the predictor-informed latent-score mean
 `z_total[s, :] = X_lv[s, :] * alpha_lv + z_s`; this point-estimate route
 estimates `alpha_lv` jointly with `β` and `Λ`. `LogitLink`, `ProbitLink`, and
 `CLogLogLink` are all supported through the same Laplace core. Confidence

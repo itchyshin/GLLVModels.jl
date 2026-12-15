@@ -109,7 +109,7 @@ end
     nb_lv_nll_packed(params, Y, p, K, link; X_lv, q_lv, kwargs...) -> Real
 
 Negative Laplace log-likelihood for the predictor-informed latent-score NB2
-model. Parameter layout: `params[1:p]` = β; next `q_lv*K` = `alpha_lv` (q_lv×K);
+model. Parameter layout: `params[1:p]` = β; next `q_lv*K` = `alpha_lv` (`q_lv×K`);
 next `rr` = packed loadings `Λ`; last entry = `log r` (shared dispersion). The
 predictor mean enters the Laplace core as the parameter-dependent offset
 `Λ * alpha_lv' * X_lv[s]` (the same offset trick as the Poisson/binomial routes).

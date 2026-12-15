@@ -2,7 +2,7 @@
 
 These `extract_*`/`get*` functions are read-only accessors on an already-fitted
 model. Every one is a thin reader over a quantity the fit already computed —
-none of them re-optimises anything — and most are `gllvmTMB`-style snake_case
+none of them re-optimises anything — and most are `gllvmTMB`-style `snake_case`
 mirrors of an accessor Reader may already know from the R package. They are
 grouped here by what they read: the implied covariance structure (`Σ_y` at a
 tier), loadings, and the tier-scoped summaries (communality, correlation,
@@ -88,7 +88,7 @@ extract_phylo_signal
 ## What is not here
 
 `extract_residual_split` exists only for the Gaussian two-level fit
-(`TwoLevelFit`), where σ²_d is zero; the non-Gaussian σ²_d values and the
+(`TwoLevelFit`), where `σ²_d` is zero; the non-Gaussian `σ²_d` values and the
 `GllvmFit` method are not implemented. `extract_coevolution_modules`'s
 companion accessor is not implemented either;
 see [Post-fit tables and prediction](postfit-tables.md) for

@@ -264,10 +264,10 @@ Accepts a `String` (single term name) or `Vector{String}`.
 
 # Algorithm
 
-1. Reconstruct Σ̂_y at the fitted parameters (`Λ̂ Λ̂' + diag(d_total)`,
+1. Reconstruct `Σ̂_y` at the fitted parameters (`Λ̂ Λ̂' + diag(d_total)`,
    plus the phy block when present).
 2. For b = 1..n_boot:
-   - Simulate y_b ~ N(μ̂, Σ̂_y) using a Cholesky factor of Σ̂_y_site
+   - Simulate `y_b` ~ N(μ̂, `Σ̂_y`) using a Cholesky factor of `Σ̂_y_site`
      (independent across sites for J1 / J2; J3 adds species-shared
      phylogenetic contributions).
    - Refit via `fit_gaussian_gllvm(y_b; K, K_W, has_diag, K_phy,

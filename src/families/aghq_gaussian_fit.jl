@@ -106,7 +106,7 @@ sign pattern that is not the best one. gllvmTMB's `phylo_unique` term (now
 spelled `phylo_indep()` on its own, or `phylo_latent(..., unique = TRUE)`
 when paired with a latent term) is a different model term: an independent
 phylogenetic field for each trait with its own scale
-(`exp(log_sd_phy_diag[t])` in the phylo_diag block of gllvmTMB's
+(`exp(log_sd_phy_diag[t])` in the `phylo_diag` block of gllvmTMB's
 `src/gllvmTMB.cpp`, for the paired form). Compare the fitted models
 (log-likelihood, implied covariance), not these parameters, and do not expect
 them to agree, even in absolute value. The Julia counterparts of those

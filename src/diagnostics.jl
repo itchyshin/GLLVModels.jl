@@ -356,7 +356,7 @@ Port of R's `gllvmTMB_diagnose()` (`diagnose.R:2005-2213`), the
 holistic fit-health summary that wraps `check_gllvmTMB()`'s boundary
 scan. This port composes [`sanity_multi`](@ref) with a boundary-flag
 scan over the implied `Σ_y`: for a `GllvmFit`, [`sigma_y_site`](@ref)
-(all non-phylo tiers — Λ_B, Λ_W, σ²_B, σ²_W, σ_eps); for any other fit
+(all non-phylo tiers — `Λ_B`, `Λ_W`, `σ²_B`, `σ²_W`, `σ_eps`); for any other fit
 type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry):
 
   - `variance_near_zero` — any of `σ_eps`, `σ_B`, `σ_W`, `σ_phy` within
@@ -368,7 +368,7 @@ type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry):
     across parameterisations by orders of magnitude; comparing everything
     on the variance scale avoids that.
   - `correlation_near_boundary` — any off-diagonal entry of the
-    Σ_y-implied correlation matrix with `|ρ| > corr_tol`.
+    `Σ_y`-implied correlation matrix with `|ρ| > corr_tol`.
 
 **Gap vs R**: R's `.gllvmTMB_build_fit_health()` (`diagnose.R:15-127`)
 also inspects TMB `sdreport` estimability flags, per-family boundary
