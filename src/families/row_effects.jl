@@ -94,6 +94,8 @@ end
 In-sample fitted values at the Laplace mode `ẑ` (see [`getLV`](@ref)): `type=:link`
 returns the linear predictor `η = β + ρ_s + Λ ẑ`; `type=:response` applies the
 inverse link to the (clamped) `η`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Real};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)

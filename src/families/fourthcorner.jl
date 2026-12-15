@@ -98,6 +98,8 @@ end
 
 `:link` = the linear predictor `η = β + (TR Cᵀ Xenvᵀ) + Λẑ`; `:response`
 (= `:mean`) = the mean `μ = linkinv(link, η)`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Real},
                  Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};

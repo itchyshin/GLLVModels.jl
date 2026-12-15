@@ -72,6 +72,8 @@ On a fit made with an `offset`, `η` and the latent mode include it: the stored 
 offset (`fit.offset`) when `Y` has the training size, otherwise the `offset` you pass (a
 p×n matrix, a scalar or a length-p vector). New units from an offset fit without an
 `offset` are refused, as gllvmTMB refuses `newdata` that lacks the offset variable.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
                  type::Symbol = :response,
@@ -175,6 +177,8 @@ mode `ẑ` (see [`getLV`](@ref)): `type=:link` returns `η = β + Xγ + Λẑ`; 
 (= `:mean`) returns `μ = linkinv(link, η)`. `X` is the `(p, n, q)` design given to
 [`fit_nb_gllvm_grouped_cov`](@ref) (a coefficient fixed at zero in `γ` ignores its
 covariate).
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
                  X::AbstractArray{<:Real, 3};

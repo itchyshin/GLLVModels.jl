@@ -135,6 +135,8 @@ end
 `:link` = the linear predictor `η = β + (Λ B' x_s) + Λ û_s`, reconstructed from the
 unrotated residual modes `û` (so `η = β + O + Λ U`); `:response` (= `:mean`) = the
 mean `μ = linkinv(link, η)`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)

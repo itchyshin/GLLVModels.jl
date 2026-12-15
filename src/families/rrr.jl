@@ -137,6 +137,8 @@ end
 `:link` = the linear predictor `η = β .+ Λ B' X'`; `:response` (= `:mean`) = the
 mean `μ = linkinv(link, η)`. `X` is the n×q site-covariate matrix. Because the
 latent axes are deterministic in the covariates, no original `Y` is required.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RRRFit, X::AbstractMatrix{<:Real}; type::Symbol = :response)
     type in (:response, :mean, :link) ||

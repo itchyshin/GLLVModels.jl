@@ -490,6 +490,8 @@ In-sample fitted values at the Laplace mode `ẑ` (see `getLV`): `type=:link`
 returns the linear predictor `η = β + Λ ẑ`; `type=:mean` returns the success
 probability `μ = linkinv(link, η)` (η clamped). Note `:mean` is the per-trial
 success probability, not the count mean `E[y] = N·μ`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
@@ -672,6 +674,8 @@ end
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 `type=:link` returns `η = β + Λẑ`; `type=:mean` returns the per-trial success
 probability `μ = linkinv(link, η)`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
@@ -843,6 +847,8 @@ end
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 `type=:link` returns `η = β + Xγ + Λẑ`; `type=:mean` returns the per-trial
 success probability `μ = linkinv(link, η)`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real},
         X::AbstractArray{<:Real, 3};

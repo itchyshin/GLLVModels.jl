@@ -341,6 +341,8 @@ returns the linear predictor `η = β + Λ ẑ`; `type=:mean` returns the interi
 mean `μ = logistic(η)` (η clamped). Note `:mean` is the *conditional Beta mean of
 the (0,1) interior*, not the unconditional `E[y]` over the full zero/interior/one
 mixture (which would weight by the point-mass probabilities).
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :mean)
     type in (:link, :mean) ||
