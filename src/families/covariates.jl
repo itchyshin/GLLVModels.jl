@@ -312,6 +312,15 @@ function _build_offset(X::AbstractArray{<:Real, 3}, γ::AbstractVector)
     return reshape(reshape(X, p * n, q) * γ, p, n)
 end
 
+# These routes do not support an identity link yet: every such call returned loglik = -Inf and
+# converged = false with no message (start values or the mode search fail first). Refuse up front.
+function _refuse_identity_link(caller::AbstractString, link)
+    link isa IdentityLink && throw(ArgumentError(
+        "$caller: link = IdentityLink() is not supported on this route yet (the fit would return " *
+        "loglik = -Inf, converged = false); use the default link, or a route that supports the identity link."))
+    return nothing
+end
+
 # --- family-specific bits (isolated so the fitter stays generic) ---
 _cov_default_link(::Poisson)          = LogLink()
 _cov_default_link(::NegativeBinomial) = LogLink()
@@ -555,6 +564,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         loading_ridge = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_identity_link("fit_gllvm_cov", link)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
