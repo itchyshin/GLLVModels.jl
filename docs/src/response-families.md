@@ -964,7 +964,7 @@ named drivers; use a `_grouped` driver or `disp_group = :species` to vary by
 species (gllvm's `disp.group`):
 
 ```julia
-fit_nb_gllvm_grouped(Yc;  K = 2, group = group)   # NB2 dispersion r per group
+fit_nb_gllvm_grouped(Yc;  K = 2)                  # NB2 dispersion r per species (default group = 1:p)
 fit_nb1_gllvm_grouped(Yc; K = 2)                  # NB1 dispersion φ, default per-species
 fit_beta_gllvm_grouped(Yp;    K = 2)              # Beta precision φ per species
 fit_beta_binomial_gllvm_grouped(Yb; K = 2, N = trials)  # beta-binomial φ per species
@@ -972,8 +972,8 @@ fit_gamma_gllvm_grouped(Yc;   K = 2)              # Gamma shape α per species
 fit_tweedie_gllvm_grouped(Yc; K = 2)             # Tweedie dispersion φ per species (shared power p)
 ```
 
-(`fit_nb_gllvm_grouped` requires an explicit `group`; the other five default to
-per-species. The beta-binomial drivers additionally need the trial counts `N`.)
+(All six default to per-species dispersion; pass `group = ...` to share a dispersion
+across traits. The beta-binomial drivers additionally need the trial counts `N`.)
 
 ```julia
 fit_gllvm(Yc; family = NegativeBinomial(), K = 2)                 # default = shared r
