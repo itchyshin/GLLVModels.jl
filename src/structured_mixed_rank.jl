@@ -1,6 +1,6 @@
 function _mixed_rank_response(families, ntraits)
     length(families) == ntraits || throw(DimensionMismatch("supply one family per trait row"))
-    supported = "mixed structured rank selection requires Normal traits and at least one Poisson, Exponential or Bernoulli trait"
+    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits"
     all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli}, families) ||
         throw(ArgumentError(supported))
     gaussian = BitVector(family isa Normal for family in families)
@@ -9,7 +9,6 @@ function _mixed_rank_response(families, ntraits)
     bernoulli = BitVector(family isa Bernoulli for family in families)
     (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli)) &&
         throw(ArgumentError("use a single family marker for a homogeneous response matrix"))
-    any(gaussian) || throw(ArgumentError(supported))
     return _MixedRankResponse(gaussian, exponential, bernoulli)
 end
 
@@ -160,13 +159,14 @@ end
 
 # After exact Gaussian conditioning, use observed curvature to optimize
 # the concave joint log density of the remaining cells.
-function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential, bernoulli)
+function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential, bernoulli;
+                                     roundoff_refinement=false)
     has_bernoulli = any(bernoulli)
     (any(exponential) || has_bernoulli) ||
         return _laplace_mode(Poisson(), y, trials, loading, intercept, LogLink(); tol=1e-12, maxiter=150)
     log_link = .!bernoulli
     counts = log_link .& .!exponential
-    refine_roundoff = has_bernoulli || !any(counts)
+    refine_roundoff = roundoff_refinement || has_bernoulli || !any(counts)
     mode = zeros(size(loading, 2))
     mode_tolerance = 1e-10
     function terms(eta)
@@ -224,9 +224,11 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
                                     beta, log_sd, lift;
                                     traits=mod1.(eachindex(y), length(family.gaussian)))
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
-    sigma = exp(only(log_sd))
-    variance = sigma^2
-    isfinite(variance) && variance > 0 || return nothing
+    has_gaussian = any(family.gaussian)
+    length(log_sd) == Int(has_gaussian) || return nothing
+    sigma = has_gaussian ? exp(only(log_sd)) : nothing
+    variance = has_gaussian ? sigma^2 : nothing
+    has_gaussian && !(isfinite(variance) && variance > 0) && return nothing
     factor = _rank_covariance_loading(covariance, true)
     factor === nothing && return nothing
     loading = lift === nothing ? factor : lift * factor
@@ -238,18 +240,24 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     log_link = nongaussian .& .!bernoulli
     counts = log_link .& .!exponential
 
-    # Condition on the Gaussian observations exactly, then standardize the
-    # resulting Gaussian prior before solving the remaining mode.
-    normal_loading = loading[gaussian, :] ./ sigma
-    normal_precision = cholesky(Symmetric(I + normal_loading' * normal_loading); check=false)
-    isposdef(normal_precision) || return nothing
-    normal_mode = normal_precision \ (normal_loading' * ((y[gaussian] - intercept[gaussian]) ./ sigma))
-    other_loading = loading[nongaussian, :] / normal_precision.U
-    other_intercept = intercept[nongaussian] + loading[nongaussian, :] * normal_mode
-    other_mode = _mixed_rank_nongaussian_mode(y[nongaussian], trials[nongaussian], other_loading,
-                                              other_intercept, exponential[nongaussian], bernoulli[nongaussian])
-    other_mode === nothing && return nothing
-    mode = normal_mode + normal_precision.U \ other_mode
+    mode = if has_gaussian
+        # Condition on Gaussian observations and standardize the resulting
+        # latent Gaussian prior before solving the remaining mode.
+        normal_loading = loading[gaussian, :] ./ sigma
+        normal_precision = cholesky(Symmetric(I + normal_loading' * normal_loading); check=false)
+        isposdef(normal_precision) || return nothing
+        normal_mode = normal_precision \ (normal_loading' * ((y[gaussian] - intercept[gaussian]) ./ sigma))
+        other_loading = loading[nongaussian, :] / normal_precision.U
+        other_intercept = intercept[nongaussian] + loading[nongaussian, :] * normal_mode
+        other_mode = _mixed_rank_nongaussian_mode(y[nongaussian], trials[nongaussian], other_loading,
+                                                  other_intercept, exponential[nongaussian], bernoulli[nongaussian])
+        other_mode === nothing && return nothing
+        normal_mode + normal_precision.U \ other_mode
+    else
+        _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential, bernoulli;
+                                     roundoff_refinement=true)
+    end
+    mode === nothing && return nothing
     eta = intercept + loading * mode
     all(isfinite, eta) && all(x -> _clamp_eta(x) == x, eta[log_link]) || return nothing
     count_mean = exp.(eta[counts])
@@ -262,11 +270,12 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     residual = y - eta
     residual[counts] .= y[counts] .- count_mean
     score = copy(residual)
-    score[gaussian] ./= variance
+    has_gaussian && (score[gaussian] ./= variance)
     score[exponential] .= ratio .- 1
     score[bernoulli] .= getproperty.(binary, :score)
     norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
-    weight = fill(inv(variance), length(y))
+    weight = similar(eta)
+    has_gaussian && (weight[gaussian] .= inv(variance))
     weight[counts] .= count_mean
     weight[exponential] .= ratio
     weight[bernoulli] .= getproperty.(binary, :weight)
@@ -275,7 +284,7 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     weighted_loading = weight .* loading
     curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
     isposdef(curvature) || return nothing
-    normal_ll = sum(logpdf.(Normal(0.0, sigma), residual[gaussian]))
+    normal_ll = has_gaussian ? sum(logpdf.(Normal(0.0, sigma), residual[gaussian])) : 0.0
     count_ll = isempty(count_mean) ? 0.0 : sum(logpdf.(Poisson.(count_mean), Int.(y[counts])))
     exponential_ll = -sum(eta[exponential]) - sum(ratio)
     bernoulli_ll = sum(cell -> cell.density, binary; init=0.0)

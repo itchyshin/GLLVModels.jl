@@ -69,7 +69,7 @@ const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomi
 
 _rank_dispersion_count(family, p) = 0
 _rank_dispersion_count(::_DispersedRankFamily, p) = p
-_rank_dispersion_count(::_MixedRankResponse, p) = 1
+_rank_dispersion_count(family::_MixedRankResponse, p) = Int(any(family.gaussian))
 _rank_dispersion_count(family::StudentTFamily, p) = family.ν === nothing ? 2p : p
 
 const _STUDENT_RANK_DF_LIMIT = 1000.0
@@ -814,6 +814,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
                            beta_predictive=false, kernel_factors=nothing, binomial_link=nothing, observed=nothing)
     q = size(design, 2)
     ndisp = _rank_dispersion_count(family, p)
+    dispersed = ndisp > 0 || family isa _MixedRankResponse
     covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
     source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
@@ -845,13 +846,13 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         end
     elseif family isa Exponential
         _exponential_rank_mode_value(y, design, covariance, beta, lift; allow_roundoff_psd)
-    elseif observed !== nothing && ndisp > 0
+    elseif observed !== nothing && dispersed
         log_dispersion = view(theta, covariance_end+1:length(theta))
         _masked_dispersed_rank_point(family, y, trials, design, covariance, beta, log_dispersion, lift, observed.traits)
     elseif nb2_predictive
         log_sizes = view(theta, covariance_end+1:length(theta))
         _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
-    elseif ndisp > 0
+    elseif dispersed
         log_dispersion = view(theta, covariance_end+1:length(theta))
         if beta_predictive
             _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift; allow_roundoff_psd=true)
@@ -866,7 +867,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         return F === nothing ? nothing : Inf
     end
     if gradient !== nothing
-        covariance_gradient = if binomial_link !== nothing || family isa Exponential
+        covariance_gradient = if binomial_link !== nothing || family isa Exponential ||
+                                 (family isa _MixedRankResponse && ndisp == 0)
             weight_eta = family isa Exponential ? -result.weight : result.weight_eta
             sensitivities = _dispersed_rank_base_sensitivities(result, lift, weight_eta)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
@@ -1447,7 +1449,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     else
         family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
                          Gamma,Exponential,Beta,BetaBinom,StudentTFamily,_MixedRankResponse} ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Exponential, Beta, beta-binomial, Student-t, or a supported mixture with Gaussian traits"))
+            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Exponential, Beta, beta-binomial, Student-t, or a supported response mixture"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
@@ -1483,7 +1485,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     else
         _check_masked_canonical_source_diagonals(projected, sources, observed, p, _masked_canonical_label(family))
     end
-    if family isa _MixedRankResponse
+    if family isa _MixedRankResponse && ndisp > 0
         if observed === nothing
             _validate_mixed_rank_residual(projected, sources, n)
         else
@@ -1491,7 +1493,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         end
     end
     kernels = projected
-    projected, lift = ndisp > 0 || family isa Exponential || binomial_link !== nothing ?
+    projected, lift = ndisp > 0 || family isa Union{Exponential,_MixedRankResponse} || binomial_link !== nothing ?
         _rank_source_span(sources, projected, p) : (projected, nothing)
     kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
         _rank_kernel_factors(sources, lift, p) : nothing
@@ -1708,7 +1710,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     shapes = family isa Gamma ? dispersion : Float64[]
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]
-    gaussian_sd = family isa _MixedRankResponse ? only(dispersion) : nothing
+    gaussian_sd = family isa _MixedRankResponse && ndisp > 0 ? only(dispersion) : nothing
     scales = family isa StudentTFamily ? dispersion[1:p] : Float64[]
     dfs = if estimated_df
         _student_rank_dfs(view(best.theta, length(best.theta)-p+1:length(best.theta)))

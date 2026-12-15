@@ -1275,22 +1275,24 @@ fit before scoring the held groups. If a required fold fails, inspect
 its message in `attempts[i].folds`.
 
 For mixed responses, pass a family marker for each trait row of `Y`.
-Include at least one `GLLVModels.Normal()` trait. Match the other
-markers to their responses. Use `GLLVModels.Poisson()` for counts,
+Use `GLLVModels.Normal()` for Gaussian traits,
+`GLLVModels.Poisson()` for counts,
 `GLLVModels.Exponential()` for positive measurements, and
-`GLLVModels.Bernoulli()` for binary outcomes. A mix can contain any
-combination of those three response laws. Poisson and Exponential traits
+`GLLVModels.Bernoulli()` for binary outcomes. A mix uses at least two
+of these response laws. Poisson and Exponential traits
 use log links. The Exponential shape is fixed at one, so it adds no
 dispersion parameter. Bernoulli traits use a logit link and one implicit
 trial per measured cell.
 Repeated measured Gaussian responses within a group can distinguish the
-shared Gaussian residual SD from the group covariance.
+shared Gaussian residual SD from the group covariance. In a mixture without
+Gaussian traits, fitted variances come from the structured covariance.
 
 Use `criterion=:bic` to compare information criteria and
 `criterion=:blocked_cv` to evaluate held groups. Mark unmeasured cells with
 `missing` or a Boolean `mask`. Use the same group folds for every candidate.
 Each training set needs measured data for every trait and a positive
-measured count for every Poisson trait. The held score subtracts the
-training log likelihood from the joint log likelihood at that fold's
+measured count for every Poisson trait. Every Bernoulli trait needs both
+outcomes in the full data and in every training set. The held score subtracts
+the training log likelihood from the joint log likelihood at that fold's
 training estimates. Inspect `attempts[i].folds` for measured counts,
 scores and any failed folds.
