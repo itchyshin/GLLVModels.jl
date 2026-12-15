@@ -18,6 +18,7 @@ The fit and held score both use signed observed conditional curvature. A bounded
 - `src/poisson_rank_sources.jl`
 - `src/structured_rank_selection.jl`
 - `test/auto/test_structured_student_rank.jl`
+- `docs/make.jl`
 - `docs/src/rank-selection.md`
 - `docs/src/assets/structured-rank-student-kernel.csv`
 - `docs/src/assets/structured-rank-student-responses.csv`
@@ -27,6 +28,8 @@ The fit and held score both use signed observed conditional curvature. A bounded
 ## 5. Checks Run
 
 Julia 1.13.4 and Optim 1.13.3 ran locally with one Julia and one BLAS thread. The Student-t test file passed 333 assertions. The neighboring zero-truncated NB2, masked zero-truncated count, masked mixed and rank shortcut files passed 245 assertions. Both df modes fitted four BIC candidates on 568 measured responses and scored 16 folds with 426 measured training and 142 measured held responses apiece. Both BIC and CV chose `(phy=0, tip=0)` in each df mode, and both CV winners refitted. The shortcuts reproduced all tables and returned fits exactly. A held-only perturbation retained identical training parameters and likelihood. It changed the fixed-df score from −160.6143039917431 to −161.94296527975087 and the estimated-df score from −163.31986741135597 to −165.42659681504642. Native training endpoint exports reproduced the selector scores exactly.
+
+The follow-up reader change copies `structured-rank-*.csv` to the `assets/` directory of each rendered site. The full local Documenter build exited successfully before the last tutorial prose update. VitePress rendered the final tutorial from the updated generated Markdown. The exact postbuild code passed eight checks on local and synthetic deployment output directories. The reader check passed for 38 rendered pages. All 19 rendered rank CSVs matched their source bytes, and all four CSV links in the rank tutorial resolved, including both ordinal and Student-t fixtures.
 
 ## 6. Tests of the Tests
 
@@ -46,9 +49,11 @@ Tutorial prose assessment, self-review on 2026-12-15. Style 2/10 with medium con
 
 The dedicated environment was needed because the worktree has no manifest. The outset regression confirmed that the old selector stopped at the complete-data check. The after-task structure check passed. The aggregate closeout compiler checked the vault's separate book-format, brain-campaign and brain-visuals ledgers, which have unmet gates. The repository-level aggregate check found a malformed entry in the separate `.unlazy/totoro-t4-p6-grid/GATES.md` ledger.
 
+The first rendered link check found that VitePress had emitted Student-t and ordinal CSV links without copying the files. The postbuild copy repaired the links and preserves the existing local version-picker behavior.
+
 ## 10. Known Residuals
 
-The package-wide test suite and formal pre-publish review remain pending. The rendered Documenter check was still running at this source checkpoint. Independently optimized cross-engine endpoints and scientific calibration are separate acceptance checks.
+The package-wide test suite and formal pre-publish review remain pending. Independently optimized cross-engine endpoints and scientific calibration are separate acceptance checks.
 
 ## 11. Team Learning
 
