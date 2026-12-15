@@ -22625,3 +22625,13 @@ The shortcut reproduced the explicit selection. Roundoff-scale
 covariance factorization qualified a difficult training fold with
 the same outer gradient cutoff and signed conditional curvature.
 See the [checkpoint](after-task/2026-12-14-structured-beta-prediction.md).
+
+## 2026-12-14 Grouped beta-binomial held-group prediction
+
+`65eb46ee2` passed 346 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (0,2) refit on 400 success and trial pairs with 29 free parameters.
+The shortcut reproduced the explicit selection and refit. Changes to
+held successes and trial counts each left training inputs and estimates
+unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-betabinomial-prediction.md).
