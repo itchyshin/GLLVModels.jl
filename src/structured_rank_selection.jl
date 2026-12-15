@@ -134,11 +134,7 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X)
     isempty(extreme) && return nothing
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     saturated_cells = if fit isa BinomialRankSourcesFit
-        _, lift = _rank_source_span(sources, projected, p)
-        coordinates = view(fit.parameters, length(fit.beta)+1:length(fit.parameters))
-        loading = _rank_source_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
-        mode = loading === nothing ? nothing : _binomial_rank_loading_value(vec(fit.successes),
-            vec(fit.trials), loading, design * fit.beta, fit.link)
+        mode = _binomial_rank_cv_point(fit.successes, fit.trials, design, sources, fit)
         mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
         probabilities = linkinv.(Ref(fit.link), mode.eta)
         (probabilities .<= 0.01) .| (probabilities .>= 0.99)
@@ -468,11 +464,14 @@ Bernoulli fits also check loading ratios, projected latent standard deviations,
 and fitted saturation near extreme prevalence. Grouped binomial fits use the
 convergence and score-comparability checks. The selector supplies point fits.
 
-Complete binomial responses use logit by default. Information criteria also
-support `link=ProbitLink()` and `link=CLogLogLink()` for both Bernoulli and
-grouped responses. These links use observed conditional curvature at a fixed
-link scale. Each successes-and-trials cell counts once for BIC. The fit records
-`link`, `successes`, and `trials`. Binomial blocked CV currently requires logit.
+Complete binomial responses use logit by default. Information criteria and
+`:blocked_cv` also support `link=ProbitLink()` and `link=CLogLogLink()` for
+both Bernoulli and grouped responses. These links use observed conditional
+curvature at a fixed link scale. Each successes-and-trials cell counts once
+for BIC. The fit records `link`, `successes`, and `trials`. For blocked CV,
+each training trait needs both successes and failures. The held-group score
+subtracts the training Laplace log likelihood from the joint Laplace log
+likelihood at the training fit, using the supplied trial counts in both.
 
 For complete mixed Gaussian and Poisson responses, give `family` as a vector
 of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
@@ -516,9 +515,6 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
         throw(ArgumentError("structured binomial rank selection supports LogitLink, ProbitLink or CLogLogLink"))
     binomial_link = binomial && link isa _NoncanonicalBinomialRankLink ? link : nothing
-    if binomial_link !== nothing && criterion === :blocked_cv
-        throw(ArgumentError("structured binomial blocked CV requires LogitLink; predictive scoring for ProbitLink and CLogLogLink is unsupported"))
-    end
     ordinal && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured ordinal blocked CV requires site_groups for the measurement columns"))
     mixed = family isa _MixedRankResponse
@@ -623,7 +619,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
         coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
         N = binomial && N === nothing ? ones(Int, size(Y)) : N
-        if binomial && criterion === :blocked_cv
+        if binomial_link !== nothing && criterion === :blocked_cv
+            _laplace_rank_trials(family, Y, N; require_both_outcomes=false)
+        elseif binomial && criterion === :blocked_cv
             _laplace_rank_trials(family, Y, N; allow_constant_bernoulli=true)
         elseif (truncated || truncated_nb2) && criterion === :blocked_cv
             _laplace_rank_trials(family, Y, N; check_above_one=false)
@@ -645,6 +643,21 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                       allow_roundoff_psd=roundoff_psd, beta_predictive, binomial_link)
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+            if binomial_link !== nothing
+                fit_binomial(data, trials, candidate, mean_design) =
+                    _fit_laplace_rank_sources(data; sources=candidate, X=mean_design,
+                                              family, N=trials, g_tol, iterations, optimizer, binomial_link)
+                function evaluate_binomial(candidate, training)
+                    length(unique(site_groups[training])) >= 2 ||
+                        error("each binomial training fold requires at least two groups")
+                    return _structured_binomial_cv_score(Y, N, design, training, candidate,
+                                                         binomial_link, fit_binomial)
+                end
+                check_binomial_refit(fit, candidate) =
+                    bernoulli ? _bernoulli_rank_diagnostic(fit, Y, candidate, X) : nothing
+                return _structured_blocked_grid(evaluate_binomial, fit_laplace, sources, ranks, folds, p, n, tie_atol;
+                                                groups=site_groups, check_refit=check_binomial_refit)
+            end
             if binomial || censored
                 warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
                 function fit_observations(data, counts_or_limits, candidate, mean_design)

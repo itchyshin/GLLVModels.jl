@@ -169,3 +169,43 @@ function _binomial_rank_loading_value(y, trials, loading, intercept, link::_Nonc
     end
     return nothing
 end
+
+function _binomial_rank_cv_point(Y, N, design, sources, fit)
+    p = size(Y, 1)
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    _, lift = _rank_source_span(sources, projected, p)
+    coordinates = view(fit.parameters, length(fit.beta)+1:length(fit.parameters))
+    loading = _rank_source_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
+    loading === nothing && return nothing
+    return _binomial_rank_loading_value(vec(Float64.(Y)), vec(Float64.(N)), loading, design * fit.beta, fit.link)
+end
+
+function _structured_binomial_cv_score(Y, N, design, training, sources, link, fit_candidate)
+    p = size(Y, 1)
+    cells = vec(reshape(1:length(Y), size(Y))[:, training])
+    training_data = Y[:, training]
+    training_trials = N[:, training]
+    training_design = design[cells, :]
+    training_sources = _structured_training_sources(sources, training)
+    fit = fit_candidate(training_data, training_trials, training_sources, training_design)
+    fit.converged || error("binomial training fit did not converge: gradient $(fit.gradient_norm)")
+    nobs(fit) == length(training_data) || error("binomial training fit returned the wrong observation count")
+    dof(fit) == size(training_design, 2) + sum(s -> _source_nparams(s, p), training_sources) ||
+        error("binomial training fit returned the wrong parameter count")
+    fit.link isa typeof(link) || error("binomial training fit returned a different link")
+    fit.successes == training_data && fit.trials == training_trials ||
+        error("binomial training fit returned different successes or trial counts")
+    if all(isone, training_trials)
+        diagnostic = _bernoulli_rank_diagnostic(fit, training_data, training_sources, training_design)
+        diagnostic === nothing || error(diagnostic)
+    end
+    train = _binomial_rank_cv_point(training_data, training_trials, training_design, training_sources, fit)
+    train !== nothing && isapprox(train.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
+        error("binomial training fit and joint predictive model have different likelihoods")
+    joint = _binomial_rank_cv_point(Y, N, design, sources, fit)
+    joint === nothing && error("joint binomial Laplace likelihood failed at the training parameters")
+    score = joint.value - train.value
+    isfinite(score) && score <= 0 ||
+        error("binomial held log probability must be finite and nonpositive; got $score")
+    return score
+end

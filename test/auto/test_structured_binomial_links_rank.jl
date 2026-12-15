@@ -1,4 +1,4 @@
-using GLLVModels, LinearAlgebra, Test
+using GLLVModels, LinearAlgebra, Logging, Test
 
 @testset "Structured noncanonical binomial log probabilities and derivative signs" begin
     G = GLLVModels
@@ -88,8 +88,6 @@ end
                 @test grad[j] ≈ (fg(point + step) - fg(point - step)) / 4e-5 atol=1e-6 rtol=1e-6
             end
         end
-        @test_throws r"predictive scoring.*unsupported" select_lv(Y, sources; family, link, ranks, criterion=:blocked_cv)
-        @test_throws r"predictive scoring.*unsupported" fit_gllvm(Y, sources; family, link, ranks, criterion=:blocked_cv)
         @test_throws r"complete responses" select_lv(Y, sources; family, link, ranks, criterion=:aic,
                                                       mask=Y .> 0, N=trials)
         @test_throws r"all single trials or all grouped trials" select_lv(binary, sources; family, link, ranks,
@@ -104,4 +102,97 @@ end
     logit = select_lv(Y, logit_sources; family, ranks, criterion=:aic, N=trials, link=LogitLink(), iterations=0)
     @test only(default.attempts).status === only(logit.attempts).status === :nonconverged
     @test only(default.attempts).loglik == only(logit.attempts).loglik
+end
+
+@testset "Structured noncanonical binomial scores use actual training fits" begin
+    G = GLLVModels
+    groups = repeat(1:8; inner=6)
+    folds = repeat(1:4; inner=12)
+    n = length(groups)
+    training = findall(!=(2), folds)
+    held = findfirst(==(2), folds)
+    correlated = SourceCovariance([0.65^abs(i-j) for i in 1:8, j in 1:8];
+                                   groups, name=:phy, mode=:indep)
+    sources = [correlated]
+    design = G._trait_mean_design(1, n)
+    family = G.Binomial()
+    ranks = (phy=[0],)
+    levels = [0.30, 0.58, 0.42, 0.78, 0.24, 0.63, 0.50, 0.67]
+    grouped_trials = reshape([5 + i % 4 for i in 1:n], 1, :)
+    grouped = round.(Int, grouped_trials .* reshape(levels[groups], 1, :) .+
+                         reshape([(-1)^i for i in 1:n], 1, :))
+    counts = [1, 4, 2, 5, 2, 5, 4, 5]
+    single = reshape([Int(mod(i-1, 6) < counts[groups[i]]) for i in 1:n], 1, :)
+    for link in (ProbitLink(), CLogLogLink()), (Y, N) in ((grouped, grouped_trials), (single, ones(Int, 1, n)))
+        training_fits = G.BinomialRankSourcesFit[]
+        function fit_fold(data, trials, candidates, train_design)
+            fit = G._fit_laplace_rank_sources(data; N=trials, X=train_design, family,
+                                               sources=candidates, binomial_link=link, g_tol=1e-6)
+            push!(training_fits, fit)
+            return fit
+        end
+        Y_changed = copy(Y)
+        Y_changed[held] += Y[held] == N[held] ? -1 : 1
+        evaluate(data, trials, X=design) =
+            G._structured_binomial_cv_score(data, trials, X, training, sources, link, fit_fold)
+        base = evaluate(Y, N)
+        changed_successes = evaluate(Y_changed, N)
+        @test all(isfinite, (base, changed_successes)) && max(base, changed_successes) <= 0
+        @test abs(base - changed_successes) > 1e-6
+        if all(>(1), N)
+            N_changed = copy(N)
+            N_changed[held] += 2
+            changed_trials = evaluate(Y, N_changed)
+            @test isfinite(changed_trials) && changed_trials <= 0
+            @test abs(base - changed_trials) > 1e-6
+        end
+        fit = first(training_fits)
+        @test all(f -> f.parameters == fit.parameters && f.loglik == fit.loglik, training_fits)
+        @test all(f -> f.successes == Y[:, training] && f.trials == N[:, training], training_fits)
+        @test fit.converged
+        if link isa CLogLogLink
+            bad_design = copy(design)
+            bad_design[held, 1] = sign(fit.beta[1]) * 1e8
+            @test_throws r"joint binomial Laplace likelihood failed" evaluate(Y, N, bad_design)
+        end
+
+        public_trials = all(isone, N) ? nothing : N
+        options = (; family, link, N=public_trials, ranks, criterion=:blocked_cv, site_groups=groups, folds)
+        selected = select_lv(Y, sources; options...)
+        @test selected.complete
+        @test only(selected.attempts).folds[2].log_score == base
+        @test selected.best.fit.link isa typeof(link)
+        @test selected.best.fit.successes == Y && selected.best.fit.trials == N
+        @test selected.best.blocked_cv ≈ -sum(f -> f.log_score, selected.best.folds)
+        fitted = with_logger(NullLogger()) do
+            fit_gllvm(Y, sources; options...)
+        end
+        @test fitted.parameters == selected.best.fit.parameters
+        @test fitted.loglik == selected.best.fit.loglik
+    end
+end
+
+@testset "Structured noncanonical binomial declines a required failed fold" begin
+    family = GLLVModels.Binomial()
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    source = SourceCovariance([0.5^abs(i-j) for i in 1:4, j in 1:4]; groups, name=:phy, mode=:indep)
+    binary = [1 1 1 1 0 0 0 0; 0 1 0 1 0 1 0 1]
+    N = [3 4 3 4 3 4 3 4; 4 3 4 3 4 3 4 3]
+    grouped = (1 .- binary) .* N
+    for link in (ProbitLink(), CLogLogLink()), (Y, trials) in ((binary, nothing), (grouped, N))
+        options = (; family, link, ranks=(phy=[0],), criterion=:blocked_cv, N=trials, iterations=0)
+        @test_throws r"requires site_groups" select_lv(Y, [source]; options..., folds)
+        @test_throws r"more than one fold" select_lv(Y, [source]; options..., site_groups=groups,
+                                                     folds=[1, 2, 1, 1, 2, 2, 2, 2])
+        result = select_lv(Y, [source]; options..., site_groups=groups, folds)
+        row = only(result.attempts)
+        @test !result.complete && result.best === nothing && row.status === :incomplete
+        @test ismissing(row.blocked_cv)
+        @test ismissing(row.folds[1].log_score)
+        @test occursin("both successes and failures", row.folds[1].message)
+        @test with_logger(NullLogger()) do
+            fit_gllvm(Y, [source]; options..., site_groups=groups, folds) === nothing
+        end
+    end
 end
