@@ -445,6 +445,7 @@ function bootstrap_ci(fit::GllvmFit;
                 verbose && @info "Bootstrap rep $b: θ_packed length mismatch ($(length(θ_b)) vs $n_params)"
             end
         catch e
+            e isa InterruptException && rethrow()   # Ctrl-C stops the bootstrap
             verbose && @info "Bootstrap rep $b failed: $e"
             # replicates[b, :] stays NaN
         end
