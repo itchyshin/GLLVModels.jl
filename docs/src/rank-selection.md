@@ -735,12 +735,23 @@ evaluates the joint held-block density. Inspect `attempts[i].folds`
 to compare fold scores and messages.
 
 For beta-binomial logit responses, pass `family=GLLVModels.BetaBinom(4.0)`
-with `N`, `criterion=:blocked_cv`, `folds` and `site_groups`. Use one
-success count and its trial denominator per cell, with at least
-two trials. Each training fold needs at least two groups and both
-successes and failures for every trait. The joint held score uses
-the held trial denominators and the precisions estimated in training.
-Inspect `attempts[i].folds` for scores and messages.
+and a matching trial matrix `N`. Mark unmeasured pairs with `missing`
+in either `Y` or `N`, or pass a Boolean `mask`. Every `true` cell in an
+explicit mask needs both values. Each measured pair needs at least two
+integer trials. Zero successes are measured counts and retain their
+denominators. Cell BIC counts measured pairs, and site BIC counts groups
+with measured pairs.
+
+For `criterion=:blocked_cv`, pass `folds` and `site_groups`. Keep each
+group in one fold. Each training fold needs at least two observed groups
+and both successes and failures for every trait. Each held fold needs
+at least one measured pair. The held score uses signed observed curvature
+and subtracts the training Laplace log likelihood from the joint Laplace
+log likelihood at the training fit. This uses the measured trial counts and
+the trait precisions estimated in that fold. Inspect `attempts[i].folds`
+for scores, diagnostic messages, and the measured cell, group, trial, and
+success totals for each masked split. A failed required fold withholds
+the winner.
 
 For Bernoulli data, use zero or one in each response cell and omit `N`
 or supply a matrix of ones. Pass `folds` and `site_groups` for blocked

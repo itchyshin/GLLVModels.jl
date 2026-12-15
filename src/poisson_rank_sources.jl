@@ -540,9 +540,11 @@ function _rank_rising_harmonics(shape, count)
 end
 
 function _dispersed_rank_mode_value(::BetaBinom, y, trials, design, covariance, beta,
-                                    log_precisions, lift; allow_roundoff_psd=false)
+                                    log_precisions, lift; allow_roundoff_psd=false, traits=nothing)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
-    precisions = repeat(exp.(log_precisions); outer=length(y) ÷ length(log_precisions))
+    trait_precisions = exp.(log_precisions)
+    precisions = traits === nothing ? repeat(trait_precisions; outer=length(y) ÷ length(trait_precisions)) :
+                 trait_precisions[traits]
     all(x -> isfinite(x) && x > 0, precisions) || return nothing
     factor = cholesky(Symmetric(covariance); check=false)
     basis = if isposdef(factor)
@@ -632,7 +634,7 @@ end
 _masked_dispersed_rank_point(::NegativeBinomial, y, trials, design, covariance, beta, log_sizes, lift, traits) =
     _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true, traits)
 
-_masked_dispersed_rank_point(family::Union{NB1,Gamma,Beta}, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
+_masked_dispersed_rank_point(family::Union{NB1,Gamma,Beta,BetaBinom}, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
     _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift;
                                allow_roundoff_psd=true, traits)
 
@@ -1024,14 +1026,20 @@ _masked_canonical_label(::NegativeBinomial) = "masked NB2"
 _masked_canonical_label(::NB1) = "masked NB1"
 _masked_canonical_label(::Gamma) = "masked Gamma"
 _masked_canonical_label(::Beta) = "masked Beta"
+_masked_canonical_label(::BetaBinom) = "masked beta-binomial"
 
-function _masked_canonical_rank_data(family, Y, mask, N=nothing)
+function _masked_canonical_rank_data(family, Y, mask, N=nothing; require_both_outcomes=true)
     label = _masked_canonical_label(family)
     p = size(Y, 1)
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
-    binomial = family isa Binomial
+    binomial = family isa Union{Binomial,BetaBinom}
+    betabinomial = family isa BetaBinom
     continuous = family isa Union{Gamma,Beta}
     binomial || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
+    if betabinomial
+        N === nothing && throw(ArgumentError("$label requires a matching trial-count matrix N"))
+        _check_beta_binomial_rank_precision(family)
+    end
     cells = findall(vec(mask))
     traits = mod1.(cells, p)
     units = cld.(cells, p)
@@ -1046,8 +1054,10 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing)
         N isa AbstractMatrix && size(N) == size(Y) ||
             throw(ArgumentError("$label requires a matching trial-count matrix N"))
         measured = vec(N)[cells]
-        all(x -> x isa Real && isfinite(x) && 1 <= x <= max_count && isinteger(x), measured) ||
-            throw(ArgumentError("$label requires positive exactly representable integer trials in observed cells"))
+        minimum_trials = betabinomial ? 2 : 1
+        requirement = betabinomial ? "at least two" : "positive"
+        all(x -> x isa Real && isfinite(x) && minimum_trials <= x <= max_count && isinteger(x), measured) ||
+            throw(ArgumentError("$label requires $requirement exactly representable integer trials in observed cells"))
         all(isone, measured) || all(>=(2), measured) ||
             throw(ArgumentError("$label requires all single trials or all grouped trials in observed cells"))
         Float64.(measured)
@@ -1065,7 +1075,7 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing)
         successes = any(>(0), view(values, trait_cells))
         if binomial
             failures = any(i -> values[i] < trials[i], trait_cells)
-            successes && failures ||
+            !require_both_outcomes || (successes && failures) ||
                 throw(ArgumentError("$label requires an observed success and failure in every trait; trait row $trait lacks one outcome"))
         else
             successes ||
@@ -1113,13 +1123,19 @@ function _laplace_rank_trials(family::Union{TruncatedPoisson,TruncatedNegBin2}, 
     return ones(length(Y))
 end
 
+function _check_beta_binomial_rank_precision(family::BetaBinom)
+    isfinite(family.φ) && family.φ > 0 ||
+        throw(ArgumentError("beta-binomial rank fitting requires a positive finite initial precision"))
+    return nothing
+end
+
 function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N; allow_constant_bernoulli=false,
                               require_both_outcomes=true)
-    N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
+    N isa AbstractMatrix && size(N) == size(Y) && (family isa BetaBinom || eltype(N) <: Real) ||
         throw(ArgumentError("binomial rank fitting requires a matching trial-count matrix N"))
     max_trials = min(maxintfloat(Float64), typemax(Int))
     minimum_trials = family isa Binomial ? 1 : 2
-    all(k -> isfinite(k) && minimum_trials <= k <= max_trials && isinteger(k), N) ||
+    all(k -> k isa Real && isfinite(k) && minimum_trials <= k <= max_trials && isinteger(k), N) ||
         throw(ArgumentError("binomial rank fitting requires at least $minimum_trials exactly representable integer trials in every cell"))
     bernoulli = all(isone, N)
     bernoulli || all(>=(2), N) ||
@@ -1129,10 +1145,7 @@ function _laplace_rank_trials(family::Union{Binomial,BetaBinom}, Y, N; allow_con
         all(any(Y .> 0; dims=2)) && all(any(Y .< N; dims=2)) ||
             throw(ArgumentError("every binomial trait must have both successes and failures"))
     end
-    if family isa BetaBinom
-        isfinite(family.φ) && family.φ > 0 ||
-            throw(ArgumentError("beta-binomial rank fitting requires a positive finite initial precision"))
-    end
+    family isa BetaBinom && _check_beta_binomial_rank_precision(family)
     return vec(Float64.(N))
 end
 
@@ -1322,8 +1335,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Union{Poisson,Binomial,NB1,NegativeBinomial,Gamma,Beta,_MixedRankResponse} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, NB2, Gamma, Beta, or mixed Gaussian and Poisson"))
+        family isa Union{Poisson,Binomial,NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse} && binomial_link === nothing ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))

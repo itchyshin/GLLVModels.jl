@@ -433,12 +433,15 @@ Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
 trial matrix `N` and `site_groups`. All cells must have at least two trials.
 Keep repeated measurements in one fold. Each training fit uses only its
 training counts and their denominators, with at least two training groups.
-Beta-binomial `:blocked_cv` uses complete successes in `Y`, with
-at least two trials per cell in `N`. Assign measurements from the same
-`site_groups` group to a single fold. Each training set needs at
-least two groups, with success and failure counts for each trait.
-The joint held score uses the supplied trials and the trait-specific
-precisions estimated in that training fold.
+Beta-binomial `:blocked_cv` pairs observed successes in `Y` with their
+trials in `N`. Assign all measurements from each `site_groups` group to
+a single fold. Each training fold needs at least two observed groups and
+both successes and failures for every trait. Each held fold needs at least
+one observed cell. The score subtracts the training Laplace log likelihood
+from the joint Laplace log likelihood for the observed cells, using the
+training fit's trait precisions and signed observed curvature. A failed
+required fold withholds the winner. Masked results report observed cells,
+groups, trials, and successes by fold.
 For Bernoulli `:blocked_cv`, omit `N` or supply a matrix of ones and give
 `site_groups` and whole-group folds. Each training trait must have both
 outcomes. The Bernoulli loading and saturation diagnostics use the
@@ -466,11 +469,14 @@ tail probability for each cell. There are no censoring parameters.
 with response variance `μ * (1 + φ)`. Its dispersion estimates start at 1
 and are available as `nb1_dispersion`. Scores with a dispersion at or below
 1e-6 or at or above 10000 remain visible and are ineligible.
-`BetaBinom(φ)` uses a matrix `N` of at least two integer trials per cell.
-It estimates a separate precision for each trait from the supplied
-positive initial value `φ`. Scores with a precision of 10000 or higher
-are ineligible under the binomial-limit diagnostic. Conditional-mode
-scores use the observed joint curvature. `StudentTFamily(ν, σ)` uses identity
+`BetaBinom(φ)` requires a matching matrix `N` with at least two integer
+trials per observed cell. Mark unmeasured cells with a Boolean `mask`
+or `missing` in either `Y` or `N`. An explicit mask requires both values
+at each `true` cell, and observed zero successes retain their trials.
+Cell BIC counts observed pairs and site BIC counts groups with observed
+pairs. The fit estimates a separate precision for each trait from the
+supplied positive initial value `φ`. Scores with a precision of 10000 or
+higher are ineligible under the binomial-limit diagnostic. `StudentTFamily(ν, σ)` uses identity
 means and fixed finite `ν > 1`. `StudentTFamily()` estimates a separate `ν`
 for each trait on the `log(ν - 1)` scale and leaves an estimated `ν >= 1000`
 ineligible under the Gaussian-limit diagnostic. Both modes estimate separate
@@ -644,7 +650,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     mixed = family isa _MixedRankResponse
     mixed && sigma_eps_fixed !== nothing &&
         throw(ArgumentError("mixed rank selection requires an estimated Gaussian residual SD"))
-    resolved_mask = _derive_obs_mask(mask, Y; caller="structured rank selection")
+    betabinomial = family isa BetaBinom
+    resolved_mask = betabinomial ? _beta_binomial_rank_mask(Y, N, mask) :
+        _derive_obs_mask(mask, Y; caller="structured rank selection")
     masked = resolved_mask !== nothing && !all(resolved_mask)
     masked_gaussian_cv = masked && family isa Normal && criterion === :blocked_cv
     observed_units = masked ? vec(any(resolved_mask; dims=1)) : trues(n)
@@ -660,7 +668,6 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     nb1 = family isa NB1
     gamma = family isa Gamma
     beta = family isa Beta
-    betabinomial = family isa BetaBinom
     student = family isa StudentTFamily
     dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || student || mixed
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
@@ -713,7 +720,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson || nb1 || nb2 || gamma || beta || mixed || (binomial && binomial_link === nothing)
+        if poisson || nb1 || nb2 || gamma || beta || betabinomial || mixed || (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
@@ -721,7 +728,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
         binomial_link === nothing ||
             throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
-        if (nb1 || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
+        if (nb1 || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
@@ -1186,6 +1193,17 @@ function _structured_masked_gaussian_cv_point(Y, mask, design, training, sources
     return (; fit, training_loglik, joint_loglik, held_score)
 end
 
+function _beta_binomial_rank_mask(Y, N, mask)
+    if mask === nothing && N isa AbstractMatrix && size(N) == size(Y) &&
+       Missing <: eltype(N) && any(ismissing, N)
+        observed = observed_mask(Y) .& observed_mask(N)
+        _check_every_trait_observed(observed, Y)
+        @info "structured beta-binomial rank selection: derived the observation mask from missing entries in Y or N" maxlog=1
+        return observed
+    end
+    return _derive_obs_mask(mask, Y; caller="structured rank selection")
+end
+
 function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, design; predictive=false)
     last_attempt = last(fit.optimizer_diagnostics)
     last_attempt.start_kind === :variance_boundary && return last_attempt.message
@@ -1197,7 +1215,7 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
         return predictive ? _nb2_cv_diagnostic(fit, p) : _nb2_rank_diagnostic(fit, p)
     elseif family isa NB1
         return _nb1_rank_diagnostic(fit, size(Y, 1))
-    elseif family isa Union{Gamma,Beta,_MixedRankResponse}
+    elseif family isa Union{Gamma,Beta,BetaBinom,_MixedRankResponse}
         return _structured_dispersed_cv_diagnostic(family, fit, size(Y, 1))
     end
     return nothing
@@ -1226,7 +1244,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
 
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     D = design[observed.cells, :]
-    train, joint = if family isa Union{NB1,NegativeBinomial,Gamma,Beta,_MixedRankResponse}
+    train, joint = if family isa Union{NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse}
         _masked_dispersed_cv_likelihoods(family, observed, D, projected, sources, fit, training_rows, p)
     else
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
@@ -1259,7 +1277,7 @@ function _masked_dispersed_cv_likelihoods(family, observed, design, projected, s
     end
     dispersion = if family isa Gamma
         fit.shapes
-    elseif family isa Beta
+    elseif family isa Union{Beta,BetaBinom}
         fit.precisions
     elseif family isa _MixedRankResponse
         [fit.gaussian_sd]
@@ -1289,14 +1307,18 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
     sites >= 2 || throw(ArgumentError("$label requires at least two observed sites"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    observed = _masked_canonical_rank_data(family, Y, mask, N)
+    observed = if family isa BetaBinom && criterion === :blocked_cv
+        _masked_canonical_rank_data(family, Y, mask, N; require_both_outcomes=false)
+    else
+        _masked_canonical_rank_data(family, Y, mask, N)
+    end
     p, n = size(Y)
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
     fit_observed(data, trials, obs_mask, candidate, mean_design) =
         _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask, N=trials,
             family, g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true,
-            beta_predictive=family isa Beta)
+            beta_predictive=family isa Union{Beta,BetaBinom})
     refit(candidate) = fit_observed(Y, N, mask, candidate, design)
     check_fit(fit, candidate) = _masked_canonical_rank_diagnostic(fit, family, Y, observed, candidate, design;
                                                                  predictive=criterion === :blocked_cv)
@@ -1307,7 +1329,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
             metadata = (; n_train=count(train), n_held=count(!, train),
                 groups_train=length(unique(groups[observed.units[train]])),
                 groups_held=length(unique(groups[observed.units[.!train]])))
-            family isa Binomial || return metadata
+            family isa Union{Binomial,BetaBinom} || return metadata
             return (; metadata..., trials_train=sum(Int128, observed.trials[train]; init=Int128(0)),
                 trials_held=sum(Int128, observed.trials[.!train]; init=Int128(0)),
                 successes_train=sum(Int128, observed.y[train]; init=Int128(0)),
@@ -1331,7 +1353,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
                                   ntraits=p, cells=length(observed.cells), sites, criterion, tie_atol, check_fit)
     end
     result = merge(result, (; observation_mask=copy(mask)))
-    family isa Binomial || return result
+    family isa Union{Binomial,BetaBinom} || return result
     return merge(result, (; observed_trials=sum(Int128, observed.trials), observed_successes=sum(Int128, observed.y)))
 end
 

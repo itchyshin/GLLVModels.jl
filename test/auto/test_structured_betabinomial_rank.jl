@@ -34,6 +34,30 @@ using GLLVModels, LinearAlgebra, Test
         @test gradient[i] ≈ (fg(θ+step) - fg(θ-step)) / 4e-5 atol=6e-6 rtol=6e-6
     end
 
+    mask = trues(size(Y))
+    mask[2, 1] = mask[1, 3] = mask[3, 8] = false
+    obs = G._masked_canonical_rank_data(family, Y, mask, N)
+    masked_design, masked_lift = design[obs.cells, :], lift[obs.cells, :]
+    θ[end-p+1:end] .= log.([4.0, 8.0, 2.0])
+    masked_point = G._dispersed_rank_mode_value(family, obs.y, obs.trials, masked_design, covariance,
+        θ[1:p], θ[end-p+1:end], masked_lift; traits=obs.traits)
+    @test masked_point !== nothing
+    @test masked_point.precisions ≈ [4.0, 8.0, 2.0][obs.traits]
+    @test any(<(0), masked_point.weight)
+
+    masked_fg(x, grad, kernels=reduced, loading=masked_lift) = G._laplace_rank_fg!(true, grad, x,
+        obs.y, obs.trials, masked_design, kernels, sources, p; family, lift=loading, observed=obs)
+    objective = masked_fg(θ, gradient)
+    @test objective ≈ -masked_point.value atol=1e-9 rtol=0
+    full_gradient = similar(θ)
+    @test masked_fg(θ, full_gradient, projected, nothing) ≈ objective atol=1e-9 rtol=0
+    @test full_gradient ≈ gradient atol=1e-8 rtol=0
+    for i in eachindex(θ)
+        step = zeros(length(θ))
+        step[i] = 2e-5
+        @test gradient[i] ≈ (masked_fg(θ+step, nothing) - masked_fg(θ-step, nothing)) / 4e-5 atol=6e-6 rtol=6e-6
+    end
+
     model = select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic, family, N, iterations=0)
     candidate = only(model.attempts)
     @test candidate.nobs == length(Y)
@@ -67,7 +91,9 @@ end
     @test_throws ArgumentError select_lv(invalid, sources; options..., N, folds)
     masked = Matrix{Union{Missing,Int}}(Y)
     masked[1, 1] = missing
-    @test_throws ArgumentError select_lv(masked, sources; options..., N, folds)
+    selected = select_lv(masked, sources; options..., N, folds)
+    @test !selected.observation_mask[1, 1]
+    @test selected.observed_trials == sum(N) - N[1, 1]
     one_group = select_lv(Y, sources; options..., N, folds=repeat([1, 2, 2, 2]; inner=2))
     @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
     @test !one_group.complete && one_group.best === nothing
