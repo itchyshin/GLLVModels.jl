@@ -59,7 +59,9 @@ using Test
     @test_throws ArgumentError select_lv(Y, sources; blocked..., folds=repeat(1:2; inner=n÷2), N=ones(p, n))
     masked = Matrix{Union{Missing,Float64}}(Y)
     masked[1, 1] = missing
-    @test_throws ArgumentError select_lv(masked, sources; blocked..., folds=repeat(1:2; inner=n÷2))
+    measured = select_lv(masked, sources; blocked..., folds=repeat(1:2; inner=n÷2))
+    @test measured.observation_mask == .!ismissing.(masked)
+    @test [(f.n_train, f.n_held) for f in only(measured.attempts).folds] == [(12, 11), (11, 12)]
     sparse_training = select_lv(Y, sources; blocked..., folds=[1, 1, 2, 2, 2, 2, 2, 2])
     scores = only(sparse_training.attempts).folds
     @test length(scores) == 2 && all(ismissing(row.log_score) for row in scores)

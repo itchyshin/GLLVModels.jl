@@ -434,9 +434,11 @@ function _gamma_observed_rank_mode(y, shapes, loading, intercept)
 end
 
 function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta, log_shapes, lift;
-                                    allow_roundoff_psd=false)
+                                    allow_roundoff_psd=false, traits=nothing)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
-    shapes = repeat(exp.(log_shapes); outer=length(y) ÷ length(log_shapes))
+    trait_shapes = exp.(log_shapes)
+    shapes = traits === nothing ? repeat(trait_shapes; outer=length(y) ÷ length(trait_shapes)) :
+        trait_shapes[traits]
     all(shape -> isfinite(shape) && shape > 0, shapes) || return nothing
     factor = cholesky(Symmetric(covariance); check=false)
     basis = if isposdef(factor)
@@ -629,7 +631,7 @@ end
 _masked_dispersed_rank_point(::NegativeBinomial, y, trials, design, covariance, beta, log_sizes, lift, traits) =
     _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true, traits)
 
-_masked_dispersed_rank_point(family::NB1, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
+_masked_dispersed_rank_point(family::Union{NB1,Gamma}, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
     _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift;
                                allow_roundoff_psd=true, traits)
 
@@ -1019,12 +1021,14 @@ _masked_canonical_label(::Poisson) = "masked Poisson"
 _masked_canonical_label(::Binomial) = "masked Binomial"
 _masked_canonical_label(::NegativeBinomial) = "masked NB2"
 _masked_canonical_label(::NB1) = "masked NB1"
+_masked_canonical_label(::Gamma) = "masked Gamma"
 
 function _masked_canonical_rank_data(family, Y, mask, N=nothing)
     label = _masked_canonical_label(family)
     p = size(Y, 1)
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     binomial = family isa Binomial
+    gamma = family isa Gamma
     binomial || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
     cells = findall(vec(mask))
     traits = mod1.(cells, p)
@@ -1032,7 +1036,9 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing)
     values = vec(Y)[cells]
     any(ismissing, values) && throw(ArgumentError("$label cannot include missing observed responses"))
     max_count = min(maxintfloat(Float64), typemax(Int))
-    trials = if N === nothing
+    trials = if gamma
+        _laplace_rank_trials(family, values, N)
+    elseif N === nothing
         ones(length(cells))
     else
         N isa AbstractMatrix && size(N) == size(Y) ||
@@ -1044,13 +1050,16 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing)
             throw(ArgumentError("$label requires all single trials or all grouped trials in observed cells"))
         Float64.(measured)
     end
-    _check_response_support(binomial ? :binomial : :count, Y, mask; caller=label, N)
-    all(y -> y <= max_count, values) ||
-        throw(ArgumentError("$label requires counts exactly representable as Float64"))
+    if !gamma
+        _check_response_support(binomial ? :binomial : :count, Y, mask; caller=label, N)
+        all(y -> y <= max_count, values) ||
+            throw(ArgumentError("$label requires counts exactly representable as Float64"))
+    end
     for trait in 1:p
         trait_cells = findall(==(trait), traits)
         isempty(trait_cells) &&
             throw(ArgumentError("$label requires observations for every trait; trait row $trait has none"))
+        gamma && continue
         successes = any(>(0), view(values, trait_cells))
         if binomial
             failures = any(i -> values[i] < trials[i], trait_cells)
@@ -1311,8 +1320,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Union{Poisson,Binomial,NB1,NegativeBinomial,_MixedRankResponse} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, NB2, or mixed Gaussian and Poisson"))
+        family isa Union{Poisson,Binomial,NB1,NegativeBinomial,Gamma,_MixedRankResponse} && binomial_link === nothing ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, NB2, Gamma, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
