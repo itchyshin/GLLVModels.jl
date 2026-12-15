@@ -249,10 +249,11 @@ function _dispersed_rank_mode_value(::TruncatedNegBin2, y, trials, design, covar
     return _truncnb2_rank_loading_value(y, trials, loading, design * beta, log_sizes)
 end
 
-function _truncnb2_rank_loading_value(y, trials, loading, intercept, log_sizes)
+function _truncnb2_rank_loading_value(y, trials, loading, intercept, log_sizes; traits=nothing)
     all(isfinite, intercept) || return nothing
-    sizes = repeat(exp.(log_sizes); outer=length(y) ÷ length(log_sizes))
-    all(size -> isfinite(size) && size > 0, sizes) || return nothing
+    trait_sizes = exp.(log_sizes)
+    all(size -> isfinite(size) && size > 0, trait_sizes) || return nothing
+    sizes = traits === nothing ? repeat(trait_sizes; outer=length(y) ÷ length(log_sizes)) : trait_sizes[traits]
     families = TruncatedNegBin2.(sizes)
     link = LogLink()
     mode, _ = _mixed_laplace_mode(families, fill(link, length(y)), y, trials, loading, intercept;
@@ -818,7 +819,11 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         elseif family isa StudentTFamily
             _student_rank_loading_value(family, y, trials, loading, y - design * beta, dispersion)
         else
-            _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion)
+            traits = observed === nothing ? nothing : observed.traits
+            if observed !== nothing && lift === nothing
+                loading = loading[observed.cells, :]
+            end
+            _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion; traits)
         end
     elseif observed !== nothing && ndisp > 0
         log_dispersion = view(theta, covariance_end+1:length(theta))
@@ -1021,20 +1026,24 @@ function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N; requi
 end
 
 _masked_canonical_label(::Poisson) = "masked Poisson"
+_masked_canonical_label(::TruncatedPoisson) = "masked zero-truncated Poisson"
 _masked_canonical_label(::Binomial) = "masked Binomial"
 _masked_canonical_label(::NegativeBinomial) = "masked NB2"
+_masked_canonical_label(::TruncatedNegBin2) = "masked zero-truncated NB2"
 _masked_canonical_label(::NB1) = "masked NB1"
 _masked_canonical_label(::Gamma) = "masked Gamma"
 _masked_canonical_label(::Beta) = "masked Beta"
 _masked_canonical_label(::BetaBinom) = "masked beta-binomial"
 
-function _masked_canonical_rank_data(family, Y, mask, N=nothing; require_both_outcomes=true)
+function _masked_canonical_rank_data(family, Y, mask, N=nothing;
+                                     require_both_outcomes=true, check_above_one=true)
     label = _masked_canonical_label(family)
     p = size(Y, 1)
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     binomial = family isa Union{Binomial,BetaBinom}
     betabinomial = family isa BetaBinom
     continuous = family isa Union{Gamma,Beta}
+    truncated = family isa Union{TruncatedPoisson,TruncatedNegBin2}
     binomial || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
     if betabinomial
         N === nothing && throw(ArgumentError("$label requires a matching trial-count matrix N"))
@@ -1048,6 +1057,8 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing; require_both_ou
     max_count = min(maxintfloat(Float64), typemax(Int))
     trials = if continuous
         _laplace_rank_trials(family, values, N)
+    elseif truncated
+        _laplace_rank_trials(family, values, N; check_above_one=false)
     elseif N === nothing
         ones(length(cells))
     else
@@ -1062,7 +1073,7 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing; require_both_ou
             throw(ArgumentError("$label requires all single trials or all grouped trials in observed cells"))
         Float64.(measured)
     end
-    if !continuous
+    if !continuous && !truncated
         _check_response_support(binomial ? :binomial : :count, Y, mask; caller=label, N)
         all(y -> y <= max_count, values) ||
             throw(ArgumentError("$label requires counts exactly representable as Float64"))
@@ -1072,13 +1083,17 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing; require_both_ou
         isempty(trait_cells) &&
             throw(ArgumentError("$label requires observations for every trait; trait row $trait has none"))
         continuous && continue
-        successes = any(>(0), view(values, trait_cells))
-        if binomial
+        measured_counts = view(values, trait_cells)
+        if truncated
+            !check_above_one || any(>(1), measured_counts) ||
+                throw(ArgumentError("$label requires a measured count above one in every trait; trait row $trait has none"))
+        elseif binomial
+            successes = any(>(0), measured_counts)
             failures = any(i -> values[i] < trials[i], trait_cells)
             !require_both_outcomes || (successes && failures) ||
                 throw(ArgumentError("$label requires an observed success and failure in every trait; trait row $trait lacks one outcome"))
         else
-            successes ||
+            any(>(0), measured_counts) ||
                 throw(ArgumentError("$label requires a positive observed count in every trait; trait row $trait has none"))
         end
     end
@@ -1335,8 +1350,9 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Union{Poisson,Binomial,NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
+        family isa Union{Poisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
+                         Gamma,Beta,BetaBinom,_MixedRankResponse} && binomial_link === nothing ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, zero-truncated Poisson, logit Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))

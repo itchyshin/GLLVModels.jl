@@ -22,7 +22,9 @@ using GLLVModels, LinearAlgebra, Test
     @test_throws r"belongs to more than one fold" select_lv(Y, sources; cv_arguments..., folds=repeat(1:2, 4))
     masked = Matrix{Union{Missing,Int}}(Y)
     masked[1, 1] = missing
-    @test_throws r"zero-truncated NB2 blocked CV requires complete responses" select_lv(masked, sources; cv_arguments...)
+    masked_result = select_lv(masked, sources; cv_arguments..., iterations=0)
+    @test masked_result.observation_mask == .!ismissing.(masked)
+    @test all(row -> row.folds[1].n_held == 11, masked_result.attempts)
     incomplete = select_lv(fill(1, size(Y)), sources; cv_arguments...)
     @test !incomplete.complete
     @test incomplete.best === nothing

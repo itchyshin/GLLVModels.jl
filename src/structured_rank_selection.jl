@@ -186,13 +186,20 @@ function _truncnb2_size_diagnostic(fit, p)
 end
 
 function _truncnb2_rank_point(Y, design, sources, fit)
-    p = size(Y, 1)
+    return _truncnb2_rank_point(vec(Float64.(Y)), ones(length(Y)), design, sources, fit, size(Y, 1))
+end
+
+function _truncnb2_rank_point(y, trials, design, sources, fit, p; cells=nothing, traits=nothing)
     _, lift = _rank_source_span(sources, [s.projection * s.covariance * s.projection' for s in sources], p)
     coordinates = view(fit.parameters, length(fit.beta)+1:length(fit.parameters)-p)
-    loading = _truncnb2_rank_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
+    factors = _rank_kernel_factors(sources, lift, p)
+    observed_lift = lift === nothing || cells === nothing ? lift : lift[cells, :]
+    loading = _truncnb2_rank_loading(sources, p, coordinates, factors, observed_lift)
     loading === nothing && return nothing
-    return _truncnb2_rank_loading_value(vec(Float64.(Y)), ones(length(Y)), loading,
-                                          design * fit.beta, log.(fit.sizes))
+    if lift === nothing && cells !== nothing
+        loading = loading[cells, :]
+    end
+    return _truncnb2_rank_loading_value(y, trials, loading, design * fit.beta, log.(fit.sizes); traits)
 end
 
 function _truncnb2_precision_diagnostic(result)
@@ -385,11 +392,12 @@ recomputed at the training fit with their own conditional latent modes.
 The resulting held-block log density is approximate. All required folds
 must succeed before choosing ranks. The default Poisson training fit
 can retry with a derivative-based line search and a perturbed start.
-Zero-truncated Poisson `:blocked_cv` uses complete positive counts and
+Zero-truncated Poisson `:blocked_cv` uses positive measured counts and
 explicit `site_groups`. Keep all measurements of each group in the same
-fold. Every training fold needs at least two groups and a count above one
-for each trait. Both terms of the joint held score condition on positive
-counts at the training fit.
+fold. Use a Boolean `mask` or `missing` for unmeasured cells. Each masked
+training trait needs a measured count above one and measurements in at least
+two groups. Each held fold needs a measured count. Both terms of the joint
+held score condition on positive counts at the training fit.
 Zero-truncated NB2 `:blocked_cv` uses the same positive-count support and
 whole-group folds. Each trait size is estimated on the training groups.
 The joint held score retains signed observed curvature and applies the
@@ -460,6 +468,9 @@ The second Beta marker parameter `β` does not enter the fit.
 `TruncatedPoisson()` requires positive integer counts and at least one
 count above one per trait. Its log link applies to the untruncated rate
 and its likelihood conditions on positive counts, with no free dispersion.
+Both zero-truncated families accept a Boolean `mask` or `missing` entries.
+Measured counts of one contribute to the likelihood. Cell BIC uses the number
+of measured cells and site BIC uses the number of groups with measurements.
 `CensoredPoisson()` uses the log link and a matching censor-limit matrix
 `N` with zero for exact counts and `N == Y` for positive right-censoring
 limits. Each trait needs an exact count and at least one positive count
@@ -720,7 +731,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson || nb1 || nb2 || gamma || beta || betabinomial || mixed || (binomial && binomial_link === nothing)
+        if poisson || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed ||
+           (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
@@ -728,8 +740,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
         binomial_link === nothing ||
             throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
-        if (nb1 || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
-            label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
+        if (censored || student) && criterion === :blocked_cv
+            label = censored ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
         (family isa Normal || lognormal) ||
@@ -1213,6 +1225,13 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
     elseif family isa NegativeBinomial
         p = size(Y, 1)
         return predictive ? _nb2_cv_diagnostic(fit, p) : _nb2_rank_diagnostic(fit, p)
+    elseif family isa TruncatedNegBin2
+        p = size(Y, 1)
+        diagnostic = _truncnb2_size_diagnostic(fit, p)
+        diagnostic === nothing || return diagnostic
+        point = _truncnb2_rank_point(observed.y, observed.trials, design[observed.cells, :], sources, fit, p;
+                                     observed.cells, observed.traits)
+        return _truncnb2_precision_diagnostic(point)
     elseif family isa NB1
         return _nb1_rank_diagnostic(fit, size(Y, 1))
     elseif family isa Union{Gamma,Beta,BetaBinom,_MixedRankResponse}
@@ -1242,11 +1261,14 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
     dof(fit) == size(design, 2) + sum(s -> _source_nparams(s, p), sources) + _rank_dispersion_count(family, p) ||
         error("$label training fit returned the wrong parameter count")
 
-    projected = [s.projection * s.covariance * s.projection' for s in sources]
     D = design[observed.cells, :]
-    train, joint = if family isa Union{NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse}
+    train, joint = if family isa TruncatedNegBin2
+        _masked_truncnb2_cv_likelihoods(observed, D, sources, fit, training_rows, p)
+    elseif family isa Union{NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse}
+        projected = [s.projection * s.covariance * s.projection' for s in sources]
         _masked_dispersed_cv_likelihoods(family, observed, D, projected, sources, fit, training_rows, p)
     else
+        projected = [s.projection * s.covariance * s.projection' for s in sources]
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
         training_ll = _laplace_rank_point(observed.y[training_rows], observed.trials[training_rows], D[training_rows, :],
                                          covariance[training_rows, training_rows], fit.beta; family, allow_roundoff_psd=true)
@@ -1263,6 +1285,18 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
     end
     return (; fit, training_loglik=train, joint_loglik=joint, held_score=score)
+end
+
+function _masked_truncnb2_cv_likelihoods(observed, design, sources, fit, training, p)
+    (; y, trials, cells, traits) = observed
+    train = _truncnb2_rank_point(y[training], trials[training], design[training, :], sources, fit, p;
+                                 cells=cells[training], traits=traits[training])
+    joint = _truncnb2_rank_point(y, trials, design, sources, fit, p; cells, traits)
+    for (label, point) in (("training", train), ("joint", joint))
+        diagnostic = _truncnb2_precision_diagnostic(point)
+        diagnostic === nothing || error("$label $diagnostic")
+    end
+    return train.value, joint.value
 end
 
 function _masked_dispersed_cv_likelihoods(family, observed, design, projected, sources, fit, training, p)
@@ -1307,11 +1341,9 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
     sites >= 2 || throw(ArgumentError("$label requires at least two observed sites"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    observed = if family isa BetaBinom && criterion === :blocked_cv
-        _masked_canonical_rank_data(family, Y, mask, N; require_both_outcomes=false)
-    else
-        _masked_canonical_rank_data(family, Y, mask, N)
-    end
+    observed = _masked_canonical_rank_data(family, Y, mask, N;
+        require_both_outcomes=!(family isa BetaBinom && criterion === :blocked_cv),
+        check_above_one=criterion !== :blocked_cv)
     p, n = size(Y)
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
@@ -1338,6 +1370,14 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
         function evaluate(candidate, training)
             counts(training).groups_train >= 2 ||
                 error("$label training fold requires at least two observed groups")
+            if family isa Union{TruncatedPoisson,TruncatedNegBin2}
+                train = in.(observed.units, Ref(BitSet(training)))
+                for trait in 1:p
+                    units = observed.units[train .& (observed.traits .== trait)]
+                    length(unique(groups[units])) >= 2 ||
+                        error("$label training fold requires at least two observed groups for trait row $trait")
+                end
+            end
             return _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, candidate, fit_observed).held_score
         end
         function refit_cv(candidate)

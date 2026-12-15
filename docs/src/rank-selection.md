@@ -685,17 +685,23 @@ replicates of each group in the same fold and include at least one
 measured count in each held fold. The fold table records training
 and held cell counts alongside the scores.
 
-For complete zero-truncated Poisson counts, pass
-`family=GLLVModels.TruncatedPoisson()`, `criterion=:blocked_cv`, `folds`
-and `site_groups`. Keep each group's observations in one fold. A
-training fold needs a count above one for every trait. The score
-compares joint held masses conditional on positive counts.
+For zero-truncated counts, pass `family=GLLVModels.TruncatedPoisson()`
+or `family=GLLVModels.TruncatedNegBin2()`. Use `missing` or a Boolean
+`mask` for unmeasured cells. Measured counts must be positive integers,
+including one. Information criteria require a measured count above one
+per trait. Cell BIC counts measured cells and site BIC counts groups
+with measured cells.
 
-Use `family=GLLVModels.TruncatedNegBin2()` to estimate a separate NB2 size
-for each trait while conditioning on positive counts. The same whole-group
-folds and training count requirements apply. The held score uses the sizes
-estimated from that fold's training groups. Inspect `attempts[i].folds`
-for scores and any failed diagnostics.
+For `criterion=:blocked_cv`, give every measurement of a group the
+same fold label and supply `site_groups`. Each masked training trait
+needs a measured count above one and observations in at least two
+groups. Each held fold needs at least one measured count. The held
+score subtracts the training Laplace log likelihood from the joint
+Laplace log likelihood, both evaluated at the training estimates and
+conditional on positive counts. The NB2 fit estimates one size per
+trait and uses signed conditional curvature. Inspect `attempts[i].folds`
+for measured cell and group counts, log scores and diagnostic messages.
+A failed required fold withholds the winner.
 
 For complete right-censored Poisson data, pass
 `family=GLLVModels.CensoredPoisson()`, `criterion=:blocked_cv`, `folds`

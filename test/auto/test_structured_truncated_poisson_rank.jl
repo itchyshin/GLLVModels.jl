@@ -60,7 +60,9 @@ end
     @test_throws ArgumentError select_lv(Y, sources; options..., folds, N=ones(size(Y)))
     masked = Matrix{Union{Missing,Int}}(Y)
     masked[1, 1] = missing
-    @test_throws ArgumentError select_lv(masked, sources; options..., folds)
+    masked_result = select_lv(masked, sources; options..., folds)
+    @test masked_result.observation_mask == .!ismissing.(masked)
+    @test only(masked_result.attempts).folds[1].n_held == 11
     one_group = select_lv(Y, sources; options..., folds=repeat([1, 2, 2, 2]; inner=2))
     @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
     @test one_group.best === nothing
