@@ -51,3 +51,47 @@ using Distributions: Poisson
     @test length(fit.β) == p
     @test isnan(fit.dispersion)                            # Poisson: no dispersion
 end
+
+# The mode search took undamped Fisher steps. With the intercepts well below the
+# data the first step overshot into the η clamp and the search crawled back by
+# about one unit per iteration, so the value returned at `maxiter` was the
+# log-posterior thousands of units from the mode (about -5e14), not the Laplace
+# marginal, and it changed with `maxiter`.
+@testset "Phylogenetic GLM mode search does not overshoot into the η clamp" begin
+    Random.seed!(1)
+    phy = GLLVModels.augmented_phy("(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);")
+    p = phy.n_leaves; n = 8
+    Y = rand(0:6, p, n)
+    Ntr = ones(Int, p, n)
+    keep = filter(i -> i != phy.root_index, 1:phy.n_total)
+    Qc = Matrix(phy.Q_topology[keep, keep])
+    leaf_pos = [(lp = phy.leaf_indices[t]; phy.root_index < lp ? lp - 1 : lp) for t in 1:p]
+    rowsum = vec(sum(Y; dims = 2))
+    for (β0, σ2) in ((-20.0, 50.0), (-8.0, 10.0), (-3.0, 50.0))
+        β = fill(β0, p)
+        Pa = inv(σ2 .* (inv(Qc)[leaf_pos, leaf_pos]))
+        # Dense reference: Newton on a with backtracking on the log-posterior.
+        post(a) = sum(rowsum .* (β .+ a) .- n .* exp.(β .+ a)) - 0.5 * dot(a, Pa * a)
+        a = zeros(p); Hd = Matrix{Float64}(I, p, p)
+        for _ in 1:500
+            μ = exp.(β .+ a)
+            Hd = Pa + Diagonal(n .* μ)
+            Δ = Hd \ (rowsum .- n .* μ .- Pa * a)
+            step = 1.0
+            while post(a .+ step .* Δ) < post(a) && step > 1e-12
+                step /= 2
+            end
+            a .+= step .* Δ
+            maximum(abs, Δ) < 1e-11 && break
+        end
+        μ = exp.(β .+ a)
+        Hd = Pa + Diagonal(n .* μ)
+        ℓd = sum(GLLVModels._glm_logpdf(Poisson(), μ[t], 1, Y[t, s]) for t in 1:p, s in 1:n)
+        ℓ_dense = ℓd - 0.5 * dot(a, Pa * a) + 0.5 * logdet(Pa) - 0.5 * logdet(Hd)
+        ℓ50 = phylo_glm_marginal_loglik(Poisson(), Y, Ntr, β, σ2, phy; link = LogLink())
+        ℓ500 = phylo_glm_marginal_loglik(Poisson(), Y, Ntr, β, σ2, phy; link = LogLink(), maxiter = 500)
+        @test ℓ50 > -1e4
+        @test isapprox(ℓ50, ℓ_dense; atol = 1e-6)
+        @test isapprox(ℓ50, ℓ500; atol = 1e-8)
+    end
+end
