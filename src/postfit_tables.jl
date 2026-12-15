@@ -396,7 +396,7 @@ function profile_cross_rho(A_H, A_P, W, refit;
             f = refit(K, rho[i])
             fits[i] = f
             logLik[i] = Float64(_cross_rho_field(f, (:logLik, :loglik), NaN))
-            convergence[i] = Bool(_cross_rho_field(f, (:converged, :convergence), false))
+            convergence[i] = Bool(_cross_rho_field(f, (:converged,), false))
             pd_hessian[i] = Bool(_cross_rho_field(f, (:pd_hessian,), true))
             status[i] = :ok
             if metrics !== nothing

@@ -234,6 +234,13 @@ using Distributions: Normal, quantile
         @test out_trick.table.delta_deviance[1] ≈ 0.32
         @test argmin(replace(out_trick.table.delta_deviance, NaN => Inf)) == findfirst(out_trick.table.is_best)
 
+        # Q-F5-3: only `:converged` is read; an optim-style `convergence` field is ignored.
+        optim_refit(K, rho) = (logLik = -(rho - 0.2)^2, convergence = 0)
+        out_optim = profile_cross_rho(A_H, A_P, W, (K, rho) -> (logLik = -(rho - 0.2)^2,
+                                      converged = true, convergence = 1); rho_grid = [0.0, 0.2])
+        @test all(out_optim.table.convergence)
+        @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, optim_refit; rho_grid = [0.0, 0.2])
+
         # #732: finite_ll is grid indices — findall(..., finite_ll) would treat
         # positions in that short list as grid rows (wrong when point 1 is non-finite).
         sparse_finite_refit(K, rho) = begin
