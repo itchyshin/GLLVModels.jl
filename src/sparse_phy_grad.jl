@@ -472,14 +472,13 @@ function _sparse_phy_grad_leafblock(st::SparsePhyState; want_σ²_eps::Bool = tr
     end
 
     # ---- ∂ℓ/∂Λ_phy and ∂ℓ/∂σ_phy = (P_B ∘ Σ_phy) Λ_aug -------------------
-    # P_B = n(−C⁻¹ + n cc cc'). (C⁻¹ ∘ Σ_phy) Λ_aug needs the leaf×leaf block of
-    # C⁻¹ (selected inverse) — assembled from LB via C⁻¹ leaf-block = Woodbury.
-    # We compute the dense leaf×leaf block of C⁻¹ once (O(p²)) then apply.
-    Cleaf = _Cinv_leaf_block(st, LB)                # p × p  (C⁻¹ on leaves)
+    # P_B = n(−C⁻¹ + n cc cc'). The trace part (C⁻¹ ∘ Σ_phy) Λ_aug comes from
+    # `_Cinv_had_Sigma_Laug` (same-leaf entries of M_sad⁻¹, no dense C⁻¹); the
+    # data part is (cc cc' ∘ Σ_phy) Λ_aug = diag(cc) Σ_phy diag(cc) Λ_aug.
+    trace_part = _Cinv_had_Sigma_Laug(st, LB)       # p × K_aug
     Σ_phy_leaf = _Sigma_phy_leaf(st)                # p × p
-    PB_leaf = n .* (-Cleaf .+ n .* (cc * cc'))      # P_B restricted to leaves
-    PB_had = PB_leaf .* Σ_phy_leaf
-    dΛ_aug = PB_had * st.Λ_aug                       # p × K_aug
+    data_part = cc .* (Σ_phy_leaf * (cc .* st.Λ_aug))
+    dΛ_aug = n .* (n .* data_part .- trace_part)    # p × K_aug
 
     dΛ_phy = st.K_phy > 0 ? dΛ_aug[:, 1:st.K_phy] : nothing
     dσ_phy = st.has_unique ? dΛ_aug[:, end] : nothing
@@ -519,27 +518,40 @@ function _Sigma_phy_leaf(st::SparsePhyState)
     return st.σ²_phy .* G_phy
 end
 
-# Dense leaf×leaf block of C⁻¹ from the M_sad⁻¹ leaf-block (selected inverse)
-# via the Woodbury form C⁻¹ = A⁻¹ − A⁻¹ D_K (α M_sad⁻¹) D_K' A⁻¹.
-# On leaves: (S C⁻¹ S') = (S A⁻¹ S') − (S A⁻¹ D_K)(α M_sad⁻¹)(D_K' A⁻¹ S').
-# `LB` is the (K_aug·p) × (K_aug·p) leaf-leaf block of M_sad⁻¹.
-function _Cinv_leaf_block(st::SparsePhyState, LB::AbstractMatrix)
-    p = st.p
-    # S A⁻¹ S' (p × p): apply A⁻¹ to leaf unit columns.
-    Eleaf = Matrix{Float64}(I, p, p)
-    Ainv_leaf = _AinvM(st, Eleaf)                    # p × p  (A⁻¹ S' = A⁻¹ on leaves)
-    SAinvS = Ainv_leaf                               # symmetric leaf block of A⁻¹
-    # W := S A⁻¹ D_K  (p × ncol): column (k, t) = A⁻¹(D_K e_{(k,t)}) on leaves.
-    # D_K e_{(k,leaf_t)} = λ_k[t] e_{leaf_t}; A⁻¹ of that, taken on leaves =
-    #   λ_k[t] · Ainv_leaf[:, t]. So W's column (k,t) = λ_k[t] Ainv_leaf[:, t].
-    ncol = st.K_aug * p
-    W = zeros(Float64, p, ncol)
-    c = 0
-    @inbounds for k in 1:st.K_aug
-        for t in 1:p
-            c += 1
-            W[:, c] = st.Λ_aug[t, k] .* @view Ainv_leaf[:, t]
-        end
+# (C⁻¹ ∘ Σ_phy) Λ_aug (p × K_aug), the trace part of ∂ℓ/∂Λ_aug, without forming C⁻¹.
+#
+# With n·B = α D_K Q_full_cond⁻¹ D_K' and the push-through identity
+#   Q_full_cond⁻¹ D_K' C⁻¹ = M_sad⁻¹ D_K' A⁻¹     (M_sad = Q_full_cond + α D_K'A⁻¹D_K),
+# entry (t, k) is σ²_phy · [M_sad⁻¹ D_K' A⁻¹]_{(k,t), t}. Writing
+# A⁻¹ = D⁻¹ − DinvΛB cap⁻¹ DinvΛB', this is
+#   σ²_phy · ( d_inv[t] Σ_l LB[(k,t),(l,t)] λ_l[t]  −  [LB V cap⁻¹ DinvΛB']_{(k,t), t} ),
+# with V[(l,u), :] = λ_l[u] · DinvΛB[u, :] and `LB` the leaf-leaf block of M_sad⁻¹.
+#
+# This replaces the dense leaf block C⁻¹ = A⁻¹ − α W·LB·W' followed by a Hadamard
+# product with Σ_phy. That difference cancels: A⁻¹ is O(1/σ²_eps) while C⁻¹ is
+# O(1/(n σ²_phy λ²)), so at a small σ_eps (or a large n·σ²_phy) the gradient lost
+# most of its digits (relative error 3e-3 at σ_eps = 1e-3, n = 5). The form here has
+# no such difference and reduces to `node_dσ_phy`'s trace term for K_aug = 1.
+function _Cinv_had_Sigma_Laug(st::SparsePhyState, LB::AbstractMatrix)
+    p, K_aug, K_B = st.p, st.K_aug, st.K_B
+    V = Matrix{Float64}(undef, K_aug * p, K_B)
+    @inbounds for l in 1:K_aug, u in 1:p, a in 1:K_B
+        V[(l - 1) * p + u, a] = st.Λ_aug[u, l] * st.DinvΛB[u, a]
     end
-    return SAinvS .- st.α .* (W * (LB * W'))
+    LBV = LB * V                                     # (K_aug·p) × K_B
+    R = st.chol_cap \ Matrix(st.DinvΛB')             # K_B × p  (= cap⁻¹ DinvΛB')
+    out = Matrix{Float64}(undef, p, K_aug)
+    @inbounds for k in 1:K_aug, t in 1:p
+        row = (k - 1) * p + t
+        same_leaf = 0.0
+        for l in 1:K_aug
+            same_leaf += LB[row, (l - 1) * p + t] * st.Λ_aug[t, l]
+        end
+        low_rank = 0.0
+        for a in 1:K_B
+            low_rank += LBV[row, a] * R[a, t]
+        end
+        out[t, k] = st.σ²_phy * (st.d_inv[t] * same_leaf - low_rank)
+    end
+    return out
 end
