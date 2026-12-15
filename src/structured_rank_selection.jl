@@ -347,12 +347,13 @@ entries in `Y`. BIC counts observed cells, or observed groups for
 `:bic_sites`. Masked comparisons return the observed cells as
 `observation_mask`. If the sampled source trait diagonals can span the
 residual identity, supply `sigma_eps_fixed` to separate the variances.
-Canonical Poisson and logit Binomial rank selection also accept a Boolean
+Poisson, logit Binomial and NB2 rank selection also accept a Boolean
 observation `mask` or `missing` responses. Information criteria count observed
 cells, or observed groups for `:bic_sites`. Measured Binomial cells retain their
 trial counts in `N`, with single trials when `N` is omitted. With `:blocked_cv`,
 each training fold needs at least two observed groups and positive Poisson
-counts or both Binomial outcomes in every trait. Each held fold needs observed
+or NB2 counts or both Binomial outcomes in every trait. NB2 estimates a size
+for each trait using only its observed training cells. Each held fold needs observed
 responses. Fold scores use only observed cells, with cell counts and Binomial
 trial totals retained when a fold fails.
 For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
@@ -676,7 +677,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson || (binomial && binomial_link === nothing)
+        if poisson || nb2 || (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
@@ -1018,12 +1019,15 @@ function _structured_cv_covariance(sources, covariances, nobs; residual_variance
     return covariance
 end
 
-function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, design)
+function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, design; predictive=false)
     last_attempt = last(fit.optimizer_diagnostics)
     last_attempt.start_kind === :variance_boundary && return last_attempt.message
     fit.converged || return "$(_masked_canonical_label(family)) optimization did not converge: gradient $(fit.gradient_norm)"
     if family isa Binomial && all(isone, observed.trials)
         return _bernoulli_rank_diagnostic(fit, Y, sources, design; observed)
+    elseif family isa NegativeBinomial
+        p = size(Y, 1)
+        return predictive ? _nb2_cv_diagnostic(fit, p) : _nb2_rank_diagnostic(fit, p)
     end
     return nothing
 end
@@ -1041,25 +1045,49 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
     D_train = design[columns, :]
     fit = fit_candidate(Y_train, N_train, mask_train, training_sources, D_train)
     obs_train = _masked_canonical_rank_data(family, Y_train, mask_train, N_train)
-    diagnostic = _masked_canonical_rank_diagnostic(fit, family, Y_train, obs_train, training_sources, D_train)
+    diagnostic = _masked_canonical_rank_diagnostic(fit, family, Y_train, obs_train, training_sources, D_train;
+                                                   predictive=true)
     diagnostic === nothing || error("$label training fold: $diagnostic")
     nobs(fit) == length(training_rows) ||
         error("$label training fit returned the wrong observation count")
-    dof(fit) == size(design, 2) + sum(s -> _source_nparams(s, p), sources) ||
+    dof(fit) == size(design, 2) + sum(s -> _source_nparams(s, p), sources) + _rank_dispersion_count(family, p) ||
         error("$label training fit returned the wrong parameter count")
 
     projected = [s.projection * s.covariance * s.projection' for s in sources]
-    covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
     D = design[observed.cells, :]
-    train = _laplace_rank_point(observed.y[training_rows], observed.trials[training_rows], D[training_rows, :],
-                               covariance[training_rows, training_rows], fit.beta; family, allow_roundoff_psd=true)
+    train, joint = if family isa NegativeBinomial
+        _masked_nb2_cv_likelihoods(observed, D, projected, sources, fit, training_rows, p)
+    else
+        covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
+        training_ll = _laplace_rank_point(observed.y[training_rows], observed.trials[training_rows], D[training_rows, :],
+                                         covariance[training_rows, training_rows], fit.beta; family, allow_roundoff_psd=true)
+        joint_ll = _laplace_rank_point(observed.y, observed.trials, D, covariance, fit.beta; family, allow_roundoff_psd=true)
+        training_ll, joint_ll
+    end
     isfinite(train) && isapprox(train, loglikelihood(fit); atol=1e-7, rtol=0) ||
         error("$label training fit and joint predictive model have different likelihoods")
-    joint = _laplace_rank_point(observed.y, observed.trials, D, covariance, fit.beta; family, allow_roundoff_psd=true)
     isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
     isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
     return (; fit, training_loglik=train, joint_loglik=joint, held_score=score)
+end
+
+function _masked_nb2_cv_likelihoods(observed, design, projected, sources, fit, training, p)
+    projected, lift = _rank_source_span(sources, projected, p)
+    if lift === nothing
+        covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
+        training_covariance, training_lift = covariance[training, training], nothing
+    else
+        covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))
+        lift = lift[observed.cells, :]
+        training_covariance, training_lift = covariance, lift[training, :]
+    end
+    log_sizes = log.(fit.sizes)
+    train = _nb2_rank_mode_value(observed.y[training], observed.trials[training], design[training, :],
+        training_covariance, fit.beta, log_sizes, training_lift; predictive=true, traits=observed.traits[training])
+    joint = _nb2_rank_mode_value(observed.y, observed.trials, design, covariance, fit.beta, log_sizes, lift;
+                                predictive=true, traits=observed.traits)
+    return train === nothing ? -Inf : train.value, joint === nothing ? -Inf : joint.value
 end
 
 function _masked_poisson_cv_point(Y, mask, observed, design, training, sources, fit_candidate)
@@ -1085,7 +1113,8 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
         _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask, N=trials,
             family, g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true)
     refit(candidate) = fit_observed(Y, N, mask, candidate, design)
-    check_fit(fit, candidate) = _masked_canonical_rank_diagnostic(fit, family, Y, observed, candidate, design)
+    check_fit(fit, candidate) = _masked_canonical_rank_diagnostic(fit, family, Y, observed, candidate, design;
+                                                                 predictive=criterion === :blocked_cv)
     result = if criterion === :blocked_cv
         groups = site_groups === nothing ? (1:n) : site_groups
         function counts(training)
@@ -1093,7 +1122,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
             metadata = (; n_train=count(train), n_held=count(!, train),
                 groups_train=length(unique(groups[observed.units[train]])),
                 groups_held=length(unique(groups[observed.units[.!train]])))
-            family isa Poisson && return metadata
+            family isa Binomial || return metadata
             return (; metadata..., trials_train=sum(Int128, observed.trials[train]; init=Int128(0)),
                 trials_held=sum(Int128, observed.trials[.!train]; init=Int128(0)),
                 successes_train=sum(Int128, observed.y[train]; init=Int128(0)),
@@ -1117,7 +1146,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
                                   ntraits=p, cells=length(observed.cells), sites, criterion, tie_atol, check_fit)
     end
     result = merge(result, (; observation_mask=copy(mask)))
-    family isa Poisson && return result
+    family isa Binomial || return result
     return merge(result, (; observed_trials=sum(Int128, observed.trials), observed_successes=sum(Int128, observed.y)))
 end
 

@@ -196,9 +196,11 @@ function _nb2_observed_rank_mode(y, sizes, loading, intercept)
 end
 
 function _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift;
-                             predictive=false)
+                             predictive=false, traits=nothing)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
-    sizes = repeat(exp.(log_sizes); outer=length(y) ÷ length(log_sizes))
+    trait_sizes = exp.(log_sizes)
+    sizes = traits === nothing ? repeat(trait_sizes; outer=length(y) ÷ length(trait_sizes)) :
+        trait_sizes[traits]
     all(size -> isfinite(size) && size > 0, sizes) || return nothing
     factor = if predictive
         _rank_covariance_loading(covariance, true)
@@ -780,7 +782,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
     covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
-        observed === nothing ? sum(kron(K, B) for (K, B) in zip(projected, trait_covariances)) :
+        observed === nothing || lift !== nothing ? sum(kron(K, B) for (K, B) in zip(projected, trait_covariances)) :
             _masked_canonical_rank_covariance(projected, trait_covariances, observed)
     end
     beta = view(theta, 1:q)
@@ -797,9 +799,10 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         else
             _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion)
         end
-    elseif nb2_predictive
+    elseif nb2_predictive || (observed !== nothing && family isa NegativeBinomial)
         log_sizes = view(theta, covariance_end+1:length(theta))
-        _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
+        traits = observed === nothing ? nothing : observed.traits
+        _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true, traits)
     elseif ndisp > 0
         log_dispersion = view(theta, covariance_end+1:length(theta))
         if beta_predictive
@@ -822,7 +825,13 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         elseif ndisp > 0
             sensitivities = _dispersed_rank_gradient(family, result, y, trials, lift)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
-            if family isa StudentTFamily && family.ν === nothing
+            if observed !== nothing
+                dispersion_gradient = view(gradient, covariance_end+1:length(theta))
+                fill!(dispersion_gradient, 0)
+                for (trait, cell_gradient) in zip(observed.traits, sensitivities.log_dispersion_gradient)
+                    dispersion_gradient[trait] -= cell_gradient
+                end
+            elseif family isa StudentTFamily && family.ν === nothing
                 view(gradient, covariance_end+1:covariance_end+p) .=
                     -vec(sum(reshape(sensitivities.log_dispersion_gradient, p, :); dims=2))
                 view(gradient, covariance_end+p+1:length(theta)) .=
@@ -845,8 +854,9 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
             view(gradient, 1:q) .= -(design' * (a - adjoint))
             (a*a' - G - adjoint*a' - a*adjoint') / 2
         end
+        covariance_cells = lift === nothing ? observed : nothing
         _laplace_rank_covariance_gradient!(view(gradient, q+1:covariance_end), coordinates,
-                                            covariance_gradient, projected, sources, p; observed)
+                                            covariance_gradient, projected, sources, p; observed=covariance_cells)
     end
     return F === nothing ? nothing : -result.value
 end
@@ -985,13 +995,14 @@ end
 
 _masked_canonical_label(::Poisson) = "masked Poisson"
 _masked_canonical_label(::Binomial) = "masked Binomial"
+_masked_canonical_label(::NegativeBinomial) = "masked NB2"
 
 function _masked_canonical_rank_data(family, Y, mask, N=nothing)
     label = _masked_canonical_label(family)
     p = size(Y, 1)
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     binomial = family isa Binomial
-    binomial || N === nothing || throw(ArgumentError("Poisson rank fitting does not use trial counts"))
+    binomial || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
     cells = findall(vec(mask))
     traits = mod1.(cells, p)
     units = cld.(cells, p)
@@ -1277,8 +1288,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Union{Poisson,Binomial} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires canonical Poisson or logit Binomial"))
+        family isa Union{Poisson,Binomial,NegativeBinomial} && binomial_link === nothing ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, or NB2"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
@@ -1320,6 +1331,11 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         _rank_source_span(sources, projected, p) : (projected, nothing)
     kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
         _rank_kernel_factors(sources, lift, p) : nothing
+    if observed !== nothing && lift !== nothing
+        # Reduce the covariance in the shared source span before gathering
+        # rows. The gathered lift may be rectangular or rank-deficient.
+        lift = lift[observed.cells, :]
+    end
     y = observed === nothing ? vec(Float64.(Y)) : observed.y
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
                                        family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive,
