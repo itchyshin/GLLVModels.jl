@@ -201,6 +201,16 @@ function studentt_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
     else
         [StudentTFamily(ν, σ) for t in 1:p]
     end
+    # The site loop below is `@inbounds`: a mask or offset with too few columns was read past
+    # its end and a finite value came back (a zero offset of the wrong shape changed the result).
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "studentt_marginal_loglik_laplace: Y has $(size(Y, 1)) rows but Λ has $p (traits)"))
+    length(β) == p || throw(DimensionMismatch(
+        "studentt_marginal_loglik_laplace: β length ($(length(β))) must equal p ($p)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "studentt_marginal_loglik_laplace: mask size $(size(mask)) must equal size(Y) $(size(Y))"))
+    offset === nothing || size(offset) == size(Y) || throw(DimensionMismatch(
+        "studentt_marginal_loglik_laplace: offset size $(size(offset)) must equal size(Y) $(size(Y))"))
     N = ones(Int, size(Y))
     acc = 0.0
     @inbounds for i in axes(Y, 2)

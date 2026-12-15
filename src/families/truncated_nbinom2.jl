@@ -529,6 +529,16 @@ function truncated_nbinom2_pertrait_marginal_loglik_laplace(Y::AbstractMatrix,
     p = size(Λ, 1)
     length(rvec) == p || throw(ArgumentError(
         "length(rvec)=$(length(rvec)) must equal p=$p"))
+    # The site loop below is `@inbounds`: a mask or offset with too few columns was read past
+    # its end and a finite value (or NaN) came back.
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: Y has $(size(Y, 1)) rows but Λ has $p (traits)"))
+    length(β) == p || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: β length ($(length(β))) must equal p ($p)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: mask size $(size(mask)) must equal size(Y) $(size(Y))"))
+    offset === nothing || size(offset) == size(Y) || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: offset size $(size(offset)) must equal size(Y) $(size(Y))"))
     N1 = ones(Int, size(Y))
     fams = TruncatedNegBin2.(float.(rvec))
     acc = 0.0
