@@ -190,6 +190,16 @@ function _truncnb2_rank_diagnostic(fit, Y, sources, X)
     return _truncnb2_precision_diagnostic(_truncnb2_rank_point(Y, design, sources, fit))
 end
 
+function _student_rank_diagnostic(fit, response_spread)
+    scales = fit.scales
+    length(scales) == length(response_spread) && all(s -> isfinite(s) && s > 0, scales) ||
+        return "Student-t fit did not return a finite positive scale for every trait"
+    bad = findall(scales .<= sqrt(eps(Float64)) .* response_spread)
+    isempty(bad) || return "Student-t scale is numerically near zero relative to the response spread for trait rows " *
+                           join(bad, ", ")
+    return nothing
+end
+
 function _nb2_cv_diagnostic(fit, ntraits)
     reason = _nb2_rank_diagnostic(fit, ntraits)
     reason === nothing || return reason
@@ -467,6 +477,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     binomial = family isa Binomial
     betabinomial = family isa BetaBinom
     dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || mixed
+    criterion === :blocked_cv && family isa StudentTFamily &&
+        throw(ArgumentError("fixed-df Student-t structured rank selection currently supports information criteria; blocked CV has not been verified"))
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
         label = binomial ? "binomial" : grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
@@ -598,6 +610,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             (fit, _) -> _beta_rank_diagnostic(fit, p)
         elseif family isa BetaBinom
             (fit, _) -> _betabinomial_rank_diagnostic(fit, p)
+        elseif family isa StudentTFamily
+            spread = vec(std(Float64.(Y); dims=2))
+            (fit, _) -> _student_rank_diagnostic(fit, spread)
         elseif bernoulli
             (fit, candidate) -> _bernoulli_rank_diagnostic(fit, Y, candidate, X)
         else
@@ -607,7 +622,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, fixed-df Student-t or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))

@@ -16,7 +16,15 @@ struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     precisions::Vector{Float64}
     nb1_dispersion::Vector{Float64}
     gaussian_sd::Union{Nothing,Float64}
+    scales::Vector{Float64}
 end
+
+LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                      gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion,
+                      gaussian_sd) =
+    LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
+                          gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion,
+                          gaussian_sd, Float64[])
 
 LaplaceRankSourcesFit(beta, covariances, parameters, loglik, observations, converged,
                       gradient, attempts, diagnostics, sizes, shapes, precisions, nb1_dispersion) =
@@ -41,7 +49,7 @@ struct _MixedRankResponse
     gaussian::BitVector
 end
 
-const _DispersedRankFamily = Union{NegativeBinomial,TruncatedNegBin2,NB1,Gamma,Beta,BetaBinom,_MixedRankResponse}
+const _DispersedRankFamily = Union{NegativeBinomial,TruncatedNegBin2,NB1,Gamma,Beta,BetaBinom,StudentTFamily,_MixedRankResponse}
 const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,_DispersedRankFamily}
 
 _rank_dispersion_count(family, p) = 0
@@ -52,6 +60,7 @@ _rank_initial_dispersion(family::Union{NegativeBinomial,TruncatedNegBin2}) = fam
 _rank_initial_dispersion(::NB1) = 1.0
 _rank_initial_dispersion(family::Union{Gamma,Beta}) = Float64(family.α)
 _rank_initial_dispersion(family::BetaBinom) = family.φ
+_rank_initial_dispersion(family::StudentTFamily) = Float64(family.σ)
 
 _rank_family_link(::Union{Poisson,TruncatedPoisson,CensoredPoisson}) = LogLink()
 _rank_family_link(::Binomial) = LogitLink()
@@ -250,6 +259,78 @@ function _truncnb2_rank_loading_value(y, trials, loading, intercept, log_sizes)
             (dot(mode, mode) + logdet(curvature)) / 2
     isfinite(value) || return nothing
     return (; value, score, weight, loading, weighted_loading, curvature, sizes, mean, families)
+end
+
+function _dispersed_rank_mode_value(family::StudentTFamily, y, trials, design, covariance,
+                                    beta, log_scales, lift)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
+    factor = _rank_covariance_loading(covariance, true)
+    factor === nothing && return nothing
+    loading = lift === nothing ? factor : lift * factor
+    return _student_rank_loading_value(family, y, trials, loading, y - design * beta, log_scales)
+end
+
+function _student_rank_loading_value(family, y, trials, loading, centered, log_scales)
+    all(isfinite, centered) || return nothing
+    scales = repeat(exp.(log_scales); outer=length(y) ÷ length(log_scales))
+    ν = Float64(family.ν)
+    a = ν .* scales.^2
+    all(x -> isfinite(x) && x > 0, a) || return nothing
+    families = StudentTFamily.(ν, scales)
+    fisher = (ν + 1) ./ ((ν + 3) .* scales.^2)
+    fisher_factor = cholesky(Symmetric(I + loading' * (fisher .* loading)); check=false)
+    isposdef(fisher_factor) || return nothing
+
+    function point(mode)
+        residual = centered - loading * mode
+        denominator = a + residual.^2
+        score = (ν + 1) .* residual ./ denominator
+        weight = (ν + 1) .* (a .- residual.^2) ./ denominator.^2
+        gradient = loading' * score - mode
+        joint = sum(_glm_logpdf.(families, 0.0, trials, residual)) - dot(mode, mode) / 2
+        return (; residual, denominator, score, weight, gradient, joint)
+    end
+
+    mode = zeros(size(loading, 2))
+    at = point(mode)
+    for _ in 1:160
+        isfinite(at.joint) && all(isfinite, at.gradient) && all(isfinite, at.weight) || return nothing
+        weighted_loading = at.weight .* loading
+        precision = Symmetric(I + loading' * weighted_loading)
+        curvature = cholesky(precision; check=false)
+        pd = isposdef(curvature)
+        step = (pd ? curvature : fisher_factor) \ at.gradient
+        if pd && norm(at.gradient, Inf) <= 1e-12
+            # Near a flat conditional mode the Laplace determinant and its
+            # gradient can diverge even when the mode score is small.
+            resolution = sqrt(eps(Float64)) * max(1.0, opnorm(precision, Inf))
+            isposdef(Symmetric(precision - resolution * I)) || return nothing
+            refined = point(mode + step)
+            second = cholesky(Symmetric(I + loading' * (refined.weight .* loading)); check=false)
+            isposdef(second) || return nothing
+            logdet_change = abs(logdet(second) - logdet(curvature))
+            logdet_change <= 1e-7 || return nothing
+            value = at.joint - logdet(curvature) / 2
+            return (; value, at.score, at.weight, loading, weighted_loading, curvature, precision,
+                     at.residual, at.denominator, a, ν, mode_gradient=norm(at.gradient, Inf), logdet_change)
+        end
+
+        old_gradient = norm(at.gradient, Inf)
+        resolution = 4eps(Float64) * (1 + abs(at.joint))
+        accepted = false
+        for backtrack in 0:35
+            proposed = mode + exp2(-backtrack) .* step
+            trial = point(proposed)
+            if trial.joint > at.joint ||
+                    (trial.joint >= at.joint - resolution && norm(trial.gradient, Inf) < old_gradient)
+                mode, at = proposed, trial
+                accepted = true
+                break
+            end
+        end
+        accepted || return nothing
+    end
+    return nothing
 end
 
 function _gamma_observed_rank_mode(y, shapes, loading, intercept)
@@ -585,6 +666,19 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
              log_dispersion_gradient)
 end
 
+function _dispersed_rank_gradient(::StudentTFamily, result, y, trials, lift)
+    (; score, residual, denominator, a, ν) = result
+    residual_fraction = residual.^2 ./ denominator
+    scale_fraction = a ./ denominator
+    weight_eta = 2 .* score ./ denominator .* (3 .* scale_fraction .- residual_fraction)
+    score_dispersion = -2 .* scale_fraction .* score
+    weight_dispersion = 2(ν + 1) .* scale_fraction ./ denominator .*
+                        (3 .* residual_fraction .- scale_fraction)
+    density_dispersion = (ν + 1) .* residual_fraction .- 1
+    return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                        weight_dispersion, density_dispersion)
+end
+
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
                            family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false,
                            beta_predictive=false, kernel_factors=nothing)
@@ -592,17 +686,23 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     ndisp = _rank_dispersion_count(family, p)
     covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
-    truncated_nb2 = family isa TruncatedNegBin2
-    covariance = if !truncated_nb2
+    source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily}
+    covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
         sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
     end
     beta = view(theta, 1:q)
-    result = if truncated_nb2
+    result = if source_factorized
         factors = kernel_factors === nothing ? _rank_kernel_factors(sources, lift, p) : kernel_factors
-        loading = _truncnb2_rank_loading(sources, p, coordinates, factors, lift)
-        loading === nothing ? nothing : _truncnb2_rank_loading_value(y, trials, loading,
-            design * beta, view(theta, covariance_end+1:length(theta)))
+        loading = _rank_source_loading(sources, p, coordinates, factors, lift)
+        dispersion = view(theta, covariance_end+1:length(theta))
+        if loading === nothing
+            nothing
+        elseif family isa StudentTFamily
+            _student_rank_loading_value(family, y, trials, loading, y - design * beta, dispersion)
+        else
+            _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion)
+        end
     elseif nb2_predictive
         log_sizes = view(theta, covariance_end+1:length(theta))
         _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
@@ -661,6 +761,7 @@ _rank_start_response(::Union{Poisson,CensoredPoisson,NegativeBinomial,NB1}, Y, N
 _rank_start_response(::Union{TruncatedPoisson,TruncatedNegBin2}, Y, N) = log.(Y .- 0.5)
 _rank_start_response(::Union{Binomial,BetaBinom}, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
 _rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
+_rank_start_response(::StudentTFamily, Y, N) = Float64.(Y)
 function _rank_start_response(::Beta, Y, N)
     response = Float64.(Y)
     return log.(response) .- log1p.(-response)
@@ -773,6 +874,18 @@ function _laplace_rank_trials(family::Beta, Y, N)
     return ones(length(Y))
 end
 
+function _laplace_rank_trials(family::StudentTFamily, Y, N)
+    N === nothing || throw(ArgumentError("Student-t rank fitting does not use trial counts"))
+    all(y -> isfinite(Float64(y)), Y) ||
+        throw(ArgumentError("Student-t rank fitting requires finite responses representable as Float64"))
+    family.ν !== nothing && isfinite(Float64(family.ν)) && Float64(family.ν) > 1 ||
+        throw(ArgumentError("structured Student-t rank fitting requires fixed finite degrees of freedom greater than one"))
+    scale = _rank_initial_dispersion(family)
+    isfinite(scale) && scale > 0 ||
+        throw(ArgumentError("Student-t rank fitting requires a positive finite initial scale"))
+    return ones(length(Y))
+end
+
 function _rank_source_span(sources, projected, p)
     factors = [s.projection * cholesky(Symmetric(s.covariance)).L for s in sources]
     projections = hcat((factor ./ maximum(abs, factor) for factor in factors)...)
@@ -800,7 +913,7 @@ end
 
 # Form a Gram factor before adding low-rank and trait-specific variances.
 # A Cholesky of the dense sum can round away the small positive variances.
-function _truncnb2_rank_loading(sources, p, coordinates, kernel_factors, lift)
+function _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
     offset = 0
     blocks = map(sources, kernel_factors) do source, kernel_factor
         nloading = source.mode === :latent ? rr_theta_len(p, source.rank) : 0
@@ -822,6 +935,86 @@ function _truncnb2_rank_loading(sources, p, coordinates, kernel_factors, lift)
     factor = transpose(qr!(Matrix(rectangular')).R)
     all(isfinite, factor) || return nothing
     return lift === nothing ? Matrix(factor) : lift * factor
+end
+
+_truncnb2_rank_loading(sources, p, coordinates, kernel_factors, lift) =
+    _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
+
+# Data-only cold start for the non-concave Student-t likelihood. Estimate
+# trait residual scales from within-replicate differences when available,
+# and separate the source covariances with winsorized second moments.
+function _student_rank_moment_start(Y, design, sources, kernels, initial, family; intercept_only)
+    p, n = size(Y)
+    q = size(design, 2)
+    seed = copy(initial)
+    response = Float64.(Y)
+    residual = intercept_only ? response : response - reshape(design * view(initial, 1:q), p, n)
+    center = vec(median(residual; dims=2))
+    if intercept_only
+        seed[1:q] .= center
+    else
+        seed[1:q] .+= design \ repeat(center; outer=n)
+    end
+    residual = residual .- center
+
+    # Observations with identical rows in every source share all latent terms.
+    groups = Dict{Tuple,Vector{Int}}()
+    for i in 1:n
+        key = Tuple(Tuple(view(s.projection, i, :)) for s in sources)
+        push!(get!(() -> Int[], groups, key), i)
+    end
+    pairs = [(group[k], group[k+1]) for group in values(groups) for k in 1:2:(length(group)-1)]
+    marginal_scale = vec(median(abs.(residual); dims=2)) / 0.6744897501960817
+    scales = if isempty(pairs)
+        copy(marginal_scale)
+    else
+        a, b = first.(pairs), last.(pairs)
+        vec(median(abs.(residual[:, a] - residual[:, b]); dims=2)) / 0.9538725524
+    end
+    for i in 1:p
+        scale = scales[i]
+        scales[i] = isfinite(scale) && scale > 0 ? scale : marginal_scale[i]
+        isfinite(scales[i]) && scales[i] > 0 || (scales[i] = _rank_initial_dispersion(family))
+    end
+    seed[end-p+1:end] .= log.(scales)
+    clipped = clamp.(residual, -3 .* scales, 3 .* scales)
+    basis = hcat(vec.(kernels)..., vec(Matrix{Float64}(I, n, n)))
+    coefficients = zeros(length(sources) + 1, p, p)
+    # The identity aliases a source in unreplicated data. A minimum-norm
+    # moment decomposition still provides a finite start for the likelihood.
+    solve = if rank(basis) == size(basis, 2)
+        decomposition = qr(basis)
+        values -> decomposition \ values
+    else
+        inverse = pinv(basis)
+        values -> inverse * values
+    end
+    for j in 1:p, i in 1:j
+        cross = (clipped[i, :] * clipped[j, :]' + clipped[j, :] * clipped[i, :]') / 2
+        coefficients[:, i, j] .= solve(vec(cross))
+        coefficients[:, j, i] .= view(coefficients, :, i, j)
+    end
+    offset = q
+    for (k, source) in enumerate(sources)
+        moment = Symmetric(coefficients[k, :, :])
+        variances = max.(diag(moment), 0.01 .* scales.^2)
+        if source.mode === :latent
+            spectrum = eigen(moment)
+            keep = p-source.rank+1:p
+            spectrum_floor = 0.01minimum(scales)^2
+            strength = sqrt.(max.(spectrum.values[keep] .- median(variances) / 4, spectrum_floor))
+            loadings = spectrum.vectors[:, keep] .* strength'
+            triangular = Matrix(transpose(qr(Matrix(loadings')).R))
+            packed = pack_lambda(triangular)
+            seed[offset+1:offset+length(packed)] .= packed
+            offset += length(packed)
+            variances = max.(variances - vec(sum(abs2, loadings; dims=2)), 0.05 .* scales.^2)
+        end
+        sd = source.common ? [sqrt(mean(variances))] : sqrt.(variances)
+        seed[offset+1:offset+length(sd)] .= log.(sd)
+        offset += length(sd)
+    end
+    return seed
 end
 
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
@@ -850,8 +1043,9 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     rank(patterns) == length(sources) ||
         throw(ArgumentError("projected covariance sources must be linearly independent"))
     family isa _MixedRankResponse && _validate_mixed_rank_residual(projected, sources, n)
+    kernels = projected
     projected, lift = ndisp > 0 ? _rank_source_span(sources, projected, p) : (projected, nothing)
-    kernel_factors = family isa TruncatedNegBin2 ? _rank_kernel_factors(sources, lift, p) : nothing
+    kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} ? _rank_kernel_factors(sources, lift, p) : nothing
     y = vec(Float64.(Y))
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
                                        family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive,
@@ -872,6 +1066,20 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
             string(Optim.termination_code(result)) : "unavailable"
         diagnostic = (; start_kind, optimizer=string(nameof(typeof(method))), termination,
                       iterations=Optim.iterations(result), loglik=-value, gradient, accepted=ok, message="")
+        if family isa StudentTFamily
+            covariance_end = length(theta) - p
+            coordinates = view(theta, q+1:covariance_end)
+            loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
+            point = loading === nothing ? nothing : _student_rank_loading_value(family, y, trials,
+                loading, y - design * view(theta, 1:q), view(theta, covariance_end+1:length(theta)))
+            inner = if point === nothing
+                (; mode_gradient=missing, logdet_change=missing, curvature_ratio=missing)
+            else
+                spectrum = eigvals(point.precision)
+                (; point.mode_gradient, point.logdet_change, curvature_ratio=first(spectrum) / last(spectrum))
+            end
+            diagnostic = (; diagnostic..., inner...)
+        end
         return (; theta, value, gradient, ok, diagnostic)
     end
     best = diagnose(run(method, initial), method, :initial)
@@ -881,17 +1089,45 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
             diagnose(run(retry_method, start), retry_method, start_kind)
         catch err
             err isa InterruptException && rethrow()
-            push!(diagnostics, (; start_kind, optimizer=string(nameof(typeof(retry_method))),
+            failure = (; start_kind, optimizer=string(nameof(typeof(retry_method))),
                 termination="Error", iterations=missing, loglik=missing, gradient=missing,
-                accepted=false, message=sprint(showerror, err)))
+                accepted=false, message=sprint(showerror, err))
+            if family isa StudentTFamily
+                failure = (; failure..., mode_gradient=missing, logdet_change=missing, curvature_ratio=missing)
+            end
+            push!(diagnostics, failure)
             return nothing
         end
         push!(diagnostics, retry.diagnostic)
         if retry.value <= best.value + 1e-8 && (retry.ok || retry.value < best.value)
             best = retry
         end
+        return retry
     end
-    if optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
+    if family isa StudentTFamily && optimizer === nothing && iterations > 0
+        warm = warm_optimizer === nothing ? Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang()) : warm_optimizer
+        backtrack = Optim.BFGS(linesearch=Optim.LineSearches.BackTracking())
+        function warm_student(attempt, kind)
+            if attempt !== nothing && !attempt.ok && isfinite(attempt.value) && attempt.gradient <= 1e-3
+                warmed = consider_retry(warm, attempt.theta, kind)
+                if warmed === nothing || !warmed.ok
+                    consider_retry(backtrack, attempt.theta, Symbol(kind, :_backtracking))
+                end
+            end
+        end
+        warm_student(best, :warm)
+        robust = _student_rank_moment_start(Y, design, sources, kernels, initial, family; intercept_only=X === nothing)
+        if isfinite(fg!(true, nothing, robust))
+            warm_student(consider_retry(method, robust, :moments), :moments_warm)
+        end
+        if !best.ok
+            narrow = copy(robust)
+            narrow[end-p+1:end] .+= log(0.75)
+            if isfinite(fg!(true, nothing, narrow))
+                warm_student(consider_retry(method, narrow, :moments_narrow), :moments_narrow_warm)
+            end
+        end
+    elseif optimizer === nothing && !best.ok && isfinite(best.value) && iterations > 0
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
@@ -925,7 +1161,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]
     gaussian_sd = family isa _MixedRankResponse ? only(dispersion) : nothing
+    scales = family isa StudentTFamily ? dispersion : Float64[]
     return LaplaceRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
                                 length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
-                                sizes, shapes, precisions, nb1_dispersion, gaussian_sd)
+                                sizes, shapes, precisions, nb1_dispersion, gaussian_sd, scales)
 end
