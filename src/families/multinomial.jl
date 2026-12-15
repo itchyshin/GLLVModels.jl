@@ -345,6 +345,19 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     # running off, test/fixtures/multinomial_separation.toml).
     conv, ll, _reason = _multinomial_verdict(Optim.converged(res), Optim.minimum(res),
                                              _multinomial_max_obs_nll(y, θ̂, X, ncat))
+    # A declared category with no observations has no finite maximum: its contrast runs to
+    # minus infinity (or the others' to plus infinity for an empty reference) and the stop is
+    # set by `g_tol`. Keep the numbers, report not converged, and name the category.
+    empty_cats = [k for k in 1:ncat if !any(==(k), y)]
+    if !isempty(empty_cats)
+        conv = false
+        @warn string("fit_multinomial_gllvm: declared categor", length(empty_cats) == 1 ? "y " : "ies ",
+            join(empty_cats, ", "), " of ", ncat, " ", length(empty_cats) == 1 ? "has" : "have",
+            " no observations, so ", length(empty_cats) == 1 ? "its" : "their",
+            " coefficients have no finite maximum; their values are set by the optimiser's ",
+            "stopping rule, not by the data. Returning converged = false. Declare only ",
+            "categories that occur in the data.")
+    end
     return MultinomialFit(collect(Float64, β̂), Matrix{Float64}(γ̂), ncat,
                           LogitLink(), ll, conv, Optim.iterations(res),
                           collect(Float64, θ̂))
