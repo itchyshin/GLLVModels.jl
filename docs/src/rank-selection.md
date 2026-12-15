@@ -798,6 +798,57 @@ For the selected full-data fit, pass the same options to
 `fit_gllvm(Y_student, student_sources; ...)`. Intervals from that fit
 are conditional on the selected ranks.
 
+## Compare ranks for Exponential measurements
+
+Compare phylogenetic and group-specific covariance ranks for five positive
+traits. Download the [responses](assets/structured-rank-exponential-responses.csv)
+and [omitted cells](assets/structured-rank-exponential-omissions.csv) into your
+working directory. The two replicates in each of 40 groups stay together.
+Each fold includes two unmeasured cells, with a measured replicate of the
+same trait in the same group.
+
+```julia
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+exp_values, _ = readdlm("structured-rank-exponential-responses.csv", ',', Float64; header=true)
+exp_omissions, _ = readdlm("structured-rank-exponential-omissions.csv", ',', Int; header=true)
+Y_exp = permutedims(exp_values)
+exp_groups = repeat(1:40; inner=2)
+exp_kernel = [0.65^abs(i-j) for i in 1:40, j in 1:40]
+exp_folds = cld.(exp_groups, 10)
+exp_mask = trues(size(Y_exp))
+for (measurement, trait) in eachrow(exp_omissions)
+    exp_mask[trait, measurement] = false
+end
+exp_sources = [
+    SourceCovariance(exp_kernel + 1e-8I; groups=exp_groups, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, size(exp_kernel)...);
+                     groups=exp_groups, name=:tip, mode=:indep),
+]
+exp_options = (; family=GLLVModels.Exponential(), ranks=(phy=0:1, tip=1:2),
+                mask=exp_mask, site_groups=exp_groups)
+exp_bic = select_lv(Y_exp, exp_sources; exp_options..., criterion=:bic)
+exp_cv = select_lv(Y_exp, exp_sources; exp_options..., criterion=:blocked_cv, folds=exp_folds)
+[(; a.ranks, a.status, a.nobs, a.npar, a.bic) for a in exp_bic.attempts]
+[(; a.ranks, a.status, a.blocked_cv) for a in exp_cv.attempts]
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for a in exp_cv.attempts for f in a.folds]
+[result.best === nothing ? nothing : result.best.ranks for result in (exp_bic, exp_cv)]
+```
+
+The log link models the mean. Gamma shape is fixed at one, so the information
+criteria count the trait means and covariance parameters. Cell BIC uses 392
+measured responses. With `:bic_sites`, BIC uses all 40 measured groups.
+The blocked comparison has 294 training and 98 held responses in each fold.
+You can store the omitted cells as `missing` and omit `mask`.
+
+At the training fit, the blocked score subtracts the training Laplace log
+likelihood from the joint Laplace log likelihood using observed curvature.
+A positive held log density is valid. Lower `blocked_cv` favors better
+held predictions. If any required fold lacks a score, the selector withholds
+the winner and records the reason in that fold's `message`. Use the same
+options with `fit_gllvm` to return the selected full-data fit.
+
 ## Compare ranks for ordinal responses
 
 Compare the contribution of a phylogenetic covariance source and a

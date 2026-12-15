@@ -60,7 +60,7 @@ struct _MixedRankResponse
 end
 
 const _DispersedRankFamily = Union{NegativeBinomial,TruncatedNegBin2,NB1,Gamma,Beta,BetaBinom,StudentTFamily,_MixedRankResponse}
-const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,_DispersedRankFamily}
+const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,Exponential,_DispersedRankFamily}
 
 _rank_dispersion_count(family, p) = 0
 _rank_dispersion_count(::_DispersedRankFamily, p) = p
@@ -436,11 +436,15 @@ end
 
 function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta, log_shapes, lift;
                                     allow_roundoff_psd=false, traits=nothing)
-    all(isfinite, covariance) && all(isfinite, beta) || return nothing
     trait_shapes = exp.(log_shapes)
     shapes = traits === nothing ? repeat(trait_shapes; outer=length(y) ÷ length(trait_shapes)) :
         trait_shapes[traits]
     all(shape -> isfinite(shape) && shape > 0, shapes) || return nothing
+    return _gamma_rank_mode_value(y, design, covariance, beta, shapes, lift; allow_roundoff_psd)
+end
+
+function _gamma_rank_mode_value(y, design, covariance, beta, shapes, lift; allow_roundoff_psd=false)
+    all(isfinite, covariance) && all(isfinite, beta) || return nothing
     factor = cholesky(Symmetric(covariance); check=false)
     basis = if isposdef(factor)
         factor.L
@@ -470,6 +474,11 @@ function _dispersed_rank_mode_value(::Gamma, y, trials, design, covariance, beta
     isfinite(value) || return nothing
     return (; value, score, weight, loading, weighted_loading, curvature, shapes, mean)
 end
+
+# The normalized log-link Exponential is Gamma at shape one. Its
+# observed Hessian has the same mean derivative and no shape coordinate.
+_exponential_rank_mode_value(y, design, covariance, beta, lift; allow_roundoff_psd=false) =
+    _gamma_rank_mode_value(y, design, covariance, beta, 1.0, lift; allow_roundoff_psd)
 
 function _dispersed_rank_mode_value(family::Beta, y, trials, design, covariance, beta, log_precisions, lift;
                                     allow_roundoff_psd=false, traits=nothing)
@@ -638,6 +647,9 @@ _masked_dispersed_rank_point(::NegativeBinomial, y, trials, design, covariance, 
 _masked_dispersed_rank_point(family::Union{NB1,Gamma,Beta,BetaBinom}, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
     _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift;
                                allow_roundoff_psd=true, traits)
+
+_masked_dispersed_rank_point(::Exponential, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
+    _exponential_rank_mode_value(y, design, covariance, beta, lift; allow_roundoff_psd=true)
 
 function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
     (; score, weight, sizes, mean, families) = result
@@ -826,6 +838,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
                 _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion; traits)
             end
         end
+    elseif family isa Exponential
+        _exponential_rank_mode_value(y, design, covariance, beta, lift; allow_roundoff_psd)
     elseif observed !== nothing && ndisp > 0
         log_dispersion = view(theta, covariance_end+1:length(theta))
         _masked_dispersed_rank_point(family, y, trials, design, covariance, beta, log_dispersion, lift, observed.traits)
@@ -847,8 +861,9 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         return F === nothing ? nothing : Inf
     end
     if gradient !== nothing
-        covariance_gradient = if binomial_link !== nothing
-            sensitivities = _dispersed_rank_base_sensitivities(result, lift, result.weight_eta)
+        covariance_gradient = if binomial_link !== nothing || family isa Exponential
+            weight_eta = family isa Exponential ? -result.weight : result.weight_eta
+            sensitivities = _dispersed_rank_base_sensitivities(result, lift, weight_eta)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
             sensitivities.covariance_score
         elseif ndisp > 0
@@ -992,7 +1007,7 @@ end
 _rank_start_response(::Union{Poisson,CensoredPoisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
 _rank_start_response(::Union{TruncatedPoisson,TruncatedNegBin2}, Y, N) = log.(Y .- 0.5)
 _rank_start_response(::Union{Binomial,BetaBinom}, Y, N) = log.((Y .+ 0.5) ./ (N .- Y .+ 0.5))
-_rank_start_response(::Gamma, Y, N) = log.(Float64.(Y))
+_rank_start_response(::Union{Gamma,Exponential}, Y, N) = log.(Float64.(Y))
 _rank_start_response(::StudentTFamily, Y, N) = Float64.(Y)
 function _rank_start_response(::Beta, Y, N)
     response = Float64.(Y)
@@ -1049,6 +1064,7 @@ _masked_canonical_label(::NegativeBinomial) = "masked NB2"
 _masked_canonical_label(::TruncatedNegBin2) = "masked zero-truncated NB2"
 _masked_canonical_label(::NB1) = "masked NB1"
 _masked_canonical_label(::Gamma) = "masked Gamma"
+_masked_canonical_label(::Exponential) = "masked Exponential"
 _masked_canonical_label(::Beta) = "masked Beta"
 _masked_canonical_label(::BetaBinom) = "masked beta-binomial"
 _masked_canonical_label(::StudentTFamily) = "masked Student-t"
@@ -1061,7 +1077,7 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing;
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     binomial = family isa Union{Binomial,BetaBinom}
     betabinomial = family isa BetaBinom
-    continuous = family isa Union{Gamma,Beta,StudentTFamily}
+    continuous = family isa Union{Gamma,Exponential,Beta,StudentTFamily}
     truncated = family isa Union{TruncatedPoisson,TruncatedNegBin2}
     censored = family isa CensoredPoisson
     binomial || censored || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
@@ -1213,6 +1229,13 @@ function _laplace_rank_trials(family::Gamma, Y, N)
     shape = _rank_initial_dispersion(family)
     isfinite(shape) && shape > 0 ||
         throw(ArgumentError("Gamma rank fitting requires a positive finite initial shape"))
+    return ones(length(Y))
+end
+
+function _laplace_rank_trials(::Exponential, Y, N)
+    N === nothing || throw(ArgumentError("Exponential rank fitting does not use trial counts"))
+    all(y -> 0 < Float64(y) < Inf, Y) ||
+        throw(ArgumentError("Exponential rank fitting requires positive finite responses representable as Float64"))
     return ones(length(Y))
 end
 
@@ -1418,8 +1441,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         nothing
     else
         family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
-                         Gamma,Beta,BetaBinom,StudentTFamily,_MixedRankResponse} ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, Student-t, or mixed Gaussian and Poisson"))
+                         Gamma,Exponential,Beta,BetaBinom,StudentTFamily,_MixedRankResponse} ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Exponential, Beta, beta-binomial, Student-t, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
@@ -1463,7 +1486,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         end
     end
     kernels = projected
-    projected, lift = ndisp > 0 || binomial_link !== nothing ?
+    projected, lift = ndisp > 0 || family isa Exponential || binomial_link !== nothing ?
         _rank_source_span(sources, projected, p) : (projected, nothing)
     kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
         _rank_kernel_factors(sources, lift, p) : nothing
@@ -1604,7 +1627,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        use_wolfe = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,TruncatedNegBin2,CensoredPoisson,_MixedRankResponse} ||
+        use_wolfe = family isa Union{Gamma,Exponential,Beta,BetaBinom,NB1,TruncatedPoisson,TruncatedNegBin2,CensoredPoisson,_MixedRankResponse} ||
             binomial_link !== nothing
         linesearch = use_wolfe ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer

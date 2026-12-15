@@ -430,6 +430,12 @@ on the measured cells. Positive held log densities are valid. A failed
 required fold withholds the winner. The shape diagnostic also applies
 to the full-data refit. If needed, the default optimizer retries with
 backtracking or a derivative-based line search from a training-only start.
+Exponential log rank selection accepts the same measured-response format.
+Use `Exponential()` to fit a log mean with Gamma shape fixed at one. The shape
+adds no parameter to AIC or BIC. For `:blocked_cv`, supply `site_groups` and
+keep each group's measurements in one fold. Each fold uses observed curvature
+and evaluates the joint and training likelihoods at the training estimates.
+A failed required fold withholds the winner.
 Beta logit rank selection accepts a Boolean `mask` or `missing` entries in
 `Y`. Measured responses must be within the existing endpoint bounds.
 Information criteria count measured cells or observed groups. For
@@ -673,8 +679,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     binomial = family isa Binomial
     zero_inflated = family isa _ZIRankFamily
     zib = family isa ZiBinomial
-    !(ordinal || binomial || zero_inflated) && link !== nothing &&
-        throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated rank selection"))
+    exponential = family isa Exponential
+    !(ordinal || binomial || zero_inflated || exponential) && link !== nothing &&
+        throw(ArgumentError("link is available for structured ordinal, binomial, zero-inflated or Exponential rank selection"))
+    exponential && !(link isa Union{Nothing,LogLink}) &&
+        throw(ArgumentError("structured Exponential rank selection supports LogLink"))
     zero_inflated && link !== nothing && _zi_check_link(family, link)
     zero_inflated && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured $(_zip_rank_description(family)) blocked CV requires site_groups for the measurement columns"))
@@ -714,7 +723,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     gamma = family isa Gamma
     beta = family isa Beta
     student = family isa StudentTFamily
-    dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || student || mixed
+    dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || exponential || beta || betabinomial || student || mixed
     if criterion === :blocked_cv && (dispersed_cv || binomial || grouped_poisson) && site_groups === nothing
         label = binomial ? "binomial" : grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
@@ -748,7 +757,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             ranks, criterion, folds, site_groups, sites, tie_atol, g_tol, iterations, optimizer)
     end
     if masked && !zero_inflated
-        if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || student || mixed || binomial
+        if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || exponential || beta || betabinomial || student || mixed || binomial
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
                 optimizer, binomial_link)
@@ -834,7 +843,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     end
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&
-            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Beta, binomial, beta-binomial, Student-t or mixed Gaussian and Poisson responses"))
+            throw(ArgumentError("structured blocked CV requires Gaussian, Lognormal, Poisson, zero-truncated or right-censored Poisson, NB2, zero-truncated NB2, NB1, Gamma, Exponential, Beta, binomial, beta-binomial, Student-t or mixed Gaussian and Poisson responses"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
@@ -858,7 +867,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         bernoulli = binomial && all(isone, N)
         nb2_predictive = nb2 && criterion === :blocked_cv
         beta_predictive = (beta || betabinomial) && criterion === :blocked_cv
-        roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson} || bernoulli
+        roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson,Exponential} || bernoulli
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer, nb2_predictive,
                                       allow_roundoff_psd=roundoff_psd, beta_predictive, binomial_link)
@@ -914,8 +923,13 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                 end
                 check_refit(fit, candidate) = truncated_nb2 ?
                     _truncnb2_rank_diagnostic(fit, Y, candidate, X) : _structured_dispersed_cv_diagnostic(family, fit, p, Y)
+                function exponential_counts(training)
+                    groups_train = length(unique(site_groups[training]))
+                    return (; n_train=p*length(training), n_held=p*(n-length(training)),
+                            groups_train, groups_held=sites-groups_train)
+                end
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
-                                                groups=site_groups, check_refit)
+                    groups=site_groups, check_refit, fold_counts=exponential ? exponential_counts : Returns((;)))
             end
             fit_poisson_training(data, candidate, train_design) =
                 _fit_structured_poisson_cv(data, candidate, train_design, family, g_tol, iterations, optimizer)
@@ -951,7 +965,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored, truncated or zero-inflated Poisson, binomial, NB2, truncated or zero-inflated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored, truncated or zero-inflated Poisson, binomial, NB2, truncated or zero-inflated NB2, NB1, Gamma, Exponential, Beta, beta-binomial, Student-t or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
@@ -1338,7 +1352,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         train_point.value, joint_point.value
     elseif family isa TruncatedNegBin2
         _masked_truncnb2_cv_likelihoods(observed, D, sources, fit, training_rows, p)
-    elseif family isa Union{NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse}
+    elseif family isa Union{NB1,NegativeBinomial,Gamma,Exponential,Beta,BetaBinom,_MixedRankResponse}
         projected = [s.projection * s.covariance * s.projection' for s in sources]
         _masked_dispersed_cv_likelihoods(family, observed, D, projected, sources, fit, training_rows, p)
     else
@@ -1353,7 +1367,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         error("$label training fit and joint predictive model have different likelihoods")
     isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
-    if family isa Union{Gamma,Beta,StudentTFamily,_MixedRankResponse}
+    if family isa Union{Gamma,Exponential,Beta,StudentTFamily,_MixedRankResponse}
         isfinite(score) || error("$label held log density must be finite")
     else
         isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
@@ -1385,6 +1399,8 @@ function _masked_dispersed_cv_likelihoods(family, observed, design, projected, s
     end
     dispersion = if family isa Gamma
         fit.shapes
+    elseif family isa Exponential
+        Float64[]
     elseif family isa Union{Beta,BetaBinom}
         fit.precisions
     elseif family isa _MixedRankResponse
@@ -1521,7 +1537,8 @@ function _fit_structured_dispersed_cv(data, candidate, design, family, g_tol, it
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
     return _fit_laplace_rank_sources(data; sources=candidate, X=design, family, N, g_tol, iterations,
                                      optimizer, warm_optimizer=warm, nb2_predictive=family isa NegativeBinomial,
-                                     beta_predictive=family isa Union{Beta,BetaBinom})
+                                     beta_predictive=family isa Union{Beta,BetaBinom},
+                                     allow_roundoff_psd=family isa Exponential)
 end
 
 function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothing)
@@ -1538,6 +1555,8 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothi
     elseif family isa Gamma
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.shapes), lift;
                                           allow_roundoff_psd=true)
+    elseif family isa Exponential
+        return _exponential_rank_mode_value(y, design, covariance, fit.beta, lift; allow_roundoff_psd=true)
     elseif family isa Union{Beta,BetaBinom}
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.precisions), lift;
                                           allow_roundoff_psd=true)
@@ -1549,6 +1568,7 @@ _structured_dispersed_cv_label(::NegativeBinomial) = "NB2"
 _structured_dispersed_cv_label(::TruncatedNegBin2) = "zero-truncated NB2"
 _structured_dispersed_cv_label(::NB1) = "NB1"
 _structured_dispersed_cv_label(::Gamma) = "Gamma"
+_structured_dispersed_cv_label(::Exponential) = "Exponential"
 _structured_dispersed_cv_label(::Beta) = "Beta"
 _structured_dispersed_cv_label(::BetaBinom) = "Beta-binomial"
 _structured_dispersed_cv_label(::StudentTFamily) = "Student-t"
@@ -1558,6 +1578,7 @@ _structured_dispersed_cv_diagnostic(::NegativeBinomial, fit, p) = _nb2_cv_diagno
 _structured_dispersed_cv_diagnostic(::TruncatedNegBin2, fit, p) = _truncnb2_size_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::NB1, fit, p) = _nb1_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::Gamma, fit, p) = _gamma_rank_diagnostic(fit, p)
+_structured_dispersed_cv_diagnostic(::Exponential, fit, p) = nothing
 _structured_dispersed_cv_diagnostic(::Beta, fit, p) = _beta_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(::BetaBinom, fit, p) = _betabinomial_rank_diagnostic(fit, p)
 _structured_dispersed_cv_diagnostic(family, fit, p, Y) = _structured_dispersed_cv_diagnostic(family, fit, p)
@@ -1630,7 +1651,9 @@ function _structured_dispersed_cv_score(Y, design, training, sources, fit_candid
         error("$label training fit and joint predictive model have different likelihoods")
     full = _structured_dispersed_cv_point(Y, design, sources, fit, family; N)
     full === nothing && error("joint $label Laplace likelihood failed at the training parameters")
-    return full.value - training_point.value
+    score = full.value - training_point.value
+    family isa Exponential && !isfinite(score) && error("Exponential held log density must be finite")
+    return score
 end
 
 function _structured_cv_score(Y, design, training, sources, fit_candidate; lognormal=false)
