@@ -22,6 +22,17 @@ Base.summary(::GLLVModels.JointPhyloGroupedGaussianFit, ::AbstractMatrix)
 GLLVModels.ldiv!(::AbstractVector, ::GLLVModels.LowRankPlusDiagChol, ::AbstractVector)
 ```
 
+## Experimental interfaces
+
+These interfaces are experimental and may change without notice.
+
+```@docs
+GLLVModels.GllvmTMBMesh
+GLLVModels.make_mesh
+GLLVModels.get_crs
+GLLVModels.add_utm_columns
+```
+
 ## Internal implementation notes
 
 ```@docs
