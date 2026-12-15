@@ -337,6 +337,12 @@ entries in `Y`. BIC counts observed cells, or observed groups for
 `:bic_sites`. Masked comparisons return the observed cells as
 `observation_mask`. If the sampled source trait diagonals can span the
 residual identity, supply `sigma_eps_fixed` to separate the variances.
+Canonical Poisson rank selection also accepts a Boolean observation `mask`
+or `missing` entries. Information criteria count observed cells, or observed
+groups for `:bic_sites`. With `:blocked_cv`, each training fold needs a
+positive observed count in every trait and at least two observed groups.
+Each held fold needs observed counts. The fold scores use only the observed
+cells and retain their training and held counts if a fold fails.
 For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
 supply one fold label per measurement column to compare joint conditional
 log scores on held-out units. Keep all measurements of a unit in the same
@@ -622,7 +628,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("supply one site group label per measurement column, excluding missing and NaN"))
         sites = length(unique(site_groups[observed_units]))
         sites >= 2 || throw(ArgumentError("supply at least two distinct site groups"))
-        criterion === :blocked_cv && poisson && sites != n &&
+        criterion === :blocked_cv && poisson && !masked && sites != n &&
             throw(ArgumentError("Poisson blocked CV requires one measurement column per unit"))
     end
     all(source -> size(source.projection, 1) == n, sources) ||
@@ -658,6 +664,10 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
+        if poisson
+            return _select_masked_poisson_ranks(Y, resolved_mask, sources; ranks, criterion, site_groups,
+                sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+        end
         zero_inflated &&
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
         binomial_link === nothing ||
@@ -917,7 +927,7 @@ function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
 end
 
 function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
-                                  groups=nothing, check_refit=Returns(nothing))
+                                  groups=nothing, check_refit=Returns(nothing), fold_counts=Returns((;)))
     folds isa AbstractVector && length(folds) == n && all(_valid_structured_group_label, folds) ||
         throw(ArgumentError("supply one fold label per measurement unit, excluding missing and NaN"))
     if groups !== nothing
@@ -937,13 +947,14 @@ function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, 
         candidate_sources = _structured_candidate_sources(sources, configuration)
         scores = map(eachindex(labels)) do j
             fold = labels[j]
+            counts = fold_counts(training[j])
             try
                 value = evaluate(candidate_sources, training[j])
                 isfinite(value) || error("prediction score is not finite")
-                return (; fold, log_score=value, message=nothing)
+                return (; fold, log_score=value, message=nothing, counts...)
             catch err
                 err isa InterruptException && rethrow()
-                return (; fold, log_score=missing, message=sprint(showerror, err))
+                return (; fold, log_score=missing, message=sprint(showerror, err), counts...)
             end
         end
         loss = -sum(row -> row.log_score, scores)
@@ -993,6 +1004,90 @@ function _structured_cv_covariance(sources, covariances, nobs; residual_variance
         covariance .+= kron(projected, trait_covariance)
     end
     return covariance
+end
+
+function _masked_poisson_rank_diagnostic(fit)
+    last_attempt = last(fit.optimizer_diagnostics)
+    last_attempt.start_kind === :variance_boundary && return last_attempt.message
+    fit.converged || return "masked Poisson optimization did not converge: gradient $(fit.gradient_norm)"
+    return nothing
+end
+
+function _masked_poisson_cv_point(Y, mask, observed, design, training, sources, fit_candidate)
+    p, n = size(Y)
+    training_rows = findall(in(BitSet(training)), observed.units)
+    length(training_rows) < length(observed.cells) ||
+        error("masked Poisson fold has no observed held responses")
+    columns = vec(reshape(1:length(Y), p, n)[:, training])
+    training_sources = _structured_training_sources(sources, training)
+    fit = fit_candidate(Y[:, training], mask[:, training], training_sources, design[columns, :])
+    diagnostic = _masked_poisson_rank_diagnostic(fit)
+    diagnostic === nothing || error("masked Poisson training fold: $diagnostic")
+    nobs(fit) == length(training_rows) ||
+        error("masked Poisson training fit returned the wrong observation count")
+    dof(fit) == size(design, 2) + sum(s -> _source_nparams(s, p), sources) ||
+        error("masked Poisson training fit returned the wrong parameter count")
+
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    covariance = _masked_poisson_rank_covariance(projected, fit.trait_covariances, observed)
+    D = design[observed.cells, :]
+    trials = ones(length(observed.y))
+    train = _laplace_rank_point(observed.y[training_rows], trials[training_rows], D[training_rows, :],
+                               covariance[training_rows, training_rows], fit.beta; allow_roundoff_psd=true)
+    isfinite(train) && isapprox(train, loglikelihood(fit); atol=1e-7, rtol=0) ||
+        error("masked Poisson training fit and joint predictive model have different likelihoods")
+    joint = _laplace_rank_point(observed.y, trials, D, covariance, fit.beta; allow_roundoff_psd=true)
+    isfinite(joint) || error("joint masked Poisson Laplace likelihood failed at the training parameters")
+    score = joint - train
+    isfinite(score) && score <= 0 || error("masked Poisson held log probability must be finite and nonpositive")
+    return (; fit, training_loglik=train, joint_loglik=joint, held_score=score)
+end
+
+function _select_masked_poisson_ranks(Y, mask, sources; ranks, criterion, site_groups, sites, tie_atol,
+                                      folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+    criterion === :blocked_cv || folds === nothing ||
+        throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+    N === nothing || throw(ArgumentError("Poisson rank fitting does not use trial counts"))
+    coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
+    sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
+    sites >= 2 || throw(ArgumentError("structured Poisson requires at least two observed sites"))
+    g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
+        throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
+    observed = _masked_poisson_rank_data(Y, mask)
+    p, n = size(Y)
+    design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+    warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
+    fit_observed(data, obs_mask, candidate, mean_design) =
+        _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask,
+            g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true)
+    refit(candidate) = fit_observed(Y, mask, candidate, design)
+    result = if criterion === :blocked_cv
+        groups = site_groups === nothing ? (1:n) : site_groups
+        function counts(training)
+            train = in.(observed.units, Ref(BitSet(training)))
+            return (; n_train=count(train), n_held=count(!, train),
+                groups_train=length(unique(groups[observed.units[train]])),
+                groups_held=length(unique(groups[observed.units[.!train]])))
+        end
+        function evaluate(candidate, training)
+            counts(training).groups_train >= 2 ||
+                error("masked Poisson training fold requires at least two observed groups")
+            return _masked_poisson_cv_point(Y, mask, observed, design, training, candidate, fit_observed).held_score
+        end
+        function refit_cv(candidate)
+            fit = refit(candidate)
+            diagnostic = _masked_poisson_rank_diagnostic(fit)
+            diagnostic === nothing || error("masked Poisson full-data refit: $diagnostic")
+            return fit
+        end
+        _structured_blocked_grid(evaluate, refit_cv, sources, ranks, folds, p, n, tie_atol;
+                                  groups=site_groups, fold_counts=counts)
+    else
+        _select_structured_ranks(refit, sources, ranks;
+                                  ntraits=p, cells=length(observed.cells), sites, criterion, tie_atol,
+                                  check_fit=(fit, _) -> _masked_poisson_rank_diagnostic(fit))
+    end
+    return merge(result, (; observation_mask=copy(mask)))
 end
 
 function _structured_poisson_cv_score(Y, design, training, sources, fit_candidate; family=Poisson())

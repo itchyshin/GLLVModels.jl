@@ -772,7 +772,7 @@ end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
                            family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false,
-                           beta_predictive=false, kernel_factors=nothing, binomial_link=nothing)
+                           beta_predictive=false, kernel_factors=nothing, binomial_link=nothing, observed=nothing)
     q = size(design, 2)
     ndisp = _rank_dispersion_count(family, p)
     covariance_end = length(theta) - ndisp
@@ -780,7 +780,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
     covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
-        sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
+        observed === nothing ? sum(kron(K, B) for (K, B) in zip(projected, trait_covariances)) :
+            _masked_poisson_rank_covariance(projected, trait_covariances, observed)
     end
     beta = view(theta, 1:q)
     result = if source_factorized
@@ -845,19 +846,85 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
             (a*a' - G - adjoint*a' - a*adjoint') / 2
         end
         _laplace_rank_covariance_gradient!(view(gradient, q+1:covariance_end), coordinates,
-                                            covariance_gradient, projected, sources, p)
+                                            covariance_gradient, projected, sources, p; observed)
     end
     return F === nothing ? nothing : -result.value
 end
 
-function _laplace_rank_covariance_gradient!(gradient, coordinates, covariance_gradient, projected, sources, p)
+function _masked_poisson_rank_covariance(projected, trait_covariances, observed)
+    (; units, traits) = observed
+    return sum(K[units, units] .* B[traits, traits] for (K, B) in zip(projected, trait_covariances))
+end
+
+function _check_masked_poisson_source_diagonals(projected, sources, observed, p)
+    function patterns(trait)
+        units = observed.units[observed.traits .== trait]
+        return hcat((vec(K[units, units]) for K in projected)...)
+    end
+    if all(s -> !s.common, sources)
+        for trait in 1:p
+            rank(patterns(trait)) == length(sources) ||
+                throw(ArgumentError("masked Poisson source diagonals are confounded on observed units for trait row $trait"))
+        end
+        return nothing
+    end
+    # A tied diagonal has one coefficient across traits. Compress each
+    # trait's kernel design by QR before checking their joint column rank.
+    offsets = cumsum(vcat(0, [s.common ? 1 : p for s in sources]))
+    blocks = map(1:p) do trait
+        R = qr(patterns(trait)).R
+        block = zeros(size(R, 1), offsets[end])
+        for (j, source) in enumerate(sources)
+            block[:, offsets[j] + (source.common ? 1 : trait)] .= view(R, :, j)
+        end
+        return block
+    end
+    rank(vcat(blocks...)) == offsets[end] ||
+        throw(ArgumentError("masked Poisson source diagonals are confounded on the observed cells"))
+    return nothing
+end
+
+# On the log-SD scale a nearly zero variance can have a tiny gradient even
+# when increasing that variance improves the fitted likelihood. Probe each
+# diagonal at a small SD while holding all other coordinates fixed.
+function _masked_poisson_boundary_start(objective, theta, value, sources, p, q)
+    best = nothing
+    offset = q
+    release_sd = log(0.05)
+    for source in sources
+        offset += _source_nparams(source, p)
+        width = source.common ? 1 : p
+        for j in offset-width+1:offset
+            theta[j] < release_sd || continue
+            trial = copy(theta)
+            trial[j] = release_sd
+            score = objective(trial)
+            if score < value - 1e-8
+                best, value = trial, score
+            end
+        end
+    end
+    return best
+end
+
+function _laplace_rank_covariance_gradient!(gradient, coordinates, covariance_gradient, projected, sources, p;
+                                            observed=nothing)
     n = size(first(projected), 1)
     weights = map(projected) do K
         weight = zeros(p, p)
-        for j in 1:n, i in 1:n
-            rows = (i-1)*p+1:i*p
-            cols = (j-1)*p+1:j*p
-            @views weight .+= K[i,j] .* covariance_gradient[rows, cols]
+        if observed === nothing
+            for j in 1:n, i in 1:n
+                rows = (i-1)*p+1:i*p
+                cols = (j-1)*p+1:j*p
+                @views weight .+= K[i,j] .* covariance_gradient[rows, cols]
+            end
+        else
+            # Contract the observed-cell covariance score in its original
+            # unit/trait positions. Omitted rows and columns contribute zero.
+            (; units, traits) = observed
+            for j in eachindex(units), i in eachindex(units)
+                weight[traits[i], traits[j]] += K[units[i], units[j]] * covariance_gradient[i,j]
+            end
         end
         weight
     end
@@ -877,10 +944,16 @@ function _rank_start_response(::Beta, Y, N)
     return log.(response) .- log1p.(-response)
 end
 
-function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, binomial_link=nothing)
+function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, binomial_link=nothing,
+                             observed=nothing)
     p, _ = size(Y)
-    response = binomial_link === nothing ? _rank_start_response(family, Y, N) :
+    response = if observed !== nothing
+        _rank_start_response(family, observed.y, nothing)
+    elseif binomial_link === nothing
+        _rank_start_response(family, Y, N)
+    else
         _binomial_rank_start_eta.(Y, N, Ref(binomial_link))
+    end
     coordinates = collect(design \ vec(response))
     for source in sources
         if source.mode === :latent
@@ -908,6 +981,25 @@ function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N; requi
         all(any(Y .> 0; dims=2)) || throw(ArgumentError("every trait must have positive total count"))
     end
     return ones(length(Y))
+end
+
+function _masked_poisson_rank_data(Y, mask; label="structured Poisson")
+    p, n = size(Y)
+    size(mask) == size(Y) || throw(DimensionMismatch("Poisson mask must match Y"))
+    _check_response_support(:count, Y, mask; caller=label)
+    cells = findall(vec(mask))
+    traits = mod1.(cells, p)
+    units = cld.(cells, p)
+    values = vec(Y)[cells]
+    all(y -> y <= min(maxintfloat(Float64), typemax(Int)), values) ||
+        throw(ArgumentError("$label requires counts exactly representable as Float64"))
+    for trait in 1:p
+        any(==(trait), traits) ||
+            throw(ArgumentError("$label requires observations for every trait; trait row $trait has none"))
+        any(>(0), values[traits .== trait]) ||
+            throw(ArgumentError("$label requires a positive observed count in every trait; trait row $trait has none"))
+    end
+    return (; cells, traits, units, y=Float64.(values))
 end
 
 function _laplace_rank_trials(::CensoredPoisson, Y, N; check_trait_support=true)
@@ -1140,17 +1232,28 @@ function _prefer_student_rank_retry(retry, best)
     return isfinite(retry.value) && (!isfinite(best.value) || retry.value < best.value)
 end
 
-function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
+function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
                                     warm_optimizer=nothing, allow_roundoff_psd=false, nb2_predictive=false,
                                     beta_predictive=false,
-                                    binomial_link::Union{Nothing,_NoncanonicalBinomialRankLink}=nothing)
+                                    binomial_link::Union{Nothing,_NoncanonicalBinomialRankLink}=nothing,
+                                    mask::Union{Nothing,AbstractMatrix{Bool}}=nothing)
     binomial_link === nothing || family isa Binomial ||
         throw(ArgumentError("a noncanonical binomial link requires a binomial response"))
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
-    trials = _laplace_rank_trials(family, Y, N)
+    observed = if mask === nothing
+        nothing
+    else
+        family isa Poisson && N === nothing ||
+            throw(ArgumentError("an observation mask on this path requires Poisson without trial counts"))
+        data = _masked_poisson_rank_data(Y, mask)
+        length(unique(data.units)) >= 2 ||
+            throw(ArgumentError("structured Poisson requires at least two observed measurement columns"))
+        data
+    end
+    trials = observed === nothing ? _laplace_rank_trials(family, Y, N) : ones(length(observed.y))
     ndisp = _rank_dispersion_count(family, p)
     estimated_df = family isa StudentTFamily && family.ν === nothing
     df_boundary(theta) = estimated_df ?
@@ -1167,22 +1270,30 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
+    if observed !== nothing
+        design = design[observed.cells, :]
+        rank(design) == size(design, 2) ||
+            throw(ArgumentError("structured Poisson mean design is rank-deficient on the observed cells"))
+    end
     q = size(design, 2)
     projected = [s.projection * s.covariance * s.projection' for s in sources]
-    patterns = hcat(vec.(projected)...)
-    rank(patterns) == length(sources) ||
-        throw(ArgumentError("projected covariance sources must be linearly independent"))
+    if observed === nothing
+        rank(hcat(vec.(projected)...)) == length(sources) ||
+            throw(ArgumentError("projected covariance sources must be linearly independent"))
+    else
+        _check_masked_poisson_source_diagonals(projected, sources, observed, p)
+    end
     family isa _MixedRankResponse && _validate_mixed_rank_residual(projected, sources, n)
     kernels = projected
     projected, lift = ndisp > 0 || binomial_link !== nothing ?
         _rank_source_span(sources, projected, p) : (projected, nothing)
     kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
         _rank_kernel_factors(sources, lift, p) : nothing
-    y = vec(Float64.(Y))
+    y = observed === nothing ? vec(Float64.(Y)) : observed.y
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
                                        family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive,
-                                       kernel_factors, binomial_link)
-    initial = _laplace_rank_start(Y, design, sources; family, N, binomial_link)
+                                       kernel_factors, binomial_link, observed)
+    initial = _laplace_rank_start(Y, design, sources; family, N, binomial_link, observed)
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
     method = _optimizer_method(optimizer, default_method; route="structured Laplace rank")
@@ -1325,6 +1436,35 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         end
         if !best.ok && family isa _MixedRankResponse
             consider_retry(warm, best.theta, :final_warm)
+        end
+    end
+    if observed !== nothing && best.ok
+        objective(theta) = fg!(true, nothing, theta)
+        probe(attempt) = _masked_poisson_boundary_start(objective, attempt.theta, attempt.value, sources, p, q)
+        release = probe(best)
+        if optimizer === nothing && iterations > 0
+            for _ in 1:2
+                release === nothing && break
+                prior = best
+                retry = consider_retry(method, release, :variance_release)
+                if retry !== nothing && !retry.ok && retry.gradient <= 1e-4
+                    warm = warm_optimizer === nothing ?
+                        Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang()) : warm_optimizer
+                    consider_retry(warm, retry.theta, :variance_release_warm)
+                end
+                if !best.ok || best.value >= prior.value - 1e-8
+                    best = prior
+                    break
+                end
+                release = probe(best)
+            end
+        end
+        if release !== nothing
+            push!(diagnostics, (; start_kind=:variance_boundary, optimizer=missing,
+                termination="ImprovingVarianceProbe", iterations=missing, loglik=-objective(release),
+                gradient=missing, accepted=false,
+                message="increasing a near-zero masked Poisson source variance improved the likelihood"))
+            best = (; best..., ok=false)
         end
     end
     covariance_end = length(best.theta) - ndisp
