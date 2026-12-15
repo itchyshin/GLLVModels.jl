@@ -229,6 +229,10 @@ observations and differs from it otherwise. Pass `center=false` if `y` is
 already centred (μ is then held at 0). Optimises `[θ_rr_B; logσ²_B; θ_rr_W; logσ²_W]` on the per-individual
 rotation-trick marginal (direct ForwardDiff; guarded BackTracking line search).
 
+If no individual is observed more than once, Σ_B and Σ_W are not separately
+identified (only their sum is): the fit keeps its numbers, returns
+`converged = false` and warns once.
+
 Recovers `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; pass
 the result to [`repeatability`](@ref), [`communality_B`](@ref) /
 [`communality_W`](@ref), and [`correlation_B`](@ref) / [`correlation_W`](@ref).
@@ -252,6 +256,13 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
     codes, _ = _code_grouping(individual)
     L = maximum(codes)
     ind_idx = [findall(==(g), codes) for g in 1:L]
+
+    # No individual observed twice: the within-individual covariance is then not
+    # separately identified from the between-individual one (only Σ_B + Σ_W enters the
+    # likelihood), so the reported split, and the repeatability, is the starting value.
+    # Keep the numbers, report converged = false, and say what is not identified.
+    unidentified_split = all(length(ix) == 1 for ix in ind_idx)
+    unidentified_split && @warn "fit_twolevel_gaussian: every individual is observed once, so the between- and within-individual covariances (Σ_B and Σ_W) are not separately identified, only their sum is; the reported repeatability reflects the starting values, not the data. Returning converged = false."
 
     rrB = rr_theta_len(p, K_B)
     rrW = rr_theta_len(p, K_W)
@@ -286,8 +297,9 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
     Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W)
     Σ_B = Matrix{Float64}(_dense_sigma(Λ_Bf, σ²_Bf))
     Σ_W = Matrix{Float64}(_dense_sigma(Λ_Wf, σ²_Wf))
+    ll_hat, conv_hat, iters_hat = _fit_verdict(res)
     return TwoLevelFit(Λ_Bf, σ²_Bf, Λ_Wf, σ²_Wf, Σ_B, Σ_W, L,
-                       _fit_verdict(res)...)
+                       ll_hat, conv_hat && !unidentified_split, iters_hat)
 end
 
 # ---------------------------------------------------------------------------
