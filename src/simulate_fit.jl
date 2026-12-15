@@ -406,13 +406,16 @@ end
     simulate(fit::GllvmCovFit, X; N=nothing, rng=Random.default_rng()) -> p×n matrix
 
 Simulate from a fitted covariate model at the design `X` (`(p, n, q)`), with the
-fixed-effect offset: `η = β + Xγ + Λ z`. `n` is taken from `size(X, 2)`.
+fixed-effect offset: `η = β + Xγ + Λ z`. `n` is taken from `size(X, 2)`. For a
+Binomial fit, `N` defaults to the trial counts stored on the fit (one trial when
+none were stored); an explicit `N` wins. If `X` has a different number of sites
+from the stored `N` and no `N` is given, an `ArgumentError` asks for `N`.
 """
 function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
                   N::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())
     p, K = size(fit.Λ); n = size(X, 2)
     fam = _cov_family(fit.family, fit.dispersion)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     O = _build_offset(X, fit.γ)
     Y = Matrix{_sim_eltype(fit.family)}(undef, p, n)
     @inbounds for s in 1:n

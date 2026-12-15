@@ -3193,12 +3193,15 @@ end
     getLV(fit::GllvmCovFit, Y, X; rotate=true, N=nothing) -> n×K matrix
 
 Conditional latent scores for a covariate fit: the per-site offset-aware Laplace
-mode `ẑₛ` at `η = β + Xγ + Λz`.
+mode `ẑₛ` at `η = β + Xγ + Λz`. For a Binomial fit, `N` defaults to the trial
+counts stored on the fit (all ones when none were stored); an `N` is required
+when stored multi-trial counts do not match the number of sites. An explicit `N`
+wins. The same rule applies to `predict(fit, Y, X)` and `fitted`.
 """
 function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     O = _build_offset(X, fit.γ)
     Z = Matrix{Float64}(undef, K, n)
