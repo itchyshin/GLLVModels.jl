@@ -736,29 +736,67 @@ in both power modes. Inspect the message for any missing score. Use the same opt
 
 ## Compare ranks for Student-t measurements
 
-Use a complete trait-by-measurement matrix `Y` and the two `sources`
-from the Gaussian example. Give all measurements of a group the
-same fold. Here `groups` and `fold_id` each have one entry per
-column of `Y`.
+Compare phylogenetic and group-specific covariance ranks for three
+simulated continuous traits. Save the
+[response table](assets/structured-rank-student-responses.csv) and
+[phylogenetic kernel](assets/structured-rank-student-kernel.csv) in
+your working directory. Each response row is a replicate measurement
+within a group. The first and third traits each omit one measurement
+per fold.
 
 ```julia
-cv = select_lv(Y, sources; ranks=(phy=0:1, tip=0:1),
-               family=StudentTFamily(7.0), criterion=:blocked_cv,
-               folds=fold_id, site_groups=groups)
-[(a.ranks, a.status, a.blocked_cv) for a in cv.attempts]
-[(a.ranks, f.fold, f.message) for a in cv.attempts for f in a.folds
- if ismissing(f.log_score)]
-cv.best === nothing ? nothing : cv.best.ranks
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+student_table, _ = readdlm("structured-rank-student-responses.csv", ',', Float64; header=true)
+student_kernel, _ = readdlm("structured-rank-student-kernel.csv", ',', Float64; header=true)
+student_groups = Int.(student_table[:, 1])
+Y_student = permutedims(student_table[:, 2:end])
+student_folds = cld.(student_groups, 6)
+student_mask = trues(size(Y_student))
+for fold in unique(student_folds)
+    columns = findall(==(fold), student_folds)
+    student_mask[1, columns[1]] = student_mask[3, columns[2]] = false
+end
+student_sources = [
+    SourceCovariance(student_kernel + 1e-8I; groups=student_groups, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, size(student_kernel)...);
+                     groups=student_groups, name=:tip, mode=:indep),
+]
+
+student_options = (; ranks=(phy=0:1, tip=0:1), family=StudentTFamily(),
+                    mask=student_mask, site_groups=student_groups)
+student_bic = select_lv(Y_student, student_sources; student_options..., criterion=:bic)
+student_cv = select_lv(Y_student, student_sources; student_options...,
+                       criterion=:blocked_cv, folds=student_folds)
+[(; a.ranks, a.status, a.nobs, a.npar, a.bic) for a in student_bic.attempts]
+[(; a.ranks, a.status, a.blocked_cv) for a in student_cv.attempts]
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for a in student_cv.attempts for f in a.folds]
+[result.best === nothing ? nothing : result.best.ranks for result in (student_bic, student_cv)]
 ```
 
-Use `StudentTFamily()` to estimate degrees of freedom for each trait.
-Either way, each fold estimates scales from its training groups.
-The score approximates the joint log density of the held measurements
-using separate signed-curvature Laplace calculations for the training
-and full datasets. A probe that finds a higher conditional log joint
-invalidates the fold. Other modes can go undetected. Inspect failed
-folds before using the selected ranks.
-Intervals from the selected fit are conditional on those ranks.
+Each BIC fit uses 568 measured responses. Each fold has 426 training
+and 142 held responses from 18 and six whole groups, respectively.
+Here `StudentTFamily()` estimates degrees of freedom for each trait.
+Use `StudentTFamily(7.0)` in the same calls to fix them at seven.
+Both modes estimate separate trait scales. You can also
+store unmeasured entries as `missing` and omit the `mask` argument.
+
+The held score approximates a log density by subtracting the training
+Laplace log likelihood from the joint Laplace log likelihood at the
+same training-only estimates. A probe that finds a higher conditional
+log joint invalidates the fold. Other modes can go undetected. The
+selector withholds the CV winner when a required fold score is
+unavailable. Read the fold's `message` for the failure. Compare
+`blocked_cv` across complete candidates to see how close their
+scores are. Smaller values favor better held predictions. Here
+`(phy=0, tip=0)` has the smallest BIC and blocked CV score. Its
+BIC is about 15 lower than the next candidate's, and its blocked CV
+score is about 0.72 lower than the next candidate's.
+
+For the selected full-data fit, pass the same options to
+`fit_gllvm(Y_student, student_sources; ...)`. Intervals from that fit
+are conditional on the selected ranks.
 
 ## Compare ranks for ordinal responses
 

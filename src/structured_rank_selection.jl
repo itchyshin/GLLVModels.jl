@@ -496,11 +496,13 @@ means and fixed finite `ν > 1`. `StudentTFamily()` estimates a separate `ν`
 for each trait on the `log(ν - 1)` scale and leaves an estimated `ν >= 1000`
 ineligible under the Gaussian-limit diagnostic. Both modes estimate separate
 scales and expose the fitted `scales` and `dfs`. Student-t information
-criteria and `:blocked_cv` use the signed observed conditional curvature.
-Student-t blocked CV requires complete responses and whole-group folds
-specified with `site_groups`. Each fold scores the combined minus training
-Laplace log likelihood at the training-only estimates. A constant training
-trait or fewer than two training groups makes the fold ineligible.
+criteria and `:blocked_cv` use measured cells and signed observed conditional
+curvature. Mark unmeasured cells with `missing` or a Boolean `mask`. Cell BIC
+counts measured responses, and site BIC counts groups with measurements.
+Student-t blocked CV requires whole-group folds specified with `site_groups`.
+Each fold scores the measured joint minus measured training Laplace log
+likelihood at the training-only estimates. A missing or constant training
+trait or fewer than two measured training groups makes the fold ineligible.
 A residual probe that finds a higher conditional log joint also invalidates
 the fold. The probes check selected directions, and the score remains a
 local Laplace approximation.
@@ -746,14 +748,10 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             ranks, criterion, folds, site_groups, sites, tie_atol, g_tol, iterations, optimizer)
     end
     if masked && !zero_inflated
-        if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed || binomial
+        if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || student || mixed || binomial
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
                 optimizer, binomial_link)
-        end
-        if student && criterion === :blocked_cv
-            label = _structured_dispersed_cv_label(family)
-            throw(ArgumentError("$label blocked CV requires complete responses"))
         end
         (family isa Normal || lognormal) ||
             throw(ArgumentError("structured observation masks are unavailable for this response family"))
@@ -1286,6 +1284,9 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
         return _truncnb2_precision_diagnostic(point)
     elseif family isa NB1
         return _nb1_rank_diagnostic(fit, size(Y, 1))
+    elseif family isa StudentTFamily
+        spread = [std(view(observed.y, observed.traits .== i)) for i in axes(Y, 1)]
+        return _student_rank_diagnostic(fit, spread, family)
     elseif family isa Union{Gamma,Beta,BetaBinom,_MixedRankResponse}
         return _structured_dispersed_cv_diagnostic(family, fit, size(Y, 1))
     end
@@ -1304,8 +1305,15 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
     Y_train, mask_train = Y[:, training], mask[:, training]
     N_train = N === nothing ? nothing : N[:, training]
     D_train = design[columns, :]
-    fit = fit_candidate(Y_train, N_train, mask_train, training_sources, D_train)
     obs_train = _masked_canonical_rank_data(family, Y_train, mask_train, N_train)
+    if family isa StudentTFamily
+        constant = findall(1:p) do trait
+            values = view(obs_train.y, obs_train.traits .== trait)
+            all(==(first(values)), values)
+        end
+        isempty(constant) || error("$label training fold has constant response trait rows " * join(constant, ", "))
+    end
+    fit = fit_candidate(Y_train, N_train, mask_train, training_sources, D_train)
     diagnostic = _masked_canonical_rank_diagnostic(fit, family, Y_train, obs_train, training_sources, D_train;
                                                    predictive=true)
     diagnostic === nothing || error("$label training fold: $diagnostic")
@@ -1323,6 +1331,11 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         train_point = _binomial_rank_cv_point(Y_train, N_train, D_train, training_sources, fit; observed=obs_train)
         joint_point = _binomial_rank_cv_point(Y, N, design, sources, fit; observed)
         (train_point === nothing ? -Inf : train_point.value, joint_point === nothing ? -Inf : joint_point.value)
+    elseif family isa StudentTFamily
+        train_point = _structured_dispersed_cv_point(Y_train, D_train, training_sources, fit, family;
+                                                     observed=obs_train)
+        joint_point = _structured_dispersed_cv_point(Y, design, sources, fit, family; observed)
+        train_point.value, joint_point.value
     elseif family isa TruncatedNegBin2
         _masked_truncnb2_cv_likelihoods(observed, D, sources, fit, training_rows, p)
     elseif family isa Union{NB1,NegativeBinomial,Gamma,Beta,BetaBinom,_MixedRankResponse}
@@ -1340,7 +1353,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         error("$label training fit and joint predictive model have different likelihoods")
     isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
-    if family isa Union{Gamma,Beta,_MixedRankResponse}
+    if family isa Union{Gamma,Beta,StudentTFamily,_MixedRankResponse}
         isfinite(score) || error("$label held log density must be finite")
     else
         isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
@@ -1567,7 +1580,8 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, ::TruncatedNegB
     return point
 end
 
-function _structured_dispersed_cv_point(Y, design, sources, fit, family::StudentTFamily; N=nothing)
+function _structured_dispersed_cv_point(Y, design, sources, fit, family::StudentTFamily;
+                                        N=nothing, observed=nothing)
     p = size(Y, 1)
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     _, lift = _rank_source_span(sources, projected, p)
@@ -1575,10 +1589,17 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family::Student
     coordinates = view(fit.parameters, length(fit.beta)+1:covariance_end)
     loading = _rank_source_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
     loading === nothing && error("Student-t covariance factor could not be verified")
-    y = vec(Float64.(Y))
+    y, trials, traits = if observed === nothing
+        y = vec(Float64.(Y))
+        (y, ones(length(y)), nothing)
+    else
+        loading = loading[observed.cells, :]
+        design = design[observed.cells, :]
+        (observed.y, observed.trials, observed.traits)
+    end
     dispersion = view(fit.parameters, covariance_end+1:length(fit.parameters))
-    point = _student_rank_loading_value(family, y, ones(length(y)), loading, y - design * fit.beta, dispersion;
-                                        check_predictive_mode=true)
+    point = _student_rank_loading_value(family, y, trials, loading, y - design * fit.beta, dispersion;
+                                        check_predictive_mode=true, traits)
     point === nothing && error("Student-t conditional mode or signed curvature could not be verified")
     return point
 end

@@ -122,7 +122,7 @@ end
     @test G._student_rank_diagnostic(large, ones(p), StudentTFamily(1200.0)) === nothing
 end
 
-@testset "Student-t blocked CV admits only complete whole-group folds" begin
+@testset "Student-t blocked CV retains unavailable whole-group folds" begin
     groups = repeat(1:4; inner=2)
     folds = repeat(1:2; inner=4)
     Y = [0.2 0.55 0.8 1.15 -0.65 -0.23 -0.32 2.8;
@@ -135,8 +135,27 @@ end
         @test_throws r"belongs to more than one fold" select_lv(Y, sources; args..., folds=split)
         missing_y = Matrix{Union{Missing,Float64}}(Y)
         missing_y[1, 1] = missing
-        @test_throws r"Student-t blocked CV requires complete responses" select_lv(missing_y, sources; args..., folds)
+        masked = select_lv(missing_y, sources; args..., folds)
+        masked_attempt = only(masked.attempts)
+        @test !masked.complete && masked.best === nothing
+        @test masked_attempt.status === :incomplete
+        @test [f.n_train for f in masked_attempt.folds] == [8, 7]
+        @test [f.n_held for f in masked_attempt.folds] == [7, 8]
+        @test all(f -> ismissing(f.log_score), masked_attempt.folds)
         @test_throws ArgumentError select_lv(Y, sources; args..., folds, N=ones(size(Y)))
+
+        no_trait = copy(missing_y)
+        no_trait[1, 1:4] .= missing
+        rejected = only(select_lv(no_trait, sources; args..., folds).attempts).folds[2]
+        @test ismissing(rejected.log_score)
+        @test occursin("requires observations for every trait", rejected.message)
+
+        constant_measured = copy(missing_y)
+        constant_measured[1, 2:4] .= 0.5
+        rejected = only(select_lv(constant_measured, sources; args..., folds).attempts).folds[2]
+        @test ismissing(rejected.log_score)
+        @test occursin("constant response", rejected.message)
+
 
         result = select_lv(Y, sources; args..., folds)
         attempt = only(result.attempts)
@@ -227,5 +246,148 @@ end
         @test isfinite(train.value)
         @test_throws r"Student-t predictive conditional mode.*higher log joint" G._structured_dispersed_cv_point(
             Y, design, [source], fit_point, family)
+        masked_y = hcat(Y, [1000.0])
+        mask = [true true true true false]
+        masked_source = SourceCovariance(Matrix{Float64}(I, 2, 2);
+            groups=[groups; 2], name=:phy, mode=:indep)
+        observed = G._masked_canonical_rank_data(family, masked_y, mask)
+        @test_throws r"Student-t predictive conditional mode.*higher log joint" G._structured_dispersed_cv_point(
+            masked_y, ones(5, 1), [masked_source], fit_point, family; observed)
+    end
+end
+
+@testset "measured Student-t likelihood gradients and starts" begin
+    G = GLLVModels
+    Y = [0.2 0.55 0.8 1.15 -0.65 -0.23 -0.32 2.8;
+         0.8 0.45 -0.46 -0.82 0.61 0.2 -0.9 -0.47;
+         0.24 -0.2 0.57 0.66 -0.75 -0.4 0.42 0.71]
+    p, n = size(Y)
+    mask = trues(p, n)
+    for cell in (CartesianIndex(1, 1), CartesianIndex(3, 2), CartesianIndex(2, 5), CartesianIndex(1, 8))
+        mask[cell] = false
+    end
+    missing_y = Matrix{Union{Missing,Float64}}(Y)
+    missing_y[.!mask] .= missing
+    contaminated = copy(Y)
+    contaminated[.!mask] .= NaN
+    design = G._trait_mean_design(p, n)
+
+    for groups in (repeat(1:4; inner=2), 1:n)
+        n_groups = length(unique(groups))
+        phy = SourceCovariance([0.7^abs(i-j) for i in 1:n_groups, j in 1:n_groups];
+                               groups, name=:phy, mode=:indep)
+        tip = SourceCovariance(Matrix{Float64}(I, n_groups, n_groups);
+                               groups, name=:tip, rank=1, unique=true)
+        sources = [phy, tip]
+        kernels = [s.projection * s.covariance * s.projection' for s in sources]
+        reduced, lift = G._rank_source_span(sources, kernels, p)
+        @test (lift === nothing) == allunique(groups)
+        factors = G._rank_kernel_factors(sources, lift, p)
+
+        for family in (StudentTFamily(7.0, 0.55), StudentTFamily(nothing, 0.55))
+            observed = G._masked_canonical_rank_data(family, contaminated, mask)
+            D = design[observed.cells, :]
+            gathered_lift = lift === nothing ? nothing : lift[observed.cells, :]
+            theta = G._laplace_rank_start(missing_y, D, sources; family, observed)
+            if family.ν === nothing
+                theta[end-2p+1:end-p] .= log.([0.55, 0.60, 0.65])
+                theta[end-p+1:end] .= log.([0.15, 4.5, 249.0])
+            else
+                theta[end-p+1:end] .= log.([0.55, 0.60, 0.65])
+            end
+            objective(x, g=nothing) = G._laplace_rank_fg!(true, g, x, observed.y, observed.trials,
+                D, reduced, sources, p; family, lift=gathered_lift, kernel_factors=factors, observed)
+            gradient = similar(theta)
+            @test isfinite(objective(theta, gradient))
+            for i in eachindex(theta)
+                step = zeros(length(theta))
+                step[i] = 2e-5
+                @test gradient[i] ≈ (objective(theta + step) - objective(theta - step)) / 4e-5 atol=4e-6 rtol=4e-6
+            end
+
+            seed(data) = G._student_rank_moment_start(data, D, sources, kernels, theta, family;
+                                                      intercept_only=true, observed)
+            @test seed(missing_y) == seed(contaminated)
+            @test seed(missing_y)[1:p] == [G.median(Y[i, mask[i, :]]) for i in 1:p]
+            @test isfinite(objective(seed(missing_y)))
+
+            options = (; family, site_groups=groups, ranks=(phy=[0], tip=[1]), criterion=:bic, iterations=0)
+            candidate(data; kw...) = only(select_lv(data, sources; options..., kw...).attempts)
+            a, b = candidate(missing_y), candidate(contaminated; mask)
+            @test a.fit.parameters == b.fit.parameters
+            @test a.loglik == b.loglik
+            @test a.nobs == b.nobs == count(mask)
+            @test a.npar == b.npar == (family.ν === nothing ? 6p : 5p)
+            @test a.bic ≈ -2a.loglik + a.npar * log(count(mask))
+            @test a.bic_sites ≈ -2a.loglik + a.npar * log(n_groups)
+            if !allunique(groups)
+                smaller_mask = copy(mask)
+                smaller_mask[:, groups .== last(groups)] .= false
+                fewer = candidate(contaminated; mask=smaller_mask)
+                @test fewer.nobs == count(smaller_mask)
+                @test fewer.bic_sites ≈ -2fewer.loglik + fewer.npar * log(n_groups - 1)
+            end
+            @test isfinite(only(a.fit.optimizer_diagnostics).curvature_ratio)
+            complete, explicit = candidate(Y), candidate(Y; mask=trues(size(Y)))
+            @test complete.fit.parameters == explicit.fit.parameters
+            @test complete.loglik == explicit.loglik
+            @test complete.nobs == explicit.nobs == length(Y)
+            @test_throws r"finite responses" candidate(replace(contaminated, Y[2, 1] => Inf); mask)
+            @test_throws r"does not use trial counts" candidate(contaminated; mask, N=ones(p, n))
+        end
+    end
+end
+
+@testset "measured Student-t held densities use only training parameters" begin
+    G = GLLVModels
+    Y = 0.03 .* [0.2 -0.7 1.3 0.8 0.25 2.7; 0.8 -0.2 0.45 0.6 -0.5 1.1]
+    p, n = size(Y)
+    training = 1:4
+    groups = repeat(1:3; inner=2)
+    design = G._trait_mean_design(p, n)
+    train_cells = vec(reshape(1:length(Y), size(Y))[:, training])
+    source = SourceCovariance([1.0 0.2 0.35; 0.2 1.0 0.35; 0.35 0.35 1.0];
+                              groups, name=:phy, mode=:indep)
+    sources = [source]
+    restricted = G._structured_training_sources(sources, training)
+    D_train = design[train_cells, :]
+    mask = trues(p, n)
+    mask[1, 1] = mask[2, 5] = false
+    for family in (StudentTFamily(7.0, 0.07), StudentTFamily(nothing, 0.07))
+        obs_train = G._masked_canonical_rank_data(family, Y[:, training], mask[:, training])
+        beta = [0.001, -0.005]
+        coordinates = log.([0.014, 0.02])
+        dispersion = family.ν === nothing ? log.([0.07, 0.06, 4.5, 8.0]) : log.([0.07, 0.06])
+        parameters = vcat(beta, coordinates, dispersion)
+        fitted_scales = exp.(dispersion[1:p])
+        dfs = family.ν === nothing ? 1 .+ exp.(dispersion[p+1:end]) : fill(family.ν, p)
+        fixed_point = (; beta, parameters)
+        train = G._structured_dispersed_cv_point(Y[:, training], D_train, restricted, fixed_point, family;
+                                                 observed=obs_train)
+        fitted = G.LaplaceRankSourcesFit(beta, [Matrix(Diagonal(exp.(2 .* coordinates)))], parameters,
+            train.value, length(obs_train.y), true, 0.0, 1, [(; start_kind=:initial)],
+            Float64[], Float64[], Float64[], Float64[], nothing, fitted_scales, dfs)
+        function fit_training(data, trials, measured, candidates, D)
+            @test data == Y[:, training]
+            @test measured == mask[:, training]
+            @test D == D_train
+            @test only(candidates).projection == only(restricted).projection
+            @test trials === nothing
+            return fitted
+        end
+        score(data) = G._masked_canonical_cv_point(family, data, nothing, mask,
+            G._masked_canonical_rank_data(family, data, mask), design, training, sources, fit_training)
+        base = score(Y)
+        @test base.held_score > 0
+        @test base.held_score ≈ base.joint_loglik - base.training_loglik atol=1e-12
+        changed = copy(Y)
+        changed[1, 6] += 0.10
+        perturbed = score(changed)
+        @test perturbed.fit.parameters == base.fit.parameters
+        @test perturbed.training_loglik == base.training_loglik
+        @test abs(perturbed.held_score - base.held_score) > 0.1
+        contaminated = copy(Y)
+        contaminated[2, 5] = Inf
+        @test score(contaminated).held_score == base.held_score
     end
 end

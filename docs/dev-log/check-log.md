@@ -22805,3 +22805,6 @@ the paired mask. The reader source check passed for 24 files.
 
 2026-12-15: G22b measured ordinal structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 255 focused assertions. The exact logit tutorial ran four BIC fits on 568 measured cells and 16 held folds on 426 training and 142 held cells per fold. The reader source check passed for 24 files.
 [After-task record](after-task/2026-12-15-masked-ordinal-rank.md).
+
+2026-12-15: G23b measured Student-t structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 333 Student-t and 245 neighboring assertions. Fixed and estimated degrees of freedom each completed four BIC fits and 16 whole-group held scores on the shared fixture. Both selectors and fitted shortcuts agreed within each mode. The archived complete-data comparison was identical in both modes.
+[After-task record](after-task/2026-12-15-masked-student-rank.md).

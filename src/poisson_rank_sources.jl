@@ -320,17 +320,17 @@ function _student_rank_check_predictive_mode(log_joint, mode, joint, residuals, 
 end
 
 function _student_rank_loading_value(family, y, trials, loading, centered, dispersion;
-                                     check_predictive_mode=false)
+                                     check_predictive_mode=false, traits=nothing)
     all(isfinite, centered) || return nothing
     estimated_df = family.ν === nothing
     p = estimated_df ? length(dispersion) ÷ 2 : length(dispersion)
-    n = length(y) ÷ p
-    scales = repeat(exp.(view(dispersion, 1:p)); outer=n)
+    traits = traits === nothing ? repeat(1:p; outer=length(y) ÷ p) : traits
+    scales = exp.(view(dispersion, 1:p))[traits]
     df_offsets = estimated_df ? exp.(view(dispersion, p+1:length(dispersion))) : nothing
     ν = if estimated_df
         trait_df = 1 .+ df_offsets
         all(df -> isfinite(df) && df > 1, trait_df) || return nothing
-        repeat(trait_df; outer=n)
+        trait_df[traits]
     else
         Float64(family.ν)
     end
@@ -378,7 +378,7 @@ function _student_rank_loading_value(family, y, trials, loading, centered, dispe
             end
             value = at.joint - logdet(curvature) / 2
             return (; value, at.score, at.weight, loading, weighted_loading, curvature, precision,
-                     at.residual, at.denominator, a, ν, df_offsets,
+                     at.residual, at.denominator, a, ν, df_offsets, traits,
                      mode_gradient=norm(at.gradient, Inf), logdet_change)
         end
 
@@ -766,7 +766,7 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
 end
 
 function _dispersed_rank_gradient(::StudentTFamily, result, y, trials, lift)
-    (; score, weight, residual, denominator, a, ν, df_offsets) = result
+    (; score, weight, residual, denominator, a, ν, df_offsets, traits) = result
     residual_fraction = residual.^2 ./ denominator
     scale_fraction = a ./ denominator
     ν_plus_one = ν .+ 1
@@ -778,15 +778,13 @@ function _dispersed_rank_gradient(::StudentTFamily, result, y, trials, lift)
     df_terms = if df_offsets !== nothing
         # Differentiate the same normalizer as the density, including its
         # stable large-df expansion. Each derivative is needed once per trait.
-        p = length(df_offsets)
-        n = length(y) ÷ p
-        normalizer_derivative = ForwardDiff.derivative.(Ref(_studentt_log_normalizer), view(ν, 1:p))
-        dν = repeat(df_offsets; outer=n)
+        normalizer_derivative = ForwardDiff.derivative.(Ref(_studentt_log_normalizer), 1 .+ df_offsets)
+        dν = df_offsets[traits]
         scale_ratio = scale_fraction ./ ν
         df_score = dν .* (residual ./ denominator .- scale_ratio .* score)
         df_weight = dν .* (weight ./ ν_plus_one .+
             ν_plus_one .* scale_ratio ./ denominator .* (3 .* residual_fraction .- scale_fraction))
-        df_density = dν .* (repeat(normalizer_derivative; outer=n) .+
+        df_density = dν .* (normalizer_derivative[traits] .+
             (ν_plus_one .* residual_fraction ./ ν .- log1p.(residual.^2 ./ a)) ./ 2)
         (; score=df_score, weight=df_weight, density=df_density)
     end
@@ -817,14 +815,16 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
             nothing
         elseif binomial_link !== nothing
             _binomial_rank_loading_value(y, trials, loading, design * beta, binomial_link)
-        elseif family isa StudentTFamily
-            _student_rank_loading_value(family, y, trials, loading, y - design * beta, dispersion)
         else
             traits = observed === nothing ? nothing : observed.traits
             if observed !== nothing && lift === nothing
                 loading = loading[observed.cells, :]
             end
-            _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion; traits)
+            if family isa StudentTFamily
+                _student_rank_loading_value(family, y, trials, loading, y - design * beta, dispersion; traits)
+            else
+                _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion; traits)
+            end
         end
     elseif observed !== nothing && ndisp > 0
         log_dispersion = view(theta, covariance_end+1:length(theta))
@@ -861,6 +861,11 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
                 fill!(dispersion_gradient, 0)
                 for (trait, cell_gradient) in zip(observed.traits, sensitivities.log_dispersion_gradient)
                     dispersion_gradient[trait] -= cell_gradient
+                end
+                if family isa StudentTFamily && family.ν === nothing
+                    for (trait, cell_gradient) in zip(observed.traits, sensitivities.log_df_gradient)
+                        dispersion_gradient[p + trait] -= cell_gradient
+                    end
                 end
             elseif family isa StudentTFamily && family.ν === nothing
                 view(gradient, covariance_end+1:covariance_end+p) .=
@@ -1046,6 +1051,7 @@ _masked_canonical_label(::NB1) = "masked NB1"
 _masked_canonical_label(::Gamma) = "masked Gamma"
 _masked_canonical_label(::Beta) = "masked Beta"
 _masked_canonical_label(::BetaBinom) = "masked beta-binomial"
+_masked_canonical_label(::StudentTFamily) = "masked Student-t"
 
 function _masked_canonical_rank_data(family, Y, mask, N=nothing;
                                      require_both_outcomes=true, check_above_one=true,
@@ -1055,7 +1061,7 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing;
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     binomial = family isa Union{Binomial,BetaBinom}
     betabinomial = family isa BetaBinom
-    continuous = family isa Union{Gamma,Beta}
+    continuous = family isa Union{Gamma,Beta,StudentTFamily}
     truncated = family isa Union{TruncatedPoisson,TruncatedNegBin2}
     censored = family isa CensoredPoisson
     binomial || censored || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
@@ -1225,7 +1231,7 @@ end
 
 function _laplace_rank_trials(family::StudentTFamily, Y, N)
     N === nothing || throw(ArgumentError("Student-t rank fitting does not use trial counts"))
-    all(y -> isfinite(Float64(y)), Y) ||
+    all(y -> y isa Real && isfinite(Float64(y)), Y) ||
         throw(ArgumentError("Student-t rank fitting requires finite responses representable as Float64"))
     (family.ν === nothing || isfinite(Float64(family.ν)) && Float64(family.ν) > 1) ||
         throw(ArgumentError("structured Student-t rank fitting requires fixed finite degrees of freedom greater than one"))
@@ -1292,17 +1298,28 @@ _truncnb2_rank_loading(sources, p, coordinates, kernel_factors, lift) =
 # Data-only cold start for the non-concave Student-t likelihood. Estimate
 # trait residual scales from within-replicate differences when available,
 # and separate the source covariances with winsorized second moments.
-function _student_rank_moment_start(Y, design, sources, kernels, initial, family; intercept_only)
+function _student_rank_moment_start(Y, design, sources, kernels, initial, family;
+                                    intercept_only, observed=nothing)
     p, n = size(Y)
     q = size(design, 2)
     seed = copy(initial)
-    response = Float64.(Y)
-    residual = intercept_only ? response : response - reshape(design * view(initial, 1:q), p, n)
-    center = vec(median(residual; dims=2))
+    measured_units = observed === nothing ? nothing :
+        [observed.units[observed.traits .== i] for i in 1:p]
+    residual = if observed === nothing
+        response = Float64.(Y)
+        intercept_only ? response : response - reshape(design * view(initial, 1:q), p, n)
+    else
+        cells = zeros(p, n)
+        cells[observed.cells] = intercept_only ? observed.y : observed.y - design * view(initial, 1:q)
+        cells
+    end
+    measured(row, i) = measured_units === nothing ? view(row, i, :) : view(row, i, measured_units[i])
+    center = [median(measured(residual, i)) for i in 1:p]
     if intercept_only
         seed[1:q] .= center
     else
-        seed[1:q] .+= design \ repeat(center; outer=n)
+        traits = observed === nothing ? repeat(1:p; outer=n) : observed.traits
+        seed[1:q] .+= design \ center[traits]
     end
     residual = residual .- center
 
@@ -1312,36 +1329,39 @@ function _student_rank_moment_start(Y, design, sources, kernels, initial, family
         key = Tuple(Tuple(view(s.projection, i, :)) for s in sources)
         push!(get!(() -> Int[], groups, key), i)
     end
-    pairs = [(group[k], group[k+1]) for group in values(groups) for k in 1:2:(length(group)-1)]
-    marginal_scale = vec(median(abs.(residual); dims=2)) / 0.6744897501960817
-    scales = if isempty(pairs)
-        copy(marginal_scale)
-    else
-        a, b = first.(pairs), last.(pairs)
-        vec(median(abs.(residual[:, a] - residual[:, b]); dims=2)) / 0.9538725524
-    end
-    for i in 1:p
-        scale = scales[i]
-        scales[i] = isfinite(scale) && scale > 0 ? scale : marginal_scale[i]
-        isfinite(scales[i]) && scales[i] > 0 || (scales[i] = _rank_initial_dispersion(family))
+    replicate_pairs(group) = [(group[k], group[k+1]) for k in 1:2:(length(group)-1)]
+    shared_pairs = observed === nothing ? reduce(vcat, replicate_pairs.(values(groups))) : nothing
+    scales = map(1:p) do i
+        marginal_scale = median(abs.(measured(residual, i))) / 0.6744897501960817
+        pairs = if shared_pairs === nothing
+            reduce(vcat, [replicate_pairs(intersect(group, measured_units[i])) for group in values(groups)])
+        else
+            shared_pairs
+        end
+        scale = isempty(pairs) ? marginal_scale :
+            median([abs(residual[i, a] - residual[i, b]) for (a, b) in pairs]) / 0.9538725524
+        isfinite(scale) && scale > 0 || (scale = marginal_scale)
+        return isfinite(scale) && scale > 0 ? scale : _rank_initial_dispersion(family)
     end
     dispersion_end = length(seed) - _rank_dispersion_count(family, p)
     seed[dispersion_end+1:dispersion_end+p] .= log.(scales)
     clipped = clamp.(residual, -3 .* scales, 3 .* scales)
     basis = hcat(vec.(kernels)..., vec(Matrix{Float64}(I, n, n)))
     coefficients = zeros(length(sources) + 1, p, p)
-    # The identity aliases a source in unreplicated data. A minimum-norm
-    # moment decomposition still provides a finite start for the likelihood.
-    solve = if rank(basis) == size(basis, 2)
-        decomposition = qr(basis)
-        values -> decomposition \ values
-    else
-        inverse = pinv(basis)
-        values -> inverse * values
-    end
+    full_solver = observed === nothing ? _student_rank_moment_solver(basis) : nothing
     for j in 1:p, i in 1:j
-        cross = (clipped[i, :] * clipped[j, :]' + clipped[j, :] * clipped[i, :]') / 2
-        coefficients[:, i, j] .= solve(vec(cross))
+        if full_solver === nothing
+            # For symmetric kernels, the reversed trait products give the same
+            # equations. Use only pairs where both contributing cells are measured.
+            rows, cols = measured_units[i], measured_units[j]
+            pairs = reshape(1:n^2, n, n)[rows, cols]
+            solve = _student_rank_moment_solver(basis[vec(pairs), :])
+            cross = clipped[i, rows] * clipped[j, cols]'
+            coefficients[:, i, j] .= solve(vec(cross))
+        else
+            cross = (clipped[i, :] * clipped[j, :]' + clipped[j, :] * clipped[i, :]') / 2
+            coefficients[:, i, j] .= full_solver(vec(cross))
+        end
         coefficients[:, j, i] .= view(coefficients, :, i, j)
     end
     offset = q
@@ -1367,6 +1387,17 @@ function _student_rank_moment_start(Y, design, sources, kernels, initial, family
     return seed
 end
 
+# The identity can alias a source. A minimum-norm decomposition still
+# gives a finite start when the observed pairs cannot separate the moments.
+function _student_rank_moment_solver(basis)
+    if rank(basis) == size(basis, 2)
+        decomposition = qr(basis)
+        return values -> decomposition \ values
+    end
+    inverse = pinv(basis)
+    return values -> inverse * values
+end
+
 function _prefer_student_rank_retry(retry, best)
     retry.ok != best.ok && return retry.ok
     return isfinite(retry.value) && (!isfinite(best.value) || retry.value < best.value)
@@ -1387,8 +1418,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         nothing
     else
         family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
-                         Gamma,Beta,BetaBinom,_MixedRankResponse} ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
+                         Gamma,Beta,BetaBinom,StudentTFamily,_MixedRankResponse} ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, Student-t, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
@@ -1474,8 +1505,12 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
             covariance_end = length(theta) - ndisp
             coordinates = view(theta, q+1:covariance_end)
             loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
+            traits = observed === nothing ? nothing : observed.traits
+            if loading !== nothing && observed !== nothing && lift === nothing
+                loading = loading[observed.cells, :]
+            end
             point = loading === nothing ? nothing : _student_rank_loading_value(family, y, trials,
-                loading, y - design * view(theta, 1:q), view(theta, covariance_end+1:length(theta)))
+                loading, y - design * view(theta, 1:q), view(theta, covariance_end+1:length(theta)); traits)
             inner = if point === nothing
                 (; mode_gradient=missing, logdet_change=missing, curvature_ratio=missing)
             else
@@ -1539,7 +1574,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         end
         warm_student(best, :warm)
         robust = try
-            _student_rank_moment_start(Y, design, sources, kernels, initial, family; intercept_only=X === nothing)
+            _student_rank_moment_start(Y, design, sources, kernels, initial, family;
+                                       intercept_only=X === nothing, observed)
         catch err
             err isa InterruptException && rethrow()
             record_retry_failure(method, :moments, "Error", sprint(showerror, err))
