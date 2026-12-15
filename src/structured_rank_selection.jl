@@ -1,3 +1,5 @@
+include("structured_ordinal_rank.jl")
+
 # Structured rank search for explicitly specified covariance sources.
 function _structured_rank_grid(sources, ranks, ntraits)
     names = [source.name for source in sources]
@@ -463,19 +465,33 @@ and whole-group folds. The held score uses joint minus training Laplace
 likelihoods at the training fit, including its Gaussian residual SD.
 A projected covariance direction that can absorb the Gaussian residual
 variance makes the fit ineligible.
+
+`Ordinal()` uses an ordinal logit link by default or probit with
+`link=ProbitLink()`. `OrdinalLogit()` uses the logit link. The structured
+ordinal model supports information criteria for complete, contiguous
+integer codes `1:K` with at least two levels in each trait. It fits a
+trait intercept, fixes the first cutpoint at zero, and estimates `K - 2`
+positive successive spacings per trait. It uses the fixed link scale and
+observed conditional curvature. The fitted thresholds are in `cutpoints`.
+Correlated or replicated projections are required for each covariance
+source. Ordinal blocked CV is unavailable.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
                    site_groups=nothing, tie_atol=1e-8, mask=nothing,
                    X=nothing, coefficient_names=nothing,
                    sigma_eps_fixed=nothing, g_tol=1e-6, iterations=500,
-                   optimizer=nothing)
+                   optimizer=nothing, link=nothing)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
+    ordinal = family isa Union{Ordinal,OrdinalLogit}
+    !ordinal && link !== nothing && throw(ArgumentError("link is available for structured ordinal rank selection"))
+    ordinal && criterion === :blocked_cv &&
+        throw(ArgumentError("structured ordinal rank selection supports information criteria; ordinal blocked CV is unavailable"))
     mixed = family isa _MixedRankResponse
     mixed && sigma_eps_fixed !== nothing &&
         throw(ArgumentError("mixed rank selection requires an estimated Gaussian residual SD"))
@@ -515,6 +531,24 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     end
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
+    if ordinal
+        masked && throw(ArgumentError("structured ordinal rank selection requires complete responses"))
+        X === nothing && coefficient_names === nothing ||
+            throw(ArgumentError("structured ordinal rank selection uses a separate intercept per trait"))
+        N === nothing && sigma_eps_fixed === nothing ||
+            throw(ArgumentError("structured ordinal responses use the fixed link scale and no trial counts"))
+        folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+        ordinal_link = link === nothing ? default_link(family) : link
+        ordinal_link isa Union{LogitLink,ProbitLink} ||
+            throw(ArgumentError("structured ordinal rank selection supports LogitLink or ProbitLink"))
+        family isa OrdinalLogit && _check_ordinal_logit_link((; link=ordinal_link))
+        levels = _ordinal_rank_levels(Y)
+        codes = Int.(Y)
+        fit_ordinal(candidate) = _fit_ordinal_rank_sources(codes, levels, candidate, ordinal_link;
+                                                           g_tol, iterations, optimizer)
+        return _select_structured_ranks(fit_ordinal, sources, ranks;
+                                       ntraits=p, cells=length(Y), sites, criterion, tie_atol)
+    end
     if masked
         if (gamma || nb1 || beta || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)

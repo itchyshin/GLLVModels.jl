@@ -706,8 +706,7 @@ function _dispersed_rank_gradient(::NB1, result, y, trials, lift)
                                         weight_dispersion, density_dispersion)
 end
 
-function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
-                                      weight_dispersion, density_dispersion; df_terms=nothing)
+function _dispersed_rank_base_sensitivities(result, lift, weight_eta)
     (; score, weight, loading, weighted_loading, curvature) = result
     posterior_diag = vec(sum(loading .* transpose(curvature \ loading'); dims=2))
     correction = 0.5 .* weight_eta .* posterior_diag
@@ -715,8 +714,6 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
     vc = covariance_mul(correction)
     adjoint = correction - weight .* vc + weighted_loading * (curvature \ (weighted_loading' * vc))
     mode_adjoint = covariance_mul(adjoint)
-    log_dispersion_gradient = density_dispersion - 0.5 .* posterior_diag .* weight_dispersion -
-                              mode_adjoint .* score_dispersion
 
     # Project the covariance gradient back into the source span. The mean
     # and dispersion gradients stay in the original observation coordinates.
@@ -725,8 +722,17 @@ function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersio
     G = W - WL * (curvature \ WL')
     a = lift === nothing ? score : lift' * score
     b = lift === nothing ? adjoint : lift' * adjoint
-    sensitivities = (; mean_score=score - adjoint, covariance_score=(a*a' - G - b*a' - a*b') / 2,
-                      log_dispersion_gradient)
+    return (; mean_score=score - adjoint, covariance_score=(a*a' - G - b*a' - a*b') / 2,
+             posterior_diag, mode_adjoint)
+end
+
+function _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
+                                      weight_dispersion, density_dispersion; df_terms=nothing)
+    (; mean_score, covariance_score, posterior_diag, mode_adjoint) =
+        _dispersed_rank_base_sensitivities(result, lift, weight_eta)
+    log_dispersion_gradient = density_dispersion - 0.5 .* posterior_diag .* weight_dispersion -
+                              mode_adjoint .* score_dispersion
+    sensitivities = (; mean_score, covariance_score, log_dispersion_gradient)
     df_terms === nothing && return sensitivities
     log_df_gradient = df_terms.density - 0.5 .* posterior_diag .* df_terms.weight -
                       mode_adjoint .* df_terms.score
@@ -830,21 +836,27 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
             view(gradient, 1:q) .= -(design' * (a - adjoint))
             (a*a' - G - adjoint*a' - a*adjoint') / 2
         end
-        n = size(first(projected), 1)
-        weights = map(projected) do K
-            weight = zeros(p, p)
-            for j in 1:n, i in 1:n
-                rows = (i-1)*p+1:i*p
-                cols = (j-1)*p+1:j*p
-                @views weight .+= K[i,j] .* covariance_gradient[rows, cols]
-            end
-            weight
-        end
-        score(coordinates) = -sum(sum(W .* C) for (W,C) in
-            zip(weights, _source_trait_covariances(sources, p, coordinates)))
-        view(gradient, q+1:covariance_end) .= ForwardDiff.gradient(score, coordinates)
+        _laplace_rank_covariance_gradient!(view(gradient, q+1:covariance_end), coordinates,
+                                            covariance_gradient, projected, sources, p)
     end
     return F === nothing ? nothing : -result.value
+end
+
+function _laplace_rank_covariance_gradient!(gradient, coordinates, covariance_gradient, projected, sources, p)
+    n = size(first(projected), 1)
+    weights = map(projected) do K
+        weight = zeros(p, p)
+        for j in 1:n, i in 1:n
+            rows = (i-1)*p+1:i*p
+            cols = (j-1)*p+1:j*p
+            @views weight .+= K[i,j] .* covariance_gradient[rows, cols]
+        end
+        weight
+    end
+    score(coordinates) = -sum(sum(W .* C) for (W,C) in
+        zip(weights, _source_trait_covariances(sources, p, coordinates)))
+    gradient .= ForwardDiff.gradient(score, coordinates)
+    return gradient
 end
 
 _rank_start_response(::Union{Poisson,CensoredPoisson,NegativeBinomial,NB1}, Y, N) = log.(Y .+ 0.5)
