@@ -198,6 +198,35 @@ joint log probability of the held groups. Inspect the fold messages
 and compare close scores before interpreting the selected model. Any
 required fold failure leaves the grid without a winner.
 
+## Compare ranks for zero-inflated NB2 counts
+
+Use `zi_nbinom2()` for a mixture with structural zeros and an
+NB2 count component. The count variance depends on the fitted
+mean and a trait-specific NB2 size. Each trait also has its own
+structural-zero probability. Supply complete counts with zeros
+and positive observations in every trait.
+
+```julia
+using DelimitedFiles, LinearAlgebra
+
+zinb2_file = joinpath(pkgdir(GLLVModels), "docs", "src", "assets", "structured-rank-zinb2.csv")
+zinb2_data = first(readdlm(zinb2_file, ',', Int; header=true))
+zinb2_groups = zinb2_data[:, 1]
+Y_zinb2 = permutedims(zinb2_data[:, 2:end])
+units = sort(unique(zinb2_groups))
+K_zinb2 = 0.48 .^ abs.(units .- units')
+zinb2_sources = [SourceCovariance(K_zinb2 + 1e-8I; groups=zinb2_groups, name=:phy, mode=:indep),
+                 SourceCovariance(Matrix{Float64}(I, size(K_zinb2)...);
+                                  groups=zinb2_groups, name=:tip, mode=:indep)]
+zinb2_grid = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
+                     criterion=:bic, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups)
+[(row.ranks, row.status, row.message, row.bic) for row in zinb2_grid.attempts]
+zinb2_grid.best === nothing ? nothing : zinb2_grid.best.ranks
+```
+
+Read the candidate messages alongside the scores. Each rank pair
+re-estimates the structural-zero probabilities and NB2 sizes.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
