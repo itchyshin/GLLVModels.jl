@@ -361,6 +361,42 @@ from the joint Laplace log likelihood at the training estimates.
 A positive amount contributes a density, so its log density can
 be positive. A missing required fold score withholds the winner.
 
+## Compare ranks for Tweedie measurements
+
+Use a Tweedie log-link model for nonnegative measurements with a
+point mass at zero and a continuous distribution above zero. Use a
+common fixed power, or estimate one power per trait in every rank
+candidate. Both comparisons estimate one dispersion per trait.
+
+```julia
+using DelimitedFiles, LinearAlgebra
+
+tweedie_dir = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+tweedie_data = first(readdlm(joinpath(tweedie_dir, "structured-rank-tweedie.csv"), ','; header=true))
+tweedie_groups = String.(tweedie_data[:, 1])
+tweedie_kernel = readdlm(joinpath(tweedie_dir, "structured-rank-tweedie-kernel.csv"), ',')
+tweedie_units = String.(tweedie_kernel[2:end, 1])
+tweedie_index = [findfirst(==(g), tweedie_units)::Int for g in tweedie_groups]
+K_tweedie = Float64.(tweedie_kernel[2:end, 2:end])
+tweedie_sources = [SourceCovariance(K_tweedie + 1e-8I; groups=tweedie_index, name=:phy, mode=:indep),
+                   SourceCovariance(Matrix{Float64}(I, size(K_tweedie)...);
+                                    groups=tweedie_index, name=:tip, mode=:indep)]
+Y_tweedie = permutedims(Float64.(tweedie_data[:, 3:5]))
+tweedie_options = (; ranks=(phy=0:1, tip=0:1), criterion=:bic,
+                   family=GLLVModels.TweedieED(1.0, 1.5), site_groups=tweedie_groups)
+tweedie_fixed = select_lv(Y_tweedie, tweedie_sources; tweedie_options...)
+tweedie_estimated = select_lv(Y_tweedie, tweedie_sources; tweedie_options..., power_group=:species)
+[(a.ranks, a.status, a.message, a.npar, a.aic, a.bic, a.bic_sites) for a in tweedie_fixed.attempts]
+[(a.ranks, a.status, a.message, a.npar, a.aic, a.bic, a.bic_sites) for a in tweedie_estimated.attempts]
+```
+
+The marker's power is 1.5 here. It is fixed in the first comparison
+and supplies the starting value in the second. Estimating the power
+adds one free parameter per trait. Measured zeros count toward BIC,
+and `bic_sites` counts groups. Read the candidate statuses alongside
+the scores. Intervals from a selected fit condition on its ranks.
+This workflow compares information criteria for complete replicated data.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
