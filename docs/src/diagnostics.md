@@ -20,7 +20,9 @@ checks.message
 
 The table reports a passed, failed, or unavailable check. An unavailable check
 means that this model type does not expose that calculation; it does not mean
-that the model passed by default. Read the fit summary, inspect residuals, and
+that the model passed by default. The correlation row is unavailable for a
+fit that carries loadings only (no residual tier), where the correlation scan
+does not run. Read the fit summary, inspect residuals, and
 return to the data and scientific question before reporting a result.
 
 For the first Gaussian example, start with the [Quick start](quickstart.md).

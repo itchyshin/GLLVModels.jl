@@ -1,5 +1,6 @@
 using Test, GLLVModels, Random
 using Distributions: Poisson, Normal
+using LinearAlgebra: Diagonal
 using StableRNGs
 
 # gllvmTMB_diagnose scans the implied correlation matrix of Σ_y for |ρ| > corr_tol. A
@@ -19,7 +20,7 @@ using StableRNGs
     @test d.pass
     @test check_gllvmTMB(fit).pass
     tbl = fit_diagnostic_table(fit)
-    @test tbl.status[findfirst(==("correlation_boundary"), tbl.check)] === :pass
+    @test tbl.status[findfirst(==("correlation_boundary"), tbl.check)] === :unavailable
 
     # K = 2: two parallel loading rows are a rank statement as well, not a boundary
     fit2 = fit_gllvm(Y; family = Poisson(), K = 2)
@@ -33,6 +34,14 @@ using StableRNGs
     Yp = lam[1:5] * randn(rng, 1, n) .+ 0.5 .* randn(rng, 5, n)
     fp = fit_gllvm(Yp; family = Normal(), K = 1, pervar = true)
     @test !any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(fp).boundary_flags)
+    # ... and the scan now runs on ΛΛᵀ + diag(ψ²): the row is a verdict, and a small ψ² is flagged.
+    ctbl(f) = (t = fit_diagnostic_table(f); t.status[findfirst(==("correlation_boundary"), t.check)])
+    @test ctbl(fp) === :pass
+    @test GLLVModels._implied_Sigma_y(fp) ≈ fp.Λ * fp.Λ' + Diagonal(fp.ψ²)
+    tightp = GLLVModels.GaussianPerVarFit(fp.β, fill(3.0, 5, 1), fp.φ², fp.loglik, fp.converged,
+                                          fp.iterations, fill(0.01, 5), 0.0)
+    @test length(gllvmTMB_diagnose(tightp).boundary_flags) >= 10
+    @test ctbl(tightp) === :fail
 
     # A Gaussian fit has a residual tier: the scan still runs and still flags.
     Yg = lam * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
