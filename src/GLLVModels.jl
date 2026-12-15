@@ -7,7 +7,7 @@ module GLLVModels
 const GLLVM = GLLVModels
 
 using LinearAlgebra, Optim, ForwardDiff, Random, SparseArrays, Statistics, SHA
-using SpecialFunctions: digamma, trigamma, besselk, gamma, loggamma
+using SpecialFunctions: digamma, trigamma, besselk, gamma, loggamma, beta_inc
 import StatsModels: coef, vcov, nobs, dof, loglikelihood, aic, bic, coeftable, stderror, confint, predict, residuals, fitted, StatsAPI, deviance
 import Tables
 # Import Distributions without `Multinomial` so the Identity marker
