@@ -80,6 +80,30 @@ function _va_check_fit_mask(mask, Y)
     return mask
 end
 
+# Entry check of the starting-value keywords of the VA fitters that take them. `Λ_init` must be
+# p x K, `β_init` length p and finite, `φ_init` (Beta) finite and > 0. A wrong shape used to be
+# packed anyway (a p x 2 `Λ_init` at K = 1 shifted the packed vector so a loading was read as
+# log φ), a non-positive `φ_init` was a raw DomainError from `log`, and a NaN `β_init` reached
+# LAPACK. Each message names the keyword.
+function _va_check_start(caller::AbstractString, p::Integer, K::Integer;
+        β_init = nothing, Λ_init = nothing, φ_init = nothing)
+    if β_init !== nothing
+        length(β_init) == p || throw(DimensionMismatch(
+            "$caller: β_init has length $(length(β_init)); expected p = $p"))
+        all(isfinite, β_init) || throw(ArgumentError(
+            "$caller: β_init must be finite; got a non-finite entry"))
+    end
+    if Λ_init !== nothing
+        size(Λ_init) == (p, K) || throw(DimensionMismatch(
+            "$caller: Λ_init has size $(size(Λ_init)); expected (p, K) = ($p, $K)"))
+    end
+    if φ_init !== nothing
+        (φ_init isa Real && isfinite(φ_init) && φ_init > 0) || throw(ArgumentError(
+            "$caller: φ_init must be finite and > 0; got $φ_init"))
+    end
+    return nothing
+end
+
 function _va_concrete_response(Y::AbstractMatrix, mask, placeholder)
     Yc = _sanitize_unobserved(Y, mask, placeholder)
     if Missing <: eltype(Yc)
@@ -238,6 +262,7 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     p, n = size(Y)
     _va_check_fit_mask(mask, Y)
     _check_response_support(:count, Y, mask; caller = "fit_poisson_gllvm_va")
+    _va_check_start("fit_poisson_gllvm_va", p, K; β_init = β_init, Λ_init = Λ_init)
     rr = rr_theta_len(p, K)
     link = LogLink()
 
