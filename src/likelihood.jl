@@ -94,7 +94,9 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
     p, n = size(y)
     K    = size(Λ_B, 2)
     σ²   = σ_eps^2
-    T    = promote_type(eltype(y), eltype(Λ_B), typeof(σ²))
+    # float(...): with integer data AND integer parameters the promoted type is Int,
+    # and the first non-integer intermediate (1/σ², log 2π) raised an InexactError.
+    T    = float(promote_type(eltype(y), eltype(Λ_B), typeof(σ²)))
 
     # Residual ε = y - X * β  if fixed effects supplied
     if X === nothing && β === nothing

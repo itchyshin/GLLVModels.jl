@@ -29,7 +29,8 @@
 function _grouped_intercept_loglik(y::AbstractMatrix, group_idx::Vector{Vector{Int}},
         Λ_B::AbstractMatrix, σ_eps::Real, σ_u::Real)
     p, n = size(y)
-    T = promote_type(eltype(y), eltype(Λ_B), typeof(σ_eps), typeof(σ_u))
+    # float(...): all-integer arguments must not make T an Int (InexactError below).
+    T = float(promote_type(eltype(y), eltype(Λ_B), typeof(σ_eps), typeof(σ_u)))
     σ² = σ_eps^2; σu² = σ_u^2
     K = size(Λ_B, 2)
     # Woodbury form of A = ΛΛ' + σ²I — factor the well-conditioned K×K core, NOT the
@@ -108,7 +109,7 @@ _chol_cov_npar(q::Integer) = q * (q + 1) ÷ 2
 function _grouped_slope_loglik(y::AbstractMatrix, group_idx::Vector{Vector{Int}},
         Z::AbstractMatrix, Λ_B::AbstractMatrix, σ_eps::Real, Σ_b::AbstractMatrix)
     p, n = size(y); K = size(Λ_B, 2); q = size(Z, 2)
-    T = promote_type(eltype(y), eltype(Λ_B), typeof(σ_eps^2), eltype(Σ_b), eltype(Z))
+    T = float(promote_type(eltype(y), eltype(Λ_B), typeof(σ_eps^2), eltype(Σ_b), eltype(Z)))   # never Int
     σ² = convert(T, σ_eps^2)
     Kc = Λ_B' * Λ_B
     @inbounds for k in 1:K

@@ -60,7 +60,8 @@ function gaussian_pervar_marginal_loglik(y::AbstractMatrix, Λ::AbstractMatrix,
     K    = size(Λ, 2)
     length(φ²vec) == p ||
         throw(ArgumentError("φ²vec length ($(length(φ²vec))) must equal p ($p)"))
-    T = promote_type(eltype(y), eltype(Λ), eltype(φ²vec))
+    # float(...): all-integer arguments must not make T an Int (InexactError below).
+    T = float(promote_type(eltype(y), eltype(Λ), eltype(φ²vec)))
 
     # Residual ε = y - X β if fixed effects supplied (mirrors likelihood.jl).
     if X === nothing && β === nothing
