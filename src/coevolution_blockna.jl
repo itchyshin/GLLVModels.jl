@@ -17,6 +17,12 @@
 # with partner-species partner-traits across the phylogenetic bridge. (M verified
 # to equal the selection of observed cells from the full K* ⊗ Σ_T to 0.)
 #
+# Each trait has a free mean (μ_t, T of them; host traits are observed on host
+# species, partner traits on partner species). They are estimated by GLS under M
+# and profiled out of the likelihood: for given Σ_T, μ̂ = (Xᵀ M⁻¹ X)⁻¹ Xᵀ M⁻¹ d with
+# X the 0/1 design that repeats μ_t over the species where trait t is observed,
+# and the likelihood is evaluated at d − X μ̂ (maximum likelihood, not REML).
+#
 # Smallest slice: a direct cholesky of M (O((T_H n_H + T_P n_P)³)) — exact, fine
 # for moderate sizes; a Schur/Woodbury fast path is a perf follow-on. See
 # docs/dev-log/2026-06-13-coevolution-kronecker-design.md.
@@ -33,21 +39,39 @@ function _blockna_cov(Σ_T::AbstractMatrix, A_H, A_P, K_HP, T_H::Int, T_P::Int)
     return [kron(A_H, Σ_HH) M12; M12' kron(A_P, Σ_PP)]
 end
 
+# 0/1 design mapping the T trait means onto d = [vec(Y_HH); vec(Y_PP)] (column-major,
+# traits fastest within a species).
+function _blockna_mean_design(T_H::Int, T_P::Int, n_H::Int, n_P::Int)
+    X = zeros(T_H * n_H + T_P * n_P, T_H + T_P)
+    X[1:(T_H * n_H), 1:T_H] = kron(ones(n_H), Matrix{Float64}(I, T_H, T_H))
+    X[(T_H * n_H + 1):end, (T_H + 1):(T_H + T_P)] = kron(ones(n_P), Matrix{Float64}(I, T_P, T_P))
+    return X
+end
+
+# Profile negative log-likelihood (GLS mean profiled out) and the GLS mean.
 # params = [vec(Λ) (T*d), log σ]
-function _coevolution_blockna_nll(params, d_obs, A_H, A_P, K_HP, T::Int, T_H::Int, T_P::Int, d::Int)
+function _coevolution_blockna_profile(params, d_obs, A_H, A_P, K_HP, T::Int, T_H::Int, T_P::Int, d::Int)
     Λ = reshape(@view(params[1:(T * d)]), T, d)
     σ2 = exp(2 * params[T * d + 1])
     Σ_T = Λ * Λ' + σ2 * I
     M = _blockna_cov(Σ_T, A_H, A_P, K_HP, T_H, T_P)
     chol = cholesky(Symmetric(M))
     dim = length(d_obs)
-    return 0.5 * (dim * log(2π) + logdet(chol) + dot(d_obs, chol \ d_obs))
+    X = _blockna_mean_design(T_H, T_P, size(A_H, 1), size(A_P, 1))
+    μ = (X' * (chol \ X)) \ (X' * (chol \ d_obs))
+    r = d_obs - X * μ
+    return 0.5 * (dim * log(2π) + logdet(chol) + dot(r, chol \ r)), μ
 end
+
+_coevolution_blockna_nll(params, d_obs, A_H, A_P, K_HP, T::Int, T_H::Int, T_P::Int, d::Int) =
+    first(_coevolution_blockna_profile(params, d_obs, A_H, A_P, K_HP, T, T_H, T_P, d))
 
 """
     fit_coevolution_blockna(Y_HH, Y_PP, A_H, A_P, K_HP; d, ...) -> NamedTuple
 
-Fit the block-NA cross-lineage coevolution model by maximum likelihood, where
+Fit the block-NA cross-lineage coevolution model by maximum likelihood, with one
+free mean per trait (estimated by generalised least squares and profiled out of
+the likelihood, so the data need not be centred), where
 `Y_HH` (`T_H × n_H`) are host traits for host species, `Y_PP` (`T_P × n_P`) are
 partner traits for partner species, and `A_H`, `A_P`, `K_HP` are the host/partner/
 cross blocks of the species kernel `K* = make_cross_kernel(...)`. Recovers the
@@ -55,7 +79,10 @@ coevolution `Γ = (Λ Λᵀ)[1:T_H, (T_H+1):T]` from the realistic data structur
 each lineage measures only its own traits.
 
 Returns a NamedTuple with `Λ` (`T × d`, `T = T_H + T_P`, host block first), `σ`,
-`logLik`, `converged`. Slice `Γ` from `Λ Λᵀ`.
+`logLik`, `converged`, and `mu` (the length-`T` GLS trait means, host block first).
+`logLik` is the maximum-likelihood value with `μ` profiled out (not REML). The `T`
+means are not counted by any parameter count here (this fit reports none). Slice
+`Γ` from `Λ Λᵀ`.
 """
 function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
                                  A_H::AbstractMatrix, A_P::AbstractMatrix,
@@ -70,9 +97,13 @@ function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
 
     d_obs = vcat(vec(Y_HH), vec(Y_PP))
 
-    # warm start: block-diagonal trait covariance (cross Γ starts ≈ 0, L-BFGS finds it).
-    S_HH = Symmetric((Y_HH * (Symmetric(A_H) \ Y_HH')) ./ n_H)
-    S_PP = Symmetric((Y_PP * (Symmetric(A_P) \ Y_PP')) ./ n_P)
+    # warm start: block-diagonal trait covariance (cross Γ starts ≈ 0, L-BFGS finds it),
+    # from the data centred at the within-block GLS means (the fit profiles the means).
+    wH = Symmetric(A_H) \ ones(n_H); wP = Symmetric(A_P) \ ones(n_P)
+    C_HH = Y_HH .- (Y_HH * wH) ./ sum(wH)
+    C_PP = Y_PP .- (Y_PP * wP) ./ sum(wP)
+    S_HH = Symmetric((C_HH * (Symmetric(A_H) \ C_HH')) ./ n_H)
+    S_PP = Symmetric((C_PP * (Symmetric(A_P) \ C_PP')) ./ n_P)
     S = zeros(T, T)
     S[1:T_H, 1:T_H] = S_HH
     S[(T_H + 1):T, (T_H + 1):T] = S_PP
@@ -90,5 +121,6 @@ function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
     Λ = reshape(θ[1:(T * d)], T, d)
     σ = exp(θ[T * d + 1])
     _ll, _cv, _it = _fit_verdict(res)
-    return (Λ = Λ, σ = σ, logLik = _ll, converged = _cv)
+    μ = last(_coevolution_blockna_profile(θ, d_obs, A_H, A_P, K_HP, T, T_H, T_P, d))
+    return (Λ = Λ, σ = σ, logLik = _ll, converged = _cv, mu = μ)
 end
