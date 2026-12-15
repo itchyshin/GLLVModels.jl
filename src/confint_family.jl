@@ -47,6 +47,16 @@ const _CIFit = Union{_FamilyFit, _TwoPartFit, _GroupedDispersionFit, _GroupedDis
                      GllvmCovFit, ZIPCovFit, ZINBCovFit, OrderedBetaFit, QuadraticFit, RowEffectFit,
                      TruncatedNegBin2PerTraitFit}
 
+# Fit types whose `_family_ci` adapter has no `mask` keyword at all: it arrived in the
+# adapter's `kwargs...` and was dropped, so `confint(fit, Y; mask = M)` returned the intervals
+# of the all-cells objective with no message (a ZIP fit, p = 4, n = 60, five cells masked: the
+# standard errors were equal to the unmasked ones to the last digit). Their fitters take no
+# mask, so a fit of these types is never a masked fit, and the keyword is refused as for the
+# types that call `_ci_refuse_mask` themselves. A mask with no `false` entry still passes.
+const _NoMaskKeywordCIFit = Union{LognormalFit, StudentTFit, RowRandomFit, DeltaLogNormalFit, DeltaGammaFit,
+                                  BetaHurdleFit, QuadraticFit, HurdlePoissonFit, HurdleNBFit, ZIPFit,
+                                  ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, MultinomialFit}
+
 # ---------------------------------------------------------------------------
 # Per-family adapter. Bundles everything the generic routines need:
 #   θ        — MLE working vector (matches the fitter's negll layout)
@@ -3546,6 +3556,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         throw(ArgumentError("objective=:va is not routed for masked confidence intervals; use objective=:laplace"))
     end
     objective === :va && _va_check_response("confint(objective = :va)", Y)
+    fit isa _NoMaskKeywordCIFit && _ci_refuse_mask(fit, mask, Y)
     O = nothing
     if offset !== nothing
         fit isa _OffsetCIFit || throw(ArgumentError(
