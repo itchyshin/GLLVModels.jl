@@ -165,9 +165,28 @@ Use `LogitLink()` for cumulative logit. Keep the link fixed
 across candidates. Each trait has a fitted intercept and its first
 finite cutpoint fixed at zero. Rank zero retains trait-specific
 variances. Repeated measurements help estimate these variances,
-and the two group kernels must allow the sources to be separated. Use an
-information criterion for this comparison. Intervals from the
-selected fit are conditional on the chosen ranks.
+and the two group kernels must allow the sources to be separated.
+
+For predictive selection, give all measurements from each group
+the same fold label. `ordinal_folds` has one entry per column of
+`Y_ordinal`. Each training fit estimates its own thresholds and
+covariances. A category outside the training map leaves that fold
+without a score.
+
+```julia
+ordinal_cv = select_lv(Y_ordinal, ordinal_sources; ranks=(phy=0:1, tip=0:1),
+                       family=GLLVModels.Ordinal(), link=ProbitLink(),
+                       criterion=:blocked_cv, folds=ordinal_folds, site_groups=groups)
+[(a.ranks, a.status, a.blocked_cv) for a in ordinal_cv.attempts]
+[(a.ranks, f.fold, f.message) for a in ordinal_cv.attempts for f in a.folds
+ if ismissing(f.log_score)]
+ordinal_cv.best === nothing ? nothing : ordinal_cv.best.ranks
+```
+
+The fold score approximates the joint log probability of all
+held categories using the training fit. An incomplete fold table
+withholds the selected ranks. Intervals from the selected fit
+are conditional on those ranks.
 
 ## Model and score limits
 
