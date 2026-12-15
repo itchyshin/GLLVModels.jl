@@ -22606,3 +22606,12 @@ The shortcut reproduced the comparison and refit. Changing held exact
 counts or censor limits left the training inputs and fits unchanged.
 See the
 [checkpoint](after-task/2026-12-14-structured-censored-poisson-prediction.md).
+
+## 2026-12-14 NB1 held-group prediction
+
+`21de12e4b` passed 296 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (1,2) refit on 400 counts with 34 free parameters. The shortcut
+reproduced the comparison and refit. Changing a held count left the
+training parameters and the estimated dispersions unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-nb1-prediction.md).
