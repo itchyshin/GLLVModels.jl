@@ -911,7 +911,8 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family::Student
     loading === nothing && error("Student-t covariance factor could not be verified")
     y = vec(Float64.(Y))
     dispersion = view(fit.parameters, covariance_end+1:length(fit.parameters))
-    point = _student_rank_loading_value(family, y, ones(length(y)), loading, y - design * fit.beta, dispersion)
+    point = _student_rank_loading_value(family, y, ones(length(y)), loading, y - design * fit.beta, dispersion;
+                                        check_predictive_mode=true)
     point === nothing && error("Student-t conditional mode or signed curvature could not be verified")
     return point
 end

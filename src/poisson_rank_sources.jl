@@ -283,7 +283,39 @@ function _dispersed_rank_mode_value(family::StudentTFamily, y, trials, design, c
     return _student_rank_loading_value(family, y, trials, loading, y - design * beta, log_scales)
 end
 
-function _student_rank_loading_value(family, y, trials, loading, centered, dispersion)
+# A small set of fixed-parameter trials can disprove the retained mode.
+# Challenge one standardized outlier of each sign without refitting the model.
+function _student_rank_check_predictive_mode(log_joint, mode, joint, residuals, scales, a, loading)
+    anchors = zeros(Int, 2)
+    magnitudes = zeros(2)
+    for i in eachindex(residuals)
+        residual = residuals[i]
+        abs(residual) > sqrt(a[i]) || continue
+        sign_index = residual < 0 ? 1 : 2
+        standardized = abs(residual) / scales[i]
+        if standardized > magnitudes[sign_index] && any(!iszero, view(loading, i, :))
+            anchors[sign_index] = i
+            magnitudes[sign_index] = standardized
+        end
+    end
+    tolerance = 64eps(Float64) * max(1.0, abs(joint))
+    for i in anchors
+        iszero(i) && continue
+        row = view(loading, i, :)
+        row_norm = norm(row)
+        direction = (residuals[i] / row_norm) .* (row ./ row_norm)
+        for fraction in (1.0, 0.5)
+            proposed = log_joint(mode + fraction .* direction)
+            if isfinite(proposed) && proposed > joint + tolerance
+                error("Student-t predictive conditional mode check found a higher log joint at a trial anchored on cell $i")
+            end
+        end
+    end
+    return nothing
+end
+
+function _student_rank_loading_value(family, y, trials, loading, centered, dispersion;
+                                     check_predictive_mode=false)
     all(isfinite, centered) || return nothing
     estimated_df = family.ν === nothing
     p = estimated_df ? length(dispersion) ÷ 2 : length(dispersion)
@@ -305,13 +337,14 @@ function _student_rank_loading_value(family, y, trials, loading, centered, dispe
     fisher_factor = cholesky(Symmetric(I + loading' * (fisher .* loading)); check=false)
     isposdef(fisher_factor) || return nothing
 
+    log_joint(mode, residual) = sum(_glm_logpdf.(families, 0.0, trials, residual)) - dot(mode, mode) / 2
     function point(mode)
         residual = centered - loading * mode
         denominator = a + residual.^2
         score = ν_plus_one .* residual ./ denominator
         weight = ν_plus_one .* (a .- residual.^2) ./ denominator.^2
         gradient = loading' * score - mode
-        joint = sum(_glm_logpdf.(families, 0.0, trials, residual)) - dot(mode, mode) / 2
+        joint = log_joint(mode, residual)
         return (; residual, denominator, score, weight, gradient, joint)
     end
 
@@ -334,6 +367,10 @@ function _student_rank_loading_value(family, y, trials, loading, centered, dispe
             isposdef(second) || return nothing
             logdet_change = abs(logdet(second) - logdet(curvature))
             logdet_change <= 1e-7 || return nothing
+            if check_predictive_mode
+                trial_joint(z) = log_joint(z, centered - loading * z)
+                _student_rank_check_predictive_mode(trial_joint, mode, at.joint, at.residual, scales, a, loading)
+            end
             value = at.joint - logdet(curvature) / 2
             return (; value, at.score, at.weight, loading, weighted_loading, curvature, precision,
                      at.residual, at.denominator, a, ν, df_offsets,

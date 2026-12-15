@@ -200,3 +200,32 @@ end
             sources(kernel), (args...) -> point(raw.loglik + 0.2), family)
     end
 end
+
+@testset "Student-t predictive scores reject a demonstrated missed mode" begin
+    G = GLLVModels
+    # The training block is independent of the held block. The two extreme
+    # held responses share a latent direction and make the zero mode local.
+    Y = [0.25 -0.25 -20.0 20.0]
+    groups = [1, 1, 2, 2]
+    source = SourceCovariance(Matrix{Float64}(I, 2, 2); groups, name=:phy, mode=:indep)
+    Ytrain = Y[:, 1:2]
+    training = G._structured_training_sources([source], 1:2)
+    design = ones(4, 1)
+    loading = fill(sqrt(30.0), 2, 1)
+    yheld = vec(Y[:, 3:4])
+    for (family, dispersion) in ((StudentTFamily(4.0), [0.0]), (StudentTFamily(), [0.0, log(3.0)]))
+        local_mode = G._student_rank_loading_value(family, yheld, ones(2), loading, yheld, dispersion)
+        @test local_mode.mode_gradient <= 1e-12
+        @test only(local_mode.precision) ≈ 30 * 0.009071006110512 atol=1e-14
+        @test local_mode.value ≈ -24.386523734201837 atol=1e-11
+        # The conditional joint at the full anchored step is already higher.
+        conditional_joint(location) = sum(r -> G._glm_logpdf(StudentTFamily(4.0), location, 1, r), yheld) - location^2 / 60
+        @test conditional_joint(20.0) - conditional_joint(0.0) > 1.4
+        @test conditional_joint(-20.0) - conditional_joint(0.0) > 1.4
+        fit_point = (; beta=[0.0], parameters=vcat(0.0, log(30.0) / 2, dispersion))
+        train = G._structured_dispersed_cv_point(Ytrain, design[1:2, :], training, fit_point, family)
+        @test isfinite(train.value)
+        @test_throws r"Student-t predictive conditional mode.*higher log joint" G._structured_dispersed_cv_point(
+            Y, design, [source], fit_point, family)
+    end
+end
