@@ -59,6 +59,8 @@ function _mesh_extract_xy(cols, xy_cols::Vector{String})
 end
 
 # WGS84 UTM forward transform (EPSG 326## north / 327## south). Matches sf::st_transform for tests.
+# Kruger n-series to sixth order (Karney 2011), the transverse Mercator PROJ uses for UTM,
+# so it agrees with R's add_utm_columns() at any distance from the central meridian.
 function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     zone = epsg % 100
     northern = 32600 ≤ epsg < 32700
@@ -67,30 +69,31 @@ function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     φ = deg2rad(float(lat))
     a = 6378137.0
     f = 1 / 298.257223563
-    e2 = 2f - f^2
-    e4 = e2 * e2
-    e6 = e4 * e2
-    ep2 = e2 / (1 - e2)
     k0 = 0.9996
     lon0 = deg2rad(-183.0 + 6.0 * zone)
+    n = f / (2 - f)
+    n2 = n * n; n3 = n2 * n; n4 = n3 * n; n5 = n4 * n; n6 = n5 * n
+    Â = a / (1 + n) * (1 + n2 / 4 + n4 / 64 + n6 / 256)
+    α = (n / 2 - 2n2 / 3 + 5n3 / 16 + 41n4 / 180 - 127n5 / 288 + 7891n6 / 37800,
+         13n2 / 48 - 3n3 / 5 + 557n4 / 1440 + 281n5 / 630 - 1983433n6 / 1935360,
+         61n3 / 240 - 103n4 / 140 + 15061n5 / 26880 + 167603n6 / 181440,
+         49561n4 / 161280 - 179n5 / 168 + 6601661n6 / 7257600,
+         34729n5 / 80640 - 3418889n6 / 1995840,
+         212378941n6 / 319334400)
+    Δλ = λ - lon0
+    c = 2 * sqrt(n) / (1 + n)
     sinφ = sin(φ)
-    cosφ = cos(φ)
-    tanφ = tan(φ)
-    N = a / sqrt(1 - e2 * sinφ^2)
-    T = tanφ^2
-    C = ep2 * cosφ^2
-    A = (λ - lon0) * cosφ
-    ee2 = e2 * e2
-    ee3 = ee2 * e2
-    M = a * (
-        (1 - e2 / 4 - 3ee2 / 64 - 5ee3 / 256) * φ -
-        (3 * e2 / 8 + 3ee2 / 32 + 45ee3 / 1024) * sin(2φ) +
-        (15ee2 / 256 + 45ee3 / 1024) * sin(4φ) -
-        (35ee3 / 3072) * sin(6φ)
-    )
-    x = k0 * N * (A + (1 - T + C) * A^3 / 6 + (5 - 18T + T^2 + 72C - 58ep2) * A^5 / 120) + 500000.0
-    y = k0 * (M + N * tanφ * (A^2 / 2 + (5 - T + 9C + 4C^2) * A^4 / 24 +
-                              (61 - 58T + T^2 + 600C - 330ep2) * A^6 / 720))
+    t = sinh(atanh(sinφ) - c * atanh(c * sinφ))
+    ξ = atan(t, cos(Δλ))
+    η = atanh(sin(Δλ) / sqrt(1 + t^2))
+    sx = η
+    sy = ξ
+    for j in 1:6
+        sx += α[j] * cos(2j * ξ) * sinh(2j * η)
+        sy += α[j] * sin(2j * ξ) * cosh(2j * η)
+    end
+    x = k0 * Â * sx + 500000.0
+    y = k0 * Â * sy
     if !northern
         y += 1.0e7
     end
