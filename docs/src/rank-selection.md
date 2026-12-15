@@ -451,6 +451,7 @@ masked_zib_grid = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
     criterion=:bic, family=GLLVModels.zi_binomial(), N=N_zib,
     site_groups=zib_groups, mask=zib_mask)
 [(a.ranks, a.status, a.nobs, a.bic, a.bic_sites, a.message) for a in masked_zib_grid.attempts]
+masked_zib_grid.best === nothing ? nothing : masked_zib_grid.best.ranks
 ```
 
 You can also mark the successes or trial counts as `missing` and
@@ -475,6 +476,7 @@ masked_zib_cv = select_lv(Y_zib_missing, zib_sources; ranks=(phy=0:1, tip=0:1),
     site_groups=zib_groups, folds=zib_folds)
 [(; a.ranks, f.fold, f.n_train, f.n_held, f.trials_train, f.trials_held, f.log_score, f.message)
  for a in masked_zib_cv.attempts for f in a.folds]
+masked_zib_cv.best === nothing ? nothing : masked_zib_cv.best.ranks
 ```
 
 When a score is `missing`, inspect the fold's message. A failed
