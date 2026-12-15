@@ -2,11 +2,11 @@ using GLLVModels, Test, Random, Distributions
 
 # Q-F21-3: the outer g_tol of a weighted Poisson fit was absolute. Multiplying every weight
 # by a constant c multiplies the objective and its gradient by c, so the same test accepted
-# a point that is c times too far from stationary: with c = 1e-3 the default fit reported
-# converged = true at a relative gradient of about 1e-2, and with c = 1e8 it reported it at
-# a relative gradient of order 1e8 (#1482). The tolerance now follows the mean positive
-# weight. The assertion is on the gradient of the objective divided by c (central finite
-# differences of the marginal the fitter minimises), for every converged fit.
+# a point that is up to 1/c times too far from stationary: on this data the default fit
+# reported converged = true at a gradient per unit weight of 5e-3 for c = 1e-3 and of 6 for
+# c = 1e-6. The tolerance now follows the mean positive weight. The assertion is on the
+# gradient of the objective divided by c (central finite differences of the marginal the
+# fitter minimises), for every scale, large ones included.
 function _wp15_relgrad(f, Y, W, c)
     p, n = size(Y); K = size(f.Λ, 2)
     Yc = Integer.(Y); N1 = ones(Int, p, n)
