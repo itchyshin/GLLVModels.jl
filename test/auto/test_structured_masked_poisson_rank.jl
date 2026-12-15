@@ -146,7 +146,7 @@ using GLLVModels, LinearAlgebra, Test
     theta = [fill(0.2, 7); -60.0; 0.2; 0.2; -90.0]
     release_sources = [first(candidate), last(tied)]
     variance_objective(t) = (exp(2t[8]) - 0.04)^2
-    released = G._masked_poisson_boundary_start(variance_objective, theta, variance_objective(theta),
+    released = G._masked_canonical_boundary_start(variance_objective, theta, variance_objective(theta),
                                                 release_sources, 3, 4)
     @test released[8] ≈ log(0.05)
     @test all(i -> i == 8 || released[i] == theta[i], eachindex(theta))

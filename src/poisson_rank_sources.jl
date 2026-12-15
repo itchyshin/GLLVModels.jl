@@ -781,7 +781,7 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
         observed === nothing ? sum(kron(K, B) for (K, B) in zip(projected, trait_covariances)) :
-            _masked_poisson_rank_covariance(projected, trait_covariances, observed)
+            _masked_canonical_rank_covariance(projected, trait_covariances, observed)
     end
     beta = view(theta, 1:q)
     result = if source_factorized
@@ -851,12 +851,12 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     return F === nothing ? nothing : -result.value
 end
 
-function _masked_poisson_rank_covariance(projected, trait_covariances, observed)
+function _masked_canonical_rank_covariance(projected, trait_covariances, observed)
     (; units, traits) = observed
     return sum(K[units, units] .* B[traits, traits] for (K, B) in zip(projected, trait_covariances))
 end
 
-function _check_masked_poisson_source_diagonals(projected, sources, observed, p)
+function _check_masked_canonical_source_diagonals(projected, sources, observed, p, label)
     function patterns(trait)
         units = observed.units[observed.traits .== trait]
         return hcat((vec(K[units, units]) for K in projected)...)
@@ -864,7 +864,7 @@ function _check_masked_poisson_source_diagonals(projected, sources, observed, p)
     if all(s -> !s.common, sources)
         for trait in 1:p
             rank(patterns(trait)) == length(sources) ||
-                throw(ArgumentError("masked Poisson source diagonals are confounded on observed units for trait row $trait"))
+                throw(ArgumentError("$label source diagonals are confounded on observed units for trait row $trait"))
         end
         return nothing
     end
@@ -880,14 +880,14 @@ function _check_masked_poisson_source_diagonals(projected, sources, observed, p)
         return block
     end
     rank(vcat(blocks...)) == offsets[end] ||
-        throw(ArgumentError("masked Poisson source diagonals are confounded on the observed cells"))
+        throw(ArgumentError("$label source diagonals are confounded on the observed cells"))
     return nothing
 end
 
 # On the log-SD scale a nearly zero variance can have a tiny gradient even
 # when increasing that variance improves the fitted likelihood. Probe each
 # diagonal at a small SD while holding all other coordinates fixed.
-function _masked_poisson_boundary_start(objective, theta, value, sources, p, q)
+function _masked_canonical_boundary_start(objective, theta, value, sources, p, q)
     best = nothing
     offset = q
     release_sd = log(0.05)
@@ -948,7 +948,7 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, bi
                              observed=nothing)
     p, _ = size(Y)
     response = if observed !== nothing
-        _rank_start_response(family, observed.y, nothing)
+        _rank_start_response(family, observed.y, observed.trials)
     elseif binomial_link === nothing
         _rank_start_response(family, Y, N)
     else
@@ -983,24 +983,55 @@ function _laplace_rank_trials(::Union{Poisson,NegativeBinomial,NB1}, Y, N; requi
     return ones(length(Y))
 end
 
-function _masked_poisson_rank_data(Y, mask; label="structured Poisson")
-    p, n = size(Y)
-    size(mask) == size(Y) || throw(DimensionMismatch("Poisson mask must match Y"))
-    _check_response_support(:count, Y, mask; caller=label)
+_masked_canonical_label(::Poisson) = "masked Poisson"
+_masked_canonical_label(::Binomial) = "masked Binomial"
+
+function _masked_canonical_rank_data(family, Y, mask, N=nothing)
+    label = _masked_canonical_label(family)
+    p = size(Y, 1)
+    size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
+    binomial = family isa Binomial
+    binomial || N === nothing || throw(ArgumentError("Poisson rank fitting does not use trial counts"))
     cells = findall(vec(mask))
     traits = mod1.(cells, p)
     units = cld.(cells, p)
     values = vec(Y)[cells]
-    all(y -> y <= min(maxintfloat(Float64), typemax(Int)), values) ||
+    any(ismissing, values) && throw(ArgumentError("$label cannot include missing observed responses"))
+    max_count = min(maxintfloat(Float64), typemax(Int))
+    trials = if N === nothing
+        ones(length(cells))
+    else
+        N isa AbstractMatrix && size(N) == size(Y) ||
+            throw(ArgumentError("$label requires a matching trial-count matrix N"))
+        measured = vec(N)[cells]
+        all(x -> x isa Real && isfinite(x) && 1 <= x <= max_count && isinteger(x), measured) ||
+            throw(ArgumentError("$label requires positive exactly representable integer trials in observed cells"))
+        all(isone, measured) || all(>=(2), measured) ||
+            throw(ArgumentError("$label requires all single trials or all grouped trials in observed cells"))
+        Float64.(measured)
+    end
+    _check_response_support(binomial ? :binomial : :count, Y, mask; caller=label, N)
+    all(y -> y <= max_count, values) ||
         throw(ArgumentError("$label requires counts exactly representable as Float64"))
     for trait in 1:p
-        any(==(trait), traits) ||
+        trait_cells = findall(==(trait), traits)
+        isempty(trait_cells) &&
             throw(ArgumentError("$label requires observations for every trait; trait row $trait has none"))
-        any(>(0), values[traits .== trait]) ||
-            throw(ArgumentError("$label requires a positive observed count in every trait; trait row $trait has none"))
+        successes = any(>(0), view(values, trait_cells))
+        if binomial
+            failures = any(i -> values[i] < trials[i], trait_cells)
+            successes && failures ||
+                throw(ArgumentError("$label requires an observed success and failure in every trait; trait row $trait lacks one outcome"))
+        else
+            successes ||
+                throw(ArgumentError("$label requires a positive observed count in every trait; trait row $trait has none"))
+        end
     end
-    return (; cells, traits, units, y=Float64.(values))
+    return (; cells, traits, units, y=Float64.(values), trials)
 end
+
+# Keep the checked-in masked Poisson evidence driver working across this refactor.
+_masked_poisson_rank_data(Y, mask) = _masked_canonical_rank_data(Poisson(), Y, mask)
 
 function _laplace_rank_trials(::CensoredPoisson, Y, N; check_trait_support=true)
     N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
@@ -1246,14 +1277,14 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Poisson && N === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson without trial counts"))
-        data = _masked_poisson_rank_data(Y, mask)
+        family isa Union{Poisson,Binomial} && binomial_link === nothing ||
+            throw(ArgumentError("an observation mask on this path requires canonical Poisson or logit Binomial"))
+        data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
-            throw(ArgumentError("structured Poisson requires at least two observed measurement columns"))
+            throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
         data
     end
-    trials = observed === nothing ? _laplace_rank_trials(family, Y, N) : ones(length(observed.y))
+    trials = observed === nothing ? _laplace_rank_trials(family, Y, N) : observed.trials
     ndisp = _rank_dispersion_count(family, p)
     estimated_df = family isa StudentTFamily && family.ν === nothing
     df_boundary(theta) = estimated_df ?
@@ -1273,7 +1304,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     if observed !== nothing
         design = design[observed.cells, :]
         rank(design) == size(design, 2) ||
-            throw(ArgumentError("structured Poisson mean design is rank-deficient on the observed cells"))
+            throw(ArgumentError("$(_masked_canonical_label(family)) mean design is rank-deficient on the observed cells"))
     end
     q = size(design, 2)
     projected = [s.projection * s.covariance * s.projection' for s in sources]
@@ -1281,7 +1312,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         rank(hcat(vec.(projected)...)) == length(sources) ||
             throw(ArgumentError("projected covariance sources must be linearly independent"))
     else
-        _check_masked_poisson_source_diagonals(projected, sources, observed, p)
+        _check_masked_canonical_source_diagonals(projected, sources, observed, p, _masked_canonical_label(family))
     end
     family isa _MixedRankResponse && _validate_mixed_rank_residual(projected, sources, n)
     kernels = projected
@@ -1440,7 +1471,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     end
     if observed !== nothing && best.ok
         objective(theta) = fg!(true, nothing, theta)
-        probe(attempt) = _masked_poisson_boundary_start(objective, attempt.theta, attempt.value, sources, p, q)
+        probe(attempt) = _masked_canonical_boundary_start(objective, attempt.theta, attempt.value, sources, p, q)
         release = probe(best)
         if optimizer === nothing && iterations > 0
             for _ in 1:2
@@ -1463,7 +1494,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
             push!(diagnostics, (; start_kind=:variance_boundary, optimizer=missing,
                 termination="ImprovingVarianceProbe", iterations=missing, loglik=-objective(release),
                 gradient=missing, accepted=false,
-                message="increasing a near-zero masked Poisson source variance improved the likelihood"))
+                message="increasing a near-zero $(_masked_canonical_label(family)) source variance improved the likelihood"))
             best = (; best..., ok=false)
         end
     end

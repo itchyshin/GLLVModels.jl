@@ -104,7 +104,7 @@ function _select_structured_ranks(fit_candidate, sources, ranks;
     return (; attempts, criterion, best, ties, complete, provisional=!complete)
 end
 
-function _bernoulli_rank_diagnostic(fit, Y, sources, X)
+function _bernoulli_rank_diagnostic(fit, Y, sources, X; observed=nothing)
     fit.converged || return nothing
     p, n = size(Y)
     max_loading = zeros(p)
@@ -129,14 +129,23 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X)
     isempty(runaway) || return "Bernoulli loading ratio reached 25 for trait rows " * join(runaway, ", ")
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     link_variance = sum(diag(K) * diag(B)' for (K, B) in zip(projected, fit.trait_covariances))
-    inflated = findall(>=(8^2), vec(maximum(link_variance; dims=1)))
+    trait_cells = observed === nothing ? nothing : [findall(==(t), observed.traits) for t in 1:p]
+    peak_variance = observed === nothing ? vec(maximum(link_variance; dims=1)) :
+        [maximum(link_variance[observed.units[trait_cells[t]], t]) for t in 1:p]
+    inflated = findall(>=(8^2), peak_variance)
     isempty(inflated) || return "Bernoulli latent link-scale SD reached 8 for trait rows " * join(inflated, ", ")
-    prevalence = vec(mean(Y; dims=2))
+    prevalence = observed === nothing ? vec(mean(Y; dims=2)) : [mean(observed.y[cells]) for cells in trait_cells]
     prevalence_limit = 0.9
     extreme = findall(x -> x <= 1 - prevalence_limit || x >= prevalence_limit, prevalence)
     isempty(extreme) && return nothing
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
-    saturated_cells = if fit isa BinomialRankSourcesFit
+    saturated_cells = if observed !== nothing
+        covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
+        mode = _laplace_rank_mode_value(Binomial(), observed.y, observed.trials, design[observed.cells, :],
+                                       covariance, fit.beta; allow_roundoff_psd=true)
+        mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
+        abs.(mode.eta) .>= log(99)
+    elseif fit isa BinomialRankSourcesFit
         mode = _binomial_rank_cv_point(fit.successes, fit.trials, design, sources, fit)
         mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
         probabilities = linkinv.(Ref(fit.link), mode.eta)
@@ -148,7 +157,8 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X)
         mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
         abs.(mode.eta) .>= log(99)
     end
-    saturated = vec(mean(reshape(saturated_cells, p, n); dims=2))
+    saturated = observed === nothing ? vec(mean(reshape(saturated_cells, p, n); dims=2)) :
+        [mean(saturated_cells[cells]) for cells in trait_cells]
     flagged = filter(j -> relative[j] >= 8 || saturated[j] >= 0.5, extreme)
     isempty(flagged) && return nothing
     return "Bernoulli extreme prevalence with loading or saturation diagnostic for trait rows " * join(flagged, ", ")
@@ -337,12 +347,14 @@ entries in `Y`. BIC counts observed cells, or observed groups for
 `:bic_sites`. Masked comparisons return the observed cells as
 `observation_mask`. If the sampled source trait diagonals can span the
 residual identity, supply `sigma_eps_fixed` to separate the variances.
-Canonical Poisson rank selection also accepts a Boolean observation `mask`
-or `missing` entries. Information criteria count observed cells, or observed
-groups for `:bic_sites`. With `:blocked_cv`, each training fold needs a
-positive observed count in every trait and at least two observed groups.
-Each held fold needs observed counts. The fold scores use only the observed
-cells and retain their training and held counts if a fold fails.
+Canonical Poisson and logit Binomial rank selection also accept a Boolean
+observation `mask` or `missing` responses. Information criteria count observed
+cells, or observed groups for `:bic_sites`. Measured Binomial cells retain their
+trial counts in `N`, with single trials when `N` is omitted. With `:blocked_cv`,
+each training fold needs at least two observed groups and positive Poisson
+counts or both Binomial outcomes in every trait. Each held fold needs observed
+responses. Fold scores use only observed cells, with cell counts and Binomial
+trial totals retained when a fold fails.
 For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
 supply one fold label per measurement column to compare joint conditional
 log scores on held-out units. Keep all measurements of a unit in the same
@@ -664,9 +676,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson
-            return _select_masked_poisson_ranks(Y, resolved_mask, sources; ranks, criterion, site_groups,
-                sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+        if poisson || (binomial && binomial_link === nothing)
+            return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
+                site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
         zero_inflated &&
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
@@ -1006,88 +1018,107 @@ function _structured_cv_covariance(sources, covariances, nobs; residual_variance
     return covariance
 end
 
-function _masked_poisson_rank_diagnostic(fit)
+function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, design)
     last_attempt = last(fit.optimizer_diagnostics)
     last_attempt.start_kind === :variance_boundary && return last_attempt.message
-    fit.converged || return "masked Poisson optimization did not converge: gradient $(fit.gradient_norm)"
+    fit.converged || return "$(_masked_canonical_label(family)) optimization did not converge: gradient $(fit.gradient_norm)"
+    if family isa Binomial && all(isone, observed.trials)
+        return _bernoulli_rank_diagnostic(fit, Y, sources, design; observed)
+    end
     return nothing
 end
 
-function _masked_poisson_cv_point(Y, mask, observed, design, training, sources, fit_candidate)
+function _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, sources, fit_candidate)
     p, n = size(Y)
+    label = _masked_canonical_label(family)
     training_rows = findall(in(BitSet(training)), observed.units)
     length(training_rows) < length(observed.cells) ||
-        error("masked Poisson fold has no observed held responses")
+        error("$label fold has no observed held responses")
     columns = vec(reshape(1:length(Y), p, n)[:, training])
     training_sources = _structured_training_sources(sources, training)
-    fit = fit_candidate(Y[:, training], mask[:, training], training_sources, design[columns, :])
-    diagnostic = _masked_poisson_rank_diagnostic(fit)
-    diagnostic === nothing || error("masked Poisson training fold: $diagnostic")
+    Y_train, mask_train = Y[:, training], mask[:, training]
+    N_train = N === nothing ? nothing : N[:, training]
+    D_train = design[columns, :]
+    fit = fit_candidate(Y_train, N_train, mask_train, training_sources, D_train)
+    obs_train = _masked_canonical_rank_data(family, Y_train, mask_train, N_train)
+    diagnostic = _masked_canonical_rank_diagnostic(fit, family, Y_train, obs_train, training_sources, D_train)
+    diagnostic === nothing || error("$label training fold: $diagnostic")
     nobs(fit) == length(training_rows) ||
-        error("masked Poisson training fit returned the wrong observation count")
+        error("$label training fit returned the wrong observation count")
     dof(fit) == size(design, 2) + sum(s -> _source_nparams(s, p), sources) ||
-        error("masked Poisson training fit returned the wrong parameter count")
+        error("$label training fit returned the wrong parameter count")
 
     projected = [s.projection * s.covariance * s.projection' for s in sources]
-    covariance = _masked_poisson_rank_covariance(projected, fit.trait_covariances, observed)
+    covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
     D = design[observed.cells, :]
-    trials = ones(length(observed.y))
-    train = _laplace_rank_point(observed.y[training_rows], trials[training_rows], D[training_rows, :],
-                               covariance[training_rows, training_rows], fit.beta; allow_roundoff_psd=true)
+    train = _laplace_rank_point(observed.y[training_rows], observed.trials[training_rows], D[training_rows, :],
+                               covariance[training_rows, training_rows], fit.beta; family, allow_roundoff_psd=true)
     isfinite(train) && isapprox(train, loglikelihood(fit); atol=1e-7, rtol=0) ||
-        error("masked Poisson training fit and joint predictive model have different likelihoods")
-    joint = _laplace_rank_point(observed.y, trials, D, covariance, fit.beta; allow_roundoff_psd=true)
-    isfinite(joint) || error("joint masked Poisson Laplace likelihood failed at the training parameters")
+        error("$label training fit and joint predictive model have different likelihoods")
+    joint = _laplace_rank_point(observed.y, observed.trials, D, covariance, fit.beta; family, allow_roundoff_psd=true)
+    isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
-    isfinite(score) && score <= 0 || error("masked Poisson held log probability must be finite and nonpositive")
+    isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
     return (; fit, training_loglik=train, joint_loglik=joint, held_score=score)
 end
 
-function _select_masked_poisson_ranks(Y, mask, sources; ranks, criterion, site_groups, sites, tie_atol,
-                                      folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+function _masked_poisson_cv_point(Y, mask, observed, design, training, sources, fit_candidate)
+    fit_poisson(data, _, obs, candidate, mean_design) = fit_candidate(data, obs, candidate, mean_design)
+    return _masked_canonical_cv_point(Poisson(), Y, nothing, mask, observed, design, training, sources, fit_poisson)
+end
+
+function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criterion, site_groups, sites, tie_atol,
+                                        folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
     criterion === :blocked_cv || folds === nothing ||
         throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
-    N === nothing || throw(ArgumentError("Poisson rank fitting does not use trial counts"))
     coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
     sigma_eps_fixed === nothing || throw(ArgumentError("non-Gaussian rank selection has no Gaussian residual SD"))
-    sites >= 2 || throw(ArgumentError("structured Poisson requires at least two observed sites"))
+    label = _masked_canonical_label(family)
+    sites >= 2 || throw(ArgumentError("$label requires at least two observed sites"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    observed = _masked_poisson_rank_data(Y, mask)
+    observed = _masked_canonical_rank_data(family, Y, mask, N)
     p, n = size(Y)
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
-    fit_observed(data, obs_mask, candidate, mean_design) =
-        _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask,
-            g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true)
-    refit(candidate) = fit_observed(Y, mask, candidate, design)
+    fit_observed(data, trials, obs_mask, candidate, mean_design) =
+        _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask, N=trials,
+            family, g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true)
+    refit(candidate) = fit_observed(Y, N, mask, candidate, design)
+    check_fit(fit, candidate) = _masked_canonical_rank_diagnostic(fit, family, Y, observed, candidate, design)
     result = if criterion === :blocked_cv
         groups = site_groups === nothing ? (1:n) : site_groups
         function counts(training)
             train = in.(observed.units, Ref(BitSet(training)))
-            return (; n_train=count(train), n_held=count(!, train),
+            metadata = (; n_train=count(train), n_held=count(!, train),
                 groups_train=length(unique(groups[observed.units[train]])),
                 groups_held=length(unique(groups[observed.units[.!train]])))
+            family isa Poisson && return metadata
+            return (; metadata..., trials_train=sum(Int128, observed.trials[train]; init=Int128(0)),
+                trials_held=sum(Int128, observed.trials[.!train]; init=Int128(0)),
+                successes_train=sum(Int128, observed.y[train]; init=Int128(0)),
+                successes_held=sum(Int128, observed.y[.!train]; init=Int128(0)))
         end
         function evaluate(candidate, training)
             counts(training).groups_train >= 2 ||
-                error("masked Poisson training fold requires at least two observed groups")
-            return _masked_poisson_cv_point(Y, mask, observed, design, training, candidate, fit_observed).held_score
+                error("$label training fold requires at least two observed groups")
+            return _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, candidate, fit_observed).held_score
         end
         function refit_cv(candidate)
             fit = refit(candidate)
-            diagnostic = _masked_poisson_rank_diagnostic(fit)
-            diagnostic === nothing || error("masked Poisson full-data refit: $diagnostic")
+            diagnostic = check_fit(fit, candidate)
+            diagnostic === nothing || error("$label full-data refit: $diagnostic")
             return fit
         end
         _structured_blocked_grid(evaluate, refit_cv, sources, ranks, folds, p, n, tie_atol;
                                   groups=site_groups, fold_counts=counts)
     else
         _select_structured_ranks(refit, sources, ranks;
-                                  ntraits=p, cells=length(observed.cells), sites, criterion, tie_atol,
-                                  check_fit=(fit, _) -> _masked_poisson_rank_diagnostic(fit))
+                                  ntraits=p, cells=length(observed.cells), sites, criterion, tie_atol, check_fit)
     end
-    return merge(result, (; observation_mask=copy(mask)))
+    result = merge(result, (; observation_mask=copy(mask)))
+    family isa Poisson && return result
+    return merge(result, (; observed_trials=sum(Int128, observed.trials), observed_successes=sum(Int128, observed.y)))
 end
 
 function _structured_poisson_cv_score(Y, design, training, sources, fit_candidate; family=Poisson())
