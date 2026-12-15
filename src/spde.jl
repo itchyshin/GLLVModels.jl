@@ -288,6 +288,8 @@ Matérn correlation it approximates.
 function matern_correlation(r::Real, κ::Real; ν::Real = 1.0)
     κ > 0 || throw(ArgumentError("κ must be positive; got $κ"))
     ν > 0 || throw(ArgumentError("ν must be positive; got $ν"))
+    isfinite(r) && r >= 0 ||
+        throw(ArgumentError("r must be a finite, non-negative separation; got $r"))
     r == 0 && return 1.0
     x = κ * r
     return (x^ν) * besselk(ν, x) / (2.0^(ν - 1) * gamma(ν))
