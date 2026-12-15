@@ -639,6 +639,27 @@ In the checked run all required folds scored, and blocked CV selected
 options to `fit_gllvm(Y_delta, delta_sources; ...)` to return the
 selected fit, or `nothing` if a required fold fails.
 
+### Missing amounts with a Gamma positive component
+
+Use the Gamma fixture with the same groups, kernel and omission
+positions. Its positive amounts follow a Gamma distribution.
+
+```julia
+delta_gamma_data = first(readdlm(joinpath(delta_dir, "structured-rank-delta-gamma.csv"), ','; header=true))
+@assert String.(delta_gamma_data[:, 1]) == delta_groups
+@assert Int.(delta_gamma_data[:, 2]) == delta_folds
+Y_delta_gamma = permutedims(Float64.(delta_gamma_data[:, 3:5]))
+masked_delta_gamma_cv = select_lv(Y_delta_gamma, delta_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=DeltaGamma(), predictor=:shared,
+    site_groups=delta_groups, folds=delta_folds, mask=delta_mask)
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for a in masked_delta_gamma_cv.attempts for f in a.folds]
+masked_delta_gamma_cv.best === nothing ? nothing : masked_delta_gamma_cv.best.ranks
+```
+
+All 16 held comparisons scored in the Linux check. Julia selected
+`phy = 0` and `tip = 0` by blocked CV on this fixture.
+
 ## Compare ranks for Tweedie measurements
 
 Use a Tweedie log-link model for nonnegative measurements with a
