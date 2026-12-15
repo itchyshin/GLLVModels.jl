@@ -113,6 +113,23 @@ function Base.show(io::IO, f::RowEffectFit)
     print(io, ", loglik=", round(f.loglik; sigdigits = 7), f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
+# Every site (column of the p x n response) needs at least one observed cell on the
+# fixed row-effect route: site s has its own parameter rho_s, which no cell informs when
+# the whole column is `missing` or masked out. The fit used to keep that rho_s at its start
+# value, report convergence and count it in `dof` (AIC 2 too high per empty site); with the
+# reference site (column 1, rho_1 = 0) empty, beta and the other rho were confounded by a
+# constant shift, so the returned intercepts were arbitrary. Same rule as the per-trait check
+# (`_check_every_trait_observed`). `msk === nothing` means fully observed.
+function _check_every_site_observed(msk; caller::AbstractString)
+    msk === nothing && return nothing
+    empty = [s for s in axes(msk, 2) if !any(view(msk, :, s))]
+    isempty(empty) && return nothing
+    throw(ArgumentError("$caller: site $(empty[1]) (column $(empty[1]) of `Y`) has no observed " *
+        "cell" * (length(empty) > 1 ? " ($(length(empty)) such sites: $(join(empty, ", ")))" : "") *
+        ": every cell is `missing` or masked out, so its row effect is not identified. " *
+        "Drop the empty site(s) from `Y` (and from `mask` and `N`)."))
+end
+
 """
     fit_roweffect_gllvm(Y; family, K, link=nothing, N=nothing, …) -> RowEffectFit
 
@@ -156,6 +173,7 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
 
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
+    _check_every_site_observed(msk; caller = "fit_roweffect_gllvm")
     _check_family_response_support(family, Y, msk; caller = "fit_roweffect_gllvm", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
