@@ -240,6 +240,17 @@ function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_powe
         push!(diagnostics, (; stage, iterations=Optim.iterations(result), loglik=-value, gradient=residual, ok))
         return (; theta, value, residual, ok)
     end
+    function refine_endpoint(endpoint, stage)
+        for _ in 1:2
+            !endpoint.ok && endpoint.residual <= 100g_tol || break
+            refined = _tweedie_rank_refine(fg!, endpoint, g_tol)
+            refined.residual < endpoint.residual || break
+            endpoint = refined
+            push!(diagnostics, (; stage, iterations=1, loglik=-endpoint.value,
+                                 gradient=endpoint.residual, ok=endpoint.ok))
+        end
+        return endpoint
+    end
     best = attempt(method, start, :initial)
     if optimizer === nothing && iterations > 0 && !best.ok && isfinite(best.value)
         retry = attempt(Optim.BFGS(; linesearch=linesearch()), best.theta, :warm_retry)
@@ -247,14 +258,7 @@ function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_powe
                 (retry.ok || retry.residual < best.residual || retry.value < best.value - 1e-8)
             best = retry
         end
-        for _ in 1:2
-            !best.ok && best.residual <= 100g_tol || break
-            refined = _tweedie_rank_refine(fg!, best, g_tol)
-            refined.residual < best.residual || break
-            best = refined
-            push!(diagnostics, (; stage=:gradient_refinement, iterations=1, loglik=-best.value,
-                                 gradient=best.residual, ok=best.ok))
-        end
+        best = refine_endpoint(best, :gradient_refinement)
     end
     boundary(best) = best.ok ? _delta_rank_boundary_start(objective, best.theta, best.value, sources, p) : nothing
     release = boundary(best)
@@ -262,6 +266,7 @@ function _fit_tweedie_rank_sources(Y, sources, geometry, start_power, fixed_powe
         for _ in 1:2
             release === nothing && break
             retry = attempt(default, release, :variance_release)
+            retry = refine_endpoint(retry, :variance_release_refinement)
             retry.ok && retry.value < best.value || break
             best = retry
             release = boundary(best)
