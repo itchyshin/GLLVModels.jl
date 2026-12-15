@@ -327,28 +327,44 @@ estimates. A required fold failure leaves the comparison without a
 winner. Intervals from the full-data refit are conditional on the
 selected ranks.
 
-For unmeasured cells, set the corresponding entries of a Boolean
-`mask` to `false`, or use `missing` in the response matrix. Here the
-first trait is unmeasured in four columns. The criterion still includes
-each measured zero.
+Set unmeasured cells of a Boolean `mask` to `false`, or mark those
+cells as `missing` in the response matrix. In each of the four folds,
+omit the first measurement of trait 1 and the second measurement of
+trait 3. This leaves 424 measured counts, including measured zeros.
+Cell BIC uses the number of measured counts, and site BIC uses the
+number of groups with measurements.
 
 ```julia
 zinb2_mask = trues(size(Y_zinb2))
-zinb2_mask[1, 1:36:size(Y_zinb2, 2)] .= false
+zinb2_mask[1, 1:36:end] .= false
+zinb2_mask[3, 2:36:end] .= false
 masked_zinb2_grid = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
     criterion=:bic_sites, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
     mask=zinb2_mask)
-[(row.ranks, row.nobs, row.bic_sites) for row in masked_zinb2_grid.attempts]
+[(row.ranks, row.status, row.nobs, row.bic_sites, row.message)
+ for row in masked_zinb2_grid.attempts]
 ```
 
-Pass the same mask with the blocked CV options to fit each trait's NB2
-size on its measured training counts and evaluate the score on measured
-counts only. Every training split needs at least two groups with
-measurements and a measured zero and positive count for each trait.
-Each held split needs at least one measured count. Cell BIC uses the
-number of measured counts, and site BIC uses the number of groups with
-measurements. Pass the same options to `fit_gllvm(Y_zinb2, zinb2_sources; ...)`
-to return the selected fit directly.
+Use the same mask for blocked CV. Each fold fits the NB2 sizes on its
+measured training counts and uses those sizes in both terms of the held
+score. Every training split needs at least two groups with measurements
+and a measured zero and positive count for each trait. Each held split
+needs at least one measured count.
+
+```julia
+masked_zinb2_cv = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
+    folds=zinb2_folds, mask=zinb2_mask)
+zinb2_fold_table = [(; a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+                    for a in masked_zinb2_cv.attempts for f in a.folds]
+zinb2_fold_table
+```
+
+Each fold row reports 318 measured training counts and 106 measured held
+counts. When a score is `missing`, inspect that row's `message` for the
+reason. A failed required fold leaves `masked_zinb2_cv.best` as `nothing`.
+Pass the same options to `fit_gllvm(Y_zinb2, zinb2_sources; ...)` to return
+the selected fit directly.
 
 ## Compare ranks for zero-inflated binomial counts
 
