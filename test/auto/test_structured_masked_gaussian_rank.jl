@@ -1,4 +1,4 @@
-using GLLVModels, LinearAlgebra, Test
+using GLLVModels, LinearAlgebra, Logging, Random, Test
 
 @testset "Structured Gaussian information criteria use observed cells" begin
     values = [sin(i + j/3) + 0.2 * cos(i*j) for i in 1:3, j in 1:12]
@@ -65,4 +65,110 @@ using GLLVModels, LinearAlgebra, Test
     @test isfinite(only(supported.attempts).loglik)
     @test_throws ArgumentError select_lv(Y, sources; ranks, criterion=:blocked_cv)
     @test_throws ArgumentError select_lv(Y, sources; ranks, criterion=:bic, family=GLLVModels.Poisson())
+end
+
+@testset "Masked Gaussian blocked scores predict only measured held cells" begin
+    G = GLLVModels
+    rng = MersenneTwister(33102)
+    p, n = 2, 24
+    units = 1:n
+    folds = repeat(1:2; inner=n ÷ 2)
+    K = [0.55^abs(i-j) for i in units, j in units]
+    tip = Matrix{Float64}(I, n, n)
+    sources = [SourceCovariance(K; groups=units, name=:phy, mode=:indep),
+               SourceCovariance(tip; groups=units, name=:tip, mode=:indep)]
+    X = hcat(G._trait_mean_design(p,n), repeat(range(-1,1; length=n); inner=p))
+    beta = [0.35, -0.12, 0.06]
+    sigma = 0.035
+    phy_trait = Diagonal([0.035, 0.042].^2)
+    tip_trait = Diagonal([0.031, 0.028].^2)
+    C = kron(K, phy_trait) + kron(tip, tip_trait) + sigma^2 * I
+    Y = reshape(X * beta + cholesky(Symmetric(C)).L * randn(rng, p*n), p, n)
+    mask = trues(p,n)
+    mask[2,3] = false
+    mask[:,13] .= false
+    hidden = copy(Y)
+    hidden[.!mask] .= NaN
+    missing_Y = Matrix{Union{Missing,Float64}}(Y)
+    missing_Y[.!mask] .= missing
+    ranks = (phy=[0], tip=[0])
+    coefficient_names = [:first, :second, :slope]
+    options = (; ranks, criterion=:blocked_cv, folds, site_groups=units, X, coefficient_names,
+               sigma_eps_fixed=sigma, g_tol=1e-5)
+    explicit = select_lv(hidden, sources; options..., mask)
+    implicit = select_lv(missing_Y, sources; options...)
+    @test explicit.complete && implicit.complete && explicit.best.fit !== nothing
+    @test explicit.observation_mask == implicit.observation_mask == mask
+    @test explicit.observation_mask !== mask
+    @test explicit.attempts == implicit.attempts
+    @test explicit.best.fit.parameters == implicit.best.fit.parameters
+    @test G.nobs(explicit.best.fit) == count(mask)
+    @test G.dof(explicit.best.fit) == length(beta) + 2p
+    @test explicit.best.fit.coefficient_names == coefficient_names
+    rows = only(explicit.attempts).folds
+    @test getproperty.(rows, :n_train) == [22,23]
+    @test getproperty.(rows, :n_held) == [23,22]
+    @test getproperty.(rows, :groups_held) == [12,11]
+    @test all(row -> row.log_score > 0, rows)
+    @test explicit.best.blocked_cv ≈ -sum(row.log_score for row in rows)
+    logger = Test.TestLogger()
+    shortcut = with_logger(logger) do
+        fit_gllvm(missing_Y, sources; options...)
+    end
+    logged = only(filter(log -> haskey(log.kwargs, :selection), logger.logs)).kwargs[:selection]
+    @test logged.attempts == explicit.attempts
+    @test shortcut.parameters == explicit.best.fit.parameters
+
+    training = findall(!=(1), folds)
+    function fit_training(data, measured, candidates, design)
+        args = (; X=design, coefficient_names, sigma_eps_fixed=sigma, g_tol=1e-5, iterations=500)
+        fit = G._fit_masked_gaussian_rank(data, measured, candidates; args..., optimizer=nothing)
+        return fit.converged ? fit : G._fit_masked_gaussian_rank(data, measured, candidates; args..., optimizer=G.Optim.BFGS())
+    end
+    point(data) = G._structured_masked_gaussian_cv_point(data, mask, X, training, sources, fit_training)
+    frozen = point(hidden)
+    perturbed = copy(hidden)
+    perturbed[1,1] += 0.4
+    perturbed[2,3] = Inf
+    changed = point(perturbed)
+    @test frozen.fit.parameters == changed.fit.parameters
+    @test frozen.training_loglik == changed.training_loglik
+    @test frozen.held_score == rows[1].log_score
+    @test changed.held_score != frozen.held_score
+    cells = findall(vec(mask))
+    train = findall(in(training), cld.(cells,p))
+    held = setdiff(eachindex(cells), train)
+    fit = frozen.fit
+    joint = (kron(K,fit.trait_covariances[1]) + kron(tip,fit.trait_covariances[2]) + sigma^2 * I)[cells,cells]
+    centered = vec(Y)[cells] - X[cells,:] * fit.beta
+    cross = joint[held,train]
+    conditional_mean = cross * (joint[train,train] \ centered[train])
+    conditional_cov = joint[held,held] - cross * (joint[train,train] \ joint[train,held])
+    conditional = G._structured_normal_score(conditional_cov, centered[held] - conditional_mean)
+    @test frozen.held_score ≈ conditional atol=1e-10
+
+    empty_folds = copy(folds)
+    empty_folds[13] = 3
+    empty_held = select_lv(hidden, sources; options..., mask, folds=empty_folds)
+    empty_row = only(filter(row -> row.fold == 3, only(empty_held.attempts).folds))
+    @test !empty_held.complete && empty_held.best === nothing
+    @test ismissing(empty_row.log_score) && occursin("no observed held responses", empty_row.message)
+    @test empty_row.n_held == empty_row.groups_held == 0
+    missing_trait = copy(mask)
+    missing_trait[1,training] .= false
+    unusable = select_lv(hidden, sources; options..., mask=missing_trait)
+    @test !unusable.complete && unusable.best === nothing
+    @test occursin("trait 1", first(only(unusable.attempts).folds).message)
+    groups = repeat(1:n÷2; inner=2)
+    @test_throws r"one measurement column per unit" select_lv(hidden, sources; options..., mask, site_groups=groups)
+    repeated = [SourceCovariance(K[1:12,1:12]; groups, name=:phy, mode=:indep)]
+    @test_throws r"one measurement column per unit" select_lv(hidden, repeated; options..., mask, ranks=(phy=[0],))
+
+    free = select_lv(hidden, sources[1:1]; options..., mask, ranks=(phy=[0],), sigma_eps_fixed=nothing)
+    @test free.complete && free.best.fit !== nothing
+    @test free.best.fit.sigma_eps > 0
+    @test G.dof(free.best.fit) == length(beta) + p + 1
+    aliased = select_lv(hidden, sources; options..., mask, sigma_eps_fixed=nothing)
+    @test !aliased.complete && aliased.best === nothing
+    @test all(row -> occursin("residual confounding", row.message), only(aliased.attempts).folds)
 end
