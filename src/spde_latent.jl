@@ -78,6 +78,28 @@ function _spde_latent_hessian(Q::AbstractMatrix, A::AbstractMatrix,
     return hvcat(ntuple(_ -> K, K), blocks...)
 end
 
+# The joint-Laplace kernel reads `Ntr[t, s]` under `@inbounds` and broadcasts `β`, `Λ` and
+# the Fisher weights against `Y`, so a wrong shape was either read past the end of the array
+# (a `p × 1` trial-count matrix) or silently broadcast to a different model (a length-1 `β`,
+# a one-row projector). Refuse every shape that is not the one the model defines.
+function _spde_latent_check_shapes(caller::AbstractString, Y::AbstractMatrix,
+        Ntr::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
+        A::AbstractMatrix, Q::AbstractMatrix)
+    p, M = size(Y)
+    size(Ntr) == (p, M) || throw(DimensionMismatch(
+        "$caller: the trial-count matrix N must be the size of Y ($p × $M); got $(size(Ntr))"))
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "$caller: the loading matrix Λ must have one row per row of Y ($p); got $(size(Λ))"))
+    length(β) == p || throw(DimensionMismatch(
+        "$caller: the intercept β must have one entry per row of Y ($p); got length $(length(β))"))
+    size(A, 1) == M || throw(DimensionMismatch(
+        "$caller: the projector A must have one row per column of Y ($M sites); got $(size(A))"))
+    Nn = size(A, 2)
+    size(Q) == (Nn, Nn) || throw(DimensionMismatch(
+        "$caller: the precision Q must be $Nn × $Nn, one row per mesh node (column of A); got $(size(Q))"))
+    return nothing
+end
+
 # Penalised log-likelihood φ(U) = ℓ_data(U) − ½ Σ_k u_kᵀ Q u_k that the mode search ascends.
 function _spde_latent_phi(family, Y::AbstractMatrix, Ntr::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link,
@@ -186,6 +208,7 @@ function spde_latent_marginal_loglik(family, Y::AbstractMatrix, Ntr::AbstractMat
         "hessian must be :fisher or :observed; got :$hessian"))
     p, M = size(Y)
     K = size(Λ, 2)
+    _spde_latent_check_shapes("spde_latent_marginal_loglik", Y, Ntr, Λ, β, A, Q)
 
     Qs = sparse(Q)
     local cholQ
@@ -326,6 +349,15 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
     _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "fit_spde_latent_gllvm")
+    # `N` is indexed as `N[t, s]` below: a scalar, a vector or a `p × 1` matrix stopped with a
+    # raw BoundsError from the warm start (and was read out of bounds by the kernel).
+    (N === nothing || N isa AbstractMatrix) || throw(ArgumentError(
+        "fit_spde_latent_gllvm: N must be a $p × $M matrix of trial counts, the size of Y; " *
+        "got a $(typeof(N))"))
+    (N === nothing || size(N) == (p, M)) || throw(DimensionMismatch(
+        "fit_spde_latent_gllvm: the trial-count matrix N must be the size of Y ($p × $M); got $(size(N))"))
+    size(locs, 1) == M || throw(DimensionMismatch(
+        "fit_spde_latent_gllvm: locs must have one row per column of Y ($M sites); got $(size(locs, 1))"))
     Ntr = N === nothing ? ones(eltype(Y), p, M) : N
     _check_family_response_support_normal(family, Y, nothing;
         caller = "fit_spde_latent_gllvm", N = Ntr)
