@@ -315,6 +315,7 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     size(Nm) == (p, n) || throw(ArgumentError("N must have size $(p)×$(n); got $(size(Nm))"))
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
+    _check_grouped_getLV_values(fams, Y, mask, offset)
     @inbounds for s in 1:n
         mi = mask === nothing ? nothing : view(mask, :, s)
         oi = offset === nothing ? nothing : view(offset, :, s)
@@ -323,6 +324,28 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(Λ) : Zt
+end
+
+# A unit is scored from its observed responses, so a response outside the family's support
+# (NaN, a negative count, y <= 0 for Gamma, 0 or 1 for Beta) has no score, and neither has a
+# unit whose linear predictor is not finite (NaN or Inf in the offset, or in X on a covariate
+# fit, where the offset is Xγ). The mode search returned a finite number for these: exactly 0
+# where it stopped at its start (NaN), a shifted score elsewhere. Refused here with the
+# fitters' own message. Cells the mask marks unobserved are not read. Shapes are not checked
+# here: a mask or offset of another shape is left to the caller's shape check.
+function _check_grouped_getLV_values(fams::AbstractVector, Y::AbstractMatrix, mask, offset)
+    (mask === nothing || size(mask) == size(Y)) || return nothing
+    kind = isempty(fams) ? nothing : _family_support_kind(first(fams))
+    kind === nothing || _check_response_support(kind, Y, mask; caller = "getLV")
+    (offset === nothing || size(offset) != size(Y)) && return nothing
+    @inbounds for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        isfinite(offset[t, i]) || throw(ArgumentError(
+            "getLV: the offset term of the linear predictor (the offset, or Xγ on a covariate " *
+            "fit) is $(offset[t, i]) at trait $t, unit $i. It must be finite at every observed " *
+            "cell: fix the offset or X there, or mark the cell unobserved (mask = false)."))
+    end
+    return nothing
 end
 
 # The offset `getLV` / `predict` add for a grouped fit that keeps its training offset in
