@@ -206,18 +206,21 @@ end
 # The observed information is the Hessian of the negative log-likelihood of the
 # supplied `y`, `X` and `Σ_phy` at the fitted parameters, so they must be the data
 # the fit was made on. Other data of the right shape (a subset of the sites, a
-# rescaled or shifted `y`, another `X`) gave a finite interval labelled
-# `:transformed_wald` with `pd_hessian = true`, built from the curvature of a
-# different likelihood at a point that is not its maximum; a `y` with the wrong
-# number of rows gave `:failed` with `pd_hessian = false`, as if the Hessian were
-# at fault. The shapes are checked, and the log-likelihood of the supplied data at
-# the fitted parameters must equal `fit.logLik` (relative tolerance 1e-6). A fit
-# with a retained data record checks its own data. A phylogenetic fit called
-# without `Σ_phy` is left as it was (#1178).
+# rescaled `y`, another `X`) gave a finite interval labelled `:transformed_wald`
+# with `pd_hessian = true`, built from the curvature of a different likelihood at
+# a point that is not its maximum; a `y` with the wrong number of rows gave
+# `:failed` with `pd_hessian = false`, as if the Hessian were at fault.
+#
+# Two checks. `_tw_check_shapes` runs before the Hessian. `_tw_check_loglik` runs
+# only when the Hessian is positive definite, that is when a finite interval would
+# otherwise be returned: the log-likelihood of the supplied data at the fitted
+# parameters must then equal `fit.logLik` (relative tolerance 1e-6). A non-PD
+# Hessian keeps its `:failed` rows. A fit with a retained data record checks its
+# own data. A phylogenetic fit called without `Σ_phy` is left as it was (#1178).
 const _TW_DATA_RTOL = 1e-6
-function _tw_check_data(fit::GllvmFit, y::AbstractMatrix,
-                        X::Union{Nothing, AbstractArray{<:Real, 3}},
-                        Σ_phy::Union{Nothing, AbstractMatrix})
+function _tw_check_shapes(fit::GllvmFit, y::AbstractMatrix,
+                          X::Union{Nothing, AbstractArray{<:Real, 3}},
+                          Σ_phy::Union{Nothing, AbstractMatrix})
     p = fit.model.p
     size(y, 1) == p || throw(ArgumentError(
         "derived Wald interval: `y` has $(size(y, 1)) rows but the fit has p = $p traits; " *
@@ -236,14 +239,20 @@ function _tw_check_data(fit::GllvmFit, y::AbstractMatrix,
             "derived Wald interval: `X` has $(size(Xm, 3)) covariate slices but the fit " *
             "has q = $q_full fixed effects; pass the `X` the fit was made with"))
     end
-    if fit.model.K_phy > 0 || fit.model.has_phy_unique
-        Σ_phy === nothing && return nothing
+    if Σ_phy !== nothing && (fit.model.K_phy > 0 || fit.model.has_phy_unique)
         size(Σ_phy) == (p, p) || throw(ArgumentError(
             "derived Wald interval: `Σ_phy` must be $p × $p, the matrix the fit was made " *
             "with; got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
     end
+    return nothing
+end
+
+function _tw_check_loglik(fit::GllvmFit, y::AbstractMatrix,
+                          X::Union{Nothing, AbstractArray{<:Real, 3}},
+                          Σ_phy::Union{Nothing, AbstractMatrix})
     ll = fit.logLik
     (isfinite(ll) && all(isfinite, y)) || return nothing
+    Xm = _mean_X(fit, X, size(y, 2))
     ll_hat = -gaussian_nll_packed(fit.pars.θ_packed, y; spec = _derived_spec(fit),
                                   X = _profile_free_X(fit, Xm), Σ_phy = Σ_phy)
     if !(isfinite(ll_hat) && abs(ll_hat - ll) ≤ _TW_DATA_RTOL * max(1.0, abs(ll)))
@@ -257,6 +266,14 @@ function _tw_check_data(fit::GllvmFit, y::AbstractMatrix,
     return nothing
 end
 
+# `r = (Σ, pd)`: check the data only when a covariance is about to be returned.
+function _tw_checked(fit::GllvmFit, y::AbstractMatrix,
+                     X::Union{Nothing, AbstractArray{<:Real, 3}},
+                     Σ_phy::Union{Nothing, AbstractMatrix}, r::Tuple)
+    (r[1] !== nothing && r[2]) && _tw_check_loglik(fit, y, X, Σ_phy)
+    return r
+end
+
 function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
                                 X::Union{Nothing, AbstractArray{<:Real, 3}},
                                 Σ_phy::Union{Nothing, AbstractMatrix})
@@ -264,7 +281,7 @@ function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
         covariance=_gaussian_record_vcov(fit,y;X=X,Σ_phy=Σ_phy)
         return all(isfinite,covariance) ? (covariance,true) : (nothing,false)
     end
-    _tw_check_data(fit, y, X, Σ_phy)
+    _tw_check_shapes(fit, y, X, Σ_phy)
     θ̂ = fit.pars.θ_packed
     nll = _confint_reconstruct_nll(fit, y, X, Σ_phy)
     H = try
@@ -275,13 +292,13 @@ function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
     # `lambda_constraint` pins are not parameters (#794): invert the free block and
     # give the pinned loadings zero rows and columns, R's `sd_report$cov.fixed`.
     pins = _lambda_constraint_pinned_theta_indices(fit)
-    isempty(pins) && return _tw_sigma_from_hessian_matrix(H)
+    isempty(pins) && return _tw_checked(fit, y, X, Σ_phy, _tw_sigma_from_hessian_matrix(H))
     free = setdiff(1:length(θ̂), pins)
     Σ_free, pd = _tw_sigma_from_hessian_matrix(H[free, free])
     Σ_free === nothing && return (nothing, pd)
     Σ = zeros(Float64, length(θ̂), length(θ̂))
     Σ[free, free] = Σ_free
-    return (Σ, pd)
+    return _tw_checked(fit, y, X, Σ_phy, (Σ, pd))
 end
 
 # Σ = inv(H) only when the (symmetrised) observed information is positive
@@ -366,9 +383,10 @@ Boundary note: if `g(θ̂)` equals a bound exactly (ρ = ±1, c² ∈ {0, 1}),
 with `method = :failed`. Interior estimates are the generic case.
 
 `y`, `X` and `Σ_phy` must be the data the fit was made on: the observed
-information is taken on them at the fitted parameters. Data of the wrong shape,
-and data whose log-likelihood at the fitted parameters is not `fit.logLik`, are
-refused with an `ArgumentError`.
+information is taken on them at the fitted parameters. Data of the wrong shape
+are refused with an `ArgumentError`, and so are data whose log-likelihood at the
+fitted parameters is not `fit.logLik` when the observed information is positive
+definite (a finite interval would otherwise be returned from them).
 """
 function transformed_wald_ci_derived(fit::GllvmFit, derived_fn_packed::Function;
                                      transform::Symbol,

@@ -11,6 +11,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
     y = Λ * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
     fit = fit_gaussian_gllvm(y; K = 1)
     msg(f) = try f(); "" catch err; err isa ArgumentError ? err.msg : "not an ArgumentError: $(typeof(err))" end
+    # refused with the data message, or (when the information is not PD) a failed row
+    function no_interval(f)
+        r = try
+            f()
+        catch err
+            return err isa ArgumentError && occursin("not the data", err.msg)
+        end
+        return r.method === :failed && isnan(r.lower) && isnan(r.upper)
+    end
 
     @testset "the fit's own data are accepted and the interval is unchanged" begin
         ok = GLLVModels.communality_wald_ci(fit, 1; y = y)
@@ -29,10 +38,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
 
     @testset "right shape or fewer sites, other data" begin
         other = Λ * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
-        for bad in (y .* 3.0, y .+ 1.0, other, y[:, 1:40])
+        for bad in (y .* 3.0, other, y[:, 1:40])
             @test occursin("not the data the fit was made on",
                            msg(() -> GLLVModels.communality_wald_ci(fit, 1; y = bad)))
         end
+        # Data whose observed information at the fitted parameters is not positive
+        # definite keep the failed row: no interval is returned from them.
+        shifted = GLLVModels.communality_wald_ci(fit, 1; y = y .+ 1.0)
+        @test shifted.method === :failed
+        @test isnan(shifted.lower) && isnan(shifted.upper)
         bad = y .* 3.0
         @test occursin("not the data", msg(() -> GLLVModels.correlation_wald_ci(fit, 1, 2; y = bad)))
         @test occursin("not the data", msg(() -> GLLVModels.standardized_loading_wald_ci(fit, 2, 1; y = bad)))
@@ -57,7 +71,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         @test occursin("covariate slices", msg(() -> GLLVModels.communality_wald_ci(fx, 1; y = yx, X = X[:, :, 1:1])))
         @test occursin("`X` is", msg(() -> GLLVModels.communality_wald_ci(fx, 1; y = yx, X = X[:, 1:50, :])))
         Xbad = copy(X); Xbad[:, :, 2] .= reverse(X[:, :, 2]; dims = 2)
-        @test occursin("not the data", msg(() -> GLLVModels.communality_wald_ci(fx, 1; y = yx, X = Xbad)))
+        @test no_interval(() -> GLLVModels.communality_wald_ci(fx, 1; y = yx, X = Xbad))
         ff = fit_gaussian_gllvm(yx; K = 1, X = X, β_fixed = [false, true])
         @test GLLVModels.communality_wald_ci(ff, 1; y = yx, X = X).method === :transformed_wald
     end
@@ -69,8 +83,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         yp = Λ * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n) .+ phy
         fp = fit_gaussian_gllvm(yp; K = 1, has_phy_unique = true, Σ_phy = A)
         @test GLLVModels.phylo_signal_wald_ci(fp, 1; y = yp, Σ_phy = A).method === :transformed_wald
-        @test occursin("not the data",
-                       msg(() -> GLLVModels.phylo_signal_wald_ci(fp, 1; y = yp, Σ_phy = Matrix(1.0I, p, p))))
+        @test no_interval(() -> GLLVModels.phylo_signal_wald_ci(fp, 1; y = yp, Σ_phy = Matrix(1.0I, p, p)))
         @test occursin("must be $p × $p",
                        msg(() -> GLLVModels.communality_wald_ci(fp, 1; y = yp, Σ_phy = Matrix(1.0I, p + 1, p + 1))))
         # no Σ_phy at all on a phylogenetic fit is issue #1178 and is left as it was
