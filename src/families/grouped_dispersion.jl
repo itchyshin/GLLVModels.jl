@@ -640,8 +640,12 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers
+gives the same scores). A value at an observed cell that is not a finite whole number
+>= 0 is refused with an `ArgumentError` naming the cell; mark unobserved cells with `mask`.
 """
-function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Real};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p = size(Y, 1)
@@ -879,8 +883,11 @@ end
     getLV(fit::NBGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion.
+
+`Y` may be any real matrix of whole numbers; a non-integer, negative or non-finite value at
+an observed cell is an `ArgumentError`.
 """
-function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
     p = size(Y, 1)
@@ -2468,8 +2475,12 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers
+gives the same scores). A value at an observed cell that is not a finite whole number
+>= 0 is refused with an `ArgumentError` naming the cell; mark unobserved cells with `mask`.
 """
-function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Real};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p = size(Y, 1)
@@ -2645,8 +2656,11 @@ end
     getLV(fit::NB1GroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
+
+`Y` may be any real matrix of whole numbers; a non-integer, negative or non-finite value at
+an observed cell is an `ArgumentError`.
 """
-function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
     p = size(Y, 1)

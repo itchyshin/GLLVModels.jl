@@ -72,8 +72,10 @@ On a fit made with an `offset`, `η` and the latent mode include it: the stored 
 offset (`fit.offset`) when `Y` has the training size, otherwise the `offset` you pass (a
 p×n matrix, a scalar or a length-p vector). New units from an offset fit without an
 `offset` are refused, as gllvmTMB refuses `newdata` that lacks the offset variable.
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function predict(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NBGroupedFit, Y::AbstractMatrix{<:Real};
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  mask = nothing, offset = nothing, modes::Symbol = :refit)
@@ -135,8 +137,10 @@ predict(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respons
             modes=:refit) -> p×n matrix
 
 As [`predict(::BetaGroupedFit, Y)`](@ref) for a grouped-dispersion NB1 fit.
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-predict(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response,
+predict(fit::NB1GroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
         N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
         mask = nothing, offset = nothing, modes::Symbol = :refit) =
     _grouped_glm_predict(fit, Y, type, mask, offset, modes, (; N = N))
@@ -152,8 +156,10 @@ they are approximately N(0,1) under a correct model (pass a fixed `rng` to repro
 A group whose fitted `r` is at the Poisson limit uses the Poisson CDF. `:pearson`
 returns `(Y − μ) / √(μ + μ²/r)`. Cells with `mask[t, s] == false` are `NaN`. The fitted
 means `μ` include the fit's offset by the rule of [`predict`](@ref).
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function residuals(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NBGroupedFit, Y::AbstractMatrix{<:Real};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
                    N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
@@ -175,8 +181,10 @@ mode `ẑ` (see [`getLV`](@ref)): `type=:link` returns `η = β + Xγ + Λẑ`; 
 (= `:mean`) returns `μ = linkinv(link, η)`. `X` is the `(p, n, q)` design given to
 [`fit_nb_gllvm_grouped_cov`](@ref) (a coefficient fixed at zero in `γ` ignores its
 covariate).
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function predict(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function predict(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Real},
                  X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, mask = nothing)
     _nb_grouped_check_type(type)
@@ -190,7 +198,7 @@ end
 """
     fitted(fit::NBGroupedCovFit, Y, X; mask=nothing) -> p×n matrix of fitted means.
 """
-fitted(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer}, X::AbstractArray{<:Real, 3};
+fitted(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
        mask = nothing) =
     predict(fit, Y, X; type = :response, mask = mask)
 
@@ -204,8 +212,10 @@ returns Dunn-Smyth randomized quantile residuals (approximately N(0,1) under a c
 model; pass a fixed `rng` to reproduce), `:pearson` returns `(Y − μ) / √(μ + μ²/r)`.
 A group whose fitted `r` is at the Poisson limit uses the Poisson CDF. Cells with
 `mask[t, s] == false` are `NaN`.
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function residuals(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function residuals(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Real},
                    X::AbstractArray{<:Real, 3};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
