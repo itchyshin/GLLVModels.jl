@@ -606,6 +606,39 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # (diagnostics.jl), which reads `fit.converged` and nothing family-specific: no
     # diagnostics.jl edit needed, and no existing gate is weakened, only tightened.
     conv = conv && !boundary
+    # Scale-collapse honesty. When a scale has no residual left to describe (one site
+    # with a free intercept per trait, or responses that are constant within a trait
+    # that has its own σ), the likelihood has no maximum: it rises without bound as
+    # σ → 0. The line search then ends on a zero-length step, which Optim reports as
+    # converged (`x_converged`), at whatever σ it stopped on (1e-53 to 1e-162 measured)
+    # and with a log-likelihood in the thousands that is not a maximum of anything.
+    # The score in log σ tells the two cases apart: it is zero at a real optimum and
+    # close to one per cell on that ray (`_studentt_scale_collapsed`).
+    if conv && _studentt_scale_collapsed(negll, θ̂, (p + rr + 1):(p + rr + ndisp),
+                                          disp_group === :shared ? p * n : n)
+        @warn "fit_studentt_gllvm: the scale σ ran towards zero ($(disp_group === :shared ? "σ = $(σ̂)" : "smallest σ = $(minimum(σ̂))")) and the log-likelihood was still rising when the optimiser stopped. The responses leave no residual for σ to describe (one site, or a trait whose responses are constant), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
+        conv = false
+    end
     return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
                        disp_group, estimated, boundary)
+end
+
+# Is the fit sitting on the σ → 0 ray rather than at a stationary point? Central
+# difference of the fitter's own objective in each log σ, with every other parameter
+# held at the estimate. For a cell with standardised residual z the conditional
+# density gives ∂(−log f)/∂ log σ = 1 − (ν + 1) z² / (ν + z²): exactly one when the
+# residual is zero, so a scale that is collapsing onto reproduced responses scores
+# about `ncell` (its number of cells), while the scores of a real optimum sum to zero.
+# Half a unit per cell separates the two with a wide margin on both sides. A neighbour
+# the objective cannot evaluate counts as collapsed too: σ has reached the edge of
+# what the kernel can represent.
+function _studentt_scale_collapsed(negll, θ̂::AbstractVector, iσ, ncell::Integer; h::Real = 1e-4)
+    for i in iσ
+        θp = copy(θ̂); θp[i] += h
+        θm = copy(θ̂); θm[i] -= h
+        fp = negll(θp); fm = negll(θm)
+        (_nll_failed(fp) || _nll_failed(fm)) && return true
+        (fp - fm) / (2h) > 0.5 * ncell && return true
+    end
+    return false
 end
