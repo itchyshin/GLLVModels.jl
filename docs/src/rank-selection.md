@@ -388,9 +388,8 @@ optimizer solution and accounted for most of the held-score difference.
 
 Use `zi_binomial()` when each cell counts successes from a known
 number of trials and a structural-zero component is part of the
-model. Supply complete responses, with zeros and positive counts
-for each trait. Each trait needs at least one cell with two or
-more trials. The rank acts on the binomial success predictor.
+model. Supply measured zeros and positive counts for each trait.
+Each trait needs at least one measured cell with two or more trials. The rank acts on the binomial success predictor.
 Each trait also has a structural-zero intercept.
 
 ```julia
@@ -438,6 +437,49 @@ The held score subtracts the training Laplace log likelihood from
 the joint Laplace log likelihood at that fold's training estimates.
 Both calculations use the successes and trial counts for their own
 cells. A failed required fold leaves the comparison without a winner.
+
+This measured example omits the first measurement of trait 1 and the
+second measurement of trait 3 in each fold. A `false` entry in the mask
+omits both the success count and its denominator. The 424 measured
+pairs contribute one observation each to cell BIC.
+
+```julia
+zib_mask = trues(size(Y_zib))
+zib_mask[1, 1:36:end] .= false
+zib_mask[3, 2:36:end] .= false
+masked_zib_grid = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:bic_sites, family=GLLVModels.zi_binomial(), N=N_zib,
+    site_groups=zib_groups, mask=zib_mask)
+[(a.ranks, a.status, a.nobs, a.bic_sites, a.message) for a in masked_zib_grid.attempts]
+```
+
+You can also mark the successes or trial counts as `missing` and
+leave out the mask. For example, use `N=N_zib_missing` for the same
+omissions as above.
+
+```julia
+N_zib_missing = Matrix{Union{Missing,Int}}(N_zib)
+N_zib_missing[.!zib_mask] .= missing
+```
+
+In blocked CV, the measured success and trial counts must provide
+both a zero and a positive success count and at least one cell with
+two or more trials in every training trait. The held score uses
+each measured held cell's own denominator. The fold table reports
+318 training and 106 held cells per fold, along with total trials.
+
+```julia
+masked_zib_cv = select_lv(Y_zib, zib_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=GLLVModels.zi_binomial(), N=N_zib_missing,
+    site_groups=zib_groups, folds=zib_folds)
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.trials_train, f.trials_held, f.log_score, f.message)
+ for a in masked_zib_cv.attempts for f in a.folds]
+```
+
+When a score is `missing`, inspect the fold's message. A failed
+required fold leaves `masked_zib_cv.best` as `nothing`. Pass the same
+options to `fit_gllvm(Y_zib, zib_sources; ...)` to return the selected
+fit directly.
 
 ## Compare ranks for delta responses
 

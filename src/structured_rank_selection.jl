@@ -562,11 +562,14 @@ strictly between 1e-6 and 10000. Each fold uses the training fit's sizes
 in both likelihoods.
 
 Use `family=zi_binomial()` for grouped successes and supply `N` as a
-positive integer or a trial-count matrix matching `Y`. Each trait needs
-zero and positive counts and at least one cell with two or more trials
-in the original data and in each blocked-CV training split. The training
-likelihood uses only the training trial counts. The joint likelihood
-uses the original trial counts and evaluates the training fit's parameters.
+positive integer or a trial-count matrix matching `Y`. Use a Boolean
+`mask` or `missing` in the successes or trial counts to omit cells. Each
+trait needs a measured zero and a positive count and at least one
+measured cell with two or more trials in the full data and in each
+blocked-CV training split. The training and joint likelihoods each use
+their own measured pairs of successes and trial counts, evaluated at
+the training fit's parameters. Measured fold rows report totals of
+cells, groups, successes and trials.
 
 For mixed Gaussian and Poisson responses, give `family` as a vector of
 `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
@@ -676,6 +679,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         _censored_poisson_rank_mask(Y, N, mask)
     elseif betabinomial
         _beta_binomial_rank_mask(Y, N, mask)
+    elseif zib
+        _zib_rank_mask(Y, N, mask)
     else
         _derive_obs_mask(mask, Y; caller="structured rank selection")
     end
@@ -744,14 +749,12 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         return _select_structured_ranks(fit_ordinal, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
-    if masked && !(family isa _MaskedZIRankFamily)
+    if masked && !zero_inflated
         if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed ||
            (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
-        zero_inflated &&
-            throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
         binomial_link === nothing ||
             throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
         if student && criterion === :blocked_cv
@@ -797,8 +800,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured $(_zip_rank_description(family)) responses use no trial counts or Gaussian residual scale"))
         end
         zip_mask = masked ? resolved_mask : nothing
-        measured = masked ? _zip_rank_observed(Y, zip_mask; family) : nothing
-        trials = masked ? nothing : _zip_rank_validate(Y; family, trials=N)
+        measured = masked ? _zip_rank_observed(Y, zip_mask; family, trials=N) : nothing
+        trials = masked ? N : _zip_rank_validate(Y; family, trials=N)
         fit_zip(data, candidate, fit_trials=nothing, fit_mask=nothing) =
             _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family,
                                   trials=fit_trials, mask=fit_mask)
@@ -808,9 +811,14 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         result = if criterion === :blocked_cv
             function counts_zip(training)
                 train = in.(measured.units, Ref(BitSet(training)))
-                return (; n_train=count(train), n_held=count(!, train),
+                metadata = (; n_train=count(train), n_held=count(!, train),
                     groups_train=length(unique(site_groups[measured.units[train]])),
                     groups_held=length(unique(site_groups[measured.units[.!train]])))
+                zib || return metadata
+                return (; metadata..., trials_train=sum(Int128, measured.trials[train]; init=Int128(0)),
+                    trials_held=sum(Int128, measured.trials[.!train]; init=Int128(0)),
+                    successes_train=sum(Int128, measured.y[train]; init=Int128(0)),
+                    successes_held=sum(Int128, measured.y[.!train]; init=Int128(0)))
             end
             function evaluate_zip(candidate, training)
                 groups_train = masked ? counts_zip(training).groups_train : length(unique(site_groups[training]))
@@ -826,7 +834,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             _select_structured_ranks(refit_zip, sources, ranks;
                                      ntraits=p, cells, sites, criterion, tie_atol, check_fit=diagnostic)
         end
-        return masked ? merge(result, (; observation_mask=copy(zip_mask))) : result
+        masked || return result
+        result = merge(result, (; observation_mask=copy(zip_mask)))
+        zib || return result
+        return merge(result, (; observed_trials=sum(Int128, measured.trials),
+                              observed_successes=sum(Int128, measured.y)))
     end
     if family isa _LaplaceRankFamily
         criterion === :blocked_cv && !(poisson || grouped_poisson || dispersed_cv || binomial) &&

@@ -32,7 +32,7 @@ struct ZINB2RankSourcesFit <: StatsAPI.StatisticalModel
     sizes::Vector{Float64}
 end
 
-struct ZIBRankSourcesFit <: StatsAPI.StatisticalModel
+struct ZIBRankSourcesFit{T<:Union{Missing,Int}} <: StatsAPI.StatisticalModel
     beta::Vector{Float64}
     logit_zi::Vector{Float64}
     zi::Vector{Float64}
@@ -47,13 +47,12 @@ struct ZIBRankSourcesFit <: StatsAPI.StatisticalModel
     optimizer_attempts::Int
     optimizer_diagnostics::Vector{NamedTuple}
     family::Symbol
-    trials::Matrix{Int}
+    trials::Matrix{T}
     block_logmasses::Vector{Float64}
 end
 
 const _ZIRankSourcesFit = Union{ZIPRankSourcesFit,ZINB2RankSourcesFit,ZIBRankSourcesFit}
 const _ZIRankFamily = _ZiTwinFamily
-const _MaskedZIRankFamily = Union{ZiPoisson,ZiNbinom2}
 
 coef(fit::_ZIRankSourcesFit) = fit.beta
 loglikelihood(fit::_ZIRankSourcesFit) = fit.loglik
@@ -360,7 +359,8 @@ function _zip_rank_validate(Y; family::_ZIRankFamily=ZiPoisson(), trials=nothing
     return N
 end
 
-function _zip_rank_observed(Y, mask; family::_MaskedZIRankFamily=ZiPoisson(), require_both_outcomes=true)
+function _zip_rank_observed(Y, mask; family::_ZIRankFamily=ZiPoisson(), trials=nothing,
+                            require_both_outcomes=true)
     label = _zip_rank_name(family)
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     p = size(Y, 1)
@@ -373,34 +373,85 @@ function _zip_rank_observed(Y, mask; family::_MaskedZIRankFamily=ZiPoisson(), re
     all(y -> y <= min(maxintfloat(Float64), typemax(Int)), values) ||
         throw(ArgumentError("$label rank fitting requires measured counts exactly representable as Float64"))
     y = Float64.(values)
+    observed_trials = if family isa ZiBinomial
+        _check_zib_rank_trials_shape(Y, trials)
+        counts = trials isa Integer ? (trials,) : vec(trials)[cells]
+        any(ismissing, counts) && throw(ArgumentError("ZIB mask marks a missing trial count as observed"))
+        _check_zib_rank_trials_values(counts)
+        denominators = trials isa Integer ? fill(Int(trials), length(cells)) : Int.(counts)
+        all(y .<= denominators) ||
+            throw(ArgumentError("ZIB successes must satisfy 0 <= y <= trials on measured cells"))
+        denominators
+    else
+        trials === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
+        nothing
+    end
     if require_both_outcomes
         for trait in 1:p
-            counts = y[traits .== trait]
+            rows = traits .== trait
+            counts = y[rows]
             any(iszero, counts) && any(>(0), counts) ||
                 throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection needs zero and positive counts in every trait; trait row $trait lacks a measured outcome"))
+            if observed_trials !== nothing && !any(>=(2), observed_trials[rows])
+                throw(ArgumentError("ZIB single-trial responses do not identify the model. Trait(s) $trait have no observation with trials >= 2 among the measured cells"))
+            end
         end
     end
-    return (; cells, traits, units, y)
+    return (; cells, traits, units, y, trials=observed_trials)
 end
 
-function _zib_rank_trials(Y, trials)
+function _check_zib_rank_trials_shape(Y, trials)
     if trials isa AbstractMatrix
         size(trials) == size(Y) || throw(DimensionMismatch("ZIB trial counts N must have the same shape as Y"))
     elseif !(trials isa Integer)
         throw(ArgumentError("ZIB requires trial counts N as a positive integer or a matrix matching Y"))
     end
-    counts = trials isa Integer ? (trials,) : trials
+    return nothing
+end
+
+function _check_zib_rank_trials_values(counts)
     all(v -> v isa Real && !(v isa Bool) && isinteger(v) &&
              0 < v <= min(maxintfloat(Float64), typemax(Int)), counts) ||
         throw(ArgumentError("ZIB trial counts N must be positive integers exactly representable as Float64"))
+    return nothing
+end
+
+function _zib_rank_trials(Y, trials)
+    _check_zib_rank_trials_shape(Y, trials)
+    _check_zib_rank_trials_values(trials isa Integer ? (trials,) : trials)
     # Admit each original trait row, before any column-major stacking.
     return _zi_admit(ZiBinomial(), Y, trials)
 end
 
-function _zib_rank_independent_blocks(sources, p)
+function _zib_rank_mask(Y, trials, mask)
+    _check_zib_rank_trials_shape(Y, trials)
+    mask === nothing || mask isa AbstractMatrix{Bool} ||
+        throw(ArgumentError("ZIB mask must be a Boolean matrix"))
+    missing_trials = trials isa AbstractMatrix && Missing <: eltype(trials) && any(ismissing, trials)
+    if mask === nothing && missing_trials
+        @info "structured ZIB rank selection: derived the observation mask from missing successes or trial counts" maxlog=1
+        return observed_mask(Y) .& observed_mask(trials)
+    end
+    resolved = _derive_obs_mask(mask, Y; caller="structured ZIB rank selection")
+    if missing_trials && any(ismissing, trials[resolved])
+        throw(ArgumentError("ZIB mask marks a missing trial count as observed"))
+    end
+    return resolved
+end
+
+function _zib_rank_recorded_trials(Y, observed)
+    N = Matrix{Union{Missing,Int}}(missing, size(Y))
+    N[observed.cells] = observed.trials
+    return N
+end
+
+function _zib_rank_independent_blocks(sources, p; observed=nothing)
     n = size(first(sources).projection, 1)
-    indices = reshape(1:p*n, p, n)
-    parent = collect(1:p*n)
+    indices = zeros(Int, p, n)
+    cells = observed === nothing ? (1:p*n) : observed.cells
+    indices[cells] = eachindex(cells)
+    parent = collect(eachindex(cells))
+    representatives = vec(maximum(indices; dims=1))
     function root(i)
         while i != parent[i]
             parent[i] = parent[parent[i]]
@@ -417,12 +468,19 @@ function _zib_rank_independent_blocks(sources, p)
         support = projection * kernel * projection'
         for j in 1:n, i in 1:j
             iszero(support[i, j]) && continue
-            for t in 1:p
-                join!(indices[t, i], indices[t, j])
-            end
             if source.mode === :latent
-                for t in 2:p
-                    join!(indices[1, i], indices[t, i])
+                # Every measured trait pair across this supported unit pair
+                # can share the latent source, even without a common trait.
+                a, b = representatives[i], representatives[j]
+                (iszero(a) || iszero(b)) && continue
+                for t in 1:p
+                    iszero(indices[t, i]) || join!(indices[t, i], b)
+                    iszero(indices[t, j]) || join!(a, indices[t, j])
+                end
+            else
+                for t in 1:p
+                    a, b = indices[t, i], indices[t, j]
+                    (iszero(a) || iszero(b)) || join!(a, b)
                 end
             end
         end
@@ -482,12 +540,10 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         throw(ArgumentError("$label rank fitting requires source projections over Y and trait diagonals"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    mask === nothing || (family isa _MaskedZIRankFamily && trials === nothing) ||
-        throw(ArgumentError("structured zero-inflated count masks require ZIP or ZINB2 without trial counts"))
-    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask; family)
+    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask; family, trials)
     N = observed === nothing ? _zip_rank_validate(Y; family, trials) : nothing
-    flat_trials = zib ? vec(N) : nothing
-    blocks = zib ? _zib_rank_independent_blocks(sources, p) : nothing
+    flat_trials = observed === nothing ? (zib ? vec(N) : nothing) : observed.trials
+    blocks = zib ? _zib_rank_independent_blocks(sources, p; observed) : nothing
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     if observed === nothing
         rank(hcat(vec.(projected)...)) == length(sources) ||
@@ -521,8 +577,10 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         logit0 = zeros(p)
         logsize0 = zeros(p)
         for trait in 1:p
-            counts = reshape(y[observed.traits .== trait], 1, :)
-            beta, logit, _, logsize = _zi_twin_warmstart(family, counts, nothing, 0)
+            rows = observed.traits .== trait
+            counts = reshape(y[rows], 1, :)
+            denominators = zib ? reshape(flat_trials[rows], 1, :) : nothing
+            beta, logit, _, logsize = _zi_twin_warmstart(family, counts, denominators, 0)
             initial[trait] = only(beta)
             logit0[trait] = only(logit)
             logsize0[trait] = only(logsize)
@@ -587,7 +645,10 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
     fit_fields = (best.theta[1:p], zero_logits, _zip_rank_probability.(zero_logits), covariances,
         best.theta, -best.value, length(y), best.converged, best.gradient, best.endpoint.mode_gradient,
         best.endpoint.minimum, length(diagnostics), diagnostics)
-    zib && return ZIBRankSourcesFit(fit_fields..., Symbol(_zi_rname(family)), N, best.block_logmasses)
+    if zib
+        recorded_trials = observed === nothing ? N : _zib_rank_recorded_trials(Y, observed)
+        return ZIBRankSourcesFit(fit_fields..., Symbol(_zi_rname(family)), recorded_trials, best.block_logmasses)
+    end
     return zinb2 ? ZINB2RankSourcesFit(fit_fields..., exp.(best.theta[logit_end+1:end])) :
         ZIPRankSourcesFit(fit_fields...)
 end
@@ -629,21 +690,20 @@ function _zip_rank_cv_point(Y, sources, theta; family::_ZIRankFamily=ZiPoisson()
     _, lift = _rank_source_span(sources, projected, p)
     kernel_factors = _rank_kernel_factors(sources, lift, p)
     design = _trait_mean_design(p, n)
-    mask === nothing || (family isa _MaskedZIRankFamily && trials === nothing) ||
-        throw(ArgumentError("structured zero-inflated count masks require ZIP or ZINB2 without trial counts"))
-    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask; family, require_both_outcomes=false)
+    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask;
+                                                               family, trials, require_both_outcomes=false)
     if observed !== nothing
         design = design[observed.cells, :]
         lift === nothing || (lift = lift[observed.cells, :])
     end
     y = observed === nothing ? vec(Float64.(Y)) : observed.y
     zib = family isa ZiBinomial
-    flat_trials = zib ? vec(_zib_rank_trials(Y, trials)) : nothing
+    flat_trials = observed === nothing ? (zib ? vec(_zib_rank_trials(Y, trials)) : nothing) : observed.trials
     normalizers = _zi_rank_normalizers(y, flat_trials)
     point = _zip_rank_point(theta, y, design, sources, p, normalizers;
                             lift, kernel_factors, family, trials=flat_trials, observed)
     if zib && point.message === nothing
-        blocks = _zib_rank_independent_blocks(sources, p)
+        blocks = _zib_rank_independent_blocks(sources, p; observed)
         block_logmasses = _zib_rank_block_logmasses(point, blocks)
         diagnostic = _zib_rank_block_diagnostic(block_logmasses)
         diagnostic === nothing ||
@@ -660,12 +720,17 @@ function _structured_zip_cv_point(Y, training, sources, fit_candidate;
     zib = family isa ZiBinomial
     training_data = Y[:, training]
     training_sources = _structured_training_sources(sources, training)
-    training_trials = zib ? _zip_rank_validate(training_data; family, trials=trials[:, training]) : nothing
     training_mask = mask === nothing ? nothing : mask[:, training]
+    training_trials = if zib
+        subset = trials isa AbstractMatrix ? trials[:, training] : trials
+        training_mask === nothing ? _zip_rank_validate(training_data; family, trials=subset) : subset
+    else
+        nothing
+    end
     observations = training_mask === nothing ? length(training_data) : count(training_mask)
     fit = if training_mask !== nothing
         observations < count(mask) || error("$label fold has no observed held responses")
-        fit_candidate(training_data, training_sources, nothing, training_mask)
+        fit_candidate(training_data, training_sources, training_trials, training_mask)
     elseif zib
         fit_candidate(training_data, training_sources, training_trials)
     else
@@ -676,7 +741,13 @@ function _structured_zip_cv_point(Y, training, sources, fit_candidate;
     dof(fit) == _zip_rank_nparams(family, training_sources, p) ||
         error("$label training fit returned the wrong parameter count")
     if zib
-        fit.trials == training_trials || error("ZIB training fit returned different trial counts")
+        recorded_trials = if training_mask === nothing
+            training_trials
+        else
+            observed = _zip_rank_observed(training_data, training_mask; family, trials=training_trials)
+            _zib_rank_recorded_trials(training_data, observed)
+        end
+        isequal(fit.trials, recorded_trials) || error("ZIB training fit returned different trial counts")
     end
     diagnostic = zib ? _zib_rank_diagnostic(fit, training_sources) :
         family isa ZiNbinom2 ? _zinb2_rank_diagnostic(fit, training_sources) :

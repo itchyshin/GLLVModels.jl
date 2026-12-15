@@ -281,3 +281,129 @@ end
         end
     end
 end
+
+@testset "Measured ZIB preserves pairing, fold totals, and training estimates" begin
+    G = GLLVModels
+    family = zi_binomial()
+    groups = repeat(1:6; inner=6)
+    folds = 1 .+ iseven.(groups)
+    Y = [0 1 2 2 3 2 0 2 3 4 3 3 0 4 5 5 4 5 0 2 2 3 2 3 0 4 5 6 4 5 0 6 7 7 8 7]
+    N = reshape([12 + mod(j, 4) for j in eachindex(Y)], size(Y))
+    mask = trues(size(Y))
+    mask[1, [4, 19, 35]] .= false
+    excluded_Y, excluded_N = copy(Y), copy(N)
+    excluded_Y[.!mask] .= -9
+    excluded_N[.!mask] .= -8
+    missing_Y, missing_N = Matrix{Union{Missing,Int}}(Y), Matrix{Union{Missing,Int}}(N)
+    missing_Y[1, 4] = missing
+    missing_N[1, [19, 35]] .= missing
+    recorded = Matrix{Union{Missing,Int}}(N)
+    recorded[.!mask] .= missing
+    K = [0.45^abs(i-j) for i in 1:6, j in 1:6]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep)]
+    options = (; family, ranks=(phy=[0],), site_groups=groups)
+
+    explicit = select_lv(excluded_Y, sources; options..., criterion=:bic_sites, N=excluded_N, mask)
+    inferred = select_lv(missing_Y, sources; options..., criterion=:bic, N=missing_N)
+    @test explicit.complete && inferred.complete
+    @test explicit.observation_mask == inferred.observation_mask == mask
+    @test explicit.observed_trials == inferred.observed_trials == sum(N[mask])
+    @test explicit.observed_successes == inferred.observed_successes == sum(Y[mask])
+    @test explicit.best.fit.parameters == inferred.best.fit.parameters
+    @test isequal(explicit.best.fit.trials, recorded)
+    @test isequal(inferred.best.fit.trials, recorded)
+    @test explicit.best.nobs == count(mask) && explicit.best.npar == 3
+    @test explicit.best.bic ≈ -2explicit.best.loglik + log(count(mask)) * 3
+    @test explicit.best.bic_sites ≈ -2explicit.best.loglik + log(6) * 3
+    @test sum(explicit.best.fit.block_logmasses) ≈ explicit.best.loglik atol=1e-9 rtol=0
+    @test_throws r"missing trial count as observed" select_lv(Y, sources; options...,
+        criterion=:bic, N=missing_N, mask=trues(size(Y)))
+    @test_throws r"positive integers" select_lv(Y, sources; options..., criterion=:bic,
+        N=excluded_N, mask=trues(size(Y)))
+    @test_throws r"successes must satisfy" select_lv(Y, sources; options..., criterion=:bic,
+        N=1, mask)
+
+    cv_options = (; options..., criterion=:blocked_cv, folds)
+    cv = select_lv(excluded_Y, sources; cv_options..., N=excluded_N, mask)
+    @test cv.complete && cv.best.fit.parameters == explicit.best.fit.parameters
+    @test cv.best.blocked_cv ≈ -sum(f -> f.log_score, cv.best.folds)
+    for row in cv.best.folds
+        held = mask .& reshape(folds .== row.fold, 1, :)
+        train = mask .& .!held
+        @test row.n_train == count(train) && row.n_held == count(held)
+        @test row.trials_train == sum(N[train]) && row.trials_held == sum(N[held])
+        @test row.successes_train == sum(Y[train]) && row.successes_held == sum(Y[held])
+    end
+    shortcut = with_logger(NullLogger()) do
+        fit_gllvm(missing_Y, sources; cv_options..., N=missing_N)
+    end
+    @test shortcut.parameters == cv.best.fit.parameters
+    @test isequal(shortcut.trials, recorded)
+
+    training = findall(==(1), folds)
+    changed = copy(excluded_N)
+    held_positive = findfirst(mask .& reshape(folds .== 2, 1, :) .& (Y .> 0))
+    changed[held_positive] += 6
+    function train(data, candidates, trials, training_mask)
+        @test data == excluded_Y[:, training] && training_mask == mask[:, training]
+        @test trials == excluded_N[:, training]
+        return G._fit_zip_rank_sources(data, candidates; family, trials, mask=training_mask,
+                                        g_tol=1e-6, iterations=500, optimizer=nothing)
+    end
+    base = G._structured_zip_cv_point(excluded_Y, training, sources, train; family, trials=excluded_N, mask)
+    perturbed = G._structured_zip_cv_point(excluded_Y, training, sources, train; family, trials=changed, mask)
+    @test base.fit.parameters == perturbed.fit.parameters
+    @test isequal(base.fit.trials, perturbed.fit.trials)
+    @test base.train.value == perturbed.train.value
+    @test base.held_score == only(filter(f -> f.fold == 2, cv.best.folds)).log_score
+    @test perturbed.held_score <= 0 && abs(base.held_score - perturbed.held_score) > 1e-6
+
+    few_trials, few_successes = copy(N), copy(Y)
+    few_trials[:, folds .== 2] .= 1
+    few_successes[:, folds .== 2] .= min.(few_successes[:, folds .== 2], 1)
+    failed = select_lv(few_successes, sources; cv_options..., N=few_trials, mask, iterations=0)
+    fold = first(only(failed.attempts).folds)
+    @test !failed.complete && failed.best === nothing && ismissing(fold.log_score)
+    @test occursin("no observation with trials >= 2", fold.message)
+    @test fold.trials_train == fold.n_train == count(mask[:, folds .== 2])
+    @test with_logger(NullLogger()) do
+        fit_gllvm(few_successes, sources; cv_options..., N=few_trials, mask, iterations=0) === nothing
+    end
+end
+
+@testset "Measured ZIB checks independent blocks on observed covariance support" begin
+    G = GLLVModels
+    family = zi_binomial()
+    Y = [0 4 -9 0]
+    mask = Y .>= 0
+    trials = [12 15 -8 12]
+    observed = G._zip_rank_observed(Y, mask; family, trials)
+    theta = [-0.77471988177546347, 0.0, 0.0]
+    variance = 3.9335369928719941
+    for link in (0.0, 1e-30)
+        K = [0.24 0.1 link; 0.1 1.0 0.1; link 0.1 variance]
+        sources = [SourceCovariance(K; groups=[1, 1, 2, 3], mode=:indep)]
+        @test G._zib_rank_independent_blocks(sources, 1) == [[1, 2, 3, 4]]
+        point = G._zip_rank_cv_point(Y, sources, theta; family, mask, trials)
+        @test point.raw_value < 0
+        if iszero(link)
+            @test G._zib_rank_independent_blocks(sources, 1; observed) == [[1, 2], [3]]
+            @test occursin("independent block Laplace log mass is positive", point.message)
+        else
+            @test G._zib_rank_independent_blocks(sources, 1; observed) == [[1, 2, 3]]
+            @test point.message === nothing
+            @test point.block_logmasses == [point.value]
+        end
+    end
+
+    # A supported latent edge still joins two measured cells from different
+    # traits when those traits are measured in disjoint units.
+    Y_cross = [0 -9; -9 4]
+    cross = G._zip_rank_observed(Y_cross, Y_cross .>= 0; family, trials=12,
+                                 require_both_outcomes=false)
+    K_cross = [1.0 0.2; 0.2 1.0]
+    independent = SourceCovariance(K_cross; groups=1:2, mode=:indep)
+    latent = SourceCovariance(K_cross; groups=1:2, mode=:latent, rank=1, unique=true)
+    @test G._zib_rank_independent_blocks([independent], 2; observed=cross) == [[1], [2]]
+    @test G._zib_rank_independent_blocks([latent], 2; observed=cross) == [[1, 2]]
+end

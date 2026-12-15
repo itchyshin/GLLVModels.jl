@@ -22766,3 +22766,12 @@ ZIP and zero-inflated binomial passed 387 and 383 assertions. The reader
 source check passed for 24 files. The paired R and Julia
 comparison is tracked separately.
 [After-task record](after-task/2026-12-15-masked-zinb2-rank.md).
+
+2026-12-15: Measured grouped ZIB rank selection carries the paired
+success and denominator through information criteria, whole-group
+scoring and the fitted shortcut. Julia 1.13.4 with one Julia and BLAS
+thread passed 431 ZIB assertions, including 48 on the measured route,
+along with 387 ZIP and 481 ZINB2 assertions. The extracted tutorial
+ran four site-BIC fits on 424 measured cells. The reader source check
+passed for 24 files. Paired production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-zib-rank.md).
