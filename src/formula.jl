@@ -97,9 +97,11 @@ end
 # are unchanged. `Bool` and the 64-bit and wider integer types are left as they are.
 const _NarrowInteger = Union{Int8, Int16, Int32, UInt8, UInt16, UInt32}
 _widen_narrow_integer_column(c) = c
-_widen_narrow_integer_column(c::AbstractVector{<:_NarrowInteger}) = convert(Vector{Int64}, c)
-_widen_narrow_integer_column(c::AbstractVector{Union{Missing, T}}) where {T <: _NarrowInteger} =
-    convert(Vector{Union{Missing, Int64}}, c)
+function _widen_narrow_integer_column(c::AbstractVector)
+    T = nonmissingtype(eltype(c))
+    (T !== Union{} && T <: _NarrowInteger) || return c
+    return Missing <: eltype(c) ? convert(Vector{Union{Missing, Int64}}, c) : convert(Vector{Int64}, c)
+end
 _widen_narrow_integer_columns(cols::NamedTuple) = map(_widen_narrow_integer_column, cols)
 
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
