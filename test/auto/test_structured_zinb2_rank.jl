@@ -146,7 +146,7 @@ end
         family=opts.family, ranks, criterion=:blocked_cv)
     @test_throws r"zero-inflated NB2 blocked CV requires site_groups" fit_gllvm(Y, sources;
         family=opts.family, ranks, criterion=:blocked_cv)
-    @test_throws r"complete responses" select_lv(Y, sources; opts..., mask=Y .> 0)
+    @test_throws r"zero and positive counts" select_lv(Y, sources; opts..., mask=Y .> 0)
     @test_throws r"zero and positive counts" select_lv(Y .+ 1, sources; opts...)
     @test_throws r"zero and positive counts" select_lv(zeros(Int, size(Y)), sources; opts...)
     @test_throws r"no trial counts" select_lv(Y, sources; opts..., N=ones(Int, size(Y)))
@@ -260,4 +260,146 @@ end
     end
     @test_throws r"more than one fold" select_lv([0 0 0 0 1 2 3 1], [source];
         options..., folds=[1, 2, 1, 1, 2, 2, 2, 2])
+end
+
+@testset "Masked ZINB2 gathers distinct sizes and sums their adjoints by trait" begin
+    G = GLLVModels
+    family = zi_nbinom2()
+    Y = [0 2 -9 5 0 2; 4 -9 2 0 -9 0]
+    mask = Y .>= 0
+    observed = G._zip_rank_observed(Y, mask; family)
+    p, n = size(Y)
+    design = G._trait_mean_design(p, n)[observed.cells, :]
+    logfactorials = G._zi_rank_normalizers(observed.y, nothing)
+    sizes = [1.3, 4.7]
+    theta = [log(2.1), log(2.5), 0.18, -0.23, log(0.31), log(0.27), -0.23, 0.41, log.(sizes)...]
+    for groups in (1:n, repeat(1:3; inner=2))
+        q = length(unique(groups))
+        K = [0.45^abs(i-j) for i in 1:q, j in 1:q]
+        sources = [SourceCovariance(K; groups, name=:phy, rank=1, unique=true)]
+        raw = [s.projection * s.covariance * s.projection' for s in sources]
+        projected, lift = G._rank_source_span(sources, raw, p)
+        kernel_factors = G._rank_kernel_factors(sources, lift, p)
+        @test (lift === nothing) == (q == n)
+        lift === nothing || (lift = lift[observed.cells, :])
+        trait_covariance = only(G._source_trait_covariances(sources, p, theta[3:6]))
+        V = kron(only(raw), trait_covariance)[observed.cells, observed.cells]
+        factor = eigen(Symmetric(V))
+        active = factor.values .> 0
+        loading = factor.vectors[:, active] .* sqrt.(factor.values[active])'
+        expected = G._zip_rank_loading_value(observed.y, loading, theta[observed.traits],
+            theta[6 .+ observed.traits]; sizes=sizes[observed.traits])
+        swapped = G._zip_rank_loading_value(observed.y, loading, theta[observed.traits],
+            theta[6 .+ observed.traits]; sizes=reverse(sizes)[observed.traits])
+        point = G._zip_rank_cv_point(Y, sources, theta; family, mask)
+        @test expected.message === point.message === swapped.message === nothing
+        @test abs(swapped.value - expected.value) > 1e-2
+        @test point.value ≈ expected.value atol=1e-9 rtol=0
+        fg(v, grad=nothing) = G._zip_rank_fg!(true, grad, v, observed.y, design, projected, sources, p;
+                                              lift, kernel_factors, logfactorials, family, observed)
+        gradient = similar(theta)
+        @test fg(theta, gradient) ≈ -point.value atol=1e-9 rtol=0
+        for j in eachindex(theta)
+            step = zeros(length(theta))
+            step[j] = 1e-5
+            numeric = (fg(theta + step) - fg(theta - step)) / 2e-5
+            @test gradient[j] ≈ numeric atol=1e-6 rtol=1e-6
+        end
+    end
+end
+
+@testset "Masked ZINB2 criteria, training-only prediction, and shortcut" begin
+    G = GLLVModels
+    family = zi_nbinom2()
+    rng = MersenneTwister(15061)
+    ngroups = 20
+    groups = repeat(1:ngroups; inner=16)
+    sizes = (1.5, 5.0)
+    means = exp.(log.([7.0, 13.0]) .+ 0.35 .* randn(rng, 2, ngroups))
+    Y = [rand(rng) < 0.25 ? 0 : rand(rng, NegativeBinomial(sizes[t],
+             sizes[t] / (sizes[t] + means[t,j]))) for t in 1:2, j in groups]
+    mask = trues(size(Y))
+    mask[:, groups .== 3] .= false
+    mask[1, 2:9:end] .= false
+    mask[2, 7:13:end] .= false
+    Y[.!mask] .= -9
+    missing_y = Matrix{Union{Missing,Int}}(Y)
+    missing_y[.!mask] .= missing
+    K = [0.62^abs(i-j) for i in 1:ngroups, j in 1:ngroups]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep)]
+    options = (; family, ranks=(phy=[0],), site_groups=groups)
+    ic = select_lv(Y, sources; options..., criterion=:bic_sites, mask)
+    inferred = select_lv(missing_y, sources; options..., criterion=:bic)
+    @test ic.observation_mask == inferred.observation_mask == mask
+    @test ic.complete && inferred.complete
+    @test ic.best.fit.parameters == inferred.best.fit.parameters
+    @test ic.best.fit isa G.ZINB2RankSourcesFit
+    @test 1e-6 < ic.best.fit.sizes[1] < ic.best.fit.sizes[2] < 1e4
+    @test ic.best.nobs == count(mask) && ic.best.npar == 8
+    @test ic.best.aic ≈ -2ic.best.loglik + 2ic.best.npar
+    @test ic.best.bic ≈ -2ic.best.loglik + log(count(mask)) * ic.best.npar
+    @test ic.best.bic_sites ≈ -2ic.best.loglik + log(ngroups - 1) * ic.best.npar
+    warm = only(select_lv(Y, sources; options..., criterion=:bic, mask, iterations=0).attempts).fit
+    for t in 1:2
+        measured = reshape(Y[t, mask[t, :]], 1, :)
+        _, _, _, logsize = G._zi_twin_warmstart(family, measured, nothing, 0)
+        @test warm.parameters[end-2+t] == only(logsize)
+    end
+
+    folds = 1 .+ iseven.(groups)
+    cv_options = (; options..., criterion=:blocked_cv, folds)
+    cv = select_lv(Y, sources; cv_options..., mask)
+    @test cv.complete && cv.best.fit.parameters == ic.best.fit.parameters
+    @test cv.best.blocked_cv ≈ -sum(f -> f.log_score, cv.best.folds)
+    for fold in cv.best.folds
+        held_columns = folds .== fold.fold
+        @test fold.n_train == count(mask[:, .!held_columns])
+        @test fold.n_held == count(mask[:, held_columns])
+        @test fold.groups_train + fold.groups_held == ngroups - 1
+    end
+    shortcut = fit_gllvm(missing_y, sources; cv_options...)
+    @test shortcut.parameters == cv.best.fit.parameters
+
+    training = findall(==(1), folds)
+    measured_held = mask .& reshape(folds .== 2, 1, :)
+    changed = copy(Y)
+    changed[findfirst(measured_held)] += 6
+    function train(data, candidates, trials, training_mask)
+        @test data == Y[:, training] && training_mask == mask[:, training] && trials === nothing
+        return G._fit_zip_rank_sources(data, candidates; family, g_tol=1e-6,
+                                        iterations=500, optimizer=nothing, mask=training_mask)
+    end
+    base = G._structured_zip_cv_point(Y, training, sources, train; family, mask)
+    perturbed = G._structured_zip_cv_point(changed, training, sources, train; family, mask)
+    @test base.fit.parameters == perturbed.fit.parameters
+    @test base.train.value == perturbed.train.value
+    @test base.held_score == only(filter(f -> f.fold == 2, cv.best.folds)).log_score
+    @test perturbed.held_score < 0 && abs(base.held_score - perturbed.held_score) > 1e-6
+
+    # One fold loses every measured zero for trait 1 while the full data keep both outcomes.
+    no_training_zero = copy(mask)
+    no_training_zero[1, (folds .== 2) .& iszero.(Y[1, :])] .= false
+    failed = select_lv(Y, sources; cv_options..., mask=no_training_zero, iterations=0)
+    @test !failed.complete && failed.best === nothing
+    first_fold = first(only(failed.attempts).folds)
+    @test ismissing(first_fold.log_score) && occursin("zero and positive counts", first_fold.message)
+    @test first_fold.n_train == count(no_training_zero[:, folds .!= 1])
+    @test_throws r"marks.*missing|missing.*observed" select_lv(missing_y, sources; options...,
+        criterion=:bic, mask=trues(size(Y)))
+end
+
+@testset "Masked ZINB2 refuses confounded source diagonals" begin
+    Y = [0 4 0 -9; 0 2 0 4]
+    mask = Y .>= 0
+    iid = Matrix{Float64}(I, 4, 4)
+    K = copy(iid)
+    K[1, 4] = K[4, 1] = 0.5
+    groups = 1:size(Y, 2)
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(iid; groups, name=:tip, mode=:indep)]
+    result = select_lv(Y, sources; family=zi_nbinom2(), ranks=(phy=[0], tip=[0]),
+                       criterion=:bic, mask, iterations=0)
+    @test !result.complete && result.best === nothing
+    @test occursin("source diagonals are confounded on observed units for trait row 1",
+                  only(result.attempts).message)
 end

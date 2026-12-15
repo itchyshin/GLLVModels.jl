@@ -354,8 +354,6 @@ end
     @test occursin("no observed held responses", first_fold.message)
     @test_throws r"more than one fold" select_lv(Y, sources; cv_options..., mask,
         folds=[2; folds[2:end]])
-    @test_throws r"complete responses" select_lv(Y, sources; options..., criterion=:bic,
-        family=zi_nbinom2(), mask)
     @test_throws r"marks.*missing|missing.*observed" select_lv(missing_y, sources; options...,
         criterion=:bic, mask=trues(size(Y)))
 end

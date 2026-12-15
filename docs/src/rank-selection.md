@@ -282,8 +282,8 @@ measurements. Fold rows report measured counts and group totals.
 Use `zi_nbinom2()` for a mixture with structural zeros and an
 NB2 count component. The count variance depends on the fitted
 mean and a trait-specific NB2 size. Each trait also has its own
-structural-zero probability. Supply complete counts with zeros
-and positive observations in every trait.
+structural-zero probability. Supply zeros and positive counts for
+every trait.
 
 ```julia
 using DelimitedFiles, LinearAlgebra
@@ -326,6 +326,29 @@ between the joint and training Laplace log likelihoods at those
 estimates. A required fold failure leaves the comparison without a
 winner. Intervals from the full-data refit are conditional on the
 selected ranks.
+
+For unmeasured cells, set the corresponding entries of a Boolean
+`mask` to `false`, or use `missing` in the response matrix. Here the
+first trait is unmeasured in four columns. The criterion still includes
+each measured zero.
+
+```julia
+zinb2_mask = trues(size(Y_zinb2))
+zinb2_mask[1, 1:36:size(Y_zinb2, 2)] .= false
+masked_zinb2_grid = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:bic_sites, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
+    mask=zinb2_mask)
+[(row.ranks, row.nobs, row.bic_sites) for row in masked_zinb2_grid.attempts]
+```
+
+Pass the same mask with the blocked CV options to fit each trait's NB2
+size on its measured training counts and evaluate the score on measured
+counts only. Every training split needs at least two groups with
+measurements and a measured zero and positive count for each trait.
+Each held split needs at least one measured count. Cell BIC uses the
+number of measured counts, and site BIC uses the number of groups with
+measurements. Pass the same options to `fit_gllvm(Y_zinb2, zinb2_sources; ...)`
+to return the selected fit directly.
 
 ## Compare ranks for zero-inflated binomial counts
 

@@ -22756,3 +22756,13 @@ Complete ZINB2 and grouped zero-inflated binomial checks passed
 802 assertions. The reader source check covered 24 files. The
 fitted R and Julia comparison remains open.
 [After-task record](after-task/2026-12-15-masked-zip-rank.md).
+
+2026-12-15: Measured ZINB2 rank selection uses response-specific size
+parameters for masked information criteria and held-group scoring.
+Julia 1.13.4 with one Julia and BLAS thread passed 479 assertions in the
+ZINB2 file, including 60 on the new ragged-gradient and measured fitting
+paths. A separate measured-source confounding control passed 2 assertions.
+ZIP and zero-inflated binomial passed 387 and 383 assertions. The reader
+source check passed for 24 files. The paired R and Julia
+comparison is tracked separately.
+[After-task record](after-task/2026-12-15-masked-zinb2-rank.md).

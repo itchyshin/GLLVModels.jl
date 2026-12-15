@@ -53,6 +53,7 @@ end
 
 const _ZIRankSourcesFit = Union{ZIPRankSourcesFit,ZINB2RankSourcesFit,ZIBRankSourcesFit}
 const _ZIRankFamily = _ZiTwinFamily
+const _MaskedZIRankFamily = Union{ZiPoisson,ZiNbinom2}
 
 coef(fit::_ZIRankSourcesFit) = fit.beta
 loglikelihood(fit::_ZIRankSourcesFit) = fit.loglik
@@ -299,7 +300,12 @@ function _zip_rank_point(theta, y, design, sources, p, logfactorials; lift, kern
     n = length(y) ÷ p
     logits = view(theta, covariance_end+1:logit_end)
     zero_logits = observed === nothing ? repeat(logits; outer=n) : logits[observed.traits]
-    sizes = family isa ZiNbinom2 ? repeat(exp.(view(theta, logit_end+1:length(theta))); outer=n) : nothing
+    sizes = if family isa ZiNbinom2
+        trait_sizes = exp.(view(theta, logit_end+1:length(theta)))
+        observed === nothing ? repeat(trait_sizes; outer=n) : trait_sizes[observed.traits]
+    else
+        nothing
+    end
     return _zip_rank_loading_value(y, loading, intercept, zero_logits; logfactorials, sizes, trials)
 end
 
@@ -334,8 +340,9 @@ function _zip_rank_fg!(F, gradient, theta, y, design, projected, sources, p;
         view(gradient, covariance_end+1:logit_end) .= observed === nothing ?
             -vec(sum(reshape(cell_gradient, p, :); dims=2)) : -(design' * cell_gradient)
         if family isa ZiNbinom2
-            view(gradient, logit_end+1:length(theta)) .=
-                -vec(sum(reshape(derivatives.log_df_gradient, p, :); dims=2))
+            cell_size_gradient = derivatives.log_df_gradient
+            view(gradient, logit_end+1:length(theta)) .= observed === nothing ?
+                -vec(sum(reshape(cell_size_gradient, p, :); dims=2)) : -(design' * cell_size_gradient)
         end
     end
     return F === nothing ? nothing : -result.value
@@ -353,23 +360,24 @@ function _zip_rank_validate(Y; family::_ZIRankFamily=ZiPoisson(), trials=nothing
     return N
 end
 
-function _zip_rank_observed(Y, mask; require_both_outcomes=true)
-    size(mask) == size(Y) || throw(DimensionMismatch("ZIP mask must match Y"))
+function _zip_rank_observed(Y, mask; family::_MaskedZIRankFamily=ZiPoisson(), require_both_outcomes=true)
+    label = _zip_rank_name(family)
+    size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     p = size(Y, 1)
     cells = findall(vec(mask))
     traits = mod1.(cells, p)
     units = cld.(cells, p)
     values = vec(Y)[cells]
-    any(ismissing, values) && throw(ArgumentError("ZIP mask marks a missing response as observed"))
-    _check_response_support(:count, Y, mask; caller="structured ZIP rank selection")
+    any(ismissing, values) && throw(ArgumentError("$label mask marks a missing response as observed"))
+    _check_response_support(:count, Y, mask; caller="structured $label rank selection")
     all(y -> y <= min(maxintfloat(Float64), typemax(Int)), values) ||
-        throw(ArgumentError("ZIP rank fitting requires measured counts exactly representable as Float64"))
+        throw(ArgumentError("$label rank fitting requires measured counts exactly representable as Float64"))
     y = Float64.(values)
     if require_both_outcomes
         for trait in 1:p
             counts = y[traits .== trait]
             any(iszero, counts) && any(>(0), counts) ||
-                throw(ArgumentError("structured zero-inflated Poisson rank selection needs zero and positive counts in every trait; trait row $trait lacks a measured outcome"))
+                throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection needs zero and positive counts in every trait; trait row $trait lacks a measured outcome"))
         end
     end
     return (; cells, traits, units, y)
@@ -474,9 +482,9 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         throw(ArgumentError("$label rank fitting requires source projections over Y and trait diagonals"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    mask === nothing || (family isa ZiPoisson && trials === nothing) ||
-        throw(ArgumentError("structured ZIP masks require zero-inflated Poisson without trial counts"))
-    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask)
+    mask === nothing || (family isa _MaskedZIRankFamily && trials === nothing) ||
+        throw(ArgumentError("structured zero-inflated count masks require ZIP or ZINB2 without trial counts"))
+    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask; family)
     N = observed === nothing ? _zip_rank_validate(Y; family, trials) : nothing
     flat_trials = zib ? vec(N) : nothing
     blocks = zib ? _zib_rank_independent_blocks(sources, p) : nothing
@@ -485,7 +493,7 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         rank(hcat(vec.(projected)...)) == length(sources) ||
             throw(ArgumentError("projected covariance sources must be linearly independent"))
     else
-        _check_masked_canonical_source_diagonals(projected, sources, observed, p, "masked ZIP")
+        _check_masked_canonical_source_diagonals(projected, sources, observed, p, "masked $label")
     end
     projected, lift = _rank_source_span(sources, projected, p)
     kernel_factors = _rank_kernel_factors(sources, lift, p)
@@ -509,15 +517,18 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         zinb2 && append!(initial, logsize0)
     else
         initial = _laplace_rank_start(Y, design, sources; observed=(; y, trials=nothing))
-        # Reuse the ZIP moments in each measured trait row, whose length can vary.
+        # Compute the warm start separately for each measured trait row.
         logit0 = zeros(p)
+        logsize0 = zeros(p)
         for trait in 1:p
             counts = reshape(y[observed.traits .== trait], 1, :)
-            beta, logit, _, _ = _zi_twin_warmstart(family, counts, nothing, 0)
+            beta, logit, _, logsize = _zi_twin_warmstart(family, counts, nothing, 0)
             initial[trait] = only(beta)
             logit0[trait] = only(logit)
+            logsize0[trait] = only(logsize)
         end
         append!(initial, logit0)
+        zinb2 && append!(initial, logsize0)
     end
     start_point = point(initial)
     start_point.message === nothing || throw(ArgumentError(start_point.message))
@@ -618,9 +629,9 @@ function _zip_rank_cv_point(Y, sources, theta; family::_ZIRankFamily=ZiPoisson()
     _, lift = _rank_source_span(sources, projected, p)
     kernel_factors = _rank_kernel_factors(sources, lift, p)
     design = _trait_mean_design(p, n)
-    mask === nothing || (family isa ZiPoisson && trials === nothing) ||
-        throw(ArgumentError("structured ZIP masks require zero-inflated Poisson without trial counts"))
-    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask; require_both_outcomes=false)
+    mask === nothing || (family isa _MaskedZIRankFamily && trials === nothing) ||
+        throw(ArgumentError("structured zero-inflated count masks require ZIP or ZINB2 without trial counts"))
+    observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask; family, require_both_outcomes=false)
     if observed !== nothing
         design = design[observed.cells, :]
         lift === nothing || (lift = lift[observed.cells, :])

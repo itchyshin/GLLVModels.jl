@@ -555,10 +555,11 @@ requires at least two measured groups and a measured zero and positive
 count in every trait. Each held fold needs at least one measured count.
 The held score is the difference between the joint and training Laplace
 log likelihoods on measured cells, both evaluated at the training fit.
-Use `family=zi_nbinom2()` for the same criteria with complete zero-inflated
-NB2 counts. This adds one NB2 size per trait, recorded in `sizes`, and
-requires sizes strictly between 1e-6 and 10000. Each fold also uses the
-training fit's sizes in both likelihoods.
+Use `family=zi_nbinom2()` for the same criteria with zero-inflated NB2
+counts. Pass a Boolean `mask` or use `missing` for unmeasured counts.
+This adds one NB2 size per trait, recorded in `sizes`, and requires sizes
+strictly between 1e-6 and 10000. Each fold uses the training fit's sizes
+in both likelihoods.
 
 Use `family=zi_binomial()` for grouped successes and supply `N` as a
 positive integer or a trial-count matrix matching `Y`. Each trait needs
@@ -743,7 +744,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         return _select_structured_ranks(fit_ordinal, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
-    if masked && !(family isa ZiPoisson)
+    if masked && !(family isa _MaskedZIRankFamily)
         if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed ||
            (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
@@ -796,7 +797,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured $(_zip_rank_description(family)) responses use no trial counts or Gaussian residual scale"))
         end
         zip_mask = masked ? resolved_mask : nothing
-        measured = masked ? _zip_rank_observed(Y, zip_mask) : nothing
+        measured = masked ? _zip_rank_observed(Y, zip_mask; family) : nothing
         trials = masked ? nothing : _zip_rank_validate(Y; family, trials=N)
         fit_zip(data, candidate, fit_trials=nothing, fit_mask=nothing) =
             _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family,
