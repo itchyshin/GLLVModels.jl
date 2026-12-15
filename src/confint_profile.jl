@@ -300,6 +300,41 @@ function _profile_deviance(ll_full::Real, ll_c::Real, routine::AbstractString,
 end
 
 
+# Constrained refit at `c` that keeps the nuisance parameters on one continuous path.
+#
+# The profile log-likelihood is an even function of every loading (a column of Λ can
+# change sign as a whole), so a refit that starts far from its solution can land on the
+# sign-flipped column and return the deviance of the mirrored point (the "bound" is then
+# the mirror image of the other one). The refit therefore starts from the solution at the
+# NEAREST point already solved on this side (θ̂ itself at c = θ̂_i for the first step), and
+# when that point is further than `h` away the walk to `c` is split into steps no longer
+# than `h`, each started from the previous one. Every solved point is kept in `store`
+# (fields `c` and `θ`) for later calls, so bracket expansion and root finding share one
+# path. A failed refit on the way gives a failed result.
+const _PROFILE_WALK_SE = 0.125   # step cap, in Wald SEs of the profiled parameter
+const _PROFILE_WALK_MAX_STEPS = 40
+function _profile_refit_walk(fit::GllvmFit, i::Integer, c::Real, store, h::Real,
+                             y::AbstractMatrix,
+                             X::Union{Nothing, AbstractArray{<:Real, 3}},
+                             Σ_phy::Union{Nothing, AbstractMatrix};
+                             g_tol::Real, iterations::Integer)
+    j = argmin(abs.(store.c .- c))
+    c0 = store.c[j]
+    warm = store.θ[j]
+    nstep = (isfinite(h) && h > 0) ? clamp(ceil(Int, abs(c - c0) / h), 1, _PROFILE_WALK_MAX_STEPS) : 1
+    ll = NaN
+    for k in 1:nstep
+        ck = k == nstep ? float(c) : c0 + (c - c0) * k / nstep
+        ll, ok, warm_new = _profile_refit_with_fixed(fit, i, ck, y, X, Σ_phy;
+                                                     θ_red_warm = warm,
+                                                     g_tol = g_tol, iterations = iterations)
+        ok || return (NaN, false, warm)
+        warm = warm_new
+        push!(store.c, float(ck)); push!(store.θ, warm)
+    end
+    return (ll, true, warm)
+end
+
 # Bracket-then-root-find on one side (lower if Δ_init < 0, upper if > 0).
 #
 # Phase 1 (bracket): walk outward from x0 = θ̂_i in geometrically doubling steps
@@ -354,7 +389,8 @@ function _profile_bisect_side(D::Function, x0::Real, step_init::Real,
                               max_expand::Integer = 20,
                               max_bisect::Integer = 30,
                               tol_x::Real = 1e-4,
-                              tol_D::Real = 1e-3)
+                              tol_D::Real = 1e-3,
+                              fine_steps::Integer = 0)
     sign_step = sign(step_init)
     sign_step == 0 && return NaN
     abs_step = abs(step_init)
@@ -380,7 +416,8 @@ function _profile_bisect_side(D::Function, x0::Real, step_init::Real,
         end
         x_in = x_out
         D_in = D_val
-        abs_step *= 2                              # geometric expansion ⇒ O(log) refits
+        k > fine_steps && (abs_step *= 2)          # geometric expansion ⇒ O(log) refits
+                                                   # (after `fine_steps` equal steps, if any)
         x_out = x_in + sign_step * abs_step
     end
     found_bracket || return NaN
@@ -432,6 +469,15 @@ Returns a NamedTuple with fields:
   - `method::Symbol` — `:profile` if both bounds were bracketed,
     `:partial` if only one side was found (the other is NaN), or
     `:failed` if neither side could be bracketed (both NaN).
+
+Sign branch of a loading or of `σ_phy[t]`. The profile log-likelihood is an even
+function of every loading (a column of `Λ` can change sign as a whole), so the
+interval is reported on the fitted sign branch, as `gllvmTMB` reports it: each
+constrained refit starts from the solution at the nearest point already solved
+on that side (θ̂ for the first step), so the nuisance parameters move
+continuously and the search cannot jump to the mirrored column. The same holds
+for the signed `σ_phy[t]` (identity link). An interval that reaches zero
+means that the sign of that loading (or of that `σ_phy[t]`) is not determined.
 
 Failure modes (each side independently):
   - The bracket never crosses the chisq cutoff within
@@ -500,38 +546,22 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
         se_i = max(abs(θ̂_i) / 2, 0.1)
     end
 
-    # Warm-start cache for the constrained refits. Re-using the previous
-    # θ_red on each step typically cuts LBFGS iterations to ~5–15 because
-    # the constrained MLE is a smooth function of c.
-    θ_red_warm_lower = vcat(θ̂[1:(param_index - 1)], θ̂[(param_index + 1):N])
-    θ_red_warm_upper = copy(θ_red_warm_lower)
+    # Warm-start store for the constrained refits, one per side: solved points (c, θ_red),
+    # starting with θ̂ itself at c = θ̂_i. See `_profile_refit_walk`.
+    θ_red_hat = vcat(θ̂[1:(param_index - 1)], θ̂[(param_index + 1):N])
+    store_lower = (c = Float64[θ̂_i], θ = Vector{Float64}[θ_red_hat])
+    store_upper = (c = Float64[θ̂_i], θ = Vector{Float64}[copy(θ_red_hat)])
+    h_walk = _PROFILE_WALK_SE * se_i
 
     function deviance_lower(c)
-        ll_c, ok, θ_red_new = _profile_refit_with_fixed(
-            fit, param_index, c, y, X, Σ_phy;
-            θ_red_warm = θ_red_warm_lower,
-            g_tol = profile_g_tol,
-            iterations = profile_iterations)
-        if ok
-            # Update warm-start in the enclosing scope for the next call.
-            θ_red_warm_lower = θ_red_new
-            return _profile_deviance(ll_full, ll_c, "profile_ci", warned_better)
-        else
-            return NaN
-        end
+        ll_c, ok, _ = _profile_refit_walk(fit, param_index, c, store_lower, h_walk, y, X, Σ_phy;
+                                          g_tol = profile_g_tol, iterations = profile_iterations)
+        return ok ? _profile_deviance(ll_full, ll_c, "profile_ci", warned_better) : NaN
     end
     function deviance_upper(c)
-        ll_c, ok, θ_red_new = _profile_refit_with_fixed(
-            fit, param_index, c, y, X, Σ_phy;
-            θ_red_warm = θ_red_warm_upper,
-            g_tol = profile_g_tol,
-            iterations = profile_iterations)
-        if ok
-            θ_red_warm_upper = θ_red_new
-            return _profile_deviance(ll_full, ll_c, "profile_ci", warned_better)
-        else
-            return NaN
-        end
+        ll_c, ok, _ = _profile_refit_walk(fit, param_index, c, store_upper, h_walk, y, X, Σ_phy;
+                                          g_tol = profile_g_tol, iterations = profile_iterations)
+        return ok ? _profile_deviance(ll_full, ll_c, "profile_ci", warned_better) : NaN
     end
 
     # Initial step: aim the first candidate near the Wald bound (θ̂ ± √cutoff·SE),
@@ -539,11 +569,18 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
     # inside _profile_bisect_side handles asymmetric / non-quadratic deviances.
     step_init = max(min(sqrt(cutoff), grid_extent) * se_i, 1e-3)
 
-    lower = _profile_bisect_side(deviance_lower, θ̂_i, -step_init, cutoff;
-                                 max_expand = max_expand_eff,
+    # The walk out from θ̂ takes equal steps of `h_walk` for its first `fine_steps` steps and
+    # looks at the deviance after each one, so the first crossing of the cutoff on the fitted
+    # branch is the one found; geometric expansion takes over beyond that.
+    fine_steps = 24
+    h_first = min(step_init, max(h_walk, 1e-3))
+    lower = _profile_bisect_side(deviance_lower, θ̂_i, -h_first, cutoff;
+                                 fine_steps = fine_steps,
+                                 max_expand = max_expand_eff + fine_steps,
                                  max_bisect = max_bisect_eff)
-    upper = _profile_bisect_side(deviance_upper, θ̂_i,  step_init, cutoff;
-                                 max_expand = max_expand_eff,
+    upper = _profile_bisect_side(deviance_upper, θ̂_i,  h_first, cutoff;
+                                 fine_steps = fine_steps,
+                                 max_expand = max_expand_eff + fine_steps,
                                  max_bisect = max_bisect_eff)
 
     # Raw-scale conversion for log-SD parameters (σ_eps etc.).
