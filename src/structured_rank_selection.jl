@@ -525,8 +525,13 @@ amounts use the standard lognormal or log-link Gamma density with one estimated
 dispersion per trait. The fit's `dispersion` contains lognormal log-scale
 standard deviations or Gamma shapes. Supply both an identity group source and
 a distinct kernel source with one-hot projections matching the replicated
-`site_groups`. Ranks zero and one keep both source trait diagonals. The supported
-criteria are `:aic`, `:bic`, and `:bic_sites`.
+`site_groups`. Ranks zero and one keep both source trait diagonals. Use
+`:aic`, `:bic`, or `:bic_sites` for information criteria. For `:blocked_cv`,
+supply whole-group `folds`. Each training split must contain replicated groups,
+zeros, and at least two distinct positive amounts per trait. Each fold uses
+its training fit's parameters to subtract the training Laplace log likelihood
+from the joint Laplace log likelihood. Positive held log densities are valid.
+A failed required fold withholds the winner.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,

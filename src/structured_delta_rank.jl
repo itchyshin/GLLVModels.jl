@@ -175,12 +175,37 @@ function _delta_rank_sources(sources, site_groups, n, p)
             throw(ArgumentError("both structured Delta source projections must match site_groups"))
         by_group * source.covariance * by_group'
     end
+    return _delta_rank_geometry(projected, ids, p)
+end
+
+function _delta_rank_geometry(projected, ids, p)
     rank(hcat(vec.(projected)...)) == 2 ||
         throw(ArgumentError("structured Delta group covariance sources must be linearly independent"))
+    sites = size(first(projected), 1)
     basis = Matrix{Float64}(I, sites, sites)[ids, :]
     lift = kron(basis, Matrix{Float64}(I, p, p))
     kernel_factors = [Matrix(cholesky(Symmetric(K)).L) for K in projected]
     return (; projected, lift, kernel_factors, sites, ids)
+end
+
+function _delta_rank_training_geometry(geometry, training, p)
+    ids = geometry.ids[training]
+    groups = unique(ids)
+    length(groups) >= 2 ||
+        throw(ArgumentError("structured Delta blocked CV requires at least two training groups in each fold"))
+    length(ids) > length(groups) ||
+        throw(ArgumentError("structured Delta blocked CV requires replicated training groups in each fold"))
+    index = Dict(group => j for (j, group) in enumerate(groups))
+    return _delta_rank_geometry([K[groups, groups] for K in geometry.projected], [index[g] for g in ids], p)
+end
+
+function _delta_rank_validate_fit_support(log_Y, label)
+    for (trait, row) in enumerate(eachrow(log_Y))
+        if !any(==(-Inf), row) || length(unique(filter(isfinite, row))) < 2
+            throw(ArgumentError("$label require zeros and at least two distinct positive amounts in trait row $trait"))
+        end
+    end
+    return nothing
 end
 
 function _delta_rank_start(family, log_Y, sources, ids)
@@ -299,11 +324,56 @@ function _fit_delta_rank_sources(family, log_Y, sources, geometry; g_tol, iterat
         point === nothing ? Inf : point.mode_gradient, diagnostics)
 end
 
+function _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
+    dof(fit) == 2p + sum(s -> _source_nparams(s, p), candidate) ||
+        return "structured Delta fit returned the wrong parameter count"
+    last_attempt = last(fit.optimizer_diagnostics)
+    last_attempt.stage === :variance_boundary && return last_attempt.message
+    if !fit.converged
+        return "structured Delta optimization did not converge (maximum outer gradient $(fit.gradient_norm), target $g_tol)"
+    end
+    if fit.family isa DeltaGamma
+        all(x -> 1e-6 < x < _GAMMA_SHAPE_UPPER_WARN, fit.dispersion) ||
+            return "structured Delta Gamma shape reached a numerical boundary"
+    else
+        all(x -> isfinite(x) && x > sqrt(eps(Float64)), fit.dispersion) ||
+            return "structured Delta lognormal scale reached a numerical boundary"
+    end
+    return nothing
+end
+
+function _delta_rank_held_point(theta, family, log_Y, candidate, geometry, log_training, training_geometry, fit_loglik)
+    train = _delta_rank_point(theta, family, log_training, candidate, training_geometry.lift,
+                              training_geometry.kernel_factors)
+    train !== nothing && isapprox(train.value, fit_loglik; atol=1e-7, rtol=0) ||
+        error("structured Delta training fit and predictive likelihood disagree")
+    joint = _delta_rank_point(theta, family, log_Y, candidate, geometry.lift, geometry.kernel_factors)
+    joint === nothing && error("structured Delta joint Laplace likelihood failed at the training parameters")
+    score = joint.value - train.value
+    isfinite(score) || error("structured Delta held log score is not finite")
+    return (; training_loglik=train.value, joint_loglik=joint.value, held_score=score,
+             joint_mode_gradient=joint.mode_gradient)
+end
+
+function _delta_rank_cv_point(family, log_Y, candidate, geometry, training; g_tol, iterations, optimizer)
+    p = size(log_Y, 1)
+    log_training = log_Y[:, training]
+    _delta_rank_validate_fit_support(log_training, "structured Delta training responses")
+    training_geometry = _delta_rank_training_geometry(geometry, training, p)
+    fit = _fit_delta_rank_sources(family, log_training, candidate, training_geometry; g_tol, iterations, optimizer)
+    diagnostic = _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
+    diagnostic === nothing || error("structured Delta training fold: $diagnostic")
+    nobs(fit) == length(log_training) || error("structured Delta training fit returned the wrong observation count")
+    point = _delta_rank_held_point(fit.parameters, family, log_Y, candidate, geometry, log_training,
+                                  training_geometry, loglikelihood(fit))
+    return (; point..., fit)
+end
+
 function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol, mask,
                              X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer,
                              link, predictor, folds)
-    criterion === :blocked_cv && throw(ArgumentError("structured Delta rank selection does not support blocked CV"))
-    folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
+    criterion === :blocked_cv || folds === nothing ||
+        throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     predictor in (nothing, :shared) ||
         throw(ArgumentError("structured Delta rank selection requires predictor=:shared"))
     link === nothing || link isa LogitLink ||
@@ -319,32 +389,23 @@ function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, 
     Y = Float64.(Y)
     all(y -> isfinite(y) && y >= 0, Y) ||
         throw(ArgumentError("structured Delta responses must be finite and nonnegative"))
-    all(row -> any(iszero, row) && length(unique(filter(>(0), row))) >= 2, eachrow(Y)) ||
-        throw(ArgumentError("structured Delta responses require zeros and at least two distinct positive amounts per trait"))
+    log_Y = log.(Y)
+    _delta_rank_validate_fit_support(log_Y, "structured Delta responses")
     p, n = size(Y)
     _, grid = _structured_rank_grid(sources, ranks, p)
     all(configuration -> all(<=(1), configuration), grid) ||
         throw(ArgumentError("structured Delta rank selection supports ranks zero or one"))
     geometry = _delta_rank_sources(sources, site_groups, n, p)
-    log_Y = log.(Y)
     fit_candidate(candidate) =
         _fit_delta_rank_sources(family, log_Y, candidate, geometry; g_tol, iterations, optimizer)
-    function check_fit(fit, candidate)
-        length(fit.parameters) == 2p + sum(s -> _source_nparams(s, p), candidate) ||
-            return "structured Delta fit returned the wrong parameter count"
-        last_attempt = last(fit.optimizer_diagnostics)
-        last_attempt.stage === :variance_boundary && return last_attempt.message
-        if !fit.converged
-            return "structured Delta optimization did not converge (maximum outer gradient $(fit.gradient_norm), target $g_tol)"
+    check_fit(fit, candidate) = _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
+    if criterion === :blocked_cv
+        function evaluate(candidate, training)
+            result = _delta_rank_cv_point(family, log_Y, candidate, geometry, training; g_tol, iterations, optimizer)
+            return result.held_score
         end
-        if family isa DeltaGamma
-            all(x -> 1e-6 < x < _GAMMA_SHAPE_UPPER_WARN, fit.dispersion) ||
-                return "structured Delta Gamma shape reached a numerical boundary"
-        else
-            all(x -> isfinite(x) && x > sqrt(eps(Float64)), fit.dispersion) ||
-                return "structured Delta lognormal scale reached a numerical boundary"
-        end
-        return nothing
+        return _structured_blocked_grid(evaluate, fit_candidate, sources, ranks, folds, p, n, tie_atol;
+                                        groups=site_groups, check_refit=check_fit)
     end
     return _select_structured_ranks(fit_candidate, sources, ranks; ntraits=p, cells=length(Y),
                                     geometry.sites, criterion, tie_atol, check_fit)

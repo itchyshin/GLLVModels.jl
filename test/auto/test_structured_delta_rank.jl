@@ -98,7 +98,6 @@ using GLLVModels, LinearAlgebra, Random, Test
     @test objective(restart) < objective(theta)
 
     delta = (; options..., ranks, family=DeltaGamma(), iterations=0)
-    @test_throws r"Delta.*blocked CV" select_lv(gamma, sources; delta..., criterion=:blocked_cv)
     @test_throws r"predictor=:shared" select_lv(gamma, sources; delta..., predictor=:separate)
     @test_throws r"complete responses" select_lv(gamma, sources; delta..., mask=trues(size(gamma)))
     incomplete = Matrix{Union{Missing,Float64}}(gamma)
@@ -111,4 +110,74 @@ using GLLVModels, LinearAlgebra, Random, Test
     @test_throws r"logit occurrence" select_lv(gamma, sources; delta..., link=ProbitLink())
     no_diagonal = SourceCovariance(kernel; groups, name=:phy, rank=1)
     @test_throws ArgumentError select_lv(gamma, [no_diagonal, last(sources)]; delta...)
+
+    @testset "Whole-group blocked CV uses only training data" begin
+        folds = mod1.(groups, 2)
+        training = findall(!=(1), folds)
+        held = findall(==(1), folds)
+        rank_zero = (phy=[0], tip=[0])
+        for (Y, family) in ((lognormal, DeltaLogNormal()), (gamma, DeltaGamma()))
+            selected = select_lv(Y, sources; options..., criterion=:blocked_cv, family, folds, ranks=rank_zero)
+            @test selected.complete && selected.best.fit !== nothing
+            row = only(selected.attempts)
+            @test row.status === :ok && length(row.folds) == 2
+            @test row.blocked_cv ≈ -sum(fold -> fold.log_score, row.folds)
+
+            log_data = log.(Y)
+            geometry = G._delta_rank_sources(sources, groups, length(groups), p)
+            cv_point(log_data) = G._delta_rank_cv_point(family, log_data, sources, geometry, training;
+                                                       g_tol=1e-6, iterations=500, optimizer=nothing)
+            original = cv_point(log_data)
+            changed = copy(Y)
+            changed[1, first(held)] += 0.47
+            perturbed = cv_point(log.(changed))
+            @test original.fit.parameters == perturbed.fit.parameters
+            @test original.training_loglik == perturbed.training_loglik
+            @test original.joint_loglik != perturbed.joint_loglik
+            @test original.held_score ≈ row.folds[1].log_score atol=1e-8 rtol=0
+        end
+
+        unsupported = copy(gamma)
+        unsupported[1, training] .= 0.3 .+ unsupported[1, training]
+        failed = select_lv(unsupported, sources; delta..., criterion=:blocked_cv, folds, ranks=rank_zero)
+        row = only(failed.attempts)
+        @test !failed.complete && failed.best === nothing
+        @test row.status === :incomplete && ismissing(row.blocked_cv)
+        @test ismissing(row.folds[1].log_score)
+        @test occursin("training responses require zeros", row.folds[1].message)
+        @test ismissing(row.folds[2].log_score)
+        @test occursin("training fold", row.folds[2].message)
+        one_failed = select_lv(unsupported, sources; delta..., criterion=:blocked_cv, folds,
+                                ranks=rank_zero, iterations=500)
+        @test !one_failed.complete && one_failed.best === nothing
+        @test ismissing(only(one_failed.attempts).folds[1].log_score)
+        @test isfinite(only(one_failed.attempts).folds[2].log_score)
+        split_group = copy(folds)
+        split_group[1] = 2
+        @test_throws r"group .* belongs to more than one fold" select_lv(gamma, sources;
+            delta..., criterion=:blocked_cv, folds=split_group)
+        @test_throws r"supply one fold label" select_lv(gamma, sources; delta..., criterion=:blocked_cv)
+        @test_throws r"fold assignments require" select_lv(gamma, sources; delta..., folds)
+    end
+
+    @testset "Blocked Delta score admits positive held log density" begin
+        tiny_groups = [1, 1, 2, 2, 3]
+        tiny_sources = [SourceCovariance([0.6^abs(i-j) for i in 1:3, j in 1:3];
+                                          groups=tiny_groups, name=:phy, mode=:indep),
+                        SourceCovariance(Matrix{Float64}(I, 3, 3);
+                                          groups=tiny_groups, name=:tip, mode=:indep)]
+        log_data = log.(reshape([0.0, 0.07, 0.0, 0.10, 0.08], 1, :))
+        training = 1:4
+        log_training = log_data[:, training]
+        geometry = G._delta_rank_sources(tiny_sources, tiny_groups, length(tiny_groups), 1)
+        train = G._delta_rank_training_geometry(geometry, training, 1)
+        for (family, dispersion) in ((DeltaLogNormal(), 0.14), (DeltaGamma(), 30.0))
+            theta = log.([0.08, 0.02, 0.02, dispersion])
+            train_point = G._delta_rank_point(theta, family, log_training, tiny_sources, train.lift, train.kernel_factors)
+            point = G._delta_rank_held_point(theta, family, log_data, tiny_sources, geometry, log_training,
+                                             train, train_point.value)
+            @test point.held_score > 0
+            @test point.held_score ≈ point.joint_loglik - point.training_loglik
+        end
+    end
 end
