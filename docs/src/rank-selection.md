@@ -140,6 +140,34 @@ invalidates the fold. Other modes can go undetected. Inspect failed
 folds before using the selected ranks.
 Intervals from the selected fit are conditional on those ranks.
 
+## Compare ranks for ordinal responses
+
+Use the same two-source structure with repeated measurements within
+each group. Each row of `Y_ordinal` contains consecutive integer
+codes starting at one for a trait. Each column corresponds to one
+entry in `groups`, which indexes the rows of the phylogenetic
+kernel `K_ordinal`. All categories must appear and all cells must
+be observed. Traits can have different numbers of categories.
+
+```julia
+ordinal_sources = [SourceCovariance(K_ordinal; groups, name=:phy, mode=:indep),
+                   SourceCovariance(Matrix{Float64}(I, size(K_ordinal)...);
+                                    groups, name=:tip, mode=:indep)]
+ordinal_grid = select_lv(Y_ordinal, ordinal_sources; ranks=(phy=0:1, tip=0:1),
+                         family=GLLVModels.Ordinal(), link=ProbitLink(),
+                         criterion=:bic, site_groups=groups)
+[(a.ranks, a.status, a.message, a.npar, a.bic) for a in ordinal_grid.attempts]
+[a.ranks for a in ordinal_grid.ties]
+ordinal_grid.best === nothing ? nothing : ordinal_grid.best.ranks
+```
+
+Use `LogitLink()` for cumulative logit. Keep the link fixed
+across candidates. Each trait has a fitted intercept and its first
+finite cutpoint fixed at zero. Replication within groups identifies
+the trait-specific variances that rank zero retains. Use an
+information criterion for this comparison. Intervals from the
+selected fit are conditional on the chosen ranks.
+
 ## Model and score limits
 
 For a complete response matrix with both continuous traits and counts,
