@@ -41,6 +41,19 @@ function _twopart_logpost(family, y::AbstractVector, Λz::AbstractMatrix, Λc::A
     return ℓ - 0.5 * dot(z, z)
 end
 
+# Score of the site log-posterior, g(z) = sum of the Lz, Lc score pieces minus z (as in the mode stage).
+function _twopart_grad(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,
+        βz::AbstractVector, βc::AbstractVector, offz, offc, z::AbstractVector)
+    ηz = _clamp_eta.(βz .+ offz .+ Λz * z)
+    ηc = _clamp_eta.(βc .+ offc .+ Λc * z)
+    sz = similar(ηz); sc = similar(ηc)
+    @inbounds for t in eachindex(y)
+        pc = _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])
+        sz[t] = pc[1]; sc[t] = pc[2]
+    end
+    return Λz' * sz .+ Λc' * sc .- z
+end
+
 # Observed positive-part curvature −∂s^c/∂η^c, used ONLY to set the step of the Newton
 # fallback in `_twopart_mode_stage` (never the log-det, which keeps `_tp_observed_Wc`).
 # Taken by forward-mode AD of the family's own score, so every `_tp_pieces` method gets
@@ -166,6 +179,19 @@ function _twopart_mode_stage(family, y::AbstractVector,
                     # false failures; checking the relaxed exit first, as here, removed
                     # that regression (0 introduced) while still fixing the 35 genuine
                     # R1 sites below (see docstring note on the relaxed tolerance, S1).
+                    # At this point the full step changes q by a few ulps, so `q1 < q0`
+                    # can be rounding alone. Keeping z then leaves the mode ~1e-8 off on
+                    # one side of the rounding and not the other, and the Laplace value
+                    # (first order in that error through the log-det) turns jagged at
+                    # ~1e-9, enough to bias central-difference Hessians. Take the step
+                    # when q fell by no more than its rounding error.
+                    # The allowance scales with |q0|, but the family densities (Gamma:
+                    # lgamma, alpha*log, (alpha-1)*log y) sum terms far larger than q, so
+                    # their rounding error can exceed it. The score has no such
+                    # cancellation: a step that also shrinks max|g| is no descent failure.
+                    isfinite(q1) && (q1 >= q0 - _tp_q_roundoff(q0, length(y)) ||
+                        maximum(abs, _twopart_grad(family, y, Λz, Λc, βz, βc, offz, offc, ztrial)) <
+                        maximum(abs, g)) && return ztrial, true
                     return z, true
                 else
                     # max|g| >= sqrt(tol): the gradient is NOT already close to
@@ -213,6 +239,10 @@ function _twopart_mode_stage(family, y::AbstractVector,
     end
     return z, false
 end
+
+# Rounding error of the site log-posterior q, a sum of p + 1 terms: the slack within which
+# a change in q is not evidence of a descent (used only at the relaxed exit above).
+_tp_q_roundoff(q0, p) = 4 * (p + 1) * eps(max(abs(q0), 1.0))
 
 # Per-site mode search (#484). Returns `(z, converged)`.
 # Fisher scoring runs first, so a site where the old search converged without
