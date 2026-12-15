@@ -133,12 +133,23 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X)
     extreme = findall(x -> x <= 1 - prevalence_limit || x >= prevalence_limit, prevalence)
     isempty(extreme) && return nothing
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
-    covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))
-    mode = _laplace_rank_mode_value(Binomial(), vec(Float64.(Y)), ones(length(Y)), design,
-                                    covariance, fit.beta; allow_roundoff_psd=true)
-    mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
-    logits = reshape(mode.eta, p, n)
-    saturated = vec(mean(abs.(logits) .>= log(99); dims=2))
+    saturated_cells = if fit isa BinomialRankSourcesFit
+        _, lift = _rank_source_span(sources, projected, p)
+        coordinates = view(fit.parameters, length(fit.beta)+1:length(fit.parameters))
+        loading = _rank_source_loading(sources, p, coordinates, _rank_kernel_factors(sources, lift, p), lift)
+        mode = loading === nothing ? nothing : _binomial_rank_loading_value(vec(fit.successes),
+            vec(fit.trials), loading, design * fit.beta, fit.link)
+        mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
+        probabilities = linkinv.(Ref(fit.link), mode.eta)
+        (probabilities .<= 0.01) .| (probabilities .>= 0.99)
+    else
+        covariance = sum(kron(K, B) for (K, B) in zip(projected, fit.trait_covariances))
+        mode = _laplace_rank_mode_value(Binomial(), vec(Float64.(Y)), ones(length(Y)), design,
+                                        covariance, fit.beta; allow_roundoff_psd=true)
+        mode === nothing && return "Bernoulli prevalence diagnostic could not recover the conditional modes"
+        abs.(mode.eta) .>= log(99)
+    end
+    saturated = vec(mean(reshape(saturated_cells, p, n); dims=2))
     flagged = filter(j -> relative[j] >= 8 || saturated[j] >= 0.5, extreme)
     isempty(flagged) && return nothing
     return "Bernoulli extreme prevalence with loading or saturation diagnostic for trait rows " * join(flagged, ", ")
@@ -457,6 +468,12 @@ Bernoulli fits also check loading ratios, projected latent standard deviations,
 and fitted saturation near extreme prevalence. Grouped binomial fits use the
 convergence and score-comparability checks. The selector supplies point fits.
 
+Complete binomial responses use logit by default. Information criteria also
+support `link=ProbitLink()` and `link=CLogLogLink()` for both Bernoulli and
+grouped responses. These links use observed conditional curvature at a fixed
+link scale. Each successes-and-trials cell counts once for BIC. The fit records
+`link`, `successes`, and `trials`. Binomial blocked CV currently requires logit.
+
 For complete mixed Gaussian and Poisson responses, give `family` as a vector
 of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
 use one fitted residual SD (`gaussian_sd`), and the Poisson traits use the log
@@ -493,7 +510,15 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     p, n = size(Y)
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
     ordinal = family isa Union{Ordinal,OrdinalLogit}
-    !ordinal && link !== nothing && throw(ArgumentError("link is available for structured ordinal rank selection"))
+    binomial = family isa Binomial
+    !(ordinal || binomial) && link !== nothing &&
+        throw(ArgumentError("link is available for structured ordinal or binomial rank selection"))
+    binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
+        throw(ArgumentError("structured binomial rank selection supports LogitLink, ProbitLink or CLogLogLink"))
+    binomial_link = binomial && link isa _NoncanonicalBinomialRankLink ? link : nothing
+    if binomial_link !== nothing && criterion === :blocked_cv
+        throw(ArgumentError("structured binomial blocked CV requires LogitLink; predictive scoring for ProbitLink and CLogLogLink is unsupported"))
+    end
     ordinal && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured ordinal blocked CV requires site_groups for the measurement columns"))
     mixed = family isa _MixedRankResponse
@@ -514,7 +539,6 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     nb1 = family isa NB1
     gamma = family isa Gamma
     beta = family isa Beta
-    binomial = family isa Binomial
     betabinomial = family isa BetaBinom
     student = family isa StudentTFamily
     dispersed_cv = nb2 || truncated_nb2 || nb1 || gamma || beta || betabinomial || student || mixed
@@ -566,6 +590,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
+        binomial_link === nothing ||
+            throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
         if (gamma || nb1 || beta || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
@@ -616,7 +642,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson} || bernoulli
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer, nb2_predictive,
-                                      allow_roundoff_psd=roundoff_psd, beta_predictive)
+                                      allow_roundoff_psd=roundoff_psd, beta_predictive, binomial_link)
         if criterion === :blocked_cv
             design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
             if binomial || censored
@@ -691,7 +717,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
     family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial logit, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
+        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored or truncated Poisson, binomial, NB2, truncated NB2, NB1, Gamma, Beta, beta-binomial, Student-t or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))

@@ -1,5 +1,7 @@
 import SpecialFunctions: polygamma
 
+include("structured_binomial_rank.jl")
+
 # Dense Laplace reference fit for complete data with fixed source kernels.
 struct LaplaceRankSourcesFit <: StatsAPI.StatisticalModel
     beta::Vector{Float64}
@@ -770,12 +772,12 @@ end
 
 function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sources, p;
                            family=Poisson(), lift=nothing, allow_roundoff_psd=false, nb2_predictive=false,
-                           beta_predictive=false, kernel_factors=nothing)
+                           beta_predictive=false, kernel_factors=nothing, binomial_link=nothing)
     q = size(design, 2)
     ndisp = _rank_dispersion_count(family, p)
     covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
-    source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily}
+    source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
     covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
         sum(kron(K, B) for (K, B) in zip(projected, trait_covariances))
@@ -787,6 +789,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         dispersion = view(theta, covariance_end+1:length(theta))
         if loading === nothing
             nothing
+        elseif binomial_link !== nothing
+            _binomial_rank_loading_value(y, trials, loading, design * beta, binomial_link)
         elseif family isa StudentTFamily
             _student_rank_loading_value(family, y, trials, loading, y - design * beta, dispersion)
         else
@@ -810,7 +814,11 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         return F === nothing ? nothing : Inf
     end
     if gradient !== nothing
-        covariance_gradient = if ndisp > 0
+        covariance_gradient = if binomial_link !== nothing
+            sensitivities = _dispersed_rank_base_sensitivities(result, lift, result.weight_eta)
+            view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
+            sensitivities.covariance_score
+        elseif ndisp > 0
             sensitivities = _dispersed_rank_gradient(family, result, y, trials, lift)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
             if family isa StudentTFamily && family.ν === nothing
@@ -869,9 +877,11 @@ function _rank_start_response(::Beta, Y, N)
     return log.(response) .- log1p.(-response)
 end
 
-function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing)
+function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, binomial_link=nothing)
     p, _ = size(Y)
-    coordinates = collect(design \ vec(_rank_start_response(family, Y, N)))
+    response = binomial_link === nothing ? _rank_start_response(family, Y, N) :
+        _binomial_rank_start_eta.(Y, N, Ref(binomial_link))
+    coordinates = collect(design \ vec(response))
     for source in sources
         if source.mode === :latent
             loading = Matrix(Diagonal(fill(0.3, p)))[:, 1:source.rank]
@@ -1134,7 +1144,10 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
                                     warm_optimizer=nothing, allow_roundoff_psd=false, nb2_predictive=false,
-                                    beta_predictive=false)
+                                    beta_predictive=false,
+                                    binomial_link::Union{Nothing,_NoncanonicalBinomialRankLink}=nothing)
+    binomial_link === nothing || family isa Binomial ||
+        throw(ArgumentError("a noncanonical binomial link requires a binomial response"))
     p, n = size(Y)
     p > 0 && n >= 2 || throw(ArgumentError("Laplace rank fitting requires traits and at least two units"))
     trials = _laplace_rank_trials(family, Y, N)
@@ -1161,13 +1174,15 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         throw(ArgumentError("projected covariance sources must be linearly independent"))
     family isa _MixedRankResponse && _validate_mixed_rank_residual(projected, sources, n)
     kernels = projected
-    projected, lift = ndisp > 0 ? _rank_source_span(sources, projected, p) : (projected, nothing)
-    kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} ? _rank_kernel_factors(sources, lift, p) : nothing
+    projected, lift = ndisp > 0 || binomial_link !== nothing ?
+        _rank_source_span(sources, projected, p) : (projected, nothing)
+    kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
+        _rank_kernel_factors(sources, lift, p) : nothing
     y = vec(Float64.(Y))
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
                                        family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive,
-                                       kernel_factors)
-    initial = _laplace_rank_start(Y, design, sources; family, N)
+                                       kernel_factors, binomial_link)
+    initial = _laplace_rank_start(Y, design, sources; family, N, binomial_link)
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
     method = _optimizer_method(optimizer, default_method; route="structured Laplace rank")
@@ -1183,7 +1198,15 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
             string(Optim.termination_code(result)) : "unavailable"
         diagnostic = (; start_kind, optimizer=string(nameof(typeof(method))), termination,
                       iterations=Optim.iterations(result), loglik=-value, gradient, accepted=ok, message="")
-        if family isa StudentTFamily
+        if binomial_link !== nothing
+            coordinates = view(theta, q+1:length(theta))
+            loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
+            point = loading === nothing ? nothing : _binomial_rank_loading_value(y, trials, loading,
+                design * view(theta, 1:q), binomial_link)
+            inner = point === nothing ? (; mode_gradient=missing, logdet_curvature=missing) :
+                (; point.mode_gradient, point.logdet_curvature)
+            diagnostic = (; diagnostic..., inner...)
+        elseif family isa StudentTFamily
             covariance_end = length(theta) - ndisp
             coordinates = view(theta, q+1:covariance_end)
             loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
@@ -1209,7 +1232,9 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         failure = (; start_kind, optimizer=string(nameof(typeof(retry_method))),
             termination, iterations=missing, loglik=missing, gradient=missing,
             accepted=false, message)
-        if family isa StudentTFamily
+        if binomial_link !== nothing
+            failure = (; failure..., mode_gradient=missing, logdet_curvature=missing)
+        elseif family isa StudentTFamily
             failure = (; failure..., mode_gradient=missing, logdet_change=missing, curvature_ratio=missing)
         end
         estimated_df && (failure = (; failure..., at_df_boundary=missing))
@@ -1279,8 +1304,9 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
         # A warm dispersion fit can still have a resolvable gradient when
         # successive likelihood values agree to rounding. Hager–Zhang uses
         # derivatives in its approximate Wolfe criterion.
-        linesearch = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,TruncatedNegBin2,CensoredPoisson,_MixedRankResponse} ?
-            Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
+        use_wolfe = family isa Union{Gamma,Beta,BetaBinom,NB1,TruncatedPoisson,TruncatedNegBin2,CensoredPoisson,_MixedRankResponse} ||
+            binomial_link !== nothing
+        linesearch = use_wolfe ? Optim.LineSearches.HagerZhang() : Optim.LineSearches.BackTracking()
         warm = warm_optimizer === nothing ? Optim.BFGS(; linesearch) : warm_optimizer
         consider_retry(warm, best.theta, :warm)
         if !best.ok && (family isa Union{Gamma,BetaBinom} || beta_predictive)
@@ -1303,6 +1329,11 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing
     end
     covariance_end = length(best.theta) - ndisp
     trait_covariances = _source_trait_covariances(sources, p, view(best.theta, q+1:covariance_end))
+    if binomial_link !== nothing
+        return BinomialRankSourcesFit(best.theta[1:q], trait_covariances, best.theta, -best.value,
+                                      length(y), best.ok, best.gradient, length(diagnostics), diagnostics,
+                                      binomial_link, Matrix{Float64}(Y), Matrix{Float64}(N))
+    end
     dispersion = exp.(best.theta[covariance_end+1:end])
     sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ? dispersion : Float64[]
     shapes = family isa Gamma ? dispersion : Float64[]
