@@ -227,6 +227,27 @@ zinb2_grid.best === nothing ? nothing : zinb2_grid.best.ranks
 Read the candidate messages alongside the scores. Each rank pair
 re-estimates the structural-zero probabilities and NB2 sizes.
 
+To compare held-group prediction on the same data, assign all
+measurements from a group to one fold.
+
+```julia
+zinb2_folds = cld.(zinb2_groups, 6)
+zinb2_cv = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
+                    criterion=:blocked_cv, family=GLLVModels.zi_nbinom2(),
+                    site_groups=zinb2_groups, folds=zinb2_folds)
+[(a.ranks, a.status, a.blocked_cv) for a in zinb2_cv.attempts]
+[(a.ranks, f.fold, f.message) for a in zinb2_cv.attempts for f in a.folds if ismissing(f.log_score)]
+zinb2_cv.best === nothing ? nothing : zinb2_cv.best.ranks
+```
+
+Each training trait needs zeros and positive counts. The held score
+uses that fold's training estimates of the count mean, NB2 size,
+structural-zero probability and covariance. It is the difference
+between the joint and training Laplace log likelihoods at those
+estimates. A required fold failure leaves the comparison without a
+winner. Intervals from the full-data refit are conditional on the
+selected ranks.
+
 ## Compare ranks for Student-t measurements
 
 Use a complete trait-by-measurement matrix `Y` and the two `sources`
