@@ -1,14 +1,14 @@
 # `confint` / `vcov` / `stderror` rebuild the objective from the supplied data. The check that the
 # rebuilt objective reproduces `fit.loglik` (relative 1e-6) used to run only for the offset fit
 # types, so a `Y`, `X` or `N` of the right size that is not the fit's returned the standard errors
-# of another model (finite or NaN) with no message. It now runs for every fit type.
+# of another model (finite or NaN) with no message. It now runs for every fit type except `NBGroupedCovFit` (left unchecked, Q-DB-3).
 using Test
 using GLLVModels
 using Random
 using Distributions: Poisson, Binomial, NegativeBinomial
 const GM1215 = GLLVModels
 
-@testset "rebuilt objective must reproduce fit.loglik, every fit type (#1215)" begin
+@testset "rebuilt objective must reproduce fit.loglik, every fit type but NBGroupedCovFit (#1215)" begin
     rng = MersenneTwister(1215)
     p, n, K = 5, 60, 1
     z = randn(rng, n); lam = [0.8, 0.5, -0.6, 0.7, 0.4]; b = [0.5, 0.2, 0.8, 0.3, 0.6]

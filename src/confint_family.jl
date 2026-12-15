@@ -151,7 +151,7 @@ end
 # call that omits it (or passes another). `_check_ci_objective` closes it: the rebuilt
 # objective must reproduce `fit.loglik` at the fitted values (relative 1e-6, both directions),
 # which it does only for the objective the fit was made with. Otherwise it refuses. It runs
-# for every `_CIFit` type (Laplace route; AGHQ fits are skipped): on each type the rebuilt
+# for every `_CIFit` type except `NBGroupedCovFit` (Laplace route; AGHQ fits are skipped): on each type the rebuilt
 # objective at the fitted values equals the stored log-likelihood on the fit's own data.
 #
 # "The objective the fit was made with" is not always the one the adapter builds by default,
@@ -270,6 +270,10 @@ _ci_nondefault_link(fit) = (fit isa BetaFit && !(fit.link isa LogitLink)) ||
 # `:va` (the variational one).
 function _check_ci_objective(fit, ad::_FamilyCI, offset, objective::Symbol, alt)
     objective === :va && return nothing
+    # Left unchecked, as on main: an existing test (test_confint_family.jl, forced boundary)
+    # builds an `NBGroupedCovFit` by hand with a replaced `r` and the old `loglik`, which this
+    # check would refuse. Pending decision Q-DB-3.
+    fit isa NBGroupedCovFit && return nothing
     hasproperty(fit, :loglik) || return nothing
     ll = fit.loglik
     isfinite(ll) || return nothing
@@ -3661,7 +3665,7 @@ the offset (Laplace fits have no field for it), so `confint` checks that the obj
 rebuilds reproduces `fit.loglik` at the fitted values and throws an `ArgumentError`
 otherwise: a fit made with an offset and a call without it (or with a different one) is
 refused instead of returning the intervals of an offset-free model. The check runs for
-every fit type and every method (Wald, profile, bootstrap, and `vcov` / `stderror`), with a
+every fit type except `NBGroupedCovFit` (left unchecked for now) and every method (Wald, profile, bootstrap, and `vcov` / `stderror`), with a
 two-sided relative tolerance of `1e-6` on the log-likelihood, so a `Y`, a design `X`, trial
 counts `N` or an `offset` of the right size that is not the fit's is refused, and so is a
 dropped `mask`: a fit made with a mask must be given the same mask (an unmasked call on a
