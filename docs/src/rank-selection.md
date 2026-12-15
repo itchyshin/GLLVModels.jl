@@ -175,6 +175,12 @@ and `site_groups`. Keep each group's observations in one fold. A
 training fold needs a count above one for every trait. The score
 compares joint held masses conditional on positive counts.
 
+Use `family=GLLVModels.TruncatedNegBin2()` to estimate a separate NB2 size
+for each trait while conditioning on positive counts. The same whole-group
+folds and training count requirements apply. The held score uses the sizes
+estimated from that fold's training groups. Inspect `attempts[i].folds`
+for scores and any failed diagnostics.
+
 For complete right-censored Poisson data, pass
 `family=GLLVModels.CensoredPoisson()`, `criterion=:blocked_cv`, `folds`
 and `site_groups`. In the limit matrix `N`, use zero for exact counts

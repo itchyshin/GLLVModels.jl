@@ -22635,3 +22635,20 @@ The shortcut reproduced the explicit selection and refit. Changes to
 held successes and trial counts each left training inputs and estimates
 unchanged.
 See the [checkpoint](after-task/2026-12-14-structured-betabinomial-prediction.md).
+
+## 2026-12-14 Zero-truncated NB2 information criteria
+
+Julia `ea7b03b7e` qualified all six pairs with the direct source
+factor and existing optimizer retries. AIC and both BIC conventions
+selected (0,1). The largest accepted outer gradient was `9.63345e-7`.
+The focused structured fit and selector checks passed 214 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-information-criteria.md).
+
+## 2026-12-14 Zero-truncated NB2 held-group prediction
+
+At Julia `aac9a139d` all 16 ranks and folds scored. The selected
+ranks (0,2) refit on 400 positive counts with 29 free parameters.
+The automatic-rank shortcut reproduced the comparison and refit.
+The held-count change preserved the training fit and sizes. The
+focused tests passed 156 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-prediction.md).
