@@ -363,8 +363,11 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
-    logφ0 = log(float(φ_init))
-    ξ0 = log((float(p_init) - 1.0) / (2.0 - float(p_init)))   # logit(p_init - 1)
+    # Float64 start: a BigFloat or BigInt `φ_init` / `p_init` made the whole parameter vector
+    # BigFloat, every objective call then failed into the penalty, and the fit came back
+    # `converged = true` at the penalty value.
+    logφ0 = Float64(log(float(φ_init)))
+    ξ0 = Float64(log((float(p_init) - 1.0) / (2.0 - float(p_init))))   # logit(p_init - 1)
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0, ξ0)
     function negll(θ)
