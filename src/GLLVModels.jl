@@ -36,15 +36,21 @@ include("profile.jl")                    # σ_eps profile-out (used by fit)
 include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficients
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
 include("fit.jl")
+include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
 include("simulate.jl")
 include("families/gaussian_pervar.jl")   # Gaussian with per-species variance (gllvmTMB heteroscedastic default)
+include("miss_control.jl")              # miss_control / impute_model: gllvmTMB missing-predictor front end
 include("missing_predictor_fiml.jl")     # fit_gaussian_mi_fiml: closed-form FIML for a missing site-level predictor (mi() axis)
 include("missing_predictor_phylo.jl")    # fit_gaussian_mi_phylo: phylo missing-predictor FIML (mi() axis, Phase 3)
 include("structured_cov.jl")             # spatial_cov, relatedness_cov builders
+include("meta_v.jl")                     # block_V / meta_V known sampling covariance (experimental)
+include("meta_v_fit.jl")                 # internal Gaussian ML for sigma^2 I + known V (not exported)
+include("meta_v_extra.jl")               # internal Poisson Laplace known-V and exact-pair sigma=0 (not exported)
+include("pedigree.jl")                   # pedigree_to_A / pedigree_to_Ainv_sparse (gllvmTMB twins)
 include("cross_kernel.jl")               # make_cross_kernel: cross-lineage coevolution kernel K* (PGLLVM two-lineage, C0)
 include("extract_gamma.jl")              # extract_Gamma: cross-lineage coevolution estimand Γ = Λ_phy Λ_phyᵀ block
 include("coevolution_kronecker.jl")      # fit_coevolution_gaussian: faithful matrix-normal coevolution (Kronecker), recovers Γ
@@ -52,6 +58,7 @@ include("coevolution_blockna.jl")        # fit_coevolution_blockna: block-NA coe
 include("spde.jl")                        # SPDE / Matérn-GMRF FEM spatial field (shared-ready with DRM.jl)
 include("spde_mesh.jl")                   # SPDE grid auto-mesher
 include("spde_delaunay.jl")               # SPDE Delaunay triangulation (Bowyer–Watson)
+include("spde_mesh_r_api.jl")             # make_mesh / get_crs / add_utm_columns (R parity)
 include("spde_fit.jl")                    # Gaussian SPDE spatial-field model + ML fit
 
 # Sparse phylogenetic path (evaluation-only — see docstring for AD limitation)
@@ -105,6 +112,7 @@ include("families/aghq_tweedie.jl")      # Tweedie (per-group phi, fixed/shared/
 include("families/exponential.jl")       # Exponential (positive continuous, no dispersion) — Gamma(α=1)
 include("families/studentt.jl")          # Student-t (heavy-tailed continuous, fixed ν) family pieces
 include("families/lognormal.jl")         # one-part lognormal (twin fid 3)
+include("families/gengamma.jl")          # generalised gamma, Prentice mean parameterisation (experimental)
 include("families/multinomial.jl")       # unordered categorical FE softmax (twin fid 16; v1 no LV)
 include("families/twopart.jl")           # Two-part substrate + Delta-lognormal / Delta-Gamma / Hurdle (Phase 3)
 include("families/aghq_delta_gamma.jl")  # Delta-Gamma (shared latent, per-trait alpha) AGHQ problem + fitter
@@ -147,6 +155,8 @@ include("families/variational_exponential.jl") # VA/ELBO marginal — Exponentia
 # (joint Laplace over the spatial GMRF). Depends on the SPDE FEM machinery
 # (src/spde.jl) and the family Laplace pieces above.
 include("spde_latent.jl")
+include("spatial_latent.jl")            # spatial_latent(): R formula term → fit_spde_latent_gllvm
+include("spatial_modes.jl")              # spatial_indep / spatial_scalar / spatial_dep
 include("spde_latent_postfit.jl")
 include("phylo_glm.jl")                   # phylogenetic GLLVM for non-Gaussian families (issue #61, working fit)
 include("phylo_poisson_xlv.jl")           # internal S1 proof: phylo + Poisson + predictor-informed LV
@@ -225,6 +235,7 @@ include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockd
 include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussianFit (separate door; no formula.jl hook)
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
+include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
 
@@ -253,11 +264,15 @@ const ConcurrentOrdinationFit = ConstrainedOrdinationFit
 export OptimizerStage, OptimizerRecord, optimizer_info,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
        fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi,
-       spatial_cov, relatedness_cov,
+       miss_control, impute_model,
+       spatial_cov, relatedness_cov, pedigree_to_A, pedigree_to_Ainv_sparse,
+       block_V, meta_V, meta_known_V, MetaVTerm,
        spde_fem, spde_precision, spde_projector, matern_correlation,
        spde_mesh_grid, spde_mesh_delaunay,
+       GllvmTMBMesh, make_mesh, get_crs, add_utm_columns,
        spde_gaussian_marginal_loglik, fit_spde_gaussian, SPDEGaussianFit,
        spde_latent_marginal_loglik, fit_spde_latent_gllvm, SPDELatentFit,
+       spatial_latent, spatial_indep, spatial_scalar, spatial_dep, SPDEIndepFit,
        confint_spde_latent,
        confint_speciescov, confint_fourthcorner, confint_rrr, confint_constrained,
        confint_lv_effects,
@@ -321,7 +336,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        edge_W_diag, Q_perbranch, simulate_relaxed_bm, estep_edge_moments,
        shrink_logrates, RelaxedClockFit, fit_relaxed_clock,
        spearman, shrinkage_factor, clade_detection,
-       LogitLink, ProbitLink, CLogLogLink, IdentityLink, LogLink,
+       LogitLink, ProbitLink, CLogLogLink, IdentityLink, LogLink, InverseLink,
        fit_mixed_gllvm, MixedFamilyFit, mixed_marginal_loglik_laplace,
        fit_binomial_gllvm, BinomialFit, fit_poisson_gllvm, PoissonFit,
        TruncatedPoisson, fit_truncated_poisson_gllvm, TruncatedPoissonFit,
@@ -348,6 +363,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        StudentTFamily, StudentT, fit_studentt_gllvm, StudentTFit, studentt_marginal_loglik_laplace,
        Lognormal, LognormalFit, fit_lognormal_gllvm,
        lognormal_marginal_loglik, lognormal_response_mean,
+       gengamma, GenGamma, GenGammaFit, gengamma_logpdf,
+       gengamma_independent_loglik, fit_gengamma_independent,
        Multinomial, MultinomialFit, fit_multinomial_gllvm,
        Ordinal, ordinal_logit, OrdinalLogit, fit_ordinal_gllvm, OrdinalFit,
        fit_ordinal_gllvm_pertrait, OrdinalPerTraitFit,
@@ -406,6 +423,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        getLV, getLoadings, rotation, ordination, ordiplot, ordination_uncertainty,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
+       column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
+       ColumnCoefTerm, ColumnCoefTable, GaussianColumnCoefFit, fit_gaussian_column_coef,
        gllvm_anova, GllvmAnovaTable,
        cv_gllvm, CVResult,
        StatsAPI, coef, vcov, nobs, dof, loglikelihood, stderror, coeftable,
@@ -425,6 +444,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_temporal_gllvm, TemporalGaussianFit, extract_temporal, forecast_temporal,
        profile_temporal, bootstrap_temporal, compare_temporal, update,
        isdm_source, isdm_sources, IsdmSource, IsdmSources, isdm_table, IsdmTable,
-       fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace
+       fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace,
+       ridge_path, GllvmRidgePath
 
 end # module GLLVModels

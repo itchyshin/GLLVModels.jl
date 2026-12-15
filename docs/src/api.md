@@ -73,9 +73,25 @@ grouped_nongaussian_intervals
 fit_gaussian_reml
 fit_twolevel_gaussian
 fit_gaussian_mi_fiml
+miss_control
+GLLVModels.MissControl
+impute_model
+GLLVModels.ImputeModel
 fit_gaussian_mi_phylo
 fit_gllvm_mi
 fit_gllvm_mi_multi
+```
+
+### Loading ridge path
+
+`ridge_path` cold-refits the closed-form Gaussian model at each positive ridge
+scale in `tau`, including `Inf` for unpenalised maximum likelihood, and records
+the per-trait maximum absolute loading and unit-tier communality. A finite
+`tau` is supported on the intercept-only Gaussian route only.
+
+```@docs
+ridge_path
+GllvmRidgePath
 ```
 
 ### Discrete & Count Response Fitters
@@ -105,6 +121,7 @@ family uses `ProbitLink()`. As of gllvmTMB 0.7.1, R also has `ordinal_logit()`
 ```@docs
 fit_beta_gllvm
 fit_gamma_gllvm
+fit_gengamma_independent
 fit_exponential_gllvm
 fit_studentt_gllvm
 fit_lognormal_gllvm
@@ -203,6 +220,15 @@ predict
 residuals
 fitted
 coef_table
+column_coef
+phylo_coef
+animal_coef
+kernel_coef
+spatial_coef
+ColumnCoefTerm
+ColumnCoefTable
+GaussianColumnCoefFit
+fit_gaussian_column_coef
 loglikelihood
 aic
 bic
@@ -273,6 +299,26 @@ coevolution_gamma
 
 ## Structured Covariance Builders
 
+### Known sampling covariance (experimental)
+
+`block_V` builds the block-diagonal sampling matrix gllvmTMB calls `V`.
+`meta_V` and `meta_known_V` are the formula markers. The Gaussian marginal
+`σ² I + V` (with gllvmTMB's `1e-8` diagonal ridge), the Poisson log-link
+Laplace fit (the same ridge, `V` on the linear predictor), and the
+`known_sigma_eps = 0` paired-kernel marginal are fit internally and are
+not exported. `@formula` does not desugar `meta_V`.
+
+```@docs
+block_V
+meta_V
+meta_known_V
+MetaVTerm
+GLLVModels._fit_gaussian_known_v
+GLLVModels._fit_poisson_known_v
+GLLVModels._exact_pair_marginal_nll
+GLLVModels._fit_gaussian_exact_pair
+```
+
 ### Spatial & SPDE Models
 
 ```@docs
@@ -283,8 +329,17 @@ spde_projector
 matern_correlation
 spde_mesh_grid
 spde_mesh_delaunay
+GllvmTMBMesh
+make_mesh
+get_crs
+add_utm_columns
 fit_spde_gaussian
 fit_spde_latent_gllvm
+spatial_latent
+spatial_indep
+spatial_scalar
+spatial_dep
+SPDEIndepFit
 predict_spatial
 ```
 
@@ -292,6 +347,8 @@ predict_spatial
 
 ```@docs
 relatedness_cov
+pedigree_to_A
+pedigree_to_Ainv_sparse
 fit_phylo_gaussian
 fit_phylo_glm
 fit_coevolution_gaussian
@@ -414,6 +471,8 @@ lognormal_marginal_loglik
 exponential_marginal_loglik_laplace
 tweedie_marginal_loglik_laplace
 tweedie_logpdf
+gengamma_logpdf
+gengamma_independent_loglik
 tweedie_cdf
 delta_lognormal_marginal_loglik_laplace
 hurdle_poisson_marginal_loglik_laplace
@@ -500,6 +559,7 @@ ProbitLink
 CLogLogLink
 IdentityLink
 LogLink
+InverseLink
 GLLVModels.linkinv
 GLLVModels.linkfun
 GLLVModels.mu_eta
@@ -533,6 +593,7 @@ BetaBinomialGroupedCovFit
 GammaFit
 GammaGroupedFit
 GammaGroupedCovFit
+GenGammaFit
 ExponentialFit
 OrdinalFit
 OrdinalPerTraitFit
@@ -647,6 +708,8 @@ TruncatedPoisson
 CensoredPoisson
 TruncatedNegBin2
 NB1
+gengamma
+GenGamma
 ```
 
 ## Experimental Poisson quadrature
