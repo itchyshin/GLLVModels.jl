@@ -620,6 +620,14 @@ end
 
 lv_effects(fit::OrdinalFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 
+# A cell the mask marks unobserved has no Dunn-Smyth residual when its mean is not finite.
+# A masked fit may hold a non-finite offset at such a cell (`fit_gllvm` allows it, the engine
+# never reads it), so `predict` returns NaN there and the family constructor would throw a
+# raw `DomainError`. That cell gets `NaN`, as it does for `type = :pearson`. Observed cells
+# are never skipped.
+_unobserved_nonfinite(mask, μ::AbstractMatrix, t::Integer, s::Integer) =
+    mask !== nothing && !mask[t, s] && !isfinite(μ[t, s])
+
 """
     residuals(fit::BinomialFit, Y; type=:dunnsmyth, N=nothing, X_lv=nothing,
               rng=Random.default_rng(), mask=nothing, offset=nothing) -> p×n matrix
@@ -631,7 +639,8 @@ reproducibility). `:pearson` returns `(Y − Nμ) / √(Nμ(1−μ))`.
 
 `mask` and `offset` are passed to [`predict`](@ref) and follow the rules in
 [`getLV`](@ref): new units from an offset fit without an `offset` throw an
-`ArgumentError`. On AGHQ fits, unobserved cells come back as `NaN`.
+`ArgumentError`. On AGHQ fits, unobserved cells come back as `NaN`; on Laplace fits an
+unobserved cell whose offset is not finite does.
 """
 function residuals(fit::BinomialFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
@@ -665,6 +674,7 @@ function residuals(fit::BinomialFit, Y::AbstractMatrix;
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
+        _unobserved_nonfinite(mask, μ, t, s) && (R[t, s] = NaN; continue)
         d = Binomial(Int(Nm[t, s]), μ[t, s])
         R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
     end
@@ -1193,7 +1203,8 @@ randomized quantile residuals — `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]
 
 `mask` and `offset` are passed to [`predict`](@ref) and follow the rules in
 [`getLV`](@ref): new units from an offset fit without an `offset` throw an
-`ArgumentError`. On AGHQ fits, unobserved cells come back as `NaN`.
+`ArgumentError`. On AGHQ fits, unobserved cells come back as `NaN`; on Laplace fits an
+unobserved cell whose offset is not finite does.
 """
 function residuals(fit::PoissonFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
@@ -1224,6 +1235,7 @@ function residuals(fit::PoissonFit, Y::AbstractMatrix;
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
+        _unobserved_nonfinite(mask, μ, t, s) && (R[t, s] = NaN; continue)
         d = Poisson(μ[t, s])
         R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
     end
