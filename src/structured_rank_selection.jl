@@ -487,6 +487,13 @@ NB2 counts. This adds one NB2 size per trait, recorded in `sizes`, and
 requires sizes strictly between 1e-6 and 10000. Each fold also uses the
 training fit's sizes in both likelihoods.
 
+Use `family=zi_binomial()` for grouped successes and supply `N` as a
+positive integer or a trial-count matrix matching `Y`. Each trait needs
+zero and positive counts and at least one cell with two or more trials
+in the original data and in each blocked-CV training split. The training
+likelihood uses only the training trial counts. The joint likelihood
+uses the original trial counts and evaluates the training fit's parameters.
+
 For complete mixed Gaussian and Poisson responses, give `family` as a vector
 of `Normal()` and `Poisson()` markers in trait-row order. The Gaussian traits
 use one fitted residual SD (`gaussian_sd`), and the Poisson traits use the log
@@ -529,8 +536,6 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     !(ordinal || binomial || zero_inflated) && link !== nothing &&
         throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated rank selection"))
     zero_inflated && link !== nothing && _zi_check_link(family, link)
-    zib && criterion === :blocked_cv &&
-        throw(ArgumentError("structured zero-inflated binomial blocked CV is unavailable"))
     zero_inflated && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured $(_zip_rank_description(family)) blocked CV requires site_groups for the measurement columns"))
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
@@ -644,15 +649,16 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured $(_zip_rank_description(family)) responses use no trial counts or Gaussian residual scale"))
         end
         trials = _zip_rank_validate(Y; family, trials=N)
-        fit_zip(data, candidate) = _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family, trials)
-        refit_zip(candidate) = fit_zip(Y, candidate)
+        fit_zip(data, candidate, fit_trials=nothing) =
+            _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family, trials=fit_trials)
+        refit_zip(candidate) = fit_zip(Y, candidate, trials)
         diagnostic = zib ? _zib_rank_diagnostic :
             family isa ZiNbinom2 ? _zinb2_rank_diagnostic : _zip_rank_diagnostic
         if criterion === :blocked_cv
             function evaluate_zip(candidate, training)
                 length(unique(site_groups[training])) >= 2 ||
                     error("each $(_zip_rank_name(family)) training fold requires at least two groups")
-                return _structured_zip_cv_score(Y, training, candidate, fit_zip; family)
+                return _structured_zip_cv_score(Y, training, candidate, fit_zip; family, trials)
             end
             return _structured_blocked_grid(evaluate_zip, refit_zip, sources, ranks, folds, p, n, tie_atol;
                                             groups=site_groups, check_refit=diagnostic)

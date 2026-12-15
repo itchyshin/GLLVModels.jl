@@ -555,7 +555,7 @@ function _zip_rank_nparams(family::_ZIRankFamily, sources, p)
     return count_parameters + sum(s -> _source_nparams(s, p), sources)
 end
 
-function _zip_rank_cv_point(Y, sources, theta; family::Union{ZiPoisson,ZiNbinom2}=ZiPoisson())
+function _zip_rank_cv_point(Y, sources, theta; family::_ZIRankFamily=ZiPoisson(), trials=nothing)
     p, n = size(Y)
     label = _zip_rank_name(family)
     length(theta) == _zip_rank_nparams(family, sources, p) ||
@@ -565,31 +565,51 @@ function _zip_rank_cv_point(Y, sources, theta; family::Union{ZiPoisson,ZiNbinom2
     kernel_factors = _rank_kernel_factors(sources, lift, p)
     design = _trait_mean_design(p, n)
     y = vec(Float64.(Y))
-    return _zip_rank_point(theta, y, design, sources, p, loggamma.(y .+ 1); lift, kernel_factors, family)
+    zib = family isa ZiBinomial
+    flat_trials = zib ? vec(_zib_rank_trials(Y, trials)) : nothing
+    normalizers = _zi_rank_normalizers(y, flat_trials)
+    point = _zip_rank_point(theta, y, design, sources, p, normalizers;
+                            lift, kernel_factors, family, trials=flat_trials)
+    if zib && point.message === nothing
+        blocks = _zib_rank_independent_blocks(sources, p)
+        block_logmasses = _zib_rank_block_logmasses(point, blocks)
+        diagnostic = _zib_rank_block_diagnostic(block_logmasses)
+        diagnostic === nothing ||
+            return _zip_rank_failure(diagnostic; point.minimum, point.mode_gradient, point.raw_value)
+        return (; point..., block_logmasses)
+    end
+    return point
 end
 
 function _structured_zip_cv_score(Y, training, sources, fit_candidate;
-                                  family::Union{ZiPoisson,ZiNbinom2}=ZiPoisson())
+                                  family::_ZIRankFamily=ZiPoisson(), trials=nothing)
     p = size(Y, 1)
     label = _zip_rank_name(family)
+    zib = family isa ZiBinomial
     training_data = Y[:, training]
     training_sources = _structured_training_sources(sources, training)
-    fit = fit_candidate(training_data, training_sources)
+    training_trials = zib ? _zip_rank_validate(training_data; family, trials=trials[:, training]) : nothing
+    fit = zib ? fit_candidate(training_data, training_sources, training_trials) :
+        fit_candidate(training_data, training_sources)
     fit.converged || error("$label training fit did not converge: gradient $(fit.gradient_norm)")
     nobs(fit) == length(training_data) || error("$label training fit returned the wrong observation count")
     dof(fit) == _zip_rank_nparams(family, training_sources, p) ||
         error("$label training fit returned the wrong parameter count")
-    diagnostic = family isa ZiNbinom2 ? _zinb2_rank_diagnostic(fit, training_sources) :
+    if zib
+        fit.trials == training_trials || error("ZIB training fit returned different trial counts")
+    end
+    diagnostic = zib ? _zib_rank_diagnostic(fit, training_sources) :
+        family isa ZiNbinom2 ? _zinb2_rank_diagnostic(fit, training_sources) :
         _zip_rank_diagnostic(fit, training_sources)
     diagnostic === nothing || error(diagnostic)
 
-    train = _zip_rank_cv_point(training_data, training_sources, fit.parameters; family)
+    train = _zip_rank_cv_point(training_data, training_sources, fit.parameters; family, trials=training_trials)
     train.message === nothing || error("$label training Laplace likelihood failed: $(train.message)")
     train.minimum >= _ZIP_RANK_FIT_FLOOR ||
         error("$label training precision is below the 0.11 fit threshold")
     isapprox(train.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
         error("$label training fit and joint predictive model have different likelihoods")
-    joint = _zip_rank_cv_point(Y, sources, fit.parameters; family)
+    joint = _zip_rank_cv_point(Y, sources, fit.parameters; family, trials)
     joint.message === nothing || error("joint $label Laplace likelihood failed: $(joint.message)")
     score = joint.value - train.value
     isfinite(score) && score <= 0 ||

@@ -146,7 +146,6 @@ end
     @test_throws ArgumentError select_lv(Y, sources; options..., criterion=:aic, N, mask=(Y .> 0))
     @test_throws ArgumentError select_lv(max.(Y, 1), sources; options..., criterion=:aic, N)
     @test_throws ArgumentError select_lv(zero(Y), sources; options..., criterion=:aic, N)
-    @test_throws ArgumentError select_lv(Y, sources; options..., criterion=:blocked_cv, N, folds=groups)
     failure = try
         G._zip_rank_validate([0 1 0 1; 0 3 1 2]; family=options.family, trials=[1 1 1 1; 2 5 3 4])
     catch err
@@ -169,4 +168,116 @@ end
     @test fit.family === :zi_binomial
     @test fit.trials == N
     @test fit.trials !== N
+end
+
+@testset "Structured ZIB blocked CV uses training trial counts" begin
+    G = GLLVModels
+    family = zi_binomial()
+    groups = repeat(1:6; inner=6)
+    folds = 1 .+ iseven.(groups)
+    training = findall(==(1), folds)
+    Y = [0 1 2 2 3 2 0 2 3 4 3 3 0 4 5 5 4 5 0 2 2 3 2 3 0 4 5 6 4 5 0 6 7 7 8 7]
+    N = reshape([12 + mod(j, 4) for j in eachindex(Y)], size(Y))
+    N[1, 1] = 1
+    changed = copy(N)
+    changed[1, findfirst(==(2), folds)] += 6
+    sources = [SourceCovariance([0.45^abs(i-j) for i in 1:6, j in 1:6];
+                                groups, name=:phy, mode=:indep)]
+    fitted = G.ZIBRankSourcesFit[]
+    function train(data, candidates, trials)
+        @test data == Y[:, training]
+        @test trials == N[:, training]
+        @test only(candidates).projection == only(sources).projection[training, :]
+        fit = G._fit_zip_rank_sources(data, candidates; g_tol=1e-6, iterations=500, optimizer=nothing,
+                                       family, trials)
+        push!(fitted, fit)
+        return fit
+    end
+    base = G._structured_zip_cv_score(Y, training, sources, train; family, trials=N)
+    perturbed = G._structured_zip_cv_score(Y, training, sources, train; family, trials=changed)
+    @test isfinite(base) && isfinite(perturbed) && max(base, perturbed) <= 0
+    @test abs(base - perturbed) > 1e-6
+    @test fitted[1].parameters == fitted[2].parameters
+    @test fitted[1].loglik == fitted[2].loglik
+    @test fitted[1].mode_gradient == fitted[2].mode_gradient
+    @test fitted[1].trials == fitted[2].trials == N[:, training]
+
+    options = (; family, ranks=(phy=[0],), criterion=:blocked_cv, site_groups=groups, folds)
+    selected = select_lv(Y, sources; options..., N)
+    @test selected.complete
+    @test selected.refit_message === nothing
+    @test selected.best.blocked_cv ≈ -sum(row -> row.log_score, selected.best.folds)
+    @test only(filter(row -> row.fold == 2, selected.best.folds)).log_score ≈ base atol=1e-7 rtol=0
+    @test selected.best.fit.trials == N
+    @test selected.best.fit.trials !== N
+    shortcut = with_logger(NullLogger()) do
+        fit_gllvm(Y, sources; options..., N=changed)
+    end
+    @test shortcut isa G.ZIBRankSourcesFit
+    @test shortcut.trials == changed
+    @test shortcut.trials !== changed
+
+    @test_throws ArgumentError select_lv(Y, sources; family, ranks=(phy=[0],), criterion=:blocked_cv, N, folds)
+    split = copy(folds)
+    split[1] = 2
+    @test_throws r"belongs to more than one fold" select_lv(Y, sources; merge(options, (; folds=split))..., N)
+    @test_throws DimensionMismatch select_lv(Y, sources; options..., N=N')
+    invalid = copy(N)
+    invalid[1, end] = Y[1, end] - 1
+    @test_throws r"successes must satisfy" select_lv(Y, sources; options..., N=invalid)
+
+    # Only trait 2 loses all multi-trial observations when fold 1 is held out.
+    two_traits = vcat(Y, Y)
+    two_traits[2, folds .== 2] .= min.(two_traits[2, folds .== 2], 1)
+    few_trials = vcat(N, N)
+    few_trials[2, folds .== 2] .= 1
+    @test G._zip_rank_validate(two_traits; family, trials=few_trials) == few_trials
+    incomplete = select_lv(two_traits, sources; options..., N=few_trials)
+    @test !incomplete.complete
+    @test incomplete.best === nothing
+    failed = only(filter(row -> row.fold == 1, only(incomplete.attempts).folds))
+    @test ismissing(failed.log_score)
+    @test occursin("Trait(s) 2 have no observation with trials >= 2", failed.message)
+    eligible = only(filter(row -> row.fold == 2, only(incomplete.attempts).folds))
+    @test eligible.log_score isa Float64 && eligible.log_score <= 0
+    @test eligible.message === nothing
+end
+
+@testset "Structured ZIB blocked CV rejects positive log masses and scores" begin
+    G = GLLVModels
+    family = zi_binomial()
+    Y = [0 4 0]
+    N = [12 15 12]
+    training = [1, 2]
+    beta = -0.77471988177546347
+    variance = 3.9335369928719941
+    theta = [beta, 0.0, 0.0]
+    function fixed(data, train_sources, trials)
+        point = G._zip_rank_cv_point(data, train_sources, theta; family, trials)
+        @test point.message === nothing
+        return G.ZIBRankSourcesFit([beta], [0.0], [0.5], [ones(1, 1)], theta,
+            point.value, length(data), true, 0.0, point.mode_gradient, point.minimum,
+            0, NamedTuple[], :zi_binomial, trials, point.block_logmasses)
+    end
+    isolated = [SourceCovariance(reshape([variance], 1, 1); groups=[1], name=:phy, mode=:indep)]
+    positive = G._zip_rank_cv_point([0;;], isolated, theta; family, trials=[12;;])
+    @test positive.raw_value ≈ 0.385924541054208 atol=1e-9 rtol=0
+    @test occursin("joint Laplace log mass is positive", positive.message)
+
+    for link in (0.0, 1e-30)
+        sources = [SourceCovariance([0.24 link; link variance]; groups=[1, 1, 2], name=:phy, mode=:indep)]
+        joint = G._zip_rank_cv_point(Y, sources, theta; family, trials=N)
+        @test joint.minimum ≈ 0.12 atol=1e-9 rtol=0
+        @test joint.raw_value < 0
+        if iszero(link)
+            @test occursin("independent block Laplace log mass is positive", joint.message)
+            @test_throws r"independent block Laplace log mass is positive" G._structured_zip_cv_score(
+                Y, training, sources, fixed; family, trials=N)
+        else
+            @test joint.message === nothing
+            @test joint.block_logmasses == [joint.value]
+            @test_throws r"ZIB held log probability must be finite and nonpositive" G._structured_zip_cv_score(
+                Y, training, sources, fixed; family, trials=N)
+        end
+    end
 end
