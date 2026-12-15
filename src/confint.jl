@@ -280,6 +280,7 @@ end
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
                                            Σ_phy::Union{Nothing, AbstractMatrix})
+    _check_unpenalised_gaussian(fit, "The observed-information covariance (confint, vcov)")
     _has_lv_predictor(fit) && throw(ArgumentError(
         "confint for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path; use extract_lv_effects for point estimates"))
     y === nothing && throw(ArgumentError(
@@ -562,11 +563,28 @@ function _confint_check_unpinned(fit::GllvmFit, method::Symbol, label::AbstractS
         "(profile and bootstrap refits would drop the pins and fit a different model)"))
 end
 
+# A fit made with a prior table (`fit_gllvm(Y; family = Normal(), K = 0, priors = ...)`)
+# is a penalised (MAP) estimate. The intervals here use the unpenalised likelihood, which
+# is not maximised at that estimate: its Hessian there is not the curvature of the fitted
+# criterion, a constrained refit beats the reported log-likelihood, and a bootstrap refit
+# drops the prior. The Binomial and covariate prior routes refuse, as gllvmTMB withholds
+# its profile, bootstrap and calibrated interval routes on a prior fit; so does this one.
+function _check_unpenalised_gaussian(fit::GllvmFit, fname::AbstractString)
+    res = get(fit.pars, :prior_resolution, nothing)
+    (res === nothing || isempty(res.rows)) && return nothing
+    throw(ArgumentError(
+        "$fname is not available for a prior-penalised Gaussian fit (fit_gllvm(...; " *
+        "priors = ...)): the estimate is a penalised (MAP) one and its curvature has not " *
+        "been calibrated for uncertainty. Refit without `priors` for ordinary " *
+        "likelihood-based intervals"))
+end
+
 # The same refusal for the direct entry points (`profile_ci`, `tmbprofile_wrapper`,
 # `bootstrap_ci`, `bootstrap_ci_derived`, `profile_ci_derived`), which are public and
 # would otherwise refit a pinned fit without its pins (refs #794).
 function _check_unpinned_refit(fit::GllvmFit, fname::AbstractString)
     _check_optimizer_refit(fit, fname)
+    _check_unpenalised_gaussian(fit, fname)
     isempty(_lambda_constraint_pinned_theta_indices(fit)) && return nothing
     throw(ArgumentError(
         "$fname is not available for a fit with lambda_constraint pins: its refits " *
@@ -581,6 +599,7 @@ function _confint_gaussian(fit::GllvmFit, y, level::Real, parm, X, Σ_phy,
         "confint: method must be a Symbol, one of $(_confint_list(_CONFINT_METHODS)); " *
         "got $(repr(method))"))
     kw = (; kwargs...)
+    _check_unpenalised_gaussian(fit, "confint")
     _has_gaussian_record(fit) || _require_complete_y("confint", y)
     targets = _confint_derived_targets(fit, parm)
     targets === nothing || return _confint_derived(fit, targets, y, level, X, Σ_phy,
