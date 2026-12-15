@@ -576,6 +576,10 @@ Right-censored Poisson information criteria take `family = CensoredPoisson()`
 and a censor-limit matrix `N`. Set `N` to zero for exact counts and
 to the positive integer limit for censored cells, with that limit also
 in `Y`. You can use `censored_bounds_to_YN` to construct these matrices.
+Use `missing` in either matrix or set that entry of a Boolean `mask`
+to `false` to omit the cell.
+An observed zero contributes the Poisson mass at zero. Cell BIC counts
+measured cells and site BIC counts groups with measured cells.
 
 The tested information-criterion cases include Gaussian identity, replicated
 Bernoulli and multi-trial binomial logit, replicated NB2 log and a small Poisson
@@ -703,13 +707,27 @@ trait and uses signed conditional curvature. Inspect `attempts[i].folds`
 for measured cell and group counts, log scores and diagnostic messages.
 A failed required fold withholds the winner.
 
-For complete right-censored Poisson data, pass
-`family=GLLVModels.CensoredPoisson()`, `criterion=:blocked_cv`, `folds`
-and `site_groups`. In the limit matrix `N`, use zero for exact counts
-and the recorded count for right-censored cells. Keep each group in
-one fold. The joint score uses exact masses and inclusive upper-tail
-probabilities. Each training trait needs an exact count and a positive
-count or censor limit.
+For right-censored counts with a log link, keep each group in one fold.
+The following call compares four rank pairs on two grouped sources
+named `phy` and `tip`. Use a Boolean matrix for `mask` or mark unmeasured
+cells as `missing` in `Y` or `N`. Phylogenetic rank zero keeps the
+trait-specific phylogenetic variances. The checked grid used 40 groups
+with two measurements per group, five traits, and four folds.
+
+```julia
+result = select_lv(Y, sources; family=GLLVModels.CensoredPoisson(), N, mask,
+    ranks=(phy=0:1, tip=1:2), criterion=:blocked_cv, folds, site_groups)
+```
+
+Each training set needs measurements in at least two groups and, for
+each trait, an exact count and a positive count or censor limit. Each
+held fold needs a measured cell. The joint and training Laplace
+likelihoods both use the training estimates, with a separate conditional
+mode for each likelihood. Their difference is an approximate log
+probability of the held measurements, with exact masses and inclusive
+tail probabilities. Inspect `attempts[i].folds` for measured counts and
+messages. A failed required fold withholds the winner. Use the same
+arguments with `fit_gllvm` to get the selected model's full-data refit.
 
 For positive Gamma responses, pass `family=GLLVModels.Gamma(2.0, 1.0)`
 with `criterion=:blocked_cv`, `folds`, and `site_groups`. Use `missing`

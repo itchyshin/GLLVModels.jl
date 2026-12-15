@@ -402,12 +402,15 @@ Zero-truncated NB2 `:blocked_cv` uses the same positive-count support and
 whole-group folds. Each trait size is estimated on the training groups.
 The joint held score retains signed observed curvature and applies the
 conditional precision diagnostic to the training and combined likelihoods.
-Right-censored Poisson `:blocked_cv` requires complete count and limit
-matrices and explicit `site_groups`. Give every measurement of a group
-the same fold. Each training set needs at least two groups, an exact count
-and a positive count or censor limit per trait. The held score uses the
-count mass for an exact observation and the inclusive upper-tail probability
-for a right-censored observation.
+Right-censored Poisson `:blocked_cv` requires explicit `site_groups`.
+Give every measurement of a group the same fold. Each training set needs
+at least two observed groups, an exact count and a positive count or censor
+limit per trait. Each held set needs a measured cell. The held score
+subtracts the training Laplace log likelihood from the joint Laplace
+log likelihood at the training fit. Each exact count contributes its
+Poisson mass, including at zero, and each measured right-censored cell
+contributes the inclusive upper-tail probability. Masked folds report
+measured cell and group counts even when a fit fails.
 NB2 `:blocked_cv` requires explicit `site_groups`. Keep repeated measurements
 of a group in the same fold. The joint held score uses the observed-curvature
 Laplace likelihood and the trait sizes estimated in that fold. A size at or
@@ -473,9 +476,10 @@ Measured counts of one contribute to the likelihood. Cell BIC uses the number
 of measured cells and site BIC uses the number of groups with measurements.
 `CensoredPoisson()` uses the log link and a matching censor-limit matrix
 `N` with zero for exact counts and `N == Y` for positive right-censoring
-limits. Each trait needs an exact count and at least one positive count
-or limit. These information criteria use the exact count mass or upper
-tail probability for each cell. There are no censoring parameters.
+limits. A Boolean `mask` or `missing` in either matrix omits the whole
+cell. Each trait needs an observed exact count and at least one positive
+count or limit. Cell BIC uses the number of observed cells and site BIC
+uses the number of groups with observations. There are no censoring parameters.
 `NB1()` uses the log link and estimates one dispersion `φ` per trait,
 with response variance `μ * (1 + φ)`. Its dispersion estimates start at 1
 and are available as `nb1_dispersion`. Scores with a dispersion at or below
@@ -662,8 +666,14 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     mixed && sigma_eps_fixed !== nothing &&
         throw(ArgumentError("mixed rank selection requires an estimated Gaussian residual SD"))
     betabinomial = family isa BetaBinom
-    resolved_mask = betabinomial ? _beta_binomial_rank_mask(Y, N, mask) :
+    censored = family isa CensoredPoisson
+    resolved_mask = if censored
+        _censored_poisson_rank_mask(Y, N, mask)
+    elseif betabinomial
+        _beta_binomial_rank_mask(Y, N, mask)
+    else
         _derive_obs_mask(mask, Y; caller="structured rank selection")
+    end
     masked = resolved_mask !== nothing && !all(resolved_mask)
     masked_gaussian_cv = masked && family isa Normal && criterion === :blocked_cv
     observed_units = masked ? vec(any(resolved_mask; dims=1)) : trues(n)
@@ -671,7 +681,6 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     lognormal = family isa Lognormal
     poisson = family isa Poisson
     truncated = family isa TruncatedPoisson
-    censored = family isa CensoredPoisson
     grouped_poisson = truncated || censored
     poisson_label = censored ? "Right-censored Poisson" : "Zero-truncated Poisson"
     nb2 = family isa NegativeBinomial
@@ -731,7 +740,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed ||
+        if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || beta || betabinomial || mixed ||
            (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
@@ -740,8 +749,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
         binomial_link === nothing ||
             throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
-        if (censored || student) && criterion === :blocked_cv
-            label = censored ? poisson_label : _structured_dispersed_cv_label(family)
+        if student && criterion === :blocked_cv
+            label = _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
         (family isa Normal || lognormal) ||
@@ -1216,6 +1225,23 @@ function _beta_binomial_rank_mask(Y, N, mask)
     return _derive_obs_mask(mask, Y; caller="structured rank selection")
 end
 
+function _censored_poisson_rank_mask(Y, N, mask)
+    _check_censored_rank_limits_size(Y, N)
+    mask === nothing || mask isa AbstractMatrix{Bool} ||
+        throw(ArgumentError("right-censored Poisson mask must be a Boolean matrix"))
+    mask === nothing || size(mask) == size(Y) ||
+        throw(DimensionMismatch("right-censored Poisson mask must match Y"))
+    count_missing = Missing <: eltype(Y) && any(ismissing, Y)
+    limit_missing = Missing <: eltype(N) && any(ismissing, N)
+    count_missing || limit_missing || return mask
+    observed = observed_mask(Y) .& observed_mask(N)
+    if mask !== nothing
+        return observed .& mask
+    end
+    @info "structured right-censored Poisson rank selection: derived the observation mask from missing entries in Y or N" maxlog=1
+    return observed
+end
+
 function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, design; predictive=false)
     last_attempt = last(fit.optimizer_diagnostics)
     last_attempt.start_kind === :variance_boundary && return last_attempt.message
@@ -1345,6 +1371,8 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
         _masked_canonical_rank_data(family, Y, mask, N; require_both_outcomes=false)
     elseif family isa Union{TruncatedPoisson,TruncatedNegBin2} && criterion === :blocked_cv
         _masked_canonical_rank_data(family, Y, mask, N; check_above_one=false)
+    elseif family isa CensoredPoisson && criterion === :blocked_cv
+        _masked_canonical_rank_data(family, Y, mask, N; check_censored_support=false)
     else
         _masked_canonical_rank_data(family, Y, mask, N)
     end

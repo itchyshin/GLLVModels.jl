@@ -77,9 +77,6 @@ end
     invalid = copy(N)
     invalid[1, 1] = 1
     @test_throws ArgumentError select_lv(Y, sources; options..., N=invalid, folds)
-    masked = Matrix{Union{Missing,Int}}(Y)
-    masked[1, 1] = missing
-    @test_throws ArgumentError select_lv(masked, sources; options..., N, folds)
     single_group = select_lv(Y, sources; options..., N, folds=repeat([1, 2, 2, 2]; inner=2))
     @test occursin("at least two groups", only(single_group.attempts).folds[2].message)
     @test !single_group.complete && single_group.best === nothing
@@ -100,4 +97,93 @@ end
     no_limits[2, 5:8] .= 0
     zero_training = select_lv(no_events, sources; options..., N=no_limits, folds)
     @test occursin("positive count or censor limit", only(zero_training.attempts).folds[1].message)
+end
+
+@testset "Measured cells in structured right-censored Poisson selection" begin
+    G = GLLVModels
+    family = G.CensoredPoisson()
+    Y = [0 2 4 5 4 3 1 2; 1 3 2 0 2 4 1 3; 3 1 4 2 5 0 3 1]
+    N = [0 2 4 0 0 3 0 0; 0 3 0 0 0 4 0 0; 3 0 4 0 5 0 3 0]
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    K = [0.6^abs(i-j) for i in 1:4, j in 1:4]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)]
+    ranks = (phy=[0], tip=[1])
+    opts = (; ranks, family, iterations=0, site_groups=groups)
+    mask = trues(size(Y))
+    mask[1, 1] = mask[2, 2] = false
+    masked_Y, masked_N = Matrix{Union{Missing,Int}}(Y), Matrix{Union{Missing,Int}}(N)
+    masked_Y[1, 1], masked_N[1, 1] = missing, -50
+    masked_Y[2, 2], masked_N[2, 2] = -50, missing
+    result = select_lv(masked_Y, sources; opts..., criterion=:bic, N=masked_N)
+    @test result.observation_mask == mask
+    row = only(result.attempts)
+    @test row.status === :nonconverged && result.best === nothing
+    @test row.nobs == count(mask) == 22
+    @test row.npar == 12
+    @test row.bic ≈ -2row.loglik + log(count(mask)) * row.npar
+    @test row.bic_sites ≈ -2row.loglik + log(4) * row.npar
+    @test isdiag(row.fit.trait_covariances[1]) && all(>(0), diag(row.fit.trait_covariances[1]))
+    explicit = select_lv(Y, sources; opts..., criterion=:bic, N, mask)
+    @test only(explicit.attempts).fit.parameters == row.fit.parameters
+    with_mask = select_lv(masked_Y, sources; opts..., criterion=:bic, N=masked_N, mask=trues(size(Y)))
+    @test with_mask.observation_mask == mask
+    @test only(with_mask.attempts).loglik == row.loglik
+    without_group = copy(mask)
+    without_group[:, 3:4] .= false
+    group_bic = select_lv(Y, sources; opts..., criterion=:bic_sites, N, mask=without_group)
+    group_row = only(group_bic.attempts)
+    @test group_row.nobs == count(without_group) == 16
+    @test group_row.bic_sites ≈ -2group_row.loglik + log(3) * group_row.npar
+
+    bad_N = copy(masked_N)
+    bad_N[2, 6] = 3
+    @test_throws ArgumentError select_lv(masked_Y, sources; opts..., criterion=:bic, N=bad_N)
+    bad_N[2, 6] = -1
+    @test_throws ArgumentError select_lv(masked_Y, sources; opts..., criterion=:bic, N=bad_N)
+    bad_N = Float64.(N)
+    bad_N[2, 6] = 3.5
+    @test_throws ArgumentError select_lv(Y, sources; opts..., criterion=:bic, N=bad_N, mask)
+    @test_throws ArgumentError select_lv(Y, sources; opts..., criterion=:bic, N=N[:, 1:7], mask)
+    @test_throws DimensionMismatch select_lv(Y, sources; opts..., criterion=:bic, N, mask=mask[:, 1:7])
+    @test_throws ArgumentError select_lv(Y, sources; opts..., criterion=:bic, N, mask=Int.(mask))
+    zero_limits = select_lv(Y, sources; opts..., criterion=:bic, N=zeros(size(N)), mask)
+    ordinary = select_lv(Y, sources; ranks, site_groups=groups, iterations=0,
+                         criterion=:bic, family=G.Poisson(), mask)
+    @test only(ordinary.attempts).loglik ≈ only(zero_limits.attempts).loglik atol=1e-10 rtol=0
+    no_missing = select_lv(Y, sources; opts..., criterion=:bic, N=Matrix{Union{Missing,Int}}(N))
+    complete = select_lv(Y, sources; opts..., criterion=:bic, N)
+    @test only(no_missing.attempts).loglik == only(complete.attempts).loglik
+
+    cv(Y, N; kw...) = select_lv(Y, sources; opts..., criterion=:blocked_cv, N, folds, kw...)
+    blocked = cv(masked_Y, masked_N)
+    rows = only(blocked.attempts).folds
+    @test [(r.n_train, r.n_held) for r in rows] == [(12, 10), (10, 12)]
+    @test all(r -> (r.groups_train, r.groups_held) == (2, 2), rows)
+    @test !blocked.complete && blocked.best === nothing
+    @test fit_gllvm(masked_Y, sources; opts..., criterion=:blocked_cv, N=masked_N, folds) === nothing
+
+    exact_missing = copy(N)
+    exact_missing[1, 5:8] = Y[1, 5:8]
+    failed = cv(Y, exact_missing; mask)
+    @test !failed.complete && failed.best === nothing
+    @test occursin("trait row 1 requires an exact count", only(failed.attempts).folds[1].message)
+    all_tails = cv(Y .+ 1, Y .+ 1; mask)
+    @test all(r -> ismissing(r.log_score) && occursin("requires an exact count", r.message),
+              only(all_tails.attempts).folds)
+    no_events, no_limits = copy(Y), copy(N)
+    no_events[2, 5:8] .= no_limits[2, 5:8] .= 0
+    no_positive = cv(no_events, no_limits; mask)
+    @test occursin("trait row 2 requires a positive count or censor limit", only(no_positive.attempts).folds[1].message)
+
+    fewer_groups = copy(mask)
+    fewer_groups[:, 3:4] .= false
+    weakened = cv(Y, N; mask=fewer_groups)
+    @test only(weakened.attempts).folds[2].groups_train == 1
+    @test occursin("at least two observed groups", only(weakened.attempts).folds[2].message)
+    fewer_groups[:, 1:2] .= false
+    no_holdout = cv(Y, N; mask=fewer_groups)
+    @test only(no_holdout.attempts).folds[1].n_held == 0
+    @test occursin("no observed held responses", only(no_holdout.attempts).folds[1].message)
 end

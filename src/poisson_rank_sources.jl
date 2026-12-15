@@ -1027,6 +1027,7 @@ end
 
 _masked_canonical_label(::Poisson) = "masked Poisson"
 _masked_canonical_label(::TruncatedPoisson) = "masked zero-truncated Poisson"
+_masked_canonical_label(::CensoredPoisson) = "masked right-censored Poisson"
 _masked_canonical_label(::Binomial) = "masked Binomial"
 _masked_canonical_label(::NegativeBinomial) = "masked NB2"
 _masked_canonical_label(::TruncatedNegBin2) = "masked zero-truncated NB2"
@@ -1036,7 +1037,8 @@ _masked_canonical_label(::Beta) = "masked Beta"
 _masked_canonical_label(::BetaBinom) = "masked beta-binomial"
 
 function _masked_canonical_rank_data(family, Y, mask, N=nothing;
-                                     require_both_outcomes=true, check_above_one=true)
+                                     require_both_outcomes=true, check_above_one=true,
+                                     check_censored_support=true)
     label = _masked_canonical_label(family)
     p = size(Y, 1)
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
@@ -1044,7 +1046,8 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing;
     betabinomial = family isa BetaBinom
     continuous = family isa Union{Gamma,Beta}
     truncated = family isa Union{TruncatedPoisson,TruncatedNegBin2}
-    binomial || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
+    censored = family isa CensoredPoisson
+    binomial || censored || N === nothing || throw(ArgumentError("$label rank fitting does not use trial counts"))
     if betabinomial
         N === nothing && throw(ArgumentError("$label requires a matching trial-count matrix N"))
         _check_beta_binomial_rank_precision(family)
@@ -1059,6 +1062,8 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing;
         _laplace_rank_trials(family, values, N)
     elseif truncated
         _laplace_rank_trials(family, values, N; check_above_one=false)
+    elseif censored
+        _censored_rank_limits(Y, N, cells; mask, caller=label)
     elseif N === nothing
         ones(length(cells))
     else
@@ -1073,13 +1078,18 @@ function _masked_canonical_rank_data(family, Y, mask, N=nothing;
             throw(ArgumentError("$label requires all single trials or all grouped trials in observed cells"))
         Float64.(measured)
     end
-    if !continuous && !truncated
+    if !continuous && !truncated && !censored
         _check_response_support(binomial ? :binomial : :count, Y, mask; caller=label, N)
         all(y -> y <= max_count, values) ||
             throw(ArgumentError("$label requires counts exactly representable as Float64"))
     end
     for trait in 1:p
         trait_cells = findall(==(trait), traits)
+        if censored
+            check_censored_support && _check_censored_rank_trait(view(values, trait_cells),
+                view(trials, trait_cells), "$label trait row $trait")
+            continue
+        end
         isempty(trait_cells) &&
             throw(ArgumentError("$label requires observations for every trait; trait row $trait has none"))
         continuous && continue
@@ -1103,24 +1113,39 @@ end
 # Keep the checked-in masked Poisson evidence driver working across this refactor.
 _masked_poisson_rank_data(Y, mask) = _masked_canonical_rank_data(Poisson(), Y, mask)
 
-function _laplace_rank_trials(::CensoredPoisson, Y, N; check_trait_support=true)
-    N isa AbstractMatrix{<:Real} && size(N) == size(Y) ||
+function _check_censored_rank_limits_size(Y, N)
+    N isa AbstractMatrix && size(N) == size(Y) ||
         throw(ArgumentError("censored Poisson rank fitting requires a censor-limit matrix N matching Y"))
-    _check_response_support(:count, Y, nothing; caller="censored Poisson rank fitting")
+end
+
+function _censored_rank_limits(Y, N, cells; mask=nothing, caller="censored Poisson rank fitting")
+    _check_censored_rank_limits_size(Y, N)
+    _check_response_support(:count, Y, mask; caller)
     max_count = min(maxintfloat(Float64), typemax(Int))
-    all(y -> y <= max_count, Y) ||
+    all(i -> Y[i] <= max_count, cells) ||
         throw(ArgumentError("censored Poisson counts must be exactly representable as Float64"))
-    all(c -> isfinite(c) && 0 <= c <= max_count && isinteger(c), N) ||
+    limits = vec(N)[cells]
+    all(c -> c isa Real && isfinite(c) && 0 <= c <= max_count && isinteger(c), limits) ||
         throw(ArgumentError("use 0 for exact counts and a positive integer censor limit in N"))
-    all(iszero(N[i]) || N[i] == Y[i] for i in eachindex(N, Y)) ||
+    all(i -> iszero(N[i]) || N[i] == Y[i], cells) ||
         throw(ArgumentError("a right-censored cell must record its censor limit in both Y and N"))
+    return Float64.(limits)
+end
+
+function _check_censored_rank_trait(counts, limits, label)
+    any(iszero, limits) || throw(ArgumentError("$label requires an exact count"))
+    any(>(0), counts) || throw(ArgumentError("$label requires a positive count or censor limit"))
+end
+
+function _laplace_rank_trials(::CensoredPoisson, Y, N; check_trait_support=true)
+    limits = _censored_rank_limits(Y, N, eachindex(vec(Y)))
     if check_trait_support
-        all(any(iszero.(N); dims=2)) ||
-            throw(ArgumentError("censored Poisson rank fitting requires an exact count for every trait"))
-        all(any(Y .> 0; dims=2)) ||
-            throw(ArgumentError("censored Poisson rank fitting requires a positive count or censor limit for every trait"))
+        for trait in axes(Y, 1)
+            _check_censored_rank_trait(view(Y, trait, :), view(N, trait, :),
+                                       "censored Poisson rank fitting for trait row $trait")
+        end
     end
-    return vec(Float64.(N))
+    return limits
 end
 
 function _laplace_rank_trials(family::Union{TruncatedPoisson,TruncatedNegBin2}, Y, N;
@@ -1350,9 +1375,9 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Union{Poisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
+        family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
                          Gamma,Beta,BetaBinom,_MixedRankResponse} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, zero-truncated Poisson, logit Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
+            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, logit Binomial, NB1, NB2, zero-truncated NB2, Gamma, Beta, beta-binomial, or mixed Gaussian and Poisson"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
