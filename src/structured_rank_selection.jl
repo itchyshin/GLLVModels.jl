@@ -1341,9 +1341,13 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
     sites >= 2 || throw(ArgumentError("$label requires at least two observed sites"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    observed = _masked_canonical_rank_data(family, Y, mask, N;
-        require_both_outcomes=!(family isa BetaBinom && criterion === :blocked_cv),
-        check_above_one=criterion !== :blocked_cv)
+    observed = if family isa BetaBinom && criterion === :blocked_cv
+        _masked_canonical_rank_data(family, Y, mask, N; require_both_outcomes=false)
+    elseif family isa Union{TruncatedPoisson,TruncatedNegBin2} && criterion === :blocked_cv
+        _masked_canonical_rank_data(family, Y, mask, N; check_above_one=false)
+    else
+        _masked_canonical_rank_data(family, Y, mask, N)
+    end
     p, n = size(Y)
     design = X === nothing ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
