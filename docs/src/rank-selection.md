@@ -341,7 +341,25 @@ BIC counts zeros as observed cells, and `bic_sites` counts groups.
 Inspect each candidate's status and score before using the selected
 fit. Intervals from the selected model condition on its ranks.
 
-Delta blocked cross-validation requires a separate predictive check.
+For prediction on held groups, assign all measurements in each
+group to one fold. Each training trait needs zeros and at least
+two distinct positive amounts.
+
+```julia
+delta_folds = Int.(delta_data[:, 2])
+delta_cv = select_lv(Y_delta, delta_sources; ranks=(phy=0:1, tip=0:1),
+                    criterion=:blocked_cv, family=DeltaLogNormal(), predictor=:shared,
+                    site_groups=delta_groups, folds=delta_folds)
+[(a.ranks, a.status, a.blocked_cv) for a in delta_cv.attempts]
+[(a.ranks, f.fold, f.message) for a in delta_cv.attempts for f in a.folds
+ if ismissing(f.log_score)]
+delta_cv.best === nothing ? nothing : delta_cv.best.ranks
+```
+
+The held score subtracts the training Laplace log likelihood
+from the joint Laplace log likelihood at the training estimates.
+A positive amount contributes a density, so its log density can
+be positive. A missing required fold score withholds the winner.
 
 ## Compare ranks for Student-t measurements
 
