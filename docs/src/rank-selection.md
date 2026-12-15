@@ -135,7 +135,7 @@ binomial_grid.best === nothing ? nothing : binomial_grid.best.ranks
 
 Use `ProbitLink()` for probit. Both links use information criteria
 in this workflow. Cell BIC counts each measured successes-and-trials
-pair once.
+pair once. Binomial blocked CV requires the logit link.
 
 ## Compare ranks for Student-t measurements
 
