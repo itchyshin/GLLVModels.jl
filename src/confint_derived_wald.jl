@@ -203,6 +203,60 @@ end
 # and Hessian convention. Returns (Σ, pd::Bool); Σ is `nothing` when the
 # Hessian is unavailable / non-PD.
 # ---------------------------------------------------------------------------
+# The observed information is the Hessian of the negative log-likelihood of the
+# supplied `y`, `X` and `Σ_phy` at the fitted parameters, so they must be the data
+# the fit was made on. Other data of the right shape (a subset of the sites, a
+# rescaled or shifted `y`, another `X`) gave a finite interval labelled
+# `:transformed_wald` with `pd_hessian = true`, built from the curvature of a
+# different likelihood at a point that is not its maximum; a `y` with the wrong
+# number of rows gave `:failed` with `pd_hessian = false`, as if the Hessian were
+# at fault. The shapes are checked, and the log-likelihood of the supplied data at
+# the fitted parameters must equal `fit.logLik` (relative tolerance 1e-6). A fit
+# with a retained data record checks its own data. A phylogenetic fit called
+# without `Σ_phy` is left as it was (#1178).
+const _TW_DATA_RTOL = 1e-6
+function _tw_check_data(fit::GllvmFit, y::AbstractMatrix,
+                        X::Union{Nothing, AbstractArray{<:Real, 3}},
+                        Σ_phy::Union{Nothing, AbstractMatrix})
+    p = fit.model.p
+    size(y, 1) == p || throw(ArgumentError(
+        "derived Wald interval: `y` has $(size(y, 1)) rows but the fit has p = $p traits; " *
+        "pass the data matrix the fit was made on (traits in rows, sites in columns)"))
+    Xm = _mean_X(fit, X, size(y, 2))
+    q_full = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    if Xm === nothing
+        q_full == 0 || throw(ArgumentError(
+            "derived Wald interval: the fit has q = $q_full fixed effects; pass the `X` " *
+            "it was made with"))
+    else
+        (size(Xm, 1), size(Xm, 2)) == size(y) || throw(ArgumentError(
+            "derived Wald interval: `X` is $(size(Xm, 1)) × $(size(Xm, 2)) × $(size(Xm, 3)) " *
+            "but `y` is $(size(y, 1)) × $(size(y, 2)); pass the `X` the fit was made with"))
+        size(Xm, 3) == q_full || throw(ArgumentError(
+            "derived Wald interval: `X` has $(size(Xm, 3)) covariate slices but the fit " *
+            "has q = $q_full fixed effects; pass the `X` the fit was made with"))
+    end
+    if fit.model.K_phy > 0 || fit.model.has_phy_unique
+        Σ_phy === nothing && return nothing
+        size(Σ_phy) == (p, p) || throw(ArgumentError(
+            "derived Wald interval: `Σ_phy` must be $p × $p, the matrix the fit was made " *
+            "with; got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+    end
+    ll = fit.logLik
+    (isfinite(ll) && all(isfinite, y)) || return nothing
+    ll_hat = -gaussian_nll_packed(fit.pars.θ_packed, y; spec = _derived_spec(fit),
+                                  X = _profile_free_X(fit, Xm), Σ_phy = Σ_phy)
+    if !(isfinite(ll_hat) && abs(ll_hat - ll) ≤ _TW_DATA_RTOL * max(1.0, abs(ll)))
+        throw(ArgumentError(
+            "derived Wald interval: the supplied `y`, `X` and `Σ_phy` give log-likelihood " *
+            "$(ll_hat) at the fitted parameters, not the $(ll) the fit reports. They are " *
+            "not the data the fit was made on, so the observed information would be that " *
+            "of a different likelihood. Pass the same `y` (and `X`, `Σ_phy`) as in the " *
+            "fit call."))
+    end
+    return nothing
+end
+
 function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
                                 X::Union{Nothing, AbstractArray{<:Real, 3}},
                                 Σ_phy::Union{Nothing, AbstractMatrix})
@@ -210,6 +264,7 @@ function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
         covariance=_gaussian_record_vcov(fit,y;X=X,Σ_phy=Σ_phy)
         return all(isfinite,covariance) ? (covariance,true) : (nothing,false)
     end
+    _tw_check_data(fit, y, X, Σ_phy)
     θ̂ = fit.pars.θ_packed
     nll = _confint_reconstruct_nll(fit, y, X, Σ_phy)
     H = try
@@ -309,6 +364,11 @@ Returns a NamedTuple with fields:
 Boundary note: if `g(θ̂)` equals a bound exactly (ρ = ±1, c² ∈ {0, 1}),
 `h(g(θ̂))` is ±∞ and the interval is undefined; this returns `NaN` bounds
 with `method = :failed`. Interior estimates are the generic case.
+
+`y`, `X` and `Σ_phy` must be the data the fit was made on: the observed
+information is taken on them at the fitted parameters. Data of the wrong shape,
+and data whose log-likelihood at the fitted parameters is not `fit.logLik`, are
+refused with an `ArgumentError`.
 """
 function transformed_wald_ci_derived(fit::GllvmFit, derived_fn_packed::Function;
                                      transform::Symbol,

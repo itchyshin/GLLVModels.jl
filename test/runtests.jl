@@ -624,6 +624,7 @@ println(_SHARD === nothing ?
     _shard_include("test_confint_bootstrap.jl")
     _shard_include("test_confint_derived.jl")
     _shard_include("test_profile_better_optimum.jl")
+    _shard_include("test_derived_wald_data_f803.jl")
     _shard_include("test_confint_derived_wald.jl")
     _shard_include("test_confint_method_routes.jl")
     _shard_include("test_profile_derived_fix.jl")
