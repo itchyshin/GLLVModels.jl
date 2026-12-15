@@ -139,3 +139,138 @@ end
     @test !failed.complete && failed.best === nothing
     @test any(score -> ismissing(score.log_score), only(failed.attempts).folds)
 end
+
+@testset "structured masked Lognormal likelihood and whole-fold prediction" begin
+    rng = MersenneTwister(54821)
+    p, g = 3, 16
+    groups = repeat(1:g; inner=2)
+    n = length(groups)
+    folds = repeat(1:4; inner=8)
+    K = [0.6^abs(i-j) for i in 1:g, j in 1:g]
+    phy = 0.65 .* randn(rng, p, g) * cholesky(Symmetric(K)).U
+    tip = 0.55 .* randn(rng, p, g)
+    sigma = 0.26
+    Y = exp.(0.4 .+ phy[:, groups] + tip[:, groups] + sigma .* randn(rng, p, n))
+    sources = [SourceCovariance(K + 1e-8I; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, g, g); groups, name=:tip, mode=:indep)]
+    mask = trues(p, n)
+    mask[1, 2] = mask[2, 9] = mask[3, 21] = mask[1, 29] = false
+    mask[:, end-1:end] .= false
+    hidden = copy(Y)
+    hidden[.!mask] = repeat([0.0, -1.0, NaN, Inf, -Inf], 2)
+    absent = Matrix{Union{Missing,Float64}}(Y)
+    absent[.!mask] .= missing
+    options = (; family=Lognormal(), ranks=(phy=[0], tip=[0]), site_groups=groups, sigma_eps_fixed=sigma)
+
+    function covariance(fit)
+        V = Matrix{Float64}(I, length(Y), length(Y)) .* fit.sigma_eps^2
+        for (source, trait_covariance) in zip(sources, fit.trait_covariances)
+            V .+= kron(source.projection * source.covariance * source.projection', trait_covariance)
+        end
+        return V
+    end
+    function logdensity(V, residual)
+        factor = cholesky(Symmetric(V))
+        return -(length(residual) * log(2π) + logdet(factor) + dot(residual, factor \ residual)) / 2
+    end
+    function observed_loglik(fit)
+        gaussian = fit.gaussian_fit
+        cells = findall(vec(mask))
+        residual = vec(log.(Y) .- gaussian.beta)[cells]
+        return logdensity(covariance(gaussian)[cells, cells], residual) - sum(log, Y[mask])
+    end
+
+    ic = select_lv(hidden, sources; options..., mask, criterion=:bic)
+    @test ic.observation_mask == mask
+    @test ic.complete && ic.best.status === :ok && ic.best.fit isa GLLVModels.LognormalSourcesFit
+    ll = observed_loglik(ic.best.fit)
+    @test ic.best.loglik ≈ ll atol=1e-9
+    @test ic.best.nobs == GLLVModels.nobs(ic.best.fit) == count(mask)
+    @test ic.best.aic ≈ -2ll + 2ic.best.npar
+    @test ic.best.bic ≈ -2ll + log(count(mask)) * ic.best.npar
+    @test ic.best.bic_sites ≈ -2ll + log(g-1) * ic.best.npar
+    inferred = select_lv(absent, sources; options..., criterion=:bic_sites)
+    @test inferred.observation_mask == mask
+    @test inferred.best.fit.gaussian_fit.parameters == ic.best.fit.gaussian_fit.parameters
+
+    for invalid in (0.0, -1.0, Inf, -Inf, NaN)
+        invalid_observed = copy(hidden)
+        invalid_observed[1, 1] = invalid
+        @test_throws ArgumentError select_lv(invalid_observed, sources; options..., mask, criterion=:aic)
+    end
+    @test_throws ArgumentError select_lv(absent, sources; options..., mask=trues(size(Y)), criterion=:bic)
+    @test_throws ArgumentError select_lv(hidden, sources; options..., mask, criterion=:bic, N=ones(p, n))
+    @test_throws ArgumentError select_lv(hidden, sources; options..., mask, criterion=:bic, folds)
+    full = select_lv(Y, sources; options..., criterion=:bic, iterations=0)
+    full_mask = select_lv(Y, sources; options..., criterion=:bic, iterations=0, mask=trues(size(Y)))
+    @test propertynames(full_mask) == propertynames(full)
+    @test only(full_mask.attempts).fit.gaussian_fit.parameters ==
+          only(full.attempts).fit.gaussian_fit.parameters
+
+    cv_options = (; options..., folds, mask, criterion=:blocked_cv)
+    cv = select_lv(hidden, sources; cv_options...)
+    @test cv.complete && cv.refit_message === nothing && cv.best.fit isa GLLVModels.LognormalSourcesFit
+    @test cv.observation_mask == mask
+    @test GLLVModels.loglikelihood(cv.best.fit) ≈ observed_loglik(cv.best.fit) atol=1e-9
+    scores = only(cv.attempts).folds
+    @test [(s.n_train, s.n_held) for s in scores] ==
+          [(count(mask[:, folds .!= f]), count(mask[:, folds .== f])) for f in 1:4]
+    @test [(s.groups_train, s.groups_held) for s in scores] == [(11, 4), (11, 4), (11, 4), (12, 3)]
+    @test cv.best.blocked_cv ≈ -sum(s.log_score for s in scores)
+
+    training = findall(!=(1), folds)
+    training_sources = [SourceCovariance(s.covariance, s.projection[training, :]; s.name, s.mode) for s in sources]
+    fit_training(optimizer) = GLLVModels._fit_masked_gaussian_rank(log.(Y[:, training]), mask[:, training],
+        training_sources; X=nothing, coefficient_names=nothing, sigma_eps_fixed=sigma, g_tol=1e-6,
+        iterations=500, optimizer)
+    fit = fit_training(nothing)
+    fit.converged || (fit = fit_training(Optim.BFGS()))
+    @test fit.converged && fit.gradient_norm <= 1e-6
+    train_cells = findall(vec(mask .& reshape(folds .!= 1, 1, :)))
+    held_cells = findall(vec(mask .& reshape(folds .== 1, 1, :)))
+    V = covariance(fit)
+    cross = V[held_cells, train_cells]
+    Vtrain = cholesky(Symmetric(V[train_cells, train_cells]))
+    conditional = V[held_cells, held_cells] - cross * (Vtrain \ cross')
+    function held_density(data)
+        residual = vec(log.(data) .- fit.beta)
+        held_residual = residual[held_cells] - cross * (Vtrain \ residual[train_cells])
+        return logdensity(conditional, held_residual) - sum(log, vec(data)[held_cells])
+    end
+    @test scores[1].log_score ≈ held_density(Y) atol=1e-8
+    shifted = copy(Y)
+    shifted[held_cells] .*= 1.3
+    shifted_score = only(select_lv(shifted, sources; cv_options...).attempts).folds[1].log_score
+    @test shifted_score ≈ held_density(shifted) atol=1e-8
+    @test abs(shifted_score - scores[1].log_score) > 0.01
+    shortcut = fit_gllvm(hidden, sources; cv_options...)
+    @test shortcut.gaussian_fit.parameters == cv.best.fit.gaussian_fit.parameters
+
+    split = copy(folds)
+    split[2] = 2
+    @test_throws ArgumentError select_lv(Y, sources; cv_options..., folds=split)
+    @test_throws ArgumentError select_lv(Y, sources; cv_options..., site_groups=nothing)
+    insufficient = mask .& reshape(in.(groups, Ref([1, 5])), 1, :)
+    limited = select_lv(Y, sources; cv_options..., mask=insufficient, iterations=0)
+    @test !limited.complete && !limited.provisional && limited.best === nothing
+    @test limited.observation_mask == insufficient
+    limited_scores = only(limited.attempts).folds
+    @test limited_scores[1].groups_train == 1 && occursin("at least two observed groups", limited_scores[1].message)
+    @test limited_scores[3].n_held == 0 && occursin("masked Lognormal fold has no observed held responses", limited_scores[3].message)
+    absent_trait = copy(mask)
+    absent_trait[3, folds .!= 1] .= false
+    incomplete = select_lv(Y, sources; cv_options..., mask=absent_trait, iterations=0)
+    @test incomplete.best === nothing
+    @test occursin("trait 3", only(incomplete.attempts).folds[1].message)
+
+    unconverged = select_lv(hidden, sources; cv_options..., iterations=0)
+    @test !unconverged.complete && unconverged.best === nothing
+    @test all(s -> ismissing(s.log_score) && occursin("masked Lognormal training fit did not converge", s.message),
+              only(unconverged.attempts).folds)
+    @test fit_gllvm(hidden, sources; cv_options..., iterations=0) === nothing
+
+    identity = SourceCovariance(Matrix{Float64}(I, n, n); groups=1:n, name=:tip, mode=:indep)
+    aliased = select_lv(hidden, [identity]; family=Lognormal(), ranks=(tip=[0],), criterion=:bic, mask)
+    @test aliased.best === nothing
+    @test occursin("residual confounding", only(aliased.attempts).message)
+end

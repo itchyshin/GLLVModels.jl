@@ -22696,3 +22696,19 @@ missing count. Masked NB1 now reports observed cells when a fit fails.
 The updated check verifies both fold counts, both failed scores and
 the empty choice when the iteration limit is zero.
 [After-task record](after-task/2026-12-15-masked-nb1-eligibility.md).
+
+## 2026-12-15 Masked Lognormal structured ranks
+
+Julia 1.13.4 with one Julia and BLAS thread passed 245 focused assertions
+covering Lognormal, masked Gaussian, structured selection, and the fitting
+shortcut. The literal two-rank tutorial completed its IC and blocked CV
+comparisons on 92 measured response cells. At all 16 fitted R BFGS parameter
+points, the Julia scorer matched the training and held likelihoods within
+`4.82e-11` and `5.55e-13` in absolute difference. The replicated fixture
+qualified 16 folds across four single-pair calls on Totoro. Recombining their
+losses selected (1,1), whose single-pair fit refit on 392 measured cells. The
+largest independently fitted held-score difference against R BFGS was 0.14868.
+All four IC fits qualified. AIC and site BIC selected (1,1), and cell BIC
+selected (0,2), matching the R BFGS choices. The reader surface passed across
+24 source files.
+[After-task record](after-task/2026-12-15-structured-masked-lognormal.md).

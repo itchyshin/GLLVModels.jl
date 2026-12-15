@@ -322,8 +322,8 @@ _valid_structured_group_label(label) = !ismissing(label) && !(label isa Abstract
     select_lv(Y, sources; ranks, criterion, family=Normal(), N=nothing,
               folds=nothing, site_groups=nothing, tie_atol=1e-8, kwargs...)
 
-Compare independent ranks for covariance sources in complete response
-matrices. Rows of `Y` are traits and columns are measurement units.
+Compare independent ranks for covariance sources. Rows of `Y` are traits
+and columns are measurement units.
 Set `ranks` to a named collection
 such as `(phy=0:1, tip=1:2)`. Sources omitted from `ranks` keep their
 existing ranks. A rank-zero candidate retains the source's diagonal trait
@@ -485,6 +485,15 @@ keeps scores but excludes fits with an NB2 size of 10000 or higher, a Gamma
 shape at or below 1e-6 or at or above 1e5, or a Beta precision at or below
 1e-6. The worked Gamma, Beta, and Lognormal cases use replicated measurements
 and fixed covariance kernels.
+
+Masked Lognormal selection accepts a Boolean `mask` or `missing` responses.
+Only measured cells enter the original-scale likelihood, and their responses
+must be finite and strictly positive. With `:blocked_cv`, supply `site_groups`
+and assign each group's measurement columns to one fold. Each training fold
+needs at least two observed groups and a measured response for every trait.
+Each held fold needs at least one measured response. The result records the
+observation mask and the numbers of measured cells and observed groups per
+fold. A failed required fold withholds the winner.
 
 The dense Laplace fitter requires linearly independent projected covariance
 patterns and trait variances for each source, including a diagonal variance
@@ -700,16 +709,20 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
-        family isa Normal ||
+        (family isa Normal || lognormal) ||
             throw(ArgumentError("structured observation masks are unavailable for this response family"))
         criterion === :blocked_cv || folds === nothing ||
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
         sites >= 2 || throw(ArgumentError("structured observation masks require at least two observed sites"))
         _check_every_trait_observed(resolved_mask, Y)
-        _check_response_support(:finite, Y, resolved_mask; caller="structured Gaussian rank selection")
+        lognormal || _check_response_support(:finite, Y, resolved_mask; caller="structured Gaussian rank selection")
         g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
             throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
+        if lognormal
+            return _select_masked_lognormal(Y, resolved_mask, sources, ranks, criterion, folds, site_groups, sites,
+                tie_atol; X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+        end
         if masked_gaussian_cv
             return _select_masked_gaussian_cv(Y, resolved_mask, sources, ranks, folds, site_groups, tie_atol;
                 X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
@@ -1069,30 +1082,92 @@ function _select_masked_gaussian_cv(Y, mask, sources, ranks, folds, site_groups,
     return merge(result, (; observation_mask=copy(mask)))
 end
 
-function _structured_masked_gaussian_cv_point(Y, mask, design, training, sources, fit_candidate)
+function _select_masked_lognormal(Y, mask, sources, ranks, criterion, folds, groups, sites, tie_atol;
+                                  X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+    _check_response_support(:positive, Y, mask; caller="structured Lognormal rank selection")
+    logs = Float64.(log.(Y[mask]))
+    all(isfinite, logs) || throw(ArgumentError("log responses exceed Float64 range"))
+    model_data = zeros(size(Y))
+    model_data[mask] = logs
+    p, n = size(Y)
+    blocked = criterion === :blocked_cv
+    blocked && groups === nothing &&
+        throw(ArgumentError("masked Lognormal blocked CV requires site_groups for the measurement columns"))
+    design = X === nothing ? nothing : _source_mean_design(X, p, n)
+    fit_candidate(data, cells, candidate, mean_design, method) = _fit_masked_gaussian_rank(data, cells, candidate;
+        X=mean_design, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer=method)
+    function fit_training(data, cells, candidate, mean_design)
+        fit = fit_candidate(data, cells, candidate, mean_design, optimizer)
+        if optimizer === nothing && iterations > 0 && !fit.converged
+            return fit_candidate(data, cells, candidate, mean_design, Optim.BFGS())
+        end
+        return fit
+    end
+    function refit(candidate)
+        fit = blocked ? fit_training(model_data, mask, candidate, design) :
+              fit_candidate(model_data, mask, candidate, design, optimizer)
+        return LognormalSourcesFit(fit, sum(logs))
+    end
+    check_fit(fit, _) = _lognormal_rank_diagnostic(fit)
+    result = if blocked
+        observed_units = vec(any(mask; dims=1))
+        function counts(training)
+            n_train = count(view(mask, :, training))
+            groups_train = length(unique(groups[training[observed_units[training]]]))
+            return (; n_train, n_held=length(logs)-n_train,
+                    groups_train, groups_held=sites-groups_train)
+        end
+        function evaluate(candidate, training)
+            counts(training).groups_train >= 2 ||
+                error("masked Lognormal training fold requires at least two observed groups")
+            return _structured_masked_gaussian_cv_point(model_data, mask, design, training, candidate, fit_training;
+                                                         lognormal=true).held_score
+        end
+        _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
+                                  groups, fold_counts=counts, check_refit=check_fit)
+    else
+        _select_structured_ranks(refit, sources, ranks;
+                                 ntraits=p, cells=length(logs), sites, criterion, tie_atol, check_fit)
+    end
+    return merge(result, (; observation_mask=copy(mask)))
+end
+
+function _structured_masked_gaussian_cv_point(Y, mask, design, training, sources, fit_candidate; lognormal=false)
+    label = lognormal ? "masked Lognormal" : "masked Gaussian"
     p, n = size(Y)
     cells = findall(vec(mask))
     units, traits = cld.(cells, p), mod1.(cells, p)
     training_rows = findall(in(BitSet(training)), units)
-    length(training_rows) < length(cells) || error("masked Gaussian fold has no observed held responses")
+    length(training_rows) < length(cells) || error("$label fold has no observed held responses")
     columns = vec(reshape(1:length(Y), p, n)[:, training])
     training_design = design === nothing ? nothing : design[columns, :]
     training_data, training_mask = Y[:, training], mask[:, training]
     _check_every_trait_observed(training_mask, training_data)
     fit = fit_candidate(training_data, training_mask, _structured_training_sources(sources, training), training_design)
-    fit.converged || error("masked Gaussian training fit did not converge: $(fit.stopping_reason), gradient $(fit.gradient_norm)")
-    nobs(fit) == length(training_rows) || error("masked Gaussian training fit returned the wrong observation count")
+    fit.converged || error("$label training fit did not converge: $(fit.stopping_reason), gradient $(fit.gradient_norm)")
+    nobs(fit) == length(training_rows) || error("$label training fit returned the wrong observation count")
+    if lognormal
+        diagnostic = _lognormal_rank_diagnostic(fit)
+        diagnostic === nothing || error(diagnostic)
+    end
 
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, (; units, traits))
     covariance += fit.sigma_eps^2 * I
     mean = design === nothing ? fit.beta[traits] : design[cells, :] * fit.beta
-    centered = Float64.(vec(Y)[cells]) - mean
+    y = Float64.(vec(Y)[cells])
+    centered = y - mean
     training_loglik = _structured_normal_score(covariance[training_rows, training_rows], centered[training_rows])
     isapprox(training_loglik, loglikelihood(fit); atol=1e-7, rtol=0) ||
-        error("masked Gaussian training fit and joint predictive model have different likelihoods")
+        error("$label training fit and joint predictive model have different " *
+              (lognormal ? "log-scale likelihoods" : "likelihoods"))
     joint_loglik = _structured_normal_score(covariance, centered)
-    return (; fit, training_loglik, joint_loglik, held_score=joint_loglik-training_loglik)
+    held_score = joint_loglik - training_loglik
+    if lognormal
+        held_rows = setdiff(eachindex(y), training_rows)
+        held_score -= sum(view(y, held_rows))
+    end
+    return (; fit, training_loglik, joint_loglik, held_score)
 end
 
 function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, design; predictive=false)

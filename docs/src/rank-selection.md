@@ -533,10 +533,11 @@ or pass `criterion=:blocked_cv`, `folds` and `site_groups`. Keep all
 measurements from each group in one fold. The held-block comparison
 uses the fitted residual SD from the corresponding training fold.
 
-Gaussian information criteria accept missing response cells or a Boolean
-`mask`. The result records `observation_mask`. Use `sigma_eps_fixed` if
-the observed-cell diagonal check cannot rule out confounding between
-source and residual variances. Blocked selection requires complete data.
+Gaussian information criteria and blocked selection accept missing response
+cells or a Boolean `mask`. Masked Gaussian blocked selection requires one
+measurement column per unit. The result records `observation_mask`. Supply
+`sigma_eps_fixed` if the observed-cell diagonal check cannot rule out
+confounding between source and residual variances.
 
 The dense count-response route uses linearly independent projected kernels
 and requires latent sources to include diagonal trait variances. For
@@ -568,6 +569,58 @@ trait using its training groups. With NB2 counts in `Y`, pass
 fold. Inspect `attempts[i].folds` for individual scores and messages.
 If a required fold fails, the comparison withholds a winner. See
 [`select_lv`](@ref) for admission rules and scoring methods.
+
+### Positive continuous responses with missing measurements
+
+For Lognormal responses, define a `mask` of measured cells or use `missing`
+in `Y`. The example measures three positive traits twice in each of 16 groups,
+with four cells missing. Both group kernels are held fixed across candidates.
+The observation SD is set to the
+log-scale SD used to simulate the example. With an estimated observation
+SD, the observed cells must identify it separately from the source variances.
+
+```@example masked_lognormal_rank
+using GLLVModels, LinearAlgebra, Random
+
+rng = MersenneTwister(54821)
+p, g = 3, 16
+groups = repeat(1:g; inner=2)
+folds = repeat(1:4; inner=8)
+K = [0.6^abs(i-j) for i in 1:g, j in 1:g]
+phy = 0.65 .* randn(rng, p, g) * cholesky(Symmetric(K)).U
+tip = 0.55 .* randn(rng, p, g)
+sigma = 0.26
+Y = exp.(0.4 .+ phy[:, groups] + tip[:, groups] +
+        sigma .* randn(rng, p, length(groups)))
+sources = [
+    SourceCovariance(K + 1e-8I; groups, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, g, g); groups, name=:tip, mode=:indep),
+]
+mask = trues(size(Y))
+mask[1, 2] = mask[2, 9] = mask[3, 21] = mask[1, 29] = false
+options = (; family=Lognormal(), ranks=(phy=0:1, tip=[0]), mask,
+            site_groups=groups, sigma_eps_fixed=sigma)
+ic = select_lv(Y, sources; options..., criterion=:bic_sites)
+[(a.ranks, a.status, a.nobs, a.bic_sites) for a in ic.attempts]
+```
+
+Use the same fold label for both columns of a group. Each training split
+needs at least two observed groups and a measured response for every trait. Each held split needs at least one measured response. The
+fitter uses the training log responses. To score a held block, it subtracts
+the Gaussian training log likelihood from the joint log likelihood at the
+training estimates, then subtracts the sum of the measured held log
+responses. This last term puts the score on the original response scale.
+Inspect the measured cell counts and the fold messages before reading
+the selected ranks.
+
+```@example masked_lognormal_rank
+cv = select_lv(Y, sources; options..., criterion=:blocked_cv, folds)
+[(a.ranks, a.status, a.blocked_cv) for a in cv.attempts]
+```
+
+```@example masked_lognormal_rank
+first(cv.attempts).folds
+```
 
 ### Poisson counts with missing responses
 
