@@ -1131,9 +1131,10 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
-               rotate::Bool = true, mask = nothing, offset=nothing)
+               rotate::Bool = true, mask = nothing, offset=nothing,
+               training_subset::Bool = false)
     Wt = fit.weights
-    allow_new = offset !== nothing
+    allow_new = offset !== nothing || training_subset
     Wt !== nothing && size(Y) != size(Wt) &&
         throw(DimensionMismatch(
             "getLV: this Poisson fit was weighted; Y must match training size $(size(Wt))"))
@@ -1220,7 +1221,8 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
     end
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=mask,offset=Omode)
+    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false, mask = mask,
+              offset = Omode, training_subset = modes === :training)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
