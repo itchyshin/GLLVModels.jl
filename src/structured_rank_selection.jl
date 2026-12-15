@@ -600,7 +600,7 @@ held category makes the fold ineligible. The score subtracts the training
 Laplace log likelihood from the combined Laplace log likelihood at the
 training fit. Both use the same fitted cutpoints and covariance parameters.
 
-Use `DeltaLogNormal()` or `DeltaGamma()` for complete delta responses with
+Use `DeltaLogNormal()` or `DeltaGamma()` for delta responses with
 `predictor=:shared` (the default for structured Delta). Both parts share a trait
 intercept and the two group effects. Occurrence uses a logit link. Positive
 amounts use the standard lognormal or log-link Gamma density with one estimated
@@ -608,12 +608,16 @@ dispersion per trait. The fit's `dispersion` contains lognormal log-scale
 standard deviations or Gamma shapes. Supply both an identity group source and
 a distinct kernel source with one-hot projections matching the replicated
 `site_groups`. Ranks zero and one keep both source trait diagonals. Use
-`:aic`, `:bic`, or `:bic_sites` for information criteria. For `:blocked_cv`,
-supply whole-group `folds`. Each training split must contain replicated groups,
-zeros, and at least two distinct positive amounts per trait. Each fold uses
+`:aic`, `:bic`, or `:bic_sites` for information criteria. Pass a Boolean
+`mask` or use `missing` to omit measurements from both parts. Measured
+zeros contribute to occurrence. Cell BIC and site BIC count measured
+cells and groups. For `:blocked_cv`, supply whole-group `folds`.
+Each training split must contain replicated measured groups, zeros,
+and at least two distinct positive amounts per trait. Each fold uses
 its training fit's parameters to subtract the training Laplace log likelihood
 from the joint Laplace log likelihood. Positive held log densities are valid.
-A failed required fold withholds the winner.
+Measured fold rows include counts of cells, groups and zeros. A failed
+required fold withholds the winner.
 
 For complete replicated Tweedie responses, use `GLLVModels.TweedieED(1.0, 1.5)`
 or another interior power, with a log link and one estimated dispersion per

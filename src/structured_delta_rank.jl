@@ -65,19 +65,21 @@ function _delta_rank_cell(family, log_y, eta, constants)
              amount.weight_dispersion, amount.density_dispersion)
 end
 
-function _delta_rank_mode_value(family, log_Y, loading, beta, log_dispersion)
+function _delta_rank_mode_value(family, log_Y, loading, beta, log_dispersion; observed=nothing)
     all(isfinite, beta) || return nothing
     # Bounds far outside the fitting diagnostics avoid catastrophic cancellation
     # in the Gamma log normalizer and an overflowing lognormal precision.
     dispersion = exp.(log_dispersion)
     limits = family isa DeltaGamma ? (1e-10, 1e7) : (1e-12, 1e12)
     all(x -> first(limits) < x < last(limits), dispersion) || return nothing
-    p, n = size(log_Y)
-    constants = repeat(_delta_rank_amount_constants.(Ref(family), log_dispersion), n)
-    intercept = repeat(beta, n)
+    n = size(log_Y, 2)
+    trait_constants = _delta_rank_amount_constants.(Ref(family), log_dispersion)
+    constants = observed === nothing ? repeat(trait_constants, n) : trait_constants[observed.traits]
+    intercept = observed === nothing ? repeat(beta, n) : beta[observed.traits]
+    y = observed === nothing ? vec(log_Y) : observed.y
     function at_mode(z)
         eta = intercept + loading * z
-        terms = _delta_rank_cell.(Ref(family), vec(log_Y), eta, constants)
+        terms = _delta_rank_cell.(Ref(family), y, eta, constants)
         joint = sum(t -> t.logdensity, terms) - dot(z, z) / 2
         score = getproperty.(terms, :score)
         gradient = loading' * score - z
@@ -117,19 +119,20 @@ function _delta_rank_mode_value(family, log_Y, loading, beta, log_dispersion)
     return nothing
 end
 
-function _delta_rank_point(theta, family, log_Y, sources, lift, kernel_factors)
+function _delta_rank_point(theta, family, log_Y, sources, lift, kernel_factors; observed=nothing)
     p = size(log_Y, 1)
     end_source = length(theta) - p
     coordinates = view(theta, p+1:end_source)
     loading = _rank_source_loading(sources, p, coordinates, kernel_factors, lift)
     loading === nothing && return nothing
-    return _delta_rank_mode_value(family, log_Y, loading, view(theta, 1:p), view(theta, end_source+1:length(theta)))
+    return _delta_rank_mode_value(family, log_Y, loading, view(theta, 1:p),
+                                  view(theta, end_source+1:length(theta)); observed)
 end
 
-function _delta_rank_fg!(F, gradient, theta, family, log_Y, projected, sources, lift, kernel_factors)
+function _delta_rank_fg!(F, gradient, theta, family, log_Y, projected, sources, lift, kernel_factors; observed=nothing)
     p = size(log_Y, 1)
     end_source = length(theta) - p
-    point = _delta_rank_point(theta, family, log_Y, sources, lift, kernel_factors)
+    point = _delta_rank_point(theta, family, log_Y, sources, lift, kernel_factors; observed)
     if point === nothing
         gradient === nothing || fill!(gradient, NaN)
         return F === nothing ? nothing : Inf
@@ -139,9 +142,19 @@ function _delta_rank_fg!(F, gradient, theta, family, log_Y, projected, sources, 
         sensitivities = _dispersed_rank_sensitivities(point, lift, getproperty.(terms, :weight_eta),
             getproperty.(terms, :score_dispersion), getproperty.(terms, :weight_dispersion),
             getproperty.(terms, :density_dispersion))
-        view(gradient, 1:p) .= -vec(sum(reshape(sensitivities.mean_score, p, :); dims=2))
-        view(gradient, end_source+1:length(theta)) .=
-            -vec(sum(reshape(sensitivities.log_dispersion_gradient, p, :); dims=2))
+        intercept_gradient = view(gradient, 1:p)
+        dispersion_gradient = view(gradient, end_source+1:length(theta))
+        if observed === nothing
+            intercept_gradient .= -vec(sum(reshape(sensitivities.mean_score, p, :); dims=2))
+            dispersion_gradient .= -vec(sum(reshape(sensitivities.log_dispersion_gradient, p, :); dims=2))
+        else
+            fill!(intercept_gradient, 0)
+            fill!(dispersion_gradient, 0)
+            for (i, trait) in enumerate(observed.traits)
+                intercept_gradient[trait] -= sensitivities.mean_score[i]
+                dispersion_gradient[trait] -= sensitivities.log_dispersion_gradient[i]
+            end
+        end
         covariance_coordinates = view(theta, p+1:end_source)
         _laplace_rank_covariance_gradient!(view(gradient, p+1:end_source), covariance_coordinates,
             sensitivities.covariance_score, projected, sources, p)
@@ -199,8 +212,32 @@ function _delta_rank_training_geometry(geometry, training, p; label="structured 
     return _delta_rank_geometry([K[groups, groups] for K in geometry.projected], [index[g] for g in ids], p; label)
 end
 
-function _delta_rank_validate_fit_support(log_Y, label)
-    for (trait, row) in enumerate(eachrow(log_Y))
+function _delta_rank_observed(log_Y, mask)
+    mask === nothing && return nothing
+    size(mask) == size(log_Y) || throw(DimensionMismatch("structured Delta mask must match Y"))
+    p = size(log_Y, 1)
+    cells = findall(vec(mask))
+    return (; cells, traits=mod1.(cells, p), units=cld.(cells, p), y=vec(log_Y)[cells])
+end
+
+_delta_rank_measurement_lift(lift, observed) = observed === nothing ? lift : lift[observed.cells, :]
+
+function _delta_rank_validate_measured_groups(geometry, observed, sources, p, label)
+    observed === nothing && return nothing
+    ids = geometry.ids[unique(observed.units)]
+    groups = unique(ids)
+    length(groups) >= 2 || throw(ArgumentError("$label need at least two measured groups"))
+    length(ids) > length(groups) || throw(ArgumentError("$label need replicated measured groups"))
+    group_observations = (; units=geometry.ids[observed.units], observed.traits)
+    _check_masked_canonical_source_diagonals(geometry.projected, sources, group_observations, p, label)
+    return nothing
+end
+
+_delta_rank_trait_rows(log_Y, observed) = observed === nothing ? eachrow(log_Y) :
+    [observed.y[observed.traits .== j] for j in axes(log_Y, 1)]
+
+function _delta_rank_validate_fit_support(log_Y, label; observed=nothing)
+    for (trait, row) in enumerate(_delta_rank_trait_rows(log_Y, observed))
         if !any(==(-Inf), row) || length(unique(filter(isfinite, row))) < 2
             throw(ArgumentError("$label require zeros and at least two distinct positive amounts in trait row $trait"))
         end
@@ -208,21 +245,32 @@ function _delta_rank_validate_fit_support(log_Y, label)
     return nothing
 end
 
-function _delta_rank_start(family, log_Y, sources, ids)
-    positive = map(row -> filter(isfinite, row), eachrow(log_Y))
+function _delta_rank_start(family, log_Y, sources, ids; observed=nothing)
+    rows = _delta_rank_trait_rows(log_Y, observed)
+    positive = map(row -> filter(isfinite, row), rows)
     positive_mean = mean.(positive)
-    n = size(log_Y, 2)
-    proportions = (length.(positive) .+ 0.5) ./ (n + 1)
+    proportions = (length.(positive) .+ 0.5) ./ (length.(rows) .+ 1)
     logits = log.(proportions) .- log1p.(-proportions)
     initial = (positive_mean + logits) / 2
     p = size(log_Y, 1)
     # A group-level proxy provides signs for the initial latent loadings.
-    groups = unique(ids)
-    by_group = hcat(map(groups) do group
-        cells = findall(==(group), ids)
-        [mean(y -> isfinite(y) ? y - positive_mean[j] + 1 : -1.0,
-            view(log_Y, j, cells)) for j in 1:p]
-    end...)
+    proxy(y, j) = isfinite(y) ? y - positive_mean[j] + 1 : -1.0
+    by_group = if observed === nothing
+        hcat(map(unique(ids)) do group
+            cells = findall(==(group), ids)
+            [mean(y -> proxy(y, j), view(log_Y, j, cells)) for j in 1:p]
+        end...)
+    else
+        trait_ids = ids[observed.units]
+        overall = [mean(y -> proxy(y, j), rows[j]) for j in 1:p]
+        hcat(map(unique(trait_ids)) do group
+            group_cells = trait_ids .== group
+            map(1:p) do trait
+                values = observed.y[group_cells .& (observed.traits .== trait)]
+                isempty(values) ? overall[trait] : mean(y -> proxy(y, trait), values)
+            end
+        end...)
+    end
     direction = eigvecs(Symmetric(cov(by_group; dims=2)))[:, end]
     direction[1] < 0 && (direction .*= -1)
     for source in sources
@@ -257,12 +305,14 @@ function _delta_rank_boundary_start(objective, theta, value, sources, p)
     return next
 end
 
-function _fit_delta_rank_sources(family, log_Y, sources, geometry; g_tol, iterations, optimizer)
-    (; projected, lift, kernel_factors, ids) = geometry
+function _fit_delta_rank_sources(family, log_Y, sources, geometry;
+                                 g_tol, iterations, optimizer, observed=nothing)
+    (; projected, kernel_factors, ids) = geometry
+    lift = _delta_rank_measurement_lift(geometry.lift, observed)
     p = size(log_Y, 1)
     fg!(F, G, theta) =
-        _delta_rank_fg!(F, G, theta, family, log_Y, projected, sources, lift, kernel_factors)
-    initial = _delta_rank_start(family, log_Y, sources, ids)
+        _delta_rank_fg!(F, G, theta, family, log_Y, projected, sources, lift, kernel_factors; observed)
+    initial = _delta_rank_start(family, log_Y, sources, ids; observed)
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Delta Laplace likelihood is unavailable"))
     default = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
     method = _optimizer_method(optimizer, default; route="structured Delta rank")
@@ -323,11 +373,12 @@ function _fit_delta_rank_sources(family, log_Y, sources, geometry; g_tol, iterat
                              message="increasing a near-zero source variance improved the likelihood"))
     end
     theta = best.theta
-    point = _delta_rank_point(theta, family, log_Y, sources, lift, kernel_factors)
+    point = _delta_rank_point(theta, family, log_Y, sources, lift, kernel_factors; observed)
     covariance_end = length(theta) - p
     covariances = _source_trait_covariances(sources, p, view(theta, p+1:covariance_end))
+    observations = observed === nothing ? length(log_Y) : length(observed.cells)
     return DeltaRankSourcesFit(family, theta[1:p], covariances, exp.(theta[covariance_end+1:end]),
-        theta, -best.value, length(log_Y), best.accepted && release === nothing, best.residual,
+        theta, -best.value, observations, best.accepted && release === nothing, best.residual,
         point === nothing ? Inf : point.mode_gradient, diagnostics)
 end
 
@@ -349,12 +400,17 @@ function _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
     return nothing
 end
 
-function _delta_rank_held_point(theta, family, log_Y, candidate, geometry, log_training, training_geometry, fit_loglik)
-    train = _delta_rank_point(theta, family, log_training, candidate, training_geometry.lift,
-                              training_geometry.kernel_factors)
+function _delta_rank_held_point(theta, family, log_Y, candidate, geometry, log_training, training_geometry, fit_loglik;
+                                mask=nothing, training_mask=nothing)
+    observed_training = _delta_rank_observed(log_training, training_mask)
+    train_lift = _delta_rank_measurement_lift(training_geometry.lift, observed_training)
+    train = _delta_rank_point(theta, family, log_training, candidate, train_lift,
+                              training_geometry.kernel_factors; observed=observed_training)
     train !== nothing && isapprox(train.value, fit_loglik; atol=1e-7, rtol=0) ||
         error("structured Delta training fit and predictive likelihood disagree")
-    joint = _delta_rank_point(theta, family, log_Y, candidate, geometry.lift, geometry.kernel_factors)
+    observed = _delta_rank_observed(log_Y, mask)
+    joint_lift = _delta_rank_measurement_lift(geometry.lift, observed)
+    joint = _delta_rank_point(theta, family, log_Y, candidate, joint_lift, geometry.kernel_factors; observed)
     joint === nothing && error("structured Delta joint Laplace likelihood failed at the training parameters")
     score = joint.value - train.value
     isfinite(score) || error("structured Delta held log score is not finite")
@@ -362,17 +418,25 @@ function _delta_rank_held_point(theta, family, log_Y, candidate, geometry, log_t
              joint_mode_gradient=joint.mode_gradient)
 end
 
-function _delta_rank_cv_point(family, log_Y, candidate, geometry, training; g_tol, iterations, optimizer)
+function _delta_rank_cv_point(family, log_Y, candidate, geometry, training;
+                              g_tol, iterations, optimizer, mask=nothing)
     p = size(log_Y, 1)
     log_training = log_Y[:, training]
-    _delta_rank_validate_fit_support(log_training, "structured Delta training responses")
+    training_mask = mask === nothing ? nothing : mask[:, training]
+    observed = _delta_rank_observed(log_training, training_mask)
+    observations = observed === nothing ? length(log_training) : length(observed.cells)
+    mask === nothing || observations < count(mask) || error("structured Delta fold has no observed held responses")
+    label = "structured Delta training responses"
+    _delta_rank_validate_fit_support(log_training, label; observed)
     training_geometry = _delta_rank_training_geometry(geometry, training, p)
-    fit = _fit_delta_rank_sources(family, log_training, candidate, training_geometry; g_tol, iterations, optimizer)
+    _delta_rank_validate_measured_groups(training_geometry, observed, candidate, p, label)
+    fit = _fit_delta_rank_sources(family, log_training, candidate, training_geometry;
+                                  g_tol, iterations, optimizer, observed)
     diagnostic = _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
     diagnostic === nothing || error("structured Delta training fold: $diagnostic")
-    nobs(fit) == length(log_training) || error("structured Delta training fit returned the wrong observation count")
+    nobs(fit) == observations || error("structured Delta training fit returned the wrong observation count")
     point = _delta_rank_held_point(fit.parameters, family, log_Y, candidate, geometry, log_training,
-                                  training_geometry, loglikelihood(fit))
+                                  training_geometry, loglikelihood(fit); mask, training_mask)
     return (; point..., fit)
 end
 
@@ -385,35 +449,61 @@ function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, 
         throw(ArgumentError("structured Delta rank selection requires predictor=:shared"))
     link === nothing || link isa LogitLink ||
         throw(ArgumentError("structured Delta rank selection uses logit occurrence and the standard log amount link"))
-    mask === nothing && !any(ismissing, Y) ||
-        throw(ArgumentError("structured Delta rank selection requires complete responses without an observation mask"))
+    mask === nothing || mask isa AbstractMatrix{Bool} ||
+        throw(ArgumentError("structured Delta mask must be a Boolean matrix"))
     X === nothing && coefficient_names === nothing ||
         throw(ArgumentError("structured Delta rank selection uses one shared intercept per trait"))
     N === nothing && sigma_eps_fixed === nothing ||
         throw(ArgumentError("structured Delta rank selection estimates one positive-part dispersion per trait and uses no trial counts"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    Y = Float64.(Y)
-    all(y -> isfinite(y) && y >= 0, Y) ||
-        throw(ArgumentError("structured Delta responses must be finite and nonnegative"))
-    log_Y = log.(Y)
-    _delta_rank_validate_fit_support(log_Y, "structured Delta responses")
+    resolved_mask = _derive_obs_mask(mask, Y; caller="structured Delta rank selection")
+    mask = resolved_mask === nothing || all(resolved_mask) ? nothing : resolved_mask
+    values = Float64.(mask === nothing ? Y : Y[mask])
+    all(y -> isfinite(y) && y >= 0, values) ||
+        throw(ArgumentError("structured Delta measured responses must be finite and nonnegative"))
+    log_values = log.(values)
+    log_Y = if mask === nothing
+        log_values
+    else
+        logs = fill(NaN, size(Y))
+        logs[mask] = log_values
+        logs
+    end
+    observed = _delta_rank_observed(log_Y, mask)
+    label = "structured Delta responses"
+    _delta_rank_validate_fit_support(log_Y, label; observed)
     p, n = size(Y)
     _, grid = _structured_rank_grid(sources, ranks, p)
     all(configuration -> all(<=(1), configuration), grid) ||
         throw(ArgumentError("structured Delta rank selection supports ranks zero or one"))
     geometry = _delta_rank_sources(sources, site_groups, n, p)
+    _delta_rank_validate_measured_groups(geometry, observed, sources, p, label)
     fit_candidate(candidate) =
-        _fit_delta_rank_sources(family, log_Y, candidate, geometry; g_tol, iterations, optimizer)
+        _fit_delta_rank_sources(family, log_Y, candidate, geometry; g_tol, iterations, optimizer, observed)
     check_fit(fit, candidate) = _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
-    if criterion === :blocked_cv
+    result = if criterion === :blocked_cv
         function evaluate(candidate, training)
-            result = _delta_rank_cv_point(family, log_Y, candidate, geometry, training; g_tol, iterations, optimizer)
+            result = _delta_rank_cv_point(family, log_Y, candidate, geometry, training;
+                                          g_tol, iterations, optimizer, mask)
             return result.held_score
         end
-        return _structured_blocked_grid(evaluate, fit_candidate, sources, ranks, folds, p, n, tie_atol;
-                                        groups=site_groups, check_refit=check_fit)
+        function counts(training)
+            train = in.(observed.units, Ref(BitSet(training)))
+            zeros = observed.y .== -Inf
+            return (; n_train=count(train), n_held=count(!, train),
+                groups_train=length(unique(geometry.ids[observed.units[train]])),
+                groups_held=length(unique(geometry.ids[observed.units[.!train]])),
+                zeros_train=count(train .& zeros), zeros_held=count(.!train .& zeros))
+        end
+        _structured_blocked_grid(evaluate, fit_candidate, sources, ranks, folds, p, n, tie_atol;
+                                  groups=site_groups, check_refit=check_fit,
+                                  fold_counts=observed === nothing ? Returns((;)) : counts)
+    else
+        cells = observed === nothing ? length(Y) : length(observed.cells)
+        sites = observed === nothing ? geometry.sites : length(unique(geometry.ids[observed.units]))
+        _select_structured_ranks(fit_candidate, sources, ranks; ntraits=p, cells, sites,
+                                 criterion, tie_atol, check_fit)
     end
-    return _select_structured_ranks(fit_candidate, sources, ranks; ntraits=p, cells=length(Y),
-                                    geometry.sites, criterion, tie_atol, check_fit)
+    return mask === nothing ? result : merge(result, (; observation_mask=copy(mask)))
 end

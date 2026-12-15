@@ -1,4 +1,4 @@
-using GLLVModels, LinearAlgebra, Random, Test
+using GLLVModels, LinearAlgebra, Logging, Random, Test
 
 @testset "Complete structured Delta information criteria" begin
     G = GLLVModels
@@ -99,10 +99,12 @@ using GLLVModels, LinearAlgebra, Random, Test
 
     delta = (; options..., ranks, family=DeltaGamma(), iterations=0)
     @test_throws r"predictor=:shared" select_lv(gamma, sources; delta..., predictor=:separate)
-    @test_throws r"complete responses" select_lv(gamma, sources; delta..., mask=trues(size(gamma)))
+    complete_mask = select_lv(gamma, sources; delta..., mask=trues(size(gamma)))
+    @test all(row -> row.nobs == length(gamma), complete_mask.attempts)
+    @test_throws ArgumentError select_lv(gamma, sources; delta..., mask=ones(Int, size(gamma)))
     incomplete = Matrix{Union{Missing,Float64}}(gamma)
     incomplete[1, 1] = missing
-    @test_throws r"complete responses" select_lv(incomplete, sources; delta...)
+    @test_throws r"marks.*observed" select_lv(incomplete, sources; delta..., mask=trues(size(gamma)))
     @test_throws r"site_groups" select_lv(gamma, sources; delta..., site_groups=nothing)
     different_groups = copy(groups)
     different_groups[1] = sites
@@ -158,6 +160,120 @@ using GLLVModels, LinearAlgebra, Random, Test
             delta..., criterion=:blocked_cv, folds=split_group)
         @test_throws r"supply one fold label" select_lv(gamma, sources; delta..., criterion=:blocked_cv)
         @test_throws r"fold assignments require" select_lv(gamma, sources; delta..., folds)
+    end
+
+    @testset "Measured Delta criteria, scores and ragged gradients" begin
+        folds = mod1.(groups, 2)
+        training = findall(!=(1), folds)
+        held = findall(==(1), folds)
+        mask = trues(size(gamma))
+        for fold in unique(folds)
+            columns = findall(==(fold), folds)
+            mask[1, columns[1]] = false
+            mask[3, columns[2]] = false
+        end
+        # Unequal row lengths and a wholly omitted group exercise both count scales.
+        mask[1, 4] = false
+        mask[:, groups .== 4] .= false
+        geometry = G._delta_rank_sources(sources, groups, length(groups), p)
+        expanded = [SourceCovariance(s.covariance, s.projection; name=s.name, rank=1, unique=true) for s in sources]
+        expanded_geometry = G._delta_rank_sources(expanded, groups, length(groups), p)
+        rank_zero = (phy=[0], tip=[0])
+        for (Y, family) in ((lognormal, DeltaLogNormal()), (gamma, DeltaGamma()))
+            excluded = copy(Y)
+            excluded[.!mask] .= -9
+            missing_y = Matrix{Union{Missing,Float64}}(Y)
+            missing_y[.!mask] .= missing
+            selected = select_lv(excluded, sources; options..., ranks=rank_zero, family, mask)
+            inferred = select_lv(missing_y, sources; options..., ranks=rank_zero, family, criterion=:bic)
+            @test selected.complete && inferred.complete
+            @test selected.observation_mask == inferred.observation_mask == mask
+            @test selected.best.fit.parameters == inferred.best.fit.parameters
+            row = selected.best
+            @test row.nobs == count(mask) && row.npar == 4p
+            @test row.aic ≈ -2row.loglik + 2row.npar
+            @test row.bic ≈ -2row.loglik + log(count(mask)) * row.npar
+            @test row.bic_sites ≈ -2row.loglik + log(sites - 1) * row.npar
+
+            log_data = fill(NaN, size(Y))
+            log_data[mask] .= log.(Y[mask])
+            observed = G._delta_rank_observed(log_data, mask)
+            lift = expanded_geometry.lift[observed.cells, :]
+            start = G._delta_rank_start(family, log_data, expanded, geometry.ids; observed)
+            fg(t, gradient=nothing) =
+                G._delta_rank_fg!(true, gradient, t, family, log_data, expanded_geometry.projected,
+                                  expanded, lift, expanded_geometry.kernel_factors; observed)
+            gradient = similar(start)
+            @test isfinite(fg(start, gradient))
+            for j in eachindex(start)
+                step = zeros(length(start))
+                step[j] = 2e-5
+                @test gradient[j] ≈ (fg(start + step) - fg(start - step)) / 4e-5 atol=4e-6
+            end
+
+            covariances = G._source_trait_covariances(expanded, p, start[p+1:end-p])
+            C = kron(kernel, covariances[1]) + kron(Matrix{Float64}(I, sites, sites), covariances[2])
+            row_ids = (groups[observed.units] .- 1) .* p .+ observed.traits
+            loading = Matrix(cholesky(Symmetric(C)).L)[row_ids, :]
+            beta = start[observed.traits]
+            dispersion = exp.(start[length(start)-p .+ observed.traits])
+            y = reshape(Y[mask], :, 1)
+            native = family isa DeltaGamma ?
+                G.delta_gamma_marginal_loglik_laplace(y, loading, beta, beta, dispersion;
+                    Λz=loading, hessian=:observed, maxiter=400, tol=1e-9) :
+                G.delta_lognormal_marginal_loglik_laplace(y, loading, beta, beta, dispersion;
+                    Λz=loading, maxiter=400, tol=1e-9)
+            @test -fg(start) ≈ native atol=1e-8 rtol=0
+
+            cv_options = (; options..., criterion=:blocked_cv, folds, family, ranks=rank_zero)
+            comparison = select_lv(excluded, sources; cv_options..., mask)
+            @test comparison.complete && comparison.best.fit.parameters == row.fit.parameters
+            @test comparison.best.blocked_cv ≈ -sum(f -> f.log_score, comparison.best.folds)
+            for fold in comparison.best.folds
+                held_mask = mask .& reshape(folds .== fold.fold, 1, :)
+                train_mask = mask .& .!held_mask
+                @test fold.n_train == count(train_mask) && fold.n_held == count(held_mask)
+                @test fold.groups_train + fold.groups_held == sites - 1
+                @test fold.zeros_train == count(iszero, Y[train_mask])
+                @test fold.zeros_held == count(iszero, Y[held_mask])
+            end
+            shortcut = with_logger(NullLogger()) do
+                fit_gllvm(missing_y, sources; cv_options...)
+            end
+            @test shortcut.parameters == comparison.best.fit.parameters
+
+            controls = (; g_tol=1e-6, iterations=500, optimizer=nothing, mask)
+            original = G._delta_rank_cv_point(family, log_data, sources, geometry, training; controls...)
+            changed = copy(log_data)
+            held_cell = findfirst(mask .& reshape(folds .== 1, 1, :) .& (Y .> 0))
+            changed[held_cell] += log(1.7)
+            perturbed = G._delta_rank_cv_point(family, changed, sources, geometry, training; controls...)
+            @test original.fit.parameters == perturbed.fit.parameters
+            @test original.training_loglik == perturbed.training_loglik
+            @test abs(original.held_score - perturbed.held_score) > 1e-6
+            @test original.held_score == first(comparison.best.folds).log_score
+        end
+
+        no_training_zero = copy(mask)
+        no_training_zero[1, training] .= no_training_zero[1, training] .& .!iszero.(gamma[1, training])
+        failed_options = (; delta..., criterion=:blocked_cv, folds, ranks=rank_zero, mask=no_training_zero)
+        failed = select_lv(gamma, sources; failed_options...)
+        failed_fold = first(only(failed.attempts).folds)
+        @test !failed.complete && failed.best === nothing && ismissing(failed_fold.log_score)
+        @test occursin("training responses require zeros", failed_fold.message)
+        @test failed_fold.n_train == count(no_training_zero[:, training])
+        no_fit = @test_logs (:info, r"no eligible structured rank combination") begin
+            fit_gllvm(gamma, sources; failed_options...)
+        end
+        @test no_fit === nothing
+
+        no_hold = copy(mask)
+        no_hold[:, held] .= false
+        failed_hold = select_lv(gamma, sources; failed_options..., mask=no_hold)
+        failed_hold_fold = first(only(failed_hold.attempts).folds)
+        @test !failed_hold.complete && failed_hold.best === nothing && ismissing(failed_hold_fold.log_score)
+        @test failed_hold_fold.n_held == failed_hold_fold.groups_held == 0
+        @test occursin("no observed held responses", failed_hold_fold.message)
     end
 
     @testset "Blocked Delta score admits positive held log density" begin

@@ -22775,3 +22775,13 @@ along with 387 ZIP and 481 ZINB2 assertions. The extracted tutorial
 ran four site-BIC fits on 424 measured cells. The reader source check
 passed for 24 files. Paired production fits are tracked separately.
 [After-task record](after-task/2026-12-15-masked-zib-rank.md).
+
+2026-12-15: Measured shared-predictor Delta lognormal and Delta Gamma
+rank selection extends the observed-cell likelihood, gradients,
+information criteria, whole-group CV and fitted shortcut. Julia
+1.13.4 with one Julia and BLAS thread passed 210 focused assertions.
+The extracted lognormal tutorial compared four site-BIC candidates
+on 424 measured cells using the archived interleaved folds. The
+reader source check passed for 24 files. Paired production fits are
+tracked separately.
+[After-task record](after-task/2026-12-15-masked-delta-rank.md).

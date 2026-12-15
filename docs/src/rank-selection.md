@@ -518,8 +518,8 @@ delta_grid.best === nothing ? nothing : delta_grid.best.ranks
 ```
 
 Use `DeltaGamma()` for positive amounts with a Gamma distribution.
-The information-criterion comparison requires complete repeated
-measurements, zeros and at least two distinct positive amounts per trait.
+The information-criterion comparison requires replicated groups,
+measured zeros and at least two distinct positive amounts per trait.
 Both sources retain a diagonal variance term per trait at rank zero.
 BIC counts zeros as observed cells, and `bic_sites` counts groups.
 Inspect each candidate's status and score before using the selected
@@ -544,6 +544,43 @@ The held score subtracts the training Laplace log likelihood
 from the joint Laplace log likelihood at the training estimates.
 A positive amount contributes a density, so its log density can
 be positive. A missing required fold score withholds the winner.
+
+For either delta family, pass a Boolean `mask` or use `missing` in the
+response matrix. An omitted cell contributes to neither occurrence nor
+the amount likelihood. A measured zero still contributes to occurrence.
+In this example, omit the first measurement of trait 1 and the second
+measurement of trait 3 within each of the four recorded folds.
+
+```julia
+delta_mask = trues(size(Y_delta))
+for fold in unique(delta_folds)
+    columns = findall(==(fold), delta_folds)
+    delta_mask[1, columns[1]] = false
+    delta_mask[3, columns[2]] = false
+end
+masked_delta_grid = select_lv(Y_delta, delta_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:bic_sites, family=DeltaLogNormal(), predictor=:shared,
+    site_groups=delta_groups, mask=delta_mask)
+[(a.ranks, a.status, a.nobs, a.bic_sites, a.message) for a in masked_delta_grid.attempts]
+```
+
+Cell BIC counts the 424 measured cells. Site BIC counts groups with
+measurements. Each training split in blocked CV needs replicated
+measured groups and, for each trait, a measured zero and two distinct
+positive amounts.
+
+```julia
+masked_delta_cv = select_lv(Y_delta, delta_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=DeltaLogNormal(), predictor=:shared,
+    site_groups=delta_groups, folds=delta_folds, mask=delta_mask)
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.zeros_train, f.zeros_held, f.log_score, f.message)
+ for a in masked_delta_cv.attempts for f in a.folds]
+```
+
+Each fold has 318 measured training cells and 106 measured held cells.
+When a score is `missing`, inspect the fold's message. Pass the same
+options to `fit_gllvm(Y_delta, delta_sources; ...)` to return the
+selected fit, or `nothing` if a required fold fails.
 
 ## Compare ranks for Tweedie measurements
 
