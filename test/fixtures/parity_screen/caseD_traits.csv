@@ -1,0 +1,4 @@
+"trait","response_mode","status","severity","n_obs","n_valid","n_units","n_success","n_failure","total_trials","prevalence","minority_rate","minority_count","info_fraction","invalid_n","action","message"
+"good","bernoulli","PASS","none",40,40,40,15,25,40,0.375,0.375,15,0.9375,0,"keep","no pre-fit prevalence warning for this trait"
+"bad","bernoulli","FAIL","invalid",40,39,39,16,23,39,0.41025641025641,0.41025641025641,16,0.967784352399737,1,"unsupported","invalid binomial values were found"
+"other","bernoulli","PASS","none",40,40,40,17,23,40,0.425,0.425,17,0.9775,0,"keep","no pre-fit prevalence warning for this trait"

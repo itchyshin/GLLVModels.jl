@@ -1,0 +1,4 @@
+"scope","status","action","trait","evidence","model_implication"
+"pair","NOT_CHECKED","unsupported","only_first / only_second","no paired observations were available","no pairwise pre-fit action"
+"design","NOT_CHECKED","unsupported",NA,"fewer than two units had every screened trait observed","no design pre-fit action"
+"response_dependency","NOT_CHECKED","unsupported",NA,"fewer than two units had every screened trait observed","no response-dependency pre-fit action"

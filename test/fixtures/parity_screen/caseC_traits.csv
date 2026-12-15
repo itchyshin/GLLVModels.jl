@@ -1,0 +1,6 @@
+"trait","response_mode","status","severity","n_obs","n_valid","n_units","n_success","n_failure","total_trials","prevalence","minority_rate","minority_count","info_fraction","invalid_n","action","message"
+"y1","bernoulli","PASS","none",110,110,110,49,61,110,0.445454545454545,0.445454545454545,49,0.988099173553719,0,"keep","no pre-fit prevalence warning for this trait"
+"y2","bernoulli","PASS","none",120,120,120,54,66,120,0.45,0.45,54,0.99,0,"keep","no pre-fit prevalence warning for this trait"
+"y3","bernoulli","PASS","none",105,105,105,38,67,105,0.361904761904762,0.361904761904762,38,0.923718820861678,0,"keep","no pre-fit prevalence warning for this trait"
+"only_first","bernoulli","PASS","none",60,60,60,29,31,60,0.483333333333333,0.483333333333333,29,0.998888888888889,0,"keep","no pre-fit prevalence warning for this trait"
+"only_second","bernoulli","PASS","none",60,60,60,29,31,60,0.483333333333333,0.483333333333333,29,0.998888888888889,0,"keep","no pre-fit prevalence warning for this trait"
