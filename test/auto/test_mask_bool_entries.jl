@@ -1,13 +1,13 @@
 using GLLVModels, Test, Distributions, StableRNGs
 
-# An observation mask given as a numeric 0/1 matrix (`Int.(mask)`, `Float64.(mask)`) used to
-# stop every Laplace and variational fitter and marginal with
-# `TypeError: non-boolean (Int64) used in boolean context` (a `MethodError` on `ifelse` in
-# `marginal_loglik_laplace`), with no mention of `mask`. It is now an `ArgumentError` that
-# names `mask`, its eltype and the first non-Bool entry. Bool-valued masks of any container
-# type behave as before.
+# An observation mask that is not a Bool matrix and not a 0/1 matrix (a 2, a 0.5, a NaN, a
+# `missing`) used to stop every Laplace and variational fitter and marginal with
+# `TypeError: non-boolean (Int64) used in boolean context`, with no mention of `mask`. It is an
+# `ArgumentError` that names `mask`, its eltype and the first offending entry. A 0/1 numeric
+# mask is accepted and read as Bool (see test_mask_01_1215.jl). Bool-valued masks of any
+# container type behave as before.
 
-@testset "numeric observation masks are refused with a clear error" begin
+@testset "observation masks with values other than 0 or 1 are refused with a clear error" begin
     rng = StableRNG(20261215)
     p, n = 3, 12
     Y  = rand(rng, Poisson(3.0), p, n)
@@ -46,7 +46,10 @@ using GLLVModels, Test, Distributions, StableRNGs
         "marginal_loglik_laplace" => m -> GM.marginal_loglik_laplace(Poisson(), Y, N1, Λ, b, LogLink(); mask = m),
         "marginal_loglik_laplace, weighted" => m -> GM.marginal_loglik_laplace(Poisson(), Y, N1, Λ, b, LogLink(); mask = m, weights = ones(p, n)),
     ]
-    masks = ["Int 0/1" => Int.(mb), "Float64 0/1" => Float64.(mb), "Int 0/2" => 2 .* Int.(mb)]
+    m2 = 2 .* Int.(mb)
+    mh = Float64.(mb); mh[2, 3] = 0.5
+    mn = Float64.(mb); mn[1, 2] = NaN
+    masks = ["Int 0/2" => m2, "Float64 with 0.5" => mh, "Float64 with NaN" => mn]
 
     @testset "$name, mask as $lab" for (name, f) in calls, (lab, m) in masks
         err = try
@@ -61,6 +64,7 @@ using GLLVModels, Test, Distributions, StableRNGs
             @test occursin("`mask`", msg)
             @test occursin("Bool", msg)
             @test occursin(string(eltype(m)), msg)
+            @test !occursin("non-boolean", msg)
         end
     end
 

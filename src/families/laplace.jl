@@ -570,7 +570,7 @@ function marginal_loglik_laplace(family, Y::AbstractMatrix, N::AbstractMatrix,
         mask = nothing, offset = nothing, weights = nothing, zs = nothing, kwargs...)
     # A masked cell contributes nothing, but `0 * NaN` is NaN in the weighted curvature,
     # so the weight is zeroed there first (the unweighted path is untouched).
-    _check_mask_bool(mask, "marginal_loglik_laplace")
+    mask = _as_obs_mask(mask, "marginal_loglik_laplace")
     if weights !== nothing && mask !== nothing
         weights = ifelse.(mask, weights, zero(eltype(weights)))
     end
@@ -650,30 +650,36 @@ function _check_every_trait_observed(msk, Y)
     return nothing
 end
 
-# An observation mask must hold `Bool`s. A numeric 0/1 matrix (`Int.(mask)`, a mask read
-# from a file, a logical matrix that went through arithmetic) reached `mask[t, i] || ...`
-# and stopped with `TypeError: non-boolean (Int64) used in boolean context`, or a
-# `MethodError` on `ifelse`, neither naming `mask`. The entries are not converted here:
-# which of 2, -1 or 0.5 would mean "observed" is not for this check to decide. Entries are
-# tested by value, so a `Matrix{Any}` or `Matrix{Union{Missing,Bool}}` holding only `Bool`s
-# passes as before.
-function _check_mask_bool(mask, caller::AbstractString)
-    (mask === nothing || eltype(mask) <: Bool) && return nothing
-    i = findfirst(x -> !(x isa Bool), mask)
-    i === nothing && return nothing
-    throw(ArgumentError("$caller: `mask` must be a Bool array (true = observed); it has " *
-                        "eltype $(eltype(mask)) and its entry at index $(Tuple(i)) is " *
-                        "$(repr(mask[i])). Convert it first, e.g. `mask .== 1`."))
+# The one shared reader of an observation `mask`. A Bool matrix (any container) is returned as
+# is. A matrix whose entries are all exactly 0 or 1 (`Int`, `Float64`, a mask read from a file)
+# is converted to a `Matrix{Bool}` (1 = observed). Anything else is an `ArgumentError` naming
+# `mask` and the first offending entry: a value other than 0 or 1 (2, 0.5, NaN), a `missing`,
+# or a non-matrix. A `Matrix{Any}` or `Matrix{Union{Missing,Bool}}` holding only `Bool`s is
+# read as before. `nothing` (no mask) passes through.
+function _as_obs_mask(mask, caller::AbstractString)
+    mask === nothing && return nothing
+    mask isa AbstractMatrix || throw(ArgumentError(
+        "$caller: `mask` must be a p × n Bool (or 0/1) matrix, true = observed; got " *
+        "a $(typeof(mask))."))
+    eltype(mask) <: Bool && return mask
+    for I in CartesianIndices(mask)
+        x = mask[I]
+        (x isa Bool || (x isa Real && (x == 0 || x == 1))) && continue
+        throw(ArgumentError("$caller: `mask` must be a p × n Bool (or 0/1) matrix, true = " *
+                            "observed; its entry at (row, column) = $(Tuple(I)) is " *
+                            "$(repr(x)) (eltype $(eltype(mask)))."))
+    end
+    return map(x -> x isa Bool ? x : x == 1, mask)
 end
 
 function _resolve_obs_mask_cells(mask, Y)
     mask === nothing && return any(ismissing, Y) ? observed_mask(Y) : nothing
-    _check_mask_bool(mask, "observation mask")
     # A mask of another size was accepted by the Laplace fitters (larger than Y: ignored
     # entries or a -Inf objective; smaller or transposed: a raw BoundsError).
     size(mask) == size(Y) || throw(DimensionMismatch(
         "mask is $(size(mask)); Y is $(size(Y)). `mask` must have the shape of Y " *
         "(traits × units, true = observed)."))
+    mask = _as_obs_mask(mask, "observation mask")
     any(ismissing, Y) || return mask
     bad = [I for I in CartesianIndices(Y) if ismissing(Y[I]) && mask[I]]
     isempty(bad) && return mask

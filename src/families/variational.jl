@@ -69,14 +69,13 @@ function _va_check_mask(mask, Y)
     mask === nothing && return nothing
     size(mask) == size(Y) || throw(DimensionMismatch(
         "mask is $(size(mask)); Y is $(size(Y))"))
-    _check_mask_bool(mask, "variational (ELBO) objective")
-    return mask
+    return _as_obs_mask(mask, "variational (ELBO) objective")
 end
 
 # Fitter entry only (not the marginal-likelihood functions): the same shape check, plus the
 # shared "every trait has an observed cell" refusal (`_check_every_trait_observed`, laplace.jl).
 function _va_check_fit_mask(mask, Y)
-    _va_check_mask(mask, Y)
+    mask = _va_check_mask(mask, Y)
     _check_every_trait_observed(mask, Y)
     return mask
 end
@@ -101,7 +100,7 @@ end
 
 function _va_materialize_explicit(Y::AbstractMatrix, placeholder, mask)
     msk = _resolve_obs_mask(mask, Y)
-    _va_check_mask(msk, Y)
+    msk = _va_check_mask(msk, Y)
     return _va_concrete_response(Y, msk, placeholder), msk
 end
 
@@ -177,7 +176,7 @@ profiled out by coordinate ascent. The returned value is a **lower bound** on th
 true log-marginal (≤ it for any `q`); as `Λ→0` it equals the independent-Poisson
 loglik exactly. Companion to [`poisson_marginal_loglik_laplace`](@ref).
 
-`mask` is a `p×n` observation indicator (`true` = kept). `nothing` keeps every
+`mask` is a `p×n` observation indicator (`true` = kept; a 0/1 matrix is read as Bool). `nothing` keeps every
 cell. Unobserved cells are omitted from the ELBO; put a finite placeholder in
 `Y` there (the fitter does this for `missing`).
 """
@@ -185,7 +184,7 @@ function poisson_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
         β::AbstractVector; maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
     size(Λ, 1) == size(Y, 1) == length(β) ||
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
-    _va_check_mask(mask, Y)
+    mask = _va_check_mask(mask, Y)
     _va_check_response("poisson_marginal_loglik_va", Y, mask)
     Λ2 = Λ .^ 2
     acc = 0.0
@@ -237,7 +236,7 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
     p, n = size(Y)
-    _va_check_fit_mask(mask, Y)
+    mask = _va_check_fit_mask(mask, Y)
     _check_response_support(:count, Y, mask; caller = "fit_poisson_gllvm_va")
     rr = rr_theta_len(p, K)
     link = LogLink()
