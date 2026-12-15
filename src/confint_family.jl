@@ -137,6 +137,21 @@ function _ci_refuse_mask(fit, mask, Y::AbstractMatrix)
         "Drop the mask keyword; intervals for a fit made with a mask are not available for this fit type."))
 end
 
+# Ordinal fits made from a `Y` with `missing` cells. The ordinal fitters read `missing` as
+# unobserved (`_ordinal_resolve_integer_y`), but the adapters passed `Y` on as it was: the
+# marginal threw on the first `missing`, the adapter's `catch` turned that into its 1e12
+# sentinel, the finite-difference Hessian of a constant was all NaN, and `stderror` /
+# `confint` returned NaN for every term with no message. The same `Y` is now resolved as
+# the fitter resolves it: the observation mask comes from the `missing` cells, and those
+# cells hold a valid placeholder level that the masked marginal never reads. A `Y` with no
+# `missing` returns `(Y, nothing)`, so that call is unchanged.
+function _ci_ordinal_missing(Y::AbstractMatrix)
+    any(ismissing, Y) || return Y, nothing
+    M = Matrix{Bool}(observed_mask(Y))
+    any(M) || throw(ArgumentError("confint: every cell of Y is missing"))
+    return _sanitize_unobserved(Y, M, 1), M
+end
+
 # ---------------------------------------------------------------------------
 # Offsets (known additive term in η = β + offset + Λz, e.g. log-exposure).
 #
@@ -2681,13 +2696,14 @@ function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
         "confint for fit_ordinal_gllvm(...; X_lv=...) is not carried by confint(fit, Y); " *
         "use confint_lv_effects(fit, Y, X_lv) for Wald intervals on B_lv, " *
         "or extract_lv_effects(fit) for point estimates"))
+    Yo, M = _ci_ordinal_missing(Y)      # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); C = fit.C
     θ = vcat(pack_lambda(fit.Λ), fit.τ)
     nll = function (θv)
         Λ = unpack_lambda(θv[1:rr], p, K)
         τ = θv[(rr + 1):(rr + C - 1)]
         v = try
-            -ordinal_marginal_loglik_laplace(Y, Λ, τ; link = fit.link,
+            -ordinal_marginal_loglik_laplace(Yo, Λ, τ; link = fit.link, mask = M,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -2712,7 +2728,7 @@ function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link) catch; return nothing end
+        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M) catch; return nothing end
         fb.C == C || return nothing                 # category-count mismatch ⇒ drop replicate
         return (θ = vcat(pack_lambda(fb.Λ), fb.τ), converged = fb.converged,
                 loglik = fb.loglik)
@@ -2767,6 +2783,7 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
+    Yo, M = _ci_ordinal_missing(Y)      # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); C = fit.C
     ncut = sum(C .- 2)
     τ_free = _pack_free_tau_pertrait(fit.τ, C)
@@ -2778,8 +2795,8 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         τ = _unpack_free_tau_pertrait(θv[(p + rr + 1):(p + rr + ncut)], C)
         v = try
-            -ordinal_marginal_loglik_laplace_pertrait(Y, Λ, β, τ, C;
-                link = fit.link, maxiter = newton_maxiter, tol = newton_tol)
+            -ordinal_marginal_loglik_laplace_pertrait(Yo, Λ, β, τ, C;
+                link = fit.link, mask = M, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -2804,7 +2821,7 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link) catch; return nothing end
+        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M) catch; return nothing end
         fb.C == C || return nothing
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), _pack_free_tau_pertrait(fb.τ, C)),
                 converged = fb.converged, loglik = fb.loglik)
