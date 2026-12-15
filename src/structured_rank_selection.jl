@@ -347,13 +347,14 @@ entries in `Y`. BIC counts observed cells, or observed groups for
 `:bic_sites`. Masked comparisons return the observed cells as
 `observation_mask`. If the sampled source trait diagonals can span the
 residual identity, supply `sigma_eps_fixed` to separate the variances.
-Poisson, logit Binomial and NB2 rank selection also accept a Boolean
+Poisson, logit Binomial, NB1 and NB2 rank selection also accept a Boolean
 observation `mask` or `missing` responses. Information criteria count observed
 cells, or observed groups for `:bic_sites`. Measured Binomial cells retain their
 trial counts in `N`, with single trials when `N` is omitted. With `:blocked_cv`,
-each training fold needs at least two observed groups and positive Poisson
-or NB2 counts or both Binomial outcomes in every trait. NB2 estimates a size
-for each trait using only its observed training cells. Each held fold needs observed
+each training fold needs at least two observed groups and positive Poisson,
+NB1 or NB2 counts or both Binomial outcomes in every trait. NB1 dispersion
+and NB2 size are estimated separately for each trait using its observed
+training cells. Each held fold needs observed
 responses. Fold scores use only observed cells, with cell counts and Binomial
 trial totals retained when a fold fails.
 For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
@@ -677,7 +678,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson || nb2 || (binomial && binomial_link === nothing)
+        if poisson || nb1 || nb2 || (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
@@ -1028,6 +1029,8 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
     elseif family isa NegativeBinomial
         p = size(Y, 1)
         return predictive ? _nb2_cv_diagnostic(fit, p) : _nb2_rank_diagnostic(fit, p)
+    elseif family isa NB1
+        return _nb1_rank_diagnostic(fit, size(Y, 1))
     end
     return nothing
 end
@@ -1055,8 +1058,8 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
 
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     D = design[observed.cells, :]
-    train, joint = if family isa NegativeBinomial
-        _masked_nb2_cv_likelihoods(observed, D, projected, sources, fit, training_rows, p)
+    train, joint = if family isa Union{NB1,NegativeBinomial}
+        _masked_dispersed_cv_likelihoods(family, observed, D, projected, sources, fit, training_rows, p)
     else
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
         training_ll = _laplace_rank_point(observed.y[training_rows], observed.trials[training_rows], D[training_rows, :],
@@ -1072,7 +1075,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
     return (; fit, training_loglik=train, joint_loglik=joint, held_score=score)
 end
 
-function _masked_nb2_cv_likelihoods(observed, design, projected, sources, fit, training, p)
+function _masked_dispersed_cv_likelihoods(family, observed, design, projected, sources, fit, training, p)
     projected, lift = _rank_source_span(sources, projected, p)
     if lift === nothing
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
@@ -1082,11 +1085,11 @@ function _masked_nb2_cv_likelihoods(observed, design, projected, sources, fit, t
         lift = lift[observed.cells, :]
         training_covariance, training_lift = covariance, lift[training, :]
     end
-    log_sizes = log.(fit.sizes)
-    train = _nb2_rank_mode_value(observed.y[training], observed.trials[training], design[training, :],
-        training_covariance, fit.beta, log_sizes, training_lift; predictive=true, traits=observed.traits[training])
-    joint = _nb2_rank_mode_value(observed.y, observed.trials, design, covariance, fit.beta, log_sizes, lift;
-                                predictive=true, traits=observed.traits)
+    log_dispersion = log.(family isa NB1 ? fit.nb1_dispersion : fit.sizes)
+    train = _masked_dispersed_rank_point(family, observed.y[training], observed.trials[training],
+        design[training, :], training_covariance, fit.beta, log_dispersion, training_lift, observed.traits[training])
+    joint = _masked_dispersed_rank_point(family, observed.y, observed.trials, design, covariance, fit.beta,
+                                        log_dispersion, lift, observed.traits)
     return train === nothing ? -Inf : train.value, joint === nothing ? -Inf : joint.value
 end
 

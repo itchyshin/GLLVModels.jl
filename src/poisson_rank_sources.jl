@@ -581,13 +581,22 @@ function _dispersed_rank_mode_value(::BetaBinom, y, trials, design, covariance, 
              a, b, successes, failures, slope, second, difference, sum_second)
 end
 
-function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, log_dispersion, lift)
+function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, log_dispersion, lift;
+                                    traits=nothing, allow_roundoff_psd=false)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
-    dispersion = repeat(exp.(log_dispersion); outer=length(y) ÷ length(log_dispersion))
+    trait_dispersion = exp.(log_dispersion)
+    dispersion = traits === nothing ? repeat(trait_dispersion; outer=length(y) ÷ length(trait_dispersion)) :
+        trait_dispersion[traits]
     all(x -> isfinite(x) && x > 0, dispersion) || return nothing
-    factor = cholesky(Symmetric(covariance); check=false)
-    isposdef(factor) || return nothing
-    loading = lift === nothing ? Matrix(factor.L) : lift * factor.L
+    factor = if allow_roundoff_psd
+        _rank_covariance_loading(covariance, true)
+    else
+        ordinary = cholesky(Symmetric(covariance); check=false)
+        isposdef(ordinary) || return nothing
+        ordinary.L
+    end
+    factor === nothing && return nothing
+    loading = lift === nothing ? Matrix(factor) : lift * factor
     intercept = design * beta
     families = NB1.(dispersion)
     link = LogLink()
@@ -616,6 +625,13 @@ function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, 
     return (; value, score, weight, loading, weighted_loading, curvature, mean, dispersion,
              second, third)
 end
+
+_masked_dispersed_rank_point(::NegativeBinomial, y, trials, design, covariance, beta, log_sizes, lift, traits) =
+    _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true, traits)
+
+_masked_dispersed_rank_point(family::NB1, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
+    _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift;
+                               allow_roundoff_psd=true, traits)
 
 function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
     (; score, weight, sizes, mean, families) = result
@@ -799,10 +815,12 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         else
             _truncnb2_rank_loading_value(y, trials, loading, design * beta, dispersion)
         end
-    elseif nb2_predictive || (observed !== nothing && family isa NegativeBinomial)
+    elseif observed !== nothing && ndisp > 0
+        log_dispersion = view(theta, covariance_end+1:length(theta))
+        _masked_dispersed_rank_point(family, y, trials, design, covariance, beta, log_dispersion, lift, observed.traits)
+    elseif nb2_predictive
         log_sizes = view(theta, covariance_end+1:length(theta))
-        traits = observed === nothing ? nothing : observed.traits
-        _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true, traits)
+        _nb2_rank_mode_value(y, trials, design, covariance, beta, log_sizes, lift; predictive=true)
     elseif ndisp > 0
         log_dispersion = view(theta, covariance_end+1:length(theta))
         if beta_predictive
@@ -996,6 +1014,7 @@ end
 _masked_canonical_label(::Poisson) = "masked Poisson"
 _masked_canonical_label(::Binomial) = "masked Binomial"
 _masked_canonical_label(::NegativeBinomial) = "masked NB2"
+_masked_canonical_label(::NB1) = "masked NB1"
 
 function _masked_canonical_rank_data(family, Y, mask, N=nothing)
     label = _masked_canonical_label(family)
@@ -1288,8 +1307,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     observed = if mask === nothing
         nothing
     else
-        family isa Union{Poisson,Binomial,NegativeBinomial} && binomial_link === nothing ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, or NB2"))
+        family isa Union{Poisson,Binomial,NB1,NegativeBinomial} && binomial_link === nothing ||
+            throw(ArgumentError("an observation mask on this path requires Poisson, logit Binomial, NB1, or NB2"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))
