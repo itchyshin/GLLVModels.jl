@@ -51,7 +51,9 @@ was `2.91e-8`. Julia replayed the R training and held scores at all 32 R
 endpoints within `2.01e-10` log units. The working receipts and commands are
 under `~/local-scratch/lanes/g24b-exponential-julia/`. The literal tutorial
 using the group kernel formula reproduced the measured counts and winners.
-The source reader-surface check passed for 24 files.
+The local Documenter build exited zero. The reader-surface checks passed
+for 24 source files and 38 rendered pages. Both Exponential download links
+resolved in the rendered tutorial, and both CSVs matched their source bytes.
 
 ## 6. Tests of the Tests
 
