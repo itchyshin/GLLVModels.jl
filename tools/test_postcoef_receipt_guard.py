@@ -13,9 +13,13 @@ CID = "CORE070-POSTFIT-COEF-EMPTY-NATIVE"
 MARK = "DIAGNOSTIC, NON-BINDING"
 
 def g_contract_names_method(contract):
-    """The contract must state which R-side method it accepts; origin/main says a synthetic mock, a later clause may say a real fit."""
-    d = contract["fixture"]["empty_design"]["description"].lower()
-    return "real fitted r" in d or "synthetic mock" in d
+    """The contract must state which R-side method it accepts; origin/main says a synthetic mock, a later clause may say a real fit
+    ("real fitted R" or "fitted model(s)", as in "requires public fitted models on both sides")."""
+    return _names_method(contract["fixture"]["empty_design"]["description"])
+
+def _names_method(description):
+    d = description.lower()
+    return "real fitted r" in d or "fitted model" in d or "synthetic mock" in d
 
 def g_synthetic_is_labelled(rec):
     """A receipt whose R side is a synthetic object must say so up front, as diagnostic and non-binding."""
@@ -65,7 +69,7 @@ def run(root, repo):
         lines = out.stdout.splitlines()
         return lines[n - 1] if out.returncode == 0 and 0 < n <= len(lines) else ""
     checks = {
-        "G1 contract states its R-side method (real fit or synthetic mock)": g_contract_names_method(contract),
+        "G1 contract states its R-side method (real fit, fitted model, or synthetic mock)": g_contract_names_method(contract),
         "G2 synthetic R side is labelled diagnostic/non-binding": g_synthetic_is_labelled(rec),
         "G3 julia_surface line citation resolves at its commit": g_julia_citation_resolves(rec, line_at),
         "G4 0 = 0 comparison stays non-discriminating": g_comparison_cannot_bind(rec),
@@ -99,6 +103,9 @@ def run(root, repo):
                 for v in ("x src/postfit.jl:5 at commit abcdef1", "x src/postfit.jl:5 at the measured commit ABCDEF1234",
                           "x src/postfit.jl:5 at the measured commit abcdef1 and src/postfit.jl:9 at commit 0123456"))
             and not g_julia_citation_resolves(mut(lambda r: r.update(julia_surface="x src/postfit.jl:5")), lambda sha, n: "StatsAPI.coef(fit::GllvmFit)"),
+        "N9 fitted model wording accepted by G1; no method wording, or fitted values only, still refused":
+            all(_names_method(t) for t in ("requires public fitted models on both sides", "A real fitted R object", "a synthetic mock"))
+            and not any(_names_method(t) for t in ("compare coefficient lengths exactly", "compares fitted values only", "")),
     }
     return checks, neg
 
