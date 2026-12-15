@@ -310,7 +310,8 @@ function _fit_phylo_poisson_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), sigma2_phy = sigma2_hat,
             loglik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat))
+            iterations = Optim.iterations(res), theta_packed = collect(theta_hat),
+            stop_reason = _phylo_xlv_raw_reason(_fit_verdict(res)[1], _fit_verdict(res)[2]))
 end
 
 function _phylo_poisson_xlv_profile_indices(indices, nb::Integer)

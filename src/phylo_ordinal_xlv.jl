@@ -363,7 +363,8 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
             loglik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat))
+            iterations = Optim.iterations(res), theta_packed = collect(theta_hat),
+            stop_reason = _phylo_xlv_raw_reason(_fit_verdict(res)[1], _fit_verdict(res)[2]))
 end
 
 function _phylo_ordinal_xlv_profile_indices(indices, nb::Integer)
