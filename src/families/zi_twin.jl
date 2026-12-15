@@ -115,7 +115,7 @@ end
 
 Julia twin of gllvmTMB's `zi_binomial()`: the zero-inflation mixture over a
 `Binomial(N_ti, p)` count, `p = logistic(beta_t + Lambda_t' z)`, with trials
-`N_ti` per observation (pass `trials`, a p×n integer matrix or one integer, to
+`N_ti` per observation (pass `trials`, a p×n matrix of whole numbers or one whole number, to
 the fitter). As in R, every trait needs at least one observation with
 `N_ti >= 2`: with single-trial (0/1) data `P(y=1) = (1-zi) p` does not separate
 `zi` from `p`, and the fit is refused with `Binomial()` named as the
@@ -331,20 +331,29 @@ function _zi_admit(family::_ZiTwinFamily, Y::AbstractMatrix, trials)
         return nothing
     end
     trials === nothing && throw(ArgumentError(
-        "zi_binomial: supply `trials` (a p×n integer matrix, or one integer)."))
-    # Anything that is neither one integer nor a matrix (a length-p vector, a float
-    # scalar, a string) used to reach `Matrix{Int}(...)` or `round` and fail there with a
-    # MethodError; a NaN or `missing` entry failed with an InexactError / MethodError.
-    (trials isa Integer || trials isa AbstractMatrix) || throw(ArgumentError(
-        "zi_binomial: trials must be a p×n integer matrix or one integer; got " *
+        "zi_binomial: supply `trials` (a p×n matrix of whole numbers, or one whole number)."))
+    # Anything that is neither one whole-valued number nor a matrix (a length-p vector, a
+    # string) used to reach `Matrix{Int}(...)` or `round` and fail there with a MethodError;
+    # a NaN or `missing` entry failed with an InexactError / MethodError. Whole-valued
+    # reals (4.0) are accepted and behave as the integer; a fractional, NaN or Inf value
+    # is refused with a named ArgumentError.
+    (trials isa Real || trials isa AbstractMatrix) || throw(ArgumentError(
+        "zi_binomial: trials must be a p×n matrix of whole numbers or one whole number; got " *
         "$(trials isa AbstractArray ? "an array of size $(size(trials))" : "a $(typeof(trials))")."))
     if trials isa AbstractMatrix
         size(trials) == (p, n) || throw(DimensionMismatch(
             "zi_binomial: trials is $(size(trials)); Y is $((p, n))"))
-        all(x -> x isa Real && isfinite(x) && x == round(x), trials) || throw(ArgumentError(
-            "zi_binomial: trials must be integers (finite, no missing values)"))
+        for I in CartesianIndices(trials)
+            x = trials[I]
+            (x isa Real && isfinite(x) && x == round(x)) || throw(ArgumentError(
+                "zi_binomial: trials must be whole numbers (finite, no missing values); " *
+                "cell ($(I[1]), $(I[2])) is $(repr(x))."))
+        end
+    else
+        (isfinite(trials) && trials == round(trials)) || throw(ArgumentError(
+            "zi_binomial: trials must be a whole number; got $(repr(trials))."))
     end
-    N = trials isa Integer ? fill(Int(trials), p, n) : Matrix{Int}(round.(Int, trials))
+    N = trials isa Real ? fill(Int(trials), p, n) : Matrix{Int}(round.(Int, trials))
     all(N .>= 0) && all(Y .<= N) || throw(ArgumentError(
         "zi_binomial: successes must satisfy 0 <= y <= trials."))
     bad = [t for t in 1:p if !any(>=(2), view(N, t, :))]
@@ -428,7 +437,7 @@ Fit gllvmTMB's zero-inflated GLLVM (`family = zi_poisson()`, `zi_nbinom2()` or
 `zi_binomial()`) by L-BFGS over `[β; logit_zi; pack(Λ); log phi]` (`log phi`
 for `zi_nbinom2()` only), maximising the Laplace marginal of
 [`zi_marginal_loglik_laplace`](@ref). `Y` is p×n (traits × sites) counts;
-`trials` (p×n, or one integer) is required for `zi_binomial()` and refused
+`trials` (p×n, or one number; whole-valued reals such as `4.0` are accepted) is required for `zi_binomial()` and refused
 otherwise. A `link` other than the family's only link is refused.
 
 The model is R's: a per-trait, intercept-only structural-zero probability (no

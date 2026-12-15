@@ -289,18 +289,18 @@ end
     Nnan = Float64.(N); Nnan[1, 1] = NaN
     Nmiss = Matrix{Union{Missing, Int}}(N); Nmiss[2, 2] = missing
     @testset "refused: $label" for (label, tr) in (
-            ("length-p vector", fill(4, p)), ("float scalar", 4.0), ("string", "4"),
+            ("length-p vector", fill(4, p)), ("string", "4"),
             ("NaN entry", Nnan), ("Inf entry", replace(Nnan, NaN => Inf)),
             ("missing entry", Nmiss), ("non-integer entry", N .+ 0.5))
         m = msg(tr)
         @test occursin("zi_binomial: trials must be", m)
     end
     @test_throws DimensionMismatch fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = N[:, 1:(n - 1)])
-    # Accepted forms: one integer, an Int matrix, an integer-valued float matrix, and a
-    # Union{Missing, Int} matrix that holds no missing value. All four are the same fit.
+    # Accepted forms: one integer, a whole-valued float scalar (15 Dec decision), an Int matrix, an integer-valued float matrix, and a
+    # Union{Missing, Int} matrix that holds no missing value. All five are the same fit.
     ref = fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = N, iterations = 30)
     @test ref.trials == N
-    for tr in (4, Float64.(N), Matrix{Union{Missing, Int}}(N))
+    for tr in (4, 4.0, Float64.(N), Matrix{Union{Missing, Int}}(N))
         f = fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = tr, iterations = 30)
         @test f.trials == N
         @test f.loglik == ref.loglik
