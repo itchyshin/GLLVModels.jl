@@ -1641,7 +1641,7 @@ function _zi_min_site_eigen(fam, Y, Λc, βz, βc, offset, maxiter, tol)
                                      offsetc = oc, maxiter = maxiter, tol = tol)
         ok || return -Inf
         ηc = _clamp_eta.(βc .+ (oc === nothing ? 0.0 : oc) .+ Λc * ẑ)
-        W = [_tp_observed_Wc_z(fam, y[t], βz[t], ηc[t], NaN) for t in 1:p]
+        W = [_tp_observed_Wc_z(fam, y[t], _clamp_eta(βz[t]), ηc[t], NaN) for t in 1:p]
         m = min(m, eigmin(Symmetric(Λc' * (W .* Λc) + I)))
     end
     return m
