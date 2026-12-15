@@ -127,7 +127,9 @@ Result of [`fit_quadratic_gllvm`](@ref): a quadratic-response GLLVM fit. Fields:
 `family` (the Distributions marker), per-species intercepts `β` (length p), linear
 loadings `Λ` (p×K), quadratic coefficients `D` (p×K), `dispersion` (`r`/`φ`/`α`, or
 `NaN` when the family has none), `link`, the maximised Laplace `loglik`,
-`converged`, and `iterations`.
+`converged`, `iterations`, and `N` (the Binomial trial counts the fit was trained on,
+p×n `Matrix{Int}`; `nothing` for a one-trial or non-Binomial fit). [`getLV`](@ref) and
+[`predict`](@ref) default to the stored `N`.
 """
 struct QuadraticFit
     family::Distribution
@@ -139,7 +141,12 @@ struct QuadraticFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    N::Union{Nothing, Matrix{Int}}   # training Binomial trial counts (p×n); `nothing` = one trial
 end
+
+# Pre-`N` compat tier (9 positional args): no stored trial counts.
+QuadraticFit(family, β, Λ, D, dispersion, link, loglik, converged, iterations) =
+    QuadraticFit(family, β, Λ, D, dispersion, link, loglik, converged, iterations, nothing)
 
 # ---------------------------------------------------------------------------
 # Post-fit ordination: getLV / predict (parallel to the linear families in
@@ -158,38 +165,53 @@ function _nparams(fit::QuadraticFit)
     return p + (p * K - div(K * (K - 1), 2)) + p * K + (isnan(fit.dispersion) ? 0 : 1)
 end
 
+# Trial counts for the post-fit methods: explicit `N` wins, else the stored `N`,
+# else one trial. A stored `N` of another shape than `Y` is an error, not a guess.
+function _quadratic_post_N(fit::QuadraticFit, Y::AbstractMatrix, N)
+    N === nothing || return N
+    fit.N === nothing && return fill(1, size(Y))
+    size(fit.N) == size(Y) || throw(ArgumentError(
+        "N: the fit stored trial counts of size $(size(fit.N)) but Y has size $(size(Y)); pass N = ... with the trial counts for Y"))
+    return fit.N
+end
+
 """
-    getLV(fit::QuadraticFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::QuadraticFit, Y; rotate=true, N=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a quadratic-response fit: the per-site mode
 `ẑₛ` from the quadratic Fisher-scoring solve (`_quadratic_mode`) at the fitted
 `(Λ, D, β)` and dispersion. `Y` is the `p×n` response matrix; `rotate=true`
-applies the canonical [`rotation`](@ref).
+applies the canonical [`rotation`](@ref). `N` is the `p×n` Binomial trial-count
+matrix; when omitted it defaults to the `N` stored in the fit (one trial if the fit
+had none). If `Y` has a different shape from the stored `N`, pass `N` explicitly.
 """
-function getLV(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+function getLV(fit::QuadraticFit, Y::AbstractMatrix{<:Real};
+               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
     p, n = size(Y)
     K = size(fit.Λ, 2)
     fam = _cov_family(fit.family, fit.dispersion)
-    ones_p = ones(Int, p)
+    Nm = _quadratic_post_N(fit, Y, N)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        Z[:, s] = _quadratic_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.D, fit.β, fit.link)
+        Z[:, s] = _quadratic_mode(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, fit.D, fit.β, fit.link)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::QuadraticFit, Y; type=:response) -> p×n matrix
+    predict(fit::QuadraticFit, Y; type=:response, N=nothing) -> p×n matrix
 
 In-sample fitted values at the quadratic conditional mode `ẑ` (see [`getLV`](@ref)):
 `type=:link` returns the linear predictor `η = β + Λ ẑ + D ẑ²`; `type=:response`
-applies the inverse link to the (clamped) `η`.
+applies the inverse link to the (clamped) `η`. `N` is as in [`getLV`](@ref): it
+defaults to the trial counts stored in the fit.
 """
-function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
+function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+                 N::Union{Nothing, AbstractMatrix} = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    Z = getLV(fit, Y; rotate = false)                 # n×K
+    Z = getLV(fit, Y; rotate = false, N = N)                 # n×K
     η = fit.β .+ fit.Λ * Z' .+ fit.D * ((Z') .^ 2)    # p×n
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
@@ -275,5 +297,7 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
-    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res)...)
+    # Binomial trial counts are kept so `getLV` / `predict` can default to them.
+    Nstore = (N !== nothing && family isa Binomial) ? Matrix{Int}(N) : nothing
+    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res)..., Nstore)
 end
