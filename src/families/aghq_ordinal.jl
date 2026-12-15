@@ -185,6 +185,8 @@ fit), and this fitter adds a second rule: a run that moved but stopped on `:adap
 warning giving both log-likelihoods. The other AGHQ fitters keep a moved point in that case; the
 asymmetry rests on one fixture and the siblings are unexamined. `_adapt_hook` is an internal test
 seam (default `identity`), not public API.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer,aghq=:auto,aghq_control=(;),_adapt_hook=identity,kwargs...)
     request=_aghq_request(aghq);request===:off && throw(ArgumentError("fit_ordinal_gllvm_pertrait_aghq needs aghq != false; call fit_ordinal_gllvm_pertrait"))
