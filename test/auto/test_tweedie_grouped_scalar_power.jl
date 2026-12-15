@@ -2,9 +2,9 @@ using GLLVModels, Test, Random
 import Distributions
 
 # `tweedie_grouped_marginal_loglik_laplace` with a scalar `power` did not check its range,
-# while the vector-`power` method does. `power = 1` or `2` returned NaN, `power = NaN`
-# returned -Inf, and a power outside [1, 2] was a raw DomainError. The scalar method now
-# gives the ArgumentError of the vector method.
+# while the vector-`power` method does. `power = 1` returned NaN, a NaN or infinite `power`
+# returned -Inf, `power = 2` was a raw InexactError and a power outside [1, 2] a raw
+# DomainError. The scalar method now gives the ArgumentError of the vector method.
 @testset "tweedie_grouped_marginal_loglik_laplace: scalar power range" begin
     rng = MersenneTwister(20261215)
     p, n = 4, 30

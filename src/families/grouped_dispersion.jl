@@ -2892,8 +2892,9 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
-    # The same range check as the vector-`power` method below. Without it `power = 1` or `2`
-    # returned NaN, `power = NaN` returned -Inf and a power above 2 was a raw DomainError.
+    # The same range check as the vector-`power` method below. Without it `power = 1`
+    # returned NaN, `power = NaN` returned -Inf, `power = 2` was a raw InexactError and a
+    # power above 2 a raw DomainError.
     isfinite(power) && 1.0 < power < 2.0 ||
         throw(ArgumentError("the Tweedie power must be finite and strictly between 1 and 2; got $power"))
     N = ones(Int, size(Y))
