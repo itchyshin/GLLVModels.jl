@@ -70,9 +70,8 @@ using Test, GLLVModels, Random, Distributions, Logging
                 @test isequal(vcov(fit, Ym; kw...), vcov(fit, Y0; mask = msk, kw...))
                 # `missing` cells together with the matching mask: the same intervals
                 @test isequal(confint(fit, Ym; mask = msk, kw...).se, ref.se)
-                # a mask that calls a `missing` cell observed is refused, as in the fitters
-                bad = copy(msk); bad[cells[1]...] = true
-                @test_throws ArgumentError confint(fit, Ym; mask = bad, kw...)
+                # a mask cannot bring a `missing` cell back: the two are intersected
+                @test isequal(confint(fit, Ym; mask = trues(p, n), kw...).se, ref.se)
             end
         end
 

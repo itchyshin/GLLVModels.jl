@@ -131,10 +131,11 @@ _ci_count_matrix(Y::AbstractMatrix, M, placeholder::Integer = 1) =
 # `MissingException` or `MethodError` from an `Int.(Y)` / `Float64.(Y)` (the grouped and
 # truncated fits), or with the offset-mismatch message of `_check_ci_objective` (NB2,
 # Exponential, generalised Poisson), although the same call with the cells marked by `mask`
-# returned the intervals. The pair is resolved here once, before any adapter runs, as the
-# fitters resolve it: the observation mask comes from the `missing` cells (a `mask` that marks
-# a `missing` cell observed is refused, as in the fitters), and those cells hold a placeholder
-# inside the family's support that the masked objective never reads. A `Y` without `missing`
+# returned the intervals. The pair is resolved here once, before any adapter runs: the
+# `missing` cells are unobserved, as in the fitters, whatever a `mask` given with them says
+# (the two are intersected, so `mask = trues(p, n)` cannot bring a `missing` cell back), and
+# those cells hold a placeholder inside the family's support that the masked objective never
+# reads. A `Y` without `missing`
 # is returned as it came, so every other call is unchanged. `PoissonFit` resolves `missing`
 # in its own adapter and is not listed; the fit types without a mask route are not listed either.
 const _MissingAsMaskCIFit = Union{BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit, ExponentialFit,
@@ -153,9 +154,12 @@ _ci_missing_placeholder(fit) = 0
 function _ci_missing_as_mask(fit, Y::AbstractMatrix, mask)
     fit isa _MissingAsMaskCIFit || return Y, mask
     (Missing <: eltype(Y) && any(ismissing, Y)) || return Y, mask
-    mask === nothing || size(mask) == size(Y) || throw(ArgumentError(
-        "confint mask must have size $(size(Y)); got $(size(mask))"))
-    M = Matrix{Bool}(_resolve_obs_mask_cells(mask, Y))
+    M = Matrix{Bool}(observed_mask(Y))
+    if mask !== nothing
+        size(mask) == size(Y) || throw(ArgumentError(
+            "confint mask must have size $(size(Y)); got $(size(mask))"))
+        M .&= Matrix{Bool}(mask)
+    end
     any(M) || throw(ArgumentError("confint: Y has no observed cell (every cell is `missing` or masked out)"))
     return _sanitize_unobserved(Y, M, _ci_missing_placeholder(fit)), M
 end
