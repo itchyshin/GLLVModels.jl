@@ -149,8 +149,10 @@ end
 #
 # That would still leave one silent failure, a fit made with an offset and a `confint`
 # call that omits it (or passes another). `_check_ci_objective` closes it: the rebuilt
-# objective must reproduce `fit.loglik` at the fitted values, which it does only for the
-# objective the fit was made with. Otherwise it refuses.
+# objective must reproduce `fit.loglik` at the fitted values (relative 1e-6, both directions),
+# which it does only for the objective the fit was made with. Otherwise it refuses. It runs
+# for every `_CIFit` type (Laplace route; AGHQ fits are skipped): on each type the rebuilt
+# objective at the fitted values equals the stored log-likelihood on the fit's own data.
 #
 # "The objective the fit was made with" is not always the one the adapter builds by default,
 # and the check compares like with like. A variational fit (`fit_<family>_gllvm_va`) stores
@@ -220,7 +222,7 @@ end
 # optimiser and mode-search noise this tolerance allows for. AGHQ fits are not compared
 # here: their log-likelihood is another integral, and the AGHQ route already checks its
 # stored input digest.
-const _CI_OBJECTIVE_RTOL = 1e-5
+const _CI_OBJECTIVE_RTOL = 1e-6
 
 # Fit types with a variational fitter (`fit_<family>_gllvm_va`): the ELBO it maximises is
 # what `fit.loglik` holds, and the fitter takes no offset.
@@ -268,7 +270,6 @@ _ci_nondefault_link(fit) = (fit isa BetaFit && !(fit.link isa LogitLink)) ||
 # `:va` (the variational one).
 function _check_ci_objective(fit, ad::_FamilyCI, offset, objective::Symbol, alt)
     objective === :va && return nothing
-    fit isa _OffsetCIFit || return nothing
     hasproperty(fit, :loglik) || return nothing
     ll = fit.loglik
     isfinite(ll) || return nothing
@@ -288,12 +289,16 @@ function _check_ci_objective(fit, ad::_FamilyCI, offset, objective::Symbol, alt)
             "is not affected."))
     end
     given = offset === nothing ? "no offset" : "the offset you passed"
+    trials = fit isa _TrialsCIFit ?
+        "the trial counts `N` must be the matrix given to the fitter (a beta-binomial fit does not " *
+        "store them), confint(fit, Y; N = N); " : ""
     throw(ArgumentError(
-        "confint: the objective rebuilt from Y with $given gives log-likelihood $rr at the fitted " *
-        "values, but the fit reports $lr, so intervals computed on it would belong to a different " *
-        "model. Possible causes: the fit was made with an `offset` that was not passed " *
-        "(confint(fit, Y; offset = O)), or with a different one; `N`, `X` or `mask` differ from " *
-        "those used in the fit; the fit used another objective than the Laplace marginal rebuilt " *
+        "confint: the objective rebuilt from the supplied data with $given gives log-likelihood $rr at the fitted " *
+        "values, but the fit reports $lr (relative tolerance $(_CI_OBJECTIVE_RTOL)), so intervals computed on it would belong to a " *
+        "different model and none are returned. Check that you passed the data the fit was made with: " *
+        "`Y`, the design `X`, the trial counts `N`, the `offset` (confint(fit, Y; offset = O)), and the " *
+        "`mask` (a fit made with a mask must be given the same mask). " * trials *
+        "Other possible causes: the fit used another objective than the Laplace marginal rebuilt " *
         "here (a variational fit, or a fit object built by hand with a `hessian` field that is " *
         "not the curvature it was optimised with); the fit has a non-default `link` on a Beta or Gamma family (a known issue); or " *
         "`newton_maxiter` / `newton_tol` differ from the fit's."))
@@ -3640,7 +3645,8 @@ masked cells are ignored by the likelihood and by bootstrap refits. A mask is re
 with an `ArgumentError` for the fit types whose adapter has no mask route (`TweedieFit`,
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`, `OrdinalFit`,
 `OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`), rather than ignored; an all-`true` mask
-is the unmasked call.
+is the unmasked call, which is itself refused when the fit was made with a mask (see the
+objective check below).
 `StudentTFit` admits Wald only when `ν` was pinned at fit time
 (`estimated_nu == false`); free / estimated ν remains a contract §6 holdout.
 
@@ -3654,8 +3660,13 @@ profile refits and the bootstrap draws and refits all use it. Fit objects do not
 the offset (Laplace fits have no field for it), so `confint` checks that the objective it
 rebuilds reproduces `fit.loglik` at the fitted values and throws an `ArgumentError`
 otherwise: a fit made with an offset and a call without it (or with a different one) is
-refused instead of returning the intervals of an offset-free model. On these fit types
-the same check also refuses a wrong `N` or a dropped `mask`. The check compares like with
+refused instead of returning the intervals of an offset-free model. The check runs for
+every fit type and every method (Wald, profile, bootstrap, and `vcov` / `stderror`), with a
+two-sided relative tolerance of `1e-6` on the log-likelihood, so a `Y`, a design `X`, trial
+counts `N` or an `offset` of the right size that is not the fit's is refused, and so is a
+dropped `mask`: a fit made with a mask must be given the same mask (an unmasked call on a
+masked fit rebuilds an objective that includes the masked cells). AGHQ fits are not
+compared (their log-likelihood is another integral). The check compares like with
 like: a variational fit (`fit_*_gllvm_va`, whose `loglik` is the ELBO) is compared with
 the variational objective, and every other fit is rebuilt with the Laplace curvature it
 recorded (`fit.hessian`), so a `hessian = :fisher` fit is differenced on the Fisher objective
