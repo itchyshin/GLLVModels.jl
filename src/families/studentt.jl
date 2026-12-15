@@ -629,15 +629,17 @@ end
 # density gives ∂(−log f)/∂ log σ = 1 − (ν + 1) z² / (ν + z²): exactly one when the
 # residual is zero, so a scale that is collapsing onto reproduced responses scores
 # about `ncell` (its number of cells), while the scores of a real optimum sum to zero.
-# Half a unit per cell separates the two with a wide margin on both sides. A neighbour
-# the objective cannot evaluate counts as collapsed too: σ has reached the edge of
-# what the kernel can represent.
+# Half a unit per cell separates the two with a wide margin on both sides. A σ whose
+# neighbours the objective cannot evaluate is left alone: there is no score to read,
+# and that situation is not specific to a collapsing scale (it also occurs at ordinary
+# σ under `hessian = :fisher`, where the surrogate can be non-finite next to the
+# returned estimate).
 function _studentt_scale_collapsed(negll, θ̂::AbstractVector, iσ, ncell::Integer; h::Real = 1e-4)
     for i in iσ
         θp = copy(θ̂); θp[i] += h
         θm = copy(θ̂); θm[i] -= h
         fp = negll(θp); fm = negll(θm)
-        (_nll_failed(fp) || _nll_failed(fm)) && return true
+        (_nll_failed(fp) || _nll_failed(fm)) && continue
         (fp - fm) / (2h) > 0.5 * ncell && return true
     end
     return false
