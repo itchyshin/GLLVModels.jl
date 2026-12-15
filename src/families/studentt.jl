@@ -488,6 +488,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_studentt_gllvm", mask)
+    link isa IdentityLink || throw(ArgumentError(
+        "fit_studentt_gllvm: link must be IdentityLink() (the Student-t location is unconstrained and the start values are on the identity scale); got link = $(link)"))
     p, n = size(Y)
     if nu !== nothing
         if nu isa Real
@@ -619,8 +621,30 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         @warn "fit_studentt_gllvm: the scale σ ran towards zero ($(disp_group === :shared ? "σ = $(σ̂)" : "smallest σ = $(minimum(σ̂))")) and the log-likelihood was still rising when the optimiser stopped. The responses leave no residual for σ to describe (one site, or a trait whose responses are constant), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
         conv = false
     end
+    # Fisher-surrogate honesty. `hessian = :fisher` is a surrogate objective that can be
+    # non-finite right next to the returned estimate: the objective then has no usable
+    # neighbourhood in log σ, the stop is not a stationary point, and `loglik` is not
+    # comparable with the `:observed` one (seed 714, per-trait σ: σ₁ = 0.015 against 0.512).
+    # Evaluate the objective one small step either side in each log σ; if a neighbour
+    # cannot be evaluated, say so once and report the fit as not converged. The numbers
+    # are returned as they are.
+    if conv && hessian === :fisher &&
+            _studentt_sigma_neighbours_failed(negll, θ̂, (p + rr + 1):(p + rr + ndisp))
+        @warn "fit_studentt_gllvm: with hessian = :fisher the objective cannot be evaluated next to the estimate in log σ, so the stop is not a verified optimum and the loglik is not comparable with hessian = :observed. The fit is reported as not converged; use hessian = :observed." maxlog=1
+        conv = false
+    end
     return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
                        disp_group, estimated, boundary)
+end
+
+# True when the objective is not finite one small step either side of the estimate in
+# any log σ (steps of 1e-4 and 1e-2, every other parameter held at the estimate).
+function _studentt_sigma_neighbours_failed(negll, θ̂::AbstractVector, iσ)
+    for i in iσ, h in (1e-4, 1e-2), sgn in (1, -1)
+        θn = copy(θ̂); θn[i] += sgn * h
+        _nll_failed(negll(θn)) && return true
+    end
+    return false
 end
 
 # Is the fit sitting on the σ → 0 ray rather than at a stationary point? Central
