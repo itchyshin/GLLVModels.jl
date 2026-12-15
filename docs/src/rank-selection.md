@@ -228,7 +228,7 @@ zip_data = first(readdlm(zip_file, ',', Int; header=true))
 zip_groups = zip_data[:, 1]
 Y_zip = permutedims(zip_data[:, 2:end])
 units = sort(unique(zip_groups))
-K_zip = 0.48 .^ abs.(units .- units')
+K_zip = round.(0.48 .^ abs.(units .- units'); sigdigits=15)
 zip_sources = [SourceCovariance(K_zip + 1e-8I; groups=zip_groups, name=:phy, mode=:indep),
                SourceCovariance(Matrix{Float64}(I, size(K_zip)...);
                                 groups=zip_groups, name=:tip, mode=:indep)]
@@ -257,25 +257,36 @@ joint log probability of the held groups. Inspect the fold messages
 and compare close scores before interpreting the selected model. Any
 required fold failure leaves the grid without a winner.
 
-For incomplete ZIP responses, pass a Boolean `mask` with the same
-shape as `Y_zip`, or use `missing` for unmeasured counts. For example,
-the following comparison omits four measurements from the first trait.
+### Missing zero-inflated Poisson counts
+
+Omit two measured counts in each fold of the same simulated dataset.
+Pass a Boolean `mask` with the shape of `Y_zip` or use `missing` for
+unmeasured counts. Keep each group's measurements in the same fold.
 
 ```julia
 zip_mask = trues(size(Y_zip))
-zip_mask[1, 1:36:size(Y_zip, 2)] .= false
-masked_zip_grid = select_lv(Y_zip, zip_sources; ranks=(phy=0:1, tip=0:1),
-    criterion=:bic_sites, family=GLLVModels.zi_poisson(), site_groups=zip_groups,
-    mask=zip_mask)
+zip_mask[1, 36 .* (0:3) .+ 1] .= false
+zip_mask[3, 36 .* (0:3) .+ 2] .= false
+zip_options = (; ranks=(phy=0:1, tip=0:1), family=GLLVModels.zi_poisson(),
+               site_groups=zip_groups, mask=zip_mask)
+masked_zip_grid = select_lv(Y_zip, zip_sources; zip_options..., criterion=:bic)
+[(; row.ranks, row.nobs, row.bic, row.status, row.message)
+ for row in masked_zip_grid.attempts]
+
+masked_zip_cv = select_lv(Y_zip, zip_sources; zip_options...,
+                         criterion=:blocked_cv, folds=zip_folds)
+[(ranks=row.ranks, fold=fold.fold, n_train=fold.n_train, n_held=fold.n_held,
+  log_score=fold.log_score, message=fold.message)
+ for row in masked_zip_cv.attempts for fold in row.folds]
+masked_zip_cv.best === nothing ? nothing : masked_zip_cv.best.ranks
 ```
 
-Use the same `mask` with `zip_cv`'s options to compare held-group
-predictions on measured cells. The training split needs at least two
-groups with measurements and both a measured zero and a positive count
-for every trait. The held split needs at least one measured count.
-Measured zeros contribute to the mixture. Cell BIC uses the number of
-measured counts, and site BIC uses the number of groups with
-measurements. Fold rows report measured counts and group totals.
+In the checked Linux run, BIC compared all four rank pairs on 424
+measured cells. The blocked grid scored all 16 folds. Both criteria
+selected `(phy = 0, tip = 0)`. Every fold used 318 measured training
+cells and 106 measured held cells. Check the fold table if training
+support is insufficient or a fit fails. A failed required fold
+withholds the winner.
 
 ## Compare ranks for zero-inflated NB2 counts
 
