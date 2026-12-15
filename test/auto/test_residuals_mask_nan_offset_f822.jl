@@ -37,9 +37,9 @@ using GLLVModels, Test, Random, Distributions
         Pz = G.residuals(fitz, Y; mask = M, type = :pearson)
         @test all(isnan, P[.!M])
         @test P[M] ≈ Pz[M] atol = 1e-8
-        # a finite offset at the unobserved cells: nothing is skipped, as before
+        # a finite offset at the unobserved cells: those cells are NaN too (1215), observed cells match
         Rz = G.residuals(fitz, Y; mask = M, rng = MersenneTwister(1))
-        @test all(isfinite, Rz)
+        @test all(isnan, Rz[.!M]) && all(isfinite, Rz[M])
     end
 
     @testset "Binomial" begin
@@ -59,7 +59,7 @@ using GLLVModels, Test, Random, Distributions
         @test all(isnan, P[.!M])
         @test P[M] ≈ Pz[M] atol = 1e-8
         Rz = G.residuals(fitz, Y; N = N, mask = M, rng = MersenneTwister(1))
-        @test all(isfinite, Rz)
+        @test all(isnan, Rz[.!M]) && all(isfinite, Rz[M])
     end
 
     @testset "no mask: unchanged" begin
