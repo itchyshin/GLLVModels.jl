@@ -628,7 +628,16 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         end
     end
     opts = Optim.Options(g_tol = g_tol, iterations = Int(iterations), show_trace = false)
-    res = Optim.optimize(nll, params0, Optim.LBFGS(), opts; autodiff = :forward)
+    # The optimiser sees a large finite value, not `Inf`, where `nll` cannot be
+    # evaluated (a unique variance that has underflowed to zero, or a covariance that
+    # does not factor). Optim's default Hager-Zhang line search asserts that every
+    # trial value is finite, so an `Inf` here ended the fit in a raw `AssertionError`
+    # (`isfinite(phi_d) && isfinite(gphi)`) whenever a step reached that region, which
+    # a trait with only one to three observed cells does. With the finite barrier the
+    # line search backs off instead. `_fit_verdict` knows this sentinel, and the
+    # reported log-likelihood below still comes from `nll` itself.
+    nll_barrier(params) = (v = nll(params); isfinite(v) ? v : oftype(v, _NLL_SENTINEL))
+    res = Optim.optimize(nll_barrier, params0, Optim.LBFGS(), opts; autodiff = :forward)
     params_hat = Optim.minimizer(res)
     θ_Λ_hat = params_hat[1:rrlen]
     logφ²_hat = params_hat[(rrlen + 1):(rrlen + p)]
