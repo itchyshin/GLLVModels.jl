@@ -713,12 +713,19 @@ groups. Each training set estimates a shape per response. The held
 score uses those shapes and the training covariance estimates.
 Inspect `attempts[i].folds` for measured counts and diagnostic messages.
 
-For complete Beta logit responses in the supported interval, pass
-`family=GLLVModels.Beta(12.0, 1.0)`, `criterion=:blocked_cv`, `folds`
-and `site_groups`. Give each group one fold and retain at least two
-groups for training. The training fit estimates one precision per
-trait. The joint held score uses those precisions at the training
-estimates. Inspect `attempts[i].folds` for scores and messages.
+For Beta logit responses, pass `family=GLLVModels.Beta(12.0, 1.0)`.
+Use `missing` or a Boolean `mask` for unmeasured cells. Measured values
+must lie in the supported interval `[1e-12, 1 - 1e-12]`. BIC counts
+measured cells and site BIC counts groups with measured responses.
+For `criterion=:blocked_cv`, supply `folds` and `site_groups`. Keep each
+group in one fold. Each training fold needs at least two observed groups
+and a measured response for every trait. Each held fold needs at least
+one measured response. Each training fit estimates one precision per
+trait. The held score is the joint Laplace log likelihood minus the
+training Laplace log likelihood at the training fit. Both use measured
+cells and signed observed curvature. The score can be positive. Inspect
+`attempts[i].folds` for measured counts, scores and messages. A failed
+required fold withholds the winner.
 
 For grouped-binomial counts, pass `N`, `folds`, and `site_groups` with
 `criterion=:blocked_cv`. Every cell must have at least two trials.

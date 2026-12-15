@@ -91,7 +91,9 @@ end
     @test_throws ArgumentError select_lv(Y, sources; options..., folds, N=ones(Int, size(Y)))
     masked = Matrix{Union{Missing, Float64}}(Y)
     masked[1, 1] = missing
-    @test_throws ArgumentError select_lv(masked, sources; options..., folds)
+    observed_only = select_lv(masked, sources; options..., folds)
+    @test !observed_only.complete && observed_only.best === nothing
+    @test [(r.n_train, r.n_held) for r in only(observed_only.attempts).folds] == [(12, 11), (11, 12)]
     for value in (0.0, 1.0, 0.5e-12, 1-0.5e-12)
         invalid = copy(Y)
         invalid[1, 1] = value
@@ -146,6 +148,18 @@ end
     @test point !== nothing
     @test minimum(point.weight) < -0.9 && isposdef(point.curvature)
     @test point.value ≈ -12.1048397550395 atol=1e-10
+
+    # Three measured rows from a two-trait matrix, with the second measured
+    # response belonging to the same trait as the first.
+    Y = [0.58 0.95 NaN; NaN NaN 0.35]
+    observed = GLLVModels._masked_canonical_rank_data(family, Y, isfinite.(Y))
+    @test observed.traits == [1, 1, 2]
+    masked = GLLVModels._masked_dispersed_rank_point(family, observed.y, observed.trials,
+        X, covariance, eta, log.([5.0, 9.0]), nothing, observed.traits)
+    @test masked !== nothing
+    @test masked.precisions ≈ [5.0, 5.0, 9.0]
+    @test minimum(masked.weight) < -0.9 && isposdef(masked.curvature)
+    @test masked.value ≈ point.value atol=1e-12
 
     boundary = [0.25 0.25 0.0; 0.25 nextfloat(0.25, -1) 0.0; 0.0 0.0 0.25]
     @test GLLVModels._dispersed_rank_mode_value(family, y, ones(3), X, boundary,

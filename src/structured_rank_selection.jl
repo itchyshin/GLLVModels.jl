@@ -419,11 +419,16 @@ on the measured cells. Positive held log densities are valid. A failed
 required fold withholds the winner. The shape diagnostic also applies
 to the full-data refit. If needed, the default optimizer retries with
 backtracking or a derivative-based line search from a training-only start.
-Beta logit `:blocked_cv` requires complete responses inside the
-existing endpoint bounds. Pass `site_groups` and assign all columns of
-each group to one fold. Every training set must retain two or more
-groups. The joint score uses the training trait precisions and the
-signed observed curvature at each conditional mode.
+Beta logit rank selection accepts a Boolean `mask` or `missing` entries in
+`Y`. Measured responses must be within the existing endpoint bounds.
+Information criteria count measured cells or observed groups. For
+`:blocked_cv`, pass `site_groups` and assign each group to one fold.
+Training folds need at least two observed groups and a measured response
+for every trait. Held folds need at least one measured response. The score
+subtracts the training Laplace log likelihood from the joint Laplace log
+likelihood on measured cells, using the training trait precisions and
+signed observed curvature. Positive held log densities are valid.
+A failed required fold withholds the winner.
 Grouped-binomial `:blocked_cv` uses the joint Laplace score with a supplied
 trial matrix `N` and `site_groups`. All cells must have at least two trials.
 Keep repeated measurements in one fold. Each training fit uses only its
@@ -708,7 +713,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol)
     end
     if masked
-        if poisson || nb1 || nb2 || gamma || mixed || (binomial && binomial_link === nothing)
+        if poisson || nb1 || nb2 || gamma || beta || mixed || (binomial && binomial_link === nothing)
             return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
@@ -716,7 +721,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection requires complete responses"))
         binomial_link === nothing ||
             throw(ArgumentError("structured probit or complementary log-log binomial rank selection requires complete responses"))
-        if (nb1 || beta || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
+        if (nb1 || betabinomial || grouped_poisson || truncated_nb2 || student) && criterion === :blocked_cv
             label = grouped_poisson ? poisson_label : _structured_dispersed_cv_label(family)
             throw(ArgumentError("$label blocked CV requires complete responses"))
         end
@@ -1192,7 +1197,7 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
         return predictive ? _nb2_cv_diagnostic(fit, p) : _nb2_rank_diagnostic(fit, p)
     elseif family isa NB1
         return _nb1_rank_diagnostic(fit, size(Y, 1))
-    elseif family isa Union{Gamma,_MixedRankResponse}
+    elseif family isa Union{Gamma,Beta,_MixedRankResponse}
         return _structured_dispersed_cv_diagnostic(family, fit, size(Y, 1))
     end
     return nothing
@@ -1221,7 +1226,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
 
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     D = design[observed.cells, :]
-    train, joint = if family isa Union{NB1,NegativeBinomial,Gamma,_MixedRankResponse}
+    train, joint = if family isa Union{NB1,NegativeBinomial,Gamma,Beta,_MixedRankResponse}
         _masked_dispersed_cv_likelihoods(family, observed, D, projected, sources, fit, training_rows, p)
     else
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
@@ -1234,7 +1239,7 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         error("$label training fit and joint predictive model have different likelihoods")
     isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
-    if family isa Union{Gamma,_MixedRankResponse}
+    if family isa Union{Gamma,Beta,_MixedRankResponse}
         isfinite(score) || error("$label held log density must be finite")
     else
         isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
@@ -1254,6 +1259,8 @@ function _masked_dispersed_cv_likelihoods(family, observed, design, projected, s
     end
     dispersion = if family isa Gamma
         fit.shapes
+    elseif family isa Beta
+        fit.precisions
     elseif family isa _MixedRankResponse
         [fit.gaussian_sd]
     else
@@ -1288,7 +1295,8 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
     fit_observed(data, trials, obs_mask, candidate, mean_design) =
         _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask, N=trials,
-            family, g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true)
+            family, g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true,
+            beta_predictive=family isa Beta)
     refit(candidate) = fit_observed(Y, N, mask, candidate, design)
     check_fit(fit, candidate) = _masked_canonical_rank_diagnostic(fit, family, Y, observed, candidate, design;
                                                                  predictive=criterion === :blocked_cv)
