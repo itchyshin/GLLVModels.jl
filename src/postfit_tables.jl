@@ -195,8 +195,9 @@ Predicted values at the MASKED (unobserved) cells only. Mirrors
 
 `mask` is a `p × n` `Bool` matrix (`true` = observed, `false` = masked —
 `GLLVModels.jl`'s existing mask convention, `src/families/laplace.jl:96-133`);
-`mask = nothing` (default) means every cell is observed, giving a zero-row
-result (R's complete-data behaviour). `type` is forwarded to `predict`
+`mask = nothing` (default) takes the unobserved cells from the `missing` entries
+of `Y`; a complete `Y` then gives a zero-row result (R's complete-data
+behaviour). `type` is forwarded to `predict`
 (`:link` or `:response`; `src/postfit.jl:174-242`). `fit` (and hence
 `predict`) must support the `mask` keyword for the masked call to succeed —
 currently the AGHQ Gaussian route and the dense-Laplace non-Gaussian
@@ -218,13 +219,16 @@ function predict_missing(fit, Y::AbstractMatrix;
                          mask::Union{Nothing, AbstractMatrix{Bool}} = nothing,
                          type::Symbol = :link)
     p, n = size(Y)
-    m = mask === nothing ? trues(p, n) : mask
-    size(m) == (p, n) ||
-        throw(ArgumentError("mask must be p×n = $(p)×$(n); got $(size(m))."))
+    mask === nothing || size(mask) == (p, n) ||
+        throw(ArgumentError("mask must be p×n = $(p)×$(n); got $(size(mask))."))
+    # The unobserved cells are those the mask marks `false` and, as in the fitters and in
+    # `predict`, the `missing` cells of `Y`. With no `mask` keyword the `missing` cells used to
+    # be ignored here, so a fit made from a `Y` with `missing` returned zero rows.
+    m = _resolve_obs_mask_cells(mask, Y)
 
-    est_full = predict(fit, Y; type = type, mask = mask)
+    est_full = predict(fit, Y; type = type, mask = m)
 
-    idx = findall(!, m)
+    idx = m === nothing ? CartesianIndex{2}[] : findall(!, m)
     row = [I[1] for I in idx]
     col = [I[2] for I in idx]
     est = [est_full[I] for I in idx]
