@@ -22652,3 +22652,11 @@ The automatic-rank shortcut reproduced the comparison and refit.
 The held-count change preserved the training fit and sizes. The
 focused tests passed 156 assertions.
 See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-prediction.md).
+
+## 2026-12-15 Masked Poisson structured ranks
+
+The masked Poisson selector passes 60 focused checks at 7920528ee.
+The paired fixture qualifies four information-criterion candidates,
+16 blocked scores and the exact fitting shortcut. The literal
+tutorial at 5d9a8db05 refits the (1,1) winner on 195 observed cells.
+[After-task record](after-task/2026-12-15-masked-poisson-rank.md).
