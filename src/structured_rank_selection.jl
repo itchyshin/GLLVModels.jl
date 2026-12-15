@@ -525,9 +525,12 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     ordinal = family isa Union{Ordinal,OrdinalLogit}
     binomial = family isa Binomial
     zero_inflated = family isa _ZIRankFamily
+    zib = family isa ZiBinomial
     !(ordinal || binomial || zero_inflated) && link !== nothing &&
-        throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated count rank selection"))
+        throw(ArgumentError("link is available for structured ordinal, binomial or zero-inflated rank selection"))
     zero_inflated && link !== nothing && _zi_check_link(family, link)
+    zib && criterion === :blocked_cv &&
+        throw(ArgumentError("structured zero-inflated binomial blocked CV is unavailable"))
     zero_inflated && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured $(_zip_rank_description(family)) blocked CV requires site_groups for the measurement columns"))
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
@@ -634,12 +637,17 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     if zero_inflated
         X === nothing && coefficient_names === nothing ||
             throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection uses count and structural-zero intercepts per trait"))
-        N === nothing && sigma_eps_fixed === nothing ||
+        if zib
+            sigma_eps_fixed === nothing ||
+                throw(ArgumentError("structured zero-inflated binomial responses use no Gaussian residual scale"))
+        elseif N !== nothing || sigma_eps_fixed !== nothing
             throw(ArgumentError("structured $(_zip_rank_description(family)) responses use no trial counts or Gaussian residual scale"))
-        _zip_rank_validate(Y; family)
-        fit_zip(data, candidate) = _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family)
+        end
+        trials = _zip_rank_validate(Y; family, trials=N)
+        fit_zip(data, candidate) = _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family, trials)
         refit_zip(candidate) = fit_zip(Y, candidate)
-        diagnostic = family isa ZiNbinom2 ? _zinb2_rank_diagnostic : _zip_rank_diagnostic
+        diagnostic = zib ? _zib_rank_diagnostic :
+            family isa ZiNbinom2 ? _zinb2_rank_diagnostic : _zip_rank_diagnostic
         if criterion === :blocked_cv
             function evaluate_zip(candidate, training)
                 length(unique(site_groups[training])) >= 2 ||

@@ -32,8 +32,27 @@ struct ZINB2RankSourcesFit <: StatsAPI.StatisticalModel
     sizes::Vector{Float64}
 end
 
-const _ZIRankSourcesFit = Union{ZIPRankSourcesFit,ZINB2RankSourcesFit}
-const _ZIRankFamily = Union{ZiPoisson,ZiNbinom2}
+struct ZIBRankSourcesFit <: StatsAPI.StatisticalModel
+    beta::Vector{Float64}
+    logit_zi::Vector{Float64}
+    zi::Vector{Float64}
+    trait_covariances::Vector{Matrix{Float64}}
+    parameters::Vector{Float64}
+    loglik::Float64
+    observations::Int
+    converged::Bool
+    gradient_norm::Float64
+    mode_gradient::Float64
+    minimum::Float64
+    optimizer_attempts::Int
+    optimizer_diagnostics::Vector{NamedTuple}
+    family::Symbol
+    trials::Matrix{Int}
+    block_logmasses::Vector{Float64}
+end
+
+const _ZIRankSourcesFit = Union{ZIPRankSourcesFit,ZINB2RankSourcesFit,ZIBRankSourcesFit}
+const _ZIRankFamily = _ZiTwinFamily
 
 coef(fit::_ZIRankSourcesFit) = fit.beta
 loglikelihood(fit::_ZIRankSourcesFit) = fit.loglik
@@ -43,8 +62,10 @@ dof(fit::_ZIRankSourcesFit) = length(fit.parameters)
 const _ZIP_RANK_FIT_FLOOR = 0.11
 _zip_rank_name(::ZiPoisson) = "ZIP"
 _zip_rank_name(::ZiNbinom2) = "ZINB2"
+_zip_rank_name(::ZiBinomial) = "ZIB"
 _zip_rank_description(::ZiPoisson) = "zero-inflated Poisson"
 _zip_rank_description(::ZiNbinom2) = "zero-inflated NB2"
+_zip_rank_description(::ZiBinomial) = "zero-inflated binomial"
 _zinb2_rank_size_ok(r) = isfinite(r) && 1e-6 < r < 1e4
 const _ZINB2_RANK_SIZE_MESSAGE = "ZINB2 requires a finite size strictly between 1e-6 and 10000 in every trait"
 
@@ -140,14 +161,48 @@ function _zinb2_rank_cell(y, eta, zero_logit, size, constants=_zinb2_rank_count_
              density_size=q * count_size)
 end
 
+function _zib_rank_cell(y, eta, zero_logit, trials, normalizer=_binomial_rank_logchoose(y, trials))
+    log_success = -_zip_rank_softplus(-eta)
+    log_failure = -_zip_rank_softplus(eta)
+    success, failure = exp(log_success), exp(log_failure)
+    failures = trials - y
+    u = y * failure - failures * success
+    w = trials * success * failure
+    w_eta = w * (failure - success)
+    log_count = -_zip_rank_softplus(zero_logit)
+    log_zero = -_zip_rank_softplus(-zero_logit)
+    if !iszero(y)
+        logmass = log_count + normalizer + y * log_success + failures * log_failure
+        return (; logmass, score=u, weight=w, weight_eta=w_eta,
+                 score_logit=0.0, weight_logit=0.0, density_logit=-exp(log_zero))
+    end
+
+    count_logmass = trials * log_failure
+    structural_logit = zero_logit - count_logmass
+    logq = -_zip_rank_softplus(structural_logit)
+    logr = -_zip_rank_softplus(-structural_logit)
+    q, mixing = exp(logq), exp(logq + logr)
+    posterior_difference = exp(logr) - q
+    deficit = -expm1(count_logmass) * exp(log_count)
+    logmass = deficit < 0.5 ? log1p(-deficit) :
+        max(log_zero, log_count + count_logmass) + log1p(exp(-abs(structural_logit)))
+    return (; logmass, score=q * u, weight=q * w - mixing * u^2,
+             weight_eta=q * w_eta + 3mixing * u * w - mixing * posterior_difference * u^3,
+             score_logit=-mixing * u, weight_logit=-mixing * (w - posterior_difference * u^2),
+             density_logit=-expm1(count_logmass) * exp(log_zero + log_count - logmass))
+end
+
+_zi_rank_normalizers(y, ::Nothing) = loggamma.(Float64.(y) .+ 1)
+_zi_rank_normalizers(y, trials) = _binomial_rank_logchoose.(y, trials)
+
 _zip_rank_failure(message; minimum=NaN, mode_gradient=Inf, raw_value=-Inf) =
     (; message, value=-Inf, minimum, mode_gradient, raw_value)
 
 function _zip_rank_loading_value(y, loading, intercept, zero_logits;
                                   eigmin_floor=ZI_LAPLACE_EIGMIN_FLOOR, reject_positive=true,
-                                  logfactorials=loggamma.(Float64.(y) .+ 1), mode_iterations=150,
-                                  sizes=nothing)
-    label = sizes === nothing ? "ZIP" : "ZINB2"
+                                  trials=nothing, logfactorials=_zi_rank_normalizers(y, trials),
+                                  mode_iterations=150, sizes=nothing)
+    label = trials !== nothing ? "ZIB" : sizes === nothing ? "ZIP" : "ZINB2"
     sizes === nothing || all(_zinb2_rank_size_ok, sizes) || return _zip_rank_failure(_ZINB2_RANK_SIZE_MESSAGE)
     constants = sizes === nothing ? nothing : _zinb2_rank_count_constants.(y, sizes)
     all(isfinite, intercept) && all(isfinite, loading) ||
@@ -157,8 +212,13 @@ function _zip_rank_loading_value(y, loading, intercept, zero_logits;
     function at_mode(z)
         eta = intercept + loading * z
         all(isfinite, eta) || return nothing
-        terms = sizes === nothing ? _zip_rank_cell.(y, eta, zero_logits, logfactorials) :
+        terms = if trials !== nothing
+            _zib_rank_cell.(y, eta, zero_logits, trials, logfactorials)
+        elseif sizes !== nothing
             _zinb2_rank_cell.(y, eta, zero_logits, sizes, constants)
+        else
+            _zip_rank_cell.(y, eta, zero_logits, logfactorials)
+        end
         joint = sum(t -> t.logmass, terms) - dot(z, z) / 2
         score = getproperty.(terms, :score)
         gradient = loading' * score - z
@@ -223,7 +283,9 @@ function _zip_rank_loading_value(y, loading, intercept, zero_logits;
 end
 
 function _zip_rank_point(theta, y, design, sources, p, logfactorials; lift, kernel_factors,
-                         family::_ZIRankFamily=ZiPoisson())
+                         family::_ZIRankFamily=ZiPoisson(), trials=nothing)
+    (family isa ZiBinomial) == (trials !== nothing) ||
+        throw(ArgumentError("structured ZIB points require per-cell trial counts"))
     logit_end = family isa ZiNbinom2 ? length(theta) - p : length(theta)
     covariance_end = logit_end - p
     coordinates = view(theta, p+1:covariance_end)
@@ -234,13 +296,13 @@ function _zip_rank_point(theta, y, design, sources, p, logfactorials; lift, kern
     n = length(y) ÷ p
     zero_logits = repeat(view(theta, covariance_end+1:logit_end); outer=n)
     sizes = family isa ZiNbinom2 ? repeat(exp.(view(theta, logit_end+1:length(theta))); outer=n) : nothing
-    return _zip_rank_loading_value(y, loading, intercept, zero_logits; logfactorials, sizes)
+    return _zip_rank_loading_value(y, loading, intercept, zero_logits; logfactorials, sizes, trials)
 end
 
 function _zip_rank_fg!(F, gradient, theta, y, design, projected, sources, p;
-                       lift, kernel_factors, logfactorials=loggamma.(Float64.(y) .+ 1),
+                       lift, kernel_factors, trials=nothing, logfactorials=_zi_rank_normalizers(y, trials),
                        last_failure=nothing, family::_ZIRankFamily=ZiPoisson())
-    result = _zip_rank_point(theta, y, design, sources, p, logfactorials; lift, kernel_factors, family)
+    result = _zip_rank_point(theta, y, design, sources, p, logfactorials; lift, kernel_factors, family, trials)
     if result.message !== nothing
         last_failure === nothing || (last_failure[] = result.message)
         gradient === nothing || fill!(gradient, NaN)
@@ -271,24 +333,120 @@ function _zip_rank_fg!(F, gradient, theta, y, design, projected, sources, p;
     return F === nothing ? nothing : -result.value
 end
 
-function _zip_rank_validate(Y; family::_ZIRankFamily=ZiPoisson())
-    _laplace_rank_trials(Poisson(), Y, nothing; require_positive_trait=false)
+function _zip_rank_validate(Y; family::_ZIRankFamily=ZiPoisson(), trials=nothing)
+    N = if family isa ZiBinomial
+        _zib_rank_trials(Y, trials)
+    else
+        _laplace_rank_trials(Poisson(), Y, trials; require_positive_trait=false)
+        nothing
+    end
     all(any(iszero.(Y); dims=2)) && all(any(Y .> 0; dims=2)) ||
         throw(ArgumentError("structured $(_zip_rank_description(family)) rank selection needs zero and positive counts in every trait"))
+    return N
+end
+
+function _zib_rank_trials(Y, trials)
+    if trials isa AbstractMatrix
+        size(trials) == size(Y) || throw(DimensionMismatch("ZIB trial counts N must have the same shape as Y"))
+    elseif !(trials isa Integer)
+        throw(ArgumentError("ZIB requires trial counts N as a positive integer or a matrix matching Y"))
+    end
+    counts = trials isa Integer ? (trials,) : trials
+    all(v -> v isa Real && !(v isa Bool) && isinteger(v) &&
+             0 < v <= min(maxintfloat(Float64), typemax(Int)), counts) ||
+        throw(ArgumentError("ZIB trial counts N must be positive integers exactly representable as Float64"))
+    # Admit each original trait row, before any column-major stacking.
+    return _zi_admit(ZiBinomial(), Y, trials)
+end
+
+function _zib_rank_independent_blocks(sources, p)
+    n = size(first(sources).projection, 1)
+    indices = reshape(1:p*n, p, n)
+    parent = collect(1:p*n)
+    function root(i)
+        while i != parent[i]
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        end
+        return i
+    end
+    join!(i, j) = (parent[root(i)] = root(j))
+    for source in sources
+        # Use Boolean support before projection so cancellations, underflow,
+        # and tiny nonzero entries cannot create false independence.
+        projection = map(v -> iszero(v) ? 0.0 : 1.0, source.projection)
+        kernel = map(v -> iszero(v) ? 0.0 : 1.0, source.covariance)
+        support = projection * kernel * projection'
+        for j in 1:n, i in 1:j
+            iszero(support[i, j]) && continue
+            for t in 1:p
+                join!(indices[t, i], indices[t, j])
+            end
+            if source.mode === :latent
+                for t in 2:p
+                    join!(indices[1, i], indices[t, i])
+                end
+            end
+        end
+    end
+    blocks = Dict{Int,Vector{Int}}()
+    for i in eachindex(parent)
+        push!(get!(Vector{Int}, blocks, root(i)), i)
+    end
+    return sort!(collect(values(blocks)); by=first)
+end
+
+function _zib_rank_block_logmasses(point, blocks)
+    point.message === nothing || return Float64[]
+    length(blocks) == 1 && return [point.value]
+    displacement = point.loading * point.mode
+    return map(blocks) do block
+        rows = view(point.loading, block, :)
+        # Collapse identical predictor rows in the determinant by summing
+        # their signed weights. Each observed cell keeps its own log mass.
+        representatives = Int[]
+        weights = Float64[]
+        row_ids = Dict{eltype(eachrow(rows)),Int}()
+        for (j, row) in enumerate(eachrow(rows))
+            pos = get!(row_ids, row, length(representatives) + 1)
+            if pos > length(representatives)
+                push!(representatives, j)
+                push!(weights, point.weight[block[j]])
+            else
+                weights[pos] += point.weight[block[j]]
+            end
+        end
+        loading = transpose(qr!(Matrix(transpose(rows[representatives, :]))).R)
+        precision = Symmetric(I + loading' * (weights .* loading))
+        determinant = logdet(cholesky(precision))
+        # At the joint mode, z_b = L_b' score_b for an independent block.
+        # Its squared prior norm equals score_b' L_b z at stationarity.
+        joint = sum(i -> point.terms[i].logmass - point.score[i] * displacement[i] / 2, block)
+        return joint - determinant / 2
+    end
+end
+
+function _zib_rank_block_diagnostic(logmasses)
+    all(isfinite, logmasses) || return "ZIB independent block Laplace log mass is not finite"
+    any(>(0), logmasses) && return "ZIB independent block Laplace log mass is positive"
     return nothing
 end
 
-function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family::_ZIRankFamily=ZiPoisson())
+function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family::_ZIRankFamily=ZiPoisson(),
+                               trials=nothing)
     p, n = size(Y)
     label = _zip_rank_name(family)
     zinb2 = family isa ZiNbinom2
+    zib = family isa ZiBinomial
     isempty(sources) && throw(ArgumentError("supply at least one fitted covariance source"))
     all(s -> (s.mode === :indep || s.mode === :latent && s.unique) &&
              size(s.projection, 1) == n, sources) ||
         throw(ArgumentError("$label rank fitting requires source projections over Y and trait diagonals"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    _zip_rank_validate(Y; family)
+    N = _zip_rank_validate(Y; family, trials)
+    flat_trials = zib ? vec(N) : nothing
+    blocks = zib ? _zib_rank_independent_blocks(sources, p) : nothing
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     rank(hcat(vec.(projected)...)) == length(sources) ||
         throw(ArgumentError("projected covariance sources must be linearly independent"))
@@ -296,13 +454,14 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
     kernel_factors = _rank_kernel_factors(sources, lift, p)
     design = _trait_mean_design(p, n)
     y = vec(Float64.(Y))
-    logfactorials = loggamma.(y .+ 1)
+    logfactorials = _zi_rank_normalizers(y, flat_trials)
     last_failure = Ref{Union{Nothing,String}}(nothing)
     fg!(F, G, theta) = _zip_rank_fg!(F, G, theta, y, design, projected, sources, p;
-                                    lift, kernel_factors, logfactorials, last_failure, family)
-    point(theta) = _zip_rank_point(theta, y, design, sources, p, logfactorials; lift, kernel_factors, family)
+                                    lift, kernel_factors, logfactorials, last_failure, family, trials=flat_trials)
+    point(theta) = _zip_rank_point(theta, y, design, sources, p, logfactorials;
+                                   lift, kernel_factors, family, trials=flat_trials)
     initial = _laplace_rank_start(Y, design, sources)
-    beta0, logit0, _, logsize0 = _zi_twin_warmstart(family, Y, nothing, 0)
+    beta0, logit0, _, logsize0 = _zi_twin_warmstart(family, Y, N, 0)
     initial[1:p] .= beta0
     append!(initial, logit0)
     zinb2 && append!(initial, logsize0)
@@ -328,12 +487,16 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
             if message === nothing && endpoint.minimum < _ZIP_RANK_FIT_FLOOR
                 message = "$label prior-standardized conditional precision is below the 0.11 fit threshold"
             end
+            block_logmasses = zib && message === nothing ? _zib_rank_block_logmasses(endpoint, blocks) : Float64[]
+            if zib && message === nothing
+                message = _zib_rank_block_diagnostic(block_logmasses)
+            end
             eligible = converged && message === nothing
             termination = isdefined(Optim, :termination_code) ? string(Optim.termination_code(result)) : "unavailable"
             push!(diagnostics, (; start_kind, optimizer=engine, termination, iterations=Optim.iterations(result),
                                  loglik=-value, gradient=residual, accepted=eligible, message,
                                  endpoint.minimum, endpoint.mode_gradient, last_failure=last_failure[]))
-            return (; theta, value, gradient=residual, converged, eligible, endpoint)
+            return (; theta, value, gradient=residual, converged, eligible, endpoint, block_logmasses)
         catch err
             err isa InterruptException && rethrow()
             push!(diagnostics, (; start_kind, optimizer=engine, termination="Error", iterations=missing,
@@ -359,6 +522,7 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
     fit_fields = (best.theta[1:p], zero_logits, _zip_rank_probability.(zero_logits), covariances,
         best.theta, -best.value, length(y), best.converged, best.gradient, best.endpoint.mode_gradient,
         best.endpoint.minimum, length(diagnostics), diagnostics)
+    zib && return ZIBRankSourcesFit(fit_fields..., Symbol(_zi_rname(family)), N, best.block_logmasses)
     return zinb2 ? ZINB2RankSourcesFit(fit_fields..., exp.(best.theta[logit_end+1:end])) :
         ZIPRankSourcesFit(fit_fields...)
 end
@@ -380,12 +544,18 @@ function _zinb2_rank_diagnostic(fit, sources)
     return _zip_rank_diagnostic(fit, sources; label="ZINB2")
 end
 
+function _zib_rank_diagnostic(fit, sources)
+    diagnostic = _zip_rank_diagnostic(fit, sources; label="ZIB")
+    diagnostic === nothing || return diagnostic
+    return _zib_rank_block_diagnostic(fit.block_logmasses)
+end
+
 function _zip_rank_nparams(family::_ZIRankFamily, sources, p)
     count_parameters = family isa ZiNbinom2 ? 3p : 2p
     return count_parameters + sum(s -> _source_nparams(s, p), sources)
 end
 
-function _zip_rank_cv_point(Y, sources, theta; family::_ZIRankFamily=ZiPoisson())
+function _zip_rank_cv_point(Y, sources, theta; family::Union{ZiPoisson,ZiNbinom2}=ZiPoisson())
     p, n = size(Y)
     label = _zip_rank_name(family)
     length(theta) == _zip_rank_nparams(family, sources, p) ||
@@ -398,7 +568,8 @@ function _zip_rank_cv_point(Y, sources, theta; family::_ZIRankFamily=ZiPoisson()
     return _zip_rank_point(theta, y, design, sources, p, loggamma.(y .+ 1); lift, kernel_factors, family)
 end
 
-function _structured_zip_cv_score(Y, training, sources, fit_candidate; family::_ZIRankFamily=ZiPoisson())
+function _structured_zip_cv_score(Y, training, sources, fit_candidate;
+                                  family::Union{ZiPoisson,ZiNbinom2}=ZiPoisson())
     p = size(Y, 1)
     label = _zip_rank_name(family)
     training_data = Y[:, training]
