@@ -195,6 +195,7 @@ include("extractors.jl")                # extract_*/get* post-fit extractor fami
 include("families/nb_grouped_postfit.jl") # predict/fitted/residuals/getResidualCor for NBGroupedFit + NBGroupedCovFit (#555). AFTER extractors.jl (getResidualCor, _canonical_level) and link_residual.jl (_latent_correlation).
 include("re_sd.jl")                      # latent_score_sd (renamed from getREsd): TMB-sdreport-style conditional-on-θ̂ random-effect SDs (core070 E-cluster)
 include("families/mixed.jl")             # mixed-family GLLVM (cross-family VCV): fit_mixed_gllvm + MixedFamilyFit. AFTER link_residual + the family fitters so all dispatch targets exist.
+include("families/mixed_residuals.jl")   # residuals for MixedFamilyFit (#1149); its helpers (_ds_z, postfit.jl) resolve at call time.
 include("families/isdm_sources.jl")      # iSDM: isdm_source()/isdm_sources() declarations (gllvmTMB P1 twin)
 include("families/isdm_formula.jl")      # iSDM: quoted-formula reader (offset, zero or one latent())
 include("families/isdm_table.jl")        # iSDM: long-table assembly and contract refusals
