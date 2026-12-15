@@ -149,38 +149,38 @@ function _delta_rank_fg!(F, gradient, theta, family, log_Y, projected, sources, 
     return F === nothing ? nothing : -point.value
 end
 
-function _delta_rank_sources(sources, site_groups, n, p)
+function _delta_rank_sources(sources, site_groups, n, p; label="structured Delta")
     length(sources) == 2 && count(s -> isone(s.covariance), sources) == 1 ||
-        throw(ArgumentError("structured Delta rank selection requires a kernel source and one identity group source"))
+        throw(ArgumentError("$label rank selection requires a kernel source and one identity group source"))
     all(s -> !s.common && (s.mode === :indep || (s.mode === :latent && s.unique && s.rank == 1)), sources) ||
-        throw(ArgumentError("structured Delta rank selection requires both source trait diagonals and ranks zero or one"))
+        throw(ArgumentError("$label rank selection requires both source trait diagonals and ranks zero or one"))
     site_groups isa AbstractVector && length(site_groups) == n &&
         all(_valid_structured_group_label, site_groups) ||
-        throw(ArgumentError("structured Delta rank selection requires one valid site_groups label per measurement column"))
+        throw(ArgumentError("$label rank selection requires one valid site_groups label per measurement column"))
     labels = unique(site_groups)
     sites = length(labels)
-    sites >= 2 || throw(ArgumentError("structured Delta rank selection needs at least two distinct site groups"))
+    sites >= 2 || throw(ArgumentError("$label rank selection needs at least two distinct site groups"))
     label_index = Dict(label => i for (i, label) in enumerate(labels))
     ids = [label_index[label] for label in site_groups]
     representatives = [findfirst(==(j), ids)::Int for j in 1:sites]
     any(j -> count(==(j), ids) > 1, 1:sites) ||
-        throw(ArgumentError("structured Delta rank selection requires replicated site groups"))
+        throw(ArgumentError("$label rank selection requires replicated site groups"))
     projected = map(sources) do source
         P = source.projection
         size(P, 1) == n || throw(DimensionMismatch("source projection rows must equal Y's unit count"))
         all(x -> iszero(x) || isone(x), P) && all(isone, sum(P; dims=2)) ||
-            throw(ArgumentError("structured Delta rank selection requires one-hot source projections matching site_groups"))
+            throw(ArgumentError("$label rank selection requires one-hot source projections matching site_groups"))
         by_group = P[representatives, :]
         all(<=(1), sum(by_group; dims=1)) && P == by_group[ids, :] ||
-            throw(ArgumentError("both structured Delta source projections must match site_groups"))
+            throw(ArgumentError("both $label source projections must match site_groups"))
         by_group * source.covariance * by_group'
     end
-    return _delta_rank_geometry(projected, ids, p)
+    return _delta_rank_geometry(projected, ids, p; label)
 end
 
-function _delta_rank_geometry(projected, ids, p)
+function _delta_rank_geometry(projected, ids, p; label="structured Delta")
     rank(hcat(vec.(projected)...)) == 2 ||
-        throw(ArgumentError("structured Delta group covariance sources must be linearly independent"))
+        throw(ArgumentError("$label group covariance sources must be linearly independent"))
     sites = size(first(projected), 1)
     basis = Matrix{Float64}(I, sites, sites)[ids, :]
     lift = kron(basis, Matrix{Float64}(I, p, p))

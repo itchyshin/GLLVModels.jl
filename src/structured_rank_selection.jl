@@ -1,6 +1,7 @@
 include("structured_ordinal_rank.jl")
 include("structured_zip_rank.jl")
 include("structured_delta_rank.jl")
+include("structured_tweedie_rank.jl")
 
 # Structured rank search for explicitly specified covariance sources.
 function _structured_rank_grid(sources, ranks, ntraits)
@@ -532,18 +533,34 @@ zeros, and at least two distinct positive amounts per trait. Each fold uses
 its training fit's parameters to subtract the training Laplace log likelihood
 from the joint Laplace log likelihood. Positive held log densities are valid.
 A failed required fold withholds the winner.
+
+For complete replicated Tweedie responses, use `GLLVModels.TweedieED(1.0, 1.5)`
+or another interior power, with a log link and one estimated dispersion per
+trait. The family marker supplies the fixed common power. The keyword `power`
+can override it. Use `power_group=:species` to estimate one power per trait,
+starting from the family marker's power. Supply the identity and kernel sources
+on the same replicated `site_groups`, with both trait diagonals retained and
+ranks zero or one. The fitted powers and dispersions are in `powers` and
+`dispersion`. The available criteria are `:aic`, `:bic`, and `:bic_sites`.
 """
 function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
                    site_groups=nothing, tie_atol=1e-8, mask=nothing,
                    X=nothing, coefficient_names=nothing,
                    sigma_eps_fixed=nothing, g_tol=1e-6, iterations=500,
-                   optimizer=nothing, link=nothing, predictor=nothing)
+                   optimizer=nothing, link=nothing, predictor=nothing, power=nothing, power_group=nothing)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
+    if family isa TweedieED
+        return _select_tweedie_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol,
+            mask, X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
+            predictor, folds, power, power_group)
+    end
+    power === nothing && power_group === nothing ||
+        throw(ArgumentError("power and power_group are available for structured Tweedie rank selection"))
     if family isa _DeltaRankFamily
         return _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol,
             mask, X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
