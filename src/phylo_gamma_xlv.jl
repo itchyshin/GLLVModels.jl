@@ -91,9 +91,16 @@ function _phylo_gamma_xlv_grad_hessian(Y, beta, Lambda, alpha_lv, alpha_shape,
         # was — the mode search wants expected information (W ≥ 0, so the step
         # is always well-defined). Only the FINAL call, at the converged mode,
         # asks for `:observed`, which is what the log-det needs to match TMB.
-        weight_ts = hessian === :fisher ?
-            _glm_weight(fam, mu_ts, 1, me_ts) :
+        # `:step` (mode search only) is max(observed, Fisher), as in the NB2 route (#1125):
+        # Fisher alone under-states the curvature when y >> mu and the Newton loop crawls.
+        weight_ts = if hessian === :fisher
+            _glm_weight(fam, mu_ts, 1, me_ts)
+        elseif hessian === :step
+            max(_glm_obs_weight(fam, mu_ts, 1, me_ts, Y[t, s], LogLink(), eta_c),
+                _glm_weight(fam, mu_ts, 1, me_ts))
+        else
             _glm_obs_weight(fam, mu_ts, 1, me_ts, Y[t, s], LogLink(), eta_c)
+        end
         uidx = n_z + leaf_pos[t]
 
         grad[uidx] += score_ts
@@ -126,7 +133,8 @@ function _phylo_gamma_xlv_mode(Y, beta, Lambda, alpha_lv, alpha_shape,
 
     for _ in 1:maxiter
         grad, H = _phylo_gamma_xlv_grad_hessian(
-            Y, beta, Lambda, alpha_lv, alpha_shape, mean_eta, Q, leaf_pos, eps, u)
+            Y, beta, Lambda, alpha_lv, alpha_shape, mean_eta, Q, leaf_pos, eps, u;
+            hessian = :step)
         cholH = try
             cholesky(Symmetric(H))
         catch
