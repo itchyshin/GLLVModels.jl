@@ -114,6 +114,38 @@ blocked = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2), criterion=:blocked_cv,
 [(ranks=a.ranks, score=a.blocked_cv, folds=a.folds) for a in blocked.attempts]
 ```
 
+### Keep trial totals with observed binomial counts
+
+For the logit link, a Boolean `mask` marks observed success and
+trial pairs. The selector can also derive a mask from `missing` in
+`Y`. An observed zero in `Y` still contributes its trial total.
+Use the same unit folds across ranks. The example omits five
+cells and leaves their denominators out of the fit and score.
+
+```@example structured_rank
+binomial_mask = trues(size(Y))
+for (trait, unit) in enumerate((3, 13, 24, 35, 38))
+    binomial_mask[trait, unit] = false
+end
+masked_binomial_sources = [
+    SourceCovariance(K + 1e-8I; groups=1:n, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, n, n); groups=1:n, name=:tip, mode=:indep),
+]
+masked_binomial = select_lv(Y, masked_binomial_sources; ranks=(phy=0:1, tip=0:1),
+                             criterion=:blocked_cv, folds, site_groups=1:n,
+                             family=GLLVModels.Binomial(), N, mask=binomial_mask)
+[(a.ranks, a.status, a.blocked_cv) for a in masked_binomial.attempts]
+```
+
+```@example structured_rank
+masked_binomial.attempts[1].folds
+```
+
+The fold rows report observed cells, trials, successes and score
+diagnostics. Each grouped training trait needs observed successes
+and failures. Use `criterion=:bic` and omit `folds` for
+observed-cell BIC.
+
 ## Compare binomial ranks with a complementary log-log link
 
 Keep the link fixed across the rank grid and use complete
