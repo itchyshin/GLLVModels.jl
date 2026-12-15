@@ -35,7 +35,7 @@ using Test
         invalid[3, 2] = value
         @test_throws r"positive finite.*trait row 3" select_lv(invalid, sources; opts..., mask)
     end
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Exponential()], 2)
+    @test G._mixed_rank_response([G.Normal(), G.Exponential()], 2).exponential == [false, true]
     @test_throws ArgumentError G._mixed_rank_response([G.Poisson(), G.Exponential()], 2)
     @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Poisson(), G.Gamma()], 3)
 

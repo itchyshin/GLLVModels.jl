@@ -1447,7 +1447,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     else
         family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomial,NB1,NegativeBinomial,TruncatedNegBin2,
                          Gamma,Exponential,Beta,BetaBinom,StudentTFamily,_MixedRankResponse} ||
-            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Exponential, Beta, beta-binomial, Student-t, or a supported Gaussian–Poisson mixture"))
+            throw(ArgumentError("an observation mask on this path requires Poisson, right-censored Poisson, zero-truncated Poisson, Binomial, NB1, NB2, zero-truncated NB2, Gamma, Exponential, Beta, beta-binomial, Student-t, or a supported mixture with Gaussian traits"))
         data = _masked_canonical_rank_data(family, Y, mask, N)
         length(unique(data.units)) >= 2 ||
             throw(ArgumentError("$(_masked_canonical_label(family)) requires at least two observed measurement columns"))

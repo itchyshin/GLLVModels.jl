@@ -1274,12 +1274,15 @@ The selector applies its loading and saturation checks to the training
 fit before scoring the held groups. If a required fold fails, inspect
 its message in `attempts[i].folds`.
 
-For mixed Gaussian and Poisson responses, pass a family marker for each
-trait row of `Y`. Use `GLLVModels.Normal()` for Gaussian traits and
-`GLLVModels.Poisson()` for counts. A composition containing both can
-also include `GLLVModels.Exponential()` traits, which need positive
-measured responses. Poisson and Exponential traits use log links. The
-Exponential shape is fixed at one, so it adds no dispersion parameter.
+For mixed responses, pass a family marker for each trait row of `Y`.
+Include at least one `GLLVModels.Normal()` trait. Match the other
+markers to their responses. Use `GLLVModels.Poisson()` for counts,
+`GLLVModels.Exponential()` for positive measurements, and
+`GLLVModels.Bernoulli()` for binary outcomes. A mix can contain any
+combination of those three response laws. Poisson and Exponential traits
+use log links. The Exponential shape is fixed at one, so it adds no
+dispersion parameter. Bernoulli traits use a logit link and one implicit
+trial per measured cell.
 Repeated measured Gaussian responses within a group can distinguish the
 shared Gaussian residual SD from the group covariance.
 

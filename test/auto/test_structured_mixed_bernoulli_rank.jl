@@ -48,7 +48,7 @@ using Test
         criterion=:bic, N=ones(Int, size(Y)))
     @test_throws DimensionMismatch select_lv(Y, sources;
         ranks=opts.ranks, family=families[1:3], criterion=:bic)
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Poisson(), G.Bernoulli()], 3)
+    @test G._mixed_rank_response([G.Normal(), G.Poisson(), G.Bernoulli()], 3).bernoulli == [false, false, true]
     @test_throws ArgumentError G._mixed_rank_response([families[1:3]; G.Binomial()], 4)
 
     # Fold 1 holds every success of the binary trait. The whole grid must

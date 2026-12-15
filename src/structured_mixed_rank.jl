@@ -1,6 +1,6 @@
 function _mixed_rank_response(families, ntraits)
     length(families) == ntraits || throw(DimensionMismatch("supply one family per trait row"))
-    supported = "mixed structured rank selection requires Normal and Poisson. Add Exponential traits, or add both Exponential and Bernoulli traits"
+    supported = "mixed structured rank selection requires Normal traits and at least one Poisson, Exponential or Bernoulli trait"
     all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli}, families) ||
         throw(ArgumentError(supported))
     gaussian = BitVector(family isa Normal for family in families)
@@ -9,8 +9,7 @@ function _mixed_rank_response(families, ntraits)
     bernoulli = BitVector(family isa Bernoulli for family in families)
     (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli)) &&
         throw(ArgumentError("use a single family marker for a homogeneous response matrix"))
-    any(gaussian) && any(poisson) && (!any(bernoulli) || any(exponential)) ||
-        throw(ArgumentError(supported))
+    any(gaussian) || throw(ArgumentError(supported))
     return _MixedRankResponse(gaussian, exponential, bernoulli)
 end
 
@@ -49,8 +48,8 @@ function _laplace_rank_trials(family::_MixedRankResponse, Y, N)
     all(y -> isfinite(Float64(y)), Y) ||
         throw(ArgumentError("mixed rank fitting requires finite responses representable as Float64"))
     counts = .!family.gaussian .& .!family.exponential .& .!family.bernoulli
-    _laplace_rank_trials(Poisson(), view(Y, counts, :), nothing)
-    _laplace_rank_trials(Exponential(), view(Y, family.exponential, :), nothing)
+    any(counts) && _laplace_rank_trials(Poisson(), view(Y, counts, :), nothing)
+    any(family.exponential) && _laplace_rank_trials(Exponential(), view(Y, family.exponential, :), nothing)
     return ones(length(Y))
 end
 
@@ -167,6 +166,7 @@ function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential
         return _laplace_mode(Poisson(), y, trials, loading, intercept, LogLink(); tol=1e-12, maxiter=150)
     log_link = .!bernoulli
     counts = log_link .& .!exponential
+    refine_roundoff = has_bernoulli || !any(counts)
     mode = zeros(size(loading, 2))
     mode_tolerance = 1e-10
     function terms(eta)
@@ -197,7 +197,7 @@ function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, exponential
         direction = curvature \ gradient
         eta_direction = loading * direction
         slack = 8eps(Float64) * (1 + abs(objective))
-        if has_bernoulli && dot(gradient, direction) <= 2slack
+        if refine_roundoff && dot(gradient, direction) <= 2slack
             # At roundoff-scale improvement, verify the final step by its
             # recomputed score instead of comparing rounded objective values.
             candidate = mode + direction
@@ -276,7 +276,7 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
     isposdef(curvature) || return nothing
     normal_ll = sum(logpdf.(Normal(0.0, sigma), residual[gaussian]))
-    count_ll = sum(logpdf.(Poisson.(count_mean), Int.(y[counts])))
+    count_ll = isempty(count_mean) ? 0.0 : sum(logpdf.(Poisson.(count_mean), Int.(y[counts])))
     exponential_ll = -sum(eta[exponential]) - sum(ratio)
     bernoulli_ll = sum(cell -> cell.density, binary; init=0.0)
     value = normal_ll + count_ll + exponential_ll + bernoulli_ll - (dot(mode, mode) + logdet(curvature)) / 2
