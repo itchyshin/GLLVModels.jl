@@ -112,6 +112,28 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
 
 
+def source_sha256(files):
+    """sha256 over sorted (relpath, sha256(bytes)) lines; files is {relpath: bytes}. The Julia harness computes the same value."""
+    h = hashlib.sha256()
+    for rel in sorted(files):
+        h.update(f"{rel}\0{hashlib.sha256(files[rel]).hexdigest()}\n".encode())
+    return h.hexdigest()
+
+
+def commit_source_sha256(root, rc):
+    """The source hash of src/** and Project.toml as they are in commit rc."""
+    names = git(root, "ls-tree", "-r", "--name-only", rc, "--", "src", "Project.toml").stdout.split("\n")
+    files = {}
+    for n in filter(None, names):
+        out = subprocess.run(["git", "-C", str(root), "show", f"{rc}:{n}"], capture_output=True)
+        if out.returncode != 0:
+            raise Refuse(f"cannot read {n} at the run commit")
+        files[n] = out.stdout
+    if "Project.toml" not in files:
+        raise Refuse("run commit has no Project.toml")
+    return source_sha256(files)
+
+
 def max_abs(r, j):
     if len(r) != len(j) or not r:
         raise Refuse("length mismatch between R and Julia values")
@@ -162,6 +184,10 @@ def verify_run(root, state):
     if git(root, "diff", "--quiet", rc, "HEAD", "--", *RUN_BOUND).returncode != 0:
         raise Refuse("Julia sources or the harness changed between the run commit and HEAD")
     jr = load(state / "julia-results.json")
+    if jr.get("schema", "").endswith("/v2"):
+        # v2 results record the hash of the Julia source the run loaded; it must be the run commit's own tree.
+        if jr.get("source_sha256") != commit_source_sha256(root, rc):
+            raise Refuse("Julia source hash in julia-results.json differs from the run commit's src and Project.toml")
     # R values
     head, rows = read_table(state / "R_signal_A.csv")
     rsig = {k: [float(r[head.index(col)]) for r in rows] for k, col in SIGNAL_KEYS}

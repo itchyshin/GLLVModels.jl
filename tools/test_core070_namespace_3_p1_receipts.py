@@ -127,6 +127,23 @@ def main():
         v = R.verify_run(root, st)
         expect("pristine_run_verifies", all(d <= 1e-6 for d in v["diffs"].values()), str(v["diffs"]))
 
+        # --- Julia source hash (results schema v2): bound to the run commit's own src and Project.toml
+        def v2_state(name, sha):
+            s2 = state_copy(root, commit, tmp, name)
+            jr = json.loads((s2 / "julia-results.json").read_text())
+            jr["schema"] = "core070-namespace-3-d5-julia-results/v2"; jr["source_sha256"] = sha
+            (s2 / "julia-results.json").write_text(json.dumps(jr))
+            return s2
+        good = R.commit_source_sha256(root, commit)
+        expect("source_hash_matches_manual_recipe", good == R.source_sha256(
+            {"Project.toml": (root / "Project.toml").read_bytes(), "src/m.jl": (root / "src/m.jl").read_bytes()}), good)
+        expect("v2_results_with_the_run_commit_hash_verify", bool(R.verify_run(root, v2_state("v2ok", good))))
+        ok, msg = refuses(root, v2_state("v2bad", "0" * 64), "Julia source hash"); expect("refuse_v2_wrong_source_hash", ok, msg)
+        ok, msg = refuses(root, v2_state("v2none", None), "Julia source hash"); expect("refuse_v2_missing_source_hash", ok, msg)
+        ok, msg = refuses(root, v2_state("v2edit", R.source_sha256({"Project.toml": (root / "Project.toml").read_bytes(),
+                                                                       "src/m.jl": b"module M x = 1 end\n"})), "Julia source hash")
+        expect("refuse_v2_hash_of_edited_source", ok, msg)
+
         # --- refusals by the receipt tool
         s = state_copy(root, commit, tmp, "seed"); edit_csv_kv(s / "R_summary_A.csv", "seed", "4402")
         ok, msg = refuses(root, s, "seed 4402"); expect("refuse_seed_not_4401", ok, msg)

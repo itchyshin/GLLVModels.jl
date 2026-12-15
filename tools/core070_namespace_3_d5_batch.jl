@@ -9,7 +9,7 @@
 #   [beta; loading; log_sd_psi_shared; log_sd_species], evaluated with residual_mode = :shared
 #   (iterations = 0), then extract_phylo_signal at that point.
 # Step 2 (independent fit): one fit from the default start, residual_mode = :shared, 1500 iterations.
-using GLLVModels, DelimitedFiles, Printf, LinearAlgebra
+using GLLVModels, DelimitedFiles, Printf, LinearAlgebra, SHA
 const G = GLLVModels
 
 length(ARGS) == 1 || error("usage: julia --project=<env> tools/core070_namespace_3_d5_batch.jl <outdir>")
@@ -56,12 +56,26 @@ fit = G.fit_joint_phylo_grouped_gaussian(Y, phy; common..., iterations = 1500)
 el = time() - t0
 sig = G.extract_phylo_signal(fit; species_level = :cluster)
 
+# Hash of the Julia source this run loaded: sha256 over sorted "relpath\0sha256(bytes)\n" lines for
+# src/** and Project.toml under pkgdir(GLLVModels). tools/core070_namespace_3_p1_receipts.py computes the
+# same value from the run commit's tree and refuses a mismatch.
+srcroot = pkgdir(G)
+srcfiles = String["Project.toml"]
+for (dir, _, fs) in walkdir(joinpath(srcroot, "src")), f in fs
+    push!(srcfiles, replace(relpath(joinpath(dir, f), srcroot), "\\" => "/"))
+end
+sort!(srcfiles)
+src_sha = bytes2hex(sha256(join((string(f, "\0", bytes2hex(sha256(read(joinpath(srcroot, f)))), "\n") for f in srcfiles))))
+
 arr(v) = "[" * join((repr(Float64(x)) for x in v), ", ") * "]"
 q(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
 open(joinpath(od, "julia-results.json"), "w") do io
     println(io, "{")
-    println(io, "  \"schema\": \"core070-namespace-3-d5-julia-results/v1\",")
+    println(io, "  \"schema\": \"core070-namespace-3-d5-julia-results/v2\",")
     println(io, "  \"julia_version\": ", q(VERSION), ",")
+    println(io, "  \"source_dir\": ", q(srcroot), ",")
+    println(io, "  \"source_sha256\": ", q(src_sha), ",")
+    println(io, "  \"source_files\": ", length(srcfiles), ",")
     println(io, "  \"julia_threads\": ", Threads.nthreads(), ",")
     println(io, "  \"check_bounds\": ", q(Base.JLOptions().check_bounds), ",")
     println(io, "  \"matched\": {\"logLik\": ", repr(Float64(at.loglik)), ", \"H2\": ", arr(sig_at.H2),
