@@ -22,6 +22,15 @@ Base.summary(::GLLVModels.JointPhyloGroupedGaussianFit, ::AbstractMatrix)
 GLLVModels.ldiv!(::AbstractVector, ::GLLVModels.LowRankPlusDiagChol, ::AbstractVector)
 ```
 
+## Experimental interfaces
+
+These interfaces are experimental and may change without notice.
+
+```@docs
+GLLVModels.GllvmRidgePath
+GLLVModels.ridge_path
+```
+
 ## Internal implementation notes
 
 ```@docs
@@ -35,6 +44,7 @@ GLLVModels.fit_joint_phylo_grouped_gaussian
 GLLVModels._joint_covariance_identification
 GLLVModels._validate_precision_fit_input
 GLLVModels.joint_phylo_grouped_population_predict
+GLLVModels._max_loading_by_trait
 ```
 
 Names beginning with an underscore are internal. They can change without the
