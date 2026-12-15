@@ -293,7 +293,7 @@ zinb2_data = first(readdlm(zinb2_file, ',', Int; header=true))
 zinb2_groups = zinb2_data[:, 1]
 Y_zinb2 = permutedims(zinb2_data[:, 2:end])
 units = sort(unique(zinb2_groups))
-K_zinb2 = 0.48 .^ abs.(units .- units')
+K_zinb2 = round.(0.48 .^ abs.(units .- units'); sigdigits=15)
 zinb2_sources = [SourceCovariance(K_zinb2 + 1e-8I; groups=zinb2_groups, name=:phy, mode=:indep),
                  SourceCovariance(Matrix{Float64}(I, size(K_zinb2)...);
                                   groups=zinb2_groups, name=:tip, mode=:indep)]
@@ -339,9 +339,9 @@ zinb2_mask = trues(size(Y_zinb2))
 zinb2_mask[1, 1:36:end] .= false
 zinb2_mask[3, 2:36:end] .= false
 masked_zinb2_grid = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
-    criterion=:bic_sites, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
+    criterion=:bic, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
     mask=zinb2_mask)
-[(row.ranks, row.status, row.nobs, row.bic_sites, row.message)
+[(row.ranks, row.status, row.nobs, row.bic, row.bic_sites, row.message)
  for row in masked_zinb2_grid.attempts]
 ```
 
@@ -365,6 +365,13 @@ counts. When a score is `missing`, inspect that row's `message` for the
 reason. A failed required fold leaves `masked_zinb2_cv.best` as `nothing`.
 Pass the same options to `fit_gllvm(Y_zinb2, zinb2_sources; ...)` to return
 the selected fit directly.
+
+In the checked local run, cell BIC chose `(phy = 0, tip = 0)`
+and group BIC chose `(phy = 0, tip = 1)` in both packages. The
+Julia blocked grid chose `(phy = 1, tip = 1)`. R chose
+`(phy = 1, tip = 0)`. Both scorers agreed when given the same
+fitted training parameters. One training fold reached a different
+optimizer solution and accounted for most of the held-score difference.
 
 ## Compare ranks for zero-inflated binomial counts
 
