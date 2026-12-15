@@ -19,6 +19,7 @@ The original seed43 five-node R/Julia comparison remains a known failed gate;
 this API is not a full parity or calibrated-inference claim.
 """
 function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_binomial_gllvm")
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
