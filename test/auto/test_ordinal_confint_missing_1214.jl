@@ -70,16 +70,13 @@ const _ORD_NA_ROWS_1214 = (
         @test all(ci.lower .< ci.estimate .< ci.upper)
     end
 
-    @testset "unchanged: complete Y, and an explicit mask is still refused" begin
+    @testset "unchanged: complete Y (an explicit mask is now accepted, see test_ordinal_confint_mask_1215.jl)" begin
         Yc = replace(Y, missing => 1)
         Yi = Matrix{Int}(Yc)
         fit = fit_ordinal_gllvm_pertrait(Yi; K = 1, link = GLLVModels.ProbitLink())
         a = _SA_ORD_NA_1214.stderror(fit, Yi); b = _SA_ORD_NA_1214.stderror(fit, Yc)
         @test all(isfinite, a) && isequal(a, b)
         @test isequal(_SA_ORD_NA_1214.stderror(fit, Yi; mask = trues(size(Yi))), a)
-        fm = fit_ordinal_gllvm_pertrait(Yi; K = 1, link = GLLVModels.ProbitLink(), mask = obs)
-        @test_throws ArgumentError confint(fm, Yi; mask = obs)
-        @test_throws ArgumentError confint(fm, Y; mask = obs)
         # a Y that is missing everywhere has no objective
         @test_throws ArgumentError _SA_ORD_NA_1214.stderror(fit, Matrix{Union{Missing, Int}}(fill(missing, 4, 80)))
     end
