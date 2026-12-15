@@ -157,6 +157,11 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     σ̂ = Float64(gfit.pars.σ_eps)
     ll = Float64(gfit.logLik - sum(Z))
     θ = vcat(collect(float.(β̂)), pack_lambda(Λ̂), log(σ̂))
+    # σ̂ is on the log scale: below 1e-12 of that scale (at least 1) the responses leave no
+    # residual and the likelihood has no maximum.
+    σ_floor = 1e-12 * max(sqrt(sum(abs2, R) / length(R)), 1.0)
+    conv = _disp_bound_verdict(gfit.converged, "fit_lognormal_gllvm", "log-scale σ", σ̂, σ_floor,
+                               σ̂ < σ_floor)
     return LognormalFit(collect(float.(β̂)), Λ̂, σ̂, LogLink(), ll,
-                        gfit.converged, gfit.n_iter, θ)
+                        conv, gfit.n_iter, θ)
 end
