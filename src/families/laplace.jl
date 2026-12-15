@@ -348,7 +348,8 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
     end
     if !converged && _laplace_mode_should_backtrack(family) && !_laplace_mode_robust(family)
         z = _laplace_mode_rescue(family, y, n, Λ, β, link, z;
-                                 mask = mask, offset = offset, weights = weights, tol = tol)
+                                 mask = mask, offset = offset, weights = weights,
+                                 maxiter = maxiter, tol = tol)
     end
     alt_starts || return z
     # The weighted call passes `weights` on, so a family whose alternative-start search
