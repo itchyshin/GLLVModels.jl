@@ -319,6 +319,20 @@ function correlation(fit::GllvmFit)
     return R
 end
 
+# `Σ_phy` enters the phylogenetic-signal quantities through its diagonal, read by
+# trait index, so it must be the p × p matrix the fit was made with. A larger
+# matrix was read by its first p diagonal entries with no message, a smaller one
+# was a raw `BoundsError`, and the Wald route returned `:failed` with
+# `pd_hessian = false` although the Hessian was never the problem.
+function _derived_check_sigma_phy(Σ_phy::Union{Nothing, AbstractMatrix}, p::Integer,
+                                  caller::AbstractString)
+    Σ_phy === nothing && return nothing
+    size(Σ_phy) == (p, p) || throw(ArgumentError(
+        "$caller: `Σ_phy` must be $p × $p, the matrix the fit was made with (one row " *
+        "per trait); got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+    return nothing
+end
+
 """
     phylo_signal(fit::GllvmFit; Σ_phy = nothing) -> Vector
 
@@ -337,7 +351,8 @@ phylogenetic block (`K_phy == 0` and `has_phy_unique == false`).
 == 1 per trait), so the diagonal entries reduce to
 `H²[t] = (Λ_phy_aug Λ_phy_aug')[t, t] / ((Λ_phy_aug Λ_phy_aug')[t, t] +
 Σ_y_site[t, t])`. Supply the fitted phylogenetic VCV explicitly when the
-diagonal is not unit.
+diagonal is not unit. It must be `p × p`, the matrix the fit was made with; any
+other size is an `ArgumentError`.
 """
 function phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     spec = _derived_spec(fit)
@@ -346,6 +361,7 @@ function phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = no
     if !has_phy
         return fill(NaN, p)
     end
+    _derived_check_sigma_phy(Σ_phy, p, "phylo_signal")
     Λ_phy_aug = if fit.pars.Λ_phy !== nothing && fit.pars.σ_phy !== nothing
         hcat(fit.pars.Λ_phy, reshape(collect(Float64, fit.pars.σ_phy), p, 1))
     elseif fit.pars.Λ_phy !== nothing
@@ -1248,6 +1264,7 @@ function profile_ci_phylo_signal(fit::GllvmFit, t::Integer;
                                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                                  kwargs...)
     spec = _derived_spec(fit)
+    _derived_check_sigma_phy(Σ_phy, spec.p, "profile_ci_phylo_signal")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     f = _make_phylo_signal_closure(spec, t; diag_Σphy = diag_Σphy)
     return profile_ci_derived(fit, f; level = level, y = y, X = X, Σ_phy = Σ_phy,
