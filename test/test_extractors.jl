@@ -204,6 +204,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test extract_proportions(fit) ≈ ones(p) atol = 1e-10
         @test extract_proportions(fit; level = :total) ≈
               GLLVModels.proportions(fit; component = :shared)
+        # `level` is checked: :unit (legacy :B) or :total. Any other value used to be
+        # read as :unit without a word, so level = :unit_obs or a misspelt :total
+        # returned the :unit shares.
+        @test extract_proportions(fit; level = :B) == extract_proportions(fit)
+        @test_throws ArgumentError extract_proportions(fit; level = :unit_obs)
+        @test_throws ArgumentError extract_proportions(fit; level = :W)
+        @test_throws ArgumentError extract_proportions(fit; level = :site)
+        @test_throws ArgumentError extract_proportions(fit; level = :totl)
+        @test_throws ArgumentError extract_proportions(fit; component = :residual, level = :totl)
         # Any non-:shared component forwards unchanged regardless of level
         # (not part of this alignment slice).
         @test extract_proportions(fit; component = :residual) ≈
