@@ -357,7 +357,8 @@ holistic fit-health summary that wraps `check_gllvmTMB()`'s boundary
 scan. This port composes [`sanity_multi`](@ref) with a boundary-flag
 scan over the implied `Σ_y`: for a `GllvmFit`, [`sigma_y_site`](@ref)
 (all non-phylo tiers — Λ_B, Λ_W, σ²_B, σ²_W, σ_eps); for any other fit
-type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry):
+type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry), except a
+`GaussianPerVarFit`, which uses `ΛΛᵀ + diag(ψ²)`:
 
   - `variance_near_zero` — any of `σ_eps`, `σ_B`, `σ_W`, `σ_phy` within
     `var_tol` of the zero boundary **on the variance scale**: `σ_eps` and
@@ -368,7 +369,12 @@ type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry):
     across parameterisations by orders of magnitude; comparing everything
     on the variance scale avoids that.
   - `correlation_near_boundary` — any off-diagonal entry of the
-    Σ_y-implied correlation matrix with `|ρ| > corr_tol`.
+    Σ_y-implied correlation matrix with `|ρ| > corr_tol`. Scanned only when
+    Σ_y has a residual tier. A fit type that carries loadings alone (the
+    non-Gaussian families) has `Σ_y = ΛΛᵀ` of rank `K`, whose correlations
+    are ±1 for every pair at `K = 1` by construction, so the scan is
+    skipped there and raises no flag; [`fit_diagnostic_table`](@ref) reports
+    that row as `:unavailable`.
 
 **Gap vs R**: R's `.gllvmTMB_build_fit_health()` (`diagnose.R:15-127`)
 also inspects TMB `sdreport` estimability flags, per-family boundary
@@ -410,7 +416,7 @@ function gllvmTMB_diagnose(fit; y = nothing, X = nothing, Σ_phy = nothing,
 
     Σy = _implied_Sigma_y(fit)
     d = sqrt.(diag(Σy))
-    if all(isfinite, d) && all(d .> 0)
+    if _has_residual_tier(fit) && all(isfinite, d) && all(d .> 0)
         R = Σy ./ (d * d')
         pcount = size(R, 1)
         for i in 1:pcount, j in (i + 1):pcount
@@ -473,7 +479,9 @@ message::Vector{String})` with one row per named check
 (`:converged`, `:loadings_finite`, `:pd_hessian`, `:gradient_ok`,
 `:variance_boundary`, `:correlation_boundary`, `:auto_residual`); each
 `status` is `:pass`, `:fail`, or `:unavailable` (the GLLVModels.jl-gap
-cases documented as `missing` upstream).
+cases documented as `missing` upstream). `:correlation_boundary` is
+`:unavailable` for a fit with no residual tier (loadings only), where the
+correlation scan does not run.
 """
 function fit_diagnostic_table(fit; y = nothing, X = nothing, Σ_phy = nothing, kwargs...)
     verdict = check_gllvmTMB(fit; y = y, X = X, Σ_phy = Σ_phy, kwargs...)
@@ -501,8 +509,14 @@ function fit_diagnostic_table(fit; y = nothing, X = nothing, Σ_phy = nothing, k
     push!(message, join(filter(f -> startswith(f, "variance_near_zero"), verdict.diagnose.boundary_flags), "; "))
 
     cboundary = any(f -> startswith(f, "correlation_near_boundary"), verdict.diagnose.boundary_flags)
-    push!(check, "correlation_boundary"); push!(status, cboundary ? :fail : :pass)
-    push!(message, join(filter(f -> startswith(f, "correlation_near_boundary"), verdict.diagnose.boundary_flags), "; "))
+    push!(check, "correlation_boundary")
+    if _has_residual_tier(fit)
+        push!(status, cboundary ? :fail : :pass)
+        push!(message, join(filter(f -> startswith(f, "correlation_near_boundary"), verdict.diagnose.boundary_flags), "; "))
+    else
+        push!(status, :unavailable)
+        push!(message, "no residual tier on this fit type: the correlation scan was not run")
+    end
 
     push!(check, "auto_residual"); push!(status, verdict.residual.coherent ? :pass : :fail)
     push!(message, join(verdict.residual.messages, "; "))
@@ -590,6 +604,17 @@ _sigma_eps_or_zero(fit) = (hasfield(typeof(fit), :pars) && haskey(fit.pars, :σ_
 # on a genuinely well-separated multi-tier fit. Other fit types (single-Λ,
 # single-σ_eps by construction) keep the exact ΛΛᵀ + diag(σ_eps²) formula.
 _implied_Sigma_y(fit::GllvmFit) = sigma_y_site(fit)
+
+# Whether the implied Σ_y has a residual tier on its diagonal. A fit type that carries only
+# loadings (the non-Gaussian families: no `σ_eps`) has Σ_y = ΛΛᵀ of rank K < p. Its
+# correlations are ±1 for every pair at K = 1, and at K ≥ 2 they pass any `corr_tol`
+# whenever two loading rows are nearly parallel. That is the rank of the model, not an
+# estimate at a boundary, so the correlation scan of `gllvmTMB_diagnose` does not apply.
+_has_residual_tier(fit::GllvmFit) = true
+_has_residual_tier(fit) = !all(iszero, _sigma_eps_or_zero(fit))
+# A per-trait-variance Gaussian fit keeps its residual variances in `ψ²`.
+_has_residual_tier(fit::GaussianPerVarFit) = !all(iszero, fit.ψ²)
+_implied_Sigma_y(fit::GaussianPerVarFit) = fit.Λ * fit.Λ' + Diagonal(fit.ψ²)
 _implied_Sigma_y(fit) = begin
     Λ = _loadings(fit)
     σ = _sigma_eps_or_zero(fit)
