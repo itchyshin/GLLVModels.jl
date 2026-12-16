@@ -388,7 +388,9 @@ retained when a fold fails.
 For complete Gaussian and Lognormal responses, set `criterion=:blocked_cv` and
 supply one fold label per measurement column to compare joint conditional
 log scores on held-out units. Keep all measurements of a unit in the same
-fold. For Lognormal CV, supply `site_groups` to check that repeated
+fold. A complete Gaussian analysis with one measurement per group accepts
+optional `site_groups` with one unique label per column. For Lognormal CV,
+supply `site_groups` to check that repeated
 measurements share a fold. The held-out score includes the lognormal
 Jacobian and is reported on the original response scale. Lower scores in
 the result represent smaller negative total held-out log density. Covariance
@@ -827,7 +829,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
     end
     if site_groups !== nothing
-        criterion === :blocked_cv && !(masked_gaussian_cv || lognormal || poisson || grouped_poisson || dispersed_cv || binomial || ordinal || zero_inflated || hurdle) &&
+        criterion === :blocked_cv && !(family isa Normal || lognormal || poisson || grouped_poisson || dispersed_cv || binomial || ordinal || zero_inflated || hurdle) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
