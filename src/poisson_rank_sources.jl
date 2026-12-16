@@ -983,6 +983,7 @@ function _masked_canonical_boundary_start(objective, theta, value, sources, p, q
     release_sd = log(0.05)
     for source in sources
         offset += _source_nparams(source, p)
+        (source.mode === :indep || source.unique) || continue
         width = source.common ? 1 : p
         for j in offset-width+1:offset
             theta[j] < release_sd || continue

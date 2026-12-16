@@ -21,6 +21,12 @@ using GLLVModels, LinearAlgebra, Logging, Random, Test
     @test held.n_train == 180 && held.n_held == 60
     @test held.groups_train == 30 && held.groups_held == 10
     @test ismissing(held.log_score) && occursin("source diagonals are confounded", held.message)
+
+    aliased = [sources[1], SourceCovariance(K; groups, name=:right, mode=:indep)]
+    criteria = select_lv(Y, aliased; ranks=options.ranks, criterion=:bic, site_groups=groups, iterations=0)
+    row = only(criteria.attempts)
+    @test criteria.best === nothing && row.status === :error
+    @test occursin("source diagonals are confounded", row.message)
 end
 
 @testset "Structured Gaussian information criteria use observed cells" begin

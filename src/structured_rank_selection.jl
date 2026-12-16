@@ -1261,13 +1261,6 @@ function _select_masked_gaussian_cv(Y, mask, sources, ranks, folds, site_groups,
                 groups_train, groups_held=total_groups-groups_train)
     end
     function fit_candidate(data, cells, candidate, X, method)
-        if repeated
-            selected = findall(vec(cells))
-            observed = (; units=cld.(selected, p), traits=mod1.(selected, p))
-            projected = [s.projection * s.covariance * s.projection' for s in candidate]
-            _check_masked_canonical_source_diagonals(projected, candidate, observed, p, "masked Gaussian";
-                                                     normalized_rtol=1e-8)
-        end
         return _fit_masked_gaussian_rank(data, cells, candidate;
             X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer=method,
             analytic_gradient=repeated)

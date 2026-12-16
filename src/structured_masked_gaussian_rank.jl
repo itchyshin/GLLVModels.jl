@@ -80,6 +80,11 @@ function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma
         rank=s.mode === :latent ? s.rank : nothing, unique=s.unique, common=s.common) for s in sources]
     kernels = [s.projection[units, :] * s.covariance * s.projection[units, :]'
                for s in fitted_sources]
+    if analytic_gradient
+        observed = (; units=eachindex(traits), traits)
+        _check_masked_canonical_source_diagonals(kernels, fitted_sources, observed, p, "masked Gaussian";
+                                                 normalized_rtol=1e-8)
+    end
     fixed_sd = sigma_eps_fixed === nothing ? nothing : _source_fixed_sigma(sigma_eps_fixed)
     fixed_sd === nothing && _masked_rank_residual_aliased(fitted_sources, kernels, traits, p) &&
         throw(ArgumentError("the observed-cell diagonal check cannot rule out residual confounding; supply sigma_eps_fixed"))
@@ -114,6 +119,19 @@ function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma
         Optim.optimize(Optim.only_fg!(fg!), initial, method, options)
     else
         Optim.optimize(objective, initial, method, options; autodiff=:forward)
+    end
+    if analytic_gradient && optimizer === nothing && Optim.converged(result)
+        current = Optim.minimizer(result)
+        value = objective(current)
+        start = _masked_canonical_boundary_start(objective, current, value, fitted_sources, p, q)
+        if start !== nothing
+            retry = Optim.optimize(Optim.only_fg!(fg!), start, method, options)
+            candidate = Optim.minimizer(retry)
+            if Optim.converged(retry) && objective(candidate) < value - 1e-8 &&
+               norm(exact_gradient(candidate), Inf) <= g_tol
+                result = retry
+            end
+        end
     end
     estimate = Optim.minimizer(result)
     value = objective(estimate)
