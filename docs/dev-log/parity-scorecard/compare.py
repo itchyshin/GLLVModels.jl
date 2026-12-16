@@ -85,6 +85,29 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
     def tmo(m): return m is not None and "timeout" in m
     if kind == "not_run":
         rec["status"] = "NOT_RUN"; rec["notes"] = row["notes"]; out.append(rec); continue
+    if kind == "export_check_jl":
+        # Antigravity 16 Dec (refs #1649): Julia export check written by export_check.jl (jl.<name>: 1 exported,
+        # 0.5 defined but not exported, 0 absent). Scored from the check only, never PASS:
+        #   every listed name exported              -> EXISTS_ONLY (feature present; no value compared)
+        #   some listed names exported/defined      -> MISSING_IN_JULIA, note says partial and names what is missing
+        #   no listed name present, or check failed -> MISSING_IN_JULIA
+        names_ = [x.strip() for x in row["julia_call"].split("/") if x.strip()]
+        if j is None or err(jm):
+            rec["status"] = "MISSING_IN_JULIA"; notes.append("export check did not run" + (": " + err(jm)[:120] if err(jm) else ""))
+        else:
+            lab = {n: jm.get("txt.jl." + n, "absent") for n in names_}
+            full = [n for n in names_ if lab[n] == "exported"]
+            unexp = [n for n in names_ if lab[n] == "defined_not_exported"]
+            absent = [n for n in names_ if lab[n] == "absent"]
+            parts = ["export check: " + ", ".join(f"{n} {lab[n].replace('_', ' ')}" for n in names_)]
+            if len(full) == len(names_) and names_:
+                rec["status"] = "EXISTS_ONLY"; rec["quantity"] = "export check"; parts.append("all listed names exported; no values compared")
+            else:
+                rec["status"] = "MISSING_IN_JULIA"
+                if full or unexp:
+                    parts.append("partial: " + ", ".join(unexp + absent) + " not exported from GLLVModels")
+            notes.extend(parts)
+        rec["notes"] = "; ".join(n for n in notes if n); out.append(rec); continue
     if kind == "static_missing_jl" or kind == "static_missing_r":
         rec["status"] = "MISSING_IN_JULIA" if kind == "static_missing_jl" else "MISSING_IN_R"
         if kind == "static_missing_jl" and r is not None:

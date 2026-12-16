@@ -106,19 +106,19 @@ ext_gllvm_julia_bridge	-	gllvm_julia_fit / engine='julia' bridge	not_run	gllvmTM
 fam_truncated_nbinom1	truncated_nbinom1	zero-truncated NB1	fit	truncated_nbinom1()	(none)	no Julia family; R call refused/unsupported in this version
 miss_plot_Sigma	-	plot_Sigma_table/plot_Sigma_heatmap/plot_Sigma_comparison/plot_correlations/plot_anisotropy/plot_anisotropy2/plot_loadings_confidence_eye/plot_rotated_loadings/plot() methods	static_missing_jl	plot_Sigma_table/plot_Sigma_heatmap/plot_Sigma_comparison/plot_correlations/plot_anisotropy/plot_anisotropy2/plot_loadings_confidence_eye/plot_rotated_loadings/plot()	(none)	plotting
 miss_screen	-	screen_gllvmTMB / screen_control / screen_table (pre-fit screening)	static_missing_jl	screen_gllvmTMB	(none)	no Julia export
-miss_ridge_path	-	ridge_path	static_missing_jl	ridge_path	(none)	no Julia export
+miss_ridge_path	-	ridge_path	export_check_jl	ridge_path	ridge_path	export check: ridge_path (GLLVModels.jl#1668)
 miss_fixed_effect_priors	-	fixed_effect_priors / gllvmTMBcontrol priors	static_missing_jl	fixed_effect_priors	(none)	Julia has fit_gllvm(priors=) prior tables for limited routes
-miss_miss_control	-	miss_control / impute_model / phylo_signal_mi (modelled missing predictors)	static_missing_jl	miss_control	(none)	Julia has fit_gllvm_mi* (different API)
-miss_make_mesh	-	make_mesh / get_crs / add_utm_columns (SPDE mesh helpers)	static_missing_jl	make_mesh	(none)	Julia has spde_mesh_grid/delaunay; no add_utm/get_crs
-miss_pedigree	-	pedigree_to_A / pedigree_to_Ainv_sparse	static_missing_jl	pedigree_to_A	(none)	no Julia export
-miss_meta_V	-	meta_V / block_V / meta_known_V / meta (known sampling covariance)	static_missing_jl	meta_V	(none)	no Julia export found
+miss_miss_control	-	miss_control / impute_model / phylo_signal_mi (modelled missing predictors)	export_check_jl	miss_control	miss_control / impute_model / phylo_signal_mi	export check: miss_control / impute_model / phylo_signal_mi (GLLVModels.jl#1671)
+miss_make_mesh	-	make_mesh / get_crs / add_utm_columns (SPDE mesh helpers)	export_check_jl	make_mesh	make_mesh / get_crs / add_utm_columns	export check: make_mesh / get_crs / add_utm_columns (GLLVModels.jl#1672)
+miss_pedigree	-	pedigree_to_A / pedigree_to_Ainv_sparse	export_check_jl	pedigree_to_A	pedigree_to_A / pedigree_to_Ainv_sparse	export check: pedigree_to_A / pedigree_to_Ainv_sparse (GLLVModels.jl#1663)
+miss_meta_V	-	meta_V / block_V / meta_known_V / meta (known sampling covariance)	export_check_jl	meta_V	meta_V / block_V / meta_known_V	export check: meta_V / block_V / meta_known_V (GLLVModels.jl#1665; #1665 notes the known-V fit itself is still absent)
 miss_confirmatory_lambda	-	confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint	static_missing_jl	confirmatory_lambda	(none)	Julia has loading_profile confirmatory internals only
 miss_gllvmTMB_wide	-	gllvmTMB_wide / traits() wide-format interface	static_missing_jl	gllvmTMB_wide	(none)	Julia gllvm(@formula,Y,data) is a different front end
 miss_column_coef	-	column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...	static_missing_jl	column_coef	(none)	no Julia export found
-miss_spatial	-	spatial_latent/indep/dep/scalar (SPDE spatial terms through formula)	static_missing_jl	spatial_latent/indep/dep/scalar	(none)	Julia has fit_spde_latent_gllvm(mesh) - different interface; fit_spatial_dep_gllvm not implemented
+miss_spatial	-	spatial_latent/indep/dep/scalar (SPDE spatial terms through formula)	export_check_jl	spatial_latent/indep/dep/scalar	spatial_latent / spatial_indep / spatial_dep / spatial_scalar	export check: spatial_latent / spatial_indep / spatial_dep / spatial_scalar (GLLVModels.jl#1674 added spatial_latent)
 miss_family_gengamma	-	gengamma / delta_gengamma / gamma_mix / lognormal_mix / nbinom2_mix / delta_*_mix / delta_poisson_link_* / delta_truncated_nbinom1/2	static_missing_jl	gengamma	(none)	no Julia family
 miss_categorical	-	categorical / cumulative_logit / multinomial predictor-model families	static_missing_jl	categorical	(none)	Julia Multinomial has no latent variables
-miss_VP_gr	-	VP / gr / phylo_rr / spde deprecated aliases	static_missing_jl	VP	(none)	aliases
+miss_VP_gr	-	VP / gr / phylo_rr / spde deprecated aliases	export_check_jl	VP	VP / gr / phylo_rr / spde	export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names; R numeric pin pending)
 jonly_compoisson	-	Conway-Maxwell-Poisson	static_missing_r	(none)	fit_gllvm(Y;family=COMPoisson())	Julia-only exported feature
 jonly_hurdle	-	Hurdle Poisson/NB, Beta-hurdle	static_missing_r	(none)	fit_hurdle_poisson_gllvm/fit_hurdle_nb_gllvm	Julia-only exported feature
 jonly_ordered_beta	-	OrderedBeta	static_missing_r	(none)	fit_ordered_beta_gllvm	Julia-only exported feature

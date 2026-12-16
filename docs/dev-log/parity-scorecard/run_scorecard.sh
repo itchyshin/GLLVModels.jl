@@ -14,6 +14,7 @@ mkdir -p "$WORK/out" "$WORK/data"; rm -f "$WORK"/out/*.done
 ( cd "$HERE" && Rscript sim_data.R "$WORK/data" ) || exit 1
 ids=$(awk -F'\t' 'NR>1 && $4=="fit"{print $1}' "$HERE/rows.tsv")
 for l in R J; do for i in $ids; do echo "$i $l"; done; done | xargs -P "$NPROC" -L1 bash -c "\"$HERE/run_one.sh\" \$0 \$1 \"$WORK/data\" \"$WORK/out\""
+"$JULIA_BIN" --project="$JL_PROJECT" "$HERE/export_check.jl" "$HERE/rows.tsv" "$WORK/out" || echo "export_check.jl failed"
 python3 "$HERE/compare.py" "$HERE/rows.tsv" "$WORK/out" "$HERE/scorecard-$DATE.csv" "$HERE/linked.tsv"
 python3 "$HERE/summarize.py" "$HERE/scorecard-$DATE.csv" "$HERE/SUMMARY.md" > /dev/null   # SUMMARY.md is generated from the csv, never hand-edited
 echo "DONE $(date)" > "$WORK/DONE"

@@ -1,16 +1,16 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 72 (52.9% of all rows; 96.0% among the 75 PASS+FAIL rows). EXISTS_ONLY rows (8) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 136 rows; PASS = 72 (52.9% of all rows; 96.0% among the 75 PASS+FAIL rows). EXISTS_ONLY rows (13) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
 | status | rows |
 |---|---|
 | PASS | 72 |
-| MISSING_IN_JULIA | 18 |
 | NOT_RUN | 16 |
 | MISSING_IN_R | 16 |
-| EXISTS_ONLY | 8 |
+| MISSING_IN_JULIA | 13 |
+| EXISTS_ONLY | 13 |
 | FAIL | 3 |
 | ERROR_R | 1 |
 | KNOWN_GAP | 1 |
@@ -39,7 +39,7 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | 4 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
 | 5 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
 | 6 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
-| 7 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | aliases |
+| 7 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names; R  |
 | 8 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | Julia Multinomial has no latent variables |
 | 9 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
 | 10 | `miss_confirmatory_lambda` (confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint) | MISSING_IN_JULIA |  |  | Julia has loading_profile confirmatory internals only |

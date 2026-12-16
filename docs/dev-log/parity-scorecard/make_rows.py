@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_rows.py -- writes rows.tsv (the catalogue). kind: fit (R+Julia run), static_missing_jl, static_missing_r, not_run."""
+"""make_rows.py -- writes rows.tsv (the catalogue). kind: fit (R+Julia run), export_check_jl (Julia export lookup), static_missing_jl, static_missing_r, not_run."""
 R = []
 def add(rid, fam, feat, kind, rc, jc, notes=""): R.append((rid, fam, feat, kind, rc, jc, notes))
 F = "fit"
@@ -189,7 +189,24 @@ mj = [
  ("miss_VP_gr","VP / gr / phylo_rr / spde deprecated aliases","aliases"),
 ]
 add("fam_truncated_nbinom1","truncated_nbinom1","zero-truncated NB1","fit","truncated_nbinom1()","(none)","no Julia family; R call refused/unsupported in this version")
-for rid, ft, n in mj: add(rid, "-", ft, "static_missing_jl", ft.split(" ")[0], "(none)", n)
+# Antigravity 16 Dec (refs #1649): seven rows whose Julia side landed on main after the catalogue was written.
+# They are no longer static: run_scorecard.sh runs export_check.jl, which looks each listed Julia name up in
+# GLLVModels (exported / defined but not exported / absent), and compare.py scores the row from that check.
+EXPORT_CHECK = {
+ "miss_ridge_path": ("ridge_path", "export check: ridge_path (GLLVModels.jl#1668)"),
+ "miss_miss_control": ("miss_control / impute_model / phylo_signal_mi", "export check: miss_control / impute_model / phylo_signal_mi (GLLVModels.jl#1671)"),
+ "miss_make_mesh": ("make_mesh / get_crs / add_utm_columns", "export check: make_mesh / get_crs / add_utm_columns (GLLVModels.jl#1672)"),
+ "miss_pedigree": ("pedigree_to_A / pedigree_to_Ainv_sparse", "export check: pedigree_to_A / pedigree_to_Ainv_sparse (GLLVModels.jl#1663)"),
+ "miss_meta_V": ("meta_V / block_V / meta_known_V", "export check: meta_V / block_V / meta_known_V (GLLVModels.jl#1665; #1665 notes the known-V fit itself is still absent)"),
+ "miss_spatial": ("spatial_latent / spatial_indep / spatial_dep / spatial_scalar", "export check: spatial_latent / spatial_indep / spatial_dep / spatial_scalar (GLLVModels.jl#1674 added spatial_latent)"),
+ "miss_VP_gr": ("VP / gr / phylo_rr / spde", "export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names; R numeric pin pending)"),
+}
+for rid, ft, n in mj:
+    if rid in EXPORT_CHECK:
+        jc, note = EXPORT_CHECK[rid]
+        add(rid, "-", ft, "export_check_jl", ft.split(" ")[0], jc, note)
+    else:
+        add(rid, "-", ft, "static_missing_jl", ft.split(" ")[0], "(none)", n)
 # ---- Julia-only exported features ----
 jo = [
  ("jonly_compoisson","Conway-Maxwell-Poisson","fit_gllvm(Y;family=COMPoisson())"),
