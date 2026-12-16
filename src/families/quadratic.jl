@@ -169,6 +169,7 @@ applies the canonical [`rotation`](@ref).
 function getLV(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
     p, n = size(Y)
     K = size(fit.Λ, 2)
+    _check_postfit_response(fit.family, Y, nothing, "getLV(::QuadraticFit)")
     fam = _cov_family(fit.family, fit.dispersion)
     ones_p = ones(Int, p)
     Z = Matrix{Float64}(undef, K, n)

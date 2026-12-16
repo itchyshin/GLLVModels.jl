@@ -76,6 +76,7 @@ canonical [`rotation`](@ref).
 function getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Real};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
+    _check_postfit_response(fit.family, Y, N, "getLV(::RowEffectFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     O = _build_offset_row(fit.ρ, p)

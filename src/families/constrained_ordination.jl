@@ -123,6 +123,7 @@ applies the canonical [`rotation`](@ref) of `Λ`.
 function getLV(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
     p, n = size(Y)
+    _check_postfit_response(fit.family, Y, N, "getLV(::ConstrainedOrdinationFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     U, _ = _constrained_residual_modes(fit, Y, X, Nm)
     Zt = (fit.B' * X')' .+ permutedims(U)        # n×K full latent score z_s = B'x_s + u_s
@@ -141,6 +142,7 @@ function predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::Ab
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
     p, n = size(Y)
+    _check_postfit_response(fit.family, Y, N, "predict(::ConstrainedOrdinationFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     U, O = _constrained_residual_modes(fit, Y, X, Nm)
     η = fit.β .+ O .+ fit.Λ * U
