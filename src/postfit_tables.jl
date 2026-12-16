@@ -909,6 +909,10 @@ function tidy(fit::GllvmFit, Y::AbstractMatrix;
     effs = effects isa Symbol ? (effects,) : effects
     all(e -> e in (:fixed, :ran_pars, :cutpoint), effs) ||
         throw(ArgumentError("effects entries must be :fixed, :ran_pars, or :cutpoint."))
+    # Checked here: the tier builders below read an ArgumentError from `coef_table` as
+    # "this fit has no such terms", so a bad level would come back as an empty table.
+    0 < conf_level < 1 ||
+        throw(ArgumentError("conf_level must be in (0, 1); got $conf_level"))
 
     rows = NamedTuple[]
     for e in effs
