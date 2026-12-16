@@ -271,7 +271,8 @@ and positive counts to have separate predictors. The occurrence
 component estimates one logit intercept per trait. The zero-truncated
 Poisson component uses both covariance sources on its log mean.
 Measured zeros inform occurrence and count toward cell BIC. Positive
-counts inform both components.
+counts inform both components. The code converts `NA` to `missing` to
+exclude unmeasured cells from both likelihood components.
 
 ```julia
 using GLLVModels, DelimitedFiles, LinearAlgebra
@@ -303,8 +304,9 @@ hurdle_cv.best === nothing ? nothing : hurdle_cv.best.ranks
 ```
 
 The [response table](assets/structured-rank-hurdle-poisson.csv) contains
-392 measured outcomes and 219 positive counts. Each blocked fold trains
-on 294 outcomes and scores 98 held outcomes. Cell BIC and blocked CV
+392 measured outcomes and 219 positive counts. Each fold trains on 30
+groups (294 measured outcomes) and scores the other 10 groups (98 measured
+outcomes). Cell BIC and blocked CV
 select (0,1) on this Julia fixture. The selected fit stores occurrence
 logits and the native positive-count fit in `count_fit`. Inspect each
 attempt's folds if a required score is missing.
@@ -358,8 +360,9 @@ nb2_cv.best === nothing ? nothing : nb2_cv.best.ranks
 
 The [response table](assets/structured-rank-hurdle-nbinom2.csv) pairs
 each measured positive count with a zero in the same group. The 784
-measured outcomes include 392 positives. Each fold fits 588 measured
-outcomes and scores 196 held outcomes. Cell BIC selects (0,1). All 16
+measured outcomes include 392 positives. Keep each group together. Each
+fold trains on 30 groups (588 measured outcomes) and scores the other
+10 groups (196 measured outcomes). Cell BIC selects (0,1). All 16
 held scores are finite, and blocked CV selects (0,2). The selected fit
 stores the positive-count model in `count_fit`.
 
