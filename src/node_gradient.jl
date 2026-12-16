@@ -309,6 +309,10 @@ function build_node_perspecies(phy::AugmentedPhy{Float64}, σ_phy::AbstractVecto
     keep = filter(i -> i != phy.root_index, 1:phy.n_total)
     Qc = phy.Q_topology[keep, keep]
     nb = size(Qc, 1); p = phy.n_leaves
+    # `σ_phy[t]` is read for `t in 1:p` under `@inbounds` below: a short vector was
+    # read out of bounds and a long one was stored whole but used only in part.
+    length(σ_phy) == p ||
+        throw(ArgumentError("σ_phy length ($(length(σ_phy))) must equal phy.n_leaves ($p)"))
     lp = Vector{Int}(undef, p)
     @inbounds for t in 1:p
         l = phy.leaf_indices[t]; lp[t] = phy.root_index < l ? l - 1 : l
@@ -346,6 +350,10 @@ fitter). This is the OPPOSITE sign to [`node_grad`](@ref), whose blocks are
 """
 function grad_node_perspecies(st::NodePerSpecies, y::AbstractVector, μ::Real)
     p = st.phy.n_leaves; inve = 1.0 / st.σ²_eps; sp = st.σ_phy
+    # `r[t]` is read for `t in 1:p` under `@inbounds` below, and a length-1 `y`
+    # would broadcast against `σ_phy` without an error.
+    length(y) == p ||
+        throw(ArgumentError("y length ($(length(y))) must equal phy.n_leaves ($p)"))
     r = y .- μ
     # u = Σ⁻¹ r via Woodbury: Σ⁻¹ = inve I − inve² Λ_φ S Λ̃⁻¹ S' Λ_φ.
     Λφr = sp .* r
@@ -390,6 +398,10 @@ reference). Edge-frame branch increments derived by differencing
 """
 function node_blups(st::NodePerSpecies, y::AbstractVector, μ::Real)
     p = st.phy.n_leaves; inve = 1.0 / st.σ²_eps; sp = st.σ_phy
+    # A length-1 `y` would broadcast against `σ_phy` and return BLUPs for a
+    # constant trait without an error.
+    length(y) == p ||
+        throw(ArgumentError("y length ($(length(y))) must equal phy.n_leaves ($p)"))
     Λφr = sp .* (y .- μ)
     rhs = zeros(Float64, st.nb)
     @inbounds for t in 1:p; rhs[st.leaf_pos[t]] = inve * Λφr[t]; end
