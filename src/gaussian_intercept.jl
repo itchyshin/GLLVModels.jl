@@ -46,6 +46,18 @@ _mean_X(fit::GllvmFit, X, n) =
     X === nothing && n !== nothing && _has_intercept_design(fit) ?
         _intercept_design(fit, n) : X
 
+# Gaussian confint/profile paths rebuild the NLL from stored parameters. When the
+# fit estimated coefficients β against an explicit design, the same `X` must be
+# supplied (trait-intercept fits record `:mean_design` and are filled by `_mean_X`).
+function _confint_mean_X(fit::GllvmFit, X, n, caller::AbstractString)
+    X = _mean_X(fit, X, n)
+    q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    q > 0 && X === nothing && throw(ArgumentError(
+        "$caller requires the design matrix `X` used when fitting (pass the same " *
+        "`X` as `fit_gaussian_gllvm` / `fit_gllvm`); without it the likelihood cannot be rebuilt"))
+    return X
+end
+
 # _fit_gaussian_trait_intercepts(Y; K, kwargs...) -> GllvmFit
 #
 # Gaussian GLLVM with one estimated intercept per trait: the model behind
