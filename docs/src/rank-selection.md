@@ -318,6 +318,55 @@ Pass the same options to `fit_gllvm(hurdle_y, hurdle_sources; ...)`
 to return the selected fit directly. Its likelihood, observation count,
 and parameter count include both components.
 
+## Compare ranks for hurdle negative binomial counts
+
+Use `GLLVModels.HurdleNB()` with named ranks when the positive counts
+need an estimated negative binomial size. Each trait has its own size
+and occurrence intercept. The two covariance ranks act on the
+positive-count mean. Each measured zero contributes to occurrence
+and the cell BIC sample size. An unmeasured cell contributes to
+neither likelihood component.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+nb2_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+nb2_data, _ = readdlm(joinpath(nb2_assets, "structured-rank-hurdle-nbinom2.csv"),
+                     ','; header=true)
+nb2_kernel, _ = readdlm(joinpath(nb2_assets, "structured-rank-mixed-exponential-kernel.csv"),
+                       ',', Float64; header=true)
+nb2_groups = Int.(nb2_data[:, 1])
+nb2_folds = Int.(nb2_data[:, 2])
+nb2_y = permutedims(Matrix{Union{Missing,Float64}}(
+    map(x -> x == "NA" ? missing : Float64(x), nb2_data[:, 3:end])))
+nb2_sources = [
+    SourceCovariance(nb2_kernel + 1e-8I; groups=nb2_groups, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(nb2_kernel)...);
+                     groups=nb2_groups, name=:tip, rank=1, unique=true),
+]
+nb2_ranks = (phy=0:1, tip=1:2)
+nb2_bic = select_lv(nb2_y, nb2_sources; ranks=nb2_ranks,
+                    family=GLLVModels.HurdleNB(), criterion=:bic, site_groups=nb2_groups)
+nb2_cv = select_lv(nb2_y, nb2_sources; ranks=nb2_ranks,
+                   family=GLLVModels.HurdleNB(), criterion=:blocked_cv,
+                   site_groups=nb2_groups, folds=nb2_folds)
+[(attempt.ranks, attempt.bic, attempt.status, attempt.message) for attempt in nb2_bic.attempts]
+[(attempt.ranks, fold.fold, fold.message) for attempt in nb2_cv.attempts
+    for fold in attempt.folds if ismissing(fold.log_score)]
+nb2_cv.best === nothing ? nothing : nb2_cv.best.ranks
+```
+
+The [response table](assets/structured-rank-hurdle-nbinom2.csv) pairs
+each measured positive count with a zero in the same group. The 784
+measured outcomes include 392 positives. Each fold fits 588 measured
+outcomes and scores 196 held outcomes. Cell BIC selects (0,1). All 16
+held scores are finite, and blocked CV selects (0,2). The selected fit
+stores the positive-count model in `count_fit`.
+
+A size near the Poisson limit can make a candidate ineligible. Inspect
+the candidate and fold messages before using the selected fit. Inference
+from the selected fit is conditional on its ranks.
+
 ## Compare ranks for zero-inflated counts
 
 Use `zi_poisson()` when the model has structural zeros in addition
