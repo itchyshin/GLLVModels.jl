@@ -213,3 +213,37 @@ end
     @test !accepts("NoXChange", x_stop; g_tol=1e-6, packed_norm=2.01e-6)
     @test accepts("NoXChange", x_stop; g_tol=1e-6, packed_norm=2e-6, reported_norm=2e-6)
 end
+
+@testset "Internal COM-Poisson fitted-object IC guards" begin
+    G = GLLVModels
+    β = [0.1, 0.2, 0.3]
+    ν = 1.2
+    covariances = [Matrix(Diagonal([0.3, 0.5, 0.8])), Matrix(Diagonal([0.0, 0.25, 0.4]))]
+    parameters = [β; 0.3; 0.5; 0.8; 0.0; 0.25; 0.4; log(ν)]
+    fit = G._COMPoissonRankSourcesFit(β, ν, covariances, parameters, [:tip => 1], -70.0,
+                                      46, true, 0.0, 1.0, 1, NamedTuple[])
+
+    @test G.coef(fit) == β
+    @test G.nobs(fit) == 46
+    @test G.loglikelihood(fit) == -70.0
+    @test G.dof(fit) == length(parameters) == 10
+    @test G.aic === G.StatsAPI.aic
+    @test G.bic === G.StatsAPI.bic
+    for (criterion, accessor) in (("AIC", G.StatsAPI.aic), ("AICc", G.StatsAPI.aicc), ("BIC", G.StatsAPI.bic),
+                                  ("AIC", G.aic), ("BIC", G.bic))
+        result = try
+            accessor(fit)
+        catch err
+            err
+        end
+        @test result isa ArgumentError
+        @test result isa ArgumentError && occursin(criterion, result.msg) &&
+              occursin("criterion=:blocked_cv", result.msg)
+    end
+
+    ordinary = G.LaplaceRankSourcesFit([0.1], [Matrix(Diagonal([0.2]))], [0.1, 0.2], -12.0, 46,
+                                       true, 0.0, 1, NamedTuple[], Float64[], Float64[])
+    @test G.aic(ordinary) == 28.0
+    @test G.StatsAPI.aicc(ordinary) ≈ 28.0 + 12 / 43
+    @test G.bic(ordinary) ≈ 24.0 + 2log(46)
+end

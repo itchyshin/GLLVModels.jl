@@ -19,7 +19,14 @@ end
 coef(fit::_COMPoissonRankSourcesFit) = fit.beta
 loglikelihood(fit::_COMPoissonRankSourcesFit) = fit.loglik
 nobs(fit::_COMPoissonRankSourcesFit) = fit.observations
+# Nominal coordinate count for shape and convergence diagnostics.
 dof(fit::_COMPoissonRankSourcesFit) = length(fit.parameters)
+
+_compoisson_rank_ic_error(criterion) = throw(ArgumentError(
+    "$criterion is unavailable for named COM-Poisson fits. Use criterion=:blocked_cv for named rank selection."))
+StatsAPI.aic(::_COMPoissonRankSourcesFit) = _compoisson_rank_ic_error("AIC")
+StatsAPI.aicc(::_COMPoissonRankSourcesFit) = _compoisson_rank_ic_error("AICc")
+StatsAPI.bic(::_COMPoissonRankSourcesFit) = _compoisson_rank_ic_error("BIC")
 
 const _CMP_RANK_LABEL = "structured COM-Poisson"
 const _CMP_RANK_SCORE_TOL = 1e-5
