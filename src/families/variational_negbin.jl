@@ -116,6 +116,9 @@ function _va_site_negbin(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMat
         β::AbstractVector, r::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_negbin_elbo(Float64[], y, Λ, Λ2, β, r, x, w; obs = obs)
     negelbo(ψ) = -_va_site_negbin_elbo(ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     g!(G, ψ) = _va_site_negbin_grad!(G, ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     ψ0 = zeros(2K)
@@ -132,6 +135,8 @@ function _va_site_negbin_mv(y::AbstractVector, Λ::AbstractMatrix, Λ2::Abstract
         β::AbstractVector, r::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    K == 0 && return (_va_site_negbin_elbo(Float64[], y, Λ, Λ2, β, r, x, w; obs = obs),
+                      Float64[], Float64[])                  # see `_va_site_negbin`
     negelbo(ψ) = -_va_site_negbin_elbo(ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     g!(G, ψ) = _va_site_negbin_grad!(G, ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     ψ0 = zeros(2K)
