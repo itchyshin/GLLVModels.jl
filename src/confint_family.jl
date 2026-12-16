@@ -509,7 +509,7 @@ function _family_ci(fit::GP1Fit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                Yb[t, s] = _rand_gp1(rng, fam, linkinv(link, _clamp_eta(η[t])))
+                Yb[t, s] = _rand_gp1(rng, fam, linkinv(link, _clamp_eta(link, η[t])))
             end
         end
         return Yb
@@ -600,7 +600,7 @@ function _family_ci(fit::GammaFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = rand(rng, Gamma(α, μ / α))
             end
         end
@@ -1519,7 +1519,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_tweedie(rng, μ, φ, pw)
             end
         end
@@ -1677,7 +1677,7 @@ function _family_ci(fit::ExponentialFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                Yb[t, s] = rand(rng, Exponential(max(linkinv(link, _clamp_eta(η[t])), 1e-12)))
+                Yb[t, s] = rand(rng, Exponential(max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)))
             end
         end
         return Yb
@@ -1772,7 +1772,7 @@ function _family_ci(fit::RowRandomFit, Y::AbstractMatrix;
             ρ = fit.σ_row * randn(rng)                       # per-site random intercept
             η = fit.β .+ ρ .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = linkinv(lk, _clamp_eta(η[t]))
+                μ = linkinv(lk, _clamp_eta(lk, η[t]))
                 Yb[t, s] = _cov_sample(fam, μ, Nm[t, s], rng)
             end
         end
