@@ -106,6 +106,44 @@ holds out 29 observations and the other three hold out 30 each.
 Lower `blocked_cv` means higher total held log density.
 
 
+## Compare Gaussian ranks for two fixed kernels
+
+Use two named `SourceCovariance` terms when each kernel describes a
+different relationship among the same groups. Here each group has
+one measurement column, the Gaussian observation SD is fixed at 0.25,
+and each source has its own trait-specific diagonal variances.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+kernel_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+kernel_file(suffix) = joinpath(kernel_assets, "structured-rank-two-kernel-$suffix.csv")
+kernel_data, _ = readdlm(kernel_file("responses"), ','; header=true)
+kernel_y = permutedims(Matrix{Union{Missing,Float64}}(
+    map(x -> x == "NA" ? missing : Float64(x), kernel_data[:, 3:end])))
+kernel_groups = collect(axes(kernel_y, 2))
+kernel_folds = Int.(kernel_data[:, 2])
+effective_kernel(suffix) = readdlm(kernel_file(suffix), ',', Float64) + 1e-8I
+kernel_sources = [
+    SourceCovariance(effective_kernel("left"); groups=kernel_groups, name=:left, rank=1, unique=true),
+    SourceCovariance(effective_kernel("right"); groups=kernel_groups, name=:right, rank=1, unique=true),
+]
+kernel_cv = select_lv(kernel_y, kernel_sources; ranks=(left=1:2, right=1:2),
+                      criterion=:blocked_cv, site_groups=kernel_groups, folds=kernel_folds,
+                      sigma_eps_fixed=0.25)
+[(attempt.ranks, attempt.blocked_cv, attempt.status) for attempt in kernel_cv.attempts]
+[(attempt.ranks, fold.fold, fold.message) for attempt in kernel_cv.attempts
+    for fold in attempt.folds if ismissing(fold.log_score)]
+kernel_cv.best === nothing ? nothing : kernel_cv.best.ranks
+```
+
+The synthetic fixture has 98 measured cells across 20 groups. Each
+fold fits 15 groups and scores the other five. The small diagonal
+adjustment matches the effective kernels used by the R example.
+Both kernels contribute covariance between training and held groups.
+All 16 fold scores are available and the example selects (1,1).
+A failed required fold leaves the grid undecided.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
