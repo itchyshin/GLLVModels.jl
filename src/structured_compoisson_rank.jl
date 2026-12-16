@@ -24,6 +24,7 @@ dof(fit::_COMPoissonRankSourcesFit) = length(fit.parameters)
 const _CMP_RANK_LABEL = "structured COM-Poisson"
 const _CMP_RANK_SCORE_TOL = 1e-5
 const _CMP_RANK_FD_STEP = 4e-5
+const _CMP_RANK_DEFAULT_G_TOL = 2e-6
 
 function _compoisson_rank_layout(sources, p)
     length(sources) == 2 && allunique(s.name for s in sources) ||
@@ -316,6 +317,32 @@ function _compoisson_rank_polish!(θ, loss, bounded, active)
     error("unreachable COM-Poisson face refinement")
 end
 
+# Optim's enum alone can hide a coincident time, call or line-search stop.
+# Keep the strict path for older result layouts without independent flags.
+function _compoisson_rank_can_refine_stop(code, flags, iterations;
+        g_tol, initial_loss, terminal_loss, reported_loss, reported_norm, packed_norm)
+    flags isa NamedTuple && iterations > 0 || return false
+    expected = if code == "NoXChange"
+        :x_converged
+    elseif code == "NoObjectiveChange"
+        :f_converged
+    elseif code == "Iterations"
+        :iterations
+    else
+        return false
+    end
+    get(flags, expected, nothing) === true || return false
+    prohibited = (:time_limit, :f_limit_reached, :g_limit_reached, :h_limit_reached,
+                  :callback, :f_increased, :ls_failed)
+    all(flag -> get(flags, flag, nothing) === false, prohibited) || return false
+
+    # The near-stationarity bound also applies when a caller loosens g_tol.
+    cap = 2 * min(g_tol, _CMP_RANK_DEFAULT_G_TOL)
+    all(isfinite, (initial_loss, terminal_loss, reported_loss)) || return false
+    terminal_loss <= initial_loss + 1e-8 && abs(terminal_loss - reported_loss) <= 1e-8 || return false
+    return 0 <= reported_norm <= cap && 0 <= packed_norm <= cap
+end
+
 function _compoisson_rank_optimize(cells, packed, bounded; g_tol, iterations, time_limit)
     refused = Dict{String,Int}()
     evaluations = 0
@@ -346,14 +373,24 @@ function _compoisson_rank_optimize(cells, packed, bounded; g_tol, iterations, ti
     packed_gradient = gradient!(similar(packed), raw_packed)
     natural_gradient = _compoisson_rank_gradient!(similar(raw), loss, raw, bounded, base, _CMP_RANK_FD_STEP)
     active = bounded .& (raw .<= 1e-7) .& (natural_gradient .> 0)
-    raw_diag = (; parameters=raw, packed=copy(raw_packed), code,
-        iterations=Optim.iterations(result), gradient_converged=initial_converged,
-        packed_gradient_norm=norm(packed_gradient, Inf), natural_score=-natural_gradient, value=-base)
+    completed_iterations = Optim.iterations(result)
+    stop_flags = hasproperty(result, :stopped_by) ? result.stopped_by : nothing
+    reported_norm = hasproperty(result, :g_residual) ? result.g_residual : NaN
+    packed_norm = norm(packed_gradient, Inf)
+    gradient_eligible = initial_converged && packed_norm <= g_tol
+    alternate_eligible = !gradient_eligible && all(isfinite, natural_gradient) &&
+        _compoisson_rank_can_refine_stop(code, stop_flags, completed_iterations; g_tol,
+            initial_loss=initial, terminal_loss=base, reported_loss=Optim.minimum(result),
+            reported_norm, packed_norm)
+    raw_diag = (; parameters=raw, packed=copy(raw_packed), code, stop_flags,
+        iterations=completed_iterations, gradient_converged=initial_converged,
+        gradient_eligible, alternate_eligible, reported_gradient_norm=reported_norm,
+        packed_gradient_norm=packed_norm, natural_score=-natural_gradient, value=-base)
     polished = point = nothing
     message = nothing
     try
-        initial_converged && raw_diag.packed_gradient_norm <= g_tol ||
-            throw(DomainError(raw_diag.packed_gradient_norm, "COM-Poisson Optim gradient tolerance was not met"))
+        gradient_eligible || alternate_eligible ||
+            throw(DomainError(packed_norm, "COM-Poisson Optim gradient tolerance was not met"))
         isfinite(initial) && isfinite(base) && abs(base - Optim.minimum(result)) <= 1e-8 ||
             throw(DomainError(base, "COM-Poisson raw and replayed training losses disagree"))
         all(isfinite, natural_gradient) || throw(DomainError(nothing, "COM-Poisson raw natural score is nonfinite"))
@@ -379,7 +416,7 @@ end
 
 function _fit_structured_compoisson_rank(Y, sources; site_groups, mask=nothing,
         ν_start=0.85, variance_start=nothing, loading_start=nothing,
-        g_tol=2e-6, iterations=110, time_limit=160.0)
+        g_tol=_CMP_RANK_DEFAULT_G_TOL, iterations=110, time_limit=160.0)
     isfinite(g_tol) && g_tol > 0 && iterations isa Integer && iterations >= 0 &&
         isfinite(time_limit) && time_limit > 0 ||
         throw(ArgumentError("COM-Poisson optimizer requires a positive tolerance and time limit and nonnegative iterations"))

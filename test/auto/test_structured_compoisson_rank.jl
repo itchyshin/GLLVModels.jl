@@ -164,3 +164,44 @@ end
     @test delegated.criterion === :blocked_cv && delegated.best === nothing
     @test delegated.observation_mask == unsuccessful.observation_mask
 end
+
+@testset "COM-Poisson stopped Optim refinement guard" begin
+    G = GLLVModels
+    clean = (; x_converged=false, f_converged=false, g_converged=false,
+        f_limit_reached=false, g_limit_reached=false, h_limit_reached=false, time_limit=false,
+        callback=false, f_increased=false, ls_failed=false, iterations=false)
+    x_stop = merge(clean, (; x_converged=true))
+    f_stop = merge(clean, (; f_converged=true))
+    iteration_stop = merge(clean, (; iterations=true))
+    defaults = (; g_tol=2e-6, initial_loss=1275.0, terminal_loss=1250.0,
+        reported_loss=1250.0, reported_norm=2.8e-6, packed_norm=3.5e-6)
+    function accepts(code, flags; iterations=23, kwargs...)
+        return G._compoisson_rank_can_refine_stop(code, flags, iterations; merge(defaults, (; kwargs...))...)
+    end
+    @test accepts("NoXChange", x_stop)
+    @test accepts("NoObjectiveChange", f_stop)
+    @test accepts("Iterations", iteration_stop; iterations=110)
+    @test !accepts("Iterations", iteration_stop; iterations=0)
+    @test !accepts("NoXChange", f_stop)
+    @test !accepts("SmallObjectiveChange", f_stop)
+    @test !accepts("NoObjectiveChange", nothing)
+    @test !accepts("Iterations", (; iterations=true, time_limit=false); iterations=110)
+    for field in (:time_limit, :f_limit_reached, :g_limit_reached, :h_limit_reached,
+                  :callback, :f_increased, :ls_failed)
+        rejected = merge(iteration_stop, NamedTuple{(field,)}((true,)))
+        @test !accepts("Iterations", rejected; iterations=110)
+    end
+    @test !accepts("FailedLinesearch", merge(x_stop, (; ls_failed=true)))
+    @test !accepts("Time", merge(x_stop, (; time_limit=true)))
+    @test !accepts("NoXChange", x_stop; initial_loss=1249.0)
+    @test !accepts("NoXChange", x_stop; reported_loss=1250.01)
+    @test !accepts("NoXChange", x_stop; terminal_loss=Inf)
+    @test !accepts("NoXChange", x_stop; reported_norm=NaN)
+    @test !accepts("NoXChange", x_stop; packed_norm=Inf)
+    @test !accepts("NoXChange", x_stop; reported_norm=-1e-6)
+    @test accepts("NoXChange", x_stop; reported_norm=4e-6, packed_norm=4e-6)
+    @test !accepts("NoXChange", x_stop; g_tol=1e-3, packed_norm=4.01e-6)
+    @test !accepts("NoXChange", x_stop; g_tol=1e-3, reported_norm=4.01e-6)
+    @test !accepts("NoXChange", x_stop; g_tol=1e-6, packed_norm=2.01e-6)
+    @test accepts("NoXChange", x_stop; g_tol=1e-6, packed_norm=2e-6, reported_norm=2e-6)
+end
