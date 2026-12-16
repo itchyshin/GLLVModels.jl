@@ -574,6 +574,51 @@ candidates and scored all 16 held folds. Cell BIC and blocked CV
 selected `(phy = 0, tip = 0)`. Each fold had 4,293 training trials
 and 1,431 held trials.
 
+## Compare ranks for hurdle Poisson counts
+
+Use `HurdlePoisson()` with a named source grid when you want occurrence
+and positive counts to have separate predictors. The occurrence
+component estimates one logit intercept per trait. The zero-truncated
+Poisson component uses both covariance sources on its log mean.
+Measured zeros inform occurrence and count toward cell BIC. Positive
+counts inform both components.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+hurdle_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+hurdle_data, _ = readdlm(joinpath(hurdle_assets, "structured-rank-hurdle-poisson.csv"),
+                        ','; header=true)
+hurdle_kernel, _ = readdlm(joinpath(hurdle_assets, "structured-rank-mixed-exponential-kernel.csv"),
+                          ',', Float64; header=true)
+hurdle_groups = Int.(hurdle_data[:, 1])
+hurdle_folds = Int.(hurdle_data[:, 2])
+hurdle_y = permutedims(Matrix{Union{Missing,Float64}}(
+    map(x -> x == "NA" ? missing : Float64(x), hurdle_data[:, 3:end])))
+hurdle_sources = [
+    SourceCovariance(hurdle_kernel + 1e-8I; groups=hurdle_groups, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(hurdle_kernel)...);
+                     groups=hurdle_groups, name=:tip, rank=1, unique=true),
+]
+hurdle_ranks = (phy=0:1, tip=1:2)
+hurdle_bic = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
+                       family=HurdlePoisson(), criterion=:bic, site_groups=hurdle_groups)
+hurdle_cv = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
+                      family=HurdlePoisson(), criterion=:blocked_cv,
+                      site_groups=hurdle_groups, folds=hurdle_folds)
+[(attempt.ranks, attempt.bic, attempt.status) for attempt in hurdle_bic.attempts]
+[(attempt.ranks, fold.fold, fold.message) for attempt in hurdle_cv.attempts
+    for fold in attempt.folds if ismissing(fold.log_score)]
+hurdle_cv.best === nothing ? nothing : hurdle_cv.best.ranks
+```
+
+The [response table](assets/structured-rank-hurdle-poisson.csv) contains
+392 measured outcomes and 219 positive counts. Each blocked fold trains
+on 294 outcomes and scores 98 held outcomes. Cell BIC and blocked CV
+select (0,1) on this Julia fixture. The selected fit stores occurrence
+logits and the native positive-count fit in `count_fit`. Inspect each
+attempt's folds if a required score is missing.
+
 ## Compare ranks for delta responses
 
 Use a delta model for nonnegative measurements with genuine zeros
