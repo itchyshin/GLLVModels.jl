@@ -653,7 +653,7 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         ZIPRankSourcesFit(fit_fields...)
 end
 
-function _zip_rank_diagnostic(fit, _; label="ZIP")
+function _zip_rank_diagnostic(fit, _sources; label="ZIP")
     all(z -> isfinite(z) && 0 < z < 1, fit.zi) ||
         return "$label structural-zero probabilities must be finite and interior"
     isfinite(fit.mode_gradient) && fit.mode_gradient <= 1e-10 ||
