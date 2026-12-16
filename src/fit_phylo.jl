@@ -166,7 +166,8 @@ function fit_phylo_gaussian(phy::AugmentedPhy, y::AbstractVector; kwargs...)
     p = phy.n_leaves
     length(y) == p ||
         throw(DimensionMismatch("length(y) = $(length(y)) ≠ number of tips $p"))
-    return _fit_phylo_gaussian_lbfgs(p, collect(float.(y)),
+    # Float64 trait vector: `float.(y)` keeps Float32 / BigFloat, which the worker does not take.
+    return _fit_phylo_gaussian_lbfgs(p, collect(Float64, y),
         (σ_phy, σ²_eps) -> build_node_perspecies(phy, σ_phy, σ²_eps); kwargs...)
 end
 
@@ -183,7 +184,8 @@ function fit_phylo_gaussian(pp::PrecisionPhy, y::AbstractVector; kwargs...)
     p = pp.n_leaves
     length(y) == p ||
         throw(DimensionMismatch("length(y) = $(length(y)) ≠ number of tips $p"))
-    return _fit_phylo_gaussian_lbfgs(p, collect(float.(y)),
+    # Float64 trait vector: `float.(y)` keeps Float32 / BigFloat, which the worker does not take.
+    return _fit_phylo_gaussian_lbfgs(p, collect(Float64, y),
         (σ_phy, σ²_eps) -> _build_precision_phy_fit_state(pp, σ_phy, σ²_eps);
         kwargs...)
 end
