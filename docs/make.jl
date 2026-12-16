@@ -69,7 +69,7 @@ let build = joinpath(@__DIR__, "build"), source_assets = joinpath(@__DIR__, "src
     sites = filter(path -> isdir(path) && isfile(joinpath(path, "index.html")),
                    readdir(build; join=true))
     local_build && isempty(sites) && error("No rendered local documentation site found")
-    rank_fixtures = filter(name -> occursin(r"^structured-rank-.*\.csv$", name), readdir(source_assets))
+    rank_fixtures = filter(name -> occursin(r"^(structured-rank|rank-crossed)-.*\.csv$", name), readdir(source_assets))
     for site in sites
         assets = mkpath(joinpath(site, "assets"))
         for fixture in rank_fixtures
