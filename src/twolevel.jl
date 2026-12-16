@@ -120,6 +120,18 @@ individual by the rotation trick on `Σ_i = I_{n_i} ⊗ Σ_W + J_{n_i} ⊗ Σ_B`
 function twolevel_marginal_loglik(y::AbstractMatrix, individual::AbstractVector,
         Λ_B::AbstractMatrix, σ²_B::AbstractVector,
         Λ_W::AbstractMatrix, σ²_W::AbstractVector)
+    p, ntot = size(y)
+    # `ind_idx` below indexes the columns of `y` by position in `individual`, so a
+    # shorter `individual` would silently leave the remaining columns out of the
+    # likelihood (and a longer one index past the end).
+    length(individual) == ntot ||
+        throw(DimensionMismatch("individual length must equal n_obs = $ntot"))
+    size(Λ_B, 1) == p && size(Λ_W, 1) == p ||
+        throw(DimensionMismatch("Λ_B and Λ_W must have one row per trait (p = $p)"))
+    length(σ²_B) == p && length(σ²_W) == p ||
+        throw(DimensionMismatch("σ²_B and σ²_W must have one entry per trait (p = $p)"))
+    all(>=(0), σ²_B) && all(>=(0), σ²_W) ||
+        throw(ArgumentError("σ²_B and σ²_W are variances and must be non-negative"))
     codes, _ = _code_grouping(individual)
     L = maximum(codes)
     ind_idx = [findall(==(g), codes) for g in 1:L]
