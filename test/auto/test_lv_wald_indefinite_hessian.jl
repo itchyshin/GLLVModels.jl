@@ -58,7 +58,7 @@ using Distributions: NegativeBinomial
             end
             fit = fit_nb_gllvm(Y; K = K, X_lv = X_lv, iterations = 1)
             nll = G._lv_packed_nll(fit, Y, X_lv, 1, nothing, nothing)
-            safenll = v -> (val = try nll(v) catch; 1e12 end; isfinite(val) ? val : 1e12)
+            safenll = v -> (val = try nll(v) catch err; err isa InterruptException && rethrow(); 1e12 end; isfinite(val) ? val : 1e12)
             H = G._fd_hessian(safenll, collect(Float64, fit.theta_packed))
             ispd = all(isfinite, H) && isposdef(Symmetric((H .+ H') ./ 2))
             r = confint_lv_effects(fit, Y, X_lv)

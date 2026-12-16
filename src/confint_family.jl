@@ -3943,7 +3943,8 @@ function _lv_wald_from_hessian(H::AbstractMatrix, x::AbstractVector, p::Integer,
     Σ = nothing
     if all(isfinite, H)
         Hs = Symmetric((H .+ H') ./ 2)
-        isposdef(Hs) && (Σ = try inv(Hs) catch; nothing end)
+        F = cholesky(Hs; check = false)
+        Σ = issuccess(F) ? inv(F) : nothing
     end
     b̂ = extractor(x, p, K, q_lv)
     nb = length(b̂); se = fill(NaN, nb); pd = Σ !== nothing
