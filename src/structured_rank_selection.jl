@@ -580,6 +580,14 @@ retains candidates and folds that fail the count diagnostics and
 requires finite sizes strictly between `1e-6` and `1e4` for eligible
 fits. This interface supplies rank comparison and point estimates.
 
+Use `family=BetaHurdle()` for measured zeros and proportions strictly
+between zero and one. The positive component uses a logit mean, a
+precision per trait, and signed observed curvature. The named fit
+retains `positive_fit`, `occurrence_logits`, and `occurrence_loglik`.
+The same measured-cell penalties and training-only fold scoring apply.
+A held score can be positive because the positive part uses a density.
+A held block of zeros contributes occurrence mass only.
+
 Use `family=zi_poisson()` with `:aic`, `:bic`, `:bic_sites` or
 `:blocked_cv`. Each trait has a count intercept and a structural-zero
 logit. Covariance sources apply to the count predictor. The fit records
@@ -716,8 +724,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     zib = family isa ZiBinomial
     hurdle = family isa _HurdleRankFamily
     exponential = family isa Exponential
-    hurdle && link !== nothing &&
-        throw(ArgumentError("structured $(_hurdle_rank_label(family)) uses a logit occurrence link and a log count link"))
+    if hurdle && link !== nothing
+        links = family isa BetaHurdle ? "logit occurrence and positive-mean links" :
+                                       "a logit occurrence link and a log count link"
+        throw(ArgumentError("structured $(_hurdle_rank_label(family)) uses $links"))
+    end
     !(ordinal || binomial || zero_inflated || exponential) && link !== nothing &&
         throw(ArgumentError("link is available for structured ordinal, binomial, zero-inflated or Exponential rank selection"))
     exponential && !(link isa Union{Nothing,LogLink}) &&
@@ -1470,6 +1481,11 @@ function _masked_dispersed_cv_likelihoods(family, observed, design, projected, s
     log_dispersion = log.(dispersion)
     train = _masked_dispersed_rank_point(family, observed.y[training], observed.trials[training],
         design[training, :], training_covariance, fit.beta, log_dispersion, training_lift, observed.traits[training])
+    if length(training) == length(observed.cells)
+        # A hurdle fold with all measured zeros has no held positive density.
+        value = train === nothing ? -Inf : train.value
+        return value, value
+    end
     joint = _masked_dispersed_rank_point(family, observed.y, observed.trials, design, covariance, fit.beta,
                                         log_dispersion, lift, observed.traits)
     return train === nothing ? -Inf : train.value, joint === nothing ? -Inf : joint.value

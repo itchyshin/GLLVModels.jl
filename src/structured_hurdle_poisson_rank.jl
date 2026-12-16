@@ -14,25 +14,44 @@ struct HurdleNB2RankSourcesFit <: StatsAPI.StatisticalModel
     converged::Bool
 end
 
-const _HurdleRankFamily = Union{HurdlePoisson,HurdleNB}
-const _HurdleRankSourcesFit = Union{HurdlePoissonRankSourcesFit,HurdleNB2RankSourcesFit}
-loglikelihood(fit::_HurdleRankSourcesFit) = loglikelihood(fit.count_fit) + fit.occurrence_loglik
+struct HurdleBetaRankSourcesFit <: StatsAPI.StatisticalModel
+    positive_fit::LaplaceRankSourcesFit
+    occurrence_logits::Vector{Float64}
+    occurrence_loglik::Float64
+    observations::Int
+    converged::Bool
+end
+
+const _HurdleCountRankFamily = Union{HurdlePoisson,HurdleNB}
+const _HurdleRankFamily = Union{_HurdleCountRankFamily,BetaHurdle}
+const _HurdleCountRankSourcesFit = Union{HurdlePoissonRankSourcesFit,HurdleNB2RankSourcesFit}
+const _HurdleRankSourcesFit = Union{_HurdleCountRankSourcesFit,HurdleBetaRankSourcesFit}
+_hurdle_positive_fit(fit::_HurdleCountRankSourcesFit) = fit.count_fit
+_hurdle_positive_fit(fit::HurdleBetaRankSourcesFit) = fit.positive_fit
+loglikelihood(fit::_HurdleRankSourcesFit) = loglikelihood(_hurdle_positive_fit(fit)) + fit.occurrence_loglik
 nobs(fit::_HurdleRankSourcesFit) = fit.observations
-dof(fit::_HurdleRankSourcesFit) = dof(fit.count_fit) + length(fit.occurrence_logits)
+dof(fit::_HurdleRankSourcesFit) = dof(_hurdle_positive_fit(fit)) + length(fit.occurrence_logits)
 
 _hurdle_rank_label(::HurdlePoisson) = "hurdle Poisson"
 _hurdle_rank_label(::HurdleNB) = "hurdle NB2"
+_hurdle_rank_label(::BetaHurdle) = "hurdle Beta"
 _hurdle_rank_count_family(::HurdlePoisson) = TruncatedPoisson()
 # Start every count size at one, as in the audited structured component fit.
 _hurdle_rank_count_family(::HurdleNB) = TruncatedNegBin2(1.0)
+_hurdle_rank_positive_family(hurdle::_HurdleCountRankFamily) = _hurdle_rank_count_family(hurdle)
+_hurdle_rank_positive_family(::BetaHurdle) = Beta(12.0, 1.0)
+_hurdle_rank_fit_type(::HurdlePoisson) = HurdlePoissonRankSourcesFit
+_hurdle_rank_fit_type(::HurdleNB) = HurdleNB2RankSourcesFit
+_hurdle_rank_fit_type(::BetaHurdle) = HurdleBetaRankSourcesFit
 
 function _hurdle_rank_logits(hurdle, Y, measured)
+    kind = hurdle isa BetaHurdle ? "response" : "count"
     return map(axes(Y, 1)) do trait
         cells = view(Y, trait, :)[view(measured, trait, :)]
         positives = count(>(0), cells)
         zeros = length(cells) - positives
         positives > 0 && zeros > 0 || throw(ArgumentError(
-            "$(_hurdle_rank_label(hurdle)) requires a measured zero and positive count in trait row $trait"))
+            "$(_hurdle_rank_label(hurdle)) requires a measured zero and positive $kind in trait row $trait"))
         log(positives) - log(zeros)
     end
 end
@@ -42,21 +61,23 @@ function _hurdle_occurrence_loglik(Y, measured, logits)
                for cell in findall(measured); init=0.0)
 end
 
-function _hurdle_rank_result(hurdle, count_fit, logits, Y, measured)
+function _hurdle_rank_result(hurdle, positive_fit, logits, Y, measured)
     occurrence = _hurdle_occurrence_loglik(Y, measured, logits)
-    Fit = hurdle isa HurdlePoisson ? HurdlePoissonRankSourcesFit : HurdleNB2RankSourcesFit
-    return Fit(count_fit, logits, occurrence, count(measured), count_fit.converged)
+    Fit = _hurdle_rank_fit_type(hurdle)
+    return Fit(positive_fit, logits, occurrence, count(measured), positive_fit.converged)
 end
 
-function _hurdle_rank_cv_point(hurdle, Y, measured, positive, observed, design, training, sources, fit_count)
+function _hurdle_rank_cv_point(hurdle, Y, measured, positive, observed, design, training, sources, fit_positive)
     Y_train, measured_train = view(Y, :, training), view(measured, :, training)
     logits = _hurdle_rank_logits(hurdle, Y_train, measured_train)
-    count_point = _masked_canonical_cv_point(_hurdle_rank_count_family(hurdle), Y, nothing,
-        positive, observed, design, training, sources, fit_count; allow_empty_held=true)
-    fit = _hurdle_rank_result(hurdle, count_point.fit, logits, Y_train, measured_train)
+    point = _masked_canonical_cv_point(_hurdle_rank_positive_family(hurdle), Y, nothing,
+        positive, observed, design, training, sources, fit_positive; allow_empty_held=true)
+    fit = _hurdle_rank_result(hurdle, point.fit, logits, Y_train, measured_train)
     held = setdiff(axes(Y, 2), training)
     held_occurrence = _hurdle_occurrence_loglik(view(Y, :, held), view(measured, :, held), logits)
-    return (; fit, count_point, held_occurrence, held_score=count_point.held_score + held_occurrence)
+    held_score = point.held_score + held_occurrence
+    return hurdle isa BetaHurdle ? (; fit, positive_point=point, held_occurrence, held_score) :
+                                  (; fit, count_point=point, held_occurrence, held_score)
 end
 
 function _select_hurdle_ranks(hurdle, Y, measured, sources; ranks, criterion, site_groups, sites, tie_atol,
@@ -67,25 +88,31 @@ function _select_hurdle_ranks(hurdle, Y, measured, sources; ranks, criterion, si
     sites >= 2 || throw(ArgumentError("$label requires at least two measured sites"))
     g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
         throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
-    _check_response_support(:count, Y, measured; caller="structured $label ranks")
+    beta = hurdle isa BetaHurdle
+    if beta
+        all(y -> y isa Real && 0 <= y < 1, Y[measured]) ||
+            throw(ArgumentError("structured $label requires a measured zero or value strictly between zero and one"))
+    else
+        _check_response_support(:count, Y, measured; caller="structured $label ranks")
+    end
     logits = _hurdle_rank_logits(hurdle, Y, measured)
     positive = falses(size(measured))
     positive[measured] = Y[measured] .> 0
-    family = _hurdle_rank_count_family(hurdle)
+    family = _hurdle_rank_positive_family(hurdle)
     observed = _masked_canonical_rank_data(family, Y, positive; check_above_one=criterion !== :blocked_cv)
     p, n = size(Y)
     design = _trait_mean_design(p, n)
     warm = Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang())
-    fit_count(data, _, mask, candidate, mean_design) =
+    fit_positive(data, _, mask, candidate, mean_design) =
         _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, family, mask,
-            g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true)
+            g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true, beta_predictive=beta)
     function refit(candidate)
-        count_fit = fit_count(Y, nothing, positive, candidate, design)
-        return _hurdle_rank_result(hurdle, count_fit, logits, Y, measured)
+        positive_fit = fit_positive(Y, nothing, positive, candidate, design)
+        return _hurdle_rank_result(hurdle, positive_fit, logits, Y, measured)
     end
     function check_fit(fit, candidate)
-        family isa TruncatedNegBin2 || return nothing
-        return _masked_canonical_rank_diagnostic(fit.count_fit, family, Y, observed, candidate, design;
+        family isa Union{TruncatedNegBin2,Beta} || return nothing
+        return _masked_canonical_rank_diagnostic(_hurdle_positive_fit(fit), family, Y, observed, candidate, design;
                                                   predictive=criterion === :blocked_cv)
     end
     result = if criterion === :blocked_cv
@@ -101,13 +128,19 @@ function _select_hurdle_ranks(hurdle, Y, measured, sources; ranks, criterion, si
         function evaluate(candidate, training)
             counts(training).n_held > 0 || error("$label fold has no measured held responses")
             train_groups = site_groups[training]
-            for trait in axes(Y, 1)
-                units = view(positive, trait, training)
+            if beta
+                units = vec(any(view(positive, :, training); dims=1))
                 length(unique(train_groups[units])) >= 2 ||
-                    error("$label training requires positive counts in at least two groups for trait row $trait")
+                    error("$label training requires positive responses in at least two groups")
+            else
+                for trait in axes(Y, 1)
+                    units = view(positive, trait, training)
+                    length(unique(train_groups[units])) >= 2 ||
+                        error("$label training requires positive counts in at least two groups for trait row $trait")
+                end
             end
             return _hurdle_rank_cv_point(hurdle, Y, measured, positive, observed, design, training,
-                                         candidate, fit_count).held_score
+                                         candidate, fit_positive).held_score
         end
         _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
             groups=site_groups, fold_counts=counts, check_refit=check_fit)

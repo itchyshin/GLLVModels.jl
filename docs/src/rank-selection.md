@@ -1187,6 +1187,40 @@ Any intervals computed from this model are conditional on the selected ranks.
 fit = fit_gllvm(Y, sources; options...)
 ```
 
+## Compare ranks for hurdle Beta responses
+
+Use `BetaHurdle()` when a measured proportion can be exactly zero
+or strictly between zero and one. The model estimates an occurrence
+intercept for each trait. The covariance sources act on the logit mean
+of the positive proportion, with a separate Beta precision for each
+trait.
+
+Put traits in the rows of `Y` and measurements in the columns. Keep
+measured zeros in `Y` and use `missing` or a Boolean `mask` for
+unmeasured cells. With sources named `:phy` and `:tip`, compare
+cell BIC and held-group scores as follows.
+
+```julia
+beta_hurdle_options = (; family=BetaHurdle(), ranks=(phy=0:1, tip=1:2),
+                       site_groups, mask)
+cell_bic = select_lv(Y, sources; beta_hurdle_options..., criterion=:bic)
+held_groups = select_lv(Y, sources; beta_hurdle_options..., criterion=:blocked_cv, folds)
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.positive_train, f.positive_held,
+    f.log_score, f.message) for a in held_groups.attempts for f in a.folds]
+```
+
+Cell BIC counts measured zeros and interior proportions. Keep each
+group's measurements in one fold. Every training trait needs measured
+zeros and interior proportions. A held block of zeros contributes
+occurrence mass. Log scores for blocks containing interior proportions
+can be positive, since the Beta component uses a density. A failed
+required fold withholds the winner.
+
+Pass the same options to `fit_gllvm(Y, sources; ...)` for the
+selected point fit. Read the positive-component precisions from
+`fit.positive_fit.precisions` and the logits for a positive outcome
+from `fit.occurrence_logits`.
+
 ## Model and score limits
 
 For a complete response matrix with both continuous traits and counts,
