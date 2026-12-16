@@ -184,9 +184,14 @@ cv = select_lv(Y, sources; ranks, criterion = :blocked_cv,
 
 This fixture has 98 measured cells. Cell BIC and blocked CV both
 choose `left = 0, right = 0`, retaining separate trait variances for
-each source. The fold table shows all 20 comparisons. A held left
-group contributes 19 or 20 measured cells, and every right group
-has measured responses in the corresponding training data.
+each source. AIC chooses `left = 1, right = 1`. Group BIC is unavailable
+because the sources define different groups.
+
+The fold table shows all 20 comparisons. A held left group contributes
+19 or 20 measured cells. Every right group has measured responses in the
+corresponding training data. A missing required fold score leaves the
+blocked comparison without a winner. Intervals from a selected fit are
+conditional on its chosen ranks.
 
 ## Compare ranks for grouped binomial responses
 
