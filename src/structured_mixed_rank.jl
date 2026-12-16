@@ -1,25 +1,30 @@
 function _mixed_rank_response(families, ntraits)
     length(families) == ntraits || throw(DimensionMismatch("supply one family per trait row"))
-    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or a Poisson and Gamma mixture"
-    all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli,Gamma}, families) ||
+    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or a Poisson mixture with either Gamma or NB2 traits"
+    all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli,Gamma,NegativeBinomial}, families) ||
         throw(ArgumentError(supported))
     gaussian = BitVector(family isa Normal for family in families)
     poisson = BitVector(family isa Poisson for family in families)
     exponential = BitVector(family isa Exponential for family in families)
     bernoulli = BitVector(family isa Bernoulli for family in families)
     gamma = BitVector(family isa Gamma for family in families)
-    (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli) || all(gamma)) &&
+    nb2 = BitVector(family isa NegativeBinomial for family in families)
+    (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli) || all(gamma) || all(nb2)) &&
         throw(ArgumentError("use a single family marker for a homogeneous response matrix"))
     any(gamma) && !all(poisson .| gamma) && throw(ArgumentError(supported))
-    gamma_start = Float64[_rank_initial_dispersion(families[i]) for i in findall(gamma)]
-    all(shape -> isfinite(shape) && shape > 0, gamma_start) ||
-        throw(ArgumentError("mixed Poisson and Gamma rank fitting requires positive finite initial Gamma shapes"))
-    return _MixedRankResponse(gaussian, exponential, bernoulli, gamma, gamma_start)
+    any(nb2) && !all(poisson .| nb2) && throw(ArgumentError(supported))
+    dispersion_start = Float64[_rank_initial_dispersion(families[i]) for i in findall(gamma .| nb2)]
+    all(value -> isfinite(value) && value > 0, dispersion_start) ||
+        throw(ArgumentError("mixed rank fitting requires positive finite initial Gamma shapes or NB2 sizes"))
+    return _MixedRankResponse(gaussian, exponential, bernoulli, gamma, nb2, dispersion_start)
 end
 
 _rank_initial_dispersion(::_MixedRankResponse) = 0.5
 _mixed_rank_counts(family) = .!family.gaussian .& .!family.exponential .& .!family.bernoulli .& .!family.gamma
-_mixed_rank_fit_dispersion(fit) = fit.gaussian_sd === nothing ? fit.shapes : [fit.gaussian_sd]
+function _mixed_rank_fit_dispersion(fit)
+    fit.gaussian_sd === nothing || return [fit.gaussian_sd]
+    return isempty(fit.sizes) ? fit.shapes : fit.sizes
+end
 
 function _rank_start_response(family::_MixedRankResponse, Y, N)
     response = Float64.(Y)
@@ -121,8 +126,9 @@ function _masked_canonical_rank_data(family::_MixedRankResponse, Y, mask, N=noth
         counts = view(values, trait_cells)
         all(value -> _in_support(:count, value, 1) && value <= max_count, counts) ||
             throw(ArgumentError("$label requires nonnegative exactly representable integer counts in trait row $trait"))
+        family_name = family.nb2[trait] ? "NB2" : "Poisson"
         any(>(0), counts) ||
-            throw(ArgumentError("$label requires a positive observed count in each Poisson trait; trait row $trait has none"))
+            throw(ArgumentError("$label requires a positive observed count in each $family_name trait; trait row $trait has none"))
     end
     return (; cells, traits, units, y, trials=ones(length(cells)), gaussian, exponential, bernoulli, gamma)
 end
@@ -181,17 +187,19 @@ end
 
 # After exact Gaussian conditioning, use observed curvature to optimize
 # the concave joint log density of the remaining cells.
-function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, bernoulli, shapes;
+function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, bernoulli, shapes, nb2, sizes;
                                      roundoff_refinement=false)
     has_bernoulli = any(bernoulli)
-    (any(positive) || has_bernoulli) ||
+    has_nb2 = any(nb2)
+    (any(positive) || has_bernoulli || has_nb2) ||
         return _laplace_mode(Poisson(), y, trials, loading, intercept, LogLink(); tol=1e-12, maxiter=150)
     log_link = .!bernoulli
-    counts = log_link .& .!positive
+    counts = log_link .& .!positive .& .!nb2
     refine_roundoff = roundoff_refinement || has_bernoulli || !any(counts)
     mode = zeros(size(loading, 2))
     mode_tolerance = 1e-10
-    function terms(eta)
+    nb2_y = y[nb2]
+    function terms(eta; record_scale=false)
         all(isfinite, eta) && all(x -> _clamp_eta(x) == x, view(eta, log_link)) || return nothing
         mean = exp.(ifelse.(bernoulli, 0.0, eta))
         all(>=(1e-12), mean) || return nothing
@@ -200,12 +208,28 @@ function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, b
         binary = _mixed_rank_bernoulli_terms.(view(y, bernoulli), view(eta, bernoulli))
         weight[bernoulli] .= getproperty.(binary, :weight)
         score[bernoulli] .= getproperty.(binary, :score)
-        # The Poisson factorials and Gamma normalizers enter the final
-        # likelihood. They are constant for the conditional mode search.
+        # The final likelihood restores the terms constant in the
+        # conditional mode, including count factorials.
         density = dot(y[counts], eta[counts]) - sum(shapes[positive] .* eta[positive]) -
-                  sum(view(weight, log_link)) +
-                  sum(cell -> cell.density, binary; init=0.0)
-        return (; weight, score, density)
+                  sum(view(weight, log_link .& .!nb2)) + sum(cell -> cell.density, binary; init=0.0)
+        density_scale = 0.0
+        if has_nb2
+            nb2_mean = mean[nb2]
+            mean_ratio = nb2_mean ./ sizes
+            weight[nb2] .= _nb2_observed_weight.(nb2_mean, sizes, nb2_y)
+            score[nb2] .= (nb2_y .- nb2_mean) ./ (1 .+ mean_ratio)
+            nb2_tail = dot(nb2_y .+ sizes, log1p.(mean_ratio))
+            density += dot(nb2_y, eta[nb2]) - nb2_tail
+            if record_scale
+                density_scale = dot(y[counts], abs.(eta[counts])) + sum(view(weight, counts)) +
+                                dot(nb2_y, abs.(eta[nb2])) + nb2_tail
+            end
+        end
+        return (; weight, score, density, density_scale)
+    end
+    function converged_mode(candidate, refined)
+        return refined !== nothing && isfinite(refined.density) &&
+               norm(loading' * refined.score - candidate, Inf) <= mode_tolerance
     end
     for _ in 1:100
         eta = intercept + loading * mode
@@ -220,15 +244,11 @@ function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, b
         direction = curvature \ gradient
         eta_direction = loading * direction
         slack = 8eps(Float64) * (1 + abs(objective))
-        if refine_roundoff && dot(gradient, direction) <= 2slack
+        if refine_roundoff && !has_nb2 && dot(gradient, direction) <= 2slack
             # At roundoff-scale improvement, verify the final step by its
             # recomputed score instead of comparing rounded objective values.
             candidate = mode + direction
-            refined = terms(intercept + loading * candidate)
-            if refined !== nothing && isfinite(refined.density) &&
-               norm(loading' * refined.score - candidate, Inf) <= mode_tolerance
-                return candidate
-            end
+            converged_mode(candidate, terms(intercept + loading * candidate)) && return candidate
         end
         powers = 0:24
         accepted = findfirst(powers) do power
@@ -236,6 +256,23 @@ function _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, b
             candidate = mode + step * direction
             next = terms(eta + step * eta_direction)
             return next !== nothing && next.density - dot(candidate, candidate) / 2 >= objective - slack
+        end
+        if has_nb2 && accepted != firstindex(powers)
+            # The sum of large NB2 terms can hide the final objective gain.
+            # Compare against the magnitudes of the unreduced terms at both
+            # points, then require the existing score and precision checks.
+            candidate = mode + direction
+            refined = terms(intercept + loading * candidate; record_scale=true)
+            if converged_mode(candidate, refined)
+                penalty = dot(candidate, candidate) / 2
+                objective_change = refined.density - penalty - objective
+                current_scale = terms(eta; record_scale=true).density_scale + dot(mode, mode) / 2
+                roundoff_bound = 8eps(Float64) * (1 + current_scale + refined.density_scale + penalty)
+                if isfinite(roundoff_bound) && isfinite(objective_change) && objective_change >= -roundoff_bound
+                    precision = Symmetric(I + loading' * (refined.weight .* loading))
+                    all(isfinite, precision) && isposdef(cholesky(precision; check=false)) && return candidate
+                end
+            end
         end
         accepted === nothing && return nothing
         mode += exp2(-powers[accepted]) * direction
@@ -260,16 +297,20 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     exponential = family.exponential[traits]
     bernoulli = family.bernoulli[traits]
     gamma = family.gamma[traits]
+    nb2 = family.nb2[traits]
     positive = exponential .| gamma
-    # Compact Gamma coordinates follow the original trait-row order.
-    # The legacy Gaussian mixtures instead have one shared residual SD.
-    dispersion_index = ifelse.(gaussian, 1, (cumsum(family.gamma) .* family.gamma)[traits])
+    # Shape or size coordinates follow the original trait-row order.
+    # Gaussian mixtures instead have one shared residual SD.
+    dispersed = family.gamma .| family.nb2
+    dispersion_index = ifelse.(gaussian, 1, (cumsum(dispersed) .* dispersed)[traits])
     shapes = ones(length(y))
     shapes[gamma] .= exp.(log_dispersion[dispersion_index[gamma]])
     all(shape -> isfinite(shape) && shape > 0, shapes) || return nothing
+    sizes = exp.(log_dispersion[dispersion_index[nb2]])
+    all(size -> isfinite(size) && size > 0, sizes) || return nothing
     nongaussian = .!gaussian
     log_link = nongaussian .& .!bernoulli
-    counts = log_link .& .!positive
+    counts = log_link .& .!positive .& .!nb2
 
     mode = if has_gaussian
         # Condition on Gaussian observations and standardize the resulting
@@ -282,11 +323,11 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
         other_intercept = intercept[nongaussian] + loading[nongaussian, :] * normal_mode
         other_mode = _mixed_rank_nongaussian_mode(y[nongaussian], trials[nongaussian], other_loading,
                                                   other_intercept, positive[nongaussian], bernoulli[nongaussian],
-                                                  shapes[nongaussian])
+                                                  shapes[nongaussian], nb2[nongaussian], sizes)
         other_mode === nothing && return nothing
         normal_mode + normal_precision.U \ other_mode
     else
-        _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, bernoulli, shapes;
+        _mixed_rank_nongaussian_mode(y, trials, loading, intercept, positive, bernoulli, shapes, nb2, sizes;
                                      roundoff_refinement=true)
     end
     mode === nothing && return nothing
@@ -304,15 +345,19 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     score = copy(residual)
     has_gaussian && (score[gaussian] ./= variance)
     score[positive] .= shapes[positive] .* (ratio .- 1)
+    nb2_mean = exp.(eta[nb2])
+    score[nb2] .= (y[nb2] .- nb2_mean) ./ (1 .+ nb2_mean ./ sizes)
     score[bernoulli] .= getproperty.(binary, :score)
     norm(loading' * score - mode, Inf) <= 1e-6 || return nothing
     weight = similar(eta)
     has_gaussian && (weight[gaussian] .= inv(variance))
     weight[counts] .= count_mean
     weight[positive] .= shapes[positive] .* ratio
+    weight[nb2] .= _nb2_observed_weight.(nb2_mean, sizes, y[nb2])
     weight[bernoulli] .= getproperty.(binary, :weight)
     weight_eta = ifelse.(gaussian, 0.0, ifelse.(positive, -weight, weight))
     weight_eta[bernoulli] .= getproperty.(binary, :weight_eta)
+    weight_eta[nb2] .= _nb2_rank_weight_eta.(weight[nb2], nb2_mean ./ (sizes + nb2_mean))
     weighted_loading = weight .* loading
     curvature = cholesky(Symmetric(I + loading' * weighted_loading); check=false)
     isposdef(curvature) || return nothing
@@ -322,18 +367,19 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     gamma_mean = exp.(eta[gamma])
     gamma_ll = sum(_gamma_logker.(gamma_mean, shapes[gamma], y[gamma]))
     bernoulli_ll = sum(cell -> cell.density, binary; init=0.0)
-    value = normal_ll + count_ll + exponential_ll + gamma_ll + bernoulli_ll -
+    nb2_ll = sum(_nb2_logpdf_mean.(nb2_mean, sizes, Int.(y[nb2])))
+    value = normal_ll + count_ll + exponential_ll + gamma_ll + bernoulli_ll + nb2_ll -
             (dot(mode, mode) + logdet(curvature)) / 2
     isfinite(value) || return nothing
     return (; value, score, weight, weight_eta, loading, weighted_loading, curvature, gaussian, residual,
-            variance, gamma, gamma_mean, shapes, dispersion_index)
+            variance, gamma, gamma_mean, shapes, nb2, nb2_mean, sizes, dispersion_index)
 end
 
 _masked_dispersed_rank_point(family::_MixedRankResponse, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
     _dispersed_rank_mode_value(family, y, trials, design, covariance, beta, log_dispersion, lift; traits)
 
 function _dispersed_rank_gradient(::_MixedRankResponse, result, y, trials, lift)
-    (; gaussian, residual, variance, score, weight, weight_eta, gamma, gamma_mean, shapes) = result
+    (; gaussian, residual, variance, score, weight, weight_eta, gamma, gamma_mean, shapes, nb2, nb2_mean, sizes) = result
     score_dispersion = zeros(length(y))
     weight_dispersion = zeros(length(y))
     density_dispersion = zeros(length(y))
@@ -345,6 +391,14 @@ function _dispersed_rank_gradient(::_MixedRankResponse, result, y, trials, lift)
     score_dispersion[gamma] .= score[gamma]
     weight_dispersion[gamma] .= weight[gamma]
     density_dispersion[gamma] .= _gamma_rank_shape_score.(gamma_mean, shapes[gamma], y[gamma])
+    if any(nb2)
+        families = [NegativeBinomial(size, 0.5) for size in sizes]
+        derivatives = _nb2_rank_size_derivatives(y[nb2], trials[nb2], score[nb2], weight[nb2], sizes, nb2_mean,
+            families, nb2_mean ./ (sizes + nb2_mean))
+        score_dispersion[nb2] .= derivatives.score_dispersion
+        weight_dispersion[nb2] .= derivatives.weight_dispersion
+        density_dispersion[nb2] .= derivatives.density_dispersion
+    end
     return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
                                         weight_dispersion, density_dispersion)
 end

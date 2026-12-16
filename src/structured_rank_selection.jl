@@ -174,7 +174,7 @@ function _bernoulli_rank_diagnostic(fit, Y, sources, X; observed=nothing)
     return "Bernoulli extreme prevalence with loading or saturation diagnostic for trait rows " * join(flagged, ", ")
 end
 
-function _nb2_rank_diagnostic(fit, ntraits)
+function _nb2_rank_diagnostic(fit, ntraits; trait_rows=1:ntraits)
     sizes = fit.sizes
     length(sizes) == ntraits && all(r -> isfinite(r) && r > 0, sizes) ||
         return "NB2 fit did not return a finite positive size for every trait"
@@ -183,7 +183,7 @@ function _nb2_rank_diagnostic(fit, ntraits)
     flagged = findall(>=(cutoff), sizes)
     isempty(flagged) && return nothing
     return "NB2 size reached the Poisson-limit diagnostic (size >= $cutoff) for trait rows " *
-           join(flagged, ", ")
+           join(trait_rows[flagged], ", ")
 end
 
 function _truncnb2_size_diagnostic(fit, p)
@@ -246,13 +246,13 @@ function _student_rank_diagnostic(fit, response_spread, family::StudentTFamily)
     return nothing
 end
 
-function _nb2_cv_diagnostic(fit, ntraits)
-    reason = _nb2_rank_diagnostic(fit, ntraits)
+function _nb2_cv_diagnostic(fit, ntraits; trait_rows=1:ntraits, lower_label="blocked-CV lower diagnostic")
+    reason = _nb2_rank_diagnostic(fit, ntraits; trait_rows)
     reason === nothing || return reason
     small = findall(<=(1e-6), fit.sizes)
     isempty(small) && return nothing
-    return "NB2 size reached the blocked-CV lower diagnostic (size <= 1e-6) for trait rows " *
-           join(small, ", ")
+    return "NB2 size reached the $lower_label (size <= 1e-6) for trait rows " *
+           join(trait_rows[small], ", ")
 end
 
 function _gamma_rank_diagnostic(fit, ntraits; trait_rows=1:ntraits)
@@ -655,6 +655,13 @@ recorded in `shapes` in Gamma trait order. There is no Gaussian residual
 SD. The blocked-CV held score uses the training shape estimates in both
 the training and joint Laplace likelihoods.
 
+With Poisson and NB2 count traits, supply `Poisson()` and
+`NegativeBinomial(r, 0.5)` markers, with at least one of each. Both use
+log means. The marker supplies a starting size `r`. The model
+estimates a size per NB2 trait, recorded in `sizes` in NB2 trait order.
+Eligible sizes are strictly between `1e-6` and `10000`. Both likelihoods
+used for each held score use the training fit's sizes.
+
 `Ordinal()` uses an ordinal logit link by default or probit with
 `link=ProbitLink()`. `OrdinalLogit()` uses the logit link. The structured
 ordinal model supports information criteria and blocked CV for contiguous
@@ -1008,7 +1015,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                     return (; n_train=p*length(training), n_held=p*(n-length(training)),
                             groups_train, groups_held=sites-groups_train)
                 end
-                record_counts = exponential || (mixed && any(family.gamma))
+                record_counts = exponential || (mixed && !isempty(family.dispersion_start))
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
                     groups=site_groups, check_refit, fold_counts=record_counts ? measured_counts : Returns((;)))
             end
@@ -1030,7 +1037,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             (fit, _) -> _nb1_rank_diagnostic(fit, p)
         elseif family isa Gamma
             (fit, _) -> _gamma_rank_diagnostic(fit, p)
-        elseif mixed && any(family.gamma)
+        elseif mixed && !isempty(family.dispersion_start)
             (fit, _) -> _structured_dispersed_cv_diagnostic(family, fit, p)
         elseif family isa Beta
             (fit, _) -> _beta_rank_diagnostic(fit, p)
@@ -1454,7 +1461,8 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         error("$label training fit and joint predictive model have different likelihoods")
     isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
-    if family isa Union{Gamma,Exponential,Beta,StudentTFamily,_MixedRankResponse}
+    if family isa Union{Gamma,Exponential,Beta,StudentTFamily} ||
+       (family isa _MixedRankResponse && !any(family.nb2))
         isfinite(score) || error("$label held log density must be finite")
     else
         isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
@@ -1670,7 +1678,8 @@ _structured_dispersed_cv_label(::StudentTFamily) = "Student-t"
 function _structured_dispersed_cv_label(family::_MixedRankResponse)
     labels = String[]
     any(family.gaussian) && push!(labels, "Gaussian")
-    any(_mixed_rank_counts(family)) && push!(labels, "Poisson")
+    any(_mixed_rank_counts(family) .& .!family.nb2) && push!(labels, "Poisson")
+    any(family.nb2) && push!(labels, "NB2")
     any(family.gamma) && push!(labels, "Gamma")
     any(family.exponential) && push!(labels, "Exponential")
     any(family.bernoulli) && push!(labels, "Bernoulli")
@@ -1692,6 +1701,10 @@ function _structured_dispersed_cv_diagnostic(family::_MixedRankResponse, fit, p)
     sd = fit.gaussian_sd
     if !any(family.gaussian)
         sd === nothing || return "mixed fit retained a Gaussian residual SD without a Gaussian trait"
+        if any(family.nb2)
+            trait_rows = findall(family.nb2)
+            return _nb2_cv_diagnostic(fit, length(trait_rows); trait_rows, lower_label="lower diagnostic")
+        end
         trait_rows = findall(family.gamma)
         return isempty(trait_rows) ? nothing : _gamma_rank_diagnostic(fit, length(trait_rows); trait_rows)
     end
@@ -1761,6 +1774,9 @@ function _structured_dispersed_cv_score(Y, design, training, sources, fit_candid
     full === nothing && error("joint $label Laplace likelihood failed at the training parameters")
     score = full.value - training_point.value
     family isa Exponential && !isfinite(score) && error("Exponential held log density must be finite")
+    if family isa _MixedRankResponse && any(family.nb2)
+        isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
+    end
     return score
 end
 

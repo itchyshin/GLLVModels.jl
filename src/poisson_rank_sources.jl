@@ -60,10 +60,11 @@ struct _MixedRankResponse
     exponential::BitVector
     bernoulli::BitVector
     gamma::BitVector
-    gamma_start::Vector{Float64}
+    nb2::BitVector
+    dispersion_start::Vector{Float64}
 end
 _MixedRankResponse(gaussian::BitVector, exponential::BitVector, bernoulli::BitVector) =
-    _MixedRankResponse(gaussian, exponential, bernoulli, falses(length(gaussian)), Float64[])
+    _MixedRankResponse(gaussian, exponential, bernoulli, falses(length(gaussian)), falses(length(gaussian)), Float64[])
 _MixedRankResponse(gaussian::BitVector) = _MixedRankResponse(gaussian, falses(length(gaussian)))
 _MixedRankResponse(gaussian::BitVector, exponential::BitVector) =
     _MixedRankResponse(gaussian, exponential, falses(length(gaussian)))
@@ -73,7 +74,7 @@ const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomi
 
 _rank_dispersion_count(family, p) = 0
 _rank_dispersion_count(::_DispersedRankFamily, p) = p
-_rank_dispersion_count(family::_MixedRankResponse, p) = Int(any(family.gaussian)) + count(family.gamma)
+_rank_dispersion_count(family::_MixedRankResponse, p) = Int(any(family.gaussian)) + length(family.dispersion_start)
 _rank_dispersion_count(family::StudentTFamily, p) = family.ν === nothing ? 2p : p
 
 const _STUDENT_RANK_DF_LIMIT = 1000.0
@@ -660,13 +661,21 @@ _masked_dispersed_rank_point(family::Union{NB1,Gamma,Beta,BetaBinom}, y, trials,
 _masked_dispersed_rank_point(::Exponential, y, trials, design, covariance, beta, log_dispersion, lift, traits) =
     _exponential_rank_mode_value(y, design, covariance, beta, lift; allow_roundoff_psd=true)
 
-function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
-    (; score, weight, sizes, mean, families) = result
-    mean_fraction = mean ./ (sizes + mean)
-    weight_eta = weight .* (1 .- 2 .* mean_fraction)
+_nb2_rank_weight_eta(weight, mean_fraction) = weight * (1 - 2 * mean_fraction)
+
+function _nb2_rank_size_derivatives(y, trials, score, weight, sizes, mean, families, mean_fraction)
     score_dispersion = score .* mean_fraction
     weight_dispersion = weight .* (2 .* mean_fraction - y ./ (sizes + y))
     density_dispersion = sizes .* _glm_logpdf_dphi.(families, mean, trials, Int.(y))
+    return (; score_dispersion, weight_dispersion, density_dispersion)
+end
+
+function _dispersed_rank_gradient(::NegativeBinomial, result, y, trials, lift)
+    (; score, weight, sizes, mean, families) = result
+    mean_fraction = mean ./ (sizes + mean)
+    weight_eta = _nb2_rank_weight_eta.(weight, mean_fraction)
+    (; score_dispersion, weight_dispersion, density_dispersion) =
+        _nb2_rank_size_derivatives(y, trials, score, weight, sizes, mean, families, mean_fraction)
     return _dispersed_rank_sensitivities(result, lift, weight_eta, score_dispersion,
                                         weight_dispersion, density_dispersion)
 end
@@ -1054,8 +1063,8 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, bi
     if family isa StudentTFamily && family.ν === nothing
         append!(coordinates, fill(log(_rank_initial_dispersion(family)), p))
         append!(coordinates, fill(log(2.0), p))
-    elseif family isa _MixedRankResponse && any(family.gamma)
-        append!(coordinates, log.(family.gamma_start))
+    elseif family isa _MixedRankResponse && !isempty(family.dispersion_start)
+        append!(coordinates, log.(family.dispersion_start))
     elseif ndisp > 0
         append!(coordinates, fill(log(_rank_initial_dispersion(family)), ndisp))
     end
@@ -1716,7 +1725,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
                                       binomial_link, recorded_successes, recorded_trials)
     end
     dispersion = exp.(best.theta[covariance_end+1:end])
-    sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ? dispersion : Float64[]
+    sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ||
+        (family isa _MixedRankResponse && any(family.nb2)) ? dispersion : Float64[]
     shapes = family isa Gamma || (family isa _MixedRankResponse && any(family.gamma)) ? dispersion : Float64[]
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]

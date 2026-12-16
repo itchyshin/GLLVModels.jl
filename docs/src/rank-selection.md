@@ -1220,6 +1220,30 @@ likelihood from the joint log likelihood at the training estimates,
 including both Gamma shapes. If a required training fold lacks a
 measured response for a trait, blocked CV returns no winner.
 
+## Compare Poisson and NB2 counts
+
+For a response matrix containing both Poisson and overdispersed count
+traits, use `Poisson()` and `NegativeBinomial(r, 0.5)` in trait-row order.
+For example, use the following family vector when the first two rows
+are NB2 and the third is Poisson.
+
+```julia
+family = [GLLVModels.NegativeBinomial(1.0, 0.5),
+          GLLVModels.NegativeBinomial(1.0, 0.5),
+          GLLVModels.Poisson()]
+options = (; family, ranks=(phy=0:1, tip=0:1), site_groups=groups)
+bic = select_lv(Y, sources; options..., criterion=:bic)
+cv = select_lv(Y, sources; options..., criterion=:blocked_cv, folds)
+```
+
+Both families use a log mean. Each NB2 trait estimates its own size
+from the starting value `r`. Eligible fits have sizes strictly between
+`1e-6` and `10000`, in NB2 trait order in `sizes`. Use `missing` or
+a Boolean `mask` to omit unmeasured cells. Measured zeros remain in the
+likelihood. Assign all measurements from each group to one fold. The
+held log score uses the training fit's sizes in both the joint and
+training likelihoods.
+
 ## Compare ranks for ordinal responses
 
 Compare the contribution of a phylogenetic covariance source and a
