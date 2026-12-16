@@ -307,6 +307,45 @@ Inspect the message for each missing score. Pass the same options
 to `fit_gllvm(Y_link_missing, binomial_sources; ...)` to return the
 selected fit.
 
+## Compare ranks for Poisson counts and Gamma amounts
+
+Supply a family vector in trait order to compare ranks for counts and
+positive amounts in the same model. The Gamma traits have separate
+fitted shapes. Both families use log means.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+pg_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+pg_data, _ = readdlm(joinpath(pg_assets, "structured-rank-mixed-poisson-gamma.csv"),
+                     ','; header=true)
+pg_kernel = readdlm(joinpath(pg_assets, "structured-rank-mixed-poisson-gamma-kernel.csv"),
+                    ',', Float64)
+pg_groups = Int.(pg_data[:, 1])
+pg_folds = Int.(pg_data[:, 2])
+pg_y = permutedims(Matrix{Union{Missing,Float64}}(
+    map(x -> x == "NA" ? missing : Float64(x), pg_data[:, 3:end])))
+pg_sources = [
+    SourceCovariance(pg_kernel + 1e-8I; groups=pg_groups, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(pg_kernel)...);
+                     groups=pg_groups, name=:tip, rank=1, unique=true),
+]
+pg_families = [GLLVModels.Gamma(), GLLVModels.Gamma(),
+               GLLVModels.Poisson(), GLLVModels.Poisson(), GLLVModels.Poisson()]
+pg_options = (; family=pg_families, ranks=(phy=0:1, tip=1:2), site_groups=pg_groups)
+pg_bic = select_lv(pg_y, pg_sources; pg_options..., criterion=:bic)
+pg_cv = select_lv(pg_y, pg_sources; pg_options..., criterion=:blocked_cv, folds=pg_folds)
+[(a.ranks, a.bic, a.status) for a in pg_bic.attempts]
+[(a.ranks, f.fold, f.message) for a in pg_cv.attempts for f in a.folds if ismissing(f.log_score)]
+pg_cv.best === nothing ? nothing : pg_cv.best.ranks
+```
+
+The fixture has 392 measured outcomes across 40 groups. There are
+two Gamma traits and three Poisson traits. Each fold estimates the
+model on 30 groups (294 measured outcomes) and scores the other ten
+groups (98 outcomes). On this fixture, cell BIC and blocked CV select
+(1,1). A required fold without a score leaves the CV winner undecided.
+
 ## Compare ranks for hurdle Poisson counts
 
 Use `GLLVModels.HurdlePoisson()` with a named source grid when you want occurrence
