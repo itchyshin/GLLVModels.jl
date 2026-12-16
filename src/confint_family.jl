@@ -3374,7 +3374,12 @@ function _family_profile(ad::_FamilyCI, sel::Vector{Int}, level::Real;
         end
         # Seed the first candidate near the Wald bound (θ̂ ± √cutoff·SE) so the
         # bracket is found in ~1 refit; false-position root-finding does the rest.
-        step = max(sqrt(cutoff) * sei, 1e-3)
+        # The step and the root finder's tolerances follow the parameter's own scale
+        # (`_profile_step_init`, `_profile_tolerances`, as `profile_ci`): an absolute floor
+        # of 1e-3 and an absolute x tolerance of 1e-4 are many SEs for a coefficient of a
+        # covariate in large units.
+        step = _profile_step_init(cutoff, Inf, sei)
+        tol_x, tol_D = _profile_tolerances(cutoff, step)
         # Open lower end (2026-09-28). A log-scale parameter's profile deviance can
         # level off below the cutoff as the parameter goes to 0 (zero-truncated NB2
         # r on the #581 fixture draw 104: D ≈ 2.35 as r → 0), so no lower crossing
@@ -3396,10 +3401,12 @@ function _family_profile(ad::_FamilyCI, sel::Vector{Int}, level::Real;
         end
         open_lower || (lower = _profile_bisect_side(dev_lo, θi, -step, cutoff;
                                                     max_expand = profile_max_expand,
-                                                    max_bisect = profile_max_bisect))
+                                                    max_bisect = profile_max_bisect,
+                                                    tol_x = tol_x, tol_D = tol_D))
         upper = _profile_bisect_side(dev_hi, θi,  step, cutoff;
                                      max_expand = profile_max_expand,
-                                     max_bisect = profile_max_bisect)
+                                     max_bisect = profile_max_bisect,
+                                     tol_x = tol_x, tol_D = tol_D)
         if ad.kinds[i] === :log
             lower = isnan(lower) ? NaN : exp(lower)
             upper = isnan(upper) ? NaN : exp(upper)
