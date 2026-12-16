@@ -1,4 +1,13 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
+exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
+`python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS,
+READER_SURFACE_PASS source_files=23.
+`python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS
+rendered_pages=37, findings=0. No `src/` change, so the screen test suite was not re-run.
+See after-task `2026-12-13-miss-screen-documenter.md`.
+
 2026-12-13: Documenter repair for ready PR #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`). CI job 147059947333 stopped before render with `makedocs` errors `[:missing_docs, :cross_references]`: `docs/src/api.md` could not resolve `[PhyloLatentKeyword](@ref)`, and six docstrings were outside every `@docs` block (`PhyloLatentKeyword`, `GrKeyword`, `gr(::Symbol)`, `spde(::Any, ::Any)`, `VP(::TwoLevelFit)`, `SpatialIndepKeyword`). Those names are now listed in the API `@docs` block. `warnonly` stays `false`. No `src/` change. LOCAL-CI Julia 1.13.5: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0. `python3 tools/check_reader_surface.py --landing-contract` → LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1` → READER_SURFACE_PASS rendered_pages=37. See after-task `2026-12-13-documenter-miss-vp-gr.md`.
 
 2026-12-13: #1649 Documenter `:missing_docs` on the miss_control branch. `makedocs` (`warnonly = false`) stopped before rendering because four docstrings were outside every `@docs` block: `MissControl`, `ImputeModel`, `_check_mi_front_end`, `_standardize_impute`. The two public types are now in `docs/src/api.md`. The two underscore helpers are ordinary comments, the same treatment as the 2026-09-03 internal-docstring case. Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false`. After `Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()` in `--project=docs`, `julia --project=docs docs/make.jl` exited 0. `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37, 0 findings. `docs/Project.toml` develop-path edit was reverted and is not part of the commit. Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-13-documenter-miss-control.md`.
@@ -34,6 +43,18 @@
 2026-12-06: Parity miss_VP_gr numeric follow-up on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `116229195`). Fixture `parity_miss_VP_gr.toml` (gllvmTMB `1763c294b`, seed `20261206`) pinned for provenance, twin logLiks, `coef_latent` length, and per-trait `VP()` columns `rr_B` / `diag_W` / `residual` (3×3, each row sums to 1 under the scorecard comparator). Julia `VP(::TwoLevelFit)` was not asserted against those shares: the fixture has no response table, and that method has no `residual` column. No tolerance change. LOCAL-CI: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 29 passed, 0 failed (Julia 1.10.14). Neighbor `test/test_twolevel.jl` in a temp env with StableRNGs + ForwardDiff → 134 passed, 0 failed. See after-task `2026-12-06-parity-miss-vp-gr-vp-pin.md`.
 
 2026-12-06: Parity miss_VP_gr (`cursor/parity-1205-miss-vp-gr-7c4a`). Experimental deprecated-alias exports in `src/deprecated_aliases.jl`; `test/auto/test_parity_miss_VP_gr.jl` + `test/fixtures/parity_miss_VP_gr/`. LOCAL-CI: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 12 pass, 0 fail, 1 broken (R TOML fixture skip).
+
+2026-12-06: parity miss_screen slice. Julia 1.10.14, `JULIA_NUM_THREADS=4`,
+`OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`.
+`julia --project=. --startup-file=no -e 'include("test/test_screen_gllvmtmb.jl")'`:
+15171 passed, 0 failed, 0 errored, 6.5s (second run; first run compiled).
+Nearest existing file, same environment:
+`julia --project=. --startup-file=no -e 'include("test/test_diagnostics.jl")'`:
+117 passed, 0 failed, 0 errored, 2m26.9s.
+Pinned against R 4.3.3 and gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`
+(`TMB::openmp(1)`, `LC_ALL=C`). 4676 numeric cells, max abs diff 0, max rel diff 0;
+5258 strings equal; 176 missing cells equal. Full `Pkg.test`, Aqua, and JET were
+not run. See after-task `2026-12-06-parity-miss-screen.md`.
 
 2026-12-06: #1649 scorecard row miss_miss_control, discrete-response follow-up. Julia 1.10.10, R 4.3.3, gllvmTMB 0.9.1 git `79f276a56ed3c2c48fadc38c96e6e0feb514a668`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`, `TMB::openmp(1)`. `~/julia/bin/julia --project=. -e 'include("test/auto/test_parity_miss_miss_control_discrete.jl")'`: Poisson pin 12 passed, binomial pin 13 passed, 0 failed. Same session, before the Poisson loading redraw: `include("test/auto/test_parity_miss_miss_control.jl")` 34 passed and 13 passed; `include("test/test_mi_fitter.jl")` 5 passed; 0 failed. No source change. `phylo_signal_mi` and the `gllvm()` `mi()` formula route are not pinned (different model / public grammar). Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-06-parity-miss-miss-control-discrete.md`.
 
