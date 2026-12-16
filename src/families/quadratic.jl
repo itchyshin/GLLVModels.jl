@@ -27,28 +27,99 @@
 
 # --- per-site quadratic Laplace (mirrors families/laplace.jl, recomputing J) ---
 
-# Inner Fisher-scoring mode-finder. Returns the conditional mode ẑ (length K) for
-# one site under the quadratic predictor. Mirrors `_laplace_mode` but rebuilds the
-# Jacobian J = Λ + 2·D·diag(z) every iteration.
-function _quadratic_mode(family, y::AbstractVector, n::AbstractVector,
+# Per-site log-posterior `ℓ(z) − ½z'z` under the quadratic predictor, with the same
+# η/μ clamps as the mode search. The line search in `_quadratic_mode_conv` compares it.
+function _quadratic_mode_logpost(family, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link,
+        z::AbstractVector)
+    q = -0.5 * dot(z, z)
+    @inbounds for t in eachindex(y)
+        η = β[t]
+        for k in eachindex(z)
+            η += Λ[t, k] * z[k] + D[t, k] * z[k]^2
+        end
+        μ = _clamp_mu(family, linkinv(link, _clamp_eta(link, η)))
+        q += _glm_logpdf(family, μ, n[t], y[t])
+    end
+    return q
+end
+
+# Inner mode-finder with a convergence report. Returns `(ẑ, converged)` for one site
+# under the quadratic predictor, with the Jacobian J = Λ + 2·D·diag(z) rebuilt at
+# every iteration.
+#
+# Before 2026-12-14 this loop took full Gauss–Newton (Fisher-scoring) steps with no
+# damping and returned whatever `z` it held after `maxiter`, converged or not. With a
+# z-dependent Jacobian the Gauss–Newton matrix J'WJ + I is not the curvature of the
+# log-posterior (it drops the term −2·diag(D's)), so the undamped iteration is not a
+# contraction: it cycled, or ran away (z ≈ 7e4 on a 6-species Poisson site with
+# D ≈ −0.3), and `quadratic_loglik_site` then returned a FINITE wrong value (−2.7e9 at
+# that site, against −15.87 by quadrature) that slipped past the fitter's 1e12
+# sentinel. Fits stopped at such points with `converged = true`, below the linear fit
+# they nest (#1244).
+#
+# Now: the step solves the full curvature J'W_obs J + I − 2·diag(D's) when that matrix
+# is positive definite (Newton), and falls back to the Gauss–Newton matrix otherwise
+# (always an ascent direction). Every step is backtracked until the per-site
+# log-posterior does not decrease. `converged` is true only when the full proposed
+# step is below `tol`. At D = 0 the two matrices coincide for a canonical link and the
+# iteration is the linear model's Fisher scoring.
+function _quadratic_mode_conv(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
         maxiter::Integer = 100, tol::Real = 1e-9)
     K = size(Λ, 2)
     z = zeros(K)
+    canonical = _glm_weight_matches_observed(family, link)
     for _ in 1:maxiter
-        η  = _clamp_eta.(β .+ Λ * z .+ D * (z .^ 2))
+        η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
         μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(Ref(family), μ, n, me, y)
         W  = _glm_weight.(Ref(family), μ, n, me)
         J  = Λ .+ 2 .* D .* z'                        # p×K, J[t,k] = Λ[t,k] + 2 D[t,k] z[k]
-        A  = Symmetric(J' * (W .* J) + I)             # K×K Gauss–Newton (expected-info) Hessian, SPD
-        Δ  = _safe_solve(A, J' * s .- z)
-        (Δ === nothing || !all(isfinite, Δ)) && break  # singular A ⇒ stop at current ẑ
-        z  = z .+ Δ
-        maximum(abs, Δ) < tol && break
+        g  = J' * s .- z                              # gradient of the log-posterior
+        Wo = canonical ? W :
+             [_glm_obs_weight(family, μ[t], n[t], me[t], y[t], link, η[t]) for t in eachindex(y)]
+        C  = Symmetric(J' * (Wo .* J) + I - 2 .* Diagonal(D' * s))   # full curvature
+        ch = all(isfinite, C) ? cholesky(C; check = false) : nothing
+        Δ  = if ch !== nothing && issuccess(ch)
+            ch \ g
+        else
+            _safe_solve(Symmetric(J' * (W .* J) + I), g)             # Gauss–Newton, SPD
+        end
+        (Δ === nothing || !all(isfinite, Δ)) && return z, false
+        maximum(abs, Δ) < tol && return z .+ Δ, true
+        q0 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, z)
+        if isfinite(q0)
+            # The slack only absorbs rounding in q once the step is tiny.
+            slack = 1e-12 * (1 + abs(q0))
+            accepted = false
+            step = 1.0
+            for _half in 1:40
+                ztrial = z .+ step .* Δ
+                q1 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, ztrial)
+                if isfinite(q1) && q1 >= q0 - slack
+                    z = ztrial
+                    accepted = true
+                    break
+                end
+                step *= 0.5
+            end
+            accepted || return z, false
+        else
+            z = z .+ Δ
+        end
     end
-    return z
+    return z, false
+end
+
+# The mode alone, for `getLV`/`predict`. Unchanged contract: a plain score, with no
+# convergence flag, even at a site whose search did not converge.
+function _quadratic_mode(family, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
+        maxiter::Integer = 100, tol::Real = 1e-9)
+    return first(_quadratic_mode_conv(family, y, n, Λ, D, β, link;
+                                      maxiter = maxiter, tol = tol))
 end
 
 """
@@ -59,6 +130,7 @@ latent predictor is `η_t(z) = β_t + Σ_k Λ_tk z_k + Σ_k D_tk z_k²`. `Λ`, `
 both p×K (`D` are the per-species quadratic coefficients). Returns
 `ℓ(ẑ) − ½ẑ'ẑ − ½logdet(J'WJ + I)`, with the Jacobian `J[t,k] = Λ_tk + 2 D_tk ẑ_k`
 evaluated at the converged mode `ẑ`. At `D = 0` this equals `laplace_loglik_site`.
+Returns `-Inf` when the mode search does not converge.
 """
 function quadratic_loglik_site(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
@@ -67,8 +139,11 @@ function quadratic_loglik_site(family, y::AbstractVector, n::AbstractVector,
     (hessian === :fisher || hessian === :observed) || throw(ArgumentError(
         "hessian must be :fisher or :observed; got :$hessian"))
     p = size(Λ, 1)
-    z  = _quadratic_mode(family, y, n, Λ, D, β, link; maxiter = maxiter, tol = tol)
-    η  = _clamp_eta.(β .+ Λ * z .+ D * (z .^ 2))
+    z, ok = _quadratic_mode_conv(family, y, n, Λ, D, β, link; maxiter = maxiter, tol = tol)
+    # No certified mode ⇒ no Laplace value: −Inf, so the fitter's failure sentinel fires
+    # (the rule of the linear kernels, `_laplace_site_off` and `_mixed_loglik_site`).
+    ok || return -Inf
+    η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # This kernel builds its own J'WJ + I and logdet, so the generic core's
