@@ -147,6 +147,21 @@ function gaussian_marginal_loglik_sparse_phy(y::AbstractMatrix,
     p == phy.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal phy.n_leaves " *
                             "($(phy.n_leaves))"))
+    # Same dimension checks as the dense `gaussian_marginal_loglik`. The loops
+    # below index these inputs by `t in 1:p` under `@inbounds`, so a short
+    # input was read out of bounds and a long one was truncated without error.
+    size(Λ_B, 1) == p ||
+        throw(ArgumentError("Λ_B first dim ($(size(Λ_B, 1))) must equal p ($p)"))
+    Λ_W === nothing || size(Λ_W, 1) == p ||
+        throw(ArgumentError("Λ_W first dim ($(size(Λ_W, 1))) must equal p ($p)"))
+    σ²_B === nothing || length(σ²_B) == p ||
+        throw(ArgumentError("σ²_B length ($(length(σ²_B))) must equal p ($p)"))
+    σ²_W === nothing || length(σ²_W) == p ||
+        throw(ArgumentError("σ²_W length ($(length(σ²_W))) must equal p ($p)"))
+    Λ_phy === nothing || size(Λ_phy, 1) == p ||
+        throw(ArgumentError("Λ_phy first dim ($(size(Λ_phy, 1))) must equal p ($p)"))
+    σ_phy === nothing || length(σ_phy) == p ||
+        throw(ArgumentError("σ_phy length ($(length(σ_phy))) must equal p ($p)"))
 
     # ----- 1. Residual after fixed effects ---------------------------------
     if X === nothing && β === nothing

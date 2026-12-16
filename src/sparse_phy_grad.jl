@@ -141,6 +141,15 @@ function build_sparse_phy_state(y::AbstractMatrix,
         throw(ArgumentError("y first dim ($p) must equal phy.n_leaves ($(phy.n_leaves))"))
     (Λ_phy === nothing && σ_phy === nothing) &&
         throw(ArgumentError("supply Λ_phy and/or σ_phy"))
+    # Dimension checks, as in the dense `gaussian_marginal_loglik`. `Λ_aug` is
+    # indexed by `t in 1:p` under `@inbounds` below, so a `Λ_phy` with too few
+    # rows was read out of bounds and one with too many was truncated.
+    size(Λ_B, 1) == p ||
+        throw(ArgumentError("Λ_B first dim ($(size(Λ_B, 1))) must equal p ($p)"))
+    Λ_phy === nothing || size(Λ_phy, 1) == p ||
+        throw(ArgumentError("Λ_phy first dim ($(size(Λ_phy, 1))) must equal p ($p)"))
+    σ_phy === nothing || length(σ_phy) == p ||
+        throw(ArgumentError("σ_phy length ($(length(σ_phy))) must equal p ($p)"))
 
     σ² = float(σ_eps)^2
     d_total = fill(σ², p)
