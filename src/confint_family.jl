@@ -2089,7 +2089,10 @@ function _family_ci(fit::BetaHurdleFit, Y::AbstractMatrix;
                 π = inv(1 + exp(-fit.βz[t]))
                 if rand(rng) < π
                     μ = clamp(inv(1 + exp(-ηc[t])), 1e-6, 1 - 1e-6)
-                    Yb[t, s] = rand(rng, Beta(μ * fit.φ, (1 - μ) * fit.φ))
+                    # A Float64 Beta draw can round to exactly 1 (or 0) at small (1−μ)φ (or μφ).
+                    # The fitter refuses 1 and reads 0 as an absence, so keep it interior.
+                    Yb[t, s] = clamp(rand(rng, Beta(μ * fit.φ, (1 - μ) * fit.φ)),
+                                     nextfloat(0.0), prevfloat(1.0))
                 end
             end
         end
