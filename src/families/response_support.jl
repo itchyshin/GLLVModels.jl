@@ -76,6 +76,20 @@ function _check_response_support(kind::Symbol, Y::AbstractMatrix, mask;
         "NaN and Inf are not valid responses."))
 end
 
+# `family = Binomial(10)` carries a trial count, but the package reads trials only from the
+# `N` matrix and treats the family object as a bare marker (one trial per cell). Refuse the
+# silent Bernoulli fit up front; a supplied `N` is used as before, `Binomial()`, `Binomial(1)`
+# and `Binomial(1, 0.5)` are unchanged.
+function _check_binomial_family_ntrials(family, N, caller::AbstractString)
+    family isa Binomial && N === nothing && Distributions.ntrials(family) != 1 &&
+        throw(ArgumentError("$caller: the trial count inside `family = Binomial(" *
+            "$(Distributions.ntrials(family)))` is not read, so the fit would silently treat " *
+            "every cell as one trial. Pass `family = Binomial()` together with the trial " *
+            "matrix, e.g. `N = fill($(Distributions.ntrials(family)), p, n)` (or your own " *
+            "p x n matrix of trial counts)."))
+    return nothing
+end
+
 # Support kind for the families the model-structure fitters share (`_cov_default_link`
 # lists them); `nothing` for a family this table does not know, which is left unchecked.
 function _family_support_kind(family)

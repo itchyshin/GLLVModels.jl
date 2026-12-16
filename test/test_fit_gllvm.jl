@@ -44,3 +44,25 @@ using GLLVModels, Test, Distributions, Random
     # a still-unimplemented family → clear error
     @test_throws ArgumentError fit_gllvm(Yb; family = Geometric(), K = 1)
 end
+
+@testset "fit_gllvm / gllvm refuse Binomial(n>1) without N (#1523)" begin
+    using StatsModels: @formula
+    Random.seed!(1523)
+    p, n = 4, 40
+    Y01 = [Int(rand() < 0.5) for _ in 1:p, _ in 1:n]            # all 0/1: the silent case
+    Ycnt = [rand(0:10) for _ in 1:p, _ in 1:n]
+    dat = (z = zeros(n),)
+    for Y in (Y01, Ycnt)
+        e1 = try; fit_gllvm(Y; family = Binomial(10), K = 1); nothing; catch e; e; end
+        @test e1 isa ArgumentError
+        @test occursin("N = fill(10", e1.msg)
+        e2 = try; gllvm(@formula(y ~ 1), Y, dat; family = Binomial(10), K = 1); nothing; catch e; e; end
+        @test e2 isa ArgumentError
+        @test occursin("N = fill(10", e2.msg)
+    end
+    # the trial matrix route and the one-trial spellings are unchanged
+    fits = [fit_gllvm(Y01; family = f, K = 1, iterations = 60) for f in (Binomial(), Binomial(1), Binomial(1, 0.5))]
+    @test fits[1].loglik == fits[2].loglik == fits[3].loglik
+    @test fit_gllvm(Ycnt; family = Binomial(), K = 1, N = fill(10, p, n), iterations = 60) isa BinomialFit
+    @test gllvm(@formula(y ~ 1), Ycnt, dat; family = Binomial(), K = 1, N = fill(10, p, n), iterations = 60) isa BinomialFit
+end

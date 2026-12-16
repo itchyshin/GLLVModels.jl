@@ -198,6 +198,7 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
         X::AbstractMatrix{<:Real}, K::Integer, link::Union{Nothing, Link} = nothing,
         N::Union{Nothing, AbstractMatrix} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500)
+    _check_binomial_family_ntrials(family, N, "fit_rrr_gllvm")
     _refuse_mask_route("fit_rrr_gllvm", mask)
     p, n = size(Y)
     size(X, 1) == n ||

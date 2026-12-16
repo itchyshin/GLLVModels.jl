@@ -634,6 +634,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
     _check_nonempty_Y(Y, "fit_gllvm")
+    _check_binomial_family_ntrials(family, get(kwargs, :N, nothing), "fit_gllvm")
     if priors !== nothing
         K !== nothing && num_lv !== nothing && K != num_lv && throw(ArgumentError(
             "fit_gllvm: K=$K and num_lv=$num_lv disagree; pass only one"))
