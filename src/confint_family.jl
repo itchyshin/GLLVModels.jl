@@ -3360,17 +3360,41 @@ function _family_profile(ad::_FamilyCI, sel::Vector{Int}, level::Real;
         sei = (isnan(se_all[i]) || se_all[i] ≤ 0) ? max(abs(θi) / 2, 0.1) : se_all[i]
         warm_lo = vcat(ad.θ[1:(i - 1)], ad.θ[(i + 1):m])
         warm_hi = copy(warm_lo)
-        function dev_lo(c)
-            ll, ok, sol = _family_profile_refit(ad, i, c, warm_lo;
+        cold = copy(warm_lo)                       # the fitted values, never updated
+        # One profile-deviance evaluation. The refit starts from the previous solution on this
+        # side (`warm`). That start can sit in another local optimum: the outer bracket point is
+        # far from θ̂, its solution can be a different basin (runaway loadings on binary, Beta
+        # and ordinal fits), and every later refit started from it stayed there and reported a
+        # deviance above the cutoff all the way back to the inner end. The root search then
+        # collapsed onto that end, which is the Wald bound, and returned it as a profile bound
+        # (Bernoulli probit, p = 4, n = 60: upper bound 0.7371 where the profile deviance is
+        # 2.99; the crossing is near 0.812). The profile deviance is a minimum over the other
+        # parameters, so a value below the cutoff is safe as it stands, and a value at or above
+        # it (or a failed refit) is checked by a second refit from the fitted values; the better
+        # optimum is kept. A start that gains less than rounding level changes nothing, so a
+        # search that never leaves the basin of θ̂ takes the same path as before.
+        function profile_dev(c, warm)
+            ll, ok, sol = _family_profile_refit(ad, i, c, warm;
                                                 g_tol = profile_g_tol,
                                                 iterations = profile_iterations)
-            ok ? (warm_lo = sol; _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better)) : NaN
+            if !(ok && 2 * (ll_full - ll) < cutoff)
+                ll2, ok2, sol2 = _family_profile_refit(ad, i, c, cold;
+                                                       g_tol = profile_g_tol,
+                                                       iterations = profile_iterations)
+                if ok2 && (!ok || ll2 > ll + 1e-8 * max(1.0, abs(ll)))
+                    ll, ok, sol = ll2, true, sol2
+                end
+            end
+            ok || return NaN, warm
+            return _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better), sol
+        end
+        function dev_lo(c)
+            dv, warm_lo = profile_dev(c, warm_lo)
+            return dv
         end
         function dev_hi(c)
-            ll, ok, sol = _family_profile_refit(ad, i, c, warm_hi;
-                                                g_tol = profile_g_tol,
-                                                iterations = profile_iterations)
-            ok ? (warm_hi = sol; _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better)) : NaN
+            dv, warm_hi = profile_dev(c, warm_hi)
+            return dv
         end
         # Seed the first candidate near the Wald bound (θ̂ ± √cutoff·SE) so the
         # bracket is found in ~1 refit; false-position root-finding does the rest.
