@@ -74,8 +74,10 @@ _clamp_mu_prop(μ) = clamp(μ, 1e-6, 1 - 1e-6)
 _link_residual_one(::Normal, ::IdentityLink, μ̂::Real, dispersion) = 0.0
 
 # Poisson-log: lognormal-Poisson approximation log(1 + 1/μ̂). extract-sigma.R 171.
+# A mean that is not finite and positive has no such residual: NaN, as R's NA. (It
+# was 0, the μ̂ → ∞ limit, which reads as "no residual" and gives a communality of 1.)
 function _link_residual_one(::Poisson, ::LogLink, μ̂::Real, dispersion)
-    return (isfinite(μ̂) && μ̂ > 0) ? log1p(1 / μ̂) : 0.0
+    return (isfinite(μ̂) && μ̂ > 0) ? log1p(1 / μ̂) : NaN
 end
 
 # Binomial: constant per link (μ̂ / dispersion unused).
