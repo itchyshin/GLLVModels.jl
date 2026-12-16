@@ -2,6 +2,29 @@
 # to meet `g_tol` outright; an x/f-only stop does not count (#735).
 const _MASKED_GAUSSIAN_POLISH_RESTARTS=5
 _masked_gaussian_g_met(res,g_tol)=(g=Optim.g_residual(res);isfinite(g)&&g<=g_tol)
+# Units of Y. The masked/offset refit and the AGHQ outer loop stop on absolute gradient
+# tolerances, and the gradient in β and Λ is proportional to 1/scale(Y): with Y in units of 1e8
+# the gradient test passed at the warm start (30 % of cells masked: 10 log-likelihood units short
+# of the optimum, `converged = true`), and with Y in units of 1e-3 it could not be met at the
+# optimum (`converged = false`). Both optimisers therefore work in `θ_working`, the parameters of
+# Y / unit, where `unit` is the power of two nearest the warm-start fit's marginal SD
+# (√(σ² + mean_t Σ_k Λ_tk²)). A power of two makes the change of units exact in floating point,
+# and `unit == 1` (marginal SD between 0.71 and 1.41) leaves every number as it was.
+function _gaussian_working_unit(σ,Λ)
+    v=σ^2+sum(abs2,Λ)/max(size(Λ,1),1)
+    isfinite(v) && v>0 || return 1.0
+    unit=exp2(round(log2(v)/2))
+    return isfinite(unit) && unit>0 ? unit : 1.0
+end
+# θ = [β_free (q); log σ; pack_lambda(Λ)] of Y*s from θ of Y. β and Λ are linear in Y.
+_gaussian_rescale(t,q,s)=s==1 ? t : vcat(t[1:q].*s,t[q+1]+log(s),t[q+2:end].*s)
+# AGHQ runs back to the units of Y. Gradients and `parameter_shift` stay in working units.
+function _gaussian_runs_natural(raw,natural)
+    back(r)=merge(r,(parameters=natural(r.parameters),
+        trace=NamedTuple[merge(s,(parameters=natural(s.parameters),)) for s in r.trace]))
+    runs=[back(r) for r in raw.runs]
+    return merge(raw,(runs=runs,selected=raw.winner===nothing ? nothing : runs[raw.winner]))
+end
 
 """
     fit_gaussian_gllvm(Y; K, aghq=false, aghq_control=(;), mask=nothing,
@@ -44,6 +67,13 @@ likelihood. Structured masked/offset routes remain separate.
 On a masked or offset fit, `converged` is `true` only if the final gradient meets `g_tol`
 (`Optim.g_residual(fit.optim_result) <= g_tol`); an `x_tol` or `f_tol` stop alone does not
 count, and the optimiser continues on the gradient test (up to 5 restarts) before giving up.
+The masked/offset refit and the AGHQ outer loop work in `Y / unit`, with `unit` the power of two
+nearest the warm-start fit's marginal SD, so the fit and `converged` do not depend on the units of
+`Y`. `g_tol` and the `aghq_control` gradient tolerances apply on that scale, and
+`fit.optim_result` of a masked or offset fit is the optimiser's record in those working units
+(`unit` is 1, and nothing changes, when that SD lies between 0.71 and 1.41). A refit that the
+line search leaves within `100 g_tol` of the gradient test is finished with Newton steps
+(recorded as the optimizer stage `:mask_offset_newton`).
 A masked fit with `X = nothing` is still a zero-mean model; pass a one-hot trait design
 (`X[t, :, t] .= 1`) for per-trait intercepts. [`predict_missing`](@ref) needs the same
 `mask` passed again (`predict_missing(fit, Y; mask = mask)`).
@@ -194,9 +224,12 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     warm_kwargs=isempty(free) ? merge((;kwargs...),(X=nothing,β_fixed=nothing,β_init=nothing)) : (;kwargs...)
     base=_fit_gaussian_gllvm_exact(warm;K=K,warm_kwargs...)
     base=_gaussian_update(base,base.pars.θ_packed,base.logLik,base.n_iter,base.converged,base.optim_result,base.cputime,fixed)
+    # Working units for both optimisers below (see _gaussian_working_unit).
+    qfree=length(free);unit=_gaussian_working_unit(base.pars.σ_eps,base.pars.Λ)
+    natural=u->_gaussian_rescale(u,qfree,unit);working=t->_gaussian_rescale(t,qfree,inv(unit))
     if any(!,data.mask) || offset!==nothing
-        nll=_gaussian_data_nll(data,K,fixed)
-        start=base.pars.θ_packed
+        nll_natural=_gaussian_data_nll(data,K,fixed);nll=u->nll_natural(natural(u))
+        start=working(base.pars.θ_packed)
         default_outer=Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking(order=3))
         outer=_optimizer_method(requested_optimizer,default_outer;route="fit_gaussian_gllvm mask/offset refit")
         g_tol=get(kwargs,:g_tol,1e-6);iters=get(kwargs,:iterations,500)
@@ -225,11 +258,34 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             better || break
             res=nxt
         end
-        t=Optim.minimizer(res)
+        # A backtracking line search cannot verify a decrease smaller than the rounding of the
+        # objective, about g²/(2·curvature) ≲ eps·|nll|, which leaves the gradient at a few 1e-6 in
+        # working units: just above the default `g_tol`, at the optimum. Finish such a stall (within
+        # 100·g_tol) with full Newton steps, accepted on the gradient test.
+        stalled=Optim.g_residual(res)
+        if !_masked_gaussian_g_met(res,g_tol) && isfinite(stalled) && stalled<=100g_tol
+            newton=Optim.Newton(linesearch=Optim.LineSearches.Static())
+            newton_opts=Optim.Options(iterations=10,g_tol=g_tol,x_abstol=0.0,f_reltol=0.0)
+            nxt=try
+                Optim.optimize(nll,Optim.minimizer(res),newton,newton_opts;autodiff=:forward)
+            catch e
+                e isa InterruptException && rethrow()
+                nothing
+            end
+            if nxt!==nothing
+                better=_masked_gaussian_g_met(nxt,g_tol) &&
+                    Optim.minimum(nxt)<=Optim.minimum(res)+1e-9*(1+abs(Optim.minimum(res)))
+                total_iters+=Optim.iterations(nxt)
+                _optimizer_stage!(stages,:mask_offset_newton,newton,:forwarddiff,
+                    merge(polish_controls,(optim_options=newton_opts,)),nxt;accepted=better)
+                better && (res=nxt)
+            end
+        end
+        t=natural(Optim.minimizer(res))
         info=_optimizer_record(requested_optimizer,stages;
             controls=(warmstart=base.optimizer_info===nothing ? (;) : base.optimizer_info.controls,
                       mask_offset_refit=refit_controls),derivative=:forwarddiff,actual=outer)
-        base=_gaussian_update(base,t,-nll(t),total_iters,
+        base=_gaussian_update(base,t,-nll_natural(t),total_iters,
             _fit_verdict(res)[2] && _masked_gaussian_g_met(res,g_tol),res,time()-t0,fixed;
             optimizer_info=info)
     end
@@ -242,11 +298,14 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             maximum(d.gradient_max for d in problem.mode_diagnostics(base.pars.θ_packed)))
         return _gaussian_with_integration(base,info)
     end
-    start=copy(base.pars.θ_packed);starts=[start]
+    start=working(copy(base.pars.θ_packed));wstarts=[start]
     if c.multistart
-        alt=copy(start);alt[length(free)+2:end].=.3;push!(starts,alt)
+        alt=copy(start);alt[length(free)+2:end].=.3;push!(wstarts,alt)
     end
-    raw=aghq_multistart_optimize(starts,problem.adapt,problem.objective;_aghq_outer_controls(c)...)
+    raw=aghq_multistart_optimize(wstarts,u->problem.adapt(natural(u)),
+        (u,caches)->problem.objective(natural(u),caches);_aghq_outer_controls(c)...)
+    unit==1 || (raw=_gaussian_runs_natural(raw,natural))
+    starts=[natural(u) for u in wstarts]
     result=merge(raw,(starts=deepcopy(starts),))
     if !result.usable
         @warn "AGHQ failed; retained exact Gaussian/Laplace" requested=request
