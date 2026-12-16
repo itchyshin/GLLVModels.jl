@@ -365,9 +365,10 @@ end
 # 6. Public driver: ML fit of {μ, σ², σ²_eps}.
 # ---------------------------------------------------------------------------
 
-# Fraction of the data's own variance `vy` (y² units). A fitted `σ²` or
-# `σ²_eps` at or below `tol * vy` is a boundary, not an interior optimum.
-# The comparison is relative so rescaling y cannot flip the flag.
+# Fraction of the data's own variance `vy` (y² units). A fitted phylogenetic
+# tip variance (`σ²` × mean root-to-tip length) or `σ²_eps` at or below
+# `tol * vy` is a boundary, not an interior optimum. The comparison is relative
+# so rescaling y, or the branch lengths, cannot flip the flag.
 const _BRANCH_RE_VARIANCE_BOUNDARY_TOL = 1e-8
 
 """
@@ -383,10 +384,12 @@ Result of `fit_branch_re`. Fields:
     when the Nelder–Mead simplex is small in both function value and
     parameter space *and* neither variance sits on the stated floor
     `_BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(y)`.
-  * `sigma2_boundary`  – `true` when `σ²` or `σ²_eps` is at or below that
-    fraction of the data variance (no phylogenetic signal, or a collapsed
-    residual). `converged` is then false. The test is relative to `y`, so
-    the flags do not depend on the units of the response.
+  * `sigma2_boundary`  – `true` when the phylogenetic tip variance (`σ²` times
+    the mean root-to-tip length) or `σ²_eps` is at or below that fraction of
+    the data variance (no phylogenetic signal, or a collapsed residual).
+    `converged` is then false. The test is relative to `y` and to the tree's
+    height, so the flags do not depend on the units of the response or of the
+    branch lengths.
 """
 struct BranchREFit
     μ::Float64
@@ -427,8 +430,9 @@ signal and noise as a warm start.
 Non-finite `y` and constant (zero-variance) `y` raise `ArgumentError` naming
 the response. `converged` requires a small simplex in both the objective and
 the log-variance coordinates; a variance at or below
-`_BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(y)` is reported via
-`sigma2_boundary` and forces `converged = false`.
+`_BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(y)` (for `σ²`, the tip variance
+`σ²` × mean root-to-tip length) is reported via `sigma2_boundary` and forces
+`converged = false`.
 """
 function fit_branch_re(phy::EdgePhy, y::AbstractVector;
                        σ²_init::Union{Nothing,Real} = nothing,
@@ -475,7 +479,11 @@ function fit_branch_re(phy::EdgePhy, y::AbstractVector;
     isfinite(negll) && isfinite(σ²) && σ² > 0 && isfinite(σ²_eps) && σ²_eps > 0 ||
         throw(ErrorException("branch-RE optimisation found no finite likelihood point"))
 
-    sigma2_boundary = _branch_re_variance_boundary(σ², σ²_eps, vy)
+    # σ² is a rate per unit branch length, so on its own it is not in y² units;
+    # σ² × (mean root-to-tip length) is the phylogenetic tip variance, which is.
+    # Comparing the raw rate with var(y) made the flag depend on the unit of the
+    # branch lengths (years against millions of years).
+    sigma2_boundary = _branch_re_variance_boundary(σ² * mean_depth, σ²_eps, vy)
     # Boundary is not an interior optimum; the optimiser flag alone is not enough.
     converged = conv && !sigma2_boundary
 
@@ -657,7 +665,9 @@ function fit_branch_re_dense(phy::EdgePhy, y::AbstractVector;
     D = σ² .* phy.branch_lengths
     ẑ = D .* (Z' * (cΣ \ (yv .- μ̂)))
     sqrtℓ = sqrt.(phy.branch_lengths)
-    sigma2_boundary = _branch_re_variance_boundary(σ², σ²_eps, vy)
+    # Same data-scale comparison as `fit_branch_re`: rate × mean root-to-tip length.
+    mean_depth = mean(Z * phy.branch_lengths)
+    sigma2_boundary = _branch_re_variance_boundary(σ² * mean_depth, σ²_eps, vy)
     return BranchREFit(μ̂, σ², σ²_eps, negll_dense(σ², σ²_eps)[1],
                        ẑ, ẑ ./ sqrtℓ, (ẑ .^ 2) ./ phy.branch_lengths,
                        iters, conv && !sigma2_boundary, sigma2_boundary)
