@@ -22553,3 +22553,12 @@ python3 tools/check_reader_surface.py --rendered docs/build/1
 `GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
 `GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
 JET, Allocs, and Aqua were not re-run.
+
+## 2026-12-16 Julia 1.10 Student-t and masked Gaussian convergence
+
+The focused replay on Linux Julia 1.10.14 passed 203 assertions. The
+eight-shard `Pkg.test()` run on engine commit `005ebcd5c` passed 46,106
+assertions with 116 marked broken, zero failed, and zero errored. Shard 2
+used `OPENBLAS_CORETYPE=PRESCOTT` to match the original failures. The local
+Documenter build and reader checks passed. See
+[the convergence report](after-task/2026-12-16-julia-110-convergence.md).
