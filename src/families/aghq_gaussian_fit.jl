@@ -43,7 +43,8 @@ is used for baseline fitting; omitted entries are never included in the target
 likelihood. Structured masked/offset routes remain separate.
 On a masked or offset fit, `converged` is `true` only if the final gradient meets `g_tol`
 (`Optim.g_residual(fit.optim_result) <= g_tol`); an `x_tol` or `f_tol` stop alone does not
-count, and the optimiser continues on the gradient test (up to 5 restarts) before giving up.
+count. The optimiser continues on the gradient test for up to five restarts.
+With the default optimiser, one final BFGS pass can resolve a stalled gradient.
 A masked fit with `X = nothing` is still a zero-mean model; pass a one-hot trait design
 (`X[t, :, t] .= 1`) for per-trait intercepts. [`predict_missing`](@ref) needs the same
 `mask` passed again (`predict_missing(fit, Y; mask = mask)`).
@@ -225,10 +226,24 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             better || break
             res=nxt
         end
+        # L-BFGS can stall when improvement is below the NLL's precision (#1051).
+        # Credit the BFGS polish proposed in PR #1382. Keep an explicitly
+        # selected optimiser and require the original gradient test.
+        if requested_optimizer === nothing && !_masked_gaussian_g_met(res, g_tol)
+            bfgs = Optim.BFGS()
+            nxt = Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            total_iters += Optim.iterations(nxt)
+            current_nll = Optim.minimum(res)
+            accepted = _masked_gaussian_g_met(nxt, g_tol) &&
+                Optim.minimum(nxt) <= current_nll + 8eps(current_nll)
+            _optimizer_stage!(stages, :mask_offset_bfgs_polish, bfgs, :forwarddiff,
+                polish_controls, nxt; accepted)
+            accepted && (res = nxt)
+        end
         t=Optim.minimizer(res)
         info=_optimizer_record(requested_optimizer,stages;
             controls=(warmstart=base.optimizer_info===nothing ? (;) : base.optimizer_info.controls,
-                      mask_offset_refit=refit_controls),derivative=:forwarddiff,actual=outer)
+                      mask_offset_refit=refit_controls),derivative=:forwarddiff)
         base=_gaussian_update(base,t,-nll(t),total_iters,
             _fit_verdict(res)[2] && _masked_gaussian_g_met(res,g_tol),res,time()-t0,fixed;
             optimizer_info=info)
