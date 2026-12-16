@@ -402,6 +402,9 @@ recomputed at the training fit with their own conditional latent modes.
 The resulting held-block log density is approximate. All required folds
 must succeed before choosing ranks. The default Poisson training fit
 can retry with a derivative-based line search and a perturbed start.
+For two fixed named covariance kernels on a common grouping, give both
+sources the same group index for each observation column. Keep one
+observation column per group and assign each group to one fold.
 Zero-truncated Poisson `:blocked_cv` uses positive measured counts and
 explicit `site_groups`. Keep all measurements of each group in the same
 fold. Use a Boolean `mask` or `missing` for unmeasured cells. Each masked

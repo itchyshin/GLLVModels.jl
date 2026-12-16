@@ -193,6 +193,54 @@ corresponding training data. A missing required fold score leaves the
 blocked comparison without a winner. Intervals from a selected fit are
 conditional on its chosen ranks.
 
+## Compare Poisson ranks for two named kernels
+
+Download the [counts](assets/structured-rank-named-poisson.csv),
+[left kernel](assets/structured-rank-named-poisson-left.csv), and
+[right kernel](assets/structured-rank-named-poisson-right.csv) into
+your working directory. Keep the file order because each row
+corresponds to the same row and column of both kernels. Both
+kernels act on the same 20 groups.
+There is one row per group, with five count responses and two
+unmeasured cells. Rank zero keeps a separate variance for each
+trait in that source. Each training fold needs a positive measured
+count for every trait.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("structured-rank-named-poisson.csv", ','; header = true)
+groups = axes(data, 1)
+folds = Int.(data[:, 2])
+Y = permutedims(map(x -> x == "NA" ? missing : Int(x), data[:, 3:end]))
+K_left = readdlm("structured-rank-named-poisson-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("structured-rank-named-poisson-right.csv", ',', Float64) + 1e-8I
+sources = [
+    SourceCovariance(K_left; groups, name = :left, mode = :indep),
+    SourceCovariance(K_right; groups, name = :right, mode = :indep),
+]
+ranks = (left = 0:1, right = 0:1)
+family = GLLVModels.Poisson()
+
+ic = select_lv(Y, sources; ranks, criterion = :bic, family, site_groups = groups)
+cv = select_lv(Y, sources; ranks, criterion = :blocked_cv, family, folds, site_groups = groups)
+
+display([(a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in ic.attempts])
+display([(a.ranks, a.blocked_cv, a.status) for a in cv.attempts])
+display([(a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for a in cv.attempts for f in a.folds])
+```
+
+Cell BIC uses the 98 measured counts and selects (0,0). Group BIC
+uses the 20 groups and selects (1,1), as do AIC and blocked CV.
+Each fold holds out five groups and scores 24 or 25 measured counts.
+The fitted scores can differ across packages. In this example, the first
+fold for ranks (0,1) differs by about 4.5 log units and reverses the
+order of (0,0) and (0,1) under blocked CV.
+Read the fold messages when scores are missing. A missing required
+fold withholds the selection. Intervals from the selected model
+are conditional on its ranks.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
