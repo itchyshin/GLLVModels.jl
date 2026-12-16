@@ -717,7 +717,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped", N = Nm)
-    Yc = Integer.(_sanitize_missing(Y, 0))
+    Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
 
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
                                 1e-4, 1 - 1e-4)) for t in 1:p, i in 1:n]
@@ -896,7 +896,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_beta_binomial_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped_cov", N = Nm)
-    Yc = Integer.(_sanitize_missing(Y, 0))
+    Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
                                 1e-4, 1 - 1e-4)) for t in 1:p, i in 1:n]
     _mask_warmstart!(Zemp, msk)
