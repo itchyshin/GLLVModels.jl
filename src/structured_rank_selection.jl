@@ -3,6 +3,7 @@ include("structured_zip_rank.jl")
 include("structured_delta_rank.jl")
 include("structured_tweedie_rank.jl")
 include("structured_hurdle_poisson_rank.jl")
+include("structured_compoisson_rank.jl")
 
 # Structured rank search for explicitly specified covariance sources.
 function _structured_rank_grid(sources, ranks, ntraits)
