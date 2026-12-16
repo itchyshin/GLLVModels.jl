@@ -941,14 +941,19 @@ function _masked_canonical_rank_covariance(projected, trait_covariances, observe
     return sum(K[units, units] .* B[traits, traits] for (K, B) in zip(projected, trait_covariances))
 end
 
-function _check_masked_canonical_source_diagonals(projected, sources, observed, p, label)
+function _check_masked_canonical_source_diagonals(projected, sources, observed, p, label; normalized_rtol=nothing)
     function patterns(trait)
         units = observed.units[observed.traits .== trait]
         return hcat((vec(K[units, units]) for K in projected)...)
     end
+    function pattern_rank(matrix)
+        normalized_rtol === nothing && return rank(matrix)
+        lengths = [iszero(norm(column)) ? 1.0 : norm(column) for column in eachcol(matrix)]
+        return rank(matrix ./ lengths'; rtol=normalized_rtol)
+    end
     if all(s -> !s.common, sources)
         for trait in 1:p
-            rank(patterns(trait)) == length(sources) ||
+            pattern_rank(patterns(trait)) == length(sources) ||
                 throw(ArgumentError("$label source diagonals are confounded on observed units for trait row $trait"))
         end
         return nothing
@@ -964,7 +969,7 @@ function _check_masked_canonical_source_diagonals(projected, sources, observed, 
         end
         return block
     end
-    rank(vcat(blocks...)) == offsets[end] ||
+    pattern_rank(vcat(blocks...)) == offsets[end] ||
         throw(ArgumentError("$label source diagonals are confounded on the observed cells"))
     return nothing
 end

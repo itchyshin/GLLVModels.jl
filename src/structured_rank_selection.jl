@@ -797,7 +797,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         _derive_obs_mask(mask, Y; caller="structured rank selection")
     end
     masked = resolved_mask !== nothing && !all(resolved_mask)
-    masked_gaussian_cv = masked && family isa Normal && criterion === :blocked_cv
+    repeated_gaussian = family isa Normal && site_groups isa AbstractVector && !allunique(site_groups)
+    masked_gaussian_cv = (masked || repeated_gaussian) && family isa Normal && criterion === :blocked_cv
     observed_units = masked ? vec(any(resolved_mask; dims=1)) : trues(n)
     sites = count(observed_units)
     lognormal = family isa Lognormal
@@ -822,14 +823,17 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
             throw(ArgumentError("supply one site group label per measurement column, excluding missing and NaN"))
-        masked_gaussian_cv && !allunique(site_groups) &&
-            throw(ArgumentError("masked Gaussian blocked CV requires one measurement column per unit"))
         sites = length(unique(site_groups[observed_units]))
         sites >= 2 || throw(ArgumentError("supply at least two distinct site groups"))
     end
     repeated_poisson_cv = criterion === :blocked_cv && poisson && site_groups !== nothing && !allunique(site_groups)
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
+    if family isa Normal && criterion === :blocked_cv && !masked && site_groups === nothing && !isempty(sources)
+        projections = hcat((source.projection for source in sources)...)
+        allunique(eachrow(projections)) ||
+            throw(ArgumentError("Gaussian blocked CV requires site_groups for repeated source projections"))
+    end
     if hurdle
         label = _hurdle_rank_label(family)
         X === nothing && coefficient_names === nothing || throw(ArgumentError(
@@ -853,7 +857,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         return _select_ordinal_ranks(Y, ordinal_mask, sources, ordinal_link;
             ranks, criterion, folds, site_groups, sites, tie_atol, g_tol, iterations, optimizer)
     end
-    if (masked || repeated_poisson_cv) && !zero_inflated
+    if (masked || repeated_poisson_cv || repeated_gaussian) && !zero_inflated
         if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || exponential || beta || betabinomial || student || mixed || binomial
             measured = masked ? resolved_mask : trues(size(Y))
             return _select_masked_canonical_ranks(family, Y, measured, sources; ranks, criterion,
@@ -866,8 +870,9 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
         N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
         sites >= 2 || throw(ArgumentError("structured observation masks require at least two observed sites"))
-        _check_every_trait_observed(resolved_mask, Y)
-        lognormal || _check_response_support(:finite, Y, resolved_mask; caller="structured Gaussian rank selection")
+        measured = masked ? resolved_mask : trues(size(Y))
+        _check_every_trait_observed(measured, Y)
+        lognormal || _check_response_support(:finite, Y, measured; caller="structured Gaussian rank selection")
         g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
             throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
         if lognormal
@@ -875,14 +880,14 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                 tie_atol; X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
         if masked_gaussian_cv
-            return _select_masked_gaussian_cv(Y, resolved_mask, sources, ranks, folds, site_groups, tie_atol;
+            return _select_masked_gaussian_cv(Y, measured, sources, ranks, folds, site_groups, tie_atol;
                 X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
         end
-        fit_observed(candidate) = _fit_masked_gaussian_rank(Y, resolved_mask, candidate;
-            X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+        fit_observed(candidate) = _fit_masked_gaussian_rank(Y, measured, candidate;
+            X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer, analytic_gradient=repeated_gaussian)
         result = _select_structured_ranks(fit_observed, sources, ranks;
-                                          ntraits=p, cells=count(resolved_mask), sites, criterion, tie_atol)
-        return merge(result, (; observation_mask=copy(resolved_mask)))
+                                          ntraits=p, cells=count(measured), sites, criterion, tie_atol)
+        return merge(result, (; observation_mask=copy(measured)))
     end
     if !masked
         all(isfinite, Y) ||
@@ -1233,21 +1238,40 @@ end
 function _select_masked_gaussian_cv(Y, mask, sources, ranks, folds, site_groups, tie_atol;
                                     X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
     p, n = size(Y)
+    groups = site_groups === nothing ? (1:n) : site_groups
+    repeated = !allunique(groups)
     if !isempty(sources)
         projections = hcat((s.projection for s in sources)...)
-        allunique(eachrow(projections)) ||
-            throw(ArgumentError("masked Gaussian blocked CV requires one measurement column per unit"))
+        first_row = Dict{eltype(groups),Int}()
+        for (row, group) in enumerate(groups)
+            first = get!(first_row, group, row)
+            view(projections, row, :) == view(projections, first, :) ||
+                throw(ArgumentError("masked Gaussian blocked CV requires one measurement column per unit or matching source projections within each site group"))
+        end
+        length(unique(eachrow(projections))) == length(first_row) ||
+            throw(ArgumentError("masked Gaussian blocked CV requires one measurement column per unit unless site_groups identifies the shared projections"))
     end
     design = X === nothing ? nothing : _source_mean_design(X, p, n)
     observed_units = vec(any(mask; dims=1))
+    total_groups = length(unique(groups[observed_units]))
     function counts(training)
         n_train = count(view(mask, :, training))
-        groups_train = count(view(observed_units, training))
+        groups_train = length(unique(groups[training[observed_units[training]]]))
         return (; n_train, n_held=count(mask)-n_train,
-                groups_train, groups_held=count(observed_units)-groups_train)
+                groups_train, groups_held=total_groups-groups_train)
     end
-    fit_candidate(data, cells, candidate, X, method) = _fit_masked_gaussian_rank(data, cells, candidate;
-        X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer=method)
+    function fit_candidate(data, cells, candidate, X, method)
+        if repeated
+            selected = findall(vec(cells))
+            observed = (; units=cld.(selected, p), traits=mod1.(selected, p))
+            projected = [s.projection * s.covariance * s.projection' for s in candidate]
+            _check_masked_canonical_source_diagonals(projected, candidate, observed, p, "masked Gaussian";
+                                                     normalized_rtol=1e-8)
+        end
+        return _fit_masked_gaussian_rank(data, cells, candidate;
+            X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer=method,
+            analytic_gradient=repeated)
+    end
     function fit_training(data, cells, candidate, X)
         fit = fit_candidate(data, cells, candidate, X, optimizer)
         if optimizer === nothing && iterations > 0 && !fit.converged

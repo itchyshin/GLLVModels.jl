@@ -1,17 +1,44 @@
 # The observed likelihood is the Gaussian marginal on selected cells.
 function _masked_rank_gaussian_nll(theta, y, design, sources, p, kernels, traits, fixed_sd)
-    q = size(design, 2)
-    last_source = length(theta) - (fixed_sd === nothing)
-    sigma = fixed_sd === nothing ? exp(theta[end]) : fixed_sd
-    covariances = _source_trait_covariances(sources, p, view(theta, q+1:last_source))
-    covariance = sum(K .* B[traits, traits] for (K, B) in zip(kernels, covariances))
-    covariance += sigma^2 * I
+    covariance, residual, _, _ = _masked_rank_gaussian_components(theta, y, design, sources, p, kernels, traits, fixed_sd)
     infinity = oftype(zero(eltype(covariance)), Inf)
     all(isfinite, covariance) || return infinity
     factor = cholesky(Symmetric(covariance); check=false)
     isposdef(factor) || return infinity
-    residual = y - design * view(theta, 1:q)
     return (length(y) * log(2pi) + logdet(factor) + dot(residual, factor \ residual)) / 2
+end
+
+function _masked_rank_gaussian_components(theta, y, design, sources, p, kernels, traits, fixed_sd)
+    q = size(design, 2)
+    last_source = length(theta) - (fixed_sd === nothing)
+    sigma = fixed_sd === nothing ? exp(theta[end]) : fixed_sd
+    coordinates = view(theta, q+1:last_source)
+    covariances = _source_trait_covariances(sources, p, coordinates)
+    covariance = sum(K .* B[traits, traits] for (K, B) in zip(kernels, covariances))
+    covariance += sigma^2 * I
+    residual = y - design * view(theta, 1:q)
+    return covariance, residual, sigma, coordinates
+end
+
+function _masked_rank_gaussian_fg!(F, gradient, theta, y, design, sources, p, kernels, traits, fixed_sd)
+    covariance, residual, sigma, coordinates =
+        _masked_rank_gaussian_components(theta, y, design, sources, p, kernels, traits, fixed_sd)
+    factor = all(isfinite, covariance) ? cholesky(Symmetric(covariance); check=false) : nothing
+    if factor === nothing || !isposdef(factor)
+        gradient === nothing || fill!(gradient, NaN)
+        return F === nothing ? nothing : Inf
+    end
+    whitened = factor \ residual
+    if gradient !== nothing
+        q = size(design, 2)
+        gradient[1:q] .= -(design' * whitened)
+        covariance_score = (whitened * whitened' - inv(factor)) / 2
+        observed = (; units=eachindex(traits), traits)
+        _laplace_rank_covariance_gradient!(view(gradient, q+1:q+length(coordinates)), coordinates,
+            covariance_score, kernels, sources, p; observed)
+        fixed_sd === nothing && (gradient[end] = -2sigma^2 * tr(covariance_score))
+    end
+    return F === nothing ? nothing : (length(y) * log(2pi) + logdet(factor) + dot(residual, whitened)) / 2
 end
 
 function _masked_rank_residual_aliased(sources, kernels, traits, p)
@@ -38,7 +65,7 @@ function _masked_rank_residual_aliased(sources, kernels, traits, p)
 end
 
 function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma_eps_fixed,
-                                    g_tol, iterations, optimizer)
+                                    g_tol, iterations, optimizer, analytic_gradient=false)
     p, n = size(Y)
     cells = findall(vec(mask))
     traits = mod1.(cells, p)
@@ -76,16 +103,27 @@ function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma
     objective(theta) = _masked_rank_gaussian_nll(theta, y, design, fitted_sources, p, kernels, traits, fixed_sd)
     method = _optimizer_method(optimizer, Optim.LBFGS(); route="masked Gaussian rank")
     options = Optim.Options(; g_tol=Float64(g_tol), iterations=Int(iterations))
-    result = Optim.optimize(objective, initial, method, options; autodiff=:forward)
+    fg!(F, gradient, theta) = _masked_rank_gaussian_fg!(F, gradient, theta, y, design, fitted_sources,
+                                                       p, kernels, traits, fixed_sd)
+    function exact_gradient(theta)
+        gradient = similar(theta)
+        fg!(nothing, gradient, theta)
+        return gradient
+    end
+    result = if analytic_gradient
+        Optim.optimize(Optim.only_fg!(fg!), initial, method, options)
+    else
+        Optim.optimize(objective, initial, method, options; autodiff=:forward)
+    end
     estimate = Optim.minimizer(result)
     value = objective(estimate)
     gradient_norm = Inf
     min_eig = NaN
     if isfinite(value)
-        gradient = ForwardDiff.gradient(objective, estimate)
+        gradient = analytic_gradient ? exact_gradient(estimate) : ForwardDiff.gradient(objective, estimate)
         gradient_norm = all(isfinite, gradient) ? norm(gradient, Inf) : Inf
-        H = ForwardDiff.hessian(objective, estimate)
-        min_eig = all(isfinite, H) ? eigmin(Symmetric(H)) : NaN
+        H = analytic_gradient ? _grad_fd_hessian(exact_gradient, estimate) : ForwardDiff.hessian(objective, estimate)
+        min_eig = H !== nothing && all(isfinite, H) ? eigmin(Symmetric(H)) : NaN
     end
     converged = Optim.converged(result) && gradient_norm <= g_tol
     reason = converged ? :converged : !isfinite(value) ? :invalid_final :

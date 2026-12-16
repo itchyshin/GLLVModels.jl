@@ -1,5 +1,28 @@
 using GLLVModels, LinearAlgebra, Logging, Random, Test
 
+@testset "Repeated Gaussian blocked CV validates the groups in each fold" begin
+    labels = collect(1:40)
+    groups = repeat(labels; inner=2)
+    folds = repeat(1:4; inner=20)
+    Y = [sin(trait + column / 3) for trait in 1:3, column in eachindex(groups)]
+    K = [0.6^abs(i-j) for i in labels, j in labels]
+    indicator = Float64.(labels .<= 10)
+    sources = [SourceCovariance(K; groups, name=:left, mode=:indep),
+               SourceCovariance(K + .3 * indicator * indicator'; groups, name=:right, mode=:indep)]
+    options = (; ranks=(left=0:0, right=0:0), criterion=:blocked_cv, iterations=0)
+    @test_throws r"requires site_groups" select_lv(Y, sources; options..., folds)
+    split_folds = copy(folds)
+    split_folds[2] = 2
+    @test_throws r"more than one fold" select_lv(Y, sources; options..., site_groups=groups, folds=split_folds)
+
+    result = select_lv(Y, sources; options..., site_groups=groups, folds)
+    @test !result.complete && result.best === nothing
+    held = first(only(result.attempts).folds)
+    @test held.n_train == 180 && held.n_held == 60
+    @test held.groups_train == 30 && held.groups_held == 10
+    @test ismissing(held.log_score) && occursin("source diagonals are confounded", held.message)
+end
+
 @testset "Structured Gaussian information criteria use observed cells" begin
     values = [sin(i + j/3) + 0.2 * cos(i*j) for i in 1:3, j in 1:12]
     Y = Matrix{Union{Missing,Float64}}(values)
@@ -26,6 +49,20 @@ using GLLVModels, LinearAlgebra, Logging, Random, Test
     actual = GLLVModels._masked_rank_gaussian_nll(theta, vec(values)[selected], design[selected, :],
         sources, p, [K[unit, unit], tip[unit, unit]], trait, fixed_sd)
     @test actual ≈ expected atol=1e-12
+    for observation_sd in (fixed_sd, nothing)
+        point = observation_sd === nothing ? vcat(theta, log(fixed_sd)) : theta
+        args = (vec(values)[selected], design[selected, :], sources, p,
+                [K[unit, unit], tip[unit, unit]], trait, observation_sd)
+        objective(x) = GLLVModels._masked_rank_gaussian_nll(x, args...)
+        function gradient(x)
+            storage = similar(x)
+            GLLVModels._masked_rank_gaussian_fg!(nothing, storage, x, args...)
+            return storage
+        end
+        @test GLLVModels._masked_rank_gaussian_fg!(true, nothing, point, args...) ≈ objective(point) atol=1e-12
+        @test gradient(point) ≈ GLLVModels.ForwardDiff.gradient(objective, point) atol=1e-10
+        @test GLLVModels._grad_fd_hessian(gradient, point) ≈ GLLVModels.ForwardDiff.hessian(objective, point) atol=2e-5
+    end
 
     ranks = (phy=[0, 1], tip=[0])
     options = (; ranks, criterion=:bic, sigma_eps_fixed=fixed_sd, iterations=0)
