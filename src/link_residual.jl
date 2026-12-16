@@ -289,6 +289,7 @@ and family-agnostic on the latent scale (matches gllvmTMB `link_residual="auto"`
 """
 function link_residual(fit::Union{PoissonFit, NBFit, BetaFit, GammaFit}, Y::AbstractMatrix;
                        mask = nothing)
+    mask = _as_obs_mask(mask, "link_residual")
     link = fit.link
     fam  = _fit_family(fit)
     disp = _fit_dispersion(fit)
@@ -298,6 +299,7 @@ end
 
 function link_residual(fit::BinomialFit, Y::AbstractMatrix;
                        N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
+    mask = _as_obs_mask(mask, "link_residual")
     link = fit.link
     p = size(fit.Λ, 1)
     # Binomial σ²_d is μ̂-free, so we don't need the fitted mean; one value per trait.
@@ -306,6 +308,7 @@ function link_residual(fit::BinomialFit, Y::AbstractMatrix;
 end
 
 function link_residual(fit::OrdinalFit, Y::AbstractMatrix; mask = nothing)
+    mask = _as_obs_mask(mask, "link_residual")
     p = size(fit.Λ, 1)
     # Cumulative threshold residual, μ̂-free (no species intercept, latent η has
     # zero mean by construction): π²/3 for the logit link (standard-logistic
@@ -313,6 +316,7 @@ function link_residual(fit::OrdinalFit, Y::AbstractMatrix; mask = nothing)
     return fill(Float64(_link_residual_one(Ordinal(), fit.link, 0.0, nothing)), p)
 end
 function link_residual(fit::OrdinalPerTraitFit, Y::AbstractMatrix; mask = nothing)
+    mask = _as_obs_mask(mask, "link_residual")
     p = size(fit.Λ, 1)
     return fill(Float64(_link_residual_one(Ordinal(), fit.link, 0.0, nothing)), p)
 end

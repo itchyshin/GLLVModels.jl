@@ -38,6 +38,7 @@
 # suggest marking a cell unobserved.
 function _normalize_offset(offset, p::Integer, n::Integer; Y = nothing, mask = nothing,
                            caller::AbstractString = "fit_gllvm", maskable::Bool = true)
+    mask = _as_obs_mask(mask, caller)
     offset === nothing && return nothing
     if offset isa Real
         isfinite(offset) || throw(ArgumentError(
@@ -242,6 +243,7 @@ end
 function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothing,
                             caller::AbstractString = "fit_gllvm")
     w === nothing && return nothing
+    mask = _as_obs_mask(mask, caller)
     shape = if w isa Real
         :scalar
     elseif w isa AbstractVector
@@ -387,6 +389,10 @@ object. `nothing` keeps the existing default. The formula interface's default
 per-trait NB2 route is included; this changes only the solver, not the dispersion
 specification. Use [`optimizer_info`](@ref) to inspect the methods actually run.
 Nested and other family routes reject explicit selection.
+
+`mask` (where the route takes one) is a `p × n` Bool matrix, `true` = observed. A 0/1 `Int` or
+`Float64` matrix is read as Bool (`1` = observed); any other value, a `missing` entry or a
+non-matrix is an `ArgumentError` naming the first offending entry.
 
 - `Normal()`   → [`fit_gaussian_gllvm`](@ref) — closed-form Gaussian marginal. Without `X`,
   one intercept per trait is estimated (`pars.β`); `fit_gaussian_gllvm` itself treats
@@ -634,6 +640,9 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
     _check_nonempty_Y(Y, "fit_gllvm")
+    # A 0/1 `mask` is read as Bool here, once, for every route below; anything else is refused.
+    haskey(kwargs, :mask) && kwargs[:mask] !== nothing && (kwargs = merge(NamedTuple(kwargs),
+        (mask = _as_obs_mask(kwargs[:mask], "fit_gllvm"),)))
     if priors !== nothing
         K !== nothing && num_lv !== nothing && K != num_lv && throw(ArgumentError(
             "fit_gllvm: K=$K and num_lv=$num_lv disagree; pass only one"))

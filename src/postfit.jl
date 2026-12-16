@@ -247,7 +247,7 @@ between `Λ` and `Λ_W` (#135), and these scores depend on the starting
 values. A single-tier fit with `K + K_W` axes has the same likelihood and
 gives scores for the whole identified block.
 
-`mask` (a p×n Bool matrix, `true` = observed cell) and `offset` (a known additive
+`mask` (a p×n Bool or 0/1 matrix, `true` or `1` = observed cell) and `offset` (a known additive
 term in `η`: a p×n matrix, a scalar or a length-p vector) are accepted only by
 Gaussian fits that retained their integration data; on any other `GllvmFit` they
 throw an `ArgumentError` ("mask/offset postfit requires retained Gaussian
@@ -261,6 +261,7 @@ function getLV(fit::GllvmFit, y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true,mask=nothing,offset=nothing)
+    mask = _as_obs_mask(mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     if _has_gaussian_record(fit)
@@ -304,7 +305,7 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable (`ArgumentError`).
 
-`mask` is the p×n Bool matrix of observed cells (`true` = observed); unobserved
+`mask` is the p×n Bool (or 0/1) matrix of observed cells (`true` or `1` = observed); unobserved
 cells are left out of the mode search. A supplied `offset` must be finite at every
 observed cell (`ArgumentError` otherwise).
 """
@@ -313,6 +314,7 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing,offset=nothing)
+    mask = _as_obs_mask(mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     if _is_binomial_aghq(fit)
@@ -364,6 +366,7 @@ function predict(fit::GllvmFit, y::AbstractMatrix;
                  type::Symbol = :response,
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing,mask=nothing,offset=nothing)
+    mask = _as_obs_mask(mask, "predict")
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
     if _has_gaussian_record(fit)
@@ -402,6 +405,7 @@ function predict(fit::BinomialFit, Y::AbstractMatrix;
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing,mask=nothing,offset=nothing,
                  modes::Symbol = :refit)
+    mask = _as_obs_mask(mask, "predict")
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
     if _is_binomial_aghq(fit)
@@ -503,6 +507,7 @@ function residuals(fit::GllvmFit, y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,mask=nothing,offset=nothing)
+    mask = _as_obs_mask(mask, "residuals")
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     if _has_gaussian_record(fit)
@@ -638,6 +643,7 @@ function residuals(fit::BinomialFit, Y::AbstractMatrix;
                    N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    rng::AbstractRNG = Random.default_rng(),mask=nothing,offset=nothing)
+    mask = _as_obs_mask(mask, "residuals")
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     if _is_binomial_aghq(fit)
@@ -815,7 +821,7 @@ which counts `is_y_observed == 1` cells rather than the number of sites.
 
 If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 `count(!ismissing, Y)` when `Y`'s eltype allows `missing`, otherwise
-`length(Y)` (== `p * n`, complete data). `mask` is `p×n` with `true` meaning
+`length(Y)` (== `p * n`, complete data). `mask` is `p×n` (Bool, or 0/1) with `true` meaning
 *observed* (the same convention as `fit_*_gllvm(...; mask)`); a fit struct
 does not retain the mask it was fitted with, so pass it explicitly here for a
 masked fit.
@@ -830,6 +836,7 @@ cell-count analogue (`p` times the stored unit count) so the convention holds
 without requiring `Y`.
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
+    mask = _as_obs_mask(mask, "nobs")
     mask !== nothing && return count(mask)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
@@ -839,7 +846,8 @@ end
 # `nobs(fit, Y)`, and a vector `y` has no such method (#1164). Count it as the single column
 # it is; same rule as the matrix method (mask, then `missing`, then `length`).
 StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector;
-              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask)
+              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1);
+                                   mask = mask isa AbstractVector ? reshape(mask, :, 1) : mask)
 StatsAPI.nobs(fit::TwoLevelFit) = size(fit.Λ_B, 1) * fit.nindiv
 StatsAPI.nobs(fit::GaussianRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
 StatsAPI.nobs(fit::PoissonRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
@@ -1083,7 +1091,7 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable (`ArgumentError`).
 
-`mask` is the p×n Bool matrix of observed cells (`true` = observed); unobserved
+`mask` is the p×n Bool (or 0/1) matrix of observed cells (`true` or `1` = observed); unobserved
 cells are left out of the mode search. A supplied `offset` must be finite at every
 observed cell (`ArgumentError` otherwise).
 """
@@ -1092,6 +1100,7 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset=nothing)
+    mask = _as_obs_mask(mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     if _is_poisson_aghq(fit)
@@ -1162,6 +1171,7 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing, mask=nothing,offset=nothing,
                  modes::Symbol = :refit)
+    mask = _as_obs_mask(mask, "predict")
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
     if _is_poisson_aghq(fit)
@@ -1199,6 +1209,7 @@ function residuals(fit::PoissonFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    rng::AbstractRNG = Random.default_rng(),mask=nothing,offset=nothing)
+    mask = _as_obs_mask(mask, "residuals")
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     Y, mask = _laplace_count_postfit(Y; mask = mask)
@@ -1280,6 +1291,7 @@ function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     p, n = size(Y)
@@ -1401,6 +1413,7 @@ New units from an offset fit without an `offset` are refused, as gllvmTMB refuse
 function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -1512,6 +1525,7 @@ New units from an offset fit without an `offset` are refused, as gllvmTMB refuse
 function getLV(fit::GP1Fit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -1634,6 +1648,7 @@ function getLV(fit::BetaFit, Y::AbstractMatrix{<:Real};
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     p, n = size(Y)
@@ -1773,6 +1788,7 @@ function getLV(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     _check_trait_rows(fit, Y, "getLV")
@@ -1796,6 +1812,7 @@ function getLV(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
 end
 function getLV(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
                rotate::Bool = true, mask = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
@@ -1817,6 +1834,7 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait ordinal cutpoi
 function getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
@@ -1999,6 +2017,7 @@ function getLV(fit::GammaFit, Y::AbstractMatrix{<:Real};
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    mask = _as_obs_mask(mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     p, n = size(Y)
