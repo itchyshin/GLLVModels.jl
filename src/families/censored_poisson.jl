@@ -261,8 +261,10 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
             end
         end
     end
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
-         _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = msk,
+         _rescue_beta_init(collect(Float64, β_init), Zemp, offset; mask = msk,
                            guarded = _eta_cap_guarded(link), caller = "fit_censored_poisson_gllvm")   # #874
     Zc = Zemp .- β0
     Λ0 = if Λ_init === nothing
@@ -274,7 +276,7 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
         end
         Lmat
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))
