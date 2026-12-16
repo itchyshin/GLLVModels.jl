@@ -361,6 +361,11 @@ function Base.show(io::IO, f::OrderedBetaFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
+# Precision above which an ordered-beta fit is treated as a runaway (see the end of
+# `fit_ordered_beta_gllvm`). Well above any identified precision: the grouped Beta
+# fits recover φ = 1e8 data (grouped_dispersion.jl).
+const _OB_PHI_MAX = 1e12
+
 """
     fit_ordered_beta_gllvm(Y; K, c0_init=-1.0, c1_init=1.0, φ_init=nothing, …) -> OrderedBetaFit
 
@@ -436,5 +441,15 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     c0̂ = θ̂[p + rr + 1]
     c1̂ = c0̂ + exp(θ̂[p + rr + 2])
     φ̂  = exp(θ̂[p + rr + 3])
-    return OrderedBetaFit(β̂, Λ̂, c0̂, c1̂, φ̂, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    # Zero-variance interior data make the Beta likelihood unbounded in φ (the optimiser
+    # then runs to φ ~ 1e19), which Optim still reports as converged (#1583). Beta's
+    # float64 density loses its accuracy near φ ≈ 1e12 (see the note in beta.jl), so a
+    # precision past that is a runaway, not an estimate. Fail closed as `_fit_verdict`
+    # does: loglik = -Inf, converged = false. Large c1 / very negative c0 are NOT tested:
+    # interior-only data legitimately leave a cutpoint unidentified and huge.
+    if !(φ̂ <= _OB_PHI_MAX)
+        ll, conv = -Inf, false
+    end
+    return OrderedBetaFit(β̂, Λ̂, c0̂, c1̂, φ̂, ll, conv, iters)
 end
