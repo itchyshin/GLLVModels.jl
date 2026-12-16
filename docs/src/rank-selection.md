@@ -576,7 +576,7 @@ and 1,431 held trials.
 
 ## Compare ranks for hurdle Poisson counts
 
-Use `HurdlePoisson()` with a named source grid when you want occurrence
+Use `GLLVModels.HurdlePoisson()` with a named source grid when you want occurrence
 and positive counts to have separate predictors. The occurrence
 component estimates one logit intercept per trait. The zero-truncated
 Poisson component uses both covariance sources on its log mean.
@@ -602,9 +602,9 @@ hurdle_sources = [
 ]
 hurdle_ranks = (phy=0:1, tip=1:2)
 hurdle_bic = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
-                       family=HurdlePoisson(), criterion=:bic, site_groups=hurdle_groups)
+                       family=GLLVModels.HurdlePoisson(), criterion=:bic, site_groups=hurdle_groups)
 hurdle_cv = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
-                      family=HurdlePoisson(), criterion=:blocked_cv,
+                      family=GLLVModels.HurdlePoisson(), criterion=:blocked_cv,
                       site_groups=hurdle_groups, folds=hurdle_folds)
 [(attempt.ranks, attempt.bic, attempt.status) for attempt in hurdle_bic.attempts]
 [(attempt.ranks, fold.fold, fold.message) for attempt in hurdle_cv.attempts
