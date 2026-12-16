@@ -84,6 +84,6 @@ using Test
         options..., family=amount_families, mask)
     @test !any(G._mixed_rank_response([G.Poisson(), G.Exponential(), G.Bernoulli()], 3).gaussian)
     @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Normal()], 2)
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Gamma()], 2)
+    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Gamma(), G.Bernoulli()], 3)
     @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Binomial()], 2)
 end

@@ -1699,17 +1699,18 @@ _structured_dispersed_cv_diagnostic(family::StudentTFamily, fit, p, Y) =
 
 function _structured_dispersed_cv_diagnostic(family::_MixedRankResponse, fit, p)
     sd = fit.gaussian_sd
-    if !any(family.gaussian)
-        sd === nothing || return "mixed fit retained a Gaussian residual SD without a Gaussian trait"
-        if any(family.nb2)
-            trait_rows = findall(family.nb2)
-            return _nb2_cv_diagnostic(fit, length(trait_rows); trait_rows, lower_label="lower diagnostic")
-        end
-        trait_rows = findall(family.gamma)
-        return isempty(trait_rows) ? nothing : _gamma_rank_diagnostic(fit, length(trait_rows); trait_rows)
+    if any(family.gaussian)
+        sd !== nothing && isfinite(sd^2) && sd^2 > 0 ||
+            return "mixed fit did not retain a finite positive Gaussian residual variance"
+    elseif sd !== nothing
+        return "mixed fit retained a Gaussian residual SD without a Gaussian trait"
     end
-    sd !== nothing && isfinite(sd^2) && sd^2 > 0 && return nothing
-    return "mixed fit did not retain a finite positive Gaussian residual variance"
+    if any(family.nb2)
+        trait_rows = findall(family.nb2)
+        return _nb2_cv_diagnostic(fit, length(trait_rows); trait_rows, lower_label="lower diagnostic")
+    end
+    trait_rows = findall(family.gamma)
+    return isempty(trait_rows) ? nothing : _gamma_rank_diagnostic(fit, length(trait_rows); trait_rows)
 end
 
 _structured_nb2_cv_score(Y, design, training, sources, fit_candidate) =

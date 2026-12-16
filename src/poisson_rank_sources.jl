@@ -1063,7 +1063,8 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, bi
     if family isa StudentTFamily && family.ν === nothing
         append!(coordinates, fill(log(_rank_initial_dispersion(family)), p))
         append!(coordinates, fill(log(2.0), p))
-    elseif family isa _MixedRankResponse && !isempty(family.dispersion_start)
+    elseif family isa _MixedRankResponse
+        any(family.gaussian) && push!(coordinates, log(_rank_initial_dispersion(family)))
         append!(coordinates, log.(family.dispersion_start))
     elseif ndisp > 0
         append!(coordinates, fill(log(_rank_initial_dispersion(family)), ndisp))
@@ -1727,10 +1728,16 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     dispersion = exp.(best.theta[covariance_end+1:end])
     sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ||
         (family isa _MixedRankResponse && any(family.nb2)) ? dispersion : Float64[]
-    shapes = family isa Gamma || (family isa _MixedRankResponse && any(family.gamma)) ? dispersion : Float64[]
+    gaussian_sd = family isa _MixedRankResponse && any(family.gaussian) ? first(dispersion) : nothing
+    shapes = if family isa Gamma
+        dispersion
+    elseif family isa _MixedRankResponse && any(family.gamma)
+        gaussian_sd === nothing ? dispersion : dispersion[2:end]
+    else
+        Float64[]
+    end
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]
-    gaussian_sd = family isa _MixedRankResponse && any(family.gaussian) ? only(dispersion) : nothing
     scales = family isa StudentTFamily ? dispersion[1:p] : Float64[]
     dfs = if estimated_df
         _student_rank_dfs(view(best.theta, length(best.theta)-p+1:length(best.theta)))

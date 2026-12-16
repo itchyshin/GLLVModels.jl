@@ -1,6 +1,6 @@
 function _mixed_rank_response(families, ntraits)
     length(families) == ntraits || throw(DimensionMismatch("supply one family per trait row"))
-    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or a Poisson mixture with either Gamma or NB2 traits"
+    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or Gamma paired with Normal or Poisson, or NB2 paired with Poisson"
     all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli,Gamma,NegativeBinomial}, families) ||
         throw(ArgumentError(supported))
     gaussian = BitVector(family isa Normal for family in families)
@@ -11,7 +11,7 @@ function _mixed_rank_response(families, ntraits)
     nb2 = BitVector(family isa NegativeBinomial for family in families)
     (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli) || all(gamma) || all(nb2)) &&
         throw(ArgumentError("use a single family marker for a homogeneous response matrix"))
-    any(gamma) && !all(poisson .| gamma) && throw(ArgumentError(supported))
+    any(gamma) && !(all(poisson .| gamma) || all(gaussian .| gamma)) && throw(ArgumentError(supported))
     any(nb2) && !all(poisson .| nb2) && throw(ArgumentError(supported))
     dispersion_start = Float64[_rank_initial_dispersion(families[i]) for i in findall(gamma .| nb2)]
     all(value -> isfinite(value) && value > 0, dispersion_start) ||
@@ -22,8 +22,8 @@ end
 _rank_initial_dispersion(::_MixedRankResponse) = 0.5
 _mixed_rank_counts(family) = .!family.gaussian .& .!family.exponential .& .!family.bernoulli .& .!family.gamma
 function _mixed_rank_fit_dispersion(fit)
-    fit.gaussian_sd === nothing || return [fit.gaussian_sd]
-    return isempty(fit.sizes) ? fit.shapes : fit.sizes
+    dispersed = isempty(fit.sizes) ? fit.shapes : fit.sizes
+    return fit.gaussian_sd === nothing ? dispersed : [fit.gaussian_sd; dispersed]
 end
 
 function _rank_start_response(family::_MixedRankResponse, Y, N)
@@ -286,7 +286,7 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
     has_gaussian = any(family.gaussian)
     length(log_dispersion) == _rank_dispersion_count(family, length(family.gaussian)) || return nothing
-    sigma = has_gaussian ? exp(only(log_dispersion)) : nothing
+    sigma = has_gaussian ? exp(first(log_dispersion)) : nothing
     variance = has_gaussian ? sigma^2 : nothing
     has_gaussian && !(isfinite(variance) && variance > 0) && return nothing
     factor = _rank_covariance_loading(covariance, true)
@@ -299,10 +299,11 @@ function _dispersed_rank_mode_value(family::_MixedRankResponse, y, trials, desig
     gamma = family.gamma[traits]
     nb2 = family.nb2[traits]
     positive = exponential .| gamma
-    # Shape or size coordinates follow the original trait-row order.
-    # Gaussian mixtures instead have one shared residual SD.
+    # A shared Gaussian SD, when present, precedes the shape or size
+    # coordinates. Assign those coordinates in the original trait order.
     dispersed = family.gamma .| family.nb2
-    dispersion_index = ifelse.(gaussian, 1, (cumsum(dispersed) .* dispersed)[traits])
+    trait_dispersion = (cumsum(dispersed) .+ Int(has_gaussian)) .* dispersed
+    dispersion_index = ifelse.(gaussian, 1, trait_dispersion[traits])
     shapes = ones(length(y))
     shapes[gamma] .= exp.(log_dispersion[dispersion_index[gamma]])
     all(shape -> isfinite(shape) && shape > 0, shapes) || return nothing
