@@ -116,3 +116,32 @@ _derived_count(text) = count("derived the observation mask", text)
         @test abs(fit_garbage.loglik - fit_d.loglik) > 1e-2
     end
 end
+
+# A trait with only two or three observed cells. The masked route minimises with
+# Optim's default Hager-Zhang line search, which asserts that every trial value is
+# finite, while the objective returned `Inf` wherever a unique variance had underflowed
+# to zero or the covariance did not factor. A step into that region ended the fit in a
+# raw `AssertionError: isfinite(phi_d) && isfinite(gphi)` from inside LineSearches. The
+# optimiser now sees a finite barrier there and the fit returns.
+@testset "masked pervar fit survives a sparse trait (no line-search AssertionError)" begin
+    Y = randn(MersenneTwister(4), 6, 30)
+    for (q, K) in ((2, 1), (3, 2))          # both raised AssertionError before the fix
+        mask = trues(6, 30)
+        mask[1, (q + 1):end] .= false       # trait 1 observed at its first q sites only
+        fit = fit_gaussian_pervar_gllvm(Y; K = K, mask = mask)
+        @test fit isa GaussianPerVarFit
+        @test isfinite(fit.loglik)
+        @test all(isfinite, fit.β) && all(isfinite, fit.Λ)
+        @test all(v -> isfinite(v) && v >= 0, fit.φ²)
+        # The reported value is the observed-cell likelihood at the returned estimates.
+        @test fit.loglik ≈ gaussian_pervar_marginal_loglik(Y .- fit.β, fit.Λ, fit.φ²;
+                                                             mask = mask) rtol = 1e-8
+    end
+    # A well-observed mask never reaches the barrier: same optimum as before.
+    mask = trues(6, 30)
+    mask[1, 7:end] .= false
+    fit = fit_gaussian_pervar_gllvm(Y; K = 1, mask = mask)
+    @test fit.converged
+    @test fit.loglik ≈ -209.40 atol = 0.01
+    @test fit.φ²[1] ≈ 1.06 atol = 0.01
+end
