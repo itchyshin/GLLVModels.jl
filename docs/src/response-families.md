@@ -72,6 +72,7 @@ supports `LogitLink()` (default), `ProbitLink()`, and `CLogLogLink()`.
 | `NegativeBinomial()` | ✅ available | log | Laplace | dispersion `r` (Var = μ + μ²/r) | overdispersed counts; `r` jointly estimated |
 | `NB1()` | ✅ available | log | Laplace | dispersion `φ` (Var = μ(1+φ)) | linear-variance (quasi-Poisson-like) overdispersed counts; `fit_gllvm` default is per-species `φ`; shared `φ` via `fit_nb1_gllvm` |
 | `TruncatedNegBin2()` | ✅ available | log | Laplace | dispersion `r` (Var = μ + μ²/r) | zero-truncated NB2 (`y ≥ 1`); shared `r`, or per-trait `r_t` via `fit_truncated_nbinom2_gllvm_pertrait` (twin `log_phi_truncnb2`) |
+| `TruncatedNegBin1()` | 🧪 experimental | log | Laplace | dispersion `φ` (Var = μ(1+φ) before truncation) | zero-truncated NB1 (`y ≥ 1`); shared `φ` only (`fit_truncated_nbinom1_gllvm`); twin `truncated_nbinom1()` is constructor-only and refused by the gllvmTMB fitter, so density-level parity only |
 | `Beta()` | ✅ available | logit | Laplace | precision `φ` (Var = μ(1−μ)/(1+φ)) | proportions in (0,1); `φ` jointly estimated |
 | `Ordinal()` | ✅ available | cumulative logit / probit | Laplace | cutpoints `τ` | ordered categories `1:C`; `fit_ordinal_gllvm()` uses shared cutpoints, `fit_ordinal_gllvm_pertrait()` uses trait-specific cutpoints for R-bridge parity |
 | `GLLVModels.Multinomial()` | ✅ available | baseline-category softmax (`η₁ ≡ 0`) | fixed effects only — **no latent variables** | — | one *unordered* categorical trait per fit (`1×n` row, length-`n` vector, or `K×n` one-hot); categories `1:K` with `K ≥ 3`; qualify the marker — the bare name clashes with `Distributions.Multinomial` |
@@ -453,6 +454,23 @@ Wald interval was far narrower than a hand-computed profile of `r`, and
 `method = :profile` returned `status = :failed`, so treat Wald and profile
 intervals for `r` with caution until that is resolved. There is no R-bridge route
 for this family.
+
+### Zero-truncated Negative Binomial (NB1) — `TruncatedNegBin1()`
+
+```julia
+fit = fit_gllvm(Yc; family = TruncatedNegBin1(), K = 2)   # counts, y ≥ 1; shared φ
+fit = fit_truncated_nbinom1_gllvm(Yc; K = 2, φ_init = 1.0)
+```
+
+The zero-truncated counterpart of `NB1()` (R `truncated_nbinom1()`). Support is `{1, 2, …}`;
+the log link applies to the *untruncated* mean `μ = exp(η)` with `Var = μ(1+φ)` before
+truncation, and the per-cell density is `NB1(y; μ, φ) / (1 − p₀)` with
+`p₀ = (1+φ)^(−μ/φ)`. **Experimental, first slice:** one `φ` shared across species (the
+twin's NB1 route is per-trait), no Laplace breakdown guard, no post-fit extractors. The
+gllvmTMB fitter currently rejects `truncated_nbinom1()`, so the R-side evidence is the
+density, `P(Y = 0)` and mean written as gllvmTMB writes them, plus an R maximum-likelihood
+fit of the independent model (`test/fixtures/truncated_nbinom1/`). Every observed cell must
+be `≥ 1`; only `LogLink()` is supported.
 
 ### Beta — `Beta()`
 
