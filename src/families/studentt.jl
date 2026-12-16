@@ -178,11 +178,23 @@ evaluator. `Y` is the p×n response matrix; `Λ` p×K; `β` length-p. `σ` and `
 may each be a scalar `Real` or a length-p `AbstractVector`. As `ν → ∞` this tends
 to the Gaussian marginal.
 """
-studentt_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
-        σ::Real; ν::Real = 4.0, link::Link = IdentityLink(), kwargs...) =
-    marginal_loglik_laplace(StudentTFamily(ν, σ), Y, ones(Int, size(Y)), Λ, β, link; kwargs...)
-
 function studentt_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
+        σ::Real; ν::Union{Real, AbstractVector} = 4.0, link::Link = IdentityLink(), kwargs...)
+    # A shared σ with a per-trait ν needs the per-trait kernel. Keyword types do not
+    # take part in dispatch, so a scalar σ always lands on this method: with `ν::Real`
+    # here, a length-p `ν` threw a TypeError, which the fitter's objective turned into
+    # its 1e12 sentinel, and `fit_studentt_gllvm(Y; nu = [..])` returned loglik = -Inf
+    # after 0 iterations without a message.
+    ν isa AbstractVector &&
+        return _studentt_pertrait_marginal_loglik_laplace(Y, Λ, β, σ; ν = ν, link = link, kwargs...)
+    return marginal_loglik_laplace(StudentTFamily(ν, σ), Y, ones(Int, size(Y)), Λ, β, link; kwargs...)
+end
+
+studentt_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
+        σ::AbstractVector; kwargs...) =
+    _studentt_pertrait_marginal_loglik_laplace(Y, Λ, β, σ; kwargs...)
+
+function _studentt_pertrait_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
         σ::Union{Real, AbstractVector}; ν::Union{Real, AbstractVector} = 4.0, link::Link = IdentityLink(),
         mask = nothing, offset = nothing, kwargs...)
     p = size(Λ, 1)
