@@ -37,11 +37,20 @@ grid = select_lv(Y, sources; ranks=(phy=0:1, tip=1:2),
 
 ```@example structured_rank
 println("Selected ranks ", grid.best.ranks)
-[(ranks=a.ranks, delta_bic=a.bic - grid.best.bic)
- for a in grid.attempts if a.status === :ok]
+differences = [(ranks=a.ranks, delta_bic=a.bic - grid.best.bic)
+               for a in grid.attempts if a.status === :ok]
+using Markdown # hide
+limit = max(1.0, maximum(row -> row.delta_bic, differences)) # hide
+rows = map(differences) do row # hide
+    label = "($(row.ranks.phy), $(row.ranks.tip))" # hide
+    value = round(row.delta_bic; digits=1) # hide
+    "<tr><th scope='row'>$label</th><td>$value</td><td aria-hidden='true'><meter min='0' max='$limit' value='$(row.delta_bic)'>$value</meter></td></tr>" # hide
+end # hide
+Markdown.HTML("<table><caption>BIC difference from the best Gaussian candidate</caption><thead><tr><th scope='col'>Ranks (phylogenetic, nonphylogenetic)</th><th scope='col'>ΔBIC</th><th scope='col' aria-hidden='true'>Relative size</th></tr></thead><tbody>$(join(rows))</tbody></table>") # hide
 ```
 
-BIC uses 120 observed cells in this example. Omit a source from
+Lower ΔBIC is preferred in this comparison. BIC uses 120 observed cells
+in this example. Omit a source from
 `ranks` to keep its specified rank. To compare scores within a small
 tolerance, examine `grid.ties` and the differences from the best
 eligible score. This grid supplies point fits. Any later uncertainty
