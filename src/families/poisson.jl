@@ -255,6 +255,20 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             "fit_poisson_gllvm: weights are not supported together with X_lv; remove one of them"))
         weights = _normalize_weights(weights, p, n; Y = Y, mask = msk,
                                      caller = "fit_poisson_gllvm")
+        # A zero weight drops the cell exactly like `mask`, so fold it into the observation
+        # mask: the placeholder at unobserved cells, the warm start and the η-clamp check then
+        # treat a zero-weight cell as they treat a masked one, and a trait whose weights are
+        # all zero is refused like a trait with no observed cell (its intercept and loadings
+        # are not identified; the fit used to keep their start values and report convergence).
+        if any(iszero, weights)
+            msk = weights .> 0
+            for t in 1:p
+                any(view(msk, t, :)) || throw(ArgumentError(
+                    "fit_poisson_gllvm: trait $t (row $t of `Y`) has no cell with a positive " *
+                    "weight: every cell is unobserved or has weight 0, so its parameters are " *
+                    "not identified. Drop that trait from `Y` or give it a positive weight."))
+            end
+        end
     end
     # A zero weight drops the cell exactly like `mask`, so the support check skips it too.
     _check_response_support(:count, Y, weights === nothing ? msk : weights .> 0;
