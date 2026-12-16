@@ -572,6 +572,14 @@ estimates. A held fold of measured zeros contributes occurrence mass
 only. Fold rows retain measured, positive and group counts. A failed
 required fold withholds the winner.
 
+Use `family=HurdleNB()` for the same structured rank comparison with
+zero-truncated NB2 positive counts. The named count fit estimates a
+separate size for each trait, available in `count_fit.sizes`. It uses
+the observed curvature of the truncated likelihood. The selector
+retains candidates and folds that fail the count diagnostics and
+requires finite sizes strictly between `1e-6` and `1e4` for eligible
+fits. This interface supplies rank comparison and point estimates.
+
 Use `family=zi_poisson()` with `:aic`, `:bic`, `:bic_sites` or
 `:blocked_cv`. Each trait has a count intercept and a structural-zero
 logit. Covariance sources apply to the count predictor. The fit records
@@ -706,10 +714,10 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     binomial = family isa Binomial
     zero_inflated = family isa _ZIRankFamily
     zib = family isa ZiBinomial
-    hurdle = family isa HurdlePoisson
+    hurdle = family isa _HurdleRankFamily
     exponential = family isa Exponential
     hurdle && link !== nothing &&
-        throw(ArgumentError("structured hurdle Poisson uses a logit occurrence link and a log count link"))
+        throw(ArgumentError("structured $(_hurdle_rank_label(family)) uses a logit occurrence link and a log count link"))
     !(ordinal || binomial || zero_inflated || exponential) && link !== nothing &&
         throw(ArgumentError("link is available for structured ordinal, binomial, zero-inflated or Exponential rank selection"))
     exponential && !(link isa Union{Nothing,LogLink}) &&
@@ -718,7 +726,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     zero_inflated && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured $(_zip_rank_description(family)) blocked CV requires site_groups for the measurement columns"))
     hurdle && criterion === :blocked_cv && site_groups === nothing &&
-        throw(ArgumentError("structured hurdle Poisson blocked CV requires site_groups for the measurement columns"))
+        throw(ArgumentError("structured $(_hurdle_rank_label(family)) blocked CV requires site_groups for the measurement columns"))
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
         throw(ArgumentError("structured binomial rank selection supports LogitLink, ProbitLink or CLogLogLink"))
     binomial_link = binomial && link isa _NoncanonicalBinomialRankLink ? link : nothing
@@ -779,12 +787,13 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if hurdle
+        label = _hurdle_rank_label(family)
         X === nothing && coefficient_names === nothing || throw(ArgumentError(
-            "structured hurdle Poisson uses one intercept per trait in each component"))
+            "structured $label uses one intercept per trait in each component"))
         N === nothing && sigma_eps_fixed === nothing || throw(ArgumentError(
-            "structured hurdle Poisson uses neither trial counts nor a Gaussian residual scale"))
+            "structured $label uses neither trial counts nor a Gaussian residual scale"))
         measured = resolved_mask === nothing ? trues(size(Y)) : resolved_mask
-        return _select_hurdle_poisson_ranks(Y, measured, sources; ranks, criterion, site_groups,
+        return _select_hurdle_ranks(family, Y, measured, sources; ranks, criterion, site_groups,
             sites, tie_atol, folds, g_tol, iterations, optimizer)
     end
     if ordinal
@@ -1427,7 +1436,9 @@ function _masked_truncnb2_cv_likelihoods(observed, design, sources, fit, trainin
     (; y, trials, cells, traits) = observed
     train = _truncnb2_rank_point(y[training], trials[training], design[training, :], sources, fit, p;
                                  cells=cells[training], traits=traits[training])
-    joint = _truncnb2_rank_point(y, trials, design, sources, fit, p; cells, traits)
+    # A hurdle fold may hold only measured zeros, so the two count sets coincide.
+    joint = length(training) == length(cells) ? train :
+        _truncnb2_rank_point(y, trials, design, sources, fit, p; cells, traits)
     for (label, point) in (("training", train), ("joint", joint))
         diagnostic = _truncnb2_precision_diagnostic(point)
         diagnostic === nothing || error("$label $diagnostic")
