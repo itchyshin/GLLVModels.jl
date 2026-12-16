@@ -266,36 +266,57 @@ selected fit.
 
 ## Compare ranks for hurdle Poisson counts
 
-A hurdle Poisson model estimates the probability of a positive count
-and the distribution of counts given that they are positive. Each
-trait has an occurrence intercept and a count intercept. The named
-covariance ranks describe the positive-count component.
-
-Pass nonnegative integer counts with traits in rows and measurements
-in columns. Keep measured zeros in `Y`. Use a Boolean `mask` or
-`missing` to mark unmeasured cells. This grid uses sources named
-`:phy` and `:tip`.
+Use `GLLVModels.HurdlePoisson()` with a named source grid when you want occurrence
+and positive counts to have separate predictors. The occurrence
+component estimates one logit intercept per trait. The zero-truncated
+Poisson component uses both covariance sources on its log mean.
+Measured zeros inform occurrence and count toward cell BIC. Positive
+counts inform both components.
 
 ```julia
-hurdle_options = (; family=HurdlePoisson(), ranks=(phy=0:1, tip=1:2),
-                  site_groups, mask)
-hurdle_bic = select_lv(Y, sources; hurdle_options..., criterion=:bic)
-hurdle_cv = select_lv(Y, sources; hurdle_options..., criterion=:blocked_cv, folds)
-[(; a.ranks, f.fold, f.n_train, f.n_held, f.positive_train, f.positive_held,
-    f.log_score, f.message) for a in hurdle_cv.attempts for f in a.folds]
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+hurdle_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+hurdle_data, _ = readdlm(joinpath(hurdle_assets, "structured-rank-hurdle-poisson.csv"),
+                        ','; header=true)
+hurdle_kernel, _ = readdlm(joinpath(hurdle_assets, "structured-rank-mixed-exponential-kernel.csv"),
+                          ',', Float64; header=true)
+hurdle_groups = Int.(hurdle_data[:, 1])
+hurdle_folds = Int.(hurdle_data[:, 2])
+hurdle_y = permutedims(Matrix{Union{Missing,Float64}}(
+    map(x -> x == "NA" ? missing : Float64(x), hurdle_data[:, 3:end])))
+hurdle_sources = [
+    SourceCovariance(hurdle_kernel + 1e-8I; groups=hurdle_groups, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(hurdle_kernel)...);
+                     groups=hurdle_groups, name=:tip, rank=1, unique=true),
+]
+hurdle_ranks = (phy=0:1, tip=1:2)
+hurdle_bic = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
+                       family=GLLVModels.HurdlePoisson(), criterion=:bic, site_groups=hurdle_groups)
+hurdle_cv = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
+                      family=GLLVModels.HurdlePoisson(), criterion=:blocked_cv,
+                      site_groups=hurdle_groups, folds=hurdle_folds)
+[(attempt.ranks, attempt.bic, attempt.status) for attempt in hurdle_bic.attempts]
+[(attempt.ranks, fold.fold, fold.message) for attempt in hurdle_cv.attempts
+    for fold in attempt.folds if ismissing(fold.log_score)]
+hurdle_cv.best === nothing ? nothing : hurdle_cv.best.ranks
 ```
 
-Cell BIC counts every measured outcome. Keep each group's measurements
-in one fold. Each training trait needs measured zeros, positives in at
-least two groups and an observed count above one. A held fold with only
-zeros contributes occurrence log probabilities. A failed required fold
-withholds the CV winner.
+The [response table](assets/structured-rank-hurdle-poisson.csv) contains
+392 measured outcomes and 219 positive counts. Each blocked fold trains
+on 294 outcomes and scores 98 held outcomes. Cell BIC and blocked CV
+select (0,1) on this Julia fixture. The selected fit stores occurrence
+logits and the native positive-count fit in `count_fit`. Inspect each
+attempt's folds if a required score is missing.
 
-Pass the same options to `fit_gllvm(Y, sources; ...)` for the selected
-fit. It contains the fitted occurrence logits and the positive-count
-fit. Its observation and parameter counts include both components.
-Use this interface for rank comparison and point estimates. The
-structured hurdle route provides neither prediction nor intervals.
+Keep every measurement of a group in the same fold. Each training trait
+needs measured zeros, positives in at least two groups, and a count above
+one. A held fold with only measured zeros contributes its occurrence log
+probabilities. A failed required fold withholds the CV winner.
+
+Pass the same options to `fit_gllvm(hurdle_y, hurdle_sources; ...)`
+to return the selected fit directly. Its likelihood, observation count,
+and parameter count include both components.
 
 ## Compare ranks for zero-inflated counts
 
@@ -573,51 +594,6 @@ In the checked local runs, both packages compared all four BIC
 candidates and scored all 16 held folds. Cell BIC and blocked CV
 selected `(phy = 0, tip = 0)`. Each fold had 4,293 training trials
 and 1,431 held trials.
-
-## Compare ranks for hurdle Poisson counts
-
-Use `GLLVModels.HurdlePoisson()` with a named source grid when you want occurrence
-and positive counts to have separate predictors. The occurrence
-component estimates one logit intercept per trait. The zero-truncated
-Poisson component uses both covariance sources on its log mean.
-Measured zeros inform occurrence and count toward cell BIC. Positive
-counts inform both components.
-
-```julia
-using GLLVModels, DelimitedFiles, LinearAlgebra
-
-hurdle_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
-hurdle_data, _ = readdlm(joinpath(hurdle_assets, "structured-rank-hurdle-poisson.csv"),
-                        ','; header=true)
-hurdle_kernel, _ = readdlm(joinpath(hurdle_assets, "structured-rank-mixed-exponential-kernel.csv"),
-                          ',', Float64; header=true)
-hurdle_groups = Int.(hurdle_data[:, 1])
-hurdle_folds = Int.(hurdle_data[:, 2])
-hurdle_y = permutedims(Matrix{Union{Missing,Float64}}(
-    map(x -> x == "NA" ? missing : Float64(x), hurdle_data[:, 3:end])))
-hurdle_sources = [
-    SourceCovariance(hurdle_kernel + 1e-8I; groups=hurdle_groups, name=:phy, rank=1, unique=true),
-    SourceCovariance(Matrix{Float64}(I, size(hurdle_kernel)...);
-                     groups=hurdle_groups, name=:tip, rank=1, unique=true),
-]
-hurdle_ranks = (phy=0:1, tip=1:2)
-hurdle_bic = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
-                       family=GLLVModels.HurdlePoisson(), criterion=:bic, site_groups=hurdle_groups)
-hurdle_cv = select_lv(hurdle_y, hurdle_sources; ranks=hurdle_ranks,
-                      family=GLLVModels.HurdlePoisson(), criterion=:blocked_cv,
-                      site_groups=hurdle_groups, folds=hurdle_folds)
-[(attempt.ranks, attempt.bic, attempt.status) for attempt in hurdle_bic.attempts]
-[(attempt.ranks, fold.fold, fold.message) for attempt in hurdle_cv.attempts
-    for fold in attempt.folds if ismissing(fold.log_score)]
-hurdle_cv.best === nothing ? nothing : hurdle_cv.best.ranks
-```
-
-The [response table](assets/structured-rank-hurdle-poisson.csv) contains
-392 measured outcomes and 219 positive counts. Each blocked fold trains
-on 294 outcomes and scores 98 held outcomes. Cell BIC and blocked CV
-select (0,1) on this Julia fixture. The selected fit stores occurrence
-logits and the native positive-count fit in `count_fit`. Inspect each
-attempt's folds if a required score is missing.
 
 ## Compare ranks for delta responses
 
