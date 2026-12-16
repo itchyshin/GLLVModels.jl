@@ -758,7 +758,11 @@ end
     rank_sum_z(a, b) -> Float64
 
 Normal-approximation z-statistic of the Mann–Whitney / Wilcoxon rank-sum test
-for `a` vs `b` (a nonparametric companion to `welch_t`). Self-contained.
+for `a` vs `b` (a nonparametric companion to `welch_t`). Ties get midranks and
+the variance carries the tie correction,
+`na*nb/12 * ((N + 1) - sum(t^3 - t) / (N*(N - 1)))` with `t` the tie-group
+sizes and `N = na + nb`, as R's `wilcox.test(correct = FALSE)` does. Without ties
+this is the usual `na*nb*(N + 1)/12`. Self-contained.
 """
 function rank_sum_z(a::AbstractVector, b::AbstractVector)
     na, nb = length(a), length(b)
@@ -767,7 +771,19 @@ function rank_sum_z(a::AbstractVector, b::AbstractVector)
     Ra = sum(@view r[1:na])
     U = Ra - na * (na + 1) / 2
     μU = na * nb / 2
-    σU = sqrt(na * nb * (na + nb + 1) / 12)
+    N = na + nb
+    tiesum = 0.0
+    xs = sort(all)
+    i = 1
+    while i <= N
+        j = i
+        while j < N && xs[j+1] == xs[i]
+            j += 1
+        end
+        tiesum += float(j - i + 1)^3 - (j - i + 1)
+        i = j + 1
+    end
+    σU = sqrt(na * nb / 12 * ((N + 1) - (N > 1 ? tiesum / (N * (N - 1)) : 0.0)))
     return σU > 0 ? (U - μU) / σU : 0.0
 end
 
