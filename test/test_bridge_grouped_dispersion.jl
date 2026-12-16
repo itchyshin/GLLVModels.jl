@@ -86,8 +86,11 @@ using GLLVModels
         @test br.dispersion_parameter == "phi"
         @test br.dispersion_group_id == collect(1:p)
         @test !(:ci_method in keys(br))
+        br = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N)
+        @test br.converged
         br_ci = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
                            options = Dict("ci_method" => "wald"))
+        @test br_ci.converged
         @test br_ci.ci_method == "wald"
         @test any(startswith(name, "phi[") for name in br_ci.ci_param_names)
         @test length(br_ci.ci_param_names) == length(br_ci.ci_estimate)

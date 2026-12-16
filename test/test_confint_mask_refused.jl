@@ -21,20 +21,22 @@ using Distributions: Poisson
     X = randn(rng, p, n, 1)
     Yo = rand(rng, 1:3, p, n); Yo[1, :] .= rand(rng, 1:3, n)
 
+    iters = 120
     cases = [
-        ("TweedieFit", fit_tweedie_gllvm(Yc; K = K, mask = mk, iterations = 20), Yc, (;)),
-        ("BetaBinomialFit", fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = mk, iterations = 20), Yb, (N = Nb,)),
-        ("OrderedBetaFit", fit_ordered_beta_gllvm(Yu; K = K, mask = mk, iterations = 20), Yu, (;)),
-        ("RowEffectFit", fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = mk, iterations = 20), Yp, (;)),
-        ("GllvmCovFit", fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = mk, iterations = 20), Yp, (X = X,)),
-        ("OrdinalFit", fit_ordinal_gllvm(Yo; K = K, mask = mk, iterations = 20), Yo, (;)),
-        ("OrdinalPerTraitFit", fit_ordinal_gllvm_pertrait(Yo; K = K, mask = mk, iterations = 20), Yo, (;)),
-        ("OrdinalPerTraitCovFit", fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = mk, iterations = 20), Yo, (X = X,)),
+        ("TweedieFit", fit_tweedie_gllvm(Yc; K = K, mask = mk, iterations = iters), Yc, (;)),
+        ("BetaBinomialFit", fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = mk, iterations = iters), Yb, (N = Nb,)),
+        ("OrderedBetaFit", fit_ordered_beta_gllvm(Yu; K = K, mask = mk, iterations = iters), Yu, (;)),
+        ("RowEffectFit", fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = mk, iterations = iters), Yp, (;)),
+        ("GllvmCovFit", fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = mk, iterations = iters), Yp, (X = X,)),
+        ("OrdinalFit", fit_ordinal_gllvm(Yo; K = K, mask = mk, iterations = iters), Yo, (;)),
+        ("OrdinalPerTraitFit", fit_ordinal_gllvm_pertrait(Yo; K = K, mask = mk, iterations = iters), Yo, (;)),
+        ("OrdinalPerTraitCovFit", fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = mk, iterations = iters), Yo, (X = X,)),
     ]
 
     for (name, fit, Y, kw) in cases
         @testset "$name" begin
             @test string(nameof(typeof(fit))) == name
+            @test fit.converged
             msg = try
                 confint(fit, Y; method = :wald, mask = mk, kw...)
                 nothing
