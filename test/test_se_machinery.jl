@@ -138,6 +138,59 @@ using Distributions: Poisson
         end
     end
 
+    # -----------------------------------------------------------------
+    # latent_score_sd — a fit made with an offset keeps it in `fit.offset`, and
+    # `getLV(fit, Y)` uses it. The SDs must belong to those same modes: checked
+    # against a hand-written per-site Hessian at η = β + offset + Λẑ. Before the
+    # fix the stored offset was ignored (mode and curvature taken at η = β + Λz),
+    # which put the SDs here off by a factor of 1.02 to 2.7.
+    # -----------------------------------------------------------------
+    @testset "latent_score_sd: an offset fit uses its stored training offset" begin
+        rng = MersenneTwister(11)
+        p, n, K = 5, 60, 1
+        Λt = 0.6 .* randn(rng, p, K)
+        z = randn(rng, n, K)
+        off = repeat(reshape(log.(rand(rng, n) .* 20 .+ 1), 1, n), p, 1)
+        η = 0.2 .+ Λt * z' .+ off
+        Y = [rand(rng, Poisson(exp(η[t, s]))) for t in 1:p, s in 1:n]
+
+        fit = fit_poisson_gllvm(Y; K = K, offset = off)
+        @test fit.offset !== nothing
+        sd = latent_score_sd(fit, Y)
+        Z = getLV(fit, Y; rotate = false)
+        sd_direct = similar(sd)
+        for s in 1:n
+            μhat = exp.(fit.β .+ off[:, s] .+ fit.Λ * Z[s, :])
+            A = fit.Λ' * Diagonal(μhat) * fit.Λ + I       # Poisson/log weight W = μ
+            sd_direct[s, :] = sqrt.(diag(inv(Symmetric(A))))
+        end
+        @test isapprox(sd, sd_direct; atol = 1e-8, rtol = 1e-6)
+        @test sd == latent_score_sd(fit, Y; offset = off)
+        # An explicit offset still wins over the stored one.
+        @test !isapprox(latent_score_sd(fit, Y; offset = zeros(p, n)), sd; rtol = 1e-3)
+        # New units need their own offset, as in getLV.
+        @test_throws ArgumentError latent_score_sd(fit, Y[:, 1:10])
+        @test latent_score_sd(fit, Y[:, 1:10]; offset = off[:, 1:10]) == sd[1:10, :]
+
+        # The same rule on the NB2 and binomial methods.
+        fit_nb = fit_nb_gllvm(Y; K = K, offset = off)
+        @test fit_nb.offset !== nothing
+        @test latent_score_sd(fit_nb, Y) == latent_score_sd(fit_nb, Y; offset = off)
+        @test !isapprox(latent_score_sd(fit_nb, Y), latent_score_sd(fit_nb, Y; offset = zeros(p, n)); rtol = 1e-3)
+
+        offb = repeat(reshape(1.5 .* randn(rng, n), 1, n), p, 1)
+        Yb = [Int(rand(rng) < 1 / (1 + exp(-(0.1 + Λt[t, 1] * z[s, 1] + offb[t, s])))) for t in 1:p, s in 1:n]
+        fit_b = fit_binomial_gllvm(Yb; K = K, offset = offb)
+        @test fit_b.offset !== nothing
+        @test latent_score_sd(fit_b, Yb) == latent_score_sd(fit_b, Yb; offset = offb)
+        @test !isapprox(latent_score_sd(fit_b, Yb), latent_score_sd(fit_b, Yb; offset = zeros(p, n)); rtol = 1e-3)
+
+        # A fit without an offset is unchanged.
+        fit0 = fit_poisson_gllvm(Y; K = K)
+        @test fit0.offset === nothing
+        @test latent_score_sd(fit0, Y) == latent_score_sd(fit0, Y; offset = zeros(p, n))
+    end
+
     @testset "latent_score_sd Binomial: predictor-informed (X_lv) fit refuses (honest ArgumentError)" begin
         rng = MersenneTwister(21)
         p, n, K = 5, 60, 1
