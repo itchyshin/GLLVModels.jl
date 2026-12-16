@@ -367,6 +367,37 @@ using Distributions: Normal, quantile
         @test_throws ArgumentError extract_rotated_loadings_table(fit, y; loading_scale = :bogus)
     end
 
+    @testset "1.11 extract_coevolution_modules — input checks" begin
+        # A trait index outside the matrix was a raw BoundsError, an empty index set an
+        # "empty collection" error from the eigenvalue reduction, and a matrix that is not
+        # symmetric was accepted (its blocks are symmetrised, Γ is not).
+        L = randn(Random.MersenneTwister(31), 6, 2)
+        Σ_shared = L * L' + 0.5I
+        out = extract_coevolution_modules(Σ_shared; row_traits = [1, 2, 3], col_traits = [4, 5, 6])
+        @test all(s -> s <= 1 + 1e-10, out.modules.singular_value)
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = [0, 1],
+                                                               col_traits = [4, 5])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = [1, 2],
+                                                               col_traits = [6, 7])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = Int[],
+                                                               col_traits = [4, 5])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared; row_traits = [1, 2],
+                                                               col_traits = Int[])
+        @test_throws ArgumentError extract_coevolution_modules(Σ_shared[1:5, :];
+                                                               row_traits = [1, 2], col_traits = [4, 5])
+        Σ_asym = copy(Σ_shared); Σ_asym[1, 4] += 1.0
+        @test_throws ArgumentError extract_coevolution_modules(Σ_asym; row_traits = [1, 2, 3],
+                                                               col_traits = [4, 5, 6])
+        Σ_nan = copy(Σ_shared); Σ_nan[2, 5] = NaN; Σ_nan[5, 2] = NaN
+        @test_throws ArgumentError extract_coevolution_modules(Σ_nan; row_traits = [1, 2, 3],
+                                                               col_traits = [4, 5, 6])
+        # Rounding-level asymmetry (a Λ * Λ' product, or a symmetrised sum) is still accepted,
+        # and a range or an overlap between the two index sets is allowed as before.
+        Σ_round = copy(Σ_shared); Σ_round[1, 4] += 1e-13
+        @test extract_coevolution_modules(Σ_round; row_traits = 1:3, col_traits = 4:6).R ≈ out.R atol = 1e-8
+        @test size(extract_coevolution_modules(Σ_shared; row_traits = [1, 2], col_traits = [2, 3]).R) == (2, 2)
+    end
+
     @testset "1.11 extract_coevolution_modules — known low-rank Γ, hand SVD" begin
         Random.seed!(11)
         row_traits = 1:3
