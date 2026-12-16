@@ -82,7 +82,16 @@ function _select_structured_ranks(fit_candidate, sources, ranks;
             else
                 :ok
             end
-            message = comparable ? diagnostic : "likelihood, parameter count or observation count is unavailable or incompatible"
+            message = if !comparable
+                "likelihood, parameter count or observation count is unavailable or incompatible"
+            elseif status === :nonconverged && diagnostic === nothing
+                details = String["optimizer did not converge"]
+                hasproperty(fit, :stopping_reason) && push!(details, "stopping reason $(fit.stopping_reason)")
+                hasproperty(fit, :gradient_norm) && push!(details, "gradient norm $(fit.gradient_norm)")
+                join(details, ", ")
+            else
+                diagnostic
+            end
             aic = comparable ? -2ll + 2npar : missing
             bic = comparable ? -2ll + log(cells) * npar : missing
             bic_sites = comparable ? -2ll + log(sites) * npar : missing

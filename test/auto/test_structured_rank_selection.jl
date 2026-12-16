@@ -91,6 +91,7 @@ GLLVModels.nobs(fit::RankSelectionTestFit) = fit.observations
     @test all_failed.best === nothing
     @test !all_failed.complete && !all_failed.provisional
     @test all(row -> row.status === :nonconverged, all_failed.attempts)
+    @test all(row -> row.message == "optimizer did not converge", all_failed.attempts)
     wrong_cells = pick(_ -> RankSelectionTestFit(-20, 4, 11, true), (phy=[1],))
     @test wrong_cells.best === nothing
     @test only(wrong_cells.attempts).status === :incomparable

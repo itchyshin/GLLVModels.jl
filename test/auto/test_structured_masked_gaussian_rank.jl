@@ -38,6 +38,9 @@ using GLLVModels, LinearAlgebra, Logging, Random, Test
     @test explicit.observation_mask !== mask
     for (a, b) in zip(derived.attempts, explicit.attempts)
         @test a.status === b.status === :nonconverged
+        @test a.message == b.message
+        @test occursin(string(a.fit.stopping_reason), a.message)
+        @test occursin("gradient norm", a.message)
         @test a.loglik == b.loglik
         @test a.nobs == 32
         @test a.bic ≈ -2a.loglik + log(32) * a.npar
