@@ -241,6 +241,54 @@ Read the fold messages when scores are missing. A missing required
 fold withholds the selection. Intervals from the selected model
 are conditional on its ranks.
 
+## Compare NB2 ranks with repeated counts
+
+Download the [counts](assets/structured-rank-named-nb2.csv),
+[left kernel](assets/structured-rank-named-nb2-left.csv), and
+[right kernel](assets/structured-rank-named-nb2-right.csv) into
+your working directory. The matrices use the group order in
+the count file, with one row and column per group.
+
+Both kernels act on the same 40 groups. Each group has two rows
+with five negative-binomial responses per row. Four counts are missing.
+Give both rows in a group the same fold label. The two observations
+share the same group-level latent effects, and the model estimates
+one NB2 size per trait.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("structured-rank-named-nb2.csv", ','; header = true)
+group_labels = data[:, 1]
+groups = Int.(indexin(group_labels, unique(group_labels)))
+folds = Int.(data[:, 2])
+Y = permutedims(map(x -> x == "NA" ? missing : Int(x), data[:, 3:end]))
+K_left = readdlm("structured-rank-named-nb2-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("structured-rank-named-nb2-right.csv", ',', Float64) + 1e-8I
+sources = [
+    SourceCovariance(K_left; groups, name = :left, mode = :indep),
+    SourceCovariance(K_right; groups, name = :right, mode = :indep),
+]
+ranks = (left = 0:1, right = 0:1)
+family = GLLVModels.NegativeBinomial(1.0, 0.5)
+
+ic = select_lv(Y, sources; ranks, criterion = :bic, family, site_groups = groups)
+cv = select_lv(Y, sources; ranks, criterion = :blocked_cv, family, folds, site_groups = groups)
+
+display([(a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in ic.attempts])
+display([(a.ranks, a.blocked_cv, a.status) for a in cv.attempts])
+display([(a.ranks, f.fold, f.groups_held, f.n_held, f.log_score, f.message)
+ for a in cv.attempts for f in a.folds])
+```
+
+Cell BIC uses 396 measured counts and group BIC uses 40 groups.
+Both favor ranks (0,0) here. The AIC scores favor (0,1). In blocked
+CV each fold holds out ten groups, with 98 or 100 measured counts.
+It chooses (0,0). A failed required fold withholds the selection.
+The training and joint likelihoods use the same training estimates,
+including each trait's fitted size. Any intervals from the final fit
+are conditional on the selected ranks.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
