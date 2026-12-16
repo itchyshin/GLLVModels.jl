@@ -19,6 +19,9 @@ end
     @testset "Wald (Poisson)" begin
         Y, _, _ = _sim_poisson(5, 1, 140; seed = 21)
         fit = fit_poisson_gllvm(Y; K = 1)
+        err = ArgumentError
+        @test_throws err confint(fit)
+        @test_throws err confint(fit; y = Y)
         ci = confint(fit, Y; method = :wald)
         @test ci.method === :wald
         @test length(ci.term) == length(fit.β) + (5 * 1)   # β + Λ entries
