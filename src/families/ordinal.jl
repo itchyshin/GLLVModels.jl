@@ -834,6 +834,10 @@ log-spacings; offset `O = Xγ` enters the per-trait Laplace marginal as
 [`fit_ordinal_gllvm`](@ref) as an explicit comparator — do not route public X
 through shared cutpoints. Only `LogitLink()` and `ProbitLink()` are supported;
 other links throw `ArgumentError` before response access.
+
+The optimiser works on a centred and scaled copy of `X` and the estimates are
+transformed back, so the fit does not depend on the units or origin of a covariate;
+`β` and `γ` are reported for `X` as supplied.
 """
 function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         X::AbstractArray{<:Real, 3}, K::Integer,
@@ -853,6 +857,10 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     _check_ordinal_trait_observed(obs, "fit_ordinal_gllvm_pertrait_cov")
     _check_ordinal_levels(Y, obs; caller = "fit_ordinal_gllvm_pertrait_cov")
     _check_finite_covariates(X, "fit_ordinal_gllvm_pertrait_cov"; obs = obs)
+    # With γ on the raw scale of a covariate recorded in large units (mean 1500, sd 300)
+    # the L-BFGS search stopped unconverged 1.8 to 3.9 log-likelihood units below the
+    # maximum; see `_standardise_cov_design`.
+    X_std, x_centre, x_scale = _standardise_cov_design(X_fit, obs)
     C = zeros(Int, p)
     @inbounds for t in 1:p, i in 1:n
         obs[t, i] && (C[t] = max(C[t], Int(Y[t, i])))
@@ -884,7 +892,7 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         γ = @view θ[(p + 1):(p + q)]
         Λ = unpack_lambda(@view(θ[(p + q + 1):(p + q + rr)]), p, K)
         τ = _unpack_cutpoints_pertrait(@view(θ[(p + q + rr + 1):(p + q + rr + ncut)]), C)
-        O = _build_offset(X_fit, γ)
+        O = _build_offset(X_std, γ)
         v = try
             -ordinal_marginal_loglik_laplace_pertrait(Y, Λ, β, τ, C;
                 link = link, mask = mask, offset = O,
@@ -899,8 +907,9 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = collect(@view θ̂[1:p])
-    γ̂_free = @view θ̂[(p + 1):(p + q)]
+    # Back to the scale of `X` as supplied.
+    γ̂_free = θ̂[(p + 1):(p + q)] ./ x_scale
+    β̂ = θ̂[1:p] .- x_centre * γ̂_free
     γ̂ = collect(Float64, _expand_fixed_zero(γ̂_free, γ_fixed_mask))
     Λ̂ = unpack_lambda(@view(θ̂[(p + q + 1):(p + q + rr)]), p, K)
     τ̂ = _unpack_cutpoints_pertrait(@view(θ̂[(p + q + rr + 1):(p + q + rr + ncut)]), C)
