@@ -476,6 +476,9 @@ R 0.7.0 constructor requires `df > 1`. The Gaussian limit does not admit `nu = I
 `Y` is a p×n response matrix; `K` the latent dimension.
 
 Initial values: `σ₀ = 1.0`, `ν₀ = 3.0` (`log(ν₀ - 1) = log(2.0)`), matching gllvmTMB.
+If an identity-link fit with the default scale start fails to converge, the
+optimizer retries in response-scaled coordinates and returns the fit in the
+original response units.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
 """
@@ -545,7 +548,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         vcat(β0, pack_lambda(Λ0), logσ0)
     end
 
-    function negll(θ)
+    function negll(θ, response = Y)
         β = θ[1:p]
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
         σ = disp_group === :shared ? exp(θ[p + rr + 1]) : exp.(θ[(p + rr + 1):(p + rr + ndisp)])
@@ -555,7 +558,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             ν_fixed
         end
         v = try
-            -studentt_marginal_loglik_laplace(Y, Λ, β, σ; ν = ν, link = link,
+            -studentt_marginal_loglik_laplace(response, Λ, β, σ; ν = ν, link = link,
                                               hessian = hessian,
                                               maxiter = newton_maxiter, tol = newton_tol)
         catch
@@ -565,7 +568,30 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     opts = Optim.Options(g_tol = g_tol, iterations = iterations)
-    res = Optim.optimize(negll, θ0, ls, opts; autodiff = :finite)
+    objective = negll
+    res = Optim.optimize(objective, θ0, ls, opts; autodiff = :finite)
+    response_scale = 1.0
+    if σ_init === nothing && link isa IdentityLink && iterations > 0 && !_fit_verdict(res)[2]
+        scale = norm(Zemp .- mean(Zemp; dims = 2)) / sqrt(length(Y))
+        if isfinite(scale) && scale > 0
+            # Start at unit dispersion on the scaled data. A common response
+            # scale leaves the latent modes and their curvature unchanged.
+            scaled_response = Zemp ./ scale
+            scaled_start = copy(θ0)
+            scaled_start[1:(p + rr)] ./= scale
+            scaled_objective = θ -> negll(θ, scaled_response)
+            retry = Optim.optimize(scaled_objective, scaled_start, ls, opts; autodiff = :finite)
+            retry_nll = Optim.minimum(retry) + length(Y) * log(scale)
+            original_nll = Optim.minimum(res)
+            # At a converged retry, allow only rounding-level loss against
+            # the first attempt after undoing the log-likelihood Jacobian.
+            if _fit_verdict(retry)[2] && retry_nll <= original_nll + 8eps(original_nll)
+                res = retry
+                objective = scaled_objective
+                response_scale = scale
+            end
+        end
+    end
     # An estimated ν can run past an interior optimum to the flat ν→∞ limit: the
     # per-trait ν profile can have an interior peak and a lower rise towards the
     # Gaussian limit, and L-BFGS from ν₀ = 3 may land on the wrong side (near-Gaussian
@@ -580,14 +606,14 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         for ν_r in (isempty(at_bound) ? () : (20.0, 50.0))
             θr = copy(θb)
             θr[iν[at_bound]] .= log(ν_r - 1.0)
-            res_r = Optim.optimize(negll, θr, ls, opts; autodiff = :finite)
+            res_r = Optim.optimize(objective, θr, ls, opts; autodiff = :finite)
             Optim.minimum(res_r) < Optim.minimum(res) - 1e-8 && (res = res_r)
         end
     end
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
-    Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    σ̂ = disp_group === :shared ? exp(θ̂[p + rr + 1]) : exp.(θ̂[(p + rr + 1):(p + rr + ndisp)])
+    β̂ = response_scale .* θ̂[1:p]
+    Λ̂ = response_scale .* unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
+    σ̂ = response_scale .* (disp_group === :shared ? exp(θ̂[p + rr + 1]) : exp.(θ̂[(p + rr + 1):(p + rr + ndisp)]))
     ν̂ = if nu === nothing
         disp_group === :shared ? (1.0 + exp(θ̂[p + rr + ndisp + 1])) : (1.0 .+ exp.(θ̂[(p + rr + ndisp + 1):(p + rr + 2 * ndisp)]))
     else
@@ -597,6 +623,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     boundary = _studentt_nu_boundary(estimated, ν̂)
     boundary && @warn "Student-t estimated ν reached the flat Gaussian-limit boundary (ν > 1e6); the Student model is not distinguishable from Gaussian on this data, and optimizer convergence flags are unreliable at this boundary. Consider a fixed ν or the Gaussian family." maxlog=1
     loglik, conv, iters = _fit_verdict(res)
+    loglik -= length(Y) * log(response_scale)
     # Boundary honesty wiring (mirrors `_tweedie_verdict`'s `:power_at_boundary` rule,
     # families/tweedie.jl: a family parameter that has run to the edge of its domain
     # forces `converged = false` regardless of what Optim itself reported — Optim
