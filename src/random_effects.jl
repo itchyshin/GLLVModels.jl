@@ -9,7 +9,17 @@
 # Map an arbitrary grouping column (any element type) to integer codes 1:L, returning
 # (codes, levels) where levels[codes[i]] == values[i]. Stable order of first
 # appearance, so the coding is deterministic and reproducible.
+#
+# A `missing` or `NaN` label is refused. `Dict` keys compare with `isequal`, so every such
+# label used to become ONE extra level: the unlabelled observations were pooled into a single
+# group and the fit returned `converged = true` on a model nobody asked for.
 function _code_grouping(values::AbstractVector)
+    _unlabelled(v) = ismissing(v) || (v isa AbstractFloat && isnan(v))
+    k = findfirst(_unlabelled, values)
+    k === nothing || throw(ArgumentError(
+        "grouping labels must not be missing or NaN: $(count(_unlabelled, values)) of " *
+        "$(length(values)) label(s) are, first at position $k. An observation without a " *
+        "label belongs to no group; drop those observations or give them a label."))
     levels = Vector{eltype(values)}()
     index = Dict{eltype(values), Int}()
     codes = Vector{Int}(undef, length(values))
