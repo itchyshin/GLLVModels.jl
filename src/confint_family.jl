@@ -451,7 +451,12 @@ function _family_ci(fit::NBFit, Y::AbstractMatrix;
     end
     names = vcat(_glm_lin_names(p, K), "r")
     kinds = vcat(fill(:linear, length(θ) - 1), :log)
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
+    # Wald Hessian, as for NBGroupedFit. Without the flag the outcome followed the sign of a
+    # finite-difference curvature near zero: NaN with `boundary_terms` when it came out
+    # negative, `pd_hessian = true` and the interval [0, Inf] when it came out positive.
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
 end
 
 # --- Negative binomial type-1 (NB1, linear variance Var = μ(1+φ)) -----------
@@ -482,7 +487,9 @@ function _family_ci(fit::NB1Fit, Y::AbstractMatrix;
     end
     names = vcat(_glm_lin_names(p, K), "phi")
     kinds = vcat(fill(:linear, length(θ) - 1), :log)
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    # T14 F1, as for NB1GroupedFit: phi below 1e-6 is the Poisson limit (see the NB2 adapter).
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.φ]))
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
 end
 
 # --- Generalized Poisson type-1 (GP-1, Var = μ(1+α μ)², signed dispersion α) ----
