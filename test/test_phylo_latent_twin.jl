@@ -65,6 +65,9 @@ const _PL_SHORT_TIP_NEWICK =
     "sp12:0.105187883180433):0.0430941805952179):1.04233745387511):" *
     "0.668781034182757);"
 
+# Issue 1218: 1e-10 cherry tips; stored Q is too ill-conditioned for Float64 log-det.
+const _PL_SHORT_TIP_1E10_NEWICK = replace(_PL_SHORT_TIP_NEWICK, "1e-08" => "1e-10")
+
 @testset "phylo_latent twin (gllvmTMB P1)" begin
     newick50 = _pl_coalescent_newick(50, StableRNG(7))
     Y50, sp50, C50, tips50 = _pl_simulate(newick50, 4, 1, [0.7 0.0; 0.3 0.5; -0.4 0.2; 0.5 -0.3]; seed = 7)
@@ -140,6 +143,32 @@ const _PL_SHORT_TIP_NEWICK =
         Y = randn(rng, 4, 24)
         fit = fit_phylo_latent_gllvm(Y, sp; d = 1, tree = _PL_SHORT_TIP_NEWICK)
         @test isfinite(fit.loglik)
+    end
+
+    @testset "issue 1218: extreme short tips refuse with Float64 precision message" begin
+        err = try
+            GLLVModels._phylo_latent_tree_precision(_PL_SHORT_TIP_1E10_NEWICK)
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64", err.msg)
+        @test occursin("shortest branch length is 1.0e-10", err.msg)
+        @test occursin("cannot be stored in Float64", err.msg)
+        @test occursin("within 1.0e-8", err.msg)
+        @test occursin("ill-conditioned but not singular", err.msg)
+        @test occursin("correlation-kernel route", err.msg)
+        @test !occursin("GJL-GATE-PRECISION-FIT-LOGDET", err.msg)
+        rng = MersenneTwister(1)
+        sp = repeat(["sp$i" for i in 1:12], inner = 2)
+        Y = randn(rng, 4, 24)
+        err_fit = try
+            fit_phylo_latent_gllvm(Y, sp; d = 1, tree = _PL_SHORT_TIP_1E10_NEWICK)
+        catch e
+            e
+        end
+        @test err_fit isa ArgumentError
+        @test occursin("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64", err_fit.msg)
     end
 
     @testset "test-phylo-tree-precision.R:42 species-to-node map by label" begin
