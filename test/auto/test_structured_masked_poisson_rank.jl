@@ -152,3 +152,26 @@ using GLLVModels, LinearAlgebra, Test
     @test all(i -> i == 8 || released[i] == theta[i], eachindex(theta))
     @test variance_objective(released) < variance_objective(theta)
 end
+
+@testset "Masked Poisson variance restart in a two-kernel training fold" begin
+    G = GLLVModels
+    counts = [3 6 1 7 4; 0 4 2 7 5; 13 4 2 9 4; 21 3 5 15 3; 20 6 4 5 2;
+              17 2 9 8 4; 6 5 9 5 8; 5 1 5 10 6; 4 10 4 7 1; 1 6 3 1 10;
+              2 5 4 8 3; 5 16 0 4 6; 5 14 7 6 7; 10 6 7 9 5; 7 10 3 6 5]
+    units = [1:10; 16:20]
+    order = [1:2:20; 2:2:20]
+    left = [0.62^abs(i-j) for i in units, j in units] + 1e-8I
+    right = [0.41^abs(order[i]-order[j]) for i in units, j in units] + 1e-8I
+    Y = permutedims(counts)
+    mask = trues(size(Y))
+    mask[1,2] = false
+    sources = [SourceCovariance(left; groups=eachindex(units), name=:left, mode=:indep),
+               SourceCovariance(right; groups=eachindex(units), name=:right, mode=:indep)]
+    warm = G.Optim.BFGS(linesearch=G.Optim.LineSearches.HagerZhang())
+    fit = G._fit_laplace_rank_sources(Y; sources, mask, warm_optimizer=warm,
+                                     g_tol=1e-6, allow_roundoff_psd=true)
+    @test fit.converged
+    @test fit.gradient_norm <= 1e-6
+    @test G.nobs(fit) == 74
+    @test G.loglikelihood(fit) ≈ -186.7013227117132 atol=1e-5 rtol=0
+end

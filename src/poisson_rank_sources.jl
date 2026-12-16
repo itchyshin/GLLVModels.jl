@@ -1692,10 +1692,13 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
                 release === nothing && break
                 prior = best
                 retry = consider_retry(method, release, :variance_release)
-                if retry !== nothing && !retry.ok && retry.gradient <= 1e-4
+                if retry !== nothing && !retry.ok && (retry.gradient <= 1e-4 || family isa Poisson)
                     warm = warm_optimizer === nothing ?
                         Optim.BFGS(linesearch=Optim.LineSearches.HagerZhang()) : warm_optimizer
-                    consider_retry(warm, retry.theta, :variance_release_warm)
+                    # A stalled Poisson release can move far from the improving probe.
+                    # Give the alternate method that probe as a fresh starting point.
+                    warm_start = retry.gradient <= 1e-4 ? retry.theta : release
+                    consider_retry(warm, warm_start, :variance_release_warm)
                 end
                 if !best.ok || best.value >= prior.value - 1e-8
                     best = prior
