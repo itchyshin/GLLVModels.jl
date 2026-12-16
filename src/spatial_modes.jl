@@ -276,6 +276,10 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
     κ̂ = exp(θ̂[p + nτ + 1])
     σ2̂ = exp(θ̂[p + nτ + 2])
     ll, conv, it = _spde_fit_verdict(res, θ0)
+    if conv && _spde_no_field_at_start(θ̂, θ0, (p + 1):(p + nτ + 1), ll,
+                                       _spde_iid_loglik(Yv .- β̂, σ2̂))
+        conv = false                       # no τ and no κ left the no-field plateau
+    end
     return SPDEIndepFit(β̂, τ̂, κ̂, σ2̂, common, ll, conv, it, nodes, tris, Int(α))
 end
 
