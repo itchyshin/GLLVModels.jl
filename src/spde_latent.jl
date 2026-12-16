@@ -321,6 +321,12 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_spde_latent_gllvm", mask, Y)
     p, M = size(Y)
+    # K = 0 leaves no spatial field: the Hessian assembly had nothing to build and the
+    # call stopped with a raw MethodError.
+    K ≥ 1 || throw(ArgumentError(
+        "fit_spde_latent_gllvm: K must be at least 1 (the number of spatial latent fields); got K = $K"))
+    _spde_check_start_scale("fit_spde_latent_gllvm", "κ_init", κ_init)
+    _spde_check_start_scale("fit_spde_latent_gllvm", "τ_init", τ_init)
     rr = rr_theta_len(p, K)
 
     Cdiag, G = spde_fem(nodes, tris)

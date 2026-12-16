@@ -113,6 +113,16 @@ function _spde_fit_verdict(res, θ0)
     return (ll, conv && !_spde_ended_at_start(res, θ0), it)
 end
 
+# The start values of the Matérn scales go on the log line. A start of 0, Inf or NaN
+# put a non-finite coordinate in the start vector: the objective was infeasible there,
+# the optimiser never moved, and the fitters returned a fit object with loglik = -Inf
+# and no error. A negative start stopped inside `log` with a raw DomainError.
+function _spde_check_start_scale(caller::AbstractString, name::AbstractString, value::Real)
+    (isfinite(value) && value > 0) || throw(ArgumentError(
+        "$caller: $name must be finite and positive; got $value"))
+    return nothing
+end
+
 """
     SPDEGaussianFit
 
@@ -174,6 +184,9 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
         throw(ArgumentError("fit_spde_gaussian: y contains non-finite values at indices " *
                             "$(findall(!isfinite, yv)); this fitter takes complete finite responses"))
     end
+
+    _spde_check_start_scale("fit_spde_gaussian", "κ_init", κ_init)
+    _spde_check_start_scale("fit_spde_gaussian", "τ_init", τ_init)
 
     # Precompute the mesh-dependent pieces once.
     Cdiag, G = spde_fem(nodes, tris)
