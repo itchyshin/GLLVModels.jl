@@ -264,6 +264,39 @@ Inspect the message for each missing score. Pass the same options
 to `fit_gllvm(Y_link_missing, binomial_sources; ...)` to return the
 selected fit.
 
+## Compare ranks for hurdle Poisson counts
+
+A hurdle Poisson model estimates the probability of a positive count
+and the distribution of counts given that they are positive. Each
+trait has an occurrence intercept and a count intercept. The named
+covariance ranks describe the positive-count component.
+
+Pass nonnegative integer counts with traits in rows and measurements
+in columns. Keep measured zeros in `Y`. Use a Boolean `mask` or
+`missing` to mark unmeasured cells. This grid uses sources named
+`:phy` and `:tip`.
+
+```julia
+hurdle_options = (; family=HurdlePoisson(), ranks=(phy=0:1, tip=1:2),
+                  site_groups, mask)
+hurdle_bic = select_lv(Y, sources; hurdle_options..., criterion=:bic)
+hurdle_cv = select_lv(Y, sources; hurdle_options..., criterion=:blocked_cv, folds)
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.positive_train, f.positive_held,
+    f.log_score, f.message) for a in hurdle_cv.attempts for f in a.folds]
+```
+
+Cell BIC counts every measured outcome. Keep each group's measurements
+in one fold. Each training trait needs measured zeros, positives in at
+least two groups and an observed count above one. A held fold with only
+zeros contributes occurrence log probabilities. A failed required fold
+withholds the CV winner.
+
+Pass the same options to `fit_gllvm(Y, sources; ...)` for the selected
+fit. It contains the fitted occurrence logits and the positive-count
+fit. Its observation and parameter counts include both components.
+Use this interface for rank comparison and point estimates. The
+structured hurdle route provides neither prediction nor intervals.
+
 ## Compare ranks for zero-inflated counts
 
 Use `zi_poisson()` when the model has structural zeros in addition

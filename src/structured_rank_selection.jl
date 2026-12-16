@@ -2,6 +2,7 @@ include("structured_ordinal_rank.jl")
 include("structured_zip_rank.jl")
 include("structured_delta_rank.jl")
 include("structured_tweedie_rank.jl")
+include("structured_hurdle_poisson_rank.jl")
 
 # Structured rank search for explicitly specified covariance sources.
 function _structured_rank_grid(sources, ranks, ntraits)
@@ -553,6 +554,24 @@ failures. The held-group score subtracts the training Laplace log
 likelihood from the joint Laplace log likelihood at the training fit.
 Each likelihood uses the trial counts for its own measured pairs.
 
+Use `family=HurdlePoisson()` to compare ranks for the conditional
+positive counts in a hurdle model. Each trait has an intercept-only
+occurrence model and a log-linked zero-truncated Poisson count model.
+The structured covariance sources enter the count model. A Boolean
+`mask` or `missing` marks unmeasured cells. Measured zeros count in the
+occurrence likelihood and in cell BIC. The fit retains the positive-count
+`count_fit` and the `occurrence_logits` for the probability of a positive
+count. The fit's likelihood, observation count and parameter count
+describe the two components together.
+
+For `:blocked_cv`, supply `site_groups` and whole-group folds. Each
+training trait needs measured zeros, positives in at least two groups
+and a count above one. The held score adds the held occurrence log mass
+to the joint-minus-training count log likelihood at the training
+estimates. A held fold of measured zeros contributes occurrence mass
+only. Fold rows retain measured, positive and group counts. A failed
+required fold withholds the winner.
+
 Use `family=zi_poisson()` with `:aic`, `:bic`, `:bic_sites` or
 `:blocked_cv`. Each trait has a count intercept and a structural-zero
 logit. Covariance sources apply to the count predictor. The fit records
@@ -687,7 +706,10 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     binomial = family isa Binomial
     zero_inflated = family isa _ZIRankFamily
     zib = family isa ZiBinomial
+    hurdle = family isa HurdlePoisson
     exponential = family isa Exponential
+    hurdle && link !== nothing &&
+        throw(ArgumentError("structured hurdle Poisson uses a logit occurrence link and a log count link"))
     !(ordinal || binomial || zero_inflated || exponential) && link !== nothing &&
         throw(ArgumentError("link is available for structured ordinal, binomial, zero-inflated or Exponential rank selection"))
     exponential && !(link isa Union{Nothing,LogLink}) &&
@@ -695,6 +717,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     zero_inflated && link !== nothing && _zi_check_link(family, link)
     zero_inflated && criterion === :blocked_cv && site_groups === nothing &&
         throw(ArgumentError("structured $(_zip_rank_description(family)) blocked CV requires site_groups for the measurement columns"))
+    hurdle && criterion === :blocked_cv && site_groups === nothing &&
+        throw(ArgumentError("structured hurdle Poisson blocked CV requires site_groups for the measurement columns"))
     binomial && !(link isa Union{Nothing,LogitLink,_NoncanonicalBinomialRankLink}) &&
         throw(ArgumentError("structured binomial rank selection supports LogitLink, ProbitLink or CLogLogLink"))
     binomial_link = binomial && link isa _NoncanonicalBinomialRankLink ? link : nothing
@@ -740,7 +764,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         throw(ArgumentError("$label blocked CV requires site_groups for the measurement columns"))
     end
     if site_groups !== nothing
-        criterion === :blocked_cv && !(masked_gaussian_cv || lognormal || poisson || grouped_poisson || dispersed_cv || binomial || ordinal || zero_inflated) &&
+        criterion === :blocked_cv && !(masked_gaussian_cv || lognormal || poisson || grouped_poisson || dispersed_cv || binomial || ordinal || zero_inflated || hurdle) &&
             throw(ArgumentError("site_groups specifies the sample size for site-based BIC"))
         site_groups isa AbstractVector && length(site_groups) == n &&
             all(_valid_structured_group_label, site_groups) ||
@@ -754,6 +778,15 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     end
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
+    if hurdle
+        X === nothing && coefficient_names === nothing || throw(ArgumentError(
+            "structured hurdle Poisson uses one intercept per trait in each component"))
+        N === nothing && sigma_eps_fixed === nothing || throw(ArgumentError(
+            "structured hurdle Poisson uses neither trial counts nor a Gaussian residual scale"))
+        measured = resolved_mask === nothing ? trues(size(Y)) : resolved_mask
+        return _select_hurdle_poisson_ranks(Y, measured, sources; ranks, criterion, site_groups,
+            sites, tie_atol, folds, g_tol, iterations, optimizer)
+    end
     if ordinal
         X === nothing && coefficient_names === nothing ||
             throw(ArgumentError("structured ordinal rank selection uses a separate intercept per trait"))
@@ -1319,11 +1352,11 @@ function _masked_canonical_rank_diagnostic(fit, family, Y, observed, sources, de
 end
 
 function _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, sources, fit_candidate;
-                                    binomial_link=nothing)
+                                    binomial_link=nothing, allow_empty_held=false)
     p, n = size(Y)
     label = _masked_canonical_label(family)
     training_rows = findall(in(BitSet(training)), observed.units)
-    length(training_rows) < length(observed.cells) ||
+    length(training_rows) < length(observed.cells) || allow_empty_held ||
         error("$label fold has no observed held responses")
     columns = vec(reshape(1:length(Y), p, n)[:, training])
     training_sources = _structured_training_sources(sources, training)
@@ -1371,7 +1404,11 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         covariance = _masked_canonical_rank_covariance(projected, fit.trait_covariances, observed)
         training_ll = _laplace_rank_point(observed.y[training_rows], observed.trials[training_rows], D[training_rows, :],
                                          covariance[training_rows, training_rows], fit.beta; family, allow_roundoff_psd=true)
-        joint_ll = _laplace_rank_point(observed.y, observed.trials, D, covariance, fit.beta; family, allow_roundoff_psd=true)
+        joint_ll = if allow_empty_held && length(training_rows) == length(observed.cells)
+            training_ll
+        else
+            _laplace_rank_point(observed.y, observed.trials, D, covariance, fit.beta; family, allow_roundoff_psd=true)
+        end
         training_ll, joint_ll
     end
     isfinite(train) && isapprox(train, loglikelihood(fit); atol=1e-7, rtol=0) ||
