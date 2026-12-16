@@ -175,3 +175,25 @@ end
     @test G.nobs(fit) == 74
     @test G.loglikelihood(fit) ≈ -186.7013227117132 atol=1e-5 rtol=0
 end
+
+@testset "Repeated complete Poisson observations keep group folds" begin
+    p, n = 3, 12
+    Y = [2 + (i + j) % 4 for i in 1:p, j in 1:n]
+    groups = repeat(1:6; inner=2)
+    folds = repeat(1:2; inner=6)
+    K = [0.65^abs(i-j) for i in 1:6, j in 1:6]
+    sources = [SourceCovariance(K; groups, name=:left, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 6, 6); groups, name=:right, mode=:indep)]
+    options = (; ranks=(left=0:0, right=0:0), criterion=:blocked_cv,
+               family=GLLVModels.Poisson(), site_groups=groups, folds, iterations=0)
+    complete = select_lv(Y, sources; options...)
+    explicit_mask = select_lv(Y, sources; options..., mask=trues(size(Y)))
+    @test isequal(complete.attempts, explicit_mask.attempts)
+    @test complete.best === nothing
+    @test all(f -> f.groups_train == f.groups_held == 3 && f.n_train == f.n_held == 18,
+              only(complete.attempts).folds)
+    invalid = copy(folds)
+    invalid[2] = 2
+    @test_throws r"belongs to more than one fold" select_lv(Y, sources;
+        merge(options, (; folds=invalid))...)
+end

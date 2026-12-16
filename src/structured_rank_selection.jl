@@ -825,9 +825,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             throw(ArgumentError("masked Gaussian blocked CV requires one measurement column per unit"))
         sites = length(unique(site_groups[observed_units]))
         sites >= 2 || throw(ArgumentError("supply at least two distinct site groups"))
-        criterion === :blocked_cv && poisson && !masked && sites != n &&
-            throw(ArgumentError("Poisson blocked CV requires one measurement column per unit"))
     end
+    repeated_poisson_cv = criterion === :blocked_cv && poisson && site_groups !== nothing && !allunique(site_groups)
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
     if hurdle
@@ -853,9 +852,10 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         return _select_ordinal_ranks(Y, ordinal_mask, sources, ordinal_link;
             ranks, criterion, folds, site_groups, sites, tie_atol, g_tol, iterations, optimizer)
     end
-    if masked && !zero_inflated
+    if (masked || repeated_poisson_cv) && !zero_inflated
         if poisson || censored || truncated || nb1 || nb2 || truncated_nb2 || gamma || exponential || beta || betabinomial || student || mixed || binomial
-            return _select_masked_canonical_ranks(family, Y, resolved_mask, sources; ranks, criterion,
+            measured = masked ? resolved_mask : trues(size(Y))
+            return _select_masked_canonical_ranks(family, Y, measured, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
                 optimizer, binomial_link)
         end
