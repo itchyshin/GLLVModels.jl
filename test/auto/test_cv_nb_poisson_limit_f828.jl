@@ -1,0 +1,75 @@
+using GLLVModels, Test, Random
+using Distributions: NegativeBinomial, Poisson, logpdf
+
+# cv_gllvm scored a held-out NB2 cell with the success probability r / (r + μ) clamped to
+# [1e-12, 1 - 1e-12]. At the upper clamp the scored distribution has mean r·1e-12, not μ, so
+# a fold fit at the Poisson limit (r above about 1e12·μ; fold fits on data with no
+# overdispersion stop anywhere from 1e9 to 1e24) gave a wrong held-out log-likelihood and
+# wrong Dunn-Smyth residuals.
+
+const _F828 = GLLVModels
+
+# Only the dispersion field is read by the cell evaluator.
+struct _F828Shared; r::Float64; end
+struct _F828Grouped; r_group::Vector{Float64}; group::Vector{Int}; end
+
+_f828_cell(fit, y, μ; t = 1) =
+    _F828._cv_cell_eval(fit, NegativeBinomial(), y, μ, t, 1, nothing, MersenneTwister(1))
+_f828_pois(y, μ) =
+    (logpdf(Poisson(μ), y), _F828._ds_z_discrete(Poisson(μ), y, rand(MersenneTwister(1))))
+
+@testset "cv_gllvm NB2 cell at the Poisson limit (f8-28)" begin
+    @testset "cv NB2 cell at the Poisson limit is the Poisson cell" begin
+        for r in (1e12, 6.5e12, 1e13, 1e15, 1e18, 1e24, Inf), μ in (0.3, 2.0, 40.0), y in (0, 2, 6, 60)
+            ll, res = _f828_cell(_F828Shared(r), y, μ)
+            llp, resp = _f828_pois(y, μ)
+            @test isapprox(ll, llp; atol = 1e-6, rtol = 1e-8)
+            @test isapprox(res, resp; atol = 1e-6, rtol = 1e-8)
+        end
+        # Grouped dispersion: species 2 reads r_group[group[2]].
+        fitg = _F828Grouped([3.0, 1e15], [1, 2])
+        ll, res = _f828_cell(fitg, 6, 2.0; t = 2)
+        llp, resp = _f828_pois(6, 2.0)
+        @test isapprox(ll, llp; atol = 1e-6)
+        @test isapprox(res, resp; atol = 1e-6)
+    end
+
+    @testset "cv NB2 cell: scored mean is μ at every size" begin
+        # The score is continuous in r across the switch to the Poisson limit (r = 1e9·max(μ, 1)),
+        # and already close to Poisson a decade before it.
+        for μ in (0.3, 2.0, 40.0), y in (0, 2, 6, 60)
+            below = _f828_cell(_F828Shared(0.99e9 * max(μ, 1.0)), y, μ)
+            above = _f828_cell(_F828Shared(1.01e9 * max(μ, 1.0)), y, μ)
+            @test isapprox(below[1], above[1]; atol = 1e-4)
+            @test isapprox(below[2], above[2]; atol = 1e-4)
+            ll8, _ = _f828_cell(_F828Shared(1e8 * max(μ, 1.0)), y, μ)
+            @test isapprox(ll8, logpdf(Poisson(μ), y); atol = 1e-4)
+        end
+        # Ordinary sizes are the plain NB2 density, as before.
+        for r in (0.5, 2.0, 30.0, 1e4), μ in (0.3, 2.0, 40.0), y in (0, 2, 6, 60)
+            ll, _ = _f828_cell(_F828Shared(r), y, μ)
+            @test ll ≈ logpdf(NegativeBinomial(r, r / (r + μ)), y)
+        end
+        # The lower clamp changed the mean too (μ / r above 1e12).
+        r, μ = 1e-4, 1e9
+        ll, res = _f828_cell(_F828Shared(r), 3, μ)
+        @test ll ≈ logpdf(NegativeBinomial(r, r / (r + μ)), 3)
+        @test isfinite(res)
+    end
+
+    @testset "cv_gllvm NB2 on Poisson data agrees with its own predictions" begin
+        rng = MersenneTwister(3); p, n = 5, 80
+        Λ = reshape([0.8, -0.5, 0.6, 0.4, -0.7], p, 1); z = randn(rng, n)
+        Y = [rand(rng, Poisson(exp(0.3 * t / p + Λ[t] * z[s]))) for t in 1:p, s in 1:n]
+        cv = cv_gllvm(Y; k_folds = 4, split = :site, family = NegativeBinomial(), K = 1,
+                      rng = MersenneTwister(7))
+        @test isfinite(cv.loglik)
+        # Every fold fit sits far inside the Poisson limit on this draw (r from 2e11 to 3e12),
+        # so the held-out log-likelihood is the Poisson log-density of the held-out predictions.
+        # Before the fix one fold (r = 3.0e12) was scored 33 log-likelihood units too low.
+        if all(f -> f.r > 1e9, cv.fits)
+            ref = sum(logpdf(Poisson(max(cv.predictions[t, s], 1e-12)), Y[t, s]) for t in 1:p, s in 1:n)
+            @test isapprox(cv.loglik, ref; atol = 1e-3)
+        end
+    end
+end

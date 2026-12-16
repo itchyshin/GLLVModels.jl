@@ -230,11 +230,26 @@ function _cv_cell_eval(fit, family::Binomial, y::Real, μ::Real, t::Int, s::Int,
     return (ll, r)
 end
 
+# NB2 cell distribution with mean `μ` and size `r` (Var = μ + μ²/r). The success probability
+# r / (r + μ) used to be clamped to [1e-12, 1 - 1e-12]. A clamped probability is a different
+# mean: at the upper clamp the scored mean is r·1e-12, not μ, so once r exceeded about
+# 1e12·μ every held-out cell was scored against the wrong distribution (r = 1e13, μ = 2:
+# mean 10; r = 1e24: mean 1e12 and a log-density near -1e12 per cell). Fold fits on data
+# with no overdispersion do stop there (r from 1e9 to 1e24, the Poisson limit).
+# Now: Poisson(μ) once μ / r < 1e-9, and the unclamped NB2 otherwise (the floor only keeps a
+# probability that underflows to 0 inside the support). At the switch the two log-densities
+# differ by about y² / 2r (2e-6 at y = 60) and the Float64 NB2 density, whose 1 - p has
+# relative error eps·r / μ, is still good to about 1e-7·|y - μ|; it visibly loses digits
+# from r / μ = 1e12. The in-sample kernel `_nb_grouped_dist` switches earlier (1e6), which is
+# enough for a residual but leaves a 2e-3 step in the log-density of an outlying cell.
+_cv_nb_dist(μ::Real, r::Real) =
+    r >= 1e9 * max(μ, 1.0) ? Poisson(μ) :
+    NegativeBinomial(r, max(r / (r + μ), floatmin(Float64)))
+
 function _cv_cell_eval(fit, family::NegativeBinomial, y::Real, μ::Real, t::Int, s::Int, N_mat, rng::AbstractRNG; heldout::Bool = false)
     μ_c = max(Float64(μ), 1e-12)
     r_disp = _cv_disp(fit, heldout ? (:r, :rvec) : (:r, :rvec, :r_group), 1.0, t, heldout)
-    prob = r_disp / (r_disp + μ_c)
-    d = NegativeBinomial(r_disp, clamp(prob, 1e-12, 1.0 - 1e-12))
+    d = _cv_nb_dist(μ_c, r_disp)
     yi = round(Int, y)
     ll = logpdf(d, yi)
     r = _ds_z_discrete(d, yi, rand(rng))
