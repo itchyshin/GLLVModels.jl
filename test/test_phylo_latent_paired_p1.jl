@@ -201,3 +201,37 @@ end
         _plp1_case("cov_phylo_latent_rsz", "a15"; refit = true, stationarity_gap = true)
     end
 end
+
+# The model is equivariant to a common rescaling of Y, but the default loading
+# start is a fixed size. With Y in units of 1e4 the fit stopped after about five
+# iterations with converged = true and the phylogenetic loadings near zero, 30+
+# log-likelihood units below the rescaled optimum.
+@testset "phylo_latent is equivariant to the scale of Y" begin
+    newick = "((((A:0.2,B:0.2):0.3,(C:0.1,D:0.1):0.4):0.5,(E:0.6,F:0.6):0.4):0.5,(G:0.9,H:0.9):0.6);"
+    labels = ["A", "B", "C", "D", "E", "F", "G", "H"]
+    # Deterministic clade-structured species effects (no RNG): (A,B,C,D), (E,F), (G,H).
+    g1 = [1.2, 1.0, 0.7, 0.8, -0.4, -0.6, -1.3, -1.1]
+    g2 = [0.5, 0.6, -0.9, -0.8, 1.1, 0.9, -0.3, -0.5]
+    Lam = [0.9 0.0; 0.5 0.6; -0.4 0.3; 0.2 -0.7]
+    reps = 3
+    species = repeat(labels, reps)
+    idx = repeat(1:8, reps)
+    n_t, m = 4, length(species)
+    Y = [t + Lam[t, 1] * g1[idx[o]] + Lam[t, 2] * g2[idx[o]] + 0.3 * sin(12.9898 * t + 78.233 * o)
+         for t in 1:n_t, o in 1:m]
+    base = fit_phylo_latent_gllvm(Y, species; d = 2, tree = newick)
+    @test base.converged
+    Sigma = extract_Sigma(base; level = :phy).Sigma
+    @test maximum(diag(Sigma)) > 0.1
+    for c in (1e4, 1e6, 1e-2)
+        fit = fit_phylo_latent_gllvm(c .* Y, species; d = 2, tree = newick)
+        @test isapprox(fit.loglik, base.loglik - n_t * m * log(c); atol = 1e-3)
+        @test isapprox(extract_Sigma(fit; level = :phy).Sigma ./ c^2, Sigma; atol = 1e-3 * maximum(abs, Sigma))
+        @test isapprox(fit.residual_variance[1] / c^2, base.residual_variance[1]; rtol = 1e-3)
+        @test isapprox(fit.beta ./ c, base.beta; atol = 1e-3)
+    end
+    # Large units: reported converged at the rescaled optimum.
+    @test fit_phylo_latent_gllvm(1e4 .* Y, species; d = 2, tree = newick).converged
+    # A response whose scale is inside the band takes the unchanged path.
+    @test GLLVModels._phylo_latent_scale_rescue(base, Y, (data, s) -> error("not called"), 1e-5) === base
+end
