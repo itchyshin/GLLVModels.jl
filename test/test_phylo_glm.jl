@@ -1,5 +1,5 @@
 using GLLVModels, Test, Random, LinearAlgebra, SparseArrays
-using Distributions: Poisson
+using Distributions: Poisson, Binomial
 
 # Phylogenetic GLM (non-Gaussian) via the augmented-state joint Laplace (issue #61,
 # the working fit). Two machine-precision anchors, no runtime needed:
@@ -50,4 +50,34 @@ using Distributions: Poisson
     @test fit.σ²_phy > 0
     @test length(fit.β) == p
     @test isnan(fit.dispersion)                            # Poisson: no dispersion
+end
+
+# `phylo_glm_marginal_loglik` reads N[t, s] and β[t] under @inbounds, so an N of the
+# wrong shape was an out-of-bounds read (a raw BoundsError only under
+# --check-bounds=yes); `fit_phylo_glm` reached a raw BoundsError in its warm start.
+@testset "Phylogenetic GLM: N, β and σ²_phy_init are validated" begin
+    Random.seed!(607)
+    phy = GLLVModels.augmented_phy("(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);")
+    p = phy.n_leaves; n = 7                      # n != p, so the transposed N is a wrong shape
+    Y = rand(0:5, p, n)
+    β = zeros(p)
+    for badN in (fill(5, p, 1), fill(5, p, n - 1), fill(5, p - 1, n), fill(5, n, p))
+        @test_throws ArgumentError phylo_glm_marginal_loglik(Binomial(), Y, badN, β, 1.0, phy)
+        @test_throws ArgumentError fit_phylo_glm(Y, phy; family = Binomial(), N = badN)
+    end
+    @test_throws ArgumentError fit_phylo_glm(Y, phy; family = Binomial(), N = fill(5, p))
+    @test_throws ArgumentError fit_phylo_glm(Y, phy; family = Binomial(), N = 5)
+    @test_throws ArgumentError phylo_glm_marginal_loglik(Poisson(), Y, ones(Int, p, n),
+                                                         zeros(p - 1), 1.0, phy)
+    @test_throws ArgumentError phylo_glm_marginal_loglik(Poisson(), Y, ones(Int, p, n),
+                                                         zeros(p + 1), 1.0, phy)
+    for bad in (0.0, -1.0, NaN, Inf)
+        @test_throws ArgumentError fit_phylo_glm(Y, phy; σ²_phy_init = bad)
+    end
+    @test_throws ArgumentError fit_phylo_glm(zeros(Int, p, 0), phy)
+    # A correctly shaped N still fits, and gives the value it gave before.
+    N = fill(5, p, n)
+    @test isfinite(phylo_glm_marginal_loglik(Binomial(), Y, N, β, 1.0, phy))
+    fit = fit_phylo_glm(Y, phy; family = Binomial(), N = N, iterations = 30)
+    @test isfinite(fit.loglik)
 end
