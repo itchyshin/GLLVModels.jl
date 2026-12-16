@@ -840,10 +840,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     repeated_poisson_cv = criterion === :blocked_cv && poisson && site_groups !== nothing && !allunique(site_groups)
     all(source -> size(source.projection, 1) == n, sources) ||
         throw(DimensionMismatch("source projection rows must equal Y's unit count"))
-    if family isa Normal && criterion === :blocked_cv && !masked && site_groups === nothing && !isempty(sources)
+    if family isa Normal && criterion === :blocked_cv && !masked && !repeated_gaussian && !isempty(sources)
         projections = hcat((source.projection for source in sources)...)
-        allunique(eachrow(projections)) ||
-            throw(ArgumentError("Gaussian blocked CV requires site_groups for repeated source projections"))
+        allunique(eachrow(projections)) || throw(ArgumentError(
+            "Gaussian blocked CV requires site_groups for repeated source projections. " *
+            "Give columns with matching source projections the same group label."))
     end
     if hurdle
         label = _hurdle_rank_label(family)
