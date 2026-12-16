@@ -149,6 +149,45 @@ To include diagonal-only trait covariances for either source, use
 measured fixture. Each source retains one trait variance per trait
 and has no shared latent loadings at rank zero.
 
+## Compare Gaussian ranks for crossed groups
+
+Download the [responses](assets/rank-crossed-gaussian.csv), the
+[left kernel](assets/rank-crossed-left.csv) and the
+[right kernel](assets/rank-crossed-right.csv) into your working directory.
+The example has one measurement column for each pairing of a left and
+right group. The observation SD is fixed at 0.25. To predict a new left
+group with known right groups, hold out its columns together.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("rank-crossed-gaussian.csv", ','; header = true)
+left, right = Int.(data[:, 2]), Int.(data[:, 3])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 4:end]))
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
+
+sources = [
+    SourceCovariance(K_left; groups = left, name = :left, mode = :latent, rank = 1, unique = true),
+    SourceCovariance(K_right; groups = right, name = :right, mode = :latent, rank = 1, unique = true),
+]
+ranks = (left = 0:1, right = 0:1)
+ic = select_lv(Y, sources; ranks, criterion = :bic, sigma_eps_fixed = 0.25)
+cv = select_lv(Y, sources; ranks, criterion = :blocked_cv,
+               folds = left, sigma_eps_fixed = 0.25)
+
+[(attempt.ranks, attempt.aic, attempt.bic, attempt.status) for attempt in ic.attempts]
+[(attempt.ranks, attempt.blocked_cv, attempt.status) for attempt in cv.attempts]
+[(attempt.ranks, fold.fold, fold.n_train, fold.n_held, fold.log_score, fold.message)
+ for attempt in cv.attempts for fold in attempt.folds]
+```
+
+This fixture has 98 measured cells. Cell BIC and blocked CV both
+choose `left = 0, right = 0`, retaining separate trait variances for
+each source. The fold table shows all 20 comparisons. A held left
+group contributes 19 or 20 measured cells, and every right group
+has measured responses in the corresponding training data.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
