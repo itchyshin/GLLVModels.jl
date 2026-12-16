@@ -811,6 +811,43 @@ end
 # the signature rather than the signature itself.
 const EM_DEFAULT_TOL = 1e-9
 
+# `em_fit_phylo(...; phy = phy)` fits the tree's own tip covariance
+# `S Q_cond⁻¹ S'` (= `sigma_phy_dense(phy)`), not the Σ_phy argument. Compare
+# the two through three fixed probe vectors: O(p²) for the dense products on a
+# matrix the caller already holds, O(p) for the tree side, so the sparse path
+# keeps its cost. A relative gap above `_EM_PHYLO_SIGMA_MATCH_RTOL` refuses.
+const _EM_PHYLO_SIGMA_MATCH_RTOL = 1e-6
+
+function _em_phylo_check_sigma_matches_tree(Σ_phy::AbstractMatrix,
+                                            phy::GLLVModels.AugmentedPhy{Float64})
+    p = phy.n_leaves
+    Q_cond, leaf_pos = _phylo_qcond(phy)
+    chol_Qcond = cholesky(Symmetric(Q_cond))
+    rhs = zeros(Float64, size(Q_cond, 1))
+    probes = (ones(Float64, p),
+              Float64[cos(t) for t in 1:p],
+              Float64[(isodd(t) ? 1.0 : -1.0) * t / p for t in 1:p])
+    for v in probes
+        fill!(rhs, 0.0)
+        @inbounds for t in 1:p
+            rhs[leaf_pos[t]] = v[t]
+        end
+        sol = chol_Qcond \ rhs
+        tree_v = Float64[sol[leaf_pos[t]] for t in 1:p]
+        given_v = Σ_phy * v
+        gap = norm(given_v .- tree_v)
+        scale = max(norm(tree_v), norm(given_v))
+        (isfinite(gap) && gap <= _EM_PHYLO_SIGMA_MATCH_RTOL * scale) ||
+            throw(ArgumentError(
+                "em_fit_phylo: Σ_phy is not the tip covariance of `phy` (relative " *
+                "difference $(round(gap / scale; sigdigits = 3))). With `phy` supplied the " *
+                "E-step and the log-likelihood use the tree and Σ_phy would be ignored. " *
+                "Pass Σ_phy = sigma_phy_dense(phy), or set force_dense_estep = true " *
+                "(or drop `phy`) to fit with the Σ_phy given."))
+    end
+    return nothing
+end
+
 """
     em_fit_phylo(y, K_B, Σ_phy;
                  λ_init=nothing, σ_eps_init=nothing, σ_phy_init=nothing,
@@ -845,7 +882,10 @@ cost differs. Set `force_dense_estep = true` to use the dense E-step even when
 `phy` is supplied (the dense path's BLAS is competitive at small p, and it is
 the only option when `phy` is omitted, since an `AugmentedPhy` cannot be
 recovered from the dense `Σ_phy` alone). When `phy === nothing` the dense path
-is always used regardless of `force_dense_estep`.
+is always used regardless of `force_dense_estep`. On the sparse path the
+covariance is read from `phy`, so `Σ_phy` must be that tree's tip covariance
+(`sigma_phy_dense(phy)`); a `Σ_phy` that differs raises an `ArgumentError`
+rather than being ignored. `λ_init` must be `p × K_B`.
 
 Note on `σ_phy` (#136; see the gllvmTMB parity page): here `σ_phy` is the
 signed row-model parameter of `fit_gaussian_gllvm` with no `Λ_phy` columns,
@@ -880,12 +920,27 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
         phy.n_leaves == p ||
             throw(ArgumentError("phy.n_leaves ($(phy.n_leaves)) must equal p ($p)"))
     end
+    # A start with the wrong number of columns used to replace K_B silently
+    # (the fit came back with size(Λ_B, 2) != K_B).
+    if λ_init !== nothing
+        size(λ_init) == (p, K_B) || throw(ArgumentError(
+            "λ_init must be p × K_B = $p × $K_B; got size $(size(λ_init))"))
+    end
+    if σ_eps_init !== nothing
+        (σ_eps_init isa Real && isfinite(σ_eps_init) && σ_eps_init != 0) ||
+            throw(ArgumentError(
+                "σ_eps_init must be a finite, non-zero number; got $(σ_eps_init)"))
+    end
 
     yf = Matrix{Float64}(y)
     # Sparse Takahashi E-step is the DEFAULT whenever the tree is available;
     # fall back to the dense E-step when `phy` is omitted (no AugmentedPhy to
     # build from the dense Σ_phy) or when `force_dense_estep` is requested.
     use_sparse = phy !== nothing && !force_dense_estep
+    # The sparse E-step and its log-lik read the covariance from `phy` and never
+    # look at Σ_phy, so a Σ_phy that is not the tree's covariance was ignored
+    # without a word. Refuse the mismatch instead of fitting a different model.
+    use_sparse && _em_phylo_check_sigma_matches_tree(Σ_phy, phy)
     # S7 item 4: ONE cache, shared across every E-step call of this fit, so
     # `chol_Q_eff`'s CHOLMOD symbolic analysis is done once (iteration 1) and
     # reused via `cholesky!` thereafter — the sparsity pattern is fit-invariant
