@@ -59,7 +59,11 @@ struct _MixedRankResponse
     gaussian::BitVector
     exponential::BitVector
     bernoulli::BitVector
+    gamma::BitVector
+    gamma_start::Vector{Float64}
 end
+_MixedRankResponse(gaussian::BitVector, exponential::BitVector, bernoulli::BitVector) =
+    _MixedRankResponse(gaussian, exponential, bernoulli, falses(length(gaussian)), Float64[])
 _MixedRankResponse(gaussian::BitVector) = _MixedRankResponse(gaussian, falses(length(gaussian)))
 _MixedRankResponse(gaussian::BitVector, exponential::BitVector) =
     _MixedRankResponse(gaussian, exponential, falses(length(gaussian)))
@@ -69,7 +73,7 @@ const _LaplaceRankFamily = Union{Poisson,CensoredPoisson,TruncatedPoisson,Binomi
 
 _rank_dispersion_count(family, p) = 0
 _rank_dispersion_count(::_DispersedRankFamily, p) = p
-_rank_dispersion_count(family::_MixedRankResponse, p) = Int(any(family.gaussian))
+_rank_dispersion_count(family::_MixedRankResponse, p) = Int(any(family.gaussian)) + count(family.gamma)
 _rank_dispersion_count(family::StudentTFamily, p) = family.ν === nothing ? 2p : p
 
 const _STUDENT_RANK_DF_LIMIT = 1000.0
@@ -876,8 +880,12 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         elseif ndisp > 0
             sensitivities = _dispersed_rank_gradient(family, result, y, trials, lift)
             view(gradient, 1:q) .= -(design' * sensitivities.mean_score)
-            if observed !== nothing && family isa _MixedRankResponse
-                gradient[end] = -sum(sensitivities.log_dispersion_gradient)
+            if family isa _MixedRankResponse
+                dispersion_gradient = view(gradient, covariance_end+1:length(theta))
+                fill!(dispersion_gradient, 0)
+                for (coordinate, cell_gradient) in zip(result.dispersion_index, sensitivities.log_dispersion_gradient)
+                    iszero(coordinate) || (dispersion_gradient[coordinate] -= cell_gradient)
+                end
             elseif observed !== nothing
                 dispersion_gradient = view(gradient, covariance_end+1:length(theta))
                 fill!(dispersion_gradient, 0)
@@ -1046,6 +1054,8 @@ function _laplace_rank_start(Y, design, sources; family=Poisson(), N=nothing, bi
     if family isa StudentTFamily && family.ν === nothing
         append!(coordinates, fill(log(_rank_initial_dispersion(family)), p))
         append!(coordinates, fill(log(2.0), p))
+    elseif family isa _MixedRankResponse && any(family.gamma)
+        append!(coordinates, log.(family.gamma_start))
     elseif ndisp > 0
         append!(coordinates, fill(log(_rank_initial_dispersion(family)), ndisp))
     end
@@ -1485,7 +1495,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     else
         _check_masked_canonical_source_diagonals(projected, sources, observed, p, _masked_canonical_label(family))
     end
-    if family isa _MixedRankResponse && ndisp > 0
+    if family isa _MixedRankResponse && any(family.gaussian)
         if observed === nothing
             _validate_mixed_rank_residual(projected, sources, n)
         else
@@ -1707,10 +1717,10 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     end
     dispersion = exp.(best.theta[covariance_end+1:end])
     sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ? dispersion : Float64[]
-    shapes = family isa Gamma ? dispersion : Float64[]
+    shapes = family isa Gamma || (family isa _MixedRankResponse && any(family.gamma)) ? dispersion : Float64[]
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]
-    gaussian_sd = family isa _MixedRankResponse && ndisp > 0 ? only(dispersion) : nothing
+    gaussian_sd = family isa _MixedRankResponse && any(family.gaussian) ? only(dispersion) : nothing
     scales = family isa StudentTFamily ? dispersion[1:p] : Float64[]
     dfs = if estimated_df
         _student_rank_dfs(view(best.theta, length(best.theta)-p+1:length(best.theta)))

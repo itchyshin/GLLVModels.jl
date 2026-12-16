@@ -255,7 +255,7 @@ function _nb2_cv_diagnostic(fit, ntraits)
            join(small, ", ")
 end
 
-function _gamma_rank_diagnostic(fit, ntraits)
+function _gamma_rank_diagnostic(fit, ntraits; trait_rows=1:ntraits)
     shapes = fit.shapes
     length(shapes) == ntraits && all(shape -> isfinite(shape) && shape > 0, shapes) ||
         return "Gamma fit did not return a finite positive shape for every trait"
@@ -264,7 +264,7 @@ function _gamma_rank_diagnostic(fit, ntraits)
     flagged = findall(shape -> shape <= lower || shape >= upper, shapes)
     isempty(flagged) && return nothing
     return "Gamma shape reached a dispersion diagnostic (shape <= $lower or >= $upper) for trait rows " *
-           join(flagged, ", ")
+           join(trait_rows[flagged], ", ")
 end
 
 function _beta_rank_diagnostic(fit, ntraits)
@@ -648,6 +648,13 @@ Gaussian residual SD. The score may be positive. Covariance source
 directions that can absorb the Gaussian residual variance on the
 measured cells make the fit ineligible.
 
+For a Poisson and Gamma mixture, use only `Poisson()` and `Gamma()`
+markers, with at least one of each. Both use a log mean. Each Gamma
+trait needs positive finite measured values and estimates its own shape,
+recorded in `shapes` in Gamma trait order. There is no Gaussian residual
+SD. The blocked-CV held score uses the training shape estimates in both
+the training and joint Laplace likelihoods.
+
 `Ordinal()` uses an ordinal logit link by default or probit with
 `link=ProbitLink()`. `OrdinalLogit()` uses the logit link. The structured
 ordinal model supports information criteria and blocked CV for contiguous
@@ -996,13 +1003,14 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                 end
                 check_refit(fit, candidate) = truncated_nb2 ?
                     _truncnb2_rank_diagnostic(fit, Y, candidate, X) : _structured_dispersed_cv_diagnostic(family, fit, p, Y)
-                function exponential_counts(training)
+                function measured_counts(training)
                     groups_train = length(unique(site_groups[training]))
                     return (; n_train=p*length(training), n_held=p*(n-length(training)),
                             groups_train, groups_held=sites-groups_train)
                 end
+                record_counts = exponential || (mixed && any(family.gamma))
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
-                    groups=site_groups, check_refit, fold_counts=exponential ? exponential_counts : Returns((;)))
+                    groups=site_groups, check_refit, fold_counts=record_counts ? measured_counts : Returns((;)))
             end
             fit_poisson_training(data, candidate, train_design) =
                 _fit_structured_poisson_cv(data, candidate, train_design, family, g_tol, iterations, optimizer)
@@ -1022,6 +1030,8 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
             (fit, _) -> _nb1_rank_diagnostic(fit, p)
         elseif family isa Gamma
             (fit, _) -> _gamma_rank_diagnostic(fit, p)
+        elseif mixed && any(family.gamma)
+            (fit, _) -> _structured_dispersed_cv_diagnostic(family, fit, p)
         elseif family isa Beta
             (fit, _) -> _beta_rank_diagnostic(fit, p)
         elseif family isa BetaBinom
@@ -1483,7 +1493,7 @@ function _masked_dispersed_cv_likelihoods(family, observed, design, projected, s
     elseif family isa Union{Beta,BetaBinom}
         fit.precisions
     elseif family isa _MixedRankResponse
-        fit.gaussian_sd === nothing ? Float64[] : [fit.gaussian_sd]
+        _mixed_rank_fit_dispersion(fit)
     else
         family isa NB1 ? fit.nb1_dispersion : fit.sizes
     end
@@ -1645,8 +1655,8 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothi
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.precisions), lift;
                                           allow_roundoff_psd=true)
     end
-    log_sd = fit.gaussian_sd === nothing ? Float64[] : [log(fit.gaussian_sd)]
-    return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log_sd, lift)
+    log_dispersion = log.(_mixed_rank_fit_dispersion(fit))
+    return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log_dispersion, lift)
 end
 
 _structured_dispersed_cv_label(::NegativeBinomial) = "NB2"
@@ -1660,7 +1670,8 @@ _structured_dispersed_cv_label(::StudentTFamily) = "Student-t"
 function _structured_dispersed_cv_label(family::_MixedRankResponse)
     labels = String[]
     any(family.gaussian) && push!(labels, "Gaussian")
-    any(.!family.gaussian .& .!family.exponential .& .!family.bernoulli) && push!(labels, "Poisson")
+    any(_mixed_rank_counts(family)) && push!(labels, "Poisson")
+    any(family.gamma) && push!(labels, "Gamma")
     any(family.exponential) && push!(labels, "Exponential")
     any(family.bernoulli) && push!(labels, "Bernoulli")
     return "mixed " * join(labels, ", ", " and ")
@@ -1680,7 +1691,9 @@ _structured_dispersed_cv_diagnostic(family::StudentTFamily, fit, p, Y) =
 function _structured_dispersed_cv_diagnostic(family::_MixedRankResponse, fit, p)
     sd = fit.gaussian_sd
     if !any(family.gaussian)
-        return sd === nothing ? nothing : "mixed fit retained a Gaussian residual SD without a Gaussian trait"
+        sd === nothing || return "mixed fit retained a Gaussian residual SD without a Gaussian trait"
+        trait_rows = findall(family.gamma)
+        return isempty(trait_rows) ? nothing : _gamma_rank_diagnostic(fit, length(trait_rows); trait_rows)
     end
     sd !== nothing && isfinite(sd^2) && sd^2 > 0 && return nothing
     return "mixed fit did not retain a finite positive Gaussian residual variance"

@@ -1152,6 +1152,30 @@ fold. If training for a fold contains only zeros or only ones for the
 binary trait, inspect that fold's `message`. A failed required fold
 withholds the blocked-CV winner.
 
+## Compare Poisson counts and Gamma measurements
+
+Use a vector of family markers in the same order as the trait rows.
+This example assumes the first two rows of `Y` contain positive amounts
+and the third row contains counts. The two named covariance sources
+`phy` and `tip` share a measurement-to-group allocation.
+
+```julia
+family = [GLLVModels.Gamma(), GLLVModels.Gamma(), GLLVModels.Poisson()]
+options = (; family, ranks=(phy=0:1, tip=0:1), site_groups=groups)
+bic = select_lv(Y, sources; options..., criterion=:bic)
+cv = select_lv(Y, sources; options..., criterion=:blocked_cv, folds)
+```
+
+Both components use the log link. Gamma adds one estimated shape per
+Gamma trait. When a candidate is eligible, its fit stores those shapes
+in `shapes` in Gamma trait order. Poisson adds no dispersion parameter.
+Use `missing` or a Boolean `mask` for unmeasured cells. Each fit and
+held score uses measured cells only. Keep every measurement of a group
+in the same fold. The held score subtracts the training Laplace log
+likelihood from the joint log likelihood at the training estimates,
+including both Gamma shapes. If a required training fold lacks a
+measured response for a trait, blocked CV returns no winner.
+
 ## Compare ranks for ordinal responses
 
 Compare the contribution of a phylogenetic covariance source and a
