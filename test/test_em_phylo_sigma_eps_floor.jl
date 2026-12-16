@@ -57,3 +57,41 @@ end
         @test flags[1] == (false, true)
     end
 end
+
+# The floor path must be reachable with the DEFAULT `assert_monotone = true`.
+# A clamped M-step is not the Q-function maximiser, so the log-lik may drop; on
+# main that drop raised "EM monotonicity violated" (rank-1 data, single-site
+# data), and exactly rank-K_B data with K_B >= 2 failed earlier still with a raw
+# PosDefException because the PPCA start for σ_eps sat at rounding level.
+@testset "em_fit_phylo σ_eps floor with the default monotonicity check" begin
+    y, Σ = _rank1_em_phylo_repro()
+
+    @testset "rank-1 data, K_B = 1" begin
+        fit = em_fit_phylo(y, 1, Σ; max_iter = 3000)
+        _assert_sigma_eps_floor(fit, y)
+    end
+
+    @testset "single site (n = 1)" begin
+        Random.seed!(5)
+        y1 = randn(5, 1)
+        fit = em_fit_phylo(y1, 1, Σ; max_iter = 200)
+        _assert_sigma_eps_floor(fit, y1)
+    end
+
+    @testset "exactly rank-2 data, K_B = 2" begin
+        Random.seed!(7)
+        y2 = randn(5, 2) * randn(2, 12)
+        fit = em_fit_phylo(y2, 2, Σ; max_iter = 200)
+        _assert_sigma_eps_floor(fit, y2)
+    end
+
+    @testset "interior fits still assert monotonicity" begin
+        # Full-rank data: no clamp, so the trace must stay monotone and the
+        # check is still armed (it did not fire).
+        Random.seed!(9)
+        yi = randn(5, 40)
+        fit = em_fit_phylo(yi, 1, Σ; max_iter = 200)
+        @test !fit.sigma_eps_boundary
+        @test all(diff(fit.loglik_trace) .>= -1e-7)
+    end
+end
