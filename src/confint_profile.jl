@@ -778,9 +778,25 @@ function profile_curve_targets(fit::GllvmFit, targets::Union{Nothing, AbstractVe
                          kwargs...)
     terms, _ = _profile_all_term_names(fit)
     targs = targets === nothing ? collect(1:length(terms)) : targets
-    out = Dict{String, NamedTuple}()
+    # Resolve every target before any curve is run: an integer outside
+    # 1:length(terms) used to index `terms` directly (BoundsError), and only after
+    # the curves of the targets before it had been computed.
+    names = String[]
     for t in targs
-        name = t isa Integer ? terms[Int(t)] : String(t)
+        if t isa Integer
+            1 ≤ t ≤ length(terms) || throw(ArgumentError(
+                "profile_curve_targets: target index $t out of range 1:$(length(terms))"))
+            push!(names, terms[Int(t)])
+        elseif t isa Union{AbstractString, Symbol}
+            push!(names, String(t))
+        else
+            throw(ArgumentError(
+                "profile_curve_targets: a target must be an integer index or a term " *
+                "name (String or Symbol); got $(repr(t)) ($(typeof(t)))"))
+        end
+    end
+    out = Dict{String, NamedTuple}()
+    for (t, name) in zip(targs, names)
         out[name] = tmbprofile_wrapper(fit, t; kwargs...)
     end
     return out
