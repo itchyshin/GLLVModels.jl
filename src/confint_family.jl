@@ -442,7 +442,7 @@ function _family_ci(fit::NBFit, Y::AbstractMatrix;
         return isfinite(v) ? v : 1e12
     end
     simulate = rng -> _glm_simulate_counts(rng, fit.β, fit.Λ, link, n, offset,
-                                           (rg, μ) -> (m = max(μ, 1e-12); NegativeBinomial(fit.r, fit.r / (fit.r + m))))
+                                           (rg, μ) -> _nb2_draw_dist(fit.r, max(μ, 1e-12)))
     refit = function (Yb)
         fb = try fit_nb_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
         θb = vcat(fb.β, pack_lambda(fb.Λ), log(fb.r))
@@ -474,7 +474,7 @@ function _family_ci(fit::NB1Fit, Y::AbstractMatrix;
         return isfinite(v) ? v : 1e12
     end
     simulate = rng -> _glm_simulate_counts(rng, fit.β, fit.Λ, link, n, offset,
-                                           (rg, μ) -> (m = max(μ, 1e-12); NegativeBinomial(m / fit.φ, 1 / (1 + fit.φ))))
+                                           (rg, μ) -> _nb1_draw_dist(fit.φ, max(μ, 1e-12)))
     refit = function (Yb)
         fb = try fit_nb1_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ)), converged = fb.converged,
@@ -1836,7 +1836,9 @@ function _rand_ztpois(rng::AbstractRNG, μ)
     return 1
 end
 function _rand_ztnb(rng::AbstractRNG, r, μ)
-    d = NegativeBinomial(r, r / (r + max(μ, 1e-12)))
+    # `_nb2_draw_dist`: at the Poisson limit the plain NB2 sampler returns 0 on every draw, so
+    # this loop ran its 10,000 rejections and returned 1 for every cell.
+    d = _nb2_draw_dist(r, max(μ, 1e-12))
     for _ in 1:10_000
         y = rand(rng, d); y > 0 && return y
     end
@@ -2556,7 +2558,7 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
             ηc = fit.βc .+ fit.Λc * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
                 π = inv(1 + exp(-fit.βz[t])); μ = exp(ηc[t])
-                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, NegativeBinomial(fit.r, fit.r / (fit.r + μ)))
+                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_draw_dist(fit.r, μ))
             end
         end
         return Yb
@@ -2609,7 +2611,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
             for t in 1:p
                 π = inv(1 + exp(-(fit.βz[t] + Oz[t, s])))
                 μ = exp(ηc[t])
-                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, NegativeBinomial(fit.r, fit.r / (fit.r + μ)))
+                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_draw_dist(fit.r, μ))
             end
         end
         return Yb
