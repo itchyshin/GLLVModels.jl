@@ -655,6 +655,13 @@ recorded in `shapes` in Gamma trait order. There is no Gaussian residual
 SD. The blocked-CV held score uses the training shape estimates in both
 the training and joint Laplace likelihoods.
 
+For Gaussian measurements and Gamma amounts, use only `Normal()` and
+`Gamma()` markers, with at least one of each. Gaussian traits share one
+estimated residual SD, while each Gamma trait estimates its own shape.
+Use replicated Gaussian measurements within groups to identify the
+residual SD separately from the source variances. Blocked CV uses
+training estimates of both the Gaussian SD and Gamma shapes.
+
 With Poisson and NB2 count traits, supply `Poisson()` and
 `NegativeBinomial(r, 0.5)` markers, with at least one of each. Both use
 log means. The marker supplies a starting size `r`. The model

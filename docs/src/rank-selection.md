@@ -351,6 +351,48 @@ Inspect the message for each missing score. Pass the same options
 to `fit_gllvm(Y_link_missing, binomial_sources; ...)` to return the
 selected fit.
 
+## Compare Gaussian measurements and Gamma amounts
+
+Use `Normal()` for responses measured on the real line and `Gamma()`
+for strictly positive amounts. Download the
+[responses](assets/structured-rank-mixed-gaussian-gamma.csv) and
+[group kernel](assets/structured-rank-mixed-poisson-gamma-kernel.csv)
+into your working directory. The Gaussian traits share one residual SD.
+Each Gamma trait estimates its own shape. Repeated Gaussian measurements
+within groups identify the residual SD separately from the group effects.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("structured-rank-mixed-gaussian-gamma.csv", ','; header = true)
+groups, folds = Int.(data[:, 1]), Int.(data[:, 2])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 3:end]))
+K = readdlm("structured-rank-mixed-poisson-gamma-kernel.csv", ',', Float64) + 1e-8I
+sources = [
+    SourceCovariance(K; groups, name = :phy, mode = :indep),
+    SourceCovariance(Matrix{Float64}(I, size(K)...); groups, name = :tip, mode = :indep),
+]
+family = [GLLVModels.Normal(), GLLVModels.Gamma(), GLLVModels.Normal(),
+          GLLVModels.Gamma(), GLLVModels.Gamma()]
+ranks = (phy = 0:1, tip = 0:1)
+ic = select_lv(Y, sources; family, ranks, site_groups = groups, criterion = :bic)
+cv = select_lv(Y, sources; family, ranks, site_groups = groups, criterion = :blocked_cv, folds)
+
+[(a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in ic.attempts]
+[(a.ranks, a.blocked_cv, a.status) for a in cv.attempts]
+[(a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for a in cv.attempts for f in a.folds]
+```
+
+The example compares four rank pairs on 392 measured cells from
+40 groups. Cell BIC uses the 392 cells and site BIC uses 40 groups.
+Each blocked fit uses 294 observed training cells and scores 98 held
+cells. Both parts of a held log score use the training fit's
+`gaussian_sd` and `shapes`. Here AIC, both BICs and blocked CV select
+(1,1). A missing required score leaves the blocked comparison without
+a winner. Intervals from the selected fit are conditional on its chosen
+ranks.
+
 ## Compare ranks for Poisson counts and Gamma amounts
 
 Supply a family vector in trait order to compare ranks for counts and
