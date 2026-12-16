@@ -756,6 +756,11 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     predictor === nothing ||
         throw(ArgumentError("predictor is available for structured Delta rank selection"))
     family isa AbstractVector && (family = _mixed_rank_response(family, p))
+    family isa Union{Normal,Lognormal,_LaplaceRankFamily,_ZIRankFamily,_HurdleRankFamily,Ordinal,OrdinalLogit} ||
+        throw(ArgumentError("Named rank selection cannot score $(nameof(typeof(family))) by $criterion. " *
+            "Structured rank selection supports Gaussian, Lognormal, Poisson, censored, truncated, hurdle or zero-inflated Poisson, " *
+            "binomial, NB2, truncated, hurdle or zero-inflated NB2, NB1, Gamma, Exponential, Beta, " *
+            "hurdle Beta, beta-binomial, Student-t, ordinal, and the documented mixed response models."))
     ordinal = family isa Union{Ordinal,OrdinalLogit}
     binomial = family isa Binomial
     zero_inflated = family isa _ZIRankFamily
@@ -1074,8 +1079,6 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         return _select_structured_ranks(fit_laplace, sources, ranks;
                                        ntraits=p, cells=length(Y), sites, criterion, tie_atol, check_fit)
     end
-    family isa Union{Normal,Lognormal} ||
-        throw(ArgumentError("structured rank selection supports Gaussian, Poisson, censored, truncated or zero-inflated Poisson, binomial, NB2, truncated or zero-inflated NB2, NB1, Gamma, Exponential, Beta, beta-binomial, Student-t or Lognormal responses"))
     N === nothing || throw(ArgumentError("trial counts N require a binomial response"))
     model_data = if lognormal
         all(>(0), Y) || throw(ArgumentError("Lognormal rank fitting requires strictly positive responses"))
