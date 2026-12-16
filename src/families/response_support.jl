@@ -128,11 +128,42 @@ end
 # holding `missing` (e.g. from `readdlm`), are narrowed to the promoted value type, as the
 # objectives cannot work on an abstract element type.
 function _sanitize_unobserved(Y::AbstractMatrix, mask, placeholder)
-    mask === nothing && return _sanitize_missing(Y, placeholder)
-    out = [(mask[t, i] && !ismissing(Y[t, i])) ? Y[t, i] : placeholder
+    # No mask: the matrix used to go back as it came, so a `Matrix{Any}` or
+    # `Matrix{Real}` of ordinary numbers kept its abstract element type, against the
+    # promise above (the Gamma fitters then returned `loglik = -Inf`).
+    out = mask === nothing ? _sanitize_missing(Y, placeholder) :
+          [(mask[t, i] && !ismissing(Y[t, i])) ? Y[t, i] : placeholder
            for t in axes(Y, 1), i in axes(Y, 2)]
     isconcretetype(eltype(out)) && return out
     return convert(Matrix{mapreduce(typeof, promote_type, out; init = typeof(placeholder))}, out)
+end
+
+# A response matrix with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds
+# ordinary numbers is narrowed to its promoted concrete type; a cell that is not a number (a
+# `String`, `nothing`, and, unless `allow_missing`, `missing`) is an `ArgumentError` naming the
+# cell and its type. A matrix whose element type is already concrete is returned as it is.
+function _narrow_loose_response(Y::AbstractMatrix, caller::AbstractString; allow_missing::Bool = false)
+    isconcretetype(allow_missing ? nonmissingtype(eltype(Y)) : eltype(Y)) && return Y
+    for I in CartesianIndices(Y)
+        v = Y[I]
+        (v isa Real || (allow_missing && ismissing(v))) && continue
+        throw(ArgumentError("$caller: Y[$(I[1]), $(I[2])] is a $(typeof(v)), not a number; " *
+            "a response matrix with an abstract element type may hold only real numbers" *
+            (ismissing(v) ? " (pass `mask` to mark unobserved cells; this fitter does not take `missing` in such a matrix)" : "")))
+    end
+    return convert(Matrix{mapreduce(typeof, promote_type, Y; init = Int)}, Y)
+end
+
+# Catch-all methods for the typed fitters: they only receive a `Y` that no typed method
+# accepts, narrow an abstract element type and call the typed method again.
+for f in (:fit_ordinal_gllvm, :fit_ordinal_gllvm_pertrait, :fit_ordinal_gllvm_pertrait_cov,
+          :fit_ordinal_gllvm_pertrait_aghq, :fit_zip_gllvm, :fit_zinb_gllvm,
+          :fit_hurdle_poisson_gllvm, :fit_hurdle_nb_gllvm, :fit_studentt_gllvm,
+          :fit_lognormal_gllvm, :fit_poisson_gllvm_va)
+    # A concrete element type with no typed method (a `Float64` matrix for an integer
+    # fitter) keeps its `MethodError`; only an abstract element type is narrowed.
+    @eval $f(Y::AbstractMatrix; kwargs...) = isconcretetype(eltype(Y)) ? throw(MethodError($f, (Y,))) :
+        $f(_narrow_loose_response(Y, $(string(f))); kwargs...)
 end
 
 # _check_finite_covariates(X, caller; obs = nothing, unit = :cell, name = "X")

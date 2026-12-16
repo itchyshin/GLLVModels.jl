@@ -478,6 +478,8 @@ R 0.7.0 constructor requires `df > 1`. The Gaussian limit does not admit `nu = I
 Initial values: `σ₀ = 1.0`, `ν₀ = 3.0` (`log(ν₀ - 1) = log(2.0)`), matching gllvmTMB.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         nu::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,

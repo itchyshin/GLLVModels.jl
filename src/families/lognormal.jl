@@ -119,6 +119,8 @@ loadings as free parameters. Fit the confirmatory model on the log scale with
 `fit_gaussian_gllvm(Z .- β; K, lambda_constraint = M)`, `Z = log.(Y)` (minus the offset,
 if any) and `β` its trait means, which gives the same `Λ` and `σ`, with Wald intervals
 for `Λ` and `σ` from the free-parameter information.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
         link::Link = LogLink(), offset = nothing, kwargs...)
