@@ -407,20 +407,38 @@ end
 
 Simulate from a fitted covariate model at the design `X` (`(p, n, q)`), with the
 fixed-effect offset: `η = β + Xγ + Λ z`. `n` is taken from `size(X, 2)`.
+
+For a Binomial fit, `N` holds the trial counts: a `p×n` matrix of finite non-negative
+integers (default all ones, a Bernoulli draw); anything else is an `ArgumentError`. Other
+families do not read `N`.
 """
 function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
                   N::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())
     p, K = size(fit.Λ); n = size(X, 2)
     fam = _cov_family(fit.family, fit.dispersion)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = fit.family isa Binomial ? _sim_cov_trials(N, p, n) : nothing
     O = _build_offset(X, fit.γ)
     Y = Matrix{_sim_eltype(fit.family)}(undef, p, n)
     @inbounds for s in 1:n
         η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
         for t in 1:p
             μ = linkinv(fit.link, _clamp_eta(η[t]))
-            Y[t, s] = _cov_sample(fam, μ, Nm[t, s], rng)
+            Y[t, s] = _cov_sample(fam, μ, Nm === nothing ? 1 : Nm[t, s], rng)
         end
     end
     return Y
+end
+
+# Trial counts for a Binomial covariate simulation: `nothing` is Bernoulli; otherwise a p×n
+# matrix of finite non-negative integers (integer-valued floats accepted), returned as Int.
+# Checked up front because the draw loop indexes it under `@inbounds`.
+function _sim_cov_trials(N, p::Integer, n::Integer)
+    N === nothing && return fill(1, p, n)
+    size(N) == (p, n) || throw(ArgumentError(
+        "simulate: N must be a $(p)×$(n) matrix of trial counts (traits by sites, " *
+        "matching X); got size $(size(N))"))
+    all(v -> v isa Real && isfinite(v) && isinteger(v) && 0 <= v <= 2.0^53, N) ||
+        throw(ArgumentError(
+            "simulate: N must hold finite non-negative integer trial counts"))
+    return Matrix{Int}(N)
 end
