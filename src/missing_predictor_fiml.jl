@@ -176,6 +176,10 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
     length(x) == n ||
         throw(ArgumentError("length(x) = $(length(x)) must equal n_sites = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    # The warm start takes the K leading eigenvectors of a p × p matrix, and a p × K
+    # loading matrix has rank at most p: K > p used to end in a raw `BoundsError`.
+    K ≤ p || throw(ArgumentError(
+        "fit_gaussian_mi_fiml: K must be at most the number of traits p (got K = $K, p = $p)."))
     q_z = Z === nothing ? 0 : size(Z, 2)
     if Z !== nothing
         size(Z, 1) == n ||
