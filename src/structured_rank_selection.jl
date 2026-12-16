@@ -364,8 +364,12 @@ entries in `Y`. BIC counts observed cells, or observed groups for
 `:bic_sites`. Masked comparisons return the observed cells as
 `observation_mask`. If the sampled source trait diagonals can span the
 residual identity, supply `sigma_eps_fixed` to separate the variances.
-Masked Gaussian `:blocked_cv` requires one measurement column per unit and
-fixed covariance kernels. Each fold fits the observed training cells and
+Masked Gaussian `:blocked_cv` uses fixed covariance kernels. For repeated
+columns, provide `site_groups` matching the shared source projections and
+put each group in one fold. The covariance patterns must separately identify
+each source's trait variances in the observed training cells. When the
+residual SD is estimated, its variance must also have a separate pattern.
+Each fold fits the observed training cells and
 scores the observed held cells at those estimates. The score is the joint
 Gaussian log likelihood minus the training log likelihood. Positive held
 log densities are valid. Each training fold needs at least two observed

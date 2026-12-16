@@ -346,6 +346,35 @@ training estimates produce the same held scores in both packages.
 The optimizers found different estimates for (1,1), especially in fold
 three. Inspect the fold scores and messages alongside the selected ranks.
 
+## Compare Gaussian ranks with repeated measurements
+
+Download the [Gaussian measurements](assets/structured-rank-repeated-gaussian.csv)
+and reuse the two named kernels and group labels from the NB2 example.
+The repeated rows share their latent group effects. Two measurements
+of the same trait within a group differ because of observation error.
+The model can estimate a common observation SD when the measured
+cells separate both group covariance patterns and the observation variance.
+
+```julia
+gaussian_data, _ = readdlm("structured-rank-repeated-gaussian.csv", ','; header = true)
+@assert gaussian_data[:, 2] == group_labels && Int.(gaussian_data[:, 3]) == folds
+Y_gaussian = permutedims(map(x -> x == "NA" ? missing : Float64(x), gaussian_data[:, 4:end]))
+
+gaussian_ic = select_lv(Y_gaussian, sources; ranks, criterion = :bic, site_groups = groups)
+gaussian_cv = select_lv(Y_gaussian, sources; ranks, criterion = :blocked_cv, folds,
+                        site_groups = groups)
+
+display([(a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in gaussian_ic.attempts])
+display(sort([(a.ranks, a.blocked_cv, a.status) for a in gaussian_cv.attempts]; by = row -> row[2]))
+```
+
+Each fold holds out all rows of ten groups. The conditional Gaussian
+score uses that fold's training estimates, including its observation
+SD. AIC chooses (0,1), and cell BIC, group BIC and blocked CV choose
+(0,0) in both packages on this example. The two lowest blocked-CV
+losses differ by about 0.26. Inspect individual fold scores before
+interpreting a close comparison.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
