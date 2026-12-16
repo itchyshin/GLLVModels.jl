@@ -79,6 +79,24 @@ function _bfgs_continuation(run, res; stage_callback = nothing)
     return (θ, f0, conv, iters)
 end
 
+# Size checks shared by the `*_laplace_grad` entry points. Their per-site loops take
+# `view(mask, :, s)` / `view(N, :, s)` under `@inbounds`, so a `mask` or `N` with fewer
+# columns than `Y` was read out of bounds and returned a finite but wrong gradient, and
+# a `β` longer than `size(Λ, 1)` shifted the packed `[β; pack_lambda(Λ)]` layout.
+function _laplace_grad_check_dims(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector;
+                                  N = nothing, mask = nothing)
+    p = size(Λ, 1)
+    size(Y, 1) == p ||
+        throw(ArgumentError("Y first dim ($(size(Y, 1))) must equal size(Λ, 1) ($p)"))
+    length(β) == p ||
+        throw(ArgumentError("β length ($(length(β))) must equal size(Λ, 1) ($p)"))
+    N === nothing || size(N) == size(Y) ||
+        throw(ArgumentError("N size $(size(N)) must equal size(Y) $(size(Y))"))
+    mask === nothing || size(mask) == size(Y) ||
+        throw(ArgumentError("mask size $(size(mask)) must equal size(Y) $(size(Y))"))
+    return nothing
+end
+
 # R6 (allocation-free per-site kernel, S6 item 3): scratch buffers for
 # `_poisson_site_diffable` at a fixed (element type T, p, K), avoiding the
 # nine-ish fresh p- or (p×K)-sized allocations the naive broadcasted version
@@ -261,6 +279,7 @@ Newton solve per site. A length mismatch falls back to hoisting fresh.
 """
 function poisson_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector;
                               mask = nothing, gcfg = nothing, ẑs = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ))
@@ -368,6 +387,7 @@ Finite-difference-verified; the default gradient of `fit_nb_gllvm`
 """
 function nb_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector, r::Real;
                          mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ), log(float(r)))
@@ -442,6 +462,7 @@ Finite-difference-verified; the default gradient of `fit_gamma_gllvm` (`gradient
 """
 function gamma_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector, α::Real;
                             mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ), log(float(α)))
@@ -537,6 +558,7 @@ Finite-difference-verified; the default gradient of `fit_beta_gllvm` (`gradient 
 """
 function beta_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector, φ::Real;
                            mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ), log(float(φ)))
@@ -606,6 +628,7 @@ Finite-difference-verified; the default gradient of `fit_binomial_gllvm`
 """
 function binomial_laplace_grad(Y::AbstractMatrix, N::AbstractMatrix,
                                Λ::AbstractMatrix, β::AbstractVector; mask = nothing)
+    _laplace_grad_check_dims(Y, Λ, β; N = N, mask = mask)
     p, K = size(Λ)
     rr = rr_theta_len(p, K)
     θ̂ = vcat(float.(β), pack_lambda(Λ))
