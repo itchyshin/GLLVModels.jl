@@ -785,7 +785,8 @@ p-value `2·min(mean(sim ≤ obs), mean(sim ≥ obs))`.
 `N`, `X_lv`, and `offset` are forwarded to `simulate` when supplied
 (Binomial trial counts must be passed as `N`; the default there is
 all-ones / Bernoulli). `mask` is applied to both the observed and
-simulated row before each statistic. A non-finite observed statistic
+simulated row before each statistic; with no `mask`, the `missing` cells of `y`
+are the unobserved cells. A non-finite observed statistic
 returns `p_value = NaN` rather than `0`.
 
 **Gap vs R**: works on any fit type with a `simulate(fit, n)` method
@@ -812,6 +813,10 @@ function predictive_check(fit, y::AbstractMatrix; nsim::Integer = 100,
     if mask !== nothing
         size(mask) == (p, n) || throw(DimensionMismatch("mask must be $(p)×$(n)"))
     end
+    # `missing` cells of `y` are unobserved, as in the fitters. With no `mask` they used to
+    # reach the statistic: `mean` of a row with a `missing` is `missing`, and the
+    # `isfinite(obs)` test below stopped with a raw `TypeError`.
+    mask = _resolve_obs_mask_cells(mask, y)
     draws = Array{Float64}(undef, nsim, p, length(stats))
     for s in 1:nsim
         ysim = _predictive_simulate(fit, n; rng = rng, N = N, X_lv = X_lv, offset = offset)
