@@ -1533,11 +1533,22 @@ function _zi_nested_guard(negll, res, nested_loglik::Real, θ_nested::AbstractVe
 end
 
 """
-    fit_zip_gllvm(Y; K, …) -> ZIPFit
+    fit_zip_gllvm(Y; K, n_init=1, …) -> ZIPFit
 
 Fit a zero-inflated Poisson GLLVM by L-BFGS over `[βz; βc; vec(Λc)]` (Λz=0).
 `Y` p×n integer counts. Finite-difference gradient; warm start from the
 excess-zero fraction + positive-count log-means + SVD loadings.
+
+`n_init` (default `1`) fits from `n_init` starts and returns the best by the same
+rules as [`fit_poisson_gllvm`](@ref) / [`fit_nb_gllvm`](@ref): converged fits rank
+before unconverged ones, then higher `loglik` (#1116: on `mvabund::spider`, 12×28,
+`K = 2`, the default warm start often exhausts the iteration budget while extra
+starts reach higher log-likelihood).
+
+`iterations` defaults to 500. When that default budget is exhausted before
+`g_tol`, one L-BFGS continuation from the best point uses a further
+`2 * iterations` steps. An explicit `iterations` is a hard cap: the continuation
+does not run, so the caller's limit is not raised.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. `:observed` is the exact
@@ -1554,12 +1565,29 @@ also fails there; #1006). `hessian = :fisher` gives a converged Fisher-weight La
 fit, whose `loglik` is on that different surface.
 """
 function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
-        offset = nothing,
+        n_init::Integer = 1, kwargs...)
+    _refuse_mask_route("fit_zip_gllvm", mask)
+    n_init >= 1 || throw(ArgumentError("fit_zip_gllvm: n_init must be at least 1; got $n_init"))
+    # #1116 continuation is default-budget only. The inner signature fills in
+    # `iterations = 500`, so an omitted keyword and an explicit `500` are
+    # indistinguishable there. Decide here, while the keyword is still visible.
+    # An explicit cap is never extended (a second solve at `2 * iterations`
+    # would raise the total to 3×). Same split as Poisson's BFGS continuation,
+    # which runs only for `optimizer === nothing`. The Fisher restart below
+    # forwards `_zip_budget_continue` so a default outer call still continues
+    # on that inner fit.
+    if haskey(kwargs, :iterations) && !haskey(kwargs, :_zip_budget_continue)
+        kwargs = merge((; kwargs...), (_zip_budget_continue = false,))
+    end
+    return _best_of_starts(_fit_zip_gllvm_start, Y, K, n_init, kwargs)
+end
+
+function _fit_zip_gllvm_start(Y::AbstractMatrix{<:Real}; K::Integer,
+        offset = nothing, Λ_init = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        _warn_zero_columns::Bool = true)
-    _refuse_mask_route("fit_zip_gllvm", mask)
+        _warn_zero_columns::Bool = true, _zip_budget_continue::Bool = true)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_zip_gllvm", maskable = false)
@@ -1569,6 +1597,11 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zip_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
+    if Λ_init !== nothing
+        Λc0 = Matrix{Float64}(Λ_init)
+        size(Λc0) == (p, K) || throw(ArgumentError(
+            "fit_zip_gllvm: Λ_init must be p×K ($(p)×$K); got $(size(Λc0))"))
+    end
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
     function negll(θ)
         βz = θ[1:p]; βc = θ[(p + 1):(2p)]
@@ -1585,6 +1618,17 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    gmet(res) = (g = Optim.g_residual(res); isfinite(g) && g <= g_tol)
+    # #1116: the warm start on hard tables (e.g. spider, K = 2) often stops on the
+    # default iteration cap before g_tol. Continue once from that point only when
+    # the caller left `iterations` at its default (`_zip_budget_continue`). An
+    # explicit cap is a hard limit: this second solve asks for `2 * iterations`
+    # more steps, which would make the total budget 3× the caller's cap.
+    if _zip_budget_continue && !gmet(res) && Optim.iterations(res) >= iterations
+        res = Optim.optimize(negll, Optim.minimizer(res), ls,
+                             Optim.Options(g_tol = g_tol, iterations = 2 * iterations);
+                             autodiff = :finite)
+    end
     # #739: the observed surface has a Laplace breakdown wall (the eigenvalue floor), and
     # L-BFGS from the warm start can stall against it far from the maximum. The Fisher
     # optimum sits close to the observed one, so restart from it and keep the better end.
@@ -1594,7 +1638,8 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                                                       offset, newton_maxiter, newton_tol) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR)
         ff = fit_zip_gllvm(Y; K = K, offset = offset, hessian = :fisher, g_tol = g_tol,
                            iterations = iterations, newton_maxiter = newton_maxiter,
-                           newton_tol = newton_tol, _warn_zero_columns = false)
+                           newton_tol = newton_tol, _warn_zero_columns = false,
+                           _zip_budget_continue = _zip_budget_continue)
         θf = vcat(ff.βz, ff.βc, pack_lambda(ff.Λc))
         res2 = Optim.optimize(negll, θf, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                               autodiff = :finite)
@@ -1610,6 +1655,7 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     ll, conv, iters = _fit_verdict(res)
+    conv = conv && gmet(res)   # #1116: veto false x_tol / f_tol stops at huge gradient
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_zip_gllvm")
     # #739: an optimum at the Laplace breakdown guard is not a usable log-likelihood, and
     # Optim reports it converged (a line search into the 1e12 sentinel is a zero step).
