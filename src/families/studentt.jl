@@ -488,6 +488,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_studentt_gllvm", mask)
+    link isa IdentityLink || throw(ArgumentError(
+        "fit_studentt_gllvm: link must be IdentityLink() (the Student-t location is unconstrained and the start values are on the identity scale); got link = $(link)"))
     p, n = size(Y)
     if nu !== nothing
         if nu isa Real
@@ -606,6 +608,63 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # (diagnostics.jl), which reads `fit.converged` and nothing family-specific: no
     # diagnostics.jl edit needed, and no existing gate is weakened, only tightened.
     conv = conv && !boundary
+    # Scale-collapse honesty. When a scale has no residual left to describe (one site
+    # with a free intercept per trait, or responses that are constant within a trait
+    # that has its own σ), the likelihood has no maximum: it rises without bound as
+    # σ → 0. The line search then ends on a zero-length step, which Optim reports as
+    # converged (`x_converged`), at whatever σ it stopped on (1e-53 to 1e-162 measured)
+    # and with a log-likelihood in the thousands that is not a maximum of anything.
+    # The score in log σ tells the two cases apart: it is zero at a real optimum and
+    # close to one per cell on that ray (`_studentt_scale_collapsed`).
+    if conv && _studentt_scale_collapsed(negll, θ̂, (p + rr + 1):(p + rr + ndisp),
+                                          disp_group === :shared ? p * n : n)
+        @warn "fit_studentt_gllvm: the scale σ ran towards zero ($(disp_group === :shared ? "σ = $(σ̂)" : "smallest σ = $(minimum(σ̂))")) and the log-likelihood was still rising when the optimiser stopped. The responses leave no residual for σ to describe (one site, or a trait whose responses are constant), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
+        conv = false
+    end
+    # Fisher-surrogate honesty. `hessian = :fisher` is a surrogate objective that can be
+    # non-finite right next to the returned estimate: the objective then has no usable
+    # neighbourhood in log σ, the stop is not a stationary point, and `loglik` is not
+    # comparable with the `:observed` one (seed 714, per-trait σ: σ₁ = 0.015 against 0.512).
+    # Evaluate the objective one small step either side in each log σ; if a neighbour
+    # cannot be evaluated, say so once and report the fit as not converged. The numbers
+    # are returned as they are.
+    if conv && hessian === :fisher &&
+            _studentt_sigma_neighbours_failed(negll, θ̂, (p + rr + 1):(p + rr + ndisp))
+        @warn "fit_studentt_gllvm: with hessian = :fisher the objective cannot be evaluated next to the estimate in log σ, so the stop is not a verified optimum and the loglik is not comparable with hessian = :observed. The fit is reported as not converged; use hessian = :observed." maxlog=1
+        conv = false
+    end
     return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
                        disp_group, estimated, boundary)
+end
+
+# True when the objective is not finite one small step either side of the estimate in
+# any log σ (steps of 1e-4 and 1e-2, every other parameter held at the estimate).
+function _studentt_sigma_neighbours_failed(negll, θ̂::AbstractVector, iσ)
+    for i in iσ, h in (1e-4, 1e-2), sgn in (1, -1)
+        θn = copy(θ̂); θn[i] += sgn * h
+        _nll_failed(negll(θn)) && return true
+    end
+    return false
+end
+
+# Is the fit sitting on the σ → 0 ray rather than at a stationary point? Central
+# difference of the fitter's own objective in each log σ, with every other parameter
+# held at the estimate. For a cell with standardised residual z the conditional
+# density gives ∂(−log f)/∂ log σ = 1 − (ν + 1) z² / (ν + z²): exactly one when the
+# residual is zero, so a scale that is collapsing onto reproduced responses scores
+# about `ncell` (its number of cells), while the scores of a real optimum sum to zero.
+# Half a unit per cell separates the two with a wide margin on both sides. A σ whose
+# neighbours the objective cannot evaluate is left alone: there is no score to read,
+# and that situation is not specific to a collapsing scale (it also occurs at ordinary
+# σ under `hessian = :fisher`, where the surrogate can be non-finite next to the
+# returned estimate).
+function _studentt_scale_collapsed(negll, θ̂::AbstractVector, iσ, ncell::Integer; h::Real = 1e-4)
+    for i in iσ
+        θp = copy(θ̂); θp[i] += h
+        θm = copy(θ̂); θm[i] -= h
+        fp = negll(θp); fm = negll(θm)
+        (_nll_failed(fp) || _nll_failed(fm)) && continue
+        (fp - fm) / (2h) > 0.5 * ncell && return true
+    end
+    return false
 end
