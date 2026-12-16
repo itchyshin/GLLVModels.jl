@@ -31,7 +31,7 @@
 # * Identifying the leaf marginal variances anywhere else.
 #
 # Where Takahashi does NOT help:
-# * Dense leaf-leaf blocks (`leaf_block_inv`, `_Cinv_leaf_block`, etc.). Those
+# * Dense leaf-leaf blocks (`leaf_block_inv`, `_Sigma_phy_leaf`, etc.). Those
 #   cover entries outside the `L + Lᵀ` pattern and stay on the batched solve.
 #
 # THE MATH (column-oriented recursion)
