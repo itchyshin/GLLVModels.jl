@@ -311,16 +311,16 @@ selected fit.
 
 Supply a family vector in trait order to compare ranks for counts and
 positive amounts in the same model. The Gamma traits have separate
-fitted shapes. Both families use log means.
+fitted shapes. Both families use log means. Save the
+[response table](assets/structured-rank-mixed-poisson-gamma.csv)
+and the [group kernel](assets/structured-rank-mixed-poisson-gamma-kernel.csv)
+in your working directory before running the example.
 
 ```julia
 using GLLVModels, DelimitedFiles, LinearAlgebra
 
-pg_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
-pg_data, _ = readdlm(joinpath(pg_assets, "structured-rank-mixed-poisson-gamma.csv"),
-                     ','; header=true)
-pg_kernel = readdlm(joinpath(pg_assets, "structured-rank-mixed-poisson-gamma-kernel.csv"),
-                    ',', Float64)
+pg_data, _ = readdlm("structured-rank-mixed-poisson-gamma.csv", ','; header=true)
+pg_kernel = readdlm("structured-rank-mixed-poisson-gamma-kernel.csv", ',', Float64)
 pg_groups = Int.(pg_data[:, 1])
 pg_folds = Int.(pg_data[:, 2])
 pg_y = permutedims(Matrix{Union{Missing,Float64}}(
@@ -335,16 +335,32 @@ pg_families = [GLLVModels.Gamma(), GLLVModels.Gamma(),
 pg_options = (; family=pg_families, ranks=(phy=0:1, tip=1:2), site_groups=pg_groups)
 pg_bic = select_lv(pg_y, pg_sources; pg_options..., criterion=:bic)
 pg_cv = select_lv(pg_y, pg_sources; pg_options..., criterion=:blocked_cv, folds=pg_folds)
-[(a.ranks, a.bic, a.status) for a in pg_bic.attempts]
-[(a.ranks, f.fold, f.message) for a in pg_cv.attempts for f in a.folds if ismissing(f.log_score)]
+[(; a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in pg_bic.attempts]
+[(; a.ranks, a.blocked_cv, a.status) for a in pg_cv.attempts]
+[(; a.ranks, f.fold, f.log_score, f.message) for a in pg_cv.attempts for f in a.folds]
+pg_bic.best === nothing ? nothing : pg_bic.best.ranks
 pg_cv.best === nothing ? nothing : pg_cv.best.ranks
 ```
 
 The fixture has 392 measured outcomes across 40 groups. There are
 two Gamma traits and three Poisson traits. Each fold estimates the
 model on 30 groups (294 measured outcomes) and scores the other ten
-groups (98 outcomes). On this fixture, cell BIC and blocked CV select
-(1,1). A required fold without a score leaves the CV winner undecided.
+groups (98 outcomes). Cell BIC uses the 392 measured outcomes and
+group BIC uses the 40 groups. Blocked CV loss is the negative sum
+of the held log scores. Use smaller values for each comparison.
+Set `criterion=:bic_sites` to select by group BIC.
+
+| Phylogenetic rank | Nonphylogenetic rank | AIC | Cell BIC | Group BIC | Blocked CV loss |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 1686.60 | 1773.97 | 1723.76 | 844.57 |
+| 0 | 2 | 1657.11 | 1760.37 | 1701.02 | 820.38 |
+| 1 | 1 | 1651.29 | 1758.51 | 1696.89 | 814.00 |
+| 1 | 2 | 1658.37 | 1781.48 | 1710.73 | 817.33 |
+
+All four criteria choose (1,1) on this fixture. For a missing held
+score, read the message in the fold table. One missing required
+score withholds the CV winner. Intervals from the selected fit
+are conditional on its chosen ranks.
 
 ## Compare ranks for hurdle Poisson counts
 
