@@ -22553,3 +22553,5 @@ python3 tools/check_reader_surface.py --rendered docs/build/1
 `GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
 `GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
 JET, Allocs, and Aqua were not re-run.
+
+2026-12-14: variance_lrt widens narrow float log-likelihoods (W7G-18). `test/test_boundary_inference.jl` on Julia 1.12.6 with `--check-bounds=yes`: 69 passed, 0 failed. Same test file on `main` 11ff898cf fails (63 passed, 6 failed). Full suite, Totoro, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`, `GLLVM_TEST_SHARD=k/8` for k = 1..8, `julia --project=. -e 'using Pkg; Pkg.test()'` (bounds checks on, Aqua and JET included): Julia 1.12.6 45340 passed, 0 failed, 0 errored, 115 broken; Julia 1.13.4 45342 passed, 1 failed, 0 errored, 115 broken (the one failure is `test/test_phylo_latent_twin.jl:90`, the known 1.13 baseline). After-task `2026-12-14-w7g-18-variance-lrt-float32-overflow.md`.
