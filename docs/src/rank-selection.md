@@ -144,6 +144,11 @@ Both kernels contribute covariance between training and held groups.
 All 16 fold scores are available and the example selects (1,1).
 A failed required fold leaves the grid undecided.
 
+To include diagonal-only trait covariances for either source, use
+`ranks=(left=0:1, right=0:1)`. This four-candidate grid selects (0,0) on the same
+measured fixture. Each source retains one trait variance per trait
+and has no shared latent loadings at rank zero.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
