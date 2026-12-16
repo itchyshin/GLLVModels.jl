@@ -322,6 +322,11 @@ end
 function _compoisson_rank_can_refine_stop(code, flags, iterations;
         g_tol, initial_loss, terminal_loss, reported_loss, reported_norm, packed_norm)
     flags isa NamedTuple && iterations > 0 || return false
+    prohibited = (:time_limit, :f_limit_reached, :g_limit_reached, :h_limit_reached,
+                  :callback, :f_increased, :ls_failed)
+    supported = (:x_converged, :f_converged, :g_converged, :iterations, prohibited...)
+    length(flags) == length(supported) && all(flag -> get(flags, flag, nothing) isa Bool, supported) ||
+        return false
     expected = if code == "NoXChange"
         :x_converged
     elseif code == "NoObjectiveChange"
@@ -331,10 +336,7 @@ function _compoisson_rank_can_refine_stop(code, flags, iterations;
     else
         return false
     end
-    get(flags, expected, nothing) === true || return false
-    prohibited = (:time_limit, :f_limit_reached, :g_limit_reached, :h_limit_reached,
-                  :callback, :f_increased, :ls_failed)
-    all(flag -> get(flags, flag, nothing) === false, prohibited) || return false
+    flags[expected] && !any(flag -> flags[flag], prohibited) || return false
 
     # The near-stationarity bound also applies when a caller loosens g_tol.
     cap = 2 * min(g_tol, _CMP_RANK_DEFAULT_G_TOL)

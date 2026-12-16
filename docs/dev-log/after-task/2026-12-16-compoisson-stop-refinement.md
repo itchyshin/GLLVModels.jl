@@ -32,6 +32,8 @@ env JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_LOAD_PATH
 
 The focused suite passed 84 checks. The exact package training replay qualified all three folds in 201.42 seconds. The comparison found the same raw codes, iterations, packed norms and raw training objectives as G75 and exact agreement with G75's hypothetical polished training values. No held scores were computed.
 
+A source-separate tightening requires exactly the 11 known Boolean stop fields on alternate admission. The extended focused suite passed 90 checks and 26 frozen Optim tuple controls passed. Reordering all known keys is accepted. Additional, missing or non-Boolean fields are refused. The frozen three tuples admitted by the initial package replay still pass that pure guard, with no second optimizer run. The first revision failed 15 of the frozen schema perturbation checks, demonstrating their discrimination.
+
 ## 6. Tests of the Tests
 
 The previous source failed the 28 new guard controls because the eligibility helper was absent. The passed controls exercise all observed stop kinds, matching flags, time/call/line-search and other vetoes, zero iterations, partial or missing flags, loss replay, nonfinite residuals and the exact packed cap under tighter and looser requested tolerances. The existing zero-iteration shortcut still withholds the winner.
@@ -50,7 +52,7 @@ The original raw gradient criterion failed on each targeted fold, as designed fo
 
 ## 10. Known Residuals
 
-This is a private training qualification. Exact flag-schema matching, complete-grid scoring and information-criterion behavior are separate check records.
+This is a private training qualification. Complete-grid scoring and information-criterion behavior are separate checkpoints.
 
 ## 11. Team Learning
 
