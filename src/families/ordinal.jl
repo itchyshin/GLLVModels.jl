@@ -88,6 +88,46 @@ function _ordinal_float_to_int(Y::AbstractMatrix{<:AbstractFloat}, mask; caller:
                for t in axes(Y, 1), i in axes(Y, 2)]
 end
 
+# Twin of gllvmTMB's fit-time warning (gllvmTMB #1397, R/fit-multi.R). A category between 1 and
+# the largest observed code that has no observed cell leaves the cutpoint(s) around it
+# unidentified: the optimiser sends them to a boundary (and, for a trait with one observed
+# level, the intercept with them) while the gradient test still passes, so the fit came back
+# with `converged = true` and no message. Warn, naming the empty codes. Cells the mask marks
+# unobserved do not count. An unobserved TOP category cannot be seen from integer codes (the
+# category count is the largest observed code, #1648). `C` is one count per trait, or one
+# shared count, in which case the response is read as a whole. Each distinct message is
+# shown once per session, so bootstrap refits of the same data do not repeat it.
+function _warn_ordinal_empty_categories(Y::AbstractMatrix, obs, C::AbstractVector{<:Integer},
+                                        caller::AbstractString)
+    for t in eachindex(C)
+        seen = falses(C[t])
+        for i in axes(Y, 2)
+            obs[t, i] && (seen[Int(Y[t, i])] = true)
+        end
+        all(seen) || _ordinal_empty_warning(caller, "trait $t has", findall(!, seen), C[t])
+    end
+    return nothing
+end
+
+function _warn_ordinal_empty_categories(Y::AbstractMatrix, obs, C::Integer, caller::AbstractString)
+    seen = falses(C)
+    for i in eachindex(Y)
+        obs[i] && (seen[Int(Y[i])] = true)
+    end
+    all(seen) || _ordinal_empty_warning(caller, "the response has", findall(!, seen), C)
+    return nothing
+end
+
+function _ordinal_empty_warning(caller::AbstractString, who::AbstractString, empty, C::Integer)
+    cats = length(empty) == 1 ? "category $(empty[1])" : "categories $(join(empty, ", "))"
+    msg = "$caller: $who no observations in $cats of 1..$C. The cutpoint(s) around an empty " *
+          "category are not identified; the fit can end at a boundary cutpoint and still report " *
+          "converged = true. Merge the empty category into a neighbour and recode to " *
+          "consecutive integers."
+    @warn msg maxlog = 1 _id = Symbol(:ordinal_empty_categories_, hash(msg))
+    return nothing
+end
+
 function _check_ordinal_trait_observed(obs::AbstractMatrix{Bool}, caller::AbstractString)
     p = size(obs, 1)
     @inbounds for t in 1:p
@@ -597,6 +637,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         obs[i] && (C = max(C, Int(Y[i])))
     end
     C ≥ 2 || throw(ArgumentError("ordinal response needs ≥ 2 observed categories; got $C"))
+    _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm")
     rr = rr_theta_len(p, K)
     q_lv = 0
     X_lv_fit = nothing
@@ -741,6 +782,7 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     end
     all(>=(2), C) || throw(ArgumentError(
         "ordinal response needs >= 2 observed categories for every trait; got $C"))
+    _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm_pertrait")
     rr = rr_theta_len(p, K)
     Ys = mask === nothing ? Y : [obs[t, i] ? Int(Y[t, i]) : 1 for t in 1:p, i in 1:n]
 
