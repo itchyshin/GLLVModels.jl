@@ -474,4 +474,43 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # Omega: the diagonal W tier is already inside the unit total.
         @test diag(extract_Omega(fit)) ≈ diag(Σ) atol = 1e-10
     end
+
+    @testset "extract_communality(level = :unit_obs) needs a W-tier loading block" begin
+        # With K_W = 0 and has_diag = true the fit stores a positive sigma2_W
+        # but has no reduced-rank term at the within-unit tier. The W shared
+        # variance is 0 and the W total is sigma2_W, so the ratio used to come
+        # out as 0 for every trait, although `_r_tier_present` treats that
+        # tier as folded into the unit tier. gllvmTMB returns NULL for a tier
+        # without a reduced-rank term.
+        Random.seed!(99)
+        p, n = 4, 250
+        Λ0 = [0.9, 0.7, 0.4, 0.6]
+        Y = Λ0 * randn(1, n) .+ sqrt.([0.1, 0.4, 1.5, 0.7]) .* randn(p, n)
+        Y .-= sum(Y; dims = 2) ./ n
+        fit = fit_gaussian_gllvm(Y; K = 1, has_diag = true)
+        @test fit.model.K_W == 0 && fit.model.has_diag
+        @test all(fit.pars.σ²_W .> 0)
+        @test !GLLVModels._r_tier_present(fit, :unit_obs)
+        cW = extract_communality(fit; level = :unit_obs)
+        @test cW isa Vector{Float64}
+        @test length(cW) == p
+        @test all(isnan, cW)
+        @test all(isnan, extract_communality(fit; level = :W))  # legacy alias
+        # The other levels of the same fit are unchanged.
+        @test extract_communality(fit; level = :unit) ≈ communality(fit) atol = 1e-10
+        @test extract_communality(fit; level = :total) ≈ communality(fit) atol = 1e-10
+
+        # Same answer as a fit with neither a W loading block nor a diagonal
+        # (already NaN before this change: 0 / 0).
+        fit0 = fit_gaussian_gllvm(Y; K = 1)
+        @test all(isnan, extract_communality(fit0; level = :unit_obs))
+
+        # A genuine W loading block still reports the tier-scoped ratio.
+        Random.seed!(7)
+        fitW = fit_gaussian_gllvm(Y; K = 1, K_W = 1, has_diag = true)
+        cWW = extract_communality(fitW; level = :unit_obs)
+        sW = diag(fitW.pars.Λ_W * fitW.pars.Λ_W')
+        @test cWW ≈ sW ./ (sW .+ fitW.pars.σ²_W) atol = 1e-10
+        @test all(isfinite, cWW)
+    end
 end
