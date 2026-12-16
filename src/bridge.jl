@@ -1020,23 +1020,44 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             size(Xlv, 2) > 0 || throw(ArgumentError(
                 "bridge_fit: X_lv must have at least one predictor column"))
 
-            # Preserve the no-X Gaussian bridge convention: trait means live in
-            # alpha, while the latent-score predictor fit sees centred responses.
-            alpha = vec(Statistics.mean(Yf; dims = 2))
-            Yc = Yf .- alpha
-            fit = fit_gaussian_gllvm(Yc; K = K, X_lv = Xlv)
+            # The trait intercepts a are free parameters of the model
+            #   y_s = a + Λ(Bᵀx_s + e_s) + ε_s,
+            # and the fitter has none, so they are profiled out here. For complete
+            # data the ML intercept is a = ȳ − ΛBᵀx̄: centring Y on its trait means
+            # is exact only together with centring X_lv on its column means.
+            # Centring Y alone forces the mean ΛBᵀx_s through the origin of a
+            # predictor whose mean is not 0, which is not the ML fit (and not what
+            # gllvmTMB fits: it estimates the intercepts jointly). With X_lv
+            # columns of mean 0 this is the previous computation. A constant
+            # column is left as supplied: centring it would zero it out.
+            xbar = vec(Statistics.mean(Xlv; dims = 1))
+            for j in eachindex(xbar)
+                all(==(Xlv[1, j]), @view Xlv[:, j]) && (xbar[j] = 0.0)
+            end
+            Xc = Xlv .- xbar'
+            ybar = vec(Statistics.mean(Yf; dims = 2))
+            Yc = Yf .- ybar
+            fit = fit_gaussian_gllvm(Yc; K = K, X_lv = Xc)
+            # (Yc, Xc) is the frame the fit and its curvature live in (intercept
+            # and B are information-orthogonal there). The payload is reported in
+            # the caller's frame: alpha is the intercept at X_lv = 0 and
+            # scores_mean = X_lv*alpha_lv, so alpha + Lambda*scores_mean' is the
+            # fitted mean. Yres pairs with the caller's X_lv:
+            # Yres − ΛBᵀx_s = Yc − ΛBᵀ(x_s − x̄).
+            alpha = ybar .- Matrix{Float64}(extract_lv_effects(fit)) * xbar
+            Yres = Yf .- alpha
             ci_extra = ci_method == "wald" ?
-                _bridge_lv_ci_fields(confint_lv_effects(fit, Yc, Xlv; level = ci_level),
+                _bridge_lv_ci_fields(confint_lv_effects(fit, Yc, Xc; level = ci_level),
                                      size(Xlv, 2)) : NamedTuple()
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
             comm  = Vector{Float64}(communality(fit))
             scores_total = Matrix{Float64}(
-                getLV(fit, Yc; X_lv = Xlv, component = :total, rotate = true))
+                getLV(fit, Yres; X_lv = Xlv, component = :total, rotate = true))
             scores_mean = Matrix{Float64}(
-                getLV(fit, Yc; X_lv = Xlv, component = :mean, rotate = true))
+                getLV(fit, Yres; X_lv = Xlv, component = :mean, rotate = true))
             scores_innovation = Matrix{Float64}(
-                getLV(fit, Yc; X_lv = Xlv, component = :innovation, rotate = true))
+                getLV(fit, Yres; X_lv = Xlv, component = :innovation, rotate = true))
             df = p + _nparams(fit)
             base = _bridge_assemble(fit, "gaussian", "gaussian_xlv_rr", traits, units;
                 alpha = alpha, dispersion = fill(NaN, p), sigma_eps = fit.pars.σ_eps,
@@ -1044,7 +1065,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                 scores = scores_total, df = df, loglik = fit.logLik,
                 converged = fit.converged, iterations = fit.n_iter,
                 note = "predictor-informed latent-score fit (Gaussian C1): alpha " *
-                       "are pre-fit trait means, scores are total latent scores, " *
+                       "are the trait intercepts at X_lv = 0 (the trait means when " *
+                       "the X_lv columns have mean zero), scores are total latent scores, " *
                        "scores_mean = X_lv*alpha_lv, scores_innovation are the " *
                        "posterior zero-mean score deviations, and lv_effects = " *
                        "Lambda*alpha_lv' is the rotation-stable trait-effect matrix. " *
