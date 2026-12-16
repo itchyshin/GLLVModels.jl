@@ -289,6 +289,34 @@ The training and joint likelihoods use the same training estimates,
 including each trait's fitted size. Any intervals from the final fit
 are conditional on the selected ranks.
 
+### Use the same repeated-group design for Poisson counts
+
+Download the [Poisson counts](assets/structured-rank-repeated-poisson.csv).
+They use the same group order, kernels and row layout as the NB2 example.
+Reuse the two sources, candidate ranks and fold assignments.
+
+```julia
+poisson_data, _ = readdlm("structured-rank-repeated-poisson.csv", ','; header = true)
+@assert poisson_data[:, 1] == group_labels
+Y_poisson = permutedims(map(x -> x == "NA" ? missing : Int(x), poisson_data[:, 3:end]))
+poisson_folds = Int.(poisson_data[:, 2])
+poisson_family = GLLVModels.Poisson()
+
+poisson_ic = select_lv(Y_poisson, sources; ranks, criterion = :bic,
+                       family = poisson_family, site_groups = groups)
+poisson_cv = select_lv(Y_poisson, sources; ranks, criterion = :blocked_cv,
+                       family = poisson_family, folds = poisson_folds, site_groups = groups)
+
+display([(a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in poisson_ic.attempts])
+display([(a.ranks, a.blocked_cv, a.status) for a in poisson_cv.attempts])
+```
+
+This Poisson example also has 396 measured counts from 40 groups.
+On these counts AIC, cell BIC, group BIC and blocked CV all favor
+ranks (0,1). The selected ranks depend on both the responses and the
+criterion. Check held cell counts, finite scores and any fold messages
+before interpreting the selected fit.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each
