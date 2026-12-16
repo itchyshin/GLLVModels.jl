@@ -580,8 +580,8 @@ retains candidates and folds that fail the count diagnostics and
 requires finite sizes strictly between `1e-6` and `1e4` for eligible
 fits. This interface supplies rank comparison and point estimates.
 
-Use `family=BetaHurdle()` for measured zeros and proportions strictly
-between zero and one. The positive component uses a logit mean, a
+Use `family=BetaHurdle()` for measured zeros and proportions between
+`1e-12` and `1 - 1e-12`, inclusive. The positive component uses a logit mean, a
 precision per trait, and signed observed curvature. The named fit
 retains `positive_fit`, `occurrence_logits`, and `occurrence_loglik`.
 The same measured-cell penalties and training-only fold scoring apply.

@@ -370,6 +370,55 @@ A size near the Poisson limit can make a candidate ineligible. Inspect
 the candidate and fold messages before using the selected fit. Inference
 from the selected fit is conditional on its ranks.
 
+## Compare ranks for hurdle Beta responses
+
+Use `BetaHurdle()` to fit a trait-specific logit intercept for occurrence
+and a Beta model for the positive proportions. Each trait has its own
+Beta precision. The two covariance ranks act on the logit mean of the
+positive part. Use zeros and proportions between `1e-12` and `1 - 1e-12`,
+inclusive. The code reads unmeasured cells as `missing`.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+beta_assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+beta_data, _ = readdlm(joinpath(beta_assets, "structured-rank-hurdle-beta.csv"),
+                      ','; header=true)
+beta_kernel, _ = readdlm(joinpath(beta_assets, "structured-rank-hurdle-beta-kernel.csv"),
+                        ',', Float64; header=true)
+beta_groups = Int.(beta_data[:, 1])
+beta_folds = Int.(beta_data[:, 2])
+beta_y = permutedims(Matrix{Union{Missing,Float64}}(
+    map(x -> x == "NA" ? missing : Float64(x), beta_data[:, 3:end])))
+beta_sources = [
+    SourceCovariance(beta_kernel + 9.99999988371414e-09I;
+                     groups=beta_groups, name=:phy, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(beta_kernel)...);
+                     groups=beta_groups, name=:tip, rank=1, unique=true),
+]
+beta_options = (; family=BetaHurdle(), ranks=(phy=0:1, tip=1:2), site_groups=beta_groups)
+beta_bic = select_lv(beta_y, beta_sources; beta_options..., criterion=:bic)
+beta_cv = select_lv(beta_y, beta_sources; beta_options..., criterion=:blocked_cv,
+                    folds=beta_folds)
+[(attempt.ranks, attempt.bic, attempt.status) for attempt in beta_bic.attempts]
+[(attempt.ranks, fold.fold, fold.message) for attempt in beta_cv.attempts
+    for fold in attempt.folds if ismissing(fold.log_score)]
+beta_cv.best === nothing ? nothing : beta_cv.best.ranks
+```
+
+The [response table](assets/structured-rank-hurdle-beta.csv) pairs 392
+measured interior proportions with 392 measured zeros. Cell BIC counts
+all 784 measured outcomes. Keep each group in a single fold. Each fit
+trains on 30 groups (588 measured outcomes) and scores 10 held groups
+(196 outcomes). Each training trait needs measured zeros and positive
+proportions. A held block with zeros alone contributes occurrence mass.
+The Beta contribution is a density, so a held log score can be positive.
+
+Cell BIC and blocked CV both select (0,2) on this fixture. A missing
+required fold score leaves the CV winner undecided. The selected fit
+stores the Beta model in `positive_fit`, with trait precisions in
+`positive_fit.precisions`. Inference is conditional on the selected ranks.
+
 ## Compare ranks for zero-inflated counts
 
 Use `zi_poisson()` when the model has structural zeros in addition
@@ -1186,40 +1235,6 @@ Any intervals computed from this model are conditional on the selected ranks.
 ```julia
 fit = fit_gllvm(Y, sources; options...)
 ```
-
-## Compare ranks for hurdle Beta responses
-
-Use `BetaHurdle()` when a measured proportion can be exactly zero
-or strictly between zero and one. The model estimates an occurrence
-intercept for each trait. The covariance sources act on the logit mean
-of the positive proportion, with a separate Beta precision for each
-trait.
-
-Put traits in the rows of `Y` and measurements in the columns. Keep
-measured zeros in `Y` and use `missing` or a Boolean `mask` for
-unmeasured cells. With sources named `:phy` and `:tip`, compare
-cell BIC and held-group scores as follows.
-
-```julia
-beta_hurdle_options = (; family=BetaHurdle(), ranks=(phy=0:1, tip=1:2),
-                       site_groups, mask)
-cell_bic = select_lv(Y, sources; beta_hurdle_options..., criterion=:bic)
-held_groups = select_lv(Y, sources; beta_hurdle_options..., criterion=:blocked_cv, folds)
-[(; a.ranks, f.fold, f.n_train, f.n_held, f.positive_train, f.positive_held,
-    f.log_score, f.message) for a in held_groups.attempts for f in a.folds]
-```
-
-Cell BIC counts measured zeros and interior proportions. Keep each
-group's measurements in one fold. Every training trait needs measured
-zeros and interior proportions. A held block of zeros contributes
-occurrence mass. Log scores for blocks containing interior proportions
-can be positive, since the Beta component uses a density. A failed
-required fold withholds the winner.
-
-Pass the same options to `fit_gllvm(Y, sources; ...)` for the
-selected point fit. Read the positive-component precisions from
-`fit.positive_fit.precisions` and the logits for a positive outcome
-from `fit.occurrence_logits`.
 
 ## Model and score limits
 
