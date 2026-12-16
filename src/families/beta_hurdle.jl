@@ -77,7 +77,7 @@ function _tp_pieces(f::BetaHurdle, y, ηz, ηc)
         logf  = log(π) + _beta_logpdf(μ * φ, (one(μ) - μ) * φ, yc)
         return (one(π) - π, sc, Wz, Wc, logf)
     else
-        return (-π, zero(ηc), Wz, zero(ηc), log1p(-π))
+        return (-π, zero(ηc), Wz, zero(ηc), _tp_log1m_logistic(ηz, π))
     end
 end
 
