@@ -1,4 +1,4 @@
-using GLLVModels, LinearAlgebra, Test
+using GLLVModels, LinearAlgebra, Logging, Test
 
 @testset "Internal two-source COM-Poisson rank likelihood" begin
     G = GLLVModels
@@ -99,4 +99,68 @@ if haskey(ENV, "GLLVM_COMPOISSON_CLADE_FIXTURE")
         @show point.n_train point.n_held point.fit.ν point.fit.active_variances point.training_loglik point.held_score
         @show point.fit.gradient_norm point.fit.free_information_min only(point.fit.optimizer_diagnostics)
     end
+end
+
+@testset "Named COM-Poisson blocked selector guards and shortcut" begin
+    G = GLLVModels
+    Y = Matrix{Union{Missing,Int}}([1 3 0 2 1 4 2 1 3 2 0 3 4 2 1 2;
+                                  2 1 1 1 0 2 1 3 0 2 3 2 1 4 2 3;
+                                  0 1 2 3 0 1 1 2 2 3 0 2 1 1 0 4])
+    Y[2, 2] = Y[3, 13] = missing
+    ids = repeat(1:8; inner=2)
+    site_groups = ["site-$i" for i in ids]
+    folds = repeat([:one, :two]; inner=8)
+    K = [0.55^abs(i - j) for i in 1:8, j in 1:8]
+    sources = [SourceCovariance(K; groups=ids, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 8, 8); groups=ids, name=:tip, mode=:indep)]
+    family = COMPoisson()
+    ranks = (tip=[0], phy=[0])
+    args = (; family, ranks, criterion=:blocked_cv, site_groups, folds, iterations=0)
+    penalty_options = ((; criterion=:aic), (; criterion=:bic), (; criterion=:bic_sites), (; X=zeros(length(Y), 1)),
+                       (; coefficient_names=["mean"]), (; N=ones(size(Y))), (; sigma_eps_fixed=1),
+                       (; link=G.LogitLink()), (; optimizer=G.Optim.BFGS()), (; predictor=:shared),
+                       (; power=1.3), (; power_group=ids), (; site_groups=nothing), (; folds=nothing),
+                       (; ranks=(phy=[2], tip=[0])))
+    for override in penalty_options
+        opts = merge(args, override)
+        @test_throws ArgumentError select_lv(Y, sources; opts...)
+    end
+    @test_throws ArgumentError fit_gllvm(Y, sources; merge(args, (; criterion=:bic))...)
+    split = copy(folds)
+    split[2] = :two
+    @test_throws ArgumentError select_lv(Y, sources; merge(args, (; folds=split))...)
+    @test_throws ArgumentError select_lv(Y, sources; args..., mask=trues(size(Y)))
+    @test_throws ArgumentError select_lv(Y, sources; args..., mask=ones(Int, size(Y)))
+    tied = [SourceCovariance(source.covariance, source.projection;
+                             source.name, mode=:indep, common=true) for source in sources]
+    @test_throws ArgumentError select_lv(Y, tied; args...)
+    bad = copy(Y)
+    bad[1, 16] = -1
+    @test_throws ArgumentError select_lv(bad, sources; args...)
+
+    unsuccessful = select_lv(Y, sources; args..., link=G.LogLink())
+    @test unsuccessful.criterion === :blocked_cv
+    @test !unsuccessful.complete && !unsuccessful.provisional
+    @test unsuccessful.best === nothing
+    @test unsuccessful.observation_mask == .!ismissing.(Y)
+    candidate = only(unsuccessful.attempts)
+    @test candidate.ranks == (phy=0, tip=0)
+    @test candidate.status === :incomplete && ismissing(candidate.blocked_cv)
+    @test getproperty.(candidate.folds, :fold) == folds[[1, end]]
+    @test getproperty.(candidate.folds, :n_train) == [23, 23]
+    @test getproperty.(candidate.folds, :n_held) == [23, 23]
+    @test getproperty.(candidate.folds, :groups_train) == [4, 4]
+    @test getproperty.(candidate.folds, :groups_held) == [4, 4]
+    @test all(row -> ismissing(row.log_score) && occursin("gradient tolerance", row.message), candidate.folds)
+
+    logger = Test.TestLogger()
+    fallback = Logging.with_logger(logger) do
+        fit_gllvm(coalesce.(Y, NaN), sources; args..., mask=.!ismissing.(Y))
+    end
+    @test fallback === nothing
+    message = only(filter(row -> occursin("no eligible structured rank combination", string(row.message)), logger.logs))
+    delegated = Dict(message.kwargs)[:selection]
+    @test isequal(delegated.attempts, unsuccessful.attempts)
+    @test delegated.criterion === :blocked_cv && delegated.best === nothing
+    @test delegated.observation_mask == unsuccessful.observation_mask
 end

@@ -737,13 +737,19 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
                    ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
                    site_groups=nothing, tie_atol=1e-8, mask=nothing,
                    X=nothing, coefficient_names=nothing,
-                   sigma_eps_fixed=nothing, g_tol=1e-6, iterations=500,
+                   sigma_eps_fixed=nothing, g_tol=family isa COMPoisson ? 2e-6 : 1e-6,
+                   iterations=family isa COMPoisson ? 110 : 500,
                    optimizer=nothing, link=nothing, predictor=nothing, power=nothing, power_group=nothing)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
+    if family isa COMPoisson
+        return _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, folds, mask, tie_atol,
+            X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
+            predictor, power, power_group)
+    end
     if family isa TweedieED
         return _select_tweedie_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol,
             mask, X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,

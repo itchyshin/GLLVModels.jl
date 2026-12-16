@@ -49,19 +49,22 @@ function _compoisson_rank_mask(Y, mask)
     return observed === nothing ? trues(size(Y)) : observed
 end
 
+function _compoisson_rank_observed(Y, measured)
+    _check_response_support(:count, Y, measured; caller=_CMP_RANK_LABEL)
+    observed = _delta_rank_observed(Y, measured)
+    isempty(observed.y) && throw(ArgumentError("$_CMP_RANK_LABEL requires at least one observed count"))
+    all(<=(min(maxintfloat(Float64), typemax(Int))), observed.y) ||
+        throw(ArgumentError("$_CMP_RANK_LABEL requires counts exactly representable as Float64"))
+    return merge(observed, (; y=Float64.(observed.y)))
+end
+
 function _compoisson_rank_data(Y, sources, site_groups, mask; fitting=false)
     p, n = size(Y)
     layout = _compoisson_rank_layout(sources, p)
     geometry = _delta_rank_sources(sources, site_groups, n, p; label=_CMP_RANK_LABEL)
     measured = _compoisson_rank_mask(Y, mask)
-    _check_response_support(:count, Y, measured; caller=_CMP_RANK_LABEL)
-    cells = findall(vec(measured))
-    isempty(cells) && throw(ArgumentError("$_CMP_RANK_LABEL requires at least one observed count"))
-    y = vec(Y)[cells]
-    all(<=(min(maxintfloat(Float64), typemax(Int))), y) ||
-        throw(ArgumentError("$_CMP_RANK_LABEL requires counts exactly representable as Float64"))
-    traits, units = mod1.(cells, p), cld.(cells, p)
-    values = Float64.(y)
+    observed = _compoisson_rank_observed(Y, measured)
+    traits, units, values = observed.traits, observed.units, observed.y
     if fitting
         _check_every_trait_observed(measured, Y)
         for trait in 1:p
@@ -428,4 +431,59 @@ function _structured_compoisson_rank_cv_point(Y, sources, training; site_groups,
     isfinite(score) && score <= 0 || error("COM-Poisson held score is unavailable")
     return (; fit, training_loglik=train.value, joint_loglik=joint.value, held_score=score, n_train, n_held,
         message=nothing)
+end
+
+function _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, folds, mask, tie_atol,
+        X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
+        predictor, power, power_group)
+    criterion === :blocked_cv || throw(ArgumentError(
+        "$_CMP_RANK_LABEL rank selection requires criterion=:blocked_cv"))
+    X === nothing && coefficient_names === nothing || throw(ArgumentError(
+        "$_CMP_RANK_LABEL rank selection uses one intercept per trait"))
+    N === nothing && sigma_eps_fixed === nothing || throw(ArgumentError(
+        "$_CMP_RANK_LABEL rank selection does not use trial counts or a fixed Gaussian residual scale"))
+    (link === nothing || link isa LogLink) && predictor === nothing || throw(ArgumentError(
+        "$_CMP_RANK_LABEL rank selection uses a log-rate predictor with LogLink"))
+    power === nothing && power_group === nothing || throw(ArgumentError(
+        "$_CMP_RANK_LABEL rank selection estimates one shared exponent and does not use Tweedie power controls"))
+    optimizer === nothing || throw(ArgumentError(
+        "$_CMP_RANK_LABEL rank selection uses its checked boundary optimizer"))
+    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 &&
+        iterations isa Integer && !(iterations isa Bool) && iterations >= 0 ||
+        throw(ArgumentError("invalid COM-Poisson optimizer tolerance or iteration limit"))
+
+    p, n = size(Y)
+    _compoisson_rank_layout(sources, p)
+    _, grid = _structured_rank_grid(sources, ranks, p)
+    all(configuration -> all(<=(1), configuration), grid) ||
+        throw(ArgumentError("$_CMP_RANK_LABEL rank selection supports ranks zero or one"))
+    geometry = _delta_rank_sources(sources, site_groups, n, p; label=_CMP_RANK_LABEL)
+    measured = _compoisson_rank_mask(Y, mask)
+    observed = _compoisson_rank_observed(Y, measured)
+    _check_every_trait_observed(measured, Y)
+    _delta_rank_validate_measured_groups(geometry, observed, sources, p, _CMP_RANK_LABEL)
+
+    function evaluate(candidate, training)
+        point = _structured_compoisson_rank_cv_point(Y, candidate, training;
+                                                      site_groups, mask=measured, g_tol, iterations)
+        ismissing(point.held_score) && error("$_CMP_RANK_LABEL training fold: $(point.message)")
+        dof(point.fit) == p + sum(s -> _source_nparams(s, p), candidate) + 1 ||
+            error("$_CMP_RANK_LABEL training fit returned the wrong parameter count")
+        return point.held_score
+    end
+    function refit(candidate)
+        fit = _fit_structured_compoisson_rank(Y, candidate; site_groups, mask=measured, g_tol, iterations)
+        fit.converged || error("$_CMP_RANK_LABEL full-data refit: $(only(fit.optimizer_diagnostics).message)")
+        return fit
+    end
+    function check_refit(fit, candidate)
+        nobs(fit) == length(observed.cells) || return "$_CMP_RANK_LABEL refit returned the wrong observation count"
+        dof(fit) == p + sum(s -> _source_nparams(s, p), candidate) + 1 ||
+            return "$_CMP_RANK_LABEL refit returned the wrong parameter count"
+        return nothing
+    end
+    counts(training) = _structured_rank_measured_fold_counts(observed, geometry.ids, training, iszero)
+    result = _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
+                                      groups=site_groups, check_refit, fold_counts=counts)
+    return mask === nothing && all(measured) ? result : merge(result, (; observation_mask=copy(measured)))
 end
