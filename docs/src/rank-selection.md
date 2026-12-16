@@ -317,6 +317,35 @@ ranks (0,1). The selected ranks depend on both the responses and the
 criterion. Check held cell counts, finite scores and any fold messages
 before interpreting the selected fit.
 
+### Compare ranks for repeated NB1 counts
+
+Download the [NB1 counts](assets/structured-rank-repeated-nb1.csv) and reuse
+the group kernels from the NB2 example. NB1 models conditional variance
+proportional to the mean. Each trait has a dispersion parameter, estimated
+using only the training groups in each fold.
+
+```julia
+nb1_data, _ = readdlm("structured-rank-repeated-nb1.csv", ','; header = true)
+@assert nb1_data[:, 1] == group_labels && Int.(nb1_data[:, 2]) == folds
+Y_nb1 = permutedims(map(x -> x == "NA" ? missing : Int(x), nb1_data[:, 3:end]))
+nb1_family = GLLVModels.NB1()
+
+nb1_ic = select_lv(Y_nb1, sources; ranks, criterion = :bic,
+                    family = nb1_family, site_groups = groups)
+nb1_cv = select_lv(Y_nb1, sources; ranks, criterion = :blocked_cv,
+                    family = nb1_family, folds, site_groups = groups)
+
+display([(a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in nb1_ic.attempts])
+display([(a.ranks, a.blocked_cv, a.status) for a in nb1_cv.attempts])
+display(only(a.folds for a in nb1_cv.attempts if Tuple(a.ranks) == (1, 1)))
+```
+
+On this example, AIC and both BIC conventions choose (0,0) in R and
+Julia. Blocked CV chooses (1,1) in R and (0,0) in Julia. The same
+training estimates produce the same held scores in both packages.
+The optimizers found different estimates for (1,1), especially in fold
+three. Inspect the fold scores and messages alongside the selected ranks.
+
 ## Compare ranks for grouped binomial responses
 
 Supply integer successes in `Y` and trial sizes in `N`. Each

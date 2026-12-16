@@ -430,6 +430,7 @@ Laplace likelihood and the trait sizes estimated in that fold. A size at or
 below `1e-6` or at or above `10000` makes the fit ineligible for prediction.
 NB1 `:blocked_cv` requires explicit `site_groups`. Each training set
 needs at least two groups and an observed positive count for each trait.
+Two fixed named covariance sources can use the same group projection.
 The joint held score uses the fold's trait-specific dispersions and signed
 observed curvature.
 Gamma log rank selection accepts a Boolean `mask` or `missing` entries in
