@@ -17,9 +17,30 @@ struct TruncatedPoisson end
 
 _clamp_mu(::TruncatedPoisson, μ) = max(μ, 1e-12)
 
+# Below this μ the literal forms `1 − e^{−μ}` and `1 + μ − μ_tr` lose their leading digits.
+# Measured on the literal forms: the variance was 22% low at μ = 1e-8, 1.7e3 times too
+# large at μ = 1e-10, and NEGATIVE (−2.2e-5, a negative Laplace weight) at μ = 1e-12, the
+# `_clamp_mu` floor; the truncated mean was off by 2.2e-5 there, and so was the score.
+# At or above it the literal forms are kept, so ordinary fits are bit-identical.
+const _TRUNCPOIS_SMALL_MU = 1.0e-2
+
+# e^μ − 1 − μ = Σ_{k ≥ 2} μ^k / k!, summed directly for 0 < μ < `_TRUNCPOIS_SMALL_MU`
+# (the k = 9 term is below 3e-24 of the sum). Generic in the number type (ForwardDiff).
+function _truncpois_expm1mx(μ)
+    return μ^2 / 2 * (1 + μ / 3 * (1 + μ / 4 * (1 + μ / 5 * (1 + μ / 6 * (1 + μ / 7 * (1 + μ / 8))))))
+end
+
 # Truncated mean / variance helpers (untruncated μ > 0).
 function _truncpois_mean_var(μ)
     p0 = exp(-μ)
+    if μ < _TRUNCPOIS_SMALL_MU
+        # 1 − p₀ = −expm1(−μ), and 1 + μ − μ_tr = p₀ (e^μ − 1 − μ) / (1 − p₀), every factor
+        # positive, so the variance cannot round to a negative number.
+        denom = -expm1(-μ)
+        μtr = μ / denom
+        var_tr = μtr * p0 * _truncpois_expm1mx(μ) / denom
+        return μtr, var_tr
+    end
     denom = 1 - p0
     μtr = μ / denom
     var_tr = μtr * (1 + μ - μtr)
@@ -46,8 +67,10 @@ end
 function _glm_logpdf(::TruncatedPoisson, μ, n, y)
     yi = Int(y)
     yi < 1 && return oftype(μ, -Inf)
-    # log(1 − e^{−μ}); stable for μ > 0 via log1p(-exp(-μ)) when μ is not tiny.
-    log_nz = μ < 1e-8 ? log(μ) : log1p(-exp(-μ))   # 1−e^{−μ} ∼ μ as μ→0
+    # log(1 − e^{−μ}). For small μ, `log1p(-exp(-μ))` inherits the rounding of e^{−μ}
+    # (relative error about eps/μ) and the old `log(μ)` shortcut below 1e-8 dropped the
+    # −μ/2 term; `-expm1(-μ)` is accurate throughout. Unchanged at ordinary μ.
+    log_nz = μ < _TRUNCPOIS_SMALL_MU ? log(-expm1(-μ)) : log1p(-exp(-μ))
     return logpdf(Poisson(μ), yi) - log_nz
 end
 
