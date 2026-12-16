@@ -4494,7 +4494,11 @@ function _lv_bootstrap(fit, Y, X_lv, N, q_lv::Integer, level::Real,
         rng = MersenneTwister(seed + b)
         Bb = try
             fb = refitfn(simfn(rng))
-            fb === nothing ? nothing : vec(extract_lv_effects(fb))
+            # A refit that did not converge is not a draw from the estimator's sampling
+            # distribution. It used to be kept, and counted in `n_converged`: with every
+            # refit stopped at its iteration cap the result still said all had converged.
+            # Same rule as `_bootstrap_refit_ok` on the `confint(fit, Y)` route (#504).
+            (fb === nothing || !fb.converged) ? nothing : vec(extract_lv_effects(fb))
         catch
             nothing
         end
