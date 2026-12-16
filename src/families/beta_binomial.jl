@@ -357,6 +357,56 @@ function betabinomial_grouped_marginal_loglik_laplace(Y::AbstractMatrix, N::Abst
 end
 
 # ---------------------------------------------------------------------------
+# Fit-driver input checks.
+# ---------------------------------------------------------------------------
+
+# Trial counts at observed cells must be non-negative whole numbers. The support check
+# (`_check_response_support`) tests 0 <= y <= N but not N itself, so a fractional trial
+# count was fitted with no message, although `betabinomial_logp` is a probability mass
+# function only for whole N. Masked cells are not checked.
+function _bb_check_fit_trials(N::AbstractMatrix, msk, caller::AbstractString)
+    bad = 0
+    first_bad = (0, 0)
+    for i in axes(N, 2), t in axes(N, 1)
+        (msk === nothing || msk[t, i]) || continue
+        v = N[t, i]
+        (isfinite(v) && v >= 0 && v == round(v)) && continue
+        bad += 1
+        bad == 1 && (first_bad = (t, i))
+    end
+    bad == 0 && return nothing
+    t, i = first_bad
+    throw(ArgumentError("$caller: N[$t, $i] = $(N[t, i]) is not a valid trial count " *
+        "($bad observed cell(s) in total). Trial counts must be non-negative whole numbers; " *
+        "whole-valued floats such as 8.0 are accepted. Fix `N`, or mark the cell unobserved " *
+        "(`missing` in `Y`, or `mask = false`)."))
+end
+
+# Starting value of log φ. `φ_init` used to reach `log` unchecked: a negative value was a raw
+# `DomainError`, a vector a `MethodError`, and 0, `Inf` or `NaN` started the search where
+# every objective evaluation fails, so the fitter returned `loglik = -Inf` with no message.
+# Shared with `fit_ordered_beta_gllvm` (families/ordered_beta.jl).
+function _bb_log_phi_init(φ_init, caller::AbstractString)
+    φ_init === nothing && return log(10.0)
+    (φ_init isa Real && isfinite(φ_init) && φ_init > 0) || throw(ArgumentError(
+        "$caller: φ_init must be one positive finite number (the starting value of the " *
+        "Beta precision); got $(repr(φ_init))."))
+    return log(float(φ_init))
+end
+
+# `β_init` and `Λ_init` are packed into the start vector by position, so a wrong shape
+# shifted every later entry: the cutpoint / log φ slots were read from the loadings and the
+# search started (and could stop, `converged = true`) somewhere the caller never asked for.
+# Shared with `fit_ordered_beta_gllvm`.
+function _bb_check_init_shapes(β_init, Λ_init, p::Integer, K::Integer, caller::AbstractString)
+    β_init === nothing || length(β_init) == p || throw(DimensionMismatch(
+        "$caller: β_init has length $(length(β_init)); Y has $p traits (rows)."))
+    Λ_init === nothing || size(Λ_init) == (p, K) || throw(DimensionMismatch(
+        "$caller: Λ_init is $(size(Λ_init)); expected (traits, K) = ($p, $K)."))
+    return nothing
+end
+
+# ---------------------------------------------------------------------------
 # Fit driver.
 # ---------------------------------------------------------------------------
 
@@ -538,10 +588,12 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
+    _bb_check_init_shapes(β_init, Λ_init, p, K, "fit_beta_binomial_gllvm")
 
     # NA handling: derive the observation mask (explicit `mask`, else from `missing`)
     # and a sanitized success matrix with a safe placeholder (0) in masked cells.
     msk = _resolve_obs_mask(mask, Y)
+    _bb_check_fit_trials(Nm, msk, "fit_beta_binomial_gllvm")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
 
     # warm start: empirical link-scale intercepts + SVD (PPCA-like) loadings.
@@ -561,7 +613,7 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
-    logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
+    logφ0 = _bb_log_phi_init(φ_init, "fit_beta_binomial_gllvm")
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)
     function negll(θ)
@@ -717,6 +769,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped", N = Nm)
+    _bb_check_fit_trials(Nm, msk, "fit_beta_binomial_gllvm_grouped")
     Yc = Integer.(_sanitize_missing(Y, 0))
 
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
@@ -729,7 +782,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
-    logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
+    logφ0 = _bb_log_phi_init(φ_init, "fit_beta_binomial_gllvm_grouped")
     θ0 = vcat(β0, pack_lambda(Λ0), fill(logφ0, G))
 
     function negll(θ)
@@ -896,6 +949,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_beta_binomial_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped_cov", N = Nm)
+    _bb_check_fit_trials(Nm, msk, "fit_beta_binomial_gllvm_grouped_cov")
     Yc = Integer.(_sanitize_missing(Y, 0))
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),
                                 1e-4, 1 - 1e-4)) for t in 1:p, i in 1:n]
@@ -907,7 +961,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
-    logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
+    logφ0 = _bb_log_phi_init(φ_init, "fit_beta_binomial_gllvm_grouped_cov")
     θ0 = vcat(β0, zeros(q), pack_lambda(Λ0), fill(logφ0, G))
 
     function negll(θ)
