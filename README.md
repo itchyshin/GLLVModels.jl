@@ -315,8 +315,8 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   to compare named covariance-source ranks and inspect candidate fits and scores.
   The [rank selection tutorial](docs/src/rank-selection.md) walks through Gaussian
   and grouped binomial examples, response masks, and blocked selection
-  for Poisson, right-censored Poisson, zero-inflated Poisson, grouped binomial
-  counts, and replicated Lognormal, Exponential, and Student-t responses with
+  for Poisson, right-censored Poisson, zero-inflated Poisson, hurdle Poisson,
+  grouped binomial counts, and replicated Lognormal, Exponential, and Student-t responses with
   missing measurements.
   It also describes blocked selection for complete NB2 counts and rank
   selection for mixtures of Gaussian, Poisson, Exponential, and
