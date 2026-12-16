@@ -156,12 +156,18 @@ function _masked_trait_mean(μ::AbstractMatrix, mask)
 end
 
 function _trait_mean_fitted(fit::PoissonFit, Y::AbstractMatrix; mask = nothing)
+    # `getLV` reads a `missing` cell of `Y` as unobserved when no mask is given. The
+    # per-trait mean must skip the same cells, or `link_residual(fit, Y)` on a `Y` with
+    # `missing` differs from `link_residual(fit, Y; mask = observed_mask(Y))`.
+    if mask === nothing && Missing <: eltype(Y) && any(ismissing, Y)
+        mask = observed_mask(Y)
+    end
     if _has_lv_predictor(fit)
         # An X_lv fit cannot reconstruct per-site latent scores without X_lv (which
         # this latent-scale Σ extractor does not carry). The marginal per-trait mean
         # count is a consistent estimate of the Poisson rate for the link-implicit
         # residual scaling; the X_lv-route Σ is a point-estimate report only.
-        return _masked_trait_mean(Float64.(Y), mask)
+        return _masked_trait_mean(Float64.(_sanitize_missing(Y, 0)), mask)
     end
     Z = getLV(fit, Y; rotate = false, mask = mask)
     η = fit.β .+ fit.Λ * Z'
