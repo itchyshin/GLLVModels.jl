@@ -250,6 +250,62 @@ Read the fold messages when scores are missing. A missing required
 fold withholds the selection. Intervals from the selected model
 are conditional on its ranks.
 
+## Compare COM-Poisson ranks across held clades
+
+Download the [counts](assets/structured-rank-compoisson-responses.csv)
+and [clade kernel](assets/structured-rank-compoisson-kernel.csv) to
+your working directory. This optional example compares two fixed
+sources on the same groups. Rank zero retains separate trait
+variances within its source. The conditional predictor is the log
+rate, and each training fit estimates one shared dispersion exponent.
+
+Run this example to compare four rank pairs in four held-clade
+folds. The reference run took about 19 minutes with one Julia and
+one BLAS thread.
+
+```julia
+using DelimitedFiles, GLLVModels, LinearAlgebra
+
+counts, _ = readdlm("structured-rank-compoisson-responses.csv", ',', Any; header=true)
+group = Int.(counts[:, 1])
+folds = Int.(counts[:, 2])
+site_groups = ["clade-$id" for id in group]
+Y = Union{Missing,Float64}[x == "NA" ? missing : Float64(x)
+                           for x in permutedims(counts[:, 4:6])]
+
+K_phy = readdlm("structured-rank-compoisson-kernel.csv", ',', Float64)
+K_tip = Matrix{Float64}(I, size(K_phy)...)
+sources = [
+    SourceCovariance(K_phy; groups=group, name=:phy, mode=:indep),
+    SourceCovariance(K_tip; groups=group, name=:tip, mode=:indep),
+]
+
+cv = select_lv(Y, sources; ranks=(phy=0:1, tip=0:1), family=COMPoisson(),
+               criterion=:blocked_cv, folds, site_groups)
+
+display([(a.ranks, a.blocked_cv, a.status) for a in cv.attempts])
+display([(a.ranks, f.fold, f.message) for a in cv.attempts
+         for f in a.folds if f.message !== nothing])
+if cv.best !== nothing && cv.best.fit !== nothing
+    display((ranks=cv.best.ranks, measured=nobs(cv.best.fit)))
+end
+```
+
+| Ranks (phy, tip) | Blocked CV loss |
+|---|---:|
+| (0, 0) | 1709.580 |
+| (0, 1) | 1710.132 |
+| (1, 0) | 1711.337 |
+| (1, 1) | 1711.496 |
+
+Each fold fits 858 measured training counts in 48 groups and
+predicts 286 held counts in 16 groups. The loss is the negative
+sum of approximate joint log scores for the held clades. Smaller
+loss is preferred. The selected pair is (0, 0), with a refit on
+all 1,144 measured counts. If any required fold lacks a score,
+the comparison keeps its diagnostic and withholds selection.
+Use blocked CV for this COM-Poisson workflow.
+
 ## Compare NB2 ranks with repeated counts
 
 Download the [counts](assets/structured-rank-named-nb2.csv),
