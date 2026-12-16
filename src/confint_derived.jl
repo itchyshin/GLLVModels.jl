@@ -563,6 +563,9 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
     has_phy_unique = model.has_phy_unique
     has_phy_block = (K_phy > 0) || has_phy_unique
     q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    # Coefficients the fit held at zero stay fixed in every refit, as in `bootstrap_ci`.
+    β_fixed = _pars_fixed_mask(fit.pars, :β_fixed, q)
+    fixed_opts = any(β_fixed) ? (β_fixed = β_fixed,) : NamedTuple()
 
     # ----- Determine n_sites
     n = if n_sites !== nothing
@@ -640,7 +643,8 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
                            K_phy = K_phy,
                            has_phy_unique = has_phy_unique,
                            Σ_phy = Σ_phy,
-                           X = X)
+                           X = X,
+                           fixed_opts...)
             converged[b] = fit_b.converged
             v = call_derived(fit_b)
             if isfinite(v)
