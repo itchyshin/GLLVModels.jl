@@ -401,9 +401,17 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
                                  "logLik below a converged fit at a smaller K ($(llprev))")))
             continue
         end
-        llbar = max(llbar, _lv_bar_value(fit))
-        push!(attempts, (K = k, status = status, loglik = _loglik(fit),
-                         message = withridge(_lv_converged(fit) ? "" : "optimiser did not report convergence; kept (not runaway, logLik non-decreasing)")))
+        # A non-finite value (NaN, ±Inf) is not a point a larger K can be compared with, and it
+        # must not become the bar: max(llbar, NaN) is NaN and every comparison with NaN is
+        # false, which switched the non-monotone check off for the rest of the sweep.
+        bar_k = _lv_bar_value(fit)
+        isfinite(bar_k) && (llbar = max(llbar, bar_k))
+        kept = _lv_converged(fit) ? "" : "optimiser did not report convergence; kept (not runaway, logLik non-decreasing)"
+        if !isfinite(bar_k)
+            nonfinite = "log-likelihood is not finite; kept in the table, cannot be chosen, and is not the bar for larger K"
+            kept = isempty(kept) ? nonfinite : kept * "; " * nonfinite
+        end
+        push!(attempts, (K = k, status = status, loglik = _loglik(fit), message = withridge(kept)))
         push!(Ks, k)
         push!(nps, _nparams(fit))
         push!(lls, _loglik(fit))
