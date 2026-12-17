@@ -163,6 +163,86 @@ function residuals(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
     return _nb_grouped_residuals(Y, μ, _nb_grouped_rvec(fit), type, rng, mask)
 end
 
+# residuals for the other grouped-dispersion fits (BetaGroupedFit, GammaGroupedFit,
+# NB1GroupedFit; #1149). The cell formulas are those of the shared-dispersion `BetaFit`,
+# `GammaFit` and `NB1Fit` methods (src/postfit.jl); the only difference is the dispersion:
+# species `t` uses its own group's value, `dvec[t]`. `cell(y, μ, d)` returns one residual.
+# Cells with `mask[t, s] == false` are NaN, are not read, and consume no random draw.
+function _grouped_glm_residuals(cell, Y::AbstractMatrix, μ::AbstractMatrix,
+                                dvec::AbstractVector, mask)
+    p, n = size(Y)
+    R = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        R[t, s] = mask !== nothing && !mask[t, s] ? NaN : cell(Y[t, s], μ[t, s], dvec[t])
+    end
+    return R
+end
+
+"""
+    residuals(fit::BetaGroupedFit, Y; type=:dunnsmyth, mask=nothing, offset=nothing) -> p×n matrix
+
+Conditional residuals for a grouped-dispersion Beta fit, with the per-species precision
+`φ[group[t]]`. The Beta CDF is continuous, so the `:dunnsmyth` randomized quantile residual
+is the deterministic `Φ⁻¹(F(y))` under `Beta(μφ, (1−μ)φ)`, approximately N(0,1) under a
+correct model. `:pearson` returns `(Y − μ) / √(μ(1−μ)/(1+φ))`. Cells with
+`mask[t, s] == false` are `NaN`. The fitted means `μ` are those of [`predict`](@ref), at the
+Laplace mode of each site, and include the fit's offset by the same rule.
+"""
+function residuals(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real};
+                   type::Symbol = :dunnsmyth, mask = nothing, offset = nothing)
+    _nb_grouped_check_residual_type(type)
+    μ = predict(fit, Y; type = :response, mask = mask, offset = offset)
+    cell = type === :pearson ?
+        ((y, m, φ) -> (y - m) / sqrt(m * (1 - m) / (1 + φ))) :
+        ((y, m, φ) -> _ds_z_continuous(Beta(m * φ, (1 - m) * φ),
+                                       clamp(float(y), 1e-12, 1 - 1e-12)))
+    return _grouped_glm_residuals(cell, Y, μ, fit.φ[fit.group], mask)
+end
+
+"""
+    residuals(fit::GammaGroupedFit, Y; type=:dunnsmyth, mask=nothing, offset=nothing) -> p×n matrix
+
+Conditional residuals for a grouped-dispersion Gamma fit, with the per-species shape
+`α[group[t]]`. `:dunnsmyth` is the deterministic `Φ⁻¹(F(y))` under `Gamma(α, μ/α)` (a
+continuous CDF, as in the Beta case); `:pearson` returns `(Y − μ) / √(μ²/α)`. Cells with
+`mask[t, s] == false` are `NaN`. The fitted means `μ` are those of [`predict`](@ref) and
+include the fit's offset by the same rule.
+"""
+function residuals(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+                   type::Symbol = :dunnsmyth, mask = nothing, offset = nothing)
+    _nb_grouped_check_residual_type(type)
+    μ = predict(fit, Y; type = :response, mask = mask, offset = offset)
+    cell = type === :pearson ?
+        ((y, m, α) -> (y - m) / sqrt(m^2 / α)) :
+        ((y, m, α) -> _ds_z_continuous(Gamma(α, m / α), max(float(y), 1e-300)))
+    return _grouped_glm_residuals(cell, Y, μ, fit.α[fit.group], mask)
+end
+
+"""
+    residuals(fit::NB1GroupedFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
+              N=nothing, mask=nothing, offset=nothing) -> p×n matrix
+
+Conditional residuals for a grouped-dispersion NB1 fit, with the per-species
+overdispersion `φ[group[t]]` (`Var = μ(1+φ)`). `:dunnsmyth` returns Dunn-Smyth randomized
+quantile residuals, `Φ⁻¹(u)` with `u` uniform on `[F(y−1), F(y)]` under
+`NegativeBinomial(μ/φ, 1/(1+φ))`; they are approximately N(0,1) under a correct model
+(pass a fixed `rng` to reproduce). `:pearson` returns `(Y − μ) / √(μ(1+φ))`. Cells with
+`mask[t, s] == false` are `NaN`. The fitted means `μ` include the fit's offset by the rule
+of [`predict`](@ref).
+"""
+function residuals(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+                   type::Symbol = :dunnsmyth,
+                   rng::AbstractRNG = Random.default_rng(),
+                   N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                   mask = nothing, offset = nothing)
+    _nb_grouped_check_residual_type(type)
+    μ = predict(fit, Y; type = :response, N = N, mask = mask, offset = offset)
+    cell = type === :pearson ?
+        ((y, m, φ) -> (y - m) / sqrt(m * (1 + φ))) :
+        ((y, m, φ) -> _ds_z_discrete(NegativeBinomial(m / φ, 1 / (1 + φ)), y, rand(rng)))
+    return _grouped_glm_residuals(cell, Y, μ, fit.φ[fit.group], mask)
+end
+
 # ---------------------------------------------------------------------------
 # NBGroupedCovFit
 # ---------------------------------------------------------------------------
