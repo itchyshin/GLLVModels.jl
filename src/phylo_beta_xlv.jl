@@ -343,7 +343,8 @@ function _fit_phylo_beta_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
             alpha_lv = Matrix(alpha_hat), phi = phi_hat,
             sigma2_phy = sigma2_hat, loglik = _fit_verdict(res)[1],
             converged = _fit_verdict(res)[2], iterations = _fit_verdict(res)[3],
-            theta_packed = collect(theta_hat))
+            theta_packed = collect(theta_hat),
+            stop_reason = _phylo_xlv_raw_reason(_fit_verdict(res)[1], _fit_verdict(res)[2]))
 end
 
 function _phylo_beta_xlv_profile_indices(indices, nb::Integer)

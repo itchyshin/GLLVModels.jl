@@ -1,0 +1,1 @@
+- **Phylo xlv Beta, Poisson and ordinal point fits: `stop_reason` added to the returned NamedTuple.** The binomial, NB2 and Gamma fits already return it. For these three it is `:converged`, `:not_converged` or `:objective_failure` and always agrees with `converged`; `converged`, `loglik` and `iterations` are unchanged. Private fitters, not exported.

@@ -341,6 +341,15 @@ function _phylo_xlv_verdict(res, g_tol::Real)
             iterations = iterations, reason = reason)
 end
 
+# `stop_reason` for the Beta, Poisson and ordinal xlv fitters, which keep the raw
+# `_fit_verdict(res)` flag for `converged` (they do not apply the gradient-stall test
+# above). The reason mirrors that flag, so `converged == (stop_reason === :converged)`
+# holds as it does for the siblings; `converged`, `loglik` and `iterations` are unchanged.
+function _phylo_xlv_raw_reason(loglik::Real, converged::Bool)
+    isfinite(loglik) || return :objective_failure
+    return converged ? :converged : :not_converged
+end
+
 """
     _fit_phylo_binomial_xlv(Y, N, phy; K, X_lv, kwargs...) -> NamedTuple
 
