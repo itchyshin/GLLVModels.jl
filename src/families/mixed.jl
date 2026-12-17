@@ -487,6 +487,12 @@ Fields:
 - `loglik::Float64`, `converged::Bool`, `iterations::Int` — universal fit fields.
 - `offset` — the p×n training offset the fit was made with (`nothing` when it had
   none); [`predict`](@ref) and [`getLV`](@ref) use it by default.
+- `N` — the p×n Binomial trial counts the fit was given (`nothing` when none were
+  given, i.e. one trial per cell). [`predict`](@ref), [`getLV`](@ref),
+  [`link_residual`](@ref), [`sigma_y_site`](@ref), [`correlation`](@ref) and
+  [`communality`](@ref) use it by default when the call passes no `N`; an explicit `N`
+  wins. If `Y` has a different number of sites than the stored `N` and no `N` is
+  passed, they throw an `ArgumentError` asking for `N`.
 """
 struct MixedFamilyFit
     β::Vector{Float64}
@@ -501,13 +507,38 @@ struct MixedFamilyFit
     converged::Bool
     iterations::Int
     offset::Union{Nothing, Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    N::Union{Nothing, Matrix{Int}}            # training Binomial trial counts (p×n); `nothing` = none given
 end
 
 # Pre-offset compat tier (11 positional args): no stored training offset.
 MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
                loglik, converged, iterations) =
     MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
-                   loglik, converged, iterations, nothing)
+                   loglik, converged, iterations, nothing, nothing)
+
+# Pre-N compat tier (12 positional args): no stored trial counts.
+MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
+               loglik, converged, iterations, offset) =
+    MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
+                   loglik, converged, iterations, offset, nothing)
+
+# Trials to keep on the fit: an Int copy when every count is a finite whole number, else
+# `nothing` (a fit given fractional or non-finite counts keeps its old outcome and stores no N).
+_mixed_stored_trials(::Nothing) = nothing
+_mixed_stored_trials(N::AbstractMatrix) =
+    all(x -> x isa Real && isfinite(x) && x == round(x), N) ? Matrix{Int}(N) : nothing
+
+# Trial counts for a post-fit call: an explicit `N` wins; otherwise the stored `N`
+# (when `Y` has its number of sites); otherwise one trial per cell if the fit was given
+# none. A site-count mismatch with the stored `N` is an error, never a silent N = 1.
+function _mixed_resolve_N(fit::MixedFamilyFit, N, Y::AbstractMatrix, caller::AbstractString)
+    N === nothing || return N
+    p, n = size(Y)
+    fit.N === nothing && return ones(Int, p, n)
+    size(fit.N) == (p, n) && return fit.N
+    throw(ArgumentError("$caller: Y has $n sites but the fit stored Binomial trial counts " *
+        "N for $(size(fit.N, 2)) sites; pass `N` (a $(p)×$(n) matrix of trial counts) for this Y"))
+end
 
 function Base.show(io::IO, f::MixedFamilyFit)
     p, K = size(f.Λ)
@@ -601,7 +632,9 @@ Arguments:
   `Beta()` (Ordinal is not yet available for mixed-family fits).
 - `links` — length-`p` links; defaults to each family's canonical link.
 - `K::Integer` — latent dimension.
-- `N` — Binomial trial counts (`p×n`); defaults to all-ones.
+- `N` — Binomial trial counts (`p×n`); defaults to all-ones. The fit keeps it in
+  `fit.N`, and the post-fit methods ([`predict`](@ref), [`getLV`](@ref),
+  [`link_residual`](@ref), [`correlation`](@ref), ...) use it when called without `N`.
 - `offset` — a known addition to the linear predictor, η = β + offset + Λz: a `p×n`
   matrix (the layout of `Y`), a scalar, or a length-`p` vector (one per trait),
   normalised as in [`fit_gllvm`](@ref). A zero offset on a non-count trait next to
@@ -707,7 +740,8 @@ function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVe
         disp_index[t] > 0 && (dispersion[t] = _positive_from_log(θ̂[p + rr + disp_index[t]]))
     end
     return MixedFamilyFit(β̂, Λ̂, families_bare, links_v, dispersion, disp_index,
-                          n_disp, links_v[1], _fit_verdict(res)..., _stored_offset(offset))
+                          n_disp, links_v[1], _fit_verdict(res)..., _stored_offset(offset),
+                          _mixed_stored_trials(N))
 end
 
 # ===========================================================================
@@ -727,13 +761,17 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`N` (Binomial trial counts, p×n) defaults to the fit's stored `fit.N`; an explicit `N`
+wins. If `Y` has a different number of sites than the stored `N` and no `N` is passed,
+an `ArgumentError` asks for `N`.
 """
 function getLV(fit::MixedFamilyFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix} = nothing, rotate::Bool = true,
                offset = nothing)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV")
-    Nm = N === nothing ? ones(Int, p, n) : N
+    Nm = _mixed_resolve_N(fit, N, Y, "getLV")
     K = size(fit.Λ, 2)
     # dispersion[t] is NaN for non-dispersion traits; a unit sentinel keeps the
     # marker well-formed (Poisson/Binomial markers ignore the value anyway).
@@ -763,6 +801,7 @@ In-sample fitted values at the Laplace mode. `type=:link` returns
 On a fit made with an `offset`, `η` includes it: the stored training offset
 (`fit.offset`) when `Y` has the training size, otherwise the `offset` you pass.
 New units from an offset fit without an `offset` are refused (see [`getLV`](@ref)).
+`N` defaults to the fit's stored trial counts, as in [`getLV`](@ref).
 """
 function predict(fit::MixedFamilyFit, Y::AbstractMatrix;
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing,
@@ -817,7 +856,9 @@ _mixed_trait_residual(::Normal, ::IdentityLink, μ̂, σ::Real) = Float64(σ)^2
 Per-trait link-implicit residual variance σ²_d (length `p`) for a mixed fit —
 the diagonal added to `ΛΛᵀ` to put all traits on a common latent scale. Each
 GLM trait calls the scalar `link_residual(family_t, link_t, μ̂_t, disp_t)`;
-a Normal trait contributes its per-trait variance σ_t².
+a Normal trait contributes its per-trait variance σ_t². `N` defaults to the fit's
+stored trial counts (see [`getLV`](@ref)); `sigma_y_site`, `correlation` and
+`communality` pass it through.
 """
 function link_residual(fit::MixedFamilyFit, Y::AbstractMatrix;
                        N::Union{Nothing, AbstractMatrix} = nothing)
