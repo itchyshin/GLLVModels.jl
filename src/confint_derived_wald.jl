@@ -443,6 +443,8 @@ function correlation_wald_ci(fit::GllvmFit, i::Integer, j::Integer;
                              y::Union{Nothing, AbstractMatrix} = nothing,
                              X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                              Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+    _derived_check_trait(fit, i, "correlation_wald_ci")
+    _derived_check_trait(fit, j, "correlation_wald_ci")
     spec = _derived_spec(fit)
     f = _make_correlation_closure(spec, i, j)
     return transformed_wald_ci_derived(fit, f; transform = :fisher_z,
@@ -464,6 +466,7 @@ function communality_wald_ci(fit::GllvmFit, t::Integer;
                              y::Union{Nothing, AbstractMatrix} = nothing,
                              X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                              Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+    _derived_check_trait(fit, t, "communality_wald_ci")
     spec = _derived_spec(fit)
     f = _make_communality_closure(spec, t)
     return transformed_wald_ci_derived(fit, f; transform = :logit,
@@ -510,6 +513,7 @@ function phylo_signal_wald_ci(fit::GllvmFit, t::Integer;
                               y::Union{Nothing, AbstractMatrix} = nothing,
                               X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                               Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+    _derived_check_trait(fit, t, "phylo_signal_wald_ci")
     spec = _derived_spec(fit)
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     f = _make_phylo_signal_closure(spec, t; diag_Σphy = diag_Σphy)
@@ -580,6 +584,7 @@ function standardized_loading_wald_ci(fit::GllvmFit, t::Integer, k::Integer;
                                       X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                       Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                                       component::Symbol = :B)
+    _derived_check_loading_entry(fit, t, k, component, "standardized_loading_wald_ci")
     spec = _derived_spec(fit)
     f = _make_standardized_loading_closure(spec, t, k; component = component)
     return transformed_wald_ci_derived(fit, f; transform = :fisher_z,
@@ -647,6 +652,7 @@ function raw_loading_wald_ci(fit::GllvmFit, t::Integer, k::Integer;
                              X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                              Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                              component::Symbol = :B)
+    _derived_check_loading_entry(fit, t, k, component, "raw_loading_wald_ci")
     if _raw_loading_fixed(fit, t, k, component)
         0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
         y === nothing && throw(ArgumentError(
