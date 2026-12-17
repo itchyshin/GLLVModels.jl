@@ -1131,6 +1131,7 @@ println(_SHARD === nothing ?
     _shard_include("test_loading_profile_stage1_harness.jl")
     _shard_include("test_loading_profile_confirmatory.jl")
     _shard_include("test_derived_ci_surfaces.jl")
+    _shard_include("test_slope_sd_ci_validation_f803.jl")
     _shard_include("test_extractors.jl")
     _shard_include("test_postfit_tables.jl")
     _shard_include("test_docs_snippets_734_738.jl")
