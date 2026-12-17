@@ -1,22 +1,20 @@
-using GLLVModels, LinearAlgebra, Random, Test
+using GLLVModels, LinearAlgebra, Test
 
 @testset "Measured beta-binomial structured ranks" begin
     G = GLLVModels
-    rng = MersenneTwister(48291)
     p, ng = 3, 20
     groups = repeat(1:ng; inner=2)
     n = length(groups)
     folds = repeat(1:2; inner=ng)
     K = [0.72^abs(i-j) for i in 1:ng, j in 1:ng]
-    phy = 0.50 .* randn(rng, p, ng) * cholesky(Symmetric(K)).U
-    tip = 0.50 .* randn(rng, p, ng)
-    eta = [-0.3, 0.2, 0.3] .+ phy[:, groups] .+ tip[:, groups]
-    means = 1 ./ (1 .+ exp.(-eta))
-    precision = [12.0, 18.0, 24.0]
     N = [16 + mod(3j+2t, 8) for t in 1:p, j in 1:n]
-    Y = [rand(rng, G.Binomial(N[t,j], rand(rng,
-        G.Beta(means[t,j] * precision[t], (1 - means[t,j]) * precision[t])))) for t in 1:p, j in 1:n]
-    Y[3, 5] = 0
+    # Freeze the seed 48291 draw from Julia 1.13.5 and Distributions 0.25.136.
+    # On Julia 1.10 the seeded generator produces a fold at the binomial limit.
+    Y = [
+        8 2 6 14 9 7 8 10 11 10 4 4 3 10 2 10 5 8 9 6 7 2 13 9 6 11 2 18 6 4 5 11 16 9 10 9 12 11 6 8
+        10 7 10 5 18 9 12 15 16 9 10 3 16 20 13 13 13 9 8 8 11 8 8 9 15 10 17 10 11 17 5 2 10 8 5 5 8 5 12 11
+        6 11 19 11 0 5 7 13 8 10 17 16 5 12 16 18 12 12 7 5 9 11 1 5 4 3 8 5 13 5 15 17 6 9 14 4 11 8 3 5
+    ]
     sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
                SourceCovariance(Matrix{Float64}(I, ng, ng); groups, name=:tip, mode=:indep)]
     mask = trues(p, n)
