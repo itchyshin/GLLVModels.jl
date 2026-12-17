@@ -25,7 +25,10 @@ statistic, defined across the full family surface.
 
 `rotate_loadings(fit, Y)` (varimax/promax) and its tidy wrapper
 `extract_rotated_loadings_table(fit, Y; loading_scale = :raw | :standardized)`
-accept `GllvmFit` at `level = :unit`. They do not accept `TwoLevelFit`.
+accept `GllvmFit` and the one-part non-Gaussian fits (`PoissonFit`, `NBFit`,
+`BinomialFit`, `GammaFit`, `BetaFit`, `OrdinalFit`) at `level = :unit`. They do not
+accept `TwoLevelFit`. For the non-Gaussian fits `loading_scale = :standardized`
+divides by `sqrt.(diag(sigma_y_site(fit, Y)))`.
 
 ## Prediction and imputation
 

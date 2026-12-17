@@ -444,6 +444,11 @@ end
 # `_svd_rotation`/`rotation`/`getLoadings(rotate=true)` convention untouched.
 # ---------------------------------------------------------------------------
 
+# Fits that `rotate_loadings` / `extract_rotated_loadings_table` accept: the Gaussian
+# `GllvmFit` and the one-part non-Gaussian fits (the six that have `sigma_y_site(fit, Y)`
+# in src/link_residual.jl). Their loadings and `getLV` scores need nothing family-specific.
+const _RotatableFit = Union{GllvmFit, PoissonFit, NBFit, BinomialFit, GammaFit, BetaFit, OrdinalFit}
+
 # Kaiser-normalized orthogonal varimax (standard SVD-iteration algorithm).
 # Returns (Λ_rotated, T) with T orthogonal, T'T ≈ I.
 function _varimax_rotation(Λ::AbstractMatrix; normalize::Bool = true,
@@ -487,7 +492,7 @@ function _promax_rotation(Λ::AbstractMatrix; m::Real = 4)
 end
 
 """
-    rotate_loadings(fit::GllvmFit, Y; level = :unit, method = :varimax,
+    rotate_loadings(fit, Y; level = :unit, method = :varimax,
                     order_axes = true, sign_anchor = :auto,
                     anchor_traits = nothing) -> NamedTuple
 
@@ -503,7 +508,8 @@ skips sign-fixing. Permutation and sign are folded into the returned `T` so
 `Λ_rotated ≈ Λ * T` and, for orthogonal `T`, `scores ≈ getLV(fit, Y) * T`
 (`scores ≈ getLV(fit, Y) * inv(T)'` for the oblique `:promax` case).
 
-Current scope: `fit::GllvmFit` at `level = :unit` only — the
+Current scope: `fit` is a `GllvmFit` or a one-part non-Gaussian fit (`PoissonFit`,
+`NBFit`, `BinomialFit`, `GammaFit`, `BetaFit`, `OrdinalFit`), at `level = :unit` only — the
 R contract's `TwoLevelFit`-level mapping (`:unit`/`:unit_obs`) is not built.
 `Y` must match what was passed to the fit (as everywhere else in
 `GLLVModels.jl` — the fit does not store its data).
@@ -515,19 +521,19 @@ axis order; `axis_order` is the permutation applied (`1:d` when
 `anchor_traits` is the resolved per-axis anchor trait index (`missing` when
 `sign_anchor = :none`).
 """
-function rotate_loadings(fit::GllvmFit, Y::AbstractMatrix;
+function rotate_loadings(fit::_RotatableFit, Y::AbstractMatrix;
                          level::Symbol = :unit, method::Symbol = :varimax,
                          order_axes::Bool = true, sign_anchor::Symbol = :auto,
                          anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing)
     level === :unit || throw(ArgumentError(
-        "rotate_loadings currently supports level = :unit only for GllvmFit " *
+        "rotate_loadings currently supports level = :unit only " *
         "(TwoLevelFit level mapping is not built — core070 spec §1.8 scope note)."))
     method in (:varimax, :promax, :none) ||
         throw(ArgumentError("method must be :varimax, :promax, or :none; got :$method"))
     sign_anchor in (:auto, :none) ||
         throw(ArgumentError("sign_anchor must be :auto or :none; got :$sign_anchor"))
 
-    Λ = Matrix{Float64}(fit.pars.Λ)
+    Λ = Matrix{Float64}(_loadings(fit))
     p, d = size(Λ)
     S = getLV(fit, Y; rotate = false)   # n×d
 
@@ -589,7 +595,7 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    extract_rotated_loadings_table(fit::GllvmFit, Y; level = :unit,
+    extract_rotated_loadings_table(fit, Y; level = :unit,
         method = :varimax, order_axes = true, sign_anchor = :auto,
         anchor_traits = nothing, loading_scale = :raw) -> NamedTuple
 
@@ -602,7 +608,9 @@ Mirrors `gllvmTMB::extract_rotated_loadings_table`
 `rotate_loadings`. `loading_scale = :standardized` divides each trait's row
 by `sqrt(diag(extract_Sigma(fit; level, part = :total).Sigma))` — the
 `.standardize_loadings_by_total_variance` step (`:381-405`) — and throws
-`ArgumentError` if any trait's total variance is non-positive.
+`ArgumentError` if any trait's total variance is non-positive. For the non-Gaussian
+fits the total variance is `diag(sigma_y_site(fit, Y))`, the latent-scale
+`ΛΛᵀ + diag(σ²_d)`.
 `axis_variance`/`axis_share` are always computed from the RAW rotated `Λ`
 (pre-standardization), matching R.
 
@@ -610,7 +618,7 @@ Returns a `NamedTuple` of equal-length vectors: `level, trait, axis, loading,
 abs_loading, axis_variance, axis_share, rotation, order_axes, sign_anchor,
 anchor_trait, loading_scale`.
 """
-function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
+function extract_rotated_loadings_table(fit::_RotatableFit, Y::AbstractMatrix;
                                         level::Symbol = :unit, method::Symbol = :varimax,
                                         order_axes::Bool = true, sign_anchor::Symbol = :auto,
                                         anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing,
@@ -624,7 +632,9 @@ function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
 
     Λout = rot.Lambda
     if loading_scale === :standardized
-        total_var = diag(extract_Sigma(fit; level = level, part = :total).Sigma)
+        total_var = fit isa GllvmFit ?
+            diag(extract_Sigma(fit; level = level, part = :total).Sigma) :
+            diag(sigma_y_site(fit, Y))
         all(v -> v > 0, total_var) ||
             throw(ArgumentError("extract_rotated_loadings_table(loading_scale=:standardized) " *
                 "requires strictly positive per-trait total variance."))
