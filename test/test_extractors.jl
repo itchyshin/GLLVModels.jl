@@ -164,7 +164,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test all(x -> isapprox(abs(x), 1.0; atol = 1e-8), extract_correlations(fit))
 
         # `level = :total` recovers the legacy total-variance forward.
-        @test extract_communality(fit; level = :total) ≈ GLLVModels.communality(fit)
+        @test extract_communality(fit; level = :total) ≈ GLLVModels.communality(fit; denominator = :site)
         @test extract_correlations(fit; level = :total) ≈ GLLVModels.correlation(fit)
         R_total = extract_correlations(fit; level = :total)
         @test all(≈(1.0; atol = 1e-10), diag(R_total))
