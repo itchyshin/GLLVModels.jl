@@ -205,6 +205,7 @@ optimum the default start reaches). The default start is not always the best one
 time. A start that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
 function fit_nb_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_nb_gllvm")
     n_init >= 1 || throw(ArgumentError("fit_nb_gllvm: n_init must be at least 1; got $n_init"))
     return _best_of_starts(_fit_nb_gllvm_start, Y, K, n_init, kwargs)
 end
