@@ -271,3 +271,47 @@ end
                                               eigmin_floor = -Inf)
     @test ll_unguarded > Float64(c["r_loglik"]) + 100
 end
+
+# Q-F7-7: the density and the mode search clamp the structural-zero logit at ±30; the observed
+# curvature in the log-determinant is taken at the same clamped value. A trait without zero
+# inflation sits near logit_zi = -45 (gllvmTMB's own optimum had -45), so a zero count at a count
+# mean of about 40 to 50 has exp(-mu) between the two values of pi.
+@testset "zi_* observed curvature uses the clamped structural-zero logit" begin
+    cur(lz, mu) = GLLVModels._zi_observed_curvature(GLLVModels._ZiPoisCell(lz), 0, log(mu))
+    for mu in (20.0, 40.0, 45.0)
+        @test cur(-45.0, mu) == cur(-30.0, mu)
+    end
+    @test cur(-20.0, 40.0) != cur(-30.0, 40.0)          # inside the clamp, nothing changes
+    Λ = fill(1.0, 2, 1)
+    zip_ll(lz, mu; kw...) = zi_marginal_loglik_laplace(zi_poisson(), zeros(Int, 2, 1), Λ,
+                                fill(log(mu), 2), fill(lz, 2); kw...)
+    for mu in (40.0, 45.0, 50.0)                        # same model after the clamp: same value
+        @test zip_ll(-45.0, mu) == zip_ll(-30.0, mu)
+        @test zip_ll(-45.0, mu; eigmin_floor = -Inf) == zip_ll(-30.0, mu; eigmin_floor = -Inf)
+        @test isfinite(zip_ll(-45.0, mu; eigmin_floor = -Inf))
+    end
+    @test zip_ll(-45.0, 30.0; eigmin_floor = -Inf) == zip_ll(-45.0, 30.0)   # a proper site is unchanged
+end
+
+# A site precision with a negative determinant has no log-determinant: -Inf whatever the floor,
+# not the raw DomainError from `logdet` that `eigmin_floor = -Inf` used to let through. With the
+# clamped curvature a proper maximum of the site posterior always has a positive precision, so
+# the case is built with a test cell whose observed weight is a fixed negative number.
+struct _NegWeightCell
+    base::GLLVModels._ZiPoisCell
+end
+GLLVModels._tp_pieces(c::_NegWeightCell, y, ηz, ηc) = GLLVModels._tp_pieces(c.base, y, ηz, ηc)
+GLLVModels._tp_observed_Wc(::_NegWeightCell, y, ηc, Wc) = -10.0
+@testset "zi_marginal_loglik_laplace: indefinite site precision is -Inf at eigmin_floor = -Inf" begin
+    cells = [_NegWeightCell(GLLVModels._ZiPoisCell(-30.0)) for _ in 1:2]
+    site(floor) = GLLVModels._zi_loglik_site(cells, [0, 0], zeros(2, 1), fill(1.0, 2, 1),
+                                             fill(-30.0, 2), fill(log(2.0), 2);
+                                             eigmin_floor = floor, maxiter = 100, tol = 1e-9)
+    @test site(ZI_LAPLACE_EIGMIN_FLOOR) == -Inf      # A = 1 - 20 < 0: the guard
+    @test site(-Inf) == -Inf                         # was a DomainError from logdet    # two negative eigenvalues (A = I - 10 I): the determinant is positive, the precision is not
+    site2(floor) = GLLVModels._zi_loglik_site(cells, [0, 0], zeros(2, 2), [1.0 0.0; 0.0 1.0],
+                                              fill(-30.0, 2), fill(log(2.0), 2);
+                                              eigmin_floor = floor, maxiter = 100, tol = 1e-9)
+    @test site2(ZI_LAPLACE_EIGMIN_FLOOR) == -Inf
+    @test site2(-Inf) == -Inf
+end

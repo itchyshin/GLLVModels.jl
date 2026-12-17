@@ -152,9 +152,12 @@ _tp_pieces(c::_ZiBinCell, y, ηz, ηc) = _tp_pieces(ZIB(c.N), y, ηz, ηc)
 
 # Observed count curvature -d^2 log f / d eta^c^2 at the cell's own logit_zi, by
 # nested forward-mode AD of the mixture log-density itself (the quantity TMB's AD
-# differentiates), so no hand-derived second derivative is involved.
+# differentiates), so no hand-derived second derivative is involved. The logit is
+# clamped at ±30 first: the mode search and the log-density use that value, and
+# the curvature must be taken at the same point (Q-F7-7).
 function _zi_observed_curvature(c, y, ηc)
-    d1(e) = ForwardDiff.derivative(e2 -> _tp_pieces(c, y, c.logit_zi, e2)[5], e)
+    lz = _clamp_eta(c.logit_zi)
+    d1(e) = ForwardDiff.derivative(e2 -> _tp_pieces(c, y, lz, e2)[5], e)
     return -ForwardDiff.derivative(d1, ηc)
 end
 _tp_observed_Wc(c::_ZiPoisCell, y, ηc, Wc) = _zi_observed_curvature(c, y, ηc)
@@ -217,7 +220,13 @@ function _zi_loglik_site(fams, y, Λz, Λ, logit_zi, β; eigmin_floor, maxiter, 
         ℓ += logf
     end
     A = Symmetric(Λ' * (W .* Λ) + I)
-    (size(A, 1) == 0 || eigmin(A) >= eigmin_floor) || return -Inf   # eigmin throws on 0x0 (K = 0)
+    if size(A, 1) > 0                                   # eigmin throws on 0x0 (K = 0)
+        λmin = eigmin(A)
+        # A precision that is not positive definite has no Laplace log-determinant: -Inf whatever
+        # the floor. (A negative determinant would make `logdet` throw a raw DomainError, and an
+        # even number of negative eigenvalues gives a finite but meaningless one.)
+        (λmin >= eigmin_floor && λmin > 0) || return -Inf
+    end
     return ℓ - 0.5 * dot(ẑ, ẑ) - 0.5 * _laplace_logdet(A)
 end
 
@@ -239,7 +248,10 @@ matrix). The Laplace log-determinant uses the observed curvature, as TMB does.
 With `Λ = 0` the value is the exact independent-mixture log-likelihood. Returns
 `-Inf` if a site's mode search fails, or if a site's Laplace precision has an
 eigenvalue below `eigmin_floor` (default [`ZI_LAPLACE_EIGMIN_FLOOR`](@ref); pass
-`-Inf` for the unguarded value, which is what gllvmTMB's objective returns).
+`-Inf` for the unguarded value, which is what gllvmTMB's objective returns). A site
+precision that is not positive definite has no log-determinant and gives `-Inf` whatever
+`eigmin_floor` is. The structural-zero logit is clamped at ±30 in the curvature, as in the
+log-density and the mode search.
 """
 function zi_marginal_loglik_laplace(family::_ZiTwinFamily, Y::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, logit_zi::AbstractVector;
