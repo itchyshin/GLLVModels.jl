@@ -484,15 +484,34 @@ _ds_z_discrete(d, y, v) =
 # Continuous distribution: u = F(y), no jitter (v = 1).
 _ds_z_continuous(d, y) = _ds_z(0.0, cdf(d, y), 1.0, ccdf(d, y), 1.0)
 
+# Conditional SD of y given the latent scores: sqrt(diag(Σ_y_site − ΛΛ')). Equals σ_eps on a plain fit.
+function _gaussian_cond_sd(fit::GllvmFit)
+    Λ = fit.pars.Λ
+    return sqrt.(max.(diag(sigma_y_site(fit)) .- vec(sum(abs2, Λ; dims = 2)), 0.0))
+end
+
 """
     residuals(fit::GllvmFit, y; type=:dunnsmyth, X=nothing, X_lv=nothing,
               mask=nothing, offset=nothing) -> p×n matrix
 
 Conditional residuals at the predicted latent scores. For the Gaussian family the
 Dunn–Smyth randomized quantile residual reduces (continuous CDF) to the
-standardized residual `(y − μ) / σ_eps`, which also equals the `:pearson`
-residual. `μ` is the conditional fitted mean (see [`predict`](@ref)). Unobserved
-(masked) cells come back as `NaN`.
+standardized residual `(y − μ) / s`, which also equals the `:pearson`
+residual. `μ` is the conditional fitted mean (see [`predict`](@ref)) and
+`s = sqrt(diag(Σ_y_site − Λ Λ'))` is the conditional SD of `y` given the latent
+scores that `predict` and [`getLV`](@ref) condition on (`Σ_y_site` is
+[`sigma_y_site`](@ref), `Λ` the loadings of the scores). On a plain fit (no
+`has_diag`, `K_W`, ...) `s` equals `σ_eps`, so the residual is `(y − μ) / σ_eps`.
+With `has_diag = true` or `K_W > 0`, `s` also contains the unique and W-tier
+variances, which `μ` does not remove, so dividing by `σ_eps` alone would
+over-state the residual spread.
+
+gllvmTMB standardises differently: its fitted mean already includes the
+unit-level (unique) effects, so it divides by `σ_eps`. Here those effects stay in
+the residual and the scale is the conditional SD instead. Residuals from the
+two packages therefore differ on `has_diag` / `K_W` fits.
+
+Unobserved (masked) cells come back as `NaN`.
 
 `mask` and `offset` follow the same rules as in [`getLV`](@ref): only Gaussian fits
 that retained their integration data accept them, and any other `GllvmFit` throws an
@@ -508,11 +527,11 @@ function residuals(fit::GllvmFit, y::AbstractMatrix;
     if _has_gaussian_record(fit)
         q,_=_gaussian_record_problem(fit,y;X=X,mask=mask,offset=offset)
         mu=predict(fit,y;X=X,X_lv=X_lv,mask=mask,offset=offset)
-        return ifelse.(q.data.mask,(q.data.responses.-mu)./fit.pars.σ_eps,NaN)
+        return ifelse.(q.data.mask,(q.data.responses.-mu)./_gaussian_cond_sd(fit),NaN)
     end
     (mask===nothing && offset===nothing) || throw(ArgumentError("mask/offset postfit requires retained Gaussian integration data"))
     μ = predict(fit, y; type = :response, X = X, X_lv = X_lv)
-    return (y .- μ) ./ fit.pars.σ_eps
+    return (y .- μ) ./ _gaussian_cond_sd(fit)
 end
 
 """
