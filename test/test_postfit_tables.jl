@@ -225,6 +225,21 @@ using Distributions: Normal, quantile
                                       rho_grid = [-0.2, 0.2, 0.8])
         @test out_trick.best_rho ≈ 0.2
         @test !out_trick.table.is_best[3]
+        # Q-F5-1: the reference is the best ELIGIBLE refit; ineligible rows are NaN
+        # (as gllvmTMB), so the row with delta_deviance == 0 is the is_best row.
+        @test out_trick.table.delta_deviance[2] == 0
+        @test out_trick.table.relative_logLik[2] == 0
+        @test isnan(out_trick.table.delta_deviance[3])
+        @test isnan(out_trick.table.relative_logLik[3])
+        @test out_trick.table.delta_deviance[1] ≈ 0.32
+        @test argmin(replace(out_trick.table.delta_deviance, NaN => Inf)) == findfirst(out_trick.table.is_best)
+
+        # Q-F5-3: only `:converged` is read; an optim-style `convergence` field is ignored.
+        optim_refit(K, rho) = (logLik = -(rho - 0.2)^2, convergence = 0)
+        out_optim = profile_cross_rho(A_H, A_P, W, (K, rho) -> (logLik = -(rho - 0.2)^2,
+                                      converged = true, convergence = 1); rho_grid = [0.0, 0.2])
+        @test all(out_optim.table.convergence)
+        @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, optim_refit; rho_grid = [0.0, 0.2])
 
         # #732: finite_ll is grid indices — findall(..., finite_ll) would treat
         # positions in that short list as grid rows (wrong when point 1 is non-finite).
