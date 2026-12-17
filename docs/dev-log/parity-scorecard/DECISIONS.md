@@ -48,3 +48,12 @@ Row is `EXISTS_ONLY` on a Poisson base fit. Real asymmetry: R `ordination_uncert
 ## Earlier decisions already in the repo (for reference)
 - `fam_zi_nbinom2` is `KNOWN_GAP` (3 Dec 4:58 PM): see `known_gaps.tsv`.
 - Absolute floor 1e-4 below 0.05, and a documented skip of `d.df` above 1e3 (3 Dec PM decisions): see `compare.py`.
+## 17 Dec 2026: scorecard labels decided (Shinichi, 6:49 AM MT, via Brian in the Engine team; design approval, not a merge)
+
+Applied by Antigravity (lane antigravity-scorecard-labels-1217) on the committed 16 Dec scorecard (`scorecard-2026-12-16.csv`, `SUMMARY.md` regenerated with `summarize.py`). No re-run, no tolerance, driver or package change.
+
+- `str_twolevel_gaussian`: FAIL -> **KNOWN_GAP**, added to `known_gaps.tsv`. This supersedes the 4 Dec "stays FAIL" entry above: same cause (R-only `d.sigma_eps` on the boundary, 8.4e-4; Julia fixes it at 0; logLik and every shared quantity agree), now accepted as a known gap.
+- `fam_delta_beta`: ERROR_R -> **REFUSED_IN_R** (new status). gllvmTMB has no Beta delta family, so R refuses with "Unsupported delta family: binomial/Beta" and no valid R comparator exists. REFUSED_IN_R did not exist before. It was added in the least invasive way, mirroring KNOWN_GAP: a new `refused_in_r.tsv` (row_id, reason), and `compare.py` relabels a listed row only when it comes out `ERROR_R` (a row that R starts fitting reverts to its own status). `summarize.py` lists REFUSED_IN_R rows in their own section; they are not red and are in neither the PASS nor the FAIL count.
+- `ft_make_mesh` is a DRModels.jl scorecard row (#1689), not a row here, so it was applied there. This scorecard's `miss_make_mesh` (EXISTS_ONLY) is unchanged.
+
+Totals (136 rows): before PASS 72, FAIL 3, KNOWN_GAP 1, ERROR_R 1; after PASS 72, FAIL 2, KNOWN_GAP 2, REFUSED_IN_R 1, ERROR_R 0. PASS share among PASS+FAIL rows 96.0% (72/75) -> 97.3% (72/74). Other statuses unchanged (NOT_RUN 16, MISSING_IN_R 16, MISSING_IN_JULIA 13, EXISTS_ONLY 13, REFUSED_BOTH 1).

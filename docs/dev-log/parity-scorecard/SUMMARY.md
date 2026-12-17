@@ -1,6 +1,6 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 136 rows; PASS = 72 (52.9% of all rows; 96.0% among the 75 PASS+FAIL rows). EXISTS_ONLY rows (13) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (1) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 136 rows; PASS = 72 (52.9% of all rows; 97.3% among the 74 PASS+FAIL rows). EXISTS_ONLY rows (13) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (2) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
@@ -11,9 +11,9 @@ Pair `gllvm`; 136 rows; PASS = 72 (52.9% of all rows; 96.0% among the 75 PASS+FA
 | MISSING_IN_R | 16 |
 | MISSING_IN_JULIA | 13 |
 | EXISTS_ONLY | 13 |
-| FAIL | 3 |
-| ERROR_R | 1 |
-| KNOWN_GAP | 1 |
+| FAIL | 2 |
+| KNOWN_GAP | 2 |
+| REFUSED_IN_R | 1 |
 | REFUSED_BOTH | 1 |
 
 ## Method
@@ -34,15 +34,23 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 | # | row | status | quantity | max_rel_diff | note |
 |---|---|---|---|---|---|
 | 1 | `str_phylo_latent_poisson` (phylo_latent non-Gaussian) | MISSING_IN_JULIA |  |  | no Julia equivalent found |
-| 2 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
-| 3 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
-| 4 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
-| 5 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
-| 6 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
-| 7 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names; R  |
-| 8 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | Julia Multinomial has no latent variables |
-| 9 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
-| 10 | `miss_confirmatory_lambda` (confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint) | MISSING_IN_JULIA |  |  | Julia has loading_profile confirmatory internals only |
+| 2 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
+| 3 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
+| 4 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
+| 5 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names; R  |
+| 6 | `miss_categorical` (categorical / cumulative_logit / multinomial predictor-model families) | MISSING_IN_JULIA |  |  | Julia Multinomial has no latent variables |
+| 7 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
+| 8 | `miss_confirmatory_lambda` (confirmatory_lambda / suggest_lambda_constraint(s) / lambda_constraint) | MISSING_IN_JULIA |  |  | Julia has loading_profile confirmatory internals only |
+| 9 | `miss_family_gengamma` (gengamma / delta_gengamma / gamma_mix / lognormal_mix / nbinom2_mix / delta_*_mix / delta_poisson_link_* / delta_truncated_nbinom1/2) | MISSING_IN_JULIA |  |  | no Julia family |
+| 10 | `miss_fixed_effect_priors` (fixed_effect_priors / gllvmTMBcontrol priors) | MISSING_IN_JULIA |  |  | Julia has fit_gllvm(priors=) prior tables for limited routes |
+
+## REFUSED_IN_R rows
+
+R refuses the model by design and no valid R comparator exists (Shinichi, 17 Dec 2026 6:49 AM MT). Listed in `refused_in_r.tsv`; `compare.py` relabels an `ERROR_R` row, nothing else changes. Not red, and in neither the PASS nor the FAIL count. If R starts fitting the row it reverts to its own status.
+
+| row | reason |
+|---|---|
+| `fam_delta_beta` | gllvmTMB has no Beta delta family (only binomial/Gamma and binomial/lognormal), so R refuses with 'Unsupported delta family: binomial/Beta'; Julia fit_beta_hurdle_gllvm has no R comparator (Shinichi 17 Dec 2026 6:49 AM MT) |
 
 ## KNOWN_GAP rows
 
@@ -51,6 +59,7 @@ Known, accepted gaps (Shinichi, 3 Dec 4:58 PM): not chased further, not red, not
 | row | quantity | max_rel_diff | reason |
 |---|---|---|---|
 | `fam_zi_nbinom2` | dispersion:d.phi.1 | 0.909 | phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree |
+| `str_twolevel_gaussian` | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference: R also estimates an observation-level sigma_eps (d.sigma_eps, on the boundary at 8.4e-4, not identified apart from the within-tier unique variance) that Julia fit_twolevel_gaussian fixes at 0; logLik and every shared quantity agree (Shinichi 17 Dec 2026 6:49 AM MT) |
 
 ## How to re-run
 

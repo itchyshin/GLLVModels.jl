@@ -74,6 +74,18 @@ def apply_known_gap(rec):
     if rec["status"] == "FAIL" and rec["row_id"] in KNOWN_GAPS:
         rec["status"] = "KNOWN_GAP"; rec["notes"] = "KNOWN_GAP: " + KNOWN_GAPS[rec["row_id"]] + (" ; " + rec["notes"] if rec["notes"] else "")
     return rec
+# REFUSED_IN_R (Shinichi, 17 Dec 2026 6:49 AM MT): rows listed in refused_in_r.tsv that come out ERROR_R are relabelled
+# REFUSED_IN_R (R refuses the model by design and no valid R comparator exists), with the reason prefixed to the notes.
+# Same rules as KNOWN_GAP: scorecard label only, and a listed row that is not ERROR_R keeps its own status.
+def load_refused_in_r():
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "refused_in_r.tsv")
+    if not os.path.exists(f): return {}
+    return {l.split("\t")[0]: l.rstrip("\n").split("\t", 1)[1] for l in list(open(f))[1:] if "\t" in l}
+REFUSED_IN_R = load_refused_in_r()
+def apply_refused_in_r(rec):
+    if rec["status"] == "ERROR_R" and rec["row_id"] in REFUSED_IN_R:
+        rec["status"] = "REFUSED_IN_R"; rec["notes"] = "REFUSED_IN_R: " + REFUSED_IN_R[rec["row_id"]] + (" ; " + rec["notes"] if rec["notes"] else "")
+    return rec
 
 for row in csv.DictReader(open(rows_f), delimiter="\t"):
     rid = row["row_id"]; kind = row["kind"]
@@ -181,6 +193,7 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         rec["status"] = "EXISTS_ONLY"; rec["quantity"] = "exists"; rec["max_rel_diff"] = ""
     rec["notes"] = "; ".join(n for n in notes if n)
     apply_known_gap(rec)
+    apply_refused_in_r(rec)
     out.append(rec)
 with open(out_csv, "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=COLS); w.writeheader(); w.writerows(out)
