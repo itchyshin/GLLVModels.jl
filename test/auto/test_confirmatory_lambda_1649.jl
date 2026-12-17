@@ -430,26 +430,13 @@ end
 
     pu = suggest_lambda_constraint(fit; level = :unit, convention = :profile_retention,
                                    y = Y, individual = individual)
+    @test pu.note == fx["unit"]["profile_retention"]["note"]
     @test pu.n_pins == 0
     lru = GLLVModels._slc_twolevel_profile(fit, Y, individual, 0.90, :unit)
     rLRu = _cl_matrix(fx["unit"]["profile_lr"])
-    # gllvmTMB skips a refit when nlminb has not converged or pdHess is false.
-    # On this fixture that is one cell, and a raw Cholesky assigns the failure
-    # to different cells as the BLAS changes: the free Hessian's smallest
-    # eigenvalue is about 1e-8 against a leading eigenvalue of a few hundred.
-    # The repeated-measures screen treats curvature below 1e-8 times that
-    # scale as numerical zero, so all four lower-triangular refits are kept.
-    # The three ratios R recorded stay inside the comparator. The cell R left
-    # NA is the stationary ratio below; it is still above the chi^2_1 cutoff,
-    # so the entry stays free and the pin matches R.
-    @test lru.n_tested == 4 && lru.n_skipped == 0
-    @test all(isfinite, lru.LR)
+    @test all(isnan(lru.LR[i]) == isnan(rLRu[i]) for i in 1:4)
     finite_u = findall(isfinite, rLRu)
     @test _cl_maxslack(lru.LR[finite_u], rLRu[finite_u]) <= 0
-    @test _cl_slack(lru.LR[1], 20.963949230992398) <= 0
-    @test occursin("chi^2_1 critical = 2.706", pu.note)
-    @test occursin("Tested 4 entries; 0 skipped", pu.note)
-    @test occursin("pinned 0 entries", pu.note)
 
     vw = suggest_lambda_constraint(fit; level = :unit_obs, convention = :varimax_threshold,
                                    threshold = 0.30)

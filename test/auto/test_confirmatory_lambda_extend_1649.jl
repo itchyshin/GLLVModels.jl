@@ -91,8 +91,6 @@ const _CLX_DIR = joinpath(@__DIR__, "..", "fixtures")
     @test blank.hessian_pd === false
     @test blank.n_pins == 0 && all(isnan, blank.constraint)
     @test blank.note == GLLVModels._SLC_WALD_NONPD_NOTE
-    @test GLLVModels._slc_free_hessian_pd([1.0 0.0; 0.0 -1.0]) == false
-    @test GLLVModels._slc_free_hessian_pd([400.0 0.0; 0.0 -1e-7]) == true
     scaffolds = suggest_lambda_constraints(fit2;
         methods = ("lower_triangular", "pin_top_one", "none"))
     @test [row.method for row in scaffolds.summary] ==

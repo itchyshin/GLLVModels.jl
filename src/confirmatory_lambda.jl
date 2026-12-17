@@ -23,10 +23,6 @@ const _SLC_EVIDENCE_RANK = Dict{Symbol, Int}(
     :wald_retention => 4,
     :profile_retention => 5,
 )
-# Negative curvature below this fraction of max(max |eigenvalue|, 1) is
-# numerical zero. gllvmTMB's profile skip is nlminb convergence or pdHess;
-# on a near-stationary Hessian that Cholesky flips with the BLAS.
-const _SLC_HESS_REL_TOL = 1e-8
 const _SLC_WALD_NONPD_NOTE =
     "wald_retention: the observed information is not positive definite; returning NaN entries (hessian_pd = false) instead of Wald pins."
 
@@ -315,10 +311,7 @@ definite does not throw. That return has an all-`NaN` `constraint`,
 is issued. Other conventions omit `hessian_pd`. `profile_retention` still
 follows gllvmTMB: a test refit that does not converge, or whose free Hessian
 is not positive definite, is skipped (`NaN` likelihood ratio, entry kept
-free). On a repeated-measures fit the free Hessian is positive definite when
-its smallest eigenvalue is at least `-1e-8 * max(max |eigenvalue|, 1)`;
-curvature below that is numerical zero, so a Cholesky coin-flip does not
-change which likelihood ratios are recorded.
+free).
 """
 function suggest_lambda_constraint(trait_names::AbstractVector{<:AbstractString},
                                   d::Real;
@@ -795,18 +788,6 @@ function _slc_wald_nonpd(M::Matrix{Float64}, K::Int, level::Symbol)
                        hessian_pd = false)
 end
 
-# Positive definite up to `_SLC_HESS_REL_TOL`. A raw `isposdef` on a
-# near-stationary profile Hessian changes which likelihood ratios are `NaN`.
-function _slc_free_hessian_pd(H)
-    (H === nothing || !(H isa AbstractMatrix) || isempty(H)) && return false
-    size(H, 1) == size(H, 2) || return false
-    all(isfinite, H) || return false
-    Hs = Symmetric((H .+ transpose(H)) ./ 2)
-    ev = eigvals(Hs)
-    sc = max(maximum(abs, ev), 1.0)
-    return minimum(ev) >= -_SLC_HESS_REL_TOL * sc && maximum(ev) > _SLC_HESS_REL_TOL * sc
-end
-
 function _slc_is_ordinary_unit(fit::GllvmFit, level::Symbol)
     m = fit.model
     return level === :unit && m.K_W == 0 && !m.has_diag && m.K_phy == 0 && !m.has_phy_unique
@@ -1012,7 +993,12 @@ function _slc_twolevel_profile(fit::TwoLevelFit, y, individual, retention_prob::
                 e isa InterruptException && rethrow()
                 H = nothing
             end
-            ok = _slc_free_hessian_pd(H === nothing ? nothing : H[free, free])
+            if H === nothing
+                ok = false
+            else
+                _, pd = _tw_sigma_from_hessian_matrix(H[free, free])
+                ok = pd
+            end
         end
         if !ok
             n_skipped += 1
