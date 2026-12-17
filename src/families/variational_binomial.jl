@@ -291,7 +291,7 @@ Fit a Binomial GLLVM by maximising the **variational** lower bound
 ([`binomial_marginal_loglik_va`](@ref)) over `[β; vec(Λ)]` with L-BFGS — the VA
 counterpart of [`fit_binomial_gllvm`](@ref) (which maximises the Laplace
 marginal). `Y` is a p×n integer response matrix; `N` the matching trial counts
-(default all-ones, i.e. Bernoulli / binary). Same warm start as the Laplace
+(default all-ones, i.e. Bernoulli / binary). `N` may be an Integer or a real matrix: an observed cell must hold a finite whole number >= 0 (`ArgumentError` naming `N` and the first bad cell otherwise); at an unobserved cell (`mask` false or `missing` in `Y`) any value, `missing` or `NaN` is ignored. Same warm start as the Laplace
 driver (empirical link-scale intercepts + SVD loadings); the outer optimiser is
 driven by an exact envelope-theorem analytic gradient (one inner-solve pass per
 evaluation). The returned `BinomialFit`'s `loglik` field holds the maximised ELBO (a
@@ -304,13 +304,13 @@ derived from those cells (a one-time `@info`) and unobserved cells are dropped
 from the ELBO. Pass `mask` to drop additional cells.
 """
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
-        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, K::Integer,
+        N::Union{Nothing, AbstractMatrix} = nothing, K::Integer,
         link::Link = LogitLink(),
         g_tol::Real = 1e-5, iterations::Integer = 500,
         maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
     _va_require_canonical_link("fit_binomial_gllvm_va", link, LogitLink())
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? fill(1, p, n) : _whole_trials(N, Y, mask; caller = "fit_binomial_gllvm_va")
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     _va_check_fit_mask(mask, Y)
     _check_response_support(:binomial, Y, mask; caller = "fit_binomial_gllvm_va", N = Nm)

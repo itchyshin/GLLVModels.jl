@@ -75,7 +75,7 @@ p×n matrix, a scalar or a length-p vector). New units from an offset fit withou
 """
 function predict(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing,
                  mask = nothing, offset = nothing, modes::Symbol = :refit)
     _nb_grouped_check_type(type)
     O = _grouped_prediction_offset(fit, Y, offset, mask, "predict")
@@ -137,7 +137,7 @@ predict(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respons
 As [`predict(::BetaGroupedFit, Y)`](@ref) for a grouped-dispersion NB1 fit.
 """
 predict(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response,
-        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+        N::Union{Nothing, AbstractMatrix} = nothing,
         mask = nothing, offset = nothing, modes::Symbol = :refit) =
     _grouped_glm_predict(fit, Y, type, mask, offset, modes, (; N = N))
 
@@ -156,7 +156,7 @@ means `μ` include the fit's offset by the rule of [`predict`](@ref).
 function residuals(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
-                   N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                   N::Union{Nothing, AbstractMatrix} = nothing,
                    mask = nothing, offset = nothing)
     _nb_grouped_check_residual_type(type)
     μ = predict(fit, Y; type = :response, N = N, mask = mask, offset = offset)

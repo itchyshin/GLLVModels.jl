@@ -369,7 +369,7 @@ end
 Fit a Binomial GLLVM by L-BFGS on the Laplace marginal log-likelihood
 (`binomial_marginal_loglik_laplace`). `Y` is a p×n integer response
 matrix (responses × sites); `N` the matching trial counts (default all-ones,
-i.e. Bernoulli / binary). `K` is the latent dimension. Optimises the intercepts
+i.e. Bernoulli / binary). `N` may be an Integer or a real matrix: an observed cell must hold a finite whole number >= 0 (`ArgumentError` naming `N` and the first bad cell otherwise); at an unobserved cell (`mask` false or `missing` in `Y`) any value, `missing` or `NaN` is ignored. `K` is the latent dimension. Optimises the intercepts
 `β` and loadings `Λ`.
 
 `X_lv` (n×q_lv) activates the predictor-informed latent-score mean
@@ -411,7 +411,7 @@ requested).
 """
 function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         link::Link = LogitLink(),
-        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing,
+        N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
         offset = nothing, gradient::Symbol = :analytic,
         hessian::Symbol = _default_hessian(Binomial(), link),
         β_init = nothing, Λ_init = nothing,
@@ -432,7 +432,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         throw(ArgumentError("fit_binomial_gllvm: a non-default hessian is not yet supported " *
                             "together with X_lv"))
     end
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? fill(1, p, n) : _whole_trials(N, Y, mask; caller = "fit_binomial_gllvm")
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
 

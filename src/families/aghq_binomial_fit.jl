@@ -2,7 +2,7 @@
     fit_binomial_gllvm(Y; K, N=nothing, aghq=false, aghq_control=(;), kwargs...)
 
 Fit successes in a responses × sites matrix, with matching trials `N` (default
-one). Default off and `aghq=1` preserve the Laplace optimizer. Positive node
+one). `N` may be an Integer or a real matrix: an observed cell must hold a finite whole number >= 0 (`ArgumentError` naming `N` and the first bad cell otherwise); at an unobserved cell (`mask` false or `missing` in `Y`) any value, `missing` or `NaN` is ignored. Default off and `aghq=1` preserve the Laplace optimizer. Positive node
 counts or `true`/`:auto` request ordinary loadings-only AGHQ with logit, probit
 or cloglog link. Automatic selection declines at 20 traits; dimensions above
 five or predictor-informed scores retain Laplace with warning and provenance.
@@ -21,6 +21,7 @@ this API is not a full parity or calibrated-inference claim.
 """
 function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),kwargs...)
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
+    kwargs=_entry_trials_kwargs(kwargs,Y,"fit_binomial_gllvm")
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
         throw(ArgumentError("fit_binomial_gllvm: loading_ridge is not supported together with aghq (aghq != false)"))
