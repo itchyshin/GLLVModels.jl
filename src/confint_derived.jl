@@ -1058,6 +1058,15 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                             max_bisect::Integer = 30,
                             bounds::Union{Nothing, Tuple{Real, Real}} = nothing)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    (initial_step === nothing || (isfinite(initial_step) && initial_step > 0)) ||
+        throw(ArgumentError(
+            "profile_ci_derived: initial_step must be finite and > 0; got $initial_step"))
+    (isfinite(penalty_weight) && penalty_weight > 0) || throw(ArgumentError(
+        "profile_ci_derived: penalty_weight must be finite and > 0; got $penalty_weight"))
+    max_expand >= 1 || throw(ArgumentError(
+        "profile_ci_derived: max_expand must be >= 1; got $max_expand"))
+    max_bisect >= 0 || throw(ArgumentError(
+        "profile_ci_derived: max_bisect must be >= 0; got $max_bisect"))
     _check_unpinned_refit(fit, "profile_ci_derived")
     y === nothing && throw(ArgumentError(
         "profile_ci_derived requires the data matrix `y`"))
