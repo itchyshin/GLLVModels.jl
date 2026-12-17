@@ -73,7 +73,6 @@ using GLLVModels, LinearAlgebra, Random, Test
     @test_throws r"positive finite Gamma responses in trait row 3" select_lv(Y, sources; opts...)
     @test_throws r"no Gaussian residual SD" select_lv(Y, sources; opts..., mask, sigma_eps_fixed=1.0)
     @test_throws ArgumentError select_lv(Y, sources; opts..., mask, N=2)
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Poisson(), G.Gamma()], 3)
     @test_throws ArgumentError G._mixed_rank_response([G.Gamma(), G.Gamma()], 2)
     @test occursin("trait rows 3", G._structured_dispersed_cv_diagnostic(family,
         (; gaussian_sd=nothing, shapes=[2.0, G._GAMMA_SHAPE_UPPER_WARN]), 3))

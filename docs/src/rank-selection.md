@@ -640,6 +640,63 @@ cells. Both parts of a held log score use the training fit's
 a winner. Intervals from the selected fit are conditional on its chosen
 ranks.
 
+## Compare Gaussian measurements, Poisson counts and Gamma amounts
+
+Compare both source ranks for a response matrix with real-valued
+measurements, counts and positive amounts. Download the
+[response table](assets/structured-rank-mixed-gaussian-poisson-gamma.csv)
+and the [group kernel](assets/structured-rank-mixed-poisson-gamma-kernel.csv)
+into your working directory. Each column of the response table has its
+own family. Julia stores the traits as rows of `Y`, so the family vector
+follows the same trait order after transposing. Here `t1` and `t3` are
+Gaussian, `t2` and `t5` are Gamma, and `t4` is Poisson.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+table, _ = readdlm("structured-rank-mixed-gaussian-poisson-gamma.csv", ','; header=true)
+groups, folds = Int.(table[:, 1]), Int.(table[:, 2])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), table[:, 3:end]))
+K = readdlm("structured-rank-mixed-poisson-gamma-kernel.csv", ',', Float64)
+sources = [
+    SourceCovariance(K + 1e-8I; groups, name=:phy, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, size(K)...); groups, name=:tip, mode=:indep),
+]
+family = [GLLVModels.Normal(), GLLVModels.Gamma(), GLLVModels.Normal(),
+          GLLVModels.Poisson(), GLLVModels.Gamma()]
+options = (; family, ranks=(phy=0:1, tip=0:1), site_groups=groups)
+ic = select_lv(Y, sources; options..., criterion=:bic)
+cv = select_lv(Y, sources; options..., criterion=:blocked_cv, folds)
+
+[(; a.ranks, a.aic, a.bic, a.bic_sites, a.status) for a in ic.attempts]
+[(; a.ranks, a.blocked_cv, a.status) for a in cv.attempts]
+[(; a.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for a in cv.attempts for f in a.folds]
+
+selected = fit_gllvm(Y, sources; options..., criterion=:blocked_cv, folds)
+```
+
+![Blocked cross-validation loss by phylogenetic and nonphylogenetic rank. The pair (1,1) has the lowest loss.](assets/structured-rank-mixed-gaussian-poisson-gamma-cv.png)
+
+Cell BIC counts 392 measured responses and group BIC counts 40 groups.
+Each held fold contains ten whole groups and 98 measured responses. The
+other 30 groups supply 294 responses to the training fit. The Gaussian
+traits share one residual SD. Each Gamma trait estimates its own shape,
+and each Poisson trait uses its log mean without an extra dispersion
+parameter. Each held score uses only the parameters estimated in its
+training fit. A score can be positive when a measured held response uses
+a continuous density. A fold with only measured counts uses probability
+mass and its log score must be nonpositive.
+
+Both BIC conventions and blocked CV choose ranks `(phy=1, tip=1)` on
+this fixture. Some trait-specific source variances approach zero. AIC and
+BIC count all nominal free parameters for each rank pair, including these
+near-zero variance terms. The shortcut returns the full-data fit at the
+selected ranks and reports the same comparison in its log. If a required fold
+fails, inspect its `message`. The blocked comparison then has no winner
+and the shortcut returns `nothing`. Intervals from the selected fit are
+conditional on its chosen ranks.
+
 ## Compare ranks for Poisson counts and Gamma amounts
 
 Supply a family vector in trait order to compare ranks for counts and
