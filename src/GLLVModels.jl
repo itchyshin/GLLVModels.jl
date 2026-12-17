@@ -174,6 +174,10 @@ include("lv_targets.jl")                # internal eta-scale realised LV targets
 include("ordination.jl")                  # ordination output (site scores + species loadings, canonical rotation)
 include("extract_latent_scores.jl")       # gllvmTMB extract_latent_scores() twin (P1 9539352f6, .default/.gllvmTMB_multi only)
 include("model_selection.jl")             # select_lv: latent-dimension selection by AIC/BIC
+include("poisson_rank_sources.jl")        # complete-data structured Laplace rank fits
+include("structured_mixed_rank.jl")     # Gaussian–Poisson conditioning for rank fits
+include("structured_masked_gaussian_rank.jl")
+include("structured_rank_selection.jl")  # select_lv for named covariance sources
 include("model_comparison.jl")            # gllvm_anova: nested-model LRT comparison (gllvmTMB anova.gllvmTMB_multi twin)
 include("cv.jl")                          # cv_gllvm: K-fold cross-validation engine
 include("simulate_fit.jl")               # simulate(fit, …) for the non-Gaussian families

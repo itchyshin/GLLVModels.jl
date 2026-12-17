@@ -44,6 +44,7 @@ makedocs(;
             "Worked example: bootstrap_Sigma_r" => "bootstrap-sigma-r-example.md",
             "Worked example: bootstrap_Sigma_r, phylogenetic tier" => "bootstrap-sigma-r-phy-example.md",
             "Diagnostics and model comparison" => "diagnostics.md",
+            "Choose latent ranks" => "rank-selection.md",
         ],
         "Tested models and limits" => [
             "What can I fit today?" => "what-can-i-fit-today.md",
@@ -61,14 +62,23 @@ makedocs(;
     warnonly = false,
 )
 
-# A standalone local preview still requests this script from the version picker.
-# Deployment supplies its own version index; do not write one for deployed builds.
-if "--local" in ARGS
-    local_sites = filter(path -> isdir(path) && isfile(joinpath(path, "index.html")),
-                         readdir(joinpath(@__DIR__, "build"); join=true))
-    isempty(local_sites) && error("No rendered local documentation site found")
-    for site in local_sites
-        write(joinpath(site, "versions.js"), "var DOC_VERSIONS = [\"dev\"];\n")
+# VitePress keeps the tutorial's CSV links as written. Copy the fixtures
+# to those paths in each rendered site before a local preview or deployment.
+let build = joinpath(@__DIR__, "build"), source_assets = joinpath(@__DIR__, "src", "assets"),
+    local_build = "--local" in ARGS
+    sites = filter(path -> isdir(path) && isfile(joinpath(path, "index.html")),
+                   readdir(build; join=true))
+    local_build && isempty(sites) && error("No rendered local documentation site found")
+    rank_fixtures = filter(name -> occursin(r"^(structured-rank|rank-crossed)-.*\.csv$", name), readdir(source_assets))
+    for site in sites
+        assets = mkpath(joinpath(site, "assets"))
+        for fixture in rank_fixtures
+            cp(joinpath(source_assets, fixture), joinpath(assets, fixture); force=true)
+        end
+        # A standalone preview also needs the version picker index.
+        if local_build
+            write(joinpath(site, "versions.js"), "var DOC_VERSIONS = [\"dev\"];\n")
+        end
     end
 end
 

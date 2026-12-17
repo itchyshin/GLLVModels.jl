@@ -22562,3 +22562,295 @@ assertions with 116 marked broken, zero failed, and zero errored. Shard 2
 used `OPENBLAS_CORETYPE=PRESCOTT` to match the original failures. The local
 Documenter build and reader checks passed. See
 [the convergence report](after-task/2026-12-16-julia-110-convergence.md).
+
+## 2026-12-14 structured rank selection draft
+
+Julia 1.13.4 loaded the package from the draft worktree based on `a88b78d8f`
+with one Julia and BLAS thread. The four structured tests in `test/auto/`
+passed 260 assertions. `test_select_lv_759.jl` passed seven assertions.
+`python3 tools/check_reader_surface.py --landing-contract` passed with 24 source
+pages. See [structured rank selection draft](after-task/2026-12-14-structured-rank-preview.md).
+The review follow-up shared site and fold label validation. The affected
+structured suite passed 62 assertions, including the `NaN` fold-label regression.
+
+## 2026-12-14 NB2 blocked rank selection
+
+Julia `3ed37a63b` on Julia 1.13.4 passed 346 focused assertions with
+one Julia and one BLAS thread. The replicated NB2 fixture scored all
+16 folds and refit ranks (0,2) on 400 cells. The selected refit gradient
+was `9.846e-7`. R agreed on the selected ranks, and the largest held
+log-score difference was 0.000413. The landing contract passed at the
+local integration `5a692fa4f`. Both package tutorials replayed their
+Gaussian and grouped-binomial examples and the automatic shortcut. See the
+[NB2 checkpoint](after-task/2026-12-14-structured-nb2-prediction.md).
+
+## 2026-12-14 Grouped-binomial blocked rank checks
+
+`c9a6f9ccf` passed 153 focused assertions on Julia 1.13.4. All 16
+held folds qualified on the original and split fixtures. At native R
+training estimates, the held scores agreed within `4.4e-12`. The
+shortcut and legacy rank checks passed 30 assertions at `ae4c01222`.
+See the [checkpoint](after-task/2026-12-14-structured-binomial-prediction.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson rank checks
+
+`310fcb674` passed 330 focused assertions on Julia 1.13.4. The new
+conditioned mode matched all six saved native R likelihoods within
+`5.35e-12`. All six independently fitted candidates qualified at the
+same `1e-6` gradient cutoff. Cell BIC chose (0,2), and AIC and group BIC
+chose (1,1), matching R. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-ranks.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson prediction
+
+`588452db3` passed 181 focused assertions on Julia 1.13.4. The mixed
+selector scored four candidate pairs across four folds. The (1,1) refit
+used 400 cells and the fitting shortcut reproduced the comparison.
+R and Julia held scores agree within `1.17e-11` at the saved native
+R parameters. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-prediction.md).
+
+## 2026-12-14 Bernoulli held-group prediction
+
+`9795967d7` passed 250 focused assertions on Julia 1.13.4. Four rank
+pairs scored all four folds and selected (1,2) on 400 single trials.
+The shortcut with the trial matrix omitted reproduced the explicit
+grid and refit with a matrix of ones. A one-class training trait
+withheld the affected fold and the comparison winner. See the
+[checkpoint](after-task/2026-12-14-structured-bernoulli-prediction.md).
+
+## 2026-12-14 Gamma held-group prediction
+
+`ee64d5cdf` passed 348 focused assertions. Four candidate rank pairs
+scored across four whole-group folds and refit (1,1) on 400 responses.
+The shortcut reproduced the full comparison. One held block reached a
+rounding-scale covariance boundary and the fixed-point score agreed
+with the independent calculation. Six Gamma information-criterion
+candidates qualified. The new optimizer reached a higher likelihood at
+(1,1) and changed the close cell-BIC minimum. See the
+[checkpoint](after-task/2026-12-14-structured-gamma-prediction.md).
+
+## 2026-12-14 Zero-truncated Poisson held-group prediction
+
+`8d60d9965` passed 489 focused assertions. Four rank pairs scored across
+four whole-group folds and refit (0,2) on 400 responses. The shortcut
+reproduced the comparison and the selected model. A training trait
+with only ones withheld its fold score. The ordinary Poisson
+comparison and shortcut replay also passed. See the
+[checkpoint](after-task/2026-12-14-structured-truncated-poisson-prediction.md).
+
+## 2026-12-14 Right-censored Poisson held-group prediction
+
+`8e5a5b741` passed 375 focused assertions on Julia 1.13.4. All four
+rank pairs scored across all four whole-group folds. The selected
+ranks were (1,1), refit on 400 responses with 25 free parameters.
+The shortcut reproduced the comparison and refit. Changing held exact
+counts or censor limits left the training inputs and fits unchanged.
+See the
+[checkpoint](after-task/2026-12-14-structured-censored-poisson-prediction.md).
+
+## 2026-12-14 NB1 held-group prediction
+
+`21de12e4b` passed 296 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (1,2) refit on 400 counts with 34 free parameters. The shortcut
+reproduced the comparison and refit. Changing a held count left the
+training parameters and the estimated dispersions unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-nb1-prediction.md).
+
+## 2026-12-14 Beta logit held-group prediction
+
+`f89f57a6d` passed 354 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (0,2) refit on 400 proportions with 29 free parameters.
+The shortcut reproduced the explicit selection. Roundoff-scale
+covariance factorization qualified a difficult training fold with
+the same outer gradient cutoff and signed conditional curvature.
+See the [checkpoint](after-task/2026-12-14-structured-beta-prediction.md).
+
+## 2026-12-14 Grouped beta-binomial held-group prediction
+
+`65eb46ee2` passed 346 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (0,2) refit on 400 success and trial pairs with 29 free parameters.
+The shortcut reproduced the explicit selection and refit. Changes to
+held successes and trial counts each left training inputs and estimates
+unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-betabinomial-prediction.md).
+
+## 2026-12-14 Zero-truncated NB2 information criteria
+
+Julia `ea7b03b7e` qualified all six pairs with the direct source
+factor and existing optimizer retries. AIC and both BIC conventions
+selected (0,1). The largest accepted outer gradient was `9.63345e-7`.
+The focused structured fit and selector checks passed 214 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-information-criteria.md).
+
+## 2026-12-14 Zero-truncated NB2 held-group prediction
+
+At Julia `aac9a139d` all 16 ranks and folds scored. The selected
+ranks (0,2) refit on 400 positive counts with 29 free parameters.
+The automatic-rank shortcut reproduced the comparison and refit.
+The held-count change preserved the training fit and sizes. The
+focused tests passed 156 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-prediction.md).
+
+## 2026-12-15 Masked Poisson structured ranks
+
+The masked Poisson selector passes 60 focused checks at 7920528ee.
+The paired fixture qualifies four information-criterion candidates,
+16 blocked scores and the exact fitting shortcut. The literal
+tutorial at 5d9a8db05 refits the (1,1) winner on 195 observed cells.
+[After-task record](after-task/2026-12-15-masked-poisson-rank.md).
+
+## 2026-12-15 Masked grouped-binomial ranks
+
+Production 9031046cd passes 126 focused checks and the complete
+grouped 16-fold shortcut. The paired observed-cell fixture
+compares four rank pairs and 16 blocked scores. All criteria
+choose (1,1) and blocked CV refits 195 measured response cells.
+[After-task record](after-task/2026-12-15-masked-binomial-rank.md).
+
+## 2026-12-15 Masked NB1 eligibility regression check
+
+The prior complete-data checkpoint expected the selector to refuse a
+missing count. Masked NB1 now reports observed cells when a fit fails.
+The updated check verifies both fold counts, both failed scores and
+the empty choice when the iteration limit is zero.
+[After-task record](after-task/2026-12-15-masked-nb1-eligibility.md).
+
+## 2026-12-15 Masked Lognormal structured ranks
+
+Julia 1.13.4 with one Julia and BLAS thread passed 245 focused assertions
+covering Lognormal, masked Gaussian, structured selection, and the fitting
+shortcut. The literal two-rank tutorial completed its IC and blocked CV
+comparisons on 92 measured response cells. At all 16 fitted R BFGS parameter
+points, the Julia scorer matched the training and held likelihoods within
+`4.82e-11` and `5.55e-13` in absolute difference. The replicated fixture
+qualified 16 folds across four single-pair calls on Totoro. Recombining their
+losses selected (1,1), whose single-pair fit refit on 392 measured cells. The
+largest independently fitted held-score difference against R BFGS was 0.14868.
+All four IC fits qualified. AIC and site BIC selected (1,1), and cell BIC
+selected (0,2), matching the R BFGS choices. The reader surface passed across
+24 source files.
+[After-task record](after-task/2026-12-15-structured-masked-lognormal.md).
+
+## 2026-12-15 Masked Beta structured ranks
+
+The masked selector estimates one precision per response. Its blocked
+score uses measured training and held cells and signed observed
+curvature. All 144 focused assertions passed on Julia 1.13.4, including
+the complete Beta regressions, mask and missing equivalence, and the
+negative curvature and failed-fold controls. All four candidate pairs
+qualified on the 392-cell fixture. AIC, cell BIC and site BIC selected
+(0,2), with 29 free parameters.
+
+## 2026-12-15 Masked beta-binomial structured ranks
+
+The selector pairs measured successes with their trial totals and
+maps each cell to its response precision. A blocked fold retains
+the observed cells, groups, successes and trials alongside its
+signed log score. All 294 focused assertions passed. The matching
+two-source fixture qualified all four candidate pairs on 392
+measured cells. AIC and blocked CV selected (0,2). Both BIC
+conventions selected (0,1). All 16 required blocked scores were
+finite, and the full-data blocked refit used 29 free parameters.
+
+## 2026-12-15 Masked zero-truncated rank checks
+
+The measured count paths retain observed ones and apply the
+training support checks after omitting missing cells. The NB2
+likelihood maps each measured cell to its response size and
+keeps the signed conditional curvature check. All 322 focused
+assertions passed. The measured zero-truncated Poisson grid
+qualifies all four information-criterion pairs on 392 cells
+and scores all 16 whole-group folds. Group BIC and blocked
+CV choose (0,2). The local NB2 fixture checks are in progress.
+
+## 2026-12-15 Measured ZIP structured ranks
+
+The selector uses measured zero and positive counts for the ZIP
+likelihood, cell and site BIC, and held-group scoring. Julia 1.13.4
+passed 388 focused ZIP assertions, covering the two covariance
+factor layouts, the signed precision gates, mask and missing
+equivalence, measured fold counts, and the fitting shortcut.
+Complete ZINB2 and grouped zero-inflated binomial checks passed
+802 assertions. The reader source check covered 24 files. The
+fitted R and Julia comparison remains open.
+[After-task record](after-task/2026-12-15-masked-zip-rank.md).
+
+2026-12-15: Measured ZINB2 rank selection uses response-specific size
+parameters for masked information criteria and held-group scoring.
+Julia 1.13.4 with one Julia and BLAS thread passed 479 assertions in the
+ZINB2 file, including 60 on the new ragged-gradient and measured fitting
+paths. A separate measured-source confounding control passed 2 assertions.
+ZIP and zero-inflated binomial passed 387 and 383 assertions. The reader
+source check passed for 24 files. The paired R and Julia
+comparison is tracked separately.
+[After-task record](after-task/2026-12-15-masked-zinb2-rank.md).
+
+2026-12-15: Measured grouped ZIB rank selection carries the paired
+success and denominator through information criteria, whole-group
+scoring and the fitted shortcut. Julia 1.13.4 with one Julia and BLAS
+thread passed 431 ZIB assertions, including 48 on the measured route,
+along with 387 ZIP and 481 ZINB2 assertions. The extracted tutorial
+ran four site-BIC fits on 424 measured cells. The reader source check
+passed for 24 files. Paired production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-zib-rank.md).
+
+2026-12-15: Measured shared-predictor Delta lognormal and Delta Gamma
+rank selection extends the observed-cell likelihood, gradients,
+information criteria, whole-group CV and fitted shortcut. Julia
+1.13.4 with one Julia and BLAS thread passed 210 focused assertions.
+The extracted lognormal tutorial compared four site-BIC candidates
+on 424 measured cells using the archived interleaved folds. The
+reader source check passed for 24 files. Paired production fits are
+tracked separately.
+[After-task record](after-task/2026-12-15-masked-delta-rank.md).
+
+2026-12-15: Measured Tweedie rank selection uses the measured pairs
+of mean, dispersion and power derivatives for both fixed common
+and estimated per-response powers. Julia 1.13.4 with one Julia and
+BLAS thread passed 206 Tweedie assertions and 210 adjacent Delta
+assertions. The reader source check passed for 24 files. Paired
+production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-tweedie-rank.md).
+
+2026-12-15: Measured probit and complementary log-log structured
+binomial rank selection accepts masks and missing success or trial
+counts for information criteria, whole-group scoring and the fitted
+shortcut. Julia 1.13.4 with one Julia and BLAS thread passed 482
+two-link, 66 masked logit and 28 Bernoulli assertions. The extracted
+grouped cloglog tutorial ran all four BIC fits and 16 held folds on
+the paired mask. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-binomial-links-rank.md).
+
+2026-12-15: G22b measured ordinal structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 255 focused assertions. The exact logit tutorial ran four BIC fits on 568 measured cells and 16 held folds on 426 training and 142 held cells per fold. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-ordinal-rank.md).
+
+2026-12-15: G23b measured Student-t structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 333 Student-t and 245 neighboring assertions. Fixed and estimated degrees of freedom each completed four BIC fits and 16 whole-group held scores on the shared fixture. Both selectors and fitted shortcuts agreed within each mode. The archived complete-data comparison was identical in both modes.
+[After-task record](after-task/2026-12-15-masked-student-rank.md).
+
+2026-12-15: Rank tutorial CSV downloads. The docs-only follow-up to G23b copies all 19 `structured-rank-*.csv` assets into each rendered site. The final tutorial page passed the 38-page reader check, all four CSV links resolved, and all 19 rendered files matched the package source bytes. The postbuild block passed eight local and synthetic deployment checks.
+
+2026-12-15: structured Exponential rank selection at Gamma shape one. Julia 1.13.4 used one Julia and one BLAS thread. Focused suite 756 passed, including 50 Exponential rank checks and the Exponential, Gamma, binomial link and Poisson neighbors. Both native grids qualified four information-criterion candidates and 16 CV folds. Public shortcut outputs and refit coordinates matched. All fitted training points reproduced their signed held scores, with largest gradient finite-difference discrepancy `2.91e-8`. Julia replayed all 32 R-fitted scores within `2.01e-10` log units. The literal tutorial and Documenter local build passed, the reader checker passed for 38 rendered pages, and both downloaded CSVs matched their source bytes. See `docs/dev-log/after-task/2026-12-15-structured-exponential-rank.md`.
+
+2026-12-15: Structured ranks for Gaussian, Poisson and Exponential traits. The measured Julia fixture qualified four information-criterion candidates and 16 folds. Both public fit shortcuts matched the selector tables and returned estimates. At 16 newly fitted training points, the separate Python replay agreed within `2.85e-13` log units. A held-only positive measurement changed its score with identical training estimates. See [the after-task report](after-task/2026-12-15-structured-mixed-exponential-rank.md).
+
+2026-12-15: Bernoulli logit in structured mixed ranks. Julia 1.13.4 with one Julia thread and one BLAS thread passed 419 focused assertions. All four measured information-criterion candidates and 16 blocked folds qualified. The public BIC and blocked-CV shortcuts matched the selector results. All 16 finite-difference and independent score replays passed. Flipping one held binary outcome changed its score with exactly equal training estimates and likelihood. The literal tutorial reproduced both winners with the packaged data. See [the after-task report](after-task/2026-12-15-structured-mixed-bernoulli-rank.md).
+
+2026-12-15: Gaussian-containing structured mixed family subsets. Julia 1.13.4 with one Julia and one BLAS thread passed 521 focused assertions. All four newly admitted layouts passed their rank-zero pilots. The measured grids qualified 16 information-criterion candidates and 64 CV folds. All matching public shortcuts, 64 endpoint derivative checks and independent fitted likelihood replays passed. The reader-source check passed. See [the after-task report](after-task/2026-12-15-structured-mixed-subsets-rank.md).
+
+2026-12-15: Structured rank mixtures of Poisson, Exponential and one-trial Bernoulli traits. Julia 1.13.4 with one Julia and one BLAS thread passed 713 focused assertions. All four measured layouts qualified their rank-zero pilots, 16 information-criterion candidates and 64 held folds with zero Gaussian residual parameters. Both fitted shortcuts matched their explicit comparisons, and all 64 derivative checks and 80 independent fitted likelihood replays passed. See [the after-task report](after-task/2026-12-15-structured-mixed-nongaussian-rank.md).
+
+2026-12-15: Measured hurdle Poisson ranks with intercept-only occurrence and ranked positive-count covariance. Julia 1.13.4 with one Julia and one BLAS thread passed 424 focused assertions. All four information-criterion candidates and 16 held folds qualified on the 392-outcome fixture, including 219 positive counts. Both fitted shortcuts matched the explicit selection. Independent likelihoods at the fitted parameters and both held-only perturbations agreed within `9.10e-13` log units. See [the after-task report](after-task/2026-12-15-structured-hurdle-poisson-rank.md).
+
+2026-12-15: Measured hurdle NB2 compares named ranks through the signed-curvature zero-truncated count route and estimates one size per trait. Julia 1.13.4 with one Julia and one BLAS thread passed 340 focused assertions. The sparse mask reproduced its size diagnostic and withheld both automatic selections. The matched-zero grid qualified four IC candidates and 16 held folds, and both automatic shortcuts matched the explicit selections. Independent replay at the fitted parameters matched all checked components within `6.54e-11` log units. See [the after-task report](after-task/2026-12-15-structured-hurdle-nb2-rank.md).
+
+2026-12-15: Measured hurdle Beta compares named covariance ranks for interior proportions and estimates one precision per trait. Julia 1.13.4 with one Julia and one BLAS thread passed 191 focused assertions. All four IC rows and 16 held folds qualified, and both automatic shortcuts matched the explicit fits. Independent replay agreed within `2.45e-11` log units at the fitted coordinates. See [the after-task report](after-task/2026-12-15-structured-hurdle-beta-rank.md).
+
+2026-12-15: G36 structured Poisson–Gamma rank selection. Julia 1.10.12 ran on one Julia thread and one BLAS thread from base `a0cfc324c0924a357053081462556696b739305b`. Nine focused files passed 706 assertions, including 75 for the new mixture. The shared 392-cell grid qualified four IC candidates and 16 whole-group folds. Both public shortcuts reproduced the explicit refits. The normalized Julia likelihood at the R pilot coordinates agreed within `3.55e-11` log units. A separate training replay reproduced all 16 Julia held scores exactly. See `2026-12-15-mixed-poisson-gamma-rank.md` for scope and receipts.
+
+2026-12-15: G37 structured Poisson–NB2 rank selection on base `4e9482b5d84be9a29520a84628c68bc584842e0f`. Julia 1.10.12 ran with one Julia and one BLAS thread. Twelve focused files passed 860 assertions, including 83 for the new mixture. The corrected measured run qualified four candidates for both BIC conventions and all 16 folds. Both BIC shortcuts and the CV shortcut reproduced the explicit refits. Independent re-evaluation of four full and 16 training endpoints agreed within `6.82e-13` log units for training and `1.02e-12` for held scores. The first grid's two fold failures and the bounded Newton correction are in `2026-12-15-mixed-poisson-nb2-rank.md`.
+
+2026-12-15: G41a fixed-coordinate Gaussian–Gamma likelihood on base `d379c3d8fc0405754c9bc8df80c60589d8c22344`. Nine structured mixture test files passed 702/702 assertions in 55.70 s on Julia 1.13.4 with one Julia thread and one BLAS thread. Four rank pairs and two cell sets replayed in 17.02 s on Julia 1.13.4 and 32.07 s on Julia 1.12.6. The maximum centered-difference discrepancy over the Gaussian log SD and three Gamma log shapes was 1.56e-8. Julia 1.13.4 agreed with the independent training, joint, and held likelihoods within 3.98e-13 log units. The after-task report structure passed. The repository-wide closeout checker found a pre-existing malformed Totoro gate. See [the after-task report](after-task/2026-12-15-mixed-gaussian-gamma-fixed-point.md).
