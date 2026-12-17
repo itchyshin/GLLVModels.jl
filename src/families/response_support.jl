@@ -76,6 +76,34 @@ function _check_response_support(kind::Symbol, Y::AbstractMatrix, mask;
         "NaN and Inf are not valid responses."))
 end
 
+# _check_binomial_trials(N, Y, mask; caller, row0 = 0)
+#
+# Binomial trial counts must be finite whole numbers at the observed cells. A NaN or negative
+# count was already caught (as a response outside `0 <= y <= N`), but a fractional count
+# (5.5) or `Inf` passed that test: the objective was then -Inf at every parameter value, so
+# the fitter returned `loglik = -Inf, converged = false` with no message. Only observed cells
+# are checked, as for the response; a mis-shaped `N` is left to the fitter's own shape check.
+function _check_binomial_trials(N, Y::AbstractMatrix, mask; caller::AbstractString,
+        row0::Integer = 0)
+    (N isa AbstractMatrix && size(N) == size(Y)) || return nothing
+    p, n = size(Y)
+    bad = 0
+    first_bad = (0, 0)
+    for i in 1:n, t in 1:p
+        (mask === nothing || mask[t, i]) || continue
+        ismissing(Y[t, i]) && continue
+        v = N[t, i]
+        (v isa Real && isfinite(v) && v >= 0 && v == round(v)) && continue
+        bad += 1
+        bad == 1 && (first_bad = (t, i))
+    end
+    bad == 0 && return nothing
+    t, i = first_bad
+    throw(ArgumentError("$caller: N[$(t + row0), $i] = $(N[t, i]) is not a Binomial trial " *
+        "count, which must be a finite whole number >= 0 ($bad observed cell(s) in total). " *
+        "Fix the trial counts, or mark the cell unobserved (`missing` / `mask = false`)."))
+end
+
 # Support kind for the families the model-structure fitters share (`_cov_default_link`
 # lists them); `nothing` for a family this table does not know, which is left unchecked.
 function _family_support_kind(family)
@@ -97,7 +125,9 @@ function _check_family_response_support(family, Y::AbstractMatrix, mask;
         caller::AbstractString, N = nothing)
     kind = _family_support_kind(family)
     kind === nothing && return nothing
-    return _check_response_support(kind, Y, mask; caller = caller, N = N)
+    _check_response_support(kind, Y, mask; caller = caller, N = N)
+    kind === :binomial && _check_binomial_trials(N, Y, mask; caller = caller)
+    return nothing
 end
 
 # Same as `_check_family_response_support` but a `Normal` family is also checked (finite).
@@ -105,7 +135,9 @@ function _check_family_response_support_normal(family, Y::AbstractMatrix, mask;
         caller::AbstractString, N = nothing)
     kind = _family_support_kind_normal(family)
     kind === nothing && return nothing
-    return _check_response_support(kind, Y, mask; caller = caller, N = N)
+    _check_response_support(kind, Y, mask; caller = caller, N = N)
+    kind === :binomial && _check_binomial_trials(N, Y, mask; caller = caller)
+    return nothing
 end
 
 # Mixed-family fitter: one family per row of `Y`, checked row by row so the message names
@@ -117,6 +149,9 @@ function _check_mixed_response_support(families, Y::AbstractMatrix, N;
         kind === nothing && continue
         _check_response_support(kind, view(Y, t:t, :), nothing; caller = caller,
                                 N = N === nothing ? nothing : view(N, t:t, :), row0 = t - 1)
+        kind === :binomial && N isa AbstractMatrix && size(N) == size(Y) &&
+            _check_binomial_trials(view(N, t:t, :), view(Y, t:t, :), nothing;
+                                   caller = caller, row0 = t - 1)
     end
     return nothing
 end
