@@ -2328,6 +2328,29 @@ end
 # Hurdle-Poisson post-fit (occurrence Bernoulli × zero-truncated Poisson count).
 # ---------------------------------------------------------------------------
 
+# q = P(count ≥ 1) = 1 − p₀ of the untruncated count part, formed without the subtraction.
+# `1 - exp(-μ)` (and `1 - (r/(r+μ))^r`) loses every digit once μ is small: at μ = 2e-16 the
+# zero-truncated mean μ/(1 − p₀) came out as 1.04 (Poisson) or 0.52 (NB2) instead of 1, and below
+# μ ≈ 1e-16 as Inf, with NaN residuals. A trait whose positive counts are all 1 drives μ there.
+_hurdle_q_poisson(μ) = -expm1(-μ)
+_hurdle_q_nb(μ, r) = -expm1(-r * log1p(μ / r))
+# Zero-truncated mean μ/q; its μ → 0 limit is 1 (the truncated count is then always 1).
+_hurdle_trunc_mean(μ, q) = q > 0 ? μ / q : one(μ)
+
+# Dunn–Smyth residual for a positive count y ≥ 1 under the hurdle CDF
+# F(k) = (1 − π) + π·P(1 ≤ Y ≤ k)/q, with `d` the untruncated count distribution, `p0` its
+# mass at zero and `q = 1 − p0`. P(1 ≤ Y ≤ k) is taken from whichever of `cdf(k) − p0` and
+# `q − ccdf(k)` does not cancel (the first when p0 is small, the second when p0 is near 1).
+function _hurdle_ds_z(πt::Real, d, p0::Real, q::Real, y::Integer, v::Real)
+    mass(k) = (q < 0.5 ? q - ccdf(d, k) : cdf(d, k) - p0) / q
+    Flo = y == 1 ? 0.0 : clamp(mass(y - 1), 0.0, 1.0)
+    Fhi = clamp(mass(y), 0.0, 1.0)
+    clo = y == 1 ? πt : πt * min(ccdf(d, y - 1) / q, 1.0)
+    chi = πt * min(ccdf(d, y) / q, 1.0)
+    lm = log(πt) + logpdf(d, y) - log(q)
+    return _ds_z((1 - πt) + πt * Flo, (1 - πt) + πt * Fhi, clo, chi, v; lmass = lm)
+end
+
 _loadings(fit::HurdlePoissonFit) = fit.Λc
 _loglik(fit::HurdlePoissonFit)   = fit.loglik
 
@@ -2375,7 +2398,7 @@ function predict(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol 
     π = inv.(1 .+ exp.(-fit.βz))
     type === :occurrence && return repeat(π, 1, n)
     μ = exp.(ηc)
-    μtr = μ ./ (1 .- exp.(-μ))
+    μtr = _hurdle_trunc_mean.(μ, _hurdle_q_poisson.(μ))
     type === :positive && return μtr
     return π .* μtr
 end
@@ -2402,19 +2425,12 @@ function residuals(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real};
     @inbounds for s in 1:n, t in 1:p
         πt = π[t]; y = Int(Y[t, s])
         if y == 0
-            lo = 0.0; hi = 1 - πt
-            clo = 1.0; chi = πt; lm = log1p(-πt)
+            R[t, s] = _ds_z(0.0, 1 - πt, 1.0, πt, rand(rng); lmass = log1p(-πt))
         else
-            μ = exp(ηc[t, s]); p0 = exp(-μ)
-            Flo = y == 1 ? 0.0 : (cdf(Poisson(μ), y - 1) - p0) / (1 - p0)
-            Fhi = (cdf(Poisson(μ), y) - p0) / (1 - p0)
-            lo = (1 - πt) + πt * Flo
-            hi = (1 - πt) + πt * Fhi
-            clo = πt * ccdf(Poisson(μ), y - 1) / (1 - p0)
-            chi = πt * ccdf(Poisson(μ), y) / (1 - p0)
-            lm = log(πt) + logpdf(Poisson(μ), y) - log1p(-p0)
+            # floor: exp underflows to 0 below η ≈ −745, and q = 0 would divide by zero
+            μ = max(exp(ηc[t, s]), floatmin(Float64))
+            R[t, s] = _hurdle_ds_z(πt, Poisson(μ), exp(-μ), _hurdle_q_poisson(μ), y, rand(rng))
         end
-        R[t, s] = _ds_z(lo, hi, clo, chi, rand(rng); lmass = lm)
     end
     return R
 end
@@ -2488,7 +2504,7 @@ function predict(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :re
     π = inv.(1 .+ exp.(-fit.βz))
     type === :occurrence && return repeat(π, 1, n)
     μ = exp.(ηc); r = fit.r
-    μtr = μ ./ (1 .- (r ./ (r .+ μ)) .^ r)
+    μtr = _hurdle_trunc_mean.(μ, _hurdle_q_nb.(μ, r))
     type === :positive && return μtr
     return π .* μtr
 end
@@ -2514,20 +2530,12 @@ function residuals(fit::HurdleNBFit, Y::AbstractMatrix{<:Real};
     @inbounds for s in 1:n, t in 1:p
         πt = π[t]; y = Int(Y[t, s])
         if y == 0
-            lo = 0.0; hi = 1 - πt
-            clo = 1.0; chi = πt; lm = log1p(-πt)
+            R[t, s] = _ds_z(0.0, 1 - πt, 1.0, πt, rand(rng); lmass = log1p(-πt))
         else
-            μ = exp(ηc[t, s]); p0 = (r / (r + μ))^r
+            μ = max(exp(ηc[t, s]), floatmin(Float64))   # as in the hurdle-Poisson method
             nb = NegativeBinomial(r, r / (r + μ))
-            Flo = y == 1 ? 0.0 : (cdf(nb, y - 1) - p0) / (1 - p0)
-            Fhi = (cdf(nb, y) - p0) / (1 - p0)
-            lo = (1 - πt) + πt * Flo
-            hi = (1 - πt) + πt * Fhi
-            clo = πt * ccdf(nb, y - 1) / (1 - p0)
-            chi = πt * ccdf(nb, y) / (1 - p0)
-            lm = log(πt) + logpdf(nb, y) - log1p(-p0)
+            R[t, s] = _hurdle_ds_z(πt, nb, exp(-r * log1p(μ / r)), _hurdle_q_nb(μ, r), y, rand(rng))
         end
-        R[t, s] = _ds_z(lo, hi, clo, chi, rand(rng); lmass = lm)
     end
     return R
 end
