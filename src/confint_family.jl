@@ -841,7 +841,7 @@ function _family_ci(fit::TruncatedNegBin2PerTraitFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
     M = _ci_mask(mask, Y)
-    Yi = round.(Int, Y)
+    Yi = _ci_count_matrix(Y, M)
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.r))
     nll = function (θv)
         β = θv[1:p]
@@ -898,8 +898,8 @@ function _family_ci(fit::NBGroupedFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     link = fit.link; group = collect(Int, fit.group); G = length(fit.r_group)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.r_group))
     nll = function (θv)
         β = θv[1:p]
@@ -957,8 +957,8 @@ function _family_ci(fit::NB1GroupedFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
         β = θv[1:p]
@@ -1058,8 +1058,8 @@ function _family_ci(fit::NBGroupedCovFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.r_group)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
     q = length(γ_free_idx)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     γ_free = fit.γ[γ_free_idx]
     θ = vcat(fit.β, γ_free, pack_lambda(fit.Λ), log.(fit.r_group))
     nll = function (θv)
@@ -1124,8 +1124,8 @@ function _family_ci(fit::NB1GroupedCovFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
     q = length(γ_free_idx)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     γ_free = fit.γ[γ_free_idx]
     θ = vcat(fit.β, γ_free, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
@@ -1250,9 +1250,9 @@ function _family_ci(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
-    Yi = round.(Int, Y)
     Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
         β = θv[1:p]
@@ -1309,9 +1309,9 @@ function _family_ci(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
     q = length(γ_free_idx)
-    Yi = round.(Int, Y)
     Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     γ_free = fit.γ[γ_free_idx]
     θ = vcat(fit.β, γ_free, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
