@@ -47,6 +47,17 @@ fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
+phylo_rr
+phylo_latent
+PhyloLatentKeyword
+phylo_indep
+fit_phylo_latent_keyword
+fit_gr_keyword
+GrKeyword
+GLLVModels.gr
+GLLVModels.spde
+GLLVModels.VP
+GLLVModels.SpatialIndepKeyword
 fit_animal_dep_gllvm
 fit_animal_latent_gllvm
 fit_spatial_dep_gllvm
@@ -204,6 +215,11 @@ GLLVModels.LowRankPlusDiagChol
 ---
 
 ## Post-Fit & Ordination
+
+For named covariance sources, see [Choose latent ranks](rank-selection.md)
+for complete candidate grids, failed fits, and selection diagnostics.
+For structured right-censored Poisson counts, `N` gives the censoring
+limits and `mask` or `missing` in either matrix identifies unmeasured cells.
 
 ```@docs
 getLV

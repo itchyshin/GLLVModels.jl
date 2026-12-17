@@ -94,6 +94,7 @@ include("families/aghq_binomial.jl")      # Checked normalized three-link binomi
 include("families/poisson.jl")           # Poisson family pieces (Phase 3)
 include("families/aghq_poisson.jl")      # Internal checked-mode Poisson AGHQ adapter
 include("families/aghq_poisson_fit.jl")
+include("families/aghq_binomial_gradient.jl")
 include("families/aghq_binomial_fit.jl")
 include("families/truncated_poisson.jl") # Zero-truncated Poisson (twin fid 10)
 include("families/censored_poisson.jl") # Right-censored Poisson (Julia-forward; twin constructor-only)
@@ -173,6 +174,10 @@ include("lv_targets.jl")                # internal eta-scale realised LV targets
 include("ordination.jl")                  # ordination output (site scores + species loadings, canonical rotation)
 include("extract_latent_scores.jl")       # gllvmTMB extract_latent_scores() twin (P1 9539352f6, .default/.gllvmTMB_multi only)
 include("model_selection.jl")             # select_lv: latent-dimension selection by AIC/BIC
+include("poisson_rank_sources.jl")        # complete-data structured Laplace rank fits
+include("structured_mixed_rank.jl")     # Gaussian–Poisson conditioning for rank fits
+include("structured_masked_gaussian_rank.jl")
+include("structured_rank_selection.jl")  # select_lv for named covariance sources
 include("model_comparison.jl")            # gllvm_anova: nested-model LRT comparison (gllvmTMB anova.gllvmTMB_multi twin)
 include("cv.jl")                          # cv_gllvm: K-fold cross-validation engine
 include("simulate_fit.jl")               # simulate(fit, …) for the non-Gaussian families
@@ -214,6 +219,7 @@ include("destination_b_postfit.jl")     # explicit population-only Gaussian post
 include("phylo_latent_precision.jl")    # observation/tip labels on PrecisionMultivariateFit
 include("phylo_latent.jl")              # fit_phylo_latent_gllvm: twin of R's bare Gaussian phylo_latent()
 include("phylo_latent_postfit.jl")      # extract_phylo_signal for the phylo_latent twin
+include("deprecated_aliases.jl")        # VP, phylo_rr, gr, spde markers (parity; gr/spde/VP unexported)
 include("grouped_nongaussian_postfit.jl") # conditional means at zero random effects
 include("destination_b_fixed_effects.jl") # full observed-marginal fixed-effect covariance
 include("grouped_profile_foundation.jl") # exact-zero evaluator and numerical rank gates
@@ -445,6 +451,9 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        profile_temporal, bootstrap_temporal, compare_temporal, update,
        isdm_source, isdm_sources, IsdmSource, IsdmSources, isdm_table, IsdmTable,
        fit_isdm_gllvm, IsdmFit, isdm_marginal_loglik_laplace,
+       phylo_rr, phylo_latent, phylo_indep,
+       fit_phylo_latent_keyword, fit_gr_keyword,
+       PhyloLatentKeyword, GrKeyword,
        ridge_path, GllvmRidgePath
 
 end # module GLLVModels
