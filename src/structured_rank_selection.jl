@@ -655,23 +655,19 @@ groups, a measured response for every trait, and a positive observed
 count for every Poisson trait. A held split needs a measured response.
 The held score subtracts the training Laplace log likelihood from the
 joint log likelihood at the training estimates, including the fitted
-Gaussian residual SD. The score may be positive. Covariance source
+Gaussian residual SD. A held score may be positive when a measured
+held response uses a continuous density. Covariance source
 directions that can absorb the Gaussian residual variance on the
 measured cells make the fit ineligible.
 
-For a Poisson and Gamma mixture, use only `Poisson()` and `Gamma()`
-markers, with at least one of each. Both use a log mean. Each Gamma
-trait needs positive finite measured values and estimates its own shape,
-recorded in `shapes` in Gamma trait order. There is no Gaussian residual
-SD. The blocked-CV held score uses the training shape estimates in both
-the training and joint Laplace likelihoods.
-
-For Gaussian measurements and Gamma amounts, use only `Normal()` and
-`Gamma()` markers, with at least one of each. Gaussian traits share one
-estimated residual SD, while each Gamma trait estimates its own shape.
-Use replicated Gaussian measurements within groups to identify the
-residual SD separately from the source variances. Blocked CV uses
-training estimates of both the Gaussian SD and Gamma shapes.
+For mixtures containing Gamma traits, supply markers from `Normal()`,
+`Poisson()` and `Gamma()`, with at least two different families. Poisson
+and Gamma use log means. Each Gamma trait needs positive finite measured
+values and estimates its own shape, recorded in `shapes` in Gamma trait
+order. Use replicated Gaussian measurements within groups to identify
+the shared residual SD separately from the source variances. In blocked
+CV, evaluate both likelihoods in the held score at the training fit's
+Gamma shapes and, when present, the training fit's Gaussian residual SD.
 
 With Poisson and NB2 count traits, supply `Poisson()` and
 `NegativeBinomial(r, 0.5)` markers, with at least one of each. Both use
@@ -1446,7 +1442,8 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
                                     binomial_link=nothing, allow_empty_held=false)
     p, n = size(Y)
     label = _masked_canonical_label(family)
-    training_rows = findall(in(BitSet(training)), observed.units)
+    training_units = BitSet(training)
+    training_rows = findall(in(training_units), observed.units)
     length(training_rows) < length(observed.cells) || allow_empty_held ||
         error("$label fold has no observed held responses")
     columns = vec(reshape(1:length(Y), p, n)[:, training])
@@ -1506,8 +1503,10 @@ function _masked_canonical_cv_point(family, Y, N, mask, observed, design, traini
         error("$label training fit and joint predictive model have different likelihoods")
     isfinite(joint) || error("joint $label Laplace likelihood failed at the training parameters")
     score = joint - train
-    if family isa Union{Gamma,Exponential,Beta,StudentTFamily} ||
-       (family isa _MixedRankResponse && !any(family.nb2))
+    if family isa _MixedRankResponse
+        held_traits = (trait for (trait, unit) in zip(observed.traits, observed.units) if unit ∉ training_units)
+        _check_mixed_rank_held_score(family, score, label, held_traits)
+    elseif family isa Union{Gamma,Exponential,Beta,StudentTFamily}
         isfinite(score) || error("$label held log density must be finite")
     else
         isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
@@ -1820,9 +1819,7 @@ function _structured_dispersed_cv_score(Y, design, training, sources, fit_candid
     full === nothing && error("joint $label Laplace likelihood failed at the training parameters")
     score = full.value - training_point.value
     family isa Exponential && !isfinite(score) && error("Exponential held log density must be finite")
-    if family isa _MixedRankResponse && any(family.nb2)
-        isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
-    end
+    family isa _MixedRankResponse && _check_mixed_rank_held_score(family, score, label)
     return score
 end
 

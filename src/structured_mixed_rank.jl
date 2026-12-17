@@ -1,6 +1,6 @@
 function _mixed_rank_response(families, ntraits)
     length(families) == ntraits || throw(DimensionMismatch("supply one family per trait row"))
-    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or Gamma paired with Normal or Poisson, or NB2 paired with Poisson"
+    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or mixtures among Normal, Poisson and Gamma, or NB2 paired with Poisson"
     all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli,Gamma,NegativeBinomial}, families) ||
         throw(ArgumentError(supported))
     gaussian = BitVector(family isa Normal for family in families)
@@ -11,7 +11,7 @@ function _mixed_rank_response(families, ntraits)
     nb2 = BitVector(family isa NegativeBinomial for family in families)
     (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli) || all(gamma) || all(nb2)) &&
         throw(ArgumentError("use a single family marker for a homogeneous response matrix"))
-    any(gamma) && !(all(poisson .| gamma) || all(gaussian .| gamma)) && throw(ArgumentError(supported))
+    any(gamma) && !all(gaussian .| poisson .| gamma) && throw(ArgumentError(supported))
     any(nb2) && !all(poisson .| nb2) && throw(ArgumentError(supported))
     dispersion_start = Float64[_rank_initial_dispersion(families[i]) for i in findall(gamma .| nb2)]
     all(value -> isfinite(value) && value > 0, dispersion_start) ||
@@ -21,6 +21,20 @@ end
 
 _rank_initial_dispersion(::_MixedRankResponse) = 0.5
 _mixed_rank_counts(family) = .!family.gaussian .& .!family.exponential .& .!family.bernoulli .& .!family.gamma
+
+function _check_mixed_rank_held_score(family::_MixedRankResponse, score, label,
+                                     held_traits=eachindex(family.gaussian))
+    has_density = any(held_traits) do trait
+        family.gaussian[trait] || family.exponential[trait] || family.gamma[trait]
+    end
+    if has_density
+        isfinite(score) || error("$label held log density must be finite")
+    else
+        isfinite(score) && score <= 0 || error("$label held log probability must be finite and nonpositive")
+    end
+    return nothing
+end
+
 function _mixed_rank_fit_dispersion(fit)
     dispersed = isempty(fit.sizes) ? fit.shapes : fit.sizes
     return fit.gaussian_sd === nothing ? dispersed : [fit.gaussian_sd; dispersed]

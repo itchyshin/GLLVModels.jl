@@ -37,7 +37,7 @@ using Test
     end
     @test G._mixed_rank_response([G.Normal(), G.Exponential()], 2).exponential == [false, true]
     @test G._mixed_rank_response([G.Poisson(), G.Exponential()], 2).exponential == [false, true]
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Poisson(), G.Gamma()], 3)
+    @test_throws ArgumentError G._mixed_rank_response([G.Poisson(), G.Exponential(), G.Gamma()], 3)
 
     family = G._mixed_rank_response(families, p)
     design = G._trait_mean_design(p, n)

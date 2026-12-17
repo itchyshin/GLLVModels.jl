@@ -155,7 +155,7 @@ using GLLVModels, LinearAlgebra, Random, Test
     @test only(identifiable.attempts).status === :nonconverged
 end
 
-@testset "Measured mixed held log density can be positive" begin
+@testset "Measured mixed held scores follow the observed response types" begin
     G = GLLVModels
     groups = repeat(1:3; inner=2)
     Y = [0.18 0.22 0.21 0.17 0.2 0.2;
@@ -182,4 +182,26 @@ end
     score = G._masked_canonical_cv_point(family, Y, nothing, mask, observed, design, training, [source], fitted)
     @test score.held_score ≈ G.logpdf(G.Normal(beta[1], sqrt(sigma^2 + B[1,1])), Y[1,5]) atol=1e-10 rtol=0
     @test score.held_score > 0
+
+    # The same fitted mixture can have a fold with only a measured count.
+    count_mask = trues(size(Y))
+    count_mask[1, 5:6] .= false
+    count_mask[2, 6] = false
+    counts = G._masked_canonical_rank_data(family, Y, count_mask)
+    count_score = G._masked_canonical_cv_point(family, Y, nothing, count_mask, counts,
+                                                design, training, [source], fitted)
+    reference = G._laplace_rank_point([Y[2, 5]], ones(1), ones(1, 1),
+                                      fill(B[2, 2], 1, 1), [beta[2]])
+    @test count_score.held_score ≈ reference atol=1e-10 rtol=0
+    @test count_score.held_score < 0
+
+    # A positive score is eligible only for the fold with an observed density.
+    held_traits(obs) = obs.traits[obs.units .> last(training)]
+    @test G._check_mixed_rank_held_score(family, score.held_score, "mixed",
+                                         held_traits(observed)) === nothing
+    @test_throws r"held log probability must be finite and nonpositive" G._check_mixed_rank_held_score(
+        family, score.held_score, "mixed", held_traits(counts))
+    all_discrete = G._mixed_rank_response([G.Poisson(), G.Bernoulli()], 2)
+    @test_throws r"held log probability must be finite and nonpositive" G._check_mixed_rank_held_score(
+        all_discrete, score.held_score, "mixed")
 end

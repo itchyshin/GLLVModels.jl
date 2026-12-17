@@ -7,7 +7,6 @@ using GLLVModels, LinearAlgebra, Test
                 G.Gamma(3.8, 1.0), G.Gamma(6.2, 1.0)]
     family = G._mixed_rank_response(families, p)
     @test G._rank_dispersion_count(family, p) == 4
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Poisson(), G.Gamma()], 3)
     @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Exponential(), G.Gamma()], 3)
     @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.NegativeBinomial(1.0, 0.5)], 2)
 
