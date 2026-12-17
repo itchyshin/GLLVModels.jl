@@ -247,7 +247,7 @@ end
     fit_coevolution_glm(Y, K_star; family=Poisson(), link=default_link(family),
                         N=nothing, d=1, n_host_traits=nothing,
                         g_tol=1e-5, iterations=300, newton_maxiter=50,
-                        newton_tol=1e-9) -> CoevolutionGLMFit
+                        newton_tol=1e-9, rng=Random.default_rng()) -> CoevolutionGLMFit
 
 Fit the cross-family (non-Gaussian) cross-lineage coevolution model by L-BFGS on
 the dense Laplace marginal ([`coevolution_glm_marginal_loglik`](@ref)). `Y` is
@@ -259,6 +259,10 @@ its own traits) — the missing cells are dropped from the marginal. Finite-diff
 outer gradient (the dense-Cholesky marginal is not AD-friendly). Slice `Γ` with
 [`coevolution_gamma`](@ref).
 
+The starting loadings are drawn from `rng` (default: the global RNG, so
+`Random.seed!` reproduces a fit); pass `rng = Random.Xoshiro(seed)` to make a call
+reproducible without touching the global stream.
+
 The kernel scale `σ²_phy` is held at 1 and absorbed into `Λ`: the marginal depends
 on `σ²_phy` and `Λ` only through `σ²_phy · Λ Λᵀ`, so a free `σ²_phy` would be a flat
 ridge against the overall scale of `Λ` (the same scale-fold the Gaussian Kronecker
@@ -269,7 +273,8 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         family = Poisson(), link::Link = default_link(family),
         N = nothing, d::Integer = 1, n_host_traits = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 300,
-        newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 50, newton_tol::Real = 1e-9,
+        rng::AbstractRNG = Random.default_rng())
     T, n = size(Y)
     (size(K_star, 1) == n && size(K_star, 2) == n) ||
         throw(ArgumentError("K_star must be n × n = $n × $n; got $(size(K_star))."))
@@ -299,7 +304,7 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         β0[t] = cnt > 0 ? acc / cnt : 0.0
     end
     # σ²_phy ≡ 1 (folded into Λ — see the docstring); params = [β; vec(Λ); disp].
-    Λ0 = 0.1 .* randn(T, d)
+    Λ0 = 0.1 .* randn(rng, T, d)
     dbase = T + T * d                                         # first dispersion-param index − 0
     θ0 = vcat(β0, vec(Λ0), _spde_disp_init(family, Yc))
 
