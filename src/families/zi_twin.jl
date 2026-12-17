@@ -250,13 +250,25 @@ function zi_marginal_loglik_laplace(family::_ZiTwinFamily, Y::AbstractMatrix,
     size(Λ, 1) == p || throw(DimensionMismatch("Λ has $(size(Λ, 1)) rows; Y has $p traits"))
     length(β) == p && length(logit_zi) == p || throw(DimensionMismatch(
         "β and logit_zi must have length p = $p"))
+    # The count kernels branch on `y > 0`, so a negative or NaN entry took the zero branch
+    # and was scored as an observed zero: the function returned a finite value for data
+    # outside the support. A non-integer count, a non-positive `phi` and a non-integer
+    # `trials` reached `Int(...)` / the `NegativeBinomial` constructor and failed there with
+    # a raw InexactError / DomainError. `fit_zi_gllvm` admits its data before it gets here
+    # (`_zi_admit`); this is the same rule for a direct call.
+    all(y -> !ismissing(y) && isfinite(y) && y >= 0 && y == round(y), Y) || throw(ArgumentError(
+        "$(_zi_rname(family)): Y must hold non-negative integer counts with no missing values."))
     if family isa ZiNbinom2
         (phi !== nothing && length(phi) == p) || throw(ArgumentError(
             "zi_nbinom2: phi must be a length-p vector of per-trait dispersions"))
+        all(x -> x > 0 && !isnan(x), phi) || throw(ArgumentError(
+            "zi_nbinom2: every per-trait dispersion phi must be positive; got $(collect(phi))"))
     end
     if family isa ZiBinomial
         (trials !== nothing && size(trials) == (p, n)) || throw(ArgumentError(
             "zi_binomial: trials must be a p×n integer matrix"))
+        all(x -> !ismissing(x) && isfinite(x) && x >= 0 && x == round(x), trials) || throw(ArgumentError(
+            "zi_binomial: trials must be a p×n matrix of non-negative integers"))
     end
     Λz = zeros(p, K)
     acc = 0.0
