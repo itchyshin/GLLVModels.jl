@@ -210,7 +210,7 @@ not establish agreement for its uncertainty or for other family combinations.
 | Capability | GLLVModels.jl | Notes |
 |-----------|:---:|-------|
 | `getLV` / `getLoadings` / `rotation` | ✅ | all families |
-| `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`) |
+| `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`). Some `predict` methods (for example Exponential, Tweedie, the covariate fits) compute the response from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when `abs(η) > 30`. The docstring of each method that clamps says so |
 | `residuals` (Dunn–Smyth + Pearson) | ✅ | all families |
 | `simulate` (parametric draw from a fit) | ✅ selected non-Gaussian | `simulate(fit, n)` for scalar-mean GLM-style fits and Tweedie; `simulate(fit, X)` for covariate fits. Two-part bootstrap CIs use internal samplers, but public `simulate` methods are not universal. |
 | `aic` / `bic` / `show` | ✅ | all families |

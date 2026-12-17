@@ -92,6 +92,8 @@ end
 
 `:link` = the linear predictor `η = β + Σ_k X[t,s,k]·B[t,k] + Λẑ`; `:response`
 (= `:mean`) = the mean `μ = linkinv(link, η)`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)

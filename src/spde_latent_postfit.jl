@@ -99,6 +99,8 @@ predictor `η = β .+ Λ*(A·Û)'` (p×M); `type=:response` applies the inverse 
 give the fitted means (p×M).
 
 `Y` (p×M) and `locs` (M×2) must match the fit.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                  type::Symbol = :response, α::Integer = 2,
@@ -130,6 +132,8 @@ machine precision, because the same projector rows are produced.
 This is the headline "go beyond gllvm" capability: predictions at arbitrary
 spatial locations within (or near) the mesh by barycentric interpolation of the
 fitted Matérn field.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict_spatial(fit::SPDELatentFit,
                          Y::AbstractMatrix,

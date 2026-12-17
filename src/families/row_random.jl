@@ -245,6 +245,8 @@ In-sample prediction at the augmented Laplace mode. `type=:roweffect` returns th
 n-vector of row-effect BLUPs `ρ̂_s` (see [`row_effects`](@ref)); `type=:link` returns
 the `p×n` linear predictor `η = β + ρ̂_s + Λ ẑ`; `type=:response` applies the inverse
 link to the (clamped) `η`.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RowRandomFit, Y::AbstractMatrix{<:Real};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
