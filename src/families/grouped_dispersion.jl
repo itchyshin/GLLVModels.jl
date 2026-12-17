@@ -660,13 +660,14 @@ function _grouped_warm_start(Zemp::AbstractMatrix, K::Integer, β_init, Λ_init;
 end
 
 """
-    fit_nb_gllvm_grouped(Y; K, group, n_init=1, link=LogLink(), mask=nothing, offset=nothing,
+    fit_nb_gllvm_grouped(Y; K, group=1:p, n_init=1, link=LogLink(), mask=nothing, offset=nothing,
                          hessian=:observed, β_init=nothing, Λ_init=nothing,
                          optimizer=nothing, …) -> NBGroupedFit
 
 Fit a negative-binomial GLLVM with grouped / species-specific dispersion (gllvm's
 `disp.group`): species `t` shares dispersion `r_group[group[t]]`. `group` is a
-length-p vector of group ids (relabelled to `1..G` internally). L-BFGS over
+length-p vector of group ids (relabelled to `1..G` internally); the default `1:p`
+gives one dispersion per species, as in the other grouped fitters. L-BFGS over
 `[β; vec(Λ); log r_1 … log r_G]`; finite-difference gradient; warm start from
 empirical log-means + SVD loadings + a moderate per-group `r₀`. If a group's `r`
 ends at the Poisson boundary (outside `[1e-6, 1e6]`), the fit restarts from that
@@ -705,7 +706,8 @@ function fit_nb_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1
 end
 
 # One Laplace grouped-NB2 fit from a single start (the historical `fit_nb_gllvm_grouped` body).
-function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer, group::AbstractVector{<:Integer},
+function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
+        group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed, β_init = nothing, Λ_init = nothing,
         optimizer = nothing, g_tol::Real = 1e-5, iterations::Integer = 500,
