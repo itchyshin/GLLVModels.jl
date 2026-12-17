@@ -17,6 +17,36 @@ const _ScalarMuFit = Union{PoissonFit, NBFit, BetaFit, GammaFit, ExponentialFit}
 # Element type of a simulated matrix: continuous families → Float64, else Int.
 _sim_eltype(fam) = fam isa Union{Beta, Gamma, Exponential} ? Float64 : Int
 
+# The offset a Laplace fit's simulator adds to η = β + offset + Λz. An explicit `offset`
+# wins and must be a p×n matrix (DimensionMismatch otherwise; non-finite cells are refused).
+# With no keyword the rule is `_laplace_prediction_offset`'s (src/postfit.jl): a fit with no
+# offset (or an all-zero one) adds nothing; `n` equal to the training site count uses the
+# stored training offset; any other `n` is refused, because the stored offset has no column
+# for a new site and reading it as zero draws from a different model.
+function _sim_offset(fit, n::Integer, offset)
+    p = fit isa Union{DeltaLogNormalFit, DeltaGammaFit} ? size(fit.Λc, 1) : size(fit.Λ, 1)
+    if offset !== nothing
+        (offset isa AbstractMatrix && size(offset) == (p, n)) || throw(DimensionMismatch(
+            "simulate: offset must be a $(p)×$(n) matrix (traits × sites); got " *
+            (offset isa AbstractArray ? "size $(size(offset))" : "a $(typeof(offset))")))
+        all(isfinite, offset) || throw(ArgumentError(
+            "simulate: offset must be finite at every cell"))
+        return offset
+    end
+    stored = fit.offset
+    stored === nothing && return nothing
+    any(v -> isfinite(v) && !iszero(v), stored) || return nothing
+    size(stored, 2) == n || throw(ArgumentError(
+        "simulate: this fit was made with an offset, and n ($n) differs from the training " *
+        "site count ($(size(stored, 2))), so the stored training offset does not apply. " *
+        "Pass offset = a $(p)×$(n) matrix."))
+    all(isfinite, stored) || throw(ArgumentError(
+        "simulate: the stored training offset is non-finite at some cells (the unobserved " *
+        "cells of a masked fit), so those cells cannot be simulated. " *
+        "Pass offset = a $(p)×$(n) matrix."))
+    return stored
+end
+
 """
     simulate(fit, n; rng=Random.default_rng()) -> p×n matrix
 
@@ -26,13 +56,26 @@ non-Gaussian GLLVM (`PoissonFit`, `NBFit`, `BetaFit`, `GammaFit`,
 and each response sampled from the fitted family at `μ = linkinv(link, η)`. Pass a
 fixed `rng` to reproduce. (For `BinomialFit` pass `N`; for a covariate
 `GllvmCovFit` use the `X` method below.)
+
+A Laplace fit made with an `offset` (`NBFit`, `GammaFit`, `BetaFit`, `ExponentialFit`,
+`BinomialFit`, `DeltaLogNormalFit`, `DeltaGammaFit`, `LognormalFit`) is simulated with
+`η = β + offset + Λ z`. The keyword `offset` (a p×n matrix for the `n` being simulated)
+wins when given; a wrongly shaped one throws a `DimensionMismatch` and a non-finite one an
+`ArgumentError`. With no keyword the stored training offset is used when `n` is the
+training site count; any other `n` on an offset fit throws an `ArgumentError` asking for
+`offset`. The `simulate` methods of those types document the same keyword.
+
+The `ExponentialFit` method takes `offset` as the other Laplace methods do (see below).
 """
-function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng())
+function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing)
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -49,8 +92,10 @@ Binomial simulation with trial counts `N` (default all-ones / Bernoulli). For
 fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the simulator
 draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 
-`offset` is a known additive term in `η` (p×n). Only AGHQ fits accept it; on a
-Laplace fit an explicit `offset` throws an `ArgumentError`. On an AGHQ fit with a
+`offset` is a known additive term in `η` (p×n). On a Laplace fit it replaces the stored
+training offset (wrong shape: `DimensionMismatch`; non-finite: `ArgumentError`); with no
+`offset`, the stored training offset is used when `n` is the training site count, and any
+other `n` on a Laplace offset fit throws an `ArgumentError`. On an AGHQ fit with a
 non-zero stored offset, simulating a different number of sites than the fit needs an
 explicit `offset` (`ArgumentError`), and a non-finite or wrongly shaped `offset` is
 refused.
@@ -63,7 +108,6 @@ function simulate(fit::BinomialFit, n::Integer;
         X_lv===nothing || throw(ArgumentError("AGHQ loadings-only simulation does not use X_lv"))
         return _binomial_aghq_simulate(fit,n;N=N,rng=rng,offset=offset)
     end
-    offset===nothing || throw(ArgumentError("explicit offset currently requires AGHQ metadata"))
     p, K = size(fit.Λ)
     Nm = N === nothing ? fill(1, p, n) : N
     Zmean = if fit.alpha_lv === nothing
@@ -78,10 +122,12 @@ function simulate(fit::BinomialFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{Int}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = clamp(linkinv(fit.link, _clamp_eta(η[t])), 1e-12, 1 - 1e-12)
             Y[t, s] = rand(rng, Binomial(Nm[t, s], μ))
@@ -140,15 +186,20 @@ function simulate(fit::PoissonFit, n::Integer;
 end
 
 """
-    simulate(fit::NBFit, n; X_lv=nothing, rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::NBFit, n; X_lv=nothing, rng=Random.default_rng(),
+             offset=nothing) -> p×n matrix
 
 Negative-binomial (NB2) simulation. For fits that used `X_lv`, pass the matching
 n×q_lv predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv` this
 reduces to the ordinary scalar-μ NB2 draw (identical RNG stream).
+
+`offset` (optional, p×n) is a known additive term in `η`, replacing the stored training
+offset of a fit made with one; with none given, a fit made with an offset is simulated at
+its training site count only (`ArgumentError` otherwise). Wrong shape: `DimensionMismatch`.
 """
 function simulate(fit::NBFit, n::Integer;
                   X_lv::Union{Nothing, AbstractMatrix} = nothing,
-                  rng::AbstractRNG = default_rng())
+                  rng::AbstractRNG = default_rng(), offset = nothing)
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
@@ -163,10 +214,12 @@ function simulate(fit::NBFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -176,15 +229,20 @@ function simulate(fit::NBFit, n::Integer;
 end
 
 """
-    simulate(fit::GammaFit, n; X_lv=nothing, rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::GammaFit, n; X_lv=nothing, rng=Random.default_rng(),
+             offset=nothing) -> p×n matrix
 
 Gamma simulation (positive continuous). For fits that used `X_lv`, pass the
 matching n×q_lv predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv`
 this reduces to the ordinary scalar-μ Gamma draw (identical RNG stream).
+
+`offset` (optional, p×n) is a known additive term in `η`, replacing the stored training
+offset of a fit made with one; with none given, a fit made with an offset is simulated at
+its training site count only (`ArgumentError` otherwise). Wrong shape: `DimensionMismatch`.
 """
 function simulate(fit::GammaFit, n::Integer;
                   X_lv::Union{Nothing, AbstractMatrix} = nothing,
-                  rng::AbstractRNG = default_rng())
+                  rng::AbstractRNG = default_rng(), offset = nothing)
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
@@ -199,10 +257,12 @@ function simulate(fit::GammaFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -212,15 +272,20 @@ function simulate(fit::GammaFit, n::Integer;
 end
 
 """
-    simulate(fit::BetaFit, n; X_lv=nothing, rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::BetaFit, n; X_lv=nothing, rng=Random.default_rng(),
+             offset=nothing) -> p×n matrix
 
 Beta simulation (proportions in (0,1)). For fits that used `X_lv`, pass the
 matching n×q_lv predictor matrix; `z_total = X_lv * alpha_lv + z`. Without `X_lv`
 this reduces to the ordinary scalar-μ Beta draw (identical RNG stream).
+
+`offset` (optional, p×n) is a known additive term in `η`, replacing the stored training
+offset of a fit made with one; with none given, a fit made with an offset is simulated at
+its training site count only (`ArgumentError` otherwise). Wrong shape: `DimensionMismatch`.
 """
 function simulate(fit::BetaFit, n::Integer;
                   X_lv::Union{Nothing, AbstractMatrix} = nothing,
-                  rng::AbstractRNG = default_rng())
+                  rng::AbstractRNG = default_rng(), offset = nothing)
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
@@ -235,10 +300,12 @@ function simulate(fit::BetaFit, n::Integer;
                 "X_lv second dim ($(size(X_lv, 2))) must equal fitted alpha_lv rows ($(size(fit.alpha_lv, 1)))"))
         _lv_score_mean(X_lv, fit.alpha_lv)
     end
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{_sim_eltype(fam)}(undef, p, n)
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
@@ -320,16 +387,24 @@ function _tweedie_sample(μ::Real, φ::Real, p::Real, rng::AbstractRNG)
 end
 
 """
-    simulate(fit::LognormalFit, n; rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::LognormalFit, n; rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
-Draw fresh positive responses from the fitted one-part Lognormal GLLVM.
+Draw fresh positive responses from the fitted one-part Lognormal GLLVM,
+`log y = β + offset + Λ z + ε`.
+
+`offset` (optional, p×n) is a known additive term in `η`, replacing the stored training
+offset of a fit made with one; with none given, a fit made with an offset is simulated at
+its training site count only (`ArgumentError` otherwise). Wrong shape: `DimensionMismatch`.
 """
-function simulate(fit::LognormalFit, n::Integer; rng::AbstractRNG = default_rng())
+function simulate(fit::LognormalFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing)
     p, K = size(fit.Λ)
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{Float64}(undef, p, n)
     σ = fit.σ
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
+        off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             Y[t, s] = rand(rng, LogNormal(η[t], σ))
         end
@@ -338,13 +413,20 @@ function simulate(fit::LognormalFit, n::Integer; rng::AbstractRNG = default_rng(
 end
 
 """
-    simulate(fit::DeltaLogNormalFit, n; rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::DeltaLogNormalFit, n; rng=Random.default_rng(), offset=nothing) -> p×n matrix
+
+`offset` (optional, p×n) is a known additive term in `η`, replacing the stored training
+offset of a fit made with one; with none given, a fit made with an offset is simulated at
+its training site count only (`ArgumentError` otherwise). Wrong shape: `DimensionMismatch`.
 """
-function simulate(fit::DeltaLogNormalFit, n::Integer; rng::AbstractRNG = default_rng())
+function simulate(fit::DeltaLogNormalFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing)
     p, K = size(fit.Λc)
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n
         ηc = fit.βc .+ fit.Λc * randn(rng, K)
+        off === nothing || (ηc .+= view(off, :, s))
         π = _delta_occurrence(fit, reshape(ηc, p, 1))
         for t in 1:p
             if rand(rng) > π[t]
@@ -359,13 +441,20 @@ function simulate(fit::DeltaLogNormalFit, n::Integer; rng::AbstractRNG = default
 end
 
 """
-    simulate(fit::DeltaGammaFit, n; rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::DeltaGammaFit, n; rng=Random.default_rng(), offset=nothing) -> p×n matrix
+
+`offset` (optional, p×n) is a known additive term in `η`, replacing the stored training
+offset of a fit made with one; with none given, a fit made with an offset is simulated at
+its training site count only (`ArgumentError` otherwise). Wrong shape: `DimensionMismatch`.
 """
-function simulate(fit::DeltaGammaFit, n::Integer; rng::AbstractRNG = default_rng())
+function simulate(fit::DeltaGammaFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing)
     p, K = size(fit.Λc)
+    off = _sim_offset(fit, n, offset)
     Y = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n
         ηc = fit.βc .+ fit.Λc * randn(rng, K)
+        off === nothing || (ηc .+= view(off, :, s))
         π = _delta_occurrence(fit, reshape(ηc, p, 1))
         for t in 1:p
             if rand(rng) > π[t]
