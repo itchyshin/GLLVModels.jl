@@ -312,7 +312,9 @@ Supported `split` strategies:
 For the Gaussian family, a fixed-effect design `X` (a `p×n×q` array, as for
 [`fit_gaussian_gllvm`](@ref)) may be passed as `X = X`; it is subset with each
 fold's training data, and held-out cells are predicted at `X[t, s, :] ⋅ β̂`.
-Other families reject `X`. `offset` is not supported and is rejected.
+Other families reject `X`. `offset`, `X_lv` and `row_eff` are not supported and are
+rejected: the fold fits would use them but the held-out predictions would not. For the
+Gaussian family `pervar = true` and `disp_group` are rejected as well.
 
 Only `Normal`, `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `Gamma` and
 `Exponential` can be scored; any other `family` throws an `ArgumentError`.
@@ -370,10 +372,30 @@ function cv_gllvm(Y::AbstractMatrix;
     haskey(kwargs, :offset) && throw(ArgumentError(
         "cv_gllvm does not support `offset`: the fold fits would use it but the held-out " *
         "predictions would not, which inflates CV error (#772)."))
+    # Same for a latent-variable predictor and a row effect: the scoring below reads only β, Λ,
+    # the link and the dispersion of each fold fit, so the site scores would be centred at 0
+    # instead of `X_lv * alpha_lv` and the row effect would be left out of every held-out mean.
+    get(kwargs, :X_lv, nothing) === nothing || throw(ArgumentError(
+        "cv_gllvm does not support `X_lv`: the fold fits would use it but the held-out " *
+        "predictions would not (the site scores are centred at 0, not at X_lv * alpha_lv), " *
+        "which inflates CV error."))
+    get(kwargs, :row_eff, :none) === :none || throw(ArgumentError(
+        "cv_gllvm does not support `row_eff`: the fold fits would estimate a row effect but " *
+        "the held-out predictions would leave it out, which inflates CV error."))
+    if family isa Normal
+        get(kwargs, :pervar, false) === false || throw(ArgumentError(
+            "cv_gllvm does not support `pervar = true`: the Gaussian fold fits and the " *
+            "held-out density use one shared residual SD."))
+        get(kwargs, :disp_group, nothing) === nothing || throw(ArgumentError(
+            "cv_gllvm does not support `disp_group` for the Gaussian family: the fold fits " *
+            "and the held-out density use one shared residual SD."))
+    end
 
     # A Gaussian fixed-effect design X (p×n×q) is subset alongside each fold's data.
     X = get(kwargs, :X, nothing)
-    fit_kw = Base.structdiff(values(kwargs), NamedTuple{(:X,)})
+    # `fit_kw` goes to the Gaussian fold fits, which are not routed through `fit_gllvm`; the
+    # dispatcher's keywords are checked below and only their neutral values reach this point.
+    fit_kw = Base.structdiff(values(kwargs), NamedTuple{(:X, :X_lv, :row_eff, :pervar, :disp_group)})
     if X !== nothing
         family isa Normal || throw(ArgumentError(
             "cv_gllvm supports a fixed-effect design X only for the Gaussian family"))
