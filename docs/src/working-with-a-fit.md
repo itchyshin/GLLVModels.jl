@@ -53,9 +53,29 @@ u.upper      # n×K upper score interval
 
 This is a conditional bootstrap of the scores with the fitted parameters held
 fixed; it quantifies uncertainty in each site's latent score, not full
-refit-level parameter uncertainty. It is currently routed for the single-`Y`
-ordination fits with scalar response means: Poisson, NB2, Beta, Gamma,
-Exponential, and Binomial (with `N` when trial counts are needed).
+refit-level parameter uncertainty. It is routed for the single-`Y` ordination
+fits with scalar response means: Poisson, NB2, Beta, Gamma, Exponential, and
+Binomial (with `N` when trial counts are needed).
+
+A Gaussian `GllvmFit` (`fit_gaussian_gllvm`, or `fit_gllvm` with
+`family = Normal()`) takes a different route. `ordination_uncertainty` returns
+the conditional posterior covariance of each site's latent score in the native
+`rotate = :none` orientation:
+
+```julia
+u = ordination_uncertainty(fit, Y)
+u.scores        # n×K posterior means, getLV(fit, Y; rotate = false)
+u.cov[:, :, s]  # K×K covariance of site s
+u.se            # n×K standard deviations, the square roots of those diagonals
+```
+
+The default `parm_uncertainty = false` holds the fitted parameters fixed. Every
+site then shares `(I + Λ' Σ_ε^{-1} Λ)^{-1}`, where `Σ_ε` is the diagonal residual
+covariance: `σ²_eps` on the diagonal, plus `σ²_B + σ²_W` when `has_diag = true`.
+`parm_uncertainty = true` adds a delta-method term for uncertainty in those
+parameters. `K = 0`, a within-unit tier, a phylogenetic block, and post-hoc
+rotations (`rotate = true`, `:varimax`, `:promax`) throw an `ArgumentError`.
+The bootstrap method above is unchanged.
 
 ## Predictions and fitted values
 
