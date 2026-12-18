@@ -40,6 +40,7 @@ include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
+include("per_trait_random_slope.jl")      # per-trait diagonal Gaussian random slopes (diag_B_slope)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
 include("simulate.jl")
 include("families/gaussian_pervar.jl")   # Gaussian with per-species variance (gllvmTMB heteroscedastic default)
@@ -292,6 +293,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_gaussian_structured,
        gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit,
        fit_gaussian_random_slope, GaussianRandomSlopeFit, gaussian_grouped_intercept_loglik,
+       fit_per_trait_random_slope_gaussian, PerTraitRandomSlopeFit,
        fit_twolevel_gaussian, TwoLevelFit, twolevel_marginal_loglik,
        repeatability, communality_B, communality_W, correlation_B, correlation_W,
        repeatability_wald_ci, repeatability_bootstrap_ci, repeatability_ci,
