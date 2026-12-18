@@ -68,6 +68,8 @@ Retains fixed effects, trait covariance per selected term, a shared residual SD,
 optimizer/curvature diagnostics, and response/design/incidence provenance for
 [`grouped_gaussian_intervals`](@ref). Point convergence and valid uncertainty
 are separate: inspect `converged` and `hessian_positive_definite` independently.
+`hessian_positive_definite` is true when the smallest eigenvalue of the observed
+curvature exceeds `1e-8` times the largest (a relative tolerance), not merely when it is positive.
 """
 struct GroupedGaussianFit
     beta::Vector{Float64}
@@ -276,6 +278,20 @@ function _grouped_fd_hessian_from_gradient(gradfn, theta::Vector{Float64}; step:
     return (H .+ H') ./ 2
 end
 
+"""
+Observed-curvature check shared by the grouped fitters. A relative tolerance: the
+smallest eigenvalue must exceed `1e-8` times the largest, because a flat direction
+(a variance on its boundary) gives a smallest eigenvalue that is rounding noise of
+either sign. Returns `(min_eigenvalue, positive_definite)`; both are NaN / false when
+`H` has a non-finite entry.
+"""
+function _grouped_hessian_pd(H::AbstractMatrix; rtol::Real = 1e-8)
+    all(isfinite, H) || return (NaN, false)
+    ev = eigvals(Symmetric(H))
+    lo = first(ev)
+    return (lo, lo > 0 && lo > rtol * max(last(ev), 0.0))
+end
+
 function _grouped_initial_parameters(data::Matrix{Float64}, D::Matrix{Float64},
         terms::Vector{GroupingTerm})
     p = size(data, 1)
@@ -404,8 +420,7 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
     gradient = valid ? _grouped_fd_gradient(objective, estimate) : fill(Inf, length(estimate))
     gradient_norm = all(isfinite, gradient) ? maximum(abs, gradient) : Inf
     H = valid ? _grouped_fd_hessian(objective, estimate) : fill(NaN, length(estimate), length(estimate))
-    min_eigenvalue = all(isfinite, H) ? eigmin(Symmetric(H)) : NaN
-    pd_hessian = isfinite(min_eigenvalue) && min_eigenvalue > 0
+    min_eigenvalue, pd_hessian = _grouped_hessian_pd(H)
     converged = Optim.converged(result) && valid && gradient_norm <= g_tol
     reason = _grouped_stopping_reason(converged, valid, Optim.iterations(result),
         iterations, gradient_norm, g_tol)
