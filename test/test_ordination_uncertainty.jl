@@ -174,3 +174,164 @@ end
         @test_throws ArgumentError ordination_uncertainty(fit, Y; n_boot = 1)
     end
 end
+
+# Closed-form Gaussian conditional covariance of the latent scores,
+# (I + Λ' Σ_ε^{-1} Λ)^{-1}, with Σ_ε = Diagonal(ψ) and
+# ψ = σ²_eps (+ σ²_B + σ²_W when has_diag).
+function _gaussian_score_cov_oracle(fit)
+    Λ = fit.pars.Λ
+    p, K = size(Λ)
+    ψ = fill(fit.pars.σ_eps^2, p)
+    if fit.model.has_diag
+        ψ .+= fit.pars.σ²_B .+ fit.pars.σ²_W
+    end
+    M = I(K) + Λ' * (Λ ./ ψ)
+    return Matrix(Symmetric(inv(Symmetric(M))))
+end
+
+function _simulate_gaussian(rng, p, n, K; σ_eps = 0.45, x = nothing, hetero = false)
+    Λ = 0.8 .* randn(rng, p, K)
+    Z = randn(rng, n, K)
+    y = Λ * Z'
+    if x !== nothing
+        β = 0.7 .* randn(rng, size(x, 3))
+        for s in 1:n, t in 1:p, k in 1:size(x, 3)
+            y[t, s] += x[t, s, k] * β[k]
+        end
+    end
+    if hetero
+        scale = 0.3 .+ 0.5 .* rand(rng, p)
+        y .+= scale .* randn(rng, p, n)
+    else
+        y .+= σ_eps .* randn(rng, p, n)
+    end
+    return y
+end
+
+function _assert_gaussian_ou(u, fit, y; X = nothing, parm = false)
+    n, K = size(y, 2), fit.model.K
+    @test u.level === :unit
+    @test u.parm_uncertainty == parm
+    @test size(u.scores) == (n, K)
+    @test size(u.se) == (n, K)
+    @test size(u.cov) == (K, K, n)
+    @test all(isfinite, u.scores)
+    @test all(isfinite, u.se)
+    @test all(isfinite, u.cov)
+    @test u.scores ≈ getLV(fit, y; X = X, rotate = false) atol = 1e-10
+    V = _gaussian_score_cov_oracle(fit)
+    Σy = Symmetric(sigma_y_site(fit))
+    Vwood = Matrix(Symmetric(I(K) - fit.pars.Λ' * (Σy \ fit.pars.Λ)))
+    @test V ≈ Vwood atol = 1e-8
+    sd = latent_score_sd(fit, y; X = X, rotate = false)
+    for s in 1:n
+        block = u.cov[:, :, s]
+        @test block ≈ transpose(block) atol = 1e-10
+        @test minimum(eigvals(Symmetric(block))) >= -1e-10
+        @test u.se[s, :] ≈ sqrt.(diag(block)) atol = 1e-12
+        if !parm
+            @test block ≈ V atol = 1e-10
+            @test u.se[s, :] ≈ sd[s, :] atol = 1e-8
+        else
+            gap = Symmetric(block - V)
+            @test minimum(eigvals(gap)) >= -1e-6
+        end
+    end
+    return V
+end
+
+@testset "ordination_uncertainty: Gaussian GllvmFit" begin
+    @testset "K = 1, parameters fixed" begin
+        rng = MersenneTwister(301)
+        p, n, K = 5, 24, 1
+        y = _simulate_gaussian(rng, p, n, K)
+        fit = fit_gaussian_gllvm(y; K = K)
+        u = ordination_uncertainty(fit, y)
+        _assert_gaussian_ou(u, fit, y)
+        @test all(u.cov[:, :, 1] .≈ u.cov[:, :, n])
+    end
+
+    @testset "K = 2, parameters fixed" begin
+        rng = MersenneTwister(302)
+        p, n, K = 6, 30, 2
+        y = _simulate_gaussian(rng, p, n, K)
+        fit = fit_gaussian_gllvm(y; K = K)
+        u = ordination_uncertainty(fit, y; parm_uncertainty = false, rotate = :none,
+                                   level = :unit)
+        _assert_gaussian_ou(u, fit, y)
+        @test u.cov[:, :, 1] ≈ u.cov[:, :, 2] atol = 1e-12
+    end
+
+    @testset "K = 2 with X" begin
+        rng = MersenneTwister(303)
+        p, n, K = 5, 28, 2
+        x = randn(rng, n)
+        X = zeros(p, n, 1)
+        for s in 1:n
+            X[:, s, 1] .= x[s]
+        end
+        y = _simulate_gaussian(rng, p, n, K; x = X)
+        fit = fit_gaussian_gllvm(y; K = K, X = X)
+        u = ordination_uncertainty(fit, y; X = X, rotate = false)
+        _assert_gaussian_ou(u, fit, y; X = X)
+        @test_throws ArgumentError ordination_uncertainty(fit, y)
+    end
+
+    @testset "K = 1 with has_diag" begin
+        rng = MersenneTwister(304)
+        p, n, K = 5, 26, 1
+        y = _simulate_gaussian(rng, p, n, K; hetero = true)
+        fit = fit_gaussian_gllvm(y; K = K, has_diag = true)
+        u = ordination_uncertainty(fit, y; level = "unit", rotate = "none")
+        _assert_gaussian_ou(u, fit, y)
+        @test fit.model.has_diag
+        @test any(abs.(fit.pars.σ²_B) .+ abs.(fit.pars.σ²_W) .> 0)
+    end
+
+    @testset "fit_gllvm Normal() intercepts" begin
+        rng = MersenneTwister(305)
+        p, n, K = 5, 22, 1
+        y = _simulate_gaussian(rng, p, n, K) .+ 1.25
+        fit = fit_gllvm(y; family = Normal(), K = K)
+        @test fit isa GllvmFit
+        u = ordination_uncertainty(fit, y)
+        _assert_gaussian_ou(u, fit, y)
+    end
+
+    @testset "parameter uncertainty dominates the fixed-parameter covariance" begin
+        rng = MersenneTwister(306)
+        p, n, K = 6, 36, 2
+        y = _simulate_gaussian(rng, p, n, K; σ_eps = 0.35)
+        fit = fit_gaussian_gllvm(y; K = K, g_tol = 1e-7)
+        u0 = ordination_uncertainty(fit, y; parm_uncertainty = false)
+        u1 = ordination_uncertainty(fit, y; parm_uncertainty = true)
+        V = _assert_gaussian_ou(u0, fit, y; parm = false)
+        _assert_gaussian_ou(u1, fit, y; parm = true)
+        @test u1.scores ≈ u0.scores atol = 1e-12
+        traces = [tr(u1.cov[:, :, s] - V) for s in 1:n]
+        @test all(traces .>= -1e-8)
+        @test maximum(traces) > 1e-6
+    end
+
+    @testset "invalid arguments" begin
+        rng = MersenneTwister(307)
+        p, n = 5, 16
+        y = _simulate_gaussian(rng, p, n, 1)
+        fit = fit_gaussian_gllvm(y; K = 1)
+        @test_throws r"rotate = :none" ordination_uncertainty(fit, y; rotate = :varimax)
+        @test_throws r"rotate = :none" ordination_uncertainty(fit, y; rotate = true)
+        @test_throws r"rotate = :none" ordination_uncertainty(fit, y; rotate = :promax)
+        @test_throws r"level = :unit" ordination_uncertainty(fit, y; level = :unit_obs)
+        @test_throws r"level = :unit" ordination_uncertainty(fit, y; level = 0.95)
+        @test_throws r"does not take n_boot" ordination_uncertainty(fit, y; n_boot = 20)
+        @test_throws r"K ≥ 1" ordination_uncertainty(
+            GllvmFit(GllvmModel(p, 0), (;), 0.0, 0, false, nothing, 0.0), y)
+        @test_throws r"K_W" ordination_uncertainty(
+            GllvmFit(GllvmModel(p, 1, 1, false), (;), 0.0, 0, false, nothing, 0.0), y)
+        @test_throws r"phylogenetic" ordination_uncertainty(
+            GllvmFit(GllvmModel(p, 1, 0, false, 1, false), (;), 0.0, 0, false, nothing, 0.0), y)
+        @test_throws r"X_lv" ordination_uncertainty(
+            GllvmFit(GllvmModel(p, 1), (alpha_lv = ones(1, 1),), 0.0, 0, false, nothing, 0.0), y)
+        @test_throws r"traits" ordination_uncertainty(fit, y[1:p-1, :])
+    end
+end
