@@ -459,6 +459,7 @@ function delta_lognormal_marginal_loglik_laplace(Y::AbstractMatrix, Λc::Abstrac
         βz::AbstractVector, βc::AbstractVector, σ::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "delta_lognormal_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(DeltaLogNormal(float(σ)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -477,6 +478,7 @@ function delta_lognormal_marginal_loglik_laplace(Y::AbstractMatrix, Λc::Abstrac
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
     length(σ) == p || throw(ArgumentError("length(σ)=$(length(σ)) must equal p=$p"))
+    _check_twopart_marginal_support(Y, "delta_lognormal_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     fams = DeltaLogNormal.(float.(σ))
     return twopart_marginal_loglik_laplace(fams, Y, Λz_, Λc, βz, βc; kwargs...)
@@ -557,6 +559,14 @@ function _check_twopart_support(fname::AbstractString, Y::AbstractMatrix, ok,
     end
     return nothing
 end
+
+# Entry check for the public two-part marginals (Q-F7-1). Every `_tp_pieces` branches on
+# `y > 0`, so a NaN or negative entry took the zero branch and was scored as an observed
+# zero, giving a finite number. The rule is the loose one the fitters apply to counts
+# (`_tp_count_ok`: refuses NaN and negative values, nothing else), so the out-of-support
+# draws the #504 bootstrap-verdict tests rely on (0.5, 1e300, N + 1) still fail softly.
+_check_twopart_marginal_support(Y::AbstractMatrix, caller::AbstractString) =
+    _check_twopart_support(caller, Y, _tp_count_ok, "a non-negative value")
 
 """
     fit_delta_lognormal_gllvm(Y; K, …) -> DeltaLogNormalFit
@@ -755,6 +765,7 @@ function hurdle_poisson_marginal_loglik_laplace(Y::AbstractMatrix, Λc::Abstract
         βz::AbstractVector, βc::AbstractVector;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "hurdle_poisson_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(HurdlePoisson(), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -923,6 +934,7 @@ function hurdle_nb_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatri
         βz::AbstractVector, βc::AbstractVector, r::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "hurdle_nb_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(HurdleNB(float(r)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -1102,6 +1114,7 @@ function delta_gamma_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMat
         βz::AbstractVector, βc::AbstractVector, α::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "delta_gamma_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(DeltaGamma(float(α)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -1120,6 +1133,7 @@ function delta_gamma_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMat
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
     length(α) == p || throw(ArgumentError("length(α)=$(length(α)) must equal p=$p"))
+    _check_twopart_marginal_support(Y, "delta_gamma_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     fams = DeltaGamma.(float.(α))
     return twopart_marginal_loglik_laplace(fams, Y, Λz_, Λc, βz, βc; kwargs...)
@@ -1435,6 +1449,7 @@ function zip_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "zip_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(ZIPoisson(), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -1837,6 +1852,7 @@ function zinb_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector, r::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "zinb_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(ZINB(float(r)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -2165,6 +2181,7 @@ function zib_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector, N::Integer;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "zib_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(ZIB(Int(N)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
