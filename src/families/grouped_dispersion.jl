@@ -711,6 +711,7 @@ fit is returned. `n_init > 1` is not available with `aghq` in `fit_gllvm`.
 """
 function fit_nb_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_nb_gllvm_grouped: n_init must be at least 1; got $n_init"))
+    _refuse_identity_link("fit_nb_gllvm_grouped", get(kwargs, :link, nothing))
     return _best_of_starts(_fit_nb_gllvm_grouped_start, Y, K, n_init, kwargs)
 end
 
@@ -984,6 +985,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
         hessian::Symbol = :observed, starts::Symbol = :both,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_identity_link("fit_nb_gllvm_grouped_cov", link)
     starts in (:both, :default) ||
         throw(ArgumentError("starts must be :both or :default; got :$starts"))
     p, n = size(Y)
@@ -1965,6 +1967,7 @@ function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_identity_link("fit_gamma_gllvm_grouped", link)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gamma_gllvm_grouped")
@@ -2135,6 +2138,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_identity_link("fit_gamma_gllvm_grouped_cov", link)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
