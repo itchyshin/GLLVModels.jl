@@ -361,13 +361,17 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         cursor += rr
         φ̂ = exp(θ̂[cursor + 1])
-        return BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)...,
+        ll, conv, iters = _fit_verdict(res)
+        conv = _disp_bound_verdict(conv, "fit_beta_gllvm", "precision φ", φ̂, 1e12, φ̂ > 1e12)
+        return BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters,
                        alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         φ̂ = exp(θ̂[p + rr + 1])
-        return BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)..., nothing, Float64[], hessian,
+        ll, conv, iters = _fit_verdict(res)
+        conv = _disp_bound_verdict(conv, "fit_beta_gllvm", "precision φ", φ̂, 1e12, φ̂ > 1e12)
+        return BetaFit(β̂, Λ̂, φ̂, link, ll, conv, iters, nothing, Float64[], hessian,
                        _stored_offset(offset))
     end
 end
