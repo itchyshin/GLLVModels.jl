@@ -143,7 +143,7 @@ function Base.show(io::IO, f::SPDEGaussianFit)
 end
 
 """
-    fit_spde_gaussian(y, nodes, tris, locs; α = 2, κ_init = 1.0, τ_init = 1.0,
+    fit_spde_gaussian(y, nodes, tris, locs; α = 2, κ_init = 1.0, τ_init = nothing,
                       g_tol = 1e-5, iterations = 500) -> SPDEGaussianFit
 
 Maximum-likelihood fit of the Gaussian SPDE spatial-field model
@@ -159,12 +159,14 @@ each optimiser evaluation rebuilds only the sparse precision
 
 The parameter vector is `θ = [log κ, log τ, log σ², μ]` (the three positive scales
 on the log line, `μ` free). Optimisation is L-BFGS with a BackTracking line search
-and a finite-difference gradient (`autodiff = :finite`). Warm start: `κ`, `τ` from
-`κ_init`, `τ_init`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`.
+and a finite-difference gradient (`autodiff = :finite`). Warm start: `κ` from
+`κ_init`; `τ` from `τ_init`, or, when `τ_init` is not given, the `τ` whose field
+variance is `0.5·var(y)` (`τ₀ = 1 / (κ_init·sqrt(2π·var(y)))`), so the start follows
+the units of `y`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`. An explicit `τ_init` is an absolute value.
 """
 function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;
-        α::Integer = 2, κ_init::Real = 1.0, τ_init::Real = 1.0,
+        α::Integer = 2, κ_init::Real = 1.0, τ_init::Union{Nothing,Real} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500)
 
     yv = collect(float.(y))
@@ -178,13 +180,14 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
     # Precompute the mesh-dependent pieces once.
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
-    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "fit_spde_gaussian")
+    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, something(τ_init, 1.0), "fit_spde_gaussian")
 
     # Warm start on θ = [log κ, log τ, log σ², μ].
     σ20 = 0.5 * var(yv)
     σ20 = σ20 > 0 ? σ20 : 1.0
     μ0 = mean(yv)
-    θ0 = [log(float(κ_init)), log(float(τ_init)), log(σ20), μ0]
+    τ0 = _spde_tau_start(τ_init, κ_init, var(yv))
+    θ0 = [log(float(κ_init)), log(τ0), log(σ20), μ0]
 
     function negll(θ)
         κ = exp(θ[1])

@@ -315,3 +315,14 @@ function _spde_warn_absolute_kappa_tau(nodes::AbstractMatrix, locs::AbstractMatr
     ) maxlog = 1
     return nothing
 end
+
+# Default start of τ (Q-F15-3): the τ whose field variance is half of `v`, the variance of
+# the response, the way the nugget starts at `0.5 v`. For α = 2 in two dimensions the field
+# variance is 1/(4π κ² τ²), so τ₀ = 1/(κ₀ sqrt(2π v)). The same value is used for α = 1 as a
+# data-scaled start. An explicit `τ_init` is kept as an absolute value; a response with no
+# variance falls back to 1.
+function _spde_tau_start(τ_init::Union{Nothing,Real}, κ_init::Real, v::Real)
+    τ_init === nothing || return float(τ_init)
+    (isfinite(v) && v > 0) || return 1.0
+    return 1 / (float(κ_init) * sqrt(2π * v))
+end
