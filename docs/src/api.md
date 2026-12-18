@@ -230,6 +230,7 @@ ordiplot
 ordination_uncertainty
 extract_latent_scores
 select_lv
+auto_rank
 cv_gllvm
 simulate
 predict
