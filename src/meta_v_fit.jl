@@ -74,6 +74,17 @@ function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Re
     pd = isposdef(Symmetric(H))
     se = pd ? sqrt.(diag(inv(Symmetric(H)))) : fill(NaN, q + 1)
     sigma2 = exp(2 * log_sigma)
+    converged = Optim.converged(opt) && pd && isfinite(nll)
+    # sigma2 below the ridge is the lower boundary (zero) of the heterogeneity variance:
+    # the optimiser stops at the edge of its search interval, and the log-scale standard
+    # error is not an interior-estimate quantity. Keep every number, report not converged.
+    if sigma2 < _KNOWN_V_LAPLACE_RIDGE
+        converged = false
+        @warn string("_fit_gaussian_known_v: the heterogeneity variance sigma2 = ",
+            round(sigma2; sigdigits = 3), " is at its lower boundary (zero, below the ",
+            _KNOWN_V_LAPLACE_RIDGE, " ridge), so its standard error is not meaningful. ",
+            "Returning converged = false; beta and se_beta are kept.")
+    end
     return (
         beta = beta,
         se_beta = se[1:q],
@@ -81,7 +92,7 @@ function _fit_gaussian_known_v(y::AbstractVector{<:Real}, X::AbstractMatrix{<:Re
         se_log_sigma = se[q + 1],
         se_sigma2 = pd ? abs(2 * sigma2 * se[q + 1]) : NaN,
         loglik = -nll,
-        converged = Optim.converged(opt) && pd && isfinite(nll),
+        converged = converged,
         marker_type = marker.type,
     )
 end
