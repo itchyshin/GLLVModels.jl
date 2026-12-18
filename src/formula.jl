@@ -90,9 +90,23 @@ function _formula_covariate_columns(rhs, cols::NamedTuple; long_route::Union{Not
     return cols
 end
 
+# StatsModels applies a function term such as `temp^2` or `abs2(temp)` to the column as it is
+# stored, so on an `Int8`, `UInt8`, `Int16`, ... column the arithmetic wrapped around with no
+# error (`Int8(12)^2 == -112`) and the fit differed from the same column held as `Int`. The
+# design builders widen such columns to `Int64` first; values, levels and coefficient names
+# are unchanged. `Bool` and the 64-bit and wider integer types are left as they are.
+const _NarrowInteger = Union{Int8, Int16, Int32, UInt8, UInt16, UInt32}
+_widen_narrow_integer_column(c) = c
+function _widen_narrow_integer_column(c::AbstractVector)
+    T = nonmissingtype(eltype(c))
+    (T !== Union{} && T <: _NarrowInteger) || return c
+    return Missing <: eltype(c) ? convert(Vector{Union{Missing, Int64}}, c) : convert(Vector{Int64}, c)
+end
+_widen_narrow_integer_columns(cols::NamedTuple) = map(_widen_narrow_integer_column, cols)
+
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
 function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbol, Any}())
-    cols = Tables.columntable(data)
+    cols = _widen_narrow_integer_columns(Tables.columntable(data))
     ts = rhs isa Tuple ? rhs : (rhs,)
     non_const = [t for t in ts if !(t isa ConstantTerm)]
     if isempty(non_const)
@@ -146,6 +160,7 @@ end
 
 function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
                                 common_intercept::Bool=false)
+    cols = _widen_narrow_integer_columns(cols)   # see `_NarrowInteger`
     intercept = !StatsModels.omitsintercept(rhs)
     site_names = String[]
     terms = rhs isa Tuple ? rhs : (rhs,)
