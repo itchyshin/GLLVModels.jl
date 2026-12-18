@@ -42,9 +42,13 @@ Gaussian models fitted with adaptive Gaussian quadrature and dense-Laplace
 non-Gaussian models such as Binomial. Expected-category predictions for ordinal
 responses and prediction standard errors are not available through this helper.
 
-`predict_cross_covariance(fit, K)` returns the cross-covariance implied by a
-supplied kernel matrix `K`. Its output does not record `rho` or whether `K`
-already includes that multiplier; retain that information with your analysis.
+`predict_cross_covariance(fit, K)` returns the pair-level cross-covariance
+`kernel_value * gamma_shape` implied by a supplied kernel matrix `K`. On a
+`GllvmFit` the shape block is the phylo-loading cross block. On a
+`GaussianSourcesFit`, pass `level` and the shape block is that source's shared
+trait covariance `Λ_row Λ_colᵀ`. The table keeps `gamma_shape` on the shape
+scale. A kernel built by `make_cross_kernel` already carries its fixed `rho`
+inside `K`; retain that multiplier with your analysis.
 `imputed(fitmi, x)` returns point estimates for supported Gaussian models fitted
 with full-information maximum likelihood. It does not compute conditional
 standard errors; every row reports `status = :se_not_computed`.
