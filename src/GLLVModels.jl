@@ -127,7 +127,7 @@ include("none_dep.jl")                    # none × dep matrix fitter (K = p; no
 include("phylo_dep.jl")                   # phylo × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_dep.jl")                  # animal × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_latent.jl")               # animal × latent matrix fitter (K_phy = d; no formula sugar)
-include("spatial_dep.jl")                 # spatial × dep Arc 0 fail-loud admission (no mesh/SPDE yet)
+include("spatial_dep.jl")                 # spatial × dep Arc 1 Gaussian separable SPDE
 include("kernel_indep.jl")                # kernel × indep Gaussian wrapper (SourceCovariance :indep)
 include("kernel_dep.jl")                  # kernel × dep Gaussian wrapper (SourceCovariance :dep)
 include("kernel_latent.jl")               # kernel × latent Gaussian wrapper (SourceCovariance :latent)
@@ -400,7 +400,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_phylo_latent_gllvm,
        fit_animal_dep_gllvm,
        fit_animal_latent_gllvm,
-       fit_spatial_dep_gllvm,
+       fit_spatial_dep_gllvm, SpatialDepGaussianFit, spatial_dep_gaussian_marginal_loglik,
        fit_kernel_indep_gllvm,
        fit_kernel_dep_gllvm,
        fit_kernel_latent_gllvm,
