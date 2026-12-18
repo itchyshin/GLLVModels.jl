@@ -137,6 +137,29 @@ function _ci_refuse_mask(fit, mask, Y::AbstractMatrix)
         "Drop the mask keyword; intervals for a fit made with a mask are not available for this fit type."))
 end
 
+# Ordinal fits made from a `Y` with `missing` cells. The ordinal fitters read `missing` as
+# unobserved (`_ordinal_resolve_integer_y`), but the adapters passed `Y` on as it was: the
+# marginal threw on the first `missing`, the adapter's `catch` turned that into its 1e12
+# sentinel, the finite-difference Hessian of a constant was all NaN, and `stderror` /
+# `confint` returned NaN for every term with no message. The same `Y` is now resolved as
+# the fitter resolves it: the observation mask comes from the `missing` cells, and those
+# cells hold a valid placeholder level that the masked marginal never reads. A `Y` with no
+# `missing` and no mask returns `(Y, nothing)`, so that call is unchanged. An explicit `mask`
+# (the `mask` the fitter was given) is combined with the `missing` cells, so a fit made from
+# a completed `Y` plus `mask = M` and one made from `Y` with `missing` at those cells are the
+# same fit and get the same intervals.
+function _ci_ordinal_missing(Y::AbstractMatrix, mask = nothing)
+    Mx = _ci_mask(mask, Y)                       # explicit mask (`nothing` when all observed)
+    if !any(ismissing, Y)
+        Mx === nothing && return Y, nothing
+        return _sanitize_unobserved(Y, Mx, 1), Mx
+    end
+    M = Matrix{Bool}(observed_mask(Y))
+    Mx === nothing || (M .&= Mx)                 # explicit mask and `missing` cells combine
+    any(M) || throw(ArgumentError("confint: every cell of Y is missing or masked"))
+    return _sanitize_unobserved(Y, M, 1), M
+end
+
 # ---------------------------------------------------------------------------
 # Offsets (known additive term in η = β + offset + Λz, e.g. log-exposure).
 #
@@ -2703,18 +2726,18 @@ end
 function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
-    _ci_refuse_mask(fit, mask, Y)
     fit.alpha_lv === nothing || throw(ArgumentError(
         "confint for fit_ordinal_gllvm(...; X_lv=...) is not carried by confint(fit, Y); " *
         "use confint_lv_effects(fit, Y, X_lv) for Wald intervals on B_lv, " *
         "or extract_lv_effects(fit) for point estimates"))
+    Yo, M = _ci_ordinal_missing(Y, mask) # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); C = fit.C
     θ = vcat(pack_lambda(fit.Λ), fit.τ)
     nll = function (θv)
         Λ = unpack_lambda(θv[1:rr], p, K)
         τ = θv[(rr + 1):(rr + C - 1)]
         v = try
-            -ordinal_marginal_loglik_laplace(Y, Λ, τ; link = fit.link,
+            -ordinal_marginal_loglik_laplace(Yo, Λ, τ; link = fit.link, mask = M,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -2739,7 +2762,7 @@ function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link) catch; return nothing end
+        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M) catch; return nothing end
         fb.C == C || return nothing                 # category-count mismatch ⇒ drop replicate
         return (θ = vcat(pack_lambda(fb.Λ), fb.τ), converged = fb.converged,
                 loglik = fb.loglik)
@@ -2793,7 +2816,7 @@ end
 function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
-    _ci_refuse_mask(fit, mask, Y)
+    Yo, M = _ci_ordinal_missing(Y, mask) # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); C = fit.C
     ncut = sum(C .- 2)
     τ_free = _pack_free_tau_pertrait(fit.τ, C)
@@ -2805,8 +2828,8 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         τ = _unpack_free_tau_pertrait(θv[(p + rr + 1):(p + rr + ncut)], C)
         v = try
-            -ordinal_marginal_loglik_laplace_pertrait(Y, Λ, β, τ, C;
-                link = fit.link, maxiter = newton_maxiter, tol = newton_tol)
+            -ordinal_marginal_loglik_laplace_pertrait(Yo, Λ, β, τ, C;
+                link = fit.link, mask = M, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -2831,7 +2854,7 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link) catch; return nothing end
+        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M) catch; return nothing end
         fb.C == C || return nothing
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), _pack_free_tau_pertrait(fb.τ, C)),
                 converged = fb.converged, loglik = fb.loglik)
@@ -3636,8 +3659,9 @@ likelihood. For `BinomialFit` / `BetaBinomialFit` (and a `Binomial`-family
 response-mask fits, pass the same Boolean `mask` matrix used by the fitter;
 masked cells are ignored by the likelihood and by bootstrap refits. A mask is refused
 with an `ArgumentError` for the fit types whose adapter has no mask route (`TweedieFit`,
-`BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`, `OrdinalFit`,
-`OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`), rather than ignored; an all-`true` mask
+`BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`,
+`OrdinalPerTraitCovFit`), rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
+it, combine it with any `missing` cells of `Y`, and pass it to bootstrap refits; an all-`true` mask
 is the unmasked call.
 `StudentTFit` admits Wald only when `ν` was pinned at fit time
 (`estimated_nu == false`); free / estimated ν remains a contract §6 holdout.
