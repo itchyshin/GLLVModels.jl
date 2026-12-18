@@ -353,7 +353,11 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     controls = (g_tol = g_tol, iterations = iterations, show_trace = false)
     stages = OptimizerStage[]
     derivative_route = :finite
-    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
+    # The weighted objective is the unweighted one times the weights, so `g_tol` is
+    # taken per unit of mean positive weight: multiplying every weight by a constant
+    # then cannot change the convergence verdict. `weights = 1` (or none) is unchanged.
+    g_tol_fit = weights === nothing ? g_tol : (any(>(0), weights) ? g_tol * mean(filter(>(0), weights)) : g_tol)
+    opts = Optim.Options(g_tol = g_tol_fit, iterations = iterations)
     controls = merge(controls, (optim_options = opts,))
     # Exact gradient (issue #65): the implicit-step ForwardDiff gradient. Valid
     # for the plain Poisson marginal and the masked marginal — the mask is passed
