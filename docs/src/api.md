@@ -40,11 +40,23 @@ is not currently available through the public R bridge.
 `1e-8` ridge (`Ainv` is inverted first, as R's keyword does), one shared
 residual, and R's refusals. `rho != 1` is refused by a labelled Julia scope fence.
 
+`fit_dep_gllvm(Y, unit)` and [`fit_indep_gllvm`](@ref) are the replicated
+Gaussian unit tier: unstructured (`dep`) or diagonal (`indep`) trait
+covariance across units, plus one isotropic observation residual
+`sigma_eps`. `unit` has one entry per column of `Y`. At least two units are
+required, and at least one unit is observed more than once, so `sigma_eps`
+is separate from `Sigma_B`. The one-argument [`fit_dep_gllvm`](@ref)`(Y)`
+matrix fitter is unchanged. The exact marginal likelihood is
+[`unit_tier_gaussian_loglik`](@ref).
+
 ```@docs
 fit_gllvm
 gllvm
 fit_gllvm_cov
 fit_dep_gllvm
+fit_indep_gllvm
+unit_tier_gaussian_loglik
+UnitTierGaussianFit
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
 phylo_rr
