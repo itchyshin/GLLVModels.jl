@@ -213,10 +213,19 @@ mask)` at that cell.
 Deviation from R: the `ordinal_probit` `type = "response"` expected-category
 replacement (`methods-gllvmTMB.R:4076-4083`) and the experimental `se=`
 routes are not currently available.
+
+A `fit_gaussian_mi_fiml` result is not a response fit. The conditional law of
+its modelled missing predictor is the `predict_missing(fit, x; y)` method.
 """
 function predict_missing(fit, Y::AbstractMatrix;
                          mask::Union{Nothing, AbstractMatrix{Bool}} = nothing,
                          type::Symbol = :link)
+    if fit isa NamedTuple
+        throw(ArgumentError(
+            "predict_missing(fit, Y) predicts masked response cells and needs a fit " *
+            "with a predict method. For a fit_gaussian_mi_fiml result, call " *
+            "predict_missing(fit, x; y = Y) with the site-level predictor x."))
+    end
     p, n = size(Y)
     m = mask === nothing ? trues(p, n) : mask
     size(m) == (p, n) ||
@@ -229,6 +238,179 @@ function predict_missing(fit, Y::AbstractMatrix;
     col = [I[2] for I in idx]
     est = [est_full[I] for I in idx]
     return (row = row, col = col, est = est)
+end
+
+# Plug-in conditional Gaussian law of a site-level missing predictor.
+# (y_s, x_s) is jointly normal under fit_gaussian_mi_fiml, so
+#   E[x_s | y_s] = m_s + b_x σ_x² 1ᵀ Σ_oo⁻¹ (y_o − a_o − b_x m_s)
+#   Var(x_s | y_s) = σ_x² − (b_x σ_x²)² 1ᵀ Σ_oo⁻¹ 1
+# with m_s = μ_x + Z_s·γ, Σ_oo = Λ_o Λ_oᵀ + σ_eps² I + b_x² σ_x² 11ᵀ, and o the
+# traits observed at the site. An observed x is the data (point mass). A site
+# with no observed response keeps the covariate-model marginal N(m_s, σ_x²).
+_mi_entry_missing(v) = ismissing(v) || (v isa Real && isnan(v))
+
+function _site_gaussian_mi(fit)
+    fit isa NamedTuple || return false
+    for name in (:eblup_x, :a, :b_x, :μ_x, :γ, :σ_x, :σ_eps, :Λ)
+        hasproperty(fit, name) || return false
+    end
+    return fit.a isa AbstractVector && fit.γ isa AbstractVector &&
+           fit.eblup_x isa AbstractVector && fit.Λ isa AbstractMatrix
+end
+
+function _gaussian_mi_conditional(fit, y::AbstractMatrix, x::AbstractVector,
+                                  Z::Union{Nothing, AbstractMatrix}, level::Real)
+    _site_gaussian_mi(fit) || throw(ArgumentError(
+        "predict_missing(fit, x; y) is the plug-in conditional Gaussian law of a " *
+        "site-level missing predictor from fit_gaussian_mi_fiml (fields eblup_x, a, " *
+        "b_x, μ_x, γ, σ_x, σ_eps, Λ). Got $(typeof(fit))."))
+    (isfinite(level) && 0 < level < 1) || throw(ArgumentError(
+        "level must be a finite probability strictly between 0 and 1; got $level."))
+    p, n = size(y)
+    length(x) == n || throw(ArgumentError(
+        "length(x) = $(length(x)) must equal the number of sites n = $n."))
+    length(fit.eblup_x) == n || throw(ArgumentError(
+        "length(fit.eblup_x) = $(length(fit.eblup_x)) must equal n = $n. " *
+        "Pass y and x on the sites the fit retained."))
+    length(fit.a) == p || throw(ArgumentError(
+        "length(fit.a) = $(length(fit.a)) must equal the number of traits p = $p."))
+    size(fit.Λ, 1) == p || throw(ArgumentError(
+        "fit.Λ must have p = $p rows; got $(size(fit.Λ))."))
+    q = length(fit.γ)
+    if q == 0
+        Z === nothing || throw(ArgumentError(
+            "this fit has an intercept-only covariate model (γ is empty); pass Z = nothing."))
+    else
+        Z === nothing && throw(ArgumentError(
+            "this fit has $q covariate coefficient(s) in γ; pass Z with $q column(s) " *
+            "and no intercept column."))
+        size(Z, 1) == n || throw(ArgumentError(
+            "Z must have n = $n rows; got $(size(Z, 1))."))
+        size(Z, 2) == q || throw(ArgumentError(
+            "Z has $(size(Z, 2)) columns; γ has length $q."))
+        bad = findfirst(!isfinite, Z)
+        bad === nothing || throw(ArgumentError("Z[$bad] = $(Z[bad]) is not finite."))
+    end
+    params_ok = all(isfinite, fit.a) && isfinite(fit.b_x) && isfinite(fit.μ_x) &&
+                all(isfinite, fit.γ) && isfinite(fit.σ_x) && fit.σ_x >= 0 &&
+                isfinite(fit.σ_eps) && fit.σ_eps > 0 && all(isfinite, fit.Λ)
+    params_ok || throw(ArgumentError(
+        "fit parameters must be finite, with σ_x ≥ 0 and σ_eps > 0."))
+
+    b = Float64(fit.b_x)
+    σx2 = Float64(fit.σ_x)^2
+    σe2 = Float64(fit.σ_eps)^2
+    Λ = Matrix{Float64}(fit.Λ)
+    a = Vector{Float64}(fit.a)
+    μ = Float64(fit.μ_x)
+    γ = Vector{Float64}(fit.γ)
+
+    estimate = Vector{Float64}(undef, n)
+    variance = Vector{Float64}(undef, n)
+    observed = Vector{Bool}(undef, n)
+    for s in 1:n
+        m = q == 0 ? μ : μ + dot(view(Z, s, :), γ)
+        xi = x[s]
+        if !_mi_entry_missing(xi)
+            isfinite(xi) || throw(ArgumentError(
+                "x[$s] = $xi is not finite; mark a missing predictor value as `missing` or NaN."))
+            observed[s] = true
+            estimate[s] = Float64(xi)
+            variance[s] = 0.0
+            continue
+        end
+        observed[s] = false
+        o = Int[]
+        for t in 1:p
+            yt = y[t, s]
+            if !_mi_entry_missing(yt)
+                isfinite(yt) || throw(ArgumentError(
+                    "y[$t, $s] = $yt is not finite; mark a missing response as `missing` or NaN."))
+                push!(o, t)
+            end
+        end
+        if isempty(o)
+            estimate[s] = m
+            variance[s] = σx2
+            continue
+        end
+        no = length(o)
+        Λo = Λ[o, :]
+        # Σ_oo = Λ_o Λ_oᵀ + σ_eps² I + b_x² σ_x² 11ᵀ
+        S = Λo * Λo' + σe2 * I(no) + (b^2 * σx2) * ones(no, no)
+        r = Vector{Float64}(undef, no)
+        @inbounds for (k, t) in pairs(o)
+            r[k] = Float64(y[t, s]) - (a[t] + b * m)
+        end
+        SymS = Symmetric(S)
+        w = try
+            SymS \ r
+        catch e
+            (e isa SingularException || e isa PosDefException) || rethrow()
+            throw(ArgumentError(
+                "conditional covariance of y at site $s is not positive definite."))
+        end
+        vones = try
+            SymS \ ones(no)
+        catch e
+            (e isa SingularException || e isa PosDefException) || rethrow()
+            throw(ArgumentError(
+                "conditional covariance of y at site $s is not positive definite."))
+        end
+        estimate[s] = m + (b * σx2) * sum(w)
+        v = σx2 - (b * σx2)^2 * sum(vones)
+        v < -1e-8 * max(σx2, 1.0) && throw(ArgumentError(
+            "conditional variance of x at site $s is $v; the site covariance of y is not positive definite."))
+        variance[s] = max(v, 0.0)
+    end
+    return estimate, variance, observed
+end
+
+"""
+    predict_missing(fit, x::AbstractVector; y, Z=nothing, level=0.95) -> NamedTuple
+
+Plug-in conditional law of a site-level missing predictor from a
+[`fit_gaussian_mi_fiml`](@ref) result.
+
+`x` and `y` (`p × n`) are the predictor and response on the sites the fit
+retained (`length(fit.eblup_x)`). `Z` is the same auxiliary covariate matrix
+passed to the fit (`nothing` when `γ` is empty), with no intercept column.
+
+At a site where `x` is observed, `estimate` is that value and `se` is 0 (the
+predictor is data, not a latent draw). Where `x` is `missing` or `NaN`,
+`estimate` is `E[x_s | y_s, θ̂]` and `se` is the square root of
+`Var(x_s | y_s, θ̂)` under the fitted Gaussian joint of `(y_s, x_s)`. A site
+with no observed response uses the covariate-model marginal `N(μ_x + Z_s·γ, σ_x²)`.
+`lower` and `upper` are the equal-tailed normal interval of that conditional
+law at `level` (a plug-in posterior interval, not a joint `sdreport` standard
+error and not `gllvmTMB`'s experimental `predict_missing(se=)` routes).
+
+Returns `(index, estimate, se, lower, upper, variance, observed)` with one
+entry per site, in input order. `observed` is `true` where `x` was recorded.
+"""
+function predict_missing(fitmi::NamedTuple, x::AbstractVector;
+                         y::Union{Nothing, AbstractMatrix} = nothing,
+                         Z::Union{Nothing, AbstractMatrix} = nothing,
+                         level::Real = 0.95)
+    y === nothing && throw(ArgumentError(
+        "predict_missing(fit, x) for a modelled missing predictor needs y, the " *
+        "p × n response matrix from the fit."))
+    estimate, variance, observed = _gaussian_mi_conditional(fitmi, y, x, Z, level)
+    z = quantile(Normal(), 0.5 + level / 2)
+    se = sqrt.(variance)
+    return (index = collect(1:length(x)), estimate = estimate, se = se,
+            lower = estimate .- z .* se, upper = estimate .+ z .* se,
+            variance = variance, observed = observed)
+end
+
+function predict_missing(fit, x::AbstractVector;
+                         y::Union{Nothing, AbstractMatrix} = nothing,
+                         Z::Union{Nothing, AbstractMatrix} = nothing,
+                         level::Real = 0.95)
+    throw(ArgumentError(
+        "predict_missing(fit, x::AbstractVector) predicts a modelled missing predictor " *
+        "and requires a fit_gaussian_mi_fiml result. For masked response cells, call " *
+        "predict_missing(fit, Y; mask). Got $(typeof(fit))."))
 end
 
 # ---------------------------------------------------------------------------
@@ -793,29 +975,43 @@ observed responses where it is `missing`/`NaN`, or the covariate-model mean
 `fit_gaussian_mi_fiml` already computes it), and `observed` flags exactly the
 non-missing entries of `x`.
 
-Current scope: conditional standard
-errors (`gll_imputed_missing_predictor_se`, `:2731-2755`, an extra
-per-site Hessian-block computation over the augmented latent) are NOT
-computed — every row reports `std_error = NaN`, `status = :se_not_computed`,
-honestly, rather than a stub SE. `fit_gllvm_mi` (non-Gaussian response,
-`missing_predictor_poisson.jl:380-386`) returns no imputed values in R
-either — out of scope here.
+Omit `y` and conditional standard errors are not computed — every row reports
+`std_error = NaN`, `status = :se_not_computed` (there is no joint `sdreport`
+block to read; `gll_imputed_missing_predictor_se` is not ported). Pass `y`,
+the response matrix from the fit, to fill `estimate` / `std_error` from
+[`predict_missing`](@ref): the plug-in conditional mean and standard deviation
+of `x` given the observed responses. `std_error` is then 0 where `x` is
+observed and positive where the conditional variance is positive; `status` is
+`:observed` or `:conditional`. `Z` and `level` are forwarded. `fit_gllvm_mi`
+(non-Gaussian response) returns no imputed values — out of scope here, and
+this method raises `ArgumentError` rather than a `MethodError`.
 
 Returns `(variable, level, estimate, observed, std_error, status)` —
-`variable` is `:x` on every row (one predictor is currently supported);
+`variable` is `:x` on every row (one predictor is currently supported; the
+formula's left-hand side is not stored on the fit);
 `level` is the 1-based site index.
 """
-function imputed(fitmi, x::AbstractVector)
+function imputed(fitmi, x::AbstractVector;
+                 y::Union{Nothing, AbstractMatrix} = nothing,
+                 Z::Union{Nothing, AbstractMatrix} = nothing,
+                 level::Real = 0.95)
     hasproperty(fitmi, :eblup_x) || throw(ArgumentError(
         "imputed() requires a fit_gaussian_mi_fiml() result (a NamedTuple with an " *
         "`eblup_x` field); got $(typeof(fitmi))."))
     n = length(fitmi.eblup_x)
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal the fit's n_sites = $n."))
 
-    isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
-    return (variable = fill(:x, n), level = collect(1:n),
-            estimate = collect(Float64, fitmi.eblup_x), observed = isobs,
-            std_error = fill(NaN, n), status = fill(:se_not_computed, n))
+    if y === nothing
+        isobs = [!_mi_entry_missing(xi) for xi in x]
+        return (variable = fill(:x, n), level = collect(1:n),
+                estimate = collect(Float64, fitmi.eblup_x), observed = isobs,
+                std_error = fill(NaN, n), status = fill(:se_not_computed, n))
+    end
+    pred = predict_missing(fitmi, x; y = y, Z = Z, level = level)
+    status = [pred.observed[i] ? :observed : :conditional for i in 1:n]
+    return (variable = fill(:x, n), level = pred.index,
+            estimate = pred.estimate, observed = pred.observed,
+            std_error = pred.se, status = status)
 end
 
 # ---------------------------------------------------------------------------
