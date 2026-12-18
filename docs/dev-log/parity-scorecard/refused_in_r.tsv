@@ -1,0 +1,2 @@
+row_id	reason
+fam_delta_beta	gllvmTMB has no Beta delta family (only binomial/Gamma and binomial/lognormal), so R refuses with 'Unsupported delta family: binomial/Beta'; Julia fit_beta_hurdle_gllvm has no R comparator (Shinichi 17 Dec 2026 6:49 AM MT)
