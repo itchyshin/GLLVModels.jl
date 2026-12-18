@@ -1,0 +1,1 @@
+- **`fit_gllvm(Y; family = TweedieED(...), K, offset)`: the shared-dispersion Tweedie route now refuses an offset with an `ArgumentError`.** The shared fitter has no `offset` keyword, so the call ended in a raw `MethodError`. The message names the route that does take an offset (`disp_group = :species`), which is unchanged.

@@ -381,19 +381,26 @@ function simulate(fit::DeltaGammaFit, n::Integer; rng::AbstractRNG = default_rng
 end
 
 """
-    simulate(fit::TweedieFit, n; rng=Random.default_rng()) -> p×n matrix
+    simulate(fit::TweedieFit, n; rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
 Simulate a fresh response matrix from a fitted Tweedie GLLVM (compound Poisson–
 Gamma, power `1 < p < 2`): a new latent `z_s ~ N(0, I_K)` per site, `η = β + Λ z`,
 `μ = linkinv(link, η)`, and each response drawn from the compound Poisson–Gamma at
 `(μ, φ, p)` — a point mass at `0` plus a positive continuous part. Pass a fixed
 `rng` to reproduce.
+
+On a fit made with an `offset`, `η = β + offset + Λ z`: the stored training offset when
+`n` is the training number of sites, otherwise the `offset` you pass (a different `n`
+without one is an `ArgumentError`).
 """
-function simulate(fit::TweedieFit, n::Integer; rng::AbstractRNG = default_rng())
+function simulate(fit::TweedieFit, n::Integer; rng::AbstractRNG = default_rng(),
+                  offset = nothing)
     p, K = size(fit.Λ)
+    O = _laplace_prediction_offset(fit.offset, zeros(p, n), offset, nothing, "simulate")
     Y = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
+        O === nothing || (η .+= view(O, :, s))
         for t in 1:p
             μ = linkinv(fit.link, _clamp_eta(η[t]))
             Y[t, s] = _tweedie_sample(μ, fit.φ, fit.p, rng)

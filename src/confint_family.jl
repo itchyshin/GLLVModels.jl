@@ -1501,6 +1501,10 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
+    # A fit made with an offset rebuilds its objective with the offset it stored; `confint`'s
+    # own `offset` keyword is not used for this type (it is refused for it), so the intervals
+    # are those of the fitted model without the caller having to pass the offset again.
+    offset = fit.offset
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
     pw = fit.p
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.φ))
@@ -1508,6 +1512,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K); φ = exp(θv[p + rr + 1])
         v = try
             -tweedie_marginal_loglik_laplace(Y, Λ, β, φ, pw; link = link, hessian = fit.hessian,
+                                             offset = offset,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -1517,7 +1522,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
     simulate = function (rng)
         Yb = Matrix{Float64}(undef, p, n); φ = fit.φ
         @inbounds for s in 1:n
-            η = fit.β .+ fit.Λ * randn(rng, K)
+            η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
                 μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
                 Yb[t, s] = _rand_tweedie(rng, μ, φ, pw)
@@ -1526,7 +1531,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, offset = offset, hessian = fit.hessian) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
