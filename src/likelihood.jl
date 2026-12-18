@@ -149,6 +149,9 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
         throw(ArgumentError("Σ_phy must be supplied when Λ_phy or σ_phy is non-nothing"))
     end
     has_phy = Σ_phy !== nothing && (Λ_phy !== nothing || σ_phy !== nothing)
+    has_phy && n == 0 &&
+        throw(ArgumentError("y must have at least one site (size(y, 2) == 0) " *
+                            "when a phylogenetic block is supplied"))
     if Σ_phy !== nothing
         size(Σ_phy, 1) == p ||
             throw(ArgumentError("Σ_phy first dim ($(size(Σ_phy, 1))) must equal p ($p)"))

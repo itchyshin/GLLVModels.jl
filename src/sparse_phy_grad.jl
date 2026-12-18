@@ -139,6 +139,10 @@ function build_sparse_phy_state(y::AbstractMatrix,
     K_B = size(Λ_B, 2)
     p == phy.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal phy.n_leaves ($(phy.n_leaves))"))
+    n > 0 ||
+        throw(ArgumentError("y must have at least one site (size(y, 2) == 0)"))
+    σ²_phy >= 0 ||
+        throw(ArgumentError("σ²_phy must be non-negative and not NaN; got $σ²_phy"))
     (Λ_phy === nothing && σ_phy === nothing) &&
         throw(ArgumentError("supply Λ_phy and/or σ_phy"))
 
