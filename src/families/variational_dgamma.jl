@@ -115,6 +115,7 @@ function delta_gamma_marginal_loglik_va(Y::AbstractMatrix, Λc::AbstractMatrix,
         throw(DimensionMismatch("Λc, Y, βz, βc must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("delta_gamma_marginal_loglik_va", Y, mask)
+    _check_response_support(:nonneg_real, Y, mask; caller = "delta_gamma_marginal_loglik_va")
     α > 0 || throw(ArgumentError("shape α must be > 0"))
     Λc2 = Λc .^ 2
     acc = 0.0

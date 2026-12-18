@@ -267,7 +267,8 @@ function beta_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("beta_marginal_loglik_va", Y, mask)
-    φ > 0 || throw(ArgumentError("precision φ must be > 0"))
+    _check_response_support(:beta, Y, mask; caller = "beta_marginal_loglik_va")
+    (isfinite(φ) && φ > 0) || throw(ArgumentError("precision φ must be finite and > 0"))
     Λ2 = Λ .^ 2
     x, w = _gauss_hermite(gh)
     acc = 0.0
