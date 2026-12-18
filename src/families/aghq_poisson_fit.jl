@@ -98,6 +98,14 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
             AGHQAdaptation[],nothing,"",NaN)
         return _poisson_with_integration(base,info)
     end
+    # Moved but stopped on a failure before converging: retain a converged Laplace fit
+    # (rule 2 in aghq_outer.jl, _aghq_failure_stop).
+    if _aghq_failure_stop(selected) && base.converged
+        @warn "AGHQ stopped on a failure before converging; retained Laplace" requested=request reason=selected.stop_reason aghq_loglik=-selected.objective laplace_loglik=base.loglik
+        info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
+            AGHQAdaptation[],nothing,"",NaN)
+        return _poisson_with_integration(base,info)
+    end
     prediction_offset=copy(problem.data.offset)
     raw_offset=get(kwargs,:offset,nothing)
     if raw_offset!==nothing
