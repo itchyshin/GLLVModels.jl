@@ -440,37 +440,96 @@ extract_correlations(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
 """
     extract_cross_correlations(fit; level::Symbol = :unit,
                                 traits_i, traits_j) -> Matrix
+    extract_cross_correlations(fit; level::Symbol = :unit,
+                                block_indices, partner_indices=nothing)
 
-Cross-trait correlation SUBMATRIX `R[traits_i, traits_j]` between two named
-groups of traits (by positional integer index), mirroring the block-slicing
-intent of `gllvmTMB::extract_cross_correlations()`. Deviation from R: no
-Fisher-z confidence band and no name-based trait subsetting (positional
-integer indices only, matching GLLVModels.jl's convention elsewhere — see
-[`extract_Gamma`](@ref)); the CI band is Cluster 2 (derived-CI surfaces).
+Two readings of the same name.
 
-`level = :unit` is the only value accepted for `fit::GllvmFit` (it forwards
-to [`extract_correlations`](@ref)'s own `level` default, R-tier-scoped as
-of the estimand-alignment decision — see `extract_correlations`'s
-docstring); any other value is validated and thrown, matching
-[`bootstrap_Sigma`](@ref)'s validate-and-throw pattern, rather than being
-silently ignored.
+With `traits_i` and `traits_j`, return the cross-trait correlation submatrix
+`R[traits_i, traits_j]` (positional integer indices). That submatrix is the
+historical GLLVModels.jl method. It reads [`extract_correlations`](@ref), has
+no Fisher-z band, and does not subset by trait name (see [`extract_Gamma`](@ref)).
+For `fit::GllvmFit`, `level = :unit` is the only accepted value; any other
+level is validated and thrown, matching [`bootstrap_Sigma`](@ref).
+
+With `block_indices`, return the nominal-block multiple correlation of
+`gllvmTMB::extract_cross_correlations()`: each partner column against the
+linear span of the block. The block is the caller's contrast columns (this
+package does not infer a multinomial trait). The covariance is
+[`extract_Sigma`](@ref) at `part = :total`, standardized to a correlation.
+`partner_indices` defaults to every column outside the block. `GllvmFit`
+again accepts only `level = :unit`; `TwoLevelFit` accepts `:unit` and
+`:unit_obs`. Point estimates only: no interval columns. See the matrix
+method for the quadratic form, the returned fields, and the input checks.
 """
 function extract_cross_correlations(fit::GllvmFit; level::Symbol = :unit,
-                                    traits_i::AbstractVector{<:Integer},
-                                    traits_j::AbstractVector{<:Integer})
-    lvl = _canonical_level(level)
-    lvl === :unit || throw(ArgumentError(
-        "extract_cross_correlations(::GllvmFit) currently supports level = :unit only " *
-        "(GLLVModels.jl computes one site-level correlation tier for GllvmFit); got :$level"))
-    R = extract_correlations(fit)
-    return Matrix(R[traits_i, traits_j])
+                                    traits_i::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    traits_j::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    block_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    partner_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing)
+    block_mode = block_indices !== nothing
+    slice_mode = traits_i !== nothing || traits_j !== nothing
+    if block_mode && slice_mode
+        throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) accepts either traits_i and traits_j " *
+            "(positional correlation submatrix) or block_indices (nominal-block multiple-R), not both"))
+    elseif block_mode
+        lvl = _canonical_level(level)
+        lvl === :unit || throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) currently supports level = :unit only " *
+            "(GLLVModels.jl computes one site-level correlation tier for GllvmFit); got :$level"))
+        Σ = extract_Sigma(fit; level = lvl, part = :total).Sigma
+        return extract_cross_correlations(Σ, block_indices;
+                                           partner_idx = partner_indices, is_covariance = true)
+    elseif slice_mode
+        (traits_i === nothing || traits_j === nothing) && throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) requires both traits_i and traits_j " *
+            "for a positional correlation submatrix"))
+        lvl = _canonical_level(level)
+        lvl === :unit || throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) currently supports level = :unit only " *
+            "(GLLVModels.jl computes one site-level correlation tier for GllvmFit); got :$level"))
+        R = extract_correlations(fit)
+        return Matrix(R[traits_i, traits_j])
+    else
+        throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) requires traits_i and traits_j, " *
+            "or block_indices for the nominal-block multiple correlation"))
+    end
 end
 function extract_cross_correlations(fit::TwoLevelFit; level::Symbol = :unit,
-                                    traits_i::AbstractVector{<:Integer},
-                                    traits_j::AbstractVector{<:Integer})
-    R = extract_correlations(fit; level = level)
-    return Matrix(R[traits_i, traits_j])
+                                    traits_i::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    traits_j::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    block_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    partner_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing)
+    block_mode = block_indices !== nothing
+    slice_mode = traits_i !== nothing || traits_j !== nothing
+    if block_mode && slice_mode
+        throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) accepts either traits_i and traits_j " *
+            "(positional correlation submatrix) or block_indices (nominal-block multiple-R), not both"))
+    elseif block_mode
+        lvl = _canonical_level(level)
+        (lvl === :unit || lvl === :unit_obs) || throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) block multiple-R supports " *
+            "level = :unit or :unit_obs; got :$level"))
+        Σ = extract_Sigma(fit; level = lvl, part = :total).Sigma
+        return extract_cross_correlations(Σ, block_indices;
+                                           partner_idx = partner_indices, is_covariance = true)
+    elseif slice_mode
+        (traits_i === nothing || traits_j === nothing) && throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) requires both traits_i and traits_j " *
+            "for a positional correlation submatrix"))
+        R = extract_correlations(fit; level = level)
+        return Matrix(R[traits_i, traits_j])
+    else
+        throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) requires traits_i and traits_j, " *
+            "or block_indices for the nominal-block multiple correlation"))
+    end
 end
+
+include("extract_cross_correlations_block.jl")
 
 # ---------------------------------------------------------------------------
 # Residual covariance / correlation — thin re-slice of extract_Sigma, plus
