@@ -33,6 +33,10 @@ random blocks or predictor-informed latent scores retain exact Gaussian/Laplace
 with a warning and recorded reason. `aghq=1` follows exact Gaussian/Laplace.
 No loading ridge is added. Controls follow the unpenalized frozen-surrogate
 outer optimizer used by the Poisson and binomial candidates.
+A finite `loading_ridge` is applied only by the closed-form complete-data fit:
+together with an eligible `aghq` request, a mask (or `missing` responses) with at
+least one unobserved cell, or an `offset`, it raises an `ArgumentError`, because
+those routes maximise an unpenalised objective.
 
 Masks/missing responses and offsets are admitted for the ordinary Gaussian block.
 Omitting `mask` when `Y` contains `missing` derives that mask (`false` where `Y`
@@ -167,6 +171,15 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         reason===:laplace_rule || request===:off || @warn "AGHQ request retained exact Gaussian/Laplace" reason=reason requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,reason,false,Inf,c,base_controls,nothing,AGHQAdaptation[],nothing,"",NaN)
         return _gaussian_with_integration(base,info)
+    end
+    # A finite loading_ridge reaches only the closed-form warm start below: neither the masked/offset
+    # refit nor the AGHQ objective carries the penalty, so the request was dropped without a word.
+    if isfinite(get(kwargs,:loading_ridge,Inf)) &&
+            (reason===:eligible || offset!==nothing || (mask!==nothing && any(v->v===false,mask)))
+        throw(ArgumentError("fit_gaussian_gllvm: a finite loading_ridge is applied only by the closed-form " *
+            "complete-data fit; it is not supported together with " *
+            (reason===:eligible ? "aghq" : "a mask, missing responses or an offset") *
+            ". Omit loading_ridge, or fit complete data with no offset and aghq=false."))
     end
     X=get(kwargs,:X,nothing);fullX=X===nothing ? zeros(p,n,0) : X
     # Validation uses k=1 so ineligible node requests can retain Laplace.

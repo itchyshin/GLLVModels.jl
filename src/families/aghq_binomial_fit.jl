@@ -102,8 +102,10 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     info=AGHQFitInfo(request,:aghq,k,k,length(problem.grid.logw),selected.stop_reason,false,Inf,c,base_controls,
         result,deepcopy(selected.adaptation),data,_aghq_data_digest(data),mode_gradient)
     selected.parameter_shift==0 && @warn "AGHQ returned its warm start without parameter movement" reason=selected.stop_reason
+    # Keep the training offset on the fit, as the Laplace fit does (see fit_poisson_gllvm).
     return BinomialFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
-        selected.converged,selected.passes,nothing,copy(t),:observed,nothing,info)
+        selected.converged,selected.passes,nothing,copy(t),:observed,nothing,info,Inf,
+        raw_offset===nothing ? nothing : copy(prediction_offset))
 end
 _binomial_with_integration(f::BinomialFit,i)=BinomialFit(f.β,f.Λ,f.link,f.loglik,f.converged,
     f.iterations,f.alpha_lv,f.theta_packed,f.hessian,f.saturation,i,f.loading_ridge,f.offset)
@@ -141,7 +143,10 @@ end
 function _binomial_aghq_simulate(fit,n;N=nothing,rng=Random.default_rng(),offset=nothing)
     d=fit.integration.data;p,K=size(fit.Λ)
     n>0 || throw(ArgumentError("simulation site count must be positive"))
-    nt=N===nothing ? (size(d.trials,2)==n ? d.trials : all(==(1),d.trials) ? ones(p,n) :
+    # Stored trials are NaN where the fit's `N` held no usable count; that happens only at
+    # unobserved cells (observed trials are validated at fit time). Draw from zero trials there:
+    # the cell is masked in every refit, as `_binomial_aghq_refit_kwargs` already assumes.
+    nt=N===nothing ? (size(d.trials,2)==n ? map(v->isfinite(v) ? v : 0.0,d.trials) : all(==(1),d.trials) ? ones(p,n) :
         throw(ArgumentError("new-site AGHQ simulation requires trials N"))) : N
     off=offset===nothing ? (size(d.offset,2)==n ? d.offset : all(iszero,d.offset) ? zeros(p,n) :
         throw(ArgumentError("new-site AGHQ simulation requires offset"))) : offset
