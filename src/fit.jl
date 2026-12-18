@@ -723,6 +723,31 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         t1 = time()  # account for sign-exploration time in cputime
     end
 
+    # An x or f stop is not a stationary point (#1632; the masked route does the same, #735).
+    # A covariate column on a large scale makes the first LBFGS step tiny in x, so the run
+    # stopped on `x_tol` after two iterations with the gradient about 1e5 times `g_tol` and
+    # was reported as converged. Continue on the gradient test alone, restarting the selected
+    # outer optimizer from the stop; each solve is its own optimizer stage, and a polish that
+    # does not lower the objective is recorded with accepted = false and discarded.
+    n_iter_total = Optim.iterations(res)
+    polish_opts = Optim.Options(iterations = iterations, g_tol = g_tol,
+                                x_abstol = 0.0, f_reltol = 0.0, show_trace = false)
+    polish_controls = merge(controls, (x_abstol = 0.0, f_reltol = 0.0,
+                                       optim_options = polish_opts))
+    for _ in 1:_MASKED_GAUSSIAN_POLISH_RESTARTS
+        _masked_gaussian_g_met(res, g_tol) && break
+        nxt = Optim.optimize(nll, Optim.minimizer(res), outer_optimizer, polish_opts;
+                             autodiff = :forward)
+        better = Optim.minimum(nxt) <= Optim.minimum(res)
+        _optimizer_stage!(stages, :gradient_polish, outer_optimizer, :forwarddiff,
+                          polish_controls, nxt; accepted = better)
+        n_iter_total += Optim.iterations(nxt)
+        better || break
+        res = nxt
+        params_hat = Optim.minimizer(res)
+        t1 = time()
+    end
+
     # Recover user-facing parameters
     rec = profile_recover(params_hat, y;
                           spec = spec, X = X_fit, Σ_phy = Σ_phy,
@@ -795,12 +820,12 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
          σ_phy = rec.σ_phy,
          θ_packed = θ_packed_legacy),
         rec.logLik,
-        Optim.iterations(res),
+        n_iter_total,
         # screened (2026-08-28), defensively: this legacy path's objective
         # (gaussian_profile_nll) has no catch/sentinel return today, so the
         # screen only guards against a future one; logLik stays the
         # recomputed closed-form value.
-        (_fit_verdict(res)[2]),
+        (_fit_verdict(res)[2] && _masked_gaussian_g_met(res, g_tol)),
         res,
         t1 - t0,
         nothing,
