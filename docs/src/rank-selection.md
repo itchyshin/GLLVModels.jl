@@ -1626,6 +1626,114 @@ likelihood from the joint log likelihood at the training estimates,
 including both Gamma shapes. If a required training fold lacks a
 measured response for a trait, blocked CV returns no winner.
 
+## Compare Gaussian measurements and NB2 counts
+
+Compare ranks for one Gaussian measurement and two overdispersed count
+traits. The simulated data have four observations per group. These
+repeats separate the Gaussian residual SD from the group effects. Each
+count trait estimates its own NB2 size. Keep measured zeros and omit
+unmeasured cells. Assign every row from a group to the same fold.
+
+Save the [response table](assets/structured-rank-mixed-gaussian-nb2.csv)
+and [kernel](assets/structured-rank-mixed-gaussian-nb2-kernel.csv) in the
+current directory.
+
+```julia
+using GLLVModels, LinearAlgebra, DelimitedFiles
+G = GLLVModels
+data, _ = readdlm("structured-rank-mixed-gaussian-nb2.csv", ','; header=true)
+K = readdlm("structured-rank-mixed-gaussian-nb2-kernel.csv", ',', Float64)
+groups, folds = Int.(data[:, 1]), Int.(data[:, 2])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 3:end]))
+sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+           SourceCovariance(Matrix{Float64}(I, size(K)...); groups, name=:tip, mode=:indep)]
+family = [G.Normal(), G.NegativeBinomial(2, 0.5), G.NegativeBinomial(4, 0.5)]
+ranks = (0:1, 0:1)
+automatic = fit_gllvm(Y, auto_rank.(sources); family, ranks, return_selection=true)
+ic = automatic.selection
+cv = select_lv(Y, sources; family, ranks, criterion=:blocked_cv, folds)
+[(r.ranks, r.bic, r.bic_sites, r.status) for r in ic.attempts]
+[(r.ranks, r.blocked_cv, r.status) for r in cv.attempts]
+[(r.ranks, f.fold, f.n_train, f.n_held, f.log_score, f.message)
+ for r in cv.attempts for f in r.folds]
+fit = cv.best.fit
+cv.best.ranks
+```
+
+![Blocked cross-validation loss above the minimum for each rank pair. Both pairs with tip rank one score within 0.04 loss units on the R fit.](assets/structured-rank-mixed-gaussian-nb2-cv.png)
+
+Automatic fitting defaults to cell BIC, with 468 observed responses.
+The positional rank vectors follow source order. Both sources share
+the same groups, so the selector obtains those groups from the model. Each blocked fold trains on 30
+groups (351 observed responses) and scores 10 groups (117 observed
+responses). Both the Gaussian SD and NB2 sizes used for scoring come from
+that fold's training fit. Both packages select `(phy = 0, tip = 1)` by
+BIC and `(phy = 1, tip = 1)` by blocked CV on these data. In each package
+the two candidates with tip rank one are within 0.04 loss units of
+each other. Inspect the candidate and fold messages before
+using the selected fit. The selector withholds the CV winner if a required
+fold fails. Intervals from the selected fit are conditional on the chosen ranks.
+
+### Add a Poisson count trait
+
+Use the same sources and whole-group folds to compare the Gaussian
+measurement, NB2 counts in the second trait row, and Poisson counts in
+the third trait row. Save the [matching response table](assets/structured-rank-mixed-gaussian-poisson-nb2.csv)
+in the current directory. Run this after the example above.
+
+```julia
+mixed, _ = readdlm("structured-rank-mixed-gaussian-poisson-nb2.csv", ','; header=true)
+Y_mixed = permutedims(map(x -> x == "NA" ? missing : Float64(x), mixed[:, 3:end]))
+family_mixed = [G.Normal(), G.NegativeBinomial(2, 0.5), G.Poisson()]
+automatic = fit_gllvm(Y_mixed, auto_rank.(sources); family=family_mixed,
+                      return_selection=true)
+cv = select_lv(Y_mixed, sources; family=family_mixed, ranks=(0:1, 0:1),
+               criterion=:blocked_cv, folds)
+[(r.ranks, r.bic, r.status) for r in automatic.selection.attempts]
+[(r.ranks, f.fold, f.log_score, f.message) for r in cv.attempts for f in r.folds]
+```
+
+### Combine Gaussian measurements, Gamma amounts and NB2 counts
+
+Save the [matching response table](assets/structured-rank-mixed-gaussian-gamma-nb2.csv)
+in the current directory. Run this after the Gaussian–NB2 example to reuse
+its sources and rank candidates. The fit stores the Gaussian residual SD,
+the NB2 size, and the Gamma shape separately.
+
+```julia
+mixed, _ = readdlm("structured-rank-mixed-gaussian-gamma-nb2.csv", ','; header=true)
+Y_mixed = permutedims(map(x -> x == "NA" ? missing : Float64(x), mixed[:, 3:end]))
+family_mixed = [G.Normal(), G.NegativeBinomial(2, 0.5), G.Gamma(3, 1)]
+automatic = fit_gllvm(Y_mixed, auto_rank.(sources); family=family_mixed, ranks,
+                      return_selection=true)
+ic = select_lv(Y_mixed, sources; family=family_mixed, ranks, criterion=:bic)
+cv = select_lv(Y_mixed, sources; family=family_mixed, ranks,
+               criterion=:blocked_cv, folds=Int.(mixed[:, 2]))
+@assert [r.bic for r in automatic.selection.attempts] ≈ [r.bic for r in ic.attempts]
+[(r.ranks, r.bic, r.status) for r in ic.attempts]
+[(r.ranks, f.fold, f.log_score, f.message) for r in cv.attempts for f in r.folds]
+```
+
+### Add a binary trait
+
+Save the [four-trait response table](assets/structured-rank-mixed-gaussian-gamma-nb2-bernoulli.csv)
+in the current directory. Use the same groups and sources. Each training
+fold needs both binary outcomes. If a required fold cannot be scored, the
+selector withholds the blocked-CV winner.
+
+```julia
+mixed, _ = readdlm("structured-rank-mixed-gaussian-gamma-nb2-bernoulli.csv",
+                   ','; header=true)
+Y_mixed = permutedims(map(x -> x == "NA" ? missing : Float64(x), mixed[:, 3:end]))
+family_mixed = [G.Normal(), G.NegativeBinomial(2, 0.5), G.Gamma(3, 1), G.Bernoulli()]
+automatic = fit_gllvm(Y_mixed, auto_rank.(sources); family=family_mixed, ranks,
+                      return_selection=true)
+cv = select_lv(Y_mixed, sources; family=family_mixed, ranks,
+               criterion=:blocked_cv, folds=Int.(mixed[:, 2]))
+[(r.ranks, r.bic, r.status) for r in automatic.selection.attempts]
+[(r.ranks, f.fold, f.log_score, f.message) for r in cv.attempts for f in r.folds]
+```
+
 ## Compare Poisson and NB2 counts
 
 For a response matrix containing both Poisson and overdispersed count
@@ -2008,3 +2116,31 @@ outcomes in the full data and in every training set. The held score subtracts
 the training log likelihood from the joint log likelihood at that fold's
 training estimates. Inspect `attempts[i].folds` for measured counts,
 scores and any failed folds.
+
+## Automatic rank selection with unnamed sources
+
+Mark only the sources whose rank you want to compare. An unmarked source
+retains its rank. For structured automatic selection, cell-based BIC is
+the default. Set `criterion=:aic` to use AIC.
+
+```julia
+using GLLVModels, LinearAlgebra, Random
+rng = MersenneTwister(41)
+groups = repeat(1:12; inner=3)
+K = [0.6^abs(i-j) for i in 1:12, j in 1:12]
+phy = SourceCovariance(K; groups, mode=:indep)
+tip = SourceCovariance(Matrix{Float64}(I, 12, 12); groups, mode=:indep)
+Y = randn(rng, 3, 36)
+result = fit_gllvm(Y, [auto_rank(phy), tip]; criterion=:aic,
+                   ranks=(0:1, 0), return_selection=true)
+[(row.ranks, row.status, row.aic) for row in result.selection.attempts]
+```
+
+The tuple follows the order of rank-bearing sources and needs no user-assigned names. The
+result identifies the first source as `source_1` when names are duplicated.
+Use `result.selection.source_terms` to inspect the mapping and
+`result.selection.bic_sample_sizes` to see the counts used for BIC.
+For whole-group blocked CV, pass the fold assignments and supply site groups
+when the sources do not share an unambiguous grouping. To explore a large grid, narrow the candidate vectors or
+raise `max_candidates` from the default of 100 on the automatic and
+positional routes.
