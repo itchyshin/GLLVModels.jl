@@ -89,6 +89,7 @@ GLLVModels.MissControl
 impute_model
 GLLVModels.ImputeModel
 fit_gaussian_mi_phylo
+phylo_signal_mi
 fit_gllvm_mi
 fit_gllvm_mi_multi
 ```
