@@ -334,6 +334,8 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
     p, n = size(Y)
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    K ≤ p || throw(ArgumentError(
+        "fit_gllvm_mi: K must be at most the number of traits p (got K = $K, p = $p)."))
     _xs_supported(family, link) || throw(ArgumentError(
         "fit_gllvm_mi: supports Poisson()/NegativeBinomial()/Gamma() + LogLink and " *
         "Binomial()/Beta() + LogitLink."))
@@ -342,6 +344,7 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
 
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     any(isobs) || throw(ArgumentError("x has no observed values."))
+    _check_mi_x_values("fit_gllvm_mi", x, s -> "x[$s]")
     xo = Float64[Float64(x[i]) for i in findall(isobs)]
     μ_x0 = Statistics.mean(xo)
     σ_x0 = max(Statistics.std(xo), 1e-2)
