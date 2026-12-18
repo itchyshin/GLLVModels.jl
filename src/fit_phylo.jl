@@ -201,6 +201,11 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
         throw(ArgumentError("fit_phylo_gaussian: y contains non-finite values at indices " *
                             "$(findall(!isfinite, yf)); this fitter takes complete finite responses"))
     end
+    # A constant y has no maximum-likelihood variances: the fit came back with mu = NaN,
+    # both variances 0 and negll = Inf, not converged. Refuse like `fit_branch_re` does.
+    if isempty(yf) || all(==(first(yf)), yf)
+        throw(ArgumentError("fit_phylo_gaussian: y is constant (zero variance)"))
+    end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     opts = Optim.Options(g_tol = g_tol, iterations = iterations)
 
