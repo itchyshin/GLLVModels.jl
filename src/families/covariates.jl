@@ -363,6 +363,19 @@ _cov_family(::Beta, d)             = Beta(d, 1.0)
 _cov_family(::Gamma, d)            = Gamma(d, 1.0)
 _cov_family(::Exponential, d)      = Exponential(1.0)
 
+# Upper boundary of the NB2 size r (the Poisson limit, r > 1e6): the likelihood is flat in
+# r there, so r is not identified. The fitters that never flagged it (constrained,
+# species-covariate, fourth-corner, row-effect, row-random) report `converged = false` and
+# warn once, naming r, as `fit_gllvm_cov` flags the lower end (`r:boundary`). The numbers
+# are kept. NB2 only: the Gamma shape and Beta precision upper ends are identified, and for
+# NB1 the Poisson limit is the lower end.
+function _cov_disp_upper_verdict(conv::Bool, family, disp::Real;
+                                 caller::AbstractString = "fit")
+    (conv && family isa NegativeBinomial && disp > 1e6) || return conv
+    @warn "$caller: the NB2 size r ended at $(disp), above 1e6 (the Poisson limit), where the likelihood is flat in r and r is not identified; converged is false. A Poisson fit describes these data."
+    return false
+end
+
 # CI term name for the dispersion parameter (if any).
 _cov_dispname(::NegativeBinomial) = "r"
 _cov_dispname(::NB1)              = "phi"
