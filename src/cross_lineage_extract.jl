@@ -1,9 +1,10 @@
-# extract_Gamma and extract_coevolution_modules for a fitted kernel tier of a
-# GaussianSourcesFit (true-parity Wave 1, slice W1-4).
+# extract_Gamma, extract_coevolution_modules, and predict_cross_covariance for a
+# fitted kernel tier of a GaussianSourcesFit (true-parity Wave 1, slice W1-4).
 #
-# Julia counterparts of gllvmTMB::extract_Gamma and
-# gllvmTMB::extract_coevolution_modules (R/extract-sigma.R at P1,
-# 9539352f66f2db2cc26b1c393e67212a359b60c9). Both R functions start from
+# Julia counterparts of gllvmTMB::extract_Gamma,
+# gllvmTMB::extract_coevolution_modules, and
+# gllvmTMB::predict_cross_covariance (R/extract-sigma.R at P1,
+# 9539352f66f2db2cc26b1c393e67212a359b60c9). The first two start from
 # extract_Sigma(fit, level, part = "shared", link_residual = "none"), the
 # trait-by-trait shared covariance Lambda Lambda' of the named tier, and slice
 # it by trait. Here the same matrix is the fitted trait covariance of the named
@@ -105,6 +106,92 @@ function extract_Gamma(fit::GaussianSourcesFit; level, row_traits, col_traits,
     ri, _ = _cross_lineage_traits(row_traits, "row_traits", p, trait_names)
     ci, _ = _cross_lineage_traits(col_traits, "col_traits", p, trait_names)
     return Sigma[ri, ci]
+end
+
+"""
+    predict_cross_covariance(fit::GaussianSourcesFit, K; level, row_levels,
+        col_levels, row_traits, col_traits, trait_names = nothing)
+        -> NamedTuple of vectors
+
+Pair-level cross-lineage covariance for a kernel-tier [`GaussianSourcesFit`](@ref).
+This is the `gllvmTMB::predict_cross_covariance` counterpart on a
+`kernel_latent` fit: `gamma_shape` is [`extract_Gamma`](@ref) at
+`scale = :shape` for `level` (`Λ_row Λ_colᵀ`), and each row of the table is
+
+    covariance = K[row_level, col_level] * gamma_shape.
+
+`row_levels` and `col_levels` are 1-based indices into the supplied kernel `K`.
+The nesting matches the [`GllvmFit`](@ref) method (`row_levels` slowest,
+`col_traits` fastest). Stacking those entries with species outer and traits
+inner equals `kron(K[row_levels, col_levels], Γ)`. `row_trait` and `col_trait`
+are positional trait indices into the rows of `Y`, in the order given, including
+when the selectors are names. The table fields match the `GllvmFit` method.
+`gamma_shape` stays on the shape scale; a kernel from [`make_cross_kernel`](@ref)
+already carries its fixed `rho` inside `K`.
+
+Throws `ArgumentError` for a missing or unknown `level`, trait selectors
+rejected by [`extract_Gamma`](@ref), or level indices outside `K`.
+"""
+function predict_cross_covariance(fit::GaussianSourcesFit, K::AbstractMatrix;
+                                  level = nothing,
+                                  row_levels::AbstractVector{<:Integer},
+                                  col_levels::AbstractVector{<:Integer},
+                                  row_traits = nothing,
+                                  col_traits = nothing,
+                                  trait_names = nothing)
+    level === nothing && throw(ArgumentError(
+        "`level` must name the kernel tier whose shared trait covariance supplies Γ " *
+        "(for example :cross)."))
+    row_traits === nothing && throw(ArgumentError(
+        "`row_traits` must be a non-empty vector of trait names or indices."))
+    col_traits === nothing && throw(ArgumentError(
+        "`col_traits` must be a non-empty vector of trait names or indices."))
+    nK1, nK2 = size(K)
+    _cross_levels(row_levels, "row_levels", nK1)
+    _cross_levels(col_levels, "col_levels", nK2)
+
+    p = size(_sources_shared_covariance(fit, level), 1)
+    ri, _ = _cross_lineage_traits(row_traits, "row_traits", p, trait_names)
+    ci, _ = _cross_lineage_traits(col_traits, "col_traits", p, trait_names)
+    Γ = extract_Gamma(fit; level = level, row_traits = ri, col_traits = ci, scale = :shape)
+    size(Γ) == (length(ri), length(ci)) || throw(DimensionMismatch(
+        "extract_Gamma returned $(size(Γ)); expected $(length(ri)) × $(length(ci))."))
+
+    n = length(row_levels) * length(col_levels) * length(ri) * length(ci)
+    row_level = Vector{Int}(undef, n)
+    col_level = Vector{Int}(undef, n)
+    row_trait = Vector{Int}(undef, n)
+    col_trait = Vector{Int}(undef, n)
+    kernel_value = Vector{Float64}(undef, n)
+    gamma_shape = Vector{Float64}(undef, n)
+    covariance = Vector{Float64}(undef, n)
+
+    idx = 0
+    for rl in row_levels, cl in col_levels, (ti, rt) in enumerate(ri), (tj, ct) in enumerate(ci)
+        idx += 1
+        kv = Float64(K[rl, cl])
+        gs = Float64(Γ[ti, tj])
+        row_level[idx] = rl
+        col_level[idx] = cl
+        row_trait[idx] = rt
+        col_trait[idx] = ct
+        kernel_value[idx] = kv
+        gamma_shape[idx] = gs
+        covariance[idx] = kv * gs
+    end
+
+    return (row_level = row_level, col_level = col_level,
+            row_trait = row_trait, col_trait = col_trait,
+            kernel_value = kernel_value, gamma_shape = gamma_shape,
+            covariance = covariance)
+end
+
+function _cross_levels(x, arg::AbstractString, n::Integer)
+    (x isa AbstractVector && !isempty(x) && all(t -> t isa Integer && !(t isa Bool), x)) ||
+        throw(ArgumentError("`$arg` must be a non-empty vector of integer indices into K."))
+    all(t -> 1 <= t <= n, x) ||
+        throw(ArgumentError("`$arg` must index 1:$n (the corresponding side of K)."))
+    return nothing
 end
 
 # gllvmTMB's .matrix_inv_sqrt: symmetric generalised inverse square root with a
