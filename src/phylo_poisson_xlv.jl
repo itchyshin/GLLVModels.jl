@@ -241,6 +241,21 @@ function _phylo_poisson_xlv_nll_packed(theta::AbstractVector, Y::AbstractMatrix,
     return isfinite(ll) ? -ll : 1e12
 end
 
+# The loadings are identified up to rotation by a lower-triangular constraint: `pack_lambda`
+# keeps the diagonal and the strict lower triangle only, so a `Lambda_init` with a non-zero
+# entry above the diagonal (K >= 2) used to be changed without a message (with
+# `iterations = 0` the returned `Lambda[1, :]` was `[0.3, 0.0]` for a supplied `[0.3, 0.4]`).
+# Refuse it at entry, naming the first offending cell (Q-F13-8).
+function _check_lambda_init_lower_triangular(Lambda0::AbstractMatrix, caller::AbstractString)
+    for k in 2:size(Lambda0, 2), i in 1:min(k - 1, size(Lambda0, 1))
+        iszero(Lambda0[i, k]) || throw(ArgumentError(
+            "$caller: Lambda_init[$i, $k] = $(Lambda0[i, k]) is above the diagonal; " *
+            "the loadings are lower-triangular (entries with row < column must be 0). " *
+            "Rotate the start to lower-triangular form or zero those entries."))
+    end
+    return nothing
+end
+
 function _phylo_poisson_xlv_theta0(Y::AbstractMatrix, K::Integer,
         X_lv::AbstractMatrix; beta_init = nothing, Lambda_init = nothing,
         alpha_lv_init = nothing, sigma2_phy_init::Real = 0.5)
@@ -262,6 +277,7 @@ function _phylo_poisson_xlv_theta0(Y::AbstractMatrix, K::Integer,
         Matrix{Float64}(Lambda_init)
     size(Lambda0) == (p, K) ||
         throw(ArgumentError("Lambda_init size $(size(Lambda0)) must equal ($p, $K)"))
+    _check_lambda_init_lower_triangular(Lambda0, "_phylo_poisson_xlv_theta0")
 
     alpha0 = alpha_lv_init === nothing ? zeros(Float64, q_lv, K) :
         Matrix{Float64}(alpha_lv_init)

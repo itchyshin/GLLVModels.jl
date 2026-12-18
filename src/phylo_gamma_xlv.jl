@@ -311,6 +311,7 @@ function _phylo_gamma_xlv_theta0(Y::AbstractMatrix, K::Integer,
         Matrix{Float64}(Lambda_init)
     size(Lambda0) == (p, K) ||
         throw(ArgumentError("Lambda_init size $(size(Lambda0)) must equal ($p, $K)"))
+    _check_lambda_init_lower_triangular(Lambda0, "_phylo_gamma_xlv_theta0")
 
     alpha0 = alpha_lv_init === nothing ? zeros(Float64, q_lv, K) :
         Matrix{Float64}(alpha_lv_init)
