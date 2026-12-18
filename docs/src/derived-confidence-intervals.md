@@ -91,9 +91,22 @@ returning a bogus interval.
 
 ## Random-slope SD
 
-`slope_sd_ci` is a log-transformed Wald interval on the SD of a random-slope
-term, `sqrt(Σ_b[k,k])`, for `GaussianRandomSlopeFit` — the correlated,
-multi-slope generalisation of R's single-slope `slope_sd_ci()`.
+`slope_sd_ci` is a log-transformed Wald interval on random-effect standard
+deviations.
+
+For `GaussianRandomSlopeFit` (`fit_gaussian_random_slope`) every trait shares
+one covariance `Σ_b`. Each returned row is `sd_b[k] = sqrt(Σ_b[k, k])` for a
+column of `Z`.
+
+For `PerTraitRandomSlopeFit` (`fit_per_trait_random_slope_gaussian`) each trait
+has its own diagonal standard deviations `σ_{t,k}` on the columns of `Z`.
+That is the `diag_B_slope` estimand: one standard deviation per trait and
+design column (an intercept SD and a slope SD per trait when `Z` is an
+intercept column plus a covariate). Rows carry `trait` and `term`.
+`scale = :sd` (default) reports `exp(θ̂)`, and `scale = :log` reports
+`θ̂ = log(σ)`. Bounds are `θ̂ ± z · se(θ̂)` on the log-SD scale, mapped back
+with `exp` when `scale = :sd`. The standard error is the matching diagonal of
+the inverse observed Hessian of the marginal negative log-likelihood.
 
 ```@docs
 standardized_loading_wald_ci

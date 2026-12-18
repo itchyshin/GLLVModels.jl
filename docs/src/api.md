@@ -184,6 +184,7 @@ fit_concurrent_gllvm
 fit_rrr_gllvm
 fit_quadratic_gllvm
 fit_gaussian_random_slope
+fit_per_trait_random_slope_gaussian
 fit_poisson_random_slope
 ```
 
@@ -641,6 +642,7 @@ SPDELatentFit
 TwoLevelFit
 GaussianREMLFit
 GaussianRandomSlopeFit
+PerTraitRandomSlopeFit
 PoissonRandomSlopeFit
 GaussianPerVarFit
 FourthCornerFit
