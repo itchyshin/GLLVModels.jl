@@ -163,7 +163,7 @@ _register_shard_table!(4, (
         "test_em_fa.jl", "test_confint.jl", "test_confint_profile.jl",
         "test_profile_rootfind.jl", "test_em_louis.jl", "test_em_sparse_estep_default.jl",
         "test_node_gradient.jl", "test_families.jl", "test_binomial_laplace.jl",
-        "test_aghq_adapt.jl", "test_aghq_poisson.jl", "test_aghq_binomial.jl",
+        "test_aghq_adapt.jl", "test_aghq_poisson.jl", "test_aghq_binomial.jl", "test_laplace_audit_warn.jl",
         "test_censored_poisson.jl", "test_truncnb2_laplace_breakdown.jl", "test_gamma_laplace.jl",
         "test_gamma_curvature_cross_kernel.jl", "test_phylo_beta_xlv.jl", "test_phylo_binomial_xlv.jl",
         "test_boundary_inference.jl", "test_grouped_laplace_identity.jl", "test_grouped_identification_diagnostics.jl",

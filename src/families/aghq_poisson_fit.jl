@@ -42,6 +42,14 @@ surrogate gradient**, not the total derivative through changing adaptation.
 `confint(fit,Y)` uses that fitted objective; prediction retains masks/offsets.
 This function covers Poisson; the separate binomial candidate does not establish
 the full family or structured-model Stage1a contract.
+
+**Laplace audit (warning only).** With the default `aghq=false`, a fit with `1 <= K <= 3`, a supported link (log link) and no `X_lv`, no observation `weights` is
+checked after fitting: the 9-node adaptive Gauss-Hermite marginal likelihood is evaluated at the fitted parameters
+(no refit), and one warning is issued if the Laplace `loglik` is more than 2 units above it, the threshold of
+gllvmTMB's Laplace audit. gllvmTMB then refits by default (`laplace_auto_refit = TRUE`); this package does not: the
+returned fit, `loglik` and `converged` are unchanged. Refit with `aghq = 9` to compare. A failed or non-finite
+quadrature gives no warning. Families without an existing quadrature marginal evaluated at given parameters
+(NB2, Tweedie, ordinal, delta-Gamma, Gaussian, and every other Laplace fitter) are not audited.
 """
 function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),kwargs...)
     n_init>=1 || throw(ArgumentError("fit_poisson_gllvm: n_init must be at least 1; got $n_init"))
@@ -53,7 +61,14 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
     n_init>1 && request!==:off && throw(ArgumentError(
         "fit_poisson_gllvm: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
-    request===:off && return _poisson_best_of_starts(Y,K,n_init,kwargs)
+    if request===:off
+        fit=_poisson_best_of_starts(Y,K,n_init,kwargs)
+        _laplace_audit_warn(fit,"fit_poisson_gllvm") do
+            get(kwargs,:X_lv,nothing)===nothing && fit.weights===nothing && 1<=K<=3 && fit.link isa LogLink ?
+                aghq_poisson_problem(Y,K;k=9,mask=get(kwargs,:mask,nothing),offset=fit.offset) : nothing
+        end
+        return fit
+    end
     get(kwargs,:weights,nothing)===nothing || _refuse_weights("fit_poisson_gllvm","AGHQ integration (aghq)")
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))
     base_controls=deepcopy((;kwargs...))

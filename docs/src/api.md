@@ -747,6 +747,10 @@ unpenalized and requires one ordinary loadings-only block, a log link and
 requests retain Laplace with a visible reason. Other families and structured
 routes are not qualified by this Poisson implementation.
 
+With `aghq=false`, a `1 <= K <= 3` log-link fit is also audited after fitting: if the Laplace `loglik` is more
+than 2 units above the 9-node adaptive Gauss-Hermite value at the fitted parameters, one warning is issued. The fit is not
+refitted and nothing it returns changes (gllvmTMB refits by default; this package only warns).
+
 **Laplace is kept when no AGHQ estimate exists.** If the selected quadrature run never
 left its start and did not converge, every AGHQ fitter returns the Laplace fit with
 `fit.integration.actual == :laplace`, `fit.integration.reason` equal to that run's own
@@ -786,6 +790,12 @@ expected_counts = N .* probabilities
 (actual=fit.integration.actual, nodes=fit.integration.k,
  converged=fit.converged, reason=fit.integration.reason)
 ```
+
+The default Laplace binomial fit (`aghq=false`, logit, probit or cloglog link, `1 <= K <= 3`, no `X_lv`) gets the same
+warning-only audit as the Poisson route above: one warning when the Laplace `loglik` is more than 2 units above the
+9-node adaptive Gauss-Hermite value at the fitted parameters; the fit is unchanged. Near-separated binary data is the
+typical trigger. Families without an existing quadrature marginal (NB2, Tweedie, ordinal, delta-Gamma, Gaussian and the
+other Laplace fitters) are not audited.
 
 Masks, observed trial counts and offsets are retained. Intervals require the
 original observed data and use the final frozen-node objective. For changed
