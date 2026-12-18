@@ -8,7 +8,7 @@ using GLLVModels, LinearAlgebra, Test
     family = G._mixed_rank_response(families, p)
     @test G._rank_dispersion_count(family, p) == 4
     @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Exponential(), G.Gamma()], 3)
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.NegativeBinomial(1.0, 0.5)], 2)
+    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Gamma(), G.NegativeBinomial(1.0, 0.5), G.Exponential()], 4)
 
     Y = [ 0.47  0.61 -0.21  1.08 -0.30  0.02;
           2.90  1.16  4.20  2.10  0.57  1.48;
@@ -29,7 +29,7 @@ using GLLVModels, LinearAlgebra, Test
                  log.([0.13, 0.17, 0.11, 0.16, 0.10]) ./ 2,
                  log.([0.14, 0.09, 0.19, 0.12, 0.15]) ./ 2, log.(dispersion))
     fitted = (; gaussian_sd=dispersion[1], shapes=dispersion[2:end], sizes=Float64[])
-    @test G._mixed_rank_fit_dispersion(fitted) == dispersion
+    @test G._mixed_rank_fit_dispersion(family, fitted) == dispersion
     @test G._structured_dispersed_cv_diagnostic(family, fitted, p) === nothing
     @test occursin("trait rows 4", G._structured_dispersed_cv_diagnostic(family,
         merge(fitted, (; shapes=[1.7, G._GAMMA_SHAPE_UPPER_WARN, 6.2])), p))
