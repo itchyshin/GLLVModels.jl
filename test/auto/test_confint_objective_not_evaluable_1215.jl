@@ -1,0 +1,68 @@
+# confint / stderror / vcov when the fit's log-likelihood cannot be evaluated on the data
+# given. The adapters return the barrier 1e12 when their marginal throws, so at the fitted
+# values the finite-difference Hessian was that of a constant: NaN for every term,
+# `pd_hessian = false`, no message. The usual way there is a fit made from a `Y` with
+# `missing` cells on a fit type whose interval code has no route for unobserved cells.
+using Test, GLLVModels, Random, Distributions, Logging
+
+@testset "confint refuses an objective it cannot evaluate" begin
+    rng = MersenneTwister(20261215)
+    p, n = 4, 50
+    z = randn(rng, n); lam = [0.8, -0.5, 0.6, 0.3]
+    eta = 0.3 .+ lam * z'
+    Yg = eta .+ 0.5 .* randn(rng, p, n)
+    Yc = [rand(rng, Poisson(exp(e))) for e in eta]
+    Ypos = exp.(Yg)
+    Yb = [rand(rng, Binomial(5, 1 / (1 + exp(-e)))) for e in eta]
+    Yu = clamp.(1 ./ (1 .+ exp.(-Yg)), 0.01, 0.99)
+    Ypz = Ypos .* (rand(rng, p, n) .> 0.3)
+    X = randn(rng, p, n, 1)
+    Ni = fill(5, p, n); Nf = Float64.(Ni)
+    cells = [(2, 3), (1, 7), (4, 20), (3, 11), (2, 40)]
+    wm(Y) = (Z = Matrix{Union{Missing, eltype(Y)}}(Y); for c in cells; Z[c...] = missing; end; Z)
+
+    # (label, complete Y, fitter, confint keywords, fit type)
+    cases = Any[
+        ("covariate fit, Poisson", Yc, Y -> fit_gllvm_cov(Y; X = X, family = Poisson(), K = 1), (; X = X), GllvmCovFit),
+        ("covariate fit, Binomial", Yb, Y -> fit_gllvm_cov(Y; X = X, family = Binomial(), N = Ni, K = 1),
+         (; X = X, N = Ni), GllvmCovFit),
+        ("covariate fit, NB2", Yc, Y -> fit_gllvm_cov(Y; X = X, family = NegativeBinomial(), K = 1), (; X = X), GllvmCovFit),
+        ("row effect", Yc, Y -> fit_roweffect_gllvm(Y; family = Poisson(), K = 1), (;), RowEffectFit),
+        ("beta-binomial", Yb, Y -> GLLVModels.fit_beta_binomial_gllvm(Y; K = 1, N = Nf), (; N = Nf), BetaBinomialFit),
+        ("Tweedie", Ypz, Y -> fit_tweedie_gllvm(Y; K = 1), (;), TweedieFit),
+        ("ordered beta", Yu, Y -> fit_ordered_beta_gllvm(Y; K = 1), (;), OrderedBetaFit),
+    ]
+    with_logger(NullLogger()) do
+        for (label, Y0, fitter, kw, T) in cases
+            @testset "$label" begin
+                Ym = wm(Y0)
+                fit = fitter(Ym)                      # the fitter reads `missing` as unobserved
+                @test fit isa T && isfinite(fit.loglik)
+                e = try confint(fit, Ym; kw...); nothing catch err; err end
+                @test e isa ArgumentError             # main: every se NaN, pd_hessian = false
+                @test e isa ArgumentError && occursin("5 `missing` cell(s)", e.msg) &&
+                      occursin(string(nameof(T)), e.msg)
+                # `stderror` has no method for every one of these fit types
+                applicable(stderror, fit, Ym) && @test_throws ArgumentError stderror(fit, Ym; kw...)
+                @test_throws ArgumentError vcov(fit, Ym; kw...)
+                @test_throws ArgumentError confint(fit, Ym; method = :profile, parm = "beta[1]", kw...)
+            end
+        end
+        @testset "a fit on complete data is unchanged" begin
+            for (label, Y0, fitter, kw, T) in cases[[1, 4]]
+                fit = fitter(Y0)
+                ci = confint(fit, Y0; kw...)
+                @test all(isfinite, ci.se) && ci.pd_hessian
+            end
+        end
+        @testset "the check itself" begin
+            f = GLLVModels._ci_require_objective
+            mk(nll) = GLLVModels._FamilyCI(zeros(2), nll, ["a", "b"], fill(:linear, 2), r -> zeros(1, 1), y -> zeros(2))
+            fit = fit_gllvm(Yc; family = Poisson(), K = 1)
+            @test f(fit, mk(x -> sum(abs2, x)), Yc) === nothing
+            @test_throws ArgumentError f(fit, mk(x -> 1e12), Yc)
+            @test_throws ArgumentError f(fit, mk(x -> NaN), Yc)
+            @test_throws ArgumentError f(fit, mk(x -> error("no")), Yc)
+        end
+    end
+end
