@@ -125,6 +125,45 @@ end
 _ci_count_matrix(Y::AbstractMatrix, M, placeholder::Integer = 1) =
     round.(Int, _ci_fill_masked(Y, M, placeholder))
 
+# A fit made from a `Y` with `missing` cells, for the fit types whose adapter reads `mask`.
+# The fitters read `missing` as unobserved (`_resolve_obs_mask`). The adapters did not: they
+# passed `Y` on as it was, and `confint` / `stderror` / `vcov` stopped with a raw
+# `MissingException` or `MethodError` from an `Int.(Y)` / `Float64.(Y)` (the grouped and
+# truncated fits), or with the offset-mismatch message of `_check_ci_objective` (NB2,
+# Exponential, generalised Poisson), although the same call with the cells marked by `mask`
+# returned the intervals. The pair is resolved here once, before any adapter runs: the
+# `missing` cells are unobserved, as in the fitters, whatever a `mask` given with them says
+# (the two are intersected, so `mask = trues(p, n)` cannot bring a `missing` cell back), and
+# those cells hold a placeholder inside the family's support that the masked objective never
+# reads. A `Y` without `missing`
+# is returned as it came, so every other call is unchanged. `PoissonFit` resolves `missing`
+# in its own adapter and is not listed; the fit types without a mask route are not listed either.
+const _MissingAsMaskCIFit = Union{BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit, ExponentialFit,
+                                  TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit,
+                                  NBGroupedFit, NB1GroupedFit, BetaGroupedFit, GammaGroupedFit,
+                                  BetaBinomialGroupedFit, TweedieGroupedFit, TweediePerTraitPowerFit,
+                                  NBGroupedCovFit, NB1GroupedCovFit, BetaGroupedCovFit, GammaGroupedCovFit,
+                                  BetaBinomialGroupedCovFit}
+
+_ci_missing_placeholder(::Union{TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit}) = 1
+_ci_missing_placeholder(::Union{BetaFit, BetaGroupedFit, BetaGroupedCovFit}) = 0.5
+_ci_missing_placeholder(::Union{GammaFit, GammaGroupedFit, GammaGroupedCovFit, ExponentialFit,
+                                TweedieGroupedFit, TweediePerTraitPowerFit}) = 1.0
+_ci_missing_placeholder(fit) = 0
+
+function _ci_missing_as_mask(fit, Y::AbstractMatrix, mask)
+    fit isa _MissingAsMaskCIFit || return Y, mask
+    (Missing <: eltype(Y) && any(ismissing, Y)) || return Y, mask
+    M = Matrix{Bool}(observed_mask(Y))
+    if mask !== nothing
+        size(mask) == size(Y) || throw(ArgumentError(
+            "confint mask must have size $(size(Y)); got $(size(mask))"))
+        M .&= Matrix{Bool}(mask)
+    end
+    any(M) || throw(ArgumentError("confint: Y has no observed cell (every cell is `missing` or masked out)"))
+    return _sanitize_unobserved(Y, M, _ci_missing_placeholder(fit)), M
+end
+
 # Fit types whose `_family_ci` adapter builds its objective, simulator and refit from the
 # full `Y` and has no mask route. Silently ignoring a mask would return intervals for an
 # objective other than the one that produced the masked fit (#775), so refuse it. An
@@ -3558,6 +3597,7 @@ end
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
                                offset = nothing)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    Y, mask = _ci_missing_as_mask(fit, Y, mask)   # `missing` cells are unobserved, as in the fitter
     is_aghq=_is_aghq_fit(fit)
     objective===:fit && (objective=is_aghq ? :aghq : :laplace)
     is_aghq && objective!==:aghq && throw(ArgumentError("AGHQ intervals require the fitted frozen objective; use objective=:fit"))
