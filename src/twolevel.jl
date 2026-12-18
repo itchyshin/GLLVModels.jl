@@ -146,6 +146,45 @@ function _twolevel_unpack(θ::AbstractVector, p::Integer, K_B::Integer, K_W::Int
 end
 _twolevel_npar(p, K_B, K_W) = rr_theta_len(p, K_B) + p + rr_theta_len(p, K_W) + p
 
+# Packed index of Λ[i, k] inside one tier's `pack_lambda` block, or `nothing`
+# when (i, k) is a structural upper-triangle zero (not a parameter).
+function _twolevel_loading_index(p::Integer, K::Integer, i::Integer, k::Integer)
+    k > i && return nothing
+    return i == k ? Int(k) : _lower_index(p, K, i, k)
+end
+
+# Numeric pins on the between (`M_B`) and within (`M_W`) loadings, as
+# `(θ_index, value)` pairs in the two-level packed layout. `NaN` is free.
+# A structural upper-triangle `0` is already held by the packing; a nonzero
+# pin there is an error.
+function _twolevel_pin_pairs(p::Integer, K_B::Integer, K_W::Integer, M_B, M_W)
+    pins = Tuple{Int, Float64}[]
+    function add!(M, K::Integer, offset::Integer, which::AbstractString)
+        M === nothing && return nothing
+        M isa AbstractMatrix{<:Real} || throw(ArgumentError(
+            "lambda_constraint$(which) must be a $(p) × $(K) matrix (NaN = free, finite = pin)"))
+        size(M) == (p, K) || throw(ArgumentError(
+            "lambda_constraint$(which) must be $(p)×$(K); got $(size(M))"))
+        for k in 1:K, i in 1:p
+            v = M[i, k]
+            v isa Real && isnan(v) && continue
+            isfinite(v) || throw(ArgumentError(
+                "lambda_constraint$(which)[$i, $k] must be NaN or finite; got $v"))
+            idx = _twolevel_loading_index(p, K, i, k)
+            if idx === nothing
+                v == 0 || throw(ArgumentError(
+                    "lambda_constraint$(which)[$i, $k] = $v is in the strict upper triangle, which the packing already holds at 0"))
+                continue
+            end
+            push!(pins, (offset + idx, Float64(v)))
+        end
+        return nothing
+    end
+    add!(M_B, K_B, 0, "")
+    add!(M_W, K_W, rr_theta_len(p, K_B) + p, "_W")
+    return pins
+end
+
 """
     TwoLevelFit
 
@@ -190,11 +229,18 @@ rotation-trick marginal (direct ForwardDiff; guarded BackTracking line search).
 Recovers `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; pass
 the result to [`repeatability`](@ref), [`communality_B`](@ref) /
 [`communality_W`](@ref), and [`correlation_B`](@ref) / [`correlation_W`](@ref).
+
+`lambda_constraint` and `lambda_constraint_W` are optional `p × K_B` and
+`p × K_W` pin matrices (`NaN` = free, a finite number = held at that raw
+loading). Omitted, the fit is the unconstrained exploratory model. This is
+the two-level counterpart of `fit_gaussian_gllvm(...; lambda_constraint)` and
+of gllvmTMB's `lambda_constraint = list(unit = M, unit_obs = M_W)`.
 """
 function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         K_B::Integer, K_W::Integer, center::Bool = true,
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
-        g_tol::Real = 1e-8, iterations::Integer = 1000)
+        g_tol::Real = 1e-8, iterations::Integer = 1000,
+        lambda_constraint = nothing, lambda_constraint_W = nothing)
     _refuse_na_response("fit_twolevel_gaussian", y)
     p, ntot = size(y)
     length(individual) == ntot ||
@@ -223,6 +269,12 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
               pack_lambda(Λ0[:, 1:K_W] ./ sqrt(2)),
               fill(log(float(σ²_W_init)), p))
 
+    pin_pairs = _twolevel_pin_pairs(p, K_B, K_W, lambda_constraint, lambda_constraint_W)
+    if !isempty(pin_pairs)
+        return _twolevel_optimize_pinned(yf, ind_idx, p, K_B, K_W, L, θ0, pin_pairs;
+            g_tol = g_tol, iterations = iterations)
+    end
+
     nll = θ -> begin
         v = try
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
@@ -238,6 +290,53 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
                          Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :forward)
     th = Optim.minimizer(res)
+    Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(th, p, K_B, K_W)
+    Λ_Bf = Matrix{Float64}(Λ_B); σ²_Bf = Vector{Float64}(σ²_B)
+    Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W)
+    Σ_B = Matrix{Float64}(_dense_sigma(Λ_Bf, σ²_Bf))
+    Σ_W = Matrix{Float64}(_dense_sigma(Λ_Wf, σ²_Wf))
+    return TwoLevelFit(Λ_Bf, σ²_Bf, Λ_Wf, σ²_Wf, Σ_B, Σ_W, L,
+                       _fit_verdict(res)...)
+end
+
+# Same marginal as `fit_twolevel_gaussian`, with the listed packed entries held
+# fixed. The free block is the only thing L-BFGS moves; the start is the same
+# PPCA `θ0` the unconstrained fit uses, with the pins written in.
+function _twolevel_optimize_pinned(yf, ind_idx, p, K_B, K_W, L, θ0, pins;
+        g_tol::Real, iterations::Integer)
+    N = length(θ0)
+    fixed = Dict{Int, Float64}()
+    for (idx, v) in pins
+        1 <= idx <= N || throw(ArgumentError("pin index $idx is outside 1:$N"))
+        fixed[idx] = v
+    end
+    free_idx = [j for j in 1:N if !haskey(fixed, j)]
+    θ_red0 = θ0[free_idx]
+    function full_from_red(θ_red)
+        T = eltype(θ_red)
+        θ = Vector{T}(undef, N)
+        for (idx, v) in pins
+            θ[idx] = convert(T, v)
+        end
+        for (r, j) in enumerate(free_idx)
+            θ[j] = θ_red[r]
+        end
+        return θ
+    end
+    nll = θ_red -> begin
+        v = try
+            Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(full_from_red(θ_red), p, K_B, K_W)
+            -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W)
+        catch
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+    res = Optim.optimize(nll, θ_red0, ls,
+                         Optim.Options(g_tol = g_tol, iterations = iterations);
+                         autodiff = :forward)
+    th = full_from_red(Optim.minimizer(res))
     Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(th, p, K_B, K_W)
     Λ_Bf = Matrix{Float64}(Λ_B); σ²_Bf = Vector{Float64}(σ²_B)
     Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W)

@@ -1,0 +1,402 @@
+{
+  "provenance": {
+    "generator": "test/fixtures/gen_confirmatory_lambda_retention_extend_1649.R",
+    "responses": "test/fixtures/confirmatory_lambda_retention_extend_1649_Y.csv",
+    "individual": "test/fixtures/confirmatory_lambda_retention_extend_1649_individual.csv",
+    "seed": 164911,
+    "n_unit": 16,
+    "n_rep": 6,
+    "gllvmtmb_commit": "79f276a56ed3c2c48fadc38c96e6e0feb514a668",
+    "gllvmtmb_version": "0.9.1",
+    "r_version": "R version 4.3.3 (2024-02-29)",
+    "tmb_version": "1.9.10",
+    "openmp": 1,
+    "formula": "value ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = TRUE) +      latent(0 + trait | site_species, d = 2, unique = TRUE)",
+    "family": "gaussian",
+    "REML": false,
+    "threshold": 0.29999999999999999,
+    "retention_prob": 0.90000000000000002,
+    "sigma_eps_note": "auto-suppressed; within-unit unique = TRUE is one level per observation",
+    "baseline": "nlminb rel.tol = x.tol = sing.tol = 1e-8, n_init = 1, init_jitter = 0",
+    "profile_refits": "gllvmTMB defaults (n_init = 3); set.seed(164912) at unit and set.seed(164913) at unit_obs, before suggest and before the LR loop",
+    "command": "OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript test/fixtures/gen_confirmatory_lambda_retention_extend_1649.R"
+  },
+  "species": ["t1", "t2", "t3", "t4"],
+  "loglik": -478.68065344702006,
+  "sigma_eps": 0.0012401966867918001,
+  "sd_B": [0.29869253327805667, 0.00049375422287032257, 0.29747200580900524, 0.49481116225518962],
+  "sd_W": [0.42331907276337227, 0.40558327906885944, 0.49423565764289978, 0.38905608673261904],
+  "pinned_loglik": -491.92694804244877,
+  "pinned_lambda_W": [
+    [
+      0.81467774001917637,
+      0
+    ],
+    [
+      0,
+      0.96142886503778457
+    ],
+    [
+      -0.73597648558327167,
+      0
+    ],
+    [
+      0.71588002018606267,
+      -0.59264478815120414
+    ]
+  ],
+  "pinned_constraint": [
+    [
+      null,
+      0
+    ],
+    [
+      0,
+      null
+    ],
+    [
+      null,
+      0
+    ],
+    [
+      null,
+      null
+    ]
+  ],
+  "unit": {
+    "d": 1,
+    "sigma_diag": [0.87457147710981087, 0.23963173966530701, 0.59423568254561454, 0.54190232961219986],
+    "lambda": [
+      [
+        0.88620214831253252
+      ],
+      [
+        0.48952170112475546
+      ],
+      [
+        -0.71115827233154061
+      ],
+      [
+        0.54503600185663725
+      ]
+    ],
+    "varimax_rho": [
+      [
+        0.94762201980648331
+      ],
+      [
+        0.99999949131677013
+      ],
+      [
+        -0.92254360533542989
+      ],
+      [
+        0.74039705244311727
+      ]
+    ],
+    "wald_rho": [
+      [
+        0.94762201980648331
+      ],
+      [
+        0.99999949131677013
+      ],
+      [
+        -0.92254360533542989
+      ],
+      [
+        0.74039705244311727
+      ]
+    ],
+    "wald_se": [
+      [
+        0.055066777859026562
+      ],
+      [
+        0.00027130095717559208
+      ],
+      [
+        0.081958985528464451
+      ],
+      [
+        0.16392006812855067
+      ]
+    ],
+    "salience": [
+      [
+        0.99729097481860851
+      ],
+      [
+        0.99907428332084924
+      ],
+      [
+        0.99099737862605874
+      ],
+      [
+        0.96181611812860746
+      ]
+    ],
+    "profile_lr": [
+      [
+        null
+      ],
+      [
+        12.876205365243095
+      ],
+      [
+        17.183000268519208
+      ],
+      [
+        6.7409656399399864
+      ]
+    ],
+    "profile_n_tested": 3,
+    "profile_n_skipped": 1,
+    "varimax_threshold": {
+      "convention": "varimax_threshold",
+      "d": 1,
+      "n_pins": 0,
+      "note": "K = 1: no rotational ambiguity exists for a single factor, so varimax_threshold returns an all-NA matrix.",
+      "constraint": [
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ]
+      ]
+    },
+    "wald_retention": {
+      "convention": "wald_retention",
+      "d": 1,
+      "n_pins": 0,
+      "note": "wald_retention: unrotated loadings (K=1); pinned 0 entries where Pr(|rho| > 0.30) < 0.90 under the joint-delta Fisher-z approximation. Each rho uses sqrt(Sigma_total[t,t]); the fitted rotation matrix is treated as fixed. Use profile_retention when you want raw-Lambda likelihood-ratio refits for higher-order curvature checks.",
+      "constraint": [
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ]
+      ]
+    },
+    "profile_retention": {
+      "convention": "profile_retention",
+      "d": 1,
+      "n_pins": 0,
+      "note": "profile_retention: per-entry LRT against H0:Lambda = 0 (retention_prob = 0.90 => alpha = 0.10, chi^2_1 critical = 2.706). Tested 3 entries; 1 skipped (non-converged or non-PD test refit, kept free for safety); pinned 0 entries where the data did not reject the null. Lower-triangular parameterisation (not varimax-rotated). Robust to non-PD Hessians in baseline and test refits.",
+      "constraint": [
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ]
+      ]
+    }
+  },
+  "unit_obs": {
+    "d": 2,
+    "sigma_diag": [1.0390175689145114, 1.064275263957879, 0.8355084449324911, 0.97538283159696693],
+    "lambda": [
+      [
+        0.92726400315620472,
+        0
+      ],
+      [
+        0.23649505329771606,
+        0.91861175556561492
+      ],
+      [
+        -0.6581575036995938,
+        0.39757799231182384
+      ],
+      [
+        0.51398893776332055,
+        -0.74822026491548665
+      ]
+    ],
+    "varimax_rho": [
+      [
+        0.88623162987217763,
+        0.20524085567862044
+      ],
+      [
+        0.0224331138152098,
+        0.91920267078141127
+      ],
+      [
+        -0.79960481177674037,
+        0.26129022227604537
+      ],
+      [
+        0.67794404084248427,
+        -0.62065048720767269
+      ]
+    ],
+    "wald_rho": [
+      [
+        0.88623162987217763,
+        0.20524085567862044
+      ],
+      [
+        0.0224331138152098,
+        0.91920267078141127
+      ],
+      [
+        -0.79960481177674037,
+        0.26129022227604537
+      ],
+      [
+        0.67794404084248427,
+        -0.62065048720767269
+      ]
+    ],
+    "wald_se": [
+      [
+        1.7543484063956829,
+        0.40628652354082823
+      ],
+      [
+        0.27440287431611876,
+        3.0898386366840258
+      ],
+      [
+        1.2168681181262535,
+        1.0692292723584975
+      ],
+      [
+        0.53967661372121889,
+        2.2585636302744603
+      ]
+    ],
+    "salience": [
+      [
+        0.97024068728827917,
+        0.5167199893951181
+      ],
+      [
+        0.26115982508018842,
+        0.98764562103280018
+      ],
+      [
+        0.93066830616101048,
+        0.79294234115278295
+      ],
+      [
+        0.8251453226934109,
+        0.9341509783280757
+      ]
+    ],
+    "profile_lr": [
+      [
+        82.600990032393383,
+        null
+      ],
+      [
+        3.9720497343955685,
+        67.062999665809457
+      ],
+      [
+        48.916288868015272,
+        26.490920196678871
+      ],
+      [
+        22.223372561905762,
+        null
+      ]
+    ],
+    "profile_n_tested": 6,
+    "profile_n_skipped": 1,
+    "varimax_threshold": {
+      "convention": "varimax_threshold",
+      "d": 2,
+      "n_pins": 3,
+      "note": "varimax_threshold: rotated Lambda to varimax, standardised each row by sqrt(Sigma_total[t,t]), and pinned 3 entries with |rho| < 0.30. Hard cutoff; no uncertainty. Use 'wald_retention' for the uncertainty-aware version.",
+      "constraint": [
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          null,
+          null
+        ]
+      ]
+    },
+    "wald_retention": {
+      "convention": "wald_retention",
+      "d": 2,
+      "n_pins": 4,
+      "note": "wald_retention: varimax-rotated loadings; pinned 4 entries where Pr(|rho| > 0.30) < 0.90 under the joint-delta Fisher-z approximation. Each rho uses sqrt(Sigma_total[t,t]); the fitted rotation matrix is treated as fixed. Use profile_retention when you want raw-Lambda likelihood-ratio refits for higher-order curvature checks.",
+      "constraint": [
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ]
+      ]
+    },
+    "profile_retention": {
+      "convention": "profile_retention",
+      "d": 2,
+      "n_pins": 0,
+      "note": "profile_retention: per-entry LRT against H0:Lambda = 0 (retention_prob = 0.90 => alpha = 0.10, chi^2_1 critical = 2.706). Tested 6 entries; 1 skipped (non-converged or non-PD test refit, kept free for safety); pinned 0 entries where the data did not reject the null. Lower-triangular parameterisation (not varimax-rotated). Robust to non-PD Hessians in baseline and test refits.",
+      "constraint": [
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ],
+        [
+          null,
+          null
+        ]
+      ]
+    }
+  }
+}
