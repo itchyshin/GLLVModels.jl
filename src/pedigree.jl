@@ -147,6 +147,17 @@ function pedigree_to_A(pedigree)
     for i in 1:n
         si = s_idx[i]
         di = d_idx[i]
+        # A parent must appear strictly before the offspring. `si == i` is a
+        # self-parent cycle: the old `si > i` check missed it, treated the
+        # individual as a founder, and returned a fabricated A.
+        if si !== missing && !ismissing(si) && si == i
+            throw(ArgumentError(
+                "pedigree must not contain parent-offspring cycles; individual $(ids[i]) is its own sire"))
+        end
+        if di !== missing && !ismissing(di) && di == i
+            throw(ArgumentError(
+                "pedigree must not contain parent-offspring cycles; individual $(ids[i]) is its own dam"))
+        end
         if si !== missing && !ismissing(si) && si > i
             throw(ArgumentError(
                 "Pedigree is not in topological order at row $i (id $(ids[i]): sire $(sires[i]) appears after offspring)"))
