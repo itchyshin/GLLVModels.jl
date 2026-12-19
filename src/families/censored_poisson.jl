@@ -1,9 +1,8 @@
 # Right-censored Poisson family for the generic Laplace core.
 #
 # Identity: docs/dev-log/decisions/2026-08-15-censored-poisson-identity.md
-# (Opus ceiling APPROVED). Twin gllvmTMB exports constructor-only
-# `censored_poisson()` — no cpp dens / no runtime admission (FAM-16 blocked).
-# Julia-forward engine; light RCall Δ FORBIDDEN.
+# The structured rank selector uses the same exact count and right-censored
+# mass conventions as the native gllvmTMB censored Poisson implementation.
 #
 # Estimand (right-censored at C ≥ 1): log P(Y ≥ C | μ) with μ = exp(η).
 # Evaluation (stable): logcdf(Gamma(C, 1), μ) — NOT naive log(1 − F(C−1)).
@@ -23,9 +22,9 @@
     CensoredPoisson()
 
 Marker for right-censored Poisson (log link on the untruncated mean
-`μ = exp(η)`). Distinct from Distributions.jl `Poisson()` and from
-zero-truncated Poisson. Twin `gllvmTMB` exposes a constructor only — this
-family is **Julia-forward**; do not claim twin fit parity.
+`μ = exp(η)`). In structured rank selection, the matching limit matrix
+uses zero for exact counts and a positive limit for right-censored cells.
+See [`select_lv`](@ref) for the complete-data blocked comparison.
 """
 struct CensoredPoisson end
 
