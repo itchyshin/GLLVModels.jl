@@ -60,6 +60,50 @@ and can be overridden with `link = ...` (`LogitLink`, `ProbitLink`,
 `CLogLogLink`, `LogLink`, `IdentityLink`). For ordered categories the cumulative
 link can be switched to probit: `fit_ordinal_gllvm(Yo; K = 2, link = ProbitLink())`.
 
+For Binomial covariate fits, a table can combine a named response-coefficient
+prior with the existing blanket loading ridge. Formula terms supply the
+coefficient names, and `scale = "link"` states that Normal and Student-t
+densities apply on the model's link scale. With `lambda = 4`, the loading
+penalty remains `0.5 * lambda * sum(abs2, Lambda)`:
+
+```@example prior-table
+using GLLVModels, Random, Distributions
+using StatsModels: @formula
+
+rng = Random.MersenneTwister(42)
+Y_prior = Int.(rand(rng, 4, 40) .< 0.35)
+x_prior = randn(rng, 40)
+prior_data = (temperature = x_prior,)
+response_names = ["species_a", "species_b", "species_c", "species_d"]
+priors = (;
+    prior = ["normal(0,2.5)", "normal(0,1.5)", "ridge(4)"],
+    class = ["fixef", "fixef", "loading"],
+    coef = ["temperature", "species_a", "all"],
+    dpar = ["mu", "mu", "mu"],
+    scale = ["link", "link", "loading_coef"])
+prior_fit = gllvm(@formula(y ~ 1 + temperature), Y_prior, prior_data;
+                  family = Binomial(), K = 1, priors = priors,
+                  response_names = response_names,
+                  iterations = 120, newton_maxiter = 100)
+prior_fit.prior_metadata.resolved_targets
+prior_fit.prior_metadata.fixed_effect_penalty
+prior_fit.prior_metadata.loading_penalty
+prior_fit.prior_metadata.total_objective
+```
+
+`student_t(location, scale, df)` is also available for named coefficients. A
+`fixef` selector can name either a shared covariate coefficient or a
+response-specific intercept. For wide matrices, pass `response_names` in row
+order; direct calls default to `trait_1`, …, `trait_p`. The long-format formula
+method uses its sorted species levels. This table route is currently limited to
+Binomial Laplace fits; `fit_gllvm_cov` accepts the same table and explicit
+`coefficient_names` and `response_names` vectors. Prior fits retain the
+unpenalized data `loglik` separately from the
+penalties. `confint` refuses these fits because their penalized curvature is
+not calibrated uncertainty; refit without priors for ordinary likelihood
+intervals. Other families and fitting routes reject the table rather than
+ignoring it.
+
 For binomial counts that are **over-dispersed** relative to `Binomial(N, μ)`, the
 beta-binomial lets the per-trial success probability itself vary
 (`p ~ Beta(μφ, (1−μ)φ)`), jointly estimating the Beta precision `φ`:
@@ -526,6 +570,20 @@ coef_table(fp, Y; parm = "beta", level = 0.90)
 Any extra keywords flow through to `confint`, so `X = X` (covariate fits) and
 `N = N` (Binomial) work unchanged.
 
+Gaussian response-column coefficients use a different table. `column_coef`
+parses an IID bar, `fit_gaussian_column_coef` maximises the marginal
+likelihood, and `column_coef(fit)` returns `term`, `Estimate`, `Std.Err`, and
+`status`. `extract_Sigma(fit; level=:column_coef)` returns the coefficient
+covariance. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef`
+parse the same bars for those sources; this slice does not fit them.
+
+```julia
+term = column_coef(:(0 + x | trait))
+fit = fit_gaussian_column_coef(Y, x, term; column_labels=labels)
+column_coef(fit)
+extract_Sigma(fit; level=:column_coef)
+```
+
 ## 5. Covariates and structure
 
 Real surveys carry site environment and species traits. GLLVModels.jl exposes several
@@ -656,6 +714,28 @@ then fit with the observation locations `locs` (`M×2`):
 nodes, tris = spde_mesh_delaunay(locs)          # mesh from site coordinates
 fs = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Poisson(), K = 1)
 fs.κ, fs.τ                                       # fitted Matérn range / precision params
+```
+
+`spatial_latent` is the R `spatial_latent(0 + trait | coords, d = K)` name for that
+fit. It calls `fit_spde_latent_gllvm` with `K = d`. Pass the mesh as `nodes`
+and `tris` (the same arguments as the fitter). `unique = true` and `rho != 1`
+are refused in this slice. The rank is `d`, matching R; do not pass `K`.
+A quoted term is accepted as the first argument:
+
+```julia
+fit = spatial_latent(:(spatial_latent(0 + trait | coords, d = 1)),
+                     Y, nodes, tris, locs; family = Normal())
+```
+
+`spatial_dep(0 + trait | coords)` is that same fit at full rank (`K` equal to the
+number of traits). `spatial_indep` fits independent per-trait Matérn fields with
+a shared range, summing [`spde_gaussian_marginal_loglik`](@ref); pass
+`common = true`, or call `spatial_scalar`, when every trait shares one precision
+scale. Both are Gaussian. `rho` other than 1 is refused.
+
+```julia
+spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
+spatial_dep(:(spatial_dep(0 + trait | coords)), Y, nodes, tris, locs; family = Normal())
 ```
 
 The headline capability is **kriging** to new, unobserved locations:

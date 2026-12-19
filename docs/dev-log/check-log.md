@@ -1,3 +1,94 @@
+<!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
+exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
+`python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS,
+READER_SURFACE_PASS source_files=23.
+`python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS
+rendered_pages=37, findings=0. No `src/` change, so the screen test suite was not re-run.
+See after-task `2026-12-13-miss-screen-documenter.md`.
+
+2026-12-13: Documenter repair for ready PR #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`). CI job 147059947333 stopped before render with `makedocs` errors `[:missing_docs, :cross_references]`: `docs/src/api.md` could not resolve `[PhyloLatentKeyword](@ref)`, and six docstrings were outside every `@docs` block (`PhyloLatentKeyword`, `GrKeyword`, `gr(::Symbol)`, `spde(::Any, ::Any)`, `VP(::TwoLevelFit)`, `SpatialIndepKeyword`). Those names are now listed in the API `@docs` block. `warnonly` stays `false`. No `src/` change. LOCAL-CI Julia 1.13.5: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0. `python3 tools/check_reader_surface.py --landing-contract` → LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1` → READER_SURFACE_PASS rendered_pages=37. See after-task `2026-12-13-documenter-miss-vp-gr.md`.
+
+2026-12-13: #1649 Documenter `:missing_docs` on the miss_control branch. `makedocs` (`warnonly = false`) stopped before rendering because four docstrings were outside every `@docs` block: `MissControl`, `ImputeModel`, `_check_mi_front_end`, `_standardize_impute`. The two public types are now in `docs/src/api.md`. The two underscore helpers are ordinary comments, the same treatment as the 2026-09-03 internal-docstring case. Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false`. After `Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()` in `--project=docs`, `julia --project=docs docs/make.jl` exited 0. `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37, 0 findings. `docs/Project.toml` develop-path edit was reverted and is not part of the commit. Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-13-documenter-miss-control.md`.
+
+2026-12-13: refs #1649 Documenter `:missing_docs` for the four unexported known-V docstrings. Julia 1.13.4, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`. `GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0 (VitePress `build complete in 10.37s`). `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No `src/` change. JET, Aqua, and `Pkg.test` were not run. See after-task `2026-12-13-documenter-miss-meta-v.md`.
+
+2026-12-13: Documenter `:missing_docs` on ready PR #1674. `_parse_spatial_latent_term` and `_parse_spatial_mode_term` are unexported helpers; their `"""` docstrings are now `#` comments (a docstring on an internal trips `checkdocs`). Public `spatial_latent` and `spatial_dep` docstrings drop the parenthetical issue number so the rendered reader-surface check does not flag `issue #NNNN`. Julia 1.10.14, Documenter 1.20.0, DocumenterVitepress 0.3.10. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `CheckDocument` ran; the log has no `:missing_docs` and no `:cross_references`. `python3 tools/check_reader_surface.py --landing-contract`: READER_SURFACE_PASS, source_files=23. `--rendered docs/build/1`: READER_SURFACE_PASS, rendered_pages=37. Full `Pkg.test` not run. See after-task `2026-12-13-miss-spatial-missing-docs.md`.
+
+2026-12-13: refs #1649 Documenter `missing_docs` for miss_make_mesh. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1`. `GllvmTMBMesh`, `make_mesh`, `get_crs`, and `add_utm_columns` had docstrings but were absent from every `@docs` block; added them under Spatial & SPDE in `docs/src/api.md`. `warnonly` left `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37. No `src/` or test change.
+
+2026-12-07: Parity miss_VP_gr from-scratch joint SPDE fit on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `7654e9b17`). On R's saved nodes and triangles (gllvmTMB `1763c294b`, seed `20261206`), a test-local shared-κ, shared-σ, per-trait τ and μ objective built from `spde_fem` / `spde_projector` / `spde_precision` / `spde_gaussian_marginal_loglik` was fitted from a data-based start. Asserted, scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`: Julia projector against the saved `A` (max abs 1.2e-17); joint logLik (abs 1.43e-5 versus `-41.0467317678451`); κ (abs 5.48e-4 versus 11.2378); `sigma_eps` (abs 3.58e-6); `b_fix` (max abs 3.8e-7). Not asserted: τ₁ and τ₂ (inside the comparator but using 62% and 76% of the allowance, and they move with the τ₃ ridge); τ₃ (not identified; Julia 1977 to 2877 versus R 11.89). No `src/` change and no tolerance change. LOCAL-CI Julia 1.10.14: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 58 passed, 0 failed. Neighbour `test/test_spde_fit.jl` 7/7. See after-task `2026-12-07-parity-miss-vp-gr-spde-joint-fit.md`.
+
+2026-12-07: #1649 miss_miss_control, `fit_gaussian_mi_fiml` returns `kept_sites` (original indices of sites retained for `eblup_x`). Additive only: existing fields unchanged, and the likelihood is not edited. `response = "drop"` excludes the no-response site; `response = "include"` and a call with `missing` omitted cover every input site. Docstring now says `eblup_x` has one entry per retained site. News fragment notes that drop removes no-response sites and shortens `eblup_x`. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_miss_control.jl")'` 34 + 13 passed; `test_parity_miss_miss_control_response.jl` 36 passed (includes `length(kept_sites) == 39` and exclusion of the no-response site); `test_parity_miss_miss_control_discrete.jl` 12 + 13 passed; `test_parity_miss_miss_control_disp.jl` 65 passed; `test_news_fragments.jl` 13 passed. `test/test_missing_predictor_fiml.jl` in a temp env developing this package plus StableRNGs, ForwardDiff, and Distributions: 10 + 60 passed. 0 failed. Full `Pkg.test`, Aqua, and JET were not run.
+
+2026-12-07: #1649 miss_miss_control, per-trait NB2 / Gamma / Beta missing-response pins. No `src/` change. `fit_gllvm_mi` still has one scalar dispersion, so these cells use `fit_gllvm(Y; family, K = 1, disp_group = :species)` against gllvmTMB 0.9.1 git `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (`nbinom2()`, `Gamma(link = "log")`, `Beta(link = "logit")`, `miss_control(response = "include"|"drop")`). Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `/tmp/toolchains/julia --project=. -e 'include("test/auto/test_parity_miss_miss_control_disp.jl")'`: 65 passed, 0 failed. Neighbors in one later process: `test_parity_miss_miss_control.jl` 34 + 13, `test_parity_miss_miss_control_discrete.jl` 12 + 13, `test_parity_miss_miss_control_response.jl` 33; 0 failed. Gamma include and drop: 10/10 each (largest abs `9.028e-6` on include `phi.t3`). NB2 skips `phi.t1` and `phi.t2` (Poisson limit; Julia `2.298e12` and `6.699e10`, R include `1.778e8` and `3.208e11`). Beta skips `phi.t3` and the include logLik (R reports `127.284`; Julia Laplace `41.024924` matches the drop logLik, abs `9.668e-7`). Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-07-parity-miss-miss-control-disp.md`.
+
+2026-12-07: #1649 miss_miss_control, `response = "drop"` now drops sites with no observed response (and their `x`, `Z` rows) inside `fit_gaussian_mi_fiml`, as gllvmTMB does. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. -e 'include("test/auto/test_parity_miss_miss_control_response.jl")'` (test-side subsetting removed): 33 passed, 0 failed; Gaussian drop pin max abs `1.221e-6` (L.1), max rel `4.705e-6` (mu_x), logLik abs `9.294e-11`. `test_parity_miss_miss_control.jl` 34 + 13 passed. In a temp env with test extras: `test_parity_miss_miss_control_discrete.jl` 12 + 13, `test_missing_predictor_fiml.jl` 9 + 60, `test_missing_predictor_z.jl` 6, `test_data_twins_2_p1.jl` 32, `test_postfit_tables.jl` 626, `test_mi_fitter.jl` 5 passed; 0 failed, 0 errored. Full `Pkg.test`, Aqua and JET were not run.
+
+2026-12-07: miss_spatial Code Reviewer batch 4 on draft #1674. Removed the `fit_spatial_dep_gllvm` `Base.depwarn`. `src/spatial_dep.jl` matches `origin/main` again (same `ArgumentError`, no warning). Experimental markers on `spatial_latent`, `spatial_indep`, `spatial_scalar`, `spatial_dep`, and `SPDEIndepFit` stay. `spatial_indep` stays exported here. The source grep for `family = Poisson()` is now a call of `spatial_dep` with no `family` keyword; the fitted family is `Poisson()`. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 237 passed, 0 failed, 0 errored, 24.8s (244 on the previous head; the 7 dropped checks were the deprecation warning). `python3 tools/check_reader_surface.py --landing-contract`: READER_SURFACE_PASS, source_files=23. Full `Pkg.test` not run. See after-task `2026-12-07-miss-spatial-undepr-stub.md`.
+
+2026-12-07: miss_spatial Shinichi decisions on draft #1674. `fit_spatial_dep_gllvm` now `Base.depwarn`s toward `spatial_dep` and still throws the same `ArgumentError`. `spatial_indep` stays defined and exported here. Docstrings of `spatial_latent`, `spatial_indep`, `spatial_scalar`, `spatial_dep`, and `SPDEIndepFit` carry `!!! warning "Experimental"`. `fit_spde_latent_gllvm`'s `family = Poisson()` default is unchanged. `unique = true` stays refused. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`, `--depwarn=yes`. `julia --project=. --startup-file=no --depwarn=yes` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 244 passed, 0 failed, 0 errored, 24.9s (225 on the previous head; the 19 new checks are the deprecation warning and the experimental-export markers). Full `Pkg.test` not run. See after-task `2026-12-07-miss-spatial-deprecate-stub.md`.
+
+2026-12-07: miss_spatial identified-draw pins on draft #1674. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 225 passed, 0 failed, 0 errored, 31.1s. New fixture: 6×6 lattice, p = 3, seed 20261207, full-rank three-field truth (`generate_miss_spatial_ident.R`). gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`, R 4.3.3, TMB 1.9.25, fmesher 0.8.0, `TMB::openmp(1)`, convergence 0 on indep, scalar, dep. Now asserted on that draw: indep `τ₃` rel 3.2e-7, scalar `κ` 4.4e-7 and `τ` 9.4e-8, dep `λ₃₃` 4.3e-6; largest relative gap on any asserted quantity dep `β₁` 2.77e-5. Seed-1205 pins unchanged. `fit_spatial_dep_gllvm` stub unchanged. No `src/` change. Full `Pkg.test` not run. See after-task `2026-12-07-miss-spatial-ident.md`.
+
+2026-12-07: miss_family_gengamma reviewer block on draft #1670 (refs #1649). The unexported REFERENCE-FORMULA files `gengamma_extensions.jl`, `gengamma_delta_variants.jl`, and `gengamma_latent.jl` moved from `src/families/` to `test/helpers/`, loaded as module `GenGammaReference` by `test/helpers/gengamma_reference.jl` and included only from `test/test_gengamma_parity.jl`. No exported fitter used them. No export added, no pin or tolerance changed. `AGENTS.md` is identical to `main`. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `include("test/test_gengamma_parity.jl")`: 768 passed, 0 failed, 0 errored, every printed max abs/rel identical to the pre-move run. `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. Full `Pkg.test()` not completed (4.5 h in, 0 failures printed so far).
+2026-12-07: miss_family_gengamma latent Laplace, K=2, SEs, NB2 separated mixture (refs #1649), follow-up on draft #1670. Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 768 passed, 0 failed, 0 errored. Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. REFERENCE-FORMULA (gllvmTMB `79f276a` has no gengamma density). Fixed-Q Laplace fit (K=1, K=2) max abs 9.140e-8; SEs max rel 1.03e-7; NB2 separated mixture max abs 2.083e-5; free-Q K=1 Q not asserted (max abs 1.474e-4). Full `Pkg.test` not run. See after-task `2026-12-07-gengamma-latent-laplace.md` and decision `2026-12-07-gengamma-latent-laplace.md`.
+2026-12-06: miss_family_gengamma poisson-link delta, delta mixtures, and delta-truncated NB (refs #1649), follow-up on draft #1670. Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 644 passed, 0 failed, 0 errored. Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. REFERENCE-FORMULA (gllvmTMB `79f276a` has no density for these constructors). Poisson-link gengamma coefficient max abs 6.489e-6; delta-mix coefficient max abs 1.961e-5; poisson-link lognormal-mix coefficient max abs 3.882e-6; delta-truncated NB coefficient max abs 8.708e-7. Full `Pkg.test` not run. See after-task `2026-12-06-gengamma-delta-variants.md` and decision `2026-12-06-gengamma-delta-variants.md`.
+
+2026-12-06: Parity miss_VP_gr mesh and variance-component pins on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `3d91be0f3`). Fixture `parity_miss_VP_gr.toml` (gllvmTMB `1763c294b`, seed `20261206`) now has the fmesher mesh, M0/M1/M2, A, κ, τ, and σ_eps, plus `Lambda_latent` / `Lambda_rr` and `sigma_eps`. Asserted, scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`: SPDE joint logLik at R's parameters, from `Q = τ² (κ⁴ M0 + 2 κ² M1 + M2)` and from `spde_precision` on the saved nodes/tris (abs diff 1.6e-13 and 1.4e-13 versus `-41.0467317678451`); phylo `Lambda * Lambda'` (max abs 8.27e-7) and shared `sigma_eps` (abs 6.32e-8). Not asserted: raw loadings; `fit_spde_gaussian` (per-trait κ and σ²; summed logLik `-40.50256038754559`). A shared-κ, shared-σ restart of the same marginal moves trait-3 τ from 11.89 to about 7.9e4 (spatial variance already 0.007) while the logLik moves by 1.4e-5, so τ₃ is not pinned. No `src/` change, no tolerance change. `VP(::TwoLevelFit)` and the `phylo_latent` / `phylo_indep` exports are unchanged. LOCAL-CI Julia 1.10.14: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 52 passed, 0 failed. Neighbors: `test/test_spde_fit.jl` 7/7; `test/test_phylo_latent_twin.jl` (temp env, StableRNGs) 92/92. See after-task `2026-12-06-parity-miss-vp-gr-mesh-vc.md`.
+
+2026-12-06: Parity miss_VP_gr Julia-versus-R pins on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `233df932c`). Saved responses in `parity_miss_VP_gr.toml` (gllvmTMB `1763c294b`, seed `20261206`). Asserted, scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`: phylo_latent logLik (abs diff 4.83e-11) and fixed-effect coef (max abs 2.10e-6); gr logLik on the same Y and Cphy (abs diff 1.62e-9); gaussian-sources logLik for the two-level formula (abs diff 1.76e-9); `rr_B` shares (max abs 6.47e-6) and the sum of `diag_W` and `residual` shares. Not asserted: phylo loadings / residual SD (absent from the fixture); the separate `diag_W` versus `residual` split; `VP(::TwoLevelFit)` (different components; logLik -39.585 versus R -40.574); `spde_pair` (per-trait `fit_spde_gaussian` sum -40.50256039039513 versus R -41.0467317678451). No `src/` change, no tolerance change. LOCAL-CI Julia 1.10.14: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 35 passed, 0 failed. Neighbors: `test_kernel_indep.jl` 10/10, `test_gaussian_sources.jl` 46/46, `test_spde_fit.jl` 7/7, `test_twolevel.jl` (temp env, StableRNGs + ForwardDiff) 134/134. See after-task `2026-12-06-parity-miss-vp-gr-julia-pins.md`.
+
+2026-12-06: Parity miss_VP_gr numeric follow-up on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `116229195`). Fixture `parity_miss_VP_gr.toml` (gllvmTMB `1763c294b`, seed `20261206`) pinned for provenance, twin logLiks, `coef_latent` length, and per-trait `VP()` columns `rr_B` / `diag_W` / `residual` (3×3, each row sums to 1 under the scorecard comparator). Julia `VP(::TwoLevelFit)` was not asserted against those shares: the fixture has no response table, and that method has no `residual` column. No tolerance change. LOCAL-CI: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 29 passed, 0 failed (Julia 1.10.14). Neighbor `test/test_twolevel.jl` in a temp env with StableRNGs + ForwardDiff → 134 passed, 0 failed. See after-task `2026-12-06-parity-miss-vp-gr-vp-pin.md`.
+
+2026-12-06: Parity miss_VP_gr (`cursor/parity-1205-miss-vp-gr-7c4a`). Experimental deprecated-alias exports in `src/deprecated_aliases.jl`; `test/auto/test_parity_miss_VP_gr.jl` + `test/fixtures/parity_miss_VP_gr/`. LOCAL-CI: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 12 pass, 0 fail, 1 broken (R TOML fixture skip).
+
+2026-12-06: parity miss_screen slice. Julia 1.10.14, `JULIA_NUM_THREADS=4`,
+`OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`.
+`julia --project=. --startup-file=no -e 'include("test/test_screen_gllvmtmb.jl")'`:
+15171 passed, 0 failed, 0 errored, 6.5s (second run; first run compiled).
+Nearest existing file, same environment:
+`julia --project=. --startup-file=no -e 'include("test/test_diagnostics.jl")'`:
+117 passed, 0 failed, 0 errored, 2m26.9s.
+Pinned against R 4.3.3 and gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`
+(`TMB::openmp(1)`, `LC_ALL=C`). 4676 numeric cells, max abs diff 0, max rel diff 0;
+5258 strings equal; 176 missing cells equal. Full `Pkg.test`, Aqua, and JET were
+not run. See after-task `2026-12-06-parity-miss-screen.md`.
+
+2026-12-06: #1649 scorecard row miss_miss_control, discrete-response follow-up. Julia 1.10.10, R 4.3.3, gllvmTMB 0.9.1 git `79f276a56ed3c2c48fadc38c96e6e0feb514a668`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`, `TMB::openmp(1)`. `~/julia/bin/julia --project=. -e 'include("test/auto/test_parity_miss_miss_control_discrete.jl")'`: Poisson pin 12 passed, binomial pin 13 passed, 0 failed. Same session, before the Poisson loading redraw: `include("test/auto/test_parity_miss_miss_control.jl")` 34 passed and 13 passed; `include("test/test_mi_fitter.jl")` 5 passed; 0 failed. No source change. `phylo_signal_mi` and the `gllvm()` `mi()` formula route are not pinned (different model / public grammar). Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-06-parity-miss-miss-control-discrete.md`.
+
+2026-12-06: #1649 scorecard row miss_miss_control. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `~/julia/bin/julia --project=. -e 'include("test/auto/test_parity_miss_miss_control.jl")'`: miss_control and impute_model 34 passed, 0 failed; Gaussian pin against gllvmTMB 13 passed, 0 failed. `include("test/auto/test_news_fragments.jl")`: 13 passed, 0 failed. Neighbors need test-project extras on the load path (StableRNGs, ForwardDiff, Distributions), so they ran in a temporary env that develops this package: `test/test_missing_predictor_fiml.jl` 9 passed and response-mask 60 passed; `test/test_missing_predictor_z.jl` 6 passed; 0 failed, 0 errored. No `API_STABLE` list and no API-stability test exist. Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-06-parity-miss-miss-control.md`.
+
+2026-12-06: refs #1649 miss_meta_V Poisson known-V Laplace and known_sigma_eps = 0 exact-pair marginal. Unexported `_fit_poisson_known_v` and `_fit_gaussian_exact_pair`. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_meta_V.jl")'`: 225 passed, 0 failed, 0 errored, 25.6s (markers 8, block_V fixture 22, closed form and refusals 22, Gaussian known-V fit 74, Gaussian refusals 6, Poisson structural 12, exact-pair structural 14, Poisson pin 53, exact-pair logLik pin 14). Poisson pin against gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (R 4.3.3, TMB 1.9.25, `TMB::openmp(1)`): worst coefficient abs diff 4.393e-7, worst coefficient SE abs diff 6.461e-8, worst logLik abs diff 9.184e-13. Exact-pair logLik at the reported parameter vector: max abs diff 1.421e-14. From-scratch LBFGS coefficients are not asserted (boundary psi; see after-task). No new export. JET, Aqua, and the full suite were not run. Neighbour `julia --project=. --startup-file=no -e 'include("test/test_spatial_cov.jl")'`: 409 passed, 0 failed, 0 errored, 32.8s. See after-task `2026-12-06-parity-miss-meta-v-poisson-exact-pair.md`.
+
+2026-12-06: refs #1649 miss_meta_V known-V Gaussian fit. Unexported `_fit_gaussian_known_v` (ML, `σ² I + V + 1e-8 I`). Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_meta_V.jl")'`: 132 passed, 0 failed, 0 errored (markers 8, block_V fixture 22, closed form and refusals 22, known-V fit 74, known-V refusals 6). Against gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (R 4.3.3, TMB 1.9.25, `TMB::openmp(1)`): max abs diff 5.781e-6 (coefficients), max rel diff 1.579e-5. logLik max abs 4.347e-10. sigma2 max abs 3.918e-6. No new export. JET, Aqua, and the full suite were not run. See after-task `2026-12-06-parity-miss-meta-v-fit.md`.
+
+2026-12-06: refs #1649 miss_meta_V. Experimental `block_V` / `meta_V` / `meta_known_V`. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_meta_V.jl")'`: 52 passed, 0 failed, 0 errored (markers 8, fixture 22, closed form and refusals 22). Fixture max abs diff 0, max rel diff 0 against gllvmTMB `block_V` at `1763c294` (R 4.3.3, cli 3.6.6). Neighbour `julia --project=. --startup-file=no -e 'include("test/test_spatial_cov.jl")'`: 409 passed, 0 failed, 0 errored, 44.3s. No API_STABLE / API_EXPERIMENTAL list in the repo. JET, Aqua, and the full suite were not run. Known-V fit (`known_V` / `equalto`) is not implemented. See after-task `2026-12-06-parity-miss-meta-v.md`.
+
+2026-12-06: miss_spatial follow-up on draft #1674 (wide Gaussian `spatial_indep`, Poisson `spatial_dep`). Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 178 passed, 0 failed, 0 errored, 24.1s. New pins: wide `traits(t1, t2, t3) ~ 1 + spatial_indep(1 | coords)` against the seed-1205 Gaussian fixture (same asserted set as the long pin; `τ₃` still open), and Poisson `spatial_dep` on a 4×4 lattice, p = 2, seed 7 (loglik, κ, β, sign-aligned `Λ/τ`, and the Gram matrix). gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`, R 4.3.3, TMB 1.9.25, fmesher 0.8.0, `TMB::openmp(1)`. Largest relative gap on the new asserted set: wide `κ` 3.444e-5; Poisson `λ₂₂` 6.558e-6. `spatial_indep(..., unique = TRUE)` errors on both sides (R unused argument; Julia `ArgumentError`). Augmented `1 + x | coords` and `spatial_latent(..., unique = TRUE)` recorded, not asserted. Poisson grid convergence codes all 0 (`m,p,seed` = 4/2/7, 4/2/11, 5/2/21, 4/3/1207, 6/2/3). No `src/` change. Full `Pkg.test` not run. See after-task `2026-12-06-miss-spatial-followup.md`.
+
+2026-12-06: miss_spatial modes on draft #1674 (`spatial_indep`, `spatial_scalar`, `spatial_dep`). Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 139 passed, 0 failed, 0 errored (formula terms 20, indep 13, scalar 22, dep 24; neighbors spatial_latent 20+15, SPDE latent 12, spatial-dep admission 6, SPDE Gaussian fit 7). Gaussian pins against gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (R 4.3.3, TMB 1.9.25, fmesher 0.8.0, `TMB::openmp(1)`, seed 1205). Asserted quantities meet `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Not asserted: indep `τ₃` (flat; Julia ≈ 1596, R ≈ 11.63, loglik still within the comparator), scalar `κ` and `τ` (range below the mesh; loglik rel ≈ 9e-11), dep `λ₃₃` (near-null diagonal, abs ≈ 4.2e-5; Gram entry (3,3) is asserted). Poisson `spatial_dep` trial convergence 1, not stored. Full `Pkg.test` not run. See after-task `2026-12-06-miss-spatial-modes.md`.
+
+2026-12-06: miss_spatial first slice (`spatial_latent` → `fit_spde_latent_gllvm`). Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl` then `test/test_spde_latent.jl`: formula term 20 passed; Gaussian pin 15 passed; SPDE latent neighbor 12 passed; 0 failed, 0 errored. No `API_STABLE` test in the repo. R fixture from gllvmTMB 0.9.1 (`79f276a56ed3c2c48fadc38c96e6e0feb514a668`), R 4.3.3, `TMB::openmp(1)`, seed 1205, convergence 0. Largest relative gap on the pinned set is `lambda_3_1` 5.267e-6 (sign-aligned `Λ/τ`). Full `Pkg.test` not run. See after-task `2026-12-06-miss-spatial.md`.
+
+2026-12-06: refs #1649 miss_make_mesh. Julia 1.10.14, OPENBLAS_NUM_THREADS=1. Added EXPERIMENTAL exports `make_mesh`, `get_crs`, `add_utm_columns` (`src/spde_mesh_r_api.jl`) wrapping `spde_mesh_grid` / `spde_projector` / WGS84 UTM. `julia --project=. --startup-file=no -e 'include("test/parity/test_scorecard_miss_make_mesh.jl")'`: 21/21; `include("test/test_spde_mesh.jl")'`: 16/16. R oracle `gen_scorecard_miss_make_mesh.R` pins gllvmTMB @ 79f276a.
+
+2026-12-06: miss_family_gengamma delta, mixture, and K=1 quadrature (refs #1649), follow-up on draft #1670. Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 508 passed, 0 failed, 0 errored. Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. REFERENCE-FORMULA (gllvmTMB `79f276a` has no density). Delta coefficient max abs 7.030e-7; asserted mixture coefficient max abs 3.117e-6; K=1 marginal at R's coefficients abs 0. K=1 fitted coefficients are not asserted (max abs 0.784). Full `Pkg.test` not run. See after-task `2026-12-06-gengamma-delta-mix-lv.md` and decision `2026-12-06-gengamma-extensions.md`.
+
+2026-12-06: miss_family_gengamma first slice (refs #1649). Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 382 passed, 0 failed, 0 errored (constructor 10, closed forms 8, R grid 331, independent-trait fit 17, link guards 11, recovery 5). Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. Grid max |Julia−R| = 6.963e-13 (max rel 9.220e-14); dgamma/dlnorm oracle max abs 1.421e-14; independent loglik at the shared parameter vector abs 3.411e-13; fitted loglik abs 6.227e-11; coefficient max abs 1.075e-6. Full `Pkg.test` not run. gllvmTMB `gengamma()` remains constructor-only (FAM-19) at `79f276a`. See after-task `2026-12-06-gengamma-first-slice.md` and decision `2026-12-06-gengamma-prentice.md`.
+
+
+2026-12-13: miss_ridge_path Documenter manual (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0 (Julia 1.10.14; no `:missing_docs`). `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37.
+
+2026-12-06: miss_ridge_path parity (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_ridge_path.jl`: 101/101; `test/test_gaussian_K_bounds.jl`: 1/1. Oracle from `test/fixtures/gen_ridge_path_miss_ridge_path.R` vs gllvmTMB `1763c294b874ef2eb55dac73383d157d5200b7f5`.
+
+2026-12-13: refs #1649 Documenter `missing_docs` for the pedigree constructors. `pedigree_to_A` and `pedigree_to_Ainv_sparse` are in the `docs/src/api.md` `@docs` block; `_pedigree_column_vectors` is in `docs/src/low-level-reference.md`. `warnonly` stays `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No package tests (docs pages only).
+
+2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
+
+2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
+
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
@@ -22357,3 +22448,434 @@ Two defects from an independent review, each reproduced by a failing test first.
 - Optimizer point binding (reproduced; fixed). `_optimizer_binding` checked only the length of the optimizer point and that the reconstruction used the same point. A point of `[123.0]` with `parameters` at `[0.0, 0.0]` still gave FIT_HEALTH_PASS under the flag. The point must now equal, as exact values with no tolerance, the packed `parameters` with the log sigma slot (index `q_free + 1`) removed. A mismatch is INCOMPLETE, as every other binding error in `_certify_fit` is; a recorded FAIL is untouched because `_classify` returns it before the certifier.
 - PASS requires `confirmable` (reproduced; fixed). `_classify` accepted a PASS when every per-fit verdict was PASS, even if `certify_evidence` reported the case set unconfirmable or a fit's own `confirmable` False (the evidence binding). It now also needs the overall `confirmable` and `confirmable is True` on every certificate.
 - Tests: `FifthReviewTests` (3). Pinned bytes change in `tools/core070_postcoef_fit_health.py` and `tools/test_postcoef_numerical_admission.py`, so the launcher pins need the planned rebind (branch `claude/postcoef-pin-rebind-20261107` not touched).
+
+
+## 2026-11-28: prior-table documentation build
+
+- The manual now includes the penalized source-fit result and eight convergence
+  docstrings, resolving the nine missing entries reported by Documenter.
+- A local-preview build on the source archive for commit `08e407b`, with this
+  reference-page change, exited 0. Its log SHA-256 is
+  `8a1833dc42f9793f2ca5d1d61c12d0b8761513029abf081932178218bd1c6c04`.
+- The source change is documentation-only. The earlier package-suite result
+  remains evidence for unchanged production code, not a new full-suite run.
+
+- The README now points to the separate supported Gaussian prior-table routes.
+
+The local-preview manual build including the README correction exited 0; its
+log SHA-256 is `f30ddb47baf8af13243deb649437aea0292f97ba0fa30390a29a4a9616a73dbe`.
+
+The prior guide now states the finite, positive mean and shape greater than one
+required for Gamma residual-SD and unique-SD rows. An isolated local-preview
+manual build on unchanged production source exited 0; log SHA-256:
+`30b6ae7230c7c1e05ff4c495e3e2be9a0ed4639e7c5118a11b02289b8bbb6365`.
+
+## 2026-12-01 GitHub release candidate v0.3.0
+
+Prepared the accumulated `news/` fragments under a versioned v0.3.0 changelog
+heading; the existing project version is already 0.3.0. The release is not
+authorized for tagging yet: the project status still requires a current issue
+ledger, R bridge parity reconciliation, documentation review, and Rose signoff.
+
+Checks: fragment fold preview and write completed for 6 files; version and
+heading consistency, no-placeholder scan, and `git diff --check` passed. The
+unchanged current main `ecbe7d85d3e22abb16339a526e24cc51de6baaa9` has successful
+Julia 1.10 and current Julia CI shards plus Documenter. On the exact release
+worktree at that source commit, `julia --project=docs docs/make.jl` exited 0;
+log SHA-256 `31ee9df912a0f5c44512746e8b974843aafc622698afdf21d149b0242e8ff5fb`.
+The preview reported local-deploy, package.json, and chunk-size warnings.
+Production and test source are unchanged; the current changelog branch has not
+yet run its own GitHub checks. The issue/parity ledger, R bridge, and Rose
+release signoffs remain open. No Julia General submission, tag, or GitHub
+Release has been made.
+
+2026-12-01: Release changelog review found that the v0.3.0 root entry did not
+explicitly include Normal or Student-t priors on named Gaussian source-model
+mean coefficients. Added this clarification, consistent with the existing
+prior guide. Production and test source are unchanged. The corrected local
+DocumenterVitepress preview on Julia 1.12.6 exited 0; all pages rendered.
+Local-deploy, default package.json, and chunk-size notices remain warnings.
+Production and test source are unchanged; no tag or release action.
+
+## 2026-12-01: changelog structure test accepts the v0.3.0 release heading
+
+The release-note edit changed the root heading from `## Unreleased` to
+`## GLLVModels.jl v0.3.0`, but the changelog structure test still matched only
+`## v0.3.0` and assumed one Unreleased or Development section above it. Updated
+the test to accept either v0.3.0 heading form, allow zero or one prior
+Unreleased/Development section, and avoid index arithmetic when the heading is
+missing. No package source or documented behavior changed.
+
+On the prior PR head `2c85c2e`, GitHub Actions run `46807358954` passed seven
+Julia shards and failed shard 4 on the heading assertion, followed by a
+`nothing - 1` error. The P1 parity checks passed. Julia 1.13.4 reproduced both
+diagnostics before the edit. After the edit, the focused changelog test passed
+4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
+its full GitHub checks.
+
+## 2026-12-06 column_coef IID slice (miss_column_coef)
+
+Gaussian IID response-column coefficients: `column_coef` parses the bar and,
+on a `GaussianColumnCoefFit`, returns the `term` / `Estimate` / `Std.Err` /
+`status` table. `fit_gaussian_column_coef` maximises the marginal likelihood.
+`phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are
+refused at fit time. No `API_STABLE` / `API_EXPERIMENTAL` list exists in the
+repo, so the new exports are proposed as experimental in the PR rather than
+classified in code.
+
+Local check, Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+JULIA_NUM_THREADS=4`:
+
+```
+julia --project=. -e 'include("test/auto/test_column_coef_parity.jl"); include("test/auto/test_news_fragments.jl")'
+```
+
+`column_coef R parity (miss_column_coef)`: 138 passed, 0 failed, 0 errored
+(21.5s). `news fragments`: 13 passed, 0 failed. Printed pin:
+`max_abs=6.12776794306491e-8`, `max_rel=7.91449242639651e-7`,
+per-quantity max abs `Sigma=6.13e-8`, `Estimate=2.24e-8`,
+`sigma_eps=2.14e-8`, `Std.Err=2.58e-9`, `logLik=1.49e-12`.
+Comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Oracle: gllvmTMB 0.9.1
+git `1763c294b874ef2eb55dac73383d157d5200b7f5`, R 4.3.3, TMB 1.9.10.
+Full `Pkg.test()` / `test/runtests.jl` and Documenter were not run.
+JLL / Aqua / JET not run. No API-stability test file exists.
+
+## 2026-12-13 column_coef Documenter repair (miss_column_coef)
+
+Documenter on PR #1667 (`0f8d55598`, run 47939793224) stopped before rendering
+with `[:docs_block, :missing_docs, :cross_references]`. `extract_Sigma` was
+listed in both `docs/src/api.md` and `docs/src/postfit-extractors.md`.
+`ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit` had
+docstrings and were absent from every `@docs` block, so
+`[`GaussianColumnCoefFit`](@ref)` in `column_coef` could not resolve.
+
+The API `@docs` block now names those three types and no longer repeats
+`extract_Sigma`. Strictness (`warnonly = false`) is unchanged.
+`.github/` was not edited.
+
+Local, Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+GLLVM_DOCS_DEPLOY=false`:
+
+```
+julia --project=docs docs/make.jl
+```
+
+Exit 0. No `┌ Error` and no `LoadError`. Documenter printed one warning that
+it could not auto-detect the build environment (no `GITHUB_TOKEN` in this
+shell); CI supplies that token.
+
+```
+python3 tools/check_reader_surface.py --landing-contract
+python3 tools/check_reader_surface.py --rendered docs/build/1
+```
+
+`LANDING_CONTRACT_PASS` and `READER_SURFACE_PASS source_files=23`.
+`READER_SURFACE_PASS rendered_pages=37`. Rendered anchors present:
+`GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
+`GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
+JET, Allocs, and Aqua were not re-run.
+
+## 2026-12-16 Julia 1.10 Student-t and masked Gaussian convergence
+
+The focused replay on Linux Julia 1.10.14 passed 203 assertions. The
+eight-shard `Pkg.test()` run on engine commit `005ebcd5c` passed 46,106
+assertions with 116 marked broken, zero failed, and zero errored. Shard 2
+used `OPENBLAS_CORETYPE=PRESCOTT` to match the original failures. The local
+Documenter build and reader checks passed. See
+[the convergence report](after-task/2026-12-16-julia-110-convergence.md).
+
+## 2026-12-14 structured rank selection draft
+
+Julia 1.13.4 loaded the package from the draft worktree based on `a88b78d8f`
+with one Julia and BLAS thread. The four structured tests in `test/auto/`
+passed 260 assertions. `test_select_lv_759.jl` passed seven assertions.
+`python3 tools/check_reader_surface.py --landing-contract` passed with 24 source
+pages. See [structured rank selection draft](after-task/2026-12-14-structured-rank-preview.md).
+The review follow-up shared site and fold label validation. The affected
+structured suite passed 62 assertions, including the `NaN` fold-label regression.
+
+## 2026-12-14 NB2 blocked rank selection
+
+Julia `3ed37a63b` on Julia 1.13.4 passed 346 focused assertions with
+one Julia and one BLAS thread. The replicated NB2 fixture scored all
+16 folds and refit ranks (0,2) on 400 cells. The selected refit gradient
+was `9.846e-7`. R agreed on the selected ranks, and the largest held
+log-score difference was 0.000413. The landing contract passed at the
+local integration `5a692fa4f`. Both package tutorials replayed their
+Gaussian and grouped-binomial examples and the automatic shortcut. See the
+[NB2 checkpoint](after-task/2026-12-14-structured-nb2-prediction.md).
+
+## 2026-12-14 Grouped-binomial blocked rank checks
+
+`c9a6f9ccf` passed 153 focused assertions on Julia 1.13.4. All 16
+held folds qualified on the original and split fixtures. At native R
+training estimates, the held scores agreed within `4.4e-12`. The
+shortcut and legacy rank checks passed 30 assertions at `ae4c01222`.
+See the [checkpoint](after-task/2026-12-14-structured-binomial-prediction.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson rank checks
+
+`310fcb674` passed 330 focused assertions on Julia 1.13.4. The new
+conditioned mode matched all six saved native R likelihoods within
+`5.35e-12`. All six independently fitted candidates qualified at the
+same `1e-6` gradient cutoff. Cell BIC chose (0,2), and AIC and group BIC
+chose (1,1), matching R. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-ranks.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson prediction
+
+`588452db3` passed 181 focused assertions on Julia 1.13.4. The mixed
+selector scored four candidate pairs across four folds. The (1,1) refit
+used 400 cells and the fitting shortcut reproduced the comparison.
+R and Julia held scores agree within `1.17e-11` at the saved native
+R parameters. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-prediction.md).
+
+## 2026-12-14 Bernoulli held-group prediction
+
+`9795967d7` passed 250 focused assertions on Julia 1.13.4. Four rank
+pairs scored all four folds and selected (1,2) on 400 single trials.
+The shortcut with the trial matrix omitted reproduced the explicit
+grid and refit with a matrix of ones. A one-class training trait
+withheld the affected fold and the comparison winner. See the
+[checkpoint](after-task/2026-12-14-structured-bernoulli-prediction.md).
+
+## 2026-12-14 Gamma held-group prediction
+
+`ee64d5cdf` passed 348 focused assertions. Four candidate rank pairs
+scored across four whole-group folds and refit (1,1) on 400 responses.
+The shortcut reproduced the full comparison. One held block reached a
+rounding-scale covariance boundary and the fixed-point score agreed
+with the independent calculation. Six Gamma information-criterion
+candidates qualified. The new optimizer reached a higher likelihood at
+(1,1) and changed the close cell-BIC minimum. See the
+[checkpoint](after-task/2026-12-14-structured-gamma-prediction.md).
+
+## 2026-12-14 Zero-truncated Poisson held-group prediction
+
+`8d60d9965` passed 489 focused assertions. Four rank pairs scored across
+four whole-group folds and refit (0,2) on 400 responses. The shortcut
+reproduced the comparison and the selected model. A training trait
+with only ones withheld its fold score. The ordinary Poisson
+comparison and shortcut replay also passed. See the
+[checkpoint](after-task/2026-12-14-structured-truncated-poisson-prediction.md).
+
+## 2026-12-14 Right-censored Poisson held-group prediction
+
+`8e5a5b741` passed 375 focused assertions on Julia 1.13.4. All four
+rank pairs scored across all four whole-group folds. The selected
+ranks were (1,1), refit on 400 responses with 25 free parameters.
+The shortcut reproduced the comparison and refit. Changing held exact
+counts or censor limits left the training inputs and fits unchanged.
+See the
+[checkpoint](after-task/2026-12-14-structured-censored-poisson-prediction.md).
+
+## 2026-12-14 NB1 held-group prediction
+
+`21de12e4b` passed 296 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (1,2) refit on 400 counts with 34 free parameters. The shortcut
+reproduced the comparison and refit. Changing a held count left the
+training parameters and the estimated dispersions unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-nb1-prediction.md).
+
+## 2026-12-14 Beta logit held-group prediction
+
+`f89f57a6d` passed 354 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (0,2) refit on 400 proportions with 29 free parameters.
+The shortcut reproduced the explicit selection. Roundoff-scale
+covariance factorization qualified a difficult training fold with
+the same outer gradient cutoff and signed conditional curvature.
+See the [checkpoint](after-task/2026-12-14-structured-beta-prediction.md).
+
+## 2026-12-14 Grouped beta-binomial held-group prediction
+
+`65eb46ee2` passed 346 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (0,2) refit on 400 success and trial pairs with 29 free parameters.
+The shortcut reproduced the explicit selection and refit. Changes to
+held successes and trial counts each left training inputs and estimates
+unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-betabinomial-prediction.md).
+
+## 2026-12-14 Zero-truncated NB2 information criteria
+
+Julia `ea7b03b7e` qualified all six pairs with the direct source
+factor and existing optimizer retries. AIC and both BIC conventions
+selected (0,1). The largest accepted outer gradient was `9.63345e-7`.
+The focused structured fit and selector checks passed 214 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-information-criteria.md).
+
+## 2026-12-14 Zero-truncated NB2 held-group prediction
+
+At Julia `aac9a139d` all 16 ranks and folds scored. The selected
+ranks (0,2) refit on 400 positive counts with 29 free parameters.
+The automatic-rank shortcut reproduced the comparison and refit.
+The held-count change preserved the training fit and sizes. The
+focused tests passed 156 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-prediction.md).
+
+## 2026-12-15 Masked Poisson structured ranks
+
+The masked Poisson selector passes 60 focused checks at 7920528ee.
+The paired fixture qualifies four information-criterion candidates,
+16 blocked scores and the exact fitting shortcut. The literal
+tutorial at 5d9a8db05 refits the (1,1) winner on 195 observed cells.
+[After-task record](after-task/2026-12-15-masked-poisson-rank.md).
+
+## 2026-12-15 Masked grouped-binomial ranks
+
+Production 9031046cd passes 126 focused checks and the complete
+grouped 16-fold shortcut. The paired observed-cell fixture
+compares four rank pairs and 16 blocked scores. All criteria
+choose (1,1) and blocked CV refits 195 measured response cells.
+[After-task record](after-task/2026-12-15-masked-binomial-rank.md).
+
+## 2026-12-15 Masked NB1 eligibility regression check
+
+The prior complete-data checkpoint expected the selector to refuse a
+missing count. Masked NB1 now reports observed cells when a fit fails.
+The updated check verifies both fold counts, both failed scores and
+the empty choice when the iteration limit is zero.
+[After-task record](after-task/2026-12-15-masked-nb1-eligibility.md).
+
+## 2026-12-15 Masked Lognormal structured ranks
+
+Julia 1.13.4 with one Julia and BLAS thread passed 245 focused assertions
+covering Lognormal, masked Gaussian, structured selection, and the fitting
+shortcut. The literal two-rank tutorial completed its IC and blocked CV
+comparisons on 92 measured response cells. At all 16 fitted R BFGS parameter
+points, the Julia scorer matched the training and held likelihoods within
+`4.82e-11` and `5.55e-13` in absolute difference. The replicated fixture
+qualified 16 folds across four single-pair calls on Totoro. Recombining their
+losses selected (1,1), whose single-pair fit refit on 392 measured cells. The
+largest independently fitted held-score difference against R BFGS was 0.14868.
+All four IC fits qualified. AIC and site BIC selected (1,1), and cell BIC
+selected (0,2), matching the R BFGS choices. The reader surface passed across
+24 source files.
+[After-task record](after-task/2026-12-15-structured-masked-lognormal.md).
+
+## 2026-12-15 Masked Beta structured ranks
+
+The masked selector estimates one precision per response. Its blocked
+score uses measured training and held cells and signed observed
+curvature. All 144 focused assertions passed on Julia 1.13.4, including
+the complete Beta regressions, mask and missing equivalence, and the
+negative curvature and failed-fold controls. All four candidate pairs
+qualified on the 392-cell fixture. AIC, cell BIC and site BIC selected
+(0,2), with 29 free parameters.
+
+## 2026-12-15 Masked beta-binomial structured ranks
+
+The selector pairs measured successes with their trial totals and
+maps each cell to its response precision. A blocked fold retains
+the observed cells, groups, successes and trials alongside its
+signed log score. All 294 focused assertions passed. The matching
+two-source fixture qualified all four candidate pairs on 392
+measured cells. AIC and blocked CV selected (0,2). Both BIC
+conventions selected (0,1). All 16 required blocked scores were
+finite, and the full-data blocked refit used 29 free parameters.
+
+## 2026-12-15 Masked zero-truncated rank checks
+
+The measured count paths retain observed ones and apply the
+training support checks after omitting missing cells. The NB2
+likelihood maps each measured cell to its response size and
+keeps the signed conditional curvature check. All 322 focused
+assertions passed. The measured zero-truncated Poisson grid
+qualifies all four information-criterion pairs on 392 cells
+and scores all 16 whole-group folds. Group BIC and blocked
+CV choose (0,2). The local NB2 fixture checks are in progress.
+
+## 2026-12-15 Measured ZIP structured ranks
+
+The selector uses measured zero and positive counts for the ZIP
+likelihood, cell and site BIC, and held-group scoring. Julia 1.13.4
+passed 388 focused ZIP assertions, covering the two covariance
+factor layouts, the signed precision gates, mask and missing
+equivalence, measured fold counts, and the fitting shortcut.
+Complete ZINB2 and grouped zero-inflated binomial checks passed
+802 assertions. The reader source check covered 24 files. The
+fitted R and Julia comparison remains open.
+[After-task record](after-task/2026-12-15-masked-zip-rank.md).
+
+2026-12-15: Measured ZINB2 rank selection uses response-specific size
+parameters for masked information criteria and held-group scoring.
+Julia 1.13.4 with one Julia and BLAS thread passed 479 assertions in the
+ZINB2 file, including 60 on the new ragged-gradient and measured fitting
+paths. A separate measured-source confounding control passed 2 assertions.
+ZIP and zero-inflated binomial passed 387 and 383 assertions. The reader
+source check passed for 24 files. The paired R and Julia
+comparison is tracked separately.
+[After-task record](after-task/2026-12-15-masked-zinb2-rank.md).
+
+2026-12-15: Measured grouped ZIB rank selection carries the paired
+success and denominator through information criteria, whole-group
+scoring and the fitted shortcut. Julia 1.13.4 with one Julia and BLAS
+thread passed 431 ZIB assertions, including 48 on the measured route,
+along with 387 ZIP and 481 ZINB2 assertions. The extracted tutorial
+ran four site-BIC fits on 424 measured cells. The reader source check
+passed for 24 files. Paired production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-zib-rank.md).
+
+2026-12-15: Measured shared-predictor Delta lognormal and Delta Gamma
+rank selection extends the observed-cell likelihood, gradients,
+information criteria, whole-group CV and fitted shortcut. Julia
+1.13.4 with one Julia and BLAS thread passed 210 focused assertions.
+The extracted lognormal tutorial compared four site-BIC candidates
+on 424 measured cells using the archived interleaved folds. The
+reader source check passed for 24 files. Paired production fits are
+tracked separately.
+[After-task record](after-task/2026-12-15-masked-delta-rank.md).
+
+2026-12-15: Measured Tweedie rank selection uses the measured pairs
+of mean, dispersion and power derivatives for both fixed common
+and estimated per-response powers. Julia 1.13.4 with one Julia and
+BLAS thread passed 206 Tweedie assertions and 210 adjacent Delta
+assertions. The reader source check passed for 24 files. Paired
+production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-tweedie-rank.md).
+
+2026-12-15: Measured probit and complementary log-log structured
+binomial rank selection accepts masks and missing success or trial
+counts for information criteria, whole-group scoring and the fitted
+shortcut. Julia 1.13.4 with one Julia and BLAS thread passed 482
+two-link, 66 masked logit and 28 Bernoulli assertions. The extracted
+grouped cloglog tutorial ran all four BIC fits and 16 held folds on
+the paired mask. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-binomial-links-rank.md).
+
+2026-12-15: G22b measured ordinal structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 255 focused assertions. The exact logit tutorial ran four BIC fits on 568 measured cells and 16 held folds on 426 training and 142 held cells per fold. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-ordinal-rank.md).
+
+2026-12-15: G23b measured Student-t structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 333 Student-t and 245 neighboring assertions. Fixed and estimated degrees of freedom each completed four BIC fits and 16 whole-group held scores on the shared fixture. Both selectors and fitted shortcuts agreed within each mode. The archived complete-data comparison was identical in both modes.
+[After-task record](after-task/2026-12-15-masked-student-rank.md).
+
+2026-12-15: Rank tutorial CSV downloads. The docs-only follow-up to G23b copies all 19 `structured-rank-*.csv` assets into each rendered site. The final tutorial page passed the 38-page reader check, all four CSV links resolved, and all 19 rendered files matched the package source bytes. The postbuild block passed eight local and synthetic deployment checks.
+
+2026-12-15: structured Exponential rank selection at Gamma shape one. Julia 1.13.4 used one Julia and one BLAS thread. Focused suite 756 passed, including 50 Exponential rank checks and the Exponential, Gamma, binomial link and Poisson neighbors. Both native grids qualified four information-criterion candidates and 16 CV folds. Public shortcut outputs and refit coordinates matched. All fitted training points reproduced their signed held scores, with largest gradient finite-difference discrepancy `2.91e-8`. Julia replayed all 32 R-fitted scores within `2.01e-10` log units. The literal tutorial and Documenter local build passed, the reader checker passed for 38 rendered pages, and both downloaded CSVs matched their source bytes. See `docs/dev-log/after-task/2026-12-15-structured-exponential-rank.md`.
+
+2026-12-15: Structured ranks for Gaussian, Poisson and Exponential traits. The measured Julia fixture qualified four information-criterion candidates and 16 folds. Both public fit shortcuts matched the selector tables and returned estimates. At 16 newly fitted training points, the separate Python replay agreed within `2.85e-13` log units. A held-only positive measurement changed its score with identical training estimates. See [the after-task report](after-task/2026-12-15-structured-mixed-exponential-rank.md).
+
+2026-12-15: Bernoulli logit in structured mixed ranks. Julia 1.13.4 with one Julia thread and one BLAS thread passed 419 focused assertions. All four measured information-criterion candidates and 16 blocked folds qualified. The public BIC and blocked-CV shortcuts matched the selector results. All 16 finite-difference and independent score replays passed. Flipping one held binary outcome changed its score with exactly equal training estimates and likelihood. The literal tutorial reproduced both winners with the packaged data. See [the after-task report](after-task/2026-12-15-structured-mixed-bernoulli-rank.md).
+
+2026-12-15: Gaussian-containing structured mixed family subsets. Julia 1.13.4 with one Julia and one BLAS thread passed 521 focused assertions. All four newly admitted layouts passed their rank-zero pilots. The measured grids qualified 16 information-criterion candidates and 64 CV folds. All matching public shortcuts, 64 endpoint derivative checks and independent fitted likelihood replays passed. The reader-source check passed. See [the after-task report](after-task/2026-12-15-structured-mixed-subsets-rank.md).
+
+2026-12-15: Structured rank mixtures of Poisson, Exponential and one-trial Bernoulli traits. Julia 1.13.4 with one Julia and one BLAS thread passed 713 focused assertions. All four measured layouts qualified their rank-zero pilots, 16 information-criterion candidates and 64 held folds with zero Gaussian residual parameters. Both fitted shortcuts matched their explicit comparisons, and all 64 derivative checks and 80 independent fitted likelihood replays passed. See [the after-task report](after-task/2026-12-15-structured-mixed-nongaussian-rank.md).
+
+2026-12-15: Measured hurdle Poisson ranks with intercept-only occurrence and ranked positive-count covariance. Julia 1.13.4 with one Julia and one BLAS thread passed 424 focused assertions. All four information-criterion candidates and 16 held folds qualified on the 392-outcome fixture, including 219 positive counts. Both fitted shortcuts matched the explicit selection. Independent likelihoods at the fitted parameters and both held-only perturbations agreed within `9.10e-13` log units. See [the after-task report](after-task/2026-12-15-structured-hurdle-poisson-rank.md).
+
+2026-12-15: Measured hurdle NB2 compares named ranks through the signed-curvature zero-truncated count route and estimates one size per trait. Julia 1.13.4 with one Julia and one BLAS thread passed 340 focused assertions. The sparse mask reproduced its size diagnostic and withheld both automatic selections. The matched-zero grid qualified four IC candidates and 16 held folds, and both automatic shortcuts matched the explicit selections. Independent replay at the fitted parameters matched all checked components within `6.54e-11` log units. See [the after-task report](after-task/2026-12-15-structured-hurdle-nb2-rank.md).
+
+2026-12-15: Measured hurdle Beta compares named covariance ranks for interior proportions and estimates one precision per trait. Julia 1.13.4 with one Julia and one BLAS thread passed 191 focused assertions. All four IC rows and 16 held folds qualified, and both automatic shortcuts matched the explicit fits. Independent replay agreed within `2.45e-11` log units at the fitted coordinates. See [the after-task report](after-task/2026-12-15-structured-hurdle-beta-rank.md).
+
+2026-12-15: G36 structured Poisson–Gamma rank selection. Julia 1.10.12 ran on one Julia thread and one BLAS thread from base `a0cfc324c0924a357053081462556696b739305b`. Nine focused files passed 706 assertions, including 75 for the new mixture. The shared 392-cell grid qualified four IC candidates and 16 whole-group folds. Both public shortcuts reproduced the explicit refits. The normalized Julia likelihood at the R pilot coordinates agreed within `3.55e-11` log units. A separate training replay reproduced all 16 Julia held scores exactly. See `2026-12-15-mixed-poisson-gamma-rank.md` for scope and receipts.
+
+2026-12-15: G37 structured Poisson–NB2 rank selection on base `4e9482b5d84be9a29520a84628c68bc584842e0f`. Julia 1.10.12 ran with one Julia and one BLAS thread. Twelve focused files passed 860 assertions, including 83 for the new mixture. The corrected measured run qualified four candidates for both BIC conventions and all 16 folds. Both BIC shortcuts and the CV shortcut reproduced the explicit refits. Independent re-evaluation of four full and 16 training endpoints agreed within `6.82e-13` log units for training and `1.02e-12` for held scores. The first grid's two fold failures and the bounded Newton correction are in `2026-12-15-mixed-poisson-nb2-rank.md`.
+
+2026-12-15: G41a fixed-coordinate Gaussian–Gamma likelihood on base `d379c3d8fc0405754c9bc8df80c60589d8c22344`. Nine structured mixture test files passed 702/702 assertions in 55.70 s on Julia 1.13.4 with one Julia thread and one BLAS thread. Four rank pairs and two cell sets replayed in 17.02 s on Julia 1.13.4 and 32.07 s on Julia 1.12.6. The maximum centered-difference discrepancy over the Gaussian log SD and three Gamma log shapes was 1.56e-8. Julia 1.13.4 agreed with the independent training, joint, and held likelihoods within 3.98e-13 log units. The after-task report structure passed. The repository-wide closeout checker found a pre-existing malformed Totoro gate. See [the after-task report](after-task/2026-12-15-mixed-gaussian-gamma-fixed-point.md).
+
+2026-12-17: The masked beta-binomial rank test uses a fixed count matrix. The previous seeded generator produced different fixtures on Julia 1.10.14 and 1.13.5. A cross-replay on Linux found the same boundary refusal for the 1.10 draw on both runtimes and two eligible folds for the fixed draw. Both versions passed all 50 masked-fixture assertions. See [the after-task report](after-task/2026-12-17-masked-betabinomial-julia-110.md).
+
+2026-12-17. Public structured ranks for Gaussian, Poisson, and Gamma traits on base `bf56c814`. Julia 1.13.4 used one Julia thread and one BLAS thread. The new public test passed 77 assertions, and six neighboring files passed 366 more. The explicit and shortcut comparisons agreed for all four cell BIC candidates, all 16 held scores, and the respective full-data fits. Both BIC conventions and blocked CV selected ranks (1,1) on 392 measured responses. Removing the last Gamma trait from a training split withheld the CV winner. Held-score checks preserved positive continuous densities and refused positive scores for count-only holdouts. See [the after-task report](after-task/2026-12-17-structured-rank-mixed-gaussian-poisson-gamma.md).
