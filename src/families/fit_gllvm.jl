@@ -353,7 +353,7 @@ end
 function _check_K_argument(K, caller::AbstractString; family = nothing)
     K === nothing && return nothing
     family isa Multinomial && return nothing
-    K isa Integer || throw(ArgumentError(
+    K isa Integer && !(K isa Bool) || throw(ArgumentError(
         "$caller: K must be a non-negative integer (got K = $K of type $(typeof(K)))"))
     (K >= 0 || family isa Normal) || throw(ArgumentError(
         "$caller: K must be a non-negative integer (got K = $K)"))
@@ -689,6 +689,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
             phylo_rank = phylo_rank, phylo_mode = phylo_mode, species_id = species_id,
             Kmax = Kmax, weights = weights, kwargs = kwargs)
     end
+    if family isa GenGamma
+        throw(ArgumentError(
+            "fit_gllvm: family gengamma() is experimental; this slice fits independent " *
+            "traits only (no latent variable). Call fit_gengamma_independent(Y; link = family.link)."))
+    end
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "fit_gllvm")
@@ -908,6 +913,15 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     end
 
     # --- default: family dispatch (unchanged behaviour). ---------------------
+    if family isa Binomial
+        p, n = size(Y)
+        Nkw = get(kwargs, :N, nothing)
+        if Nkw !== nothing && !(Nkw isa AbstractMatrix)
+            throw(ArgumentError(
+                "fit_gllvm: family Binomial needs `N` as a $(p)×$(n) matrix, got " *
+                "$(typeof(Nkw))"))
+        end
+    end
     K === nothing ? _fit_gllvm(family, Y; kwargs...) :
                     _fit_gllvm(family, Y; K = K, kwargs...)
 end
