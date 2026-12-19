@@ -38,9 +38,12 @@ function chibar2_pvalue(LRT::Real, q::Integer)
     q ≥ 1 || throw(ArgumentError("q (number of boundary variances) must be ≥ 1; got $q"))
     isnan(LRT) && throw(ArgumentError("LRT must be a single, non-missing numeric value; got NaN"))
     LRT > 0 || return 1.0
+    # Work in `Int`: for an unsigned `q` the negation in `2.0^(-q)` wraps (`-UInt8(1)`
+    # is 255, a weight of 2^255 rather than 1/2), and a narrow `q` overflows `binomial`.
+    qi = Int(q)
     p = 0.0
-    @inbounds for j in 1:q
-        p += binomial(q, j) * 2.0^(-q) * ccdf(Chisq(j), float(LRT))
+    @inbounds for j in 1:qi
+        p += binomial(qi, j) * 2.0^(-qi) * ccdf(Chisq(j), float(LRT))
     end
     return p
 end

@@ -3,7 +3,23 @@
 Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
 **IN** (shipped), **PARTIAL** (limited), **PLANNED** (next), with issue/PR refs.
 
-## GLLVModels.jl (development version)
+<!-- slop-ok: release changelog entries retain the package required IN, CHANGED, and PARTIAL status labels, plus evidence based contrasts. -->
+
+## GLLVModels.jl v0.3.0
+
+The first GitHub release includes the entries collected in the root
+[`CHANGELOG.md`](https://github.com/itchyshin/GLLVModels.jl/blob/main/CHANGELOG.md),
+including the generalized prior table. The supported routes are distinct:
+Binomial covariate models accept Normal or Student-t coefficient priors and an
+optional ridge penalty for the full loading matrix; Gaussian intercept-only
+models accept a Gamma prior for the residual standard deviation; and the
+explicit Gaussian source model accepts Normal or Student-t mean-coefficient
+priors plus Gamma priors for eligible source-specific unique standard
+deviations (`Psi`). These rules do not imply support for every combination.
+Unsupported target and model combinations are refused explicitly. This release
+does not claim complete numerical parity with the R bridge; see the current
+parity ledger and its open items. The [prior-table reference](priors.md#prior-table)
+documents the source-specific `Psi` route and its limits.
 
 ### Changed
 - **IN (refs #1144), behaviour change:** `confint`, `profile_ci` and `bootstrap_ci` on a Gaussian fit made
@@ -61,9 +77,9 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   unobserved cells.
 - **CHANGED (default, breaking):** `DeltaLogNormal()` / `DeltaGamma()`
   (`fit_delta_lognormal_gllvm` / `fit_delta_gamma_gllvm`, and `fit_gllvm`)
-  default to `disp_group = :species` — one dispersion per trait, matching R
-  gllvmTMB's per-trait `log_sigma_lognormal_delta` / `log_phi_gamma_delta` —
-  instead of one scalar shared across all traits. Existing delta fits that
+  default to `disp_group = :species`, one dispersion per trait, matching R
+  gllvmTMB's per-trait `log_sigma_lognormal_delta` / `log_phi_gamma_delta`;
+  these replace one scalar shared across all traits. Existing delta fits that
   omitted `disp_group` will see `fit.σ` / `fit.α` change from a scalar to a
   length-`p` vector; pass `disp_group = :shared` to keep the previous
   behaviour.
@@ -123,7 +139,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   a ridge, at a possible O(p²) memory cost reported by a warning.
 - **CHANGED:** Gamma's Laplace **log-determinant now uses the observed
   conditional curvature** `α·y/μ`, matching TMB and therefore `gllvmTMB`.
-  It previously used the Fisher (expected) weight — the constant `α`, which is
+  It previously used the Fisher (expected) weight, the constant `α`, which is
   exactly the *expectation* of the correct one. **This moves reported `loglik`
   values for Gamma fits**, and anything derived from the Hessian such as Wald
   standard errors; point estimates move very little, because the conditional
@@ -168,8 +184,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
 - **FIX:** every non-Gaussian **Wald** standard error was wrong. The
   observed-information finite-difference Hessian (`_fd_hessian`, backing
   `confint(fit, Y; method=:wald)` and `_family_wald` for Poisson / Binomial / NB /
-  Beta / Gamma / Tweedie / two-part / SPDE-latent / structural CIs) wrote `2f0` —
-  which Julia lexes as the Float32 literal `2.0f0`, not `2 * f0` — so the diagonal
+  Beta / Gamma / Tweedie / two-part / SPDE-latent / structural CIs) wrote `2f0`. Julia lexes it as the Float32 literal `2.0f0`, not `2 * f0`, so the diagonal
   second difference dropped the centre value and exploded with the objective's
   large constant, collapsing `inv(H)` to standard errors ~1e-6. Off-diagonals and
   the profile/bootstrap routes were unaffected. Added `test/test_fd_hessian.jl`
@@ -182,7 +197,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   `confint_lv_effects(...; method=:profile)` now expose bounded refit/profile
   controls. `confint_lv_effects` also accepts `profile_indices` to profile
   selected entries of `vec(B_lv)` without running the whole trait-effect matrix.
-- **IN:** phylogenetic GLM (`fit_phylo_glm` / `PhyloGLMFit`) — a per-species
+- **IN:** phylogenetic GLM (`fit_phylo_glm` / `PhyloGLMFit`), a per-species
   phylogenetic random intercept for the non-Gaussian families (Poisson / NB /
   Binomial) via an augmented-state joint Laplace over the sparse phylogenetic
   precision.
@@ -192,7 +207,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   `fit_nb1_gllvm`).
 
 ### Documentation
-- **IN:** pkgdown-style documentation site (DocumenterVitepress) — dropdown
+- **IN:** pkgdown-style documentation site (DocumenterVitepress), dropdown
   navbar, full-text search, light/dark mode; homepage mirrors `gllvmTMB`'s with
   a Julia flavour.
 
@@ -202,7 +217,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
 - **IN:** isolated RCall.jl parity scaffold (`test/parity/`, opt-in) for
   checking agreement against R `gllvmTMB`.
 
-## GLLVModels.jl v0.3.0
+### Broad capability build-out (2026-06-07)
 
 Broad gllvmTMB-targeted capability build-out (2026-06-07). The full entry is in the
 [root `CHANGELOG.md`](https://github.com/itchyshin/GLLVModels.jl/blob/main/CHANGELOG.md).
@@ -213,21 +228,21 @@ A large expansion from the v0.1.0 Gaussian-only pilot to a broad, gllvmTMB-class
 package; every numerical addition is gated by deterministic tests.
 
 ### Response families
-- **IN:** broad one-part GLM family set via a Laplace marginal — Poisson, negative binomial
+- **IN:** broad one-part GLM family set via a Laplace marginal, Poisson, negative binomial
   (NB2), Binomial / Bernoulli, Beta, Gamma, Exponential, Ordinal, and Tweedie
   (compound Poisson–Gamma, `fit_tweedie_gllvm`).
-- **IN:** two-part / mixture families — Delta-lognormal, Delta-Gamma,
+- **IN:** two-part / mixture families, Delta-lognormal, Delta-Gamma,
   Hurdle-Poisson, Hurdle-NB, beta-hurdle (`fit_beta_hurdle_gllvm`), ordered-beta
   (`fit_ordered_beta_gllvm`), ZIP, and ZINB.
-- **IN:** links — identity, log, logit, probit, cloglog.
+- **IN:** links, identity, log, logit, probit, cloglog.
 
 ### Estimators & inference
 - **IN:** a variational (VA / ELBO) estimator alongside Laplace
   (`fit_*_gllvm_va`), with analytic inner gradients and envelope-theorem outer
   gradients for the Gauss–Hermite families, and **VA-based standard errors**
   (`confint(...; objective=:va)`).
-- **IN:** confidence-interval routes — Wald, profile likelihood, and parametric
-  bootstrap — for the GLM and two-part families via `confint(fit, Y; method=…)`,
+- **IN:** confidence-interval routes, Wald, profile likelihood, and parametric
+  bootstrap, for the GLM and two-part families via `confint(fit, Y; method=…)`,
   plus a tidy `coef_table`; public bridge promotion remains status-tracked by
   family/structure. Faster profile CIs use false-position on `√D`.
 
@@ -252,16 +267,16 @@ package; every numerical addition is gated by deterministic tests.
 - **IN:** fixed-zero shared covariate coefficients for Gaussian (`β_fixed`) and
   non-Gaussian (`γ_fixed`) fixed-effect-X fits, plus bridge status fields for
   `gllvmTMB`'s `Xcoef_fixed` contract.
-- **IN:** environmental covariates — shared-`γ` (`fit_gllvm_cov`) and
+- **IN:** environmental covariates, shared-`γ` (`fit_gllvm_cov`) and
   species-specific `B` (`fit_gllvm_speciescov`); fourth-corner trait–environment
   interactions (`fit_fourthcorner_gllvm`); fixed community row effects
   (`fit_roweffect_gllvm`); quadratic response (`fit_quadratic_gllvm`).
-- **IN:** the ordination trio — unconstrained, concurrent (`num.lv.c`,
+- **IN:** the ordination trio, unconstrained, concurrent (`num.lv.c`,
   `fit_concurrent_gllvm`), and constrained / RRR (`num.RR`, `fit_rrr_gllvm`);
   `ordination` / `ordiplot` / `select_lv` post-fit helpers.
 
 ### Spatial & missing data
-- **IN:** SPDE / Matérn-GMRF spatial field (Lindgren–Rue–Lindström 2011) —
+- **IN:** SPDE / Matérn-GMRF spatial field (Lindgren–Rue–Lindström 2011), including
   `fit_spde_gaussian` and the SPDE field as a latent variable inside the
   non-Gaussian GLLVM (`fit_spde_latent_gllvm`), with kriging prediction
   (`predict_spatial`) and auto-meshing (`spde_mesh_grid` / `spde_mesh_delaunay`).
@@ -274,7 +289,7 @@ package; every numerical addition is gated by deterministic tests.
 
 ## GLLVModels.jl v0.1.0
 
-- **IN:** Gaussian + phylogenetic GLLVM engine — closed-form marginal
+- **IN:** Gaussian + phylogenetic GLLVM engine, closed-form marginal
   likelihood, PPCA / EM initialisation, multiple phylogenetic representations
   (sparse precision, Felsenstein contrasts, edge-incidence) agreeing to machine
   precision.
@@ -283,7 +298,7 @@ package; every numerical addition is gated by deterministic tests.
   cross-trait correlation, phylogenetic signal).
 - **IN:** ~340× median per-fit speedup over R `gllvmTMB` on the Gaussian
   benchmark grid, reproducing estimates and likelihoods to machine precision.
-  *(Correction appended 2026-08-25 — the entry is left as originally published
+  *(Correction appended 2026-08-25, the entry is left as originally published
   rather than rewritten. "Machine precision" overstates it: the measured
   worst case across that grid is `|Δ logLik| = 2.343e-07` and `Σ_y` relative
   Frobenius `4.424e-05`, i.e. agreement to at least six significant digits, not
