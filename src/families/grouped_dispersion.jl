@@ -168,7 +168,7 @@ function _grouped_laplace_mode_logpost(fams::AbstractVector, y::AbstractVector,
         z::AbstractVector; mask = nothing, offset = nothing)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
-    η = _clamp_eta.(β .+ off .+ Λ * z)
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     μ = _clamp_mu.(fams, linkinv.(Ref(link), η))
     q = -0.5 * dot(z, z)
     @inbounds for t in 1:p
@@ -183,7 +183,7 @@ function _grouped_laplace_mode_grad(fams::AbstractVector, y::AbstractVector,
         n::AbstractVector, Λ::AbstractMatrix, β::AbstractVector, link::Link,
         z::AbstractVector; mask = nothing, offset = nothing)
     off = offset === nothing ? false : offset
-    η  = _clamp_eta.(β .+ off .+ Λ * z)
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     s  = _glm_score.(fams, μ, n, me, y)
@@ -369,6 +369,16 @@ function nb_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatri
                                        mask = mi, offset = oi, hessian = hessian, kwargs...)
     end
     return acc
+end
+
+# The fitters' objective closures turn every error into the failure sentinel, so an unknown
+# `hessian` (a typo such as `:obsrved`) used to come back as the warm start with
+# `loglik = -Inf` and `converged = false` and no message: the kernel's own ArgumentError was
+# raised and swallowed on every evaluation. Checked once, before any fitting.
+function _check_grouped_hessian(hessian::Symbol, caller::AbstractString)
+    hessian in (:fisher, :observed) || throw(ArgumentError(
+        "$caller: hessian must be :fisher or :observed; got :$hessian"))
+    return nothing
 end
 
 # Shared per-group dispersion-boundary rule for the four grouped-dispersion
@@ -714,6 +724,7 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer, group::Abstr
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_nb_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_nb_gllvm_grouped")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -979,6 +990,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_nb_gllvm_grouped_cov")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -1219,7 +1231,7 @@ Total Laplace log-marginal of a Beta GLLVM with **per-species** precision `φvec
 (length p; `Var_t = μ_t(1−μ_t)/(1+φvec[t])`). `Y` is the p×n matrix of proportions
 in (0,1); `Λ` p×K; `β` length-p. With a constant `φvec = fill(φ, p)` this equals the
 shared-precision [`beta_marginal_loglik_laplace`](@ref) to machine precision when
-`hessian=:fisher` (the default). `hessian=:observed` uses the conditional
+`hessian=:fisher` is passed. The default `hessian=:observed` uses the conditional
 Beta/logit Hessian used by TMB's Laplace objective.
 """
 function beta_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
@@ -1467,6 +1479,7 @@ function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_beta_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_beta_gllvm_grouped")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -1607,6 +1620,7 @@ function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_beta_gllvm_grouped_cov")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -1955,6 +1969,7 @@ function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gamma_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_gamma_gllvm_grouped")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -2075,6 +2090,17 @@ function _nparams(fit::GammaGroupedCovFit)
 end
 
 """
+    predict(fit::GammaGroupedCovFit, Y; ...) -> p×n matrix
+
+Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
+as in the three-argument `predict(fit, Y, X)`.
+"""
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+    throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+end
+
+"""
     getLV(fit::GammaGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait Gamma shape.
@@ -2113,6 +2139,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_gamma_gllvm_grouped_cov")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -2495,6 +2522,7 @@ function fit_nb1_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_nb1_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_nb1_gllvm_grouped")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -2646,6 +2674,7 @@ function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
+    _check_grouped_hessian(hessian, "fit_nb1_gllvm_grouped_cov")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -3066,6 +3095,12 @@ end of `(1, 2)` reports `converged = false` rather than advertising that point
 as a maximum. With one group and `hessian=:observed` (the default) this
 matches [`fit_tweedie_gllvm`](@ref)'s own default; `hessian=:fisher` selects
 the previous expected-information objective on both.
+
+With `power_group = :species`, a fit that stops at the `iterations` cap while at
+least one fitted power is within `1e-3` of 1 or 2 emits a warning saying so and
+suggesting a larger `iterations` (for example `2000`). The `1e-3` only decides
+whether the message appears; `converged`, the fitted values and every default
+are unchanged.
 """
 function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -3079,8 +3114,7 @@ function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_tweedie_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
-    hessian in (:fisher, :observed) || throw(ArgumentError(
-        "fit_tweedie_gllvm_grouped: hessian must be :fisher or :observed; got :$hessian"))
+    _check_grouped_hessian(hessian, "fit_tweedie_gllvm_grouped")
     spec = _tweedie_power_spec(power, power_group, p)
     power0 = spec.fixed ? spec.values : _tweedie_power_init(power_init, p, spec.mode)
     rr = rr_theta_len(p, K)
@@ -3091,7 +3125,10 @@ function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:nonneg_real, Y, msk; caller = "fit_tweedie_gllvm_grouped")
-    Yc  = _sanitize_missing(Y, 1e-6)
+    # Unobserved cells get the placeholder too, as in the NB2, NB1, Beta and Gamma grouped
+    # fitters: a negative code at a `mask = false` cell passed the support check (masked
+    # cells are skipped) and then reached `log` in the warm start below as a DomainError.
+    Yc  = _sanitize_unobserved(Y, msk, 1e-6)
     Zemp = log.(Yc .+ _tweedie_log_offset(Yc, msk))
     offset === nothing || (Zemp .-= offset)
     _mask_warmstart!(Zemp, msk)
@@ -3156,6 +3193,17 @@ function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
     elseif reason === :power_at_boundary
         @warn "fit_tweedie_gllvm_grouped: the power ran to the boundary of (1, 2) \
                (p̂ = $(p̂), φ̂ = $(φ̂g)); the fit is flagged as not converged."
+    end
+    # #1117: a per-species-power fit that stops at the iteration cap used to say nothing.
+    # Message only; `1e-3` is a trigger for this text, not a fit tolerance, and nothing
+    # below depends on it. Same `@warn` style as the boundary warning above (no `maxlog`).
+    if spec.mode === :species && !spec.fixed && reason === :gradient_not_small &&
+       Optim.iteration_limit_reached(res)
+        nedge = count(q -> min(q - 1.0, 2.0 - q) < 1e-3, p̂)
+        nedge > 0 && @warn "fit_tweedie_gllvm_grouped: stopped at the iteration cap \
+               (iterations = $(iterations)) and $(nedge) of $(p) fitted powers are within 1e-3 of \
+               the edge of (1, 2), where the surface flattens slowly; the fit is flagged as not \
+               converged. Try raising `iterations` (for example `iterations = 2000`)."
     end
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_tweedie_gllvm_grouped")
     if spec.mode === :species && !spec.fixed

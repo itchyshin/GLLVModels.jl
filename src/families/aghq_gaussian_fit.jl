@@ -33,6 +33,10 @@ random blocks or predictor-informed latent scores retain exact Gaussian/Laplace
 with a warning and recorded reason. `aghq=1` follows exact Gaussian/Laplace.
 No loading ridge is added. Controls follow the unpenalized frozen-surrogate
 outer optimizer used by the Poisson and binomial candidates.
+A finite `loading_ridge` is applied only by the closed-form complete-data fit:
+together with an eligible `aghq` request, a mask (or `missing` responses) with at
+least one unobserved cell, or an `offset`, it raises an `ArgumentError`, because
+those routes maximise an unpenalised objective.
 
 Masks/missing responses and offsets are admitted for the ordinary Gaussian block.
 Omitting `mask` when `Y` contains `missing` derives that mask (`false` where `Y`
@@ -43,7 +47,8 @@ is used for baseline fitting; omitted entries are never included in the target
 likelihood. Structured masked/offset routes remain separate.
 On a masked or offset fit, `converged` is `true` only if the final gradient meets `g_tol`
 (`Optim.g_residual(fit.optim_result) <= g_tol`); an `x_tol` or `f_tol` stop alone does not
-count, and the optimiser continues on the gradient test (up to 5 restarts) before giving up.
+count. The optimiser continues on the gradient test for up to five restarts.
+With the default optimiser, one final BFGS pass can resolve a stalled gradient.
 A masked fit with `X = nothing` is still a zero-mean model; pass a one-hot trait design
 (`X[t, :, t] .= 1`) for per-trait intercepts. [`predict_missing`](@ref) needs the same
 `mask` passed again (`predict_missing(fit, Y; mask = mask)`).
@@ -167,6 +172,15 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         info=AGHQFitInfo(request,:laplace,1,k,1,reason,false,Inf,c,base_controls,nothing,AGHQAdaptation[],nothing,"",NaN)
         return _gaussian_with_integration(base,info)
     end
+    # A finite loading_ridge reaches only the closed-form warm start below: neither the masked/offset
+    # refit nor the AGHQ objective carries the penalty, so the request was dropped without a word.
+    if isfinite(get(kwargs,:loading_ridge,Inf)) &&
+            (reason===:eligible || offset!==nothing || (mask!==nothing && any(v->v===false,mask)))
+        throw(ArgumentError("fit_gaussian_gllvm: a finite loading_ridge is applied only by the closed-form " *
+            "complete-data fit; it is not supported together with " *
+            (reason===:eligible ? "aghq" : "a mask, missing responses or an offset") *
+            ". Omit loading_ridge, or fit complete data with no offset and aghq=false."))
+    end
     X=get(kwargs,:X,nothing);fullX=X===nothing ? zeros(p,n,0) : X
     # Validation uses k=1 so ineligible node requests can retain Laplace.
     checked=aghq_gaussian_problem(Y,K;k=1,X=fullX,mask=mask,offset=offset,mode_gradient_tol=c.mode_gradient_tol)
@@ -225,10 +239,24 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             better || break
             res=nxt
         end
+        # L-BFGS can stall when improvement is below the NLL's precision (#1051).
+        # Credit the BFGS polish proposed in PR #1382. Keep an explicitly
+        # selected optimiser and require the original gradient test.
+        if requested_optimizer === nothing && !_masked_gaussian_g_met(res, g_tol)
+            bfgs = Optim.BFGS()
+            nxt = Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            total_iters += Optim.iterations(nxt)
+            current_nll = Optim.minimum(res)
+            accepted = _masked_gaussian_g_met(nxt, g_tol) &&
+                Optim.minimum(nxt) <= current_nll + 8eps(current_nll)
+            _optimizer_stage!(stages, :mask_offset_bfgs_polish, bfgs, :forwarddiff,
+                polish_controls, nxt; accepted)
+            accepted && (res = nxt)
+        end
         t=Optim.minimizer(res)
         info=_optimizer_record(requested_optimizer,stages;
             controls=(warmstart=base.optimizer_info===nothing ? (;) : base.optimizer_info.controls,
-                      mask_offset_refit=refit_controls),derivative=:forwarddiff,actual=outer)
+                      mask_offset_refit=refit_controls),derivative=:forwarddiff)
         base=_gaussian_update(base,t,-nll(t),total_iters,
             _fit_verdict(res)[2] && _masked_gaussian_g_met(res,g_tol),res,time()-t0,fixed;
             optimizer_info=info)
