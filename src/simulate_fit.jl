@@ -48,7 +48,7 @@ function _sim_offset(fit, n::Integer, offset)
 end
 
 """
-    simulate(fit, n; rng=Random.default_rng()) -> p×n matrix
+    simulate(fit, n; rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
 Simulate a fresh response matrix (`p` species × `n` sites) from a fitted
 non-Gaussian GLLVM (`PoissonFit`, `NBFit`, `BetaFit`, `GammaFit`,
