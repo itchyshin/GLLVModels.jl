@@ -231,16 +231,26 @@ function _kmeans_centres(loc_xy::Matrix{Float64}, k::Int, seed::Integer)
     return centres
 end
 
-function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
+# Regular lattices grow as 1/cutoff². `cutoff_search` starts at `span * 1e-6`,
+# which on a unit square asks for ~10^12 nodes and OOMs. Cap the lattice.
+const _LATTICE_MESH_MAX_NODES = 1_000_000
+
+function _cutoff_lattice_dims(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
     cutoff > 0 || throw(ArgumentError("cutoff must be positive"))
+    isfinite(float(cutoff)) || throw(ArgumentError("cutoff must be finite"))
     xmin, xmax = extrema(@view loc_xy[:, 1])
     ymin, ymax = extrema(@view loc_xy[:, 2])
     xspan, yspan = xmax - xmin, ymax - ymin
     xpad = xspan > 0 ? pad * xspan : float(pad)
     ypad = yspan > 0 ? pad * yspan : float(pad)
     Lx, Ly = xspan + 2xpad, yspan + 2ypad
-    base_nx = max(2, Int(floor(Lx / cutoff)) + 1)
-    base_ny = max(2, Int(floor(Ly / cutoff)) + 1)
+    rx = Lx / float(cutoff)
+    ry = Ly / float(cutoff)
+    if !isfinite(rx) || !isfinite(ry) || rx >= typemax(Int) - 8 || ry >= typemax(Int) - 8
+        throw(ArgumentError("cutoff is too small; the implied lattice mesh would exceed $(_LATTICE_MESH_MAX_NODES) nodes"))
+    end
+    base_nx = max(2, Int(floor(rx)) + 1)
+    base_ny = max(2, Int(floor(ry)) + 1)
     best_nx, best_ny, best_score = 2, 2, Inf
     for dn in -4:4, dm in -4:4
         nx = max(2, base_nx + dn)
@@ -253,7 +263,15 @@ function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real 
             best_nx, best_ny = nx, ny
         end
     end
-    return spde_mesh_grid(loc_xy; nx = best_nx, ny = best_ny, pad)
+    n_nodes = Int128(best_nx) * Int128(best_ny)
+    n_nodes > _LATTICE_MESH_MAX_NODES &&
+        throw(ArgumentError("cutoff is too small; the implied lattice mesh would exceed $(_LATTICE_MESH_MAX_NODES) nodes"))
+    return best_nx, best_ny
+end
+
+function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
+    nx, ny = _cutoff_lattice_dims(loc_xy, cutoff; pad)
+    return spde_mesh_grid(loc_xy; nx = nx, ny = ny, pad)
 end
 
 function _wrap_mesh(loc_xy::Matrix{Float64}, xy_cols::Vector{String},
@@ -318,7 +336,16 @@ function make_mesh(
         ymin, ymax = extrema(@view loc_xy[:, 2])
         span = max(xmax - xmin, ymax - ymin)
         span > 0 || throw(ArgumentError("cutoff_search needs coordinates spanning two dimensions"))
-        for c in exp.(range(log(span * 1e-6), log(span * 2); length = 40))
+        # Coarse-to-fine so a feasible lattice is found before any oversized candidate.
+        for c in reverse(exp.(range(log(span * 1e-6), log(span * 2); length = 40)))
+            feasible = try
+                _cutoff_lattice_dims(loc_xy, c)
+                true
+            catch err
+                err isa ArgumentError || rethrow()
+                false
+            end
+            feasible || continue
             nodes, tris = _grid_mesh_for_cutoff(loc_xy, c)
             n = size(nodes, 1)
             dist = abs(n - target)
