@@ -165,7 +165,20 @@ struct CensoredPoissonFit
     converged::Bool
     iterations::Int
     theta_packed::Vector{Float64}
+    # Encoded censoring actually fitted (Y/N slots of `censored_bounds_to_YN`), plus the
+    # resolved mask and offset, so `confint(fit, Y)` can rebuild the fitted Laplace
+    # objective. `nothing` on a fit built by the 7-field constructor.
+    ci_Y::Union{Nothing,Matrix{Int}}
+    ci_N::Union{Nothing,Matrix{Int}}
+    ci_mask::Union{Nothing,BitMatrix}
+    ci_offset::Union{Nothing,Matrix{Float64}}
 end
+
+# Legacy 7-field constructor (fits built by hand carry no censoring data).
+CensoredPoissonFit(β::Vector{Float64}, Λ::Matrix{Float64}, link::Link, loglik::Float64,
+                   converged::Bool, iterations::Int, theta_packed::Vector{Float64}) =
+    CensoredPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed,
+                       nothing, nothing, nothing, nothing)
 
 function Base.show(io::IO, f::CensoredPoissonFit)
     p, K = size(f.Λ)
@@ -299,5 +312,9 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk,
                             caller = "fit_censored_poisson_gllvm")   # #869
-    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂))
+    off_store = offset === nothing ? nothing :
+        Matrix{Float64}(offset isa AbstractMatrix ? offset : fill(Float64(offset), p, n))
+    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂),
+                              Matrix{Int}(Yc), Matrix{Int}(Nc),
+                              msk === nothing ? nothing : BitMatrix(msk), off_store)
 end

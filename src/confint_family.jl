@@ -30,7 +30,7 @@ using Random: AbstractRNG, MersenneTwister, randn
 # Families handled by this layer (single latent block, optional scalar dispersion).
 const _FamilyFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit, ExponentialFit,
                          TweedieFit, BetaBinomialFit, RowRandomFit, LognormalFit, TruncatedPoissonFit,
-                         TruncatedNegBin2Fit, StudentTFit}
+                         TruncatedNegBin2Fit, StudentTFit, CensoredPoissonFit}
 
 # Two-part families ([βz; βc; pack_lambda(Λc); (log-dispersion)] layout).
 const _TwoPartFit = Union{DeltaLogNormalFit, DeltaGammaFit, HurdlePoissonFit,
@@ -769,6 +769,93 @@ function _family_ci(fit::TruncatedPoissonFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try fit_truncated_poisson_gllvm(Yb; K = K, link = link, mask = M, offset = offset) catch; return nothing end
+        return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
+    end
+    return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
+end
+
+# Right-censored Poisson: packing [β; pack(Λ)], as Poisson. The censoring is data, so the
+# objective is rebuilt from the encoded Y/N slots, mask and offset stored on the fit.
+# The fitted log-likelihood is reproduced first, which catches a mask that is not the one
+# fitted, and `Y` is checked against the encoded response stored on the fit. Bootstrap
+# draws are re-censored at the same limits: a cell that was right-censored at C in the
+# data is censored at C again when its draw is >= C. The censor indicator travels with
+# the draw as a negative entry (-C), which the refit decodes.
+function _family_ci(fit::CensoredPoissonFit, Y::AbstractMatrix;
+                    offset = nothing,
+                    mask = nothing,
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+    fit.ci_Y === nothing && throw(ArgumentError(
+        "confint: this CensoredPoissonFit does not carry its censoring data (it was built by " *
+        "hand, not by fit_censored_poisson_gllvm); refit with fit_censored_poisson_gllvm"))
+    offset === nothing || throw(ArgumentError(
+        "confint: CensoredPoissonFit uses the offset stored on the fit; drop the offset keyword"))
+    p, K = size(fit.Λ); n = size(fit.ci_Y, 2); rr = rr_theta_len(p, K); link = fit.link
+    size(Y) == (p, n) || throw(DimensionMismatch(
+        "confint: Y is $(size(Y)); the fit was made on a $(p)×$(n) response"))
+    Yc = fit.ci_Y; Nc = fit.ci_N
+    M = mask === nothing ? fit.ci_mask : _ci_mask(mask, Y)
+    off = fit.ci_offset
+    ll0 = try
+        marginal_loglik_laplace(CensoredPoisson(), Yc, Nc, fit.Λ, fit.β, link;
+                                mask = M, offset = off,
+                                maxiter = newton_maxiter, tol = newton_tol)
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    (isfinite(ll0) && abs(ll0 - fit.loglik) <= 1e-6 * (1 + abs(fit.loglik))) || throw(ArgumentError(
+        "confint: the censored-Poisson Laplace log-likelihood rebuilt from the fit's censoring " *
+        "is $(ll0), but the fit recorded $(fit.loglik); mask is not the one fitted"))
+    # `Y` holds the count, or the limit at a right-censored cell, which is exactly the
+    # encoded slot Yc. With explicit (lower, upper) bounds the fitter does not read `Y`,
+    # so only check `Y` when it carries counts.
+    if eltype(Y) <: Union{Integer, Real} && all(v -> v isa Real && isfinite(v) && v >= 0, Y)
+        same = all(((M === nothing || M[i]) && Y[i] == Yc[i]) || !(M === nothing || M[i])
+                   for i in eachindex(Yc))
+        same || throw(ArgumentError(
+            "confint: Y is not the response (counts, or limits at right-censored cells) " *
+            "this CensoredPoissonFit was fitted to"))
+    end
+    θ = vcat(fit.β, pack_lambda(fit.Λ))
+    nll = function (θv)
+        β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
+        v = try
+            -marginal_loglik_laplace(CensoredPoisson(), Yc, Nc, Λ, β, link;
+                                     mask = M, offset = off,
+                                     maxiter = newton_maxiter, tol = newton_tol)
+        catch e
+            e isa InterruptException && rethrow()
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    limits = Nc .> 0          # cells with a right-censoring limit; limit value is Nc
+    simulate = function (rng)
+        Yb = Matrix{Int}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            η = fit.β[t] + dot(view(fit.Λ, t, :), randn(rng, K)) + (off === nothing ? 0.0 : off[t, s])
+            y = rand(rng, Poisson(max(linkinv(link, _clamp_eta(η)), 1e-12)))
+            Yb[t, s] = (limits[t, s] && y >= Nc[t, s]) ? -Nc[t, s] : y
+        end
+        return Yb
+    end
+    refit = function (Yb)
+        Yb2 = Matrix{Int}(undef, p, n); Cb = falses(p, n)
+        @inbounds for i in eachindex(Yb)
+            if Yb[i] < 0
+                Yb2[i] = -Yb[i]; Cb[i] = true
+            else
+                Yb2[i] = Yb[i]
+            end
+        end
+        fb = try
+            fit_censored_poisson_gllvm(Yb2; K = K, link = link, censored = Cb, mask = M, offset = off,
+                                       newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+        catch e
+            e isa InterruptException && rethrow()
+            return nothing
+        end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
