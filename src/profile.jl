@@ -114,7 +114,8 @@ function gaussian_profile_nll(params::AbstractVector, y::AbstractMatrix;
                               X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                               Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                               profile_beta::Bool = true,
-                              suff = nothing)
+                              suff = nothing,
+                              loading_ridge::Real = Inf)
     p = spec.p
     q = spec.q
     K_B = spec.K_B
@@ -339,6 +340,11 @@ function gaussian_profile_nll(params::AbstractVector, y::AbstractMatrix;
             + n * logdet_A_tilde
         )
 
+        if isfinite(loading_ridge) && loading_ridge > 0
+            Λ_B = sqrt(σ²_eps_hat) .* L_B
+            nll += convert(Tq, 0.5) * sum(abs2, Λ_B) / loading_ridge^2
+        end
+
         return nll
     else
         # ----- Phy path (J3). β stays as a parameter; σ²_eps still profiled.
@@ -397,6 +403,11 @@ function gaussian_profile_nll(params::AbstractVector, y::AbstractMatrix;
             + np * log(σ²_eps_hat)
             + logdet_total
         )
+
+        if isfinite(loading_ridge) && loading_ridge > 0
+            Λ_B = sqrt(σ²_eps_hat) .* L_B
+            nll += convert(Tq, 0.5) * sum(abs2, Λ_B) / loading_ridge^2
+        end
 
         return nll
     end

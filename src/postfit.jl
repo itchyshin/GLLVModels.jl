@@ -323,7 +323,7 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
         end
         return _binomial_aghq_scores(fit,Y;N=N,rotate=rotate,mask=mask,offset=offset)
     end
-    eltype(Y)<:Integer || throw(ArgumentError("Laplace binomial getLV requires integer responses"))
+    _require_integer_responses(Y, "Laplace binomial getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -675,6 +675,15 @@ end
 # Model-selection criteria + display + StatsAPI extractors.
 # ---------------------------------------------------------------------------
 
+function _warn_ic_not_converged!(fit)
+    hasfield(typeof(fit), :converged) || return
+    fit.converged && return
+    @warn "loglikelihood, aic, and bic are computed from a fit with converged == false; " *
+        "the returned information criteria may not be at a reliable optimum." maxlog = 1 _id =
+        Symbol("ic_not_converged:", objectid(fit))
+    return
+end
+
 _loglik(fit::GllvmFit)         = fit.logLik
 _loglik(fit::GaussianREMLFit)  = fit.reml_loglik
 _loglik(fit::PhyloGaussianFit) = -fit.negll
@@ -770,7 +779,11 @@ StatsAPI.dof(fit::AnyGllvmFit) = _nparams(fit)
 
 Return the maximized marginal log-likelihood of `fit`.
 """
-StatsAPI.loglikelihood(fit::AnyGllvmFit) = _loglik(fit)
+function StatsAPI.loglikelihood(fit::AnyGllvmFit)
+    ll = _loglik(fit)
+    _warn_ic_not_converged!(fit)
+    return ll
+end
 
 """
     aic(fit) -> Float64
@@ -1089,6 +1102,7 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         end
         return _poisson_aghq_scores(fit,Y;rotate=rotate,mask=mask,offset=offset)
     end
+    Y, mask = _laplace_count_postfit(Y; mask = mask)
     eltype(Y)<:Integer || throw(ArgumentError("Laplace Poisson getLV currently requires integer responses"))
     p, n = size(Y)
     # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
@@ -1187,6 +1201,7 @@ function residuals(fit::PoissonFit, Y::AbstractMatrix;
                    rng::AbstractRNG = Random.default_rng(),mask=nothing,offset=nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    Y, mask = _laplace_count_postfit(Y; mask = mask)
     p, n = size(Y)
     μ = predict(fit,Y;type=:response,X_lv=X_lv,mask=mask,offset=offset)
     if _is_poisson_aghq(fit)
@@ -3193,6 +3208,17 @@ function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:R
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
+end
+
+"""
+    predict(fit::GllvmCovFit, Y; ...) -> p×n matrix
+
+Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
+as in the three-argument [`predict(fit, Y, X)`](@ref).
+"""
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+    throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
 end
 
 """

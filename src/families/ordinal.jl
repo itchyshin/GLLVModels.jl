@@ -606,6 +606,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_ordinal_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -906,6 +907,34 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     _warn_runaway_loadings(Λ̂, "Ordinal")
     return OrdinalPerTraitCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, τ̂, C, link,
                                  _fit_verdict(res)...)
+end
+
+# `Union{Missing,Integer}` matrices (e.g. from CSV reads) and `missing` in Y: derive a mask and
+# sanitize to `Matrix{Int}` before the integer-typed fitters, as on the Poisson Laplace route (#1191).
+function _ordinal_resolve_integer_y(Y::AbstractMatrix, mask, caller::AbstractString)
+    msk = if mask !== nothing
+        _resolve_obs_mask(mask, Y)
+    elseif any(ismissing, Y)
+        @info "$caller: derived the observation mask from missing entries in Y" maxlog=1
+        observed_mask(Y)
+    else
+        nothing
+    end
+    Yint = Matrix{Int}(_sanitize_unobserved(Y, msk, 1))
+    return Yint, msk
+end
+
+function fit_ordinal_gllvm(Y::AbstractMatrix{<:Union{Missing, Integer}}; mask = nothing, kwargs...)
+    Yint, msk = _ordinal_resolve_integer_y(Y, mask, "fit_ordinal_gllvm")
+    return fit_ordinal_gllvm(Yint; mask = msk, kwargs...)
+end
+function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Union{Missing, Integer}}; mask = nothing, kwargs...)
+    Yint, msk = _ordinal_resolve_integer_y(Y, mask, "fit_ordinal_gllvm_pertrait")
+    return fit_ordinal_gllvm_pertrait(Yint; mask = msk, kwargs...)
+end
+function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Union{Missing, Integer}}; mask = nothing, kwargs...)
+    Yint, msk = _ordinal_resolve_integer_y(Y, mask, "fit_ordinal_gllvm_pertrait_cov")
+    return fit_ordinal_gllvm_pertrait_cov(Yint; mask = msk, kwargs...)
 end
 
 # Integer-valued float codes: convert once, then run the integer method (#1191).
