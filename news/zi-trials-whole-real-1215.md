@@ -1,0 +1,1 @@
+- **`zi_binomial()`: `trials = 4.0` (a whole-valued real scalar) is accepted and behaves as `trials = 4`.** A whole-valued real matrix was already accepted; the scalar now matches it. A fractional, `NaN` or `Inf` scalar, and a fractional or non-finite matrix entry, are an `ArgumentError`; the matrix message names the offending cell.

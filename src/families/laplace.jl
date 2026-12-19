@@ -19,6 +19,11 @@
 # η clamp is family-agnostic; μ clamp dispatches on the family.
 const _ETA_CLAMP = 30.0
 _clamp_eta(η) = clamp(η, -_ETA_CLAMP, _ETA_CLAMP)
+# Link-aware clamp (#1154): under the identity link η is the mean itself, so a ±30 cap
+# silently truncates any response of order 30 or more. Overflow protection is only
+# needed for exp-type inverse links.
+_clamp_eta(::IdentityLink, η) = η
+_clamp_eta(::Link, η) = _clamp_eta(η)
 
 # log det of the K×K Laplace curvature `Λ'WΛ + I`. With K = 0 the matrix is 0×0 and its log
 # det is 0, but Julia 1.12's `logdet(::Symmetric)` throws on an empty matrix (1.10 returns
@@ -390,11 +395,12 @@ _glm_weight_matches_observed(family, link::Link) = false
 
 Which curvature the log-det uses when the caller does not choose.
 
-Currently `:fisher` — preserving shipped behaviour exactly. Flipping this to
-`:observed` is a separate, deliberate change that must land together with the
-coupled analytic-gradient paths in `src/laplace_grad.jl` (NB2 `:156`, Gamma
-`:221-222`, Beta `:302-303`); otherwise those gradients stop being the gradient
-of the objective and degrade SILENTLY rather than erroring.
+The generic fallback is `:fisher`, but NB2, NB1, Gamma, Beta/logit, Tweedie,
+Exponential, truncated NB2, Student-t and Binomial with probit or cloglog
+override it to `:observed` (TMB's choice). Changing a family's default must land
+together with the coupled analytic-gradient paths in `src/laplace_grad.jl`;
+otherwise those gradients stop being the gradient of the objective and degrade
+SILENTLY rather than erroring.
 """
 _default_hessian(family, link::Link) = :fisher
 
@@ -595,12 +601,55 @@ function _sanitize_missing(Y::AbstractMatrix, placeholder)
     return map(y -> ismissing(y) ? placeholder : y, Y)
 end
 
+# Integer response matrix and observation mask for Laplace count post-fit (`predict`, `getLV`,
+# `residuals`, `confint`) when `Y` still carries `missing` or has a concrete eltype after fit-time
+# sanitisation (#1409).
+function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::Integer = 0)
+    m = mask
+    if m === nothing && Missing <: eltype(Y) && any(ismissing, Y)
+        m = observed_mask(Y)
+    end
+    if m !== nothing
+        Yc = Integer.(_sanitize_unobserved(Y, m, placeholder))
+        all(m) && (m = nothing)
+        return Yc, m
+    end
+    if any(ismissing, Y)
+        Y = _sanitize_missing(Y, placeholder)
+    end
+    Missing <: eltype(Y) && return round.(Int, Y), nothing
+    return Y, nothing
+end
+
 # Resolve an observation mask: derive it from `missing` entries in `Y` (or `nothing` when `Y` is
 # fully observed) when no `mask` is given. An explicit `mask` is returned untouched, but it must not
 # mark a `missing` cell as observed (#763): that cell is a placeholder (0 / 1) by the time it reaches
 # the likelihood, so it would be fitted as data. Such a mask throws an `ArgumentError` naming the
 # first offending cell (row, column) and the count. A mask that marks extra cells unobserved is fine.
 function _resolve_obs_mask(mask, Y)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    _check_every_trait_observed(msk, Y)
+    return msk
+end
+
+# Every trait (row of the p x n response) needs at least one observed cell: its
+# intercept is not identified otherwise, and the fit used to keep the start value
+# and report convergence. One shared check and message for the Laplace and VA fitters
+# (the Gaussian routes refuse the same case with their own messages). Sites (columns)
+# with no observed cell are not checked. `mask === nothing` means fully observed.
+function _check_every_trait_observed(msk, Y)
+    msk === nothing && return nothing
+    (ndims(msk) == 2 && size(msk) == size(Y) && size(msk, 2) > 0) || return nothing
+    for t in axes(msk, 1)
+        any(view(msk, t, :)) && continue
+        throw(ArgumentError("trait $t (row $t of `Y`) has no observed cell: every cell is " *
+                            "`missing` or masked out, so its parameters are not identified. " *
+                            "Drop that trait from `Y` or supply observations for it."))
+    end
+    return nothing
+end
+
+function _resolve_obs_mask_cells(mask, Y)
     mask === nothing && return any(ismissing, Y) ? observed_mask(Y) : nothing
     # A mask of another size was accepted by the Laplace fitters (larger than Y: ignored
     # entries or a -Inf objective; smaller or transposed: a raw BoundsError).
