@@ -154,6 +154,13 @@ function poisson_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
                                             maxiter = maxiter, tol = tol)
 end
 
+function _check_poisson_laplace_link(link::Link, caller::AbstractString = "fit_poisson_gllvm")
+    link isa Union{LogLink, IdentityLink} || throw(ArgumentError(
+        "$caller: Poisson Laplace fitters support only LogLink and IdentityLink; " *
+        "got $(nameof(typeof(link)))."))
+    return nothing
+end
+
 """
     fit_poisson_gllvm(Y; K, link=LogLink(), mask=nothing, …) -> PoissonFit
 
@@ -201,6 +208,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         optimizer = nothing, _warn_zero_columns::Bool = true)
+    _check_poisson_laplace_link(link, "fit_poisson_gllvm")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "_fit_poisson_gllvm_laplace")
@@ -223,6 +231,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_poisson_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -486,6 +495,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                    _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                     mask = msk, caller = "fit_poisson_gllvm"),
                    verdict[3])
+        _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict...,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
@@ -496,6 +506,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         verdict = (verdict[1],
                    _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
                    verdict[3])
+        _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,
