@@ -1,3 +1,115 @@
+<!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
+exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
+`python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS,
+READER_SURFACE_PASS source_files=23.
+`python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS
+rendered_pages=37, findings=0. No `src/` change, so the screen test suite was not re-run.
+See after-task `2026-12-13-miss-screen-documenter.md`.
+
+2026-12-13: Documenter repair for ready PR #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`). CI job 147059947333 stopped before render with `makedocs` errors `[:missing_docs, :cross_references]`: `docs/src/api.md` could not resolve `[PhyloLatentKeyword](@ref)`, and six docstrings were outside every `@docs` block (`PhyloLatentKeyword`, `GrKeyword`, `gr(::Symbol)`, `spde(::Any, ::Any)`, `VP(::TwoLevelFit)`, `SpatialIndepKeyword`). Those names are now listed in the API `@docs` block. `warnonly` stays `false`. No `src/` change. LOCAL-CI Julia 1.13.5: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0. `python3 tools/check_reader_surface.py --landing-contract` → LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1` → READER_SURFACE_PASS rendered_pages=37. See after-task `2026-12-13-documenter-miss-vp-gr.md`.
+
+2026-12-13: #1649 Documenter `:missing_docs` on the miss_control branch. `makedocs` (`warnonly = false`) stopped before rendering because four docstrings were outside every `@docs` block: `MissControl`, `ImputeModel`, `_check_mi_front_end`, `_standardize_impute`. The two public types are now in `docs/src/api.md`. The two underscore helpers are ordinary comments, the same treatment as the 2026-09-03 internal-docstring case. Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false`. After `Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()` in `--project=docs`, `julia --project=docs docs/make.jl` exited 0. `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37, 0 findings. `docs/Project.toml` develop-path edit was reverted and is not part of the commit. Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-13-documenter-miss-control.md`.
+
+2026-12-13: refs #1649 Documenter `:missing_docs` for the four unexported known-V docstrings. Julia 1.13.4, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`. `GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0 (VitePress `build complete in 10.37s`). `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No `src/` change. JET, Aqua, and `Pkg.test` were not run. See after-task `2026-12-13-documenter-miss-meta-v.md`.
+
+2026-12-13: Documenter `:missing_docs` on ready PR #1674. `_parse_spatial_latent_term` and `_parse_spatial_mode_term` are unexported helpers; their `"""` docstrings are now `#` comments (a docstring on an internal trips `checkdocs`). Public `spatial_latent` and `spatial_dep` docstrings drop the parenthetical issue number so the rendered reader-surface check does not flag `issue #NNNN`. Julia 1.10.14, Documenter 1.20.0, DocumenterVitepress 0.3.10. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `CheckDocument` ran; the log has no `:missing_docs` and no `:cross_references`. `python3 tools/check_reader_surface.py --landing-contract`: READER_SURFACE_PASS, source_files=23. `--rendered docs/build/1`: READER_SURFACE_PASS, rendered_pages=37. Full `Pkg.test` not run. See after-task `2026-12-13-miss-spatial-missing-docs.md`.
+
+2026-12-13: refs #1649 Documenter `missing_docs` for miss_make_mesh. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1`. `GllvmTMBMesh`, `make_mesh`, `get_crs`, and `add_utm_columns` had docstrings but were absent from every `@docs` block; added them under Spatial & SPDE in `docs/src/api.md`. `warnonly` left `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37. No `src/` or test change.
+
+2026-12-07: Parity miss_VP_gr from-scratch joint SPDE fit on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `7654e9b17`). On R's saved nodes and triangles (gllvmTMB `1763c294b`, seed `20261206`), a test-local shared-κ, shared-σ, per-trait τ and μ objective built from `spde_fem` / `spde_projector` / `spde_precision` / `spde_gaussian_marginal_loglik` was fitted from a data-based start. Asserted, scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`: Julia projector against the saved `A` (max abs 1.2e-17); joint logLik (abs 1.43e-5 versus `-41.0467317678451`); κ (abs 5.48e-4 versus 11.2378); `sigma_eps` (abs 3.58e-6); `b_fix` (max abs 3.8e-7). Not asserted: τ₁ and τ₂ (inside the comparator but using 62% and 76% of the allowance, and they move with the τ₃ ridge); τ₃ (not identified; Julia 1977 to 2877 versus R 11.89). No `src/` change and no tolerance change. LOCAL-CI Julia 1.10.14: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 58 passed, 0 failed. Neighbour `test/test_spde_fit.jl` 7/7. See after-task `2026-12-07-parity-miss-vp-gr-spde-joint-fit.md`.
+
+2026-12-07: #1649 miss_miss_control, `fit_gaussian_mi_fiml` returns `kept_sites` (original indices of sites retained for `eblup_x`). Additive only: existing fields unchanged, and the likelihood is not edited. `response = "drop"` excludes the no-response site; `response = "include"` and a call with `missing` omitted cover every input site. Docstring now says `eblup_x` has one entry per retained site. News fragment notes that drop removes no-response sites and shortens `eblup_x`. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_miss_control.jl")'` 34 + 13 passed; `test_parity_miss_miss_control_response.jl` 36 passed (includes `length(kept_sites) == 39` and exclusion of the no-response site); `test_parity_miss_miss_control_discrete.jl` 12 + 13 passed; `test_parity_miss_miss_control_disp.jl` 65 passed; `test_news_fragments.jl` 13 passed. `test/test_missing_predictor_fiml.jl` in a temp env developing this package plus StableRNGs, ForwardDiff, and Distributions: 10 + 60 passed. 0 failed. Full `Pkg.test`, Aqua, and JET were not run.
+
+2026-12-07: #1649 miss_miss_control, per-trait NB2 / Gamma / Beta missing-response pins. No `src/` change. `fit_gllvm_mi` still has one scalar dispersion, so these cells use `fit_gllvm(Y; family, K = 1, disp_group = :species)` against gllvmTMB 0.9.1 git `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (`nbinom2()`, `Gamma(link = "log")`, `Beta(link = "logit")`, `miss_control(response = "include"|"drop")`). Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `/tmp/toolchains/julia --project=. -e 'include("test/auto/test_parity_miss_miss_control_disp.jl")'`: 65 passed, 0 failed. Neighbors in one later process: `test_parity_miss_miss_control.jl` 34 + 13, `test_parity_miss_miss_control_discrete.jl` 12 + 13, `test_parity_miss_miss_control_response.jl` 33; 0 failed. Gamma include and drop: 10/10 each (largest abs `9.028e-6` on include `phi.t3`). NB2 skips `phi.t1` and `phi.t2` (Poisson limit; Julia `2.298e12` and `6.699e10`, R include `1.778e8` and `3.208e11`). Beta skips `phi.t3` and the include logLik (R reports `127.284`; Julia Laplace `41.024924` matches the drop logLik, abs `9.668e-7`). Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-07-parity-miss-miss-control-disp.md`.
+
+2026-12-07: #1649 miss_miss_control, `response = "drop"` now drops sites with no observed response (and their `x`, `Z` rows) inside `fit_gaussian_mi_fiml`, as gllvmTMB does. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. -e 'include("test/auto/test_parity_miss_miss_control_response.jl")'` (test-side subsetting removed): 33 passed, 0 failed; Gaussian drop pin max abs `1.221e-6` (L.1), max rel `4.705e-6` (mu_x), logLik abs `9.294e-11`. `test_parity_miss_miss_control.jl` 34 + 13 passed. In a temp env with test extras: `test_parity_miss_miss_control_discrete.jl` 12 + 13, `test_missing_predictor_fiml.jl` 9 + 60, `test_missing_predictor_z.jl` 6, `test_data_twins_2_p1.jl` 32, `test_postfit_tables.jl` 626, `test_mi_fitter.jl` 5 passed; 0 failed, 0 errored. Full `Pkg.test`, Aqua and JET were not run.
+
+2026-12-07: miss_spatial Code Reviewer batch 4 on draft #1674. Removed the `fit_spatial_dep_gllvm` `Base.depwarn`. `src/spatial_dep.jl` matches `origin/main` again (same `ArgumentError`, no warning). Experimental markers on `spatial_latent`, `spatial_indep`, `spatial_scalar`, `spatial_dep`, and `SPDEIndepFit` stay. `spatial_indep` stays exported here. The source grep for `family = Poisson()` is now a call of `spatial_dep` with no `family` keyword; the fitted family is `Poisson()`. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 237 passed, 0 failed, 0 errored, 24.8s (244 on the previous head; the 7 dropped checks were the deprecation warning). `python3 tools/check_reader_surface.py --landing-contract`: READER_SURFACE_PASS, source_files=23. Full `Pkg.test` not run. See after-task `2026-12-07-miss-spatial-undepr-stub.md`.
+
+2026-12-07: miss_spatial Shinichi decisions on draft #1674. `fit_spatial_dep_gllvm` now `Base.depwarn`s toward `spatial_dep` and still throws the same `ArgumentError`. `spatial_indep` stays defined and exported here. Docstrings of `spatial_latent`, `spatial_indep`, `spatial_scalar`, `spatial_dep`, and `SPDEIndepFit` carry `!!! warning "Experimental"`. `fit_spde_latent_gllvm`'s `family = Poisson()` default is unchanged. `unique = true` stays refused. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`, `--depwarn=yes`. `julia --project=. --startup-file=no --depwarn=yes` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 244 passed, 0 failed, 0 errored, 24.9s (225 on the previous head; the 19 new checks are the deprecation warning and the experimental-export markers). Full `Pkg.test` not run. See after-task `2026-12-07-miss-spatial-deprecate-stub.md`.
+
+2026-12-07: miss_spatial identified-draw pins on draft #1674. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 225 passed, 0 failed, 0 errored, 31.1s. New fixture: 6×6 lattice, p = 3, seed 20261207, full-rank three-field truth (`generate_miss_spatial_ident.R`). gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`, R 4.3.3, TMB 1.9.25, fmesher 0.8.0, `TMB::openmp(1)`, convergence 0 on indep, scalar, dep. Now asserted on that draw: indep `τ₃` rel 3.2e-7, scalar `κ` 4.4e-7 and `τ` 9.4e-8, dep `λ₃₃` 4.3e-6; largest relative gap on any asserted quantity dep `β₁` 2.77e-5. Seed-1205 pins unchanged. `fit_spatial_dep_gllvm` stub unchanged. No `src/` change. Full `Pkg.test` not run. See after-task `2026-12-07-miss-spatial-ident.md`.
+
+2026-12-07: miss_family_gengamma reviewer block on draft #1670 (refs #1649). The unexported REFERENCE-FORMULA files `gengamma_extensions.jl`, `gengamma_delta_variants.jl`, and `gengamma_latent.jl` moved from `src/families/` to `test/helpers/`, loaded as module `GenGammaReference` by `test/helpers/gengamma_reference.jl` and included only from `test/test_gengamma_parity.jl`. No exported fitter used them. No export added, no pin or tolerance changed. `AGENTS.md` is identical to `main`. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `include("test/test_gengamma_parity.jl")`: 768 passed, 0 failed, 0 errored, every printed max abs/rel identical to the pre-move run. `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. Full `Pkg.test()` not completed (4.5 h in, 0 failures printed so far).
+2026-12-07: miss_family_gengamma latent Laplace, K=2, SEs, NB2 separated mixture (refs #1649), follow-up on draft #1670. Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 768 passed, 0 failed, 0 errored. Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. REFERENCE-FORMULA (gllvmTMB `79f276a` has no gengamma density). Fixed-Q Laplace fit (K=1, K=2) max abs 9.140e-8; SEs max rel 1.03e-7; NB2 separated mixture max abs 2.083e-5; free-Q K=1 Q not asserted (max abs 1.474e-4). Full `Pkg.test` not run. See after-task `2026-12-07-gengamma-latent-laplace.md` and decision `2026-12-07-gengamma-latent-laplace.md`.
+2026-12-06: miss_family_gengamma poisson-link delta, delta mixtures, and delta-truncated NB (refs #1649), follow-up on draft #1670. Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 644 passed, 0 failed, 0 errored. Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. REFERENCE-FORMULA (gllvmTMB `79f276a` has no density for these constructors). Poisson-link gengamma coefficient max abs 6.489e-6; delta-mix coefficient max abs 1.961e-5; poisson-link lognormal-mix coefficient max abs 3.882e-6; delta-truncated NB coefficient max abs 8.708e-7. Full `Pkg.test` not run. See after-task `2026-12-06-gengamma-delta-variants.md` and decision `2026-12-06-gengamma-delta-variants.md`.
+
+2026-12-06: Parity miss_VP_gr mesh and variance-component pins on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `3d91be0f3`). Fixture `parity_miss_VP_gr.toml` (gllvmTMB `1763c294b`, seed `20261206`) now has the fmesher mesh, M0/M1/M2, A, κ, τ, and σ_eps, plus `Lambda_latent` / `Lambda_rr` and `sigma_eps`. Asserted, scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`: SPDE joint logLik at R's parameters, from `Q = τ² (κ⁴ M0 + 2 κ² M1 + M2)` and from `spde_precision` on the saved nodes/tris (abs diff 1.6e-13 and 1.4e-13 versus `-41.0467317678451`); phylo `Lambda * Lambda'` (max abs 8.27e-7) and shared `sigma_eps` (abs 6.32e-8). Not asserted: raw loadings; `fit_spde_gaussian` (per-trait κ and σ²; summed logLik `-40.50256038754559`). A shared-κ, shared-σ restart of the same marginal moves trait-3 τ from 11.89 to about 7.9e4 (spatial variance already 0.007) while the logLik moves by 1.4e-5, so τ₃ is not pinned. No `src/` change, no tolerance change. `VP(::TwoLevelFit)` and the `phylo_latent` / `phylo_indep` exports are unchanged. LOCAL-CI Julia 1.10.14: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 52 passed, 0 failed. Neighbors: `test/test_spde_fit.jl` 7/7; `test/test_phylo_latent_twin.jl` (temp env, StableRNGs) 92/92. See after-task `2026-12-06-parity-miss-vp-gr-mesh-vc.md`.
+
+2026-12-06: Parity miss_VP_gr Julia-versus-R pins on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `233df932c`). Saved responses in `parity_miss_VP_gr.toml` (gllvmTMB `1763c294b`, seed `20261206`). Asserted, scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`: phylo_latent logLik (abs diff 4.83e-11) and fixed-effect coef (max abs 2.10e-6); gr logLik on the same Y and Cphy (abs diff 1.62e-9); gaussian-sources logLik for the two-level formula (abs diff 1.76e-9); `rr_B` shares (max abs 6.47e-6) and the sum of `diag_W` and `residual` shares. Not asserted: phylo loadings / residual SD (absent from the fixture); the separate `diag_W` versus `residual` split; `VP(::TwoLevelFit)` (different components; logLik -39.585 versus R -40.574); `spde_pair` (per-trait `fit_spde_gaussian` sum -40.50256039039513 versus R -41.0467317678451). No `src/` change, no tolerance change. LOCAL-CI Julia 1.10.14: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 35 passed, 0 failed. Neighbors: `test_kernel_indep.jl` 10/10, `test_gaussian_sources.jl` 46/46, `test_spde_fit.jl` 7/7, `test_twolevel.jl` (temp env, StableRNGs + ForwardDiff) 134/134. See after-task `2026-12-06-parity-miss-vp-gr-julia-pins.md`.
+
+2026-12-06: Parity miss_VP_gr numeric follow-up on draft #1673 (`cursor/parity-1205-miss-vp-gr-7c4a`, parent `116229195`). Fixture `parity_miss_VP_gr.toml` (gllvmTMB `1763c294b`, seed `20261206`) pinned for provenance, twin logLiks, `coef_latent` length, and per-trait `VP()` columns `rr_B` / `diag_W` / `residual` (3×3, each row sums to 1 under the scorecard comparator). Julia `VP(::TwoLevelFit)` was not asserted against those shares: the fixture has no response table, and that method has no `residual` column. No tolerance change. LOCAL-CI: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 29 passed, 0 failed (Julia 1.10.14). Neighbor `test/test_twolevel.jl` in a temp env with StableRNGs + ForwardDiff → 134 passed, 0 failed. See after-task `2026-12-06-parity-miss-vp-gr-vp-pin.md`.
+
+2026-12-06: Parity miss_VP_gr (`cursor/parity-1205-miss-vp-gr-7c4a`). Experimental deprecated-alias exports in `src/deprecated_aliases.jl`; `test/auto/test_parity_miss_VP_gr.jl` + `test/fixtures/parity_miss_VP_gr/`. LOCAL-CI: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. --startup-file=no test/auto/test_parity_miss_VP_gr.jl` → 12 pass, 0 fail, 1 broken (R TOML fixture skip).
+
+2026-12-06: parity miss_screen slice. Julia 1.10.14, `JULIA_NUM_THREADS=4`,
+`OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`.
+`julia --project=. --startup-file=no -e 'include("test/test_screen_gllvmtmb.jl")'`:
+15171 passed, 0 failed, 0 errored, 6.5s (second run; first run compiled).
+Nearest existing file, same environment:
+`julia --project=. --startup-file=no -e 'include("test/test_diagnostics.jl")'`:
+117 passed, 0 failed, 0 errored, 2m26.9s.
+Pinned against R 4.3.3 and gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`
+(`TMB::openmp(1)`, `LC_ALL=C`). 4676 numeric cells, max abs diff 0, max rel diff 0;
+5258 strings equal; 176 missing cells equal. Full `Pkg.test`, Aqua, and JET were
+not run. See after-task `2026-12-06-parity-miss-screen.md`.
+
+2026-12-06: #1649 scorecard row miss_miss_control, discrete-response follow-up. Julia 1.10.10, R 4.3.3, gllvmTMB 0.9.1 git `79f276a56ed3c2c48fadc38c96e6e0feb514a668`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`, `TMB::openmp(1)`. `~/julia/bin/julia --project=. -e 'include("test/auto/test_parity_miss_miss_control_discrete.jl")'`: Poisson pin 12 passed, binomial pin 13 passed, 0 failed. Same session, before the Poisson loading redraw: `include("test/auto/test_parity_miss_miss_control.jl")` 34 passed and 13 passed; `include("test/test_mi_fitter.jl")` 5 passed; 0 failed. No source change. `phylo_signal_mi` and the `gllvm()` `mi()` formula route are not pinned (different model / public grammar). Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-06-parity-miss-miss-control-discrete.md`.
+
+2026-12-06: #1649 scorecard row miss_miss_control. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `~/julia/bin/julia --project=. -e 'include("test/auto/test_parity_miss_miss_control.jl")'`: miss_control and impute_model 34 passed, 0 failed; Gaussian pin against gllvmTMB 13 passed, 0 failed. `include("test/auto/test_news_fragments.jl")`: 13 passed, 0 failed. Neighbors need test-project extras on the load path (StableRNGs, ForwardDiff, Distributions), so they ran in a temporary env that develops this package: `test/test_missing_predictor_fiml.jl` 9 passed and response-mask 60 passed; `test/test_missing_predictor_z.jl` 6 passed; 0 failed, 0 errored. No `API_STABLE` list and no API-stability test exist. Full `Pkg.test`, Aqua, and JET were not run. See after-task `2026-12-06-parity-miss-miss-control.md`.
+
+2026-12-06: refs #1649 miss_meta_V Poisson known-V Laplace and known_sigma_eps = 0 exact-pair marginal. Unexported `_fit_poisson_known_v` and `_fit_gaussian_exact_pair`. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_meta_V.jl")'`: 225 passed, 0 failed, 0 errored, 25.6s (markers 8, block_V fixture 22, closed form and refusals 22, Gaussian known-V fit 74, Gaussian refusals 6, Poisson structural 12, exact-pair structural 14, Poisson pin 53, exact-pair logLik pin 14). Poisson pin against gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (R 4.3.3, TMB 1.9.25, `TMB::openmp(1)`): worst coefficient abs diff 4.393e-7, worst coefficient SE abs diff 6.461e-8, worst logLik abs diff 9.184e-13. Exact-pair logLik at the reported parameter vector: max abs diff 1.421e-14. From-scratch LBFGS coefficients are not asserted (boundary psi; see after-task). No new export. JET, Aqua, and the full suite were not run. Neighbour `julia --project=. --startup-file=no -e 'include("test/test_spatial_cov.jl")'`: 409 passed, 0 failed, 0 errored, 32.8s. See after-task `2026-12-06-parity-miss-meta-v-poisson-exact-pair.md`.
+
+2026-12-06: refs #1649 miss_meta_V known-V Gaussian fit. Unexported `_fit_gaussian_known_v` (ML, `σ² I + V + 1e-8 I`). Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_meta_V.jl")'`: 132 passed, 0 failed, 0 errored (markers 8, block_V fixture 22, closed form and refusals 22, known-V fit 74, known-V refusals 6). Against gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (R 4.3.3, TMB 1.9.25, `TMB::openmp(1)`): max abs diff 5.781e-6 (coefficients), max rel diff 1.579e-5. logLik max abs 4.347e-10. sigma2 max abs 3.918e-6. No new export. JET, Aqua, and the full suite were not run. See after-task `2026-12-06-parity-miss-meta-v-fit.md`.
+
+2026-12-06: refs #1649 miss_meta_V. Experimental `block_V` / `meta_V` / `meta_known_V`. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_miss_meta_V.jl")'`: 52 passed, 0 failed, 0 errored (markers 8, fixture 22, closed form and refusals 22). Fixture max abs diff 0, max rel diff 0 against gllvmTMB `block_V` at `1763c294` (R 4.3.3, cli 3.6.6). Neighbour `julia --project=. --startup-file=no -e 'include("test/test_spatial_cov.jl")'`: 409 passed, 0 failed, 0 errored, 44.3s. No API_STABLE / API_EXPERIMENTAL list in the repo. JET, Aqua, and the full suite were not run. Known-V fit (`known_V` / `equalto`) is not implemented. See after-task `2026-12-06-parity-miss-meta-v.md`.
+
+2026-12-06: miss_spatial follow-up on draft #1674 (wide Gaussian `spatial_indep`, Poisson `spatial_dep`). Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 178 passed, 0 failed, 0 errored, 24.1s. New pins: wide `traits(t1, t2, t3) ~ 1 + spatial_indep(1 | coords)` against the seed-1205 Gaussian fixture (same asserted set as the long pin; `τ₃` still open), and Poisson `spatial_dep` on a 4×4 lattice, p = 2, seed 7 (loglik, κ, β, sign-aligned `Λ/τ`, and the Gram matrix). gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668`, R 4.3.3, TMB 1.9.25, fmesher 0.8.0, `TMB::openmp(1)`. Largest relative gap on the new asserted set: wide `κ` 3.444e-5; Poisson `λ₂₂` 6.558e-6. `spatial_indep(..., unique = TRUE)` errors on both sides (R unused argument; Julia `ArgumentError`). Augmented `1 + x | coords` and `spatial_latent(..., unique = TRUE)` recorded, not asserted. Poisson grid convergence codes all 0 (`m,p,seed` = 4/2/7, 4/2/11, 5/2/21, 4/3/1207, 6/2/3). No `src/` change. Full `Pkg.test` not run. See after-task `2026-12-06-miss-spatial-followup.md`.
+
+2026-12-06: miss_spatial modes on draft #1674 (`spatial_indep`, `spatial_scalar`, `spatial_dep`). Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl`, `test/test_spde_latent.jl`, `test/test_spatial_dep.jl`, and `test/test_spde_fit.jl`: 139 passed, 0 failed, 0 errored (formula terms 20, indep 13, scalar 22, dep 24; neighbors spatial_latent 20+15, SPDE latent 12, spatial-dep admission 6, SPDE Gaussian fit 7). Gaussian pins against gllvmTMB 0.9.1 `79f276a56ed3c2c48fadc38c96e6e0feb514a668` (R 4.3.3, TMB 1.9.25, fmesher 0.8.0, `TMB::openmp(1)`, seed 1205). Asserted quantities meet `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Not asserted: indep `τ₃` (flat; Julia ≈ 1596, R ≈ 11.63, loglik still within the comparator), scalar `κ` and `τ` (range below the mesh; loglik rel ≈ 9e-11), dep `λ₃₃` (near-null diagonal, abs ≈ 4.2e-5; Gram entry (3,3) is asserted). Poisson `spatial_dep` trial convergence 1, not stored. Full `Pkg.test` not run. See after-task `2026-12-06-miss-spatial-modes.md`.
+
+2026-12-06: miss_spatial first slice (`spatial_latent` → `fit_spde_latent_gllvm`). Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no` including `test/test_miss_spatial.jl` then `test/test_spde_latent.jl`: formula term 20 passed; Gaussian pin 15 passed; SPDE latent neighbor 12 passed; 0 failed, 0 errored. No `API_STABLE` test in the repo. R fixture from gllvmTMB 0.9.1 (`79f276a56ed3c2c48fadc38c96e6e0feb514a668`), R 4.3.3, `TMB::openmp(1)`, seed 1205, convergence 0. Largest relative gap on the pinned set is `lambda_3_1` 5.267e-6 (sign-aligned `Λ/τ`). Full `Pkg.test` not run. See after-task `2026-12-06-miss-spatial.md`.
+
+2026-12-06: refs #1649 miss_make_mesh. Julia 1.10.14, OPENBLAS_NUM_THREADS=1. Added EXPERIMENTAL exports `make_mesh`, `get_crs`, `add_utm_columns` (`src/spde_mesh_r_api.jl`) wrapping `spde_mesh_grid` / `spde_projector` / WGS84 UTM. `julia --project=. --startup-file=no -e 'include("test/parity/test_scorecard_miss_make_mesh.jl")'`: 21/21; `include("test/test_spde_mesh.jl")'`: 16/16. R oracle `gen_scorecard_miss_make_mesh.R` pins gllvmTMB @ 79f276a.
+
+2026-12-06: miss_family_gengamma delta, mixture, and K=1 quadrature (refs #1649), follow-up on draft #1670. Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 508 passed, 0 failed, 0 errored. Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. REFERENCE-FORMULA (gllvmTMB `79f276a` has no density). Delta coefficient max abs 7.030e-7; asserted mixture coefficient max abs 3.117e-6; K=1 marginal at R's coefficients abs 0. K=1 fitted coefficients are not asserted (max abs 0.784). Full `Pkg.test` not run. See after-task `2026-12-06-gengamma-delta-mix-lv.md` and decision `2026-12-06-gengamma-extensions.md`.
+
+2026-12-06: miss_family_gengamma first slice (refs #1649). Julia 1.10.10, R 4.3.3, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/test_gengamma_parity.jl")'`: 382 passed, 0 failed, 0 errored (constructor 10, closed forms 8, R grid 331, independent-trait fit 17, link guards 11, recovery 5). Neighbor `test/test_issue_721_link_docs.jl`: 7 passed, 0 failed. Grid max |Julia−R| = 6.963e-13 (max rel 9.220e-14); dgamma/dlnorm oracle max abs 1.421e-14; independent loglik at the shared parameter vector abs 3.411e-13; fitted loglik abs 6.227e-11; coefficient max abs 1.075e-6. Full `Pkg.test` not run. gllvmTMB `gengamma()` remains constructor-only (FAM-19) at `79f276a`. See after-task `2026-12-06-gengamma-first-slice.md` and decision `2026-12-06-gengamma-prentice.md`.
+
+
+2026-12-13: miss_ridge_path Documenter manual (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0 (Julia 1.10.14; no `:missing_docs`). `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, READER_SURFACE_PASS source_files=23. `python3 tools/check_reader_surface.py --rendered docs/build/1`: READER_SURFACE_PASS rendered_pages=37.
+
+2026-12-06: miss_ridge_path parity (refs #1649). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_ridge_path.jl`: 101/101; `test/test_gaussian_K_bounds.jl`: 1/1. Oracle from `test/fixtures/gen_ridge_path_miss_ridge_path.R` vs gllvmTMB `1763c294b874ef2eb55dac73383d157d5200b7f5`.
+
+2026-12-13: refs #1649 Documenter `missing_docs` for the pedigree constructors. `pedigree_to_A` and `pedigree_to_Ainv_sparse` are in the `docs/src/api.md` `@docs` block; `_pedigree_column_vectors` is in `docs/src/low-level-reference.md`. `warnonly` stays `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No package tests (docs pages only).
+
+2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
+
+2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
+
+2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
+
+2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
+the change is workflow YAML only. `actionlint` 1.7.7 on
+`.github/workflows/{CI,Documenter,parity-p1-twin,true-parity-check,wrong-close-guard,TagBot}.yml`:
+exit 0, no findings. `yaml.safe_load` of those six files: ok. Path-matcher
+case arms: 13/13 expected true/false. Wrong-close guard not edited; it
+already lists `edited`. At the count for this entry: 12 runs queued,
+0 in progress. See after-task `2026-11-18-ci-light-drafts.md`.
+
+2026-11-12: #1140 ordinal all-masked trait row. Julia 1.10.13, 1 thread.
+`julia --project=. --startup-file=no -e 'include("test/test_ordinal_level_check.jl")'`.
+Existing testset on `origin/main`: 36 passed, 0 failed (unchanged).
+New testset `Ordinal fitters reject all-masked trait rows` on main source:
+`fit_ordinal_gllvm` 0/3 (no throw); `fit_ordinal_gllvm_pertrait` 1/3
+(already `ArgumentError` via category guard, message lacks trait wording);
+`fit_ordinal_gllvm_pertrait_cov` 1/3 (same). Branch with guard: 3/3 each,
+9/9. AGHQ public route testset: 1/1 on branch (`ArgumentError` before problem
+build). Full `Pkg.test` not run. See after-task
+`2026-11-12-ordinal-masked-trait-1140.md`.
+
 2026-11-11: #1107 derive the Gaussian observation mask from `missing`.
 Julia 1.10.13, `JULIA_NUM_THREADS=1`, `julia --project=. -e 'include(...)'`.
 `test/test_fix_1107.jl`: 27 passed, 0 failed, 0 errored, 35.4s.
@@ -22034,3 +22146,736 @@ After-task: `docs/dev-log/after-task/2026-09-13-destination-b-close-as-limit.md`
 - Revalidated the retained six-case R/Julia capture with first_seven_behaviour_derive.py; regenerated its derived sidecars and the five affected iSDM behavior receipt blocks from raw outputs. No R or Julia observation was rerun or edited.
 - Before/after SHA-256 comparison: all 46 files under the retained raw* evidence directories were unchanged.
 - Validation: behavior controls 37/37; postfit recount regression passed; postfit and behavior receipt checks passed; assembler check passed; the checkpoint mutation-control test passed independently. The positive checkpoint on committed HEAD remains pending until these refreshed hashes are committed.
+
+## 2026-11-05 — Current-format P1 oracle candidate (local review)
+
+- Registered a separate Totoro build receipt while preserving the historical build receipt and its recorded hash. The family checker binds the selected build receipt to the recorded installed library and marker, and checks both build and source receipts against the run commit; the generator refuses mixed input builds before changing its output directories.
+- Focused pin tests: 72 passed on Julia 1.10.12, including selector and wrong-pin checks. Python registry checks: five passed, including changed receipt, library and marker identities, an untracked receipt, and a mixed-build preflight control. The existing read-only family check reported 30 current case receipts and 21 rows.
+- An uncommitted-candidate Gaussian native/formula comparison passed 31/31 against the pinned R build. This is diagnostic candidate evidence, not exact-main validation or a public-bridge result. The exact-main attempt stopped before fitting because its registered historical build lacks version metadata.
+- Full package and core suites, independent review and CI coverage of the new Python tests remain outstanding. The generator still requires one build across its family batches and does not support mixing historical and fresh builds. No parity row or historical receipt was rewritten.
+
+### Follow-up: family source-inventory control (uncommitted)
+
+- A temporary-copy control removed `src/fit.jl` from the committed Gaussian run inventory. The family batch checker accepted the omission with both the original inconsistent hash and a recomputed, consistently propagated hash. The separate full-evidence verifier has a stricter inventory check; the finding is scoped to the family batch checker.
+- The isolated follow-up checks inventory digest, duplicate paths, the complete tracked `src/` file set, fixed runner inputs, tracked optional manifests and frozen-contract fixture identities at the recorded commit. It rejected 37 rehashed omission or substitution scenarios, including every one of the 33 fixed runner files, the source and contract examples, the selected fixture and a spoofed fixture. A synthetic tracked-manifest omission was rejected and its inclusion accepted; the control preserves the real tracked-file query. The reviewed inventory-routine fingerprint fails closed when that routine changes. Eight focused Python tests pass. All 14 historical family run inventories had complete source trees and matching digests; the read-only family check still reports 30 current case receipts and 21 rows. No historical receipt was changed.
+- The checker also now compares the recorded Julia source-tree digest to the digest derived from the inventoried `src/` files. A temporary Gaussian receipt with that source digest changed had previously passed 11/11 checks and is now rejected (10/11); all 14 retained family runs have matching digests. Nine focused Python tests pass, including this control. This detects inconsistent recorded evidence; it cannot prove an omitted untracked file was absent at execution.
+- This follow-up is uncommitted and has not had independent review, full-suite or CI validation. Its inventory-routine fingerprint requires review and update if the routine changes. It does not establish full parity.
+
+## 2026-11-05 — POST-COEF and versioned oracle integration candidate
+
+- Prepared an isolated source union of the POST-COEF candidate and the versioned P1 oracle candidate, including the receipt safeguards. The retained POST-COEF capture used the fresh oracle build; its earlier proposed case cited a different historical build. The generator and live-ref verifier now reject that mismatch before receipt writing or acceptance.
+- Local checks on the union: nine oracle-registry tests; the family receipt check (30 case receipts, 21 rows); 14 contract-consistency and two unheld-contract tests; 45 POST-COEF integration tests with 16 runtime-dependent tests skipped; 254 checker controls; 525 assembler controls; selected-ref and live-boundary tests; and `git diff --check` passed. A separate 45-test real-capture overlay passed without skips using an explicit test-only root override; it is not clean-commit evidence.
+- The source union is a review candidate. It has no source-matched capture, independent review, full package/core suite or documentation build result. The checker and assembler default to refusing the target; their opt-in live path requires committed source-matched evidence and runtime qualification. Synthetic verifier-output controls exercise the assembler wiring, while the real retained capture is rejected for the mismatched build receipt. No parity row or historical receipt was promoted.
+
+### Independent review follow-up (uncommitted)
+
+- Review found that Python's ordinary equality accepted boolean values in place of numeric zeros, including in protected descendant evidence. The candidate now uses type-aware JSON comparisons for captured fields and protected metadata, with negative controls for signed and unrelated failed rows. Isolated Python startup was corrected to load the local verifier dependencies.
+- The descendant scoreboard guard preserves the complete scoreboard until target-row, totals and case-map digest changes can be validated against the selected case map and receipt, and preserves other rows, prose and fixtures. A targeted review showed that arithmetic on the scoreboard alone could accept a fabricated signature; no promotion is allowed through this guard. Target identity, classification and family are protected. Nested signatures are protected, and unrelated metadata keys cannot be silently added or removed even when null.
+- Fresh focused results and final independent re-review remain recorded separately with the review candidate. The source-matched capture, package/core suites, docs build and CI remain outstanding; no parity row was promoted.
+
+### Selected-ref Git environment follow-up (uncommitted)
+
+- A replacement-ref control demonstrated that the live selected-ref reader could return bytes from a substituted commit. The candidate now disables Git replacement objects and clears ambient Git overrides for the selected-ref readers, descendant and build checks, and nested verifier launches. A nested child-process control checks both isolation and restoration of the caller's environment. The JavaScript selected-ref reader has a replacement-ref control as well.
+- A targeted independent re-review found no further concrete bypass in this Git-environment boundary. The separate optional reverse-gap input refresh was outside that review. Full source-matched live qualification, package/core suites, documentation build and CI remain outstanding. No scoreboard or parity row was changed.
+
+### Capture identity tuple (uncommitted)
+
+- The selected-ref live verifier now records the exact selected commit and tree, capture and case commits, case and capture digests, oracle build digest, recorded runtime, runtime root and Python path. It reads this tuple before and after live verification and rejects a change. A synthetic control checks selected tree, case and runtime-path differences; a tree object cannot masquerade as a commit.
+- The tuple is an identity record, not an independent attestation. The live verifier still needs its existing runtime and source checks, assumes no concurrent change and restore, and is not yet consumed by a cross-file promotion check. No source-matched capture or parity row was added.
+
+### Capture identity consumption (uncommitted)
+
+- The assembler now independently reconstructs the selected capture identity and compares every tuple field with the live verifier result. The JavaScript checker independently reads the selected commit, tree, case, capture, build and runtime record, resolves the runtime paths, and requires the same identity. Synthetic controls reject each changed or missing field. The recorded runtime object is compared directly; its containing receipt hash binds its bytes.
+- A targeted independent review found no concrete mismatch in the selected-ref identity comparisons. This is not a live capture result: source-matched end-to-end qualification, cross-file scoreboard promotion validation, Julia package/core suites, documentation build and CI remain incomplete. No scoreboard or parity row was changed.
+
+### Family Git provenance follow-up (uncommitted)
+
+- Complete-candidate review found that Git replacement references could make a source receipt appear tracked at an earlier commit. The family Git reader, execution-inventory batch reader and external verifier launch now suppress replacement objects and ambient Git overrides. A synthetic control reproduced the false match before the fix and checks both replacement refs and a foreign `GIT_DIR`; a child-environment control checks the verifier launch.
+- The focused registry suite passed 11 tests, and the read-only family check reported 30 current case receipts and 21 rows. Independent re-review found no further concrete Git-environment gap in the bounded family paths. These checks do not establish a source-matched live capture, full family parity, package/core suite, documentation build or CI result.
+
+### Failure preservation and ingestion stop (uncommitted)
+
+- Complete-candidate review found that committed descendant and dirty-worktree checks could overlook signed or failed raw capture evidence and boolean failure fields. The guard now protects those prior records and rejects existing untracked or ignored files at capture output paths. Synthetic controls cover signed failures, cohort changes, false harness results, contradictory control outcomes and untracked evidence.
+- The new preflight exposed a write-order problem: the full three-fit ingestion could reject its own newly copied artifacts after earlier outputs had changed. Both full ingestion and the three-fit integer overlay now stop before writes, and direct policy copying stops before creating a destination. Canonical-path and symlink checks cover the reproduced internal copy aliases. These are temporary restrictions; transactional copying and protected writes are still required before ingestion can proceed. Symlink checks assume stable trusted workspace ancestors and do not eliminate concurrent path-swap races.
+- The retained mismatched-build capture remains rejected in an isolated negative-control fixture. No source-matched live capture, parity-row promotion, full package/core suite, documentation build or CI result is claimed.
+
+### Batch copy preflight (uncommitted)
+
+- Batch copying now enumerates and checks its sources and destinations before its first write. Focused controls cover late source and destination symlinks, inaccessible paths, directory enumeration errors, non-directory ancestors and hardlinked destinations. The real-capture tests now reflect the deliberate three-fit stop; the future positive overlay remains explicitly skipped.
+- This preflight is not a transaction and cannot prevent concurrent path changes or later I/O errors. The three-fit stops remain in place. The reviewed restoration design uses a private target-only stage and a separately authorized, journaled application; it leaves the row and scoreboard unchanged.
+
+### Unqualified preview rejection controls (uncommitted)
+
+- Added a checker control for a synthetic POST-COEF preview with a maintainer-signed status exception and no capture binding. C1 reports the missing capture binding, and C8 reports the row unbound. This is a missing-capture smoke control, not a positive live-capture test.
+- The separate private staging tests pass the proposed fields through the live comparison guard. An otherwise-valid synthetic comparison passes; changing the verdict, verifier status or dirty-state field individually is rejected. Source-matched live qualification and status-exception behavior on a fully valid capture remain untested.
+
+### 2026-11-05: POST-COEF real-capture integration control
+
+- Corrected the real-capture test to check build selection directly before asserting that the transactional overlay guard stops writes. The positive and mismatched-build checks both use the retained capture; case, map and raw-file bytes are checked after refusal.
+- The external revised test ran against clean committed modules and the source-matched capture: 73 passed, one deliberately skipped. The original committed test failure and the intermediate checkout setup failures are retained in the review packet. This test change requires a new capture if committed because the approved descendant rule excludes source-test edits.
+
+### 2026-11-05: POST-COEF dedicated capture prototype
+
+- Added an isolated fixed capture path for the POST-COEF reader and descendant checks. The JavaScript reader and Python live verifier reject mixed legacy and dedicated pointers; the assembler also rejects symlinked capture paths before verification.
+- Local focused checks: JavaScript synthetic reference control passed; Python live-ref controls 11/11; POST-COEF integration controls 60 passed and 16 runtime-dependent skips; assembler controls 525/525. The legacy directory inventory of six entries retained identical bytes and modes during these checks. These results do not qualify a live selected-ref receipt, permit writes, or promote a row. The three-fit write path remains stopped.
+
+### 2026-11-05: POST-COEF verifier isolation controls
+
+- The live verifier now uses a fresh checkout of the captured source. Controls reject altered source and missing markers, and verify that forged bytecode in the original checkout is neither executed nor changed. The retained transcript must match the live output.
+- Focused checks: 17 Python live-ref controls passed; 62 integration controls passed and 16 runtime-dependent controls skipped; the JavaScript synthetic reference control passed with runtime unverified. The adapted checker controls passed before the final verifier-isolation edits. The six legacy files retained their original hashes and modes. No live selected-ref receipt was qualified, and the three-fit write path remains stopped.
+- Independent review found that the outer gate imports helpers from the original checkout before verification. A forged timestamp-valid helper cache was executed in an isolated reproduction even with Python's isolated and no-bytecode-write flags. The candidate is not safe for live qualification until that outer import boundary is fixed and reviewed.
+
+### 2026-11-05: source-only outer gate prototype
+
+- Prepared an unconnected launcher that defaults to an unapproved gate pin, rejects relative paths, and checks private checkout tool blobs before execution. The real ancestry entry point now loads its helpers under isolated Python. Eight prototype tests passed, including forged cache controls, a real ancestry acceptance and rejection pair, and rejection of an unset pin. Fixture commits were confined to temporary test repositories.
+- Review found that the launcher's own identity still needs an independent trust binding. The prototype is not used by either acceptance caller and does not qualify a capture. A source-matched live positive and both caller integrations remain open.
+
+### 2026-11-05: protected outer gate callers
+
+- Bound both acceptance callers to the launcher's SHA-256 and routed ancestry, live verification and assembler identity checks through its private source checkout. The gate pin remains unapproved, so the live path refuses qualification. The assembler identity comparison uses two runs of the same gate implementation.
+- Focused checks: launcher controls 8 passed; live-ref and assembler controls 19 passed, including rejection of changed launcher bytes and an unapproved pin. Independent review found no demonstrated false acceptance with stable trusted files. A concurrent change between checking and executing the launcher remains an open risk. A source-matched live positive remains untested.
+- Follow-up: each caller now executes the captured launcher bytes it hashed. A control reproduced the prior file-swap race and passed after this change. Review identified a narrower remaining risk: the captured launcher still resolves its source-root path at execution time, so a concurrent path or ancestor swap can change that root. The approved source pin remains unset and the gate still refuses qualification.
+- Final caller controls after the byte-capture change: the adapted checker passed 255 controls and the assembler passed 525 controls. The checker uses named fixture staging and retained fixtures in place of destructive cleanup. These controls do not exercise a source-matched live positive or resolve the remaining source-root race.
+
+### 2026-11-05: source directory handle
+
+- The callers pass an open source-directory handle to the launcher, which uses that handle rather than resolving the launcher path again. Python and Node path-swap controls, including the assembler caller, use the original directory after a rename and symlink replacement. Both verifier checkouts now copy Git objects rather than using shared alternates.
+- Focused controls passed: 11 launcher tests and 20 live-ref tests. The assembler passed 525 controls. Review found no demonstrated false acceptance in the tested handle boundary. The handle does not authenticate the directory initially opened or freeze its Git metadata. The gate pin remains unapproved and no live positive was run.
+- The adapted checker also passed 255 controls after these changes. It uses named fixture staging and retains its temporary fixtures. This does not validate a live capture.
+
+### 2026-11-05: dedicated private preview and independent objects
+
+- Prepared a no-write target preview against review helper tree `9ff305e31ba7f6c99610643b67ab27c4006d5c65`. Its raw and transcript pointers use the dedicated directory, its transcript is represented in the proposed manifest, and existing or newly supplied transcript collisions are refused. Its verdict remains unqualified. The synthetic legacy inventory includes untracked and ignored files; no canonical evidence was changed.
+- The preview passed 26 synthetic controls. The older retained capture was rejected at source or destination preflight; no live positive was obtained. Independent review found no new concrete preservation or qualification flaw in the bounded recheck.
+- A shared-source control showed that a local clone can inherit Git alternates even with copied objects. All three private clone paths now use a non-local transfer and reject an alternates path. Focused checks passed 13 launcher and 21 live-ref tests. An unreachable gate commit fails closed at checkout, so the approved gate commit must remain reachable from a retained ref. Source objects and Git still require a stable, trusted read during cloning.
+- After the independent-object change, the adapted checker passed 255 controls and the assembler passed 525 controls. The adapted checker retains temporary fixtures and does not establish a live positive.
+
+### 2026-11-05: non-JSON capture preservation
+
+- Independent review reproduced dirty and committed replacements of a prior failed verifier transcript when the neighboring receipt reported PASS. The compatibility guard now refuses changes to any existing non-JSON artifact under the dedicated capture path. New artifacts remain permitted. This protects prior logs and other non-JSON evidence without interpreting their contents.
+- The reproduced transcript and diagnostics replacements were rejected after the change, and a new transcript passed its control. The integration suite passed 64 tests with 16 runtime-dependent skips; 21 live-ref and 26 private-preview tests passed; the JavaScript selected-ref control passed with runtime unverified. The assembler passed 525 controls. The legacy directory retained its original hashes and modes. These checks do not establish a live capture or parity.
+- The adapted checker also passed 255 controls after the guard change. Its fixtures use named staging and are retained; this does not qualify a live capture.
+
+### 2026-11-05: immutable dedicated artifacts and failed cases
+
+- Existing dedicated capture artifacts are now immutable, including JSON whose errors or signatures may not match a known schema. New capture files remain permitted. Corrections or retries of an existing artifact need a separately authorized capture identity. Target cases with error or timeout verdicts, or malformed non-true pass flags, are preserved rather than rewritten as passing.
+- Controls passed: 67 integration tests with 16 runtime-dependent skips, 21 live-ref tests, 28 synthetic private-preview tests, 255 adapted checker controls and 525 assembler controls. The selected-ref JavaScript control passed with runtime unverified. The legacy directory retained its original hashes and modes. Review confirmed that the actual existing target case and expected negative controls are not rejected by the updated failure classifier. No live capture or parity claim follows from these checks.
+
+### 2026-11-05: POST-COEF gate source pin candidate
+
+- Prepared an uncommitted descendant of local review commit `a13581b0b9a0268fcbd951166ec2fa8cc289d11b`. The launcher pins that commit and both callers bind the updated launcher SHA-256 `acfb30a73878954f9d548c0afe186f41b19133cb6a1457afb88f75fb22f4d06f`. The launcher tests now construct their own fixture pins and retain the explicit unapproved-pin rejection.
+- Focused controls: 14 launcher tests and 21 live-reference tests passed; the receipt integration run passed 67 tests and skipped 16 runtime-dependent tests. The selected-ref JavaScript synthetic control passed with runtime unverified. A synthetic source-order control passed using the retained gate-source implementation. No actual live capture, full package suite, core suite, or parity-row promotion was performed.
+
+### 2026-11-05: separate POST-COEF case guard, partial
+
+- In an isolated uncommitted candidate, the evidence-only allowlist now permits a separate `CORE070-POSTFIT-COEF-THREE-FIT-NATIVE` case and excludes the historical `CORE070-POSTFIT-COEF-EMPTY-NATIVE` case. The new case is add-only in committed descendants. This retains the original non-discriminating receipt at its existing path.
+- Focused synthetic controls passed for adding the new case, rejecting its later replacement, and rejecting a historical-case change. The readers, assembler, checker, and capture identity mapping are not yet adapted. The existing capture is source-bound to the earlier commit. This candidate does not qualify evidence or change a parity row.
+- A follow-up guard rejects both staged and unstaged edits to an already committed three-fit case, including a synthetic signed failure. The historical-case control starts from an independent valid parent. Three focused tests passed; the broader integration run passed 67 tests and skipped 16 runtime-dependent tests. Independent review found no further concrete preservation bypass in this bounded guard; the identity mapping remains unfinished.
+- The partial live verifier now separates the three-fit receipt identity from the captured harness case identity and binds the historical case to the SHA-256 verified on main. A forged replacement shared by source and selected commits is rejected, as are malformed historical comparisons. The Python verifier's 23 focused controls passed. The JavaScript artifact check now applies the same separate identity and historical-byte binding; its selected-ref controls are synthetic and do not verify the runtime. The pinned launcher, generator, assembler, and checker integration remain incomplete, and a new source-matched capture is required.
+- Review identified that the historical binding needed an independent baseline, not only matching source and selected bytes. The verifier now requires the exact SHA-256 checked against main. The synthetic JavaScript controls include a passing filesystem baseline and reject an altered historical file for the expected reason. A bounded review found no concrete identity-spoofing bypass in the helper; end-to-end selected-case binding remains unfinished.
+- The checker and assembler select the separate three-fit receipt while numeric coverage remains keyed to the original harness case ID. Four focused Python controls passed, including old-case-only, alternate-path and spoofed-ID refusals. The adapted checker ran 256 controls, including signed-exception refusals for the old and unqualified separate cases. The JavaScript artifact control and 23 Python live-ref controls passed. These synthetic checks do not establish selected-reference runtime qualification. The gate pin and source-matched capture remain to be refreshed; no row was promoted.
+- The full synthetic assembler control script completed with `ALL PASS`; its targeted separate-case routing control mocks capture verification. Independent review confirmed that the current C1/C8 signed-exception controls cover missing or incomplete fixtures, while an end-to-end positive with the real refreshed gate and independent selected-commit mutations remains outstanding. The adapted checker harness is retained separately and is not a full Julia suite.
+- Added a no-write helper for an unqualified separate-case draft. It keeps the original harness comparison ID, requires the historical receipt's baseline hash and the exact three integer lengths, and deep-copies the supplied data. Five focused synthetic tests passed, including spoofed identity, altered historical bytes, mismatched or boolean lengths, copy isolation, and rejection of an otherwise-valid unqualified draft by the live comparison check. The helper does not verify a capture and is not connected to the guarded writer.
+- Added an unqualified draft-preparation path that delegates to the existing capture check and build selector while leaving the transactional writer stopped. Seven synthetic tests passed; their integration calls mock the verifier and build selector, so they do not establish a live capture check. A fresh-interpreter control demonstrates ordinary bytecode suppression in the parent and child Python processes, with a positive cache-writing control and restoration after failure. This does not prevent reading existing bytecode or preloaded modules, is not thread-safe, and does not snapshot every verifier input. A private source-only verifier and complete input-stability checks remain required before use for qualification. The existing integration run passed 67 tests and skipped 16 runtime-dependent tests.
+- Replaced the draft path's in-process verification call with a fresh checkout of the captured commit and a private capture snapshot. Before importing the private verifier, it checks each tracked `tools/` blob against its Git object and refuses tracked symlinks and bytecode. Ten focused synthetic tests passed, including dirty working source, tracked dependency symlinks and bytecode, modified staged snapshots, and changed capture files. The original capture is rechecked by file bytes around draft preparation; modes, empty directories, ABA changes, and races outside those checks remain unproven. The test verifier is a synthetic stub, and no new live capture is qualified by this check.
+- Draft preparation now compares all capture file bytes before and after the private verification and rechecks source compatibility at the end. The 11 focused synthetic tests passed, including a real late edit to a tracked source file in a temporary repository; that edit was preserved and the draft was rejected. The broader receipt integration run passed 67 tests and skipped 16 runtime-dependent tests. Snapshot checks remain non-atomic and do not prove mode, empty-directory, or mutation-and-restore stability. No live capture was qualified and the transactional writer remains stopped.
+- A bounded review of the complete isolated diff found no additional concrete false acceptance or preservation bypass. Fresh focused checks passed: 11 separate-case tests, 23 live-reference tests, and 67 receipt-integration tests with 16 runtime-dependent skips; the synthetic selected-reference artifact control passed with runtime unverified. These do not establish a real new-case capture, selected-reference positive, full suite, or row admission. The write guards remain active, and the previous checker audit harness is excluded from the candidate commit.
+
+### 2026-11-05: separate-case verifier source pin
+
+- Pinned the launcher to reviewed local gate-source commit `07892141e3677081ef8c678712294e77ac42dbb9` and bound both callers to launcher SHA-256 `a5bd0f4c49dd3369948bd765e12a771e9b8957ebafba5f589dbe14abdd7ad00f`. The historical non-discriminating case remains unchanged. An independent bounded review found no concrete blocker in the pin-only diff.
+- Focused checks passed: 14 launcher, 23 live-reference and 11 separate-case synthetic tests. The JavaScript selected-reference control passed with runtime unverified. A fresh capture from the committed pin descendant and real selected-reference integration remain outstanding; no row was promoted.
+
+### 2026-11-05: synchronized POST-COEF history candidate, partial
+
+- An uncommitted isolated candidate requires the target postfit map, assembled map and scoreboard to make the reviewed structural transition in the same evidence-only commit. This narrows the earlier rule: a target-map-only change is rejected. The structural check does not qualify a capture or admit a row; the separate live verifier remains required.
+- Synthetic structural and Git-history controls passed 7 tests, including atomic-transition, stale-file, source-change and intermediate signed-note controls. The receipt integration suite passed 67 tests and skipped 16 runtime-dependent tests. The launcher suite passed 15 tests, including committed-helper selection despite working-tree modification or removal and rejection when the trusted commit lacks the helper. The live-reference suite passed 23 focused tests. The original gate, fresh source capture, full package suite and row promotion remain outstanding.
+
+### 2026-11-05: synchronized history source pin, partial
+
+- The launcher selects committed gate source `82f78966f78ce049bfa0ed3c2af2c3a836242131`; its SHA-256 `f351364f984610bd8ac59d7d93d272bd701fc9b3c8c0d11132efe7f1e60e7727` matches the assembler and checker bindings. An independent bounded review found no pin-only blocker.
+- Launcher and live-reference controls passed 15 and 23 tests, respectively. The synthetic JavaScript selected-reference control passed with runtime unverified. The pinned launcher accepted a same-source ancestry probe using a private checkout. The previous capture predates code changes and is not compatible; a new source-matched capture, production live verification, full package tests and row admission remain outstanding.
+
+### 2026-11-06 POST-COEF historical test fixture, source candidate
+
+The transition test now reads a fixed historical target-row fixture and verifies its canonical SHA-256 against an independent constant and the guard. A tampered fixture is rejected. The Git history comparison runs when the pinned source object is available; it is explicitly skipped when history is unavailable.
+
+Focused Python tests at the pre-capture source: 21 passed, 0 failed. Against an archived candidate with the proposed row state, transition tests: 9 passed, 1 skipped because the archive had no Git history. An independent narrow review found no blocker to the source candidate. These checks do not qualify a capture or promote a row. A new source-matched capture, full validation and resolution of the held-row decision remain open.
+
+### 2026-11-06 POST-COEF source-only candidate on current main
+
+The isolated candidate based on `333358471821e8259548ce9f32d752636fb3388a` carries the reviewed source and the separately registered oracle-build receipt without importing the captured POST-COEF evidence or changing the case map or scoreboard. Before implementation, the two new three-fit contract tests failed because their required fields were absent; afterward they passed. Focused controls passed: postfit recount, historical preservation (11), transition (10), launcher (15), contract consistency (14), live-reference (23), oracle registry (11), and receipt integration (67 passed, 16 runtime-dependent skips). JavaScript synthetic-reference and byte controls passed; the synthetic reference explicitly leaves runtime unverified.
+
+A fresh-clone check found that the launcher pin `82f78966f78ce049bfa0ed3c2af2c3a836242131` is not reachable from this base. A new ancestry control fails on the candidate until a reachable reviewed gate commit is created and the launcher and its authenticated consumers are repinned. No CI change, new capture, row promotion, push, merge or full-suite pass is claimed.
+
+The source-only candidate also passed `tools/test_true_parity_assemble.py` on the local Mac; its final marker was `ALL PASS`. This exercises assembler controls with the row still unbound and does not qualify a captured runtime or replace the full package suites.
+
+The local `node tools/test_true_parity_check.mjs` run ended with `All true-parity negative controls passed.` The source-only candidate kept POST-COEF unbound; this does not exercise a selected real capture or qualify the live runtime.
+
+The read-only family receipt check reported `CORE070_FAMILY_P1_RECEIPTS_CURRENT` for 30 case receipts and 21 rows. This is receipt consistency, not a fresh fit or parity admission.
+
+### 2026-11-06: reachable trusted gate source
+
+The source-only candidate commits the five previously reviewed gate inputs at `775931935736b118f4f00b52ff82621a0cb5ee88` and binds the launcher to that reachable ancestor. The assembler and checker authenticate the updated launcher hash. The new ancestry control passed after failing against the earlier unreachable private pin. Follow-up tests passed: launcher 16, live-reference 23, historical preservation 11, transition 10 and contract consistency 14. Receipt integration passed 67 tests and skipped 16 runtime-dependent cases. The JavaScript synthetic-reference control passed with runtime unverified. No new capture, row promotion, CI change, push or merge occurred.
+
+### 2026-11-06: historical POST-COEF re-derivation correction
+
+A fresh checkout of source candidate `22d2dc784d77b0cb07fc66e0169003a131779da6` passed the assembler check but `core070_postfit_p1_receipts.py --check-twins` reported the historical COEF receipt stale. The derived coefficient values and harness fields matched; the changed historical line reference and diagnostic-note prefix did not. Restoring the original scalar-case wording makes the existing receipt current without changing its bytes or its non-discriminating status. The new regression failed before the correction and passed afterward. Focused checks passed: historical preservation 12, three-fit contract 2, launcher 16, contract consistency 14, family receipt consistency and `--check-twins`. Receipt integration passed 67 and skipped 16 runtime-dependent cases. The correction remains uncommitted; no new capture or row promotion occurred.
+
+After the correction, the transition controls passed 10 tests, `--check-twins` reported 7 twin rows and 52 rows current, and the assembler reported 317 rows current. A syntax-tree comparison with trusted gate `775931935736b118f4f00b52ff82621a0cb5ee88` found no changed function bodies in `core070_postfit_p1_receipts.py`; the changed value is in the historical text constant. Four other gate source files were byte-identical. This is not live-runtime verification.
+
+### 2026-11-06: local POST-COEF fit-health review candidate
+
+The local source candidate records the signed optimizer-coordinate gradient, full-parameter Hessian, fitted-parameter reconstruction, and R and Julia convergence diagnostics. The P1 oracle is verified before loading, and the resulting log is bound to the candidate receipt. Active-prior configurations remain incomplete in this no-prior capture route. The historical P0 batch verifier replay passed against its retained receipt.
+
+The independent review identified and the candidate corrected an omitted preload log in live staging and an active-prior classification gap. The focused Python suite passed 72 tests; the Julia collector suite passed 45 synthetic assertions; the R synthetic controls and the Node reference control passed. Local Julia-only synthetic fits exercised reconstruction, gradients and Hessians; one covariate fit failed the signed gradient condition. These checks are not a paired capture or full package suite.
+
+The objective-roundoff and Hessian-asymmetry guards are not validated error bounds. The trusted launcher still points to the earlier gate, and no source-matched paired capture, row admission, push or merge is claimed. The previous bootstrap full-suite attempts remain incomplete.
+
+### 2026-11-06: POST-COEF preload evidence path
+
+The maintainer approved adding `postcoef-empty-p1/oracle-verify-preload.log` to the POST-COEF evidence-only descendant paths. The generic historical capture artifact list is unchanged. Two new controls failed before the change and pass afterwards, including rejection of a neighboring path and the corresponding historical-batch path. A pre-existing test error in the draft-case fixture also reproduced with the parent receipt module; the fixture now retains the fit-health fields expected by the live checker.
+
+On the local review checkout, the descendant and historical-preservation checks passed 60 tests, and the live-reference and contract-consistency checks passed 44 tests. The trusted launcher still requires rebinding; the objective and Hessian roundoff guards remain unvalidated. No paired capture, row promotion, push, merge, or full-suite pass is claimed.
+
+### 2026-11-06: POST-COEF preload ancestry through launcher
+
+A synthetic Git fixture now exercises the real launcher ancestry entry with the approved preload log. The selected descendant is accepted, while a neighboring unapproved path is rejected. Removing the approved path from a temporary copy makes the new control fail with the expected ancestry rejection.
+
+The launcher suite ran 17 tests: 16 passed and one failed because pinned gate `775931935736b118f4f00b52ff82621a0cb5ee88` is not an ancestor of the current-main review branch. The object exists locally, but its merge base with the review branch is `333358471821e8259548ce9f32d752636fb3388a`. This is not a trusted current-branch gate. No pin, capture, parity row, push or merge was changed.
+
+### 2026-11-06: capture-only gate candidate
+
+The local gate candidate explicitly sets its launcher pin to `UNBOUND`; ancestry, identity and live entry attempts fail closed. Both caller hashes bind those launcher bytes. The launcher suite ran 18 tests: 17 passed and the bound-gate ancestry test was skipped because this is capture-only source. The live-reference and contract suites passed 44 tests, the Node synthetic reference check passed with runtime unverified, and the assembler and checker negative controls passed.
+
+A disposable Git fixture constructed an unbound source A from the local diff, a separately bound caller child B and an evidence-only sibling D. It exercised the actual source trust, ancestry and identity entries, including receipt tampering, explicit rejection on A and a reachable gate on B. This does not authenticate B independently or execute a real capture or live verification. A separate evidence checkout and a shared or otherwise verified object store are required by the assembler. The numerical roundoff guards remain unvalidated. The capture-only candidate remains local; no CI, row promotion, push or merge occurred.
+
+### 2026-11-07: separate POST-COEF caller binding candidate
+
+The local caller candidate pins its launcher to capture-only gate `b53f8221a6fa78a3efaf57667b51b5acb32aff0d`; both callers bind the resulting launcher SHA-256 `57ad42a6e5b5ba29c705bf79397efbde6ebdcdc53e0833245849daca8cfbe6c2`. The launcher suite ran 18 tests: 17 passed and the capture-only refusal check was skipped on this bound child. The live-reference and contract checks passed 44 tests, and the Node synthetic reference check passed with runtime unverified. Independent review found no blocker to a local review commit of the binding; it did not authenticate the eventual caller commit or the real runtime.
+
+A disposable Git fixture used gate A, a caller child B and an evidence-only sibling D. The actual source trust and ancestry checks accepted A and D, rejected B as a capture source or evidence descendant, and the identity entry rejected receipt tampering. This is synthetic identity evidence, not full live verification. A separately authenticated caller, clean runtime at A, evidence checkout at D, validated numerical guards and separately approved capture remain necessary. No parity row, CI, push or merge changed.
+
+### 2026-11-07: offline-checker execution regression
+
+A new targeted regression exposes that the assembler executes a substituted caller-checkout offline checker after pointer and transcript checks, before rejecting an incomplete synthetic case. At the pre-fix HEAD, the new test failed as intended; that result was not a passing security or parity result. A private pinned-checkout experiment avoids the substituted checker on malformed evidence, but has not yet established a passing eligible transaction or working-state race protection. The existing admission logic and signed rules remain unchanged.
+
+### 2026-11-07: isolated offline checker and evidence snapshot WIP
+
+The transcript test now mocks only the offline checker and retains the missing and forged transcript controls. The candidate runs the gate-pinned offline checker from a private verified checkout and uses a selected-commit-bound working evidence snapshot for checking and comparison. New tests exercise a substituted caller checker, changed or linked selected artifacts, a changed selected commit, and cleanup on timeout and interruption. This remains a local uncommitted candidate.
+
+The affected Python run passed 52 tests. A synthetic positive fixture reached the required missing-live-runtime rejection while ignoring a forged caller checker; its pinned offline checker also rejected 12 artifact, receipt, marker and symlink mutations. The assembler controls and Node negative controls passed. These are synthetic and focused checks, not a real fit, full Julia suite or parity admission. Independent review found no new proven bypass under a trusted Git object store and private-temp assumption. Same-user mutation, external caller authentication, complete live A/B/D verification, numerical guard validation and POSIX/Windows behavior remain open.
+
+### 2026-11-07: isolated offline Python startup
+
+The local POST-COEF candidate now starts its isolated offline bootstrap and pinned checker with Python site initialization disabled. A new synthetic committed-checker regression failed before this change and passed afterward; it observes the checker's runtime flag and the bootstrap arguments. The focused Python suite passed 53 tests. A synthetic positive fixture using the real pinned offline checker passed and rejected 12 mutations, while a missing live runtime remained rejected. This does not isolate the already-running caller or separate live launcher, authenticate an actual capture, run a fit, or promote a parity row.
+
+The local assembler control command completed successfully and the Node true-parity negative controls reported all passed. These are source controls, not full Julia-suite or paired-fit results.
+
+### 2026-11-07: capture-directory traversal
+
+The local snapshot candidate opens each fixed capture-directory component relative to an open directory descriptor without following links. A static linked-ancestor regression failed before the change and passes afterward. Unsupported snapshot operations now reject the candidate with an explicit unavailable message; an injected unsupported-operation control and a missing directory-descriptor capability control pass. The focused Python suite passed 55 tests before the final diagnostic-only exception wording correction; the three affected targeted tests passed afterward. The synthetic pinned-checker fixture passed and rejected 12 mutations before that wording correction. This does not establish Windows support, guard every same-user race, authenticate the caller or prove a live capture.
+
+### 2026-11-07: snapshot descriptor cleanup
+
+The local candidate retains registered directory descriptors until cleanup, attempts each close even when one reports an error, and preserves a snapshot's own interruption. A separate regression checks that a close error is not hidden when the caller is handling an unrelated exception. Both targeted tests passed after demonstrating the respective defects, and the focused Python suite passed 57 tests. The synthetic pinned-checker fixture still passed and rejected 12 mutations. Review confirmed the two cleanup cases; interruption between an open and registration, an interrupted close, caller authentication and live capture verification remain outside this evidence.
+
+### 2026-11-07: POST-COEF fit-health hold and bare-flag downgrade
+
+A fixed synthetic binary64 3-by-3 matrix has a negative exact determinant yet passes the Float64 Cholesky screen in `hessian_pd`, so an otherwise nominal synthetic record classified as `FIT_HEALTH_PASS`. The local candidate holds numerical admission: `classify` reports every would-be pass as `FIT_HEALTH_INCOMPLETE` while `NUMERICAL_ADMISSION_IMPLEMENTED` is false. Both consumers, the live `check_comparison` and the batch verifier's three-fit check, require a pass and now reject. The P1 verifier `--self-test` therefore stops at its positive sanity step by design.
+
+Bare evidence no longer yields a scientific failure. A bare R `pdHess` flag, a bare R or Julia scalar gradient and a Float64-Cholesky-false matrix are incomplete. A failure is confirmed only by an optimizer-coordinate gradient vector, bound to a valid unique case with verified objective and no recorded error, whose maximum free entry is at least the signed `1e-5` limit and equals its scalar. A new `FIT_HEALTH_INTEGRITY_REJECTED` outcome, checked first, covers a recorded summary that contradicts the vector, matrix or derived field it summarises. `FIT_HEALTH_FAIL_WITH_INCOMPLETE` is retained because tests use it; it still denotes a confirmed failure.
+
+Tests that asserted acceptance now assert rejection, then bypass only the hold so their non-health checks still run. New controls cover the counterexample through the classifier, the verifier helper and `check_comparison`, bare flags, unbound failing vectors, gradients straddling `1e-5` and integrity precedence. Python suites only; no capture, fit, Julia run, signed-ledger edit or push. The numerical admission rule, including any interval certifier and the Hessian-coordinate ruling, remains open.
+
+### 2026-11-07: POST-COEF numerical-admission certifier (diagnostic, still held)
+
+The user ruled the Hessian coordinate to be the full packed free-index Hessian, with the optimizer-coordinate gradient bound (signed, strictly below `1e-5`) stated alongside. `core070_postcoef_fit_health.py` now holds a certifier for that object only. It lifts the recorded binary64 matrix to exact rationals and runs an exact LDL^T (Sylvester) decision on the free block, then applies a Weyl/Rohn margin: with a declared entrywise error radius `r` (plus the recorded symmetrisation asymmetry) and free-block size `k`, `A - k*r*I` positive definite certifies the true Hessian positive definite, `A + k*r*I` not positive definite certifies it not positive definite, and anything between is incomplete. A missing or non-positive radius, a wrong or missing `hessian_coordinate`, an inconsistent `pinned_indices`, a penalised model, a free block above 32 or more than 10 s of exact work all give incomplete. The gradient bound passes only if the optimizer-coordinate maximum plus its declared error is below `1e-5`.
+
+`NUMERICAL_ADMISSION_IMPLEMENTED` stays False, so `classify` still reports every would-be pass as incomplete and does not consult the certifier. Enabled (tests patch it), a pass needs every Julia fit certified and a certified non-positive-definite Hessian on valid, uniquely cased evidence is a failure. The current Julia writer records no error radii or coordinate label, so real records stay incomplete. New `test_postcoef_numerical_admission.py` (11 tests) covers the exact-indefinite counterexample, a margin-adequate positive case, a gradient straddling the limit, a non-stationary reparameterisation, error larger than margin, pinned indices, the ridge exemption and the caps. Existing POST-COEF suites keep their baseline tallies. Python only. Not covered: how `r` is justified, the R `pdHess` flag, and an independent review, which is still owed.
+
+### 2026-11-07: POST-COEF numerical-admission certifier, review defects fixed (still held)
+
+An independent adversarial review found three defects in the held certifier; each now has a regression that failed first. Pinned indices are mandatory, and free plus pinned indices must partition exactly 1..n, where n is the length of the fit's own recorded parameters vector and also the Hessian size. A declared radius below a representation floor (k times 2^-52 times the largest free-block entry for the Hessian; 2^-52 times the gradient maximum for the gradient) is refused. The radii remain caller declarations, so the floor is a sanity bound and not provenance. A certified Hessian failure now needs a record that passes its own checks (raw matrix present and consistent with the symmetrised one, parameter reconstruction matched, verified optimizer profile); otherwise it is incomplete. A disagreement between the fit gradient and the optimizer gradient scalar makes the certifier refuse; the baseline classifier still treats these as distinct recorded objects.
+
+Consequence: the fixed 3-by-3 counterexample (exact smallest eigenvalue about -1e-16) can no longer be certified as a failure by any admissible radius, because that eigenvalue is below the floor. It is incomplete. Added 10 tests (21 in the file); a copy-based mutation run killed all 18 mutants aimed at these fixes. The flag stays False; this is not a claim that the certifier is ready to enable. Python only.
+
+### 2026-11-07: POST-COEF numerical-admission certifier, second review (correction; still held)
+
+Correction to the first certifier entry above: it described 11 tests and a ridge exemption. The certifier has no ridge exemption (a penalised or prior model is incomplete), and the test file now holds 38 tests. A second independent review found no unsound pass but required these changes. (1) An unhashable or non-string case label crashed the enabled classifier with a TypeError; `certify_evidence` now refuses it (incomplete), with a failing-first test and a 5000-record seeded fuzz regression showing `classify` never raises with the flag True. (2) Exactness tests that a float implementation fails: Hessian cases that a float LDL^T mis-decides but exact Fractions decide, a bound whose float sum differs from the exact sum, the gradient limit as the exact decimal 1e-5 (neighbours either side), negative radius, asymmetry and gradient in (-1, 0), a matrix and parameter count that disagree, and a forced recorded-pass plus certified-failure combination. (3) A confirmed certified failure now also needs the recomputed objective within the record's own recorded roundoff check, `loglik_matches` true with no reconstruction error, a recovered log-likelihood equal to minus the optimizer objective, and a well-formed R evidence block; otherwise incomplete. With the flag False the output is unchanged (differential against 993024c1 over 8000 randomized records, 3011 with a failure verdict, 0 differences). `NUMERICAL_ADMISSION_IMPLEMENTED` stays False. Not covered: where `pinned_indices` and the error radii come from (both remain caller declarations), the Julia writer fields, and the gate re-pin. Python only; not ready to enable.
+
+### 2026-11-07: POST-COEF writers record the certifier's fields (still held)
+
+The Julia writer now records `pinned_indices` (complement of `free_indices` in 1..length(parameters)), `hessian_coordinate` and two declared error radii. The coordinate was checked in the code: the adapter evaluates `ForwardDiff.hessian` of `_confint_reconstruct_nll` at `fit.pars.θ_packed`, the full packed layout, so the label `packed_free_index` is true; the generic collector records a coordinate only when its caller declares one. The radii are recorded only when the caller names the method `forwarddiff_exact`: Hessian `2^10 * 2^-52 * max(1, max|H|)`, gradient `2^10 * 2^-52 * max(1, |objective|, max|g|)`. They are declarations, not proofs: forward-mode AD has no step or truncation error, so only binary64 rounding remains, and the factor (a 1024-ulp budget) and the scale (a proxy for the term-magnitude sum, which cancellation can exceed) are assumptions for a reviewer to accept or replace. The record also carries a `*_radius_basis` string. The gradient radius is computed beside the optimizer-coordinate gradient and lifted to the top level by the runner. The R writer records only `hessian_available = FALSE` and `gradient_coordinate = 'tmb_opt_par'`; R admission still rests on the bare `pdHess` flag. Serialisation: the runner's `to_json` uses `repr(Float64)` (shortest round-trip, lossless) and the R runner uses `digits = 17`; no change needed. No verifier change was needed because fit-health records are hashed whole.
+
+New `test_postcoef_writer_fields.py` (11 tests). All baseline Python suites keep their tallies (live-ref 44, fit-health 27, health-contract 5, receipt-integration 85 with 16 skipped, contract-consistency 14, historical-preservation 12, gate-launcher 18 with 1 skipped, preload 2, unheld-contract OK, numerical-admission 21). Julia tests added to `test_postcoef_fit_health_jl.jl` were NOT RUN: a long `Pkg.test()` by another agent held the Mac for the whole wait. No fit was run; `NUMERICAL_ADMISSION_IMPLEMENTED` stays False and nothing is enabled.
+
+### 2026-11-07: correction to the writer-fields entry's test count
+
+The entry "POST-COEF writers record the certifier's fields (still held)" lists `numerical-admission 21` among its baseline tallies. That count was stale when written: `test_postcoef_numerical_admission.py` held 38 tests, as the earlier second-review correction entry already says. The other tallies in that entry matched. The entry above is left as written; this note supersedes the number only.
+
+### 2026-11-07: POST-COEF certifier, third review (still held; not ready to enable)
+
+A third independent review (four lenses and skeptics) found no unsound pass on the unmutated code but showed that the tests could not see most rejection branches. While the hold flag is False, `classify` turns every would-be pass into incomplete, so a test asserting `classify(...) == INCOMPLETE` on a bad record cannot fail when a rejection branch is deleted. Each finding was reproduced first; fixes follow (Python only; the Julia lines are NOT RUN here).
+
+- F2 (reproduced; fixed). 552 syntactic mutants of the fit-health module against the three test files left 86 survivors, 14 of which were `incomplete = True` branches of `_classify_recorded` whose removal admitted an invalid record. New table-driven controls assert `_classify_recorded` itself, with the defect on the last row of the last engine so nothing later can mask a deleted branch. On the final module (695 mutants, including the new code) 30 survivors remained after the first test round, 14 after the second and 9 after the third (a final full sweep of the committed code confirmed 9 of 695). All 9 are equivalent mutants: a doubled `0.0` (2 places), an initial `Fraction(0)` that is never read, `i <= K` versus `i < K` in the pin layout (differs only when `i == K and k > K`, impossible), the default value of a `dict.get` whose two values are both non-None, a second malformed-gradient flag that a later flag always re-sets, and the `tau <= 0` comparison inside a condition that an earlier `ridge is True` flag already makes irrelevant (3 mutants). A 40000-record fuzz of the equivalent candidates showed 0 verdict differences. Only the three postcoef test files are mutated; the contract and live-reference suites are not.
+- F1, F5, M2, M3/W4 (reproduced; fixed). The Julia optimizer block is now bound to the fit: finite point and gradient of equal length, scalar equal to the vector maximum, verified profile, minimum equal to the fitted objective within the objective roundoff rule, and the reconstruction must record the same optimizer point (a new writer field). `certify_fit` alone now needs the packed gradient vector, and both gradient radii in well-formed form even for a certified Hessian failure. The exact float equality between the two gradient maxima is gone: the optimizer-coordinate gradient (the signed rule) and the packed gradient at the Hessian point are separate bounds, each strictly below `1e-5` with its own radius; only the first can certify a failure. The packed side can only block a pass.
+- F3, F4, F7, F8 (reproduced; fixed or tested). A gradient radius of exactly 0 is refused and tested; the radius floor is tested on an off-diagonal peak and on a non-leading free block; the size cap, the work cap and the asymmetry, objective and gradient boundaries are pinned. R `parameters` and the case/dimension binding are constrained only by necessary consistency checks (shared p and K, non-decreasing free-coefficient counts starting at 0, one constant R-minus-Julia parameter-count offset); that is not authentication, and the module docstring says so.
+- M5 (reproduced; fixed). The wall-clock cap is replaced by a deterministic work meter (one unit per exact multiply-add plus operand size). A random 32-by-32 block spanning 2^+-40 passes at about 0.5M units; one spanning 2^+-300 is refused at the cap of 2,000,000 on every machine.
+- F6 (reproduced; fixed). `classify` and `certify_fit` catch exceptions from hostile objects (raising `__eq__`, cycles, deep nesting) and return incomplete.
+- W1 (reproduced; fixed in Python and in the Julia writer, writer lines NOT RUN). The record must carry the fit's own `lambda_constraint` map; the certifier recomputes the pinned packed indices from it (layout: free betas, log sigma, packed loadings) and compares them with the declared `pinned_indices` and with `parameters` at every pin. A liar with no map or an empty map is incomplete. The map is still a record field and must be compared by the receipt verifier with the case's authenticated input specification.
+- W2/W3 (reproduced as unproven; not fixed, by design). Every radius is a declaration: records now carry `radius_status = declared_unproven`, a certified pass carries the status (`classify(...).radius_status`), and any other status is refused because no proof procedure exists. **Admission of a real record remains blocked on an independent derivation of the derivative error radii for the Laplace objective.** The current capture's Gaussian closed-form objective makes the rounding-only argument well posed, but the factor `2^10` and the scale proxy are unproven, and a toy forward-over-forward check in the review found error-to-radius ratios of 500 and 4.8e9 at near-singular and large-scale points.
+
+Flag-False behaviour is unchanged: a differential against 993024c1 over 18000 randomised records (seeds 777 and 4242; 3326 and 3310 of the old classifier's verdicts were failures) shows 0 differences. G6: no new test file is wired into any runner. `NUMERICAL_ADMISSION_IMPLEMENTED` stays False, nothing was pushed, and no row was promoted. Not run: any Julia (the new testset lines, the map helper and the radius fields), a real capture, the gate re-pin (G1 to G4 stand), and the contract and live-reference mutation sweeps.
+
+### 2026-11-07: POST-COEF certifier, fourth review (still held; not ready to enable)
+
+A fourth independent review returned READY_WITH_CONDITIONS. Each item was reproduced before any change; Python only, no Julia or R run, `NUMERICAL_ADMISSION_IMPLEMENTED` stays False, nothing pushed, no row promoted.
+
+- D1 (reproduced; fixed). With the flag True, `_evidence_binding` hashed `(p, K)` from each lambda map, so a list or dict `p` in one fit raised `TypeError`, `classify` turned that into INCOMPLETE, and a confirmed FAIL (optimizer gradient 2e-5) became INCOMPLETE. `p`, `K` and `q_free` must now be plain `int` (not `bool`) before any set or hash, and `_classify` also treats a raising `certify_evidence` as "no certificate", so a malformed record refuses only the certified paths and never changes a verdict recorded without the certifier. Tests: `FourthReviewTests.test_d1_*` (recorded FAIL, FAIL_WITH_INCOMPLETE and INTEGRITY_REJECTED, each with nine garbage values in `p`, `K` and `q_free` of a sibling fit, stay unchanged under the flag; garbage on a clean record gives INCOMPLETE, never PASS; a raising certifier cannot downgrade). Re-run of the review's flag-False versus flag-True comparison on 12000 randomised records: FAIL 805 and FAIL_WITH_INCOMPLETE 2166 and INTEGRITY_REJECTED 1357 all unchanged, 0 downgrades, 0 became PASS (the review's two downgrades, records 9892 and 10011, are gone).
+- D2 (reproduced; fixed for the optimizer block, not for R). The writer optimises `gaussian_profile_nll` with `profile_beta=false`, so its optimizer point is `[beta_free; theta_rr_B]`: one coordinate shorter than the packed vector `[beta_free; log sigma; theta_rr_B]`, i.e. `q_free + p*K - K(K-1)/2` (`rr_theta_len`). Measured on the retained real record: 7 packed parameters, 6 optimizer coordinates. `_optimizer_binding` now requires exactly that length from the fit's own map. The fixtures had optimizer points as long as the packed vector (the code under test had never seen the real relation); `good()`, the writer fixture and about twenty test lines were corrected to the real shape. Tests: the review's fabricated `[42, -7]` point, a length-1 point on a 3-parameter fit, and packed-length and too-long points are all INCOMPLETE. Two disclosures. (1) A length-1 point on the 2-parameter fixture is now CORRECT (2 packed, 1 optimizer), so the review's "length-1 must be INCOMPLETE" holds only against a fit whose map implies a longer point; the tests encode the relation the code produces. (2) R's parameter count is still tied only to Julia's optimizer length by one constant offset (and, in the verifier, to the authenticated lengths through C3 below). The R record carries no layout and no authenticated R layout exists, so no stronger binding was invented. Uniform R lengths of 7 across cases are INCOMPLETE only because the Julia dimensions differ across the cases; with all three cases at the same dimension the constant offset alone cannot refuse a uniform R length.
+- C-a (reproduced; fixed). `radius_status = declared_unproven` lived only on the `str`-subclass verdict and both callers discarded it. New `pass_radius_status` raises unless the verdict is a certified PASS carrying the status. `core070_verify_postfit_policy_batch.verify_state` now returns `postcoef_radius_status` (written by `--output`) and `core070_postcoef_live_ref.verify` returns `radius_status` (printed JSON). The status is NOT written into the retained `receipt.json` or the verifier transcript (the transcript is compared byte for byte, so no line was added). Correction to the third-review entry: its "a certified pass carries the status" was true only of the in-memory verdict object; the trace was not visible to any caller until now. Pinned bytes change: `tools/core070_verify_postfit_policy_batch.py`, `tools/core070_postcoef_live_ref.py` and `tools/core070_postcoef_fit_health.py` are on the launcher pin lists, so the pins are stale until the rebind that is already planned; no pin was edited here.
+- C3 (partly implemented). The authenticated per-case spec that exists is the contract case `CORE070-POSTFIT-COEF-EMPTY-NATIVE` `expected_lengths = [0, 5, 6]`, the coefficient lengths of the three designs, which the verifier already requires of `julia_lengths` and `r_design_columns`. `StatsAPI.coef(fit::GllvmFit)` is a copy of `fit.pars.β` and the writer asserts that block equals the free-coefficient block, so each map's `q_free` must equal the case's expected length. `check_postcoef_authenticated_inputs` (verifier) and `check_lambda_maps` (live reference) now compare it; each fails on a wrong, missing, non-int or bool `q_free` and on a changed case set. MISSING authenticated source: nothing in the contract or case plan authenticates `p` (the number of traits), `K` (rank) or the map `entries` (pins); the contract's `rank` appears only inside the writer's own penalty provenance, which is a record field. Those three stay record fields; no spec was invented. The comparison is wired into `verify_state` and the live reference only; `check_postcoef_three_fit_evidence` is unchanged because existing tests drive it with a patched classifier and evidence that has no maps.
+- C4 (accepted and disclosed, awaiting the user's ruling; NOT certified). R's half of a PASS remains the bare `pd_hessian` flag (sdreport `pdHess`) plus a radius-free gradient bound on R's recorded vector. R records no Hessian matrix, coordinate or radius, so a PASS certifies the Julia fits only. This is now stated in the module docstring. No R logic changed.
+- Docstring and wording corrections. The module docstring said a confirmed failure is only an optimizer-coordinate gradient; with the flag True the exact Hessian certificate also confirms failures, and the docstring now says both. The second-review entry's "more than 10 s of exact work" is stale: the wall-clock cap was replaced by the deterministic work meter (cap 2,000,000 units) in the third round. "The Julia optimizer block is now bound to the fit" means internal consistency (finite vectors of equal length, scalar equal to the maximum, verified profile, minimum equal to the objective, reconstruction from the same point) plus, from this round, the length binding; authentication of the record to its case and data stays with the verifier. The third-review claim "A random 32-by-32 block spanning 2^+-40 passes at about 0.5M units" does NOT reproduce. Re-measured with the writer's radius (`2^10 * 2^-52 * max(1, max|H|)`), three seeds each: a block `D G D` (G a random PD Gram matrix, D scales 2^U(-40,40) or 2^integer(-40,40)) decides at 0.43M to 0.55M units in about 0.25 to 0.33 s and returns INCOMPLETE ("margin does not exceed the declared error bound"); a diagonal-only block spanning 2^+-40 is INCOMPLETE at about 15k units; a unit-scale PD Gram block PASSES at 0.40M units. The 0.5M figure is therefore a work count for a decided-but-uncertified spanning block, not a pass, and a 2^+-40 block cannot pass with the declared radius because `k*r` then exceeds the smallest eigenvalue. Refusal at the cap for 2^+-300 is unchanged.
+- Verification. Tallies after this round: numerical-admission 90 (81 plus 9 new), writer-fields 12, fit-health 27, health-contract 5, contract-consistency 14, historical-preservation 12, unheld-contract OK, preload 2, gate-launcher 18 (1 skipped), live-ref 44, receipt-integration 85 (16 skipped). Flag-False differential against 993024c1 over 18000 randomised records (seeds 777 and 4242, 9000 each; 3 to 4 thousand failure verdicts): 0 differences (the only constant difference is the new `HESSIAN_COORDINATE`). Mutation check on copies (never in the repo): 31 mutants of the new code (type check, raising-certifier guard, optimizer length relation and its operators, map validation, `pass_radius_status`, both `q_free` comparisons, both trace helpers) against the numerical-admission, writer-fields and fit-health suites: 31 killed, 0 survivors. The `postcoef_radius_status` and `radius_status` entries in the two returned dictionaries are checked only by source inspection, because the full verify paths need a retained capture (not run).
+- Not done, and not claimed: R's half of a PASS (C4), authenticated `p`, `K` and map entries (C3), an R parameter layout (D2), the derivation of the error radii (W2/W3), the launcher pin rebind, any Julia or R run, and real-record admission. The hold flag stays False; this is not ready to enable.
+
+### 2026-11-08: POST-COEF certifier, fifth review (still held; not ready to enable)
+
+Two defects from an independent review, each reproduced by a failing test first. Python only, no Julia or R run, `NUMERICAL_ADMISSION_IMPLEMENTED` stays False, nothing pushed.
+
+- Optimizer point binding (reproduced; fixed). `_optimizer_binding` checked only the length of the optimizer point and that the reconstruction used the same point. A point of `[123.0]` with `parameters` at `[0.0, 0.0]` still gave FIT_HEALTH_PASS under the flag. The point must now equal, as exact values with no tolerance, the packed `parameters` with the log sigma slot (index `q_free + 1`) removed. A mismatch is INCOMPLETE, as every other binding error in `_certify_fit` is; a recorded FAIL is untouched because `_classify` returns it before the certifier.
+- PASS requires `confirmable` (reproduced; fixed). `_classify` accepted a PASS when every per-fit verdict was PASS, even if `certify_evidence` reported the case set unconfirmable or a fit's own `confirmable` False (the evidence binding). It now also needs the overall `confirmable` and `confirmable is True` on every certificate.
+- Tests: `FifthReviewTests` (3). Pinned bytes change in `tools/core070_postcoef_fit_health.py` and `tools/test_postcoef_numerical_admission.py`, so the launcher pins need the planned rebind (branch `claude/postcoef-pin-rebind-20261107` not touched).
+
+
+## 2026-11-28: prior-table documentation build
+
+- The manual now includes the penalized source-fit result and eight convergence
+  docstrings, resolving the nine missing entries reported by Documenter.
+- A local-preview build on the source archive for commit `08e407b`, with this
+  reference-page change, exited 0. Its log SHA-256 is
+  `8a1833dc42f9793f2ca5d1d61c12d0b8761513029abf081932178218bd1c6c04`.
+- The source change is documentation-only. The earlier package-suite result
+  remains evidence for unchanged production code, not a new full-suite run.
+
+- The README now points to the separate supported Gaussian prior-table routes.
+
+The local-preview manual build including the README correction exited 0; its
+log SHA-256 is `f30ddb47baf8af13243deb649437aea0292f97ba0fa30390a29a4a9616a73dbe`.
+
+The prior guide now states the finite, positive mean and shape greater than one
+required for Gamma residual-SD and unique-SD rows. An isolated local-preview
+manual build on unchanged production source exited 0; log SHA-256:
+`30b6ae7230c7c1e05ff4c495e3e2be9a0ed4639e7c5118a11b02289b8bbb6365`.
+
+## 2026-12-01 GitHub release candidate v0.3.0
+
+Prepared the accumulated `news/` fragments under a versioned v0.3.0 changelog
+heading; the existing project version is already 0.3.0. The release is not
+authorized for tagging yet: the project status still requires a current issue
+ledger, R bridge parity reconciliation, documentation review, and Rose signoff.
+
+Checks: fragment fold preview and write completed for 6 files; version and
+heading consistency, no-placeholder scan, and `git diff --check` passed. The
+unchanged current main `ecbe7d85d3e22abb16339a526e24cc51de6baaa9` has successful
+Julia 1.10 and current Julia CI shards plus Documenter. On the exact release
+worktree at that source commit, `julia --project=docs docs/make.jl` exited 0;
+log SHA-256 `31ee9df912a0f5c44512746e8b974843aafc622698afdf21d149b0242e8ff5fb`.
+The preview reported local-deploy, package.json, and chunk-size warnings.
+Production and test source are unchanged; the current changelog branch has not
+yet run its own GitHub checks. The issue/parity ledger, R bridge, and Rose
+release signoffs remain open. No Julia General submission, tag, or GitHub
+Release has been made.
+
+2026-12-01: Release changelog review found that the v0.3.0 root entry did not
+explicitly include Normal or Student-t priors on named Gaussian source-model
+mean coefficients. Added this clarification, consistent with the existing
+prior guide. Production and test source are unchanged. The corrected local
+DocumenterVitepress preview on Julia 1.12.6 exited 0; all pages rendered.
+Local-deploy, default package.json, and chunk-size notices remain warnings.
+Production and test source are unchanged; no tag or release action.
+
+## 2026-12-01: changelog structure test accepts the v0.3.0 release heading
+
+The release-note edit changed the root heading from `## Unreleased` to
+`## GLLVModels.jl v0.3.0`, but the changelog structure test still matched only
+`## v0.3.0` and assumed one Unreleased or Development section above it. Updated
+the test to accept either v0.3.0 heading form, allow zero or one prior
+Unreleased/Development section, and avoid index arithmetic when the heading is
+missing. No package source or documented behavior changed.
+
+On the prior PR head `2c85c2e`, GitHub Actions run `46807358954` passed seven
+Julia shards and failed shard 4 on the heading assertion, followed by a
+`nothing - 1` error. The P1 parity checks passed. Julia 1.13.4 reproduced both
+diagnostics before the edit. After the edit, the focused changelog test passed
+4/4 locally on Julia 1.13.4 and Julia 1.10.12. The updated PR head still needs
+its full GitHub checks.
+
+## 2026-12-06 column_coef IID slice (miss_column_coef)
+
+Gaussian IID response-column coefficients: `column_coef` parses the bar and,
+on a `GaussianColumnCoefFit`, returns the `term` / `Estimate` / `Std.Err` /
+`status` table. `fit_gaussian_column_coef` maximises the marginal likelihood.
+`phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are
+refused at fit time. No `API_STABLE` / `API_EXPERIMENTAL` list exists in the
+repo, so the new exports are proposed as experimental in the PR rather than
+classified in code.
+
+Local check, Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+JULIA_NUM_THREADS=4`:
+
+```
+julia --project=. -e 'include("test/auto/test_column_coef_parity.jl"); include("test/auto/test_news_fragments.jl")'
+```
+
+`column_coef R parity (miss_column_coef)`: 138 passed, 0 failed, 0 errored
+(21.5s). `news fragments`: 13 passed, 0 failed. Printed pin:
+`max_abs=6.12776794306491e-8`, `max_rel=7.91449242639651e-7`,
+per-quantity max abs `Sigma=6.13e-8`, `Estimate=2.24e-8`,
+`sigma_eps=2.14e-8`, `Std.Err=2.58e-9`, `logLik=1.49e-12`.
+Comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)`. Oracle: gllvmTMB 0.9.1
+git `1763c294b874ef2eb55dac73383d157d5200b7f5`, R 4.3.3, TMB 1.9.10.
+Full `Pkg.test()` / `test/runtests.jl` and Documenter were not run.
+JLL / Aqua / JET not run. No API-stability test file exists.
+
+## 2026-12-13 column_coef Documenter repair (miss_column_coef)
+
+Documenter on PR #1667 (`0f8d55598`, run 47939793224) stopped before rendering
+with `[:docs_block, :missing_docs, :cross_references]`. `extract_Sigma` was
+listed in both `docs/src/api.md` and `docs/src/postfit-extractors.md`.
+`ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit` had
+docstrings and were absent from every `@docs` block, so
+`[`GaussianColumnCoefFit`](@ref)` in `column_coef` could not resolve.
+
+The API `@docs` block now names those three types and no longer repeats
+`extract_Sigma`. Strictness (`warnonly = false`) is unchanged.
+`.github/` was not edited.
+
+Local, Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+GLLVM_DOCS_DEPLOY=false`:
+
+```
+julia --project=docs docs/make.jl
+```
+
+Exit 0. No `┌ Error` and no `LoadError`. Documenter printed one warning that
+it could not auto-detect the build environment (no `GITHUB_TOKEN` in this
+shell); CI supplies that token.
+
+```
+python3 tools/check_reader_surface.py --landing-contract
+python3 tools/check_reader_surface.py --rendered docs/build/1
+```
+
+`LANDING_CONTRACT_PASS` and `READER_SURFACE_PASS source_files=23`.
+`READER_SURFACE_PASS rendered_pages=37`. Rendered anchors present:
+`GLLVModels.GaussianColumnCoefFit`, `GLLVModels.ColumnCoefTable`,
+`GLLVModels.ColumnCoefTerm`. No `src/` or `test/` change. `Pkg.test()`,
+JET, Allocs, and Aqua were not re-run.
+
+## 2026-12-16 Julia 1.10 Student-t and masked Gaussian convergence
+
+The focused replay on Linux Julia 1.10.14 passed 203 assertions. The
+eight-shard `Pkg.test()` run on engine commit `005ebcd5c` passed 46,106
+assertions with 116 marked broken, zero failed, and zero errored. Shard 2
+used `OPENBLAS_CORETYPE=PRESCOTT` to match the original failures. The local
+Documenter build and reader checks passed. See
+[the convergence report](after-task/2026-12-16-julia-110-convergence.md).
+
+## 2026-12-14 structured rank selection draft
+
+Julia 1.13.4 loaded the package from the draft worktree based on `a88b78d8f`
+with one Julia and BLAS thread. The four structured tests in `test/auto/`
+passed 260 assertions. `test_select_lv_759.jl` passed seven assertions.
+`python3 tools/check_reader_surface.py --landing-contract` passed with 24 source
+pages. See [structured rank selection draft](after-task/2026-12-14-structured-rank-preview.md).
+The review follow-up shared site and fold label validation. The affected
+structured suite passed 62 assertions, including the `NaN` fold-label regression.
+
+## 2026-12-14 NB2 blocked rank selection
+
+Julia `3ed37a63b` on Julia 1.13.4 passed 346 focused assertions with
+one Julia and one BLAS thread. The replicated NB2 fixture scored all
+16 folds and refit ranks (0,2) on 400 cells. The selected refit gradient
+was `9.846e-7`. R agreed on the selected ranks, and the largest held
+log-score difference was 0.000413. The landing contract passed at the
+local integration `5a692fa4f`. Both package tutorials replayed their
+Gaussian and grouped-binomial examples and the automatic shortcut. See the
+[NB2 checkpoint](after-task/2026-12-14-structured-nb2-prediction.md).
+
+## 2026-12-14 Grouped-binomial blocked rank checks
+
+`c9a6f9ccf` passed 153 focused assertions on Julia 1.13.4. All 16
+held folds qualified on the original and split fixtures. At native R
+training estimates, the held scores agreed within `4.4e-12`. The
+shortcut and legacy rank checks passed 30 assertions at `ae4c01222`.
+See the [checkpoint](after-task/2026-12-14-structured-binomial-prediction.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson rank checks
+
+`310fcb674` passed 330 focused assertions on Julia 1.13.4. The new
+conditioned mode matched all six saved native R likelihoods within
+`5.35e-12`. All six independently fitted candidates qualified at the
+same `1e-6` gradient cutoff. Cell BIC chose (0,2), and AIC and group BIC
+chose (1,1), matching R. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-ranks.md).
+
+## 2026-12-14 Mixed Gaussian and Poisson prediction
+
+`588452db3` passed 181 focused assertions on Julia 1.13.4. The mixed
+selector scored four candidate pairs across four folds. The (1,1) refit
+used 400 cells and the fitting shortcut reproduced the comparison.
+R and Julia held scores agree within `1.17e-11` at the saved native
+R parameters. See the
+[checkpoint](after-task/2026-12-14-structured-mixed-prediction.md).
+
+## 2026-12-14 Bernoulli held-group prediction
+
+`9795967d7` passed 250 focused assertions on Julia 1.13.4. Four rank
+pairs scored all four folds and selected (1,2) on 400 single trials.
+The shortcut with the trial matrix omitted reproduced the explicit
+grid and refit with a matrix of ones. A one-class training trait
+withheld the affected fold and the comparison winner. See the
+[checkpoint](after-task/2026-12-14-structured-bernoulli-prediction.md).
+
+## 2026-12-14 Gamma held-group prediction
+
+`ee64d5cdf` passed 348 focused assertions. Four candidate rank pairs
+scored across four whole-group folds and refit (1,1) on 400 responses.
+The shortcut reproduced the full comparison. One held block reached a
+rounding-scale covariance boundary and the fixed-point score agreed
+with the independent calculation. Six Gamma information-criterion
+candidates qualified. The new optimizer reached a higher likelihood at
+(1,1) and changed the close cell-BIC minimum. See the
+[checkpoint](after-task/2026-12-14-structured-gamma-prediction.md).
+
+## 2026-12-14 Zero-truncated Poisson held-group prediction
+
+`8d60d9965` passed 489 focused assertions. Four rank pairs scored across
+four whole-group folds and refit (0,2) on 400 responses. The shortcut
+reproduced the comparison and the selected model. A training trait
+with only ones withheld its fold score. The ordinary Poisson
+comparison and shortcut replay also passed. See the
+[checkpoint](after-task/2026-12-14-structured-truncated-poisson-prediction.md).
+
+## 2026-12-14 Right-censored Poisson held-group prediction
+
+`8e5a5b741` passed 375 focused assertions on Julia 1.13.4. All four
+rank pairs scored across all four whole-group folds. The selected
+ranks were (1,1), refit on 400 responses with 25 free parameters.
+The shortcut reproduced the comparison and refit. Changing held exact
+counts or censor limits left the training inputs and fits unchanged.
+See the
+[checkpoint](after-task/2026-12-14-structured-censored-poisson-prediction.md).
+
+## 2026-12-14 NB1 held-group prediction
+
+`21de12e4b` passed 296 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (1,2) refit on 400 counts with 34 free parameters. The shortcut
+reproduced the comparison and refit. Changing a held count left the
+training parameters and the estimated dispersions unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-nb1-prediction.md).
+
+## 2026-12-14 Beta logit held-group prediction
+
+`f89f57a6d` passed 354 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (0,2) refit on 400 proportions with 29 free parameters.
+The shortcut reproduced the explicit selection. Roundoff-scale
+covariance factorization qualified a difficult training fold with
+the same outer gradient cutoff and signed conditional curvature.
+See the [checkpoint](after-task/2026-12-14-structured-beta-prediction.md).
+
+## 2026-12-14 Grouped beta-binomial held-group prediction
+
+`65eb46ee2` passed 346 focused assertions on Julia 1.13.4.
+Four rank pairs scored across four whole-group folds. The selected
+ranks (0,2) refit on 400 success and trial pairs with 29 free parameters.
+The shortcut reproduced the explicit selection and refit. Changes to
+held successes and trial counts each left training inputs and estimates
+unchanged.
+See the [checkpoint](after-task/2026-12-14-structured-betabinomial-prediction.md).
+
+## 2026-12-14 Zero-truncated NB2 information criteria
+
+Julia `ea7b03b7e` qualified all six pairs with the direct source
+factor and existing optimizer retries. AIC and both BIC conventions
+selected (0,1). The largest accepted outer gradient was `9.63345e-7`.
+The focused structured fit and selector checks passed 214 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-information-criteria.md).
+
+## 2026-12-14 Zero-truncated NB2 held-group prediction
+
+At Julia `aac9a139d` all 16 ranks and folds scored. The selected
+ranks (0,2) refit on 400 positive counts with 29 free parameters.
+The automatic-rank shortcut reproduced the comparison and refit.
+The held-count change preserved the training fit and sizes. The
+focused tests passed 156 assertions.
+See the [checkpoint](after-task/2026-12-14-structured-truncated-nb2-prediction.md).
+
+## 2026-12-15 Masked Poisson structured ranks
+
+The masked Poisson selector passes 60 focused checks at 7920528ee.
+The paired fixture qualifies four information-criterion candidates,
+16 blocked scores and the exact fitting shortcut. The literal
+tutorial at 5d9a8db05 refits the (1,1) winner on 195 observed cells.
+[After-task record](after-task/2026-12-15-masked-poisson-rank.md).
+
+## 2026-12-15 Masked grouped-binomial ranks
+
+Production 9031046cd passes 126 focused checks and the complete
+grouped 16-fold shortcut. The paired observed-cell fixture
+compares four rank pairs and 16 blocked scores. All criteria
+choose (1,1) and blocked CV refits 195 measured response cells.
+[After-task record](after-task/2026-12-15-masked-binomial-rank.md).
+
+## 2026-12-15 Masked NB1 eligibility regression check
+
+The prior complete-data checkpoint expected the selector to refuse a
+missing count. Masked NB1 now reports observed cells when a fit fails.
+The updated check verifies both fold counts, both failed scores and
+the empty choice when the iteration limit is zero.
+[After-task record](after-task/2026-12-15-masked-nb1-eligibility.md).
+
+## 2026-12-15 Masked Lognormal structured ranks
+
+Julia 1.13.4 with one Julia and BLAS thread passed 245 focused assertions
+covering Lognormal, masked Gaussian, structured selection, and the fitting
+shortcut. The literal two-rank tutorial completed its IC and blocked CV
+comparisons on 92 measured response cells. At all 16 fitted R BFGS parameter
+points, the Julia scorer matched the training and held likelihoods within
+`4.82e-11` and `5.55e-13` in absolute difference. The replicated fixture
+qualified 16 folds across four single-pair calls on Totoro. Recombining their
+losses selected (1,1), whose single-pair fit refit on 392 measured cells. The
+largest independently fitted held-score difference against R BFGS was 0.14868.
+All four IC fits qualified. AIC and site BIC selected (1,1), and cell BIC
+selected (0,2), matching the R BFGS choices. The reader surface passed across
+24 source files.
+[After-task record](after-task/2026-12-15-structured-masked-lognormal.md).
+
+## 2026-12-15 Masked Beta structured ranks
+
+The masked selector estimates one precision per response. Its blocked
+score uses measured training and held cells and signed observed
+curvature. All 144 focused assertions passed on Julia 1.13.4, including
+the complete Beta regressions, mask and missing equivalence, and the
+negative curvature and failed-fold controls. All four candidate pairs
+qualified on the 392-cell fixture. AIC, cell BIC and site BIC selected
+(0,2), with 29 free parameters.
+
+## 2026-12-15 Masked beta-binomial structured ranks
+
+The selector pairs measured successes with their trial totals and
+maps each cell to its response precision. A blocked fold retains
+the observed cells, groups, successes and trials alongside its
+signed log score. All 294 focused assertions passed. The matching
+two-source fixture qualified all four candidate pairs on 392
+measured cells. AIC and blocked CV selected (0,2). Both BIC
+conventions selected (0,1). All 16 required blocked scores were
+finite, and the full-data blocked refit used 29 free parameters.
+
+## 2026-12-15 Masked zero-truncated rank checks
+
+The measured count paths retain observed ones and apply the
+training support checks after omitting missing cells. The NB2
+likelihood maps each measured cell to its response size and
+keeps the signed conditional curvature check. All 322 focused
+assertions passed. The measured zero-truncated Poisson grid
+qualifies all four information-criterion pairs on 392 cells
+and scores all 16 whole-group folds. Group BIC and blocked
+CV choose (0,2). The local NB2 fixture checks are in progress.
+
+## 2026-12-15 Measured ZIP structured ranks
+
+The selector uses measured zero and positive counts for the ZIP
+likelihood, cell and site BIC, and held-group scoring. Julia 1.13.4
+passed 388 focused ZIP assertions, covering the two covariance
+factor layouts, the signed precision gates, mask and missing
+equivalence, measured fold counts, and the fitting shortcut.
+Complete ZINB2 and grouped zero-inflated binomial checks passed
+802 assertions. The reader source check covered 24 files. The
+fitted R and Julia comparison remains open.
+[After-task record](after-task/2026-12-15-masked-zip-rank.md).
+
+2026-12-15: Measured ZINB2 rank selection uses response-specific size
+parameters for masked information criteria and held-group scoring.
+Julia 1.13.4 with one Julia and BLAS thread passed 479 assertions in the
+ZINB2 file, including 60 on the new ragged-gradient and measured fitting
+paths. A separate measured-source confounding control passed 2 assertions.
+ZIP and zero-inflated binomial passed 387 and 383 assertions. The reader
+source check passed for 24 files. The paired R and Julia
+comparison is tracked separately.
+[After-task record](after-task/2026-12-15-masked-zinb2-rank.md).
+
+2026-12-15: Measured grouped ZIB rank selection carries the paired
+success and denominator through information criteria, whole-group
+scoring and the fitted shortcut. Julia 1.13.4 with one Julia and BLAS
+thread passed 431 ZIB assertions, including 48 on the measured route,
+along with 387 ZIP and 481 ZINB2 assertions. The extracted tutorial
+ran four site-BIC fits on 424 measured cells. The reader source check
+passed for 24 files. Paired production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-zib-rank.md).
+
+2026-12-15: Measured shared-predictor Delta lognormal and Delta Gamma
+rank selection extends the observed-cell likelihood, gradients,
+information criteria, whole-group CV and fitted shortcut. Julia
+1.13.4 with one Julia and BLAS thread passed 210 focused assertions.
+The extracted lognormal tutorial compared four site-BIC candidates
+on 424 measured cells using the archived interleaved folds. The
+reader source check passed for 24 files. Paired production fits are
+tracked separately.
+[After-task record](after-task/2026-12-15-masked-delta-rank.md).
+
+2026-12-15: Measured Tweedie rank selection uses the measured pairs
+of mean, dispersion and power derivatives for both fixed common
+and estimated per-response powers. Julia 1.13.4 with one Julia and
+BLAS thread passed 206 Tweedie assertions and 210 adjacent Delta
+assertions. The reader source check passed for 24 files. Paired
+production fits are tracked separately.
+[After-task record](after-task/2026-12-15-masked-tweedie-rank.md).
+
+2026-12-15: Measured probit and complementary log-log structured
+binomial rank selection accepts masks and missing success or trial
+counts for information criteria, whole-group scoring and the fitted
+shortcut. Julia 1.13.4 with one Julia and BLAS thread passed 482
+two-link, 66 masked logit and 28 Bernoulli assertions. The extracted
+grouped cloglog tutorial ran all four BIC fits and 16 held folds on
+the paired mask. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-binomial-links-rank.md).
+
+2026-12-15: G22b measured ordinal structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 255 focused assertions. The exact logit tutorial ran four BIC fits on 568 measured cells and 16 held folds on 426 training and 142 held cells per fold. The reader source check passed for 24 files.
+[After-task record](after-task/2026-12-15-masked-ordinal-rank.md).
+
+2026-12-15: G23b measured Student-t structured ranks. Julia 1.13.4 with one Julia and one BLAS thread passed 333 Student-t and 245 neighboring assertions. Fixed and estimated degrees of freedom each completed four BIC fits and 16 whole-group held scores on the shared fixture. Both selectors and fitted shortcuts agreed within each mode. The archived complete-data comparison was identical in both modes.
+[After-task record](after-task/2026-12-15-masked-student-rank.md).
+
+2026-12-15: Rank tutorial CSV downloads. The docs-only follow-up to G23b copies all 19 `structured-rank-*.csv` assets into each rendered site. The final tutorial page passed the 38-page reader check, all four CSV links resolved, and all 19 rendered files matched the package source bytes. The postbuild block passed eight local and synthetic deployment checks.
+
+2026-12-15: structured Exponential rank selection at Gamma shape one. Julia 1.13.4 used one Julia and one BLAS thread. Focused suite 756 passed, including 50 Exponential rank checks and the Exponential, Gamma, binomial link and Poisson neighbors. Both native grids qualified four information-criterion candidates and 16 CV folds. Public shortcut outputs and refit coordinates matched. All fitted training points reproduced their signed held scores, with largest gradient finite-difference discrepancy `2.91e-8`. Julia replayed all 32 R-fitted scores within `2.01e-10` log units. The literal tutorial and Documenter local build passed, the reader checker passed for 38 rendered pages, and both downloaded CSVs matched their source bytes. See `docs/dev-log/after-task/2026-12-15-structured-exponential-rank.md`.
+
+2026-12-15: Structured ranks for Gaussian, Poisson and Exponential traits. The measured Julia fixture qualified four information-criterion candidates and 16 folds. Both public fit shortcuts matched the selector tables and returned estimates. At 16 newly fitted training points, the separate Python replay agreed within `2.85e-13` log units. A held-only positive measurement changed its score with identical training estimates. See [the after-task report](after-task/2026-12-15-structured-mixed-exponential-rank.md).
+
+2026-12-15: Bernoulli logit in structured mixed ranks. Julia 1.13.4 with one Julia thread and one BLAS thread passed 419 focused assertions. All four measured information-criterion candidates and 16 blocked folds qualified. The public BIC and blocked-CV shortcuts matched the selector results. All 16 finite-difference and independent score replays passed. Flipping one held binary outcome changed its score with exactly equal training estimates and likelihood. The literal tutorial reproduced both winners with the packaged data. See [the after-task report](after-task/2026-12-15-structured-mixed-bernoulli-rank.md).
+
+2026-12-15: Gaussian-containing structured mixed family subsets. Julia 1.13.4 with one Julia and one BLAS thread passed 521 focused assertions. All four newly admitted layouts passed their rank-zero pilots. The measured grids qualified 16 information-criterion candidates and 64 CV folds. All matching public shortcuts, 64 endpoint derivative checks and independent fitted likelihood replays passed. The reader-source check passed. See [the after-task report](after-task/2026-12-15-structured-mixed-subsets-rank.md).
+
+2026-12-15: Structured rank mixtures of Poisson, Exponential and one-trial Bernoulli traits. Julia 1.13.4 with one Julia and one BLAS thread passed 713 focused assertions. All four measured layouts qualified their rank-zero pilots, 16 information-criterion candidates and 64 held folds with zero Gaussian residual parameters. Both fitted shortcuts matched their explicit comparisons, and all 64 derivative checks and 80 independent fitted likelihood replays passed. See [the after-task report](after-task/2026-12-15-structured-mixed-nongaussian-rank.md).
+
+2026-12-15: Measured hurdle Poisson ranks with intercept-only occurrence and ranked positive-count covariance. Julia 1.13.4 with one Julia and one BLAS thread passed 424 focused assertions. All four information-criterion candidates and 16 held folds qualified on the 392-outcome fixture, including 219 positive counts. Both fitted shortcuts matched the explicit selection. Independent likelihoods at the fitted parameters and both held-only perturbations agreed within `9.10e-13` log units. See [the after-task report](after-task/2026-12-15-structured-hurdle-poisson-rank.md).
+
+2026-12-15: Measured hurdle NB2 compares named ranks through the signed-curvature zero-truncated count route and estimates one size per trait. Julia 1.13.4 with one Julia and one BLAS thread passed 340 focused assertions. The sparse mask reproduced its size diagnostic and withheld both automatic selections. The matched-zero grid qualified four IC candidates and 16 held folds, and both automatic shortcuts matched the explicit selections. Independent replay at the fitted parameters matched all checked components within `6.54e-11` log units. See [the after-task report](after-task/2026-12-15-structured-hurdle-nb2-rank.md).
+
+2026-12-15: Measured hurdle Beta compares named covariance ranks for interior proportions and estimates one precision per trait. Julia 1.13.4 with one Julia and one BLAS thread passed 191 focused assertions. All four IC rows and 16 held folds qualified, and both automatic shortcuts matched the explicit fits. Independent replay agreed within `2.45e-11` log units at the fitted coordinates. See [the after-task report](after-task/2026-12-15-structured-hurdle-beta-rank.md).
+
+2026-12-15: G36 structured Poisson–Gamma rank selection. Julia 1.10.12 ran on one Julia thread and one BLAS thread from base `a0cfc324c0924a357053081462556696b739305b`. Nine focused files passed 706 assertions, including 75 for the new mixture. The shared 392-cell grid qualified four IC candidates and 16 whole-group folds. Both public shortcuts reproduced the explicit refits. The normalized Julia likelihood at the R pilot coordinates agreed within `3.55e-11` log units. A separate training replay reproduced all 16 Julia held scores exactly. See `2026-12-15-mixed-poisson-gamma-rank.md` for scope and receipts.
+
+2026-12-15: G37 structured Poisson–NB2 rank selection on base `4e9482b5d84be9a29520a84628c68bc584842e0f`. Julia 1.10.12 ran with one Julia and one BLAS thread. Twelve focused files passed 860 assertions, including 83 for the new mixture. The corrected measured run qualified four candidates for both BIC conventions and all 16 folds. Both BIC shortcuts and the CV shortcut reproduced the explicit refits. Independent re-evaluation of four full and 16 training endpoints agreed within `6.82e-13` log units for training and `1.02e-12` for held scores. The first grid's two fold failures and the bounded Newton correction are in `2026-12-15-mixed-poisson-nb2-rank.md`.
+
+2026-12-15: G41a fixed-coordinate Gaussian–Gamma likelihood on base `d379c3d8fc0405754c9bc8df80c60589d8c22344`. Nine structured mixture test files passed 702/702 assertions in 55.70 s on Julia 1.13.4 with one Julia thread and one BLAS thread. Four rank pairs and two cell sets replayed in 17.02 s on Julia 1.13.4 and 32.07 s on Julia 1.12.6. The maximum centered-difference discrepancy over the Gaussian log SD and three Gamma log shapes was 1.56e-8. Julia 1.13.4 agreed with the independent training, joint, and held likelihoods within 3.98e-13 log units. The after-task report structure passed. The repository-wide closeout checker found a pre-existing malformed Totoro gate. See [the after-task report](after-task/2026-12-15-mixed-gaussian-gamma-fixed-point.md).
+
+2026-12-17: The masked beta-binomial rank test uses a fixed count matrix. The previous seeded generator produced different fixtures on Julia 1.10.14 and 1.13.5. A cross-replay on Linux found the same boundary refusal for the 1.10 draw on both runtimes and two eligible folds for the fixed draw. Both versions passed all 50 masked-fixture assertions. See [the after-task report](after-task/2026-12-17-masked-betabinomial-julia-110.md).
+
+2026-12-17. Public structured ranks for Gaussian, Poisson, and Gamma traits on base `bf56c814`. Julia 1.13.4 used one Julia thread and one BLAS thread. The new public test passed 77 assertions, and six neighboring files passed 366 more. The explicit and shortcut comparisons agreed for all four cell BIC candidates, all 16 held scores, and the respective full-data fits. Both BIC conventions and blocked CV selected ranks (1,1) on 392 measured responses. Removing the last Gamma trait from a training split withheld the CV winner. Held-score checks preserved positive continuous densities and refused positive scores for count-only holdouts. See [the after-task report](after-task/2026-12-17-structured-rank-mixed-gaussian-poisson-gamma.md).

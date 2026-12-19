@@ -214,6 +214,22 @@ function _twopart_mode_stage(family, y::AbstractVector,
     return z, false
 end
 
+# Row check for one site. The site kernels read `y[t]` (and `fams[t]` for a per-species
+# family vector) for t in 1:size(Λc, 1) under `@inbounds`, and `_twopart_logpost` walks
+# `eachindex(y)` into predictors of length size(Λc, 1). A response with a different number
+# of rows was therefore read out of bounds: a `Y` one row short returned a finite value
+# built from the next column's first entry, and a `Y` one row long read past the predictor.
+# Every site evaluation enters through `_twopart_mode_search`, so the check lives there.
+function _check_twopart_site_rows(family, y::AbstractVector, Λc::AbstractMatrix)
+    p = size(Λc, 1)
+    length(y) == p || throw(DimensionMismatch(
+        "two-part Laplace: the response has $(length(y)) rows (traits) but the loadings " *
+        "have $p; Y must be p×n with p = size(Λc, 1)."))
+    family isa AbstractVector && length(family) != p && throw(DimensionMismatch(
+        "two-part Laplace: $(length(family)) per-species family markers for p = $p traits."))
+    return nothing
+end
+
 # Per-site mode search (#484). Returns `(z, converged)`.
 # Fisher scoring runs first, so a site where the old search converged without
 # overshooting keeps its exact path and value. Fisher scoring converges only linearly
@@ -230,6 +246,7 @@ function _twopart_mode_search(family, y::AbstractVector,
         βz::AbstractVector, βc::AbstractVector;
         offsetz = nothing, offsetc = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
+    _check_twopart_site_rows(family, y, Λc)
     z, ok = _twopart_mode_stage(family, y, Λz, Λc, βz, βc, :fisher;
                                 offsetz = offsetz, offsetc = offsetc, maxiter = maxiter, tol = tol)
     ok && return z, true
@@ -366,6 +383,10 @@ function twopart_marginal_loglik_laplace(family, Y::AbstractMatrix,
         Λz::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector;
         offsetz = nothing, offsetc = nothing, kwargs...)
+    # Refused here as well as per site, so a Y with no columns is also checked.
+    size(Y, 1) == size(Λc, 1) || throw(DimensionMismatch(
+        "two-part Laplace: Y has $(size(Y, 1)) rows (traits) but the loadings have " *
+        "$(size(Λc, 1)); Y must be p×n with p = size(Λc, 1)."))
     acc = 0.0
     @inbounds for s in axes(Y, 2)
         ozs = offsetz === nothing ? nothing : view(offsetz, :, s)
@@ -1557,7 +1578,8 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
     _refuse_mask_route("fit_zip_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -1565,6 +1587,7 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zip_gllvm: hessian must be :observed or :fisher; got :$hessian"))
     _check_twopart_support("fit_zip_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zip_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
@@ -1592,14 +1615,14 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                                                       offset, newton_maxiter, newton_tol) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR)
         ff = fit_zip_gllvm(Y; K = K, offset = offset, hessian = :fisher, g_tol = g_tol,
                            iterations = iterations, newton_maxiter = newton_maxiter,
-                           newton_tol = newton_tol)
+                           newton_tol = newton_tol, _warn_zero_columns = false)
         θf = vcat(ff.βz, ff.βc, pack_lambda(ff.Λc))
         res2 = Optim.optimize(negll, θf, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                               autodiff = :finite)
         Optim.minimum(res2) < Optim.minimum(res) && (res = res2)
     end
     # #573: never end below the nested Poisson fit (see `_zi_nested_guard`).
-    pf = try fit_poisson_gllvm(Y; K = K, offset = offset) catch; nothing end
+    pf = try fit_poisson_gllvm(Y; K = K, offset = offset, _warn_zero_columns = false) catch; nothing end
     if pf !== nothing
         θn = vcat(fill(_ZI_NESTED_BETAZ, p), pf.β, pack_lambda(pf.Λ))
         res = _zi_nested_guard(negll, res, pf.loglik, θn, g_tol, iterations)
@@ -1711,6 +1734,7 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q_full = size(X, 3)
+    _check_finite_covariates(X, "fit_zip_gllvm_cov")
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
@@ -2004,6 +2028,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q_full = size(X, 3)
+    _check_finite_covariates(X, "fit_zinb_gllvm_cov")
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
@@ -2320,6 +2345,7 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q_full = size(X, 3)
+    _check_finite_covariates(X, "fit_zib_gllvm_cov")
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)

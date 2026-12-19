@@ -8,10 +8,11 @@ or cloglog link. Automatic selection declines at 20 traits; dimensions above
 five or predictor-informed scores retain Laplace with warning and provenance.
 
 `aghq_control` uses the controls documented by [`fit_poisson_gllvm`](@ref).
-Adaptation uses observed curvature, no ridge, and the frozen-reference outer
-loop. Metadata retains trials, masks, offsets, starts, caches and convergence;
-a usable nonconverged quadrature result is reported as nonconverged. Convergence
-means the frozen-node gradient rule, not total re-adapted stationarity.
+Adaptation uses observed curvature without a ridge. Complete rank-two
+Bernoulli-logit fits with at least four nodes and the default outer controls
+can use the total gradient of the re-adapted likelihood. When a candidate
+cannot be certified with that gradient, the fit uses the frozen-node outer
+loop. Fit metadata records which gradient certified convergence.
 `confint(fit,Y)` uses the fitted frozen objective; `predict` returns success
 probabilities and `simulate` returns counts using retained trials. At new sites,
 provide trials and offsets explicitly when training used nonunit/nonzero values.
@@ -61,8 +62,12 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         end
         push!(starts,alt)
     end
-    result=merge(aghq_multistart_optimize(starts,problem.adapt,problem.objective;_aghq_outer_controls(c)...),
-        (starts=deepcopy(starts),))
+    outer_controls = _aghq_outer_controls(c)
+    direct = K == 2 && k >= 4 && link isa LogitLink && all(problem.data.mask) &&
+        all(isone, problem.data.trials) && outer_controls == _aghq_outer_controls(_aghq_controls((;)))
+    run = direct ? _aghq_logit2_multistart(starts, problem, c) :
+        aghq_multistart_optimize(starts, problem.adapt, problem.objective; outer_controls...)
+    result = merge(run, (starts=deepcopy(starts),))
     if !result.usable
         @warn "AGHQ failed; retained Laplace" requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,:adaptation_failed,false,Inf,c,base_controls,result,
@@ -70,6 +75,14 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         return _binomial_with_integration(base,info)
     end
     selected=result.selected;t=selected.parameters
+    # Unmoved and unconverged: no AGHQ estimate exists; retain Laplace and record the
+    # run's own stop reason (policy and the exact stop reasons: _aghq_unmoved_unconverged).
+    if _aghq_unmoved_unconverged(selected)
+        @warn "AGHQ did not move from its start and did not converge; retained Laplace" requested=request reason=selected.stop_reason
+        info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
+            AGHQAdaptation[],nothing,"",NaN)
+        return _binomial_with_integration(base,info)
+    end
     prediction_offset=copy(problem.data.offset)
     raw_offset=get(kwargs,:offset,nothing)
     if raw_offset!==nothing
@@ -89,8 +102,10 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     info=AGHQFitInfo(request,:aghq,k,k,length(problem.grid.logw),selected.stop_reason,false,Inf,c,base_controls,
         result,deepcopy(selected.adaptation),data,_aghq_data_digest(data),mode_gradient)
     selected.parameter_shift==0 && @warn "AGHQ returned its warm start without parameter movement" reason=selected.stop_reason
+    # Keep the training offset on the fit, as the Laplace fit does (see fit_poisson_gllvm).
     return BinomialFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
-        selected.converged,selected.passes,nothing,copy(t),:observed,nothing,info)
+        selected.converged,selected.passes,nothing,copy(t),:observed,nothing,info,Inf,
+        raw_offset===nothing ? nothing : copy(prediction_offset))
 end
 _binomial_with_integration(f::BinomialFit,i)=BinomialFit(f.β,f.Λ,f.link,f.loglik,f.converged,
     f.iterations,f.alpha_lv,f.theta_packed,f.hessian,f.saturation,i,f.loading_ridge,f.offset)
@@ -128,7 +143,10 @@ end
 function _binomial_aghq_simulate(fit,n;N=nothing,rng=Random.default_rng(),offset=nothing)
     d=fit.integration.data;p,K=size(fit.Λ)
     n>0 || throw(ArgumentError("simulation site count must be positive"))
-    nt=N===nothing ? (size(d.trials,2)==n ? d.trials : all(==(1),d.trials) ? ones(p,n) :
+    # Stored trials are NaN where the fit's `N` held no usable count; that happens only at
+    # unobserved cells (observed trials are validated at fit time). Draw from zero trials there:
+    # the cell is masked in every refit, as `_binomial_aghq_refit_kwargs` already assumes.
+    nt=N===nothing ? (size(d.trials,2)==n ? map(v->isfinite(v) ? v : 0.0,d.trials) : all(==(1),d.trials) ? ones(p,n) :
         throw(ArgumentError("new-site AGHQ simulation requires trials N"))) : N
     off=offset===nothing ? (size(d.offset,2)==n ? d.offset : all(iszero,d.offset) ? zeros(p,n) :
         throw(ArgumentError("new-site AGHQ simulation requires offset"))) : offset
