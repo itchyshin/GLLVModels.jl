@@ -62,6 +62,7 @@ using StableRNGs: StableRNG
         res = fit_gaussian_mi_fiml(y, xm; K = K)
         @test res.converged
         @test length(res.eblup_x) == n
+        @test res.kept_sites == 1:n
         @test all(!ismissing, res.eblup_x)
         # EBLUPs at missing sites track the held-out truth
         @test cor(res.eblup_x[miss], xtrue) > 0.5

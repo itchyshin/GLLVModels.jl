@@ -216,7 +216,7 @@ an SVD loadings init + a moderate `φ₀`.
 
 `hessian` selects the Laplace log-det curvature only (`:fisher` expected /
 `:observed` joint — TMB's choice); the inner mode search is always
-Fisher-scored. Default: Beta/logit default `:fisher`. Omitting it is exactly the pre-kwarg
+Fisher-scored. Default: Beta/logit default `:observed`. Omitting it is exactly the pre-kwarg
 behaviour.
 """
 function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
@@ -253,6 +253,7 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_beta_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||

@@ -1,0 +1,174 @@
+using GLLVModels
+using LinearAlgebra
+using Test
+
+@testset "structured NB1 mean-dependent size and log-dispersion gradient" begin
+    G = GLLVModels
+    Y = [0 1 3 4 2 1 5 17; 2 4 3 5 1 8 2 4; 5 3 1 0 3 1 2 8]
+    p, n = size(Y)
+    groups = repeat(1:4; inner=2)
+    family = G.NB1()
+    phy = SourceCovariance([0.7^abs(i-j) for i in 1:4, j in 1:4]; groups, name=:phy, mode=:indep)
+    tip = SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)
+    sources = [phy, tip]
+    design = G._trait_mean_design(p, n)
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    reduced, lift = G._rank_source_span(sources, projected, p)
+    θ = G._laplace_rank_start(Y, design, sources; family)
+    trials = ones(length(Y))
+    fg(x, gradient=nothing) = G._laplace_rank_fg!(true, gradient, x, vec(Y), trials,
+        design, reduced, sources, p; family, lift)
+    gradient = similar(θ)
+    @test isfinite(fg(θ, gradient))
+    for i in eachindex(θ)
+        step = zeros(length(θ))
+        step[i] = 2e-5
+        @test gradient[i] ≈ (fg(θ+step) - fg(θ-step)) / 4e-5 atol=6e-6 rtol=6e-6
+    end
+
+    selected = select_lv(Y, sources; ranks=(phy=[0],), criterion=:bic, family, iterations=0)
+    row = only(selected.attempts)
+    @test row.status === :nonconverged
+    @test row.nobs == length(Y) && row.npar == 5p
+    @test row.fit.nb1_dispersion == ones(p)
+    @test selected.best === nothing
+    @test isempty(row.fit.sizes)
+    @test isnothing(G._nb1_rank_diagnostic((; nb1_dispersion=[1.0, 2.0, 3.0]), p))
+    @test occursin("Poisson-limit", G._nb1_rank_diagnostic((; nb1_dispersion=[1e-6, 2.0, 3.0]), p))
+    @test occursin("extreme-overdispersion", G._nb1_rank_diagnostic((; nb1_dispersion=[1e4, 2.0, 3.0]), p))
+
+    # Above the short recurrence limit, the scaled harmonic sums must
+    # retain accuracy even when the Poisson-limit size is large.
+    for size in (0.25, 20.0, 2e6), count in (33, 80, 250), power in 1:3
+        harmonic = G._rank_rising_harmonics(size, count)[power] * size^power
+        expected = sum(k -> (size / (size + k))^power, 0:(count-1))
+        @test harmonic ≈ expected atol=1e-7 rtol=1e-9
+    end
+end
+
+@testset "NB1 blocked fold eligibility" begin
+    family = GLLVModels.NB1()
+    Y = [0 1 3 4 2 1 5 17; 2 4 3 5 1 8 2 4; 5 3 1 0 3 1 2 8]
+    groups = repeat(1:4; inner=2)
+    folds = repeat(1:2; inner=4)
+    K = [0.7^abs(i-j) for i in 1:4, j in 1:4]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)]
+    ranks = (phy=[0], tip=[1])
+    options = (; ranks, family, criterion=:blocked_cv, site_groups=groups, iterations=0)
+    @test_throws ArgumentError select_lv(Y, sources; ranks, family, folds, criterion=:blocked_cv)
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds=repeat(1:2, 4))
+    @test_throws ArgumentError select_lv(Y, sources; options..., folds, N=ones(Int, size(Y)))
+    masked = Matrix{Union{Missing,Int}}(Y)
+    masked[1, 1] = missing
+    masked_result = select_lv(masked, sources; options..., folds)
+    masked_folds = only(masked_result.attempts).folds
+    @test [(row.n_train, row.n_held) for row in masked_folds] == [(12, 11), (11, 12)]
+    @test all(row -> ismissing(row.log_score) && occursin("did not converge", row.message), masked_folds)
+    @test !masked_result.complete && masked_result.best === nothing
+    one_group = select_lv(Y, sources; options..., folds=repeat([1, 2, 2, 2]; inner=2))
+    @test occursin("at least two groups", only(one_group.attempts).folds[2].message)
+    @test !one_group.complete && one_group.best === nothing
+
+    no_training_count = copy(Y)
+    no_training_count[1, 5:8] .= 0
+    retained = select_lv(no_training_count, sources; options..., folds)
+    @test length(only(retained.attempts).folds) == 2
+    @test occursin("positive total count", only(retained.attempts).folds[1].message)
+    @test !retained.complete && retained.best === nothing
+    no_training_count[1, :] .= 0
+    all_failed = select_lv(no_training_count, sources; options..., folds)
+    @test all(row -> ismissing(row.log_score) && occursin("positive total count", row.message),
+              only(all_failed.attempts).folds)
+    @test all_failed.best === nothing
+    @test_throws ArgumentError select_lv(no_training_count, sources; ranks, criterion=:bic, family)
+end
+
+@testset "structured NB2 rank fit and log-size gradients" begin
+    Y = [0 2 6 0 8 1 0 5; 4 0 7 1 0 2 0 6; 2 1 0 3 11 0 1 2]
+    family = GLLVModels.NegativeBinomial(1.5, 0.5)
+    p, n = size(Y)
+    design = GLLVModels._trait_mean_design(p, n)
+    y = vec(Float64.(Y))
+    trials = ones(length(y))
+    for groups in (collect(1:n), repeat(1:(n÷2); inner=2))
+        k = maximum(groups)
+        K = [0.6^abs(i-j) for i in 1:k, j in 1:k]
+        sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+                   SourceCovariance(Matrix{Float64}(I, k, k); groups, name=:tip, rank=1, unique=true)]
+        kernels = [s.projection * s.covariance * s.projection' for s in sources]
+        projected, lift = GLLVModels._rank_source_span(sources, kernels, p)
+        @test (lift === nothing) == (k == n)
+        if lift !== nothing
+            @test lift * kron(projected[1], Matrix{Float64}(I, p, p)) * lift' ≈
+                kron(kernels[1], Matrix{Float64}(I, p, p))
+        end
+        start = GLLVModels._laplace_rank_start(Y, design, sources; family)
+        fg!(F, G, theta) = GLLVModels._laplace_rank_fg!(
+            F, G, theta, y, trials, design, projected, sources, p; family, lift)
+        for theta in (start, start + 0.2sin.(eachindex(start)))
+            gradient = similar(theta)
+            @test isfinite(fg!(true, gradient, theta))
+            for j in eachindex(theta)
+                step = zeros(length(theta))
+                step[j] = 1e-5
+                numeric = (fg!(true, nothing, theta + step) - fg!(true, nothing, theta - step)) / 2e-5
+                @test isapprox(gradient[j], numeric; atol=1e-6, rtol=1e-6)
+            end
+        end
+        short = GLLVModels._fit_laplace_rank_sources(Y; sources, family, iterations=0)
+        @test !short.converged && short.sizes ≈ fill(family.r, p)
+        fit = GLLVModels._fit_laplace_rank_sources(Y; sources, family, iterations=80)
+        fresh = similar(fit.parameters)
+        @test fit.loglik > short.loglik && fit.loglik ≈ -fg!(true, fresh, fit.parameters)
+        @test fit.gradient_norm ≈ norm(fresh, Inf)
+        @test GLLVModels.nobs(fit) == length(Y)
+        @test GLLVModels.dof(fit) == 5p
+        @test length(fit.sizes) == p && all(>(0), fit.sizes)
+        @test maximum(fit.sizes) > minimum(fit.sizes)
+        @test isdiag(fit.trait_covariances[1]) && all(>(0), diag(fit.trait_covariances[1]))
+        @test_throws ArgumentError GLLVModels._fit_laplace_rank_sources(Y .+ 0.5; sources, family)
+        @test_throws ArgumentError GLLVModels._fit_laplace_rank_sources(fill(2^53 + 1, p, n); sources, family)
+        @test_throws ArgumentError GLLVModels._fit_laplace_rank_sources(Y; sources, family, N=ones(p, n))
+    end
+end
+
+@testset "covariance span accounts for source scaling" begin
+    sources = [SourceCovariance(ones(1, 1), reshape([1.0, 0.0], 2, 1); name=:a, mode=:indep),
+               SourceCovariance(fill(1e34, 1, 1), reshape([0.0, 1e-17], 2, 1); name=:b, mode=:indep)]
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    reduced, lift = GLLVModels._rank_source_span(sources, projected, 3)
+    @test lift === nothing && reduced == projected
+end
+
+@testset "NB2 selector scores and dispersion diagnostics" begin
+    Y = [0 2 6 0 8 1 0 5; 4 0 7 1 0 2 0 6; 2 1 0 3 11 0 1 2]
+    p, n = size(Y)
+    groups = repeat(1:(n÷2); inner=2)
+    source = SourceCovariance(Matrix{Float64}(I, n÷2, n÷2); groups, name=:tip, mode=:indep)
+    family = GLLVModels.NegativeBinomial(1.0, 0.5)
+    options = (; family, ranks=(tip=0:1,))
+    @test_throws ArgumentError select_lv(Y, [source]; options..., criterion=:blocked_cv)
+    @test_throws ArgumentError select_lv(Y, [source]; options..., criterion=:bic, N=ones(p, n))
+    @test_throws ArgumentError select_lv(Y, [source]; options..., criterion=:bic, site_groups=groups[2:end])
+    @test_throws ArgumentError select_lv(Y, [source]; options..., criterion=:bic_sites, site_groups=ones(n))
+    short = select_lv(Y, [source]; options..., criterion=:bic, site_groups=groups, iterations=0)
+    @test length(short.attempts) == 2 && all(row -> row.status === :nonconverged, short.attempts)
+    @test short.best === nothing
+    @test all(row -> row.nobs == p*n && row.bic ≈ -2row.loglik + log(p*n)*row.npar, short.attempts)
+    @test all(row -> row.bic_sites ≈ -2row.loglik + log(n÷2)*row.npar, short.attempts)
+
+    good = first(short.attempts).fit
+    @test GLLVModels._nb2_rank_diagnostic(good, p) === nothing
+    @test GLLVModels._nb2_rank_diagnostic((; sizes=[1.0, Inf, 2.0]), p) !== nothing
+    flagged = GLLVModels.LaplaceRankSourcesFit(good.beta, good.trait_covariances, good.parameters,
+        good.loglik, good.observations, true, 0.0, 0, NamedTuple[], [1.0, 1e4, 2.0], Float64[])
+    result = GLLVModels._select_structured_ranks(_ -> flagged, [source], (tip=[0],);
+        criterion=:bic, ntraits=p, cells=length(Y), sites=n÷2,
+        check_fit=(fit, _) -> GLLVModels._nb2_rank_diagnostic(fit, p))
+    row = only(result.attempts)
+    @test row.status === :diagnostic_failure
+    @test occursin("Poisson-limit", row.message) && occursin("trait rows 2", row.message)
+    @test isfinite(row.bic) && row.fit === flagged
+    @test result.best === nothing
+end

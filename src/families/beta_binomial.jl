@@ -42,13 +42,12 @@ and `N` is **required** on those two routes: at `N = 1` the beta-binomial collap
 to `Bernoulli(μ)` and `φ` is unidentifiable, so the named fitters' silent
 all-ones default is not safe at a public boundary.
 
-The `φ` field is a **tag payload only**: no public route reads it. `φ` is always
-estimated — per trait by default, matching gllvmTMB's length-`p`
-`log_phi_betabinom` — and is never used as a starting value. To seed it, pass
-`φ_init` to a named fitter ([`fit_beta_binomial_gllvm`](@ref),
-[`fit_beta_binomial_gllvm_grouped`](@ref)). Internally the Laplace kernels
-construct their own per-iteration `BetaBinom(φ)` markers, which is what the field
-is for.
+Ordinary `fit_gllvm` and `gllvm` fits estimate `φ` per trait by default,
+matching gllvmTMB's length-`p` `log_phi_betabinom`. Pass `φ_init` to a
+named fitter to set its starting value ([`fit_beta_binomial_gllvm`](@ref),
+[`fit_beta_binomial_gllvm_grouped`](@ref)). The structured
+[`select_lv`](@ref) route uses the marker's `φ` to initialize its
+trait-specific precision estimates.
 """
 struct BetaBinom <: Distribution{Univariate, Discrete}
     φ::Float64

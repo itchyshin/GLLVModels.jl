@@ -68,16 +68,24 @@ end
 # inside a function term (e.g. `coalesce(x, 0.0)`) is left to that function. A column whose
 # type allows `Missing` but holds none is passed through unchanged (how it is read is a
 # separate, undecided question), and columns the formula does not use are not looked at.
-function _formula_covariate_columns(rhs, cols::NamedTuple)
+# `long_route` names a long-data fitter (one data row per observation); its message speaks of
+# rows of the data instead of `gllvm`, `Y` and sites.
+function _formula_covariate_columns(rhs, cols::NamedTuple; long_route::Union{Nothing, String} = nothing)
     for s in unique(_formula_bare_symbols(rhs))
         haskey(cols, s) || continue
         v = cols[s]
         Missing <: eltype(v) || continue
         nmiss = count(ismissing, v)
-        nmiss == 0 || throw(ArgumentError(
+        nmiss == 0 && continue
+        i1 = findfirst(ismissing, v)
+        long_route === nothing && throw(ArgumentError(
             "covariate `$s` in the formula has $nmiss `missing` value(s) (first at site " *
-            "$(findfirst(ismissing, v))); `gllvm` does not drop or impute sites. Remove those " *
+            "$i1); `gllvm` does not drop or impute sites. Remove those " *
             "sites from `Y` and `data`, or fill the covariate, before fitting"))
+        throw(ArgumentError(
+            "covariate `$s` in the formula has $nmiss `missing` value(s) (first at row $i1); " *
+            "`$long_route` does not drop or impute rows. Remove those rows from the data, or " *
+            "fill the covariate, before fitting"))
     end
     return cols
 end
@@ -103,9 +111,21 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
 
     rhs_term = length(non_const) == 1 ? non_const[1] : Tuple(non_const)
     f_cov = FormulaTerm(ConstantTerm(0), rhs_term)
-    sch = StatsModels.schema(f_cov, cols, contrasts)
-    applied = StatsModels.apply_schema(f_cov, sch)
-    mm = StatsModels.modelmatrix(applied.rhs, cols)
+    # A function term whose function cannot take the column (e.g. `scale(x)`, which StatsModels
+    # does not define for a scalar) stopped with a raw `MethodError` (#1190).
+    fterms = [t for t in non_const if t isa FunctionTerm]
+    local applied, mm
+    try
+        sch = StatsModels.schema(f_cov, cols, contrasts)
+        applied = StatsModels.apply_schema(f_cov, sch)
+        mm = StatsModels.modelmatrix(applied.rhs, cols)
+    catch e
+        e isa MethodError && any(t -> e.f === t.f, fterms) && throw(ArgumentError(
+            "function term `$(first(t for t in fterms if e.f === t.f))` in the formula cannot be " *
+            "evaluated on a column of `data` (no method `$(e.f)` for $(typeof.(e.args))); " *
+            "compute the transformed column first and use its name in the formula"))
+        rethrow()
+    end
     cnames = StatsModels.coefnames(applied.rhs)
     cnames_vec = cnames isa AbstractVector ? string.(cnames) : [string(cnames)]
     return Matrix{Float64}(mm), cnames_vec
@@ -202,8 +222,14 @@ beta-binomial route also threads a binomial-style `N` trial-count kwarg), to
 shared site-X), to [`fit_zip_gllvm_cov`](@ref) for `ZIPoisson()` (separate
 `γz`/`γc`, `Λz=0`; Julia-forward), to [`fit_zinb_gllvm_cov`](@ref) for
 `ZINegBin()` (separate `γz`/`γc`, `Λz=0`, shared scalar `r`; Julia-forward),
-and to [`fit_gllvm_cov`](@ref) for the other non-Gaussian families (shared
-dispersion + X). Returns that fitter's result.
+and to [`fit_gllvm_cov`](@ref) for the other non-Gaussian families with
+covariates (Poisson, Binomial, … — **shared** dispersion + X where applicable).
+With covariates, `Gamma()`, `Beta()`, `NegativeBinomial()`, `NB1()`, and
+beta-binomial **do not** use `fit_gllvm_cov`; they use the grouped covariate
+fitters above (per-trait φ/α/`r` + shared `γ`). A direct matrix call
+`fit_gllvm_cov(Y; family = Gamma(), X = X, …)` keeps one shared Gamma shape and
+is a different estimand — compare `loglik` only within the same route. Returns
+that fitter's result.
 For `Normal()`, `pervar=true` instead selects
 [`fit_gaussian_pervar_gllvm`](@ref). This route constructs the complete mean:
 `y ~ 1 + x` (or `y ~ x`) has trait-specific intercepts and a shared slope;
@@ -329,6 +355,27 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     end
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
     q = size(mm, 2)
+    prior_controls = nothing
+    if get(kwargs, :priors, nothing) !== nothing
+        if family isa Binomial
+            prior_controls = _gllv_prior_table_controls(kwargs[:priors])
+        elseif family isa Normal
+            prior_controls = _resolve_gaussian_intercept_prior_table(
+                kwargs[:priors], p; response_names=get(kwargs, :response_names, nothing))
+        else
+            throw(ArgumentError(
+                "GLLVModels prior tables currently support Binomial Laplace and intercept-only Gaussian K=0 fits"))
+        end
+    elseif haskey(kwargs, :response_names)
+        throw(ArgumentError("response_names is available only with `priors`"))
+    end
+    if family isa Normal && prior_controls !== nothing &&
+       (q > 0 || K != 0 || StatsModels.omitsintercept(formula.rhs))
+        throw(ArgumentError(
+            "Gaussian prior tables currently require an intercept-only formula with K=0"))
+    end
+    haskey(kwargs, :coefficient_names) && throw(ArgumentError(
+        "gllvm(formula, data) derives coefficient_names from the formula; do not supply them"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing && q > 0 &&
        !(family isa Normal)
         _refuse_optimizer(kwargs[:optimizer], "gllvm", "non-Gaussian covariate formula fits")
@@ -337,8 +384,22 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     _default_route_no_intercept_error(formula, family)
 
     if q == 0
+        if family isa Normal && prior_controls !== nothing
+            unsupported = filter(k -> !(k in (:priors, :response_names, :g_tol, :iterations, :optimizer)), keys(kwargs))
+            isempty(unsupported) || throw(ArgumentError(
+                "gllvm: the Gaussian intercept-only prior route does not accept: $(join(string.(unsupported), ", "))"))
+            return _fit_gaussian_intercept_prior_table(Y, prior_controls;
+                g_tol=get(kwargs, :g_tol, 1e-6),
+                iterations=get(kwargs, :iterations, 500),
+                optimizer=get(kwargs, :optimizer, nothing))
+        end
         weights === nothing || family isa Poisson ||
             _refuse_weights("gllvm", "family $(nameof(typeof(family)))")
+        if prior_controls !== nothing && !isempty(prior_controls.coefficient_priors)
+            X0 = zeros(Float64, p, n, 0)
+            return fit_gllvm_cov(Y; family = family, X = X0, K = K,
+                coefficient_names = String[], kwargs...)
+        end
         # The Gaussian and zero-inflated fitters below are called directly, not through
         # `fit_gllvm`, so they get the same offset rules here (a scalar broadcasts, a shape
         # that cannot be broadcast or a non-finite value is refused). Every other family goes
@@ -412,8 +473,35 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             "ZIB through @formula is no-X only for now (pass `@formula(y ~ 1)`); " *
             "ZIB+X formula / bridge admission is still OWED"))
     else
-        return fit_gllvm_cov(Y; family = family, X = X, K = K, kwargs...)
+        _check_cov_route_family_and_keywords(family, kwargs)
+        return fit_gllvm_cov(Y; family = family, X = X, K = K,
+                             coefficient_names = cnames, kwargs...)
     end
+end
+
+# The generic covariate route (`fit_gllvm_cov`) takes a family marker with a `_cov_default_link`
+# method and a closed keyword list. A marker without covariate support, a non-family value
+# (String, Symbol, vector) or a keyword the fitter lacks (a typo, or `row_eff`) used to stop
+# with a raw `MethodError` naming an internal function (#1190). Refuse them here, by name.
+function _check_cov_route_family_and_keywords(family, kwargs)
+    hasmethod(_cov_default_link, Tuple{typeof(family)}) || throw(ArgumentError(
+        "gllvm: family `$(family isa Union{AbstractString, Symbol} ? repr(family) : typeof(family))` " *
+        "has no covariate formula route (a formula with covariates such as `y ~ 1 + x`); " *
+        "use `@formula(y ~ 1)` for the no-covariate route where the family allows it, or " *
+        "pass a family instance such as `Poisson()`. The family must be a family object, " *
+        "not a String, Symbol or vector"))
+    accepted = Symbol[]
+    for m in methods(fit_gllvm_cov)
+        append!(accepted, Base.kwarg_decl(m))
+    end
+    accepted = unique(accepted)
+    unknown = [k for k in keys(kwargs) if !(k in accepted)]
+    isempty(unknown) || throw(ArgumentError(
+        "gllvm: keyword(s) $(join(string.("`", unknown, "`"), ", ")) not accepted by the covariate " *
+        "formula route for family $(nameof(typeof(family))); accepted keywords are " *
+        join(string.("`", sort!(setdiff(accepted, [:family, :X, :K])), "`"), ", ") *
+        ". Check the spelling"))
+    return nothing
 end
 
 """
@@ -444,6 +532,14 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
                K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
                species::Symbol = :species, site::Symbol = :site,
                contrasts::AbstractDict = Dict{Symbol, Any}(), kwargs...)
+    if long_data isa AbstractMatrix
+        throw(ArgumentError(
+            "a wide species×sites response matrix was passed to the long-format " *
+            "`gllvm(formula, long_data)` entry point; long data must be a table with " *
+            "response, species, and site columns. For a wide matrix `Y`, use " *
+            "`fit_gllvm(Y; ...)` or supply a site table as the third argument, e.g. " *
+            "`gllvm(formula, Y, (site = collect(1:size(Y, 2)),; ...)`."))
+    end
     cols = Tables.columntable(long_data)
     formula.lhs isa Term || throw(ArgumentError(
         "long-format gllvm needs a single response column on the formula LHS; got $(formula.lhs)"))
@@ -502,7 +598,13 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
     end
 
     if K === _FORMULA_K_UNSET
+        if haskey(kwargs, :priors) && !haskey(kwargs, :response_names)
+            kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
+        end
         return gllvm(formula, Y, site_data; family=family, contrasts=contrasts, kwargs...)
+    end
+    if haskey(kwargs, :priors) && !haskey(kwargs, :response_names)
+        kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
     end
     return gllvm(formula, Y, site_data; family=family, K=K,
         contrasts=contrasts, kwargs...)
