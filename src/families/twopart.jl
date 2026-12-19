@@ -243,6 +243,21 @@ end
 # Rounding error of the site log-posterior q, a sum of p + 1 terms: the slack within which
 # a change in q is not evidence of a descent (used only at the relaxed exit above).
 _tp_q_roundoff(q0, p) = 4 * (p + 1) * eps(max(abs(q0), 1.0))
+# Row check for one site. The site kernels read `y[t]` (and `fams[t]` for a per-species
+# family vector) for t in 1:size(Λc, 1) under `@inbounds`, and `_twopart_logpost` walks
+# `eachindex(y)` into predictors of length size(Λc, 1). A response with a different number
+# of rows was therefore read out of bounds: a `Y` one row short returned a finite value
+# built from the next column's first entry, and a `Y` one row long read past the predictor.
+# Every site evaluation enters through `_twopart_mode_search`, so the check lives there.
+function _check_twopart_site_rows(family, y::AbstractVector, Λc::AbstractMatrix)
+    p = size(Λc, 1)
+    length(y) == p || throw(DimensionMismatch(
+        "two-part Laplace: the response has $(length(y)) rows (traits) but the loadings " *
+        "have $p; Y must be p×n with p = size(Λc, 1)."))
+    family isa AbstractVector && length(family) != p && throw(DimensionMismatch(
+        "two-part Laplace: $(length(family)) per-species family markers for p = $p traits."))
+    return nothing
+end
 
 # Per-site mode search (#484). Returns `(z, converged)`.
 # Fisher scoring runs first, so a site where the old search converged without
@@ -260,6 +275,7 @@ function _twopart_mode_search(family, y::AbstractVector,
         βz::AbstractVector, βc::AbstractVector;
         offsetz = nothing, offsetc = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
+    _check_twopart_site_rows(family, y, Λc)
     z, ok = _twopart_mode_stage(family, y, Λz, Λc, βz, βc, :fisher;
                                 offsetz = offsetz, offsetc = offsetc, maxiter = maxiter, tol = tol)
     ok && return z, true
@@ -396,6 +412,10 @@ function twopart_marginal_loglik_laplace(family, Y::AbstractMatrix,
         Λz::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector;
         offsetz = nothing, offsetc = nothing, kwargs...)
+    # Refused here as well as per site, so a Y with no columns is also checked.
+    size(Y, 1) == size(Λc, 1) || throw(DimensionMismatch(
+        "two-part Laplace: Y has $(size(Y, 1)) rows (traits) but the loadings have " *
+        "$(size(Λc, 1)); Y must be p×n with p = size(Λc, 1)."))
     acc = 0.0
     @inbounds for s in axes(Y, 2)
         ozs = offsetz === nothing ? nothing : view(offsetz, :, s)
