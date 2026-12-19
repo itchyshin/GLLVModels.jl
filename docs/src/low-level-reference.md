@@ -270,3 +270,42 @@ GLLVModels._isdm_cloglog_obs_weight
 GLLVModels._isdm_cell_mode
 GLLVModels._isdm_cell_loglik
 ```
+
+
+## Pedigree column resolution
+
+`_pedigree_column_vectors` is an internal helper for
+[`pedigree_to_A`](@ref) and [`pedigree_to_Ainv_sparse`](@ref). It is listed
+here because Documenter's `checkdocs` requires every docstring in the module
+to appear in some `@docs` block. It is not part of the public fitting interface.
+
+```@docs
+GLLVModels._pedigree_column_vectors
+```
+
+## Prior-table fit and convergence internals
+
+These entries describe the penalized source-fit result and the internal checks
+used to assess convergence. The underscore-prefixed functions are implementation
+details and do not extend the public fitting interface.
+
+```@docs
+GLLVModels.PenalizedGaussianSourcesFit
+GLLVModels.FitConvergence
+GLLVModels._fit_convergence
+GLLVModels._fit_fd_hessian_from_gradient
+GLLVModels._fit_hessian_pd
+GLLVModels._fit_projected_gradient
+GLLVModels._fit_fd_gradient
+GLLVModels._fit_natural_positive_score
+GLLVModels._fit_objective_verdict
+```
+
+## Ridge-path helper
+
+[`ridge_path`](@ref) uses this per-trait absolute loading. The function is an
+implementation detail and does not extend the public fitting interface.
+
+```@docs
+GLLVModels._max_loading_by_trait
+```

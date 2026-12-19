@@ -285,6 +285,10 @@ function _cv_species_subset_kwargs(kwargs, ts::Vector{Int}, p::Int)
     return kw
 end
 
+# `mask` keyword for a Gaussian :site / :species fold fit on the training block. Empty when
+# every cell of the block is observed, so a complete block is fitted exactly as before.
+_cv_block_mask_kw(block_mask) = all(block_mask) ? NamedTuple() : (mask = block_mask,)
+
 # -----------------------------------------------------------------------------
 # Main cv_gllvm entry point
 # -----------------------------------------------------------------------------
@@ -479,13 +483,17 @@ function cv_gllvm(Y::AbstractMatrix;
             elseif split_mode === :site
                 train_sites = findall(s -> any(view(train_mask, :, s)), 1:n)
                 Xk = X === nothing ? nothing : X[:, train_sites, :]
-                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, :, train_sites); K = K_actual, fit_kw...) :
-                                 fit_gaussian_gllvm(view(Y, :, train_sites); K = K_actual, X = Xk, fit_kw...)
+                # Training sites can still hold unobserved cells (`mask = false` or `missing`):
+                # the fold fit must not read them as data.
+                mk = _cv_block_mask_kw(train_mask[:, train_sites])
+                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, :, train_sites); K = K_actual, mk..., fit_kw...) :
+                                 fit_gaussian_gllvm(view(Y, :, train_sites); K = K_actual, X = Xk, mk..., fit_kw...)
             elseif split_mode === :species
                 train_species = findall(t -> any(view(train_mask, t, :)), 1:p)
                 Xk = X === nothing ? nothing : X[train_species, :, :]
-                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, train_species, :); K = K_actual, fit_kw...) :
-                                 fit_gaussian_gllvm(view(Y, train_species, :); K = K_actual, X = Xk, fit_kw...)
+                mk = _cv_block_mask_kw(train_mask[train_species, :])
+                Xk === nothing ? _fit_gaussian_trait_intercepts(view(Y, train_species, :); K = K_actual, mk..., fit_kw...) :
+                                 fit_gaussian_gllvm(view(Y, train_species, :); K = K_actual, X = Xk, mk..., fit_kw...)
             else
                 # Random cell split: impute unobserved cells with species mean + PPCA refinement
                 Y_imputed = Matrix{Float64}(undef, p, n)
