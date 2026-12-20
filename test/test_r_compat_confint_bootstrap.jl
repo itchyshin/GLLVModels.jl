@@ -41,17 +41,21 @@ using GLLVModels, Test, Random
         @test_throws ArgumentError bootstrap_Sigma(fit; y = y, n_boot = 2, bogus = 1)
     end
 
-    @testset "G24 confint_inspect keeps Julia default and accepts positional parm and R keywords" begin
+    @testset "G24 confint_inspect keeps Julia default, accepts R parm-first order, wires profile controls, refuses tmbprofile kwargs" begin
         ci_def = confint_inspect(fit, y; parm = ["sigma_eps"])
-        ci_pos = confint_inspect(fit, y, ["sigma_eps"])
-        @test ci_def.term == ci_pos.term
-        @test ci_def.wald_lower == ci_pos.wald_lower
-        @test ci_def.profile_lower == ci_pos.profile_lower
+        ci_pos_yfirst = confint_inspect(fit, y, ["sigma_eps"])
+        ci_pos_rorder = confint_inspect(fit, ["sigma_eps"], y)
+        @test ci_def.term == ci_pos_yfirst.term == ci_pos_rorder.term
+        @test ci_def.wald_lower == ci_pos_yfirst.wald_lower == ci_pos_rorder.wald_lower
+        @test ci_def.profile_lower == ci_pos_yfirst.profile_lower == ci_pos_rorder.profile_lower
 
-        ci_rkw = confint_inspect(fit, y; parm = ["sigma_eps"], ystep = 0.5, ytol = 1e-4, parm_range = (0.01, 5.0))
-        @test ci_rkw.term == ci_def.term
-        @test_throws ArgumentError confint_inspect(fit, y; parm = ["sigma_eps"], ystep = -0.1)
-        @test_throws ArgumentError confint_inspect(fit, y; parm = ["sigma_eps"], ytol = 0.0)
-        @test_throws ArgumentError confint_inspect(fit, y; parm = ["sigma_eps"], parm_range = (2.0, 1.0))
+        # Changing a real profile_ci control (max_bisect = 1 vs 30) changes the profile bounds
+        ci_coarse = confint_inspect(fit, y; parm = ["sigma_eps"], max_bisect = 1)
+        @test ci_coarse.profile_lower != ci_def.profile_lower || ci_coarse.profile_upper != ci_def.profile_upper
+
+        # Unsupported R tmbprofile() keywords are refused explicitly, not silently ignored
+        @test_throws ArgumentError confint_inspect(fit, y; parm = ["sigma_eps"], ystep = 0.5)
+        @test_throws ArgumentError confint_inspect(fit, y; parm = ["sigma_eps"], ytol = 1e-4)
+        @test_throws ArgumentError confint_inspect(fit, y; parm = ["sigma_eps"], parm_range = (0.01, 5.0))
     end
 end
