@@ -16,7 +16,8 @@ using GLLVModels, DelimitedFiles, LinearAlgebra, Test
         SourceCovariance(A; groups, name=:animal, rank=1, unique=true),
         SourceCovariance(Matrix{Float64}(I, size(A)...); groups, name=:tip, rank=1, unique=true),
     ]
-    result = gllvm(formula, Y, data; options..., return_selection=true)
+    identity_link = GLLVModels.IdentityLink()
+    result = gllvm(formula, Y, data; options..., link=identity_link, return_selection=true)
     explicit = select_lv(Y, sources; ranks=(animal=0:1, tip=0:1), criterion=:bic,
                          sigma_eps_fixed=sigma)
     score(r) = (; r.ranks, r.status, r.loglik, r.nobs, r.npar, r.bic)
@@ -44,10 +45,25 @@ using GLLVModels, DelimitedFiles, LinearAlgebra, Test
         animal, tip = attempt.ranks
         numeric_formula = :(y ~ 1 + animal_latent(0 + trait | site, A=A, d=$animal, unique=true) +
                             latent(0 + trait | site, d=$tip, unique=true))
-        numeric = gllvm(numeric_formula, Y, data; options...)
+        numeric = gllvm(numeric_formula, Y, data; options..., link=identity_link)
         @test numeric.loglik == attempt.loglik
         @test numeric.trait_covariances == attempt.fit.trait_covariances
     end
+
+    fixed_formula = :(y ~ 1 + animal_latent(0 + trait | site, A=A, d=1, unique=true) +
+                       latent(0 + trait | site, d=1, unique=true))
+    fixed = gllvm(fixed_formula, Y, data; options..., link=identity_link, return_selection=true)
+    @test fixed.selection.complete
+    @test fixed.fit.loglik == explicit.attempts[4].loglik
+    @test fixed.fit.trait_covariances == explicit.attempts[4].fit.trait_covariances
+    @test_throws ArgumentError("quoted Gaussian formulas require an identity link") gllvm(
+        fixed_formula, Y, data; options..., link=GLLVModels.LogLink())
+
+    failed = gllvm(formula, Y, data; options..., link=identity_link, iterations=0,
+                   return_selection=true)
+    @test length(failed.selection.attempts) == 4
+    @test all(row -> row.status === :nonconverged, failed.selection.attempts)
+    @test !failed.selection.complete && failed.selection.best === nothing && failed.fit === nothing
 
     one_formula = :(y ~ 1 + animal_latent(0 + trait | site, A=A, d="auto", unique=true) +
                      latent(0 + trait | site, d=1, unique=true))

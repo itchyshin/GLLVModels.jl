@@ -1857,7 +1857,9 @@ This example uses complete Gaussian responses and a known common
 observation SD of 0.38. BIC uses the number of measured trait cells.
 Among observed groups, the supplied relationship matrix needs enough
 structure to distinguish animal covariance from ordinary group covariance.
-The animal scale is fixed at one.
+The animal scale is fixed at one. On this dense fitting path, R adds
+`1e-8` to the relationship matrix diagonal. Julia uses the supplied matrix.
+The comparison uses the fixture at its recorded scale.
 
 Save the [responses](assets/animal-fixed-a-Y-sites.csv), the
 [relationship matrix](assets/animal-fixed-a-A-ordered.csv), and the

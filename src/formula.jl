@@ -1129,14 +1129,19 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         _structured_rank_grid(resolved, fixed, size(Y, 1))
     end
     automatic = length(resolved) != length(sources)
+    if family isa Normal && haskey(kwargs, :link)
+        kwargs[:link] isa Union{Nothing,IdentityLink} ||
+            throw(ArgumentError("quoted Gaussian formulas require an identity link"))
+        # Gaussian source fitters already use the identity link.
+        kwargs = Base.structdiff((; kwargs...), NamedTuple{(:link,)})
+    end
     if automatic && :animal in names
         rho = something(animal_rho, 1)
         rho isa Real && !(rho isa Bool) && rho == 1 ||
             throw(ArgumentError("automatic animal rank selection requires rho=1"))
         family isa Normal && eltype(Y) <: Union{Missing,Real} &&
             all(y -> y isa Real && isfinite(y), Y) &&
-            get(kwargs, :mask, nothing) === nothing &&
-            get(kwargs, :link, nothing) isa Union{Nothing,IdentityLink} ||
+            get(kwargs, :mask, nothing) === nothing ||
             throw(ArgumentError("automatic animal rank selection requires complete Gaussian identity-link responses"))
         all(t -> Meta.isexpr(t.args[2], :call, 3) && t.args[2].args[1] === :| &&
                  t.args[2].args[2] == :(0 + trait), model_terms) ||
@@ -1150,10 +1155,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         _source_fixed_sigma(kwargs[:sigma_eps_fixed])
         source = only(s for s in base_sources if s.name === :animal)
         _check_animal_rank_covariance(source)
-        # The checked identity link is the Gaussian source fitter's default.
-        selection_kwargs = Dict{Symbol,Any}(kwargs)
-        delete!(selection_kwargs, :link)
-        return fit_gllvm(Y, sources; family, return_selection, selection_kwargs...)
+        return fit_gllvm(Y, sources; family, return_selection, kwargs...)
     end
     animal_rho === nothing ||
         throw(ArgumentError("animal_latent(...) does not accept keyword(s) rho with numeric ranks"))

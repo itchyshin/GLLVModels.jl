@@ -7,8 +7,10 @@ using GLLVModels, LinearAlgebra, Random, DelimitedFiles, Test
     I12 = Matrix{Float64}(I, 12, 12)
     Y = randn(rng, 3, 36)
     options = (; kernel_env=(K=K,), kernel_labels=1:12, sigma_eps_fixed=.4)
+    identity_link = GLLVModels.IdentityLink()
     fixed = gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) +
-                     latent(0 + trait | group, d=0)), Y, (; group=groups); options...)
+                     latent(0 + trait | group, d=0)), Y, (; group=groups);
+                     options..., link=identity_link)
     phy = SourceCovariance(K; groups, rank=1, name=:phy)
     tip = SourceCovariance(I12; groups, mode=:indep, name=:tip)
     expected = fit_gaussian_sources(Y; sources=[phy, tip], sigma_eps_fixed=.4)
@@ -51,7 +53,8 @@ using GLLVModels, LinearAlgebra, Random, DelimitedFiles, Test
     @test isfinite(gllvm(fixed_formula, Y, (; group=groups); kernel_options...).loglik)
     formula = :(y ~ 1 + phylo_latent(group, vcv=K, d=1) +
                  latent(0 + trait | group, d="auto"))
-    auto = gllvm(formula, Y, (; group=groups); options..., return_selection=true)
+    auto = gllvm(formula, Y, (; group=groups); options..., link=identity_link,
+                 return_selection=true)
     direct = fit_gllvm(Y, [phy, auto_rank(tip)]; sigma_eps_fixed=.4, return_selection=true)
     scores(result) = [(r.ranks, r.status, r.bic) for r in result.selection.attempts]
     @test scores(auto) == scores(direct)
