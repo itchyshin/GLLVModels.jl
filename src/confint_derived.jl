@@ -1166,14 +1166,16 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
         end
     end
 
+    # The bracket search itself is not capped at the natural bounds: the bounds
+    # are applied afterwards by _derived_bound_side. Capping the expansion
+    # changes which points are refitted, and so the warm-start path, which can
+    # move an interior bound (refs #2067, test_derived_decisions.jl #142).
     lower = _derived_bisect_side(deviance_lower, g_hat, -step_init, cutoff;
                                  max_expand = max_expand,
-                                 max_bisect = max_bisect,
-                                 bound = lo_b)
+                                 max_bisect = max_bisect)
     upper = _derived_bisect_side(deviance_upper, g_hat,  step_init, cutoff;
                                  max_expand = max_expand,
-                                 max_bisect = max_bisect,
-                                 bound = hi_b)
+                                 max_bisect = max_bisect)
 
     boundary = false
     if bounds !== nothing
