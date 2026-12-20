@@ -43,6 +43,24 @@ using GLLVModels, Test, Random, LinearAlgebra
 
         @test_throws ArgumentError diagnose_kernel_separability(K1, zeros(2, 2))
         @test_throws ArgumentError diagnose_kernel_separability(K1, K2; thresholds = (near_orthogonal = 0.8, high = 0.5))
+        @test_throws ArgumentError diagnose_kernel_separability(K1, K2; thresholds = (near_orthogonal = 0.25, high = 1.0))
+        @test_throws ArgumentError diagnose_kernel_separability(K1, K2; names = ["dup", "dup"])
+        @test res.note isa String && occursin("Frobenius-style", res.note)
+        @test diagnose_kernel_separability(K1, K2).names == ["K1", "K2"]
+
+        # Asymmetric kernel is symmetrised as (K + K') / 2 matching R .kernel_separability_matrix
+        Kasym = [1.0 0.8 0.0; 0.4 1.0 0.2; 0.4 0.8 1.0]
+        Ksym = 0.5 .* (Kasym .+ Kasym')
+        @test diagnose_kernel_separability(Kasym, Ksym).similarity[1, 2] ≈ 1.0
+
+        # level_names alignment reorders kernels to the first kernel's level order
+        perm = [3, 1, 2]
+        K1_perm = K1[perm, perm]
+        res_al = diagnose_kernel_separability(K1, K1_perm;
+            level_names = (["a", "b", "c"], ["c", "a", "b"]))
+        @test res_al.similarity[1, 2] ≈ 1.0
+        @test_throws ArgumentError diagnose_kernel_separability(K1, K1_perm;
+            level_names = (["a", "b", "c"], ["a", "b", "z"]))
 
         # Existing single-argument fit method still works unchanged
         Random.seed!(3)

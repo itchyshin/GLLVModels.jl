@@ -596,38 +596,85 @@ function _kernel_pair_similarity(K1::AbstractMatrix{<:Real}, K2::AbstractMatrix{
     return (all_x_zero && all_y_zero) ? 1.0 : 0.0
 end
 
+const _KERNEL_SEPARABILITY_NOTE =
+    "Off-diagonal Frobenius-style similarity between fixed kernel tiers. " *
+    "High overlap means component-specific Gamma_shape separation is weak evidence; " *
+    "report one network-conditioned covariance unless simulations justify the split."
+
 """
     diagnose_kernel_separability(K1, K2, rest...; names = nothing,
+                                 level_names = nothing,
                                  thresholds = (near_orthogonal = 0.25, high = 0.70))
 
 R-compatible kernel-matrix overload mirroring
 `gllvmTMB::diagnose_kernel_separability(..., thresholds = ...)`.
-Computes off-diagonal Frobenius-style similarity between pairs of fixed kernel
-matrices and classifies each pair as `:near_orthogonal`, `:moderate`, or
-`:high` overlap. The single-argument `diagnose_kernel_separability(fit; angle_tol)`
-method is unchanged.
+Symmetrises each kernel with `(K + K') / 2`, optionally aligns kernels by
+`level_names` (matching R's row/column dimname alignment), validates
+`0 < near_orthogonal < high < 1`, computes off-diagonal Frobenius-style
+similarity, and returns `(similarity, names, pairs, thresholds, note)`.
+The single-argument `diagnose_kernel_separability(fit; angle_tol)` method is
+unchanged.
 """
 function diagnose_kernel_separability(K1::AbstractMatrix{<:Real},
                                       K2::AbstractMatrix{<:Real},
                                       rest::AbstractMatrix{<:Real}...;
                                       names::Union{Nothing, AbstractVector{<:Union{Symbol, AbstractString}}} = nothing,
+                                      level_names = nothing,
                                       thresholds::NamedTuple{(:near_orthogonal, :high)} = (near_orthogonal = 0.25, high = 0.70))
-    kernels = (K1, K2, rest...)
-    m = length(kernels)
+    raw_kernels = (K1, K2, rest...)
+    m = length(raw_kernels)
     n = size(K1, 1)
     size(K1, 2) == n || throw(ArgumentError("kernel 1 must be square; got $(size(K1))"))
-    for (idx, K) in enumerate(kernels)
-        size(K) == (n, n) || throw(ArgumentError(
-            "kernel $idx must have size ($n, $n) matching kernel 1; got $(size(K))"))
-        all(isfinite, K) || throw(ArgumentError("kernel $idx contains non-finite entries"))
+
+    knames = if names === nothing
+        ["K$i" for i in 1:m]
+    else
+        length(names) == m || throw(ArgumentError("names must have length $m; got $(length(names))"))
+        s = String.(names)
+        any(isempty, s) && throw(ArgumentError("Kernel names must be non-empty."))
+        length(unique(s)) == m || throw(ArgumentError("Kernel names must be unique."))
+        s
     end
+
     lo_t = Float64(thresholds.near_orthogonal)
     hi_t = Float64(thresholds.high)
-    (isfinite(lo_t) && isfinite(hi_t) && 0 < lo_t < hi_t <= 1) || throw(ArgumentError(
-        "thresholds must satisfy 0 < near_orthogonal < high <= 1; got $(thresholds)"))
-    knames = names === nothing ? ["kernel_$i" for i in 1:m] :
-             (length(names) == m ? String.(names) :
-              throw(ArgumentError("names must have length $m; got $(length(names))")))
+    (isfinite(lo_t) && isfinite(hi_t) && 0 < lo_t < hi_t < 1) || throw(ArgumentError(
+        "thresholds must satisfy 0 < near_orthogonal < high < 1; got $(thresholds)"))
+
+    kernels = Vector{Matrix{Float64}}(undef, m)
+    for (idx, K) in enumerate(raw_kernels)
+        size(K) == (n, n) || throw(ArgumentError(
+            "Kernel $(knames[idx]) must have size ($n, $n) matching $(knames[1]); got $(size(K))"))
+        all(isfinite, K) || throw(ArgumentError(
+            "Kernel $(knames[idx]) must contain only finite values."))
+        Kf = Float64.(K)
+        kernels[idx] = 0.5 .* (Kf .+ Kf')
+    end
+
+    if level_names !== nothing
+        length(level_names) == m || throw(ArgumentError(
+            "level_names must provide one level-name vector per kernel ($m); got $(length(level_names))"))
+        ln_vecs = Vector{Vector{String}}(undef, m)
+        for idx in 1:m
+            v = String.(collect(level_names[idx]))
+            length(v) == n || throw(ArgumentError(
+                "level_names[$idx] must have length $n; got $(length(v))"))
+            any(isempty, v) && throw(ArgumentError(
+                "Kernel $(knames[idx]) has empty level names."))
+            length(unique(v)) == n || throw(ArgumentError(
+                "Kernel $(knames[idx]) has duplicated level names."))
+            ln_vecs[idx] = v
+        end
+        ref = ln_vecs[1]
+        ref_set = Set(ref)
+        for idx in 2:m
+            Set(ln_vecs[idx]) == ref_set || throw(ArgumentError(
+                "Kernel $(knames[idx]) must have the same level set as kernel $(knames[1])."))
+            pos = Dict(nm => i for (i, nm) in enumerate(ln_vecs[idx]))
+            perm = [pos[nm] for nm in ref]
+            kernels[idx] = kernels[idx][perm, perm]
+        end
+    end
 
     sim = Matrix{Float64}(I, m, m)
     l1 = String[]; l2 = String[]; svals = Float64[]
@@ -644,7 +691,8 @@ function diagnose_kernel_separability(K1::AbstractMatrix{<:Real},
     pairs = (level_1 = l1, level_2 = l2, similarity = svals,
              overlap_class = oc, recommendation = rec)
     return (similarity = sim, names = knames, pairs = pairs,
-            thresholds = (near_orthogonal = lo_t, high = hi_t))
+            thresholds = (near_orthogonal = lo_t, high = hi_t),
+            note = _KERNEL_SEPARABILITY_NOTE)
 end
 
 # ---------------------------------------------------------------------
