@@ -459,7 +459,9 @@ const OU_GRID = ["a" => [0.0, 0.5, 1.5, 3.0], "b" => [0.25, 1.0, 2.75]]
     @testset "profile, compare, bootstrap, update" begin
         case = simulate_case(; series_times=REGULAR, structure=:ar1, a=0.55,
             mode=:indep, seed=20261240, sigma=0.4)
-        indep = fit_case(case; iterations=250, g_tol=1e-6)
+        # Cold-start `indep` so `update(indep; data=indep.data)` replays the same
+        # call (this 24-obs AR(1) dataset is bimodal on Julia 1.11+ MersenneTwister).
+        indep = fit_case(case; start=nothing, iterations=250, g_tol=1e-6)
         # Embed the indep MLE as a diagonal dep factor so dep starts on the
         # nested model. A successful search cannot lose likelihood.
         Ldep = Matrix(Diagonal(sqrt.(diag(indep.Sigma_T))))
