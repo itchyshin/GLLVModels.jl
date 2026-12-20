@@ -882,14 +882,20 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
                               cutoff::Real;
                               max_expand::Integer = 20,
                               max_bisect::Integer = 30,
-                              tol_x::Real = 1e-4)
+                              tol_x::Real = 1e-4,
+                              bound::Real = NaN)
     sign_step = sign(step_init)
     sign_step == 0 && return NaN
     abs_step = abs(step_init)
+    has_bound = isfinite(bound)
 
     x_in = float(x0)
     D_in = 0.0
     x_out = x_in + sign_step * abs_step
+    hit_bound = has_bound && sign_step * (x_out - bound) ≥ 0
+    if hit_bound
+        x_out = float(bound)
+    end
     D_out = NaN
     found = false
     n_in_advances = 0   # how many times we successfully advanced x_in (i.e. real progress)
@@ -905,11 +911,20 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
             found = true
             break
         end
+        # Reached the natural support boundary without crossing the cutoff:
+        # return NaN so _derived_bound_side clamps to the edge with boundary=true.
+        if hit_bound
+            return NaN
+        end
         x_in = x_out
         D_in = D_val
         n_in_advances += 1
         abs_step *= 2
         x_out = x_in + sign_step * abs_step
+        hit_bound = has_bound && sign_step * (x_out - bound) ≥ 0
+        if hit_bound
+            x_out = float(bound)
+        end
     end
     found || return NaN
     # If we found the bracket on the *very first* refit and it was a
@@ -1119,6 +1134,12 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_lower,
             penalty_weight = penalty_weight)
+        if !ok
+            ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
+                fit, derived_fn, c, y, X, Σ_phy;
+                θ_warm = θ̂,
+                penalty_weight = penalty_weight)
+        end
         if ok
             θ_warm_lower = θ_new
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
@@ -1131,6 +1152,12 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_upper,
             penalty_weight = penalty_weight)
+        if !ok
+            ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
+                fit, derived_fn, c, y, X, Σ_phy;
+                θ_warm = θ̂,
+                penalty_weight = penalty_weight)
+        end
         if ok
             θ_warm_upper = θ_new
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
@@ -1141,10 +1168,12 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
 
     lower = _derived_bisect_side(deviance_lower, g_hat, -step_init, cutoff;
                                  max_expand = max_expand,
-                                 max_bisect = max_bisect)
+                                 max_bisect = max_bisect,
+                                 bound = lo_b)
     upper = _derived_bisect_side(deviance_upper, g_hat,  step_init, cutoff;
                                  max_expand = max_expand,
-                                 max_bisect = max_bisect)
+                                 max_bisect = max_bisect,
+                                 bound = hi_b)
 
     boundary = false
     if bounds !== nothing
