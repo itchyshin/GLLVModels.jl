@@ -1007,12 +1007,14 @@ function fit_gaussian_structured(Y::AbstractMatrix{<:Real}, data;
     return _fit_gaussian_structured_sources(Y, data, structure; kernel_env=kernel_env, kwargs...)
 end
 
-function _check_animal_rank_covariance(source)
+function _check_animal_rank_covariance(source, ordinary)
     projected = source.projection * source.covariance * source.projection'
-    # With one measurement per group, the ordinary group covariance is I.
+    grouping = ordinary.projection * ordinary.projection'
     # Rescale before taking the Frobenius norm to keep it in range.
-    scaled = projected ./ maximum(abs, projected)
-    distance = norm(scaled / norm(scaled) - I / sqrt(size(scaled, 1)))
+    scale = maximum(abs, projected)
+    scale > 0 || throw(ArgumentError("automatic animal rank selection requires nonzero observed animal covariance"))
+    scaled = projected ./ scale
+    distance = norm(scaled / norm(scaled) - grouping / norm(grouping))
     distance <= 1e-10 && throw(ArgumentError(
         "automatic animal rank selection requires distinct animal and ordinary group covariance"))
     return nothing
@@ -1035,8 +1037,14 @@ positional tuple to restrict that search.
 
 Numeric `d` fixes a rank. The phylogenetic pair also accepts `d = "auto"`.
 For an animal pair, automatic rank selection compares BIC on complete
-Gaussian identity-link responses, one measurement column per group,
-and a positive fixed `sigma_eps_fixed`. Use `0 + trait | group` in both terms.
+Gaussian identity-link responses. Supply a positive fixed `sigma_eps_fixed`
+for one measurement per group. With repeated measurements, omit it to estimate
+a common residual SD. Gaussian–NB2 responses, optionally with Gamma traits,
+support BIC and `criterion=:blocked_cv` with repeated measured Gaussian
+responses, an estimated Gaussian residual SD, and trait-specific variances
+on both terms. For blocked CV, supply `folds` that hold out whole groups.
+Represent unmeasured cells as `missing` in these mixtures. Use
+`0 + trait | group` in both terms.
 The relationship matrix must distinguish the animal and ordinary covariance
 over the observed groups. The animal scale is fixed at `rho=1`.
 Fixed ranks use the same covariance-coordinate limits
@@ -1192,23 +1200,51 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         rho = something(animal_rho, 1)
         rho isa Real && !(rho isa Bool) && rho == 1 ||
             throw(ArgumentError("automatic animal rank selection requires rho=1"))
-        family isa Normal && eltype(Y) <: Union{Missing,Real} &&
-            all(y -> y isa Real && isfinite(y), Y) &&
+        gaussian = family isa Normal
+        gaussian_nb2 = family isa AbstractVector && length(family) == size(Y, 1) &&
+            all(f -> f isa Union{Normal,Gamma,NegativeBinomial}, family) &&
+            any(f -> f isa Normal, family) && any(f -> f isa NegativeBinomial, family)
+        (gaussian || gaussian_nb2) && eltype(Y) <: Union{Missing,Real} &&
+            all(y -> (y isa Real && isfinite(y)) || (gaussian_nb2 && ismissing(y)), Y) &&
             get(kwargs, :mask, nothing) === nothing ||
-            throw(ArgumentError("automatic animal rank selection requires complete Gaussian identity-link responses"))
+            throw(ArgumentError("automatic animal rank selection requires complete Gaussian responses or Gaussian–NB2 responses, optionally with Gamma traits, with missing cells represented by missing"))
+        get(kwargs, :link, nothing) === nothing ||
+            throw(ArgumentError("automatic animal rank selection uses Gaussian identity and Gamma/NB2 log links"))
         all(t -> Meta.isexpr(t.args[2], :call, 3) && t.args[2].args[1] === :| &&
                  t.args[2].args[2] == :(0 + trait), model_terms) ||
             throw(ArgumentError("automatic animal rank selection requires 0 + trait | group in both terms"))
-        allunique(getproperty(cols, group_name)) ||
-            throw(ArgumentError("automatic animal rank selection requires one measurement column per group"))
-        get(kwargs, :criterion, :bic) === :bic ||
-            throw(ArgumentError("automatic animal rank selection supports criterion=:bic"))
-        get(kwargs, :sigma_eps_fixed, nothing) === nothing &&
-            throw(ArgumentError("automatic animal rank selection requires a positive sigma_eps_fixed"))
-        _source_fixed_sigma(kwargs[:sigma_eps_fixed])
-        source = only(s for s in base_sources if s.name === :animal)
-        _check_animal_rank_covariance(source)
-        return fit_gllvm(Y, sources; family, return_selection, kwargs...)
+        criterion = get(kwargs, :criterion, :bic)
+        (criterion === :bic || gaussian_nb2 && criterion === :blocked_cv) ||
+            throw(ArgumentError("automatic animal rank selection supports BIC, or blocked CV for Gaussian–NB2 mixtures with optional Gamma traits"))
+        animal = only(s for s in base_sources if s.name === :animal)
+        ordinary = only(s for s in base_sources if s.name === :tip)
+        site_groups = _shared_rank_groups((animal, ordinary))
+        site_groups === nothing &&
+            throw(ArgumentError("automatic animal rank selection requires at least two observed groups"))
+        supplied_groups = get(kwargs, :site_groups, nothing)
+        if supplied_groups !== nothing
+            supplied_groups isa AbstractVector && length(supplied_groups) == length(site_groups) &&
+                all(_valid_structured_group_label, supplied_groups) &&
+                indexin(supplied_groups, unique(supplied_groups)) == site_groups ||
+                throw(ArgumentError("site_groups must match the grouping partition in the formula"))
+        end
+        sigma = get(kwargs, :sigma_eps_fixed, nothing)
+        if gaussian_nb2
+            all(s -> s.mode === :indep || s.unique, (animal, ordinary)) ||
+                throw(ArgumentError("mixed animal rank selection requires trait-specific variances on both terms"))
+            repeated_gaussian = any(i -> family[i] isa Normal &&
+                !allunique(site_groups[.!ismissing.(view(Y, i, :))]), axes(Y, 1))
+            repeated_gaussian && sigma === nothing ||
+                throw(ArgumentError("mixed animal rank selection requires repeated measured Gaussian responses and an estimated Gaussian residual SD"))
+        elseif sigma === nothing
+            allunique(site_groups) &&
+                throw(ArgumentError("supply a positive sigma_eps_fixed when each group has one measurement"))
+        else
+            _source_fixed_sigma(sigma)
+        end
+        _check_animal_rank_covariance(animal, ordinary)
+        kwargs = Base.structdiff((; kwargs...), NamedTuple{(:site_groups,)})
+        return fit_gllvm(Y, sources; family, return_selection, site_groups, kwargs...)
     end
     animal_rho === nothing ||
         throw(ArgumentError("animal_latent(...) does not accept keyword(s) rho with numeric ranks"))

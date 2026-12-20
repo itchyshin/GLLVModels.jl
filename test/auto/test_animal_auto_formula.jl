@@ -125,7 +125,7 @@ using GLLVModels, DelimitedFiles, LinearAlgebra, Test
     @test_throws ArgumentError gllvm(
         :(y ~ 1 + animal_latent(0 + trait | site, A=A, d=1, rho=1) +
           latent(0 + trait | site, d=0)), Y, data; options...)
-    @test_throws ArgumentError gllvm(formula, Y, (; site=vcat(labels[2], labels[2:end])); options...)
+    @test_throws ArgumentError gllvm(formula, Y, (; site=fill(first(labels), length(labels))); options...)
     @test_throws ArgumentError gllvm(
         :(y ~ 1 + animal_latent(site, A=A, d="auto") + latent(site)), Y, data; options...)
     @test_throws ArgumentError gllvm(formula, Y, data; options..., ranks=(0:1, 0:1), max_candidates=3)
@@ -147,7 +147,8 @@ using GLLVModels, DelimitedFiles, LinearAlgebra, Test
     # This example is deliberately near the boundary. Exercise the same
     # covariance guard as the formula without requiring the fit to qualify.
     distinct = SourceCovariance(near_identity(1e-10); groups, name=:animal)
-    @test isnothing(GLLVModels._check_animal_rank_covariance(distinct))
+    ordinary = SourceCovariance(identity_A; groups, name=:tip, mode=:indep)
+    @test isnothing(GLLVModels._check_animal_rank_covariance(distinct, ordinary))
     singular = ones(size(A))
     @test_throws ArgumentError gllvm(formula, Y, data; options..., kernel_env=(A=singular,))
     incomplete = Matrix{Union{Float64,Missing}}(Y)

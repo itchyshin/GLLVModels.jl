@@ -390,8 +390,12 @@ positive observation SD for this rank-zero ordinary term. A phylogenetic pair
 also accepts `d = "auto"`.
 For a supplied animal relationship matrix, use
 `animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
-`0 + trait | group` terms for complete Gaussian responses with one measurement
-per group, BIC, and a positive fixed observation SD.
+`0 + trait | group` terms for complete Gaussian responses with BIC. Supply a
+positive fixed observation SD for one measurement per group, or omit it
+to estimate a common observation SD with repeated measurements.
+Gaussian–NB2 and Gaussian–Gamma–NB2 mixtures support BIC and
+whole-group blocked CV with repeated measured Gaussian responses and an
+estimated Gaussian observation SD. Use `missing` for unmeasured cells.
 With complete Gaussian responses, quoted `animal_indep`, `animal_dep`,
 `phylo_indep`, and `phylo_dep` also accept fixed labelled matrices. Use them
 alone or pair them with ordinary `latent` to choose that term's rank.

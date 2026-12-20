@@ -1929,6 +1929,72 @@ All four Julia fits converged and received a BIC score. Check the
 fitted model's curvature diagnostics before reporting Hessian-based
 intervals.
 
+### Estimate observation variance from repeat measurements
+
+A difference between two measurements in the same group cancels both
+group effects. These contrasts let the Gaussian model estimate a common
+observation SD. Use the same grouping column in both terms and omit
+`sigma_eps_fixed` in Julia or `known_sigma_eps` in R.
+
+Download the [responses](assets/animal-replicated-Y-observations.csv),
+[relationship matrix](assets/animal-replicated-A-ordered.csv),
+[matrix labels](assets/animal-replicated-labels.txt), and
+[measurement group labels](assets/animal-replicated-observation-groups.txt)
+to the same directory. The response file contains 32 measurements of
+four traits. The group labels pair its rows with the 16 labelled
+relationship-matrix rows. Each group has two measurements.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+labels <- readLines("animal-replicated-labels.txt")
+A <- as.matrix(read.csv("animal-replicated-A-ordered.csv", header = FALSE))
+dimnames(A) <- list(labels, labels)
+wide <- read.csv("animal-replicated-Y-observations.csv", header = FALSE)
+names(wide) <- c("a", "b", "c", "d")
+wide$site <- readLines("animal-replicated-observation-groups.txt")
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+fit <- gllvmTMB(formula, data = wide, silent = TRUE,
+                 control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L))
+fit$select_lv$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+labels = readlines("animal-replicated-labels.txt")
+site = readlines("animal-replicated-observation-groups.txt")
+A = readdlm("animal-replicated-A-ordered.csv", ',', Float64)
+Y = permutedims(readdlm("animal-replicated-Y-observations.csv", ',', Float64))
+formula = :(y ~ 1 + animal_latent(0 + trait | site, A=A, d="auto", unique=true) +
+             latent(0 + trait | site, d="auto", unique=true))
+result = gllvm(formula, Y, (; site); kernel_env=(A=A,), kernel_labels=labels,
+               return_selection=true)
+result.selection.best.ranks
+result.fit.sigma_eps
+
+groups = Int.(indexin(site, labels))
+sources = [
+    SourceCovariance(A; groups, name=:animal, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(A)...);
+                     groups, name=:tip, rank=1, unique=true),
+]
+explicit = select_lv(Y, sources; ranks=(animal=0:1, tip=0:1),
+                     site_groups=site, criterion=:bic)
+explicit.best.ranks
+```
+
+BIC counts 128 measured trait cells. Both fits select animal rank zero
+and ordinary rank zero and estimate an observation SD of about 0.289.
+The additional residual parameter brings the selected model to
+13 free parameters.
+
 ### Hold a relatedness covariance fixed while choosing a latent rank
 
 Reuse the labelled matrix, group column, and responses from the Gaussian
@@ -1971,6 +2037,207 @@ in both cases.
 These fixed relatedness formulas require complete Gaussian responses.
 Only the ordinary latent term participates in rank selection. Set its
 `d` to an integer to fit that rank directly.
+
+### Choose animal ranks for Gaussian and NB2 traits
+
+This example fits one Gaussian measurement and two negative-binomial
+(NB2) count traits. Both terms group observations by the same repeated
+site, and the animal term uses a supplied relationship matrix. The fit
+estimates the Gaussian observation SD and separate NB2 size parameters
+for the count traits. At least one Gaussian trait needs two measured
+responses in the same group. Set `unique = true` in Julia or
+`unique = TRUE` in R on both terms to retain trait-specific variances.
+
+Download the [response table](assets/structured-rank-mixed-gaussian-nb2.csv)
+and [relationship matrix](assets/structured-rank-mixed-gaussian-nb2-kernel.csv).
+The matrix rows and columns follow the integer group labels. Keep
+unmeasured cells as `NA` in R or `missing` in Julia. The example explicitly
+retains measured zero counts. BIC counts 468 measured cells from 160
+measurement rows. For a complete-case comparison, remove each row
+with any unmeasured trait. That gives 444 measured cells from 148 rows
+and keeps all 40 groups.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+data <- read.csv("structured-rank-mixed-gaussian-nb2.csv")
+A <- as.matrix(read.csv("structured-rank-mixed-gaussian-nb2-kernel.csv",
+                        header = FALSE))
+labels <- seq_len(nrow(A))
+dimnames(A) <- list(labels, labels)
+data$group <- factor(data$group, levels = labels)
+# To use complete cases, uncomment the next line.
+# data <- data[complete.cases(data[c("measurement", "count_a", "count_b")]), ]
+formula <- traits(measurement, count_a, count_b) ~ 1 +
+  animal_latent(0 + trait | group, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto", unique = TRUE)
+family <- list(measurement = gaussian(), count_a = nbinom2(), count_b = nbinom2())
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+set.seed(5062)
+fit <- gllvmTMB(formula, data, family = family, control = control,
+                 missing = missing, silent = TRUE)
+fit$select_lv$selected_ranks
+
+set.seed(5062)
+selection <- select_lv(formula, data, ranks = list(animal = 0:1, tip = 0:1),
+                       criterion = "bic", family = family, control = control,
+                       missing = missing, silent = TRUE)
+selection$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, LinearAlgebra, DelimitedFiles
+G = GLLVModels
+
+data, _ = readdlm("structured-rank-mixed-gaussian-nb2.csv", ','; header=true)
+A = readdlm("structured-rank-mixed-gaussian-nb2-kernel.csv", ',', Float64)
+# To use complete cases, uncomment the next two lines.
+# complete = vec(all(x -> x isa Real && isfinite(x), data[:, 3:end]; dims=2))
+# data = data[complete, :]
+groups = Int.(data[:, 1])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 3:end]))
+family = [G.Normal(), G.NegativeBinomial(2, 0.5), G.NegativeBinomial(4, 0.5)]
+formula = :(y ~ 1 + animal_latent(0 + trait | group, A=A, d="auto", unique=true) +
+             latent(0 + trait | group, d="auto", unique=true))
+fit = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+            kernel_labels=axes(A, 1), return_selection=true)
+fit.selection.best.ranks
+
+sources = [
+    SourceCovariance(A; groups, name=:animal, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, size(A)...); groups, name=:tip, mode=:indep),
+]
+selection = select_lv(Y, sources; family, site_groups=groups,
+                      ranks=(animal=0:1, tip=0:1), criterion=:bic)
+selection.best.ranks
+```
+
+Both languages select animal rank zero and ordinary rank one with
+either data treatment. Zero retains the trait-specific variances.
+Inspect the candidate table and fitted diagnostics before using the
+selected fit. The masked rank-one pair `(animal=1, tip=1)` showed the
+largest numerical difference across packages on this fixture. Its
+log likelihoods differed by about 0.000083, and the largest
+trait-covariance entry difference was about 0.0017. The BIC winner
+was the same.
+
+Use the original masked data and the supplied folds to predict held-out
+groups. Lower loss is better. If a required fold fails, the comparison
+has no winner.
+
+```julia
+folds = Int.(data[:, 2])
+cv = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+           kernel_labels=axes(A, 1), ranks=(animal=0:1, tip=0:1),
+           criterion=:blocked_cv, folds, return_selection=true)
+[(row.ranks, row.blocked_cv, row.status) for row in cv.selection.attempts]
+```
+
+Blocked CV chooses `(animal=1, tip=1)` here, with a loss about 0.020
+lower than the loss at the BIC-selected ranks. R also chooses `(1,1)`.
+
+### Compare animal ranks across Gaussian, Gamma and NB2 traits
+
+This example adds a positive Gamma trait to a Gaussian measurement
+and an NB2 count. Use the [response table](assets/structured-rank-mixed-gaussian-gamma-nb2.csv)
+and the same [labelled matrix](assets/structured-rank-mixed-gaussian-nb2-kernel.csv).
+Both terms use the same grouping and retain trait-specific variances.
+The fit estimates the Gaussian SD, the Gamma shape, and the NB2 size.
+At least one Gaussian trait needs repeated measured responses within a
+group to estimate the common Gaussian SD.
+
+The main example retains all 468 measured cells across 160 rows.
+The commented filter retains 444 cells across 148 complete rows.
+Both inputs have 40 groups.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+data <- read.csv("structured-rank-mixed-gaussian-gamma-nb2.csv")
+A <- as.matrix(read.csv("structured-rank-mixed-gaussian-nb2-kernel.csv",
+                        header = FALSE))
+labels <- seq_len(nrow(A))
+dimnames(A) <- list(labels, labels)
+data$group <- factor(data$group, levels = labels)
+# To use complete cases, uncomment the next line.
+# data <- data[complete.cases(data[c("measurement", "count_a", "amount")]), ]
+formula <- traits(measurement, count_a, amount) ~ 1 +
+  animal_latent(0 + trait | group, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto", unique = TRUE)
+family <- list(measurement = gaussian(), count_a = nbinom2(), amount = Gamma(link = "log"))
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+set.seed(5062)
+fit <- gllvmTMB(formula, data, family = family, control = control,
+                 missing = missing, silent = TRUE)
+fit$select_lv$selected_ranks
+
+set.seed(5062)
+selection <- select_lv(formula, data, ranks = list(animal = 0:1, tip = 0:1),
+                       criterion = "bic", family = family, control = control,
+                       missing = missing, silent = TRUE)
+selection$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, LinearAlgebra, DelimitedFiles
+G = GLLVModels
+
+data, _ = readdlm("structured-rank-mixed-gaussian-gamma-nb2.csv", ','; header=true)
+A = readdlm("structured-rank-mixed-gaussian-nb2-kernel.csv", ',', Float64)
+# To use complete cases, uncomment the next two lines.
+# complete = vec(all(x -> x isa Real && isfinite(x), data[:, 3:end]; dims=2))
+# data = data[complete, :]
+groups = Int.(data[:, 1])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 3:end]))
+family = [G.Normal(), G.NegativeBinomial(2, 0.5), G.Gamma(3, 1)]
+formula = :(y ~ 1 + animal_latent(0 + trait | group, A=A, d="auto", unique=true) +
+             latent(0 + trait | group, d="auto", unique=true))
+fit = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+            kernel_labels=axes(A, 1), return_selection=true)
+fit.selection.best.ranks
+
+sources = [
+    SourceCovariance(A; groups, name=:animal, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, size(A)...); groups, name=:tip, mode=:indep),
+]
+selection = select_lv(Y, sources; family, site_groups=groups,
+                      ranks=(animal=0:1, tip=0:1), criterion=:bic)
+selection.best.ranks
+```
+
+Both languages select animal rank zero and ordinary rank one by BIC
+with either input. Each shortcut agrees with the explicit selector
+in the same language. Some nonwinning candidates returned different
+fitted log likelihoods across languages on this fixture. With the
+original missing cells, the `(animal=1, tip=0)` log likelihoods differed by about
+0.00048. With complete cases, the `(animal=1, tip=1)` log likelihoods
+differed by about 0.0234. Inspect the candidate table and fitted
+diagnostics before using a selected covariance.
+
+Use the original masked data and the supplied whole-group folds to
+compare predictions. Lower blocked-CV loss is better.
+
+```julia
+folds = Int.(data[:, 2])
+cv = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+           kernel_labels=axes(A, 1), ranks=(animal=0:1, tip=0:1),
+           criterion=:blocked_cv, folds, return_selection=true)
+[(row.ranks, row.blocked_cv, row.status) for row in cv.selection.attempts]
+```
+
+Blocked CV selects `(1,1)` here, with a loss about 3.94 lower than the
+loss at the BIC-selected ranks. A required fold that fails leaves the
+comparison without a winner.
 
 ### Spatial covariance
 
