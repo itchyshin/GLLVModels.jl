@@ -1026,6 +1026,13 @@ Fit trait intercepts with a quoted R-style formula containing one
 on the same group. Supply a fixed phylogenetic covariance through `vcv = K`
 or a fixed animal relationship matrix through `A = K` in the term, with
 `kernel_env = (K = K,)` and `kernel_labels` in matrix row order.
+With complete Gaussian responses, a quoted formula can also contain a
+single `phylo_indep`, `phylo_dep`, `animal_indep`, or `animal_dep` term.
+Each can pair with ordinary `latent` when the relatedness and ordinary
+covariances can be distinguished. Numeric `d` fixes the ordinary rank,
+and `d = "auto"` selects it. Supply `ranks=(tip=0:1,)` or a one-entry
+positional tuple to restrict that search.
+
 Numeric `d` fixes a rank. The phylogenetic pair also accepts `d = "auto"`.
 For an animal pair, automatic rank selection compares BIC on complete
 Gaussian identity-link responses, one measurement column per group,
@@ -1070,11 +1077,12 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
     sources = _RankSourceSpec[]
     group_name = nothing
     animal_rho = nothing
+    fixed_covariance_terms = (:animal_indep, :animal_dep, :phylo_indep, :phylo_dep)
     for term in model_terms
         Meta.isexpr(term, :call) && length(term.args) >= 2 ||
-            throw(ArgumentError("quoted formulas support phylo_latent or animal_latent paired with latent"))
+            throw(ArgumentError("quoted formulas require a relatedness or latent covariance term"))
         kind, group = term.args[1:2]
-        kind in (:phylo_latent, :animal_latent, :latent) ||
+        kind in (:phylo_latent, :animal_latent, :latent, fixed_covariance_terms...) ||
             throw(ArgumentError("unsupported quoted formula term: $kind"))
         if Meta.isexpr(group, :call, 3) && group.args[1] === :|
             group.args[2] in (1, :(0 + trait)) ||
@@ -1092,7 +1100,21 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
             throw(ArgumentError("kernel_labels must cover every observed group"))
         groups = [label_index[label] for label in observations]
         options = _structured_call_kwargs(term.args[3:end])
-        matrix_key = kind === :phylo_latent ? :vcv : kind === :animal_latent ? :A : nothing
+        matrix_key = kind in (:phylo_latent, :phylo_indep, :phylo_dep) ? :vcv :
+                     kind in (:animal_latent, :animal_indep, :animal_dep) ? :A : nothing
+        if kind in fixed_covariance_terms
+            family isa Normal || throw(ArgumentError("fixed covariance formula terms require Gaussian responses"))
+            mode = kind in (:animal_indep, :phylo_indep) ? :indep : :dep
+            allowed = mode === :indep ? (matrix_key, :common) : (matrix_key,)
+            _reject_unknown_kwargs(options, allowed, kind)
+            common = _read_optional_flag(options, :common, false)
+            C = _resolve_kernel(get(options, matrix_key, nothing), kernel_env)
+            size(C) == (length(labels), length(labels)) ||
+                throw(DimensionMismatch("kernel_labels must match the structured covariance dimensions"))
+            name = matrix_key === :A ? :animal : :phy
+            push!(sources, SourceCovariance(C; groups, name, mode, common))
+            continue
+        end
         ordinary = matrix_key === nothing
         allowed = ordinary ? (:d, :unique) : (:d, matrix_key, :unique)
         if kind === :animal_latent
@@ -1121,14 +1143,45 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
     end
     base_sources = [s isa _AutoRankSource ? s.source : s for s in sources]
     names = Set(s.name for s in base_sources)
-    length(sources) == 2 && (names == Set((:phy, :tip)) || names == Set((:animal, :tip))) ||
-        throw(ArgumentError("provide one phylo_latent or animal_latent term and one latent term"))
-    resolved = SourceCovariance[s for s in sources if s isa SourceCovariance]
-    if !isempty(resolved)
-        fixed = Dict(s.name => [s.rank] for s in resolved)
-        _structured_rank_grid(resolved, fixed, size(Y, 1))
+    single_fixed = length(sources) == 1 && first(model_terms).args[1] in fixed_covariance_terms
+    (single_fixed || length(sources) == 2 && (names == Set((:phy, :tip)) || names == Set((:animal, :tip)))) ||
+        throw(ArgumentError("provide one fixed relatedness term, or pair one relatedness term with one latent term"))
+    has_fixed_covariance = any(t -> t.args[1] in fixed_covariance_terms, model_terms)
+    if has_fixed_covariance
+        all(y -> y isa Real && isfinite(y), Y) && get(kwargs, :mask, nothing) === nothing ||
+            throw(ArgumentError("fixed relatedness formulas require complete Gaussian responses"))
+        kwargs = Base.structdiff((; kwargs...), NamedTuple{(:mask,)})
     end
+    if has_fixed_covariance && :tip in names
+        related = only(s for s in base_sources if s.name !== :tip)
+        ordinary = only(s for s in base_sources if s.name === :tip)
+        projected = related.projection * related.covariance * related.projection'
+        grouping = ordinary.projection * ordinary.projection'
+        scale = maximum(abs, projected)
+        scale > 0 || throw(ArgumentError("the relatedness term must have nonzero observed covariance"))
+        scaled = projected ./ scale
+        distance = norm(scaled / norm(scaled) - grouping / norm(grouping))
+        distance > 1e-10 || throw(ArgumentError(
+            "the relatedness and ordinary group covariance must be distinct over the observed groups"))
+    end
+    resolved = SourceCovariance[s for s in sources if s isa SourceCovariance]
+    fixed = Dict(s.name => [s.rank] for s in resolved if s.mode !== :dep)
+    isempty(fixed) || _structured_rank_grid(resolved, fixed, size(Y, 1))
     automatic = length(resolved) != length(sources)
+    if automatic && has_fixed_covariance
+        choices = get(kwargs, :ranks, nothing)
+        if choices isa Tuple || choices isa AbstractVector
+            length(choices) == 1 || throw(ArgumentError("supply candidates for the ordinary latent term only"))
+            kwargs = merge((; kwargs...), (; ranks=(tip=only(choices),)))
+        elseif choices isa NamedTuple || choices isa AbstractDict
+            Set(keys(choices)) == Set((:tip,)) ||
+                throw(ArgumentError("supply candidates for the ordinary latent term only"))
+        end
+    elseif has_fixed_covariance
+        (return_selection || haskey(kwargs, :criterion)) && throw(ArgumentError(
+            "rank selection options require an automatic latent term in a fixed relatedness formula"))
+        eltype(Y) <: Real || (Y = Matrix{Float64}(Y))
+    end
     if family isa Normal && haskey(kwargs, :link)
         kwargs[:link] isa Union{Nothing,IdentityLink} ||
             throw(ArgumentError("quoted Gaussian formulas require an identity link"))
@@ -1182,6 +1235,8 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
             !any(key -> haskey(kwargs, key), (:mask, :criterion))
         return fit_gaussian_sources(Y; sources=resolved, kwargs...)
     end
+    any(s -> s.mode === :dep, resolved) && throw(ArgumentError(
+        "fixed dependent formulas require the dense Gaussian fit path"))
     ranks = Tuple(s.rank for s in resolved)
     return fit_gllvm(Y, resolved; family, ranks, return_selection, kwargs...)
 end

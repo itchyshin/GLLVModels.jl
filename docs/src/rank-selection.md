@@ -1929,6 +1929,49 @@ All four Julia fits converged and received a BIC score. Check the
 fitted model's curvature diagnostics before reporting Hessian-based
 intervals.
 
+### Hold a relatedness covariance fixed while choosing a latent rank
+
+Reuse the labelled matrix, group column, and responses from the Gaussian
+animal example above. To estimate a full cross-trait covariance for the
+animal effect while selecting the rank of the ordinary effect, use
+`animal_dep()` for the first term and `latent(..., d = "auto")` for the
+second. Both terms use the same group column in this example.
+
+**R**
+
+```r
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_dep(0 + trait | site, A = A) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+result <- select_lv(formula, data = wide, ranks = list(0:1),
+                    criterion = "bic", known_sigma_eps = 0.38,
+                    control = control, silent = TRUE)
+result$table[, c("tip", "status", "bic")]
+```
+
+**Julia**
+
+```julia
+formula = :(y ~ 1 + animal_dep(0 + trait | site, A=A) +
+             latent(0 + trait | site, d="auto", unique=true))
+result = gllvm(formula, Y, (; site=labels); kernel_env=(A=A,), kernel_labels=labels,
+               ranks=(tip=0:1,), criterion=:bic, sigma_eps_fixed=0.38,
+               return_selection=true)
+[(row.ranks.tip, row.status, row.bic) for row in result.selection.attempts]
+```
+
+These Gaussian fits both choose rank zero for the ordinary effect.
+With `unique = TRUE`, it still has a separate variance for each trait.
+Use `animal_indep()` for a diagonal animal covariance.
+For a fixed phylogenetic matrix, use `phylo_dep(..., vcv = K)` or
+`phylo_indep(..., vcv = K)`. Julia binds the matrix through
+`kernel_env=(K=K,)`. Its `kernel_labels` follow the matrix row order
+in both cases.
+
+These fixed relatedness formulas require complete Gaussian responses.
+Only the ordinary latent term participates in rank selection. Set its
+`d` to an integer to fit that rank directly.
+
 ### Spatial covariance
 
 For Gaussian data on a triangular mesh, use the dedicated `spatial_latent`

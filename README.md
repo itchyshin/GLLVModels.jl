@@ -392,6 +392,9 @@ For a supplied animal relationship matrix, use
 `animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
 `0 + trait | group` terms for complete Gaussian responses with one measurement
 per group, BIC, and a positive fixed observation SD.
+With complete Gaussian responses, quoted `animal_indep`, `animal_dep`,
+`phylo_indep`, and `phylo_dep` also accept fixed labelled matrices. Use them
+alone or pair them with ordinary `latent` to choose that term's rank.
 See the [paired R and Julia examples](docs/src/rank-selection.md).
 
 Local development candidate: `SourceCovariance` and `fit_gaussian_sources`
