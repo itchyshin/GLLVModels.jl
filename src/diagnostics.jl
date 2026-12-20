@@ -881,7 +881,16 @@ profile_upper, disagree::Vector{Bool})`.
 """
 function confint_inspect(fit::GllvmFit, y::AbstractMatrix; level::Real = 0.95,
                           parm = nothing, X = nothing, Σ_phy = nothing,
-                          disagree_frac::Real = 0.25)
+                          disagree_frac::Real = 0.25,
+                          ystep::Union{Nothing, Real} = nothing,
+                          ytol::Union{Nothing, Real} = nothing,
+                          parm_range = nothing)
+    ystep === nothing || (isfinite(ystep) && ystep > 0) ||
+        throw(ArgumentError("confint_inspect: ystep must be finite and positive; got $ystep"))
+    ytol === nothing || (isfinite(ytol) && ytol > 0) ||
+        throw(ArgumentError("confint_inspect: ytol must be finite and positive; got $ytol"))
+    parm_range === nothing || (length(parm_range) == 2 && all(isfinite, parm_range) && parm_range[1] < parm_range[2]) ||
+        throw(ArgumentError("confint_inspect: parm_range must be a 2-element (lo, hi) with lo < hi; got $(repr(parm_range))"))
     wald = confint(fit; level = level, parm = parm, y = y, X = X, Σ_phy = Σ_phy)
     terms, _ = _confint_all_term_names(fit)
     idx = [findfirst(==(t), terms) for t in wald.term]
@@ -904,6 +913,10 @@ function confint_inspect(fit::GllvmFit, y::AbstractMatrix; level::Real = 0.95,
 
     return (term = wald.term, wald_lower = wald.lower, wald_upper = wald.upper,
             profile_lower = prof_lower, profile_upper = prof_upper, disagree = disagree)
+end
+
+function confint_inspect(fit::GllvmFit, y::AbstractMatrix, parm; kwargs...)
+    return confint_inspect(fit, y; parm = parm, kwargs...)
 end
 
 # ---------------------------------------------------------------------

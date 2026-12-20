@@ -979,18 +979,40 @@ has. The other summaries are already independently reachable via
 multi-summary table matching R's return shape is not yet available.
 """
 function bootstrap_Sigma(fit::GllvmFit;
-                         level::Symbol = :unit,
-                         n_boot::Integer = 500,
+                         level::Union{Symbol, AbstractString, AbstractVector, Tuple} = :unit,
+                         n_boot::Union{Nothing, Integer} = nothing,
                          conf::Real = 0.95,
-                         seed::Integer = 0,
+                         seed::Union{Nothing, Integer} = nothing,
                          y::Union{Nothing, AbstractMatrix} = nothing,
                          n_sites::Union{Nothing, Integer} = nothing,
                          X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                          Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                         verbose::Bool = false)
-    level === :unit || throw(ArgumentError(
+                         verbose::Bool = false,
+                         what = nothing,
+                         r_compat::Bool = false,
+                         r_kwargs...)
+    if r_compat || what !== nothing
+        r_n_boot = n_boot === nothing ? 999 : n_boot
+        r_level = level === :unit && !r_compat ? _BSIG_LEVELS_ALL : level
+        r_what = what === nothing ? _BSIG_WHAT_ALL : what
+        return bootstrap_Sigma_r(fit;
+                                 n_boot = r_n_boot, level = r_level, what = r_what,
+                                 conf = conf, seed = seed, progress = verbose,
+                                 y = y, n_sites = n_sites, X = X, Σ_phy = Σ_phy,
+                                 r_kwargs...)
+    end
+    isempty(r_kwargs) || throw(ArgumentError(
+        "bootstrap_Sigma: unknown keyword(s) " * join(string.(keys(r_kwargs)), ", ") *
+        "; pass r_compat = true (or what = ...) to forward R-mirror options to bootstrap_Sigma_r"))
+    lvl_sym = level isa AbstractString ? Symbol(level) :
+              level isa Symbol ? level :
+              throw(ArgumentError(
+                  "bootstrap_Sigma without r_compat = true supports level = :unit only; got $(repr(level))"))
+    lvl_sym === :unit || throw(ArgumentError(
         "bootstrap_Sigma currently supports level = :unit only " *
-        "(GLLVModels.jl computes one site-level Σ_y tier); got :$level"))
+        "(GLLVModels.jl computes one site-level Σ_y tier); got :$lvl_sym"))
+    n_boot_eff = n_boot === nothing ? 500 : n_boot
+    seed_eff = seed === nothing ? 0 : seed
     p = fit.model.p
 
     ii = Int[]; jj = Int[]
@@ -999,7 +1021,7 @@ function bootstrap_Sigma(fit::GllvmFit;
 
     for j in 1:p, i in 1:j
         r = bootstrap_ci_derived(fit, fb -> sigma_y_site(fb)[i, j];
-                                 n_boot = n_boot, level = conf, seed = seed,
+                                 n_boot = n_boot_eff, level = conf, seed = seed_eff,
                                  y = y, n_sites = n_sites, X = X, Σ_phy = Σ_phy,
                                  verbose = verbose)
         push!(ii, i); push!(jj, j)
