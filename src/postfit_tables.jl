@@ -273,48 +273,99 @@ psi_B, psi_W, sigma2_eps, Sigma_B, Sigma_W`.
 function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
                              n_units::Integer = 50, n_obs_per_unit::Integer = 3,
                              n_traits::Integer = 5, K_B::Integer = 1, K_W::Integer = 1,
-                             alpha::AbstractVector{<:Real} = zeros(n_traits),
+                             alpha::Union{Nothing, AbstractVector{<:Real}} = nothing,
                              Lambda_B::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
                              Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
-                             psi_B::AbstractVector{<:Real} = fill(0.5, n_traits),
-                             psi_W::AbstractVector{<:Real} = fill(0.5, n_traits),
-                             sigma2_eps::Real = 0.5)
+                             psi_B::Union{Nothing, AbstractVector{<:Real}} = nothing,
+                             psi_W::Union{Nothing, AbstractVector{<:Real}} = nothing,
+                             sigma2_eps::Real = 0.5,
+                             seed::Union{Nothing, Integer} = nothing,
+                             r_defaults::Bool = false,
+                             format::Union{Symbol, AbstractString} = :matrix)
     n_units >= 1 && n_obs_per_unit >= 1 ||
         throw(ArgumentError("n_units and n_obs_per_unit must be ≥ 1."))
-    length(alpha) == n_traits ||
-        throw(ArgumentError("alpha must have length n_traits = $n_traits."))
-    length(psi_B) == n_traits && length(psi_W) == n_traits ||
-        throw(ArgumentError("psi_B and psi_W must have length n_traits = $n_traits."))
     sigma2_eps >= 0 || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+    fmt = format isa AbstractString ? Symbol(format) : format
+    fmt in (:matrix, :long) ||
+        throw(ArgumentError("format must be :matrix or :long; got $(repr(format))"))
 
-    ΛB = Lambda_B === nothing ? 0.7 .* randn(rng, n_traits, K_B) : Matrix{Float64}(Lambda_B)
-    ΛW = Lambda_W === nothing ? 0.5 .* randn(rng, n_traits, K_W) : Matrix{Float64}(Lambda_W)
-    size(ΛB) == (n_traits, K_B) || throw(ArgumentError("Lambda_B must be n_traits × K_B."))
-    size(ΛW) == (n_traits, K_W) || throw(ArgumentError("Lambda_W must be n_traits × K_W."))
+    eff_rng = seed === nothing ? rng : Random.MersenneTwister(Int(seed))
+    α = alpha === nothing ? (r_defaults ? randn(eff_rng, n_traits) : zeros(Float64, n_traits)) :
+        Float64.(collect(alpha))
+    ψB = psi_B === nothing ? (r_defaults ? zeros(Float64, n_traits) : fill(0.5, n_traits)) :
+         Float64.(collect(psi_B))
+    ψW = psi_W === nothing ? (r_defaults ? zeros(Float64, n_traits) : fill(0.5, n_traits)) :
+         Float64.(collect(psi_W))
 
-    Σ_B = ΛB * ΛB' + Diagonal(collect(Float64, psi_B))
-    ψ_W_total = collect(Float64, psi_W) .+ sigma2_eps
-    Σ_W = ΛW * ΛW' + Diagonal(ψ_W_total)
+    length(α) == n_traits ||
+        throw(ArgumentError("alpha must have length n_traits = $n_traits."))
+    length(ψB) == n_traits && length(ψW) == n_traits ||
+        throw(ArgumentError("psi_B and psi_W must have length n_traits = $n_traits."))
 
-    LB = _psd_sqrt_factor(Σ_B)
-    LW = _psd_sqrt_factor(Σ_W)
+    ΛB = if Lambda_B !== nothing
+        Matrix{Float64}(Lambda_B)
+    elseif r_defaults
+        zeros(Float64, n_traits, 0)
+    else
+        0.7 .* randn(eff_rng, n_traits, K_B)
+    end
+    ΛW = if Lambda_W !== nothing
+        Matrix{Float64}(Lambda_W)
+    elseif r_defaults
+        zeros(Float64, n_traits, 0)
+    else
+        0.5 .* randn(eff_rng, n_traits, K_W)
+    end
+    size(ΛB, 1) == n_traits || throw(ArgumentError("Lambda_B must have n_traits = $n_traits rows."))
+    size(ΛW, 1) == n_traits || throw(ArgumentError("Lambda_W must have n_traits = $n_traits rows."))
+    (Lambda_B !== nothing || r_defaults || size(ΛB, 2) == K_B) ||
+        throw(ArgumentError("Lambda_B must be n_traits × K_B."))
+    (Lambda_W !== nothing || r_defaults || size(ΛW, 2) == K_W) ||
+        throw(ArgumentError("Lambda_W must be n_traits × K_W."))
 
-    n_obs = n_units * n_obs_per_unit
-    Y = Matrix{Float64}(undef, n_traits, n_obs)
-    individual = Vector{Int}(undef, n_obs)
+    kB = size(ΛB, 2)
+    kW = size(ΛW, 2)
+    n_total = n_units * n_obs_per_unit
+    Y = Matrix{Float64}(undef, n_traits, n_total)
+    individual = Vector{Int}(undef, n_total)
+    Z_B = kB > 0 ? randn(eff_rng, kB, n_units) : zeros(Float64, 0, n_units)
+    u_B = sqrt.(ψB) .* randn(eff_rng, n_traits, n_units)
     col = 0
-    for u in 1:n_units
-        b_u = LB * randn(rng, n_traits)
+    for i in 1:n_units
+        b_i = α .+ (kB > 0 ? ΛB * view(Z_B, :, i) : zeros(Float64, n_traits)) .+ view(u_B, :, i)
         for _ in 1:n_obs_per_unit
             col += 1
-            individual[col] = u
-            Y[:, col] = alpha .+ b_u .+ LW * randn(rng, n_traits)
+            individual[col] = i
+            z_w = kW > 0 ? ΛW * randn(eff_rng, kW) : zeros(Float64, n_traits)
+            Y[:, col] = b_i .+ z_w .+ sqrt.(ψW .+ sigma2_eps) .* randn(eff_rng, n_traits)
         end
     end
-
-    truth = (alpha = collect(Float64, alpha), Lambda_B = ΛB, Lambda_W = ΛW,
-            psi_B = collect(Float64, psi_B), psi_W = ψ_W_total,
-            sigma2_eps = Float64(sigma2_eps), Sigma_B = Matrix(Σ_B), Sigma_W = Matrix(Σ_W))
+    Σ_B = (kB > 0 ? ΛB * ΛB' : zeros(Float64, n_traits, n_traits)) + Diagonal(ψB)
+    Σ_W = (kW > 0 ? ΛW * ΛW' : zeros(Float64, n_traits, n_traits)) + Diagonal(ψW .+ sigma2_eps)
+    truth = (alpha = α, Lambda_B = ΛB, Lambda_W = ΛW,
+             psi_B = ψB, psi_W = ψW, sigma2_eps = Float64(sigma2_eps),
+             Sigma_B = Matrix(Σ_B), Sigma_W = Matrix(Σ_W))
+    if fmt === :long
+        n_rows = n_traits * n_total
+        unit_col = Vector{Int}(undef, n_rows)
+        obs_col = Vector{Int}(undef, n_rows)
+        trait_col = Vector{Int}(undef, n_rows)
+        y_col = Vector{Float64}(undef, n_rows)
+        idx = 0
+        for c in 1:n_total
+            u = individual[c]
+            o = ((c - 1) % n_obs_per_unit) + 1
+            for t in 1:n_traits
+                idx += 1
+                unit_col[idx] = u
+                obs_col[idx] = o
+                trait_col[idx] = t
+                y_col[idx] = Y[t, c]
+            end
+        end
+        return (data = (unit = unit_col, obs = obs_col, trait = trait_col, y = y_col),
+                truth = truth)
+    end
     return (Y = Y, individual = individual, truth = truth)
 end
 

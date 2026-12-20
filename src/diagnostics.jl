@@ -572,6 +572,81 @@ function diagnose_kernel_separability(fit; angle_tol::Real = 1e-3)
     return (separable = separable, min_principal_angle = angle, message = msg)
 end
 
+function _kernel_pair_similarity(K1::AbstractMatrix{<:Real}, K2::AbstractMatrix{<:Real})
+    n = size(K1, 1)
+    sxy = 0.0
+    sxx = 0.0
+    syy = 0.0
+    all_x_zero = true
+    all_y_zero = true
+    @inbounds for j in 1:n, i in 1:n
+        i == j && continue
+        x = Float64(K1[i, j])
+        y = Float64(K2[i, j])
+        abs(x) >= 1e-12 && (all_x_zero = false)
+        abs(y) >= 1e-12 && (all_y_zero = false)
+        sxy += x * y
+        sxx += x * x
+        syy += y * y
+    end
+    denom = sqrt(sxx * syy)
+    if isfinite(denom) && denom > 0
+        return sxy / denom
+    end
+    return (all_x_zero && all_y_zero) ? 1.0 : 0.0
+end
+
+"""
+    diagnose_kernel_separability(K1, K2, rest...; names = nothing,
+                                 thresholds = (near_orthogonal = 0.25, high = 0.70))
+
+R-compatible kernel-matrix overload mirroring
+`gllvmTMB::diagnose_kernel_separability(..., thresholds = ...)`.
+Computes off-diagonal Frobenius-style similarity between pairs of fixed kernel
+matrices and classifies each pair as `:near_orthogonal`, `:moderate`, or
+`:high` overlap. The single-argument `diagnose_kernel_separability(fit; angle_tol)`
+method is unchanged.
+"""
+function diagnose_kernel_separability(K1::AbstractMatrix{<:Real},
+                                      K2::AbstractMatrix{<:Real},
+                                      rest::AbstractMatrix{<:Real}...;
+                                      names::Union{Nothing, AbstractVector{<:Union{Symbol, AbstractString}}} = nothing,
+                                      thresholds::NamedTuple{(:near_orthogonal, :high)} = (near_orthogonal = 0.25, high = 0.70))
+    kernels = (K1, K2, rest...)
+    m = length(kernels)
+    n = size(K1, 1)
+    size(K1, 2) == n || throw(ArgumentError("kernel 1 must be square; got $(size(K1))"))
+    for (idx, K) in enumerate(kernels)
+        size(K) == (n, n) || throw(ArgumentError(
+            "kernel $idx must have size ($n, $n) matching kernel 1; got $(size(K))"))
+        all(isfinite, K) || throw(ArgumentError("kernel $idx contains non-finite entries"))
+    end
+    lo_t = Float64(thresholds.near_orthogonal)
+    hi_t = Float64(thresholds.high)
+    (isfinite(lo_t) && isfinite(hi_t) && 0 < lo_t < hi_t <= 1) || throw(ArgumentError(
+        "thresholds must satisfy 0 < near_orthogonal < high <= 1; got $(thresholds)"))
+    knames = names === nothing ? ["kernel_$i" for i in 1:m] :
+             (length(names) == m ? String.(names) :
+              throw(ArgumentError("names must have length $m; got $(length(names))")))
+
+    sim = Matrix{Float64}(I, m, m)
+    l1 = String[]; l2 = String[]; svals = Float64[]
+    oc = Symbol[]; rec = Symbol[]
+    for i in 1:(m - 1), j in (i + 1):m
+        v = _kernel_pair_similarity(kernels[i], kernels[j])
+        sim[i, j] = sim[j, i] = v
+        cls = v < lo_t ? :near_orthogonal : (v < hi_t ? :moderate : :high)
+        r = cls === :near_orthogonal ? :separable_candidate :
+            cls === :moderate ? :sensitivity_required : :collapse_or_single_covariance
+        push!(l1, knames[i]); push!(l2, knames[j]); push!(svals, v)
+        push!(oc, cls); push!(rec, r)
+    end
+    pairs = (level_1 = l1, level_2 = l2, similarity = svals,
+             overlap_class = oc, recommendation = rec)
+    return (similarity = sim, names = knames, pairs = pairs,
+            thresholds = (near_orthogonal = lo_t, high = hi_t))
+end
+
 # ---------------------------------------------------------------------
 # compare_* — extract-sigma-table.R / extract-two-psi-cross-check.R /
 # rotate-loadings.R (compare_loadings)
