@@ -1038,3 +1038,236 @@ function Base.show(io::IO, s::GllvmSummary)
     println(io, "  ICC (per trait): ", round.(s.ICC; sigdigits = 4))
     println(io, "  communality (per trait): ", round.(s.communality; sigdigits = 4))
 end
+
+
+# ---------------------------------------------------------------------------
+# simulate_site_trait (mirrors gllvmTMB R/simulate-site-trait.R:78-300).
+# ---------------------------------------------------------------------------
+
+function _rep_len_float(x, n::Int, name::AbstractString)
+    v = x isa Real ? [Float64(x)] : Float64.(collect(x))
+    isempty(v) && throw(ArgumentError("$name must be non-empty."))
+    all(y -> isfinite(y) && y >= 0, v) ||
+        throw(ArgumentError("$name entries must be finite and >= 0."))
+    return [v[mod1(i, length(v))] for i in 1:n]
+end
+
+function _sample_without_replacement(rng::Random.AbstractRNG, n::Int, k::Int)
+    perm = Random.randperm(rng, n)
+    return sort!(perm[1:k])
+end
+
+"""
+    simulate_site_trait([rng]; n_sites = 50, n_species = 20, n_traits = 3,
+                        mean_species_per_site = 5, n_predictors = 2,
+                        alpha = nothing, beta = nothing, sigma2_eps = 0.5,
+                        Lambda_B = nothing, Lambda_W = nothing,
+                        psi_B = nothing, psi_W = nothing,
+                        sigma2_phy = nothing, sigma2_sp = nothing, Cphy = nothing,
+                        spatial_range = nothing, sigma2_spa = nothing,
+                        coords = nothing, seed = nothing) -> NamedTuple
+
+Simulate a multi-trait site-by-species Gaussian community dataset, mirroring
+`gllvmTMB::simulate_site_trait()` (`R/simulate-site-trait.R`).
+
+Supports site-level covariates (`env_1`, ...), optional exponential spatial
+random effects (`spatial_range` + `sigma2_spa` + `coords`), between-site
+reduced-rank (`Lambda_B`) and diagonal (`psi_B`) effects, within-site
+(`Lambda_W`, `psi_W`) effects, and phylogenetic (`Cphy`, `sigma2_phy`) plus
+non-phylogenetic (`sigma2_sp`) species effects.
+
+Returns `(data, truth, Cphy, coords)` where `data` is a long-format
+`NamedTuple` of equal-length columns (`site`, `species`, `site_species`,
+`trait`, `value`, optional `env_1..env_k`, and optional `lon`, `lat`).
+"""
+function simulate_site_trait(rng::Random.AbstractRNG = Random.default_rng();
+                             n_sites::Integer = 50,
+                             n_species::Integer = 20,
+                             n_traits::Integer = 3,
+                             mean_species_per_site::Real = 5,
+                             n_predictors::Integer = 2,
+                             alpha::Union{Nothing, AbstractVector{<:Real}} = nothing,
+                             beta::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             sigma2_eps::Real = 0.5,
+                             Lambda_B::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             psi_B = nothing,
+                             psi_W = nothing,
+                             sigma2_phy = nothing,
+                             sigma2_sp = nothing,
+                             Cphy::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             spatial_range::Union{Nothing, Real} = nothing,
+                             sigma2_spa = nothing,
+                             coords::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             seed::Union{Nothing, Integer} = nothing)
+    n_sites >= 1 && n_species >= 1 && n_traits >= 1 ||
+        throw(ArgumentError("n_sites, n_species, and n_traits must be >= 1."))
+    n_predictors >= 0 ||
+        throw(ArgumentError("n_predictors must be a non-negative integer; got $n_predictors. Use n_predictors = 0 for a covariate-free dataset."))
+    isfinite(mean_species_per_site) && mean_species_per_site > 0 ||
+        throw(ArgumentError("mean_species_per_site must be finite and > 0."))
+    isfinite(sigma2_eps) && sigma2_eps >= 0 ||
+        throw(ArgumentError("sigma2_eps must be finite and >= 0."))
+
+    if spatial_range !== nothing && sigma2_spa === nothing
+        throw(ArgumentError("spatial_range was supplied but sigma2_spa is nothing; pass sigma2_spa or omit spatial_range."))
+    end
+    if sigma2_spa !== nothing && spatial_range === nothing
+        throw(ArgumentError("sigma2_spa was supplied but spatial_range is nothing; pass spatial_range or omit sigma2_spa."))
+    end
+    if sigma2_phy !== nothing && Cphy === nothing
+        throw(ArgumentError("sigma2_phy was supplied but Cphy is nothing; pass Cphy or omit sigma2_phy."))
+    end
+
+    eff_rng = seed === nothing ? rng : Random.MersenneTwister(Int(seed))
+    ns = Int(n_sites); nsp = Int(n_species); nt = Int(n_traits); np = Int(n_predictors)
+
+    α = alpha === nothing ? randn(eff_rng, nt) : Float64.(collect(alpha))
+    β = beta === nothing ? 0.5 .* randn(eff_rng, nt, np) : Matrix{Float64}(beta)
+    length(α) == nt || throw(ArgumentError("alpha must have length n_traits = $nt."))
+    size(β) == (nt, np) || throw(ArgumentError("beta must have size ($nt, $np); got $(size(β))."))
+
+    X = randn(eff_rng, ns, np)
+
+    # Spatial r_{st} (exponential kernel exp(-D / spatial_range))
+    r_mat = zeros(Float64, ns, nt)
+    coords_out = coords === nothing ? nothing : Matrix{Float64}(coords)
+    s2_spa_out = nothing
+    if spatial_range !== nothing && sigma2_spa !== nothing
+        isfinite(spatial_range) && spatial_range > 0 ||
+            throw(ArgumentError("spatial_range must be finite and > 0."))
+        if coords_out === nothing
+            coords_out = rand(eff_rng, ns, 2)
+        else
+            size(coords_out, 1) == ns && size(coords_out, 2) >= 2 ||
+                throw(ArgumentError("coords must have $ns rows and at least 2 columns; got $(size(coords_out))."))
+        end
+        D = Matrix{Float64}(undef, ns, ns)
+        @inbounds for j in 1:ns, i in 1:ns
+            D[i, j] = hypot(coords_out[i, 1] - coords_out[j, 1], coords_out[i, 2] - coords_out[j, 2])
+        end
+        K_spa = exp.(-D ./ Float64(spatial_range))
+        s2_spa_out = _rep_len_float(sigma2_spa, nt, "sigma2_spa")
+        for t in 1:nt
+            C_t = Symmetric(s2_spa_out[t] .* K_spa + 1e-8 * I)
+            L = cholesky(C_t).L
+            r_mat[:, t] = L * randn(eff_rng, ns)
+        end
+    end
+
+    # Between-site u_{st}
+    u_mat = zeros(Float64, ns, nt)
+    ΛB = Lambda_B === nothing ? nothing : Matrix{Float64}(Lambda_B)
+    Z_B = nothing
+    if ΛB !== nothing
+        size(ΛB, 1) == nt || throw(ArgumentError("Lambda_B must have $nt rows; got $(size(ΛB, 1))."))
+        Z_B = randn(eff_rng, ns, size(ΛB, 2))
+        u_mat .+= Z_B * ΛB'
+    end
+    ψB_out = psi_B === nothing ? nothing : _rep_len_float(psi_B, nt, "psi_B")
+    if ψB_out !== nothing
+        for t in 1:nt
+            u_mat[:, t] .+= sqrt(ψB_out[t]) .* randn(eff_rng, ns)
+        end
+    end
+
+    # Species-level p_{it} (phylo) and q_{it} (non-phylo)
+    p_mat = zeros(Float64, nsp, nt)
+    q_mat = zeros(Float64, nsp, nt)
+    Cphy_out = Cphy === nothing ? nothing : Matrix{Float64}(Cphy)
+    s2_phy_out = nothing
+    if Cphy_out !== nothing
+        size(Cphy_out) == (nsp, nsp) ||
+            throw(ArgumentError("Cphy must be ($nsp, $nsp); got $(size(Cphy_out))."))
+        s2_phy_out = sigma2_phy === nothing ? ones(Float64, nt) : _rep_len_float(sigma2_phy, nt, "sigma2_phy")
+        Lphy = cholesky(Symmetric(0.5 .* (Cphy_out .+ Cphy_out') + 1e-8 * I)).L
+        for t in 1:nt
+            p_mat[:, t] = sqrt(s2_phy_out[t]) .* (Lphy * randn(eff_rng, nsp))
+        end
+    end
+    s2_sp_out = sigma2_sp === nothing ? nothing : _rep_len_float(sigma2_sp, nt, "sigma2_sp")
+    if s2_sp_out !== nothing
+        for t in 1:nt
+            q_mat[:, t] = sqrt(s2_sp_out[t]) .* randn(eff_rng, nsp)
+        end
+    end
+
+    # Species occurrence per site
+    occur = Vector{Vector{Int}}(undef, ns)
+    pois_dist = Poisson(Float64(mean_species_per_site))
+    for s in 1:ns
+        n_obs = clamp(rand(eff_rng, pois_dist), 1, nsp)
+        occur[s] = _sample_without_replacement(eff_rng, nsp, n_obs)
+    end
+
+    # Build long-format data
+    ΛW = Lambda_W === nothing ? nothing : Matrix{Float64}(Lambda_W)
+    ΛW !== nothing && size(ΛW, 1) != nt &&
+        throw(ArgumentError("Lambda_W must have $nt rows; got $(size(ΛW, 1))."))
+    ψW_out = psi_W === nothing ? nothing : _rep_len_float(psi_W, nt, "psi_W")
+
+    n_pairs = sum(length, occur)
+    n_rows = n_pairs * nt
+    site_v = Vector{Int}(undef, n_rows)
+    sp_v = Vector{Int}(undef, n_rows)
+    ss_v = Vector{String}(undef, n_rows)
+    trait_v = Vector{String}(undef, n_rows)
+    value_v = Vector{Float64}(undef, n_rows)
+    z_W_draws = Dict{String, Vector{Float64}}()
+    ss_order = String[]
+
+    k = 0
+    for s in 1:ns
+        for sp in occur[s]
+            ss_key = string(s, "_", sp)
+            push!(ss_order, ss_key)
+            e_sit = zeros(Float64, nt)
+            if ΛW !== nothing
+                z_w = randn(eff_rng, size(ΛW, 2))
+                z_W_draws[ss_key] = z_w
+                e_sit .+= ΛW * z_w
+            end
+            if ψW_out !== nothing
+                e_sit .+= sqrt.(ψW_out) .* randn(eff_rng, nt)
+            end
+            noise = sqrt(Float64(sigma2_eps)) .* randn(eff_rng, nt)
+            for t in 1:nt
+                eta_st = α[t] + (np > 0 ? dot(view(X, s, :), view(β, t, :)) : 0.0)
+                eta = eta_st + r_mat[s, t] + u_mat[s, t] + e_sit[t] + p_mat[sp, t] + q_mat[sp, t]
+                k += 1
+                site_v[k] = s
+                sp_v[k] = sp
+                ss_v[k] = ss_key
+                trait_v[k] = string("trait_", t)
+                value_v[k] = eta + noise[t]
+            end
+        end
+    end
+
+    data_nt = (site = site_v, species = sp_v, site_species = ss_v,
+               trait = trait_v, value = value_v)
+    for j in 1:np
+        col_name = Symbol("env_", j)
+        col_vals = [X[s, j] for s in site_v]
+        data_nt = merge(data_nt, NamedTuple{(col_name,)}((col_vals,)))
+    end
+    if coords_out !== nothing
+        data_nt = merge(data_nt, (lon = [coords_out[s, 1] for s in site_v],
+                                  lat = [coords_out[s, 2] for s in site_v]))
+    end
+
+    Z_W = nothing
+    if ΛW !== nothing && !isempty(z_W_draws)
+        Z_W = Matrix{Float64}(undef, length(ss_order), size(ΛW, 2))
+        for (idx, key) in enumerate(ss_order)
+            Z_W[idx, :] = z_W_draws[key]
+        end
+    end
+
+    truth = (alpha = α, beta = β, sigma2_eps = Float64(sigma2_eps),
+             Lambda_B = ΛB, Lambda_W = ΛW, psi_B = ψB_out, psi_W = ψW_out,
+             sigma2_phy = s2_phy_out, sigma2_sp = s2_sp_out,
+             sigma2_spa = s2_spa_out, spatial_range = spatial_range,
+             z_B = Z_B, z_W = Z_W)
+    return (data = data_nt, truth = truth, Cphy = Cphy_out, coords = coords_out)
+end
