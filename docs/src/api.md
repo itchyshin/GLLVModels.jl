@@ -41,9 +41,11 @@ is not currently available through the public R bridge.
 residual, and R's refusals. `rho != 1` is refused by a labelled Julia scope fence.
 
 Use `gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) + latent(group, d=0)),
-Y, data; kernel_env=(K=K,), kernel_labels=labels)` for trait intercepts
-and two sources on the same grouping column. Here `labels` follow the
-matrix row order. A phylogenetic pair also accepts `d = "auto"`.
+Y, data; kernel_env=(K=K,), kernel_labels=labels, sigma_eps_fixed=known_sd)`
+for trait intercepts and two sources on the same grouping column. Here `labels`
+follow the matrix row order. With one measurement per group, use a known
+positive observation SD for this rank-zero ordinary term. A phylogenetic pair
+also accepts `d = "auto"`.
 For a supplied animal relationship matrix, use
 `animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
 `0 + trait | group` terms for complete Gaussian responses with one measurement

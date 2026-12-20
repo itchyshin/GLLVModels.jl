@@ -35,5 +35,5 @@ Use the [rank-selection tutorial](rank-selection.md) for verified
 `SourceCovariance` contains a fixed kernel and the mapping from observations
 to groups. A source marked with `auto_rank` varies across candidates. Other
 sources keep their specified ranks. The selector holds the kernel fixed. See the
-[paired formula examples](rank-selection.md#write-the-phylogenetic-and-ordinary-terms-in-the-formula)
+[paired formula examples](rank-selection.md#Write-the-phylogenetic-and-ordinary-terms-in-the-formula)
 for matching R and Julia calls with numeric and automatic ranks.

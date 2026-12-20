@@ -1923,9 +1923,9 @@ selecting the other. With `d = 0` and `unique = true` in Julia or
 `unique = TRUE` in R, that term keeps its trait-specific variances
 throughout the search.
 
-All four Julia fits converged and received a BIC score. The fits with
-a positive rank had nearly singular Hessians. Check the fitted model's
-curvature diagnostics before reporting Hessian-based intervals.
+All four Julia fits converged and received a BIC score. Check the
+fitted model's curvature diagnostics before reporting Hessian-based
+intervals.
 
 ### Spatial covariance
 
