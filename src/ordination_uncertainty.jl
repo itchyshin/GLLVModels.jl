@@ -115,7 +115,9 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
     haskey(kw, :seed) && throw(ArgumentError(
         "ordination_uncertainty does not accept `seed`; pass `rng = Random.MersenneTwister(seed)` " *
         "for reproducible bootstrap replicates."))
-    isempty(kw) || throw(MethodError(ordination_uncertainty, (fit, Y), kw))
+    isempty(kw) || throw(ArgumentError(
+        "ordination_uncertainty does not accept unknown keyword(s) " *
+        join(("`" * String(k) * "`" for k in sort(collect(keys(kw)))), ", ")))
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
 
