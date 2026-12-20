@@ -311,7 +311,9 @@ definite does not throw. That return has an all-`NaN` `constraint`,
 is issued. Other conventions omit `hessian_pd`. `profile_retention` still
 follows gllvmTMB: a test refit that does not converge, or whose free Hessian
 is not positive definite, is skipped (`NaN` likelihood ratio, entry kept
-free).
+free). On a repeated-measures fit that Hessian is the finite-difference
+`pdHess` check TMB uses, including the fixed observation SD gllvmTMB keeps
+when the within-unit diagonal already absorbs the residual.
 """
 function suggest_lambda_constraint(trait_names::AbstractVector{<:AbstractString},
                                   d::Real;
@@ -928,6 +930,57 @@ function _slc_twolevel_nll(θ, yf, ind_idx, p, K_B, K_W)
     return -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W)
 end
 
+# gllvmTMB fixes sigma_eps at max(sd(y)/1000, 1e-6) when the within-unit
+# diagonal already absorbs the observation residual. pdHess is TMB's
+# central-difference Hessian of the gradient (ndeps = 0.001) on the free
+# log-SD parameters, followed by a Cholesky check. Julia stores log-variance,
+# so the difference step is taken after converting those coordinates to log-SD.
+const _SLC_PDHESS_NDEPS = 0.001
+
+function _slc_twolevel_sigma_eps(y::AbstractMatrix)
+    return max(1e-3 * std(vec(Float64.(y))), 1e-6)
+end
+
+function _slc_logvar_to_logsd(θ::AbstractVector, p::Int, K_B::Int, K_W::Int)
+    nB = rr_theta_len(p, K_B)
+    nW = rr_theta_len(p, K_W)
+    φ = collect(Float64, θ)
+    φ[nB+1:nB+p] ./= 2
+    φ[nB+p+nW+1:nB+p+nW+p] ./= 2
+    return φ
+end
+
+function _slc_logsd_to_logvar(φ::AbstractVector, p::Int, K_B::Int, K_W::Int)
+    nB = rr_theta_len(p, K_B)
+    nW = rr_theta_len(p, K_W)
+    θ = collect(φ)
+    θ[nB+1:nB+p] .*= 2
+    θ[nB+p+nW+1:nB+p+nW+p] .*= 2
+    return θ
+end
+
+function _slc_twolevel_pdhess(yf, ind_idx, p, K_B, K_W, θ, pin::Int, sigma_eps::Real)
+    φ = _slc_logvar_to_logsd(θ, p, K_B, K_W)
+    free = setdiff(1:length(φ), pin)
+    function nll(φv)
+        θv = _slc_logsd_to_logvar(φv, p, K_B, K_W)
+        Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θv, p, K_B, K_W)
+        return -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W .+ sigma_eps^2)
+    end
+    h = _SLC_PDHESS_NDEPS
+    H = zeros(length(free), length(free))
+    for (c, j) in enumerate(free)
+        φp = copy(φ); φp[j] += h
+        φm = copy(φ); φm[j] -= h
+        gp = ForwardDiff.gradient(nll, φp)
+        gm = ForwardDiff.gradient(nll, φm)
+        H[:, c] .= (gp[free] .- gm[free]) ./ (2h)
+    end
+    all(isfinite, H) || return false
+    _, pd = _tw_sigma_from_hessian_matrix(H)
+    return pd
+end
+
 function _slc_twolevel_wald(fit::TwoLevelFit, y, individual, threshold::Real, level::Symbol)
     y isa AbstractMatrix || throw(ArgumentError(
         "wald_retention needs y, the matrix passed to fit_twolevel_gaussian"))
@@ -975,6 +1028,7 @@ function _slc_twolevel_profile(fit::TwoLevelFit, y, individual, retention_prob::
     n_skipped = 0
     offset = level === :unit ? 0 : rr_theta_len(p, K_B) + p
     K_tier = level === :unit ? K_B : K_W
+    sigma_eps = _slc_twolevel_sigma_eps(y)
     for i in 1:n_traits, j in 1:K
         j > i && continue
         M_test = fill(NaN, n_traits, K)
@@ -986,18 +1040,11 @@ function _slc_twolevel_profile(fit::TwoLevelFit, y, individual, retention_prob::
         if ok
             θ = _slc_twolevel_theta(fit_test)
             pin = offset + _twolevel_loading_index(p, K_tier, i, j)
-            free = setdiff(1:length(θ), pin)
-            H = try
-                ForwardDiff.hessian(θv -> _slc_twolevel_nll(θv, yf, ind_idx, p, K_B, K_W), θ)
+            ok = try
+                _slc_twolevel_pdhess(yf, ind_idx, p, K_B, K_W, θ, pin, sigma_eps)
             catch e
                 e isa InterruptException && rethrow()
-                H = nothing
-            end
-            if H === nothing
-                ok = false
-            else
-                _, pd = _tw_sigma_from_hessian_matrix(H[free, free])
-                ok = pd
+                false
             end
         end
         if !ok
