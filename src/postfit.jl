@@ -600,13 +600,35 @@ function _normalise_lv_effects_args(type::Union{Nothing, Symbol, AbstractString}
     return eff_type
 end
 
+function _extract_lv_effects_ci(fit, eff_type::Symbol,
+                                method::Union{Symbol, AbstractString},
+                                conf_level::Real, Y, X_lv, ci_kwargs)
+    eff_type === :trait_effect || throw(ArgumentError(
+        "extract_lv_effects: confidence interval tables (method = $(repr(method))) are " *
+        "currently implemented for type = :trait_effect via confint_lv_effects, not :$eff_type"))
+    (Y !== nothing && X_lv !== nothing) || throw(ArgumentError(
+        "extract_lv_effects: method = $(repr(method)) requires Y and X_lv keyword arguments " *
+        "(because the fit does not store the response or predictor matrices)"))
+    m_sym = method isa AbstractString ? Symbol(method) : method
+    return confint_lv_effects(fit, Y, X_lv; level = conf_level, method = m_sym, ci_kwargs...)
+end
+
 function extract_lv_effects(fit::GllvmFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,
-                            r_defaults::Bool = false)
+                            r_defaults::Bool = false,
+                            conf_level::Real = 0.95,
+                            method::Union{Nothing, Symbol, AbstractString} = nothing,
+                            Y = nothing, X_lv = nothing, ci_kwargs...)
     _has_lv_predictor(fit) || throw(ArgumentError(
         "extract_lv_effects requires a fit from fit_gaussian_gllvm(...; X_lv=...)"))
     eff_type = _normalise_lv_effects_args(type, level, r_defaults)
+    if method !== nothing
+        return _extract_lv_effects_ci(fit, eff_type, method, conf_level, Y, X_lv, ci_kwargs)
+    end
+    isempty(ci_kwargs) || throw(ArgumentError(
+        "extract_lv_effects: unknown keyword(s) " * join(string.(keys(ci_kwargs)), ", ") *
+        " (pass method = :wald | :wald_t_unit | :bootstrap with Y and X_lv for CI tables)"))
     eff_type === :axis_effect && return copy(fit.pars.alpha_lv)
     return fit.pars.Λ * fit.pars.alpha_lv'
 end
@@ -623,10 +645,19 @@ lv_effects(fit::GllvmFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 function extract_lv_effects(fit::BinomialFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,
-                            r_defaults::Bool = false)
+                            r_defaults::Bool = false,
+                            conf_level::Real = 0.95,
+                            method::Union{Nothing, Symbol, AbstractString} = nothing,
+                            Y = nothing, X_lv = nothing, ci_kwargs...)
     _has_lv_predictor(fit) || throw(ArgumentError(
         "extract_lv_effects requires a fit from fit_binomial_gllvm(...; X_lv=...)"))
     eff_type = _normalise_lv_effects_args(type, level, r_defaults)
+    if method !== nothing
+        return _extract_lv_effects_ci(fit, eff_type, method, conf_level, Y, X_lv, ci_kwargs)
+    end
+    isempty(ci_kwargs) || throw(ArgumentError(
+        "extract_lv_effects: unknown keyword(s) " * join(string.(keys(ci_kwargs)), ", ") *
+        " (pass method = :wald | :bootstrap with Y and X_lv for CI tables)"))
     eff_type === :axis_effect && return copy(fit.alpha_lv)
     return fit.Λ * fit.alpha_lv'
 end
@@ -636,10 +667,19 @@ lv_effects(fit::BinomialFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 function extract_lv_effects(fit::PoissonFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,
-                            r_defaults::Bool = false)
+                            r_defaults::Bool = false,
+                            conf_level::Real = 0.95,
+                            method::Union{Nothing, Symbol, AbstractString} = nothing,
+                            Y = nothing, X_lv = nothing, ci_kwargs...)
     _has_lv_predictor(fit) || throw(ArgumentError(
         "extract_lv_effects requires a fit from fit_poisson_gllvm(...; X_lv=...)"))
     eff_type = _normalise_lv_effects_args(type, level, r_defaults)
+    if method !== nothing
+        return _extract_lv_effects_ci(fit, eff_type, method, conf_level, Y, X_lv, ci_kwargs)
+    end
+    isempty(ci_kwargs) || throw(ArgumentError(
+        "extract_lv_effects: unknown keyword(s) " * join(string.(keys(ci_kwargs)), ", ") *
+        " (pass method = :wald | :bootstrap with Y and X_lv for CI tables)"))
     eff_type === :axis_effect && return copy(fit.alpha_lv)
     return fit.Λ * fit.alpha_lv'
 end
@@ -649,10 +689,19 @@ lv_effects(fit::PoissonFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 function extract_lv_effects(fit::NBFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,
-                            r_defaults::Bool = false)
+                            r_defaults::Bool = false,
+                            conf_level::Real = 0.95,
+                            method::Union{Nothing, Symbol, AbstractString} = nothing,
+                            Y = nothing, X_lv = nothing, ci_kwargs...)
     _has_lv_predictor(fit) || throw(ArgumentError(
         "extract_lv_effects requires a fit from fit_nb_gllvm(...; X_lv=...)"))
     eff_type = _normalise_lv_effects_args(type, level, r_defaults)
+    if method !== nothing
+        return _extract_lv_effects_ci(fit, eff_type, method, conf_level, Y, X_lv, ci_kwargs)
+    end
+    isempty(ci_kwargs) || throw(ArgumentError(
+        "extract_lv_effects: unknown keyword(s) " * join(string.(keys(ci_kwargs)), ", ") *
+        " (pass method = :wald | :bootstrap with Y and X_lv for CI tables)"))
     eff_type === :axis_effect && return copy(fit.alpha_lv)
     return fit.Λ * fit.alpha_lv'
 end
@@ -662,10 +711,19 @@ lv_effects(fit::NBFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 function extract_lv_effects(fit::GammaFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,
-                            r_defaults::Bool = false)
+                            r_defaults::Bool = false,
+                            conf_level::Real = 0.95,
+                            method::Union{Nothing, Symbol, AbstractString} = nothing,
+                            Y = nothing, X_lv = nothing, ci_kwargs...)
     _has_lv_predictor(fit) || throw(ArgumentError(
         "extract_lv_effects requires a fit from fit_gamma_gllvm(...; X_lv=...)"))
     eff_type = _normalise_lv_effects_args(type, level, r_defaults)
+    if method !== nothing
+        return _extract_lv_effects_ci(fit, eff_type, method, conf_level, Y, X_lv, ci_kwargs)
+    end
+    isempty(ci_kwargs) || throw(ArgumentError(
+        "extract_lv_effects: unknown keyword(s) " * join(string.(keys(ci_kwargs)), ", ") *
+        " (pass method = :wald | :bootstrap with Y and X_lv for CI tables)"))
     eff_type === :axis_effect && return copy(fit.alpha_lv)
     return fit.Λ * fit.alpha_lv'
 end
@@ -675,10 +733,19 @@ lv_effects(fit::GammaFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 function extract_lv_effects(fit::BetaFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,
-                            r_defaults::Bool = false)
+                            r_defaults::Bool = false,
+                            conf_level::Real = 0.95,
+                            method::Union{Nothing, Symbol, AbstractString} = nothing,
+                            Y = nothing, X_lv = nothing, ci_kwargs...)
     _has_lv_predictor(fit) || throw(ArgumentError(
         "extract_lv_effects requires a fit from fit_beta_gllvm(...; X_lv=...)"))
     eff_type = _normalise_lv_effects_args(type, level, r_defaults)
+    if method !== nothing
+        return _extract_lv_effects_ci(fit, eff_type, method, conf_level, Y, X_lv, ci_kwargs)
+    end
+    isempty(ci_kwargs) || throw(ArgumentError(
+        "extract_lv_effects: unknown keyword(s) " * join(string.(keys(ci_kwargs)), ", ") *
+        " (pass method = :wald | :bootstrap with Y and X_lv for CI tables)"))
     eff_type === :axis_effect && return copy(fit.alpha_lv)
     return fit.Λ * fit.alpha_lv'
 end
@@ -688,10 +755,19 @@ lv_effects(fit::BetaFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 function extract_lv_effects(fit::OrdinalFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,
-                            r_defaults::Bool = false)
+                            r_defaults::Bool = false,
+                            conf_level::Real = 0.95,
+                            method::Union{Nothing, Symbol, AbstractString} = nothing,
+                            Y = nothing, X_lv = nothing, ci_kwargs...)
     _has_lv_predictor(fit) || throw(ArgumentError(
         "extract_lv_effects requires a fit from fit_ordinal_gllvm(...; X_lv=...)"))
     eff_type = _normalise_lv_effects_args(type, level, r_defaults)
+    if method !== nothing
+        return _extract_lv_effects_ci(fit, eff_type, method, conf_level, Y, X_lv, ci_kwargs)
+    end
+    isempty(ci_kwargs) || throw(ArgumentError(
+        "extract_lv_effects: unknown keyword(s) " * join(string.(keys(ci_kwargs)), ", ") *
+        " (pass method = :wald | :bootstrap with Y and X_lv for CI tables)"))
     eff_type === :axis_effect && return copy(fit.alpha_lv)
     return fit.Λ * fit.alpha_lv'
 end

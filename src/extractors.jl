@@ -417,7 +417,7 @@ function _resolve_corr_tier(level, tier)
     if level isa Real
         throw(ArgumentError(
             "extract_correlations: in GLLVModels.jl `level` selects the covariance tier " *
-            "(default :unit), not a confidence level; pass `tier` (:unit, :unit_obs, :all) for R-style tier selection"))
+            "(default :unit), not a confidence level; correlation confidence intervals are not yet implemented in extract_correlations (use bootstrap_ci_derived for per-entry CIs, and `tier` for R-style tier selection)"))
     end
     level !== nothing && tier !== nothing && throw(ArgumentError(
         "extract_correlations: pass either level or tier, not both."))

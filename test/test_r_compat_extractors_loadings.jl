@@ -36,6 +36,15 @@ using GLLVModels, Test, Random, LinearAlgebra
         @test extract_lv_effects(fit_lv; r_defaults = true) == extract_lv_effects(fit_lv; type = :axis_effect)
         @test extract_lv_effects(fit_lv; type = "axis_effect", level = "unit") == extract_lv_effects(fit_lv; type = :axis_effect)
         @test_throws ArgumentError extract_lv_effects(fit_lv; level = :unit_obs)
+
+        # R-style confidence interval table via method= + conf_level= (delegating to confint_lv_effects)
+        ci_tbl = extract_lv_effects(fit_lv; Y = y, X_lv = X_lv, method = "wald", conf_level = 0.90)
+        ci_ref = confint_lv_effects(fit_lv, y, X_lv; level = 0.90, method = :wald)
+        @test ci_tbl.estimate == ci_ref.estimate
+        @test ci_tbl.lower == ci_ref.lower
+        @test ci_tbl.upper == ci_ref.upper
+        @test_throws ArgumentError extract_lv_effects(fit_lv; method = :wald)
+        @test_throws ArgumentError extract_lv_effects(fit_lv; type = :axis_effect, Y = y, X_lv = X_lv, method = :wald)
     end
 
     @testset "G15 extract_correlations keeps level=:unit default and adds tier= (including :all)" begin
