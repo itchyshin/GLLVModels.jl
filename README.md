@@ -382,6 +382,16 @@ P1; promotion pending).
 residual SD; omitted means it is estimated. Fixed coordinates are excluded from
 `dof`, gradients and Hessians. This does not establish full source-model parity.
 
+Use `gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) + latent(group, d=0)),
+Y, data; kernel_env=(K=K,), kernel_labels=labels)` for trait intercepts
+and two sources on the same grouping column. Here `labels` follow the
+matrix row order. A phylogenetic pair also accepts `d = "auto"`.
+For a supplied animal relationship matrix, use
+`animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
+`0 + trait | group` terms for complete Gaussian responses with one measurement
+per group, BIC, and a positive fixed observation SD.
+See the [paired R and Julia examples](docs/src/rank-selection.md).
+
 Local development candidate: `SourceCovariance` and `fit_gaussian_sources`
 represent fixed covariance among source nodes with explicit observation-to-node
 projections. Targeted numerical checks and six retained comparisons with R

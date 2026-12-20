@@ -45,6 +45,7 @@ makedocs(;
             "Worked example: bootstrap_Sigma_r, phylogenetic tier" => "bootstrap-sigma-r-phy-example.md",
             "Diagnostics and model comparison" => "diagnostics.md",
             "Choose latent ranks" => "rank-selection.md",
+            "Formula keyword grid" => "api-keyword-grid.md",
         ],
         "Tested models and limits" => [
             "What can I fit today?" => "what-can-i-fit-today.md",
@@ -62,14 +63,14 @@ makedocs(;
     warnonly = false,
 )
 
-# VitePress keeps the tutorial's CSV links as written. Copy the fixtures
+# VitePress keeps the tutorial's fixture links as written. Copy the fixtures
 # to those paths in each rendered site before a local preview or deployment.
 let build = joinpath(@__DIR__, "build"), source_assets = joinpath(@__DIR__, "src", "assets"),
     local_build = "--local" in ARGS
     sites = filter(path -> isdir(path) && isfile(joinpath(path, "index.html")),
                    readdir(build; join=true))
     local_build && isempty(sites) && error("No rendered local documentation site found")
-    rank_fixtures = filter(name -> occursin(r"^(structured-rank|rank-crossed)-.*\.csv$", name), readdir(source_assets))
+    rank_fixtures = filter(name -> occursin(r"^(structured-rank|rank-crossed|animal-fixed-a)-.*\.(csv|txt)$", name), readdir(source_assets))
     for site in sites
         assets = mkpath(joinpath(site, "assets"))
         for fixture in rank_fixtures

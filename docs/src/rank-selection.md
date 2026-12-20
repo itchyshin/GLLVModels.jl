@@ -1734,6 +1734,206 @@ cv = select_lv(Y_mixed, sources; family=family_mixed, ranks,
 [(r.ranks, f.fold, f.log_score, f.message) for r in cv.attempts for f in r.folds]
 ```
 
+## Write the phylogenetic and ordinary terms in the formula
+
+Pass a quoted Julia formula to `gllvm` to put each rank next to the
+covariance term it controls. The `:(...)` form preserves the keywords
+inside each term for `gllvm` to read. This example uses a supplied
+phylogenetic matrix.
+`kernel_labels` gives the group labels in the matrix row order, and
+`data.group` maps each observation to a label. Julia takes traits in rows
+and observations in columns.
+
+| | R | Julia |
+|---|---|---|
+| Fixed phylogenetic rank one | `phylo_latent(0 + trait \| group, vcv = K, d = 1)` | `phylo_latent(0 + trait \| group, vcv=K, d=1)` |
+| Select the phylogenetic rank | `phylo_latent(0 + trait \| group, vcv = K, d = "auto", unique = TRUE)` | `phylo_latent(0 + trait \| group, vcv=K, d="auto", unique=true)` |
+| Select the ordinary rank | `latent(0 + trait \| group, d = "auto")` | `latent(0 + trait \| group, d="auto")` |
+
+For the four-family fixture above, let `Y_mixed`, `groups`, `K` and
+`family_mixed` denote the response matrix, group vector, phylogenetic
+matrix and four family markers. Use the same response matrix that was
+passed to the source-based fitter.
+
+```julia
+formula = :(y ~ 1 +
+    phylo_latent(0 + trait | group, vcv=K, d="auto", unique=true) +
+    latent(0 + trait | group, d="auto"))
+result = gllvm(formula, Y_mixed, (; group=groups);
+    kernel_env=(K=K,), kernel_labels=1:size(K, 1),
+    family=family_mixed, return_selection=true)
+result.selection.best.ranks
+```
+
+The corresponding R model, using the same four-trait table and labelled
+kernel, is:
+
+```r
+library(gllvmTMB)
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-gamma-nb2-bernoulli.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-gaussian-nb2-kernel.csv"),
+                        header = FALSE))
+groups <- seq_len(nrow(K))
+dimnames(K) <- list(groups, groups)
+mixed$group <- factor(mixed$group, levels = groups)
+family <- list(measurement = gaussian(), count_a = nbinom2(),
+               amount = Gamma(link = "log"), binary = binomial())
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+set.seed(5062)
+formula <- traits(measurement, count_a, amount, binary) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto")
+fit <- gllvmTMB(formula, mixed, family = family, control = control,
+                 missing = missing)
+fit$select_lv$selected_ranks
+```
+
+Both routes chose phylogenetic rank zero and ordinary rank one on this
+fixture. To fix a rank in the comparison, specify an integer on that
+term and leave the other term automatic. With numeric ranks on both
+terms, Julia fits complete Gaussian responses directly and uses a
+single candidate for the other supported families. With an automatic term,
+the same structured rank engine compares candidate ranks. A rank of zero retains the diagonal variances and
+therefore requires `unique=true`.
+
+### Fixed-rank animal relationship matrix
+
+Use the same data and setup in each language. Here `A` is a supplied
+relationship matrix among groups, in `groups` order. The example reuses
+the fixture kernel for a controlled comparison. In an animal study,
+supply the relationship matrix for the sampled individuals.
+
+| R term | Julia term |
+|---|---|
+| `animal_latent(group, A = A, d = 1, unique = TRUE)` | `animal_latent(group, A=A, d=1, unique=true)` |
+
+In R, run this after the four-family formula example above.
+
+```r
+A <- K
+set.seed(5062)
+animal_formula <- traits(measurement, count_a, amount, binary) ~ 1 +
+  animal_latent(group, A = A, d = 1, unique = TRUE) +
+  latent(0 + trait | group, d = 1)
+animal_fit <- gllvmTMB(animal_formula, mixed, family = family,
+                       unit = "group", cluster = "group",
+                       control = control, missing = missing)
+logLik(animal_fit)
+```
+
+In Julia, run this after the matching four-family Julia example.
+
+```julia
+A = K
+animal_formula = :(y ~ 1 + animal_latent(group, A=A, d=1, unique=true) +
+                    latent(0 + trait | group, d=1))
+animal_fit = gllvm(animal_formula, Y_mixed, (; group=groups);
+                   kernel_env=(A=A,), kernel_labels=1:size(A, 1),
+                   family=family_mixed)
+animal_fit.loglik
+```
+
+Both examples fix two ranks at one. They estimate two trait covariance
+matrices, one for the supplied relationship matrix and one for ordinary
+group effects. This mixed-family example uses a supplied `A` and numeric
+ranks. R also supports constructing the
+relationship from a pedigree or supplying its inverse on other animal
+fitting routes.
+
+For Gaussian formulas, one measurement per group can make
+the ordinary trait diagonal and observation residual indistinguishable.
+Julia requires `sigma_eps_fixed` in that case. R may automatically fix
+a small residual SD. For a matched fit, specify the same positive SD
+with `sigma_eps_fixed` in Julia and `known_sigma_eps` in R.
+
+### Automatically choose animal and ordinary ranks
+
+Use a supplied positive-definite animal relationship matrix `A`, with
+one label for each row and column. The animal term and the ordinary
+latent term use the same grouping column, with one measurement per group.
+This example uses complete Gaussian responses and a known common
+observation SD of 0.38. BIC uses the number of measured trait cells.
+Among observed groups, the supplied relationship matrix needs enough
+structure to distinguish animal covariance from ordinary group covariance.
+The animal scale is fixed at one.
+
+Save the [responses](assets/animal-fixed-a-Y-sites.csv), the
+[relationship matrix](assets/animal-fixed-a-A-ordered.csv), and the
+[site labels](assets/animal-fixed-a-labels.txt) in the same directory.
+The response file has sites in rows and traits `a`, `b`, `c`, and `d`
+in columns. The label file gives the order of response rows and of
+the relationship matrix rows and columns.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+labels <- readLines("animal-fixed-a-labels.txt")
+A <- as.matrix(read.csv("animal-fixed-a-A-ordered.csv", header = FALSE))
+dimnames(A) <- list(labels, labels)
+wide <- read.csv("animal-fixed-a-Y-sites.csv", header = FALSE)
+names(wide) <- c("a", "b", "c", "d")
+wide$site <- labels
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+fit <- gllvmTMB(formula, data = wide, known_sigma_eps = 0.38,
+                 control = control, silent = TRUE)
+fit$select_lv$selected_ranks
+
+explicit <- select_lv(formula, data = wide, ranks = list(animal = 0:1, tip = 0:1),
+                      criterion = "bic", known_sigma_eps = 0.38,
+                      control = control, silent = TRUE)
+explicit$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+labels = readlines("animal-fixed-a-labels.txt")
+A = readdlm("animal-fixed-a-A-ordered.csv", ',', Float64)
+Y = permutedims(readdlm("animal-fixed-a-Y-sites.csv", ',', Float64))
+formula = :(y ~ 1 + animal_latent(0 + trait | site, A=A, d="auto", unique=true) +
+             latent(0 + trait | site, d="auto", unique=true))
+result = gllvm(formula, Y, (; site=labels); kernel_env=(A=A,),
+               kernel_labels=labels, sigma_eps_fixed=0.38, return_selection=true)
+result.selection.best.ranks
+
+sources = [
+    SourceCovariance(A; groups=eachindex(labels), name=:animal, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(A)...);
+                     groups=eachindex(labels), name=:tip, rank=1, unique=true),
+]
+explicit = select_lv(Y, sources; ranks=(animal=0:1, tip=0:1),
+                     criterion=:bic, sigma_eps_fixed=0.38)
+explicit.best.ranks
+```
+
+The four candidates give the same BIC winner in each language,
+animal rank zero and ordinary rank zero. With `unique = true` in Julia
+and `unique = TRUE` in R, rank zero retains separate variances for each
+trait. Set a numeric `d` on either term to hold its rank fixed while
+selecting the other. With `d = 0` and `unique = true` in Julia or
+`unique = TRUE` in R, that term keeps its trait-specific variances
+throughout the search.
+
+All four Julia fits converged and received a BIC score. The fits with
+a positive rank had nearly singular Hessians. Check the fitted model's
+curvature diagnostics before reporting Hessian-based intervals.
+
+### Spatial covariance
+
+For Gaussian data on a triangular mesh, use the dedicated `spatial_latent`
+fitter with a numeric rank. If you already have a spatial covariance matrix,
+use `kernel_latent` through the fixed-kernel structure interface, or use
+`SourceCovariance` to compare eligible ranks while holding that matrix fixed.
+
 ## Compare Poisson and NB2 counts
 
 For a response matrix containing both Poisson and overdispersed count

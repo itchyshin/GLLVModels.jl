@@ -1006,3 +1006,180 @@ function fit_gaussian_structured(Y::AbstractMatrix{<:Real}, data;
         "fit_gaussian_structured supports family=Normal() only; got $(family)"))
     return _fit_gaussian_structured_sources(Y, data, structure; kernel_env=kernel_env, kwargs...)
 end
+
+function _check_animal_rank_covariance(source)
+    projected = source.projection * source.covariance * source.projection'
+    # With one measurement per group, the ordinary group covariance is I.
+    # Rescale before taking the Frobenius norm to keep it in range.
+    scaled = projected ./ maximum(abs, projected)
+    distance = norm(scaled / norm(scaled) - I / sqrt(size(scaled, 1)))
+    distance <= 1e-10 && throw(ArgumentError(
+        "automatic animal rank selection requires distinct animal and ordinary group covariance"))
+    return nothing
+end
+
+"""
+    gllvm(formula::Expr, Y, data; kernel_env, kernel_labels, return_selection=false, kwargs...)
+
+Fit trait intercepts with a quoted R-style formula containing one
+`phylo_latent` or `animal_latent` source and one ordinary `latent` source
+on the same group. Supply a fixed phylogenetic covariance through `vcv = K`
+or a fixed animal relationship matrix through `A = K` in the term, with
+`kernel_env = (K = K,)` and `kernel_labels` in matrix row order.
+Numeric `d` fixes a rank. The phylogenetic pair also accepts `d = "auto"`.
+For an animal pair, automatic rank selection compares BIC on complete
+Gaussian identity-link responses, one measurement column per group,
+and a positive fixed `sigma_eps_fixed`. Use `0 + trait | group` in both terms.
+The relationship matrix must distinguish the animal and ordinary covariance
+over the observed groups. The animal scale is fixed at `rho=1`.
+Fixed ranks use the same covariance-coordinate limits
+as `select_lv`. The formula supplies the intercept design and covariance
+sources. Gaussian fits with an observation-level diagonal source that
+confounds the residual variance require a positive `sigma_eps_fixed`.
+Complete Gaussian responses at fixed ranks use the direct Gaussian source
+fitter. Other supported responses at fixed ranks use the structured
+selector with a single candidate. Automatic selection uses the same selector.
+"""
+function gllvm(formula::Expr, Y::AbstractMatrix, data;
+               kernel_env=NamedTuple(), kernel_labels,
+               family=Normal(), return_selection::Bool=false, kwargs...)
+    for keyword in (:sources, :X)
+        haskey(kwargs, keyword) && throw(ArgumentError(
+            "the quoted formula determines $keyword; remove that keyword"))
+    end
+    size(Y, 1) > 0 && size(Y, 2) >= 2 ||
+        throw(ArgumentError("quoted formula fitting needs at least one trait and two units"))
+    Meta.isexpr(formula, :call, 3) && formula.args[1] === :~ &&
+        formula.args[2] isa Symbol ||
+        throw(ArgumentError("use a quoted formula of the form y ~ 1 + structured terms"))
+    rhs = formula.args[3]
+    function additive_terms(expr)
+        Meta.isexpr(expr, :call) && first(expr.args) === :+ ||
+            return [expr]
+        return reduce(vcat, additive_terms.(expr.args[2:end]))
+    end
+    terms = additive_terms(rhs)
+    count(==(1), terms) == 1 ||
+        throw(ArgumentError("the quoted formula requires one explicit intercept"))
+    model_terms = filter(!=(1), terms)
+    cols = Tables.columntable(data)
+    labels = collect(kernel_labels)
+    all(x -> !ismissing(x) && !(x isa AbstractFloat && isnan(x)), labels) &&
+        allunique(labels) || throw(ArgumentError("kernel_labels must be distinct and nonmissing"))
+    label_index = Dict(label => i for (i, label) in enumerate(labels))
+    sources = _RankSourceSpec[]
+    group_name = nothing
+    animal_rho = nothing
+    for term in model_terms
+        Meta.isexpr(term, :call) && length(term.args) >= 2 ||
+            throw(ArgumentError("quoted formulas support phylo_latent or animal_latent paired with latent"))
+        kind, group = term.args[1:2]
+        kind in (:phylo_latent, :animal_latent, :latent) ||
+            throw(ArgumentError("unsupported quoted formula term: $kind"))
+        if Meta.isexpr(group, :call, 3) && group.args[1] === :|
+            group.args[2] in (1, :(0 + trait)) ||
+                throw(ArgumentError("use 1 or 0 + trait on the left of the group bar"))
+            group = group.args[3]
+        end
+        group isa Symbol && haskey(cols, group) ||
+            throw(ArgumentError("missing grouping column $group"))
+        group_name === nothing && (group_name = group)
+        group == group_name || throw(ArgumentError("both terms must share a grouping column"))
+        observations = getproperty(cols, group)
+        length(observations) == size(Y, 2) ||
+            throw(DimensionMismatch("Y columns must match grouping observations"))
+        all(label -> haskey(label_index, label), observations) ||
+            throw(ArgumentError("kernel_labels must cover every observed group"))
+        groups = [label_index[label] for label in observations]
+        options = _structured_call_kwargs(term.args[3:end])
+        matrix_key = kind === :phylo_latent ? :vcv : kind === :animal_latent ? :A : nothing
+        ordinary = matrix_key === nothing
+        allowed = ordinary ? (:d, :unique) : (:d, matrix_key, :unique)
+        if kind === :animal_latent
+            allowed = (allowed..., :rho)
+            haskey(options, :rho) && (animal_rho = Some(options[:rho]))
+        end
+        _reject_unknown_kwargs(options, allowed, kind)
+        unique = _read_optional_flag(options, :unique, ordinary)
+        rank = get(options, :d, 1)
+        automatic = rank isa String && rank == "auto"
+        if !automatic
+            rank isa Integer && !(rank isa Bool) && 0 <= rank <= size(Y, 1) ||
+                throw(ArgumentError("d must be a rank from zero through the trait count, or \"auto\""))
+            rank == 0 && !unique &&
+                throw(ArgumentError("rank zero requires unique=true"))
+        end
+        C = ordinary ? Matrix{Float64}(I, length(labels), length(labels)) :
+            _resolve_kernel(get(options, matrix_key, nothing), kernel_env)
+        size(C) == (length(labels), length(labels)) ||
+            throw(DimensionMismatch("kernel_labels must match the structured covariance dimensions"))
+        name = ordinary ? :tip : kind === :phylo_latent ? :phy : :animal
+        source = rank == 0 || automatic && unique ?
+            SourceCovariance(C; groups, name, mode=:indep) :
+            SourceCovariance(C; groups, name, rank=automatic ? 1 : rank, unique)
+        push!(sources, automatic ? auto_rank(source) : source)
+    end
+    base_sources = [s isa _AutoRankSource ? s.source : s for s in sources]
+    names = Set(s.name for s in base_sources)
+    length(sources) == 2 && (names == Set((:phy, :tip)) || names == Set((:animal, :tip))) ||
+        throw(ArgumentError("provide one phylo_latent or animal_latent term and one latent term"))
+    resolved = SourceCovariance[s for s in sources if s isa SourceCovariance]
+    if !isempty(resolved)
+        fixed = Dict(s.name => [s.rank] for s in resolved)
+        _structured_rank_grid(resolved, fixed, size(Y, 1))
+    end
+    automatic = length(resolved) != length(sources)
+    if automatic && :animal in names
+        rho = something(animal_rho, 1)
+        rho isa Real && !(rho isa Bool) && rho == 1 ||
+            throw(ArgumentError("automatic animal rank selection requires rho=1"))
+        family isa Normal && eltype(Y) <: Union{Missing,Real} &&
+            all(y -> y isa Real && isfinite(y), Y) &&
+            get(kwargs, :mask, nothing) === nothing &&
+            get(kwargs, :link, nothing) isa Union{Nothing,IdentityLink} ||
+            throw(ArgumentError("automatic animal rank selection requires complete Gaussian identity-link responses"))
+        all(t -> Meta.isexpr(t.args[2], :call, 3) && t.args[2].args[1] === :| &&
+                 t.args[2].args[2] == :(0 + trait), model_terms) ||
+            throw(ArgumentError("automatic animal rank selection requires 0 + trait | group in both terms"))
+        allunique(getproperty(cols, group_name)) ||
+            throw(ArgumentError("automatic animal rank selection requires one measurement column per group"))
+        get(kwargs, :criterion, :bic) === :bic ||
+            throw(ArgumentError("automatic animal rank selection supports criterion=:bic"))
+        get(kwargs, :sigma_eps_fixed, nothing) === nothing &&
+            throw(ArgumentError("automatic animal rank selection requires a positive sigma_eps_fixed"))
+        _source_fixed_sigma(kwargs[:sigma_eps_fixed])
+        source = only(s for s in base_sources if s.name === :animal)
+        _check_animal_rank_covariance(source)
+        # The checked identity link is the Gaussian source fitter's default.
+        selection_kwargs = Dict{Symbol,Any}(kwargs)
+        delete!(selection_kwargs, :link)
+        return fit_gllvm(Y, sources; family, return_selection, selection_kwargs...)
+    end
+    animal_rho === nothing ||
+        throw(ArgumentError("animal_latent(...) does not accept keyword(s) rho with numeric ranks"))
+    !automatic && haskey(kwargs, :ranks) &&
+        throw(ArgumentError("numeric formula ranks are fixed; omit ranks"))
+    if family isa Normal && get(kwargs, :sigma_eps_fixed, nothing) === nothing
+        ntraits = size(Y, 1)
+        check_sources = resolved
+        if automatic
+            baseline, choices = _normalize_rank_search(sources, get(kwargs, :ranks, nothing),
+                ntraits, something(get(kwargs, :max_candidates, nothing), 100))
+            _structured_rank_grid(baseline, choices, ntraits)
+            # The shared residual alias is monotone in rank for each source.
+            # The largest requested rank therefore checks the entire grid.
+            largest = Dict(name => maximum(ranks) for (name, ranks) in pairs(choices))
+            check_sources = _structured_candidate_sources(baseline, largest)
+        end
+        aliased = findfirst(s -> _source_aliases_shared_residual(s, ntraits), check_sources)
+        aliased === nothing || throw(ArgumentError(
+            "Gaussian residual variance is confounded with source $(check_sources[aliased].name); supply sigma_eps_fixed"))
+    end
+    automatic && return fit_gllvm(Y, sources; family, return_selection, kwargs...)
+    if family isa Normal && eltype(Y) <: Real && !return_selection &&
+            !any(key -> haskey(kwargs, key), (:mask, :criterion))
+        return fit_gaussian_sources(Y; sources=resolved, kwargs...)
+    end
+    ranks = Tuple(s.rank for s in resolved)
+    return fit_gllvm(Y, resolved; family, ranks, return_selection, kwargs...)
+end
