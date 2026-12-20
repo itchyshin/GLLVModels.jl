@@ -1735,15 +1735,15 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
                                       binomial_link, recorded_successes, recorded_trials)
     end
     dispersion = exp.(best.theta[covariance_end+1:end])
-    sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ||
-        (family isa _MixedRankResponse && any(family.nb2)) ? dispersion : Float64[]
     gaussian_sd = family isa _MixedRankResponse && any(family.gaussian) ? first(dispersion) : nothing
-    shapes = if family isa Gamma
-        dispersion
-    elseif family isa _MixedRankResponse && any(family.gamma)
-        gaussian_sd === nothing ? dispersion : dispersion[2:end]
+    trait_dispersion = gaussian_sd === nothing ? dispersion : dispersion[2:end]
+    if family isa _MixedRankResponse
+        gamma_slots = family.gamma[family.gamma .| family.nb2]
+        shapes = trait_dispersion[gamma_slots]
+        sizes = trait_dispersion[.!gamma_slots]
     else
-        Float64[]
+        sizes = family isa Union{NegativeBinomial,TruncatedNegBin2} ? trait_dispersion : Float64[]
+        shapes = family isa Gamma ? trait_dispersion : Float64[]
     end
     precisions = family isa Union{Beta,BetaBinom} ? dispersion : Float64[]
     nb1_dispersion = family isa NB1 ? dispersion : Float64[]

@@ -1,6 +1,6 @@
 function _mixed_rank_response(families, ntraits)
     length(families) == ntraits || throw(DimensionMismatch("supply one family per trait row"))
-    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or mixtures among Normal, Poisson and Gamma, or NB2 paired with Poisson"
+    supported = "mixed structured rank selection supports Normal, Poisson, Exponential and Bernoulli traits, or mixtures among Normal, Poisson and Gamma, NB2 paired with Normal, Poisson, or both, or Normal with Gamma and NB2 and optional Bernoulli traits"
     all(family -> family isa Union{Normal,Poisson,Exponential,Bernoulli,Gamma,NegativeBinomial}, families) ||
         throw(ArgumentError(supported))
     gaussian = BitVector(family isa Normal for family in families)
@@ -11,8 +11,9 @@ function _mixed_rank_response(families, ntraits)
     nb2 = BitVector(family isa NegativeBinomial for family in families)
     (all(gaussian) || all(poisson) || all(exponential) || all(bernoulli) || all(gamma) || all(nb2)) &&
         throw(ArgumentError("use a single family marker for a homogeneous response matrix"))
-    any(gamma) && !all(gaussian .| poisson .| gamma) && throw(ArgumentError(supported))
-    any(nb2) && !all(poisson .| nb2) && throw(ArgumentError(supported))
+    gaussian_gamma_nb2 = any(gaussian) && any(gamma) && any(nb2) && all(gaussian .| gamma .| nb2 .| bernoulli)
+    !gaussian_gamma_nb2 && any(gamma) && !all(gaussian .| poisson .| gamma) && throw(ArgumentError(supported))
+    !gaussian_gamma_nb2 && any(nb2) && !all(gaussian .| poisson .| nb2) && throw(ArgumentError(supported))
     dispersion_start = Float64[_rank_initial_dispersion(families[i]) for i in findall(gamma .| nb2)]
     all(value -> isfinite(value) && value > 0, dispersion_start) ||
         throw(ArgumentError("mixed rank fitting requires positive finite initial Gamma shapes or NB2 sizes"))
@@ -35,8 +36,11 @@ function _check_mixed_rank_held_score(family::_MixedRankResponse, score, label,
     return nothing
 end
 
-function _mixed_rank_fit_dispersion(fit)
-    dispersed = isempty(fit.sizes) ? fit.shapes : fit.sizes
+function _mixed_rank_fit_dispersion(family::_MixedRankResponse, fit)
+    dispersed = zeros(length(fit.shapes) + length(fit.sizes))
+    gamma_slots = family.gamma[family.gamma .| family.nb2]
+    dispersed[gamma_slots] .= fit.shapes
+    dispersed[.!gamma_slots] .= fit.sizes
     return fit.gaussian_sd === nothing ? dispersed : [fit.gaussian_sd; dispersed]
 end
 
