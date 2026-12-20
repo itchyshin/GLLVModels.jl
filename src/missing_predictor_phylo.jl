@@ -41,6 +41,12 @@ function _mi_phylo_precompute(A::AbstractMatrix, obs::AbstractVector{<:Integer},
         Amm = A[mis, mis]
         Creg = Amo * AooInv
         Acond = Matrix(Symmetric(Amm - Creg * Aom))
+        # Amm - Amo*inv(Aoo)*Aom is PSD in exact arithmetic but can lose that in
+        # floating point when A is ill-conditioned (#2057); clip negative eigenvalues.
+        Ea = eigen(Symmetric(Acond))
+        if minimum(Ea.values) < 0
+            Acond = Matrix(Symmetric(Ea.vectors * Diagonal(max.(Ea.values, 0)) * Ea.vectors'))
+        end
     end
     return (AooInv = AooInv, logdetAoo = logdetAoo, Creg = Creg, Acond = Acond)
 end
@@ -73,8 +79,11 @@ function _mi_phylo_nll(params, y, xo, obs, mis, pc, p::Int, n::Int, K::Int)
     Σ_R = Λ * Λ' + (σe2 + 1e-8) * I   # tiny floor guards cholesky if σ_eps underflows
     R = y .- mean_s
     rbar = vec(sum(R, dims = 2)) ./ n
-    cholA = cholesky(Symmetric(Σ_R))
-    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B))
+    # A line-search step can still land on an indefinite Σ_R + nB; report it as an
+    # infinite objective (rejected step) rather than a raw PosDefException.
+    cholA = cholesky(Symmetric(Σ_R); check = false)
+    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B); check = false)
+    (issuccess(cholA) && issuccess(cholAnB)) || return T(Inf)
     logdetC = (n - 1) * logdet(cholA) + logdet(cholAnB)
 
     quad = zero(T)
