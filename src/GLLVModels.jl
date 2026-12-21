@@ -50,6 +50,7 @@ include("structured_cov.jl")             # spatial_cov, relatedness_cov builders
 include("meta_v.jl")                     # block_V / meta_V known sampling covariance (experimental)
 include("meta_v_fit.jl")                 # internal Gaussian ML for sigma^2 I + known V (not exported)
 include("meta_v_extra.jl")               # internal Poisson Laplace known-V and exact-pair sigma=0 (not exported)
+include("meta_v_latent.jl")              # internal Gaussian ML for latent(d) + known V (not exported)
 include("pedigree.jl")                   # pedigree_to_A / pedigree_to_Ainv_sparse (gllvmTMB twins)
 include("cross_kernel.jl")               # make_cross_kernel: cross-lineage coevolution kernel K* (PGLLVM two-lineage, C0)
 include("extract_gamma.jl")              # extract_Gamma: cross-lineage coevolution estimand Γ = Λ_phy Λ_phyᵀ block
