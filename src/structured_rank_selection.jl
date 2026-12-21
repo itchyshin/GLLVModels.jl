@@ -515,6 +515,11 @@ can retry with a derivative-based line search and a perturbed start.
 For two fixed named covariance kernels on common groups, map each
 measurement column to its group in both sources. Supply `site_groups`
 for repeated measurements and assign all columns from a group to one fold.
+The paired crossed beta-binomial example uses complete responses, two
+fixed named kernels, trait intercepts, and at least two trials per cell.
+It compares measured-cell `:bic` and `:blocked_cv` with whole groups of
+one source held out and retains trait-specific variances at ranks zero
+and one.
 Zero-truncated Poisson `:blocked_cv` uses positive measured counts and
 explicit `site_groups`. Keep all measurements of each group in the same
 fold. Use a Boolean `mask` or `missing` for unmeasured cells. Each masked
