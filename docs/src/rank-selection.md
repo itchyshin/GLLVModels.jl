@@ -1,5 +1,7 @@
 # Choose phylogenetic and nonphylogenetic latent ranks
 
+The [R rank-selection tutorial](https://itchyshin.github.io/gllvmTMB/articles/model-selection-latent-rank.html) shows the companion gllvmTMB workflow.
+
 Use `select_lv(Y, sources; ranks, criterion)` when more than one
 covariance source can carry shared trait axes. Rows of `Y` are traits
 and columns are measurement units. The examples use fixed phylogenetic
