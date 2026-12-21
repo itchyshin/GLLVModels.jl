@@ -195,3 +195,28 @@ end
     invalid_fit = merge(fit, (; trait_covariances=[diagm([0.15, -0.02]), diagm([0.25, 0.0])]))
     @test G._structured_dispersed_cv_point(Y, design, sources, invalid_fit, family) === nothing
 end
+
+@testset "Crossed NB1 training and held scores agree with the rank grid" begin
+    assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+    data, _ = readdlm(joinpath(assets, "rank-crossed-nb1.csv"), ','; header=true)
+    left, right = Int.(data[:, 2]), Int.(data[:, 3])
+    Y = permutedims(Int.(data[:, 4:end]))
+    sources = [SourceCovariance(readdlm(joinpath(assets, "rank-crossed-$name.csv"), ',', Float64);
+                                groups, name, rank=1, unique=true)
+               for (groups, name) in ((left, :left), (right, :right))]
+    family = GLLVModels.NB1()
+    ranks = ([0], 0:1)
+    bic = select_lv(Y, sources; criterion=:bic, ranks, family)
+    cv = select_lv(Y, sources; criterion=:blocked_cv, ranks, family, folds=left, site_groups=left)
+    @test bic.complete && bic.best.ranks == (left=0, right=0)
+    @test [row.npar for row in bic.attempts] == [20, 25]
+    @test all(row -> row.nobs == length(Y), bic.attempts)
+    @test cv.complete && cv.best.ranks == (left=0, right=1)
+    held = [fold for row in cv.attempts for fold in row.folds]
+    @test length(held) == 10
+    @test all(fold -> fold.n_train == 80 && fold.n_held == 20, held)
+    @test all(fold -> isfinite(fold.log_score) && fold.log_score <= 0, held)
+    @test GLLVModels._check_nb1_held_score(-2.0) == -2.0
+    @test_throws r"finite and nonpositive" GLLVModels._check_nb1_held_score(eps())
+    @test_throws r"finite and nonpositive" GLLVModels._check_nb1_held_score(-Inf)
+end

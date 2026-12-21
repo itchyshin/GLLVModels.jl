@@ -1176,7 +1176,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
                     return (; n_train=p*length(training), n_held=p*(n-length(training)),
                             groups_train, groups_held=sites-groups_train)
                 end
-                record_counts = exponential || (mixed && !isempty(family.dispersion_start))
+                record_counts = nb1 || exponential || (mixed && !isempty(family.dispersion_start))
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
                     groups=site_groups, check_refit, fold_counts=record_counts ? measured_counts : Returns((;)))
             end
@@ -1924,6 +1924,11 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family::Student
     return point
 end
 
+function _check_nb1_held_score(score)
+    isfinite(score) && score <= 0 || error("NB1 held log probability must be finite and nonpositive")
+    return score
+end
+
 function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family; N=nothing)
     label = _structured_dispersed_cv_label(family)
     p = size(Y, 1)
@@ -1951,6 +1956,7 @@ function _structured_dispersed_cv_score(Y, design, training, sources, fit_candid
     full = _structured_dispersed_cv_point(Y, design, sources, fit, family; N)
     full === nothing && error("joint $label Laplace likelihood failed at the training parameters")
     score = full.value - training_point.value
+    family isa NB1 && _check_nb1_held_score(score)
     family isa Exponential && !isfinite(score) && error("Exponential held log density must be finite")
     family isa _MixedRankResponse && _check_mixed_rank_held_score(family, score, label)
     return score
