@@ -663,8 +663,9 @@ const _BRIDGE_NO_CI_FAMILIES = (_BRIDGE_PERTRAIT_ORDINAL_FAMILIES..., "lognormal
                                 "truncated_poisson")
 # One-part families with no scalar-mean postfit extractor (residuals = y - mu,
 # parametric simulate): the ordinal families (no scalar response mean), plus
-# beta-binomial (no `residuals`/`simulate` method for BetaBinomialFit or its
-# grouped/grouped_cov siblings yet), plus lognormal (no extractor on
+# beta-binomial (BetaBinomialFit and its grouped/grouped_cov siblings have
+# Dunn-Smyth and Pearson `residuals(fit, Y; N)` (#1979) but no `simulate` method,
+# and the bridge does not route those residuals yet), plus lognormal (no extractor on
 # `LognormalFit` yet) and truncated Poisson (no extractor on
 # `TruncatedPoissonFit` yet).
 const _BRIDGE_NO_SCALAR_POSTFIT_FAMILIES = (_BRIDGE_PERTRAIT_ORDINAL_FAMILIES...,
@@ -843,8 +844,8 @@ function bridge_capabilities()
     mask_ci_families = Set(_BRIDGE_MASK_CI_FAMILIES)
     no_ci_families = Set(_BRIDGE_NO_CI_FAMILIES)
     # Scalar-mean post-fit (residuals = y − μ, parametric simulate) excludes the
-    # ordinal families (no scalar response mean) and beta-binomial (no
-    # residuals/simulate extractor on this build yet). predict() IS wired for
+    # ordinal families (no scalar response mean) and beta-binomial (no `simulate`
+    # method, and its `residuals` methods are not routed by the bridge yet). predict() IS wired for
     # ordinal via the cutpoints payload (type "prob"/"class") AND for
     # beta-binomial (the success probability μ), so it uses every one-part family.
     postfit_families = Set(filter(f -> !(f in _BRIDGE_NO_SCALAR_POSTFIT_FAMILIES), onepart))
