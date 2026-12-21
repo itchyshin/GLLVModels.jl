@@ -311,6 +311,18 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   "Choosing the number of latent dimensions" section — the chosen `K` is
   an estimate, not ground truth, and downstream intervals are conditional
   on it.
+- Structured latent-rank selection: use `select_lv(Y, sources; ranks, criterion)`
+  to compare named covariance-source ranks and inspect candidate fits and scores.
+  The [rank selection tutorial](docs/src/rank-selection.md) walks through Gaussian
+  and grouped binomial examples, response masks, and blocked selection
+  for Poisson, right-censored Poisson, zero-inflated Poisson, hurdle Poisson,
+  hurdle Beta, grouped binomial counts, and replicated Lognormal,
+  Exponential, and Student-t responses with missing measurements.
+  It also describes blocked selection for complete NB2 counts and rank
+  selection for mixtures of Gaussian, Poisson, Exponential, and
+  Bernoulli logit traits. Further examples cover mixtures of Gaussian
+  measurements, Poisson counts and Gamma amounts, and Gaussian or Poisson
+  paired with NB2 count traits.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
   NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
   ordinal, and bridge-only edge rows remain status-gated before promotion

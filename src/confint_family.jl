@@ -304,7 +304,8 @@ function _family_ci(fit::PoissonFit, Y::AbstractMatrix;
         "use confint_lv_effects(fit, Y, X_lv) for Wald intervals on B_lv, " *
         "or extract_lv_effects(fit) for point estimates"))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
-    M = _ci_mask(mask, Y)
+    Y, Mraw = _laplace_count_postfit(Y; mask = mask)
+    M = _ci_mask(Mraw, Y)
     θ = vcat(fit.β, pack_lambda(fit.Λ))
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
@@ -840,7 +841,7 @@ function _family_ci(fit::TruncatedNegBin2PerTraitFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
     M = _ci_mask(mask, Y)
-    Yi = round.(Int, Y)
+    Yi = _ci_count_matrix(Y, M)
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.r))
     nll = function (θv)
         β = θv[1:p]
@@ -897,8 +898,8 @@ function _family_ci(fit::NBGroupedFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     link = fit.link; group = collect(Int, fit.group); G = length(fit.r_group)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.r_group))
     nll = function (θv)
         β = θv[1:p]
@@ -956,8 +957,8 @@ function _family_ci(fit::NB1GroupedFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
         β = θv[1:p]
@@ -1057,8 +1058,8 @@ function _family_ci(fit::NBGroupedCovFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.r_group)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
     q = length(γ_free_idx)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     γ_free = fit.γ[γ_free_idx]
     θ = vcat(fit.β, γ_free, pack_lambda(fit.Λ), log.(fit.r_group))
     nll = function (θv)
@@ -1123,8 +1124,8 @@ function _family_ci(fit::NB1GroupedCovFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
     q = length(γ_free_idx)
-    Yi = round.(Int, Y)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     γ_free = fit.γ[γ_free_idx]
     θ = vcat(fit.β, γ_free, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
@@ -1249,9 +1250,9 @@ function _family_ci(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
-    Yi = round.(Int, Y)
     Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     θ = vcat(fit.β, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
         β = θv[1:p]
@@ -1308,9 +1309,9 @@ function _family_ci(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix;
     link = fit.link; group = collect(Int, fit.group); G = length(fit.φ)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
     q = length(γ_free_idx)
-    Yi = round.(Int, Y)
     Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
     M = _ci_mask(mask, Y)
+    Yi = _ci_count_matrix(Y, M, 0)   # masked cells never reach the objective; a NaN there must not throw
     γ_free = fit.γ[γ_free_idx]
     θ = vcat(fit.β, γ_free, pack_lambda(fit.Λ), log.(fit.φ))
     nll = function (θv)
@@ -2227,6 +2228,24 @@ end
 # The covariate structural models need their design matrix (not stored in the fit),
 # so they get dedicated Wald entries (like confint_spde_latent), reusing _family_wald.
 
+# Argument checks shared by the four entries below. They do not go through
+# `_family_confint_setup`, so `level` was never validated (a negative level returned
+# lower > upper, level = 1 infinite bounds, level > 1 a raw DomainError), and a design whose
+# shape differs from the fit's was sliced as if it matched: another number of covariate
+# columns than the fit ended in a raw BoundsError, and a wrong number of sites gave all-NaN
+# intervals with no message.
+function _structural_ci_check(fn::AbstractString, level::Real, Y::AbstractMatrix, p::Integer, N)
+    0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    size(Y, 1) == p || throw(ArgumentError(
+        "$fn: Y has $(size(Y, 1)) rows but the fit has p = $p traits; pass the response the fit was made with"))
+    N === nothing || size(N) == size(Y) || throw(ArgumentError(
+        "$fn: N must be $(size(Y, 1))×$(size(Y, 2)) like Y; got $(size(N))"))
+    return nothing
+end
+_structural_ci_design(fn::AbstractString, what::AbstractString, got, need) =
+    got == need || throw(ArgumentError(
+        "$fn: $what must have size $need to match Y and the fit; got $got. Pass the design the fit was made with."))
+
 """
     confint_speciescov(fit::GllvmSpeciesCovFit, Y, X; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
@@ -2236,6 +2255,8 @@ function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::Abstr
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); q = size(X, 3); pq = p * q
+    _structural_ci_check("confint_speciescov", level, Y, p, N)
+    _structural_ci_design("confint_speciescov", "X", size(X), (p, n, size(fit.B, 2)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, vec(fit.B), pack_lambda(fit.Λ), log(fit.dispersion)) :
@@ -2274,6 +2295,9 @@ function confint_fourthcorner(fit::FourthCornerFit, Y::AbstractMatrix,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     q = size(Xenv, 2); r = size(TR, 2); qr = q * r
+    _structural_ci_check("confint_fourthcorner", level, Y, p, N)
+    _structural_ci_design("confint_fourthcorner", "Xenv", size(Xenv), (n, size(fit.C, 1)))
+    _structural_ci_design("confint_fourthcorner", "TR", size(TR), (p, size(fit.C, 2)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, vec(fit.C), pack_lambda(fit.Λ), log(fit.dispersion)) :
@@ -2309,6 +2333,8 @@ Wald CIs for the reduced-rank-regression (constrained) ordination (`X` n×q).
 function confint_rrr(fit::RRRFit, Y::AbstractMatrix, X::AbstractMatrix;
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); q = size(X, 2); qK = q * K
+    _structural_ci_check("confint_rrr", level, Y, p, N)
+    _structural_ci_design("confint_rrr", "X", size(X), (n, size(fit.B, 1)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, pack_lambda(fit.Λ), vec(fit.B), log(fit.dispersion)) :
@@ -2342,6 +2368,8 @@ function confint_constrained(fit::ConstrainedOrdinationFit, Y::AbstractMatrix, X
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); q = size(X, 2); qK = q * K
+    _structural_ci_check("confint_constrained", level, Y, p, N)
+    _structural_ci_design("confint_constrained", "X", size(X), (n, size(fit.B, 1)))
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, pack_lambda(fit.Λ), vec(fit.B), log(fit.dispersion)) :
@@ -3340,6 +3368,7 @@ function _family_profile(ad::_FamilyCI, sel::Vector{Int}, level::Real;
     m = length(ad.θ)
     cutoff = quantile(Chisq(1), level)
     ll_full = -ad.nll(ad.θ)
+    warned_better = Ref(false)
     # Wald SEs to seed the bracket steps (cheap relative to the refits).
     H = _family_hessian(ad)
     se_all = fill(NaN, m)
@@ -3362,13 +3391,13 @@ function _family_profile(ad::_FamilyCI, sel::Vector{Int}, level::Real;
             ll, ok, sol = _family_profile_refit(ad, i, c, warm_lo;
                                                 g_tol = profile_g_tol,
                                                 iterations = profile_iterations)
-            ok ? (warm_lo = sol; 2.0 * (ll_full - ll)) : NaN
+            ok ? (warm_lo = sol; _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better)) : NaN
         end
         function dev_hi(c)
             ll, ok, sol = _family_profile_refit(ad, i, c, warm_hi;
                                                 g_tol = profile_g_tol,
                                                 iterations = profile_iterations)
-            ok ? (warm_hi = sol; 2.0 * (ll_full - ll)) : NaN
+            ok ? (warm_hi = sol; _profile_deviance(ll_full, ll, "confint(method = :profile)", warned_better)) : NaN
         end
         # Seed the first candidate near the Wald bound (θ̂ ± √cutoff·SE) so the
         # bracket is found in ~1 refit; false-position root-finding does the rest.
@@ -3388,7 +3417,7 @@ function _family_profile(ad::_FamilyCI, sel::Vector{Int}, level::Real;
             ll_f, ok_f, _ = _family_profile_refit(ad, i, θi + log(1e-6), copy(warm_lo);
                                                   g_tol = profile_g_tol,
                                                   iterations = profile_iterations)
-            D_floor = ok_f ? 2.0 * (ll_full - ll_f) : NaN
+            D_floor = ok_f ? _profile_deviance(ll_full, ll_f, "confint(method = :profile)", warned_better) : NaN
             open_lower = isfinite(D_floor) && D_floor < cutoff
             open_lower && (lower = -Inf)
         end
@@ -3934,7 +3963,16 @@ function _lv_wald_from_hessian(H::AbstractMatrix, x::AbstractVector, p::Integer,
                                K::Integer, q_lv::Integer, level::Real, extractor;
                                method::Symbol = :wald,
                                critical_df::Union{Nothing, Integer} = nothing)
-    Σ = all(isfinite, H) ? (try inv(Symmetric((H .+ H') ./ 2)) catch; nothing end) : nothing
+    # The observed information must be positive definite for inv(H) to be a covariance. A bare
+    # `inv` succeeds on any nonsingular symmetric matrix, so an indefinite Hessian (a saddle, or a
+    # fit that stopped early) used to be reported as `pd_hessian = true` with standard errors
+    # read off a matrix that is not a covariance. Same test as `_family_wald`: a Cholesky attempt.
+    Σ = nothing
+    if all(isfinite, H)
+        Hs = Symmetric((H .+ H') ./ 2)
+        F = cholesky(Hs; check = false)
+        Σ = issuccess(F) ? inv(F) : nothing
+    end
     b̂ = extractor(x, p, K, q_lv)
     nb = length(b̂); se = fill(NaN, nb); pd = Σ !== nothing
     if pd

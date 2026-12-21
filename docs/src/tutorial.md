@@ -570,6 +570,20 @@ coef_table(fp, Y; parm = "beta", level = 0.90)
 Any extra keywords flow through to `confint`, so `X = X` (covariate fits) and
 `N = N` (Binomial) work unchanged.
 
+Gaussian response-column coefficients use a different table. `column_coef`
+parses an IID bar, `fit_gaussian_column_coef` maximises the marginal
+likelihood, and `column_coef(fit)` returns `term`, `Estimate`, `Std.Err`, and
+`status`. `extract_Sigma(fit; level=:column_coef)` returns the coefficient
+covariance. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef`
+parse the same bars for those sources; this slice does not fit them.
+
+```julia
+term = column_coef(:(0 + x | trait))
+fit = fit_gaussian_column_coef(Y, x, term; column_labels=labels)
+column_coef(fit)
+extract_Sigma(fit; level=:column_coef)
+```
+
 ## 5. Covariates and structure
 
 Real surveys carry site environment and species traits. GLLVModels.jl exposes several
@@ -700,6 +714,28 @@ then fit with the observation locations `locs` (`M×2`):
 nodes, tris = spde_mesh_delaunay(locs)          # mesh from site coordinates
 fs = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Poisson(), K = 1)
 fs.κ, fs.τ                                       # fitted Matérn range / precision params
+```
+
+`spatial_latent` is the R `spatial_latent(0 + trait | coords, d = K)` name for that
+fit. It calls `fit_spde_latent_gllvm` with `K = d`. Pass the mesh as `nodes`
+and `tris` (the same arguments as the fitter). `unique = true` and `rho != 1`
+are refused in this slice. The rank is `d`, matching R; do not pass `K`.
+A quoted term is accepted as the first argument:
+
+```julia
+fit = spatial_latent(:(spatial_latent(0 + trait | coords, d = 1)),
+                     Y, nodes, tris, locs; family = Normal())
+```
+
+`spatial_dep(0 + trait | coords)` is that same fit at full rank (`K` equal to the
+number of traits). `spatial_indep` fits independent per-trait Matérn fields with
+a shared range, summing [`spde_gaussian_marginal_loglik`](@ref); pass
+`common = true`, or call `spatial_scalar`, when every trait shares one precision
+scale. Both are Gaussian. `rho` other than 1 is refused.
+
+```julia
+spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
+spatial_dep(:(spatial_dep(0 + trait | coords)), Y, nodes, tris, locs; family = Normal())
 ```
 
 The headline capability is **kriging** to new, unobserved locations:
