@@ -609,10 +609,6 @@ end
 function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, log_dispersion, lift;
                                     traits=nothing, allow_roundoff_psd=false)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
-    trait_dispersion = exp.(log_dispersion)
-    dispersion = traits === nothing ? repeat(trait_dispersion; outer=length(y) ÷ length(trait_dispersion)) :
-        trait_dispersion[traits]
-    all(x -> isfinite(x) && x > 0, dispersion) || return nothing
     factor = if allow_roundoff_psd
         _rank_covariance_loading(covariance, true)
     else
@@ -622,7 +618,15 @@ function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, 
     end
     factor === nothing && return nothing
     loading = lift === nothing ? Matrix(factor) : lift * factor
-    intercept = design * beta
+    return _nb1_rank_loading_value(y, trials, loading, design * beta, log_dispersion; traits)
+end
+
+function _nb1_rank_loading_value(y, trials, loading, intercept, log_dispersion; traits=nothing)
+    all(isfinite, loading) && all(isfinite, intercept) || return nothing
+    trait_dispersion = exp.(log_dispersion)
+    dispersion = traits === nothing ? repeat(trait_dispersion; outer=length(y) ÷ length(trait_dispersion)) :
+        trait_dispersion[traits]
+    all(x -> isfinite(x) && x > 0, dispersion) || return nothing
     families = NB1.(dispersion)
     link = LogLink()
     mode, converged = _nb1_grouped_site_mode(families, y, trials, loading, intercept, link;
@@ -830,7 +834,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     dispersed = ndisp > 0 || family isa _MixedRankResponse
     covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
-    source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
+    nb1_factorized = family isa NB1 && observed === nothing
+    source_factorized = nb1_factorized || family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
     covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
         observed === nothing || lift !== nothing ? sum(kron(K, B) for (K, B) in zip(projected, trait_covariances)) :
@@ -844,6 +849,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         dispersion = view(theta, covariance_end+1:length(theta))
         if loading === nothing
             nothing
+        elseif nb1_factorized
+            _nb1_rank_loading_value(y, trials, loading, design * beta, dispersion)
         elseif binomial_link !== nothing
             _binomial_rank_loading_value(y, trials, loading, design * beta, binomial_link)
         else
@@ -1565,7 +1572,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     kernels = projected
     projected, lift = ndisp > 0 || family isa Union{Exponential,_MixedRankResponse} || binomial_link !== nothing ?
         _rank_source_span(sources, projected, p) : (projected, nothing)
-    kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
+    nb1_factorized = family isa NB1 && observed === nothing
+    kernel_factors = nb1_factorized || family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
         _rank_kernel_factors(sources, lift, p) : nothing
     if observed !== nothing && lift !== nothing
         # Reduce the covariance in the shared source span before gathering
