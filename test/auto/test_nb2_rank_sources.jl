@@ -172,3 +172,26 @@ end
     @test isfinite(row.bic) && row.fit === flagged
     @test result.best === nothing
 end
+
+@testset "NB1 predictive point at a singular crossed covariance" begin
+    G = GLLVModels
+    Y = [1 3 0 2; 4 1 2 5]
+    K = [1.0 0.5; 0.5 1.0]
+    sources = [SourceCovariance(K; groups=[1,1,2,2], name=:left, rank=1),
+               SourceCovariance(K; groups=[1,2,1,2], name=:right, rank=1)]
+    family = G.NB1()
+    design = G._trait_mean_design(size(Y)...)
+    beta = [0.3, 0.1]
+    dispersion = [1.0, 2.0]
+    fit = (; beta, nb1_dispersion=dispersion, trait_covariances=[diagm([0.15, 0.0]), diagm([0.25, 0.0])])
+    joint = G._structured_dispersed_cv_point(Y, design, sources, fit, family)
+    active_fit = (; beta=beta[1:1], nb1_dispersion=dispersion[1:1],
+                  trait_covariances=[fill(0.15, 1, 1), fill(0.25, 1, 1)])
+    active = G._structured_dispersed_cv_point(Y[1:1,:], ones(4, 1), sources, active_fit, family)
+    fixed_ll = sum(G._glm_logpdf(G.NB1(dispersion[2]), exp(beta[2]), 1, y) for y in Y[2,:])
+    @test joint !== nothing
+    @test active !== nothing
+    @test joint.value ≈ active.value + fixed_ll atol=1e-9
+    invalid_fit = merge(fit, (; trait_covariances=[diagm([0.15, -0.02]), diagm([0.25, 0.0])]))
+    @test G._structured_dispersed_cv_point(Y, design, sources, invalid_fit, family) === nothing
+end
