@@ -260,6 +260,7 @@ _register_shard_table!(4, (
         "test_predictive_check_binomial.jl", "test_kernel_latent_unique_bridge.jl", "test_destination_b_a4_s4_receipts.jl",
         "test_core070_covariance_registry.jl", "test_core070_covariance_formula_registry.jl",
         "parity/test_core070_pin.jl",
+        "parity/test_scorecard_miss_make_mesh.jl",
         "test_na_input_maskless_gaussian.jl",
     ),
 ))
@@ -622,8 +623,10 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_rootfind.jl")
     _shard_include("test_confint_bootstrap.jl")
     _shard_include("test_confint_derived.jl")
+    _shard_include("test_profile_ci_derived_search_args_f803.jl")
     _shard_include("test_profile_better_optimum.jl")
     _shard_include("test_confint_derived_wald.jl")
+    _shard_include("test_derived_ci_index_validation_f803.jl")
     _shard_include("test_confint_method_routes.jl")
     _shard_include("test_profile_derived_fix.jl")
     _shard_include("test_takahashi_selinv.jl")
@@ -803,6 +806,7 @@ println(_SHARD === nothing ?
     _shard_include("test_studentt_grouped_mode_search.jl")
     _shard_include("test_mode_search_623.jl")
     _shard_include("test_lognormal.jl")
+    _shard_include("test_gengamma_parity.jl")
     _shard_include("test_multinomial.jl")
     _shard_include("test_multinomial_separation.jl")
     _shard_include("test_zib_x_identity.jl")
@@ -854,6 +858,7 @@ println(_SHARD === nothing ?
     # extract_latent_scores refusal vs gllvmTMB R/aghq-report.R and R/extract-latent-scores.R.
     _shard_include("test_c1_behaviour_p1.jl")
     _shard_include("test_structured_cov.jl")
+    _shard_include("test_parity_miss_pedigree.jl")
     _shard_include("test_cross_kernel.jl")
     _shard_include("test_extract_gamma.jl")
     _shard_include("test_cross_kernel_fit.jl")
@@ -920,6 +925,7 @@ println(_SHARD === nothing ?
     _shard_include("test_spde_delaunay_scale.jl")
     _shard_include("test_spde_fit.jl")
     _shard_include("test_spde_latent.jl")
+    _shard_include("test_miss_spatial.jl")
     _shard_include("test_spde_latent_postfit.jl")
     _shard_include("test_spde_latent_binomial_trials.jl")
     _shard_include("test_spde_latent_mode_flag_747.jl")
@@ -1016,6 +1022,7 @@ println(_SHARD === nothing ?
     _shard_include("test_second_order_studentt_ci.jl")
     _shard_include("test_second_order_r_libs.jl")
     _shard_include("test_diagnostics.jl")
+    _shard_include("test_screen_gllvmtmb.jl")
     _shard_include("test_se_machinery.jl")
     _shard_include("test_nobs_pn_convention.jl")
     _shard_include("test_nobs_vector_y_1164.jl")
@@ -1126,6 +1133,7 @@ println(_SHARD === nothing ?
     _shard_include("test_loading_profile_stage1_harness.jl")
     _shard_include("test_loading_profile_confirmatory.jl")
     _shard_include("test_derived_ci_surfaces.jl")
+    _shard_include("test_slope_sd_ci_validation_f803.jl")
     _shard_include("test_extractors.jl")
     _shard_include("test_postfit_tables.jl")
     _shard_include("test_docs_snippets_734_738.jl")
@@ -1161,6 +1169,7 @@ println(_SHARD === nothing ?
     # P1 fit-level twins of core070 data rows (six bind; see tools/core070_data_p1_receipts.py) (offset and missing-response handling).
     _shard_include("test_data_twins_p1.jl")
     _shard_include("test_parity_binomial_gaussian_fixtures.jl")
+    _shard_include("test_parity_miss_ridge_path.jl")
     _shard_include("test_predict_offset_twin_p1.jl")
     # P1 fit-level twin of data/DATA-OFF-PREDICT (training units, new offset, training modes kept; ruling D-319).
     _shard_include("test_off_predict_twin_p1.jl")
@@ -1276,6 +1285,7 @@ println(_SHARD === nothing ?
     # subprocesses). Lives under test/parity/ but needs none of the R runner, so it
     # was orphaned: runparity.jl never included it. 69/69 on Julia 1.13.3, 35 s.
     _shard_include("parity/test_core070_pin.jl")
+    _shard_include("parity/test_scorecard_miss_make_mesh.jl")
     # All-zero count column warning on the Poisson and ZIP fitters (shard 1, with test_poisson_fit.jl).
     _shard_include("test_zero_column_warning.jl")
     # Formula covariate columns typed Union{Missing,T} (refs #1190).
