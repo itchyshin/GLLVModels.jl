@@ -515,6 +515,10 @@ can retry with a derivative-based line search and a perturbed start.
 For two fixed named covariance kernels on common groups, map each
 measurement column to its group in both sources. Supply `site_groups`
 for repeated measurements and assign all columns from a group to one fold.
+The paired crossed NB1 example uses complete log-linked counts, two
+fixed kernels and whole groups of one source for blocked CV. A required
+training fold at the Poisson-limit dispersion boundary prevents CV selection.
+
 The paired crossed beta-binomial example uses complete responses, two
 fixed named kernels, trait intercepts, and at least two trials per cell.
 It compares measured-cell `:bic` and `:blocked_cv` with whole groups of
