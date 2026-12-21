@@ -154,6 +154,13 @@ function poisson_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
                                             maxiter = maxiter, tol = tol)
 end
 
+function _check_poisson_laplace_link(link::Link, caller::AbstractString = "fit_poisson_gllvm")
+    link isa Union{LogLink, IdentityLink} || throw(ArgumentError(
+        "$caller: Poisson Laplace fitters support only LogLink and IdentityLink; " *
+        "got $(nameof(typeof(link)))."))
+    return nothing
+end
+
 """
     fit_poisson_gllvm(Y; K, link=LogLink(), mask=nothing, …) -> PoissonFit
 
@@ -200,7 +207,8 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         alpha_lv_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        optimizer = nothing)
+        optimizer = nothing, _warn_zero_columns::Bool = true)
+    _check_poisson_laplace_link(link, "fit_poisson_gllvm")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "_fit_poisson_gllvm_laplace")
@@ -223,6 +231,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_poisson_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -250,6 +259,8 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     # A zero weight drops the cell exactly like `mask`, so the support check skips it too.
     _check_response_support(:count, Y, weights === nothing ? msk : weights .> 0;
                             caller = "fit_poisson_gllvm")
+    _warn_zero_columns && _warn_all_zero_count_columns(
+        Y, weights === nothing ? msk : weights .> 0; caller = "fit_poisson_gllvm")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
 
     # warm start: empirical log-scale intercepts + SVD (PPCA-like) loadings.
@@ -278,6 +289,17 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         L = zeros(p, K)
         @inbounds for j in 1:kk
             L[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
+        end
+        # #1249: row-mean filling leaves a species group with no shared site contributing
+        # nothing to the leading singular vectors, so its start loadings are exactly 0.
+        # Under a mask that is a stationary point (its sites' modes stay 0, so the
+        # gradient on those loadings is 0) and L-BFGS stops there with converged = true.
+        # Give any numerically-zero row a small nonzero first-column loading (always a free entry).
+        if msk !== nothing
+            scale = max(maximum(abs, L), 0.1)
+            @inbounds for t in 1:p
+                maximum(abs, view(L, t, :)) <= 1e-8 * scale && K >= 1 && (L[t, 1] = 0.1 * scale)
+            end
         end
         L
     else
@@ -473,6 +495,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                    _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                     mask = msk, caller = "fit_poisson_gllvm"),
                    verdict[3])
+        _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict...,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
@@ -483,6 +506,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         verdict = (verdict[1],
                    _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
                    verdict[3])
+        _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,

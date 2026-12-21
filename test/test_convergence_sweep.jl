@@ -1,5 +1,9 @@
 using GLLVModels, Test, Random, LinearAlgebra, Logging
-G_aghq(Y) = GLLVModels.fit_ordinal_gllvm_pertrait_aghq(Y; K = 1)
+# One adaptation step, no outer multistart: AGHQ retains the Laplace warm start
+# deterministically (same pattern as test_aghq_ordinal_unmoved_fallback.jl), so
+# max |Λ| is not BLAS- or Julia-version-dependent.
+G_aghq(Y) = GLLVModels.fit_ordinal_gllvm_pertrait_aghq(
+    Y; K = 1, aghq_control = (n_adapt = 1, multistart = false))
 
 # Convergence sweep: #574 (ordinal logit false convergence) and #498 item 1
 # (binomial runaway-loading diagnostic).
@@ -103,7 +107,7 @@ G_aghq(Y) = GLLVModels.fit_ordinal_gllvm_pertrait_aghq(Y; K = 1)
         X = reshape(randn(MersenneTwister(99), p * n), p, n, 1)
         fitc = @test_logs (:warn, pat) fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = 1)
         @test maximum(abs, fitc.Λ) > 8
-        # AGHQ: warm start (Laplace) warns; further AGHQ warnings are allowed
+        # AGHQ: warm start (Laplace) warns; retained-Laplace / adaptation warnings allowed
         fita = @test_logs (:warn, pat) match_mode = :any G_aghq(Y)
         @test maximum(abs, fita.Λ) > 8
     end

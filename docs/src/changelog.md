@@ -3,20 +3,83 @@
 Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
 **IN** (shipped), **PARTIAL** (limited), **PLANNED** (next), with issue/PR refs.
 
-## GLLVModels.jl (development version)
+<!-- slop-ok: release changelog entries retain the package required IN, CHANGED, and PARTIAL status labels, plus evidence based contrasts. -->
+
+## GLLVModels.jl v0.3.0
+
+The first GitHub release includes the entries collected in the root
+[`CHANGELOG.md`](https://github.com/itchyshin/GLLVModels.jl/blob/main/CHANGELOG.md),
+including the generalized prior table. The supported routes are distinct:
+Binomial covariate models accept Normal or Student-t coefficient priors and an
+optional ridge penalty for the full loading matrix; Gaussian intercept-only
+models accept a Gamma prior for the residual standard deviation; and the
+explicit Gaussian source model accepts Normal or Student-t mean-coefficient
+priors plus Gamma priors for eligible source-specific unique standard
+deviations (`Psi`). These rules do not imply support for every combination.
+Unsupported target and model combinations are refused explicitly. This release
+does not claim complete numerical parity with the R bridge; see the current
+parity ledger and its open items. The [prior-table reference](priors.md#prior-table)
+documents the source-specific `Psi` route and its limits.
 
 ### Changed
+- **IN (refs #1144), behaviour change:** `confint`, `profile_ci` and `bootstrap_ci` on a Gaussian fit made
+  without a mask throw an `ArgumentError` for `missing`, NaN or Inf in `y` (they returned all-NaN
+  intervals). Masked fits are unchanged. No signature change.
+- **IN (#1190):** a formula covariate holding `missing` is an `ArgumentError` naming the column and
+  the first site (it was `KeyError: key missing not found`); a column used only inside a function,
+  such as `coalesce(x, 0.0)`, is left to that function.
+- **IN (#1286):** every refusal in the temporal parser and the three marker
+  constructors names the marker the user called (`temporal_indep()`,
+  `temporal_dep()` or `temporal_latent()`) instead of `temporal_latent()`:
+  the four messages that named it directly (complete Gaussian response,
+  `0 + trait | series` form, trait-intercept block, three-trait rule) and the
+  default closing "See ..." line of all the others. The `temporal_latent()`
+  text is unchanged byte for byte, and the same inputs are refused. Message
+  only. Still naming `temporal_latent()`: the rank-one check (only
+  `temporal_latent()` reaches it), the `predict(newdata)` and iid-inference
+  refusals in `src/temporal_methods.jl`, and the default closing line of the
+  post-fit helper refusals there (`forecast_temporal`, `bootstrap_temporal`,
+  `profile_temporal`, `compare_temporal`). Differs from gllvmTMB until its
+  issue 1812 lands.
+- **CHANGED (returned values):** the AGHQ fitters keep the Laplace fit when the quadrature
+  run never produced an AGHQ estimate. A usable run that never left its start and did not
+  converge (all seven AGHQ fitters), and for `fit_ordinal_gllvm_pertrait_aghq` also a run
+  that moved but stopped on `:adaptation_failed` or `:optimizer_failed` while the Laplace
+  fit converged, now return the Laplace fit with `integration.actual = :laplace` and
+  `integration.reason` set to the run's stop reason, plus one warning. Before, they returned
+  an unconverged AGHQ-typed fit. `loglik`, `integration.*` and the applicable post-fit
+  routes change for such fits; `fit.converged` is the Laplace fit's flag. The ordinal
+  rule is asymmetric (siblings still keep a moved point) and rests on one fixture. See the
+  Unreleased entry in `CHANGELOG.md` for the full list.
+- **IN (#1107):** `fit_gaussian_gllvm`, `fit_gllvm(Normal())`, and
+  `fit_gaussian_pervar_gllvm` derive an observation mask from `missing` in `Y`
+  and emit one `@info` (`maxlog=1`). An explicit mask does not. A `missing`
+  cell marked observed is an `ArgumentError`. Complete data is unchanged.
+  Structured Gaussian routes that already refuse a mask still refuse.
+  Variational fitters derive their mask the same way (#1108, in the repository CHANGELOG).
+- **IN (refs #1107, #1108), behaviour change:** a NaN, `missing` or Inf in a
+  covariate array is an `ArgumentError` naming the fitter, the array and the first
+  entry on `fit_rrr_gllvm`, `fit_constrained_gllvm`, the `*_cov` and grouped-covariate
+  fitters, `fit_gllvm_speciescov`, `fit_fourthcorner_gllvm`, `fit_multinomial_gllvm`, the per-trait ordinal
+  covariate fitter and the formula routes that reach them. They used to return
+  `loglik = -Inf` with `converged = false` and no message. Where `mask` is accepted,
+  only entries at observed response cells are checked.
 - **Development:** ordinary Gaussian, Poisson Laplace, shared-r NB2 Laplace,
   and the default per-trait NB2 formula route accept direct outer-optimizer
   selection with `:lbfgs`, `:bfgs`, or configured Optim methods. The default
   preserves historical behavior; `optimizer_info(fit)` reports executed
   stages. Explicit selection is refused for unsupported nested routes and
   profile/bootstrap refits that do not yet forward the solver.
+- **IN (refs #1107, #1108), behaviour change:** NaN or Inf at an observed cell of `Y` is
+  an `ArgumentError` naming the fitter and the cell on `fit_gaussian_gllvm`,
+  `fit_dep_gllvm` and `fit_gllvm(Normal())`. At `K = p` they returned `loglik = NaN`
+  with `converged = false` and no message. Use `missing` or `mask = false` for
+  unobserved cells.
 - **CHANGED (default, breaking):** `DeltaLogNormal()` / `DeltaGamma()`
   (`fit_delta_lognormal_gllvm` / `fit_delta_gamma_gllvm`, and `fit_gllvm`)
-  default to `disp_group = :species` — one dispersion per trait, matching R
-  gllvmTMB's per-trait `log_sigma_lognormal_delta` / `log_phi_gamma_delta` —
-  instead of one scalar shared across all traits. Existing delta fits that
+  default to `disp_group = :species`, one dispersion per trait, matching R
+  gllvmTMB's per-trait `log_sigma_lognormal_delta` / `log_phi_gamma_delta`;
+  these replace one scalar shared across all traits. Existing delta fits that
   omitted `disp_group` will see `fit.σ` / `fit.α` change from a scalar to a
   length-`p` vector; pass `disp_group = :shared` to keep the previous
   behaviour.
@@ -24,11 +87,21 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   fitting API remains unchanged. After the rename, `using GLLVM` cannot resolve
   a package. Once `GLLVModels` is loaded, `GLLVModels.GLLVM` is only a temporary
   qualified alias; it does not provide import compatibility and is deprecated.
+- **IN, behaviour change:** `spde_fem` throws an `ArgumentError` naming any mesh
+  node that belongs to no triangle (what a duplicated input point becomes in
+  `spde_mesh_delaunay`). Such a node has zero lumped mass; the fit used to return
+  `loglik = -Inf` with `converged = false` and no message. Meshes where every node is in a
+  triangle are unchanged.
 - **Development:** fixed Gaussian source fits accept a complete mean design `X`.
   Explicit-source wide/long formulas expose trait intercepts, shared slopes,
   categorical contrasts and interactions. Fits retain the copied design, response
   shape and coefficient labels. No R source-grammar, bridge, random-slope or
   calibrated-uncertainty claim is implied.
+- **IN (refs #730), behaviour change:** a NaN or Inf in `y` is an `ArgumentError`
+  naming the fitter and the offending indices on `fit_phylo_gaussian`,
+  `fit_spde_gaussian` and `fit_relaxed_clock`. These fitters take no `mask` or `missing`;
+  they used to return `loglik = -Inf` (or an all-NaN fit) with `converged = false` and no
+  message. Finite data is unchanged.
 - **Development:** per-trait Gaussian fitting accepts an explicit fixed residual
   SD and estimates unique variances within that constraint. Results retain unique
   and total diagonal variances; existing defaults and parameter counts are unchanged.
@@ -66,7 +139,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   a ridge, at a possible O(p²) memory cost reported by a warning.
 - **CHANGED:** Gamma's Laplace **log-determinant now uses the observed
   conditional curvature** `α·y/μ`, matching TMB and therefore `gllvmTMB`.
-  It previously used the Fisher (expected) weight — the constant `α`, which is
+  It previously used the Fisher (expected) weight, the constant `α`, which is
   exactly the *expectation* of the correct one. **This moves reported `loglik`
   values for Gamma fits**, and anything derived from the Hessian such as Wald
   standard errors; point estimates move very little, because the conditional
@@ -87,6 +160,15 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   by decision (e.g. GP-1).
 
 ### Fixed
+- **FIX:** the Gaussian profile likelihood (`gaussian_profile_nll`, `profile_recover`)
+  no longer throws a `DomainError` when a large unabsorbed mean makes the Woodbury
+  quadratic cancel; it uses the nonnegative form `(r - Lz)'D^-1(r - Lz) + z'z`. Values
+  match the old form to about 1e-16 where that was accurate. The GLS branch
+  (`profile_beta = true`) is unchanged.
+- **FIX:** the README Poisson optimizer example defines the count matrix `Y`
+  (#1007). The `:bfgs` / `:lbfgs` block used an undefined `Y` and raised
+  `UndefVarError` in a fresh session. The confidence-interval block is also
+  self-contained. No fitter change.
 - **FIX:** three fitters no longer report `converged = true` off an optimum
   (refs #754, #753, #781). `fit_branch_re` requires a small Nelder–Mead
   simplex in parameter space and records `sigma2_boundary` when `σ²` or
@@ -102,8 +184,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
 - **FIX:** every non-Gaussian **Wald** standard error was wrong. The
   observed-information finite-difference Hessian (`_fd_hessian`, backing
   `confint(fit, Y; method=:wald)` and `_family_wald` for Poisson / Binomial / NB /
-  Beta / Gamma / Tweedie / two-part / SPDE-latent / structural CIs) wrote `2f0` —
-  which Julia lexes as the Float32 literal `2.0f0`, not `2 * f0` — so the diagonal
+  Beta / Gamma / Tweedie / two-part / SPDE-latent / structural CIs) wrote `2f0`. Julia lexes it as the Float32 literal `2.0f0`, not `2 * f0`, so the diagonal
   second difference dropped the centre value and exploded with the objective's
   large constant, collapsing `inv(H)` to standard errors ~1e-6. Off-diagonals and
   the profile/bootstrap routes were unaffected. Added `test/test_fd_hessian.jl`
@@ -116,7 +197,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   `confint_lv_effects(...; method=:profile)` now expose bounded refit/profile
   controls. `confint_lv_effects` also accepts `profile_indices` to profile
   selected entries of `vec(B_lv)` without running the whole trait-effect matrix.
-- **IN:** phylogenetic GLM (`fit_phylo_glm` / `PhyloGLMFit`) — a per-species
+- **IN:** phylogenetic GLM (`fit_phylo_glm` / `PhyloGLMFit`), a per-species
   phylogenetic random intercept for the non-Gaussian families (Poisson / NB /
   Binomial) via an augmented-state joint Laplace over the sparse phylogenetic
   precision.
@@ -126,7 +207,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
   `fit_nb1_gllvm`).
 
 ### Documentation
-- **IN:** pkgdown-style documentation site (DocumenterVitepress) — dropdown
+- **IN:** pkgdown-style documentation site (DocumenterVitepress), dropdown
   navbar, full-text search, light/dark mode; homepage mirrors `gllvmTMB`'s with
   a Julia flavour.
 
@@ -136,7 +217,7 @@ Notable changes to GLLVModels.jl. Style mirrors `gllvmTMB`'s NEWS: status labels
 - **IN:** isolated RCall.jl parity scaffold (`test/parity/`, opt-in) for
   checking agreement against R `gllvmTMB`.
 
-## GLLVModels.jl v0.3.0
+### Broad capability build-out (2026-06-07)
 
 Broad gllvmTMB-targeted capability build-out (2026-06-07). The full entry is in the
 [root `CHANGELOG.md`](https://github.com/itchyshin/GLLVModels.jl/blob/main/CHANGELOG.md).
@@ -147,21 +228,21 @@ A large expansion from the v0.1.0 Gaussian-only pilot to a broad, gllvmTMB-class
 package; every numerical addition is gated by deterministic tests.
 
 ### Response families
-- **IN:** broad one-part GLM family set via a Laplace marginal — Poisson, negative binomial
+- **IN:** broad one-part GLM family set via a Laplace marginal, Poisson, negative binomial
   (NB2), Binomial / Bernoulli, Beta, Gamma, Exponential, Ordinal, and Tweedie
   (compound Poisson–Gamma, `fit_tweedie_gllvm`).
-- **IN:** two-part / mixture families — Delta-lognormal, Delta-Gamma,
+- **IN:** two-part / mixture families, Delta-lognormal, Delta-Gamma,
   Hurdle-Poisson, Hurdle-NB, beta-hurdle (`fit_beta_hurdle_gllvm`), ordered-beta
   (`fit_ordered_beta_gllvm`), ZIP, and ZINB.
-- **IN:** links — identity, log, logit, probit, cloglog.
+- **IN:** links, identity, log, logit, probit, cloglog.
 
 ### Estimators & inference
 - **IN:** a variational (VA / ELBO) estimator alongside Laplace
   (`fit_*_gllvm_va`), with analytic inner gradients and envelope-theorem outer
   gradients for the Gauss–Hermite families, and **VA-based standard errors**
   (`confint(...; objective=:va)`).
-- **IN:** confidence-interval routes — Wald, profile likelihood, and parametric
-  bootstrap — for the GLM and two-part families via `confint(fit, Y; method=…)`,
+- **IN:** confidence-interval routes, Wald, profile likelihood, and parametric
+  bootstrap, for the GLM and two-part families via `confint(fit, Y; method=…)`,
   plus a tidy `coef_table`; public bridge promotion remains status-tracked by
   family/structure. Faster profile CIs use false-position on `√D`.
 
@@ -186,16 +267,16 @@ package; every numerical addition is gated by deterministic tests.
 - **IN:** fixed-zero shared covariate coefficients for Gaussian (`β_fixed`) and
   non-Gaussian (`γ_fixed`) fixed-effect-X fits, plus bridge status fields for
   `gllvmTMB`'s `Xcoef_fixed` contract.
-- **IN:** environmental covariates — shared-`γ` (`fit_gllvm_cov`) and
+- **IN:** environmental covariates, shared-`γ` (`fit_gllvm_cov`) and
   species-specific `B` (`fit_gllvm_speciescov`); fourth-corner trait–environment
   interactions (`fit_fourthcorner_gllvm`); fixed community row effects
   (`fit_roweffect_gllvm`); quadratic response (`fit_quadratic_gllvm`).
-- **IN:** the ordination trio — unconstrained, concurrent (`num.lv.c`,
+- **IN:** the ordination trio, unconstrained, concurrent (`num.lv.c`,
   `fit_concurrent_gllvm`), and constrained / RRR (`num.RR`, `fit_rrr_gllvm`);
   `ordination` / `ordiplot` / `select_lv` post-fit helpers.
 
 ### Spatial & missing data
-- **IN:** SPDE / Matérn-GMRF spatial field (Lindgren–Rue–Lindström 2011) —
+- **IN:** SPDE / Matérn-GMRF spatial field (Lindgren–Rue–Lindström 2011), including
   `fit_spde_gaussian` and the SPDE field as a latent variable inside the
   non-Gaussian GLLVM (`fit_spde_latent_gllvm`), with kriging prediction
   (`predict_spatial`) and auto-meshing (`spde_mesh_grid` / `spde_mesh_delaunay`).
@@ -208,7 +289,7 @@ package; every numerical addition is gated by deterministic tests.
 
 ## GLLVModels.jl v0.1.0
 
-- **IN:** Gaussian + phylogenetic GLLVM engine — closed-form marginal
+- **IN:** Gaussian + phylogenetic GLLVM engine, closed-form marginal
   likelihood, PPCA / EM initialisation, multiple phylogenetic representations
   (sparse precision, Felsenstein contrasts, edge-incidence) agreeing to machine
   precision.
@@ -217,7 +298,7 @@ package; every numerical addition is gated by deterministic tests.
   cross-trait correlation, phylogenetic signal).
 - **IN:** ~340× median per-fit speedup over R `gllvmTMB` on the Gaussian
   benchmark grid, reproducing estimates and likelihoods to machine precision.
-  *(Correction appended 2026-08-25 — the entry is left as originally published
+  *(Correction appended 2026-08-25, the entry is left as originally published
   rather than rewritten. "Machine precision" overstates it: the measured
   worst case across that grid is `|Δ logLik| = 2.343e-07` and `Σ_y` relative
   Frobenius `4.424e-05`, i.e. agreement to at least six significant digits, not

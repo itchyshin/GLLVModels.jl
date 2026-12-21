@@ -93,6 +93,41 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Measured Exponential structured ranks (2026-12-15, local candidate).** The two-source log-link selector uses shape one. All four IC candidates and 16 folds qualified in both complete and measured Julia grids. After-task: `docs/dev-log/after-task/2026-12-15-structured-exponential-rank.md`.
+- **Measured ZIP structured ranks (2026-12-15, local candidate).** The intercept-only selector supports measured counts for information criteria and whole-group CV. Julia passed 388 ZIP assertions and 802 complete ZINB2 and zero-inflated binomial assertions. The fitted R and Julia comparison remains open. After-task: `docs/dev-log/after-task/2026-12-15-masked-zip-rank.md`.
+- **PR #1673 Documenter repair (2026-12-13).** Ready branch `cursor/parity-1205-miss-vp-gr-7c4a`. Documenter failed on missing `@docs` entries and an unresolved `PhyloLatentKeyword` cross-reference. The API reference now lists those docstrings. `warnonly` stays false. Local `docs/make.jl` exit 0 and reader-surface landing plus rendered checks passed (37 HTML pages). No `src/` change. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-vp-gr.md`.
+- **miss_screen Documenter repair (2026-12-13).** Unexported
+  `ScreenControl`, `GllvmTMBScreen`, and `screen_gllvmTMB` are now in the
+  diagnostics `@docs` block under `GLLVModels.*`. Local Documenter exit 0
+  and reader-surface 0 findings. `Project.toml` stays **`0.3.0`**. After-task:
+  `docs/dev-log/after-task/2026-12-13-miss-screen-documenter.md`.
+- **Documenter miss_control missing docs (2026-12-13).** On `cursor/parity-1205-miss-miss-control-f838`, `makedocs` stopped on `:missing_docs` for `MissControl`, `ImputeModel`, `_check_mi_front_end`, and `_standardize_impute`. The types are in `docs/src/api.md`; the two internal helpers are comments. Local `docs/make.jl` exited 0. Reader-surface landing contract and rendered `docs/build/1` both passed with 0 findings. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-control.md`.
+- **PR #1665 Documenter repair (2026-12-13).** The four unexported known-V
+  docstrings (`_fit_gaussian_known_v`, `_fit_poisson_known_v`,
+  `_exact_pair_marginal_nll`, `_fit_gaussian_exact_pair`) are listed in
+  `docs/src/api.md`. Local `docs/make.jl` exit 0 and reader-surface
+  landing plus rendered checks passed. `Project.toml` stays **`0.3.0`**.
+  After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-meta-v.md`.
+- **column_coef Documenter repair (2026-12-13).** The API reference lists `ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit`. `extract_Sigma` stays on the post-fit extractors page only. Local `docs/make.jl` exited 0. Reader surface passed the landing contract (23 source files) and the rendered site (37 pages). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-miss-column-coef-documenter.md`.
+- **Parity miss_screen slice (2026-12-06, draft).** `screen_gllvmtmb` /
+  `screen_gllvmTMB`, `screen_control`, and `screen_table` pin the binomial
+  pre-fit tables against gllvmTMB `79f276a` (max abs diff 0 on 4676 numeric
+  cells). The formula parser, `known_groups`, and `separation="fixed"` are
+  outside this slice. The scorecard row stays `MISSING_IN_JULIA` until it is
+  rescored. `Project.toml` stays **`0.3.0`**. After-task:
+  `docs/dev-log/after-task/2026-12-06-parity-miss-screen.md`.
+- **column_coef IID slice (2026-12-06, draft).** `column_coef` and `fit_gaussian_column_coef` fit the Gaussian IID response-column coefficient model. Estimate, Std.Err, Sigma, sigma_eps, and logLik are pinned to gllvmTMB 0.9.1 (`1763c294`) on one deterministic design. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef` parse and are not routed onto the existing dependence fitters. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-06-miss-column-coef.md`.
+- **Main Documenter deployment correction (2026-12-02, in progress).** Main
+  commit `5af3cdf` built the v0.3.0 documentation successfully, but the
+  `Documenter deploy` job was skipped after the PR-only `changes` job skipped.
+  A focused workflow correction is under review; do not claim the current main
+  site was refreshed until its merge-triggered deployment succeeds. This does
+  not clear the independent issue-ledger, R-bridge-parity, and Rose release
+  gates below.
+- **Draft CI load (Plan A, Shinichi approved 18 Nov 2026).** Draft pull requests run one Julia smoke shard. Ready PRs and pushes to `main` keep the full matrix, coverage input, and Documenter build. Documenter uses a job-level file check, not a workflow `paths` filter, so the check reports skipped rather than missing. Wrong-close guard was not edited. `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-11-18-ci-light-drafts.md`.
+- **Gaussian missing-mask derivation (#1107), 2026-11-11.** Shinichi's decision (10 Nov 2026): derive the observation mask from `missing` in `Y` rather than refusing, and emit one `@info` (`maxlog=1`). `fit_gaussian_gllvm`, `fit_gllvm(Normal())`, and `fit_gaussian_pervar_gllvm` do that. `_resolve_obs_mask` / `observed_mask` in `src/families/laplace.jl` are called and not modified (shared with the parallel #1108 lane). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-11-11-fix-1107-gaussian-missing-mask.md`.
+- **VA missing mask (#1108), 2026-11-11.** The seven VA fitters derive an observation mask from `missing` in `Y`, drop those cells from the ELBO, and emit one `@info` (`maxlog = 1`). Complete matrices are unchanged. `Project.toml` stays **`0.3.0`**.
+- **bootstrap_Sigma_r lane handed to Codex (2026-11-03).** `bootstrap_Sigma_r` merged for GllvmFit, TwoLevelFit and the two phy tiers (#1054 to #1093); N1b paired R-vs-Julia run: Inconclusive (3 of 4 Agree, no Disagree). #1046 blocked by a Julia-less `negative-controls` job. No row status moved. Other lanes: see the coordination board's Active-Lane-Split. **START HERE:** `docs/dev-log/handover/2026-11-03-codex-handover.md`.
 - **P1 first-seven local checkpoint (2026-10-19, not landed).** Candidate
   `7670e106b` passes the exact frozen-baseline checkpoint: X2 304/317,
   C2 290/297 and unchanged other baseline row contracts. Four deliberate evidence

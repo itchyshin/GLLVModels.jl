@@ -323,7 +323,7 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
         end
         return _binomial_aghq_scores(fit,Y;N=N,rotate=rotate,mask=mask,offset=offset)
     end
-    eltype(Y)<:Integer || throw(ArgumentError("Laplace binomial getLV requires integer responses"))
+    _require_integer_responses(Y, "Laplace binomial getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -675,6 +675,15 @@ end
 # Model-selection criteria + display + StatsAPI extractors.
 # ---------------------------------------------------------------------------
 
+function _warn_ic_not_converged!(fit)
+    hasfield(typeof(fit), :converged) || return
+    fit.converged && return
+    @warn "loglikelihood, aic, and bic are computed from a fit with converged == false; " *
+        "the returned information criteria may not be at a reliable optimum." maxlog = 1 _id =
+        Symbol("ic_not_converged:", objectid(fit))
+    return
+end
+
 _loglik(fit::GllvmFit)         = fit.logLik
 _loglik(fit::GaussianREMLFit)  = fit.reml_loglik
 _loglik(fit::PhyloGaussianFit) = -fit.negll
@@ -770,7 +779,11 @@ StatsAPI.dof(fit::AnyGllvmFit) = _nparams(fit)
 
 Return the maximized marginal log-likelihood of `fit`.
 """
-StatsAPI.loglikelihood(fit::AnyGllvmFit) = _loglik(fit)
+function StatsAPI.loglikelihood(fit::AnyGllvmFit)
+    ll = _loglik(fit)
+    _warn_ic_not_converged!(fit)
+    return ll
+end
 
 """
     aic(fit) -> Float64
@@ -807,6 +820,10 @@ If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 does not retain the mask it was fitted with, so pass it explicitly here for a
 masked fit.
 
+For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
+`y` may be that vector: it is counted as one column, by the same rule. There is no
+`bic(fit, y)` vector form; use `bic(fit, nobs(fit, y))`.
+
 For fit structs that store observation/level counts instead of a response
 matrix (e.g. two-level, random-slope, SPDE), `nobs(fit)` returns the
 cell-count analogue (`p` times the stored unit count) so the convention holds
@@ -817,12 +834,21 @@ function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
+# Fits made from a response VECTOR (`fit_phylo_gaussian`, `fit_branch_re`, `fit_branch_re_dense`,
+# a length-n `fit_multinomial_gllvm`): the fallback error below tells the user to call
+# `nobs(fit, Y)`, and a vector `y` has no such method (#1164). Count it as the single column
+# it is; same rule as the matrix method (mask, then `missing`, then `length`).
+StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector;
+              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask)
 StatsAPI.nobs(fit::TwoLevelFit) = size(fit.Λ_B, 1) * fit.nindiv
 StatsAPI.nobs(fit::GaussianRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
 StatsAPI.nobs(fit::PoissonRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
 StatsAPI.nobs(fit::RowEffectFit) = size(fit.Λ, 1) * length(fit.ρ)
 StatsAPI.nobs(fit::SPDEGaussianFit) = size(fit.nodes, 1)   # univariate spatial GP (p = 1); unchanged
-StatsAPI.nobs(fit::SPDELatentFit) = size(fit.Λ, 1) * size(fit.nodes, 1)
+# p·M observed cells: the fitter stores the p×M trial matrix `N`, so M is its column count.
+# A fit built without `N` (the hand-built dummy constructor) falls back to the mesh-node count.
+StatsAPI.nobs(fit::SPDELatentFit) =
+    size(fit.N, 2) > 0 ? size(fit.N, 1) * size(fit.N, 2) : size(fit.Λ, 1) * size(fit.nodes, 1)
 function StatsAPI.nobs(fit::AnyGllvmFit)
     if hasfield(typeof(fit), :nindiv)
         return fit.nindiv
@@ -833,7 +859,8 @@ function StatsAPI.nobs(fit::AnyGllvmFit)
     elseif hasfield(typeof(fit), :ρ)
         return length(fit.ρ)
     else
-        throw(ArgumentError("nobs for $(typeof(fit)) requires the response matrix Y: nobs(fit, Y)"))
+        throw(ArgumentError("nobs for $(typeof(fit)) requires the response: nobs(fit, Y), " *
+                                "or nobs(fit, y) when the fit was made from a vector y"))
     end
 end
 
@@ -1075,6 +1102,7 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         end
         return _poisson_aghq_scores(fit,Y;rotate=rotate,mask=mask,offset=offset)
     end
+    Y, mask = _laplace_count_postfit(Y; mask = mask)
     eltype(Y)<:Integer || throw(ArgumentError("Laplace Poisson getLV currently requires integer responses"))
     p, n = size(Y)
     # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
@@ -1173,6 +1201,7 @@ function residuals(fit::PoissonFit, Y::AbstractMatrix;
                    rng::AbstractRNG = Random.default_rng(),mask=nothing,offset=nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    Y, mask = _laplace_count_postfit(Y; mask = mask)
     p, n = size(Y)
     μ = predict(fit,Y;type=:response,X_lv=X_lv,mask=mask,offset=offset)
     if _is_poisson_aghq(fit)
@@ -1724,6 +1753,15 @@ function _nparams(fit::OrdinalPerTraitCovFit)
     return p + count(!, fit.γ_fixed) + (p * K - div(K * (K - 1), 2)) + sum(fit.C .- 2)
 end
 
+# A Y whose row count differs from the fit's trait count used to reach an `@inbounds`
+# per-site mode search and read past the end of the column (garbage indices, then a
+# BoundsError with a meaningless index). Refuse it up front, as a DimensionMismatch.
+function _check_trait_rows(fit, Y::AbstractMatrix, who::AbstractString)
+    size(Y, 1) == size(fit.Λ, 1) || throw(DimensionMismatch(
+        "$who: Y has $(size(Y, 1)) rows but the fit has $(size(fit.Λ, 1)) traits"))
+    return nothing
+end
+
 """
     getLV(fit::OrdinalFit, Y; rotate=true) -> n×K matrix
 
@@ -1737,6 +1775,7 @@ function getLV(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
                rotate::Bool = true, mask = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
@@ -1757,6 +1796,7 @@ function getLV(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
 end
 function getLV(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
                rotate::Bool = true, mask = nothing)
+    _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
@@ -1777,6 +1817,7 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait ordinal cutpoi
 function getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
+    _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     O = _build_offset(X, fit.γ)
@@ -3167,6 +3208,17 @@ function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:R
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
+end
+
+"""
+    predict(fit::GllvmCovFit, Y; ...) -> p×n matrix
+
+Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
+as in the three-argument [`predict(fit, Y, X)`](@ref).
+"""
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+    throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
 end
 
 """

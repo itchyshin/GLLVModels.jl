@@ -125,6 +125,8 @@ log-likelihood. This is the fastest and most accurate path. The response matrix
 `Y` is `p × n` (responses × sites). The closed-form fitter needs at least as many
 sites as responses (`n_sites ≥ p`) and throws an `ArgumentError` otherwise; the
 Laplace-fitted families below do not (see [Common pitfalls](pitfalls.md)).
+`missing` entries in `Y` derive an observation mask, the same rule as Poisson,
+and one `@info` records that the mask was derived.
 
 ### Binomial — `Binomial()`
 
@@ -133,6 +135,35 @@ fit = fit_gllvm(Yb; family = Binomial(), K = 2)                    # Bernoulli
 fit = fit_gllvm(Yb; family = Binomial(), K = 2, N = trials)        # binomial counts
 fit = fit_gllvm(Yb; family = Binomial(), K = 2, link = ProbitLink())
 ```
+
+The Binomial covariate Laplace route accepts named Normal or Student-t priors
+on shared covariate coefficients and response-specific intercepts, optionally
+with one blanket loading ridge. Supply `response_names` in the row order of a
+wide `Y` matrix to target intercepts; direct calls default to `trait_1`, …,
+`trait_p`. The long-format formula route uses its sorted species levels. Here
+`lambda` is the coefficient of `0.5 * sum(abs2, Lambda)`, so `ridge(4)`
+corresponds to the legacy `loading_ridge = 0.5` control:
+
+```julia
+priors = (;
+    prior = ["normal(0,2.5)", "ridge(4)"],
+    class = ["fixef", "loading"],
+    coef = ["temperature", "all"],
+    dpar = ["mu", "mu"],
+    scale = ["link", "loading_coef"])
+fit = gllvm(@formula(y ~ 1 + temperature), Yb, site_data;
+            family = Binomial(), K = 2, priors = priors)
+fit.prior_metadata.resolved_targets
+fit.prior_metadata.fixed_effect_penalty
+fit.prior_metadata.loading_penalty
+fit.prior_metadata.total_objective
+```
+
+The returned `loglik` is the data-only marginal likelihood at the penalized
+estimate. The fit metadata stores the resolved named targets and separate
+penalties. `confint` refuses prior-penalized fits because their curvature is
+not calibrated uncertainty; refit without priors for ordinary likelihood
+intervals. Other families and fitting routes reject these table rows.
 
 For binary responses (Bernoulli), `Y` is a `p × n` integer matrix of 0/1.
 For binomial *counts*, pass the trial counts as `N` — a `p × n` integer matrix;
@@ -250,7 +281,11 @@ really varies across species. Pass `disp_group = :species` for per-species `r`
 without covariates) and the R bridge keep per-trait `r`, matching gllvmTMB's
 length-`p` `log_phi_nbinom2`; with shared site covariates the per-trait route is
 [`fit_nb_gllvm_grouped_cov`](@ref) (per-trait `r` + shared `γ`). As `r → ∞` the
-negative binomial collapses to Poisson. For a single shared `r` with covariates,
+negative binomial collapses to Poisson. In per-trait NB fits, a species' `r` can
+be pushed out towards that Poisson boundary while the fit still reports
+`converged = true`. That species' overdispersion then goes into `Λ`, inflating
+`ΛΛᵀ`, so inspect the fitted `r` for each species before interpreting the shared
+covariance. For a single shared `r` with covariates,
 call [`fit_gllvm_cov`](@ref).
 
 The NB2 route is still experimental for demanding fits. The recorded R
@@ -535,12 +570,21 @@ For positive-continuous data with Var = μ²/α (constant coefficient of variati
 the no-X public default remains shared-shape [`fit_gamma_gllvm`](@ref) /
 `fit_gllvm(...; family = Gamma())`. With shared site covariates, the public /
 bridge default is [`fit_gamma_gllvm_grouped_cov`](@ref) (per-trait shape `α` +
-shared `γ`; twin API B). Shared-α + X remains the opt-in
-[`fit_gllvm_cov`](@ref). Per-species shape without X is available via
+shared `γ`; twin API B) — including the [`gllvm`](@ref) `@formula` route with
+covariates. Shared-α + X remains the opt-in
+[`fit_gllvm_cov`](@ref) (one scalar `φ` in `GllvmCovFit.dispersion`). Those two
++X routes estimate different numbers of dispersion parameters (`1` vs `p` when
+each species has its own group); both can converge on the same `Y` and `X` but
+report different `loglik`. Per-species shape without X is available via
 [`fit_gamma_gllvm_grouped`](@ref) / `disp_group`.
 
 ```julia
 fit = fit_gllvm(Yp; family = Gamma(), K = 2)   # Yp > 0; shared α (no-X)
+
+# +X: per-trait α (default) vs shared φ (opt-in)
+fit_trait  = fit_gamma_gllvm_grouped_cov(Yp; X = X, K = 2)   # length(fit_trait.α) == p
+fit_shared = fit_gllvm_cov(Yp; family = Gamma(), X = X, K = 2)   # single fit_shared.dispersion
+gllvm(@formula(y ~ 1 + temp), Yp, (temp = temp,); family = Gamma(), K = 2)  # same estimand as fit_trait
 ```
 
 !!! warning "Cloglog fits can saturate the Laplace approximation (diagnostic added 2026-08-28)"
@@ -953,8 +997,11 @@ fit = fit_gaussian_pervar_gllvm(Y; K = 2)   # heteroscedastic Gaussian
 
 A heteroscedastic Gaussian GLLVM with a **separate residual variance per species**
 (gllvm's heteroscedastic default), in contrast to the single shared `σ_eps` of
-`fit_gaussian_gllvm`. With `X=nothing`, trait intercepts are profiled as row means of the `p × n`
-response matrix. Supply `X` of shape `(p, n, q)` to fit a complete fixed-effect
+`fit_gaussian_gllvm`. With `X=nothing` and complete data, trait intercepts are
+profiled as row means of the `p × n` response matrix. `missing` entries derive
+an observation mask (one `@info`) and are dropped from the marginal; intercepts
+are then the profiled GLS means of the observed cells, and the fit uses L-BFGS
+rather than EM. Supply `X` of shape `(p, n, q)` to fit a complete fixed-effect
 design; no intercept is added automatically. Its `q` coefficients are profiled
 by generalized least squares at each covariance trial and returned in `fit.β`.
 Explicit designs use L-BFGS with direct covariance Cholesky (O(p³) factorization)

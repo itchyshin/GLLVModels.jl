@@ -529,8 +529,7 @@ function _mixed_pseudo_link_row(fam::Normal, link::Link, y::AbstractVector, n::A
     # missing cell is filled with the row's observed mean for the shared SVD init ONLY
     # (the FIML objective itself drops missing cells — see _mixed_loglik_site). On a
     # dense row cnt == length(y) ⇒ the fill loop is a no-op ⇒ byte-identical to the
-    # old comprehension. (Only the Normal method is widened — all-Normal NA-Gaussian;
-    # mixed non-Gaussian NA is a separate slice.)
+    # old comprehension. (The non-Normal methods below do the same via _mixed_pseudo_row_na, issue #1124.)
     row = Vector{Float64}(undef, length(y))
     acc = 0.0; cnt = 0
     @inbounds for i in eachindex(y)
@@ -545,19 +544,39 @@ function _mixed_pseudo_link_row(fam::Normal, link::Link, y::AbstractVector, n::A
     end
     return row
 end
+# NA-aware pseudodata row for the non-Normal methods below (issue #1124): `f(y_i)` is the
+# link-scale pseudodatum of an OBSERVED cell; a missing cell is filled with the row's
+# observed mean for the shared SVD start ONLY (the objective drops missing cells, see
+# _mixed_loglik_site). With no missing cell the fill loop does nothing, so the row is
+# exactly the old per-cell comprehension.
+function _mixed_pseudo_row_na(f, y::AbstractVector)
+    row = Vector{Float64}(undef, length(y))
+    acc = 0.0; cnt = 0
+    @inbounds for i in eachindex(y)
+        if !ismissing(y[i])
+            row[i] = f(i)
+            acc += row[i]; cnt += 1
+        end
+    end
+    m = cnt == 0 ? 0.0 : acc / cnt
+    @inbounds for i in eachindex(y)
+        ismissing(y[i]) && (row[i] = m)
+    end
+    return row
+end
 function _mixed_pseudo_link_row(fam::Union{Poisson, NegativeBinomial}, link::Link,
         y::AbstractVector, n::AbstractVector)
-    return [linkfun(link, max(float(y[i]) + 0.5, 1e-4)) for i in eachindex(y)]
+    return _mixed_pseudo_row_na(i -> linkfun(link, max(float(y[i]) + 0.5, 1e-4)), y)
 end
 function _mixed_pseudo_link_row(fam::Binomial, link::Link, y::AbstractVector, n::AbstractVector)
-    return [linkfun(link, clamp((float(y[i]) + 0.5) / (float(n[i]) + 1), 1e-4, 1 - 1e-4))
-            for i in eachindex(y)]
+    return _mixed_pseudo_row_na(
+        i -> linkfun(link, clamp((float(y[i]) + 0.5) / (float(n[i]) + 1), 1e-4, 1 - 1e-4)), y)
 end
 function _mixed_pseudo_link_row(fam::Beta, link::Link, y::AbstractVector, n::AbstractVector)
-    return [linkfun(link, clamp(float(y[i]), 1e-6, 1 - 1e-6)) for i in eachindex(y)]
+    return _mixed_pseudo_row_na(i -> linkfun(link, clamp(float(y[i]), 1e-6, 1 - 1e-6)), y)
 end
 function _mixed_pseudo_link_row(fam::Gamma, link::Link, y::AbstractVector, n::AbstractVector)
-    return [linkfun(link, max(float(y[i]), 1e-6)) for i in eachindex(y)]
+    return _mixed_pseudo_row_na(i -> linkfun(link, max(float(y[i]), 1e-6)), y)
 end
 
 # ===========================================================================
@@ -595,21 +614,31 @@ Arguments:
   accepted on every trait. gllvmTMB's Bernoulli-cloglog exception (its integrated
   two-source contract) is not admitted here.
 
+Each `Normal()` trait carries its own residual SD (as in CRAN `gllvm`). gllvmTMB
+instead estimates one shared `sigma_eps` for all Gaussian traits in a mixed-family fit,
+so with two or more Gaussian traits `logLik` and `aic` are not comparable across the
+two programs (Julia's is higher, with more parameters); see the gllvmTMB parity page.
+
 The L-BFGS gradient is a DIRECT ForwardDiff gradient of the pure-value mixed
 marginal (correctness-first v1; analytic per-trait kernels are future performance
 work). FD-verified ≤ 1e-6. Warm start: family-aware link-scale pseudodata rows +
 one shared SVD (PPCA-style) + per-family default dispersions.
 """
-function fit_mixed_gllvm(Y::AbstractMatrix; families::AbstractVector, K::Integer,
+function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVector, K::Integer,
         links::Union{Nothing, AbstractVector} = nothing,
         N::Union{Nothing, AbstractMatrix} = nothing,
         β_init = nothing, Λ_init = nothing, dispersion_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, offset = nothing)
+    _refuse_mask_route("fit_mixed_gllvm", mask)   # `missing` in Y is handled below (NA-aware FIML), never refused
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, caller = "fit_mixed_gllvm")
     length(families) == p || throw(DimensionMismatch(
         "families has length $(length(families)); expected p = $p (one per trait/row)"))
+    # Layout (single source of truth) — also validates the families. It runs before
+    # `default_link`, which has no method for an unsupported marker, so the documented
+    # ArgumentError (not a MethodError naming `default_link`) reaches the caller.
+    disp_index, n_disp = _mixed_family_layout(families)
     links_v = links === nothing ? Link[default_link(fam) for fam in families] :
               collect(Link, links)
     length(links_v) == p || throw(DimensionMismatch(
@@ -618,9 +647,8 @@ function fit_mixed_gllvm(Y::AbstractMatrix; families::AbstractVector, K::Integer
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
 
-    # Layout (single source of truth) — also validates the families.
-    disp_index, n_disp = _mixed_family_layout(families)
     _check_mixed_offset_admission(offset, families)
+    _check_mixed_response_support(families, Y, N; caller = "fit_mixed_gllvm")
 
     # Family-aware PPCA warm start: per-trait link-scale pseudodata, one SVD.
     Zemp = Matrix{Float64}(undef, p, n)
@@ -830,4 +858,33 @@ function communality(fit::MixedFamilyFit, Y::AbstractMatrix;
     ΛΛt = fit.Λ * fit.Λ'
     Σ = sigma_y_site(fit, Y; N = N)
     return [_safe_ratio(ΛΛt[t, t], Σ[t, t]) for t in 1:size(fit.Λ, 1)]
+end
+
+# ---------------------------------------------------------------------------
+# Information criteria for the three fits that are not in `AnyGllvmFit` (refs #1149):
+# `loglikelihood`, `dof`, `aic`, `bic`, `nobs`, with the same conventions as
+# `AnyGllvmFit` in src/postfit.jl (aic = 2k - 2ll; nobs = p*n observed cells; the
+# bic(fit, Y) form uses nobs). `_loglik` and `_nparams` already exist for
+# OrderedBetaFit and QuadraticFit; the mixed-family count is beta + reduced Lambda +
+# one dispersion per dispersion-carrying trait (`n_disp`), as for the other fits.
+# ---------------------------------------------------------------------------
+_loglik(fit::MixedFamilyFit) = fit.loglik
+function _nparams(fit::MixedFamilyFit)
+    p, K = size(fit.Λ)
+    return length(fit.β) + (p * K - div(K * (K - 1), 2)) + fit.n_disp
+end
+
+const _IcExtraFit = Union{OrderedBetaFit, QuadraticFit, MixedFamilyFit}
+
+StatsAPI.loglikelihood(fit::_IcExtraFit) = _loglik(fit)
+StatsAPI.dof(fit::_IcExtraFit) = _nparams(fit)
+StatsAPI.aic(fit::_IcExtraFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
+StatsAPI.bic(fit::_IcExtraFit, n::Integer) =
+    StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
+StatsAPI.bic(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing) =
+    StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+function StatsAPI.nobs(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing)
+    mask !== nothing && return count(mask)
+    Missing <: eltype(Y) && return count(!ismissing, Y)
+    return length(Y)
 end

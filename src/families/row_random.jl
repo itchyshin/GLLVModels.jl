@@ -115,17 +115,21 @@ jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial counts (default
 all-ones). Finite-difference gradient. Warm start: per-species empirical link-scale
 means for `β`, an SVD (PPCA-style) loadings init, and `σ_row = σ_row_init`.
 
+This fitter takes no `mask` and no `missing` responses: either one throws an `ArgumentError`
+(every cell enters the likelihood).
+
 ```julia
 fit = fit_row_random_gllvm(Y; family = Poisson(), K = 2)
 fit.σ_row                # estimated row-effect SD
 row_effects(fit, Y)      # per-site row-effect BLUPs ρ̂_s
 ```
 """
-function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; family = Poisson(),
+function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poisson(),
         K::Integer, N::Union{Nothing, AbstractMatrix} = nothing,
         link::Union{Nothing, Link} = nothing, σ_row_init::Real = 1.0,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_mask_route("fit_row_random_gllvm", mask)
     p, n = size(Y)
     n >= 1 || throw(ArgumentError("Y must have at least one site (column)"))
     σ_row_init > 0 || throw(ArgumentError("σ_row_init must be positive (it is fit on the log scale)"))
@@ -133,6 +137,7 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; family = Poisson(),
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _check_family_response_support(family, Y, nothing; caller = "fit_row_random_gllvm", N = N)
 
     # warm start: per-species link-scale row means for β, SVD for Λ, σ_row_init for σ_row.
     Zemp = _cov_zemp(family, Y, Nm, lk)
@@ -144,8 +149,10 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; family = Poisson(),
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
 
-    θ0 = has_disp ? vcat(β0, pack_lambda(Λ0), log(σ_row_init), log(_cov_disp_init(family))) :
-                    vcat(β0, pack_lambda(Λ0), log(σ_row_init))
+    function θ_start(σ0)
+        return has_disp ? vcat(β0, pack_lambda(Λ0), log(σ0), log(_cov_disp_init(family))) :
+                          vcat(β0, pack_lambda(Λ0), log(σ0))
+    end
     function negll(θ)
         β = θ[1:p]
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
@@ -161,8 +168,20 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; family = Poisson(),
         return isfinite(v) ? v : 1e12
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
+    # The marginal can have a second mode near σ_row ≈ 0 (e.g. Bernoulli, K = 2) that a
+    # single start at σ_row_init = 1 misses while still reporting convergence. Run the
+    # requested start plus a small-σ_row start (0.05); prefer a converged start, then the
+    # better log-likelihood among starts with the same convergence status.
+    res = Optim.optimize(negll, θ_start(σ_row_init), ls,
+                         Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    if σ_row_init > 0.05
+        res2 = Optim.optimize(negll, θ_start(0.05), ls,
+                              Optim.Options(g_tol = g_tol, iterations = iterations);
+                              autodiff = :finite)
+        c1, c2 = Optim.converged(res), Optim.converged(res2)
+        (c2 > c1 || (c2 == c1 && Optim.minimum(res2) < Optim.minimum(res))) && (res = res2)
+    end
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)

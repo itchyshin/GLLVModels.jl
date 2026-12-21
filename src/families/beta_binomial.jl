@@ -42,13 +42,12 @@ and `N` is **required** on those two routes: at `N = 1` the beta-binomial collap
 to `Bernoulli(μ)` and `φ` is unidentifiable, so the named fitters' silent
 all-ones default is not safe at a public boundary.
 
-The `φ` field is a **tag payload only**: no public route reads it. `φ` is always
-estimated — per trait by default, matching gllvmTMB's length-`p`
-`log_phi_betabinom` — and is never used as a starting value. To seed it, pass
-`φ_init` to a named fitter ([`fit_beta_binomial_gllvm`](@ref),
-[`fit_beta_binomial_gllvm_grouped`](@ref)). Internally the Laplace kernels
-construct their own per-iteration `BetaBinom(φ)` markers, which is what the field
-is for.
+Ordinary `fit_gllvm` and `gllvm` fits estimate `φ` per trait by default,
+matching gllvmTMB's length-`p` `log_phi_betabinom`. Pass `φ_init` to a
+named fitter to set its starting value ([`fit_beta_binomial_gllvm`](@ref),
+[`fit_beta_binomial_gllvm_grouped`](@ref)). The structured
+[`select_lv`](@ref) route uses the marker's `φ` to initialize its
+trait-specific precision estimates.
 """
 struct BetaBinom <: Distribution{Univariate, Discrete}
     φ::Float64
@@ -470,6 +469,7 @@ mode `ẑₛ` (`_beta_binomial_mode`) at the fitted `(Λ, β)`, link, and precis
 """
 function getLV(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true)
+    _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
@@ -650,6 +650,7 @@ equations as `betabinomial_grouped_marginal_loglik_laplace`.
 """
 function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)
+    _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
@@ -892,6 +893,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     gidx = [findfirst(==(group[t]), labels) for t in 1:p]
 
     msk = _resolve_obs_mask(mask, Y)
+    _check_finite_covariates(X, "fit_beta_binomial_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:binomial, Y, msk; caller = "fit_beta_binomial_gllvm_grouped_cov", N = Nm)
     Yc = Integer.(_sanitize_missing(Y, 0))
     Zemp = [linkfun(link, clamp((float(Yc[t, i]) + 0.5) / (float(Nm[t, i]) + 1),

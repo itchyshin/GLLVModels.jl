@@ -62,6 +62,10 @@ Returns:
 - `Cdiag` — length-N vector, the lumped (diagonal) mass; `sum(Cdiag)` equals the
   total mesh area.
 - `G` — N × N sparse symmetric stiffness matrix (each row sums to ≈ 0).
+
+Throws an `ArgumentError` for a zero-area triangle, and for a node that belongs to no
+triangle (zero lumped mass, so the SPDE precision is singular); the message names the
+nodes. A duplicated input point to [`spde_mesh_delaunay`](@ref) produces such a node.
 """
 function spde_fem(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
     N = size(nodes, 1)
@@ -106,6 +110,14 @@ function spde_fem(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
             V[idx] = (b[i] * b[j] + c[i] * c[j]) * inv4A
         end
     end
+
+    # A vertex that belongs to no triangle (what a duplicated input point becomes in
+    # `spde_mesh_delaunay`) has zero lumped mass, so the precision is singular and the
+    # fitters returned loglik = -Inf, converged = false and no error. Refuse it here.
+    orphan = findall(iszero, Cdiag)
+    isempty(orphan) || throw(ArgumentError(
+        "mesh node(s) $(orphan) belong to no triangle (zero lumped mass); " *
+        "remove duplicate or unused points before building the mesh"))
 
     G = sparse(I, J, V, N, N)
     return Cdiag, G
@@ -279,4 +291,27 @@ function matern_correlation(r::Real, κ::Real; ν::Real = 1.0)
     r == 0 && return 1.0
     x = κ * r
     return (x^ν) * besselk(ν, x) / (2.0^(ν - 1) * gamma(ν))
+end
+
+# Largest axis-aligned span of a 2-D coordinate matrix (rows are points).
+function _spde_domain_extent(pts::AbstractMatrix{<:Real})
+    mn = [minimum(view(pts, :, d)) for d in 1:2]
+    mx = [maximum(view(pts, :, d)) for d in 1:2]
+    return maximum(mx .- mn)
+end
+
+# Issue #1220: κ_init and τ_init are absolute; (κ, τ) and (κ/s, τ·s) are equivalent under
+# joint scaling of mesh nodes and site locations. Defaults assume an O(1) domain extent.
+function _spde_warn_absolute_kappa_tau(nodes::AbstractMatrix, locs::AbstractMatrix,
+        κ_init::Real, τ_init::Real, caller::AbstractString)
+    κ_init == 1.0 && τ_init == 1.0 || return
+    ext = max(_spde_domain_extent(nodes), _spde_domain_extent(locs))
+    (ext < 0.05 || ext > 50.0) || return
+    @info (
+        "$caller: defaults κ_init=1 and τ_init=1 are absolute Matérn scales; for domain " *
+        "extent ≈ $(round(ext; sigdigits=3)) (max of nodes and locations) the implied range " *
+        "may be poorly scaled. Under joint rescaling of coordinates, (κ, τ) and (κ/s, τ·s) " *
+        "give the same likelihood; consider scaling κ_init and τ_init with the coordinate units."
+    ) maxlog = 1
+    return nothing
 end
