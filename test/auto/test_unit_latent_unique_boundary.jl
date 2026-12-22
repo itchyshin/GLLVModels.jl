@@ -60,6 +60,15 @@ end
         end
     end
 
+    @testset "a small unique SD above zero is an interior fit" begin
+        # The second unique SD is 0.07, with a standard error of 3.3 on the log scale.
+        Y, unit = _ulub_sim(StableRNG(29), reshape([0.9, 0.6, -0.5, 0.7], 4, 1),
+            [0.5, 0.15, 0.5, 0.5], 0.5, fill(3, 80))
+        fit = @test_logs fit_latent_unique_unit_gaussian(Y, unit)
+        @test fit.converged
+        @test all(isfinite, fit.se)
+    end
+
     @testset "a fit stopped early is not converged" begin
         Λ = reshape([0.9, 0.6, -0.5, 0.7], 4, 1)
         Y, unit = _ulub_sim(StableRNG(77), Λ, fill(0.55, 4), 0.5, fill(4, 100))
@@ -98,6 +107,22 @@ end
         # Var(b - β r) with r = a ./ s, from the covariance of the first fit.
         R = [Matrix(I, p, p) kron(-(a ./ s)', Matrix(I, p, p))]
         @test f.vcov[1:p, 1:p] ≈ R * f0.vcov[1:(p + p * q), 1:(p + p * q)] * R' rtol = 1e-5
+        # Slopes far larger than the noise: adding b x to Y only moves the slopes.
+        b = [300.0, -200.0, 1000.0, 0.0]
+        f = fit_latent_unique_unit_gaussian(Y .+ b * X[:, 1]', unit; X = X)
+        @test f.converged
+        @test f.loglik ≈ f0.loglik atol = 1e-6
+        @test f.beta ≈ f0.beta .+ [b zeros(p)] rtol = 1e-6
+        @test f.Sigma_B ≈ f0.Sigma_B rtol = 1e-5
+        @test f.se ≈ f0.se rtol = 1e-5
+        # Times in seconds since 1970, over about an hour: full rank, not a second intercept.
+        f = fit_latent_unique_unit_gaussian(Y, unit; X = [1.7e9 0.0] .+ [1000.0 1.0] .* X)
+        @test f.converged
+        @test f.loglik ≈ f0.loglik atol = 1e-6
+        x = X[:, 1]
+        for Xbad in (fill(0.1, length(x), 1), fill(1.7e9, length(x), 1), [x 2 .* x], [x 5 .+ 1e-9 .* x])
+            @test_throws r"full column rank" fit_latent_unique_unit_gaussian(Y, unit; X = Xbad)
+        end
     end
 
     @testset "ranks past the Ledermann bound are refused" begin
@@ -107,5 +132,7 @@ end
                 fit_latent_unique_unit_gaussian(Y[1:p, :], unit; K = K)
             end
         end
+        # Equality, (p - K)^2 == p + K, is allowed.
+        @test fit_latent_unique_unit_gaussian(Y[1:3, :], unit; K = 1).converged
     end
 end

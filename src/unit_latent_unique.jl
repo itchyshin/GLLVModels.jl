@@ -294,29 +294,37 @@ function _ulu_init(Y::AbstractMatrix, X, groups, p::Integer, K::Integer)
 end
 
 # Data in standard units, so that the start values and the stopping rule do not depend
-# on the units of Y or X: Y centred by trait and divided by one common scale c (σ_eps is
-# shared by all traits), X centred and scaled by column. The packed parameters map back
-# as θ = A θs + b, and the log-likelihood as loglik = loglik_s - n p log(c).
+# on the units of Y or X, or on the size of the fixed effects: X centred and scaled by
+# column, Y replaced by its least-squares residuals on X and divided by one common scale
+# c (σ_eps is shared by all traits). The packed parameters map back as θ = A θs + b, and
+# the log-likelihood as loglik = loglik_s - n p log(c).
 function _ulu_standardise(Y::Matrix{Float64}, X, K::Integer)
     p, n = size(Y)
     q = X === nothing ? 0 : size(X, 2)
     ybar = vec(mean(Y; dims = 2))
-    c = sqrt(sum(abs2, Y .- ybar) / (n * p))
+    R = Y .- ybar
+    if q > 0
+        xbar = vec(mean(X; dims = 1))
+        xsd = vec(std(X; dims = 1))
+        Xs = (X .- xbar') ./ xsd'
+        B = permutedims(Xs \ permutedims(R))  # least-squares slopes on Xs, p × q
+        R .-= B * Xs'
+    end
+    c = sqrt(sum(abs2, R) / (n * p))
     c > 0 || (c = 1.0)
     npar = _ulu_npar(p, K, q)
     # Location parameters and loadings scale by c; log(d_B) and log(σ_eps) shift by log(c).
     A = Matrix{Float64}(Diagonal([fill(c, npar - p - 1); ones(p + 1)]))
     b = [ybar; zeros(npar - 2p - 1); fill(log(c), p + 1)]
-    Ys = (Y .- ybar) ./ c
-    q == 0 && return Ys, nothing, A, b, c
-    xbar = vec(mean(X; dims = 1))
-    xsd = vec(std(X; dims = 1))
+    q == 0 && return R ./ c, nothing, A, b, c
+    b[(p + 1):(p + p * q)] = vec(B ./ xsd')
+    b[1:p] .-= B * (xbar ./ xsd)
     for k in 1:q, t in 1:p
         j = p * k + t                       # position of beta[t, k]
         A[j, j] = c / xsd[k]
         A[t, j] = -c * xbar[k] / xsd[k]     # its share of intercept t
     end
-    return Ys, (X .- xbar') ./ xsd', A, b, c
+    return R ./ c, Xs, A, b, c
 end
 
 # Traits whose unique SD is at zero. log(d_B) has no finite bound, so a variance estimate
@@ -446,13 +454,16 @@ intercepts are always free). The mean of column `i` is
 The marginal log-likelihood is the exact Helmert decomposition implemented by
 [`unit_latent_unique_marginal_loglik`](@ref). Standard errors are the square
 roots of the diagonal of the inverse observed Hessian of the negative
-log-likelihood at the packed MLE. The optimiser works on standardised `Y` and
-`X`, so the fit does not depend on their units; `g_tol` applies on that scale.
+log-likelihood at the packed MLE. The optimiser works on standardised `X` and on
+the least-squares residuals of `Y` on `X`, divided by one common scale, so the fit
+does not depend on the units of `Y` or `X`; `g_tol` applies on that scale.
 
 A unique SD can have its maximum-likelihood estimate at zero, the boundary of
 the parameter space. The fit then warns, names the traits, and returns
 `converged = false`. The standard error of each such `log(d_B)` is `NaN`; the
-other standard errors are computed with those SDs held at zero.
+other standard errors are computed with those SDs held at zero. Such a fit can be
+a local maximum: a different set of unique SDs at zero can have a higher
+log-likelihood, so treat the named traits as provisional.
 
 Throws `ArgumentError` when `K` is outside the range above, `unit` or `X` does
 not match `n_obs`, `Y` or `X` is non-finite or contains `missing`, fewer than
@@ -481,8 +492,11 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
     if q > 0
         q + 1 <= n || throw(ArgumentError(
             "$caller: X has $q columns plus an intercept, which needs at least $(q + 1) observations (got $n)."))
-        A = [ones(n) Xf]
-        rank(A) == q + 1 || throw(ArgumentError(
+        # Centred, unit-scale columns, so that the rank does not depend on the units of X.
+        # The tolerance is the rounding error that centring leaves in them.
+        sd = std(Xf; dims = 1)
+        tol = 8 * eps() * sqrt(n) * maximum(maximum(abs, Xf; dims = 1) ./ sd)
+        all(>(0), sd) && rank((Xf .- mean(Xf; dims = 1)) ./ sd; atol = tol) == q || throw(ArgumentError(
             "$caller: X must have full column rank, and its columns must not repeat the intercept."))
     end
     groups = _ulu_groups(unit)
