@@ -98,6 +98,7 @@ No `src/` change. See after-task `2026-11-26-issue-1430-missing-eltype-docs.md`.
 2026-11-26: #1449 `fit_gllvm_cov` family guard (Ordinal, ZIPoisson, ZINegBin).
 Julia 1.10.14: `julia --project=. test/test_fit_gllvm_cov_family_guard_1449.jl` —
 14 passed, 0 failed. Full `Pkg.test` not run.
+2026-11-25: Coverage lane cursor-cloud-1125y10. Six new `test/test_cov_1125y10_*.jl` files (140 passing cases, ~69s local Julia 1.10.14); `test/runtests.jl` append only; no `src/` edits. After-task `docs/dev-log/after-task/2026-11-25-coverage-1125y10.md`.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
