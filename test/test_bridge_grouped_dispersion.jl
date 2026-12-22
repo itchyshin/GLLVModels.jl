@@ -86,8 +86,14 @@ using GLLVModels
         @test br.dispersion_parameter == "phi"
         @test br.dispersion_group_id == collect(1:p)
         @test !(:ci_method in keys(br))
-        br = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N)
-        @test br.converged
+        # These counts are close to binomial, so both phi run off to the binomial limit (about
+        # 1e10): the fit is correctly not converged, and a Wald request is refused.
+        @test !br.converged
+        @test_throws "did not converge" bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
+                                                   options = Dict("ci_method" => "wald"))
+        # Overdispersed counts: both phi are finite and the Wald table is defined.
+        Y = Float64.([0 6 1 5 3 0 6 2 4 1 6 0
+                      2 6 0 1 5 4 6 0 3 1 0 6])
         br_ci = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
                            options = Dict("ci_method" => "wald"))
         @test br_ci.converged
