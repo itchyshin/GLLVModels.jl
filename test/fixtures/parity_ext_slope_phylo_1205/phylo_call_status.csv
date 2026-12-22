@@ -1,0 +1,3 @@
+"formula","curve","total_variance_phy"
+"wald_indep","Multi-component (3+) phylogenetic signal curve not yet implemented. | ℹ Currently only the simple `phylo_diag + diag_species` 2-component case is |   supported.","Total-variance intervals at tier \"phy\" need the diagonal component | \"log_sd_phy_diag\", which this fit does not carry. | ✖ V_t = (Lambda Lambda^T)_tt + psi_t^2; without \"log_sd_phy_diag\" the psi_t^2 |   term is identically zero, so V_t would silently reduce to Sigma_tt. | ℹ Fit the tier with `unique = TRUE` so psi_t is estimated, or target Sigma_tt |   directly if that is the intended estimand."
+"profile_latent_unique","OK_DATA_FRAME","OK_DATA_FRAME"
