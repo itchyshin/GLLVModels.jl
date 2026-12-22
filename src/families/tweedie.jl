@@ -335,6 +335,7 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_tweedie_gllvm")
     _check_response_support(:nonneg_real, Y, _resolve_obs_mask(mask, Y); caller = "fit_tweedie_gllvm")
     p_sp, n = size(Y)
     rr = rr_theta_len(p_sp, K)

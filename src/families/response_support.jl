@@ -5,6 +5,37 @@
 # an `InexactError` that does not mention the data. Only observed cells are checked, so
 # `missing` entries and `mask = false` cells (the documented NA route) are untouched.
 
+# Big-number responses. Every fit object stores `Float64` (or `Int`), so a `BigFloat` /
+# `BigInt` response matrix (also `Union{Missing, BigFloat}` / `Union{Missing, BigInt}`) is
+# converted once at the top of a public fitter: `BigInt` to `Int`, `BigFloat` (or a mix) to
+# `Float64`, `missing` kept. Any other `Y` comes back as the same object, with no copy, so
+# an ordinary `Float64` / `Int` response takes exactly the path it always took. A `BigInt`
+# beyond `Int` or a `BigFloat` that is not finite as a `Float64` is a named `ArgumentError`.
+function _ordinary_response(Y::AbstractMatrix; caller::AbstractString = "fitter")
+    T = Base.nonmissingtype(eltype(Y))
+    (T !== Union{} && T <: Union{BigFloat, BigInt}) || return Y
+    target = T <: BigInt ? Int : Float64
+    out = similar(Y, Missing <: eltype(Y) ? Union{Missing, target} : target)
+    for I in eachindex(Y)
+        v = Y[I]
+        if ismissing(v)
+            out[I] = missing
+        elseif v isa BigInt
+            typemin(Int) <= v <= typemax(Int) || throw(ArgumentError(
+                "$caller: Y[$(join(Tuple(CartesianIndices(Y)[I]), ", "))] = $v is a BigInt " *
+                "too large for Int; pass an ordinary Int or Float64 response"))
+            out[I] = Int(v)
+        else
+            x = Float64(v)
+            isfinite(x) || throw(ArgumentError(
+                "$caller: Y[$(join(Tuple(CartesianIndices(Y)[I]), ", "))] = $v is not " *
+                "finite as a Float64; pass an ordinary finite response"))
+            out[I] = x
+        end
+    end
+    return out
+end
+
 # Does the response `y` lie in the support named by `kind`?
 # True when every entry of `Y` is a finite integer count (Integral eltype or
 # Float64 0.0 / 1.0 style promotion after fit).

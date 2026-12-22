@@ -154,6 +154,7 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_exponential_gllvm")
     _check_response_support(:positive, Y, _resolve_obs_mask(mask, Y); caller = "fit_exponential_gllvm")
     # Validated up front: the objective below wraps its body in a try/catch that turns
     # any throw into a large penalty, which would launder a typo'd symbol into a
