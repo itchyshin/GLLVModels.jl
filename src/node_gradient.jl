@@ -144,10 +144,12 @@ function node_scalar_grads(st::SparsePhyState, cc::AbstractVector, Ainv_Yc::Abst
     Msad_G = _MsadM(st, st.G)
     tr_Msad_GcapG = tr(st.chol_cap \ (st.G' * Msad_G))
     tr_Msad_H = tr_Msad_DtDinvD - tr_Msad_GcapG
-    trCinvB = st.σ²_phy * tr_Msad_H
-    Bcc = _Bphy_apply(st, cc)
-    ccBcc = dot(cc, Bcc)
-    dσ²_phy = 0.5 * (n * (-trCinvB + n * ccBcc)) / st.σ²_phy
+    # B is linear in σ²_phy, so ⟨P_B, B⟩ / σ²_phy = ⟨P_B, B₁⟩ with B₁ = B at
+    # σ²_phy = 1 (`_Bphy_unit_apply`). Forming B and dividing by σ²_phy
+    # afterwards gave 0/0 = NaN at σ²_phy = 0, where the derivative is finite.
+    B1cc = _Bphy_unit_apply(st, cc)
+    ccB1cc = dot(cc, B1cc)
+    dσ²_phy = 0.5 * (n * (-tr_Msad_H + n * ccB1cc))
 
     # dσ²_eps = ½ tr(P_A). trCinv = trAinv − α⟨LB,Z⟩, Z=D_K'A⁻²D_K. A⁻¹=cI−FFᵀ.
     trAinv = _trAinv(st)

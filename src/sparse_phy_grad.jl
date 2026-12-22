@@ -454,10 +454,12 @@ function _sparse_phy_grad_leafblock(st::SparsePhyState; want_σ²_eps::Bool = tr
     Msad_G = _MsadM(st, st.G)                       # total × K_B
     tr_Msad_GcapG = tr(st.chol_cap \ (st.G' * Msad_G))
     tr_Msad_H = tr_Msad_DtDinvD - tr_Msad_GcapG
-    trCinvB = st.σ²_phy * tr_Msad_H
-    Bcc = _Bphy_apply(st, cc)
-    ccBcc = dot(cc, Bcc)
-    dσ²_phy = 0.5 * (n * (-trCinvB + n * ccBcc)) / st.σ²_phy
+    # B is linear in σ²_phy, so ⟨P_B, B⟩ / σ²_phy = ⟨P_B, B₁⟩ with B₁ = B at
+    # σ²_phy = 1. Forming B and dividing by σ²_phy afterwards gave 0/0 = NaN at
+    # σ²_phy = 0, where the derivative is finite.
+    B1cc = _Bphy_unit_apply(st, cc)
+    ccB1cc = dot(cc, B1cc)
+    dσ²_phy = 0.5 * (n * (-tr_Msad_H + n * ccB1cc))
 
     # ---- ∂ℓ/∂σ²_eps = ½ tr(P_A) ------------------------------------------
     dσ²_eps = 0.0
@@ -503,10 +505,11 @@ function _sparse_phy_grad_leafblock(st::SparsePhyState; want_σ²_eps::Bool = tr
     return (; dΛ_B, dσ²_eps, dσ²_phy, dΛ_phy, dσ_phy)
 end
 
-# B_phy · w  with B = (Λ_aug Λ_aug') ∘ Σ_phy, Σ_phy = σ²_phy S Q_cond⁻¹ S'.
-# (Λ_aug Λ_aug')∘Σ_phy applied to w = Σ_k diag(λ_k) Σ_phy diag(λ_k) w, and
-# Σ_phy z = σ²_phy S Q_cond⁻¹ (S' z)  — an O(p) sparse solve per axis.
-function _Bphy_apply(st::SparsePhyState, w::AbstractVector)
+# B₁ · w  with B₁ = (Λ_aug Λ_aug') ∘ G_phy, G_phy = S Q_cond⁻¹ S' (the phylogenetic
+# block B = σ²_phy · B₁ at σ²_phy = 1). Applied as Σ_k diag(λ_k) G_phy diag(λ_k) w,
+# with G_phy z = S Q_cond⁻¹ (S' z)  — an O(p) sparse solve per axis. Kept free of
+# σ²_phy so that ∂ℓ/∂σ²_phy = ½⟨P_B, B₁⟩ stays finite at σ²_phy = 0.
+function _Bphy_unit_apply(st::SparsePhyState, w::AbstractVector)
     out = zeros(Float64, st.p)
     @inbounds for k in 1:st.K_aug
         wz = st.Λ_aug[:, k] .* w
@@ -517,7 +520,7 @@ function _Bphy_apply(st::SparsePhyState, w::AbstractVector)
         end
         sol = st.chol_Qcond \ rhs
         for t in 1:st.p
-            out[t] += st.Λ_aug[t, k] * st.σ²_phy * sol[st.leaf_pos[t]]
+            out[t] += st.Λ_aug[t, k] * sol[st.leaf_pos[t]]
         end
     end
     out
