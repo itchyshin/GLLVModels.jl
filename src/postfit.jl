@@ -816,6 +816,15 @@ StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * St
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
+# Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
+# `nothing`). Only the size is compared, as for the stored offset in `predict`.
+function _training_gaussian_mask(fit::GllvmFit, Y::AbstractMatrix)
+    _has_gaussian_record(fit) || return nothing
+    d = fit.integration.data
+    size(Y) == size(d.responses) || return nothing
+    return d.mask
+end
+
 """
     nobs(fit, [Y]; mask = nothing) -> Integer
 
@@ -826,9 +835,11 @@ which counts `is_y_observed == 1` cells rather than the number of sites.
 If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 `count(!ismissing, Y)` when `Y`'s eltype allows `missing`, otherwise
 `length(Y)` (== `p * n`, complete data). `mask` is `p×n` with `true` meaning
-*observed* (the same convention as `fit_*_gllvm(...; mask)`); a fit struct
-does not retain the mask it was fitted with, so pass it explicitly here for a
-masked fit.
+*observed* (the same convention as `fit_*_gllvm(...; mask)`). Most fit structs
+do not retain the mask they were fitted with, so pass it explicitly here for a
+masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
+the training size whose eltype does not allow `missing` (for example with imputed
+values in the unobserved cells), its training mask is counted.
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -842,6 +853,10 @@ without requiring `Y`.
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return count(mask)
     Missing <: eltype(Y) && return count(!ismissing, Y)
+    fit isa GllvmFit && begin
+        m = _training_gaussian_mask(fit, Y)
+        m !== nothing && return count(m)
+    end
     return length(Y)
 end
 # Fits made from a response VECTOR (`fit_phylo_gaussian`, `fit_branch_re`, `fit_branch_re_dense`,
