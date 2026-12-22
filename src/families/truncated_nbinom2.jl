@@ -615,12 +615,19 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
     # silently return a garbage fit instead of failing loudly.
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_truncated_nbinom2_gllvm_pertrait: hessian must be :observed or :fisher; got :$hessian"))
+    # As in `fit_truncated_nbinom2_gllvm`: y = 0 is rejected by the dedicated zero check below;
+    # this one catches negative, non-integer and non-finite observed cells before the Integer
+    # conversion, which otherwise threw a bare InexactError.
+    _check_response_support(:count, Y, _resolve_obs_mask(mask, Y);
+                            caller = "fit_truncated_nbinom2_gllvm_pertrait")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_truncated_nbinom2_gllvm_pertrait")
     rr = rr_theta_len(p, K)
     msk = _resolve_obs_mask(mask, Y)
-    Yc = Integer.(_sanitize_missing(Y, 1))
+    # Masked cells take the placeholder too (not only `missing` ones): a NaN or any other
+    # out-of-support value under `mask = false` must not reach the Integer conversion.
+    Yc = Integer.(_sanitize_unobserved(Y, msk, 1))   # placeholder 1 for masked (never enters ℓ)
     @inbounds for t in 1:p, s in 1:n
         (msk !== nothing && !msk[t, s]) && continue
         Yc[t, s] < 1 && throw(ArgumentError(
