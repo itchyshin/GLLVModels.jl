@@ -461,6 +461,14 @@ function _delta_gamma_restart_cell(candidate)
            !isone(kernel.covariance) && isone(ordinary.covariance)
 end
 
+# A failed lower-rank or retry fit is recorded as skipped and the native fit stays,
+# as in the R selector. Programming errors and interrupts are never recorded as
+# fit failures: they propagate.
+const _DELTA_RESTART_FAULT = Ref{Any}(nothing)  # test hook: called as hook(sources, initial_override)
+_delta_restart_programming_error(err) =
+    err isa Union{InterruptException,OutOfMemoryError,StackOverflowError,MethodError,UndefVarError,
+                  TypeError,BoundsError,AssertionError,DimensionMismatch,KeyError}
+
 _delta_fit_iterations(fit) = sum(d -> ismissing(d.iterations) ? 0 : d.iterations,
                                  fit.optimizer_diagnostics; init=0)
 
@@ -479,20 +487,23 @@ function _delta_gamma_restart_fit(native, family, log_training, candidate, geome
         NamedTuple{(phy.name, tip.name)}((first, second)))
     function fit_trial(sources; initial_override=nothing)
         try
+            hook = _DELTA_RESTART_FAULT[]
+            hook === nothing || hook(sources, initial_override)
             fit = _fit_delta_rank_sources(family, log_training, sources, geometry;
                 g_tol, iterations, optimizer=nothing, observed, initial_override)
-            return check(fit, sources) === nothing ? fit : nothing
+            return check(fit, sources) === nothing ? fit : nothing, nothing
         catch err
-            err isa ArgumentError || rethrow()
-            return nothing
+            _delta_restart_programming_error(err) && rethrow()
+            return nothing, sprint(showerror, err)
         end
     end
     labels = (Symbol("transferred_0.7"), :transferred_1)
-    diagonal = fit_trial(low_rank(0, 0))
-    alternate = fit_trial(low_rank(0, 1))
+    diagonal, diagonal_error = fit_trial(low_rank(0, 0))
+    alternate, alternate_error = fit_trial(low_rank(0, 1))
     if diagonal === nothing || alternate === nothing
+        reason = something(diagonal_error, alternate_error, "did not converge")
         for label in labels
-            record(label, nothing, "a lower-rank training fit did not converge")
+            record(label, nothing, "a lower-rank training fit failed or did not converge: $reason")
         end
         return native
     end
@@ -508,9 +519,11 @@ function _delta_gamma_restart_fit(native, family, log_training, candidate, geome
                        log.(sqrt.(max.(diag(diagonal.trait_covariances[1]), 1e-4))),
                        log.(sqrt.(max.(diag(tip_cov) .- kernel_diagonal .* loading .^ 2, 1e-4))),
                        log.(alternate.dispersion))
-        retry = fit_trial(candidate; initial_override=initial)
+        retry, retry_error = fit_trial(candidate; initial_override=initial)
         if retry === nothing
-            record(label, nothing, "the restart did not return an eligible training fit")
+            record(label, nothing, retry_error === nothing ?
+                "the restart did not return an eligible training fit" :
+                "the restart failed: $retry_error")
             continue
         end
         record(label, retry, nothing)

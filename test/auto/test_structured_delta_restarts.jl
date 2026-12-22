@@ -61,6 +61,17 @@ end
     @test !hasproperty(default, :restart_attempts) && !hasproperty(off, :restart_attempts)
     @test isequal(off.attempts, default.attempts)
     @test off.best.ranks == default.best.ranks
+    # The comparison above runs one code path twice, so it cannot catch a changed default.
+    # These numbers come from the build before the restart option existed (commit ae7756b0f,
+    # Julia 1.10.14, default optimizer), run on this fixture and first omission pattern with
+    # the selector script in the P6 evidence folder (out/baseline/jl-base110-original-r0-*.csv).
+    stored = Dict((0, 0) => 551.5364976437615, (0, 1) => 555.5607191031761,
+                  (1, 0) => 552.0563598929186, (1, 1) => 551.8003914558989)
+    for a in default.attempts
+        @test abs(a.blocked_cv - stored[(a.ranks.phy, a.ranks.tip)]) < 1e-6
+    end
+    decisive = only(filter(a -> a.ranks == (phy=1, tip=0), default.attempts))
+    @test abs(only(filter(f -> f.fold == 4, decisive.folds)).log_score - (-136.1427381098248)) < 1e-6
 
     on = select_lv(c.Y, c.sources; c.options..., family=DeltaGamma(), delta_restarts=true)
     @test on.complete
@@ -117,4 +128,52 @@ end
     native = only(filter(r -> r.start === :native, fold4))
     best = maximum(r.loglik for r in fold4 if r.status === :eligible)
     @test best - native.loglik > 1
+end
+
+# Run the one rank (1, 0) candidate with a fault injected into the lower-rank fits (no
+# starting values) or the retry fits (with starting values), through the internal test hook.
+function _delta_restart_with_fault(fault; ranks=(phy=1:1, tip=0:0))
+    c = _delta_restart_case(:original)
+    GLLVModels._DELTA_RESTART_FAULT[] = fault
+    try
+        return select_lv(c.Y, c.sources; c.options..., ranks, family=DeltaGamma(), delta_restarts=true)
+    finally
+        GLLVModels._DELTA_RESTART_FAULT[] = nothing
+    end
+end
+
+@testset "A failed lower-rank or retry fit is recorded as skipped, not fatal" begin
+    c = _delta_restart_case(:original)
+    default = select_lv(c.Y, c.sources; c.options..., ranks=(phy=1:1, tip=0:0), family=DeltaGamma())
+    default_score = only(default.attempts).blocked_cv
+
+    # Lower-rank fits fail with a numerical error that is not an ArgumentError. Before this
+    # change that error ended the fold's score, leaving the candidate incomplete.
+    lower = _delta_restart_with_fault((sources, start) -> start === nothing && throw(PosDefException(2)))
+    @test lower.complete
+    rows = lower.restart_attempts
+    @test length(rows) == 12
+    @test all(r -> r.status === :eligible, filter(r -> r.start === :native, rows))
+    skipped = filter(r -> r.start !== :native, rows)
+    @test length(skipped) == 8 && all(r -> r.status === :skipped && ismissing(r.loglik), skipped)
+    @test all(r -> occursin("PosDefException", r.message), skipped)
+    @test abs(only(lower.attempts).blocked_cv - default_score) < 1e-9
+
+    # Retry fits fail; the lower-rank fits succeed.
+    retry = _delta_restart_with_fault((sources, start) -> start !== nothing && throw(DomainError(-1.0, "log")))
+    @test retry.complete
+    @test all(r -> r.status === :skipped && occursin("DomainError", r.message),
+              filter(r -> r.start !== :native, retry.restart_attempts))
+    @test abs(only(retry.attempts).blocked_cv - default_score) < 1e-9
+
+    # Programming errors are not recorded as skipped restarts: the fold fails with the error.
+    bug = _delta_restart_with_fault((sources, start) -> start === nothing && throw(MethodError(sin, ("a",))))
+    @test !bug.complete
+    @test all(f -> !ismissing(f.message) && occursin("MethodError", f.message),
+              filter(f -> f.fold in 1:4, only(bug.attempts).folds))
+    @test !any(r -> r.status === :skipped, bug.restart_attempts)
+
+    # An interrupt always propagates.
+    @test_throws InterruptException _delta_restart_with_fault((sources, start) -> throw(InterruptException()))
+    @test GLLVModels._DELTA_RESTART_FAULT[] === nothing
 end

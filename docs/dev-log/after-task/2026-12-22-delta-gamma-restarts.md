@@ -50,13 +50,16 @@ only needed if the source-order commit is adopted.
 
 Totoro, one fixed thread setting `JULIA_NUM_THREADS=4`.
 
-- New file: 43 pass on Julia 1.10.14 and on 1.13.5. On the base build, 13
+- New file: 62 pass on Julia 1.10.14 and on 1.13.5 (43 before the review fixes). On the base build, 13
   failures and 2 errors (unknown keyword).
 - `test_structured_delta_rank.jl` 210 and `test_structured_count_restarts.jl`
   20 pass on both versions, on the new and the base build.
 - Paired run with R: restart on, both select `(0, 0)` on both patterns; largest
   fold gap 0.0469 and 0.0002 (tolerance 0.1). Restart off: files byte-identical
-  to base on 1.10.14.
+  to base on 1.10.14 and, measured in the review fix run, on 1.13.5 (both masks).
+  The off test also pins the base-build default scores (commit ae7756b0f, Julia
+  1.10.14 selector run: candidates 551.5364976437615, 555.5607191031761,
+  552.0563598929186, 551.8003914558989; fold 4 of (1,0) -136.1427381098248).
 - Controls (known default disagreement, shifted fold score, swapped
   candidates) are caught. Verdict PASS.
 - Evidence: `docs/dev-log/rank-selection/receipts/parity-finish/P6/`.
@@ -66,6 +69,18 @@ Totoro, one fixed thread setting `JULIA_NUM_THREADS=4`.
 The tests were written after a first draft of the code and then run against the
 base build, where they fail. The decisive-fold test fails if the retry does not
 improve fold 4 of the second pattern by more than 1 log likelihood unit.
+
+Review fix run: a broken copy that again catches only `ArgumentError` fails the
+new failure test (56 pass, 4 fail, 2 error); a broken copy whose default fit
+stops at a looser tolerance fails the pinned scores (57 pass, 5 fail).
+
+Fit failures: a lower-rank or retry fit that throws anything except a
+programming error (`MethodError`, `UndefVarError`, `TypeError`, `BoundsError`,
+`AssertionError`, `DimensionMismatch`, `KeyError`) or an interrupt is recorded
+as a skipped attempt with its message and the native fit stays, as in R. The
+test uses an internal hook, `GLLVModels._DELTA_RESTART_FAULT`, to inject
+`PosDefException` and `DomainError`; before the fix the first aborted the fold
+score and left the candidate incomplete.
 
 ## 6. Consistency Audit
 
@@ -100,4 +115,6 @@ rank.
 
 Delta Gamma only, candidate (1,0) only. Fold 3 of the first pattern differs by
 0.047 between languages because the packages keep different starts on a near-flat
-fit. The argument name awaits the maintainer.
+fit (training log likelihood -405.61402 for R, -405.61384 for Julia). On the second
+pattern the default agreement on (1,0) came from fits that both stopped early in
+fold 4, and only the (1,0) candidate is restarted. The argument name awaits the maintainer.
