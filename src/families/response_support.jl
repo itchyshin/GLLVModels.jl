@@ -213,7 +213,8 @@ _all_species_all_zero_counts(Y::AbstractMatrix, mask) =
 
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
-# large negative value and still reports `converged = true`. The Poisson and ZIP fitters call
+# large negative value and still reports `converged = true` (except a Poisson fit in which every
+# species is all zero, which reports `false`: `_poisson_degenerate_converged`). The Poisson and ZIP fitters call
 # this once per public call; it only warns (no number changes). A column with even one non-zero
 # observed cell, a column with no observed cell at all, and sparse inputs are left alone.
 # `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by

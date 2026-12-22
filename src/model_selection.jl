@@ -251,7 +251,8 @@ accepted solution padded with small lower-triangular loading columns, for
 families whose fitter accepts
 `β_init`/`Λ_init`; the refit is kept only if it passes every check. Rejected fits stay in
 `attempts` with their reason and are never chosen. At least one `K` must be
-accepted or an error is thrown. Healthy sweeps never trigger a refit, so their
+accepted or an error is thrown. A Poisson response whose observed counts are all zero is
+refused with an error that says so, because no fit to it converges. Healthy sweeps never trigger a refit, so their
 results are unchanged. An interrupt is never swallowed.
 
 The information criteria are read straight off the fits via [`aic`](@ref) and
@@ -416,6 +417,10 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         push!(fits, fit)
     end
 
+    family isa Poisson && !any(convs) && _all_species_all_zero_counts(Y, mask) && error(
+        "select_lv: every observed count in Y is zero, so no latent dimension K can be chosen. " *
+        "A Poisson intercept has no finite estimate for a species with only zeros, and no fit " *
+        "in K = 1:$Kmax converged. Check that Y holds the counts you meant to fit.")
     isempty(Ks) && error("select_lv: no K in 1:$Kmax was accepted; attempts: " *
                          join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
 

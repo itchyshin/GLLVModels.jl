@@ -200,6 +200,9 @@ vector (one weight per unit), or a `p×n` matrix (`1×n` / `p×1` stretch). Valu
 finite and non-negative at observed cells; unobserved cells are ignored. Weighted fits
 use the finite-difference gradient and are refused together with `X_lv` or AGHQ.
 
+All-zero data: when every observed count of every species is zero, no intercept has a finite
+maximum-likelihood value. The fit still returns, with a warning and `converged = false`.
+
 `hessian` selects the Laplace log-det curvature only (`:fisher` expected /
 `:observed` joint — TMB's choice); the inner mode search is always
 Fisher-scored. Default: canonical log link — the two coincide. Omitting it is exactly the pre-kwarg

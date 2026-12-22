@@ -28,3 +28,31 @@ end
     Y[2, :] .= 0
     @test fit_poisson_gllvm(Y; K = 1).converged
 end
+
+@testset "select_lv refuses an all-zero Poisson response with a clear message (#1422)" begin
+    Y = zeros(Int, 5, 30)
+    message(f) = try f(); "" catch e; sprint(showerror, e) end
+    clear(msg) = occursin("select_lv", msg) && occursin("every observed count in Y is zero", msg)
+    @test clear(message(() -> select_lv(Y; family = Poisson(), Kmax = 2)))
+    @test clear(message(() -> select_lv(Y; family = Poisson(), Kmax = 2, require_converged = true)))
+    @test clear(message(() -> fit_gllvm(Y; family = Poisson())))      # K omitted: the same sweep
+
+    # Only observed cells count.
+    Ym = copy(Y); Ym[2, 7] = 3
+    M = trues(size(Y)); M[2, 7] = false
+    @test clear(message(() -> select_lv(Ym; family = Poisson(), Kmax = 1, mask = M)))
+
+    # Another failure keeps its own message.
+    stub(Y; kwargs...) = error("stand-in failure")
+    @test occursin("stand-in failure",
+                   message(() -> select_lv(Ym; family = Poisson(), Kmax = 1, _fitter = stub)))
+end
+
+@testset "Bootstrap leaves out all-zero replicates (#1422)" begin
+    Y = zeros(Int, 1, 20); Y[1, 4] = 1        # one count: about a third of the replicates are all zero
+    fit = fit_poisson_gllvm(Y; K = 1)
+    @test fit.converged
+    ci = confint(fit, Y; method = :bootstrap, n_boot = 40, seed = 5, parm = "beta")
+    @test 0 < ci.n_converged < 40
+    @test all(isfinite, ci.lower) && all(isfinite, ci.upper)
+end
