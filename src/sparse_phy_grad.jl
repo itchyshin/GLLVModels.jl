@@ -285,8 +285,15 @@ function _Cinv(st::SparsePhyState, v::AbstractVector)
     Mw = st.α .* _Msad(st, w)
     Av .- _Ainv(st, _DK(st, Mw))
 end
-_CinvM(st::SparsePhyState, B::AbstractMatrix) =
-    reduce(hcat, (_Cinv(st, @view B[:, j]) for j in 1:size(B, 2)))
+function _CinvM(st::SparsePhyState, B::AbstractMatrix)
+    # Filled column by column: `reduce(hcat, …)` over zero columns throws, which
+    # made the gradient fail for a model with no unit-tier loadings (K_B = 0).
+    out = Matrix{Float64}(undef, st.p, size(B, 2))
+    for j in 1:size(B, 2)
+        out[:, j] = _Cinv(st, @view B[:, j])
+    end
+    return out
+end
 
 # tr(A⁻¹) closed form (Woodbury): tr(D⁻¹) − tr(cap⁻¹ DinvΛB' DinvΛB).
 _trAinv(st::SparsePhyState) = sum(st.d_inv) - tr(st.chol_cap \ (st.DinvΛB' * st.DinvΛB))
