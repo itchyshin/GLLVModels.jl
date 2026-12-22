@@ -280,23 +280,27 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
 end
 
 # Scale of one phylogenetic draw, for the restart start of a `has_phy_unique`
-# fit. With u = σ_phy .* φ and φ ~ N(0, Σ_phy) observed once, the likelihood of
-# u is maximised at σ_phy = u ./ v, where v > 0 solves v .* (Σ_phy \ v) = 1
-# (v = sqrt.(diag(Σ_phy)) when Σ_phy is diagonal, larger when the rows are
-# positively correlated). v maximises the concave sum(log, v) - v'Σ_phy⁻¹v / 2,
-# and coordinate ascent has a closed-form positive root in each coordinate.
-# Returns sqrt.(diag(Σ_phy)) when Σ_phy is not positive definite.
+# fit. With u = σ_phy .* φ and φ ~ N(0, Σ_phy) observed once, and no negative
+# entry in Σ_phy, the likelihood of u is maximised at σ_phy = u ./ v, where v > 0
+# solves v .* (Σ_phy \ v) = 1 (v = sqrt.(diag(Σ_phy)) when Σ_phy is diagonal,
+# larger when the rows are positively correlated). With negative entries v still
+# gives the best σ_phy among those with the signs of u. Written for w = 1 ./ v the
+# equation is w .* (Σ_phy * w) = 1, the minimum of the convex
+# w'Σ_phy w / 2 - sum(log, w). Coordinate descent has a closed-form positive root
+# in each coordinate, needs no inverse, and converges fast at high positive
+# correlation. It is slow when Σ_phy is nearly singular with negative entries; v
+# is then approximate, which is enough for a start that is tested before use.
+# A row with zero variance gets v = 0.
 function _phy_unique_mean_scale(Σ_phy::AbstractMatrix)
     p = size(Σ_phy, 1)
-    v = [sqrt(max(Float64(Σ_phy[t, t]), 0.0)) for t in 1:p]
-    ch = cholesky(Symmetric(Matrix{Float64}(Σ_phy)); check = false)
-    issuccess(ch) || return v
-    Q = inv(ch)
+    S = Matrix{Float64}(Σ_phy)
+    w = [S[t, t] > 0 ? 1 / sqrt(S[t, t]) : 0.0 for t in 1:p]
     for _ in 1:100, t in 1:p
-        c = dot(view(Q, :, t), v) - Q[t, t] * v[t]
-        v[t] = (sqrt(c^2 + 4 * Q[t, t]) - c) / (2 * Q[t, t])
+        S[t, t] > 0 || continue
+        c = dot(view(S, :, t), w) - S[t, t] * w[t]
+        w[t] = (sqrt(c^2 + 4 * S[t, t]) - c) / (2 * S[t, t])
     end
-    return v
+    return [w[t] > 0 ? 1 / w[t] : 0.0 for t in 1:p]
 end
 
 """
