@@ -1311,6 +1311,7 @@ println(_SHARD === nothing ?
     _shard_include("test_link_residual_undefined_link.jl")
     _shard_include("test_issue_1161_link_check.jl")
     _shard_include("test_poisson_weights_latent_1181.jl")   # #1181 Poisson weights not frequency weights at K>=1
+    _shard_include("test_capability_kernel_twin_1180.jl")   # #1180 capability matrix Kronecker twin
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
