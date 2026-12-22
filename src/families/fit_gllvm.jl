@@ -242,6 +242,12 @@ end
 function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothing,
                             caller::AbstractString = "fit_gllvm")
     w === nothing && return nothing
+    # The loop below indexes `mask[t, s]` under `@inbounds`, and it runs before the
+    # fitter's own mask-shape check. A mask of another shape was read out of bounds
+    # (a raw BoundsError with bounds checking on, an unchecked read without it).
+    mask === nothing || size(mask) == (p, n) || throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $((Int(p), Int(n))). `mask` must have the " *
+        "shape of Y (traits × units, true = observed)."))
     shape = if w isa Real
         :scalar
     elseif w isa AbstractVector
