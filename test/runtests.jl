@@ -211,7 +211,6 @@ _register_shard_table!(4, (
         "test_tweedie_speed.jl", "test_clamp_and_replicate_retention_docs.jl", "test_lambda_constraint_wald_794.jl",
         "test_comparator_targets.jl", "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl",
         "test_confint_na_y.jl", "test_confint_y_keyword_1524.jl",
-        "test_confint_na_y.jl",
         "test_cov_1125x_confint_select.jl", "test_cov_1125x_formula_internal.jl",
         "test_cov_1125x_links.jl", "test_cov_1125x_cv_show.jl",
         "test_cov_1125x_mi_lowrank.jl", "test_cov_1125x_postfit_loadings.jl",
