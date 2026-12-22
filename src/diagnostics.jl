@@ -1141,11 +1141,16 @@ function _predictive_simulate(fit, n; rng, N = nothing, X_lv = nothing, offset =
     return simulate(fit, n; rng = rng, extras...)
 end
 
+# The statistic is taken on Float64 values. Simulated draws are Float64, so a statistic of a
+# Float32 (or other non-Float64, non-integer) observed row computed in its own type differed
+# from the simulated one in the last digits (mean 79.42 against 79.41999816894531): exact ties
+# with the simulations broke and the p-value moved.
+_predictive_f64(x) = x isa Union{Float64, Integer, Missing} ? x : Float64(x)
 function _predictive_row_stat(f, row, maskrow)
     if maskrow === nothing
-        return float(f(row))
+        return float(f(eltype(row) <: Union{Float64, Integer, Missing} ? row : map(_predictive_f64, row)))
     end
-    kept = [row[j] for j in eachindex(row) if maskrow[j]]
+    kept = [_predictive_f64(row[j]) for j in eachindex(row) if maskrow[j]]
     isempty(kept) && return NaN
     return float(f(kept))
 end
