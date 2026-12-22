@@ -185,7 +185,7 @@ end
     fit_censored_poisson_gllvm(Y; K, censored=nothing, lower=nothing, upper=nothing, …)
 
 Fit a right-censored Poisson GLLVM by Laplace + LBFGS (finite-difference outer
-gradient). **Julia-forward** — twin constructor-only; no twin Δ.
+gradient). The twin `gllvmTMB` fits the same model with `censored_poisson()`.
 
 Censor encoding (interval-ready):
 

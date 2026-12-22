@@ -258,11 +258,19 @@ before any fitting (`"fit_censored_poisson_gllvm: only LogLink is supported
 (Identity lock)"`), because the censored η-derivatives are hand-coded
 against `μ = exp(η)`.
 
-`CensoredPoisson` is **Julia-forward**: the twin `gllvmTMB` has shipped
-`censored_poisson()` and Wald SEs via `confint.gllvmTMB_multi`, but this package does not yet run
-paired R↔Julia scorecard receipts on that route. `CensoredPoissonFit` supports
-Wald/profile/bootstrap intervals via [`confint`](@ref) (censor design retained on
-the fit as `Yc`/`Nc`). There is no R-bridge route for it in GLLVModels.jl.
+The twin `gllvmTMB` fits the same model with `censored_poisson()`. The test
+suite compares one simulated data set (5 traits, 200 units, one latent variable,
+counts above 4 recorded as "at least 4") with stored `gllvmTMB` 0.9.0 results:
+the log-likelihood, the intercepts, their Wald standard errors and their 95%
+limits agree to a relative difference of 1e-4. That is agreement on one data
+set, not a study of interval coverage. There is no R-bridge route for this
+family in GLLVModels.jl.
+
+`CensoredPoissonFit` supports Wald and profile intervals through
+[`confint`](@ref). The fit keeps its censoring design (`Yc` / `Nc`), so
+`confint(fit, Y)` needs only the response matrix. `method = :bootstrap` throws an
+`ArgumentError`: the censoring limits of the uncensored cells are not known, so
+censored data cannot be simulated from the fit.
 
 ### Negative Binomial — `NegativeBinomial()`
 

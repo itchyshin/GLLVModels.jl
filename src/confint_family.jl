@@ -782,11 +782,10 @@ function _family_ci(fit::CensoredPoissonFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     fit.link isa LogLink || throw(ArgumentError(
         "confint for CensoredPoissonFit supports LogLink only (Identity lock on censored η-derivatives)"))
-    p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
+    p, K = size(fit.Λ); rr = rr_theta_len(p, K); link = fit.link
     size(Y) == size(fit.Yc) || throw(ArgumentError(
         "confint: Y must have size $(size(fit.Yc)); got $(size(Y))"))
     M = _ci_mask(mask, Y)
-    cens_design = BitMatrix(fit.Nc .!= 0)
     Yc, Nc = fit.Yc, fit.Nc
     θ = vcat(fit.β, pack_lambda(fit.Λ))
     nll = function (θv)
@@ -797,31 +796,14 @@ function _family_ci(fit::CensoredPoissonFit, Y::AbstractMatrix;
         end
         return isfinite(v) ? v : 1e12
     end
-    simulate = function (rng)
-        Yb = Matrix{Int}(undef, p, n)
-        @inbounds for s in 1:n
-            η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
-            for t in 1:p
-                μ = max(exp(_clamp_eta(η[t])), 1e-12)
-                y = rand(Poisson(μ))
-                if Nc[t, s] > 0
-                    C = Nc[t, s]
-                    Yb[t, s] = y >= C ? C : y
-                else
-                    Yb[t, s] = y
-                end
-            end
-        end
-        return Yb
-    end
-    refit = function (Yb)
-        fb = _family_catch_or(nothing) do
-            fit_censored_poisson_gllvm(Yb; K = K, censored = cens_design, mask = M, offset = offset)
-        end
-        fb === nothing && return nothing
-        return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
-    end
-    return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
+    # No bootstrap: only the limits of the censored cells are known, so a simulated data set
+    # cannot be censored the way the observed one was. `_family_bootstrap` turns this
+    # "not supported" error into an ArgumentError before the replicate loop.
+    simulate = _ -> error(
+        "confint: method = :bootstrap is not supported for CensoredPoissonFit: the censoring " *
+        "limits of the uncensored cells are not known, so censored data cannot be simulated " *
+        "from the fit. Use method = :wald or method = :profile.")
+    return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, _ -> nothing)
 end
 
 # Zero-truncated NB2 (shared r): packing [β; pack(Λ); log r]. The curvature defaults to the
@@ -3758,7 +3740,8 @@ power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled
                    objective, on adapters that expose that signal, is
                    excluded from the percentile bounds (#504). Returns an
                    extra `n_converged::Int` (`n_boot - n_converged` were
-                   rejected).
+                   rejected). Not available for `CensoredPoissonFit`, which throws an
+                   `ArgumentError`: use `:wald` or `:profile`.
 
 All methods return `term`, `estimate` (dispersion on its natural scale),
 `lower`, `upper`, and `method`. Dispersion parameters (`r`, `phi`, `alpha`) are
