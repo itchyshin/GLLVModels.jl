@@ -65,6 +65,7 @@ end
 # `ArgumentError` naming the first such cell. An integer-valued code outside `1:C` (0.0, -1.0)
 # is left to `_check_ordinal_levels`, which gives its own out-of-range error (#1191).
 function _ordinal_float_to_int(Y::AbstractMatrix{<:AbstractFloat}, mask; caller::AbstractString)
+    mask = _as_obs_mask(mask, caller)
     mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
         "$caller: mask is $(size(mask)); Y is $(size(Y))"))
     bad = 0
@@ -276,6 +277,7 @@ independent cumulative-link log-likelihood `Σ log(F(τ_c) − F(τ_{c−1}))`.
 function ordinal_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
         τ::AbstractVector; link::Link = LogitLink(), mask = nothing,
         offset = nothing, kwargs...)
+    mask = _as_obs_mask(mask, "ordinal_marginal_loglik_laplace")
     _check_ordinal_levels(Y, mask; caller = "ordinal_marginal_loglik_laplace",
                           C = length(τ) + 1)
     acc = 0.0
@@ -386,6 +388,7 @@ function ordinal_marginal_loglik_laplace_pertrait(Y::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, τ::AbstractMatrix,
         C::AbstractVector{<:Integer};
         link::Link = LogitLink(), mask = nothing, offset = nothing, kwargs...)
+    mask = _as_obs_mask(mask, "ordinal_marginal_loglik_laplace_pertrait")
     _check_ordinal_levels(Y, mask; caller = "ordinal_marginal_loglik_laplace_pertrait", C = C)
     acc = 0.0
     @inbounds for s in axes(Y, 2)
@@ -587,6 +590,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_ordinal_link(link)
     p, n = size(Y)
+    mask = _as_obs_mask(mask, "fit_ordinal_gllvm")
     obs = mask === nothing ? trues(p, n) : mask
     _check_ordinal_trait_observed(obs, "fit_ordinal_gllvm")
     _check_ordinal_levels(Y, obs; caller = "fit_ordinal_gllvm")
@@ -732,6 +736,7 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_ordinal_link(link)
     p, n = size(Y)
+    mask = _as_obs_mask(mask, "fit_ordinal_gllvm_pertrait")
     obs = mask === nothing ? trues(p, n) : mask
     _check_ordinal_trait_observed(obs, "fit_ordinal_gllvm_pertrait")
     _check_ordinal_levels(Y, obs; caller = "fit_ordinal_gllvm_pertrait")
@@ -849,6 +854,7 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
+    mask = _as_obs_mask(mask, "fit_ordinal_gllvm_pertrait_cov")
     obs = mask === nothing ? trues(p, n) : mask
     _check_ordinal_trait_observed(obs, "fit_ordinal_gllvm_pertrait_cov")
     _check_ordinal_levels(Y, obs; caller = "fit_ordinal_gllvm_pertrait_cov")
