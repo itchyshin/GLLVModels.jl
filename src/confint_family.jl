@@ -741,7 +741,7 @@ function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = linkinv(link, _clamp_eta(η[t]))
+                μ = linkinv(link, _clamp_eta(link, η[t]))
                 σ_t = shared ? fit.σ : fit.σ[t]
                 ν_t = fit.ν isa Real ? fit.ν : fit.ν[t]
                 Yb[t, s] = μ + σ_t * rand(rng, TDist(ν_t))
