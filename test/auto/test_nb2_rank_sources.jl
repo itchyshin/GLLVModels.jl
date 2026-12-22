@@ -1,3 +1,4 @@
+using DelimitedFiles
 using GLLVModels
 using LinearAlgebra
 using Test
@@ -171,4 +172,52 @@ end
     @test occursin("Poisson-limit", row.message) && occursin("trait rows 2", row.message)
     @test isfinite(row.bic) && row.fit === flagged
     @test result.best === nothing
+end
+
+@testset "NB1 predictive point at a singular crossed covariance" begin
+    G = GLLVModels
+    Y = [1 3 0 2; 4 1 2 5]
+    K = [1.0 0.5; 0.5 1.0]
+    sources = [SourceCovariance(K; groups=[1,1,2,2], name=:left, rank=1),
+               SourceCovariance(K; groups=[1,2,1,2], name=:right, rank=1)]
+    family = G.NB1()
+    design = G._trait_mean_design(size(Y)...)
+    beta = [0.3, 0.1]
+    dispersion = [1.0, 2.0]
+    fit = (; beta, nb1_dispersion=dispersion, trait_covariances=[diagm([0.15, 0.0]), diagm([0.25, 0.0])])
+    joint = G._structured_dispersed_cv_point(Y, design, sources, fit, family)
+    active_fit = (; beta=beta[1:1], nb1_dispersion=dispersion[1:1],
+                  trait_covariances=[fill(0.15, 1, 1), fill(0.25, 1, 1)])
+    active = G._structured_dispersed_cv_point(Y[1:1,:], ones(4, 1), sources, active_fit, family)
+    fixed_ll = sum(G._glm_logpdf(G.NB1(dispersion[2]), exp(beta[2]), 1, y) for y in Y[2,:])
+    @test joint !== nothing
+    @test active !== nothing
+    @test joint.value ≈ active.value + fixed_ll atol=1e-9
+    invalid_fit = merge(fit, (; trait_covariances=[diagm([0.15, -0.02]), diagm([0.25, 0.0])]))
+    @test G._structured_dispersed_cv_point(Y, design, sources, invalid_fit, family) === nothing
+end
+
+@testset "Crossed NB1 training and held scores agree with the rank grid" begin
+    assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+    data, _ = readdlm(joinpath(assets, "rank-crossed-nb1.csv"), ','; header=true)
+    left, right = Int.(data[:, 2]), Int.(data[:, 3])
+    Y = permutedims(Int.(data[:, 4:end]))
+    sources = [SourceCovariance(readdlm(joinpath(assets, "rank-crossed-$name.csv"), ',', Float64);
+                                groups, name, rank=1, unique=true)
+               for (groups, name) in ((left, :left), (right, :right))]
+    family = GLLVModels.NB1()
+    ranks = ([0], 0:1)
+    bic = select_lv(Y, sources; criterion=:bic, ranks, family)
+    cv = select_lv(Y, sources; criterion=:blocked_cv, ranks, family, folds=left, site_groups=left)
+    @test bic.complete && bic.best.ranks == (left=0, right=0)
+    @test [row.npar for row in bic.attempts] == [20, 25]
+    @test all(row -> row.nobs == length(Y), bic.attempts)
+    @test cv.complete && cv.best.ranks == (left=0, right=1)
+    held = [fold for row in cv.attempts for fold in row.folds]
+    @test length(held) == 10
+    @test all(fold -> fold.n_train == 80 && fold.n_held == 20, held)
+    @test all(fold -> isfinite(fold.log_score) && fold.log_score <= 0, held)
+    @test GLLVModels._check_nb1_held_score(-2.0) == -2.0
+    @test_throws r"finite and nonpositive" GLLVModels._check_nb1_held_score(eps())
+    @test_throws r"finite and nonpositive" GLLVModels._check_nb1_held_score(-Inf)
 end
