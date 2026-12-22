@@ -36,7 +36,12 @@ CASES <- list(
   k2 = list(seed = 20261224L, G = 150L, m = 2:5, K = 2L,
             Lambda = cbind(c(0.9, 0.7, 0.5, -0.4, 0.3, 0.6), c(0, 0.6, -0.5, 0.5, 0.7, -0.3)),
             psi_sd = c(0.60, 0.50, 0.65, 0.55, 0.60, 0.50), sigma_eps = 0.5,
-            b = c(0.2, -0.1, 0.4, 0.0, -0.3, 0.1), beta = NULL)
+            b = c(0.2, -0.1, 0.4, 0.0, -0.3, 0.1), beta = NULL),
+  # Unbalanced with single-row units mixed in (m = 1 has no within-unit contrast).
+  k1s = list(seed = 20261225L, G = 110L, m = 1:4, K = 1L,
+             Lambda = matrix(c(0.7, 0.8, -0.6, 0.5), 4, 1),
+             psi_sd = c(0.55, 0.60, 0.50, 0.65), sigma_eps = 0.45,
+             b = c(0.1, 0.3, -0.2, -0.5), beta = NULL)
 )
 
 simulate_case <- function(s) {
@@ -151,6 +156,8 @@ for (id in names(CASES)) {
   writeLines(paste0("[", id, "]"), con)
   emit(con, "seed", s$seed); emit(con, "p", p); emit(con, "K", K)
   emit(con, "n_units", s$G); emit(con, "n_obs", nrow(W))
+  emit(con, "unit_sizes", paste0("[", paste(sort(unique(as.integer(table(W$unit)))), collapse = ", "), "]"))
+  emit(con, "n_single_row_units", sum(table(W$unit) == 1L))
   emit(con, "data", paste0("\"", basename(csv), "\""))
   emit(con, "formula", paste0("\"", paste(deparse(f, width.cutoff = 500L), collapse = ""), "\""))
   emit(con, "has_x1", if (is.null(s$beta)) "false" else "true")

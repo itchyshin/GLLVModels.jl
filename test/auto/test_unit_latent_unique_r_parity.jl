@@ -55,7 +55,10 @@ end
 @testset "unit latent unique Gaussian: R parity (gllvmTMB 0.8.0)" begin
     @test _ULU_RP_REF["gllvmTMB_version"] == "0.8.0"
 
-    for id in ("k1", "k1x", "k2")
+    # k1s mixes single-row units with replicated ones.
+    @test _ULU_RP_REF["k1s"]["n_single_row_units"] > 0
+
+    for id in ("k1", "k1x", "k2", "k1s")
         case = _ULU_RP_REF[id]
         p, K = case["p"], case["K"]
         Y, unit, X = _ulu_rp_data(case)
@@ -110,8 +113,9 @@ end
             @test _ulu_rp_allclose(diag(fit.Psi_B), _ulu_rp_vec(case["psi_B"]))
             @test _ulu_rp_allclose(fit.d_B, _ulu_rp_vec(case["sd_B_report"]))
 
-            # Residual SD.
+            # Residual SD and residual variance.
             @test _ulu_rp_close(fit.sigma_eps, Float64(case["sigma_eps"]))
+            @test _ulu_rp_close(fit.sigma_eps^2, Float64(case["sigma_eps"])^2)
 
             # Standard errors of every packed parameter against TMB::sdreport. Both
             # sides use the same coordinates: raw lower-triangular loadings, log unique
