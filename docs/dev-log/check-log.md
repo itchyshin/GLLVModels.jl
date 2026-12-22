@@ -86,6 +86,7 @@ not run. See after-task `2026-12-06-parity-miss-screen.md`.
 2026-12-13: refs #1649 Documenter `missing_docs` for the pedigree constructors. `pedigree_to_A` and `pedigree_to_Ainv_sparse` are in the `docs/src/api.md` `@docs` block; `_pedigree_column_vectors` is in `docs/src/low-level-reference.md`. `warnonly` stays `false`. `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0. `python3 tools/check_reader_surface.py --landing-contract`: `LANDING_CONTRACT_PASS`, `READER_SURFACE_PASS source_files=23`. `python3 tools/check_reader_surface.py --rendered docs/build/1`: `READER_SURFACE_PASS rendered_pages=37`. No package tests (docs pages only).
 
 2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
+
 2026-12-07: fam_student_est_df Wald SEs when ν is estimated. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`.
 `julia --project=. --startup-file=no -e 'include("test/auto/test_studentt_est_df_wald_se.jl"); include("test/test_second_order_studentt_ci.jl")'`:
 88 passed, 0 failed, 1 skipped (`GLLVM_PARITY_TESTS` live cell), exit 0.
