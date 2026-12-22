@@ -29,11 +29,30 @@
 @inline _tp_observed_Wc_at(family, t, y, ηc, Wc) = _tp_observed_Wc(family, y, ηc, Wc)
 @inline _tp_observed_Wc_at(fams::AbstractVector, t, y, ηc, Wc) = _tp_observed_Wc(fams[t], y, ηc, Wc)
 
+# Clamp on the positive-part predictor η^c. The ±30 cap suits log/logit links; the
+# DeltaLogNormal η^c is an identity-scale meanlog (log y reaches -690 at y = 1e-300), so a
+# cap there makes the clamped score unable to vanish at the exact mode and the search
+# reports failure (#1243). Families other than DeltaLogNormal keep ±30. The family is
+# resolved PER ELEMENT by value (`_tp_fam_at`), never by container type, so a
+# `Vector{Any}` / `Vector{<:Abstract...}` of families gets the same cap as a concrete one.
+# `m = β^c + offset^c` and `Λz` are the site's fixed inputs (see `_tp_etac_cap`).
+_tp_fam_at(fam, t) = fam
+_tp_fam_at(fams::AbstractVector, t) = fams[t]
+_tp_has_deltaln(fam) = fam isa DeltaLogNormal
+_tp_has_deltaln(fams::AbstractVector) = any(f -> f isa DeltaLogNormal, fams)
+
+function _tp_clamp_ηc_vec(family, η, y, m, Λz)
+    _tp_has_deltaln(family) || return _clamp_eta.(η)
+    c = _tp_etac_cap(family, y, m, Λz)
+    return [_tp_fam_at(family, t) isa DeltaLogNormal ? clamp(η[t], -c, c) : _clamp_eta(η[t])
+            for t in eachindex(η)]
+end
+
 # Site log-posterior q(z) = Σ_t logf_t − ½z'z: the objective the mode search climbs.
 function _twopart_logpost(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector, offz, offc, z::AbstractVector)
     ηz = _clamp_eta.(βz .+ offz .+ Λz * z)
-    ηc = _clamp_eta.(βc .+ offc .+ Λc * z)
+    ηc = _tp_clamp_ηc_vec(family, βc .+ offc .+ Λc * z, y, βc .+ offc, Λz)
     ℓ = 0.0
     @inbounds for t in eachindex(y)
         ℓ += _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])[5]
@@ -95,7 +114,7 @@ function _twopart_mode_stage(family, y::AbstractVector,
         mul!(Λzz, Λz, z)
         mul!(Λcz, Λc, z)
         ηz .= _clamp_eta.(βz .+ offz .+ Λzz)
-        ηc .= _clamp_eta.(βc .+ offc .+ Λcz)
+        ηc .= _tp_clamp_ηc_vec(family, βc .+ offc .+ Λcz, y, βc .+ offc, Λz)
         ℓ0 = 0.0
         @inbounds for t in 1:p
             s_z, s_c, W_z, W_c, logf = _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])
@@ -343,7 +362,7 @@ function twopart_loglik_site(family, y::AbstractVector,
     # the fitters' objective return its 1e12 sentinel instead of a garbage surface.
     ok || return -Inf
     ηz = _clamp_eta.(βz .+ offz .+ Λz * ẑ)
-    ηc = _clamp_eta.(βc .+ offc .+ Λc * ẑ)
+    ηc = _tp_clamp_ηc_vec(family, βc .+ offc .+ Λc * ẑ, y, βc .+ offc, Λz)
     Wz = Vector{Float64}(undef, p); Wc = Vector{Float64}(undef, p)
     ℓ = 0.0
     @inbounds for t in 1:p
@@ -431,6 +450,39 @@ struct DeltaLogNormal
 end
 
 DeltaLogNormal() = DeltaLogNormal(1.0)
+
+# Cap on |η^c| for the DeltaLogNormal traits of a site, chosen so that it contains the exact
+# conditional mode. Let P = the DeltaLogNormal traits with y_t > 0 (η^c enters the
+# likelihood only there), D = diag(1/σ_t²) on P, m = β^c + offset^c, u = log y − m on P,
+# Λ = Λc[P, :], and σ* = max_P σ_t. q(z) is concave, so the mode solves the score equation
+#   (I + Λ'DΛ) z = Λ'D u + Λz' s^z,
+# where |s^z_t| ≤ 1 for every trait (s^z = 1 − π or −π). Hence
+#   η_t − m_t = Λ_t (I + Λ'DΛ)^{-1} [Λ'D u + Λz' s^z].
+# (i) D^{1/2}Λ(I + Λ'DΛ)^{-1}Λ'D^{1/2} is symmetric with eigenvalues in [0, 1), so
+#     ‖D^{1/2}(η − m)_P‖₂ ≤ ‖D^{1/2}u‖₂ and |η_t − m_t| ≤ σ* ‖u/σ‖₂ for the first part;
+# (ii) ‖Λ_t (I + Λ'DΛ)^{-1}‖₂ ≤ σ*/2 (singular values s/(1 + s²/σ*²) ≤ σ*/2) and
+#     ‖Λz' s^z‖₂ ≤ Σ_s ‖Λz[s, :]‖₂ bound the occurrence-loading part.
+# So |η_t| ≤ |m_t| + σ*‖u/σ‖₂ + (σ*/2) Σ_s‖Λz[s, :]‖₂ at the mode, for every t in P. The
+# cap adds the usual 30 on top, so the exact mode is strictly inside it and the clamped
+# score equals the exact score there. With no positive cell the cap is just ±30. (The bound
+# is for a site whose non-Delta traits, if any, add no η^c score; mixed vectors keep their
+# other traits at ±30.)
+function _tp_etac_cap(family, y, m, Λz)
+    c0 = float(_ETA_CLAMP)
+    mmax = 0.0; ss = 0.0; σs = 0.0
+    @inbounds for t in eachindex(y)
+        f = _tp_fam_at(family, t)
+        (f isa DeltaLogNormal && y[t] > 0) || continue
+        mmax = max(mmax, abs(m[t])); σs = max(σs, f.σ)
+        ss += ((log(y[t]) - m[t]) / f.σ)^2
+    end
+    σs == 0.0 && return c0
+    Λzn = 0.0
+    @inbounds for s in axes(Λz, 1)
+        Λzn += sqrt(sum(abs2, view(Λz, s, :)))
+    end
+    return c0 + mmax + σs * sqrt(ss) + 0.5 * σs * Λzn
+end
 
 function _tp_pieces(f::DeltaLogNormal, y, ηz, ηc)
     π = inv(one(ηz) + exp(-ηz))                 # occurrence prob = logistic(η^z)
