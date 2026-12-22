@@ -12,7 +12,7 @@ agreement and the outer predictive score separately, limited to its one fixture.
 
 Two test files pin the table. `test/auto/test_rank_selection_boundary_table.jl`
 checks six listed limits. `test/auto/test_rank_selection_boundary_cells.jl` (new)
-re-runs the 47 shared small datasets in `test/fixtures/rank-boundary-table/`: for
+re-runs the 34 shared small datasets in `test/fixtures/rank-boundary-table/`: for
 one representative family of each table row it checks every column and both kinds
 of score (refused with the stated message, or routed), it adds one case for each
 distinct refusal message, and it runs a very small COM-Poisson example. It checks
