@@ -185,17 +185,8 @@ function _check_finite_covariates(X::AbstractArray, caller::AbstractString;
         "Covariates must be finite; NaN, `missing` and Inf are not accepted. " * hint))
 end
 
-# All-zero count columns (ruling on constant columns, second sentence). A species whose
-# observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
-# large negative value and still reports `converged = true`. The Poisson and ZIP fitters call
-# this once per public call; it only warns (no number changes). A column with even one non-zero
-# observed cell, a column with no observed cell at all, and sparse inputs are left alone.
-# `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
-# `_id`, which here is the fitter name and the exact column list written out (a Symbol made
-# from that text: equal only when the text is equal, so two different column sets can never
-# share a counter, and the same text gives the same id in every session and Julia version). A console therefore shows
-# one message per distinct (fitter, columns) per session, not one per session.
-function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractString)
+# Species (row) indices whose observed cells are all zero counts.
+function _all_zero_count_column_indices(Y::AbstractMatrix, mask)
     p, n = size(Y)
     cols = Int[]
     @inbounds for t in 1:p
@@ -213,6 +204,25 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
         end
         (allzero && nobs > 0) && push!(cols, t)
     end
+    return cols
+end
+
+# True when every species row has only zero counts in observed cells (degenerate intercept).
+_all_species_all_zero_counts(Y::AbstractMatrix, mask) =
+    (p = size(Y, 1); p > 0 && length(_all_zero_count_column_indices(Y, mask)) == p)
+
+# All-zero count columns (ruling on constant columns, second sentence). A species whose
+# observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
+# large negative value and still reports `converged = true`. The Poisson and ZIP fitters call
+# this once per public call; it only warns (no number changes). A column with even one non-zero
+# observed cell, a column with no observed cell at all, and sparse inputs are left alone.
+# `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
+# `_id`, which here is the fitter name and the exact column list written out (a Symbol made
+# from that text: equal only when the text is equal, so two different column sets can never
+# share a counter, and the same text gives the same id in every session and Julia version). A console therefore shows
+# one message per distinct (fitter, columns) per session, not one per session.
+function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractString)
+    cols = _all_zero_count_column_indices(Y, mask)
     isempty(cols) && return nothing
     # ZIP only: the zero-inflation logit can also absorb the column, so it runs off too (observed on 24 fits:
     # logit +13 to +1600 and intercept -12 to -1500, with `converged = true`).
