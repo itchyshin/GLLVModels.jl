@@ -11,7 +11,7 @@ using GLLVModels
 # latent(0 + trait | site, d = 1, unique = FALSE)` and nlminb at
 # rel.tol = 1e-14. The data are written out because a seeded draw differs
 # between Julia versions. In the two 40-site blocks (`permutedims`) the rows are
-# the sites and the columns the 3 traits; the two small blocks are traits by
+# the sites and the columns the 3 traits; the small blocks are traits by
 # sites, as the fitter takes them.
 
 # Scorecard tolerance for a log-likelihood: 1e-6 + 1e-6 * max(|R|, |Julia|).
@@ -133,6 +133,24 @@ _restart_cs(r) = [1.0 r r; r 1.0 r; r r 1.0]
         @test abs(fit.logLik - ll_R3) ≤ _restart_ll_tol(fit.logLik, ll_R3)
         accepted = [st.name for st in optimizer_info(fit).stages if st.accepted]
         @test last(accepted, 2) == [:phy_saddle_escape, :sign_flip]
+    end
+
+    @testset "the restart start is laid out correctly with has_diag = true" begin
+        # Three traits, 12 sites, shared intercept. The two diagonal blocks sit
+        # before Λ_B in the parameter vector. Without the restart, or with Λ_B
+        # written to the wrong place, the fit stops at logLik -38.5188.
+        Yd = [
+            0.3 -0.8 1.3 -1.0 -1.0 -0.6 1.1 0.9 0.2 0.2 0.8 -0.5
+            -1.7 -2.6 -1.2 -2.2 -1.8 -2.2 -1.8 -0.6 -1.4 -1.9 -1.6 -1.7
+            1.7 3.6 2.0 3.6 3.8 3.4 2.9 1.2 2.8 3.2 1.6 2.7
+        ]
+        ll_Rd = -33.2781864907   # `value ~ 1 + ...`, `latent(..., unique = TRUE)`
+        fit = fit_gaussian_gllvm(Yd; K = 1, X = ones(3, 12, 1), has_diag = true,
+                                 has_phy_unique = true, Σ_phy = _restart_cs(0.1))
+        @test fit.converged
+        @test abs(fit.logLik - ll_Rd) ≤ _restart_ll_tol(fit.logLik, ll_Rd)
+        @test count(st -> st.name === :phy_saddle_escape && st.accepted,
+                    optimizer_info(fit).stages) == 1
     end
 
     @testset "a fit that needs no restart is left alone" begin
