@@ -111,8 +111,9 @@ end
 # held there (a `NaN`, say) never decides whether `confint` runs (the fitters drop those cells
 # the same way, `_sanitize_unobserved`). `placeholder` must be valid for the family (1 for the
 # zero-truncated counts, 0 for the other counts); the objective skips masked cells and never
-# reads it. A `NaN` or `missing` in an OBSERVED cell is left in place and still fails, as
-# before (#730). With no mask the response is returned unchanged.
+# reads it. A `NaN` in an OBSERVED cell is left in place and still fails, as before (#730);
+# `confint` marks `missing` cells unobserved first (`_ci_missing_as_mask`). With no
+# mask the response is returned unchanged.
 function _ci_fill_masked(Y::AbstractMatrix, M, placeholder::Real)
     M === nothing && return Y
     Yc = copy(Y)
@@ -3674,7 +3675,11 @@ likelihood. For `BinomialFit` / `BetaBinomialFit` (and a `Binomial`-family
 `MultinomialFit` with covariates, `X` is the same n×p matrix passed to the fitter
 (not the 3-array `GllvmCovFit` layout). For
 response-mask fits, pass the same Boolean `mask` matrix used by the fitter;
-masked cells are ignored by the likelihood and by bootstrap refits. A mask is refused
+masked cells are ignored by the likelihood and by bootstrap refits. A fit made from a `Y`
+with `missing` cells takes that same `Y` here, with no `mask`: for the fit types whose
+adapter has a mask route the `missing` cells are unobserved, as in the fitter, and the
+result is that of the call with `mask`. A `mask` given as well is intersected with the
+observed cells, so it cannot bring a `missing` cell back. A mask is refused
 with an `ArgumentError` for the fit types whose adapter has no mask route (`TweedieFit`,
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`, `OrdinalFit`,
 `OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`), rather than ignored; an all-`true` mask
