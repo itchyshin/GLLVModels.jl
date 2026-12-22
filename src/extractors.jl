@@ -698,12 +698,23 @@ Per-trait unit-level intraclass correlation `ICC_t = v_B,t / (v_B,t + v_W,t)`,
 NaN where `v_B,t + v_W,t` is not finite-positive, matching R's
 `.safe_icc_ratio()`.
 
-With `K_W > 0` or `has_diag = true`, a `GllvmFit` does not identify the split
-between the `:unit` and `:unit_obs` tiers (one unit per column of `y`), so
-the tier-scoped value depends on the starting values; see
-[`extract_Sigma(::GllvmFit)`](@ref).
+With `has_diag = true` and `K_W == 0` the fit has no separate within-unit tier:
+the data identify only the sum `σ²_B + σ²_W + σ²_eps` (one unit per column of
+`y`), so the split behind the ratio is not identified and no ICC is reported.
+The result is `NaN` for every trait (`gllvmTMB` returns `NULL` for a fit without
+a within-unit tier). `summary` shows these `NaN`s, and
+`confint(fit, y; parm = "icc[t]")` refuses such a fit with an `ArgumentError`
+(see [`confint`](@ref)). A fit with `K_W == 0` and `has_diag = false` is not
+affected: its ICC, `ΛΛᵀ / (ΛΛᵀ + σ²_eps)`, is identified.
+
+With `K_W > 0`, a `GllvmFit` does not identify the split between the `:unit`
+and `:unit_obs` tiers either, so the tier-scoped value depends on the starting
+values; see [`extract_Sigma(::GllvmFit)`](@ref).
 """
 function extract_ICC_site(fit::GllvmFit)
+    # No separate within-unit tier (has_diag, K_W == 0): the σ²_B / σ²_W split is
+    # not identified, so a ratio built from it would only echo the starting values.
+    _r_unit_folds_diag(fit) && return fill(NaN, fit.model.p)
     vB = diag(extract_Sigma(fit; level = :unit, part = :total).Sigma)
     vW = diag(extract_Sigma(fit; level = :unit_obs, part = :total).Sigma)
     denom = vB .+ vW

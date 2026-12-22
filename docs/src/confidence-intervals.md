@@ -198,6 +198,11 @@ is refused by name. The default is still `method = :wald`.
 | `"phylo_signal[t]"` | `phylo_signal(fit)[t]` | `phylo_signal_wald_ci` (logit) | `profile_ci_phylo_signal` | `bootstrap_ci_derived` |
 | any term name (`"sigma_eps"`, `"Lambda"`, ...) | the packed parameter | observed information | `profile_ci` | `bootstrap_ci` |
 
+`"icc[t]"` and `"repeatability[t]"` are refused with an `ArgumentError` on a fit with
+`has_diag = true` and `K_W = 0`: that fit has no separate within-unit tier, the split of
+the variance between the unit and within-unit tiers is not identified, and
+`extract_ICC_site` returns `NaN`.
+
 The derived intervals are the direct functions' own, value for value. The profile
 route clamps to the quantity's natural range. The component of a `proportion` is
 one of `shared`, `unique_B`, `unique_W`, `unique_Wd`, `residual`. gllvmTMB's tier

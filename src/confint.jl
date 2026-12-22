@@ -433,6 +433,10 @@ bootstrap refits would drop the pins.
 | `"proportion:<component>[t]"` | `proportions(fit; component)[t]`              | [`icc_wald_ci`](@ref) (logit)          | withdrawn (refused)      | same |
 | `"phylo_signal[t]"`           | `phylo_signal(fit)[t]`                        | [`phylo_signal_wald_ci`](@ref) (logit) | `profile_ci_phylo_signal` | same |
 
+`"icc[t]"` is refused with an `ArgumentError` on a fit with `has_diag = true` and
+`K_W = 0` (no separate within-unit tier: the variance split behind the ICC is not
+identified, and [`extract_ICC_site`](@ref) returns `NaN`).
+
 Leave out `[t]` for every trait (`[i,j]` for every pair); separate several traits
 or pairs with `;`, as in `"rho[1,2;1,3]"`; or pass a vector of these names. The
 components are `shared`, `unique_B`, `unique_W`, `unique_Wd` and `residual` (see
@@ -896,6 +900,17 @@ function _confint_derived(fit::GllvmFit, targets::Vector, y, level::Real, X, Σ_
         method === :profile && haskey(_CONFINT_PROFILE_WITHDRAWN, kind) &&
             _confint_profile_withdrawn(kind, parm)
         _confint_check_method(method, label, parm; available = getproperty(_CONFINT_DERIVED_METHODS, kind))
+    end
+    # icc[t] on a fit with no separate within-unit tier: the σ²_B / σ²_W split behind it is not
+    # identified (extract_ICC_site returns NaN), so no interval, Wald or bootstrap, is reported.
+    # After the method checks above, so a withdrawn or unavailable method keeps its own message.
+    if any(tg -> tg.kind === :icc, targets) && _r_unit_folds_diag(fit)
+        throw(ArgumentError(
+            "confint: parm $(_confint_parm_label(parm)) is not available for this fit: it has " *
+            "has_diag = true and K_W = 0, so there is no separate within-unit tier and the split " *
+            "of the variance between the unit and within-unit tiers is not identified " *
+            "(extract_ICC_site returns NaN). Refit with K_W = 0 and has_diag = false, or use " *
+            "fit_twolevel_gaussian on repeated observations per unit."))
     end
     method === :fisher_z && (method = :wald)  # rho only (checked above): the same Fisher-z interval
     _confint_check_kwargs(kw, _CONFINT_DERIVED_KWARGS, _CONFINT_INERT_KWARGS, label, method)
