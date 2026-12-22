@@ -690,6 +690,12 @@ log-likelihood on the same data when `p > 1`).
 gllvm(@formula(y ~ 1 + temp + depth), Y, site_data; family = Poisson(), K = 2)
 ```
 
+On the same `Y` and covariate design, `gllvm(@formula(y ~ 1 + …), …;
+family = NegativeBinomial(), …)` and `fit_nb_gllvm_grouped_cov(Y; X = X, …)` target
+the same model (log-likelihoods agree to numerical tolerance). `fit_gllvm_cov(Y;
+family = NegativeBinomial(), X = X, …)` fits a **different** model (one shared `r`),
+so log-likelihoods need not match even when both runs converge.
+
 For Gaussian trait-specific variances, add `pervar=true`. This route preserves
 trait intercepts in `y ~ 1 + temp`, shared site slopes, and the zero-mean choice
 `y ~ 0`. An explicit `fixed_residual_sd` can separate known residual variation
