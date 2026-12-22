@@ -217,6 +217,7 @@ include("grouped_nongaussian_fit.jl")   # internal five-family joint grouping ex
 include("destination_b_postfit.jl")     # explicit population-only Gaussian postfit routes
 include("phylo_latent_precision.jl")    # observation/tip labels on PrecisionMultivariateFit
 include("phylo_latent.jl")              # fit_phylo_latent_gllvm: twin of R's bare Gaussian phylo_latent()
+include("phylo_latent_poisson.jl")      # fit_phylo_latent_poisson_gllvm: multi-trait Poisson phylo_latent (Laplace)
 include("phylo_latent_postfit.jl")      # extract_phylo_signal for the phylo_latent twin
 include("deprecated_aliases.jl")        # VP, phylo_rr, gr, spde markers (parity; gr/spde/VP unexported)
 include("grouped_nongaussian_postfit.jl") # conditional means at zero random effects
@@ -398,6 +399,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_dep_gllvm,
        fit_phylo_dep_gllvm,
        fit_phylo_latent_gllvm,
+       fit_phylo_latent_poisson_gllvm, PhyloLatentPoissonFit,
        fit_animal_dep_gllvm,
        fit_animal_latent_gllvm,
        fit_spatial_dep_gllvm,

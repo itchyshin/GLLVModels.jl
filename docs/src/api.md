@@ -56,6 +56,13 @@ whole-group blocked CV with repeated measured Gaussian responses and an
 estimated Gaussian observation SD. Use `missing` for unmeasured cells.
 See the [paired R and Julia examples](rank-selection.md).
 
+`fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
+`phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
+a separate function, so the Gaussian signature is unchanged. Log link only, tree source
+only, no covariates, no unique term; the phylogenetic fields are integrated out by a joint
+Laplace approximation over the augmented tree nodes. Compare with R on `loglik`, `beta`
+and the rotation-free `Sigma_phy = Lambda * Lambda'`.
+
 ```@docs
 fit_gllvm
 gllvm
@@ -63,6 +70,8 @@ fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
+fit_phylo_latent_poisson_gllvm
+PhyloLatentPoissonFit
 phylo_rr
 phylo_latent
 PhyloLatentKeyword
