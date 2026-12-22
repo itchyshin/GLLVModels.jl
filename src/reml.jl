@@ -36,7 +36,8 @@ function _gaussian_gls(y::AbstractMatrix, X::AbstractArray{<:Real, 3},
         Λ_B::AbstractMatrix, σ_eps::Real;
         Λ_W = nothing, σ²_B = nothing, σ²_W = nothing)
     p, n = size(y); q = size(X, 3)
-    T = promote_type(eltype(y), eltype(Λ_B), eltype(X), typeof(σ_eps^2))
+    # float(...): all-integer arguments must not make T an Int (InexactError below).
+    T = float(promote_type(eltype(y), eltype(Λ_B), eltype(X), typeof(σ_eps^2)))
     d_total = _gaussian_d_total(p, σ_eps^2, T, σ²_B, σ²_W)
     d_inv = one(T) ./ d_total
     # Λ = hcat(Λ_B, Λ_W): the W tier carries its full cross-trait block (issue #135).
