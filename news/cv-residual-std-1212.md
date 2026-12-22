@@ -1,0 +1,1 @@
+- **`CVResult.residual_std`: site hold-out is documented as not targeting 1 (refs #1212).** `split = :site` scores held-out sites at latent mode 0; the field docstring and `show` say so.

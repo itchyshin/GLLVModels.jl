@@ -34,7 +34,9 @@ Fields:
 - `residual_std::Float64`: sample standard deviation of out-of-sample randomized quantile residuals.
   Under a well-specified random-entry split this is near 1; under `split = :site` (or when a held-out
   site has no training cells) scores are evaluated at latent mode 0, so `residual_std` can exceed 1
-  even when the model is correct (Gaussian: ≈ `sqrt(1 + mean(Λ²)/σ²)` for held-out sites).
+  even when the model is correct (Gaussian, held-out sites, `p` traits observed equally
+  often: ≈ `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is, the squared loadings summed over the `K`
+  latent variables for each trait, then averaged over traits).
 - `fold_logliks::Vector{Float64}`: out-of-sample log-likelihood for each fold
 - `fold_mses::Vector{Float64}`: out-of-sample MSE for each fold
 - `fold_residual_means::Vector{Float64}`: mean of quantile residuals per fold
