@@ -300,5 +300,6 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     # Binomial trial counts are kept so `getLV` / `predict` can default to them.
     Nstore = (N !== nothing && family isa Binomial &&
               all(x -> x isa Real && isfinite(x) && x == round(x), N)) ? Matrix{Int}(N) : nothing
-    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res)..., Nstore)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res, negll)..., Nstore)
 end

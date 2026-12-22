@@ -403,7 +403,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         cursor += rr
         r̂ = exp(θ̂[cursor + 1])
-        ll, conv, iters = _nb_shared_r_verdict(res, r̂)
+        ll, conv, iters = _nb_shared_r_verdict(res, r̂, negll_lv)
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         conv = _eta_cap_verdict(conv, link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                 mask = msk, caller = "fit_nb_gllvm")
@@ -415,7 +415,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         r̂ = exp(θ̂[p + rr + 1])
-        ll, conv, iters = _nb_shared_r_verdict(res, r̂)
+        ll, conv, iters = _nb_shared_r_verdict(res, r̂, negll)
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_nb_gllvm")
         return NBFit(β̂, Λ̂, r̂, link, ll, conv, iters, nothing, Float64[], hessian,
                      _stored_offset(offset),
@@ -433,11 +433,12 @@ end
 # (fixture test/fixtures/nb_shared_r_boundary.toml) with no message at all. A fitted r
 # BELOW 1e-6 (unidentified extreme overdispersion) still forces converged = false. The
 # loglik and iteration count stay as `_fit_verdict` computed them. Returns the triple in
-# `_fit_verdict`'s order, ready for `NBFit`.
+# `_fit_verdict`'s order, ready for `NBFit`. With the fitter's `objective`, a stop on "no
+# change" is also tested for a real optimum (refs #505).
 _nb_shared_r_lower(r::Real) = r < 1e-6
 
-function _nb_shared_r_verdict(res, r::Real)
-    loglik, conv, iters = _fit_verdict(res)
+function _nb_shared_r_verdict(res, r::Real, objective = nothing)
+    loglik, conv, iters = objective === nothing ? _fit_verdict(res) : _fit_verdict(res, objective)
     if r > 1e6
         @warn "NB2 shared-dispersion fit reached the Poisson limit (r = $(round(r; sigdigits = 4)) above 1e6): the data show no overdispersion; the other estimates are those of a Poisson fit and are unaffected." maxlog=1
     end
