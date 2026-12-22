@@ -1459,6 +1459,50 @@ function _prefer_student_rank_retry(retry, best)
     return isfinite(retry.value) && (!isfinite(best.value) || retry.value < best.value)
 end
 
+# Propose one Newton correction when roundoff stalls a small masked mixed fit.
+function _mixed_rank_stationary_start(fg!, theta, value, g_tol)
+    1 <= length(theta) <= 32 || return nothing
+    gradient = similar(theta)
+    current = fg!(true, gradient, theta)
+    magnitude = norm(gradient, Inf)
+    isfinite(current) && g_tol < magnitude <= min(10g_tol, 1e-5) || return nothing
+
+    hessian = Matrix{eltype(theta)}(undef, length(theta), length(theta))
+    plus, minus = similar(theta), similar(theta)
+    trial = copy(theta)
+    step = 1e-5
+    for k in eachindex(theta)
+        trial[k] = theta[k] + step
+        upper = fg!(true, plus, trial)
+        trial[k] = theta[k] - step
+        lower = fg!(true, minus, trial)
+        trial[k] = theta[k]
+        isfinite(upper) && isfinite(lower) || return nothing
+        hessian[:, k] .= (plus .- minus) ./ (2step)
+    end
+    all(isfinite, hessian) || return nothing
+    curvature = eigen(Symmetric((hessian + hessian') / 2))
+    scale = maximum(abs, curvature.values)
+    all(isfinite, curvature.values) && scale > 0 || return nothing
+    precision = eps(eltype(theta))
+    minimum(curvature.values) >= -length(theta) * precision * scale || return nothing
+    # Near-zero variance coordinates can have almost no curvature. Leave
+    # those directions alone and require stationarity in the full space.
+    active = findall(>(sqrt(precision) * scale), curvature.values)
+    isempty(active) && return nothing
+    basis = curvature.vectors[:, active]
+    projected = basis' * gradient
+    norm(gradient - basis * projected, Inf) <= g_tol || return nothing
+    direction = -basis * (projected ./ curvature.values[active])
+    norm(direction, Inf) <= 1e-4 && dot(direction, gradient) < 0 || return nothing
+
+    candidate = theta + direction
+    score = fg!(true, plus, candidate)
+    limit = min(value, current) + 8eps(max(1, abs(current)))
+    isfinite(score) && score <= limit && norm(plus, Inf) <= g_tol || return nothing
+    return (; candidate, limit)
+end
+
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
@@ -1681,6 +1725,22 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         end
         if !best.ok && family isa _MixedRankResponse
             consider_retry(warm, best.theta, :final_warm)
+            stalled = best.diagnostic.termination in ("NoXChange", "NoObjectiveChange")
+            if observed !== nothing && !best.ok && stalled
+                try
+                    proposal = _mixed_rank_stationary_start(fg!, best.theta, best.value, g_tol)
+                    if proposal !== nothing
+                        polished = diagnose(run(warm, proposal.candidate), warm, :stationary_polish)
+                        accepted = polished.ok && polished.value <= proposal.limit &&
+                            norm(polished.theta - best.theta, Inf) <= 1e-4
+                        push!(diagnostics, (; polished.diagnostic..., accepted))
+                        accepted && (best = polished)
+                    end
+                catch err
+                    err isa InterruptException && rethrow()
+                    record_retry_failure(warm, :stationary_polish, "Error", sprint(showerror, err))
+                end
+            end
         end
         if !best.ok && observed !== nothing && family isa CensoredPoisson
             continuation = _masked_censored_stall_options(warm_attempt, g_tol, iterations)

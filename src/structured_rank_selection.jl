@@ -413,7 +413,7 @@ loglikelihood(fit::LognormalSourcesFit) = fit.loglik
 nobs(fit::LognormalSourcesFit) = nobs(fit.gaussian_fit)
 dof(fit::LognormalSourcesFit) = dof(fit.gaussian_fit)
 
-function _lognormal_source_aliases_residual(source, ntraits)
+function _source_aliases_shared_residual(source, ntraits)
     # A free common diagonal in trait covariance times cI in observation
     # space spans the same covariance direction as the common residual.
     diagonal_shift = source.mode in (:indep, :dep) || source.unique || source.rank == ntraits
@@ -422,6 +422,9 @@ function _lognormal_source_aliases_residual(source, ntraits)
     scale = projected[1, 1]
     return isfinite(scale) && scale > 0 && isdiag(projected) && all(==(scale), diag(projected))
 end
+
+_lognormal_source_aliases_residual(source, ntraits) =
+    _source_aliases_shared_residual(source, ntraits)
 
 function _lognormal_rank_diagnostic(fit)
     variance = fit.sigma_eps^2
@@ -1223,7 +1226,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     end
     function fit_candidate(data, candidate, design, method=optimizer)
         if lognormal && sigma_eps_fixed === nothing
-            aliased = findfirst(source -> _lognormal_source_aliases_residual(source, p), candidate)
+            aliased = findfirst(source -> _source_aliases_shared_residual(source, p), candidate)
             aliased === nothing || throw(ArgumentError(
                 "Lognormal residual variance is confounded with source $(candidate[aliased].name); supply sigma_eps_fixed"))
         end
