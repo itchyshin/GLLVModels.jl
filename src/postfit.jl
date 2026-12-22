@@ -1274,8 +1274,13 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (as at fit time: a p×n matrix, a scalar or a length-p vector).
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers gives the
+same scores). A value at an observed cell that is not a finite whole number >= 0 is refused
+with an `ArgumentError` naming the cell. [`predict`](@ref) and [`residuals`](@ref) take the
+same `Y`.
 """
-function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBFit, Y::AbstractMatrix{<:Real};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
@@ -1284,6 +1289,7 @@ function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    _check_response_support(:count, Y, mask; caller = "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
     fam = NegativeBinomial(fit.r, 0.5)
@@ -1317,8 +1323,10 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 (`η = β + O_new + Λ ẑ_train`, gllvmTMB's `predict(newdata)` on the training units); `Y` must
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function predict(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NBFit, Y::AbstractMatrix{<:Real};
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
@@ -1341,8 +1349,10 @@ Conditional residuals for a negative-binomial fit. `:dunnsmyth` returns Dunn–S
 randomized quantile residuals — `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]` under
 `NegativeBinomial(r, r/(r+μ))` — ≈ N(0,1) under a correct model (pass a fixed
 `rng` to reproduce). `:pearson` returns `(Y − μ) / √(μ + μ²/r)`.
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function residuals(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NBFit, Y::AbstractMatrix{<:Real};
                    type::Symbol = :dunnsmyth,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
@@ -1397,12 +1407,18 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (as at fit time: a p×n matrix, a scalar or a length-p vector).
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers gives the
+same scores). A value at an observed cell that is not a finite whole number >= 0 is refused
+with an `ArgumentError` naming the cell. [`predict`](@ref) and [`residuals`](@ref) take the
+same `Y`.
 """
-function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Real};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    _check_response_support(:count, Y, mask; caller = "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
     fam = NB1(fit.φ)
@@ -1430,8 +1446,10 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 (`η = β + O_new + Λ ẑ_train`, gllvmTMB's `predict(newdata)` on the training units); `Y` must
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function predict(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NB1Fit, Y::AbstractMatrix{<:Real};
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing,
                  modes::Symbol = :refit)
@@ -1453,8 +1471,10 @@ Conditional residuals for an NB1 fit. `:dunnsmyth` returns Dunn–Smyth randomiz
 quantile residuals under `NegativeBinomial(μ/φ, 1/(1+φ))`; `:pearson` returns
 `(Y − μ) / √(μ(1+φ))`. On a fit made with an `offset` the fitted mean includes it, by the same rule as
 [`predict`](@ref).
+
+`Y` may be any real matrix of whole numbers, as in [`getLV`](@ref).
 """
-function residuals(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NB1Fit, Y::AbstractMatrix{<:Real};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
     type in (:dunnsmyth, :pearson) ||

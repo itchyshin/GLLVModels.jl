@@ -301,9 +301,29 @@ _grouped_site_mode(fams::AbstractVector{<:Gamma}, a...; kw...)            = _gam
 _grouped_site_mode(fams::AbstractVector{<:Beta}, a...; kw...)             = _beta_grouped_site_mode(fams, a...; kw...)
 _grouped_site_mode(fams::AbstractVector, a...; kw...)                     = (_grouped_laplace_mode(fams, a...; kw...), true)
 function _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = nothing, offset = nothing)
-    size(Λ, 2) == 0 && return zeros(Float64, 0)
+    size(Λ, 2) == 0 && return zeros(Float64, 0), true
     z, ok = _grouped_site_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
-    return ok ? z : _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
+    ok && return z, true
+    z = _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
+    return z, _grouped_getLV_stationary(fams, y, n, Λ, β, link, z; mask = mask, offset = offset)
+end
+
+# The generic mode search returns its last z without a convergence flag. A unit counts as
+# converged when the score is finite and the gradient of the per-site log-posterior at z is
+# small against its own terms (1e-6 relative). A response that is valid but extreme (a Gamma
+# 1e30) leaves the search at its start, where this gradient is huge or not finite.
+function _grouped_getLV_stationary(fams, y, n, Λ, β, link, z; mask = nothing, offset = nothing)
+    all(isfinite, z) || return false
+    off = offset === nothing ? false : offset
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
+    μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
+    me = mu_eta.(Ref(link), η)
+    s  = _glm_score.(fams, μ, n, me, y)
+    mask === nothing || (s = ifelse.(mask, s, 0.0))
+    g = Λ' * s .- z
+    all(isfinite, g) || return false
+    scale = 1 + maximum(abs, z) + maximum(abs, Λ' * abs.(s))
+    return maximum(abs, g) <= 1e-6 * scale
 end
 
 function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
@@ -315,14 +335,44 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     size(Nm) == (p, n) || throw(ArgumentError("N must have size $(p)×$(n); got $(size(Nm))"))
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
+    _check_grouped_getLV_values(fams, Y, mask, offset)
+    unconverged = Int[]
     @inbounds for s in 1:n
         mi = mask === nothing ? nothing : view(mask, :, s)
         oi = offset === nothing ? nothing : view(offset, :, s)
-        Z[:, s] = _grouped_getLV_mode(fams, view(Y, :, s), view(Nm, :, s),
-                                      Λ, β, link; mask = mi, offset = oi)
+        Z[:, s], ok = _grouped_getLV_mode(fams, view(Y, :, s), view(Nm, :, s),
+                                          Λ, β, link; mask = mi, offset = oi)
+        ok || push!(unconverged, s)
     end
+    isempty(unconverged) || @warn string(
+        "getLV: the mode search did not converge for ", length(unconverged), " of ", n,
+        " units (unit ", join(first(unconverged, 10), ", "),
+        length(unconverged) > 10 ? ", ..." : "",
+        "). Their scores are returned as the search left them and may not be the posterior mode.")
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(Λ) : Zt
+end
+
+# A unit is scored from its observed responses, so a response outside the family's support
+# (NaN, a negative count, y <= 0 for Gamma, 0 or 1 for Beta) has no score, and neither has a
+# unit whose linear predictor is not finite (NaN or Inf in the offset, or in X on a covariate
+# fit, where the offset is Xγ). The mode search returned a finite number for these: exactly 0
+# where it stopped at its start (NaN), a shifted score elsewhere. Refused here with the
+# fitters' own message. Cells the mask marks unobserved are not read. Shapes are not checked
+# here: a mask or offset of another shape is left to the caller's shape check.
+function _check_grouped_getLV_values(fams::AbstractVector, Y::AbstractMatrix, mask, offset)
+    (mask === nothing || size(mask) == size(Y)) || return nothing
+    kind = isempty(fams) ? nothing : _family_support_kind(first(fams))
+    kind === nothing || _check_response_support(kind, Y, mask; caller = "getLV")
+    (offset === nothing || size(offset) != size(Y)) && return nothing
+    @inbounds for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        isfinite(offset[t, i]) || throw(ArgumentError(
+            "getLV: the offset term of the linear predictor (the offset, or Xγ on a covariate " *
+            "fit) is $(offset[t, i]) at trait $t, unit $i. It must be finite at every observed " *
+            "cell: fix the offset or X there, or mark the cell unobserved (mask = false)."))
+    end
+    return nothing
 end
 
 # The offset `getLV` / `predict` add for a grouped fit that keeps its training offset in
@@ -627,8 +677,12 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers
+gives the same scores). A value at an observed cell that is not a finite whole number
+>= 0 is refused with an `ArgumentError` naming the cell; mark unobserved cells with `mask`.
 """
-function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Real};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p = size(Y, 1)
@@ -867,8 +921,11 @@ end
     getLV(fit::NBGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion.
+
+`Y` may be any real matrix of whole numbers; a non-integer, negative or non-finite value at
+an observed cell is an `ArgumentError`.
 """
-function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
     p = size(Y, 1)
@@ -2461,8 +2518,12 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may be any real matrix (an `Int`, `Float64` or `Float32` matrix of whole numbers
+gives the same scores). A value at an observed cell that is not a finite whole number
+>= 0 is refused with an `ArgumentError` naming the cell; mark unobserved cells with `mask`.
 """
-function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Real};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p = size(Y, 1)
@@ -2639,8 +2700,11 @@ end
     getLV(fit::NB1GroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
+
+`Y` may be any real matrix of whole numbers; a non-integer, negative or non-finite value at
+an observed cell is an `ArgumentError`.
 """
-function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
     p = size(Y, 1)
