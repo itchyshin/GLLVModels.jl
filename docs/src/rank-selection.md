@@ -229,6 +229,21 @@ and has no shared latent loadings at rank zero.
 
 ## Compare Gaussian ranks for crossed groups
 
+Four terms recur in the crossed examples below.
+
+- *Measured-cell BIC* is BIC in which the sample size is the number of
+  measured response values, one per trait in each column. Missing values
+  are not counted.
+- *Blocked cross-validation (CV)* leaves out whole groups. Each fold refits
+  the model without one group and scores the held-out responses with the
+  refitted estimates. The rank pair with the highest total held score wins.
+- *Singular convergence* is the message that R's default optimizer, `nlminb`,
+  gives when it cannot find a direction that improves the fit. The fit may
+  sit on a flat region or a boundary instead of at the best point.
+- The *Poisson limit* is a fit whose extra spread has shrunk to zero, so the
+  counts vary no more than a Poisson count does. The likelihood then has no
+  finite best dispersion, and the selector marks that candidate ineligible.
+
 Download the [responses](assets/rank-crossed-gaussian.csv), the
 [left kernel](assets/rank-crossed-left.csv) and the
 [right kernel](assets/rank-crossed-right.csv) into your working directory.
@@ -429,8 +444,15 @@ Use blocked CV for this COM-Poisson workflow.
 The five count responses follow a negative binomial model with a
 variance proportional to the mean (NB1). The two kernels describe
 different groupings of the same twenty measurements. Keep the left
-rank at zero and compare zero and one for the right source. Rank zero
-keeps trait-specific variances because both sources include them.
+rank at zero and compare zero and one for the right source. At rank
+zero a source adds no shared trait axis, but it still gives each trait
+its own variance, because both sources are built with `unique = true`.
+
+The crossed NB1 and beta-binomial examples use complete count tables, with
+no missing cells. R stops with an error on an incomplete crossed NB1, NB2
+or beta-binomial response. Julia NB1 with missing cells uses its earlier
+route instead of the crossed route used here, so R and Julia cannot be
+compared on such data.
 
 Download the [counts](assets/rank-crossed-nb1.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
 The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
@@ -469,8 +491,10 @@ candidate_rows(selection) = [
 
 The two candidate grids are complete on this fixture. Measured-cell BIC selects `(0, 0)`, and blocked CV selects `(0, 1)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
-inspect its message. The selector withholds a CV winner when a required
-fold fails. For example, a lower-dispersion fit can reach the Poisson limit.
+read the `message` of each fold in `cv.attempts`. The selector withholds a CV winner while
+any required fold has no score. For example, a fit with lower dispersion
+can reach the Poisson limit. Rerun with a different optimizer or different
+folds, and report which folds failed.
 
 Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
 sources define different groups, so there is no single group count for
@@ -524,8 +548,11 @@ candidate_rows(selection) = [
 The two candidate grids are complete on this fixture. Both measured-cell
 BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
-inspect its message. The selector withholds a CV winner when a required
-fold fails. Different trial counts or data can produce different fit diagnostics.
+read the `message` of each fold in `cv.attempts`. The selector withholds a CV winner while
+any required fold has no score. Rerun with a different optimizer or
+different folds, and report which folds failed. With other trial counts or
+other data, a fit can fail a different check, so read the message instead of
+expecting this fixture's result.
 
 Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
 sources define different groups, so there is no single group count for

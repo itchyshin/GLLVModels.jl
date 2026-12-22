@@ -28,19 +28,64 @@ structure=[:(...)])`. See [Structured dependence](structured-dependence.md)
 for the supported fitting paths and [Temporal covariance](temporal.md) for
 series, occasion and replication requirements.
 
+A fit is on the *no-field plateau* when it behaves as if the model had no
+spatial field, because the range and field scales never moved from their
+starting values.
+
 For a Gaussian mesh model fitted with `spatial_indep`, `spatial_scalar`
-(one shared field variance) or `fit_spde_gaussian`, check
-`fit.converged` before interpreting the range or field scales. If those
-estimates stay at their starting values and the likelihood is nearly
-identical to the fixed-effects-only Gaussian likelihood at the fitted
-residual variance, the fit can be on the no-field plateau. The convergence
-check reports failure in this case.
+(one shared field variance) or `fit_spde_gaussian`, check the `converged`
+field of the fit (`fit.converged`) before interpreting the range or field
+scales. If those estimates stay at their starting values and the likelihood
+is nearly identical to the fixed-effects-only Gaussian likelihood at the
+fitted residual variance, the fit is on the no-field plateau, and
+`fit.converged` is `false` even when the optimizer reported success.
 
 The check has a limit. With a badly scaled response, the spatial scales can
 move and still end at a poor fit that reports convergence. Rescale the
 response to a standard deviation near 1, refit, and compare the
-log-likelihoods after allowing for the change of scale. If a rescaled fit
-still reports no field, the data may contain no detectable spatial field.
+log-likelihoods after allowing for the change of scale. Dividing every
+response by a constant `s` raises a Gaussian log-likelihood by
+`N * log(s)`, where `N` is the number of observed responses. To compare
+with the fit on the original scale, subtract `N * log(s)` from the
+log-likelihood of the rescaled fit. If a rescaled fit still reports no
+field, the data may contain no detectable spatial field.
+
+The example below simulates 60 sites, multiplies the response by 10,000,
+and fits the same model before and after rescaling.
+
+```julia
+using GLLVModels, LinearAlgebra, Random, Statistics
+
+rng = Xoshiro(7)
+M = 60
+locs = rand(rng, M, 2)
+nodes, tris = spde_mesh_grid(locs; nx = 8, ny = 8)
+Cdiag, G = spde_fem(nodes, tris)
+A = spde_projector(nodes, tris, locs)
+Q = spde_precision(Cdiag, G, 3.0, 0.3)
+u = cholesky(Symmetric(Matrix(Q))).U \ randn(rng, size(nodes, 1))
+y = 10_000 .* (1.0 .+ A * u .+ 0.2 .* randn(rng, M))   # a badly scaled response
+
+bad = fit_spde_gaussian(y, nodes, tris, locs)
+bad.converged
+
+s = std(y)
+good = fit_spde_gaussian(y ./ s, nodes, tris, locs)
+good.converged
+
+# Compare on the original scale: subtract N * log(s) from the rescaled fit.
+(original_scale_fit = bad.loglik, rescaled_fit_adjusted = good.loglik - M * log(s))
+
+# The rule itself, checked on the plain Gaussian log-likelihood with no field.
+iid_loglik(v) = -0.5 * (length(v) * log(2pi * var(v; corrected = false)) + length(v))
+(rise_in_loglik = iid_loglik(y ./ s) - iid_loglik(y), n_log_s = M * log(s))
+```
+
+In the run used for this guide, `bad.converged` is `false` and
+`good.converged` is `true`. After the adjustment, the rescaled fit has a
+log-likelihood of about -556.2, against about -583.9 for the original-scale
+fit, so the rescaled fit is the better one. The last two numbers match
+(both about 499.26), which confirms the `N * log(s)` rule.
 
 ## When to choose a rank
 
