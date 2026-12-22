@@ -101,6 +101,14 @@ The pin file alone: 51 passed, 0 failed, 1m14.4s. Max relative SE difference ver
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
+2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia
+1.10.14, `JULIA_NUM_THREADS=1`, `julia --project=. --startup-file=no -e
+'include("test/test_issue_1430_docs.jl")'`: 7 passed, 0 failed, 0 errored, ~25s.
+No `src/` change. See after-task `2026-11-26-issue-1430-missing-eltype-docs.md`.
+2026-11-26: #1449 `fit_gllvm_cov` family guard (Ordinal, ZIPoisson, ZINegBin).
+Julia 1.10.14: `julia --project=. test/test_fit_gllvm_cov_family_guard_1449.jl` —
+14 passed, 0 failed. Full `Pkg.test` not run.
+2026-11-25: Coverage lane cursor-cloud-1125y10. Six new `test/test_cov_1125y10_*.jl` files (140 passing cases, ~69s local Julia 1.10.14); `test/runtests.jl` append only; no `src/` edits. After-task `docs/dev-log/after-task/2026-11-25-coverage-1125y10.md`.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
