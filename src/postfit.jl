@@ -932,8 +932,8 @@ do not retain the mask they were fitted with, so pass it explicitly here for a
 masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
 the training size whose eltype does not allow `missing` (for example with imputed
 values in the unobserved cells), its training mask is counted.
-A `mask` whose size differs from `size(Y)` throws a `DimensionMismatch` (so does
-`bic(fit, Y; mask)`).
+A vector mask with one entry per cell, such as `vec(mask)`, gives the same count. A `mask`
+of any other size throws a `DimensionMismatch` (so does `bic(fit, Y; mask)`).
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -947,17 +947,21 @@ stores the training site count on `pars.n_sites` (masked/offset fits use the
 stored training mask when present).
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
-    if mask !== nothing
-        size(mask) == size(Y) || throw(DimensionMismatch(
-            "mask must have the same size as Y, $(size(Y)); got $(size(mask)) (#1629)"))
-        return count(mask)
-    end
+    mask !== nothing && return _count_mask(mask, Y)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     fit isa GllvmFit && begin
         m = _training_gaussian_mask(fit, Y)
         m !== nothing && return count(m)
     end
     return length(Y)
+end
+# observed cells of a mask for the matrix `Y`: the mask has the size of `Y`, or is a vector with
+# one entry per cell (`vec(mask)`), whose count is the same. Any other shape is refused.
+function _count_mask(mask, Y)
+    size(mask) == size(Y) || (ndims(mask) == 1 && length(mask) == length(Y)) ||
+        throw(DimensionMismatch("mask must have the same size as Y, $(size(Y)), or be a vector " *
+                                "of length $(length(Y)); got size $(size(mask)) (#1629)"))
+    return count(mask)
 end
 
 # Number of traits (rows of the training `Y`) a fit was made with, or `nothing` when the fit does

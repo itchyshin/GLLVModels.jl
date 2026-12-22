@@ -43,7 +43,25 @@ end
     @test_throws DimensionMismatch StatsAPI.nobs(fit, y; mask = trues(1, length(y)))
     @test_throws DimensionMismatch StatsAPI.nobs(fit, y; mask = trues(2, 4))
     @test StatsAPI.nobs(fit, y; mask = trues(length(y), 1)) == length(y)
-    # a vector mask against a matrix response is still refused
-    Y = rand(6, 40); fitp = fit_poisson_gllvm(rand(Poisson(2), 6, 40); K = 1, iterations = 30)
-    @test_throws DimensionMismatch StatsAPI.nobs(fitp, Y; mask = trues(240))
+end
+
+# MixedFamilyFit has its own `nobs` method (src/families/mixed.jl), shared with OrderedBetaFit
+# and QuadraticFit, so both methods are checked.
+@testset "nobs/bic matrix Y: vec(mask) is counted, a wrong number of cells is refused (#1629)" begin
+    Random.seed!(1129)
+    p, n = 6, 40
+    Y = rand(Poisson(2), p, n)
+    good = trues(p, n); good[1, 1] = false; good[4, 7] = false
+    for fit in (fit_poisson_gllvm(Y; K = 1, iterations = 30),
+                fit_mixed_gllvm(Y; families = [Poisson() for _ in 1:p], K = 1))
+        @testset "$(nameof(typeof(fit)))" begin
+            @test StatsAPI.nobs(fit, Y; mask = good) == p * n - 2
+            @test StatsAPI.nobs(fit, Y; mask = vec(good)) == p * n - 2
+            @test StatsAPI.bic(fit, Y; mask = vec(good)) == StatsAPI.bic(fit, Y; mask = good)
+            for bad in (trues(p * n + 1), trues(p * n - 1), trues(p, n + 1), trues(n, p))
+                @test_throws DimensionMismatch StatsAPI.nobs(fit, Y; mask = bad)
+                @test_throws DimensionMismatch StatsAPI.bic(fit, Y; mask = bad)
+            end
+        end
+    end
 end
