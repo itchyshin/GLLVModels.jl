@@ -123,10 +123,12 @@ end
         for Xbad in (fill(0.1, length(x), 1), fill(1.7e9, length(x), 1), [x 2 .* x], [x 5 .+ 1e-9 .* x])
             @test_throws r"full column rank" fit_latent_unique_unit_gaussian(Y, unit; X = Xbad)
         end
-        # One dummy per level repeats the intercept, also in a large sample.
-        D = Float64.(mod1.(1:2000, 4) .== (1:4)')
-        @test_throws r"full column rank" fit_latent_unique_unit_gaussian(
-            randn(rng, 4, 2000), repeat(1:500; inner = 4); X = D)
+        # Larger samples carry more rounding error: one dummy per level, which repeats the
+        # intercept, and a constant (its mean is inexact under --check-bounds=yes).
+        for Xbad in (Float64.(mod1.(1:2000, 4) .== (1:4)'), fill(1234.56, 2000, 1))
+            @test_throws r"full column rank" fit_latent_unique_unit_gaussian(
+                randn(rng, 4, 2000), repeat(1:500; inner = 4); X = Xbad)
+        end
     end
 
     @testset "ranks past the Ledermann bound are refused" begin
