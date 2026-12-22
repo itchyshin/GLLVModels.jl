@@ -174,6 +174,18 @@ safe to report. To separate between-unit from within-unit variation, the
 data need repeated observations of each unit: use `fit_twolevel_gaussian`,
 which takes an `individual` grouping vector.
 
+Repeated observations of the same unit also identify the one-tier Gaussian
+structure `latent(unit, d = K, unique = TRUE)`: unit effects
+`u_g ~ N(0, Σ_B)` with `Σ_B = Λ_B Λ_B' + diag(d_B²)`, plus an isotropic
+observation residual `σ_eps² I`. The marginal likelihood has a closed form (a
+Helmert within–between split). `fit_latent_unique_unit_gaussian` maximises it
+numerically and returns observed-Hessian standard errors. When a unique SD in `d_B` is
+estimated at zero, the fit warns and returns `converged = false`. That SD then
+has no standard error, and the other standard errors hold it at zero. A design
+with one observation per unit leaves only `Σ_B + σ_eps² I` identified, and the
+fitter rejects it. It also rejects a rank with `(p - K)² < p + K`, for which
+`Λ_B` and `d_B` cannot be separated.
+
 Whether the structured variance can be separated from other components
 depends on the design and the covariance patterns they imply. In this
 model, the structured effect is shared across sites while observation
