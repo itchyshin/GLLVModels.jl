@@ -518,6 +518,8 @@ for repeated measurements and assign all columns from a group to one fold.
 The paired crossed NB1 example uses complete log-linked counts, two
 fixed kernels and whole groups of one source for blocked CV. A required
 training fold at the Poisson-limit dispersion boundary prevents CV selection.
+For all complete NB1 fits, a held log score that is positive or not finite
+stops that fold and the fold keeps the error message.
 
 The paired crossed beta-binomial example uses complete responses, two
 fixed named kernels, trait intercepts, and at least two trials per cell.

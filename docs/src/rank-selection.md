@@ -317,15 +317,17 @@ rank at zero and compare zero and one for the right source. Rank zero
 keeps trait-specific variances because both sources include them.
 
 Download the [counts](assets/rank-crossed-nb1.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
 
 ```julia
-using GLLVModels, DelimitedFiles
+using GLLVModels, DelimitedFiles, LinearAlgebra
 
 data, _ = readdlm("rank-crossed-nb1.csv", ','; header = true)
 left, right = Int.(data[:, 2]), Int.(data[:, 3])
 Y = permutedims(Int.(data[:, 4:end]))
-K_left = readdlm("rank-crossed-left.csv", ',', Float64)
-K_right = readdlm("rank-crossed-right.csv", ',', Float64)
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
 sources = [
     SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
     SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
@@ -354,6 +356,10 @@ left group, and there are five folds per candidate. If a fold fails,
 inspect its message. The selector withholds a CV winner when a required
 fold fails. For example, a lower-dispersion fit can reach the Poisson limit.
 
+Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
+sources define different groups, so there is no single group count for
+`:bic_sites`.
+
 ## Compare beta-binomial ranks for two crossed groups
 
 Each of the five traits records successes out of 24 trials at each
@@ -363,15 +369,17 @@ and one for the right source. Rank zero retains the trait-specific
 variances specified by each source.
 
 Download the [counts](assets/rank-crossed-betabinomial.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
 
 ```julia
-using GLLVModels, DelimitedFiles
+using GLLVModels, DelimitedFiles, LinearAlgebra
 
 data, _ = readdlm("rank-crossed-betabinomial.csv", ','; header = true)
 left, right = Int.(data[:, 2]), Int.(data[:, 3])
 Y = permutedims(Int.(data[:, 4:end]))
-K_left = readdlm("rank-crossed-left.csv", ',', Float64)
-K_right = readdlm("rank-crossed-right.csv", ',', Float64)
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
 sources = [
     SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
     SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
@@ -402,6 +410,10 @@ BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
 left group, and there are five folds per candidate. If a fold fails,
 inspect its message. The selector withholds a CV winner when a required
 fold fails. Different trial counts or data can produce different fit diagnostics.
+
+Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
+sources define different groups, so there is no single group count for
+`:bic_sites`.
 
 Holding out right groups tests a different prediction task. Both
 packages score all eight right-group folds on this fixture and select
