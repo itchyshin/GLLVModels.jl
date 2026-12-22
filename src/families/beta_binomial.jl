@@ -355,6 +355,18 @@ function betabinomial_grouped_marginal_loglik_laplace(Y::AbstractMatrix, N::Abst
     return acc
 end
 
+# `β_init` and `Λ_init` are packed into the start vector by position, so a wrong shape
+# shifted every later entry: the cutpoint / log φ slots were read from the loadings and the
+# search started (and could stop, `converged = true`) somewhere the caller never asked for.
+# Shared with `fit_ordered_beta_gllvm`.
+function _bb_check_init_shapes(β_init, Λ_init, p::Integer, K::Integer, caller::AbstractString)
+    β_init === nothing || length(β_init) == p || throw(DimensionMismatch(
+        "$caller: β_init has length $(length(β_init)); Y has $p traits (rows)."))
+    Λ_init === nothing || size(Λ_init) == (p, K) || throw(DimensionMismatch(
+        "$caller: Λ_init is $(size(Λ_init)); expected (traits, K) = ($p, $K)."))
+    return nothing
+end
+
 # ---------------------------------------------------------------------------
 # Fit driver.
 # ---------------------------------------------------------------------------
@@ -539,6 +551,7 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
+    _bb_check_init_shapes(β_init, Λ_init, p, K, "fit_beta_binomial_gllvm")
 
     # NA handling: derive the observation mask (explicit `mask`, else from `missing`)
     # and a sanitized success matrix with a safe placeholder (0) in masked cells.
@@ -562,7 +575,7 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
-    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm")
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)
@@ -733,7 +746,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
-    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped")
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     θ0 = vcat(β0, pack_lambda(Λ0), fill(logφ0, G))
 
@@ -915,7 +928,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
-    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped_cov")
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped_cov"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     θ0 = vcat(β0, zeros(q), pack_lambda(Λ0), fill(logφ0, G))
 
