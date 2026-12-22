@@ -17,6 +17,8 @@ fixed-effect estimates, and covariance summaries.
 Supply the same response matrix `Y` used for fitting. If you fitted covariate
 effects, also supply the original design array as `X = X`; omitting it can
 produce `NaN` standard errors without an error message.
+On a fit that did not converge (`fit.converged` is `false`), both show the
+estimates with `NaN` standard errors.
 
 `deviance(fit)` is `-2 * loglikelihood(fit)`, the standard model-comparison
 statistic, defined across the full family surface.

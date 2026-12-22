@@ -43,3 +43,41 @@ end
         @test all(isfinite, vcov(healthy, Y; X = X))
     end
 end
+
+# `tidy` and `summary` read the Wald table. When it is refused they must keep the estimates:
+# an empty result means that the fit has no coefficients.
+@testset "tidy and summary keep the estimates of a non-converged fit (refs #1608)" begin
+    rng = MersenneTwister(1608)
+    p, n = 4, 60
+    x = randn(rng, n)
+    X = zeros(p, n, p + 1)
+    for t in 1:p, s in 1:n
+        X[t, s, t] = 1.0
+        X[t, s, p + 1] = x[s]
+    end
+    Y = 0.5 .* reshape(x, 1, n) .+ [0.9, -0.6, 0.5, 0.7] * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
+    mask = trues(p, n); mask[2, 5] = false
+    blank(rows) = all(r -> isnan(r.std_error) && isnan(r.conf_low) && isnan(r.conf_high), rows)
+    for kw in ((;), (; mask = mask))
+        stopped = fit_gaussian_gllvm(Y; K = 1, X = X, iterations = 1, kw...)
+        @test !stopped.converged
+        rows = tidy(stopped, Y; X = X, conf_int = true)
+        @test [r.term for r in rows] == ["beta[$j]" for j in 1:(p + 1)]
+        @test [r.estimate for r in rows] == stopped.pars.β
+        @test all(r -> r.effect === :fixed && r.link === :identity, rows)
+        @test blank(rows)
+        s = summary(stopped, Y; X = X)
+        @test isequal(s.fixef, rows)
+        @test !s.converged && s.se_status === :sdreport_error
+    end
+    # Standard deviations are reported on the natural scale, as on a converged fit.
+    stopped = fit_gaussian_gllvm(Y; K = 1, X = X, has_diag = true, K_W = 1, iterations = 1)
+    @test !stopped.converged
+    rows = tidy(stopped, Y; X = X, effects = [:fixed, :ran_pars], conf_int = true)
+    sd(name) = [r.estimate for r in rows if startswith(r.term, name)]
+    @test length(rows) == (p + 1) + 2p && blank(rows)
+    @test sd("sigma_B") ≈ sqrt.(stopped.pars.σ²_B)
+    @test sd("sigma_W") ≈ sqrt.(stopped.pars.σ²_W)
+    # No fixed effects: still no rows.
+    @test isempty(tidy(fit_gaussian_gllvm(Y; K = 1, iterations = 1), Y))
+end
