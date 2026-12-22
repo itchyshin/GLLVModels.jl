@@ -341,8 +341,6 @@ _register_shard_table!(8, (
         "test_shard_selection.jl", "test_kernel_indep.jl", "test_laplace_K_bounds.jl",
         "test_grouped_profile_inversion.jl", "test_lowrank_cholesky.jl", "test_confint_profile.jl",
         "test_confint_derived.jl", "test_profile_better_optimum.jl", "test_takahashi_selinv.jl", "test_fit_phylo.jl",
-        "test_cloglog_likelihood.jl", "test_aghq_binomial.jl", "test_laplace_curvature_contract.jl",
-        "test_confint_derived.jl", "test_takahashi_selinv.jl", "test_fit_phylo.jl",
         "test_cloglog_likelihood.jl", "test_aghq_binomial.jl", "test_aghq_simulate_n_size.jl", "test_laplace_curvature_contract.jl",
         "test_grouped_analytic_grad.jl", "test_destination_b_joint_identification.jl", "test_gp1_verdict.jl",
         "test_studentt_boundary.jl", "test_issue_749_fit_gllvm_doc.jl", "test_issue_1421_binomial_n_scalar.jl", "test_gaussian_wald_pd_hessian.jl",
