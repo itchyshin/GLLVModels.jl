@@ -161,6 +161,13 @@ function _check_poisson_laplace_link(link::Link, caller::AbstractString = "fit_p
     return nothing
 end
 
+# An all-zero response has no finite maximum-likelihood intercept for any species, so the
+# point where the optimiser stops is not a converged fit (refs #1422).
+function _poisson_degenerate_converged(conv::Bool, Y::AbstractMatrix, mask)
+    _all_species_all_zero_counts(Y, mask) && return false
+    return conv
+end
+
 """
     fit_poisson_gllvm(Y; K, link=LogLink(), mask=nothing, …) -> PoissonFit
 
@@ -195,6 +202,10 @@ a truly duplicated design (stacked rows), constant weights reproduce replicating
 observations; with `K ≥ 1` the weights are **not** frequency weights — multiplying every
 weight by the same constant does **not** scale `loglik` by that constant. Weighted fits
 use the finite-difference gradient and are refused together with `X_lv` or AGHQ.
+
+All-zero data: when every observed count of every species is zero, no intercept has a finite
+maximum-likelihood value under the log link (under the identity link the maximum is not unique).
+The fit still returns, with a warning and `converged = false`.
 
 `hessian` selects the Laplace log-det curvature only (`:fisher` expected /
 `:observed` joint — TMB's choice); the inner mode search is always
@@ -494,9 +505,12 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         cursor += q_lv * K
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
+        obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
-                                    mask = msk, caller = "fit_poisson_gllvm"),
+                   _poisson_degenerate_converged(
+                       _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
+                                        mask = msk, caller = "fit_poisson_gllvm"),
+                       Y, obs),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict...,
@@ -506,8 +520,11 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
+        obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
+                   _poisson_degenerate_converged(
+                       _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
+                       Y, obs),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,

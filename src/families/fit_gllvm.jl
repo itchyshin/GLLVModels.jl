@@ -395,7 +395,7 @@ Nested and other family routes reject explicit selection.
 - `Binomial()` → [`fit_binomial_gllvm`](@ref) — Laplace marginal (binary / binomial)
 - `Poisson()`  → [`fit_poisson_gllvm`](@ref) — Laplace marginal (counts)
 - `TruncatedPoisson()` → [`fit_truncated_poisson_gllvm`](@ref) — zero-truncated Poisson
-- `CensoredPoisson()` → [`fit_censored_poisson_gllvm`](@ref) — right-censored Poisson (Julia-forward)
+- `CensoredPoisson()` → [`fit_censored_poisson_gllvm`](@ref) — right-censored Poisson
 - `Lognormal()` → [`fit_lognormal_gllvm`](@ref) — one-part lognormal (twin fid 3)
 - `TruncatedNegBin2()` → [`fit_truncated_nbinom2_gllvm`](@ref) — zero-truncated NB2 (shared `r`)
 - `NegativeBinomial()` → [`fit_nb_gllvm`](@ref) with one shared `r` (default since

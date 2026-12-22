@@ -273,6 +273,7 @@ not bugs on either side.
 | Gaussian dispersion | per-species SD `φ_j` | single shared `σ` (profiled) | needs a per-species-variance Gaussian fit for exact parity |
 | Dispersion **structure** | per-species by default (`disp.formula = NULL`) | shared scalar by default; per-species via the grouped fitters | route Julia through `fit_*_gllvm_grouped(Y; K, group = 1:p)`, **or** set gllvm `disp.formula = ~1` |
 | Estimation method | default `method = "VA"` | default Laplace; VA available via `fit_*_gllvm_va` | pin matching methods; VA and LA differ in finite samples. The Julia VA posterior covariance is diagonal and gllvm's default is `Lambda.struc = "unstructured"`, so for `K ≥ 2` match it with `control.va = list(Lambda.struc = "diagonal")` |
+| `confint` default method | `method = "profile"`, except `"wald"` for `parm = "Lambda…"`, ICC, communality and proportion, and Fisher-z for `rho` | `method = :wald` for every `parm` | pass `method` explicitly on both sides; a call with no `method` gives profile intervals in R and Wald intervals in Julia |
 | `select_lv` default criterion | `criterion = "bic"`: penalty `log` of the number of observed cells (`p·n` with no missing values) | `criterion = :bic_sites`: penalty `log(n)`, `n` the number of sites | keep the default; pass `criterion = :bic` to reproduce R's choice. The two rules can pick different `K` on the same data |
 | Binomial and Beta link | `link = "probit"` (for `method = "LA"` and the Beta family) | default `LogitLink()` | pass `link = ProbitLink()` to compare with a default `gllvm` fit; otherwise the two fit different models |
 | Covariate scaling | `scale.X = TRUE` (covariates scaled when a fourth-corner model is fitted) | slopes are on the scale of the covariates you pass | standardise `X` yourself, or set `scale.X = FALSE` in `gllvm` |
@@ -333,11 +334,19 @@ available.
 
 ### Missing responses and predictions
 
-Missing responses are supported only for one-part non-Gaussian bridge fits
-without covariates, through an explicit `mask` (`true = observed`). Complete
+Missing responses are supported only for one-part bridge fits without
+covariates, through an explicit `mask` (`true = observed`). Complete
 R-to-Julia calls have been tested for Poisson, Bernoulli Binomial, NB2, NB1,
-Beta, Gamma, and Ordinal-probit. Gaussian response masks remain unsupported
-through the bridge.
+Beta, Gamma, and Ordinal-probit. Gaussian response masks are also accepted on
+the plain no-X route (#912; `bridge_capabilities()` reports
+`missing_response = true` for Gaussian): trait means are taken over observed
+cells and masked cells are excluded from the likelihood. A masked Gaussian
+bridge fit still refuses confidence intervals (`ci_method` other than
+`"none"`), `reml = true`, `X`, and `X_lv` with an `ArgumentError`.
+From R, `gllvmTMB(..., engine = "julia")` refuses a Gaussian fit with masked
+responses (gllvmTMB #1840 was closed with that refusal kept until alpha is
+estimated jointly). The default `engine = "tmb"` does fit Gaussian data with
+missing responses.
 
 Ordinal-probit comparisons check fitting, observation counts, masks, and links.
 Julia returns per-trait cutpoints and category counts, but the R implementation

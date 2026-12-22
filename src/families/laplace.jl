@@ -609,6 +609,7 @@ function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::
     if m === nothing && Missing <: eltype(Y) && any(ismissing, Y)
         m = observed_mask(Y)
     end
+    _require_int_range(Y, "Laplace Poisson post-fit"; mask = m)
     if m !== nothing
         Yc = Integer.(_sanitize_unobserved(Y, m, placeholder))
         all(m) && (m = nothing)

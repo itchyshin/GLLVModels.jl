@@ -90,6 +90,33 @@ function simulate(fit::BinomialFit, n::Integer;
     return Y
 end
 
+function _laplace_poisson_simulation_offset(fit::PoissonFit, n::Integer, offset)
+    p = size(fit.Λ, 1)
+    stored = fit.offset
+    if offset !== nothing
+        return Matrix{Float64}(_normalize_offset(offset, p, n; caller = "simulate"))
+    end
+    stored === nothing && return nothing
+    any(v -> isfinite(v) && !iszero(v), stored) || return nothing
+    if size(stored, 2) == n
+        # A masked fit may hold a non-finite offset at an unobserved cell; refuse it, as
+        # `_laplace_prediction_offset` does, rather than draw from a NaN mean.
+        all(isfinite, stored) || throw(ArgumentError(
+            "simulate: the stored training offset is non-finite at some cells (the unobserved " *
+            "cells of a masked fit), so those cells cannot be simulated. " *
+            "Pass simulate(fit, n; offset = O), O a finite $(p)×$(n) matrix."))
+        return stored
+    end
+    # Homogeneous training offset (e.g. fill(η₀, p, n)): reuse on any site count.
+    if all(isfinite, stored) && all(stored .== stored[1, 1])
+        return fill(stored[1, 1], p, n)
+    end
+    throw(ArgumentError(
+        "simulate: this fit was made with an offset, and n ($n) differs from the training " *
+        "site count ($(size(stored, 2))), so the stored training offset does not apply. " *
+        "Pass simulate(fit, n; offset = O), O a $(p)×$(n) matrix."))
+end
+
 """
     simulate(fit::PoissonFit, n; X_lv=nothing, rng=Random.default_rng(),
              offset=nothing) -> p×n matrix
@@ -99,11 +126,14 @@ matrix; the simulator draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`
 Without `X_lv` this reduces to the ordinary scalar-μ Poisson draw (identical RNG
 stream).
 
-`offset` is a known additive term in `η` (p×n). Only AGHQ fits accept it; on a
-Laplace fit an explicit `offset` throws an `ArgumentError`. On an AGHQ fit with a
-non-zero stored offset, simulating a different number of sites than the fit needs an
-explicit `offset` (`ArgumentError`), and a non-finite or wrongly shaped `offset` is
-refused.
+`offset` is a known additive term in `η` (p×n). On a Laplace fit made with an
+offset, `simulate(fit, n)` at the training site count uses the stored training offset
+(the same term as [`predict`](@ref)); a constant one is reused at any `n`. Otherwise pass
+an explicit `offset` (p×n), which always replaces the stored one; without it, another `n`
+or a stored non-zero offset that is non-finite at masked cells throws an `ArgumentError`. On an
+AGHQ fit with a non-zero stored offset, simulating a different number of sites than the
+fit needs an explicit `offset` (`ArgumentError`). A non-finite or wrongly shaped `offset`
+is refused.
 """
 function simulate(fit::PoissonFit, n::Integer;
                   X_lv::Union{Nothing, AbstractMatrix} = nothing,
@@ -112,7 +142,7 @@ function simulate(fit::PoissonFit, n::Integer;
         X_lv===nothing || throw(ArgumentError("AGHQ loadings-only simulation does not use X_lv"))
         return _poisson_aghq_simulate(fit,n;rng=rng,offset=offset)
     end
-    offset===nothing || throw(ArgumentError("explicit simulation offset currently requires AGHQ metadata"))
+    off = _laplace_poisson_simulation_offset(fit, n, offset)
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
@@ -131,6 +161,7 @@ function simulate(fit::PoissonFit, n::Integer;
     @inbounds for s in 1:n
         z_total = Zmean[s, :] .+ randn(rng, K)
         η = fit.β .+ fit.Λ * z_total
+        off !== nothing && (η .+= view(off, :, s))
         for t in 1:p
             μ = linkinv(link, _clamp_eta(η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)

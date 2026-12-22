@@ -461,6 +461,7 @@ function fit_compoisson_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(ν_init, "ν_init", "fit_compoisson_gllvm")
     logν0 = log(float(ν_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logν0)

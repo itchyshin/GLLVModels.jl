@@ -126,19 +126,26 @@ end
 """
     rotation(fit) -> K×K orthogonal matrix
 
-Canonical rotation `R` of the latent space (sign-fixed SVD of the loadings):
+Loading-based canonical rotation `R` (sign-fixed SVD of the loadings Λ):
 `getLoadings(fit; rotate=true) == getLoadings(fit; rotate=false) * R` and
 `getLV(fit, y; rotate=true) == getLV(fit, y; rotate=false) * R`. `R'R == I`.
+
+Pair [`getLV`](@ref) with [`getLoadings`](@ref) for biplots. [`ordination`](@ref)
+uses a different default rotation (principal axes of centred site scores); use
+`ordination(...).sites` with `ordination(...).species` there.
 """
 rotation(fit) = _svd_rotation(_loadings(fit))
 
 """
     getLoadings(fit; rotate=true) -> p×K matrix
 
-Species loadings. `rotate=true` (default) returns them in the canonical
-ordination orientation (`Λ R`, columns ordered by decreasing variance, signs
-fixed); `rotate=false` returns the raw fitted `Λ`. Rotation leaves `Λ Λᵀ` (and
-`Σ_y`) unchanged.
+Species loadings. `rotate=true` (default) returns `Λ R` where `R` is the loading
+SVD rotation from [`rotation`](@ref) (columns ordered by decreasing variance in
+Λ, signs fixed); `rotate=false` returns the raw fitted `Λ`. Rotation leaves
+`Λ Λᵀ` (and `Σ_y`) unchanged.
+
+Use with [`getLV`](@ref) for biplots. [`ordination`](@ref) applies a different
+default rotation to both sites and species.
 """
 function getLoadings(fit; rotate::Bool = true)
     Λ = _loadings(fit)
@@ -237,8 +244,10 @@ passed to `fit_gaussian_gllvm` — the fit does not store the data.
 
 For fits with `X_lv`, `component` chooses which latent-score layer to return:
 `:mean` is `X_lv * alpha_lv`, `:innovation` is the zero-mean posterior latent
-score, and `:total` is their sum. `rotate=true` applies the canonical
-[`rotation`](@ref) to whichever component is returned.
+score, and `:total` is their sum. `rotate=true` applies the loading SVD
+[`rotation`](@ref) to whichever component is returned (pair with
+[`getLoadings`](@ref); [`ordination`](@ref) uses principal rotation of centred
+scores instead).
 
 These are scores for the unit-tier loadings `Λ` only; with a W tier,
 `Λ_W Λ_Wᵀ` is part of `Ψ`. With `K_W > 0`, each column of `y` is one unit
@@ -295,8 +304,9 @@ Fisher-scoring solve of the marginal). `Y` is the p×n integer response matrix;
 
 For fits with `X_lv`, `component` chooses which latent-score layer to return:
 `:mean` is `X_lv * alpha_lv`, `:innovation` is the zero-mean Laplace mode, and
-`:total` is their sum. `rotate=true` applies the canonical [`rotation`](@ref)
-to whichever component is returned.
+`:total` is their sum. `rotate=true` applies the loading SVD [`rotation`](@ref)
+to whichever component is returned (pair with [`getLoadings`](@ref);
+[`ordination`](@ref) uses principal rotation of centred scores).
 
 On a fit made with an `offset` the mode search uses it (η = β + offset + Λz): the
 stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
@@ -806,6 +816,15 @@ StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * St
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
+# Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
+# `nothing`). Only the size is compared, as for the stored offset in `predict`.
+function _training_gaussian_mask(fit::GllvmFit, Y::AbstractMatrix)
+    _has_gaussian_record(fit) || return nothing
+    d = fit.integration.data
+    size(Y) == size(d.responses) || return nothing
+    return d.mask
+end
+
 """
     nobs(fit, [Y]; mask = nothing) -> Integer
 
@@ -816,9 +835,11 @@ which counts `is_y_observed == 1` cells rather than the number of sites.
 If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 `count(!ismissing, Y)` when `Y`'s eltype allows `missing`, otherwise
 `length(Y)` (== `p * n`, complete data). `mask` is `p×n` with `true` meaning
-*observed* (the same convention as `fit_*_gllvm(...; mask)`); a fit struct
-does not retain the mask it was fitted with, so pass it explicitly here for a
-masked fit.
+*observed* (the same convention as `fit_*_gllvm(...; mask)`). Most fit structs
+do not retain the mask they were fitted with, so pass it explicitly here for a
+masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
+the training size whose eltype does not allow `missing` (for example with imputed
+values in the unobserved cells), its training mask is counted.
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -832,6 +853,10 @@ without requiring `Y`.
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return count(mask)
     Missing <: eltype(Y) && return count(!ismissing, Y)
+    fit isa GllvmFit && begin
+        m = _training_gaussian_mask(fit, Y)
+        m !== nothing && return count(m)
+    end
     return length(Y)
 end
 # Fits made from a response VECTOR (`fit_phylo_gaussian`, `fit_branch_re`, `fit_branch_re_dense`,
@@ -1103,7 +1128,7 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         return _poisson_aghq_scores(fit,Y;rotate=rotate,mask=mask,offset=offset)
     end
     Y, mask = _laplace_count_postfit(Y; mask = mask)
-    eltype(Y)<:Integer || throw(ArgumentError("Laplace Poisson getLV currently requires integer responses"))
+    _require_integer_responses(Y, "Laplace Poisson getLV")
     p, n = size(Y)
     # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
     # defined for the training cells only.
@@ -1261,7 +1286,7 @@ end
 
 """
     getLV(fit::NBFit, Y; N=nothing, X_lv=nothing,
-          component=:total, rotate=true, offset=nothing) -> n×K matrix
+          component=:total, rotate=true, mask=nothing, offset=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a negative-binomial fit: the per-site
 Laplace mode `ẑₛ` (computed at the fitted dispersion `r`). `rotate=true` applies
@@ -1275,13 +1300,15 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    _require_integer_responses(Y, "Laplace NB getLV")
+    _require_int_range(Y, "Laplace NB getLV"; mask = mask)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -1305,7 +1332,8 @@ function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    predict(fit::NBFit, Y; type=:response, N=nothing, offset=nothing) -> p×n matrix
+    predict(fit::NBFit, Y; type=:response, N=nothing, X_lv=nothing,
+            offset=nothing, modes=:refit) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)`.
@@ -1318,7 +1346,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NBFit, Y::AbstractMatrix;
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
@@ -1335,14 +1363,15 @@ function predict(fit::NBFit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    residuals(fit::NBFit, Y; type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
+    residuals(fit::NBFit, Y; type=:dunnsmyth, X_lv=nothing,
+              rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
 Conditional residuals for a negative-binomial fit. `:dunnsmyth` returns Dunn–Smyth
 randomized quantile residuals — `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]` under
 `NegativeBinomial(r, r/(r+μ))` — ≈ N(0,1) under a correct model (pass a fixed
 `rng` to reproduce). `:pearson` returns `(Y − μ) / √(μ + μ²/r)`.
 """
-function residuals(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NBFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)

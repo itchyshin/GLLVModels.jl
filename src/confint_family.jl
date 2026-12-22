@@ -30,7 +30,7 @@ using Random: AbstractRNG, MersenneTwister, randn
 # Families handled by this layer (single latent block, optional scalar dispersion).
 const _FamilyFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit, ExponentialFit,
                          TweedieFit, BetaBinomialFit, RowRandomFit, LognormalFit, TruncatedPoissonFit,
-                         TruncatedNegBin2Fit, StudentTFit}
+                         TruncatedNegBin2Fit, StudentTFit, CensoredPoissonFit}
 
 # Two-part families ([βz; βc; pack_lambda(Λc); (log-dispersion)] layout).
 const _TwoPartFit = Union{DeltaLogNormalFit, DeltaGammaFit, HurdlePoissonFit,
@@ -111,8 +111,9 @@ end
 # held there (a `NaN`, say) never decides whether `confint` runs (the fitters drop those cells
 # the same way, `_sanitize_unobserved`). `placeholder` must be valid for the family (1 for the
 # zero-truncated counts, 0 for the other counts); the objective skips masked cells and never
-# reads it. A `NaN` or `missing` in an OBSERVED cell is left in place and still fails, as
-# before (#730). With no mask the response is returned unchanged.
+# reads it. A `NaN` in an OBSERVED cell is left in place and still fails, as before (#730);
+# `confint` marks `missing` cells unobserved first (`_ci_missing_as_mask`). With no
+# mask the response is returned unchanged.
 function _ci_fill_masked(Y::AbstractMatrix, M, placeholder::Real)
     M === nothing && return Y
     Yc = copy(Y)
@@ -124,6 +125,45 @@ end
 
 _ci_count_matrix(Y::AbstractMatrix, M, placeholder::Integer = 1) =
     round.(Int, _ci_fill_masked(Y, M, placeholder))
+
+# A fit made from a `Y` with `missing` cells, for the fit types whose adapter reads `mask`.
+# The fitters read `missing` as unobserved (`_resolve_obs_mask`). The adapters did not: they
+# passed `Y` on as it was, and `confint` / `stderror` / `vcov` stopped with a raw
+# `MissingException` or `MethodError` from an `Int.(Y)` / `Float64.(Y)` (the grouped and
+# truncated fits), or with the offset-mismatch message of `_check_ci_objective` (NB2,
+# Exponential, generalised Poisson), although the same call with the cells marked by `mask`
+# returned the intervals. The pair is resolved here once, before any adapter runs: the
+# `missing` cells are unobserved, as in the fitters, whatever a `mask` given with them says
+# (the two are intersected, so `mask = trues(p, n)` cannot bring a `missing` cell back), and
+# those cells hold a placeholder inside the family's support that the masked objective never
+# reads. A `Y` without `missing`
+# is returned as it came, so every other call is unchanged. `PoissonFit` resolves `missing`
+# in its own adapter and is not listed; the fit types without a mask route are not listed either.
+const _MissingAsMaskCIFit = Union{BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit, ExponentialFit,
+                                  TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit,
+                                  NBGroupedFit, NB1GroupedFit, BetaGroupedFit, GammaGroupedFit,
+                                  BetaBinomialGroupedFit, TweedieGroupedFit, TweediePerTraitPowerFit,
+                                  NBGroupedCovFit, NB1GroupedCovFit, BetaGroupedCovFit, GammaGroupedCovFit,
+                                  BetaBinomialGroupedCovFit, CensoredPoissonFit}
+
+_ci_missing_placeholder(::Union{TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit}) = 1
+_ci_missing_placeholder(::Union{BetaFit, BetaGroupedFit, BetaGroupedCovFit}) = 0.5
+_ci_missing_placeholder(::Union{GammaFit, GammaGroupedFit, GammaGroupedCovFit, ExponentialFit,
+                                TweedieGroupedFit, TweediePerTraitPowerFit}) = 1.0
+_ci_missing_placeholder(fit) = 0
+
+function _ci_missing_as_mask(fit, Y::AbstractMatrix, mask)
+    fit isa _MissingAsMaskCIFit || return Y, mask
+    (Missing <: eltype(Y) && any(ismissing, Y)) || return Y, mask
+    M = Matrix{Bool}(observed_mask(Y))
+    if mask !== nothing
+        size(mask) == size(Y) || throw(ArgumentError(
+            "confint mask must have size $(size(Y)); got $(size(mask))"))
+        M .&= Matrix{Bool}(mask)
+    end
+    any(M) || throw(ArgumentError("confint: Y has no observed cell (every cell is `missing` or masked out)"))
+    return _sanitize_unobserved(Y, M, _ci_missing_placeholder(fit)), M
+end
 
 # Fit types whose `_family_ci` adapter builds its objective, simulator and refit from the
 # full `Y` and has no mask route. Silently ignoring a mask would return intervals for an
@@ -166,7 +206,8 @@ end
 # than ignored.
 const _OffsetCIFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, GammaFit,
                            ExponentialFit, TruncatedPoissonFit, TruncatedNegBin2Fit,
-                           TruncatedNegBin2PerTraitFit, NBGroupedFit, NB1GroupedFit,
+                           TruncatedNegBin2PerTraitFit, CensoredPoissonFit,
+                           NBGroupedFit, NB1GroupedFit,
                            BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit,
                            TweediePerTraitPowerFit, DeltaLogNormalFit, DeltaGammaFit,
                            HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit}
@@ -654,25 +695,38 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
     return _FamilyCI(θ, nll, names, kinds, simulate, refit)
 end
 
-# Student-t fixed-ν only (contract §6 free-ν holdout). Packing matches
-# fit_studentt_gllvm with `nu` pinned: [β; pack(Λ); log σ…] — ν is a plug-in.
-# Free / estimated ν stays OUT (Wald SE pathology at the ν→∞ boundary).
+# Student-t Wald packing matches fit_studentt_gllvm.
+# Fixed ν: [β; pack(Λ); log σ…] with ν a plug-in.
+# Estimated ν: the same block plus log(ν − 1), so the reported standard errors
+# for β, Λ and σ are not conditional on an interior ν. ν itself is not reported
+# (`_studentt_wald_sel`). A component with ν > 1e6 (the fitter's Gaussian-limit
+# flag) is marked `boundary` and conditioned out: the joint Hessian is singular
+# there, and inverting it poisons every other standard error.
 function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
-    fit.estimated_nu && throw(ArgumentError(
-        "StudentTFit Wald CI: estimated ν (free degrees of freedom) is held out of " *
-        "_CIFit until the ν-boundary second-order ruling clears; refit with a finite " *
-        "`nu = …` pin (e.g. fit_studentt_gllvm(Y; nu = 4.0))"))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
-    link = fit.link; hess = fit.hessian; ν = fit.ν
+    link = fit.link; hess = fit.hessian
     shared = fit.disp_group === :shared
     ndisp = shared ? 1 : p
     logσ = shared ? [log(fit.σ)] : log.(fit.σ)
-    θ = vcat(fit.β, pack_lambda(fit.Λ), logσ)
+    estimated = fit.estimated_nu
+    logν = estimated ? (fit.ν isa Real ? [log(float(fit.ν) - 1)] : log.(float.(fit.ν) .- 1)) : Float64[]
+    θ = vcat(fit.β, pack_lambda(fit.Λ), logσ, logν)
+    ν_flat = estimated ? ((fit.ν isa Real ? [fit.ν] : fit.ν) .> 1e6) : Bool[]
+    boundary = vcat(falses(p + rr + ndisp), ν_flat)
+    if estimated
+        @warn "StudentTFit Wald CI: estimated ν is excluded from the reported intervals. Standard errors cover the fixed effects, loadings and scales; ν has no reported standard error. A component with ν > 1e6 is conditioned out of the Hessian (flat Gaussian limit). An interior ν stays in the curvature, so those standard errors are not conditional on it." maxlog=1
+    end
     nll = function (θv)
         β = θv[1:p]
         Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         σ = shared ? exp(θv[p + rr + 1]) : exp.(θv[(p + rr + 1):(p + rr + ndisp)])
+        ν = if estimated
+            shared ? (1.0 + exp(θv[p + rr + ndisp + 1])) :
+                     (1.0 .+ exp.(θv[(p + rr + ndisp + 1):(p + rr + 2 * ndisp)]))
+        else
+            fit.ν
+        end
         v = try
             -studentt_marginal_loglik_laplace(Y, Λ, β, σ; ν = ν, link = link,
                                               hessian = hess,
@@ -689,7 +743,7 @@ function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
             for t in 1:p
                 μ = linkinv(link, _clamp_eta(η[t]))
                 σ_t = shared ? fit.σ : fit.σ[t]
-                ν_t = ν isa Real ? ν : ν[t]
+                ν_t = fit.ν isa Real ? fit.ν : fit.ν[t]
                 Yb[t, s] = μ + σ_t * rand(rng, TDist(ν_t))
             end
         end
@@ -697,19 +751,34 @@ function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_studentt_gllvm(Yb; K = K, nu = ν, link = link, hessian = hess,
+            fit_studentt_gllvm(Yb; K = K, nu = estimated ? nothing : fit.ν,
+                               link = link, hessian = hess,
                                disp_group = fit.disp_group)
         catch
             return nothing
         end
         logσb = shared ? [log(fb.σ)] : log.(fb.σ)
-        return (θ = vcat(fb.β, pack_lambda(fb.Λ), logσb), converged = fb.converged,
+        logνb = estimated ? (fb.ν isa Real ? [log(fb.ν - 1)] : log.(fb.ν .- 1)) : Float64[]
+        return (θ = vcat(fb.β, pack_lambda(fb.Λ), logσb, logνb), converged = fb.converged,
                 loglik = fb.loglik)
     end
     σ_names = shared ? ["sigma"] : ["sigma[$t]" for t in 1:p]
-    names = vcat(_glm_lin_names(p, K), σ_names)
-    kinds = vcat(fill(:linear, p + rr), fill(:log, ndisp))
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    ν_names = estimated ? (shared ? ["nu"] : ["nu[$t]" for t in 1:ndisp]) : String[]
+    names = vcat(_glm_lin_names(p, K), σ_names, ν_names)
+    kinds = vcat(fill(:linear, p + rr), fill(:log, ndisp), fill(:linear, length(ν_names)))
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+end
+
+# Estimated ν is in the Wald curvature (so β / Λ / σ standard errors are not
+# conditional on an interior ν) but is not a reported interval. Profile and
+# bootstrap stay refused: those refits are a different inference claim.
+function _studentt_wald_sel(fit, names::Vector{String}, sel::Vector{Int})
+    (fit isa StudentTFit && fit.estimated_nu) || return sel
+    kept = [i for i in sel if !startswith(names[i], "nu")]
+    isempty(kept) && throw(ArgumentError(
+        "StudentTFit Wald CI: estimated ν is excluded from the reported intervals " *
+        "(no standard error is returned for ν). Select a fixed effect, loading or scale."))
+    return kept
 end
 
 # Exact zero-truncated Poisson draw with no unbounded loop (#782). For μ ≥ 1 the
@@ -772,6 +841,37 @@ function _family_ci(fit::TruncatedPoissonFit, Y::AbstractMatrix;
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
+end
+
+# Right-censored Poisson: packing [β; pack(Λ)]; censor design is stored on the fit (`Yc`, `Nc`).
+function _family_ci(fit::CensoredPoissonFit, Y::AbstractMatrix;
+                    offset = nothing,
+                    mask = nothing,
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+    fit.link isa LogLink || throw(ArgumentError(
+        "confint for CensoredPoissonFit supports LogLink only (Identity lock on censored η-derivatives)"))
+    p, K = size(fit.Λ); rr = rr_theta_len(p, K); link = fit.link
+    size(Y) == size(fit.Yc) || throw(ArgumentError(
+        "confint: Y must have size $(size(fit.Yc)); got $(size(Y))"))
+    M = _ci_mask(mask, Y)
+    Yc, Nc = fit.Yc, fit.Nc
+    θ = vcat(fit.β, pack_lambda(fit.Λ))
+    nll = function (θv)
+        β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
+        v = _family_catch_or(1e12) do
+            -censored_poisson_marginal_loglik_laplace(Yc, Nc, Λ, β, link;
+                mask = M, offset = offset, maxiter = newton_maxiter, tol = newton_tol)
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    # No bootstrap: only the limits of the censored cells are known, so a simulated data set
+    # cannot be censored the way the observed one was. `_family_bootstrap` turns this
+    # "not supported" error into an ArgumentError before the replicate loop.
+    simulate = _ -> error(
+        "confint: method = :bootstrap is not supported for CensoredPoissonFit: the censoring " *
+        "limits of the uncensored cells are not known, so censored data cannot be simulated " *
+        "from the fit. Use method = :wald or method = :profile.")
+    return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, _ -> nothing)
 end
 
 # Zero-truncated NB2 (shared r): packing [β; pack(Λ); log r]. The curvature defaults to the
@@ -3558,6 +3658,7 @@ end
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
                                offset = nothing)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    Y, mask = _ci_missing_as_mask(fit, Y, mask)   # `missing` cells are unobserved, as in the fitter
     is_aghq=_is_aghq_fit(fit)
     objective===:fit && (objective=is_aghq ? :aghq : :laplace)
     is_aghq && objective!==:aghq && throw(ArgumentError("AGHQ intervals require the fitted frozen objective; use objective=:fit"))
@@ -3619,7 +3720,7 @@ end
 Confidence intervals for a non-Gaussian family GLLVM fit — the scalar-μ GLM
 families (`PoissonFit`, `BinomialFit`, `NBFit`, `BetaFit`, `GammaFit`,
 `TweedieFit`, `BetaBinomialFit`, `LognormalFit`, `TruncatedPoissonFit`,
-`TruncatedNegBin2Fit`, fixed-ν `StudentTFit`), shared-cutpoint `OrdinalFit`, per-trait
+`TruncatedNegBin2Fit`, `CensoredPoissonFit`, `StudentTFit`), shared-cutpoint `OrdinalFit`, per-trait
 cutpoint `OrdinalPerTraitFit` / `OrdinalPerTraitCovFit` (free `tau[t,c]` for
 `c≥2`; `τ₁=0` fixed; CovFit needs `X`), FE softmax `MultinomialFit`
 (contrast `beta[k]` / `gamma[k,j]` for categories `k≥2`; `η₁≡0`; n×p `X` when
@@ -3634,13 +3735,22 @@ likelihood. For `BinomialFit` / `BetaBinomialFit` (and a `Binomial`-family
 `MultinomialFit` with covariates, `X` is the same n×p matrix passed to the fitter
 (not the 3-array `GllvmCovFit` layout). For
 response-mask fits, pass the same Boolean `mask` matrix used by the fitter;
-masked cells are ignored by the likelihood and by bootstrap refits. A mask is refused
+masked cells are ignored by the likelihood and by bootstrap refits. A fit made from a `Y`
+with `missing` cells takes that same `Y` here, with no `mask`: for the fit types whose
+adapter has a mask route the `missing` cells are unobserved, as in the fitter, and the
+result is that of the call with `mask`. A `mask` given as well is intersected with the
+observed cells, so it cannot bring a `missing` cell back; a Laplace `PoissonFit` instead throws an
+`ArgumentError` when the `mask` marks a `missing` cell as observed. A mask is refused
 with an `ArgumentError` for the fit types whose adapter has no mask route (`TweedieFit`,
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`, `OrdinalFit`,
 `OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`), rather than ignored; an all-`true` mask
 is the unmasked call.
-`StudentTFit` admits Wald only when `ν` was pinned at fit time
-(`estimated_nu == false`); free / estimated ν remains a contract §6 holdout.
+`StudentTFit` with `ν` pinned at fit time reports Wald intervals for `β`, `Λ`
+and `σ`. When `ν` was estimated, the same intervals are returned and `ν` itself
+is excluded: a component with `ν > 1e6` is conditioned out of the Hessian (flat
+Gaussian limit), and an interior `ν` stays in the curvature so the reported
+standard errors are not conditional on it. Profile and bootstrap intervals are
+still refused for an estimated `ν`.
 
 **Offsets.** A fit made with an `offset` (the known additive term in
 `η = β + offset + Λz`, such as log-exposure) is inferred on that offset: pass the same
@@ -3669,7 +3779,7 @@ keep their offset and need no keyword. Offsets are accepted for the fit types wh
 fitters take one (`PoissonFit`, `BinomialFit`, `NBFit`, `NB1Fit`, `GP1Fit`, `BetaFit`,
 `GammaFit`, `ExponentialFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
 fits without covariates, `TruncatedPoissonFit`, `TruncatedNegBin2Fit` and its per-trait
-form, and the delta, hurdle and zero-inflated families `DeltaLogNormalFit`,
+form, `CensoredPoissonFit`, and the delta, hurdle and zero-inflated families `DeltaLogNormalFit`,
 `DeltaGammaFit`, `HurdlePoissonFit`, `HurdleNBFit`, `ZIPFit`, `ZINBFit`, `ZIBFit`). Any
 other fit type refuses a non-`nothing` offset, and `objective = :va` has no offset route.
 
@@ -3708,7 +3818,8 @@ power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled
                    objective, on adapters that expose that signal, is
                    excluded from the percentile bounds (#504). Returns an
                    extra `n_converged::Int` (`n_boot - n_converged` were
-                   rejected).
+                   rejected). Not available for `CensoredPoissonFit`, which throws an
+                   `ArgumentError`: use `:wald` or `:profile`.
 
 All methods return `term`, `estimate` (dispersion on its natural scale),
 `lower`, `upper`, and `method`. Dispersion parameters (`r`, `phi`, `alpha`) are
@@ -3765,12 +3876,17 @@ function confint(fit::_CIFit, Y::AbstractMatrix;
                  profile_g_tol::Real = 1e-4,
                  profile_max_expand::Integer = 20,
                  profile_max_bisect::Integer = 30)
+    if fit isa StudentTFit && fit.estimated_nu && method !== :wald
+        throw(ArgumentError(
+            "StudentTFit: profile and bootstrap intervals are not available when ν was estimated. " *
+            "Wald intervals cover the fixed effects, loadings and scales; ν is excluded."))
+    end
     method in (:profile, :bootstrap) &&
         _check_optimizer_refit(fit, "confint(method=:$method)")
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
-    sel = _family_select(parm, ad.names)
+    sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     if method === :wald
         result=_family_wald(ad,sel,level;hessian=is_aghq ? ForwardDiff.hessian(ad.nll,ad.θ) : nothing)
@@ -3814,7 +3930,7 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
-    sel = _family_select(parm, ad.names)
+    sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return _family_wald(ad, sel, level; hessian = is_aghq ? ForwardDiff.hessian(ad.nll, ad.θ) : nothing,
                         covariance = true).covariance
@@ -4203,7 +4319,7 @@ entries of `vec(B_lv)`. `method = :wald` (delta method), `:profile` (invert the
 likelihood-ratio statistic by constrained refit — asymmetry- and
 boundary-respecting; `se` is `NaN` since the interval need not be symmetric), or
 `:bootstrap` (percentiles of `B_lv`). A fit made with an `offset` needs the same
-`offset` here (`method = :wald` or `:profile`; the bootstrap simulator has no offset route
+`offset` here (`method = :wald` or `:profile`; the bootstrap has no offset route
 and refuses one); the objective is checked against `fit.loglik` for every method, the
 bootstrap included, and a mismatch throws, as in [`confint`](@ref): a fit made with an
 offset is refused when bootstrapped without it. For `method = :profile`,
@@ -4251,12 +4367,12 @@ function confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit,
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
     O = _ci_offset(offset, Y, nothing)
     method === :bootstrap && O !== nothing && throw(ArgumentError(
-        "confint_lv_effects: method = :bootstrap has no offset route (the simulator draws from " *
-        "the offset-free model); use method = :wald or :profile with the offset"))
+        "confint_lv_effects: method = :bootstrap has no offset route (its refits are " *
+        "offset-free); use method = :wald or :profile with the offset"))
     nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N, O)
     # Same rule as `confint(fit, Y)`, and it runs for every method: the rebuilt objective must
     # reproduce the fit's own log-likelihood, or the fit used an offset (or N) that was not
-    # given here. The bootstrap simulates from and refits the offset-free model, so an offset
+    # given here. The bootstrap refits the offset-free model, so an offset
     # fit has to be refused there too, not only on the Wald and profile routes.
     let rebuilt = -nll(fit.theta_packed)
         if !_ci_reproduces(rebuilt, fit.loglik)
