@@ -1,4 +1,7 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-07: reader-surface issue link on draft #1651. Removed the `gllvmTMB` issue URL from `docs/src/response-families.md` (the `censored_poisson()` sentence stays, without an issue reference). No `src/` or test change. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `python3 tools/check_reader_surface.py --landing-contract`: READER_SURFACE_PASS, source_files=23. `julia --project=. --startup-file=no test/test_censored_poisson.jl`: 83 passed, 0 failed, 17.2s. `test/test_confint_family.jl` does not mention `CensoredPoisson` and was not run. Full `Pkg.test` not run. See after-task `2026-12-07-censored-poisson-reader-link.md`.
+
+2026-12-03: CensoredPoissonFit confint (parity scorecard `fam_censored_poisson`). Julia 1.13.4 (juliaup), `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`. `julia --project=. test/test_censored_poisson.jl`: 53 passed, 0 failed, 22.7s. See after-task `2026-12-03-censored-poisson-confint.md`.
 2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
 `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
 exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
