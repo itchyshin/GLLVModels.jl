@@ -42,7 +42,7 @@ function _normalize_offset(offset, p::Integer, n::Integer; Y = nothing, mask = n
     if offset isa Real
         isfinite(offset) || throw(ArgumentError(
             "$caller: a scalar offset must be finite; got $offset"))
-        return fill(float(offset), p, n)
+        return fill(Float64(offset), p, n)
     end
     O = nothing
     if offset isa AbstractMatrix
@@ -71,6 +71,10 @@ function _normalize_offset(offset, p::Integer, n::Integer; Y = nothing, mask = n
     # such a cell, but a `Union{Missing, Float64}` matrix would make the arithmetic around it
     # throw, so read it as NaN, which every mask-aware route already accepts there.
     eltype(O) <: Real || (O = map(o -> o isa Real ? float(o) : NaN, O))
+    # The engines work in Float64. An offset of another real type is converted once, here:
+    # left as it was, a BigFloat offset reached a LAPACK eigen-decomposition on the Lognormal
+    # and zero-inflated routes (a raw MethodError). A Float64 offset is returned as given.
+    eltype(O) === Float64 || (O = Matrix{Float64}(O))
     return O
 end
 
