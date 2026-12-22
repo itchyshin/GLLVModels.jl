@@ -87,10 +87,13 @@ not run. See after-task `2026-12-06-parity-miss-screen.md`.
 
 2026-12-06: miss_pedigree parity pin (#1649). `pedigree_to_A` / `pedigree_to_Ainv_sparse` vs gllvmTMB oracle (`test/fixtures/parity_miss_pedigree/`). `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 julia --project=. test/test_parity_miss_pedigree.jl`: 151 passed, 0 failed; `test/test_structured_cov.jl`: 31 passed, 0 failed.
 
+2026-11-24: #1163 `fit_phylo_dep_gllvm` / `K_phy > 0` Gaussian path. Post-fit
+verdict (into `FitConvergence`, Shinichi gate) flags `Λ_phy ≈ 0` stalls as
+`:boundary` instead of `converged = true`. `julia --project=.`
+`test/test_phylo_dep_verdict_1163.jl` 5/5; `test/test_phylo_dep.jl` 16/16.
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
-
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
 `.github/workflows/{CI,Documenter,parity-p1-twin,true-parity-check,wrong-close-guard,TagBot}.yml`:

@@ -150,7 +150,12 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
                                   has_phy_unique = true,
                                   Σ_phy = Σ_sp)
         @test isfinite(fit.logLik)
-        @test fit.converged
+        # Moved under the converged rule (SHINICHI-1753-1118): this fixture's
+        # Λ_phy and σ_phy are collinear (singular Hessian), so the fit is
+        # :degenerate rather than converged. The optimiser itself stopped.
+        @test !fit.converged
+        @test fit.convergence.status == :degenerate
+        @test !fit.convergence.pd_hessian
     end
 
     @testset "fit with relatedness Σ_phy (animal model, has_phy_unique=true)" begin
