@@ -1330,6 +1330,13 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y9_aghq_controls.jl")
     _shard_include("test_cov_1125y9_aghq_grid_misc.jl")
     _shard_include("test_cov_1125y9_fit_random_slope_show.jl")
+    # Lane cursor-cloud-1125y10: bootstrap helpers, cross_kernel internals, source/grouped/destination_b.
+    _shard_include("test_cov_1125y10_confint_bootstrap_helpers.jl")
+    _shard_include("test_cov_1125y10_confint_bootstrap_guards.jl")
+    _shard_include("test_cov_1125y10_cross_kernel_internals.jl")
+    _shard_include("test_cov_1125y10_source_internals.jl")
+    _shard_include("test_cov_1125y10_destination_b_fixed_info.jl")
+    _shard_include("test_cov_1125y10_grouped_misc.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
