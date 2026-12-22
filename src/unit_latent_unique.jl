@@ -493,10 +493,13 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
         q + 1 <= n || throw(ArgumentError(
             "$caller: X has $q columns plus an intercept, which needs at least $(q + 1) observations (got $n)."))
         # Centred, unit-scale columns, so that the rank does not depend on the units of X.
-        # The tolerance is the rounding error that centring leaves in them.
-        sd = std(Xf; dims = 1)
-        tol = 8 * eps() * sqrt(n) * maximum(maximum(abs, Xf; dims = 1) ./ sd)
-        all(>(0), sd) && rank((Xf .- mean(Xf; dims = 1)) ./ sd; atol = tol) == q || throw(ArgumentError(
+        # The second centring removes the rounding error of the mean. The tolerance allows
+        # for the rounding error of X and of the singular values.
+        Xc = Xf .- mean(Xf; dims = 1)
+        Xc .-= mean(Xc; dims = 1)
+        sd = std(Xc; dims = 1)
+        tol = 100 * q * eps() * sqrt(n) * maximum(maximum(abs, Xf; dims = 1) ./ sd)
+        all(>(0), sd) && rank(Xc ./ sd; atol = tol) == q || throw(ArgumentError(
             "$caller: X must have full column rank, and its columns must not repeat the intercept."))
     end
     groups = _ulu_groups(unit)
