@@ -567,6 +567,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         cursor += q_lv * K
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         ll, conv, iters = _fit_verdict(res)
+        conv = _zero_lambda_init_verdict(conv, Λ_init, Λ̂; caller = "fit_binomial_gllvm")
         # `_fit_verdict`'s `ll` is `-Optim.minimum(res)`, the (possibly ridge-)
         # PENALISED objective at θ̂. The fit's `loglik` must be the unpenalised
         # Laplace marginal (gllvmTMB's `logLik` semantics) — recompute it at the
@@ -592,6 +593,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         ll, conv, iters = _fit_verdict(res)
+        conv = _zero_lambda_init_verdict(conv, Λ_init, Λ̂; caller = "fit_binomial_gllvm")
         # Same unpenalised-loglik correction as above, non-X_lv route.
         if ridge_on && isfinite(ll)
             ll = try
