@@ -317,6 +317,46 @@ Read the fold messages when scores are missing. A missing required
 fold withholds the selection. Intervals from the selected model
 are conditional on its ranks.
 
+## Compare site BIC for three crossed Poisson groups
+
+Download the [counts](assets/rank-crossed-poisson.csv),
+[left kernel](assets/rank-crossed-left.csv) and
+[right kernel](assets/rank-crossed-right.csv) into one directory.
+The third grouping is derived from the two group columns.
+Keep the left and right ranks at zero and vary the third rank.
+
+With site-based BIC, supply the right-group labels for the penalty.
+The left-group labels still define the blocked-CV folds. On
+this fixture, site BIC selects `(0, 0, 0)` from the two candidates.
+
+```julia
+using GLLVModels, DelimitedFiles
+
+data, _ = readdlm("rank-crossed-poisson.csv", ','; header = true)
+left, right = Int.(data[:, 2]), Int.(data[:, 3])
+third = (left .+ right .- 2) .% 5 .+ 1
+Y = permutedims(Int.(data[:, 4:end]))
+K_left = readdlm("rank-crossed-left.csv", ',', Float64)
+K_right = readdlm("rank-crossed-right.csv", ',', Float64)
+K_third = [0.4^abs(i - j) for i in 1:5, j in 1:5]
+sources = [
+    SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
+    SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
+    SourceCovariance(K_third; groups = third, name = :third, rank = 1, unique = true),
+]
+candidates = ([0], [0], 0:1)
+family = GLLVModels.Poisson()
+
+site_options = (; ranks = candidates, criterion = :bic_sites,
+                family, site_groups = right)
+site_bic = select_lv(Y, sources; site_options...)
+site_fit = fit_gllvm(Y, auto_rank.(sources); site_options..., return_selection = true)
+site_rows(selection) = [(; row.ranks, row.status, row.bic_sites) for row in selection.attempts]
+@assert site_bic.complete && isequal(site_rows(site_bic), site_rows(site_fit.selection))
+site_rows(site_bic)
+@show site_rows(site_bic) site_bic.best.ranks
+```
+
 ## Compare COM-Poisson ranks across held clades
 
 Download the [counts](assets/structured-rank-compoisson-responses.csv)
