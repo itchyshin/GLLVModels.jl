@@ -415,6 +415,36 @@ function bootstrap_ci(fit::GllvmFit;
         Λ_phy_aug = isempty(pieces) ? nothing : reduce(hcat, pieces)
     end
 
+    # ----- Term names, and the subset `parms` selects. Resolved before any refit:
+    # a name that matches no term is an error. It used to be found only after all
+    # `n_boot` refits, and a vector holding one known and one unknown name returned
+    # the known term alone, with no message.
+    terms = _bootstrap_term_names(fit)
+    length(terms) == n_params || error(
+        "Internal: term-name vector length ($(length(terms))) does not match " *
+        "θ_packed length ($n_params). This is a packing layout bug.")
+    sel = if parms === nothing
+        1:n_params
+    elseif parms isa AbstractString
+        idx = findall(==(String(parms)), terms)
+        isempty(idx) ? throw(ArgumentError("parms selector \"$parms\" matched no terms")) : idx
+    else
+        idxs = Int[]
+        unmatched = String[]
+        for p_ in parms
+            p_ isa Union{AbstractString, Symbol} || throw(ArgumentError(
+                "parms entries must be term names (String or Symbol); got $(repr(p_)) " *
+                "($(typeof(p_)))"))
+            idx = findall(==(String(p_)), terms)
+            isempty(idx) ? push!(unmatched, String(p_)) : append!(idxs, idx)
+        end
+        isempty(unmatched) || throw(ArgumentError(
+            "parms selector matched no terms for: " * join(repr.(unmatched), ", ") *
+            ". Use the names returned by bootstrap_ci(fit; ...).term."))
+        isempty(idxs) && throw(ArgumentError("parms selector $(parms) matched no terms"))
+        idxs
+    end
+
     rng = MersenneTwister(seed)
 
     replicates = fill(NaN, n_boot, n_params)
@@ -451,11 +481,7 @@ function bootstrap_ci(fit::GllvmFit;
         end
     end
 
-    # ----- Build canonical term names and parameter kinds
-    terms = _bootstrap_term_names(fit)
-    length(terms) == n_params || error(
-        "Internal: term-name vector length ($(length(terms))) does not match " *
-        "θ_packed length ($n_params). This is a packing layout bug.")
+    # ----- Parameter kinds (term names and `sel` were resolved before the refits)
     # `:log_sd` entries (sigma_eps, sigma_B, sigma_W) are log(σ) in θ_packed; the
     # kinds come from the same layout `confint` and `profile_ci` use (#156).
     terms_ci, kinds = _confint_all_term_names(fit)
@@ -481,21 +507,6 @@ function bootstrap_ci(fit::GllvmFit;
         end
     end
     estimate = [to_raw(j, θ̂[j]) for j in 1:n_params]
-
-    # ----- Optionally subset by `parms`
-    sel = if parms === nothing
-        1:n_params
-    elseif parms isa AbstractString
-        idx = findall(==(String(parms)), terms)
-        isempty(idx) ? throw(ArgumentError("parms selector \"$parms\" matched no terms")) : idx
-    else
-        idxs = Int[]
-        for p_ in parms
-            append!(idxs, findall(==(String(p_)), terms))
-        end
-        isempty(idxs) && throw(ArgumentError("parms selector $(parms) matched no terms"))
-        idxs
-    end
 
     return (term       = terms[sel],
             estimate   = estimate[sel],
