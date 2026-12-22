@@ -45,6 +45,9 @@ Choose the denominator to match your biological question:
   Gaussian fit with `has_diag = true` and `K_W == 0` the identified
   total `sigma_y_site(fit)` (including `σ_eps²`) is used, so
   `level = :total` coincides with `:auto`.
+  On a phylogenetic `GllvmFit`, pass the same `Σ_phy` used to fit so the
+  phylogenetic block is `(Λ_phy_aug Λ_phy_augᵀ) .* Σ_phy`. Omitting it
+  leaves that block as the loading Gram.
 
 For example, with one latent source and no source-specific diagonal
 variance, `extract_communality(fit)` is `1.0` wherever that source has

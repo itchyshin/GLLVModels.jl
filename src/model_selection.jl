@@ -181,6 +181,33 @@ function _lv_runaway(fit, family; max_latent_sd::Real, ratio_max::Real)
     return ""
 end
 
+# R/gllvmTMB names (`d_max`, `method`) and common misspellings (`K_max`) belong to
+# `select_lv`, not `fit_gllvm`. If they land in `kwargs...`, every K fails inside the
+# fitter with a buried MethodError (#1478).
+const _SELECT_LV_KW_ALIASES = (
+    K_max = :Kmax,
+    d_max = :Kmax,
+    method = :criterion,
+)
+
+# Exception: `method` is a real keyword of `fit_gaussian_pervar_gllvm` (`:em` or
+# `:lbfgs`), so it is accepted, and forwarded unchanged through `fit_gllvm`, when
+# the sweep is the per-variable Normal route (`pervar = true`, `family = Normal()`).
+function _select_lv_check_kwargs(kwargs, family = nothing)
+    pervar_normal = get(kwargs, :pervar, false) === true && family isa Normal
+    bad = Symbol[]
+    for (wrong, right) in pairs(_SELECT_LV_KW_ALIASES)
+        haskey(kwargs, wrong) || continue
+        (wrong === :method && pervar_normal) && continue
+        push!(bad, wrong)
+    end
+    isempty(bad) && return nothing
+    sort!(bad)
+    hints = [string(wrong, " (use ", _SELECT_LV_KW_ALIASES[wrong], ")") for wrong in bad]
+    throw(ArgumentError("select_lv: unsupported keyword argument" *
+                        (length(bad) == 1 ? " " : "s ") * join(hints, ", ")))
+end
+
 """
     select_lv(Y; family = Normal(), Kmax = 3, criterion = :bic_sites,
               warm_start = true, tol = 1e-3, max_latent_sd = 10.0,
@@ -282,7 +309,9 @@ The chosen `K` is itself an estimate: intervals and tests computed on
 `sel.best` are conditional on it and do not include uncertainty about `K`.
 
 `family` is a Distributions.jl marker (the [`fit_gllvm`](@ref) convention);
-`kwargs...` pass through to the underlying fitter.
+`kwargs...` pass through to the underlying fitter. R-style `K_max`, `d_max` and
+`method` are rejected (use `Kmax` and `criterion`), except that `method` (`:em` or
+`:lbfgs`) is accepted and forwarded when `pervar = true` with `family = Normal()`.
 
 ```julia
 sel = select_lv(Y; family = Poisson(), Kmax = 3)   # pick K by BIC with log(n sites)
@@ -299,6 +328,11 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
                    ratio_max::Real = 25.0, require_converged::Bool = false,
                    binary_ridge::Real = 2.0, pd_hessian::Bool = false,
                    _fitter = fit_gllvm, kwargs...)
+    _select_lv_check_kwargs(kwargs, family)
+    if haskey(kwargs, :method) && !(kwargs[:method] in (:em, :lbfgs))
+        throw(ArgumentError("select_lv: method for pervar = true, family = Normal() must be " *
+                            ":em or :lbfgs; got $(repr(kwargs[:method])) (use `criterion` to pick the information criterion)"))
+    end
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "select_lv")
