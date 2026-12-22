@@ -319,13 +319,16 @@ function _delta_rank_boundary_start(objective, theta, value, sources, p)
 end
 
 function _fit_delta_rank_sources(family, log_Y, sources, geometry;
-                                 g_tol, iterations, optimizer, observed=nothing)
+                                 g_tol, iterations, optimizer, observed=nothing, initial_override=nothing)
     (; projected, kernel_factors, ids) = geometry
     lift = _delta_rank_measurement_lift(geometry.lift, observed)
     p = size(log_Y, 1)
     fg!(F, G, theta) =
         _delta_rank_fg!(F, G, theta, family, log_Y, projected, sources, lift, kernel_factors; observed)
-    initial = _delta_rank_start(family, log_Y, sources, ids; observed)
+    initial = initial_override === nothing ? _delta_rank_start(family, log_Y, sources, ids; observed) :
+        initial_override
+    length(initial) == 2p + sum(source -> _source_nparams(source, p), sources) ||
+        throw(DimensionMismatch("Delta start size"))
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Delta Laplace likelihood is unavailable"))
     default = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
     method = _optimizer_method(optimizer, default; route="structured Delta rank")
@@ -431,8 +434,95 @@ function _delta_rank_held_point(theta, family, log_Y, candidate, geometry, log_t
              joint_mode_gradient=joint.mode_gradient)
 end
 
+# Admission check for `delta_restarts=true`, raised before any fit.
+function _check_delta_gamma_restarts(sources, ranks, criterion, mask, Y, optimizer, iterations, folds, site_groups)
+    criterion === :blocked_cv && optimizer === nothing && iterations >= 500 &&
+        folds isa AbstractVector && !any(isnothing, folds) ||
+        throw(ArgumentError("delta_restarts requires blocked CV, explicit folds, the default optimizer and at least 500 iterations"))
+    resolved = _derive_obs_mask(mask, Y; caller="structured Delta rank selection")
+    resolved !== nothing && !all(resolved) ||
+        throw(ArgumentError("delta_restarts requires at least one missing response cell"))
+    length(sources) == 2 && !isone(sources[1].covariance) && isone(sources[2].covariance) &&
+        all(s -> !s.common, sources) && all(s -> haskey(ranks, s.name) && all(in((0, 1)), ranks[s.name]), sources) ||
+        throw(ArgumentError("delta_restarts requires a relatedness source first, an identity source second, and candidate ranks zero or one"))
+    return nothing
+end
+
+# Training-only restart for the rank-one relatedness, rank-zero ordinary Delta Gamma
+# candidate. The native fit competes with two fits started from the lower-rank
+# training fits. An attempt wins only if it passes the same diagnostic as the
+# native fit and raises the training log likelihood by more than 1e-8. Every
+# attempt is recorded in `receipts`.
+function _delta_gamma_restart_cell(candidate)
+    length(candidate) == 2 || return false
+    kernel, ordinary = candidate
+    return kernel.mode === :latent && kernel.rank == 1 && kernel.unique && !kernel.common &&
+           ordinary.mode === :indep && !ordinary.common &&
+           !isone(kernel.covariance) && isone(ordinary.covariance)
+end
+
+_delta_fit_iterations(fit) = sum(d -> ismissing(d.iterations) ? 0 : d.iterations,
+                                 fit.optimizer_diagnostics; init=0)
+
+function _delta_gamma_restart_fit(native, family, log_training, candidate, geometry, observed;
+                                  g_tol, iterations, fold, receipts)
+    p = size(log_training, 1)
+    phy, tip = candidate
+    record(start, fit, message) = push!(receipts, (; fold, start, budget=iterations,
+        iterations=fit === nothing ? 0 : _delta_fit_iterations(fit),
+        loglik=fit === nothing ? missing : fit.loglik,
+        status=message === nothing ? :eligible : (fit === nothing ? :skipped : :failed), message))
+    check(fit, sources) = _delta_rank_fit_diagnostic(fit, sources, p, g_tol)
+    native_message = check(native, candidate)
+    record(:native, native, native_message)
+    low_rank(first, second) = _structured_candidate_sources(candidate,
+        NamedTuple{(phy.name, tip.name)}((first, second)))
+    function fit_trial(sources; initial_override=nothing)
+        try
+            fit = _fit_delta_rank_sources(family, log_training, sources, geometry;
+                g_tol, iterations, optimizer=nothing, observed, initial_override)
+            return check(fit, sources) === nothing ? fit : nothing
+        catch err
+            err isa ArgumentError || rethrow()
+            return nothing
+        end
+    end
+    labels = (Symbol("transferred_0.7"), :transferred_1)
+    diagonal = fit_trial(low_rank(0, 0))
+    alternate = fit_trial(low_rank(0, 1))
+    if diagonal === nothing || alternate === nothing
+        for label in labels
+            record(label, nothing, "a lower-rank training fit did not converge")
+        end
+        return native
+    end
+    tip_cov = alternate.trait_covariances[2]
+    tip_factor = alternate.parameters[2p+1:3p]
+    kernel_diagonal = mean(diag(geometry.projected[1]))
+    best = native
+    best_value = native_message === nothing ? native.loglik : -Inf
+    for (label, fraction) in zip(labels, (0.7, 1.0))
+        loading = fraction .* tip_factor ./ sqrt(kernel_diagonal)
+        loading[1] < 0 && (loading .*= -1)
+        initial = vcat(alternate.beta, loading,
+                       log.(sqrt.(max.(diag(diagonal.trait_covariances[1]), 1e-4))),
+                       log.(sqrt.(max.(diag(tip_cov) .- kernel_diagonal .* loading .^ 2, 1e-4))),
+                       log.(alternate.dispersion))
+        retry = fit_trial(candidate; initial_override=initial)
+        if retry === nothing
+            record(label, nothing, "the restart did not return an eligible training fit")
+            continue
+        end
+        record(label, retry, nothing)
+        if retry.loglik > best_value + 1e-8
+            best, best_value = retry, retry.loglik
+        end
+    end
+    return best
+end
+
 function _delta_rank_cv_point(family, log_Y, candidate, geometry, training;
-                              g_tol, iterations, optimizer, mask=nothing)
+                              g_tol, iterations, optimizer, mask=nothing, restart=nothing)
     p = size(log_Y, 1)
     log_training = log_Y[:, training]
     training_mask = mask === nothing ? nothing : mask[:, training]
@@ -445,6 +535,10 @@ function _delta_rank_cv_point(family, log_Y, candidate, geometry, training;
     _delta_rank_validate_measured_groups(training_geometry, observed, candidate, p, label)
     fit = _fit_delta_rank_sources(family, log_training, candidate, training_geometry;
                                   g_tol, iterations, optimizer, observed)
+    if restart !== nothing && _delta_gamma_restart_cell(candidate)
+        fit = _delta_gamma_restart_fit(fit, family, log_training, candidate, training_geometry, observed;
+                                       g_tol, iterations, restart.fold, restart.receipts)
+    end
     diagnostic = _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
     diagnostic === nothing || error("structured Delta training fold: $diagnostic")
     nobs(fit) == observations || error("structured Delta training fit returned the wrong observation count")
@@ -455,7 +549,7 @@ end
 
 function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol, mask,
                              X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer,
-                             link, predictor, folds)
+                             link, predictor, folds, delta_restarts::Bool=false)
     criterion === :blocked_cv || folds === nothing ||
         throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     predictor in (nothing, :shared) ||
@@ -492,13 +586,16 @@ function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, 
         throw(ArgumentError("structured Delta rank selection supports ranks zero or one"))
     geometry = _delta_rank_sources(sources, site_groups, n, p)
     _delta_rank_validate_measured_groups(geometry, observed, sources, p, label)
+    restart_attempts = NamedTuple[]
     fit_candidate(candidate) =
         _fit_delta_rank_sources(family, log_Y, candidate, geometry; g_tol, iterations, optimizer, observed)
     check_fit(fit, candidate) = _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
     result = if criterion === :blocked_cv
         function evaluate(candidate, training)
+            restart = delta_restarts ?
+                (; fold=folds[first(setdiff(eachindex(folds), training))], receipts=restart_attempts) : nothing
             result = _delta_rank_cv_point(family, log_Y, candidate, geometry, training;
-                                          g_tol, iterations, optimizer, mask)
+                                          g_tol, iterations, optimizer, mask, restart)
             return result.held_score
         end
         counts(training) = _structured_rank_measured_fold_counts(observed, geometry.ids, training, ==(-Inf))
@@ -511,5 +608,6 @@ function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, 
         _select_structured_ranks(fit_candidate, sources, ranks; ntraits=p, cells, sites,
                                  criterion, tie_atol, check_fit)
     end
+    result = delta_restarts ? merge(result, (; restart_attempts)) : result
     return mask === nothing ? result : merge(result, (; observation_mask=copy(mask)))
 end

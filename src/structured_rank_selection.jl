@@ -475,6 +475,20 @@ starts and includes optimizer retries. Inspect `restart_attempts` for the
 fold diagnostics. If no start qualifies for a required fold, the selector
 withholds its winner.
 
+For a masked `DeltaGamma` `:blocked_cv` grid, `delta_restarts=true` adds one
+training-only restart to the rank (1, 0) candidate (`phy` rank one, `tip` rank
+zero), where the default fit can stop short of its optimum. Pass the
+relatedness kernel first and the identity kernel second, ranks zero or one for
+both, explicit `folds`, at least one missing response cell, the default
+optimizer and at least 500 iterations. In each training fold the default fit
+competes with two fits started from the rank (0, 0) and rank (0, 1) training
+fits. The fit with the highest eligible training likelihood is kept, and a
+restart must improve it by more than `1e-8`. The full-data refit is not
+restarted. The result includes `restart_attempts`, one row per fold and start
+(`:native`, `Symbol("transferred_0.7")` and `:transferred_1`) with the budget,
+iterations, log likelihood and status. The default is `false`, which leaves
+every score unchanged.
+
 Use `:aic`, `:bic` (measured cells), or `:bic_sites`. By default the
 sample size for `:bic_sites` is the number of columns in `Y`. Supply
 `site_groups`, one label per column, to use the number of distinct
@@ -899,7 +913,8 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
                              iterations=_DefaultStructuredRankIterations(),
                              optimizer=nothing, link=nothing, predictor=nothing,
                              power=nothing, power_group=nothing, gaussian_restarts::Bool=false,
-                             nb1_restarts::Bool=false, count_restarts::Bool=false)
+                             nb1_restarts::Bool=false, count_restarts::Bool=false,
+                             delta_restarts::Bool=false)
     default_iterations = iterations isa _DefaultStructuredRankIterations
     default_iterations && (iterations = family isa COMPoisson ? 110 : 500)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
@@ -926,6 +941,13 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
             _check_structured_rank_coordinates(source, source.rank, p)
         end
     end
+    delta_restarts && (nb1_restarts || count_restarts || gaussian_restarts) &&
+        throw(ArgumentError("supply only one of delta_restarts and the other restart options"))
+    if delta_restarts
+        family isa DeltaGamma ||
+            throw(ArgumentError("delta_restarts requires the DeltaGamma response family"))
+        _check_delta_gamma_restarts(sources, ranks, criterion, mask, Y, optimizer, iterations, folds, site_groups)
+    end
     nb1_restarts && count_restarts && throw(ArgumentError("supply either count_restarts or nb1_restarts, not both"))
     nb1_restarts && !(family isa NB1) && throw(ArgumentError("nb1_restarts requires the NB1 response family"))
     count_restarts && !(family isa Union{NB1,ZiNbinom2}) &&
@@ -947,7 +969,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     if family isa _DeltaRankFamily
         return _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol,
             mask, X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
-            predictor, folds)
+            predictor, folds, delta_restarts)
     end
     predictor === nothing ||
         throw(ArgumentError("predictor is available for structured Delta rank selection"))

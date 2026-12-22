@@ -1579,8 +1579,52 @@ masked_delta_gamma_cv = select_lv(Y_delta_gamma, delta_sources; ranks=(phy=0:1, 
 masked_delta_gamma_cv.best === nothing ? nothing : masked_delta_gamma_cv.best.ranks
 ```
 
-All 16 held comparisons scored in the Linux check. Julia selected
-`phy = 0` and `tip = 0` by blocked CV on this fixture.
+With the default optimizers, both packages scored all 16 folds.
+Julia selected `(phy = 0, tip = 0)` and R selected (1,0) on this fixture.
+When the omissions moved to the third and fourth observations in each
+fold, both selected (1,0). Inspect the scores and messages for the
+individual folds when comparing near-tied candidates across packages.
+
+The difference comes from one fold. In fold 4 of the first omission
+pattern, the default R fit of the (1,0) candidate stopped at a training
+log likelihood of -403.91, while Julia reached -402.81. The held-out
+score is better at R's lower stopping point, so the default R choice of
+(1,0) rests on that stopping point.
+
+To compare the packages at the same training optimum, switch on the
+optional restart. It is off by default.
+
+```julia
+masked_delta_gamma_restart = select_lv(Y_delta_gamma, delta_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=DeltaGamma(), predictor=:shared,
+    site_groups=delta_groups, folds=delta_folds, mask=delta_mask, delta_restarts=true)
+[(a.ranks, a.status, a.blocked_cv) for a in masked_delta_gamma_restart.attempts]
+masked_delta_gamma_restart.best === nothing ? nothing : masked_delta_gamma_restart.best.ranks
+masked_delta_gamma_restart.restart_attempts
+```
+
+The restart applies to the `(phy = 1, tip = 0)` candidate in each training
+fold. In each fold the default fit competes with two fits that start from
+the `(0, 0)` and `(0, 1)` training fits, and the fit with the highest
+training log likelihood that passes the usual checks is kept. A restart
+must improve the likelihood by more than `1e-8` to replace the default
+fit. The other candidates and the full-data refit are fitted as before.
+`restart_attempts` has one row per fold and start (`:native`,
+`Symbol("transferred_0.7")` and `:transferred_1`) with the iteration
+budget, iterations used, log likelihood and status. The same option,
+`delta_restarts = TRUE`, is available in the R selector. It needs masked
+`DeltaGamma()` data, the relatedness source first and the identity source
+second, explicit folds, the default optimizer and ranks zero or one.
+
+With the restart on, Julia and R both selected `(0, 0)` for both omission
+patterns. The largest difference between their fold scores was 0.047 for
+the first pattern (the (1,0) candidate in fold 3, where the two training
+log likelihoods differ by 0.0002) and 0.0002 for the second. The restart
+changed the choice of both packages for the second pattern, and of R for
+the first, from (1,0) to (0,0). In each case the restart reached a higher
+training likelihood, and the held-out score there is worse. The restart
+makes the two packages agree on the fit; it does not make a rank look
+better.
 
 ## Compare ranks for Tweedie measurements
 
