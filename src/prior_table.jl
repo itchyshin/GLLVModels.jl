@@ -425,9 +425,17 @@ function _gllvm_gaussian_intercept_prior_objective(theta, data::AbstractMatrix,
     sigma = exp(theta[p + 1])
     isfinite(sigma) && sigma > 0 || return convert(eltype(theta), _NLL_SENTINEL)
     residual = data .- reshape(beta, p, 1)
-    return length(data) * (log(sigma) + 0.5log(2π)) +
+    value = length(data) * (log(sigma) + 0.5log(2π)) +
         0.5sum(abs2, residual) / sigma^2 +
         _gllvm_gaussian_intercept_prior_nll(resolution, beta, sigma)
+    # With a steep prior the first line-search trial lands hundreds of units away in
+    # log sigma. There sigma is still positive and finite, but the objective is astronomically
+    # large (1e123 and more) with a NaN or infinite derivative, and the Hager-Zhang search
+    # asserts on a non-finite trial derivative (a raw AssertionError out of the fit). Such a
+    # point is a failed evaluation: return the same sentinel as a non-positive sigma, which
+    # also keeps the sentinel plateau above every value the objective can return.
+    (isfinite(value) && value < _NLL_SENTINEL) || return convert(eltype(theta), _NLL_SENTINEL)
+    return value
 end
 
 function _gllvm_prior_gradient!(gradient, resolution::GLLVMPriorResolution, beta, loadings, p::Int, rr::Int)
