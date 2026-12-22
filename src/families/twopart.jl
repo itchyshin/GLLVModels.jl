@@ -775,9 +775,11 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
         # that Optim still reports as converged (no change in x, gradient not small). The
         # optimum for such data has η near the occurrence logit and an sdlog wide enough to
         # reach log y, and that point is known in closed form. A fit that ends below it is
-        # not at an optimum, so the search is run again from there. The descent is monotone,
-        # so the second run cannot end below that point. A fit that already beats it (every
-        # fit on ordinary scales measured) is returned as it was, bit for bit. A first run
+        # not at the maximum, so the search is run again from there. In simulations the second
+        # search never ended below that point. A fit at or above it is returned as it was. That
+        # does not prove it is at the maximum: the check is one-sided. The reference keeps the
+        # loadings start and ignores the offset in the logit, so it is a valid point of the
+        # model but not the best one of its kind. A first run
         # that ended on the failure sentinel is left as the failure it is.
         θocc = vcat(βz0, pack_lambda(Λc0), _dln_shared_occ_logσ(Y, βz0, offset, logσ0, disp_group))
         if !_nll_failed(Optim.minimum(res)) && Optim.minimum(res) > negll(θocc)

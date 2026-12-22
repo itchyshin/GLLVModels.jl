@@ -46,3 +46,24 @@ using Test, GLLVModels, Random, LinearAlgebra
     @test delta_lognormal_marginal_loglik_laplace(Y, zeros(5, 1), β, β, σ; Λz = zeros(5, 1)) ≈
           loglik_reference(Y) rtol = 1e-10
 end
+
+@testset "DeltaLogNormal :shared: a good first search is kept, and the anchored sdlog (#1319)" begin
+    function sim(seed, p, n, K, scale, pocc)
+        rng = MersenneTwister(seed)
+        L = 0.6 .* randn(rng, p, K); b = randn(rng, p); s = 0.3 .+ rand(rng, p); Z = randn(rng, K, n)
+        [rand(rng) < pocc ? scale * exp(b[t] + dot(L[t, :], Z[:, i]) + s[t] * randn(rng)) : 0.0
+         for t in 1:p, i in 1:n]
+    end
+    # Large responses: the first search ends above the reference, and a search from the
+    # reference ends lower, so the first result must be returned.
+    f = fit_delta_lognormal_gllvm(sim(211, 5, 80, 1, 1e6, 0.7); K = 1, predictor = :shared)
+    @test f.converged
+    @test f.loglik > -5425      # -5420.3 when kept; -5433.0 from the reference
+    # Anchored sdlog: root mean square of log y - β - offset, per species and pooled.
+    Y = [1.0 0.0 exp(2.0); exp(1.0) exp(3.0) 0.0]; O = [0.5 0.0 0.0; 0.0 1.0 0.0]; β = [0.2, -0.1]
+    r1 = [-0.7, 1.8]; r2 = [1.1, 2.1]
+    @test GLLVModels._dln_shared_occ_logσ(Y, β, O, zeros(2), :species) ≈
+          [log(sqrt(sum(abs2, r1) / 2)), log(sqrt(sum(abs2, r2) / 2))]
+    @test GLLVModels._dln_shared_occ_logσ(Y, β, O, zeros(1), :shared) ≈
+          [log(sqrt((sum(abs2, r1) + sum(abs2, r2)) / 4))]
+end
