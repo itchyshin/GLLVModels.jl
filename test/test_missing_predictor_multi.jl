@@ -226,3 +226,19 @@ end
         @test norm(res.b .- b_true) ≤ norm(res_cc.b .- b_true) + 0.1
     end
 end
+
+# K above the number of traits used to end in a raw `BoundsError` from the warm start.
+@testset "fit_gllvm_mi_multi: K > p is an ArgumentError" begin
+    rng = MersenneTwister(5)
+    pk, nk = 4, 40
+    Yk = Float64.(rand.(rng, Poisson.(exp.(0.3 .* randn(rng, pk, nk)))))
+    Xk = Matrix{Union{Missing,Float64}}(randn(rng, nk, 2))
+    Xk[4, 1] = missing
+    for K in (pk + 1, pk + 2)
+        err = try fit_gllvm_mi_multi(Poisson(), Yk, Xk; K = K); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("K must be at most the number of traits", err.msg)
+    end
+    fk = fit_gllvm_mi_multi(Poisson(), Yk, Xk; K = pk)
+    @test isfinite(fk.logLik) && size(fk.Λ) == (pk, pk)
+end
