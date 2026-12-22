@@ -140,6 +140,10 @@ Result of [`fit_spde_gaussian`](@ref): the estimated Matérn inverse-range `κ` 
 precision-scale `τ`, the observation variance `σ2`, the mean `μ`, the maximised
 marginal `loglik`, the optimiser `converged` flag and `iterations`, and the mesh
 (`nodes`, `tris`) the model was fit on.
+
+`converged` is `false` when the optimiser reported success but `κ` and `τ` stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `y`, or
+pass `τ_init = 1 / std(y)`, and refit before reading `κ` or `τ`.
 """
 struct SPDEGaussianFit
     κ::Float64

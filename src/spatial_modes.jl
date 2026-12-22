@@ -31,6 +31,10 @@ Result of [`spatial_indep`](@ref) and [`spatial_scalar`](@ref).
 (length `p`); when `common` is true every entry is the single tied scale.
 `κ` is the shared inverse range, `σ2` the shared Gaussian nugget, `loglik`
 the joint marginal log-likelihood, and `nodes` / `tris` the mesh.
+
+`converged` is `false` when the optimiser reported success but every `τ` and `κ`
+stayed at its start and the fitted field did not change the log-likelihood.
+Rescale `Y` to a standard deviation near 1 and refit before reading `κ` or `τ`.
 """
 struct SPDEIndepFit
     β::Vector{Float64}

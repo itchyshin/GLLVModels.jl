@@ -35,6 +35,12 @@ identical to the fixed-effects-only Gaussian likelihood at the fitted
 residual variance, the fit can be on the no-field plateau. The convergence
 check reports failure in this case.
 
+The check has a limit. With a badly scaled response, the spatial scales can
+move and still end at a poor fit that reports convergence. Rescale the
+response to a standard deviation near 1, refit, and compare the
+log-likelihoods after allowing for the change of scale. If a rescaled fit
+still reports no field, the data may contain no detectable spatial field.
+
 ## When to choose a rank
 
 Use the [rank-selection tutorial](rank-selection.md) for verified
