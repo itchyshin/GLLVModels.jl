@@ -268,7 +268,9 @@ family in GLLVModels.jl.
 
 `CensoredPoissonFit` supports Wald and profile intervals through
 [`confint`](@ref). The fit keeps its censoring design (`Yc` / `Nc`), so
-`confint(fit, Y)` needs only the response matrix. `method = :bootstrap` throws an
+`confint(fit, Y)` does not need the censoring design again. A fit made with
+missing cells needs `mask = observed_mask(Y)`, and a fit made with an offset
+needs the same `offset`. `method = :bootstrap` throws an
 `ArgumentError`: the censoring limits of the uncensored cells are not known, so
 censored data cannot be simulated from the fit.
 
