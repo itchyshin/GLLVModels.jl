@@ -91,6 +91,10 @@ not run. See after-task `2026-12-06-parity-miss-screen.md`.
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
+2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia
+1.10.14, `JULIA_NUM_THREADS=1`, `julia --project=. --startup-file=no -e
+'include("test/test_issue_1430_docs.jl")'`: 7 passed, 0 failed, 0 errored, ~25s.
+No `src/` change. See after-task `2026-11-26-issue-1430-missing-eltype-docs.md`.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
