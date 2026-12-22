@@ -11,10 +11,14 @@ using Test, DelimitedFiles, GLLVModels
     @test size(Y) == (5, 30)
     f = fit_studentt_gllvm(Y; K = 2, nu = nothing, disp_group = :species)
     @test abs(f.loglik + 228.1877) <= 1e-3
-    # At least one estimated ν passes 1e6 here, and the Wald route conditions out exactly
-    # those. The likelihood is flat in them, so which ones pass can differ by machine.
+    # At least one estimated ν passes 1e6 here, and the Wald route must condition it out.
+    # Another ν sits just below 1e6 and is flat too, so the fallback for a Hessian that is
+    # not positive definite may drop it as well; that depends on rounding
+    # (for example on --check-bounds=yes).
     ci = confint(f, Y; method = :wald)
-    @test any(>(1e6), f.ν)
-    @test ci.boundary_terms == ["nu[$i]" for i in findall(>(1e6), f.ν)]
+    flat = ["nu[$i]" for i in findall(>(1e6), f.ν)]
+    @test !isempty(flat)
+    @test issubset(flat, ci.boundary_terms)
+    @test all(startswith("nu["), ci.boundary_terms)
     @test !ci.pd_hessian
 end
