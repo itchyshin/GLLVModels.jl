@@ -38,6 +38,22 @@ using GLLVModels, LinearAlgebra, Test
     @test getproperty.(receipts, :budget) == [3,2,2]
     @test getproperty.(receipts, :iterations) == [1,1,1]
 
+    function fit_bfgs(_, remaining)
+        remaining[] -= 1
+        return (; loglik=-0.5)
+    end
+    empty!(receipts)
+    best = G._choose_count_restart(fit_start, check_start, (-1.5, -2.0),
+        (:pc1, :pc2), 7, receipts, 1, "test"; fit_bfgs)
+    @test best.loglik == -0.5
+    @test getproperty.(receipts, :start) == [:native, :pc1, :pc2, :bfgs]
+    @test getproperty.(receipts, :budget) == [2,2,2,1]
+    @test sum(getproperty.(receipts, :iterations)) == 4
+    empty!(receipts)
+    G._choose_count_restart(fit_start, check_start, (-1.5, -2.0),
+        (:pc1, :pc2), 3, receipts, 1, "test"; fit_bfgs)
+    @test getproperty.(receipts, :start) == [:native, :pc1, :pc2]
+
     stopped = select_lv(y, sources; options..., family, iterations=3)
     @test stopped.best === nothing && !stopped.complete
     @test all(attempt -> attempt.iterations <= attempt.budget, stopped.restart_attempts)

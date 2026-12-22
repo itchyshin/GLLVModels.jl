@@ -654,6 +654,14 @@ nb1_fit = fit_gllvm(Y_nb1, auto_rank.(sources); options..., return_selection = t
                 [(a.ranks, a.blocked_cv, a.folds) for a in nb1_fit.selection.attempts])
 ```
 
+To check sensitivity to the observation mask, omit the third measured
+trait-two count in each fold. On that 392-count fixture, the R opt-in
+and Julia opt-in with the extra BFGS start both select `(1, 1)` and
+return all 16 held scores. The largest paired held-score difference is
+0.05944. The default fits select different ranks on this fixture.
+Inspect the fold scores and the restart diagnostics when comparing
+the selected ranks across packages.
+
 ## Compare Gaussian ranks with repeated measurements
 
 Download the [Gaussian measurements](assets/structured-rank-repeated-gaussian.csv)

@@ -1888,7 +1888,7 @@ function _nb1_training_pc_starts(Y, mask, sources, design)
             vcat(beta, loadings[2], sd, loadings[1], sd, dispersion))
 end
 
-function _choose_count_restart(fit_start, check_start, starts, labels, iterations, receipts, fold, family_label)
+function _choose_count_restart(fit_start, check_start, starts, labels, iterations, receipts, fold, family_label; fit_bfgs=nothing)
     if starts === nothing
         for start in labels
             push!(receipts, (; fold, start, budget=0, iterations=0, loglik=missing,
@@ -1897,13 +1897,17 @@ function _choose_count_restart(fit_start, check_start, starts, labels, iteration
     end
     proposals = starts === nothing ? ((:native, nothing),) :
         ((:native, nothing), (labels[1], starts[1]), (labels[2], starts[2]))
+    if starts !== nothing && fit_bfgs !== nothing && iterations >= 4
+        proposals = (proposals..., (:bfgs, nothing))
+    end
     nstarts = length(proposals)
     best = nothing
     for (index, (start, coordinates)) in enumerate(proposals)
         budget = div(iterations, nstarts) + (index <= rem(iterations, nstarts))
         remaining = Ref(budget)
         fit, diagnostic = try
-            fit = fit_start(coordinates, budget, remaining)
+            fit = start === :bfgs ? fit_bfgs(budget, remaining) :
+                fit_start(coordinates, budget, remaining)
             diagnostic = isfinite(fit.loglik) ? check_start(fit) : "training likelihood is nonfinite"
             (fit, diagnostic)
         catch err
@@ -1956,6 +1960,10 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
             sources=candidate, X=mean_design, mask=obs_mask, N=trials, family, g_tol,
             iterations=budget, warm_optimizer=warm, allow_roundoff_psd=true,
             nb1_start=coordinates, nb1_iteration_limit=remaining)
+        fit_bfgs(budget, remaining) = _fit_laplace_rank_sources(data;
+            sources=candidate, X=mean_design, mask=obs_mask, N=trials, family, g_tol,
+            iterations=budget, optimizer=warm, warm_optimizer=warm, allow_roundoff_psd=true,
+            nb1_iteration_limit=remaining)
         function check_start(fit)
             diagnostic = _masked_canonical_rank_diagnostic(fit, family, data, observed_fit,
                 candidate, mean_design; predictive=true)
@@ -1966,7 +1974,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
             return nothing
         end
         return _choose_count_restart(fit_start, check_start, starts, (:pc12, :pc21),
-            iterations, restart_attempts, fold, "NB1")
+            iterations, restart_attempts, fold, "NB1"; fit_bfgs)
     end
     refit(candidate) = nb1_restarts ? fit_for_rank(Y, N, mask, candidate, design, :refit) :
         fit_observed(Y, N, mask, candidate, design)
