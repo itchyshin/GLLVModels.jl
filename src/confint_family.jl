@@ -2564,7 +2564,11 @@ function _family_ci(fit::HurdleNBFit, Y::AbstractMatrix;
                 loglik = fb.loglik)
     end
     names = vcat(_twopart_lin_names(p, K), "r")
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit)
+    # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
+    # Wald Hessian, as for NBGroupedFit and the truncated NB2 fits. Without the flag the
+    # flat direction passed the PD test and r got a finite SE of tens of log units.
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
 end
 
 # --- Zero-inflated Poisson -------------------------------------------------
@@ -2694,7 +2698,11 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
                 loglik = fb.loglik)
     end
     names = vcat(_twopart_lin_names(p, K), "r")
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit)
+    # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
+    # Wald Hessian, as for NBGroupedFit and the truncated NB2 fits. Without the flag the
+    # flat direction passed the PD test and r got a finite SE of tens of log units.
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
 end
 
 # --- Zero-inflated NB + shared site-X (dual γz/γc; Λz=0; shared scalar r) ---
@@ -2757,7 +2765,8 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
                  ["gammac[$k]" for k in γ_free_idx],
                  _confint_lambda_term_names("Lambda", p, K),
                  "r")
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit)
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))   # T14 F1
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
 end
 
 # --- Zero-inflated binomial ------------------------------------------------
