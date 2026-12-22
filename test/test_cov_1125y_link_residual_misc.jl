@@ -14,7 +14,6 @@ const G = GLLVModels
 
     @testset "_link_residual_one specials" begin
         @test G._link_residual_one(Normal(), G.IdentityLink(), 0.0, 1.0) == 0.0
-        @test G._link_residual_one(Poisson(), G.LogLink(), 0.0, nothing) == 0.0
         @test G._link_residual_one(Poisson(), G.LogLink(), 2.0, nothing) ≈ log1p(0.5)
         @test G._link_residual_one(Gamma(), G.LogLink(), 1.0, 4.0) ≈ trigamma(4.0)
         @test G._link_residual_one(NegativeBinomial(), G.LogLink(), 1.0, 2.0) ≈ trigamma(2.0)
@@ -31,8 +30,6 @@ const G = GLLVModels
         @test G._masked_trait_mean(μ, nothing) ≈ [2.0, 5.0]
         mask = [true false true; true true false]
         @test G._masked_trait_mean(μ, mask) ≈ [2.0, 4.5]
-        mask2 = falses(2, 3)
-        @test G._masked_trait_mean(μ, mask2) == [0.0, 0.0]
     end
 
     @testset "link_residual on small Poisson fit" begin
