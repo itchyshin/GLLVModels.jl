@@ -177,3 +177,33 @@ end
     @test_throws InterruptException _delta_restart_with_fault((sources, start) -> throw(InterruptException()))
     @test GLLVModels._DELTA_RESTART_FAULT[] === nothing
 end
+
+@testset "Delta Gamma restart replacement rule is pinned" begin
+    one_cell = (phy=1:1, tip=0:0)
+    # Original mask, fold 3 of the (1, 0) candidate: the restart raises the training log
+    # likelihood by about 2e-4, which is more than 1e-8 and less than 1e-2, so it replaces
+    # the native fit. R keeps its native fit there (its restarts gain nothing), which is
+    # why the cell scores differ between the packages by up to 0.047.
+    c = _delta_restart_case(:original)
+    on = select_lv(c.Y, c.sources; c.options..., ranks=one_cell, family=DeltaGamma(), delta_restarts=true)
+    fold3 = filter(r -> r.fold == 3, on.restart_attempts)
+    native = only(filter(r -> r.start === :native, fold3))
+    kept = only(filter(r -> r.start === Symbol("transferred_0.7"), fold3))
+    @test native.status === :eligible && kept.status === :eligible
+    @test 1e-8 < kept.loglik - native.loglik < 1e-2
+    # Held score of the (1, 0) cell with the restart on, from this fixture (R: 552.06146).
+    @test abs(only(on.attempts).blocked_cv - 552.1083683382884) < 1e-6
+    c = _delta_restart_case(:alternate)
+    on = select_lv(c.Y, c.sources; c.options..., ranks=one_cell, family=DeltaGamma(), delta_restarts=true)
+    @test abs(only(on.attempts).blocked_cv - 552.0731085430422) < 1e-6
+
+    # A fit that does not pass the training diagnostic is never used as a restart. With a
+    # gradient target no fit can reach, every lower-rank fit and every retry is ineligible, so
+    # no restart row may be reported as eligible.
+    c = _delta_restart_case(:original)
+    strict = select_lv(c.Y, c.sources; c.options..., ranks=one_cell, family=DeltaGamma(),
+                       delta_restarts=true, g_tol=1e-14)
+    rows = strict.restart_attempts
+    @test !isempty(rows)
+    @test !any(r -> r.start !== :native && r.status === :eligible, rows)
+end
