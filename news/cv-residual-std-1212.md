@@ -1,1 +1,5 @@
-- **`CVResult.residual_std`: site hold-out is documented as not targeting 1 (refs #1212).** `split = :site` scores held-out sites at latent mode 0; the field docstring and `show` say so.
+- **`CVResult.residual_std`: 1 is no longer given as its target (refs #1212).** Cross-validation scores
+  held-out cells at estimated values, so this number is usually above 1 even when the fitted model is
+  correct, for `split = :random`, `:site` and `:species`. The docstring now gives the reason for each split
+  and, for Gaussian site and species splits, the value to expect. The printed summary no longer says
+  "target ≈ 1". Only text changed; the returned values are the same.

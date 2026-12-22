@@ -8,7 +8,7 @@
 # Evaluates out-of-sample:
 #   - Log-likelihood (conditional and marginal cell/site log-densities)
 #   - Mean Squared Error (MSE)
-#   - Dunn–Smyth randomized quantile residuals (approx N(0, 1) under well-specified models)
+#   - Dunn–Smyth randomized quantile residuals (their spread is usually above 1, also for a correct model; see `CVResult`)
 #
 # References:
 #   - Warton et al. 2015 (So many variables: Joint species distribution modelling)
@@ -32,11 +32,20 @@ Fields:
 - `mse::Float64`: overall out-of-sample Mean Squared Error
 - `residual_mean::Float64`: sample mean of out-of-sample Dunn–Smyth randomized quantile residuals (target ≈ 0)
 - `residual_std::Float64`: sample standard deviation of out-of-sample randomized quantile residuals.
-  Under a well-specified random-entry split this is near 1; under `split = :site` (or when a held-out
-  site has no training cells) scores are evaluated at latent mode 0, so `residual_std` can exceed 1
-  even when the model is correct (Gaussian, held-out sites, `p` traits observed equally
-  often: ≈ `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is, the squared loadings summed over the `K`
-  latent variables for each trait, then averaged over traits).
+  Do not use 1 as its target: held-out cells are scored at estimated values, so it is usually above 1
+  even when the fitted model is the correct one. The reason depends on `split`:
+    - `:random`: the latent score of a site is estimated from that site's other cells (and set to 0 if
+      it has none). For the Gaussian family the fold fit also fills in the held-out cells with their
+      predicted values, which makes its `σ` too small, by a factor of roughly `sqrt(1 - 1 / k_folds)`.
+      Five-fold runs on data simulated from the fitted model gave 1.13 to 1.52 (Gaussian, `p` = 8 to
+      40, closer to 1 for larger `p`) and 1.03 to 1.85 (Poisson, `p` = 8 and 20).
+    - `:site`: a held-out site is scored at latent score 0. For the Gaussian family with all traits
+      observed equally often, `residual_std` is about `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is,
+      the squared loadings summed over the `K` latent variables for each trait, then averaged over traits.
+    - `:species`: a held-out species has no fitted intercept or loadings, so it is scored at the mean
+      intercept of the training species, without a latent term. For the Gaussian family without `X`,
+      `residual_std` is about `sqrt(1 + (sum(abs2, Λ) + sum(abs2, d)) / (p * σ²))`, where `d[t]` is
+      the intercept of species `t` minus that mean.
 - `fold_logliks::Vector{Float64}`: out-of-sample log-likelihood for each fold
 - `fold_mses::Vector{Float64}`: out-of-sample MSE for each fold
 - `fold_residual_means::Vector{Float64}`: mean of quantile residuals per fold
@@ -73,7 +82,7 @@ function Base.show(io::IO, ::MIME"text/plain", res::CVResult)
     println(io, "  Out-of-sample MSE:    ", @sprintf("%.6f", res.mse))
     println(io, "  Residual Mean:        ", @sprintf("%.4f", res.residual_mean), " (target ≈ 0)")
     println(io, "  Residual Std:         ", @sprintf("%.4f", res.residual_std),
-            res.split === :site ? " (site hold-out: not calibrated to 1)" : " (target ≈ 1)")
+            " (usually above 1, also for a correct model)")
     println(io, "\nFold breakdown:")
     println(io, "  Fold     logLik        MSE   Resid.Mean   Resid.Std")
     for k in 1:res.k_folds
