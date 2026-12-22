@@ -3667,6 +3667,26 @@ function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
     return retain_replicates ? merge(result,(replicates=reps,converged=ok,seed=seed,)) : result
 end
 
+# The variational marginals (`<family>_marginal_loglik_va`) take no `link`: each is derived
+# for its family's canonical link, and the variational fitters refuse any other
+# (`_va_require_canonical_link`). `objective = :va` on a fit made with another link therefore
+# differenced the canonical-link ELBO at the estimates of a different model, and returned
+# its standard errors with no message (probit binomial, p = 4, n = 120: 0.21 against the
+# fit's own 0.15, `pd_hessian = true`). Refused here for the same reason the fitters refuse.
+_ci_va_canonical_link(::Union{PoissonFit, NBFit, GammaFit, DeltaGammaFit}) = LogLink()
+_ci_va_canonical_link(::Union{BinomialFit, BetaFit}) = LogitLink()
+_ci_va_canonical_link(fit) = nothing
+
+function _ci_va_require_canonical_link(fit)
+    canonical = _ci_va_canonical_link(fit)
+    (canonical === nothing || !hasproperty(fit, :link)) && return nothing
+    typeof(fit.link) === typeof(canonical) || throw(ArgumentError(
+        "confint: objective = :va is derived for the $(nameof(typeof(canonical))) only, and this " *
+        "$(nameof(typeof(fit))) was made with link = $(nameof(typeof(fit.link))); the variational " *
+        "standard errors would be those of a different model. Use objective = :laplace (the default)."))
+    return nothing
+end
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -3687,6 +3707,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
     if objective === :va && method !== :wald
         throw(ArgumentError("objective=:va currently supports method=:wald only"))
     end
+    objective === :va && _ci_va_require_canonical_link(fit)
     if objective === :va && mask !== nothing
         throw(ArgumentError("objective=:va is not routed for masked confidence intervals; use objective=:laplace"))
     end
