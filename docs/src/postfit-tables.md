@@ -83,7 +83,9 @@ there is no stored ρ for a `scale = :effect` variant.
 `simulate_unit_trait` draws from a balanced two-level Gaussian
 data-generating process (units × traits, within/between variance
 components). Use it to make example data or to check whether fitting recovers
-known parameter values.
+known parameter values. With `r_compat = true` it follows the argument and
+output rules of gllvmTMB's `simulate_unit_trait`: terms you leave out are not in
+the model, and the result is a long table.
 
 ```@docs
 tidy
