@@ -615,9 +615,10 @@ Arguments:
   two-source contract) is not admitted here.
 
 Each `Normal()` trait carries its own residual SD (as in CRAN `gllvm`). gllvmTMB
-instead estimates one shared `sigma_eps` for all Gaussian traits in a mixed-family fit,
-so with two or more Gaussian traits `logLik` and `aic` are not comparable across the
-two programs (Julia's is higher, with more parameters); see the gllvmTMB parity page.
+instead estimates one shared `sigma_eps` for all Gaussian traits in a mixed-family fit.
+With two or more Gaussian traits the per-trait SD adds parameters, so the two programs'
+`logLik`, `df`, `aic` and `bic` are not expected to match; the sign of the `aic`
+difference is not fixed. See the gllvmTMB parity page.
 
 The L-BFGS gradient is a DIRECT ForwardDiff gradient of the pure-value mixed
 marginal (correctness-first v1; analytic per-trait kernels are future performance
