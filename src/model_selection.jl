@@ -251,8 +251,9 @@ accepted solution padded with small lower-triangular loading columns, for
 families whose fitter accepts
 `β_init`/`Λ_init`; the refit is kept only if it passes every check. Rejected fits stay in
 `attempts` with their reason and are never chosen. At least one `K` must be
-accepted or an error is thrown. A Poisson response whose observed counts are all zero is
-refused with an error that says so, because no fit to it converges. Healthy sweeps never trigger a refit, so their
+accepted or an error is thrown. A Poisson response whose observed counts are all zero stops with an error that says so when
+no fit in the sweep converges, as on the default route; with `aghq` or `row_eff` a fit can
+still report convergence. Healthy sweeps never trigger a refit, so their
 results are unchanged. An interrupt is never swallowed.
 
 The information criteria are read straight off the fits via [`aic`](@ref) and

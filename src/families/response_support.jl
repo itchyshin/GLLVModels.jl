@@ -207,9 +207,18 @@ function _all_zero_count_column_indices(Y::AbstractMatrix, mask)
     return cols
 end
 
-# True when every species row has only zero counts in observed cells (degenerate intercept).
-_all_species_all_zero_counts(Y::AbstractMatrix, mask) =
-    (p = size(Y, 1); p > 0 && length(_all_zero_count_column_indices(Y, mask)) == p)
+# True when at least one cell is observed and every observed count is zero.
+function _all_species_all_zero_counts(Y::AbstractMatrix, mask)
+    seen = false
+    @inbounds for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        y = Y[t, i]
+        ismissing(y) && continue
+        iszero(y) || return false
+        seen = true
+    end
+    return seen
+end
 
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
