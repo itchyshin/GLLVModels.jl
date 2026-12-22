@@ -113,6 +113,37 @@ function _spde_fit_verdict(res, θ0)
     return (ll, conv && !_spde_ended_at_start(res, θ0), it)
 end
 
+# On weak-signal data the optimiser can follow the ridge κ → ∞ with τκ² fixed (independent
+# node effects) until the precision is about to overflow, where the finite-difference
+# gradient is zero. κ̂ beyond `_SPDE_KAPPA_RIDGE_FACTOR / h` (h the shortest mesh edge) means a
+# range far below one mesh edge: neither κ nor τ is estimated. The numbers are kept, the fit
+# is reported `converged = false`, and one warning names κ.
+const _SPDE_KAPPA_RIDGE_FACTOR = 1e3
+
+function _spde_min_edge(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
+    h = Inf
+    @inbounds for k in axes(tris, 1), (a, b) in ((1, 2), (2, 3), (3, 1))
+        i = tris[k, a]; j = tris[k, b]
+        d = hypot(nodes[i, 1] - nodes[j, 1], nodes[i, 2] - nodes[j, 2])
+        d > 0 && (h = min(h, d))
+    end
+    return h
+end
+
+function _spde_kappa_ridge_verdict(res, θ0, κ̂::Real, nodes, tris, caller::AbstractString)
+    ll, conv, it = _spde_fit_verdict(res, θ0)
+    h = _spde_min_edge(nodes, tris)
+    if isfinite(h) && κ̂ > _SPDE_KAPPA_RIDGE_FACTOR / h
+        @warn ("$caller: κ̂ = $(round(κ̂; sigdigits = 3)) is far beyond the mesh resolution " *
+               "(κ > $(round(_SPDE_KAPPA_RIDGE_FACTOR / h; sigdigits = 3)) = $(_SPDE_KAPPA_RIDGE_FACTOR)/h, " *
+               "shortest mesh edge h = $(round(h; sigdigits = 3))): the fitted range is far below one " *
+               "mesh edge, so κ and τ are not estimated (the likelihood runs along κ → ∞ with τκ² fixed). " *
+               "The fit is reported converged = false; its log-likelihood and mean structure are kept.")
+        conv = false
+    end
+    return (ll, conv, it)
+end
+
 """
     SPDEGaussianFit
 
@@ -213,6 +244,7 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
     σ2̂ = exp(θ̂[3])
     μ̂ = θ̂[4]
 
-    return SPDEGaussianFit(κ̂, τ̂, σ2̂, μ̂, _spde_fit_verdict(res, θ0)...,
+    return SPDEGaussianFit(κ̂, τ̂, σ2̂, μ̂,
+                           _spde_kappa_ridge_verdict(res, θ0, κ̂, nodes, tris, "fit_spde_gaussian")...,
                            nodes, tris)
 end
