@@ -98,6 +98,7 @@ Returns `(lower, upper, level, at_boundary)`.
 function profile_ci_variance(refit_at::Function, v̂::Real, ℓ_max::Real;
         level::Real = 0.95, lower::Real = 0.0, upper_factor::Real = 50.0,
         tol::Real = 1e-4, maxit::Integer = 80)
+    0 < level < 1 || throw(ArgumentError("profile_ci_variance: level must be in (0, 1); got $level"))
     thr = quantile(Chisq(1), level) / 2
     target = ℓ_max - thr
     g = v -> refit_at(v) - target                 # > 0 inside the CI, < 0 outside
