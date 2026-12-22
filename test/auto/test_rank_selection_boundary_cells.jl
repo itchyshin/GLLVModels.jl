@@ -1,7 +1,7 @@
 using GLLVModels, DelimitedFiles, LinearAlgebra, Test
 
 # Cell-by-cell pin of the table in the rank-selection guide ("Which combinations
-# the named-source selector accepts"). The same 47 small datasets and the same
+# the named-source selector accepts"). The same 34 small datasets and the same
 # calls were used for the one-time comparison with the R package gllvmTMB.
 #
 # What is pinned here:
