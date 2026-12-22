@@ -41,6 +41,7 @@ include("reml.jl")                       # REML for the Gaussian path (restricte
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
+include("unit_latent_unique.jl")         # replicated unit-tier Gaussian latent(unit, unique=TRUE)
 include("simulate.jl")
 include("families/gaussian_pervar.jl")   # Gaussian with per-species variance (gllvmTMB heteroscedastic default)
 include("miss_control.jl")              # miss_control / impute_model: gllvmTMB missing-predictor front end
@@ -293,6 +294,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit,
        fit_gaussian_random_slope, GaussianRandomSlopeFit, gaussian_grouped_intercept_loglik,
        fit_twolevel_gaussian, TwoLevelFit, twolevel_marginal_loglik,
+       fit_latent_unique_unit_gaussian, UnitLatentUniqueGaussianFit,
+       unit_latent_unique_marginal_loglik,
        repeatability, communality_B, communality_W, correlation_B, correlation_W,
        repeatability_wald_ci, repeatability_bootstrap_ci, repeatability_ci,
        TwoLevelRepeatabilityProfileWithdrawn,

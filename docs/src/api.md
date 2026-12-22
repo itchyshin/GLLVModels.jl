@@ -99,6 +99,7 @@ GroupedNonGaussianFit
 grouped_nongaussian_intervals
 fit_gaussian_reml
 fit_twolevel_gaussian
+fit_latent_unique_unit_gaussian
 fit_gaussian_mi_fiml
 miss_control
 GLLVModels.MissControl
@@ -473,6 +474,7 @@ GLLVModels.laplace_loglik_site_xs
 gaussian_reml_loglik
 gaussian_grouped_intercept_loglik
 twolevel_marginal_loglik
+unit_latent_unique_marginal_loglik
 random_slope_marginal_loglik_laplace
 gaussian_pervar_marginal_loglik
 compoisson_marginal_loglik_laplace
@@ -656,6 +658,7 @@ CoevolutionGLMFit
 SPDEGaussianFit
 SPDELatentFit
 TwoLevelFit
+UnitLatentUniqueGaussianFit
 GaussianREMLFit
 GaussianRandomSlopeFit
 PoissonRandomSlopeFit
