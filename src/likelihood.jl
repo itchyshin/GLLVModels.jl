@@ -226,6 +226,12 @@ function gaussian_marginal_loglik(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_ep
         # Λ_phy_aug = hcat(Λ_phy, σ_phy) when both supplied, else whichever
         # is non-nothing (as a p × K_aug matrix).
         A = Λ_U * Λ_U'
+        # `d_total` has eltype Td, which also covers Σ_phy, Λ_phy, σ_phy, σ²_B and σ²_W.
+        # When only those carry ForwardDiff duals (Λ_B, y and σ_eps plain), `A` was a
+        # Float64 matrix and the diagonal update below failed with a raw
+        # `MethodError: no method matching Float64(::ForwardDiff.Dual…)`.
+        TA = promote_type(eltype(A), Td)
+        eltype(A) === TA || (A = Matrix{TA}(A))
         @inbounds for t in 1:p
             A[t, t] += d_total[t]
         end
