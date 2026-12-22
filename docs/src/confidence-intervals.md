@@ -98,7 +98,9 @@ positive-definiteness check) are conditioned out; the rest of the parameters
 Hessian's inverse. The extra `boundary_terms::Vector{String}` names exactly
 which terms were conditioned out (empty when `pd_hessian == true`). This
 mirrors R's `sdreport()`, which NaNs only the degenerate block rather than the
-whole covariance matrix. Note this boundary conditioning applies to the
+whole covariance matrix. At a limit that also sets `fit.converged = false` (NB2
+`r`, Beta `phi` or Gamma `alpha` below 1e-6, NB1 `phi` above 1e6) the Wald call is
+refused instead. Note this boundary conditioning applies to the
 family/grouped-dispersion route (`confint(fit::_CIFit, Y; ...)`,
 `src/confint_family.jl`). The Gaussian path (`confint(fit::GllvmFit; ...)`,
 `src/confint.jl`) does not condition out boundary terms. It reports every
