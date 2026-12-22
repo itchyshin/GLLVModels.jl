@@ -468,9 +468,54 @@ end
 # Student-t: σ²_d = σ²·ν/(ν−2) is μ̂-free (identity link), so no per-site mode solve
 # is needed. Documented at `_link_residual_one(::StudentTFamily, …)` above (Inf when
 # ν ≤ 2, where the t has no finite variance).
-function link_residual(fit::StudentTFit, Y::AbstractMatrix)
+function link_residual(fit::StudentTFit, Y::AbstractMatrix; mask = nothing)
     p = size(fit.Λ, 1)
     σ_vec = fit.σ isa Real ? fill(fit.σ, p) : fit.σ
     ν_vec = fit.ν isa Real ? fill(fit.ν, p) : fit.ν
     return [_link_residual_one(StudentTFamily(ν_vec[t], σ_vec[t]), fit.link, 0.0, σ_vec[t]) for t in 1:p]
 end
+
+# ---------------------------------------------------------------------------
+# Grouped-dispersion Gamma / Beta fits and Student-t: latent-scale extractors (#1690).
+#
+# `GammaGroupedFit` / `BetaGroupedFit` carry one shape / precision per dispersion group;
+# trait t uses `α[group[t]]` / `φ[group[t]]`. They keep their training offset in
+# `fit.offset` and have no X_lv predictor, so the per-trait fitted mean is the same
+# construction as the ungrouped `_trait_mean_fitted` with that offset. `StudentTFit`'s
+# σ²_d = σ²ν/(ν-2) is μ̂-free (link_residual above), so only the Σ / communality /
+# correlation wrappers are missing; `mask` is accepted for signature parity and unused.
+# ---------------------------------------------------------------------------
+
+const _GroupedGammaBetaFit = Union{GammaGroupedFit, BetaGroupedFit}
+
+function _trait_mean_fitted(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = nothing)
+    Z = getLV(fit, Y; rotate = false, mask = mask)
+    η = fit.β .+ fit.Λ * Z'
+    O = _laplace_prediction_offset(fit.offset, Y, nothing, mask, "link_residual")
+    O === nothing || (η .+= O)        # the fitted means at the data include its offset
+    μ = linkinv.(Ref(fit.link), η)
+    return _masked_trait_mean(μ, mask)
+end
+_trait_dispersion(fit::GammaGroupedFit) = [fit.α[g] for g in fit.group]
+_trait_dispersion(fit::BetaGroupedFit)  = [fit.φ[g] for g in fit.group]
+_fit_family(::GammaGroupedFit) = Gamma(1.0, 1.0)   # marker only; dispatch is on the type
+_fit_family(::BetaGroupedFit)  = Beta(1.0, 1.0)
+
+function link_residual(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = nothing)
+    fam  = _fit_family(fit)
+    disp = _trait_dispersion(fit)
+    μ̂    = _trait_mean_fitted(fit, Y; mask = mask)
+    return [Float64(_link_residual_one(fam, fit.link, μ̂[t], disp[t])) for t in eachindex(μ̂)]
+end
+
+const _GroupedLatentFit = Union{GammaGroupedFit, BetaGroupedFit, StudentTFit}
+
+sigma_y_site(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
+    _latent_sigma(fit.Λ, link_residual(fit, Y; mask = mask))
+function communality(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing)
+    ΛΛt = fit.Λ * fit.Λ'
+    Σ = sigma_y_site(fit, Y; mask = mask)
+    return [_safe_ratio(ΛΛt[t, t], Σ[t, t]) for t in 1:size(fit.Λ, 1)]
+end
+correlation(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
+    _latent_correlation(sigma_y_site(fit, Y; mask = mask))

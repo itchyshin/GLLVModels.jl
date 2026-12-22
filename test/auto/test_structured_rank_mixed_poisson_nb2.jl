@@ -74,7 +74,7 @@ using GLLVModels, LinearAlgebra, Random, Test
     @test_throws r"count" select_lv(Y, sources; opts...)
     @test_throws r"no Gaussian residual SD" select_lv(Y, sources; opts..., mask, sigma_eps_fixed=1.0)
     @test_throws ArgumentError select_lv(Y, sources; opts..., mask, N=2)
-    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Poisson(), G.NegativeBinomial(1.0, 0.5)], 3)
+    @test_throws ArgumentError G._mixed_rank_response([G.Normal(), G.Bernoulli(), G.NegativeBinomial(1.0, 0.5)], 3)
     @test_throws ArgumentError G._mixed_rank_response([G.NegativeBinomial(1.0, 0.5), G.NegativeBinomial(1.0, 0.5)], 2)
     for boundary in (1e-6, 10000.0)
         @test occursin("trait rows 3", G._structured_dispersed_cv_diagnostic(family,

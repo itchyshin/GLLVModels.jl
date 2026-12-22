@@ -6,6 +6,100 @@ include("structured_hurdle_poisson_rank.jl")
 include("structured_compoisson_rank.jl")
 
 # Structured rank search for explicitly specified covariance sources.
+struct _AutoRankSource <: _RankSourceSpec
+    source::SourceCovariance
+end
+
+"""
+    auto_rank(source::SourceCovariance)
+
+Mark a latent or independent source for automatic rank selection with `fit_gllvm`.
+Other sources in the vector retain their fixed ranks.
+"""
+function auto_rank(source::SourceCovariance)
+    source.mode in (:latent, :indep) ||
+        throw(ArgumentError("automatic rank requires a latent or independent source"))
+    return _AutoRankSource(source)
+end
+
+function _shared_rank_groups(sources)
+    partitions = map(sources) do source
+        labels = Int[]
+        nodes = Dict{Int,Int}()
+        for row in eachrow(source.projection)
+            node = findfirst(!iszero, row)
+            (node !== nothing && row[node] == 1 && count(!iszero, row) == 1) ||
+                return nothing
+            push!(labels, get!(nodes, node, length(nodes) + 1))
+        end
+        labels
+    end
+    isempty(partitions) && return nothing
+    first_partition = first(partitions)
+    maximum(first_partition; init=0) >= 2 || return nothing
+    return all(==(first_partition), partitions) ? first_partition : nothing
+end
+
+function _normalize_rank_search(raw_sources, ranks, ntraits, max_candidates)
+    sources = SourceCovariance[s isa _AutoRankSource ? s.source : s for s in raw_sources]
+    marked = findall(s -> s isa _AutoRankSource, raw_sources)
+    positional = ranks isa Tuple || ranks isa AbstractVector
+    if (positional || !isempty(marked)) && !allunique(s.name for s in sources)
+        ranks isa Union{NamedTuple,AbstractDict} &&
+            throw(ArgumentError("named rank candidates require unique source names"))
+        sources = [SourceCovariance(Symbol("source_", i), s.covariance, s.projection,
+                                    s.mode, s.rank, s.unique, s.common)
+                   for (i, s) in enumerate(sources)]
+    end
+    if ranks === nothing
+        isempty(marked) && throw(ArgumentError("supply ranks or mark a source with auto_rank"))
+        ranks = Dict(sources[i].name => [d for d in 0:min(5, ntraits - 1) if
+            (d > 0 || sources[i].unique || sources[i].mode === :indep) &&
+            (!(sources[i].unique || sources[i].mode === :indep) ||
+             ntraits * d - d * (d - 1) ÷ 2 + (sources[i].common ? 1 : ntraits) <=
+                ntraits * (ntraits + 1) ÷ 2)] for i in marked)
+    elseif positional
+        selectable = findall(s -> s.mode in (:latent, :indep), sources)
+        length(ranks) == length(selectable) ||
+            throw(ArgumentError("supply one positional rank entry per rank-bearing source"))
+        any(x -> x isa Bool, ranks) && throw(ArgumentError("rank entries must be integers, not booleans"))
+        entries = zip(selectable, ranks)
+        # An entirely fixed positional specification is still one candidate.
+        fixed_only = all(entry -> entry[2] isa Integer && entry[2] == sources[entry[1]].rank, entries)
+        ranks = Dict(sources[i].name => (values isa Integer ? [values] : values)
+                     for (i, values) in entries
+                     if fixed_only || i in marked || !(values isa Integer && values == sources[i].rank))
+    end
+    for (name, candidates) in pairs(ranks)
+        name isa Symbol && any(s -> s.name == name, sources) ||
+            throw(ArgumentError("unrecognized structured rank term: $name"))
+        candidates isa AbstractVector && !isempty(candidates) ||
+            throw(ArgumentError("ranks for $name must be a nonempty integer vector"))
+        all(d -> d isa Integer && !(d isa Bool), candidates) ||
+            throw(ArgumentError("ranks for $name must contain integer ranks"))
+    end
+    if !isempty(marked)
+        names = Set(sources[i].name for i in marked)
+        all(name -> haskey(ranks, name), names) ||
+            throw(ArgumentError("supply rank candidates for every automatic source"))
+        for s in sources
+            s.name in names && continue
+            if haskey(ranks, s.name) && ranks[s.name] != [s.rank]
+                throw(ArgumentError("numeric rank for $(s.name) is fixed"))
+            end
+        end
+        ranks = Dict(name => ranks[name] for name in names)
+    end
+    if max_candidates !== nothing
+        max_candidates isa Integer && !(max_candidates isa Bool) && max_candidates > 0 ||
+            throw(ArgumentError("max_candidates must be a positive integer"))
+        candidate_count = prod(big(length(v)) for v in Base.values(ranks); init=big(1))
+        candidate_count <= max_candidates ||
+            throw(ArgumentError("rank grid has $candidate_count candidates; reduce it or raise max_candidates"))
+    end
+    return sources, ranks
+end
+
 function _structured_rank_grid(sources, ranks, ntraits)
     names = [source.name for source in sources]
     length(unique(names)) == length(names) ||
@@ -105,14 +199,15 @@ function _select_structured_ranks(fit_candidate, sources, ranks;
                     bic=missing, bic_sites=missing, fit=nothing)
         end
     end
+    bic_sample_sizes = (; cells, sites)
     eligible = filter(row -> row.status === :ok, attempts)
     complete = length(eligible) == length(attempts)
-    isempty(eligible) && return (; attempts, criterion, best=nothing, ties=eligible, complete, provisional=false)
+    isempty(eligible) && return (; attempts, criterion, best=nothing, ties=eligible, complete, provisional=false, bic_sample_sizes)
     best_score = minimum(row -> getproperty(row, criterion), eligible)
     ties = filter(row -> getproperty(row, criterion) - best_score <= tie_atol, eligible)
     # Compare rank tuples in the caller’s source declaration order.
     best = argmin(row -> (sum(values(row.ranks)), Tuple(row.ranks)), ties)
-    return (; attempts, criterion, best, ties, complete, provisional=!complete)
+    return (; attempts, criterion, best, ties, complete, provisional=!complete, bic_sample_sizes)
 end
 
 function _bernoulli_rank_diagnostic(fit, Y, sources, X; observed=nothing)
@@ -318,7 +413,7 @@ loglikelihood(fit::LognormalSourcesFit) = fit.loglik
 nobs(fit::LognormalSourcesFit) = nobs(fit.gaussian_fit)
 dof(fit::LognormalSourcesFit) = dof(fit.gaussian_fit)
 
-function _lognormal_source_aliases_residual(source, ntraits)
+function _source_aliases_shared_residual(source, ntraits)
     # A free common diagonal in trait covariance times cI in observation
     # space spans the same covariance direction as the common residual.
     diagonal_shift = source.mode in (:indep, :dep) || source.unique || source.rank == ntraits
@@ -327,6 +422,9 @@ function _lognormal_source_aliases_residual(source, ntraits)
     scale = projected[1, 1]
     return isfinite(scale) && scale > 0 && isdiag(projected) && all(==(scale), diag(projected))
 end
+
+_lognormal_source_aliases_residual(source, ntraits) =
+    _source_aliases_shared_residual(source, ntraits)
 
 function _lognormal_rank_diagnostic(fit)
     variance = fit.sigma_eps^2
@@ -337,14 +435,18 @@ end
 _valid_structured_group_label(label) = !ismissing(label) && !(label isa AbstractFloat && isnan(label))
 
 """
-    select_lv(Y, sources; ranks, criterion, family=Normal(), N=nothing,
+    select_lv(Y, sources; ranks=nothing, criterion=:bic, family=Normal(), N=nothing,
               folds=nothing, site_groups=nothing, tie_atol=1e-8, kwargs...)
 
 Compare independent ranks for covariance sources. Rows of `Y` are traits
 and columns are measurement units.
 Set `ranks` to a named collection
 such as `(phy=0:1, tip=1:2)`. Sources omitted from `ranks` keep their
-existing ranks. A rank-zero candidate retains the source's diagonal trait
+existing ranks. Alternatively pass a tuple with one entry per rank-bearing
+source in declaration order. Mark sources with `auto_rank` to generate
+candidate ranks automatically. Automatic and positional searches count
+the grid before fitting and default to a limit of 100 candidates, which
+can be overridden with `max_candidates`. A rank-zero candidate retains the source's diagonal trait
 covariance. Each candidate uses the same fixed effects, data and residual
 specification. Distinct names label the sources. Check that their projected
 covariances permit the individual variance components to be estimated. If a
@@ -354,7 +456,8 @@ observation SD, supply a justified finite positive `sigma_eps_fixed`.
 Use `:aic`, `:bic` (measured cells), or `:bic_sites`. By default the
 sample size for `:bic_sites` is the number of columns in `Y`. Supply
 `site_groups`, one label per column, to use the number of distinct
-groups for repeated measurements.
+groups for repeated measurements. Automatic and positional searches
+infer a common one-hot grouping when the source projections identify it.
 The result contains `attempts`, `best`, `ties`, `complete`, and
 `provisional`. A failed or nonconverged fit stays in `attempts` without
 becoming the winner. If every fit fails, `best` is `nothing`. A provisional
@@ -652,7 +755,7 @@ vector. Compare information criteria or use `:blocked_cv` with
 entries for unmeasured cells. The likelihood and sample-size counts use
 the measured cells. A masked training split needs at least two observed
 groups, a measured response for every trait, and a positive observed
-count for every Poisson trait. A held split needs a measured response.
+count for every Poisson or NB2 trait. A held split needs a measured response.
 The held score subtracts the training Laplace log likelihood from the
 joint log likelihood at the training estimates, including the fitted
 Gaussian residual SD. A held score may be positive when a measured
@@ -669,12 +772,18 @@ the shared residual SD separately from the source variances. In blocked
 CV, evaluate both likelihoods in the held score at the training fit's
 Gamma shapes and, when present, the training fit's Gaussian residual SD.
 
-With Poisson and NB2 count traits, supply `Poisson()` and
-`NegativeBinomial(r, 0.5)` markers, with at least one of each. Both use
-log means. The marker supplies a starting size `r`. The model
-estimates a size per NB2 trait, recorded in `sizes` in NB2 trait order.
+Combine `NegativeBinomial(r, 0.5)` with `Normal()`, `Poisson()`, or both. A mixture of
+`Normal()`, `Gamma()`, and `NegativeBinomial(r, 0.5)` estimates a Gaussian
+residual SD and separate Gamma shapes and NB2 sizes in their trait orders.
+This mixture can also contain Bernoulli traits with both outcomes observed
+in the fitted data and in each blocked-CV training fold.
+NB2 uses a log mean. With Normal traits, use replicated measurements to
+identify the Gaussian residual SD separately from the source variances.
+The NB2 marker supplies a starting size `r`. The model estimates a size
+per NB2 trait, recorded in `sizes` in NB2 trait order.
 Eligible sizes are strictly between `1e-6` and `10000`. Both likelihoods
-used for each held score use the training fit's sizes.
+used for each held score use the training fit's sizes and, when present,
+the training fit's Gaussian residual SD.
 
 `Ordinal()` uses an ordinal logit link by default or probit with
 `link=ProbitLink()`. `OrdinalLogit()` uses the logit link. The structured
@@ -729,13 +838,34 @@ likelihood from the joint Laplace log likelihood at those training estimates.
 Measured fold rows include cell, group and zero counts. Positive held log
 densities are valid. A failed required fold withholds the winner.
 """
-function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
-                   ranks, criterion::Symbol, family=Normal(), N=nothing, folds=nothing,
-                   site_groups=nothing, tie_atol=1e-8, mask=nothing,
-                   X=nothing, coefficient_names=nothing,
-                   sigma_eps_fixed=nothing, g_tol=family isa COMPoisson ? 2e-6 : 1e-6,
-                   iterations=family isa COMPoisson ? 110 : 500,
-                   optimizer=nothing, link=nothing, predictor=nothing, power=nothing, power_group=nothing)
+function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
+                   ranks=nothing, criterion::Symbol=:bic, max_candidates=nothing,
+                   site_groups=nothing, kwargs...)
+    new_interface = ranks === nothing || ranks isa Tuple || ranks isa AbstractVector ||
+        any(s -> s isa _AutoRankSource, sources)
+    resolved, ranks = _normalize_rank_search(sources, ranks, size(Y, 1),
+        max_candidates === nothing && new_interface ? 100 : max_candidates)
+    if new_interface && site_groups === nothing
+        site_groups = _shared_rank_groups(resolved)
+        site_groups === nothing && criterion === :bic_sites &&
+            throw(ArgumentError("supply site_groups for this criterion when sources lack a shared grouping"))
+    end
+    selection = _select_lv_resolved(Y, resolved; ranks, criterion, site_groups, kwargs...)
+    new_interface || return selection
+    source_terms = [(index=i, name=s.name, mode=s.mode,
+                     fixed_rank=haskey(ranks, s.name) ? nothing : s.rank)
+                    for (i, s) in enumerate(resolved)]
+    bic_site_basis = site_groups === nothing ? :measurement_columns : :site_groups
+    return (; selection..., source_terms, bic_site_basis)
+end
+
+function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=nothing, folds=nothing,
+                             site_groups=nothing, tie_atol=1e-8, mask=nothing,
+                             X=nothing, coefficient_names=nothing, sigma_eps_fixed=nothing,
+                             g_tol=family isa COMPoisson ? 2e-6 : 1e-6,
+                             iterations=family isa COMPoisson ? 110 : 500,
+                             optimizer=nothing, link=nothing, predictor=nothing,
+                             power=nothing, power_group=nothing)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
@@ -1096,7 +1226,7 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     end
     function fit_candidate(data, candidate, design, method=optimizer)
         if lognormal && sigma_eps_fixed === nothing
-            aliased = findfirst(source -> _lognormal_source_aliases_residual(source, p), candidate)
+            aliased = findfirst(source -> _source_aliases_shared_residual(source, p), candidate)
             aliased === nothing || throw(ArgumentError(
                 "Lognormal residual variance is confounded with source $(candidate[aliased].name); supply sigma_eps_fixed"))
         end
@@ -1151,8 +1281,8 @@ finds no eligible rank combination or the full-data refit fails, return
 `nothing`. The information log includes the full selector result under
 `selection`, including failed attempts and provisional status.
 """
-function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:SourceCovariance};
-                   ranks, criterion, kwargs...)
+function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVector{<:_RankSourceSpec};
+                   ranks=nothing, criterion=:bic, return_selection::Bool=false, kwargs...)
     selection = select_lv(Y, sources; ranks, criterion, kwargs...)
     best = selection.best
     message = if best === nothing
@@ -1165,7 +1295,8 @@ function fit_gllvm(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
         "fit_gllvm: chose structured ranks $(best.ranks) by $criterion."
     end
     @info message selection
-    return best === nothing ? nothing : best.fit
+    fit = best === nothing ? nothing : best.fit
+    return return_selection ? (; fit, selection) : fit
 end
 
 function _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
@@ -1545,7 +1676,7 @@ function _masked_dispersed_cv_likelihoods(family, observed, design, projected, s
     elseif family isa Union{Beta,BetaBinom}
         fit.precisions
     elseif family isa _MixedRankResponse
-        _mixed_rank_fit_dispersion(fit)
+        _mixed_rank_fit_dispersion(family, fit)
     else
         family isa NB1 ? fit.nb1_dispersion : fit.sizes
     end
@@ -1707,7 +1838,7 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothi
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.precisions), lift;
                                           allow_roundoff_psd=true)
     end
-    log_dispersion = log.(_mixed_rank_fit_dispersion(fit))
+    log_dispersion = log.(_mixed_rank_fit_dispersion(family, fit))
     return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log_dispersion, lift)
 end
 
@@ -1751,7 +1882,8 @@ function _structured_dispersed_cv_diagnostic(family::_MixedRankResponse, fit, p)
     end
     if any(family.nb2)
         trait_rows = findall(family.nb2)
-        return _nb2_cv_diagnostic(fit, length(trait_rows); trait_rows, lower_label="lower diagnostic")
+        diagnostic = _nb2_cv_diagnostic(fit, length(trait_rows); trait_rows, lower_label="lower diagnostic")
+        diagnostic === nothing || return diagnostic
     end
     trait_rows = findall(family.gamma)
     return isempty(trait_rows) ? nothing : _gamma_rank_diagnostic(fit, length(trait_rows); trait_rows)

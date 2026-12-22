@@ -1,4 +1,13 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-22: PR 1658 (`fit_phylo_latent_poisson_gllvm`) merged with main `2567fb2e5`, plus a rounding allowance in the inner Newton line search (refs #1658). Totoro, R 4.6.1, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`, test environment from `test/Project.toml`.
+`include("test/auto/test_phylo_latent_poisson.jl")` with the fix: 43 passed on Julia 1.13.1 and on 1.10.14. The same file on the merge without the fix: 39 passed, 4 failed on both versions, all four in the new testset (logLik -189.797 on 1.13.1 and -189.902 on 1.10.14 against R's -189.689).
+R against Julia, tolerance `1e-6 + 1e-4 * max(|R|, |Julia|)` and 1e-6 relative for logLik: 12 simulated data sets, logLik and Sigma_phy, 132 of 132 within tolerance with the fix and 113 of 132 without.
+Neighbours on 1.13.1, 0 failed: `test_phylo_latent_rounding_floor` 23, `test_newick_input_messages_1165` 24, `test_curvature_census` 66, `test_response_support_730_structure` 214, `test_bootstrap_decisions` 120, `test_quality` with Aqua and JET 11, `test_shard_selection` 43, `test_docstring_ref_linebreaks` 2, `auto/test_news_fragments` 147, `auto/test_test_file_assignment` 2193 + 45.
+`test_phylo_latent_twin.jl` (Gaussian): 91 passed, 1 failed on 1.13.1 (line 90, `fh.converged`), and the same on plain main `2567fb2e5`; 92 passed on 1.10.14 on both.
+Docs, Julia 1.10.14: `GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl` exit 0, `tools/check_reader_surface.py --landing-contract` and `--rendered docs/build/1` exit 0. Full `Pkg.test` not run. See after-task `2026-12-22-phylo-latent-poisson-line-search-1658.md`.
+After an independent review of `a62270851`: the default fit now runs from two starts (fixed, and SVD of the log species means) and keeps the better one, with a test for that and one for step halving. `test/auto/test_phylo_latent_poisson.jl`: 48 passed on Julia 1.13.1 and 1.10.14, each with and without `--check-bounds=yes`. Faults put back on 1.13.1: fixed start only, 3 checks fail; no halving, 1; strict line search, 4.
+160 new simulated sets against R's default fit: 0 more than 0.001 log-likelihood units low, 8 with the fixed start alone. The 12 earlier sets: 132 of 132, unchanged. Neighbours on 1.13.1, 0 failed: rounding floor 23, Newick messages 24, curvature census 66, response support 214, quality with Aqua and JET 11, shard selection 43, docstring links 2, news fragments 147, file assignment 2193 + 45. Docs build and both reader-surface checks exit 0. Full `Pkg.test` not run.
+
 2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
 `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
 exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
@@ -90,6 +99,14 @@ not run. See after-task `2026-12-06-parity-miss-screen.md`.
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
+2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia
+1.10.14, `JULIA_NUM_THREADS=1`, `julia --project=. --startup-file=no -e
+'include("test/test_issue_1430_docs.jl")'`: 7 passed, 0 failed, 0 errored, ~25s.
+No `src/` change. See after-task `2026-11-26-issue-1430-missing-eltype-docs.md`.
+2026-11-26: #1449 `fit_gllvm_cov` family guard (Ordinal, ZIPoisson, ZINegBin).
+Julia 1.10.14: `julia --project=. test/test_fit_gllvm_cov_family_guard_1449.jl` —
+14 passed, 0 failed. Full `Pkg.test` not run.
+2026-11-25: Coverage lane cursor-cloud-1125y10. Six new `test/test_cov_1125y10_*.jl` files (140 passing cases, ~69s local Julia 1.10.14); `test/runtests.jl` append only; no `src/` edits. After-task `docs/dev-log/after-task/2026-11-25-coverage-1125y10.md`.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on

@@ -17,7 +17,9 @@
 #
 #     log p(Y) ~= q(g_hat) + (K/2) logdet Q - (1/2) logdet H,
 #     q(g)  = -(1/2) sum_k g_k' Q g_k + sum_{t,o} log Pois(Y[t,o]; exp(eta[t,o])),
-#     H     = I_K (x) Q + data Fisher blocks (exact: the log link is canonical).
+#     H     = Q (x) I_K + data Fisher blocks (exact: the log link is canonical),
+#
+# with g stacked node by node (the K fields of a node are adjacent).
 #
 # v1 scope: Poisson, log link only; no X_lv, no unique term, no covariates, no
 # missing cells. This is distinct from the internal S1 proof in
@@ -115,7 +117,9 @@ function _plp_mode(Y, beta, Lambda, QK, node_of_obs; maxiter::Integer = 100,
         for _half in 1:30
             g_trial = g .+ step .* delta
             q1 = _plp_logpost(Y, beta, Lambda, QK, node_of_obs, g_trial)
-            if isfinite(q1) && q1 >= q0
+            # At the mode a Newton step changes q by less than its rounding error,
+            # so a strict q1 >= q0 can reject every halving (refs #1658).
+            if isfinite(q1) && q1 >= q0 - 1e-12 * (1 + abs(q0))
                 g = g_trial
                 accepted = true
                 break
@@ -150,6 +154,23 @@ function _plp_unpack(theta::AbstractVector, T::Integer, d::Integer)
     return theta[1:T], unpack_lambda(@view(theta[(T + 1):end]), T, d)
 end
 
+# Loadings start taken from the data: rank-d SVD of the centred log species means, rotated
+# to the lower-triangular form that `pack_lambda` stores.
+function _plp_start_loadings(Y, node_of_obs, d)
+    nodes = Base.unique(node_of_obs)
+    M = zeros(size(Y, 1), length(nodes))
+    for (j, s) in enumerate(nodes)
+        obs = findall(==(s), node_of_obs)
+        M[:, j] = log.(vec(sum(@view(Y[:, obs]); dims = 2)) ./ length(obs) .+ 0.5)
+    end
+    M .-= sum(M; dims = 2) ./ length(nodes)
+    F = svd(M)
+    r = min(d, length(F.S))
+    L = zeros(size(Y, 1), d)
+    L[:, 1:r] = F.U[:, 1:r] .* transpose(F.S[1:r]) ./ sqrt(length(nodes))
+    return pack_lambda(_lower_triangular_loadings(L))
+end
+
 """
     fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree, start = nothing,
                                    g_tol = 1e-5, iterations = 400) -> PhyloLatentPoissonFit
@@ -167,13 +188,16 @@ string or an `AugmentedPhy`; ultrametric, as for [`fit_phylo_latent_gllvm`](@ref
 labels observation `o`; species are matched to tips by label. The fields `g_k`
 are integrated out by a joint Laplace approximation over the augmented tree
 nodes (sparse Cholesky). Only the rotation-free `Sigma_phy = Lambda * Lambda'`
-is identified (the loading signs and, for `d > 1`, the lower-triangular
-convention fix the parametrisation); compare fits on `loglik`, `beta` and
+is identified: for `d > 1` the lower-triangular form fixes the rotation, but the
+sign of each loading column stays arbitrary. Compare fits on `loglik`, `beta` and
 `Sigma_phy`.
 
 Keywords: `d` is the latent rank (`1 <= d <= T`); `tree` is required; `start` is an
 optional packed start `[beta; pack_lambda(Lambda)]` of length `T + rr_theta_len(T, d)`
-(default: log mean counts and `init_theta_rr`); `g_tol` (finite, positive) and
+(default: two starts, both with `beta` at the log mean counts, one with `init_theta_rr`
+loadings and one with loadings from the log species means; the fit with the higher
+`loglik` is returned, which can still be a lower optimum, so on difficult data also try
+other values of `start`); `g_tol` (finite, positive) and
 `iterations` are the L-BFGS gradient tolerance and iteration cap; `newton_maxiter`
 (default 100) and `newton_tol` (default 1e-10) control the inner Newton search for the
 field mode. A fit whose inner Newton search fails at some `theta` scores that `theta`
@@ -211,13 +235,16 @@ function fit_phylo_latent_poisson_gllvm(Y::AbstractMatrix{<:Real}, species::Abst
     cholQ = cholesky(Symmetric(Q))
     logdetQ = logdet(cholQ)
 
-    theta0 = if start === nothing
+    # `Lambda = 0` is always a stationary point and lower optima exist, so the default is
+    # two starts: a fixed one and one from the data. The better optimum is kept.
+    starts = if start === nothing
         beta0 = [log(max(sum(@view Yc[t, :]) / n + 0.25, 1e-4)) for t in 1:T]
-        vcat(beta0, init_theta_rr(T, d))
+        [vcat(beta0, init_theta_rr(T, d)),
+         vcat(beta0, _plp_start_loadings(Yc, node_of_obs, d))]
     else
-        collect(Float64, start)
+        [collect(Float64, start)]
     end
-    length(theta0) == T + rr_theta_len(T, d) || throw(ArgumentError(
+    length(starts[1]) == T + rr_theta_len(T, d) || throw(ArgumentError(
         "start must have length $(T + rr_theta_len(T, d)) = T + rr_theta_len(T, d)"))
 
     nll = function (theta)
@@ -227,9 +254,13 @@ function fit_phylo_latent_poisson_gllvm(Y::AbstractMatrix{<:Real}, species::Abst
         return isfinite(ll) ? -ll : 1e12
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
+    runs = [Optim.optimize(nll, theta0, ls,
+                           Optim.Options(g_tol = g_tol, iterations = iterations);
+                           autodiff = :finite) for theta0 in starts]
+    res = runs[1]
+    for run in runs[2:end]          # a difference under 1e-6 is a tie: keep the first
+        Optim.minimum(run) < Optim.minimum(res) - 1e-6 && (res = run)
+    end
     theta_hat = collect(Optim.minimizer(res))
     beta_hat, Lambda_hat = _plp_unpack(theta_hat, T, d)
     verdict = _fit_verdict(res)
