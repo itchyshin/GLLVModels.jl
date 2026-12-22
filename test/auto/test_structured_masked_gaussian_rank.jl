@@ -1,4 +1,44 @@
-using GLLVModels, LinearAlgebra, Logging, Random, Test
+using DelimitedFiles, GLLVModels, LinearAlgebra, Logging, Random, Test
+
+@testset "Gaussian kernel restarts respect caller-supplied controls" begin
+    groups = collect(1:6)
+    Y = [sin(i + j) for i in 1:2, j in groups]
+    K = [0.6^abs(i-j) for i in groups, j in groups]
+    sources = [SourceCovariance(K; groups, name, rank=1, unique=true)
+               for name in (:left, :right)]
+    options = (; ranks=(left=[1], right=[1]), criterion=:blocked_cv,
+                folds=repeat(1:2; inner=3), sigma_eps_fixed=.25, gaussian_restarts=true)
+    @test_throws r"default optimizer controls" select_lv(Y, sources; options..., optimizer=:lbfgs)
+    @test_throws r"default optimizer controls" select_lv(Y, sources; options..., iterations=25)
+    @test_throws r"positive-rank latent sources" select_lv(Y, sources;
+        merge(options, (; ranks=(left=[0], right=[1])))...)
+    zero_companion = [sources[1], SourceCovariance(K; groups, name=:right, mode=:indep)]
+    @test_throws r"positive-rank latent sources" select_lv(Y, zero_companion;
+        merge(options, (; ranks=(left=[1],)))...)
+    @test_throws r"non-nothing fold labels" select_lv(Y, sources;
+        merge(options, (; folds=[nothing, nothing, nothing, 2, 2, 2]))...)
+end
+
+@testset "Gaussian kernel restart records identify training folds and the refit" begin
+    assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+    asset(name) = joinpath(assets, "structured-rank-two-kernel-$name.csv")
+    data, _ = readdlm(asset("responses"), ','; header=true)
+    Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 3:end]))
+    groups = collect(axes(Y, 2))
+    folds = Int.(data[:, 2])
+    sources = [SourceCovariance(readdlm(asset(string(name)), ',', Float64) + 1e-8I;
+                               groups, name, rank=1, unique=true)
+               for name in (:left, :right)]
+    selection = select_lv(Y, sources; ranks=(left=[1], right=[1]), criterion=:blocked_cv,
+                          site_groups=groups, folds, sigma_eps_fixed=.25,
+                          gaussian_restarts=true, g_tol=1e-5)
+    @test selection.complete
+    @test selection.best.fit.observations == 98
+    records = selection.restart_attempts
+    @test length(records) == 5
+    @test [record.fold for record in records] == [unique(folds); nothing]
+    @test all(record -> sum(attempt.budget for attempt in record.attempts) == 500, records)
+end
 
 @testset "Repeated Gaussian blocked CV validates the groups in each fold" begin
     labels = collect(1:40)
@@ -217,4 +257,104 @@ end
     aliased = select_lv(hidden, sources; options..., mask, sigma_eps_fixed=nothing)
     @test !aliased.complete && aliased.best === nothing
     @test all(row -> occursin("residual confounding", row.message), only(aliased.attempts).folds)
+end
+
+@testset "Quoted named Gaussian kernel ranks agree with the source API" begin
+    asset(name) = joinpath(pkgdir(GLLVModels), "docs", "src", "assets",
+                          "structured-rank-two-kernel-$name.csv")
+    raw, _ = readdlm(asset("responses"), ','; header=true)
+    labels = String.(raw[:, 1])
+    folds = Int.(raw[:, 2])
+    Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), raw[:, 3:end]))
+    # Reverse matrix order independently of observation order.
+    order = reverse(axes(raw, 1))
+    kernels = [(readdlm(asset(name), ',', Float64) + 1e-8I)[order, order]
+               for name in ("left", "right")]
+    kernel_env = (K1=kernels[1], K2=kernels[2])
+    kernel_labels = labels[order]
+    groups = collect(order)
+    data = (unit=labels,)
+    sources = [SourceCovariance(K; groups, name, rank=1, unique=true)
+               for (K, name) in zip(kernels, (:ancestry, :habitat))]
+    auto = :(y ~ 1 + kernel_latent(unit, K=K1, d="auto", name="ancestry", unique=true) +
+                     kernel_latent(unit, K=K2, d="auto", name="habitat", unique=true))
+    fixed = :(y ~ 1 + kernel_latent(unit, K=K1, d=1, name="ancestry", unique=true) +
+                      kernel_latent(unit, K=K2, d=1, name="habitat", unique=true))
+    options = (; folds, criterion=:blocked_cv, ranks=(ancestry=1:2, habitat=[1]),
+                sigma_eps_fixed=.25, gaussian_restarts=true, g_tol=1e-5)
+    explicit = select_lv(Y, sources; options...)
+    formula = with_logger(NullLogger()) do
+        gllvm(auto, Y, data; kernel_labels, kernel_env, return_selection=true, options...)
+    end
+    @test formula.selection.complete
+    @test length(formula.selection.attempts) == 2
+    @test formula.selection.best.ranks == (ancestry=1, habitat=1)
+    @test isequal(formula.selection.attempts, explicit.attempts)
+    @test isequal(formula.selection.restart_attempts, explicit.restart_attempts)
+    @test formula.fit.parameters == explicit.best.fit.parameters
+    fixed_options = (; sigma_eps_fixed=.25, g_tol=1e-5)
+    fixed_formula, fixed_sources = with_logger(NullLogger()) do
+        (gllvm(fixed, Y, data; kernel_labels, kernel_env, fixed_options...),
+         fit_gllvm(Y, sources; ranks=(1, 1), fixed_options...))
+    end
+    @test fixed_formula.parameters == fixed_sources.parameters
+    @test fixed_formula.loglik == fixed_sources.loglik
+    complete_y = coalesce.(Y, 0.0)
+    complete_formula = gllvm(fixed, complete_y, data;
+        kernel_labels, kernel_env, gaussian_restarts=false, fixed_options...)
+    complete_sources = fit_gaussian_sources(complete_y; sources, fixed_options...)
+    @test complete_formula.parameters == complete_sources.parameters
+    @test_throws r"requires automatic kernel ranks" gllvm(fixed, complete_y, data;
+        kernel_labels, kernel_env, gaussian_restarts=true, fixed_options...)
+    duplicate_name = :(y ~ 1 + kernel_latent(unit, K=K1, name="same") +
+                               kernel_latent(unit, K=K2, name="same"))
+    @test_throws r"distinct names" gllvm(duplicate_name, Y, data;
+        kernel_labels, kernel_env, fixed_options...)
+    @test_throws r"cover every observed group" gllvm(auto, Y, data;
+        kernel_labels=kernel_labels[1:end-1], kernel_env, options...)
+    @test_throws r"positive sigma_eps_fixed" gllvm(auto, Y, data; kernel_labels, kernel_env)
+    @test_throws r"requires automatic kernel ranks" gllvm(fixed, Y, data;
+        kernel_labels, kernel_env, gaussian_restarts=true, fixed_options...)
+    fixed_companion = :(y ~ 1 +
+        kernel_latent(unit, K=K1, d="auto", name="ancestry", unique=true) +
+        kernel_latent(unit, K=K2, d=1, name="habitat", unique=true))
+    companion_options = merge(options, (; ranks=(ancestry=1:2,)))
+    companion_explicit = select_lv(Y, sources; companion_options...)
+    companion = with_logger(NullLogger()) do
+        gllvm(fixed_companion, Y, data; kernel_labels, kernel_env,
+              return_selection=true, companion_options...)
+    end
+    @test companion.selection.complete
+    @test companion.selection.best.ranks == (ancestry=1,)
+    @test all(row -> keys(row.ranks) == (:ancestry,), companion.selection.attempts)
+    @test isequal(companion.selection.attempts, companion_explicit.attempts)
+    @test isequal(companion.selection.restart_attempts, companion_explicit.restart_attempts)
+    @test companion.fit.parameters == companion_explicit.best.fit.parameters
+    @test isequal(map(row -> row.folds, companion.selection.attempts),
+                  map(row -> row.folds, formula.selection.attempts))
+    fixed_first = :(y ~ 1 +
+        kernel_latent(unit, K=K1, d=1, name="ancestry", unique=true) +
+        kernel_latent(unit, K=K2, d="auto", name="habitat", unique=true))
+    fixed_first_options = merge(options, (; ranks=(habitat=[2],)))
+    unequal = with_logger(NullLogger()) do
+        gllvm(fixed_first, Y, data; kernel_labels, kernel_env,
+              return_selection=true, fixed_first_options...)
+    end
+    unequal_explicit = select_lv(Y, sources; fixed_first_options...)
+    unequal_all_auto = with_logger(NullLogger()) do
+        gllvm(auto, Y, data; kernel_labels, kernel_env, return_selection=true,
+              merge(options, (; ranks=(ancestry=[1], habitat=[2])))...)
+    end
+    @test unequal.selection.complete && unequal_all_auto.selection.complete
+    @test unequal.selection.best.ranks == (habitat=2,)
+    @test isequal(unequal.selection.attempts, unequal_explicit.attempts)
+    @test isequal(only(unequal.selection.attempts).folds,
+                  only(unequal_all_auto.selection.attempts).folds)
+    @test unequal.fit.parameters == unequal_explicit.best.fit.parameters == unequal_all_auto.fit.parameters
+    too_many_loadings = SourceCovariance(kernels[1]; groups, name=:ancestry, rank=2, unique=true)
+    @test_throws r"rank 2 for ancestry has more free coordinates than covariance entries" select_lv(
+        Y[1:3, :], [too_many_loadings, sources[2]];
+        merge(options, (; ranks=(habitat=[1],)))...)
+    @test_throws ArgumentError select_lv(Y, sources;
+        merge(options, (; ranks=(ancestry=[-1],)))...)
 end

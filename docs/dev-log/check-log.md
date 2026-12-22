@@ -22879,3 +22879,7 @@ the paired mask. The reader source check passed for 24 files.
 2026-12-17: The masked beta-binomial rank test uses a fixed count matrix. The previous seeded generator produced different fixtures on Julia 1.10.14 and 1.13.5. A cross-replay on Linux found the same boundary refusal for the 1.10 draw on both runtimes and two eligible folds for the fixed draw. Both versions passed all 50 masked-fixture assertions. See [the after-task report](after-task/2026-12-17-masked-betabinomial-julia-110.md).
 
 2026-12-17. Public structured ranks for Gaussian, Poisson, and Gamma traits on base `bf56c814`. Julia 1.13.4 used one Julia thread and one BLAS thread. The new public test passed 77 assertions, and six neighboring files passed 366 more. The explicit and shortcut comparisons agreed for all four cell BIC candidates, all 16 held scores, and the respective full-data fits. Both BIC conventions and blocked CV selected ranks (1,1) on 392 measured responses. Removing the last Gamma trait from a training split withheld the CV winner. Held-score checks preserved positive continuous densities and refused positive scores for count-only holdouts. See [the after-task report](after-task/2026-12-17-structured-rank-mixed-gaussian-poisson-gamma.md).
+
+2026-12-21. Quoted two-kernel Gaussian rank selection and fixed positive
+companion admission passed on Julia 1.10.14 and 1.13.5. See the
+[quoted Gaussian kernel rank report](after-task/2026-12-21-quoted-gaussian-kernel-ranks.md).

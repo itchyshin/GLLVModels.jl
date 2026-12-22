@@ -1509,7 +1509,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
                                     warm_optimizer=nothing, allow_roundoff_psd=false, nb2_predictive=false,
                                     beta_predictive=false,
                                     binomial_link::Union{Nothing,_NoncanonicalBinomialRankLink}=nothing,
-                                    mask::Union{Nothing,AbstractMatrix{Bool}}=nothing)
+                                    mask::Union{Nothing,AbstractMatrix{Bool}}=nothing,
+                                    nb1_start=nothing, nb1_iteration_limit=nothing)
     binomial_link === nothing || family isa Binomial ||
         throw(ArgumentError("a noncanonical binomial link requires a binomial response"))
     p, n = size(Y)
@@ -1576,13 +1577,20 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     fg!(F, G, theta) = _laplace_rank_fg!(F, G, theta, y, trials, design, projected, sources, p;
                                        family, lift, allow_roundoff_psd, nb2_predictive, beta_predictive,
                                        kernel_factors, binomial_link, observed)
-    initial = _laplace_rank_start(Y, design, sources; family, N, binomial_link, observed)
+    initial = nb1_start === nothing ? _laplace_rank_start(Y, design, sources; family, N, binomial_link, observed) : nb1_start
     isfinite(fg!(true, nothing, initial)) || throw(ArgumentError("initial Laplace likelihood is unavailable"))
     default_method = Optim.LBFGS(linesearch=Optim.LineSearches.BackTracking())
     method = _optimizer_method(optimizer, default_method; route="structured Laplace rank")
     default_options = Optim.Options(; g_tol, iterations)
-    run(method, start, options=default_options) =
-        Optim.optimize(Optim.only_fg!(fg!), start, method, options)
+    function run(method, start, options=default_options)
+        nb1_iteration_limit === nothing && return Optim.optimize(Optim.only_fg!(fg!), start, method, options)
+        nb1_iteration_limit[] > 0 || error("NB1 restart iteration budget exhausted")
+        cap = min(nb1_iteration_limit[], options.iterations)
+        nb1_iteration_limit[] -= cap
+        result = Optim.optimize(Optim.only_fg!(fg!), start, method, Optim.Options(; g_tol, iterations=cap))
+        nb1_iteration_limit[] += cap - Optim.iterations(result)
+        return result
+    end
     function diagnose(result, method, start_kind)
         theta = Optim.minimizer(result)
         fresh = similar(theta)

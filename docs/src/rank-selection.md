@@ -19,6 +19,12 @@ Distinct source names label the model components. Check whether the
 projected kernels and variance terms allow those components to be estimated
 separately.
 
+The names `phy` and `tip` in this grid come from the two
+`SourceCovariance` calls below. You can also pass an unnamed
+candidate tuple in source order and inspect `grid.source_terms` for
+the mapping. With a formula, put `d = "auto"` on each term whose
+rank you want to search. A numeric `d` fixes that term.
+
 ```@example structured_rank
 using DelimitedFiles, GLLVModels, LinearAlgebra
 
@@ -155,6 +161,56 @@ Both kernels contribute covariance between training and held groups.
 All 16 fold scores are available and the example selects (1,1).
 A failed required fold leaves the grid undecided.
 
+For this design, `gaussian_restarts=true` tries up to three
+starts per fit with a shared optimizer budget. The training fit
+for each fold is chosen by its training likelihood among starts
+that pass the fit checks. Inspect the attempt records alongside
+the fold scores.
+
+```julia
+kernel_restart_cv = select_lv(
+    kernel_y, kernel_sources; ranks=(left=1:2, right=1:2),
+    criterion=:blocked_cv, site_groups=kernel_groups, folds=kernel_folds,
+    sigma_eps_fixed=0.25, gaussian_restarts=true,
+)
+[(attempt.ranks, attempt.blocked_cv, attempt.status) for attempt in kernel_restart_cv.attempts]
+first(kernel_restart_cv.restart_attempts)
+kernel_restart_cv.best === nothing ? nothing : kernel_restart_cv.best.ranks
+```
+
+This option uses fixed positive observation SD, trait intercepts,
+one measurement per shared group and positive ranks for both kernels.
+Leave the optimizer and its iteration cap at their defaults.
+
+The quoted Julia formula uses the same named kernels as the R formula.
+`kernel_labels` lists the group labels in matrix row order. Each name in
+`ranks` comes from that term's `name` argument. A numeric `d` fixes the
+rank for the term. This example searches both terms, giving
+`habitat` a single candidate. To hold `habitat` fixed in the formula,
+set its `d = 1` and use `ranks=(ancestry=1:2,)`. The returned ranks
+then list only the searched term. Restarts still require both terms
+to have positive ranks.
+
+```julia
+kernel_formula = :(y ~ 1 +
+    kernel_latent(unit, K=K_left, name="ancestry", d="auto", unique=true) +
+    kernel_latent(unit, K=K_right, name="habitat", d="auto", unique=true))
+kernel_label_order = String.(kernel_data[:, 1])
+kernel_auto = gllvm(
+    kernel_formula, kernel_y, (unit=kernel_label_order,);
+    kernel_env=(K_left=effective_kernel("left"), K_right=effective_kernel("right")),
+    kernel_labels=kernel_label_order, ranks=(ancestry=1:2, habitat=[1]),
+    criterion=:blocked_cv, folds=kernel_folds, sigma_eps_fixed=0.25,
+    gaussian_restarts=true, g_tol=1e-5, return_selection=true,
+)
+kernel_auto.selection.attempts
+```
+
+This quoted route covers two named Gaussian kernels on the same grouping
+with fixed positive observation SD. The restart option requires one
+measurement per group. Read each attempt's fold scores before using
+`kernel_auto.fit`; a required failed fold withholds the winner.
+
 To include diagonal-only trait covariances for either source, use
 `ranks=(left=0:1, right=0:1)`. This four-candidate grid selects (0,0) on the same
 measured fixture. Each source retains one trait variance per trait
@@ -203,6 +259,15 @@ The fold table shows all 20 comparisons. A held left group contributes
 corresponding training data. A missing required fold score leaves the
 blocked comparison without a winner. Intervals from a selected fit are
 conditional on its chosen ranks.
+
+The left groups define the held folds in both calls. R supplies
+`folds = data$left` and keeps `unit = "measurement"` for the measurement IDs.
+Julia counts measurement columns in its group fields
+when `site_groups` is omitted. Here `site_groups = left` is unavailable
+because the other source projection varies within each left group.
+Use the measured-cell counts and fold labels to compare the same
+holdouts. Separate fitting can produce different means or covariances
+and therefore different held scores.
 
 ## Compare Poisson ranks for two named kernels
 
@@ -412,6 +477,30 @@ Julia. Blocked CV chooses (1,1) in R and (0,0) in Julia. The same
 training estimates produce the same held scores in both packages.
 The optimizers found different estimates for (1,1), especially in fold
 three. Inspect the fold scores and messages alongside the selected ranks.
+
+#### Try training-only restarts
+
+For these measured NB1 responses, you can try additional starts when
+both kernels have rank one. Each fit uses only training responses to
+form its starts and select an eligible training solution. Held counts
+enter only when the chosen training fit is scored. The other candidate
+ranks use the ordinary fit. Inspect the recorded attempts alongside the
+fold scores, especially when the leading losses are close. The
+source-based call fits one intercept per trait.
+
+```julia
+options = (; ranks, criterion = :blocked_cv, family = nb1_family,
+           folds, site_groups = groups, iterations = 1500, count_restarts = true)
+nb1_retry = select_lv(Y_nb1, sources; options...)
+display([(a.ranks, a.blocked_cv, a.status) for a in nb1_retry.attempts])
+display(nb1_retry.restart_attempts)
+
+nb1_fit = fit_gllvm(Y_nb1, auto_rank.(sources); options..., return_selection = true)
+@assert nb1_retry.complete && nb1_retry.best !== nothing &&
+        nb1_retry.best.fit !== nothing && nb1_fit.fit !== nothing
+@assert isequal([(a.ranks, a.blocked_cv, a.folds) for a in nb1_retry.attempts],
+                [(a.ranks, a.blocked_cv, a.folds) for a in nb1_fit.selection.attempts])
+```
 
 ## Compare Gaussian ranks with repeated measurements
 
@@ -1080,6 +1169,34 @@ Julia blocked grid chose `(phy = 1, tip = 1)`. R chose
 `(phy = 1, tip = 0)`. Both scorers agreed when given the same
 fitted training parameters. One training fold reached a different
 optimizer solution and accounted for most of the held-score difference.
+
+#### Try training-only restarts for the masked comparison
+
+On this layout, `count_restarts` tries alternative starts when the
+relationship kernel has rank one and the independent group effect
+has rank zero. The fit chooses an eligible start by training
+likelihood, then scores its held counts. The other rank candidates
+use their ordinary fits. Inspect the attempt diagnostics alongside
+the fold scores.
+
+```julia
+zinb2_retry = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
+    folds=zinb2_folds, mask=zinb2_mask, iterations=1500, count_restarts=true)
+[(a.ranks, a.status, a.blocked_cv) for a in zinb2_retry.attempts]
+zinb2_retry.restart_attempts
+
+zinb2_fit = fit_gllvm(Y_zinb2, auto_rank.(zinb2_sources);
+    ranks=(phy=0:1, tip=0:1), criterion=:blocked_cv,
+    family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
+    folds=zinb2_folds, mask=zinb2_mask, iterations=1500,
+    count_restarts=true, return_selection=true)
+@assert zinb2_retry.complete && zinb2_retry.best !== nothing &&
+        zinb2_retry.best.fit !== nothing && zinb2_fit.fit !== nothing
+@assert isequal([a.folds for a in zinb2_retry.attempts],
+                [a.folds for a in zinb2_fit.selection.attempts])
+```
+
 
 ## Compare ranks for zero-inflated binomial counts
 
