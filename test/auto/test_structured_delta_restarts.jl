@@ -192,10 +192,12 @@ end
     @test native.status === :eligible && kept.status === :eligible
     @test 1e-8 < kept.loglik - native.loglik < 1e-2
     # Held score of the (1, 0) cell with the restart on, from this fixture (R: 552.06146).
-    @test abs(only(on.attempts).blocked_cv - 552.1083683382884) < 1e-6
+    # The tolerance allows for bounds checking (about 2e-6) and is far below the 0.047 that
+    # one fold 3 choice changes.
+    @test abs(only(on.attempts).blocked_cv - 552.1083683382884) < 1e-4
     c = _delta_restart_case(:alternate)
     on = select_lv(c.Y, c.sources; c.options..., ranks=one_cell, family=DeltaGamma(), delta_restarts=true)
-    @test abs(only(on.attempts).blocked_cv - 552.0731085430422) < 1e-6
+    @test abs(only(on.attempts).blocked_cv - 552.0731085430422) < 1e-4
 
     # A fit that does not pass the training diagnostic is never used as a restart. With a
     # gradient target no fit can reach, every lower-rank fit and every retry is ineligible, so
