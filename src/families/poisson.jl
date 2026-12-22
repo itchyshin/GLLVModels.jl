@@ -204,7 +204,8 @@ weight by the same constant does **not** scale `loglik` by that constant. Weight
 use the finite-difference gradient and are refused together with `X_lv` or AGHQ.
 
 All-zero data: when every observed count of every species is zero, no intercept has a finite
-maximum-likelihood value. The fit still returns, with a warning and `converged = false`.
+maximum-likelihood value under the log link (under the identity link the maximum is not unique).
+The fit still returns, with a warning and `converged = false`.
 
 `hessian` selects the Laplace log-det curvature only (`:fisher` expected /
 `:observed` joint — TMB's choice); the inner mode search is always

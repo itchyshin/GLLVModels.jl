@@ -39,8 +39,8 @@ Fields:
       it has none). For the Gaussian family the fold fit also fills in the held-out cells with their
       predicted values, which makes its `σ` too small, by a factor of roughly `sqrt(1 - 1 / k_folds)`.
       Five-fold runs on data simulated from the fitted model gave 1.13 to 1.52 (Gaussian, `p` = 8 to
-      40, closer to 1 for larger `p`) and 1.02 to 4.00 (Poisson, `p` = 8 and 20; largest with few
-      species and strong loadings).
+      40, closer to 1 for larger `p`). Poisson runs (`p` = 8 and 20) were mostly between 1 and 2,
+      but some with strong loadings were above 4.
     - `:site`: a held-out site is scored at latent score 0. For the Gaussian family with all traits
       observed equally often, `residual_std` is about `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is,
       the squared loadings summed over the `K` latent variables for each trait, then averaged over traits.
