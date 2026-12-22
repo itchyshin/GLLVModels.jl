@@ -131,7 +131,9 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
 
     Zemp = log.(max.(Y, 1e-6))
     mask === nothing || _mask_warmstart!(Zemp, mask)
-    β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n : collect(float.(β_init))
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
+    β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n : collect(Float64, β_init)
     Λ0 = if Λ_init === nothing
         Zc = Zemp .- β0
         F = svd(Zc)
@@ -142,7 +144,7 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
         end
         L
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))
