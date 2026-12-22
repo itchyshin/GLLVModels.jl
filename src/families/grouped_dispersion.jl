@@ -936,14 +936,14 @@ end
 
 # Shared-slope least squares start: Z[t,i] ≈ β_t + Σ_k γ_k X[t,i,k]. Per-trait centring removes
 # β; γ solves the pooled normal equations; returns (β, γ, residual matrix).
-# With a `mask`, the unobserved cells of `Z` and of every covariate are first set to their
-# trait's observed mean (`_mask_warmstart!`), so they drop out of the centred sums and the
-# start depends on the observed cells only. Without this the start read `X` at unobserved
-# cells, which may hold NaN there (`_check_finite_covariates` allows it): γ came out NaN and
-# the SVD of the residuals stopped with a LAPACK error.
+# With a `mask` and a non-finite covariate, which `_check_finite_covariates` allows at unobserved
+# cells only, the unobserved cells of `Z` and of every covariate are first set to their trait's
+# observed mean (`_mask_warmstart!`). Otherwise γ came out NaN and the fit stopped with a
+# linear algebra error. Finite covariates keep the start they always had, bit for bit,
+# also at unobserved cells: the start picks the optimum, so changing it can change the fit.
 function _cov_ols_start(Z::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing)
     p, n = size(Z); q = size(X, 3)
-    if mask !== nothing
+    if mask !== nothing && !all(isfinite, X)
         Z = _mask_warmstart!(float.(Z), mask)
         X = float.(X)
         for k in 1:q
