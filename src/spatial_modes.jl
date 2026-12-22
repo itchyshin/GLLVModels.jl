@@ -92,6 +92,11 @@ The bar LHS must be `0 + trait`. `common` and `rho` may be written in the
 term. A keyword passed as well must agree with the term. `rho` other than 1,
 an augmented LHS, and the pre-0.1.4 orientation `coords | trait` are refused.
 `d` is not an argument of this term.
+
+Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `Y` to a
+standard deviation near 1 and refit. If the rescaled fit still reports no field, the
+data may contain no detectable spatial field.
 """
 function spatial_indep end
 
@@ -141,6 +146,11 @@ calls fit that same model.
 
 `common` is not an argument here. `family` must be `Normal()`, as for
 `spatial_indep`. `rho` other than 1 is refused.
+
+Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `Y` to a
+standard deviation near 1 and refit. If the rescaled fit still reports no field, the
+data may contain no detectable spatial field.
 """
 function spatial_scalar end
 

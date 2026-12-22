@@ -185,6 +185,11 @@ The parameter vector is `θ = [log κ, log τ, log σ², μ]` (the three positiv
 on the log line, `μ` free). Optimisation is L-BFGS with a BackTracking line search
 and a finite-difference gradient (`autodiff = :finite`). Warm start: `κ`, `τ` from
 `κ_init`, `τ_init`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`.
+
+Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `y` to a
+standard deviation near 1 and refit. If the rescaled fit still reports no field, the
+data may contain no detectable spatial field.
 """
 function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;

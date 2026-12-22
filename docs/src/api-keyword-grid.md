@@ -28,7 +28,8 @@ structure=[:(...)])`. See [Structured dependence](structured-dependence.md)
 for the supported fitting paths and [Temporal covariance](temporal.md) for
 series, occasion and replication requirements.
 
-For a Gaussian mesh model with a single `spatial_indep` field, check
+For a Gaussian mesh model fitted with `spatial_indep`, `spatial_scalar`
+(one shared field variance) or `fit_spde_gaussian`, check
 `fit.converged` before interpreting the range or field scales. If those
 estimates stay at their starting values and the likelihood is nearly
 identical to the fixed-effects-only Gaussian likelihood at the fitted
