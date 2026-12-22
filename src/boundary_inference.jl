@@ -48,6 +48,11 @@ function chibar2_pvalue(LRT::Real, q::Integer)
     return p
 end
 
+# A log-likelihood as `Float64` or wider. `float(::Float32)` stays `Float32`, where
+# `2 * (ℓ_full - ℓ_reduced)` can overflow to `Inf` although both inputs and their
+# difference are finite; R's `2 * (ll_full - ll_reduced)` is always double precision.
+_loglik_float(x::Real) = convert(promote_type(Float64, typeof(float(x))), x)
+
 """
     variance_lrt(ℓ_full, ℓ_reduced; n_boundary=1) -> NamedTuple
 
@@ -58,12 +63,15 @@ maximised log-likelihoods (full model vs the reduced model with those variances 
 evidence's conservatism (be too large) — the boundary correction halves (q=1) it. Throws
 `ArgumentError` if `ℓ_full` or `ℓ_reduced` is `NaN` — mirroring gllvmTMB's `R/chibar.R`,
 which refuses a missing/non-numeric log-likelihood rather than silently reporting "no
-evidence" for it.
+evidence" for it. Both log-likelihoods are widened to at least `Float64` before the
+subtraction (wider types such as `BigFloat` are kept), so finite `Float32` or `Float16`
+inputs cannot overflow the doubled difference to `Inf`; gllvmTMB computes the same
+statistic in double precision.
 """
 function variance_lrt(ℓ_full::Real, ℓ_reduced::Real; n_boundary::Integer = 1)
     (isnan(ℓ_full) || isnan(ℓ_reduced)) &&
         throw(ArgumentError("ℓ_full and ℓ_reduced must each be a single, non-missing numeric value; got NaN"))
-    LRT = 2 * (float(ℓ_full) - float(ℓ_reduced))
+    LRT = 2 * (_loglik_float(ℓ_full) - _loglik_float(ℓ_reduced))
     return (LRT = LRT, pvalue = chibar2_pvalue(LRT, n_boundary), n_boundary = n_boundary)
 end
 
