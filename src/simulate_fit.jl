@@ -130,7 +130,7 @@ stream).
 offset, `simulate(fit, n)` at the training site count uses the stored training offset
 (the same term as [`predict`](@ref)); a constant one is reused at any `n`. Otherwise pass
 an explicit `offset` (p×n), which always replaces the stored one; without it, another `n`
-or a stored offset that is non-finite at masked cells throws an `ArgumentError`. On an
+or a stored non-zero offset that is non-finite at masked cells throws an `ArgumentError`. On an
 AGHQ fit with a non-zero stored offset, simulating a different number of sites than the
 fit needs an explicit `offset` (`ArgumentError`). A non-finite or wrongly shaped `offset`
 is refused.

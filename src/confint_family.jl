@@ -4203,7 +4203,7 @@ entries of `vec(B_lv)`. `method = :wald` (delta method), `:profile` (invert the
 likelihood-ratio statistic by constrained refit — asymmetry- and
 boundary-respecting; `se` is `NaN` since the interval need not be symmetric), or
 `:bootstrap` (percentiles of `B_lv`). A fit made with an `offset` needs the same
-`offset` here (`method = :wald` or `:profile`; the bootstrap simulator has no offset route
+`offset` here (`method = :wald` or `:profile`; the bootstrap has no offset route
 and refuses one); the objective is checked against `fit.loglik` for every method, the
 bootstrap included, and a mismatch throws, as in [`confint`](@ref): a fit made with an
 offset is refused when bootstrapped without it. For `method = :profile`,
@@ -4251,12 +4251,12 @@ function confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit,
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
     O = _ci_offset(offset, Y, nothing)
     method === :bootstrap && O !== nothing && throw(ArgumentError(
-        "confint_lv_effects: method = :bootstrap has no offset route (the simulator draws from " *
-        "the offset-free model); use method = :wald or :profile with the offset"))
+        "confint_lv_effects: method = :bootstrap has no offset route (its refits are " *
+        "offset-free); use method = :wald or :profile with the offset"))
     nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N, O)
     # Same rule as `confint(fit, Y)`, and it runs for every method: the rebuilt objective must
     # reproduce the fit's own log-likelihood, or the fit used an offset (or N) that was not
-    # given here. The bootstrap simulates from and refits the offset-free model, so an offset
+    # given here. The bootstrap refits the offset-free model, so an offset
     # fit has to be refused there too, not only on the Wald and profile routes.
     let rebuilt = -nll(fit.theta_packed)
         if !_ci_reproduces(rebuilt, fit.loglik)
