@@ -103,12 +103,15 @@ extract_cross_correlations(Sigma, [2, 3]; is_covariance = true).table
 ```
 
 Without `is_covariance = true` the matrix must be a correlation, and a diagonal
-that is not 1 is an error. There are no intervals, and no link residual is added.
+that is not 1 is an error. There are no intervals, and no link residual is added;
+the `Sigma` from `extract_Sigma()` in R already includes it by default.
 
 On a Gaussian fit, `block_indices` applies the same formula to the fit's own
-columns, using `extract_Sigma` at the chosen level. With `has_diag = true` and
-`K_W == 0` that covariance holds the unidentified split described above, so
-do not interpret the result.
+columns, using the correlation that `extract_correlations` returns at the chosen
+level. If the fit has no diagonal term (`has_diag = false`, the default) and the
+block spans all `K` latent axes, the result is 1 for every partner whatever the
+data. With `K_W > 0` a `GllvmFit` does not identify the `:unit` tier, so do not
+interpret the result.
 
 ## What is not here
 

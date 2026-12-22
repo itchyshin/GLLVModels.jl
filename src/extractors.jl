@@ -455,8 +455,9 @@ level is validated and thrown, matching [`bootstrap_Sigma`](@ref).
 With `block_indices`, return the nominal-block multiple correlation of
 `gllvmTMB::extract_cross_correlations()`: each partner column against the
 linear span of the block. The block is the caller's contrast columns (this
-package does not infer a multinomial trait). The covariance is
-[`extract_Sigma`](@ref) at `part = :total`, standardized to a correlation.
+package does not infer a multinomial trait). The correlation is the one
+[`extract_correlations`](@ref) returns at the same `level`, so a one-column
+block gives the absolute value of the `traits_i` and `traits_j` result.
 `partner_indices` defaults to every column outside the block. `GllvmFit`
 again accepts only `level = :unit`; `TwoLevelFit` accepts `:unit` and
 `:unit_obs`. Point estimates only: no interval columns. See the matrix
@@ -464,7 +465,11 @@ method for the quadratic form, the returned fields, and the input checks.
 
 The block route applies the formula to a Gaussian fit's own columns. It does not
 give the nominal-trait result of gllvmTMB, because GLLVModels.jl cannot fit a
-multinomial trait with latent variables.
+multinomial trait with latent variables. On a fit with no diagonal term
+(`has_diag = false`, the default), a block whose loadings span all `K` latent
+axes explains every partner exactly, so `multiple_r` is 1 whatever the data.
+With `K_W > 0`, the `:unit` tier of a `GllvmFit` is not identified, and neither
+is this result.
 """
 function extract_cross_correlations(fit::GllvmFit; level::Symbol = :unit,
                                     traits_i::Union{Nothing,AbstractVector{<:Integer}} = nothing,
@@ -482,7 +487,7 @@ function extract_cross_correlations(fit::GllvmFit; level::Symbol = :unit,
         lvl === :unit || throw(ArgumentError(
             "extract_cross_correlations(::GllvmFit) currently supports level = :unit only " *
             "(GLLVModels.jl computes one site-level correlation tier for GllvmFit); got :$level"))
-        Σ = extract_Sigma(fit; level = lvl, part = :total).Sigma
+        Σ = _r_tier_total(fit, lvl)
         return extract_cross_correlations(Σ, block_indices;
                                            partner_idx = partner_indices, is_covariance = true)
     elseif slice_mode

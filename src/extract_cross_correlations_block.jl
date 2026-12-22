@@ -43,8 +43,10 @@ label; otherwise `partner` is the column index.
 This is the formula only. GLLVModels.jl cannot fit a multinomial trait with
 latent variables ([`fit_multinomial_gllvm`](@ref) has fixed effects only), so
 no fit in this package supplies the matrix for a nominal trait. Pass one from
-elsewhere, such as the `Sigma` of a gllvmTMB fit, with any link residual
-already added to its diagonal.
+elsewhere, such as the `Sigma` that gllvmTMB's `extract_Sigma()` returns. With
+its default `link_residual = "auto"` that matrix already holds the link
+residual, which for a nominal block is `(π²/6)(I + J)`: `π²/3` on the diagonal
+and `π²/6` between contrasts.
 
 Also throws `ArgumentError` when `R` is non-square, non-finite, or
 asymmetric beyond the shared symmetry tolerance, or when `block_idx` or

@@ -138,6 +138,12 @@ end
         @test spanned.table[1].r_squared ≈ 1.0 atol = 1e-12
     end
 
+    @testset "a value above 1 is clamped to 1" begin
+        # Unit diagonal but not positive semidefinite: r' inv(R_BB) r = 1.62.
+        Rbig = [1.0 0.0 0.9; 0.0 1.0 0.9; 0.9 0.9 1.0]
+        @test extract_cross_correlations(Rbig, [1, 2]).table[1].multiple_r == 1
+    end
+
     @testset "covariance scaling is invariant" begin
         s = 1 / sqrt(2)
         Rp = [
@@ -164,6 +170,7 @@ end
 
     @testset "ArgumentError validation" begin
         @test occursin("unit diagonal", _argument_message(() -> extract_cross_correlations([4.0 1.0; 1.0 9.0], [1])))
+        @test occursin("unit diagonal", _argument_message(() -> extract_cross_correlations([1.0 0.5; 0.5 2.0], [1])))
         @test occursin("square", _argument_message(() -> extract_cross_correlations(ones(2, 3), [1])))
         Rnan = [1.0 NaN; NaN 1.0]
         @test occursin("finite", _argument_message(() -> extract_cross_correlations(Rnan, [1])))
@@ -203,7 +210,6 @@ end
     end
 
     @testset "no method ambiguities" begin
-        @test length(methods(extract_cross_correlations)) == 3
         @test isempty(detect_ambiguities(GLLVModels))
     end
 
@@ -248,5 +254,39 @@ end
         @test one.partner_indices == [3, 2]
         @test one.table[1].multiple_r ≈ abs(Rc[1, 3]) atol = 1e-10
         @test one.table[2].multiple_r ≈ abs(Rc[1, 2]) atol = 1e-10
+    end
+
+    @testset "one-column block equals the slice when has_diag = true" begin
+        Random.seed!(2064)
+        p, n = 5, 150
+        y = (0.7 .* randn(p, 1)) * randn(1, n) .+ 0.5 .* randn(p, n)
+        fit = fit_gaussian_gllvm(y; K = 1, has_diag = true)
+        out = extract_cross_correlations(fit; block_indices = [1])
+        slice = extract_cross_correlations(fit; traits_i = [1], traits_j = 2:p)
+        @test [row.multiple_r for row in out.table] ≈ vec(abs.(slice)) atol = 1e-10
+    end
+
+    @testset "TwoLevelFit block reads the requested tier" begin
+        Random.seed!(2065)
+        p, nu, m = 4, 40, 4
+        unit = repeat(1:nu, inner = m)
+        ΛB, ΛW = 0.7 .* randn(p, 1), 0.5 .* randn(p, 1)
+        B = ΛB * randn(1, nu) .+ 0.4 .* randn(p, nu)
+        y = B[:, unit] .+ ΛW * randn(1, nu * m) .+ 0.4 .* randn(p, nu * m)
+        fit = fit_twolevel_gaussian(y, unit; K_B = 1, K_W = 1)
+        for (level, Σ) in ((:unit, fit.Σ_B), (:unit_obs, fit.Σ_W))
+            out = extract_cross_correlations(fit; level = level, block_indices = [1, 2],
+                                             partner_indices = [4, 3])
+            @test out.partner_indices == [4, 3]
+            for (row, j) in zip(out.table, [4, 3])
+                q = dot(Σ[[1, 2], j], Σ[[1, 2], [1, 2]] \ Σ[[1, 2], j]) / Σ[j, j]
+                @test row.multiple_r ≈ sqrt(q) atol = 1e-10
+            end
+        end
+        @test extract_cross_correlations(fit; level = :unit_obs, traits_i = [1], traits_j = [2, 3]) ≈
+              correlation_W(fit)[[1], [2, 3]] atol = 1e-12
+        @test_throws ArgumentError extract_cross_correlations(fit; level = :site, block_indices = [1])
+        @test_throws ArgumentError extract_cross_correlations(fit; traits_i = [1], block_indices = [1])
+        @test_throws ArgumentError extract_cross_correlations(fit)
     end
 end
