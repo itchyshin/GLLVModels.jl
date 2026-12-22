@@ -1354,6 +1354,8 @@ println(_SHARD === nothing ?
     # link_residual on undefined (family, link) pairs throws ArgumentError (refs #1161).
     # Appended last so no existing file changes shard (pinned to shard 4 in the table above).
     _shard_include("test_link_residual_undefined_link.jl")
+    # Base.summary matches short show NOT CONVERGED tag on Laplace fits (refs #1582).
+    _shard_include("test_issue_1582_summary_converged.jl")
     _shard_include("test_issue_1161_link_check.jl")
     _shard_include("test_poisson_weights_latent_1181.jl")   # #1181 Poisson weights not frequency weights at K>=1
     # Lane cursor-cloud-1125y9: confint_family mask/offset, derived percentile, bridge options, etc.
