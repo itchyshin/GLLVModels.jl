@@ -24,6 +24,21 @@ function _require_integer_responses(Y::AbstractMatrix, caller::AbstractString)
         "got eltype $(eltype(Y)) with a non-integral entry."))
 end
 
+# A whole number can still be too large for `Int` (1e20, say). The likelihood and the residuals
+# convert counts with `Int(y)`, which would stop with an `InexactError` that does not name the
+# cell. `mask` marks the observed cells (`nothing` = all); `missing` cells are skipped.
+function _require_int_range(Y::AbstractMatrix, caller::AbstractString; mask = nothing)
+    @inbounds for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        v = Y[t, i]
+        v isa Real && isfinite(v) && v > typemax(Int) || continue
+        throw(ArgumentError("$caller: Y[$t, $i] = $v is too large to be a count; the largest " *
+            "value accepted is typemax(Int) = $(typemax(Int)). Check the data for a wrong unit " *
+            "or a missing-value code."))
+    end
+    return nothing
+end
+
 function _in_support(kind::Symbol, y, Nti)
     y isa Real && isfinite(y) || return false
     kind === :beta     && return 0 < y < 1
