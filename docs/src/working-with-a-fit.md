@@ -69,13 +69,32 @@ u.cov[:, :, s]  # K×K covariance of site s
 u.se            # n×K standard deviations, the square roots of those diagonals
 ```
 
-The default `parm_uncertainty = false` holds the fitted parameters fixed. Every
-site then shares `(I + Λ' Σ_ε^{-1} Λ)^{-1}`, where `Σ_ε` is the diagonal residual
-covariance: `σ²_eps` on the diagonal, plus `σ²_B + σ²_W` when `has_diag = true`.
+With the fitted parameters held fixed, every site shares
+`(I + Λ' Σ_ε^{-1} Λ)^{-1}`, where `Σ_ε` is the diagonal residual covariance:
+`σ²_eps` on the diagonal, plus `σ²_B + σ²_W` when `has_diag = true`. The default
 `parm_uncertainty = true` adds a delta-method term for uncertainty in those
-parameters. `K = 0`, a within-unit tier, a phylogenetic block, and post-hoc
-rotations (`rotate = true`, `:varimax`, `:promax`) throw an `ArgumentError`.
-The bootstrap method above is unchanged.
+parameters. gllvmTMB's `ordination_uncertainty` always includes that term, so
+the default is the setting that corresponds to R. One exception is a fit made
+with a finite `loading_ridge`: the fit does not record the ridge, so the
+information leaves it out and the standard errors do not match gllvmTMB's. If
+the Cholesky factorization of the information fails, `se` and `cov` are `NaN`
+and the call warns. That check is numerical: a model that is not identified,
+such as four traits with `K = 2` and `has_diag = true`, can pass it by rounding
+and return arbitrary, often very large standard errors without a warning. Check
+`fit.converged` too, because this function gives no message for a fit that did
+not converge.
+
+```julia
+u0 = ordination_uncertainty(fit, Y; parm_uncertainty = false)
+```
+
+`parm_uncertainty = false` returns the fixed-parameter covariance alone. It
+does not match R: its standard errors are smaller than the ones gllvmTMB
+reports.
+
+`K = 0`, a within-unit tier, a phylogenetic block, and post-hoc rotations
+(`rotate = true`, `:varimax`, `:promax`) throw an `ArgumentError`. The
+bootstrap method above is unchanged.
 
 ## Predictions and fitted values
 

@@ -48,9 +48,17 @@ using Test
     @test all(row -> row.status === :nonconverged, failed.attempts)
     @test isequal(scores(failed), scores(forced))
     @test occursin("no eligible structured rank combination", failed_log.message)
-    @test_throws UndefKeywordError fit_gllvm(Y, sources; criterion=:bic)
-    @test_throws UndefKeywordError fit_gllvm(Y, sources; ranks=(phy=0:1,))
-    @test_throws ArgumentError fit_gllvm(Y, sources; ranks=[0, 1], criterion=:bic)
+    @test_throws ArgumentError fit_gllvm(Y, sources; criterion=:bic)
+    default_fit = fit_gllvm(Y, sources; ranks=options.ranks,
+                           sigma_eps_fixed=options.sigma_eps_fixed, return_selection=true)
+    @test default_fit.selection.criterion === :bic
+    @test isequal(scores(default_fit.selection),
+                  scores(select_lv(Y, sources; options...)))
+    positional_fit = fit_gllvm(Y, sources; ranks=[0, 1],
+                              sigma_eps_fixed=options.sigma_eps_fixed, return_selection=true)
+    @test only(positional_fit.selection.attempts).ranks == (phy=0,)
+    @test positional_fit.selection.source_terms[2].fixed_rank == 1
+    @test_throws ArgumentError fit_gllvm(Y, sources; ranks=[0], criterion=:bic)
 
     folds = repeat(1:2; inner=5)
     cv_options = (; ranks=(phy=0:1,), criterion=:blocked_cv, sigma_eps_fixed=0.15, folds)

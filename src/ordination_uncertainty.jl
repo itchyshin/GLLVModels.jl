@@ -33,9 +33,10 @@
 # Gaussian `GllvmFit` does not use that bootstrap. Its latent scores are exactly
 # Gaussian given the fitted parameters, so `ordination_uncertainty(::GllvmFit)`
 # returns the conditional posterior covariance `(I + Λ' Σ_ε^{-1} Λ)^{-1}` in the
-# native unrotated (`rotate = :none`) orientation. `parm_uncertainty = true` adds
-# a delta-method term for uncertainty in the fitted parameters. That path does
-# not resample and does not apply a post-hoc rotation.
+# native unrotated (`rotate = :none`) orientation. The default
+# `parm_uncertainty = true` adds a delta-method term for uncertainty in the
+# fitted parameters, as gllvmTMB always does. That path does not resample and
+# does not apply a post-hoc rotation.
 
 using Random: AbstractRNG, default_rng
 
@@ -118,7 +119,13 @@ u   = ordination_uncertainty(fit, Y; n_boot = 200)
 function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
         Y::AbstractMatrix; n_boot::Integer = 200, level::Real = 0.95,
         rotate::Bool = true, rng::AbstractRNG = default_rng(),
-        N::Union{Nothing, AbstractMatrix} = nothing)
+        N::Union{Nothing, AbstractMatrix} = nothing, kw...)
+    haskey(kw, :seed) && throw(ArgumentError(
+        "ordination_uncertainty does not accept `seed`; pass `rng = Random.MersenneTwister(seed)` " *
+        "for reproducible bootstrap replicates."))
+    isempty(kw) || throw(ArgumentError(
+        "ordination_uncertainty does not accept unknown keyword(s) " *
+        join(("`" * String(k) * "`" for k in sort(collect(keys(kw)))), ", ")))
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
 
@@ -312,25 +319,49 @@ function _gaussian_ou_se(cov::AbstractArray{<:Real, 3})
     return se
 end
 
+# Identified parameters of a has_diag fit: (β, log ψ_t, θ_rr) with
+# ψ_t = σ²_eps + σ²_B[t] + σ²_W[t]. `expand` rebuilds a packed vector with the
+# same marginal likelihood by putting all of ψ_t in σ²_B[t].
+function _gaussian_ou_identified(fit::GllvmFit, spec)
+    q, p = spec.q, spec.p
+    θ̂ = collect(Float64, fit.pars.θ_packed)
+    logψ = log.(_gaussian_ou_residual_variances(fit))
+    η = vcat(θ̂[1:q], logψ, θ̂[(q + 2 + 2p):end])
+    expand = e -> vcat(e[1:q], fill(oftype(e[1], -20), 1), e[(q + 1):(q + p)] ./ 2,
+                       fill(oftype(e[1], -20), p), e[(q + p + 1):end])
+    return η, expand
+end
+
 # V_s + J_s Σ_θ J_s'. Σ_θ is the marginal observed-information covariance
-# (the same Hessian `confint` inverts). A non-positive-definite Hessian yields
-# NaN blocks, matching the Gaussian Wald path's refusal to invent SEs.
+# (without has_diag, the same Hessian `confint` inverts). A
+# non-positive-definite Hessian yields NaN blocks, matching the Gaussian Wald
+# path's refusal to invent SEs.
 function _gaussian_ou_parm_cov(fit::GllvmFit, y::AbstractMatrix,
                                X::Union{Nothing, AbstractArray{<:Real, 3}},
                                Vcond::AbstractMatrix)
-    θ̂, _, _, Σθ, _, pd = _confint_gaussian_wald_covariance(fit, y, X, nothing)
     n = size(y, 2)
     K = size(Vcond, 1)
+    spec, X_free = _gaussian_ou_theta_design(fit, y, X)
+    y64 = Matrix{Float64}(y)
+    if spec.has_diag
+        # Only the sum σ²_eps + σ²_B + σ²_W is identified (K_W = 0), so the
+        # information of the full packed vector is singular. Work in the
+        # identified parameters (β, log total residual variance, loadings).
+        η, expand = _gaussian_ou_identified(fit, spec)
+        nll = _confint_reconstruct_nll(fit, y64, _mean_X(fit, X, n), nothing)
+        H = ForwardDiff.hessian(e -> nll(expand(e)), η)
+        Σθ, _, pd = _gaussian_wald_covariance_from_hessian(H, length(η))
+    else
+        η, _, _, Σθ, _, pd = _confint_gaussian_wald_covariance(fit, y, X, nothing)
+        expand = identity
+    end
     cov = Array{Float64}(undef, K, K, n)
     if !pd || !(Σθ isa AbstractMatrix) || !all(isfinite, Σθ)
-        @warn "ordination_uncertainty: the observed information is not positive definite, so parameter uncertainty cannot be propagated. Returning NaN score covariance." maxlog = 1
+        @warn "ordination_uncertainty: the observed information is not positive definite, so parameter uncertainty cannot be propagated. Returning NaN score covariance."
         fill!(cov, NaN)
         return cov
     end
-    spec, X_free = _gaussian_ou_theta_design(fit, y, X)
-    y64 = Matrix{Float64}(y)
-    θ = collect(Float64, θ̂)
-    J = ForwardDiff.jacobian(t -> _gaussian_ou_site_means(t, y64, X_free, spec), θ)
+    J = ForwardDiff.jacobian(e -> _gaussian_ou_site_means(expand(e), y64, X_free, spec), collect(Float64, η))
     @inbounds for s in 1:n
         Js = J[((s - 1) * K + 1):(s * K), :]
         extra = Js * Σθ * Js'
@@ -342,16 +373,15 @@ end
 
 """
     ordination_uncertainty(fit::GllvmFit, y; X=nothing, rotate=:none,
-                           level=:unit, parm_uncertainty=false, n_boot=nothing)
+                           level=:unit, parm_uncertainty=true, n_boot=nothing)
         -> NamedTuple
 
 Conditional (posterior) uncertainty of the per-site latent scores of a
 Gaussian [`GllvmFit`](@ref), in the native `rotate = :none` orientation.
 
 The estimand is ``u_s \\mid y``: the covariance of site ``s``'s latent score
-given the observed responses. With `parm_uncertainty = false` (the default)
-the fitted parameters are held fixed and the covariance is the exact Gaussian
-conditional
+given the observed responses. With the fitted parameters held fixed, that
+covariance is the exact Gaussian conditional
 
 ```math
 (I + \\Lambda^{\\mathsf T} \\Sigma_\\varepsilon^{-1} \\Lambda)^{-1},
@@ -360,17 +390,33 @@ conditional
 where ``\\Sigma_\\varepsilon`` is diagonal with entries
 ``\\sigma^2_\\varepsilon`` (`has_diag = false`) or
 ``\\sigma^2_\\varepsilon + \\sigma^2_B + \\sigma^2_W`` (`has_diag = true`).
-That matrix does not depend on the site when every cell is observed. It is
-the same covariance whose diagonal [`latent_score_sd`](@ref) reports at
-`rotate = false`.
+That matrix does not depend on the site when every cell is observed.
 
-`parm_uncertainty = true` adds the delta-method variance of the conditional
-posterior mean under the marginal observed information of the fixed
-parameters (the Hessian [`confint`](@ref) uses). The result is at least as
-large, in the positive semi-definite sense, as the fixed-parameter
-covariance when that information is positive definite. A Hessian that is not
-positive definite fills `se` and `cov` with `NaN` and warns. This is not a
-bootstrap and it does not rebuild a TMB joint-precision factorisation.
+`parm_uncertainty = true` (the default) adds the delta-method variance of the
+conditional posterior mean under the marginal observed information of the
+fixed parameters (without `has_diag`, the Hessian [`confint`](@ref) uses).
+gllvmTMB's `ordination_uncertainty` always includes parameter uncertainty, so
+this is the setting that corresponds to R. The result is at least as large, in the
+positive semi-definite sense, as the fixed-parameter covariance when that
+information is positive definite. If the Cholesky factorization of the
+Hessian fails, `se` and `cov` are filled with `NaN` and the call warns. That
+check is numerical. A model that is not identified, such as four traits with
+`K = 2` and `has_diag = true`, has a singular Hessian that can pass it by
+rounding; the standard errors are then arbitrary and often very large, with no
+warning. A fit that did not converge gets no message here either, so check
+`fit.converged`. In a `has_diag` fit only the sum
+``\\sigma^2_\\varepsilon + \\sigma^2_B + \\sigma^2_W`` is identified, so the
+information is taken in the mean coefficients, the log of that sum and the
+loadings. A fit made with a finite `loading_ridge` does not record the
+ridge, so the information leaves the ridge out and the standard errors do not
+match gllvmTMB's for such a fit. This is not a bootstrap and it does not
+rebuild a TMB joint-precision factorisation.
+
+`parm_uncertainty = false` holds the fitted parameters fixed and returns the
+conditional covariance above for every site. The square roots of its diagonal
+are what [`latent_score_sd`](@ref) reports at `rotate = false`. It does not
+match gllvmTMB's `ordination_uncertainty`: its standard errors are smaller
+than R's.
 
 `scores` are the conditional posterior means, identical to
 `getLV(fit, y; X, rotate = false)`. `se[s, k] = sqrt(cov[k, k, s])`.
@@ -396,15 +442,15 @@ function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
         X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
         rotate = :none,
         level = :unit,
-        parm_uncertainty::Bool = false,
+        parm_uncertainty::Bool = true,
         n_boot::Union{Nothing, Integer} = nothing)
     _gaussian_ou_rotate(rotate)
     level_out = _gaussian_ou_level(level)
     n_boot === nothing || throw(ArgumentError(
         "ordination_uncertainty(::GllvmFit) does not take n_boot. Gaussian score " *
         "uncertainty is the closed-form conditional covariance, not a bootstrap. " *
-        "parm_uncertainty = false holds the fitted parameters fixed; " *
-        "parm_uncertainty = true propagates their uncertainty."))
+        "parm_uncertainty = true (the default) propagates uncertainty in the " *
+        "fitted parameters; parm_uncertainty = false holds them fixed."))
     fit.model.K == 0 && throw(ArgumentError(
         "ordination_uncertainty requires K ≥ 1 latent axis; this Gaussian fit has K = 0."))
     fit.model.K_W > 0 && throw(ArgumentError(

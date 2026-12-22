@@ -1,3 +1,5 @@
+abstract type _RankSourceSpec end
+
 """
     SourceCovariance(C, projection; name=:source, mode=:latent, rank=nothing,
                      unique=false, common=false)
@@ -15,7 +17,7 @@ or the unique diagonal of a latent block; it never creates a shared scalar field
 Rank is specified only for `:latent`. Source names must be distinct within a fit.
 See [`fit_gaussian_sources`](@ref) for the current fitting domain and limitations.
 """
-struct SourceCovariance
+struct SourceCovariance <: _RankSourceSpec
     name::Symbol
     covariance::Matrix{Float64}
     projection::Matrix{Float64}
