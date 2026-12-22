@@ -400,6 +400,11 @@ function _ordered_beta_convergence_veto(Y::AbstractMatrix, mask, converged::Bool
     return !_ordered_beta_constant_interior(Y, mask)
 end
 
+# Precision above which an ordered-beta fit is treated as a runaway (see the end of
+# `fit_ordered_beta_gllvm`). Well above any identified precision: the grouped Beta
+# fits recover φ = 1e8 data (grouped_dispersion.jl).
+const _OB_PHI_MAX = 1e12
+
 """
     fit_ordered_beta_gllvm(Y; K, c0_init=-1.0, c1_init=1.0, φ_init=nothing, …) -> OrderedBetaFit
 
@@ -419,6 +424,8 @@ marginal *and* from the warm start, so the fit depends only on the observed cell
 When every observed interior cell carries the same value (`0 < y < 1`), the fitter
 refuses with an `ArgumentError`. A completed fit on such data is also reported as
 not converged (`converged = false`), even if the optimiser accepted the step.
+Nearly constant interior data are not refused, but a fitted `φ` above `1e12` (or
+non-finite) is reported as `converged = false` with `loglik = -Inf`.
 """
 function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
         c0_init::Real = -1.0, c1_init::Real = 1.0, mask = nothing,
@@ -482,5 +489,14 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     φ̂  = exp(θ̂[p + rr + 3])
     ll, conv, iters = _fit_verdict(res)
     conv = _ordered_beta_convergence_veto(Yc, msk, conv)
+    # Nearly constant interior data pass the exact-equality check above, but φ still runs
+    # off (φ ~ 1e13 to 1e15 for 0.5 plus noise of 1e-9) and Optim reports it as converged.
+    # Beta's float64 density loses its accuracy near φ ≈ 1e12 (see the note in beta.jl), so a
+    # precision past that is a runaway, not an estimate. Fail closed as `_fit_verdict`
+    # does: loglik = -Inf, converged = false. Large c1 / very negative c0 are NOT tested:
+    # interior-only data legitimately leave a cutpoint unidentified and huge.
+    if !(φ̂ <= _OB_PHI_MAX)
+        ll, conv = -Inf, false
+    end
     return OrderedBetaFit(β̂, Λ̂, c0̂, c1̂, φ̂, ll, conv, iters)
 end
