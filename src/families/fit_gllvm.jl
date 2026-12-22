@@ -1075,8 +1075,23 @@ function _fit_gllvm_grouped(::TweedieED, Y::AbstractMatrix; aghq = false,
     _aghq_request(aghq) === :off && return fit_tweedie_gllvm_grouped(Y; kwargs...)
     return fit_tweedie_gllvm_grouped_aghq(Y; aghq = aghq, aghq_control = aghq_control, kwargs...)
 end
-_fit_gllvm_grouped(family::StudentTFamily, Y::AbstractMatrix; group = nothing, kwargs...) =
-    fit_studentt_gllvm(Y; nu = family.ν, disp_group = :species, kwargs...)
+# `fit_studentt_gllvm` has two scale layouts only: one shared σ, or one σ per trait.
+# The front door turns `disp_group = :species` into `group = 1:p`; any other vector that
+# reaches here asks for scales shared within groups of traits, which no Student-t fitter
+# provides. It used to be dropped and fitted as one σ per trait, with no message.
+function _fit_gllvm_grouped(family::StudentTFamily, Y::AbstractMatrix; group = nothing, kwargs...)
+    if group !== nothing
+        p = size(Y, 1)
+        length(group) == p || throw(ArgumentError(
+            "fit_gllvm: disp_group must have one entry per trait (p = $p); got length $(length(group))"))
+        allunique(group) || throw(ArgumentError(
+            "fit_gllvm: family StudentTFamily fits one shared scale (the default) or one " *
+            "scale per trait (disp_group = :species). A disp_group vector that puts " *
+            "several traits in one group is not supported for this family; got " *
+            "$(length(unique(group))) groups for $p traits."))
+    end
+    return fit_studentt_gllvm(Y; nu = family.ν, disp_group = :species, kwargs...)
+end
 
 # Beta-binomial: the trial counts are required here, unlike in the named fitter.
 # `fit_beta_binomial_gllvm_grouped` defaults `N === nothing` to all-ones, but at
