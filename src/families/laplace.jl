@@ -605,6 +605,12 @@ end
 # `residuals`, `confint`) when `Y` still carries `missing` or has a concrete eltype after fit-time
 # sanitisation (#1409).
 function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::Integer = 0)
+    # An explicit mask must not mark a `missing` cell observed: the cell holds the
+    # placeholder below, so its mode, prediction and residual were those of a count of 0.
+    # Same refusal, same message, as the fitters (`_resolve_obs_mask_cells`, #763).
+    if mask !== nothing && Missing <: eltype(Y) && size(mask) == size(Y)
+        _resolve_obs_mask_cells(mask, Y)
+    end
     m = mask
     if m === nothing && Missing <: eltype(Y) && any(ismissing, Y)
         m = observed_mask(Y)
