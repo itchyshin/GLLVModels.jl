@@ -610,6 +610,25 @@ function _check_twopart_support(fname::AbstractString, Y::AbstractMatrix, ok,
     return nothing
 end
 
+# Log sdlog for the occurrence-anchored point of the `:shared` fitter: with the one shared
+# predictor held at `β` (the occurrence logits), the sdlog that maximises the lognormal part
+# is the root mean square of `log y - β - offset` over the positive cells (per species, or
+# pooled under `disp_group = :shared`), floored at 0.1 as the ordinary start is. A species
+# with no positive cell keeps its ordinary start.
+function _dln_shared_occ_logσ(Y::AbstractMatrix, β::AbstractVector, offset, logσ0, disp_group::Symbol)
+    p, n = size(Y)
+    ss = zeros(p); np = zeros(Int, p)
+    @inbounds for t in 1:p, j in 1:n
+        Y[t, j] > 0 || continue
+        ss[t] += (log(Y[t, j]) - β[t] - (offset === nothing ? 0.0 : offset[t, j]))^2
+        np[t] += 1
+    end
+    if disp_group === :shared
+        return sum(np) > 0 ? [log(max(sqrt(sum(ss) / sum(np)), 0.1))] : logσ0
+    end
+    return [np[t] > 0 ? log(max(sqrt(ss[t] / np[t]), 0.1)) : logσ0[t] for t in 1:p]
+end
+
 """
     fit_delta_lognormal_gllvm(Y; K, …) -> DeltaLogNormalFit
 
@@ -748,6 +767,24 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    if predictor === :shared
+        # The shared start `β0` is the midpoint of the occurrence logit and the mean log
+        # response. When the two are far apart (responses near 1e-6: logit about 1, mean log
+        # about -14) the midpoint fits neither part, the first steps are very long, and the
+        # search can stop where the line search cannot move: a point far below the optimum
+        # that Optim still reports as converged (no change in x, gradient not small). The
+        # optimum for such data has η near the occurrence logit and an sdlog wide enough to
+        # reach log y, and that point is known in closed form. A fit that ends below it is
+        # not at an optimum, so the search is run again from there. The descent is monotone,
+        # so the second run cannot end below that point. A fit that already beats it (every
+        # fit on ordinary scales measured) is returned as it was, bit for bit. A first run
+        # that ended on the failure sentinel is left as the failure it is.
+        θocc = vcat(βz0, pack_lambda(Λc0), _dln_shared_occ_logσ(Y, βz0, offset, logσ0, disp_group))
+        if !_nll_failed(Optim.minimum(res)) && Optim.minimum(res) > negll(θocc)
+            res = Optim.optimize(negll, θocc, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
+                                 autodiff = :finite)
+        end
+    end
     θ̂ = Optim.minimizer(res)
     if predictor === :separate
         βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
