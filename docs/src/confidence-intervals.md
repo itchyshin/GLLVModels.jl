@@ -26,6 +26,12 @@ confint(fit, Y; method = :bootstrap, n_boot = 500)       # parametric bootstrap
 marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 `lower`, `upper`, and `method` (plus method-specific extras below).
 
+If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
+same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
+intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
+types that do not take a `mask` are listed in [`confint`](@ref); for those, a `Y` with
+`missing` cells gives `NaN` standard errors, so intervals are not available.
+
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
 `confint(fit, Y; offset = O)`, as you pass `N` and `mask`. The Wald Hessian, the

@@ -505,6 +505,15 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     disp_group in (:shared, :species) || throw(ArgumentError(
         "fit_studentt_gllvm: disp_group must be :shared or :species; got :$disp_group"))
     _check_response_support(:finite, Y, nothing; caller = "fit_studentt_gllvm")
+    for (nm, v) in (("σ_init", σ_init), ("nu_init", nu === nothing ? nu_init : nothing))
+        v isa AbstractVector || continue
+        disp_group === :species || throw(ArgumentError(
+            "fit_studentt_gllvm: $nm is a vector but disp_group = :shared has one dispersion; pass a scalar or use disp_group = :species"))
+        length(v) == p || throw(ArgumentError(
+            "fit_studentt_gllvm: length($nm)=$(length(v)) must equal p=$p"))
+    end
+    _check_dispersion_init(σ_init, "σ_init", "fit_studentt_gllvm")
+    nu === nothing && _check_dispersion_init(nu_init, "nu_init", "fit_studentt_gllvm"; lo = 1.0)
     rr = rr_theta_len(p, K)
 
     Zemp = float.(Y)                                   # identity link ⇒ Z = Y

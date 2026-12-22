@@ -246,8 +246,9 @@ end
                         K_B=1, K_W=1, alpha=zeros(n_traits),
                         Lambda_B=nothing, Lambda_W=nothing,
                         psi_B=fill(0.5, n_traits), psi_W=fill(0.5, n_traits),
-                        sigma2_eps=0.5)
-        -> (Y, individual, truth)
+                        sigma2_eps=0.5, r_compat=false)
+        -> (Y, individual, truth)      # r_compat = false
+        -> (data, truth)               # r_compat = true
 
 Balanced two-level Gaussian DGP, mirroring `gllvmTMB::simulate_unit_trait`
 (`simulate-unit-trait.R:78-164`):
@@ -269,18 +270,52 @@ returns `(Y, individual, truth)` — `Y` is `n_traits × (n_units*n_obs_per_unit
 `individual` is the length-matching grouping vector `fit_twolevel_gaussian`
 expects, and `truth` is a `NamedTuple` with fields `alpha, Lambda_B, Lambda_W,
 psi_B, psi_W, sigma2_eps, Sigma_B, Sigma_W`.
+
+`r_compat = true` follows the argument and output rules of
+`gllvmTMB::simulate_unit_trait` instead:
+
+- **Omitted terms.** Without `alpha`, the intercepts are drawn from `N(0, 1)`.
+  Without `Lambda_B`, `Lambda_W`, `psi_B` or `psi_W`, that term is left out of
+  the model, so a call with none of them has only intercepts and residual noise.
+- **Shapes.** The number of latent variables is the number of columns of
+  `Lambda_B` and `Lambda_W`; leave `K_B` and `K_W` at 1. `psi_B` and `psi_W` may
+  be a single number, and are recycled to length `n_traits`.
+- **Output.** `data` is a long table (a `NamedTuple` of columns) with one row per
+  unit, observation and trait: `unit`, `observation`, `trait` (`"trait_1"`, ...),
+  `value` and `unit_observation` (`"1_1"`, ...). Traits vary fastest, so
+  `reshape(data.value, n_traits, :)` is the `Y` matrix.
+- **Truth.** Fields `alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps`.
+  Omitted terms are `nothing`, and `psi_W` does **not** include `sigma2_eps`
+  (in the default output it does).
+
+Pass a seeded `rng` for a reproducible data set. R and Julia have different random
+number generators, so the same seed does not give the same numbers in both.
+
+```julia
+sim = simulate_unit_trait(Random.MersenneTwister(1); n_units = 40, n_traits = 4,
+                          psi_W = 0.3, r_compat = true)
+sim.data.value
+```
 """
 function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
                              n_units::Integer = 50, n_obs_per_unit::Integer = 3,
                              n_traits::Integer = 5, K_B::Integer = 1, K_W::Integer = 1,
-                             alpha::AbstractVector{<:Real} = zeros(n_traits),
+                             alpha::Union{Nothing, AbstractVector{<:Real}} = nothing,
                              Lambda_B::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
                              Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
-                             psi_B::AbstractVector{<:Real} = fill(0.5, n_traits),
-                             psi_W::AbstractVector{<:Real} = fill(0.5, n_traits),
-                             sigma2_eps::Real = 0.5)
+                             psi_B::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
+                             psi_W::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
+                             sigma2_eps::Real = 0.5, r_compat::Bool = false)
     n_units >= 1 && n_obs_per_unit >= 1 ||
         throw(ArgumentError("n_units and n_obs_per_unit must be ≥ 1."))
+    r_compat && return _simulate_unit_trait_r(rng, n_units, n_obs_per_unit, n_traits, K_B, K_W,
+                                              alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps)
+    (psi_B isa Real || psi_W isa Real) &&
+        throw(ArgumentError("psi_B and psi_W must be vectors of length n_traits = $n_traits; " *
+                            "a single number is accepted only with r_compat = true."))
+    alpha === nothing && (alpha = zeros(n_traits))
+    psi_B === nothing && (psi_B = fill(0.5, n_traits))
+    psi_W === nothing && (psi_W = fill(0.5, n_traits))
     length(alpha) == n_traits ||
         throw(ArgumentError("alpha must have length n_traits = $n_traits."))
     length(psi_B) == n_traits && length(psi_W) == n_traits ||
@@ -316,6 +351,50 @@ function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
             psi_B = collect(Float64, psi_B), psi_W = ψ_W_total,
             sigma2_eps = Float64(sigma2_eps), Sigma_B = Matrix(Σ_B), Sigma_W = Matrix(Σ_W))
     return (Y = Y, individual = individual, truth = truth)
+end
+
+# `r_compat = true`: gllvmTMB R/simulate-unit-trait.R, drawing the normals in the same order as R
+# (test/auto/test_simulate_unit_trait_r_compat_1649.jl replays R's own draws through it).
+function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps)
+    recycle(::Nothing) = nothing
+    function recycle(psi)                                       # R's rep_len(psi, n_traits)
+        v = collect(Float64, psi isa Real ? [psi] : psi)
+        !isempty(v) && all(>=(0), v) ||
+            throw(ArgumentError("psi_B and psi_W must be non-empty and ≥ 0."))
+        return [v[mod1(t, length(v))] for t in 1:T]
+    end
+    function loadings(L, K, nm)
+        k = L === nothing ? 0 : size(L, 2)
+        L === nothing || size(L, 1) == T || throw(ArgumentError("Lambda_$nm must have n_traits = $T rows."))
+        K == 1 || K == k || throw(ArgumentError(
+            "with r_compat = true the number of latent variables is the number of columns of " *
+            "Lambda_$nm ($k); got K_$nm = $K."))
+        return L === nothing ? nothing : Matrix{Float64}(L)
+    end
+    sigma2_eps >= 0 || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+    alpha === nothing || length(alpha) == T || throw(ArgumentError("alpha must have length n_traits = $T."))
+    ΛB, ΛW = loadings(Lambda_B, K_B, "B"), loadings(Lambda_W, K_W, "W")
+    ψB, ψW = recycle(psi_B), recycle(psi_W)
+
+    α = alpha === nothing ? randn(rng, T) : collect(Float64, alpha)
+    b = zeros(U, T)
+    ΛB === nothing || (b += randn(rng, U, size(ΛB, 2)) * ΛB')
+    ψB === nothing || (b += randn(rng, U, T) .* sqrt.(ψB'))
+    value = Float64[]
+    for u in 1:U, _ in 1:O
+        w = zeros(T)
+        ΛW === nothing || (w += ΛW * randn(rng, size(ΛW, 2)))
+        ψW === nothing || (w += sqrt.(ψW) .* randn(rng, T))
+        append!(value, α .+ b[u, :] .+ w .+ sqrt(sigma2_eps) .* randn(rng, T))
+    end
+
+    cells = [(u, o, t) for t in 1:T, o in 1:O, u in 1:U]         # trait fastest, then observation
+    data = (unit = [c[1] for c in vec(cells)], observation = [c[2] for c in vec(cells)],
+            trait = ["trait_$(c[3])" for c in vec(cells)], value = value,
+            unit_observation = ["$(c[1])_$(c[2])" for c in vec(cells)])
+    truth = (alpha = α, Lambda_B = ΛB, Lambda_W = ΛW, psi_B = ψB, psi_W = ψW,
+             sigma2_eps = Float64(sigma2_eps))
+    return (data = data, truth = truth)
 end
 
 # ---------------------------------------------------------------------------

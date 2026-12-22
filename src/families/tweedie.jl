@@ -363,6 +363,8 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_tweedie_gllvm")
+    _check_dispersion_init(p_init, "p_init", "fit_tweedie_gllvm"; lo = 1.0, hi = 2.0)
     logφ0 = log(float(φ_init))
     ξ0 = log((float(p_init) - 1.0) / (2.0 - float(p_init)))   # logit(p_init - 1)
 
