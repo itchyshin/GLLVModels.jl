@@ -10,8 +10,9 @@ using GLLVModels
 # numbers, with `value ~ 0 + phylo_latent(sp, d = 1, vcv = A, unique = FALSE) +
 # latent(0 + trait | site, d = 1, unique = FALSE)` and nlminb at
 # rel.tol = 1e-14. The data are written out because a seeded draw differs
-# between Julia versions. In each block the rows are the 40 sites and the
-# columns the 3 traits.
+# between Julia versions. In the two 40-site blocks (`permutedims`) the rows are
+# the sites and the columns the 3 traits; the two small blocks are traits by
+# sites, as the fitter takes them.
 
 # Scorecard tolerance for a log-likelihood: 1e-6 + 1e-6 * max(|R|, |Julia|).
 _restart_ll_tol(a, b) = 1e-6 + 1e-6 * max(abs(a), abs(b))
@@ -94,6 +95,46 @@ _restart_cs(r) = [1.0 r r; r 1.0 r; r r 1.0]
         end
     end
 
+    @testset "the restart start is built from y - Xβ₀ and scaled by Σ_phy" begin
+        # Four traits, 14 sites, shared intercept. Without the restart the fit
+        # stops 0.745 below gllvmTMB. Using the means of y, a PPCA of the
+        # uncentred residual, or the marginal SD as the scale also stops there.
+        Y4 = [
+            0.94 2.13 3.3 1.2 0.61 1.82 2.48 1.67 1.5 2.94 2.06 0.51 2.69 2.83
+            0.93 1.12 2.01 1.24 1.33 1.64 1.42 1.51 1.63 1.22 1.33 0.65 1.85 1.96
+            2.1 2.31 1.83 1.81 1.33 1.79 1.9 1.97 1.81 2.62 1.94 1.4 2.14 2.25
+            1.3 0.96 1.57 1.47 0.95 1.36 1.76 1.5 1.9 1.88 1.46 1.57 1.22 1.53
+        ]
+        A4 = 0.6 .* ones(4, 4) .+ 0.4 .* Matrix(1.0I, 4, 4)
+        ll_R4 = -24.7811192841   # same R call with `value ~ 1 + ...`
+        for c in (0.0, 3.0, -7.0)
+            fit = fit_gaussian_gllvm(Y4 .+ c; K = 1, X = ones(4, 14, 1),
+                                     has_phy_unique = true, Σ_phy = A4)
+            @test fit.converged
+            @test abs(fit.logLik - ll_R4) ≤ _restart_ll_tol(fit.logLik, ll_R4)
+            @test count(st -> st.name === :phy_saddle_escape && st.accepted,
+                        optimizer_info(fit).stages) == 1
+        end
+    end
+
+    @testset "the sign flips run again after the restart" begin
+        # Σ_phy has negative entries, so the signs of the trait means need not be
+        # the best signs for σ_phy. The restart alone stops at logLik -4.8579;
+        # one more sign flip reaches the gllvmTMB value (n_init = 1 and 10 agree).
+        Y3 = [
+            0.56 1.01 0.7 0.95 0.81 0.74 1.31 1.02 0.92 0.6 1.0 0.38
+            1.79 -0.26 1.62 0.55 0.84 1.12 -1.14 0.32 -0.26 1.48 0.65 2.39
+            -1.39 -0.71 -1.52 -1.28 -1.2 -1.31 -0.68 -1.15 -0.92 -1.39 -1.42 -1.89
+        ]
+        A3 = [1.0 0.88 -0.65; 0.88 1.0 -0.33; -0.65 -0.33 1.0]
+        ll_R3 = -3.45853157023
+        fit = fit_gaussian_gllvm(Y3; K = 1, has_phy_unique = true, Σ_phy = A3)
+        @test fit.converged
+        @test abs(fit.logLik - ll_R3) ≤ _restart_ll_tol(fit.logLik, ll_R3)
+        accepted = [st.name for st in optimizer_info(fit).stages if st.accepted]
+        @test last(accepted, 2) == [:phy_saddle_escape, :sign_flip]
+    end
+
     @testset "a fit that needs no restart is left alone" begin
         Y6 = permutedims([
             3.752980366209939  -1.2989672936320658  1.1827245672867808
@@ -158,7 +199,8 @@ _restart_cs(r) = [1.0 r r; r 1.0 r; r r 1.0]
         @test GLLVModels._phy_unique_mean_scale(Diagonal([4.0, 0.25, 1.0])) ≈ [2.0, 0.5, 1.0]
         # Equal correlation r among p rows: v = sqrt(1 + (p - 1) r).
         @test GLLVModels._phy_unique_mean_scale(_restart_cs(0.4)) ≈ fill(sqrt(1.8), 3) rtol = 1e-8
-        # Not positive definite: fall back to the marginal SD.
-        @test GLLVModels._phy_unique_mean_scale([1.0 2.0; 2.0 1.0]) == [1.0, 1.0]
+        # Many highly correlated rows, and a singular Σ (identical tips).
+        @test GLLVModels._phy_unique_mean_scale(0.9 .* ones(20, 20) .+ 0.1 .* Matrix(1.0I, 20, 20)) ≈ fill(sqrt(18.1), 20) rtol = 1e-8
+        @test GLLVModels._phy_unique_mean_scale(ones(3, 3)) ≈ fill(sqrt(3.0), 3) rtol = 1e-8
     end
 end
