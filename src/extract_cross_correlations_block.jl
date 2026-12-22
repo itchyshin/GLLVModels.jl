@@ -40,6 +40,12 @@ correlation matrix reduces to `abs(R[block_idx[1], j])`.
 index order. `names`, when given, has length `p` and supplies the `partner`
 label; otherwise `partner` is the column index.
 
+This is the formula only. GLLVModels.jl cannot fit a multinomial trait with
+latent variables ([`fit_multinomial_gllvm`](@ref) has fixed effects only), so
+no fit in this package supplies the matrix for a nominal trait. Pass one from
+elsewhere, such as the `Sigma` of a gllvmTMB fit, with any link residual
+already added to its diagonal.
+
 Also throws `ArgumentError` when `R` is non-square, non-finite, or
 asymmetric beyond the shared symmetry tolerance, or when `block_idx` or
 `partner_idx` is empty, out of bounds, duplicated, or the two sets overlap.

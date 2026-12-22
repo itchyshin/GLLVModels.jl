@@ -461,6 +461,10 @@ package does not infer a multinomial trait). The covariance is
 again accepts only `level = :unit`; `TwoLevelFit` accepts `:unit` and
 `:unit_obs`. Point estimates only: no interval columns. See the matrix
 method for the quadratic form, the returned fields, and the input checks.
+
+The block route applies the formula to a Gaussian fit's own columns. It does not
+give the nominal-trait result of gllvmTMB, because GLLVModels.jl cannot fit a
+multinomial trait with latent variables.
 """
 function extract_cross_correlations(fit::GllvmFit; level::Symbol = :unit,
                                     traits_i::Union{Nothing,AbstractVector{<:Integer}} = nothing,
