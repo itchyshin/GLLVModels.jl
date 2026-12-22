@@ -651,10 +651,20 @@ function _grouped_warm_start(Zemp::AbstractMatrix, K::Integer, β_init, Λ_init;
     if β_init !== nothing
         length(β_init) == p || throw(ArgumentError(
             "β_init has length $(length(β_init)); expected p = $p"))
+        # A NaN or Inf start reached the SVD of the centred warm-start matrix as a raw
+        # LAPACK error.
+        all(isfinite, β_init) || throw(ArgumentError(
+            "$caller: β_init must be finite; got $(β_init[findfirst(!isfinite, β_init)]) " *
+            "at index $(findfirst(!isfinite, β_init))"))
     end
     if Λ_init !== nothing
         size(Λ_init) == (p, K) || throw(ArgumentError(
             "Λ_init has size $(size(Λ_init)); expected (p, K) = ($p, $K)"))
+        # A NaN or Inf loading put every objective evaluation on the failure sentinel, so
+        # the call returned the start with loglik = -Inf and no message.
+        all(isfinite, Λ_init) || throw(ArgumentError(
+            "$caller: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
     end
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
          _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = mask,
@@ -1506,7 +1516,7 @@ function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
     _mask_warmstart!(Zemp, msk)
-    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init)
+    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init; caller = "fit_beta_gllvm_grouped")
     θ0 = vcat(β0, pack_lambda(Λ0), fill(log(10.0), G))
 
     function negll(θ)
