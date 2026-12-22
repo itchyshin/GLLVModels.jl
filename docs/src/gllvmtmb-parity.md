@@ -342,10 +342,10 @@ the plain no-X route (#912; `bridge_capabilities()` reports
 cells and masked cells are excluded from the likelihood. A masked Gaussian
 bridge fit still refuses confidence intervals (`ci_method` other than
 `"none"`), `reml = true`, `X`, and `X_lv` with an `ArgumentError`.
-From R, only `engine = "julia"` refuses a Gaussian fit with masked responses
-(gllvmTMB #1840 was closed with that refusal kept until alpha is estimated
-jointly), so this bridge route can be called from Julia only. The default
-`engine = "tmb"` in gllvmTMB does fit Gaussian data with missing responses.
+From R, `gllvmTMB(..., engine = "julia")` refuses a Gaussian fit with masked
+responses (gllvmTMB #1840 was closed with that refusal kept until alpha is
+estimated jointly). The default `engine = "tmb"` does fit Gaussian data with
+missing responses.
 
 Ordinal-probit comparisons check fitting, observation counts, masks, and links.
 Julia returns per-trait cutpoints and category counts, but the R implementation
