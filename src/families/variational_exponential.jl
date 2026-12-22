@@ -95,6 +95,7 @@ function exponential_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("exponential_marginal_loglik_va", Y, mask)
+    _check_response_support(:positive, Y, mask; caller = "exponential_marginal_loglik_va")
     Λ2 = Λ .^ 2
     acc = 0.0
     @inbounds for s in axes(Y, 2)

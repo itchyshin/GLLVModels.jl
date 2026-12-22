@@ -278,6 +278,7 @@ function binomial_marginal_loglik_va(Y::AbstractMatrix, N::AbstractMatrix,
         throw(DimensionMismatch("N must match Y size $(size(Y))"))
     _va_check_mask(mask, Y)
     _va_check_response("binomial_marginal_loglik_va", Y, mask)
+    _check_response_support(:binomial, Y, mask; caller = "binomial_marginal_loglik_va", N = N)
     Λ2 = Λ .^ 2
     xs, ws = _gauss_hermite(gh)
     acc = 0.0
