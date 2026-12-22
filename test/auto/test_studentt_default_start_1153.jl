@@ -1,0 +1,18 @@
+# Issue #1153: the default (ν₀ = 3) start of fit_studentt_gllvm with estimated
+# per-species ν stalled 6 logLik units below the optimum while reporting
+# converged = true. gllvmTMB student(identity), latent d = 2 reaches -228.1877 on
+# this draw (5 species x 30 sites, seed 2). A second start with ν reset to 10 now
+# keeps the better optimum. No tolerance is relaxed; the old fit sits at -232 to -234.
+# Data, R script and R output: test/fixtures/studentt_default_start_1153/.
+using Test, DelimitedFiles, GLLVModels
+
+@testset "Student-t default start reaches the gllvmTMB optimum (#1153)" begin
+    Y = readdlm(joinpath(@__DIR__, "..", "fixtures", "studentt_default_start_1153", "Y.csv"), ',', Float64)
+    @test size(Y) == (5, 30)
+    f = fit_studentt_gllvm(Y; K = 2, nu = nothing, disp_group = :species)
+    @test abs(f.loglik + 228.1877) <= 1e-3
+    # One estimated ν passes 1e6 here, so the Wald route conditions it out.
+    ci = confint(f, Y; method = :wald)
+    @test ci.boundary_terms == ["nu[3]"]
+    @test !ci.pd_hessian
+end
