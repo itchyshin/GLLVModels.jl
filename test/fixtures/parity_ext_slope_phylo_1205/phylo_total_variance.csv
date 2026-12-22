@@ -1,0 +1,3 @@
+trait,tier,estimate,lower,upper,method,interval_status,formula
+t1,phy,0.0178602950774742,5.46350570904671e-09,0.0554674494883852,profile,route-only,profile_latent_unique
+t2,phy,0.0631578011742649,0.013495162799231,0.264054103188344,profile,route-only,profile_latent_unique
