@@ -1,0 +1,231 @@
+using Test, GLLVModels, Random, LinearAlgebra
+
+# refs #1243, #1319. The delta-lognormal likelihood has no finite maximum when a species with
+# its own sdlog has positive values that are all equal (one positive value counts): its sdlog
+# goes to 0 and the log-likelihood rises without limit. The search then stops at an arbitrary
+# point and could report `converged = true`. Such a fit now comes back with the same numbers,
+# `converged = false` and one warning that names the species. The maths is in
+# docs/dev-log/decisions/2026-12-22-delta-lognormal-unbounded-likelihood.md.
+
+@testset "DeltaLogNormal: species with equal positive values are found (#1243)" begin
+    eqsp = GLLVModels._dln_equal_positive_species
+    Y = [0.0 2.0 0.0 2.0 2.0;       # three equal positive values
+         1.5 0.0 0.0 0.0 0.0;       # one positive value
+         0.0 0.0 0.0 0.0 0.0;       # none: neither listed nor counted
+         1.0 2.0 3.0 0.0 0.5]       # unequal
+    sp, np, cv, nvar = eqsp(Y, nothing)
+    @test sp == [1, 2] && np == [3, 1] && cv == [log(2.0), log(1.5)] && nvar == 1
+    # The offset is removed first: equal values with unequal offsets are not equal ...
+    O = zeros(4, 5); O[1, 4] = 0.25
+    sp, np, cv, nvar = eqsp(Y, O)
+    @test sp == [2] && np == [1] && nvar == 2
+    # ... and unequal values are equal when the offset explains their differences.
+    O = zeros(4, 5); O[4, :] = [log(1.0), log(2.0), log(3.0), 0.0, log(0.5)]
+    sp, np, cv, nvar = eqsp(Y, O)
+    @test sp == [1, 2, 4] && np == [3, 1, 4] && cv[3] == 0.0 && nvar == 0
+    @test eqsp([0 3 3; 1 2 0], nothing)[1] == [1]        # an integer table
+    @test eqsp(zeros(2, 3), nothing) == (Int[], Int[], Float64[], 0)
+end
+
+@testset "DeltaLogNormal: the paths along which the log-likelihood has no limit (#1243)" begin
+    rng = MersenneTwister(11)
+    p, n, K = 4, 30, 2
+    Y = [rand(rng) < 0.6 ? exp(randn(rng)) : 0.0 for t in 1:p, i in 1:n]
+    for i in 1:n
+        Y[2, i] > 0 && (Y[2, i] = 3.0)                   # species 2: equal positive values
+    end
+    n2 = count(>(0), view(Y, 2, :))
+    @test n2 >= 5
+    βz = randn(rng, p); βc = randn(rng, p); Λ = randn(rng, p, K); σ = 0.5 .+ rand(rng, p)   # any point
+    ll(βc, Λ, σ) = delta_lognormal_marginal_loglik_laplace(Y, Λ, βz, βc, σ)
+    # :separate. Multiplying `βc[2] - log 3`, row 2 of Λ and σ[2] by α changes the value by
+    # exactly -n2 log α, from any point. So no point is stationary.
+    for α in (0.5, 0.1, 1e-3)
+        βa = copy(βc); βa[2] = log(3.0) + α * (βc[2] - log(3.0))
+        Λa = copy(Λ); Λa[2, :] .*= α
+        σa = copy(σ); σa[2] *= α
+        @test ll(βa, Λa, σa) - ll(βc, Λ, σ) ≈ -n2 * log(α) rtol = 1e-8
+    end
+    # :shared. With the predictor of species 2 at log 3 and its loadings at 0 the value gains
+    # n2 for each e-fold of 1/σ[2] as well.
+    βs = copy(βc); βs[2] = log(3.0)
+    Λs = copy(Λ); Λs[2, :] .= 0.0
+    lls(s2) = (σs = copy(σ); σs[2] = s2;
+               delta_lognormal_marginal_loglik_laplace(Y, Λs, βs, βs, σs; Λz = Λs))
+    @test lls(1e-5) - lls(1e-3) ≈ n2 * log(100) rtol = 1e-8
+    # Two species that are both positive at one site only, K = 1: one unit per e-fold of
+    # 1/sdlog, whatever the values. The fitter does not test this condition (it holds for
+    # most sparse tables); the test records that the defect is wider than what is reported.
+    Y2 = zeros(2, 6); Y2[1, 1:3] = [1.2, 0.7, 2.0]; Y2[2, 3:6] = [0.4, 1.1, 3.0, 0.9]
+    u = log.([Y2[1, 3], Y2[2, 3]])                       # the joint site is site 3
+    Λ2 = reshape([2.0, 1.0], 2, 1)                       # orthogonal to a = (1, -2); a'u = a'β
+    g(e) = delta_lognormal_marginal_loglik_laplace(Y2, Λ2, zeros(2), u, fill(e, 2))
+    @test g(1e-4) - g(1e-3) ≈ log(10) atol = 1e-4
+    @test g(1e-6) - g(1e-5) ≈ log(10) atol = 1e-4
+end
+
+@testset "DeltaLogNormal :shared: a local maximum beside the rising path is left alone (#1243)" begin
+    # One species, 80 sites, 5 positive values, all exp(3), K = 0. The log-likelihood is
+    #   5 log π(b) + 75 log(1 - π(b)) - 5 log σ - 5 (3 - b)^2 / (2 σ^2) + constants.
+    # It has no upper limit (b -> 3 and σ -> 0), and it also has a proper local maximum, where
+    # σ = 3 - b and 80 π(b) = 5 (1 + 1 / (3 - b)): b = -2.53, σ = 5.53.
+    n, npos = 80, 5
+    Y = zeros(1, n); Y[1, 1:npos] .= exp(3.0)
+    c = log(Y[1, 1])                                     # 3 up to rounding; the value the model sees
+    negll = θ -> -delta_lognormal_marginal_loglik_laplace(Y, zeros(1, 0), θ[1:1], θ[1:1],
+                                                          exp.(θ[2:2]); Λz = zeros(1, 0))
+    h(b) = n / (1 + exp(-b)) - npos * (1 + 1 / (c - b))
+    lo, hi = -6.0, 0.0
+    for _ in 1:80
+        mid = (lo + hi) / 2
+        h(mid) < 0 ? (lo = mid) : (hi = mid)
+    end
+    b = (lo + hi) / 2
+    @test b ≈ -2.53 atol = 0.01
+    @test c - b ≈ 5.53 atol = 0.01
+    θmax = [b, log(c - b)]
+    for e in ([1.0, 0.0], [0.0, 1.0])
+        @test abs(negll(θmax .+ 1e-5 .* e) - negll(θmax .- 1e-5 .* e)) / 2e-5 < 1e-6    # stationary
+        @test negll(θmax .+ 0.05 .* e) > negll(θmax) && negll(θmax .- 0.05 .* e) > negll(θmax)
+    end
+    θrise = [c - 1e-4, log(1e-4)]                        # on the rising path
+    # The path does pass the local maximum, but only at an sdlog below 5e-18: at σ = 1e-4 it
+    # is still 150 units below, at σ = 1e-20 it is above.
+    @test negll(θrise) > negll(θmax) + 150
+    @test negll([c, log(1e-20)]) < negll(θmax)
+    slope = GLLVModels._dln_path_slope
+    @test abs(slope(negll, θmax, 1, 0, [1], [c], 1)) < 1e-4
+    @test slope(negll, θrise, 1, 0, [1], [c], 1) ≈ npos rtol = 1e-2
+    unbounded = GLLVModels._dln_unbounded
+    quiet = Base.CoreLogging.Warn
+    # At the local maximum nothing is reported.
+    @test !(@test_logs min_level = quiet unbounded(Y, nothing, :shared, :species, negll, θmax, 0))
+    # On the rising path the fit is reported, for one sdlog per species and for one common sdlog.
+    w = r"no finite maximum.*: 1 \(5\)\. "
+    @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :species, negll, θrise, 0))
+    @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :shared, negll, θrise, 0))
+    # :separate has no stationary point on such data, so any point is reported.
+    @test (@test_logs (:warn, w) unbounded(Y, nothing, :separate, :species, negll, [-2.7, 1.0, 0.5], 0))
+    # A species with unequal positive values: nothing to report, under either predictor.
+    Yv = copy(Y); Yv[1, 1] = exp(2.0)
+    for pred in (:separate, :shared)
+        @test !(@test_logs min_level = quiet unbounded(Yv, nothing, pred, :species, negll, θrise, 0))
+    end
+end
+
+@testset "DeltaLogNormal: a fit on data with no finite maximum is not reported converged (#1243)" begin
+    function sim(seed, p, n, K, pocc)
+        rng = MersenneTwister(seed)
+        L = 0.6 .* randn(rng, p, K); b = randn(rng, p); s = 0.3 .+ rand(rng, p); Z = randn(rng, K, n)
+        [rand(rng) < pocc ? exp(b[t] + dot(L[t, :], Z[:, i]) + s[t] * randn(rng)) : 0.0
+         for t in 1:p, i in 1:n]
+    end
+    quiet = Base.CoreLogging.Warn
+    named(s) = Regex("no finite maximum.*: " * s * "\\. ")
+    unbounded(logs) = any(l -> occursin("no finite maximum", string(l.message)), logs)
+    Y0 = sim(3, 4, 60, 1, 0.7)
+
+    # Ordinary data: no warning and converged, for both predictors and both dispersion modes.
+    for pred in (:separate, :shared), dg in (:species, :shared)
+        f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y0; K = 1, predictor = pred, disp_group = dg)
+        @test f.converged
+    end
+
+    # One positive value in species 2, one sdlog per species.
+    Y1 = copy(Y0); Y1[2, :] .= 0.0; Y1[2, 7] = 2.5
+    f = @test_logs (:warn, named("2 \\(1\\)")) match_mode = :any fit_delta_lognormal_gllvm(Y1; K = 1)
+    @test !f.converged
+    @test all(isfinite, f.βz) && all(isfinite, f.βc) && all(isfinite, f.Λc) && all(isfinite, f.σ)
+    # The numbers are those of the search: `loglik` is the objective at the returned estimates.
+    @test delta_lognormal_marginal_loglik_laplace(Y1, f.Λc, f.βz, f.βc, f.σ) ≈ f.loglik atol = 1e-8
+    # The same data with one common sdlog have a finite maximum there: left alone.
+    f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y1; K = 1, disp_group = :shared)
+    @test f.converged
+
+    # Equal positive values in species 3, with and without latent variables.
+    Y2 = copy(Y0)
+    for i in axes(Y2, 2)
+        Y2[3, i] > 0 && (Y2[3, i] = 1.7)
+    end
+    n3 = count(>(0), view(Y2, 3, :))
+    for K in (0, 1)
+        f = @test_logs (:warn, named("3 \\($n3\\)")) match_mode = :any fit_delta_lognormal_gllvm(Y2; K = K)
+        @test !f.converged
+    end
+    # Both defects at once: both species are named.
+    Y3 = copy(Y2); Y3[2, :] .= Y1[2, :]
+    f = @test_logs (:warn, named("2 \\(1\\), 3 \\($n3\\)")) match_mode = :any fit_delta_lognormal_gllvm(Y3; K = 1)
+    @test !f.converged
+
+    # One common sdlog: reported when every species with positive values has them equal.
+    Y4 = zeros(3, 40); Y4[1, 1:10] .= 2.0; Y4[2, 5:30] .= 0.3; Y4[3, 38] = 7.0
+    f = @test_logs (:warn, r"no finite maximum.*one common sdlog.*: 1 \(10\), 2 \(26\), 3 \(1\)\. ") match_mode = :any fit_delta_lognormal_gllvm(
+        Y4; K = 1, disp_group = :shared)
+    @test !f.converged
+
+    # Offset. Equality is judged on log y - offset: species 3 of Y2 is no longer equal-valued
+    # when its offsets differ, and a species with unequal values is when the offset explains
+    # them.
+    O = zeros(4, 60); O[3, :] .= 0.3 .* randn(MersenneTwister(5), 60)
+    logs, f = Test.collect_test_logs(min_level = quiet) do
+        fit_delta_lognormal_gllvm(Y2; K = 1, offset = O)
+    end
+    @test !unbounded(logs)
+    Y5 = copy(Y0); O5 = zeros(4, 60); k = 0
+    for i in axes(Y5, 2)
+        Y5[3, i] > 0 || continue
+        Y5[3, i] = (1.0, 2.0, 4.0)[1 + (k += 1) % 3]; O5[3, i] = log(Y5[3, i])
+    end
+    f = @test_logs (:warn, named("3 \\($n3\\)")) match_mode = :any fit_delta_lognormal_gllvm(Y5; K = 1, offset = O5)
+    @test !f.converged
+    logs, f = Test.collect_test_logs(min_level = quiet) do
+        fit_delta_lognormal_gllvm(Y5; K = 1)             # without the offset the values differ
+    end
+    @test !unbounded(logs)
+
+    # `fit_gllvm` reaches the same fitter.
+    f = @test_logs (:warn, named("2 \\(1\\)")) match_mode = :any fit_gllvm(Y1; family = DeltaLogNormal(), K = 1)
+    @test !f.converged
+end
+
+@testset "DeltaLogNormal :shared: reported only when the search is still rising (#1243)" begin
+    function sim(seed, p, n, K, pocc)
+        rng = MersenneTwister(seed)
+        L = 0.6 .* randn(rng, p, K); b = randn(rng, p); s = 0.3 .+ rand(rng, p); Z = randn(rng, K, n)
+        [rand(rng) < pocc ? exp(b[t] + dot(L[t, :], Z[:, i]) + s[t] * randn(rng)) : 0.0
+         for t in 1:p, i in 1:n]
+    end
+    quiet = Base.CoreLogging.Warn
+    Y0 = sim(3, 4, 60, 1, 0.7)
+    # Species 3 with every positive value at exp(its occurrence logit): the log values and the
+    # occurrence logit agree, no local maximum exists, and the search runs along the path.
+    Y6 = copy(Y0); n3 = count(>(0), view(Y6, 3, :)); c3 = exp(log(n3 / (60 - n3)))
+    for i in axes(Y6, 2)
+        Y6[3, i] > 0 && (Y6[3, i] = c3)
+    end
+    f = @test_logs (:warn, Regex("no finite maximum.*: 3 \\($n3\\)\\. ")) match_mode = :any fit_delta_lognormal_gllvm(
+        Y6; K = 1, predictor = :shared)
+    @test !f.converged
+    @test f.σ[3] < 1e-3
+    # The check reads the objective beside the estimate. The returned numbers must still be
+    # those of the search: `loglik` is the objective at the returned estimates. (The
+    # objective inside the fitter assigns to the same local names as the estimates, so a
+    # check placed after they are unpacked returned an sdlog that was off by a factor
+    # exp(-0.001), and this difference was 0.04.)
+    @test delta_lognormal_marginal_loglik_laplace(Y6, f.Λc, f.βc, f.βc, f.σ; Λz = f.Λc) ≈ f.loglik atol = 1e-8
+    # One positive value far from the occurrence logit of its species, no latent variable: the
+    # search ends at the local maximum, where sdlog = log y - β and n π(β) = 1 + 1 / sdlog.
+    # The supremum is infinite here too, but the returned point is a maximum, so the fit is
+    # left alone.
+    Y1 = copy(Y0); Y1[2, :] .= 0.0; Y1[2, 7] = 2.5
+    f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y1; K = 0, predictor = :shared)
+    @test f.converged
+    @test f.σ[2] > 1
+    @test f.σ[2] ≈ log(2.5) - f.βc[2] rtol = 1e-4
+    @test 60 / (1 + exp(-f.βc[2])) ≈ 1 + 1 / f.σ[2] rtol = 1e-3
+    # With a latent variable the search may also end where that variable reproduces the one
+    # value (a small sdlog, the log-likelihood flat in it). That is not the rising path, and
+    # the fit is left alone as well.
+    f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y1; K = 1, predictor = :shared)
+    @test f.converged
+end
