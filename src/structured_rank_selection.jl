@@ -1838,7 +1838,7 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothi
         return _nb2_rank_mode_value(y, trials, design, covariance, fit.beta, log.(fit.sizes), lift; predictive=true)
     elseif family isa NB1
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.nb1_dispersion), lift;
-                                          allow_roundoff_psd=true)
+                                          allow_roundoff_psd=_has_crossed_rank_sources(sources))
     elseif family isa Gamma
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.shapes), lift;
                                           allow_roundoff_psd=true)

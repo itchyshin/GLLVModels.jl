@@ -834,7 +834,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     dispersed = ndisp > 0 || family isa _MixedRankResponse
     covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
-    nb1_factorized = family isa NB1 && observed === nothing
+    # The fit supplies NB1 factors only for complete crossed sources.
+    nb1_factorized = family isa NB1 && kernel_factors !== nothing
     source_factorized = nb1_factorized || family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
     covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
@@ -1318,6 +1319,18 @@ function _rank_source_span(sources, projected, p)
     return reduced, kron(basis, Matrix{Float64}(I, p, p))
 end
 
+# Two sources are crossed when neither grouping of the measurement columns
+# refines the other. Shared and nested groupings are not crossed.
+function _has_crossed_rank_sources(sources)
+    groups = map(sources) do source
+        rows = collect(eachrow(source.projection))
+        indexin(rows, unique(rows))
+    end
+    count_groups(labels) = length(unique(labels))
+    return any(count_groups(collect(zip(groups[i], groups[j]))) > max(count_groups(groups[i]), count_groups(groups[j]))
+               for i in eachindex(groups) for j in 1:i-1)
+end
+
 # Reduce the original rectangular kernel factors in the same basis used by
 # the covariance derivatives. An individual kernel may have a smaller span.
 function _rank_kernel_factors(sources, lift, p)
@@ -1572,7 +1585,7 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     kernels = projected
     projected, lift = ndisp > 0 || family isa Union{Exponential,_MixedRankResponse} || binomial_link !== nothing ?
         _rank_source_span(sources, projected, p) : (projected, nothing)
-    nb1_factorized = family isa NB1 && observed === nothing
+    nb1_factorized = family isa NB1 && observed === nothing && _has_crossed_rank_sources(sources)
     kernel_factors = nb1_factorized || family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
         _rank_kernel_factors(sources, lift, p) : nothing
     if observed !== nothing && lift !== nothing
