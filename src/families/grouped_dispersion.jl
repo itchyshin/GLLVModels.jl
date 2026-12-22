@@ -3130,7 +3130,7 @@ suggesting a larger `iterations` (for example `2000`). The `1e-3` only decides
 whether the message appears; `converged`, the fitted values and every default
 are unchanged.
 """
-function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
+function fit_tweedie_gllvm_grouped(Y::AbstractMatrix; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         power::Union{Nothing,Real} = nothing, power_group::Symbol = :shared,
         power_init::Union{Real,AbstractVector} = 1.5,
