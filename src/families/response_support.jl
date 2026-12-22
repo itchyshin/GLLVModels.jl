@@ -290,3 +290,23 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified.$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
     return nothing
 end
+
+# _check_dispersion_init(x, name, caller; lo = 0.0, hi = Inf)
+#
+# Entry check for a dispersion / shape / scale start value (`r_init`, `φ_init`, `α_init`,
+# `σ_init`, `ν_init`, `nu_init`, `p_init`). Each entry of `x` (a real or a vector) must be
+# finite and lie strictly inside (`lo`, `hi`). Before this check such a start was logged
+# (`log(0)`, `log(NaN)`) into a `-Inf` objective and returned as `loglik = -Inf`,
+# `converged = false` with no message, or died in a raw `DomainError`. `nothing` is the
+# "use the default start" case and is left to the caller.
+function _check_dispersion_init(x, name::AbstractString, caller::AbstractString;
+        lo::Real = 0.0, hi::Real = Inf)
+    x === nothing && return nothing
+    want = isfinite(hi) ? "finite and strictly between $lo and $hi" : "finite and > $lo"
+    for (k, v) in pairs(x isa Real ? (x,) : x)
+        (v isa Real && isfinite(v) && lo < v < hi) && continue
+        cell = x isa Real ? "" : "[$k]"
+        throw(ArgumentError("$caller: $name$cell must be $want; got $v"))
+    end
+    return nothing
+end

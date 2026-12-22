@@ -284,6 +284,7 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_nb1_gllvm")
     logφ0 = φ_init === nothing ? log(1.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)

@@ -562,6 +562,7 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm")
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)
@@ -732,6 +733,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped")
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     θ0 = vcat(β0, pack_lambda(Λ0), fill(logφ0, G))
 
@@ -913,6 +915,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     @inbounds for j in 1:kk
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_binomial_gllvm_grouped_cov")
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     θ0 = vcat(β0, zeros(q), pack_lambda(Λ0), fill(logφ0, G))
 

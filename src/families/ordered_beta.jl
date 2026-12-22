@@ -459,6 +459,7 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_ordered_beta_gllvm")
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     c0_0  = float(c0_init)
     Δ0    = log(max(float(c1_init) - c0_0, 1e-3))      # c1 = c0 + exp(Δ)

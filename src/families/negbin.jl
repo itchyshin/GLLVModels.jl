@@ -313,6 +313,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_nb_gllvm")
     logr0 = r_init === nothing ? log(10.0) : log(float(r_init))
 
     # alpha_lv warm start: least-squares regression of the initial PPCA scores on X_lv.
