@@ -57,4 +57,13 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
         @test g.converged
         @test isapprox(g.loglik + 2M * log(1e4), b.loglik; atol = 0.1)
     end
+
+    @testset "both conditions are needed" begin
+        flat = GLLVModels._spde_no_field_at_start
+        start = [0.0, 0.0, 1.0]
+        @test flat([5e-5, 0.0, 2.0], start, 1:2, -10.0, -10.0005)
+        @test !flat([0.01, 0.0, 1.0], start, 1:2, -10.0, -10.0)      # a scale moved
+        @test !flat(start, start, 1:2, -10.0, -10.01)                # the field matters
+        @test !flat(start, start, 1:2, NaN, -10.0)
+    end
 end
