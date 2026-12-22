@@ -422,15 +422,17 @@ rank at zero and compare zero and one for the right source. Rank zero
 keeps trait-specific variances because both sources include them.
 
 Download the [counts](assets/rank-crossed-nb1.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
 
 ```julia
-using GLLVModels, DelimitedFiles
+using GLLVModels, DelimitedFiles, LinearAlgebra
 
 data, _ = readdlm("rank-crossed-nb1.csv", ','; header = true)
 left, right = Int.(data[:, 2]), Int.(data[:, 3])
 Y = permutedims(Int.(data[:, 4:end]))
-K_left = readdlm("rank-crossed-left.csv", ',', Float64)
-K_right = readdlm("rank-crossed-right.csv", ',', Float64)
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
 sources = [
     SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
     SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
@@ -459,6 +461,10 @@ left group, and there are five folds per candidate. If a fold fails,
 inspect its message. The selector withholds a CV winner when a required
 fold fails. For example, a lower-dispersion fit can reach the Poisson limit.
 
+Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
+sources define different groups, so there is no single group count for
+`:bic_sites`.
+
 ## Compare beta-binomial ranks for two crossed groups
 
 Each of the five traits records successes out of 24 trials at each
@@ -468,15 +474,17 @@ and one for the right source. Rank zero retains the trait-specific
 variances specified by each source.
 
 Download the [counts](assets/rank-crossed-betabinomial.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
 
 ```julia
-using GLLVModels, DelimitedFiles
+using GLLVModels, DelimitedFiles, LinearAlgebra
 
 data, _ = readdlm("rank-crossed-betabinomial.csv", ','; header = true)
 left, right = Int.(data[:, 2]), Int.(data[:, 3])
 Y = permutedims(Int.(data[:, 4:end]))
-K_left = readdlm("rank-crossed-left.csv", ',', Float64)
-K_right = readdlm("rank-crossed-right.csv", ',', Float64)
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
 sources = [
     SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
     SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
@@ -508,6 +516,10 @@ left group, and there are five folds per candidate. If a fold fails,
 inspect its message. The selector withholds a CV winner when a required
 fold fails. Different trial counts or data can produce different fit diagnostics.
 
+Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
+sources define different groups, so there is no single group count for
+`:bic_sites`.
+
 Holding out right groups tests a different prediction task. Both
 packages score all eight right-group folds on this fixture and select
 `(0, 0)`. R recovers a singular default training fit by retrying with
@@ -524,6 +536,34 @@ right_fit = fit_gllvm(Y, auto_rank.(sources); right_options..., return_selection
 @assert isequal(candidate_rows(right_cv), candidate_rows(right_fit.selection))
 [(c.ranks, f.fold, f.log_score, f.message) for c in right_cv.attempts for f in c.folds]
 ```
+
+R and Julia agree on seven of the eight held scores and on the selected
+ranks. They differ on the second fold for ranks `(0, 1)`: R scores
+-81.675 and the Julia default scores -82.352. On that training fold the
+Julia default stops at a log-likelihood of -224.9544, below the -224.9379
+that R reaches, and still reports convergence. Both reach a result that
+the optimizer calls successful, so the difference does not show up as a
+failed fold. The selected ranks `(0, 0)` do not change.
+
+To get the R score, pass an Optim BFGS optimizer. `select_lv` and
+`fit_gllvm` forward the `optimizer` argument to every candidate fit, so
+it applies to the training folds and to the final refit. GLLVModels loads
+Optim but does not re-export it, so add Optim to your environment with
+`import Pkg; Pkg.add("Optim")` and load it first. With BFGS all eight
+right-group folds match the R scores.
+
+```julia
+using Optim
+
+bfgs_options = (; right_options..., optimizer = Optim.BFGS())
+bfgs_cv = select_lv(Y, sources; bfgs_options...)
+@assert bfgs_cv.complete && bfgs_cv.best.ranks == (left=0, right=0)
+[(c.ranks, f.fold, f.log_score) for c in bfgs_cv.attempts for f in c.folds]
+```
+
+An explicit optimizer replaces the default one, so Julia does not retry.
+When a rank choice is close, refit with another optimizer and compare the
+results.
 
 ## Compare NB2 ranks with repeated counts
 
