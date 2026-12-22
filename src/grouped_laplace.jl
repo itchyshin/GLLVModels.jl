@@ -481,12 +481,14 @@ function joint_grouped_laplace_loglik(family, y::AbstractVector, n::AbstractVect
 
     yf = try
         Float64.(y)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return _joint_grouped_failure(:invalid_data, m)
     end
     nf = try
         Float64.(n)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return _joint_grouped_failure(:invalid_trials, m)
     end
     status = _joint_grouped_data_status(family, yf, nf)
@@ -494,17 +496,20 @@ function joint_grouped_laplace_loglik(family, y::AbstractVector, n::AbstractVect
 
     Xf = try
         Matrix{Float64}(X)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return _joint_grouped_failure(:invalid_design, m)
     end
     betaf = try
         Vector{Float64}(beta)
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return _joint_grouped_failure(:invalid_design, m)
     end
     Wf = try
         sparse(Float64.(W))
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         return _joint_grouped_failure(:invalid_design, m)
     end
     all(isfinite, Xf) && all(isfinite, betaf) && all(isfinite, nonzeros(Wf)) ||
@@ -538,7 +543,8 @@ function joint_grouped_laplace_loglik(family, y::AbstractVector, n::AbstractVect
             Fo_fast = try
                 _grouped_factor_precision!(ho_cache, Symmetric(Ho); check = false,
                     allow_diag = diag_precision)
-            catch
+            catch _e
+                _e isa InterruptException && rethrow()
                 return _joint_grouped_failure(:observed_precision_factorization_failed, m;
                     iterations = iter - 1)
             end
@@ -551,7 +557,8 @@ function joint_grouped_laplace_loglik(family, y::AbstractVector, n::AbstractVect
             Fo = try
                 Fo_fast isa SparseArrays.CHOLMOD.Factor{Float64} ? Fo_fast :
                     _grouped_cached_cholesky!(ho_cache, Symmetric(Ho); check = false)
-            catch
+            catch _e
+                _e isa InterruptException && rethrow()
                 return _joint_grouped_failure(:observed_precision_factorization_failed, m;
                     iterations = iter - 1)
             end
@@ -562,7 +569,8 @@ function joint_grouped_laplace_loglik(family, y::AbstractVector, n::AbstractVect
         Ff = try
             _grouped_factor_precision!(ff_cache, Symmetric(Hf); check = false,
                 allow_diag = diag_precision)
-        catch
+        catch _e
+            _e isa InterruptException && rethrow()
             return _joint_grouped_failure(:fisher_precision_factorization_failed, m;
                 iterations = iter - 1)
         end
@@ -574,7 +582,8 @@ function joint_grouped_laplace_loglik(family, y::AbstractVector, n::AbstractVect
         Fn = try
             _grouped_factor_precision!(ho_cache, Symmetric(Ho); check = false,
                 allow_diag = diag_precision)
-        catch
+        catch _e
+            _e isa InterruptException && rethrow()
             nothing
         end
         step_direction = Fn !== nothing && issuccess(Fn) ? Fn \ g : Ff \ g
