@@ -494,6 +494,35 @@ _ds_z_discrete(d, y, v) =
 # Continuous distribution: u = F(y), no jitter (v = 1).
 _ds_z_continuous(d, y) = _ds_z(0.0, cdf(d, y), 1.0, ccdf(d, y), 1.0)
 
+# NB2 count distribution by its mean μ and size r, for the Dunn–Smyth CDFs.
+# `NegativeBinomial(r, r/(r+μ))` keeps only the rounded success probability p, so the tail
+# weight 1 − p = μ/(r+μ) is lost as r grows: the CDF is off by 2e-5 at r = 1e12 and 1e-4 at
+# r = 1e13 (sizes an NB2 fit to Poisson-like data reaches), wrong in the first digit at 1e16,
+# a point mass at 0 from 1e18, and a DomainError at r = Inf. Here 1 − p is formed directly
+# and the CDF is the regularised incomplete beta at it, P(Y > k) = I_{1−p}(k + 1, r); when
+# 1 − p > 1/2 (small r, large μ) p is the small exact one and the Distributions form is kept.
+# r = Inf is the Poisson limit. The log mass is the fitter's own `_nb2_logpdf_mean`.
+struct _NB2Mean
+    μ::Float64
+    r::Float64
+end
+function _nb2_tails(d::_NB2Mean, k::Real)          # (P(Y ≤ k), P(Y > k))
+    k < 0 && return (0.0, 1.0)
+    μ, r = d.μ, d.r
+    isfinite(r) || return (cdf(Poisson(μ), k), ccdf(Poisson(μ), k))
+    x = μ / (r + μ)
+    if x <= 0.5
+        b = Beta(floor(k) + 1, r)
+        return (ccdf(b, x), cdf(b, x))
+    end
+    nb = NegativeBinomial(r, r / (r + μ))
+    return (cdf(nb, k), ccdf(nb, k))
+end
+Distributions.cdf(d::_NB2Mean, k::Real) = _nb2_tails(d, k)[1]
+Distributions.ccdf(d::_NB2Mean, k::Real) = _nb2_tails(d, k)[2]
+Distributions.logpdf(d::_NB2Mean, k::Real) =
+    isfinite(d.r) ? _nb2_logpdf_mean(d.μ, d.r, Int(k)) : logpdf(Poisson(d.μ), k)
+
 """
     residuals(fit::GllvmFit, y; type=:dunnsmyth, X=nothing, X_lv=nothing,
               mask=nothing, offset=nothing) -> p×n matrix
@@ -1402,7 +1431,7 @@ function residuals(fit::NBFit, Y::AbstractMatrix;
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = NegativeBinomial(r, r / (r + μ[t, s]))
+        d = _NB2Mean(μ[t, s], r)
         R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
     end
     return R
@@ -1513,7 +1542,7 @@ function residuals(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = NegativeBinomial(μ[t, s] / φ, 1 / (1 + φ))
+        d = _NB2Mean(μ[t, s], μ[t, s] / φ)          # NB1 = NB2 of size μ/φ; φ = 0 is Poisson
         R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
     end
     return R
@@ -2956,7 +2985,7 @@ function residuals(fit::ZINBFit, Y::AbstractMatrix{<:Real};
     ηc = fit.βc .+ fit.Λc * Z'
     O === nothing || (ηc .+= O)
     π = inv.(1 .+ exp.(-fit.βz)); r = fit.r
-    return _zi_residuals(π, ηc, Y, μ -> NegativeBinomial(r, r / (r + μ)), rng)
+    return _zi_residuals(π, ηc, Y, μ -> _NB2Mean(μ, r), rng)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", fit::ZIPFit)
