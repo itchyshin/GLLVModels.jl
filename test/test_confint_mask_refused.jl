@@ -45,14 +45,12 @@ using Distributions: Poisson
             @test msg !== nothing && occursin(name, msg) && occursin("mask", msg)
             # a mask of the wrong shape is still refused with the shape message
             @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p + 1, n), kw...)
-            # an all-observed mask is the unmasked call
-            @test isequal(confint(fit, Y; method = :wald, mask = trues(p, n), kw...).se,
-                          confint(fit, Y; method = :wald, kw...).se)
-            # unmasked calls keep working and are deterministic
-            a = confint(fit, Y; method = :wald, mask = nothing, kw...)
-            b = confint(fit, Y; method = :wald, kw...)
-            @test isequal(a.se, b.se) && isequal(a.estimate, b.estimate)
-            @test length(b.term) > 0
+            # an all-observed mask is the unmasked call, and every fit here was made WITH a mask,
+            # so the objective rebuilt without it includes the masked cells and is refused (#1260)
+            @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p, n), kw...)
+            # unmasked calls on these masked fits are refused too
+            @test_throws ArgumentError confint(fit, Y; method = :wald, mask = nothing, kw...)
+            @test_throws ArgumentError confint(fit, Y; method = :wald, kw...)
         end
     end
 
