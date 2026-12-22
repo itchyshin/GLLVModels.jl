@@ -3679,7 +3679,8 @@ masked cells are ignored by the likelihood and by bootstrap refits. A fit made f
 with `missing` cells takes that same `Y` here, with no `mask`: for the fit types whose
 adapter has a mask route the `missing` cells are unobserved, as in the fitter, and the
 result is that of the call with `mask`. A `mask` given as well is intersected with the
-observed cells, so it cannot bring a `missing` cell back. A mask is refused
+observed cells, so it cannot bring a `missing` cell back; a Laplace `PoissonFit` instead throws an
+`ArgumentError` when the `mask` marks a `missing` cell as observed. A mask is refused
 with an `ArgumentError` for the fit types whose adapter has no mask route (`TweedieFit`,
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`, `OrdinalFit`,
 `OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`), rather than ignored; an all-`true` mask
