@@ -4,8 +4,9 @@
   marks each combination that is available in only one language. It states that the
   optional restarts (`gaussian_restarts`, `count_restarts`, `nb1_restarts`) are off
   by default, that the default can pick a different rank from R on the shared count
-  examples and can withhold a winner on simulated Gaussian data, and how far the second-mask comparisons reach. The table
-  also records that R takes COM-Poisson blocked CV for two fixed kernels at one
+  examples and can withhold a winner on simulated Gaussian data, and how far
+  the second-mask comparisons reach. The table also records that R takes
+  COM-Poisson blocked CV for two fixed kernels at one
   grouping, while Julia needs a kernel source plus an identity group source. No
   selector behaviour changed. Two new test files pin the table: one checks six listed
   limits, the other re-runs one family from each row of the table for every column

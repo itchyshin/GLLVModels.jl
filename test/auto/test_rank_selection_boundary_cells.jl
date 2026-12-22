@@ -340,17 +340,29 @@ end
 
 @testset "Rank selection table cells: crossed counts with a missing response or a one-trial cell" begin
     # R refuses crossed NB1, NB2 and beta-binomial counts with a missing response.
-    # Julia accepts them: the information scores return a result, and blocked CV
-    # records failed folds, so no winner is returned on these small datasets.
+    # Julia accepts them: the information scores return a result. On these small
+    # datasets NB2 and beta-binomial already record failed folds in blocked CV
+    # with no missing response, so the failed folds are not caused by the missing
+    # cell. NB1 scores every fold on the complete data; with the cell at (1, 3)
+    # it records failed folds (with the cell at another position it did not).
     drop_cell(Y, N) = (Z = Matrix{Union{Missing,Float64}}(Y); Z[1, 3] = missing; (Z, N))
+    failed_folds(res) = [f for a in res.attempts for f in a.folds if f.message !== nothing]
     for fid in ("nb1", "nb2", "betabinomial")
+        label = "$fid cross2 blocked_cv"
+        kind0, res0 = bt_run(fid, "cross2", "blocked_cv"; detail=true)
+        @test ("$label complete data", kind0) == ("$label complete data", :result)
+        if kind0 == :result
+            if fid == "nb1"
+                @test ("$label complete data", res0.complete, isempty(failed_folds(res0))) == ("$label complete data", true, true)
+            else
+                @test ("$label complete data", res0.complete, !isempty(failed_folds(res0)), res0.best === nothing) == ("$label complete data", false, true, true)
+            end
+        end
         kind, res = bt_run(fid, "cross2", "blocked_cv"; hook=drop_cell, detail=true)
-        label = "$fid cross2 blocked_cv missing response"
-        @test (label, kind) == (label, :result)
+        @test ("$label missing response", kind) == ("$label missing response", :result)
         if kind == :result
-            folds = [f for a in res.attempts for f in a.folds]
-            @test (label, res.complete, res.best === nothing) == (label, false, true)
-            @test (label, any(f -> f.message !== nothing, folds)) == (label, true)
+            @test ("$label missing response", res.complete, res.best === nothing) == ("$label missing response", false, true)
+            @test ("$label missing response", !isempty(failed_folds(res))) == ("$label missing response", true)
         end
         kind, _ = bt_run(fid, "cross2", "bic"; hook=drop_cell)
         @test ("$fid cross2 bic missing response", kind) == ("$fid cross2 bic missing response", :result)
