@@ -567,27 +567,6 @@ function residuals(fit::GllvmFit, y::AbstractMatrix;
     return (y .- μ) ./ fit.pars.σ_eps
 end
 
-"""
-    extract_lv_effects(fit; type=:trait_effect)
-
-Extract predictor-informed latent-score effects from a
-`fit_gaussian_gllvm(...; X_lv=...)` or
-`fit_binomial_gllvm(...; X_lv=...)` fit.
-
-- `type=:trait_effect` returns the rotation-stable `p × q_lv` matrix
-  `B_lv = Λ * alpha_lv'`, the effect of each `X_lv` predictor on each trait's
-  linear predictor.
-- `type=:axis_effect` returns the raw `q_lv × K` `alpha_lv` matrix. These
-  coefficients are the familiar constrained-ordination / CLV-style view, but
-  they are latent-axis and rotation dependent unless a loading constraint or
-  rotation convention is declared.
-
-Uncertainty from `confint_lv_effects` targets only the induced trait-scale
-product `B_lv = Λ * alpha_lv'`. Axis-effect SEs are not currently returned;
-they need a declared rotation/constraint convention before they can be
-interpreted honestly. Broader non-Gaussian / structured-source extensions remain
-separate validation gates.
-"""
 function _normalise_lv_effects_args(type::Union{Nothing, Symbol, AbstractString},
                                     level::Union{Symbol, AbstractString},
                                     r_defaults::Bool)
@@ -603,16 +582,76 @@ end
 function _extract_lv_effects_ci(fit, eff_type::Symbol,
                                 method::Union{Symbol, AbstractString},
                                 conf_level::Real, Y, X_lv, ci_kwargs)
+    m_sym = method isa AbstractString ? Symbol(method) : method
+    if eff_type === :axis_effect
+        if m_sym === :bootstrap || m_sym === :profile
+            throw(ArgumentError(
+                "extract_lv_effects: method = :$m_sym is not supported for type = :axis_effect " *
+                "(raw axis effects alpha_lv are rotation- and sign-dependent across refits; " *
+                "use method = :wald for fixed-parameterisation Wald intervals, or " *
+                "type = :trait_effect for rotation-invariant $m_sym intervals on B_lv)"))
+        end
+        (m_sym === :wald || (fit isa GllvmFit && m_sym === :wald_t_unit)) || throw(ArgumentError(
+            "extract_lv_effects: type = :axis_effect supports method = :wald" *
+            (fit isa GllvmFit ? " (or :wald_t_unit on GllvmFit)" : "") *
+            "; got :$m_sym"))
+        (Y !== nothing && X_lv !== nothing) || throw(ArgumentError(
+            "extract_lv_effects: method = $(repr(method)) requires Y and X_lv keyword arguments " *
+            "(because the fit does not store the response or predictor matrices)"))
+        return _confint_lv_axis_effects(fit, Y, X_lv; level = conf_level,
+                                        method = m_sym, ci_kwargs...)
+    end
     eff_type === :trait_effect || throw(ArgumentError(
         "extract_lv_effects: confidence interval tables (method = $(repr(method))) are " *
-        "currently implemented for type = :trait_effect via confint_lv_effects, not :$eff_type"))
+        "implemented for type = :trait_effect and :axis_effect, not :$eff_type"))
     (Y !== nothing && X_lv !== nothing) || throw(ArgumentError(
         "extract_lv_effects: method = $(repr(method)) requires Y and X_lv keyword arguments " *
         "(because the fit does not store the response or predictor matrices)"))
-    m_sym = method isa AbstractString ? Symbol(method) : method
     return confint_lv_effects(fit, Y, X_lv; level = conf_level, method = m_sym, ci_kwargs...)
 end
 
+"""
+    extract_lv_effects(fit; type=nothing, level=:unit, r_defaults=false,
+                       conf_level=0.95, method=nothing,
+                       Y=nothing, X_lv=nothing, ci_kwargs...)
+
+Extract predictor-informed latent-score effects from an `X_lv` fit
+(`GllvmFit`, `BinomialFit`, `PoissonFit`, `NBFit`, `GammaFit`, `BetaFit`, or
+`OrdinalFit`).
+
+When `method === nothing` (the default), returns a matrix of point estimates:
+
+- `type = :trait_effect` (default when `r_defaults = false`) returns the
+  rotation-stable `p × q_lv` matrix `B_lv = Λ * alpha_lv'`, the induced effect
+  of each `X_lv` predictor on each trait's linear predictor.
+- `type = :axis_effect` (default when `r_defaults = true`) returns the raw
+  `q_lv × K` `alpha_lv` matrix. These coefficients are the constrained-ordination
+  / CLV-style view, and **depend on the rotation and sign of the latent axes**
+  (conditional on the fitted lower-triangular loading constraint and axis
+  orientation).
+
+When `method` is supplied (as a `Symbol` or `String`), `Y` and `X_lv` must also
+be passed because fit structs do not store the training matrices:
+
+- For `type = :trait_effect`, delegates to [`confint_lv_effects`](@ref) for
+  rotation-invariant intervals on `vec(B_lv)`.
+- For `type = :axis_effect`, `method = :wald` (and `:wald_t_unit` on `GllvmFit`)
+  returns a `NamedTuple` table with columns `level`, `axis`, `predictor`,
+  `estimate`, `std_error`, `lower`, `upper`, `rotation_status`, and
+  `uncertainty_status` (length `q_lv * K`, in column-major order of `alpha_lv`
+  so `predictor` varies fastest and `axis` varies slowest), together with
+  `conf_level`, `method`, and `pd_hessian`. Standard errors come from the
+  `alpha_lv` block of the inverse observed-information Hessian built by the same
+  packed likelihood as [`confint_lv_effects`](@ref), and `estimate` is verified
+  to equal `vec(alpha_lv)` under that same parameterisation. Axis-effect
+  estimates and Wald intervals are conditional on the fitted axis rotation and
+  sign (`rotation_status = "axis_scale_rotation_dependent"`). If the observed
+  Hessian is not positive definite, `std_error`, `lower`, and `upper` are `NaN`,
+  `pd_hessian` is `false`, and `uncertainty_status` is
+  `"non_pd_hessian_no_lv_se"`. `:bootstrap` and `:profile` are refused for
+  `type = :axis_effect` because raw axis effects are rotation- and
+  sign-dependent across refits.
+"""
 function extract_lv_effects(fit::GllvmFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
                             level::Union{Symbol, AbstractString} = :unit,

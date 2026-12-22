@@ -44,7 +44,24 @@ using GLLVModels, Test, Random, LinearAlgebra
         @test ci_tbl.lower == ci_ref.lower
         @test ci_tbl.upper == ci_ref.upper
         @test_throws ArgumentError extract_lv_effects(fit_lv; method = :wald)
-        @test_throws ArgumentError extract_lv_effects(fit_lv; type = :axis_effect, Y = y, X_lv = X_lv, method = :wald)
+        axis_tbl = extract_lv_effects(fit_lv; type = :axis_effect, Y = y, X_lv = X_lv,
+                                      method = :wald, conf_level = 0.90)
+        @test axis_tbl.estimate == vec(fit_lv.pars.alpha_lv)
+        @test axis_tbl.level == fill("unit", length(fit_lv.pars.alpha_lv))
+        @test axis_tbl.axis == ["LV1", "LV1", "LV2", "LV2"]
+        @test axis_tbl.predictor == ["x1", "x2", "x1", "x2"]
+        @test axis_tbl.rotation_status == fill("axis_scale_rotation_dependent", 4)
+        @test axis_tbl.conf_level == 0.90
+        @test axis_tbl.method == :wald
+        if axis_tbl.pd_hessian
+            @test all(isfinite, axis_tbl.std_error)
+            @test all(axis_tbl.lower .< axis_tbl.estimate .< axis_tbl.upper)
+        else
+            @test all(isnan, axis_tbl.std_error)
+            @test axis_tbl.uncertainty_status == fill("non_pd_hessian_no_lv_se", 4)
+        end
+        @test_throws ArgumentError extract_lv_effects(fit_lv; type = :axis_effect, Y = y, X_lv = X_lv, method = :bootstrap)
+        @test_throws ArgumentError extract_lv_effects(fit_lv; type = :axis_effect, Y = y, X_lv = X_lv, method = :profile)
     end
 
     @testset "G15 extract_correlations keeps level=:unit default and adds tier= (including :all)" begin
