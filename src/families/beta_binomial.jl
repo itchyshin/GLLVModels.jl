@@ -515,7 +515,8 @@ Fit a beta-binomial GLLVM by L-BFGS on the Laplace marginal
 (`betabinomial_marginal_loglik_laplace`), jointly estimating the Beta precision
 `φ` (gllvm parameterisation `a=μφ, b=(1−μ)φ`). `Y` is a p×n matrix of integer
 successes; `N` the matching trial counts (default all-ones, i.e. Bernoulli-
-overdispersed); `K` the latent dimension. The optimiser θ = `[β(p); pack_lambda(Λ)(rr); log φ]`.
+overdispersed; at observed cells each must be a finite whole number >= 0, whole-valued
+floats such as `5.0` are accepted, otherwise an `ArgumentError` names the cell); `K` the latent dimension. The optimiser θ = `[β(p); pack_lambda(Λ)(rr); log φ]`.
 Finite-difference gradient (the Laplace inner mode-finder is not forward-AD-friendly).
 Warm start = empirical link-mean intercepts (logit of `(y+0.5)/(N+1)` row means) +
 an SVD (PPCA-style) loadings init + a moderate `φ₀`, mirroring `fit_binomial_gllvm`
@@ -533,6 +534,7 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_response_support(:binomial, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm", N = N)
+    _check_binomial_trials(N, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm")
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
@@ -690,7 +692,8 @@ Fit a beta-binomial GLLVM with grouped / species-specific Beta precision
 (gllvm's `disp.group`; twin `log_phi_betabinom`): species `t` shares precision
 `φ[group[t]]`. `group` is a length-p vector of group ids (relabelled to `1..G`
 internally; default `1:p` = per-species). `N` is the matching p×n trial-count
-matrix (default all-ones). L-BFGS over `[β; vec(Λ); log φ_1 … log φ_G]`;
+matrix (default all-ones; at observed cells each count must be a finite whole number >= 0,
+else an `ArgumentError` names the cell). L-BFGS over `[β; vec(Λ); log φ_1 … log φ_G]`;
 finite-difference gradient (the Laplace inner mode-finder is not
 forward-AD-friendly); warm start from empirical link-mean intercepts + SVD
 loadings + a moderate per-group `φ₀`. With one group this matches
@@ -708,6 +711,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    _check_binomial_trials(Nm, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     rr = rr_theta_len(p, K)
     labels = sort(unique(group))
@@ -862,7 +866,9 @@ end
 
 Fit a beta-binomial GLLVM with **grouped / per-trait Beta precision** and
 **shared site covariates** `X` (`p×n×q`). This parameterisation uses per-trait
-`φ_t`, matching gllvmTMB's `log_phi_betabinom`, together with shared `γ`.
+`φ_t`, matching gllvmTMB's `log_phi_betabinom`, together with shared `γ`. `N` (default
+all-ones) must hold finite whole numbers >= 0 at observed cells, else an `ArgumentError`
+names the cell.
 Working vector `[β; γ_free; pack(Λ); log φ_1 … log φ_G]`; offset `O = Xγ` is
 passed into `betabinomial_grouped_marginal_loglik_laplace`.
 Finite-difference outer L-BFGS gradient (G0 lock; no `hessian=:observed`
@@ -880,6 +886,7 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    _check_binomial_trials(Nm, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm_grouped_cov")
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
