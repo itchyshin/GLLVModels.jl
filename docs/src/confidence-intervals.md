@@ -83,7 +83,8 @@ friendly, matching how the fitters themselves are optimised), then inverted for
 the asymptotic covariance; `lower/upper = θ̂ ± z·SE`. Returns an extra
 `pd_hessian::Bool` flagging whether the FULL joint observed information was
 positive definite. Cheapest method; assumes approximate normality on the
-working scale.
+working scale. For the model parameters, `confint(fit, Y; method = :wald)` and
+`vcov(fit, Y)` throw an `ArgumentError` when `fit.converged` is `false`.
 
 **Per-parameter degradation at a boundary (T14 F1, 2026-09-02).** If the fit flags a
 grouped NB2/NB1/Beta/Gamma dispersion parameter at its `dispersion_boundary` (the

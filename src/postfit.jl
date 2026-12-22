@@ -920,7 +920,8 @@ diagonal equals the squared Wald standard errors. When the Hessian is not
 positive definite (Cholesky fails, including an indefinite Hessian whose
 inverse still has a positive diagonal), `vcov` is all NaN. A positive
 definite Hessian with a non-finite or non-positive variance has NaN rows
-and columns for those entries. Nothing is regularised.
+and columns for those entries. Nothing is regularised. A fit with
+`fit.converged = false` is refused with an `ArgumentError`.
 
 On a Gaussian fit made with `fit_gaussian_gllvm(y; K, lambda_constraint = M)`,
 the pinned loadings are not parameters: the matrix is the inverse of the free

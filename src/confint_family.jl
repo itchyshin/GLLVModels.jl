@@ -3553,15 +3553,16 @@ end
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
-# Argument validation and `_FamilyCI` adapter construction shared by
-# `confint(fit::_CIFit, Y)` and `vcov(fit::_CIFit, Y)`.
-
+# Refuse Wald intervals and `vcov` on a fit whose `converged` flag is false (refs #780).
 function _require_converged_for_wald!(fit, context::AbstractString)
     hasproperty(fit, :converged) && !fit.converged &&
         throw(ArgumentError(
             "$context: the supplied fit did not converge (fit.converged = false); " *
-            "Wald intervals and vcov are not defined at a non-stationary point"))
+            "Wald intervals and vcov need a converged maximum"))
 end
+
+# Argument validation and `_FamilyCI` adapter construction shared by
+# `confint(fit::_CIFit, Y)` and `vcov(fit::_CIFit, Y)`.
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
                                offset = nothing)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
@@ -3695,7 +3696,8 @@ power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled
   - `:wald`      — observed-information Wald intervals. The Hessian of the
                    negative Laplace log-likelihood is formed by central finite
                    differences at the MLE, inverted for the asymptotic
-                   covariance. Returns an extra `pd_hessian::Bool`.
+                   covariance. Returns an extra `pd_hessian::Bool`. Refused
+                   with an `ArgumentError` when `fit.converged` is `false`.
   - `:profile`   — profile-likelihood intervals: invert `D(c)=2(ℓ̂−ℓ_p(c)) ~ χ²₁`
                    by bracket-then-bisection on each side (a constrained refit
                    per candidate). Returns an extra per-term `status` vector
