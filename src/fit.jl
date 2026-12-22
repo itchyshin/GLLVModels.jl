@@ -690,6 +690,32 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         diag_count = has_diag ? 2 * p : 0
         offset_pre_ρ = q_in_params + diag_count + rr_B + rr_W
         ρ_range = (offset_pre_ρ + 1):(offset_pre_ρ + p)
+        # If the primary run collapsed ρ_phy to ~0, negating 0 in the sign-flip
+        # loop below cannot escape the saddle. Try one restart with signed ρ_phy
+        # seeded from the trait means and dampened Λ_B, keeping it only if it
+        # strictly lowers the NLL.
+        if maximum(abs, params_hat[ρ_range]) < 1e-3
+            params_esc = copy(params₀)
+            if rr_B > 0
+                b_start = q_in_params + diag_count + 1
+                params_esc[b_start:(b_start + rr_B - 1)] .*= 0.1
+            end
+            y_means = vec(mean(y, dims = 2))
+            denom = max(σ_e₀, 1e-3)
+            for t in 1:p
+                sgn = y_means[t] < 0 ? -1.0 : 1.0
+                params_esc[ρ_range[t]] = sgn * max(abs(y_means[t]) / denom, 0.5)
+            end
+            res_esc = Optim.optimize(nll, params_esc, outer_optimizer, opts;
+                                     autodiff = :forward)
+            accepted_esc = Optim.minimum(res_esc) < Optim.minimum(res) - 1e-8
+            _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
+                              controls, res_esc; accepted = accepted_esc)
+            if accepted_esc
+                res = res_esc
+                params_hat = Optim.minimizer(res)
+            end
+        end
         max_flip_iters = p + 2  # safety cap
         for _ in 1:max_flip_iters
             nll_current = nll(params_hat)
