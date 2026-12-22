@@ -293,6 +293,61 @@ function _ulu_init(Y::AbstractMatrix, X, groups, p::Integer, K::Integer)
     return θ
 end
 
+# Data in standard units, so that the start values and the stopping rule do not depend
+# on the units of Y or X: Y centred by trait and divided by one common scale c (σ_eps is
+# shared by all traits), X centred and scaled by column. The packed parameters map back
+# as θ = A θs + b, and the log-likelihood as loglik = loglik_s - n p log(c).
+function _ulu_standardise(Y::Matrix{Float64}, X, K::Integer)
+    p, n = size(Y)
+    q = X === nothing ? 0 : size(X, 2)
+    ybar = vec(mean(Y; dims = 2))
+    c = sqrt(sum(abs2, Y .- ybar) / (n * p))
+    c > 0 || (c = 1.0)
+    npar = _ulu_npar(p, K, q)
+    # Location parameters and loadings scale by c; log(d_B) and log(σ_eps) shift by log(c).
+    A = Matrix{Float64}(Diagonal([fill(c, npar - p - 1); ones(p + 1)]))
+    b = [ybar; zeros(npar - 2p - 1); fill(log(c), p + 1)]
+    Ys = (Y .- ybar) ./ c
+    q == 0 && return Ys, nothing, A, b, c
+    xbar = vec(mean(X; dims = 1))
+    xsd = vec(std(X; dims = 1))
+    for k in 1:q, t in 1:p
+        j = p * k + t                       # position of beta[t, k]
+        A[j, j] = c / xsd[k]
+        A[t, j] = -c * xbar[k] / xsd[k]     # its share of intercept t
+    end
+    return Ys, (X .- xbar') ./ xsd', A, b, c
+end
+
+# Traits whose unique SD is at zero. log(d_B) has no finite bound, so a variance estimate
+# of zero shows up as log(d_B) running to -Inf, where the gradient vanishes and the sign of
+# the Hessian row is rounding. The test is on the likelihood: d_B[t] = 0 fits as well as
+# the value where the optimiser stopped. At an interior optimum it fits worse (a gap of
+# 1e-8 there would mean a standard error of 3500 for log(d_B[t])).
+function _ulu_zero_unique(nll, θ::AbstractVector, log_d)
+    f = nll(θ)
+    _nll_failed(f) && return Int[]
+    return findall(log_d) do i
+        θ0 = copy(θ)
+        θ0[i] = -Inf
+        nll(θ0) - f <= 1e-8
+    end
+end
+
+# The gradient in log(d_B[t]) also vanishes at zero when a positive d_B[t] fits better, so
+# the optimiser can stop there short of the maximum. Return a better point with such a SD
+# moved off zero, or `nothing` when every SD at zero is a maximum in that direction.
+function _ulu_leave_zero(nll, θ::AbstractVector, log_d)
+    best, f = θ, nll(θ)
+    for t in _ulu_zero_unique(nll, θ, log_d), ratio in (0.001, 0.01, 0.1)
+        θ1 = copy(best)
+        θ1[log_d[t]] = θ1[end] + log(ratio)        # d_B[t] = ratio * σ_eps
+        f1 = nll(θ1)
+        f1 < f - 1e-8 && ((best, f) = (θ1, f1))
+    end
+    return best === θ ? nothing : best
+end
+
 function _ulu_nll_exact(θ::AbstractVector, Y, groups, p, K, q, X)
     intercepts, beta, Λ, d_B, sigma_eps = _ulu_unpack(θ, p, K, q)
     return -_ulu_loglik(Y, groups, intercepts, beta, Λ, d_B, sigma_eps, X)
@@ -335,7 +390,9 @@ diag(d_B²)`, `Sigma_B = Lambda_B Lambda_B' + Psi_B`, `sigma_eps`, `loglik`,
 `theta` is the packed maximiser
 `[intercepts; vec(beta); pack_lambda(Lambda_B); log(d_B); log(sigma_eps)]`.
 `se` and `vcov` are the observed-Hessian standard errors and covariance of
-`theta` (both `NaN` when the Hessian is not positive definite). `npar` is
+`theta` (both `NaN` when the Hessian is not positive definite). When a unique SD
+is estimated at zero, `converged` is `false`, the entries of `se` and `vcov` for
+that `log(d_B)` are `NaN`, and the others hold it at zero. `npar` is
 `length(theta)`. [`coef`](@ref), [`stderror`](@ref), [`vcov`](@ref), and
 [`confint`](@ref) read that packed vector. [`aic`](@ref) and [`bic`](@ref)
 use `n = p * n_obs` observed cells.
@@ -379,7 +436,9 @@ Maximum likelihood for the replicated Gaussian model
 `latent(unit, d = K, unique = TRUE)`.
 
 `Y` is `p × n_obs`. `unit` (length `n_obs`) assigns each column to a unit.
-`K` satisfies `1 ≤ K < p`. Optional `X` is an `n_obs × q` covariate matrix
+`K` satisfies `1 ≤ K < p` and the Ledermann bound `(p - K)² ≥ p + K` (`p = 3` or
+`4` allows `K = 1`, `p = 5` allows `K ≤ 2`). Past that bound `Λ_B` and `d_B` are
+not separately identified. Optional `X` is an `n_obs × q` covariate matrix
 with full column rank, not containing an intercept column (per-trait
 intercepts are always free). The mean of column `i` is
 `intercepts + beta * X[i, :]`.
@@ -387,9 +446,15 @@ intercepts are always free). The mean of column `i` is
 The marginal log-likelihood is the exact Helmert decomposition implemented by
 [`unit_latent_unique_marginal_loglik`](@ref). Standard errors are the square
 roots of the diagonal of the inverse observed Hessian of the negative
-log-likelihood at the packed MLE.
+log-likelihood at the packed MLE. The optimiser works on standardised `Y` and
+`X`, so the fit does not depend on their units; `g_tol` applies on that scale.
 
-Throws `ArgumentError` when `K` is outside `1 ≤ K < p`, `unit` or `X` does
+A unique SD can have its maximum-likelihood estimate at zero, the boundary of
+the parameter space. The fit then warns, names the traits, and returns
+`converged = false`. The standard error of each such `log(d_B)` is `NaN`; the
+other standard errors are computed with those SDs held at zero.
+
+Throws `ArgumentError` when `K` is outside the range above, `unit` or `X` does
 not match `n_obs`, `Y` or `X` is non-finite or contains `missing`, fewer than
 two distinct units are present, or every unit has a single observation (then
 only `Σ_B + σ_eps² I` is identified).
@@ -406,6 +471,9 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
         "$caller: Y must be p × n_obs with p ≥ 2 and n_obs ≥ 2 (got $p × $n)."))
     1 <= K < p || throw(ArgumentError(
         "$caller: K must satisfy 1 ≤ K < p (got K = $K, p = $p)."))
+    _ledermann_pervar_k_admissible(p, K) || throw(ArgumentError(
+        "$caller: Λ_B and d_B are not separately identified unless " *
+        "(p - K)^2 >= p + K (got K = $K, p = $p)."))
     _ulu_check_unit(caller, unit, n)
     q, Xraw = _ulu_check_X(caller, X, n)
     Yf = Matrix{Float64}(Y)
@@ -427,15 +495,27 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
         "separately identified. latent(unit, d = K, unique = TRUE) needs at least " *
         "one unit with two or more observations."))
 
-    θ0 = _ulu_init(Yf, Xf, groups, p, K)
-    nll = θ -> _ulu_nll_guarded(θ, Yf, groups, p, K, q, Xf)
+    Ys, Xs, A, b, c = _ulu_standardise(Yf, Xf, K)
+    θ0 = _ulu_init(Ys, Xs, groups, p, K)
+    nll = θ -> _ulu_nll_guarded(θ, Ys, groups, p, K, q, Xs)
+    npar = length(θ0)
+    log_d = (npar - p):(npar - 1)
     res = _ulu_optimize(nll, θ0, p; g_tol = g_tol, iterations = iterations)
-    θhat = Vector{Float64}(Optim.minimizer(res))
-    nll_at = θ -> _ulu_nll_exact(θ, Yf, groups, p, K, q, Xf)
-    # Log-SDs, loadings, intercepts, and slopes have no finite bounds, so the
-    # boundary scan is available and empty.
+    for _ in 1:p
+        θ1 = _ulu_leave_zero(nll, Optim.minimizer(res), log_d)
+        θ1 === nothing && break
+        res = _ulu_optimize(nll, θ1, p; g_tol = g_tol, iterations = iterations)
+    end
+    θs = Vector{Float64}(Optim.minimizer(res))
+    nll_at = θ -> _ulu_nll_exact(θ, Ys, groups, p, K, q, Xs)
+    at_zero = _ulu_zero_unique(nll, θs, log_d)
     loglik, converged, iters = _fit_objective_verdict(res, nll_at;
-        boundary_check_available = true)
+        boundary_params = ["d_B[$t]" for t in at_zero], boundary_check_available = true)
+    isempty(at_zero) || @warn "$caller: the unique SD of trait(s) $(join(at_zero, ", ")) is " *
+        "estimated at zero, a boundary. The fit is reported as not converged. The standard " *
+        "errors of the other parameters hold it at zero."
+    θhat = A * θs .+ b
+    loglik -= n * p * log(c)
 
     intercepts, beta, Λ, d_B, sigma_eps = _ulu_unpack(θhat, p, K, q)
     intercepts = Vector{Float64}(intercepts)
@@ -446,24 +526,25 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
     Psi_B = Matrix{Float64}(Diagonal(d_B .^ 2))
     Sigma_B = Matrix{Float64}(_ulu_sigma_B(Λ, d_B))
 
-    npar = length(θhat)
+    # Invert the Hessian without the rows of unique SDs at zero, then map to the units of θhat.
+    free = setdiff(1:npar, log_d[at_zero])
+    V = fill(NaN, npar, npar)
+    se = fill(NaN, npar)
     H = try
-        _fit_objective_hessian(nll_at, θhat)
+        _fit_objective_hessian(nll_at, θs)[free, free]
     catch
         nothing
     end
     if H !== nothing && _fit_hessian_pd(H)
-        Hs = Symmetric((H + H') ./ 2)
-        V = Matrix{Float64}(inv(Hs))
-        se = sqrt.(diag(V))
-        if !all(isfinite, se) || !all(>(0), se)
-            V = fill(NaN, npar, npar)
-            se = fill(NaN, npar)
+        Af = A[free, free]
+        Vf = Matrix(Symmetric(Af * inv(Symmetric((H + H') ./ 2)) * Af'))
+        if all(isfinite, Vf) && all(>(0), diag(Vf))
+            V[free, free] = Vf
+            se[free] = sqrt.(diag(Vf))
+        else
             converged = false
         end
     else
-        V = fill(NaN, npar, npar)
-        se = fill(NaN, npar)
         converged = false
     end
     n_cells = p * n

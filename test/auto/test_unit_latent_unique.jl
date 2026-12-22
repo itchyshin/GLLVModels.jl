@@ -1,4 +1,4 @@
-using GLLVModels, Test, LinearAlgebra, Random, Statistics, Distributions
+using GLLVModels, Test, LinearAlgebra, Random, Statistics, Distributions, StableRNGs
 
 # Exact stacked MVN log-density of y_i = mu_i + u_{g(i)} + e_i,
 # u_g ~ N(0, Lambda Lambda' + diag(d.^2)), e_i ~ N(0, sigma^2 I).
@@ -171,7 +171,9 @@ _lower_tri_loadings(Λ) = GLLVModels._lower_triangular_loadings(Λ)
 
         # Unbalanced units, K = 2, p large enough that ΛΛ' + Ψ is identified.
         p2, K2 = 6, 2
-        rng2 = MersenneTwister(20261218)
+        # StableRNG: MersenneTwister draws differ between Julia versions, and on 1.10 the
+        # same seed gave a sample whose third unique SD is estimated at zero.
+        rng2 = StableRNG(20261218)
         # Lower-triangular loadings, with unique SDs on the same scale as the factors
         # so the Ψ_B / Λ_B split is not a Heywood boundary in moderate samples.
         Lambda2 = zeros(p2, K2)
@@ -190,13 +192,12 @@ _lower_tri_loadings(Λ) = GLLVModels._lower_triangular_loadings(Λ)
         @test fitu.converged
         @test fitu.n_units == 200
         @test fitu.loglik + 1e-3 >= llu
-        # Σ_B and σ_eps are the marginal pieces. One trait's unique SD can sit on a
-        # Heywood boundary in a single K = 2 sample even when Σ_B is on target;
-        # elementwise Ψ_B recovery is the K = 1 fit above.
+        # Σ_B and σ_eps are the marginal pieces. Elementwise Ψ_B recovery is the K = 1
+        # fit above. The unique SDs of this sample are away from zero.
         @test maximum(abs, fitu.Sigma_B .- Sigma2) < 0.25
         @test abs(fitu.sigma_eps - sig2) < 0.06
         @test maximum(abs, fitu.intercepts .- icept2) < 0.20
-        @test all(isfinite, fitu.d_B) && all(>=(0), fitu.d_B)
+        @test all(isfinite, fitu.d_B) && all(>(0.1), fitu.d_B)
         @test fitu.Psi_B ≈ Diagonal(fitu.d_B .^ 2) atol = 1e-10
         @test fitu.Sigma_B ≈ fitu.Lambda_B * fitu.Lambda_B' + fitu.Psi_B atol = 1e-8
         seu = stderror(fitu)
@@ -206,24 +207,27 @@ _lower_tri_loadings(Λ) = GLLVModels._lower_triangular_loadings(Λ)
     @testset "ArgumentError refusals" begin
         Y = [1.0 2.0 0.5 1.5; 0.2 -0.4 0.3 0.1]
         unit_ok = [1, 1, 2, 2]
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = 0)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = 2)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = 3)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = true)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, [1, 1, 2]; K = 1)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, [1, 1, 1, 1]; K = 1)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(randn(2, 3), [1, 2, 3]; K = 1)
-        Yn = copy(Y); Yn[1, 1] = NaN
+        # Three traits for the fitter: K = 1 is then allowed, so each call below meets its
+        # own check and not the rank bound.
+        Y3 = [Y; 0.4 -0.1 0.6 0.9]
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = 0)
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = 3)
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = 4)
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = true)
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, [1, 1, 2]; K = 1)
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, [1, 1, 1, 1]; K = 1)
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(randn(3, 3), [1, 2, 3]; K = 1)
+        Yn = copy(Y3); Yn[1, 1] = NaN
         @test_throws ArgumentError fit_latent_unique_unit_gaussian(Yn, unit_ok; K = 1)
-        Yi = copy(Y); Yi[2, 2] = Inf
+        Yi = copy(Y3); Yi[2, 2] = Inf
         @test_throws ArgumentError fit_latent_unique_unit_gaussian(Yi, unit_ok; K = 1)
-        Ym = Matrix{Union{Missing,Float64}}(Y); Ym[1, 2] = missing
+        Ym = Matrix{Union{Missing,Float64}}(Y3); Ym[1, 2] = missing
         @test_throws ArgumentError fit_latent_unique_unit_gaussian(Ym, unit_ok; K = 1)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = 1, X = randn(3, 1))
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = 1, X = randn(3, 1))
         Xbad = randn(4, 1); Xbad[2] = NaN
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = 1, X = Xbad)
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = 1, X = ones(4, 1))
-        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y, unit_ok; K = 1, X = randn(4))
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = 1, X = Xbad)
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = 1, X = ones(4, 1))
+        @test_throws ArgumentError fit_latent_unique_unit_gaussian(Y3, unit_ok; K = 1, X = randn(4))
 
         Lambda = reshape([0.5, -0.2], 2, 1)
         d_B = [0.3, 0.4]
@@ -231,7 +235,7 @@ _lower_tri_loadings(Λ) = GLLVModels._lower_triangular_loadings(Λ)
         @test_throws ArgumentError unit_latent_unique_marginal_loglik(Y, [1, 1], zeros(2), Lambda, d_B, 0.5)
         @test_throws ArgumentError unit_latent_unique_marginal_loglik(Y, unit_ok, zeros(2), Lambda, d_B, 0.0)
         @test_throws ArgumentError unit_latent_unique_marginal_loglik(Y, unit_ok, zeros(2), Lambda, d_B, -1.0)
-        @test_throws ArgumentError unit_latent_unique_marginal_loglik(Yn, unit_ok, zeros(2), Lambda, d_B, 0.5)
+        @test_throws ArgumentError unit_latent_unique_marginal_loglik(Yn[1:2, :], unit_ok, zeros(2), Lambda, d_B, 0.5)
         @test_throws ArgumentError unit_latent_unique_marginal_loglik(Y, unit_ok, zeros(2), Lambda, d_B, 0.5; X = randn(4, 1))
     end
 end
