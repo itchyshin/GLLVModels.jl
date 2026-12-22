@@ -68,6 +68,9 @@ end
 function _va_site_exponential(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMatrix,
         β::AbstractVector; maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_exponential_elbo(Float64[], y, Λ, Λ2, β; obs = obs)
     negelbo(ψ) = -_va_site_exponential_elbo(ψ, y, Λ, Λ2, β; obs = obs)
     g!(G, ψ) = _va_site_exponential_grad!(G, ψ, y, Λ, Λ2, β; obs = obs)
     res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(),
