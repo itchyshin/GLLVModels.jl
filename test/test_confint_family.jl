@@ -568,8 +568,9 @@ end
         end
         N = fill(Ntr, p, n)
         fit = fit_beta_binomial_gllvm_grouped_cov(Y; X = X, K = K, N = N,
-                                                  group = collect(1:p), iterations = 80)
+                                                  group = collect(1:p), iterations = 200)
         @test fit isa BetaBinomialGroupedCovFit
+        @test fit.converged
         @test_throws ArgumentError confint(fit, Y; method = :wald, N = N)
         ci = confint(fit, Y; method = :wald, N = N, X = X)
         @test ci.method === :wald

@@ -20,8 +20,9 @@ using GLLVModels,Test,Random,LinearAlgebra,Distributions
         for link in (LogitLink(),ProbitLink(),CLogLogLink())
             off=fill(.2,size(Y));mask=trues(size(Y));mask[1,2]=false;trials=copy(N)
             fit=fit_binomial_gllvm(Y;K=1,N=trials,link=link,offset=off,mask=mask,aghq=3,
-                iterations=12,aghq_control=(n_adapt=12,multistart=false))
+                iterations=80,aghq_control=(n_adapt=12,multistart=false))
             @test fit.integration.actual===:aghq && fit.integration.k==3
+            @test fit.converged
             @test !fit.integration.penalised && fit.saturation===nothing
             @test fit.converged==fit.integration.result.selected.converged
             @test fit.theta_packed==fit.integration.result.selected.parameters
