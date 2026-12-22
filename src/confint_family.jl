@@ -4364,13 +4364,13 @@ function _lv_gaussian_validated_nll(fit::GllvmFit, Y::AbstractMatrix, X_lv::Abst
     nll = θv -> gaussian_lv_nll_packed(θv, Y, p, K; X_lv = X_lv, q_lv = q_lv,
                                        K_phy = K_phy, has_phy_unique = has_phy_unique,
                                        Σ_phy = Σ_phy)
-    if check_reproduces && isfinite(fit.loglik)
+    if check_reproduces && isfinite(fit.logLik)
         rebuilt = -nll(x)
-        if !_ci_reproduces(rebuilt, fit.loglik)
+        if !_ci_reproduces(rebuilt, fit.logLik)
             throw(ArgumentError(
                 "$caller: the objective rebuilt from Y and X_lv gives log-likelihood " *
                 "$(round(rebuilt; digits = 4)) at the fitted values, but the fit reports " *
-                "$(round(fit.loglik; digits = 4)), so intervals computed on it would belong to a " *
+                "$(round(fit.logLik; digits = 4)), so intervals computed on it would belong to a " *
                 "different model. Possible causes: Y or X_lv differ from those used in the fit."))
         end
     end
