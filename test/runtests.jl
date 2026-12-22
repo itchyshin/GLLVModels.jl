@@ -1370,6 +1370,7 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y13_confint_guards.jl")
     _shard_include("test_cov_1125y13_confint_derived_bounds.jl")
     _shard_include("test_cov_1125y13_ordination_uncertainty.jl")
+    _shard_include("test_capability_kernel_twin_1180.jl")   # #1180 capability matrix Kronecker twin
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
