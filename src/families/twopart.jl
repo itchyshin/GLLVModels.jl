@@ -649,7 +649,9 @@ log-responses + `σ₀ = sd(log y_{>0})`.
   parameterisation (occurrence log-odds and log-abundance move together by
   construction), not a general-purpose recommendation over `:separate`. A
   supplied `offset` is threaded into BOTH `offsetz` and `offsetc` under
-  `:shared` so the tie `ηz ≡ ηc` is preserved.
+  `:shared` so the tie `ηz ≡ ηc` is preserved. A search that ends below a simple
+  reference point is run once more from that point; `iterations` then counts the
+  second search only.
 
 `disp_group` selects the dispersion parameterisation (`:species` default, or
 `:shared`) for grouped or species-specific dispersion:
