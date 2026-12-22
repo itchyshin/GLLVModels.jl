@@ -18,7 +18,7 @@ of score (refused with the stated message, or routed), it adds one case for each
 distinct refusal message, and it runs a very small COM-Poisson example. It checks
 the route, not whether a winner comes back. The file header lists the 17
 accepted-route cells left out because each took more than 2.5 seconds; those rest
-on the one-time comparison. Runtime is about two minutes with
+on the one-time comparison. Runtime is about three minutes with
 `--check-bounds=yes`. The other families in a row are not tested.
 
 Pinning the table found one wrong cell: the one-time comparison called R's
