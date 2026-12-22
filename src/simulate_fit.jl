@@ -97,13 +97,20 @@ function _laplace_poisson_simulation_offset(fit::PoissonFit, n::Integer, offset)
         return Matrix{Float64}(_normalize_offset(offset, p, n; caller = "simulate"))
     end
     stored === nothing && return nothing
-    size(stored, 2) == n && return stored
+    any(v -> isfinite(v) && !iszero(v), stored) || return nothing
+    if size(stored, 2) == n
+        # A masked fit may hold a non-finite offset at an unobserved cell; refuse it, as
+        # `_laplace_prediction_offset` does, rather than draw from a NaN mean.
+        all(isfinite, stored) || throw(ArgumentError(
+            "simulate: the stored training offset is non-finite at some cells (the unobserved " *
+            "cells of a masked fit), so those cells cannot be simulated. " *
+            "Pass simulate(fit, n; offset = O), O a finite $(p)×$(n) matrix."))
+        return stored
+    end
     # Homogeneous training offset (e.g. fill(η₀, p, n)): reuse on any site count.
     if all(isfinite, stored) && all(stored .== stored[1, 1])
         return fill(stored[1, 1], p, n)
     end
-    any(v -> isfinite(v) && !iszero(v), stored) ||
-        return nothing
     throw(ArgumentError(
         "simulate: this fit was made with an offset, and n ($n) differs from the training " *
         "site count ($(size(stored, 2))), so the stored training offset does not apply. " *
@@ -121,10 +128,12 @@ stream).
 
 `offset` is a known additive term in `η` (p×n). On a Laplace fit made with an
 offset, `simulate(fit, n)` at the training site count uses the stored training offset
-(the same term as [`predict`](@ref)). Otherwise pass an explicit `offset` (p×n). On
-an AGHQ fit with a non-zero stored offset, simulating a different number of sites than
-the fit needs an explicit `offset` (`ArgumentError`), and a non-finite or wrongly
-shaped `offset` is refused.
+(the same term as [`predict`](@ref)); a constant one is reused at any `n`. Otherwise pass
+an explicit `offset` (p×n), which always replaces the stored one; without it, another `n`
+or a stored offset that is non-finite at masked cells throws an `ArgumentError`. On an
+AGHQ fit with a non-zero stored offset, simulating a different number of sites than the
+fit needs an explicit `offset` (`ArgumentError`). A non-finite or wrongly shaped `offset`
+is refused.
 """
 function simulate(fit::PoissonFit, n::Integer;
                   X_lv::Union{Nothing, AbstractMatrix} = nothing,

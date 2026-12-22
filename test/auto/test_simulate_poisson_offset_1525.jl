@@ -37,3 +37,16 @@ end
         @test μs[t] ≈ μp[t] rtol = 0.1
     end
 end
+
+@testset "stored offset that is non-finite at a masked cell is refused (refs #1525)" begin
+    Random.seed!(42)
+    p, n = 3, 10
+    Y = rand(Poisson(2), p, n)
+    msk = trues(p, n); msk[2, 4] = false
+    off = [0.1 * t + 0.05 * s for t in 1:p, s in 1:n]
+    off[2, 4] = NaN
+    fp = fit_poisson_gllvm(Y; K = 1, mask = msk, offset = off, iterations = 80)
+    @test_throws ArgumentError simulate(fp, n)
+    ofull = copy(off); ofull[2, 4] = 0.0
+    @test size(simulate(fp, n; offset = ofull, rng = MersenneTwister(1))) == (p, n)
+end
