@@ -2529,6 +2529,14 @@ measurement column per unit. The result records `observation_mask`. Supply
 `sigma_eps_fixed` if the observed-cell diagonal check cannot rule out
 confounding between source and residual variances.
 
+For masked Gaussian information criteria with one measurement per group,
+the default selector allows up to 500 L-BFGS iterations. If that attempt
+reaches its limit, the selector can try up to another 500 BFGS iterations.
+It accepts the retry if it converges at the requested gradient tolerance
+and its log likelihood is no more than `1e-8` below the first attempt.
+The fit reports the selected solver's iteration count. Supply
+`iterations` or an explicit `optimizer` to disable this retry.
+
 The dense count-response route uses linearly independent projected kernels
 and requires latent sources to include diagonal trait variances. For
 Bernoulli logit, omit `N` or supply a matrix of ones. Both outcomes must

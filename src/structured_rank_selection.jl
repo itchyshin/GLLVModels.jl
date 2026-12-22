@@ -881,14 +881,18 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     return (; selection..., source_terms, bic_site_basis)
 end
 
+struct _DefaultStructuredRankIterations end
+
 function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=nothing, folds=nothing,
                              site_groups=nothing, tie_atol=1e-8, mask=nothing,
                              X=nothing, coefficient_names=nothing, sigma_eps_fixed=nothing,
                              g_tol=family isa COMPoisson ? 2e-6 : 1e-6,
-                             iterations=family isa COMPoisson ? 110 : 500,
+                             iterations=_DefaultStructuredRankIterations(),
                              optimizer=nothing, link=nothing, predictor=nothing,
                              power=nothing, power_group=nothing, gaussian_restarts::Bool=false,
                              nb1_restarts::Bool=false, count_restarts::Bool=false)
+    default_iterations = iterations isa _DefaultStructuredRankIterations
+    default_iterations && (iterations = family isa COMPoisson ? 110 : 500)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
@@ -1095,8 +1099,25 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
             return _select_masked_gaussian_cv(Y, measured, sources, ranks, folds, site_groups, tie_atol;
                 X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer, gaussian_restarts)
         end
-        fit_observed(candidate) = _fit_masked_gaussian_rank(Y, measured, candidate;
-            X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer, analytic_gradient=repeated_gaussian)
+        function fit_observed(candidate)
+            fit = _fit_masked_gaussian_rank(Y, measured, candidate;
+                X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer, analytic_gradient=repeated_gaussian)
+            if masked && !repeated_gaussian && default_iterations && optimizer === nothing &&
+               fit.stopping_reason === :iteration_limit
+                retry = try
+                    _fit_masked_gaussian_rank(Y, measured, candidate;
+                        X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
+                        optimizer=Optim.BFGS(linesearch=Optim.LineSearches.BackTracking()))
+                catch err
+                    err isa Union{PosDefException,SingularException,DomainError} || rethrow()
+                    nothing
+                end
+                if retry !== nothing && retry.converged && retry.loglik >= fit.loglik - 1e-8
+                    return retry
+                end
+            end
+            return fit
+        end
         result = _select_structured_ranks(fit_observed, sources, ranks;
                                           ntraits=p, cells=count(measured), sites, criterion, tie_atol)
         return merge(result, (; observation_mask=copy(measured)))
