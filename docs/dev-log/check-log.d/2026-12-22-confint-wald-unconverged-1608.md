@@ -17,4 +17,4 @@ Totoro, Julia 1.13.1, 4 threads, 1 BLAS thread:
 - Full suite in 8 shards at `e81f1a2c3`: 69353 passed, 1 failed. The failure is
   `test_phylo_latent_twin.jl:90` (`fh.converged`). The same file gives the same result,
   91 passed and 1 failed, on main `2567fb2e5`.
-- Julia 1.10.12, new and touched files: 937 passed in 8 files.
+- Julia 1.10.12, eight interval and bridge test files, the new one included: 937 passed.
