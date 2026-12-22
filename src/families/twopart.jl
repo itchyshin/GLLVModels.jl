@@ -658,6 +658,98 @@ function _dln_shared_occ_logσ(Y::AbstractMatrix, β::AbstractVector, offset, lo
     return [np[t] > 0 ? log(max(sqrt(ss[t] / np[t]), 0.1)) : logσ0[t] for t in 1:p]
 end
 
+# Data for which the delta-lognormal likelihood has no finite maximum. The maths is in
+# docs/dev-log/decisions/2026-12-22-delta-lognormal-unbounded-likelihood.md.
+#
+# Species whose positive values are all equal on the scale the model sees, `log y - offset`
+# (one positive value counts; equality is exact, no tolerance). Returns those species, the
+# number of positive values of each, the common value of each, and the number of species
+# whose positive values are not all equal.
+function _dln_equal_positive_species(Y::AbstractMatrix, offset)
+    p, n = size(Y)
+    sp = Int[]; np = Int[]; cv = Float64[]; nvar = 0
+    @inbounds for t in 1:p
+        c = NaN; k = 0; eq = true
+        for j in 1:n
+            Y[t, j] > 0 || continue
+            u = log(Y[t, j]) - (offset === nothing ? 0.0 : offset[t, j])
+            k += 1
+            k == 1 ? (c = u) : (eq &= u == c)
+        end
+        k == 0 && continue
+        eq ? (push!(sp, t); push!(np, k); push!(cv, c)) : (nvar += 1)
+    end
+    return sp, np, cv, nvar
+end
+
+# Slope of the `:shared` objective `negll` at `θ̂` along the path that multiplies
+# `β[t] - cv[i]`, row `t` of `Λ` and the sdlog by `exp(τ)` for the species `t = sp[i]`
+# (central difference in `τ`). `it` is the species whose own sdlog moves, or 0 for the one
+# common sdlog. Along this path the lognormal part of the log-likelihood changes by exactly
+# minus the number of positive values per unit of `τ`. NaN if the objective fails beside `θ̂`.
+function _dln_path_slope(negll, θ̂::AbstractVector, p::Integer, K::Integer, sp, cv,
+                         it::Integer; h::Real = 1e-3)
+    rr = rr_theta_len(p, K)
+    Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
+    at = τ -> begin
+        a = exp(τ); θ = copy(θ̂); Λ = copy(Λ̂)
+        for (i, t) in enumerate(sp)
+            θ[t] = cv[i] + a * (θ̂[t] - cv[i])
+            Λ[t, :] .*= a
+        end
+        θ[(p + 1):(p + rr)] = pack_lambda(Λ)
+        θ[p + rr + (it == 0 ? 1 : it)] += τ
+        negll(θ)
+    end
+    fp = at(h); fm = at(-h)
+    return (_nll_failed(fp) || _nll_failed(fm)) ? NaN : (fp - fm) / (2h)
+end
+
+# Is the fit to be reported as having no finite maximum? Warns and returns `true` if so. A
+# species with its own sdlog and equal positive values (or one common sdlog when every
+# species with positive values has them equal) lets that sdlog go to 0 with the
+# log-likelihood rising without limit.
+# - `predictor = :separate`: multiplying `βc[t] - c`, row `t` of `Λc` and `σ[t]` by `α`
+#   changes the log-likelihood by exactly `-n_t log α` at every parameter point, so no point
+#   is stationary and the fit is not at a maximum whatever the search reported.
+# - `predictor = :shared`: the same path rises in the limit, but the occurrence part also
+#   depends on `β[t]` and a proper local maximum can exist beside the path. The fit is
+#   reported only if the objective still rises along the path at the estimate, by at least
+#   half of the `n_t` per unit of `log α` that the path gains in the limit (0 at a maximum).
+# Pairs and larger groups of species can give the same defect (see the note); they are not
+# tested here because the condition holds for most sparse tables.
+function _dln_unbounded(Y::AbstractMatrix, offset, predictor::Symbol, disp_group::Symbol,
+                        negll, θ̂::AbstractVector, K::Integer)
+    sp, np, cv, nvar = _dln_equal_positive_species(Y, offset)
+    (isempty(sp) || (disp_group === :shared && nvar > 0)) && return false
+    if predictor === :shared
+        p = size(Y, 1)
+        if disp_group === :shared
+            _dln_path_slope(negll, θ̂, p, K, sp, cv, 0) >= 0.5 * sum(np) || return false
+        else
+            rising = [_dln_path_slope(negll, θ̂, p, K, sp[i:i], cv[i:i], sp[i]) >= 0.5 * np[i]
+                      for i in eachindex(sp)]
+            any(rising) || return false
+            sp, np = sp[rising], np[rising]
+        end
+    end
+    which = join(("$(sp[i]) ($(np[i]))" for i in 1:min(length(sp), 10)), ", ") *
+            (length(sp) > 10 ? " and $(length(sp) - 10) more" : "")
+    how = disp_group === :shared ?
+        "Every species with positive values has all of them equal, so the one common sdlog " *
+        "(disp_group = :shared) can go to 0" :
+        "A species whose positive values are all equal (one positive value counts) lets its " *
+        "own sdlog (disp_group = :species) go to 0"
+    cure = disp_group === :shared ?
+        "No species varies in its positive values, so no sdlog can be estimated." :
+        "Leave these species out, or use one common sdlog (disp_group = :shared)."
+    @warn "fit_delta_lognormal_gllvm: the likelihood has no finite maximum for these data, " *
+          "so `converged` is false. $how, and the log-likelihood then rises without limit. " *
+          "Species (row of Y, with its number of positive values in brackets): $which. The " *
+          "estimates and `loglik` are where the search stopped, not a maximum. $cure"
+    return true
+end
+
 """
     fit_delta_lognormal_gllvm(Y; K, …) -> DeltaLogNormalFit
 
@@ -703,6 +795,18 @@ currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
 DeltaGamma is the only two-part family whose observed weight is implemented).
 Exposing the kwarg is the measurement prerequisite for closing that gap. This
 holds under both `predictor` modes.
+
+Data with no finite maximum. If a species has its own sdlog (`disp_group = :species`)
+and its positive values are all equal on the scale the model sees (`log y - offset`;
+one positive value counts), the log-likelihood rises without limit as that sdlog goes
+to 0. The same holds for one common sdlog when every species with positive values has
+them equal. Under `predictor = :separate` such a fit is returned with
+`converged = false` and one warning that names the species. Under
+`predictor = :shared` a proper local maximum can exist as well, so the fit is reported
+that way only if the search was still on the rising path at the estimate. The
+estimates and `loglik` are returned as they are. Other data can have the same defect
+(for `K >= 1`, two species that are both positive at one site only); those are not
+tested.
 """
 function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -819,6 +923,9 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
         end
     end
     θ̂ = Optim.minimizer(res)
+    # Read here, before the estimates are unpacked: `negll` assigns to the same local names
+    # (`β`, `Λc`, `σ`, ...), so a call made after that point would change what is returned.
+    unbounded = _dln_unbounded(Y, offset, predictor, disp_group, negll, θ̂, K)
     if predictor === :separate
         βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
         Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
@@ -831,7 +938,7 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     end
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_delta_lognormal_gllvm")
-    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv, iters, predictor, disp_group,
+    return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv && !unbounded, iters, predictor, disp_group,
                              _stored_offset(offset))
 end
 
