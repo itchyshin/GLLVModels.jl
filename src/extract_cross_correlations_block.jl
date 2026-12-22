@@ -20,6 +20,7 @@ Multiple correlation of one nominal block against each partner column.
 `is_covariance` is true (it is then standardized to a correlation, and the
 result does not change when columns are rescaled by positive constants).
 A zero or negative diagonal throws `ArgumentError` in that case.
+Without `is_covariance`, a diagonal that is not 1 throws `ArgumentError`.
 
 For each partner `j`, with `R_BB = R[block_idx, block_idx]` and
 `r = R[block_idx, j]` on the correlation scale,
@@ -77,6 +78,10 @@ function _correlation_from_cross_input(R::AbstractMatrix{<:Real}, is_covariance:
         "R must be square; got $(size(R, 1)) × $(size(R, 2))"))
     S = _symmetric_admit(R, "R")
     if !is_covariance
+        off = findfirst(x -> !isapprox(x, 1; atol = 1e-8), diag(S))
+        off === nothing || throw(ArgumentError(
+            "R must have a unit diagonal when is_covariance = false; diagonal entry " *
+            "$off is $(S[off, off]). Pass is_covariance = true for a covariance"))
         return Matrix{Float64}(S)
     end
     d = diag(S)

@@ -163,6 +163,7 @@ end
     end
 
     @testset "ArgumentError validation" begin
+        @test occursin("unit diagonal", _argument_message(() -> extract_cross_correlations([4.0 1.0; 1.0 9.0], [1])))
         @test occursin("square", _argument_message(() -> extract_cross_correlations(ones(2, 3), [1])))
         Rnan = [1.0 NaN; NaN 1.0]
         @test occursin("finite", _argument_message(() -> extract_cross_correlations(Rnan, [1])))
