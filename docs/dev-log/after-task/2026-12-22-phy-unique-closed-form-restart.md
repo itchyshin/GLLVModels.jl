@@ -10,7 +10,7 @@ After the sign flips, `_fit_gaussian_gllvm_exact` builds one more start in close
 
 The restart from #2067 (all `|ρ_phy|` below `1e-3`, raw trait means) is unchanged, line for line. The new restart is recorded as a `:phy_saddle_escape` stage, the label #2067 introduced. One internal helper is new, `_phy_unique_mean_scale`. Nothing is exported and no argument or default changes.
 
-Base `2567fb2e5379dd6478a13c83291462991e26bfc3`. Implementation, test and news fragment `1171b1d1553795bf51b403e9189ea3e624f09909`.
+Base `2567fb2e5379dd6478a13c83291462991e26bfc3`. Implementation, test and news fragment `1171b1d1553795bf51b403e9189ea3e624f09909`. Changes after an independent review `b221e8e404b977049f9f5a951fb9c1ca950b7c00`.
 
 ## 3a. Decisions and Rejected Alternatives
 
@@ -46,7 +46,7 @@ Sweep of 2403 generated datasets (p = 3 to 8, n = 20 to 200, one or two latent f
 
 gllvmTMB 0.9.3 against Julia on the lane's 60 datasets, log-likelihood tolerance `1e-6 + 1e-6 * max(|R|, |Julia|)`: base 59 of 60, new source 60 of 60. The repaired dataset: R `-10.542108817`, base `-29.831913364`, new `-10.542108801`, difference `1.66e-08` against a tolerance of `1.15e-05`.
 
-On 34 further datasets gllvmTMB was run with `n_init = 1` and `n_init = 10`. Against the better R fit the new source is within tolerance on 27, higher on 3 and lower on 4. The base is within tolerance on 9, higher on 2 and lower on 23. Of the four lower ones, two are unchanged from the base (one by 1.98 units, one by 0.004 with `has_diag`) and two are `has_diag` fits stopped by the iteration cap (short by 0.00015 and 0.0019).
+On 34 further datasets, chosen and not random (23 of them are among the 35 that the restart changed), gllvmTMB was run with `n_init = 1` and `n_init = 10`. Against the better R fit the new source is within tolerance on 27, higher on 3 and lower on 4. The base is within tolerance on 9, higher on 2 and lower on 23. Of the four lower ones, two are unchanged from the base (one by 1.98 units, one by 0.004 with `has_diag`) and two are `has_diag` fits stopped by the iteration cap (short by 0.00015 and 0.0019).
 
 Cost on 60 ordinary fits, fastest of four runs (two for p = 20), new source over base:
 
@@ -61,9 +61,19 @@ Cost on 60 ordinary fits, fastest of four runs (two for p = 20), new source over
 
 All 60: time 1.05, iterations 1.04. The 43 fits with no restart have the same iteration counts in both builds and a total time ratio of 1.01. The 17 restarted fits ended 0.92 to 18.4 units higher; the base had reported all 17 as converged.
 
+### After the review
+
+The numbers above were measured on `1171b1d15`, before the review. The review found that `_phy_unique_mean_scale` did not reach its defining equation at high correlation (off by 0.19 at r = 0.9 with 20 rows). The helper now solves for `1 ./ v`, and the checks were repeated on that source, with four Julia threads per process:
+
+- The new test file has 36 assertions. All 36 pass, with and without `--check-bounds=yes`.
+- The 2403 datasets again: none below the base (most negative difference 0.0), the same 35 higher, by 0.32 to 80.39 units (median 2.12), total iterations ratio 1.009. Three `has_diag` fits differ from the first version by more than `1e-6`: one is 0.0243 lower (it now converges, where it used to stop at the iteration cap), two are 0.0008 higher and 0.0001 lower and still stop at the cap. All three stay 30 to 40 units above the base. Against the better gllvmTMB fit the first is short by 0.0245 and the second by 0.0011. Converged fits: 2264 before, 2265 after (one true to false, two false to true).
+- 16979 further small datasets (3 to 6 traits, 8 to 30 sites), 10433 of them from designs that give `Σ_phy` negative entries: none below the base, 327 higher, none different from the first version to ten digits.
+- The 60 cost fits again, base and new source side by side: time ratio 1.01 (cells 0.98 to 1.03), iterations ratio 1.03 (cells 1.00 to 1.04). 16 fits end higher, by 2.03 to 18.4 units. The first version raised 17: one fit (p = 20, n = 50) no longer passes the one-evaluation test and stays at the base value, 0.92 below the first version.
+- 103 test files, which include every file in `test/` and `test/auto/` that calls the fitter: 10145 assertions pass, 1 fails, 6 are broken markers. The failure is a gradient check in `test_sparse_phy_grad.jl` that does not call the fitter. The same check fails on the base with the same value (0.0249 against `1e-6`). The file is opt-in in `runtests.jl` (`GLLVM_SPARSE_PHY_GRAD_TESTS=1`), so a default run does not show it.
+
 ## 6. Tests of the Tests
 
-On the base source the new file gave 15 passed, 3 failed and 1 error. The three failures are in the repaired-fit testset: the log-likelihood is 19.29 away from gllvmTMB against a tolerance of `3.08e-05`, the smallest `|σ_phy|` is 0.007 where the test requires more than 0.2, and no accepted restart stage exists. The error is the missing helper. The shift testset and the no-restart testset pass on the base as well. They guard the new path and do not tell the two sources apart.
+On the base source the new file gave 15 passed, 3 failed and 1 error. The three failures are in the repaired-fit testset: the log-likelihood is 19.29 away from gllvmTMB against a tolerance of `3.08e-05`, the smallest `|σ_phy|` is 0.007 where the test requires more than 0.2, and no accepted restart stage exists. The error is the missing helper. The shift testset and the no-restart testset pass on the base as well. They do not tell the two sources apart. The review added a fixture with a shared intercept (4 traits, 14 sites, gllvmTMB reference). It fails on the base and catches five planted faults that the first version of the file missed: raw trait means, an uncentred PPCA, the marginal SD as the scale, the absolute value of the means, and a wrong `Λ_B` offset when `X` is present. A second fixture (3 traits, 12 sites, a `Σ_phy` with negative entries, gllvmTMB reference) fails when the sign flips after the restart are removed: the fit then stops 1.40 units lower. In the search for it the flips mattered on 12 of 10433 datasets from designs that give `Σ_phy` negative entries and on 0 of 6546 from designs without. The file now has 36 assertions. The base source gives 19 passed, 11 failed and 1 error, and each of ten planted faults makes the file fail.
 
 ## 7a. Issue Ledger
 
@@ -79,16 +89,16 @@ Three designs were built and measured before the final one. Each of them ended b
 
 ## 10. Known Residuals
 
-The tested restart does not find a better mode when the closed-form start is not already below the optimum in hand. One lane dataset (six traits, 200 sites, shared intercept) stays 1.98 units below the best gllvmTMB fit, as on the base. The #2067 restart still starts from raw trait means. With `λ_init` supplied by the caller, `β₀` is zero and the start uses raw `y`. `has_diag` fits remain weakly identified and often stop at the iteration cap. The full suite, Julia 1.10 and 1.12, the Documenter build, the pinned gllvmTMB 0.9.0 and the Rose audit were not run.
+The tested restart does not find a better mode when the closed-form start is not already below the optimum in hand. On the 2403 datasets the rejected candidate, which always restarts, ended higher than the first version by more than 1e-3 on 103. The scale helper converges slowly when `Σ_phy` is nearly singular with negative entries (two rows at r = -0.999: off by 1.3), so the start is approximate there; it is still tested before use. In the review, 2 of 25 unselected datasets stayed below the better gllvmTMB fit (by 0.57 and 0.007), as on the base. One lane dataset (six traits, 200 sites, shared intercept) stays 1.98 units below the best gllvmTMB fit, as on the base. The #2067 restart still starts from raw trait means. With `λ_init` supplied by the caller, `β₀` is zero and the start uses raw `y`. `has_diag` fits remain weakly identified and often stop at the iteration cap. The full suite, Julia 1.10 and 1.12, the Documenter build, the pinned gllvmTMB 0.9.0 and the Rose audit were not run.
 
 The `Σ_phy` keyword of `extract_Omega` and the unused `bound` and `hit_bound` code in `_derived_bisect_side` came in with #2067 and are left as they are.
 
 ## 11. Team Learning
 
-Test a restart start before paying for it: one likelihood evaluation separates fits that need a restart from fits that do not. Check a restart rule on a few thousand datasets against the base, not on the failing dataset alone. Sign-pattern modes are common in these fits from eight traits up, in R with one start as well: R with `n_init = 1` was below R with `n_init = 10` on 20 of the 34 datasets.
+Test a restart start before paying for it: one likelihood evaluation separates fits that need a restart from fits that do not. Check a restart rule on a few thousand datasets against the base, not on the failing dataset alone. R with one start also stops at lower modes: `n_init = 1` was below `n_init = 10` on 20 of the 34 chosen datasets.
 
 Memory receipt: read the lane evidence in `p2.md` and the repository's `AGENTS.md`. Golden Set: outside this slice.
 
 ## 12. Cross-Product Coverage
 
-Covered: Gaussian exact fits with `has_phy_unique`, one or two latent factors, with and without `X`, with and without `has_diag`, equal-correlation and tree covariances, p from 3 to 20. The slice does NOT cover `K = 0`, `K_phy > 0`, `K_W > 0`, missing responses, the EM and SQUAREM routes, the formula front end, non-Gaussian families, interval methods on restarted fits beyond the existing test files, or Julia versions other than 1.13.1.
+Covered: Gaussian exact fits with `has_phy_unique`, one or two latent factors, with and without `X`, with and without `has_diag`, equal-correlation and tree covariances, p from 3 to 20. The review sweep adds `K_phy = 1` and `K_W = 1` (log-likelihood against the base only). The slice does NOT cover missing responses, the EM and SQUAREM routes, the formula front end, non-Gaussian families, interval methods on restarted fits beyond the existing test files, or Julia versions other than 1.13.1.
