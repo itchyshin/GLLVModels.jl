@@ -105,6 +105,11 @@ extract_cross_correlations(Sigma, [2, 3]; is_covariance = true).table
 Without `is_covariance = true` the matrix must be a correlation, and a diagonal
 that is not 1 is an error. There are no intervals, and no link residual is added.
 
+On a Gaussian fit, `block_indices` applies the same formula to the fit's own
+columns, using `extract_Sigma` at the chosen level. With `has_diag = true` and
+`K_W == 0` that covariance holds the unidentified split described above, so
+do not interpret the result.
+
 ## What is not here
 
 `extract_residual_split` exists only for the Gaussian two-level fit
