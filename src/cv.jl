@@ -33,12 +33,14 @@ Fields:
 - `residual_mean::Float64`: sample mean of out-of-sample Dunn–Smyth randomized quantile residuals (target ≈ 0)
 - `residual_std::Float64`: sample standard deviation of out-of-sample randomized quantile residuals.
   Do not use 1 as its target: held-out cells are scored at estimated values, so it is usually above 1
-  even when the fitted model is the correct one. The reason depends on `split`:
+  even when the fitted model is the correct one. Binary (0/1) data are an exception: there the `:site`
+  and `:species` splits often give values close to 1, or slightly below. The reason depends on `split`:
     - `:random`: the latent score of a site is estimated from that site's other cells (and set to 0 if
       it has none). For the Gaussian family the fold fit also fills in the held-out cells with their
       predicted values, which makes its `σ` too small, by a factor of roughly `sqrt(1 - 1 / k_folds)`.
       Five-fold runs on data simulated from the fitted model gave 1.13 to 1.52 (Gaussian, `p` = 8 to
-      40, closer to 1 for larger `p`) and 1.03 to 1.85 (Poisson, `p` = 8 and 20).
+      40, closer to 1 for larger `p`) and 1.02 to 4.00 (Poisson, `p` = 8 and 20; largest with few
+      species and strong loadings).
     - `:site`: a held-out site is scored at latent score 0. For the Gaussian family with all traits
       observed equally often, `residual_std` is about `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is,
       the squared loadings summed over the `K` latent variables for each trait, then averaged over traits.
