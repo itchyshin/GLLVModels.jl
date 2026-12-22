@@ -628,7 +628,9 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         Optim.minimum(res_r) < Optim.minimum(res) - 1e-8 && (res = res_r)
     end
     θ̂ = Optim.minimizer(res)
-    loglik, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505); one that fails goes
+    # to the rescaled retry below like any other fit that did not converge.
+    loglik, conv, iters = _fit_verdict(res, negll)
     if !conv && σ_init === nothing && link isa IdentityLink && iterations > 0
         scale = norm(Zemp .- mean(Zemp; dims = 2)) / sqrt(length(Y))
         if isfinite(scale) && scale > 0
@@ -637,8 +639,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             scaled_response = Zemp ./ scale
             scaled_start = copy(θ0)
             scaled_start[1:(p + rr)] ./= scale
-            retry = Optim.optimize(θ -> negll(θ, scaled_response), scaled_start,
-                                   ls, opts; autodiff = :finite)
+            scaled_negll = θ -> negll(θ, scaled_response)
+            retry = Optim.optimize(scaled_negll, scaled_start, ls, opts; autodiff = :finite)
             if _fit_verdict(retry)[2]
                 original = copy(Optim.minimizer(retry))
                 original[1:(p + rr)] .*= scale
@@ -649,7 +651,9 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
                 original_nll = Optim.minimum(res)
                 if !_nll_failed(retry_nll) && retry_nll <= original_nll + 8eps(original_nll)
                     θ̂ = original
-                    loglik, conv, iters = _fit_verdict(retry_nll, true, Optim.iterations(retry))
+                    # The retry's estimates are kept as before; its flag gets the same test.
+                    loglik, conv, iters = _fit_verdict(retry_nll,
+                        _fit_verdict(retry, scaled_negll)[2], Optim.iterations(retry))
                 end
             end
         end
