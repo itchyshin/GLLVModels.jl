@@ -10,26 +10,16 @@ using GLLVModels, DelimitedFiles, LinearAlgebra, Test
 #     kinds of score, whether Julia takes the route (it scores the candidates,
 #     or fails a fit check) or refuses.
 # The other families in a row, and the R side, come from the one-time
-# comparison, not from this test. Accepted-route cells that took more than 2.5
-# seconds each in a timing run (Julia 1.10, --check-bounds=yes) are left out to
-# keep the test short. They are:
-#   betabinomial cross2 bic
-#   betabinomial cross2 blocked_cv
-#   betabinomial one bic
-#   compoisson phytip blocked_cv
-#   gamma same2 blocked_cv
-#   gaussian cross2 bic
-#   gaussian cross3 bic
-#   gaussian phytip blocked_cv
-#   gaussianfixed cross2 bic
-#   gaussianfixed cross3 bic
-#   hurdlepoisson cross2 bic
-#   mixgp cross2 bic
-#   mixgp cross2 blocked_cv
-#   mixgp one bic
-#   nb1 cross2 bic
-#   nb1 one blocked_cv
-#   poisson cross2 blocked_cv
+# comparison, not from this test.
+#
+# A second block re-runs every cell below with the other information scores
+# (aic and bic_sites), except the 13 cells whose probe took more than three
+# seconds in one run (Julia 1.10, --check-bounds=yes, loaded machine). They are
+# listed in BT_INFO_SKIPPED. A third block runs the 16 accepted-route cells that
+# took more than 2.5 seconds each (3 to 30 seconds in the same timing run). One
+# accepted-route cell is still not run: compoisson phytip blocked_cv (about 40
+# seconds); a very small COM-Poisson example is tested in its place. A fourth
+# block checks that Multinomial and OrderedBeta are refused by name.
 #
 const G = GLLVModels
 const BT_DIR = joinpath(@__DIR__, "..", "fixtures", "rank-boundary-table")
@@ -57,13 +47,14 @@ const BT_FAMILIES = Dict{String,Any}(
   "mixgb" => (; f=() -> [G.Normal(), G.Normal(), G.Bernoulli(), G.Bernoulli()]),
   "mixgnb1" => (; f=() -> [G.Normal(), G.Normal(), G.NB1(), G.NB1()]),
   "mixbetagam" => (; f=() -> [G.Beta(8.0, 1.0), G.Beta(8.0, 1.0), G.Gamma(3, 1), G.Gamma(3, 1)]),
+  "multinomial" => (; f=() -> G.Multinomial(), data="poisson"), "orderedbeta" => (; f=() -> G.OrderedBeta(), data="beta"),
   "linkgaussianlog" => (; f=() -> G.Normal(), extra=(; link=G.LogLink())),
   "linkpoissonid" => (; f=() -> G.Poisson(), extra=(; link=G.IdentityLink())),
   "linkgammainv" => (; f=() -> G.Gamma(3, 1), extra=(; link=G.InverseLink())))
 
-function bt_run(fid::String, shape::String, score::String)
+function bt_run(fid::String, shape::String, score::String; hook=nothing, detail=false)
     spec = BT_FAMILIES[fid]
-    raw, hdr = readdlm(joinpath(BT_DIR, fid * ".csv"), ','; header=true); hdr = vec(String.(hdr))
+    raw, hdr = readdlm(joinpath(BT_DIR, get(spec, :data, fid) * ".csv"), ','; header=true); hdr = vec(String.(hdr))
     col(name) = raw[:, findfirst(==(name), hdr)]
     Yfull = permutedims(hcat((col("t$t") for t in 1:4)...))
     Nfull = get(spec, :trials, false) ? permutedims(hcat((col("n$t") for t in 1:4)...)) : nothing
@@ -81,6 +72,7 @@ function bt_run(fid::String, shape::String, score::String)
     if shape == "masked"
         for r in (3, 8, 12, 17); Y[(r % 4) + 1, r] = missing; end
     end
+    hook === nothing || ((Y, Nfull) = hook(Y, Nfull))
     Y = asint(Y)
     crossed = shape in ("cross2", "cross3")
     if shape == "phytip"
@@ -104,7 +96,7 @@ function bt_run(fid::String, shape::String, score::String)
         err
     end
     res isa Exception && return (:refused, replace(sprint(showerror, res), r"\s+" => " "))
-    (:result, "")
+    detail ? (:result, res) : (:result, "")
 end
 
 const BT_CELLS = [
@@ -291,4 +283,83 @@ end
     @test occursin("requires two distinctly named covariance sources",
                    message(() -> select_lv(Y, [phy]; args..., ranks=(phy=[0],))))
     @test occursin("requires criterion=:blocked_cv", message(() -> select_lv(Y, [phy, tip]; args..., criterion=:aic)))
+end
+
+# Accepted-route cells that took more than 2.5 seconds each (3 to 30 seconds in a
+# timing run on a loaded machine). Every one of them scores the candidates.
+const BT_SLOW_CELLS = [
+    ("betabinomial", "cross2", "bic"), ("betabinomial", "cross2", "blocked_cv"), ("betabinomial", "one", "bic"),
+    ("gamma", "same2", "blocked_cv"), ("gaussian", "cross2", "bic"), ("gaussian", "cross3", "bic"),
+    ("gaussian", "phytip", "blocked_cv"), ("gaussianfixed", "cross2", "bic"), ("gaussianfixed", "cross3", "bic"),
+    ("hurdlepoisson", "cross2", "bic"), ("mixgp", "cross2", "bic"), ("mixgp", "cross2", "blocked_cv"),
+    ("mixgp", "one", "bic"), ("nb1", "cross2", "bic"), ("nb1", "one", "blocked_cv"), ("poisson", "cross2", "blocked_cv"),
+]
+
+@testset "Rank selection table cells: slower accepted routes" begin
+    for (fid, shape, score) in BT_SLOW_CELLS
+        kind, text = bt_run(fid, shape, score)
+        label = "$fid $shape $score"
+        @test (label, kind, text) == (label, :result, "")
+    end
+end
+
+# Cells whose three-score probe took more than three seconds in one run. They are
+# not repeated with aic and bic_sites.
+const BT_INFO_SKIPPED = Set([
+    ("gamma", "one"), ("zip", "cross2"), ("mixgp", "same2"), ("deltagamma", "phytip"), ("hurdlepoisson", "cross3"),
+    ("nb1", "cross3"), ("gaussian", "cross2"), ("mixgp", "cross3"), ("gaussianfixed", "cross3"), ("gaussian", "cross3"),
+    ("gaussian", "one"), ("betabinomial", "cross3"), ("gaussianfixed", "one"),
+])
+
+@testset "Rank selection table cells: aic and bic_sites take the same route as bic" begin
+    expected = Dict((f, s) => (e, p) for (f, s, sc, e, p) in BT_CELLS if sc == "bic")
+    cells = sort!(collect(setdiff(keys(expected), BT_INFO_SKIPPED)))
+    @test length(cells) >= 40
+    for (fid, shape) in cells, score in ("aic", "bic_sites")
+        e, pattern = expected[(fid, shape)]
+        kind, text = bt_run(fid, shape, score)
+        label = "$fid $shape $score"
+        if e == :refused
+            @test (label, kind) == (label, :refused)
+            @test (label, occursin(replace(pattern, "by bic" => "by $score"), text), text) == (label, true, text)
+        else
+            @test (label, kind, text) == (label, :result, "")
+        end
+    end
+end
+
+@testset "Rank selection table cells: families outside the table are refused by name" begin
+    for (fid, name) in (("multinomial", "Multinomial"), ("orderedbeta", "OrderedBeta")),
+        shape in ("one", "cross2", "phytip"), score in ("bic", "blocked_cv")
+        kind, text = bt_run(fid, shape, score)
+        label = "$fid $shape $score"
+        @test (label, kind) == (label, :refused)
+        @test (label, occursin("Named rank selection cannot score $name by $score", text), text) == (label, true, text)
+    end
+end
+
+@testset "Rank selection table cells: crossed counts with a missing response or a one-trial cell" begin
+    # R refuses crossed NB1, NB2 and beta-binomial counts with a missing response.
+    # Julia accepts them: the information scores return a result, and blocked CV
+    # records failed folds, so no winner is returned on these small datasets.
+    drop_cell(Y, N) = (Z = Matrix{Union{Missing,Float64}}(Y); Z[1, 3] = missing; (Z, N))
+    for fid in ("nb1", "nb2", "betabinomial")
+        kind, res = bt_run(fid, "cross2", "blocked_cv"; hook=drop_cell, detail=true)
+        label = "$fid cross2 blocked_cv missing response"
+        @test (label, kind) == (label, :result)
+        if kind == :result
+            folds = [f for a in res.attempts for f in a.folds]
+            @test (label, res.complete, res.best === nothing) == (label, false, true)
+            @test (label, any(f -> f.message !== nothing, folds)) == (label, true)
+        end
+        kind, _ = bt_run(fid, "cross2", "bic"; hook=drop_cell)
+        @test ("$fid cross2 bic missing response", kind) == ("$fid cross2 bic missing response", :result)
+    end
+    # One trial in a cell: both languages stop with an error before any fit.
+    one_trial(Y, N) = (N2 = copy(N); N2[1, 3] = 1; Y2 = copy(Y); Y2[1, 3] = min(Y2[1, 3], 1); (Y2, N2))
+    for score in ("bic", "blocked_cv")
+        kind, text = bt_run("betabinomial", "cross2", score; hook=one_trial)
+        @test (score, kind) == (score, :refused)
+        @test (score, occursin("requires at least 2 exactly representable integer trials", text)) == (score, true)
+    end
 end
