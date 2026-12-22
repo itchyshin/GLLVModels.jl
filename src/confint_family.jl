@@ -144,7 +144,7 @@ const _MissingAsMaskCIFit = Union{BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit, G
                                   NBGroupedFit, NB1GroupedFit, BetaGroupedFit, GammaGroupedFit,
                                   BetaBinomialGroupedFit, TweedieGroupedFit, TweediePerTraitPowerFit,
                                   NBGroupedCovFit, NB1GroupedCovFit, BetaGroupedCovFit, GammaGroupedCovFit,
-                                  BetaBinomialGroupedCovFit}
+                                  BetaBinomialGroupedCovFit, CensoredPoissonFit}
 
 _ci_missing_placeholder(::Union{TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit}) = 1
 _ci_missing_placeholder(::Union{BetaFit, BetaGroupedFit, BetaGroupedCovFit}) = 0.5
@@ -3779,7 +3779,7 @@ keep their offset and need no keyword. Offsets are accepted for the fit types wh
 fitters take one (`PoissonFit`, `BinomialFit`, `NBFit`, `NB1Fit`, `GP1Fit`, `BetaFit`,
 `GammaFit`, `ExponentialFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
 fits without covariates, `TruncatedPoissonFit`, `TruncatedNegBin2Fit` and its per-trait
-form, and the delta, hurdle and zero-inflated families `DeltaLogNormalFit`,
+form, `CensoredPoissonFit`, and the delta, hurdle and zero-inflated families `DeltaLogNormalFit`,
 `DeltaGammaFit`, `HurdlePoissonFit`, `HurdleNBFit`, `ZIPFit`, `ZINBFit`, `ZIBFit`). Any
 other fit type refuses a non-`nothing` offset, and `objective = :va` has no offset route.
 
