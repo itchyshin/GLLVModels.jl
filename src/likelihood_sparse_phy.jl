@@ -75,8 +75,9 @@
 # types are not supported. The sparse path therefore CASTS its inputs to
 # Float64 for the sparse solve; users who need AD through Σ_phy
 # parameters should fall back to the dense `gaussian_marginal_loglik`.
-# The result is still returned in the input promoted eltype so that
-# downstream code stays generic.
+# The result is always a Float64, whatever the eltype of the inputs:
+# `BigFloat` (or `Float32`) inputs are rounded to Float64 on entry and no
+# extra precision is carried through or returned.
 
 using SparseArrays
 using LinearAlgebra
@@ -128,6 +129,10 @@ not support `ForwardDiff.Dual` element types, so inputs are cast to
 must therefore use the dense `gaussian_marginal_loglik` path. The sparse
 path is intended for likelihood evaluation, simulation, and verification
 on large trees — not for the optimiser's inner loop.
+
+The returned log-likelihood is always a `Float64`. `BigFloat` inputs are
+rounded to `Float64` on entry, so they give no extra precision here; use
+the dense `gaussian_marginal_loglik` for extended precision.
 """
 function gaussian_marginal_loglik_sparse_phy(y::AbstractMatrix,
                                              Λ_B::AbstractMatrix,
