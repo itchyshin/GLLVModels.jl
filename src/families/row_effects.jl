@@ -146,6 +146,7 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
         N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_identity_link("fit_roweffect_gllvm", link)
     p, n = size(Y)
     n >= 1 || throw(ArgumentError("Y must have at least one site (column)"))
     rr = rr_theta_len(p, K)
