@@ -11,7 +11,8 @@
   before. Fitters that now pass their objective: `fit_studentt_gllvm`, `fit_quadratic_gllvm`,
   `fit_nb_gllvm`, `fit_fourthcorner_gllvm`, `fit_gamma_gllvm_grouped`,
   `fit_gamma_gllvm_grouped_cov`, `fit_zip_gllvm_cov` and `fit_rrr_gllvm`. Every other fitter
-  is unchanged. Expect more fits to read "not converged", above all `fit_zip_gllvm_cov` fits,
+  is unchanged. Expect more fits to read "not converged", above all `fit_zip_gllvm_cov` and
+  `fit_quadratic_gllvm` fits, `fit_studentt_gllvm` fits with estimated degrees of freedom,
   and grouped Gamma, ZIP and negative binomial fits with a covariate that is not centred and
   scaled (`fit_rrr_gllvm` and `fit_fourthcorner_gllvm` centre and scale it themselves, refs
   #1882). Functions that read the flag follow it:
@@ -19,7 +20,9 @@
   fitter can now return the retry's estimates where it returned the stalled ones;
   `select_lv` chooses `best_k` among converged fits only, so it can choose another rank, or
   stop with an error when no rank is left; `sanity_multi` reports the fit as not converged;
-  `fit_nb_gllvm` and `fit_gamma_gllvm_grouped` with `n_init > 1` prefer a converged start; and
+  `fit_nb_gllvm` and `fit_gamma_gllvm_grouped` with `n_init > 1` still return the start with
+  the highest log-likelihood when it stalled, now with `converged = false`, unless a converged
+  start is within 1e-3 of it; and
   the parametric bootstrap (`confint` and `confint_lv_effects`) leaves out a replicate whose
   refit did not converge. The maths is in
   `docs/dev-log/decisions/convergence-verdict-stationarity.md`.
