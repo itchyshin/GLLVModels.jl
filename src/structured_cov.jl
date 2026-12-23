@@ -16,13 +16,21 @@
 using LinearAlgebra
 using SpecialFunctions: besselk
 
-# Euclidean distance between rows `i` and `j` of `coords`, taken after converting each
-# coordinate to (at least) Float64. Subtracting in the element type of `coords` wrapped
-# around for unsigned integers (`0x01 - 0x05 == 0xfc`) and for narrow signed integers once
-# a difference left their range, so the covariance was wrong with no error.
-_coord_float(x) = convert(promote_type(typeof(x), Float64), x)
-_coord_distance(coords, i, j) =
-    norm(_coord_float.(view(coords, i, :)) .- _coord_float.(view(coords, j, :)))
+# Euclidean distance between rows `i` and `j` of `coords`. Subtracting in the element type
+# of `coords` wrapped around for unsigned integers (`0x01 - 0x05 == 0xfc`) and for narrow
+# signed integers once a difference left their range, so the covariance was wrong with no
+# error. Converting to Float64 first rounds an Int64 above 2^53 (time stamps in nanoseconds,
+# say) before the subtraction. So integers and rationals are subtracted exactly and the
+# difference is converted to (at least) Float64; other types are converted first.
+const _Int64OrNarrower = Union{Bool, Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64}
+_coord_diff(a::_Int64OrNarrower, b::_Int64OrNarrower) = Float64(Int128(a) - Int128(b))
+_coord_diff(a::Union{Integer, Rational}, b::Union{Integer, Rational}) =
+    convert(promote_type(typeof(a), typeof(b), Float64), big(a) - big(b))
+function _coord_diff(a, b)
+    T = promote_type(typeof(a), typeof(b), Float64)
+    return convert(T, a) - convert(T, b)
+end
+_coord_distance(coords, i, j) = norm(_coord_diff.(view(coords, i, :), view(coords, j, :)))
 
 """
     spatial_cov(coords::AbstractMatrix;

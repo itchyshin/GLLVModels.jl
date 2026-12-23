@@ -4,7 +4,8 @@ using LinearAlgebra
 
 # spatial_cov subtracted coordinate rows in the element type of `coords`, so unsigned
 # integer coordinates (and Int8 once a difference passed 127) wrapped around and the
-# covariance was wrong with no error. relatedness_cov kept a Float32 element type and
+# covariance was wrong with no error. Converting to Float64 before the subtraction would lose
+# the difference of Int64 coordinates above 2^53, so integers are subtracted first. relatedness_cov kept a Float32 element type and
 # so rounded, or lost, the Float64 jitter.
 @testset "structured covariance builders work in Float64" begin
 @testset "spatial_cov: integer coordinates give the Float64 covariance" begin
@@ -22,6 +23,23 @@ using LinearAlgebra
     wide = [100 -100; -100 100; 0 0]          # differences of 200 do not fit in Int8
     ref = Matrix(spatial_cov(Float64.(wide); range = 100.0))
     @test Matrix(spatial_cov(Int8.(wide); range = 100.0)) ≈ ref rtol = 1e-12
+end
+
+@testset "spatial_cov: integer coordinates above 2^53 keep their differences" begin
+    offset = 1_766_000_000_000_000_000         # nanoseconds since 1970, above 2^53
+    near = [0 0; 50 0; 0 100; 100 30]
+    for kernel in (:exponential, :gaussian, :matern)
+        ref = Matrix(spatial_cov(Float64.(near); kernel = kernel, range = 100.0))
+        for T in (Int64, UInt64, Int128, Rational{Int64})
+            far = T.(near .+ offset)
+            @test Matrix(spatial_cov(far; kernel = kernel, range = 100.0)) ≈ ref rtol = 1e-12
+        end
+    end
+    @test spatial_cov([offset; offset + 100;;]; range = 100.0)[1, 2] ≈ exp(-1) rtol = 1e-12
+    @test spatial_cov(big.([offset; offset + 100;;]); range = 100.0)[1, 2] ≈ exp(-1) rtol = 1e-12
+    # a difference that does not fit in Int64
+    ends = [typemin(Int64); typemax(Int64);;]
+    @test spatial_cov(ends; range = 2.0^64)[1, 2] ≈ exp(-1) rtol = 1e-12
 end
 
 @testset "relatedness_cov: a Float32 matrix is returned in Float64 with the full jitter" begin
