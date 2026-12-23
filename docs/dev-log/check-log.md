@@ -102,6 +102,17 @@ not run. See after-task `2026-12-06-parity-miss-screen.md`.
 `julia --project=. --startup-file=no -e 'include("test/auto/test_studentt_est_df_wald_se.jl"); include("test/test_second_order_studentt_ci.jl")'`:
 88 passed, 0 failed, 1 skipped (`GLLVM_PARITY_TESTS` live cell), exit 0.
 The pin file alone: 51 passed, 0 failed, 1m14.4s. Max relative SE difference versus gllvmTMB `sdreport` on the scorecard student model: 9.860e-6 (largest absolute difference 1.067e-6 on `sigma[4]`, log scale). R logLik pin −1068.9467024692576160 passed the scorecard logLik tolerance. Full `Pkg.test` / `test/runtests.jl`, JET and Aqua were not run. See after-task `2026-12-07-studentt-est-df-wald-se.md`.
+2026-12-12: G18-F1 Gaussian random-split CV observed-cell refit. Julia 1.10.13,
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1`.
+Existing CV files on main `dc132ec95`: `test_cv.jl` 159 passed (71+77+10+1),
+`test_cv_unsupported_773.jl` 19, `test_cv_species_binomial_trials.jl` 3,
+`test_cv_grouped_dispersion_1211.jl` 48; 229 passed, 0 failed, 0 errored.
+The new G18 test on that main source: 14 passed, 24 failed, 0 errored
+(fold logLik, σ_eps, β, and Λ disagree with the masked observed-cell fit).
+The same four files after the change: `test_cv.jl` 197 passed (71+77+10+38+1),
+unsupported 19, species binomial 3, grouped 48; 267 passed, 0 failed, 0 errored.
+G18 alone on the fixed package: 38 passed, 0 failed. Full `Pkg.test` not run.
+No live RCall. See after-task `2026-12-12-g18-f1-gaussian-cv-mask.md`.
 
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
