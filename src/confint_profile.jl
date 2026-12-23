@@ -890,7 +890,8 @@ function profile_curve_targets(fit::GllvmFit, targets::Union{Nothing, AbstractVe
     targs = targets === nothing ? collect(1:length(terms)) : targets
     # Resolve every target before any curve is run: an integer outside
     # 1:length(terms) used to index `terms` directly (BoundsError), and only after
-    # the curves of the targets before it had been computed.
+    # the curves of the targets before it had been computed. An unknown name throws
+    # in `_profile_parm_index`.
     names = String[]
     for t in targs
         if t isa Integer
@@ -898,6 +899,7 @@ function profile_curve_targets(fit::GllvmFit, targets::Union{Nothing, AbstractVe
                 "profile_curve_targets: target index $t out of range 1:$(length(terms))"))
             push!(names, terms[Int(t)])
         elseif t isa Union{AbstractString, Symbol}
+            _profile_parm_index(fit, String(t))
             push!(names, String(t))
         else
             throw(ArgumentError(
