@@ -56,4 +56,32 @@ using GLLVModels, Test, Random, Statistics, LinearAlgebra
         Rp = residuals(fit, Y; type = :pearson)
         @test Rp ≈ (Y .- μ) ./ [sqrt(φvec[t] * μ[t, s]^power) for t in 1:p, s in 1:n]
     end
+
+    @testset "the training offset is stored and used" begin
+        O = [1.2 * sin(s) + 0.1 * t for t in 1:p, s in 1:n]
+        Yo = Y .* exp.(O)
+        fit = fit_tweedie_gllvm_grouped(Yo; K = K, power = 1.5, offset = O, iterations = 350)
+        @test fit.offset == O
+        η = predict(fit, Yo; type = :link)
+        Z = getLV(fit, Yo; rotate = false)
+        @test η ≈ fit.β .+ O .+ fit.Λ * Z' atol = 1e-10
+        @test Z ≈ getLV(fit, Yo; rotate = false, offset = O) atol = 1e-12
+        # With loadings that are not near zero, leaving the offset out gives other scores.
+        known = TweedieGroupedFit(log.(vec(mean(Y; dims = 2))), reshape([0.6, 0.5, -0.4, 0.3], p, 1),
+                                  fill(0.5, p), 1.5, collect(1:p), LogLink(), 0.0, true, 0,
+                                  :observed, true, O)
+        @test !isapprox(getLV(known, Yo; rotate = false),
+                        getLV(known, Yo; rotate = false, offset = zeros(p, n)); rtol = 0.05)
+        @test fitted(fit, Yo) ≈ exp.(η)
+        Rp = residuals(fit, Yo; type = :pearson)
+        μ = exp.(η)
+        @test Rp ≈ (Yo .- μ) ./ [sqrt(fit.φ[fit.group[t]] * μ[t, s]^1.5) for t in 1:p, s in 1:n]
+        @test_throws ArgumentError predict(fit, Yo[:, 1:5])
+        @test predict(fit, Yo[:, 1:5]; offset = O[:, 1:5]) ≈ μ[:, 1:5]
+        @test predict(fit, Yo; type = :link, modes = :training, offset = O .+ 1) ≈ η .+ 1
+
+        plain = fit_tweedie_gllvm_grouped(Y; K = K, power = 1.5, iterations = 350)
+        @test plain.offset === nothing
+        @test predict(plain, Y; modes = :training) ≈ predict(plain, Y)
+    end
 end

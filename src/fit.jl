@@ -617,7 +617,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             GllvmModel(Int(p), Int(K), 0, false, 0, false),
             (σ_eps = σ_eps_hat, Λ = Λ_hat, β = Float64[], β_fixed = Bool[],
              alpha_lv = nothing, Λ_W = nothing, σ²_B = nothing, σ²_W = nothing,
-             Λ_phy = nothing, σ_phy = nothing, θ_packed = θ_packed),
+             Λ_phy = nothing, σ_phy = nothing, θ_packed = θ_packed, n_sites = n),
             logLik, n_iter, converged, res, t1 - t0, nothing,
             _optimizer_record(optimizer, stages; controls = controls,
                 derivative = :forwarddiff, actual = outer_optimizer),

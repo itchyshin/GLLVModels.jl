@@ -87,8 +87,10 @@ end
 # fitters below search on `Xs` and transform their coefficients back, which leaves the
 # model and its maximum unchanged; on the raw scale of a covariate recorded in large
 # units the L-BFGS search (finite-difference gradient) stopped below the maximum and
-# could still report `converged = true`. A constant column is left as it is, and
-# non-finite entries (allowed where a mask hides them) are ignored and never read.
+# could still report `converged = true`. A constant column is left as it is (its computed
+# mean can miss the constant by a rounding unit, so the test is relative to the column's
+# size, not `sj > 0`), and non-finite entries (allowed where a mask hides them) are
+# ignored and never read.
 function _standardise_site_design(X::AbstractMatrix; centre::Bool = true)
     q = size(X, 2)
     Xs = Matrix{Float64}(X)
@@ -99,7 +101,7 @@ function _standardise_site_design(X::AbstractMatrix; centre::Bool = true)
         isempty(col) && continue
         mj = centre ? sum(col) / length(col) : 0.0
         sj = sqrt(sum(abs2, col .- mj) / length(col))
-        (isfinite(sj) && sj > 0) || continue
+        (isfinite(sj) && sj > 1e-12 * maximum(abs, col)) || continue
         m[j] = mj
         s[j] = sj
         @views Xs[:, j] .= (X[:, j] .- mj) ./ sj
@@ -181,11 +183,12 @@ end
 # GllvmCovFit, no family-generic Dunn–Smyth residual is provided for this type.)
 _loglik(fit::RRRFit) = fit.loglik
 
-# Free parameters: β (p) + rank-K species×covariate block ΛB' (K(p+q−K) df; the
-# lower-triangular Λ and unrestricted B share K(K+1)/2 gauge directions) + dispersion?
+# Free parameters: β (p) + rank-r species×covariate block ΛB' (r(p+q−r) df) + dispersion?
+# r = min(K, p, q): the p×q product cannot have a larger rank, and the fitter allows K > q.
 function _nparams(fit::RRRFit)
     p, K = size(fit.Λ); q = size(fit.B, 1)
-    return p + K * (p + q - K) + (isnan(fit.dispersion) ? 0 : 1)
+    r = min(K, p, q)
+    return p + r * (p + q - r) + (isnan(fit.dispersion) ? 0 : 1)
 end
 
 """

@@ -54,13 +54,41 @@ using Random
         ΛΛ = fit.pars.Λ * fit.pars.Λ'
         @test tier ≈ [ΛΛ[t, t] / (ΛΛ[t, t] + fit.pars.σ²_B[t]) for t in 1:p] rtol = 1e-12
         @test all(tier .>= site .- 1e-12)
-        # The packed-θ closure used by confint agrees with the fit-level value.
+        # The packed-θ function agrees with the fit-level value for both denominators, and
+        # its default is :site: the interval code and direct callers need a quantity that
+        # is not identically 1 on a fit without a diagonal term.
         spec = GLLVModels._derived_spec(fit)
         θ = fit.pars.θ_packed
-        @test [GLLVModels._communality_packed(θ, spec, t) for t in 1:p] ≈ tier rtol = 1e-10
+        @test [GLLVModels._communality_packed(θ, spec, t; denominator = :tier) for t in 1:p] ≈ tier rtol = 1e-10
         @test [GLLVModels._communality_packed(θ, spec, t; denominator = :site) for t in 1:p] ≈ site rtol = 1e-10
+        @test [GLLVModels._communality_packed(θ, spec, t) for t in 1:p] ≈ site rtol = 1e-10
         # proportions(:shared) stays on the site denominator so shares still sum to 1.
         @test GLLVModels.proportions(fit; component = :shared) ≈ site rtol = 1e-12
+    end
+
+    @testset "the bridge keeps reporting the full per-site fraction" begin
+        Random.seed!(135)
+        p, n = 4, 200
+        Λ = reshape([0.8, 0.6, 0.4, -0.3], p, 1)
+        y = Λ * randn(1, n) + 0.4 * randn(p, n)
+        X = zeros(p, n, p + 1)                      # intercept dummies and one covariate
+        for t in 1:p, s in 1:n
+            X[t, s, t] = 1.0
+            X[t, s, p + 1] = sin(s)
+        end
+        X_lv = reshape(cos.(1:n), n, 1)
+        routes = (
+            (;),
+            (; options = Dict("reml" => true)),
+            (; X = X),
+            (; X_lv = X_lv),
+        )
+        for kw in routes
+            br = GLLVModels.bridge_fit(; y = y, family = "gaussian", d = 1, kw...)
+            L = br.loadings
+            @test br.communality ≈ [sum(abs2, L[t, :]) / br.Sigma[t, t] for t in 1:p] rtol = 1e-8
+            @test all(br.communality .< 1)          # sigma_eps^2 > 0 is in the denominator
+        end
     end
 
     @testset "unknown denominator is refused" begin

@@ -11,6 +11,17 @@ using GLLVModels
     Ysim = simulate(fit, 40)
     @test size(Ysim) == (3, 40)
     @test all(0 .<= Ysim .<= 1)
+
+    # OrderedBetaFit joined AnyGllvmFit: the information criteria must not become
+    # ambiguous, and the latent-score extractor must reach the fit's own getLV.
+    @test GLLVModels.StatsAPI.loglikelihood(fit) == fit.loglik
+    k = 3 + 3 + 3                       # β, Λ, and c0, c1, φ
+    @test GLLVModels.StatsAPI.dof(fit) == k
+    @test GLLVModels.StatsAPI.nobs(fit, Y) == 120
+    @test GLLVModels.StatsAPI.aic(fit) ≈ 2k - 2 * fit.loglik
+    @test GLLVModels.StatsAPI.bic(fit, 40) ≈ k * log(40) - 2 * fit.loglik
+    @test GLLVModels.StatsAPI.bic(fit, Y) ≈ k * log(120) - 2 * fit.loglik
+    @test extract_latent_scores(fit, Y) ≈ getLV(fit, Y; rotate = false)
 end
 
 # Ordered-beta law (ordered_beta_logp): p0 = σ(c0−η), p1 = σ(η−c1),

@@ -116,5 +116,29 @@ using GLLVModels, Test, Random, Distributions, Statistics
         @test all(ct.lower[ctfin] .< ct.estimate[ctfin] .< ct.upper[ctfin])
 
         @test_throws ArgumentError confint(fit, Y; method = :profile, objective = :va)
+
+        # The variational marginal is the log-link one, so an inverse-link fit is refused
+        # and never given log-link intervals at its own coefficients.
+        fit_inv = ExponentialFit(fill(1.0, p), fill(0.05, p, K), InverseLink(), -100.0, true, 1)
+        err = try
+            confint(fit_inv, Y; method = :wald, objective = :va)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("InverseLink", err.msg)
+
+        # The variational marginal takes no offset, so a fit made with one is refused even
+        # when the call does not pass it.
+        fit_off = ExponentialFit(fit.β, fit.Λ, LogLink(), -100.0, true, 1, :observed, fill(0.5, p, n))
+        err = try
+            confint(fit_off, Y; method = :wald, objective = :va)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("was made with an offset", err.msg)
     end
 end

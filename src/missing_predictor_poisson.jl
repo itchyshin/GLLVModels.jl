@@ -143,12 +143,71 @@ function _mi_newton_step(η0::AbstractVector, dη::AbstractVector, logpost)
     return 1.0
 end
 
+# A Hessian built from non-negative weights is positive definite; Beta's observed weight can
+# be negative, and then it need not be.
+_mi_isposdef(H) = all(isfinite, H) && issuccess(cholesky(Symmetric(H); check = false))
+
+# Second search for the joint mode of u = (z, x_missing), shared by `_mode_xs` and
+# `_mode_mi`. They call it only when a negative observed weight was met and the plain Newton
+# search did not end at a point with a positive definite Hessian: for Beta that search can
+# stop at a saddle, or cycle. Sites it solves never come here, so their modes are unchanged
+# bit for bit, and families whose weights cannot be negative never come here at all.
+#
+# η = η0 + D u, u ~ N(m, P⁻¹). The step uses the observed Hessian where that is positive
+# definite. Elsewhere the Fisher weight replaces each weight that is not positive, so the
+# step is an ascent direction. Every step is halved until the log-posterior does not fall.
+# Only a point with a positive definite Hessian ends the search:
+# near a stationary point that is no maximum, the step follows the direction of negative
+# curvature instead. The mode found is a local one, as in the first search.
+function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
+                         m::AbstractVector, P::AbstractMatrix;
+                         maxiter::Integer = 200, tol::Real = 1e-9)
+    logpost(u) = begin
+        μ = first(_xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y))
+        _xs_logker_sum(family, μ, n, y) - 0.5 * dot(u .- m, P * (u .- m))
+    end
+    u = m
+    q0 = logpost(u)
+    isfinite(q0) || return u
+    for _ in 1:maxiter
+        _, s, Wobs, WF = _xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y)
+        g = D' * s .- P * (u .- m)
+        H = D' * (Wobs .* D) .+ P
+        (all(isfinite, H) && all(isfinite, g)) || break
+        pd = _mi_isposdef(H)
+        Hstep = pd ? H : D' * (ifelse.(Wobs .> 0, Wobs, WF) .* D) .+ P
+        Δ = _safe_solve(Hstep, g)
+        (Δ === nothing || !all(isfinite, Δ)) && break
+        if !pd && maximum(abs, Δ) < 1e-3
+            v = eigen(Symmetric(ForwardDiff.value.(H))).vectors[:, 1]
+            Δ = dot(v, g) < 0 ? -v : v
+        end
+        slack = pd ? 1e-12 * (1 + abs(q0)) : zero(q0)   # rounding must not reject the last steps
+        step = 1.0
+        accepted = false
+        for _ in 1:60
+            ut = u .+ step .* Δ
+            q1 = logpost(ut)
+            if isfinite(q1) && q1 >= q0 - slack
+                u, q0 = ut, q1
+                accepted = true
+                break
+            end
+            step /= 2
+        end
+        accepted || break
+        pd && maximum(abs, Δ) < tol && break
+    end
+    return u
+end
+
 # Primal augmented (z, x) Newton mode (Float64; called on primal parameter values).
 function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
                   maxiter::Integer = 100, tol::Real = 1e-9)
     K = size(Λ, 2)
     z = zeros(K)
     x = float(μ_x)
+    negative = false      # a negative observed weight was met
     for _ in 1:maxiter
         η = _clamp_eta.(β .+ b_x * x .+ Λ * z)
         μ, s, Wobs, _ = _xs_glm(family, link, η, n, y)
@@ -159,6 +218,7 @@ function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real
         dd = b_x^2 * sum(Wobs) + 1 / σ_x2
         H = [A c; c' dd]
         rhs = vcat(gz, gx)
+        negative = negative || any(w -> w < 0, Wobs)
         (all(isfinite, H) && all(isfinite, rhs)) || break   # non-finite weights ⇒ stop
         Δ = _safe_solve(H, rhs)                              # nothing on singular/failed
         (Δ === nothing || !all(isfinite, Δ)) && break
@@ -170,9 +230,15 @@ function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real
         end)
         z = z .+ step .* Δz
         x = x + step * Δx
-        maximum(abs, Δ) < tol && break
+        if maximum(abs, Δ) < tol
+            (!negative || _mi_isposdef(H)) && return z, x
+            break                                            # a stationary point, not a mode
+        end
     end
-    return z, x
+    negative || return z, x
+    u = _mi_mode_rescue(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
+                        vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))))
+    return u[1:K], u[K + 1]
 end
 
 # Safe linear solve for the differentiable (possibly Dual) augmented system: returns a
@@ -218,7 +284,8 @@ end
 # Nonnegative weights keep it SPD, so that path is `_safe_logdet_xs` and stays
 # bit-identical for canonical links. A negative observed weight is not clamped
 # (Student-t / Beta can be genuinely negative). If the assembled precision is
-# then not PD, return −Inf, matching `laplace_loglik_site`.
+# then not PD, return −Inf as a marker; the site value is then −Inf, as in
+# `laplace_loglik_site`, which `_xs_half_logdet` sees to.
 function _xs_laplace_logdet(H, W)
     if any(w -> w < zero(w), W)
         return _xs_logdet_require_pd(H)
@@ -239,6 +306,14 @@ function _xs_logdet_require_pd(H)
     catch
         oftype(proto, NaN)
     end
+end
+
+# ½ logdet H as SUBTRACTED from the site log-likelihood. A precision that is not PD is
+# no Laplace mode: the term is +Inf there, so the site log-likelihood is −Inf. (Using
+# the −Inf marker itself would score that point as infinitely good.)
+function _xs_half_logdet(H, W)
+    ld = _xs_laplace_logdet(H, W)
+    return ld == -Inf ? oftype(ld, Inf) : 0.5 * ld
 end
 
 # Differentiable per-site marginal with the site-predictor x_s (observed or missing).
@@ -265,7 +340,7 @@ function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
         Az = Λ' * (Wobsz .* Λ) + I           # observed weight ⇒ logdet
         ℓ = _xs_logker_sum(family, μz, n, y)
         lpx = -0.5 * log(2π) - 0.5 * log(σ_x2) - 0.5 * (x_obs - μ_x)^2 / σ_x2
-        return ℓ - 0.5 * dot(z, z) - 0.5 * _xs_laplace_logdet(Az, Wobsz) + lpx
+        return ℓ - 0.5 * dot(z, z) - _xs_half_logdet(Az, Wobsz) + lpx
     else
         ẑ, x̂ = _mode_xs(famv, y, n, Λv, βv, link, bxv, mxv, sx2v)
         η = _clamp_eta.(β .+ b_x * x̂ .+ Λ * ẑ)
@@ -288,7 +363,7 @@ function _site_xs_diffable(family, y, n, Λ, β, link, x_obs, b_x, μ_x, σ_x2)
         Hz = [Az cz; cz' ddz]
         ℓ = _xs_logker_sum(family, μz, n, y)
         return ℓ - 0.5 * dot(z, z) - 0.5 * (x - μ_x)^2 / σ_x2 -
-               0.5 * log(σ_x2) - 0.5 * _xs_laplace_logdet(Hz, Wobsz)
+               0.5 * log(σ_x2) - _xs_half_logdet(Hz, Wobsz)
     end
 end
 

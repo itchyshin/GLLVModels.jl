@@ -47,4 +47,34 @@ end
     @test all(!t.unique for t in GLLVModels._grouped_drop_binary_unique(lu, ones(4, 10), :binomial))
     @test GLLVModels._grouped_drop_binary_unique(lu, fill(5.0, 4, 10), :binomial)[1].unique
     @test GLLVModels._grouped_drop_binary_unique(lu, ones(4, 10), :poisson)[1].unique
+
+    # 20 columns per label: the repeated 0/1 rows identify the variance, so `unique` stays
+    # at :cluster and :unit_obs. At :unit it is dropped as R does, with a message that does
+    # not call it unidentified.
+    rep20 = repeat(1:15, inner = 20)
+    ones_pn = ones(p, n)
+    for name in (:cluster, :unit_obs)
+        term = [GroupingTerm(name; mode=:latent, rank=1, unique=true)]
+        @test_logs min_level=Base.CoreLogging.Info begin
+            @test GLLVModels._grouped_drop_binary_unique(term, ones_pn, :binomial, [rep20])[1].unique
+        end
+        @test !GLLVModels._grouped_drop_binary_unique(term, ones_pn, :binomial, [collect(1:n)])[1].unique
+    end
+    @test_logs (:info, r"one trial per cell.*as R gllvmTMB does.*could identify") begin
+        @test !GLLVModels._grouped_drop_binary_unique(lu, ones_pn, :binomial, [rep20])[1].unique
+    end
+    fitc = GLLVModels.fit_grouped_nongaussian(Y; family=Binomial(), N=ones_pn,
+        terms=[GroupingTerm(:cluster; mode=:latent, rank=1, unique=true)], cluster=rep20, iterations=1)
+    @test fitc.terms[1].unique
+    @test length(fitc.parameters) == 3p                       # means, loadings, unique variances
+
+    # The identification warning looks at the terms that are fitted: at p = 2 a latent
+    # term with `unique` has 4 parameters for 3 covariances, without it 2.
+    logger = Test.TestLogger(min_level=Base.CoreLogging.Info)
+    Base.CoreLogging.with_logger(logger) do
+        GLLVModels.fit_grouped_nongaussian(Y[1:2, 1:40]; family=Binomial(), N=ones(2, 40),
+            terms=lu, unit=collect(1:40), iterations=1)
+    end
+    @test !any(r -> occursin("structurally non-identifiable", string(r.message)), logger.logs)
+    @test any(r -> occursin("one trial per cell", string(r.message)), logger.logs)
 end

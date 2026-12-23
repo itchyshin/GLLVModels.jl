@@ -20,7 +20,8 @@ const G = GLLVModels
         Y = clamp.(rand(rng, Beta(2, 2), 3, 12), 0.05, 0.95)
         fit = fit_ordered_beta_gllvm(Y; K = 1, iterations = 60, g_tol = 1e-3)
         @test predict(fit, Y; type = :mean) isa Matrix
-        @test_throws ArgumentError predict(fit, Y; type = :response)
+        @test predict(fit, Y; type = :response) == predict(fit, Y; type = :mean)   # #1616
+        @test_throws ArgumentError predict(fit, Y; type = :class)
         @test isfinite(fit.loglik)
     end
 

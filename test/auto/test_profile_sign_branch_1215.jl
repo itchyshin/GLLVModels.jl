@@ -44,4 +44,32 @@ using GLLVModels, Test, Random
     @test isapprox(ci.upper, 0.1807; atol = 0.01)
     @test isapprox(deviance_on_branch(ci.lower), cutoff; atol = 0.05)
     @test isapprox(deviance_on_branch(ci.upper), cutoff; atol = 0.05)
+
+    # A bound is accurate to the refits, not to the old 1e-3 stop on the deviance.
+    @test isapprox(deviance_on_branch(ci.lower), cutoff; atol = 1e-4)
+    @test isapprox(deviance_on_branch(ci.upper), cutoff; atol = 1e-4)
+
+    # The trace belongs to the same branch: read off the trace, each bound is where the
+    # deviance crosses the cutoff. A trace that lands on the flipped column on the upper
+    # side is still below the cutoff at 0.18 and crosses it near 0.425.
+    tr = tmbprofile_wrapper(fit, "Lambda_B[7,3]"; y = y)
+    @test tr.lower == ci.lower && tr.upper == ci.upper
+    @test issorted(tr.theta)
+    @test ci.lower in tr.theta && ci.upper in tr.theta
+    h = findfirst(==(θ̂[i]), tr.theta)
+    @test h !== nothing
+    rootD = sqrt.(max.(2 .* (tr.nll .+ fit.logLik), 0.0))
+    function crossing(idx)                            # walking outward from the estimate
+        for (a, b) in zip(idx[1:(end - 1)], idx[2:end])
+            rootD[a] < sqrt(cutoff) <= rootD[b] || continue
+            w = (sqrt(cutoff) - rootD[a]) / (rootD[b] - rootD[a])
+            return tr.theta[a] + w * (tr.theta[b] - tr.theta[a])
+        end
+        return NaN
+    end
+    @test isapprox(crossing(h:-1:1), ci.lower; atol = 0.01)
+    @test isapprox(crossing(h:length(tr.theta)), ci.upper; atol = 0.01)
+    @test all(>(-1e-3), diff(rootD[h:end]))           # one branch: the deviance only rises
+    batch = profile_curve_targets(fit, ["Lambda_B[7,3]"]; y = y)
+    @test batch["Lambda_B[7,3]"].theta == tr.theta && batch["Lambda_B[7,3]"].nll == tr.nll
 end

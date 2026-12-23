@@ -231,6 +231,8 @@ Fields:
 - `converged`    — Optim convergence flag.
 - `iterations`   — Optim iteration count.
 - `integration` — requested/actual AGHQ fallback information, or `nothing` by default.
+- `has_X` — whether the fit used a design `X`, so `β` holds its coefficients and not
+  the per-species intercepts (the two have the same length when `q == p`).
 """
 struct GaussianPerVarFit
     β::Vector{Float64}
@@ -242,6 +244,7 @@ struct GaussianPerVarFit
     ψ²::Vector{Float64}
     fixed_residual_sd::Float64
     integration::Union{Nothing,AbstractIntegrationInfo}
+    has_X::Bool
 end
 
 # Preserve construction of the original unconstrained per-variance result.
@@ -249,6 +252,9 @@ GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations) =
     GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, copy(φ²), 0.0)
 GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd) =
     GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, nothing)
+GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration) =
+    GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
+                      length(β) != size(Λ, 1))
 
 function Base.show(io::IO, fit::GaussianPerVarFit)
     p, K = size(fit.Λ)
@@ -280,7 +286,7 @@ function _pervar_with_fallback(fit, request, controls)
     info = AGHQFitInfo(request, :laplace, 1, k, 1, reason, false, Inf, controls,
         (fixed_residual_sd=fit.fixed_residual_sd,), nothing, AGHQAdaptation[], nothing, "", NaN)
     return GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, fit.converged,
-        fit.iterations, fit.ψ², fit.fixed_residual_sd, info)
+        fit.iterations, fit.ψ², fit.fixed_residual_sd, info, fit.has_X)
 end
 
 _loadings(fit::GaussianPerVarFit) = fit.Λ
@@ -545,6 +551,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         iters,
         collect(Float64, ψ²_hat),
         c,
+        nothing,
+        X !== nothing,
     )
     return _pervar_with_fallback(fit, request, integration_controls)
 end
@@ -651,6 +659,8 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         iters,
         collect(Float64, ψ²_hat),
         c,
+        nothing,
+        X !== nothing,
     )
     return _pervar_with_fallback(fit, request, integration_controls)
 end

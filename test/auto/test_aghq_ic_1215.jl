@@ -13,16 +13,24 @@ const G = GLLVModels
     Ydg = Ytw
     Yor = [1 + count(<(rand(rng)), [1 / (1 + exp(-(c - 2.5 - λ[t] * z[s]))) for c in 1:3]) for t in 1:p, s in 1:n]
     Yor[:, 1] .= 1; Yor[:, 2] .= 4
+    # Free parameters counted by hand (4 intercepts + 4 loadings at K = 1 in every row):
+    #   NB2 + 4 dispersions; Tweedie + 4 dispersions + 4 powers;
+    #   Delta-Gamma (shared predictor, disp_group = :species) + 4 shapes;
+    #   ordinal, 4 categories in every trait + 4 * (4 - 2) cutpoints.
+    k_hand = Dict("NB2" => 12, "Tweedie" => 16, "DeltaGamma" => 12, "Ordinal" => 16)
+    @test all(maximum(Yor[t, :]) == 4 for t in 1:p)
     fits = (
         ("NB2", fit_gllvm(Ynb; family = NegativeBinomial(), K = 1, disp_group = :species, aghq = 1), Ynb, G.NBGroupedAGHQFit),
         ("Tweedie", fit_gllvm(Ytw; family = G.TweedieED(1.0, 1.5), K = 1, disp_group = :species, aghq = 1, power_group = :species, iterations = 3), Ytw, G.TweedieGroupedAGHQFit),
-        ("DeltaGamma", fit_gllvm(Ydg; family = G.DeltaGamma(), K = 1, predictor = :shared, aghq = 1, iterations = 3), Ydg, G.DeltaGammaAGHQFit),
+        ("DeltaGamma", fit_gllvm(Ydg; family = G.DeltaGamma(), K = 1, predictor = :shared, disp_group = :species, aghq = 1, iterations = 3), Ydg, G.DeltaGammaAGHQFit),
         ("Ordinal", fit_gllvm(Yor; family = G.Ordinal(), K = 1, aghq = 1), Yor, G.OrdinalPerTraitAGHQFit),
     )
     for (label, f, Y, T) in fits
         @testset "$label" begin
             @test f isa T
-            k = G._nparams(f)
+            k = k_hand[label]
+            @test G._nparams(f) == k
+            @test length(f.theta_packed) == k
             ll = f.loglik
             @test dof(f) == k
             @test loglikelihood(f) == ll

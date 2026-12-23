@@ -255,7 +255,7 @@ _els_read_scalar(path::AbstractString) = parse(Float64, only(readlines(path)))
         # _ComponentAwareGllvmFit / _PlainGllvmFit / _PositionalArgGllvmFit
         # turns this test red instead of silently defaulting (there is no
         # catch-all _extract_latent_scores_unit method any more). Types with
-        # no getLV method at all (e.g. MultinomialFit, StudentTFit, the
+        # no getLV method at all (e.g. MultinomialFit, the
         # phylo/spatial-only fits) are correctly excluded from this
         # accounting -- calling extract_latent_scores on them still fails
         # loudly with a MethodError, exactly as calling getLV on them

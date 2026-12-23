@@ -747,7 +747,6 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
     all(term -> term isa GroupingTerm, terms) ||
         throw(ArgumentError("terms must contain GroupingTerm objects"))
     termvec = GroupingTerm[terms...]
-    _grouped_warn_identification(termvec, p)
     labels = _grouped_labels(n, termvec; unit=unit, unit_obs=unit_obs,
         cluster=cluster, cluster2=cluster2)
     incidences = [_grouped_incidence(values, n) for values in labels]
@@ -758,7 +757,8 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
     end
     all(isfinite, data) || throw(ArgumentError("responses exceed Float64 range"))
     trials = _grouped_nongaussian_trials(data, N, kind)
-    termvec = _grouped_drop_binary_unique(termvec, trials, kind)
+    termvec = _grouped_drop_binary_unique(termvec, trials, kind, labels)
+    _grouped_warn_identification(termvec, p)     # after the drop: not about a removed term
     default_means = X === nothing
     D = default_means ? _trait_mean_design(p, n) : _source_mean_design(X, p, n)
     q = size(D, 2)

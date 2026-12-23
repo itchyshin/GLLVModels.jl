@@ -10,7 +10,7 @@ const G = GLLVModels
     y = Λ * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)
     fit = fit_gaussian_gllvm(y; K = 1)
     spec = G._derived_spec(fit)
-    fc = θ -> G._communality_packed(θ, spec, 1)
+    fc = θ -> G._communality_packed(θ, spec, 1; denominator = :site)   # :tier is constant 1 here (#131)
 
     for s in (-0.02, 0, NaN, Inf)
         @test_throws ArgumentError G.profile_ci_derived(fit, fc; y = y, initial_step = s)

@@ -43,4 +43,33 @@ using Distributions: Poisson, Gamma, Beta
             @test all(std.axis_variance .== raw.axis_variance)
         end
     end
+
+    @testset "trial counts, mask and X_lv reach the scores" begin
+        N10 = fill(10, p, n)
+        Y10 = [sum(rand(rng, 10) .< 1 / (1 + exp(-ηm[t, s]))) for t in 1:p, s in 1:n]
+        fitN = fit_binomial_gllvm(Y10; K = K, N = N10)
+        out = rotate_loadings(fitN, Y10; N = N10)
+        S0 = getLV(fitN, Y10; N = N10, rotate = false)
+        @test out.scores ≈ S0 * out.T atol = 1e-10
+        @test !isapprox(out.scores, getLV(fitN, Y10; rotate = false) * out.T; rtol = 0.05)
+        std = extract_rotated_loadings_table(fitN, Y10; N = N10, loading_scale = :standardized)
+        sd = sqrt.(diag(sigma_y_site(fitN, Y10; N = N10)))
+        @test std.loading ≈ vec(out.Lambda ./ sd) atol = 1e-12
+
+        M = trues(p, n); M[1, 1:10] .= false
+        fitM = fit_poisson_gllvm(Yp; K = K, mask = M, iterations = 60)
+        outM = rotate_loadings(fitM, Yp; mask = M)
+        @test outM.scores ≈ getLV(fitM, Yp; mask = M, rotate = false) * outM.T atol = 1e-10
+        stdM = extract_rotated_loadings_table(fitM, Yp; mask = M, loading_scale = :standardized)
+        @test stdM.loading ≈ vec(outM.Lambda ./ sqrt.(diag(sigma_y_site(fitM, Yp; mask = M)))) atol = 1e-12
+
+        X_lv = randn(rng, n, 1)
+        fitX = fit_poisson_gllvm(Yp; K = K, X_lv = X_lv, iterations = 60)
+        outX = rotate_loadings(fitX, Yp; X_lv = X_lv)
+        @test outX.scores ≈ getLV(fitX, Yp; X_lv = X_lv, rotate = false) * outX.T atol = 1e-10
+        @test_throws ArgumentError rotate_loadings(fitX, Yp)
+
+        @test_throws ArgumentError rotate_loadings(cases[1][1], Yp; X = zeros(p, n, 1))
+        @test_throws ArgumentError rotate_loadings(cases[1][1], Yp; N = N10)
+    end
 end

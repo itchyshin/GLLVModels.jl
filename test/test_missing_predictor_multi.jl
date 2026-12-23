@@ -329,4 +329,72 @@ end
     @test GLLVModels._xs_laplace_logdet(Hbad, [-1.5, 0.2]) == -Inf
     Hpos = [2.0 0.3; 0.3 1.5]
     @test GLLVModels._xs_laplace_logdet(Hpos, [1.0, 0.4]) ≈ logdet(Hpos)
+
+    # The term subtracted from the site value is +Inf at a non-PD precision.
+    @test GLLVModels._xs_half_logdet(Hbad, [-1.5, 0.2]) == Inf
+    @test GLLVModels._xs_half_logdet(Hpd, Wneg) ≈ 0.5 * logdet(Hpd)
+
+    # The site value, not only the helper. From z = x = 0 plain Newton on this Beta site stops
+    # at a saddle (smallest Hessian eigenvalue -8.26), which used to give the site value. The
+    # search must go on to a proper mode. The reference was computed outside the package, in
+    # mpmath with 40 digits: the root of the numerically differentiated log posterior near
+    # (2.5, 1.25), with the Hessian there by numerical differentiation too.
+    # This posterior has a second, higher mode at z = -2.8306, x = -1.4153 (Laplace value
+    # -43.7693; the integral is -43.6830). The search is local and does not look for it.
+    y = [0.013, 0.98]; n = ones(Int, 2)
+    β = [2.1, -1.8]; Λ = ones(2, 1)
+    v_xs = GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
+        x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0)
+    v_mi = GLLVModels.laplace_loglik_site_mi(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
+        x = [missing], b = [0.5], μ = [0.0], Lx = ones(1, 1))
+    @test v_xs ≈ -46.424835322227273 atol = 1e-8
+    @test v_mi ≈ -46.424835322227273 atol = 1e-8
+    z_xs, x_xs = GLLVModels._mode_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink(), 0.5, 0.0, 1.0)
+    z_mi, x_mi = GLLVModels._mode_mi(Beta(10.0, 1.0), y, n, Λ, β, LogitLink(), [0.5], 0.0,
+        [0.0], ones(1, 1))
+    @test vcat(z_xs, x_xs) ≈ [2.511578143867636, 1.255789071933818] atol = 1e-7
+    @test vcat(z_mi, x_mi) ≈ [2.511578143867636, 1.255789071933818] atol = 1e-7
+
+    # A symmetric site: the search starts exactly on a saddle, where the gradient is zero.
+    # Its two modes, z = ±2.6541, have the same Laplace value (same mpmath reference).
+    ysym = [0.02, 0.98]; βsym = [2.0, -2.0]
+    @test GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), ysym, n, Λ, βsym, LogitLink();
+        x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0) ≈ -43.223094136319870 atol = 1e-8
+    @test GLLVModels.laplace_loglik_site_mi(Beta(10.0, 1.0), ysym, n, Λ, βsym, LogitLink();
+        x = [missing], b = [0.5], μ = [0.0], Lx = ones(1, 1)) ≈ -43.223094136319870 atol = 1e-8
+
+    # The gradient at the repaired site agrees with central differences.
+    fβ(b) = GLLVModels._site_xs_diffable(Beta(10.0, 1.0), y, n, Λ, b, LogitLink(),
+        nothing, 0.5, 0.0, 1.0)
+    h = 1e-5
+    fd = [(fβ(β .+ h .* (1:2 .== t)) - fβ(β .- h .* (1:2 .== t))) / (2h) for t in 1:2]
+    @test ForwardDiff.gradient(fβ, β) ≈ fd rtol = 1e-5
+
+    # An ordinary Beta site keeps its value (same mpmath reference), and its mode is the one
+    # plain Newton gives, to the last bit: the second search is not entered.
+    yo = [0.62, 0.35, 0.48]; no = ones(Int, 3)
+    βo = [0.3, -0.4, 0.1]; Λo = reshape([0.6, -0.3, 0.5], 3, 1)
+    zo = zeros(1); xo = 0.0
+    for _ in 1:100
+        ηo = βo .+ 0.5 * xo .+ Λo * zo
+        _, s, W, _ = GLLVModels._xs_glm(Beta(10.0, 1.0), LogitLink(), ηo, no, yo)
+        c = 0.5 .* (Λo' * W)
+        H = [Λo' * (W .* Λo)+I c; c' 0.5^2 * sum(W)+1/1.0]
+        Δ = GLLVModels._safe_solve(H, vcat(Λo' * s .- zo, 0.5 * sum(s) - (xo - 0.0) / 1.0))
+        zo = zo .+ Δ[1:1]; xo = xo + Δ[2]
+        maximum(abs, Δ) < 1e-9 && break
+    end
+    z1, x1 = GLLVModels._mode_xs(Beta(10.0, 1.0), yo, no, Λo, βo, LogitLink(), 0.5, 0.0, 1.0)
+    @test z1 == zo && x1 == xo
+    @test GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), yo, no, Λo, βo, LogitLink();
+        x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0) ≈ 1.6808367775389733 atol = 1e-10
+    @test GLLVModels.laplace_loglik_site_mi(Beta(10.0, 1.0), yo, no, Λo, βo, LogitLink();
+        x = [missing], b = [0.5], μ = [0.0], Lx = ones(1, 1)) ≈ 1.6808367775389733 atol = 1e-10
+
+    # With the predictor observed the site value is never +Inf either.
+    for x_obs in -2.0:0.5:3.0
+        v = GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
+            x_obs = x_obs, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0)
+        @test v < Inf
+    end
 end

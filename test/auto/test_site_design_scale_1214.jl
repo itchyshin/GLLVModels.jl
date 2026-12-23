@@ -50,6 +50,13 @@ const _SDS_SCALES = ((300.0, 5.0), (1e3, 0.0), (1e5, 0.0))
         @test all(abs.(sum(Xs[:, 1:2]; dims = 1)) .< 1e-9)
         @test isapprox(vec(sum(abs2, Xs[:, 1:2]; dims = 1)) ./ n, [1.0, 1.0]; rtol = 1e-10)
         @test m[3] == 0.0 && s[3] == 1.0 && Xs[:, 3] == X[:, 3]        # constant column untouched
+        # Constants whose computed mean is off by a rounding unit are left untouched too.
+        for (c, nc) in ((0.7, 100), (0.1, 120), (2.7, 100))
+            Xc = hcat(x[1:nc], fill(c, nc))
+            Xcs, mc, sc = _SDS._standardise_site_design(Xc)
+            @test mc[2] == 0.0 && sc[2] == 1.0 && Xcs[:, 2] == Xc[:, 2]
+            @test sc[1] != 1.0
+        end
         Ts, mt, st = _SDS._standardise_site_design(reshape(1e4 .* tr, p, 1); centre = false)
         @test mt == [0.0] && isapprox(Ts .* st[1], 1e4 .* tr; rtol = 1e-12)
         Xn = copy(X); Xn[7, 1] = NaN
@@ -68,6 +75,19 @@ const _SDS_SCALES = ((300.0, 5.0), (1e3, 0.0), (1e5, 0.0))
             # Same linear predictor β + Λ B' x at every site.
             @test maximum(abs.((fit.β .+ fit.Λ * (fit.B' * X')) .- (base.β .+ base.Λ * (base.B' * X0')))) < 1e-2
         end
+    end
+
+    @testset "constant column 0.7: coefficients stay on the scale of the data" begin
+        Xc = hcat(x[1:100], fill(0.7, 100)); Yc = Y[:, 1:100]
+        for fit in (_SDS.fit_rrr_gllvm(Yc; family = _SDS.Poisson(), X = Xc, K = 1),
+                    _SDS.fit_constrained_gllvm(Yc; family = _SDS.Poisson(), X = Xc, K = 1))
+            @test maximum(abs, fit.β) < 1e3
+            @test maximum(abs, fit.B) < 1e3
+        end
+        fit4 = _SDS.fit_fourthcorner_gllvm(Yc; family = _SDS.Poisson(), Xenv = Xc,
+                                           TR = reshape(tr, p, 1), K = 1)
+        @test maximum(abs, fit4.β) < 1e3
+        @test maximum(abs, fit4.C) < 1e3
     end
 
     @testset "fit_constrained_gllvm" begin

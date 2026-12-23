@@ -5,3 +5,7 @@
   `logLik` and `σ`, or a `PosDefException` in `fit_coevolution_blockna`). The returned
   NamedTuple gains a field `mu` (length-`T` trait means); `Λ`, `σ`, `logLik`, `converged`
   keep their names and meaning, but `logLik` and the estimates on un-centred data change.
+  `fit_coevolution_blockna` is now optimised over `σ`, not `log σ`: when the likelihood is
+  highest at `σ = 0` (common with `d` equal to the traits per lineage) the fit used to creep
+  along a flat ridge and could end with `converged = false`; it now converges in tens of
+  iterations and `σ` is zero to rounding. A few fits reach a different maximum.

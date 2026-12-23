@@ -44,6 +44,21 @@
 
 using Random: AbstractRNG, default_rng
 
+# Procrustes alignment of A (n×K) onto reference B (n×K): centre both, find the
+# best orthogonal R (R'R = I) minimising ‖Ac R − Bc‖_F (Schönemann 1966), and
+# return the aligned, RE-CENTRED-TO-B coordinates Ac R .+ mean(B). Not used by
+# `ordination_uncertainty`, whose replicates already share the fitted frame (#1756); kept
+# for the coverage tests that call it directly.
+function _procrustes_align(A::AbstractMatrix, B::AbstractMatrix)
+    μA = mean(A; dims = 1)
+    μB = mean(B; dims = 1)
+    Ac = A .- μA
+    Bc = B .- μB
+    F = svd(Bc' * Ac)            # K×K
+    R = F.V * F.U'               # orthogonal: aligns Ac onto Bc
+    return (Ac * R) .+ μB
+end
+
 # Conditional per-cell resampler: draw a fresh response matrix at the FIXED fitted
 # means μ̂ (p×n), using the fit's family marker + dispersion. Mirrors the samplers
 # in simulate_fit.jl / covariates.jl but conditions on μ̂ rather than drawing fresh

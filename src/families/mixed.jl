@@ -902,11 +902,12 @@ function communality(fit::MixedFamilyFit, Y::AbstractMatrix;
 end
 
 # ---------------------------------------------------------------------------
-# Information criteria for the three fits that are not in `AnyGllvmFit` (refs #1149):
+# Information criteria for the two fits that are not in `AnyGllvmFit` (refs #1149):
 # `loglikelihood`, `dof`, `aic`, `bic`, `nobs`, with the same conventions as
 # `AnyGllvmFit` in src/postfit.jl (aic = 2k - 2ll; nobs = p*n observed cells; the
-# bic(fit, Y) form uses nobs). `_loglik` and `_nparams` already exist for
-# OrderedBetaFit and QuadraticFit; the mixed-family count is beta + reduced Lambda +
+# bic(fit, Y) form uses nobs). A type must be in only one of the two unions, or every
+# method below is ambiguous for it. `_loglik` and `_nparams` already exist for
+# QuadraticFit; the mixed-family count is beta + reduced Lambda +
 # one dispersion per dispersion-carrying trait (`n_disp`), as for the other fits.
 # ---------------------------------------------------------------------------
 _loglik(fit::MixedFamilyFit) = fit.loglik
@@ -915,7 +916,7 @@ function _nparams(fit::MixedFamilyFit)
     return length(fit.β) + (p * K - div(K * (K - 1), 2)) + fit.n_disp
 end
 
-const _IcExtraFit = Union{OrderedBetaFit, QuadraticFit, MixedFamilyFit}
+const _IcExtraFit = Union{QuadraticFit, MixedFamilyFit}
 
 StatsAPI.loglikelihood(fit::_IcExtraFit) = _loglik(fit)
 StatsAPI.dof(fit::_IcExtraFit) = _nparams(fit)

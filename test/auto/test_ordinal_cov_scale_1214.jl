@@ -88,5 +88,25 @@ _ocs_eta(fit, X) = fit.β .+ dropdims(sum(X .* reshape(fit.γ, 1, 1, :); dims = 
         lhs = β .+ dropdims(sum(X .* reshape(γ, 1, 1, :); dims = 3); dims = 3)
         rhs = βt .+ dropdims(sum(Xs .* reshape(γt, 1, 1, :); dims = 3); dims = 3)
         @test maximum(abs.(lhs .- rhs)) < 1e-9
+
+        # Constant within every trait, at values whose running mean is off by rounding.
+        Xt = zeros(p, n, 2)
+        for t in 1:p
+            Xt[t, :, 1] .= (0.1, 0.37, 2.3, 1.7)[t]
+            Xt[t, :, 2] .= 0.1
+        end
+        for m in (n, 120)
+            Xm = Xt[:, 1:m, :]
+            Xms, cm, sm = _OCS._standardise_cov_design(Xm)
+            @test sm == ones(2) && all(iszero, cm) && Xms == Xm
+        end
+    end
+
+    @testset "trait-level covariate: estimates stay on the scale of the data" begin
+        Xt = zeros(p, n, 1)
+        for t in 1:p; Xt[t, :, 1] .= (0.1, 0.37, 2.3, 1.7)[t]; end
+        fit = _OCS.fit_ordinal_gllvm_pertrait_cov(Y; X = Xt, K = 1, link = _OCS.ProbitLink())
+        @test maximum(abs, fit.γ) < 1e3
+        @test maximum(abs, fit.β) < 1e3
     end
 end

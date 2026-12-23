@@ -327,7 +327,7 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
 end
 
 # The offset `getLV` / `predict` add for a grouped fit that keeps its training offset in
-# `fit.offset` (NBGroupedFit, NB1GroupedFit, BetaGroupedFit, GammaGroupedFit; #788). An
+# `fit.offset` (NBGroupedFit, NB1GroupedFit, BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit; #788). An
 # explicit matrix whose size is not that of Y is a DimensionMismatch, as before the fit kept
 # its offset; otherwise the rule of `_laplace_prediction_offset` (src/postfit.jl): a Y of
 # the training size uses the stored offset, new units need their own offset (a p×n matrix,
@@ -3020,7 +3020,8 @@ species→group map `group` (length p), the `link`, the maximised Laplace `logli
 (`Var_t = φ[group[t]]·μ_t^power`). `converged` uses the same `_tweedie_verdict`
 contract as [`fit_tweedie_gllvm`](@ref): a successfully evaluated objective, a
 strictly interior power, and a gradient residual small relative to the
-objective's scale.
+objective's scale. `offset` is the training offset (p×n), or `nothing` for a fit made
+without one.
 """
 struct TweedieGroupedFit
     β::Vector{Float64}
@@ -3034,7 +3035,13 @@ struct TweedieGroupedFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     power_fixed::Bool # true only when `power = p0` removed all power coordinates
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (11 positional args): no stored training offset.
+TweedieGroupedFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian, power_fixed) =
+    TweedieGroupedFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian,
+                      power_fixed, nothing)
 
 # Positional compatibility constructor (2026-08-28): see NBGroupedFit above.
 # Defaults to `:observed` (2026-08-28 alignment), matching the NB2/Beta/NB1/
@@ -3070,25 +3077,18 @@ end
 
 Conditional latent-variable scores for a grouped-dispersion Tweedie fit, using the
 per-trait dispersion `φ[group[t]]` and shared `power` in the same Laplace mode
-equations as the grouped likelihood.
+equations as the grouped likelihood. On a fit made with an `offset` the modes include it:
+the stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
+`offset` you pass; new units from an offset fit without an `offset` are refused.
 """
 function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
                rotate::Bool = true, mask = nothing, offset = nothing)
     p = size(Y, 1)
+    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [TweedieED(float(φvec[t]), float(fit.power)) for t in 1:p]
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = offset)
-end
-
-# Tweedie grouped fits accept offset at fit time but do not yet store it on the fit object.
-function _grouped_prediction_offset(fit::TweedieGroupedFit, Y::AbstractMatrix, offset, mask,
-                                    caller::AbstractString)
-    offset isa AbstractMatrix && size(offset) != size(Y) &&
-        throw(DimensionMismatch("offset must have size $(size(Y)); got $(size(offset))"))
-    return offset === nothing ? nothing :
-           Matrix{Float64}(_normalize_offset(offset, size(Y, 1), size(Y, 2); Y = Y, mask = mask,
-                                        caller = caller))
 end
 
 """
@@ -3322,5 +3322,6 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix{<:Real}; K::Integer,
                                        Optim.iterations(res), hessian)
     end
     return TweedieGroupedFit(β̂, Λ̂, φ̂g, p̂[1], gidx, link, loglik, conv,
-                             Optim.iterations(res), hessian, spec.fixed)
+                             Optim.iterations(res), hessian, spec.fixed,
+                             offset === nothing ? nothing : Matrix{Float64}(offset))
 end

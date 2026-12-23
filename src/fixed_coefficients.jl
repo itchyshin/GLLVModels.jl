@@ -105,7 +105,9 @@ end
 # standard deviation of that column. Each trait has its own intercept, so
 # `β + Xγ = β̃ + Xs γ̃` with `γ = γ̃ ./ scale` and `β = β̃ - centre * γ`: the model and
 # its maximum are unchanged, only the coordinates the optimiser works in. A column that
-# is constant within every trait (it is aliased with the intercepts) is left as it is.
+# is constant within every trait (it is aliased with the intercepts) is left as it is;
+# the test is relative to the column's size because the running mean of a constant such
+# as 0.1 or 2.3 misses it by rounding, which leaves `sj` near 1e-15 and not 0.
 # Cells the mask marks unobserved are transformed like the others and never read;
 # `obs = nothing` means every cell is observed. Used by the covariate fitters whose
 # search runs on a finite-difference gradient (ordinal per-trait, species-specific
@@ -134,7 +136,7 @@ function _standardise_cov_design(X::AbstractArray{<:Real, 3}, obs = nothing)
             s2 = max(s2, v / cnt)
         end
         sj = sqrt(s2)
-        (isfinite(sj) && sj > 0 && all(isfinite, m)) || continue
+        (isfinite(sj) && all(isfinite, m) && sj > 1e-10 * maximum(abs, m)) || continue
         centre[:, j] .= m
         scale[j] = sj
         for t in 1:p, i in 1:n

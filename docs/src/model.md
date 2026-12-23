@@ -167,8 +167,9 @@ latent scores from `getLV`, and the angle from
 the thousands. With `has_diag = true`, the same caution applies to anything
 that separates `σ²_B`, `σ²_W` and `σ²_eps`: `proportions` with
 `component = :unique_B`, `:unique_Wd` or `:residual`, and `extract_Sigma` and
-the tier-scoped extractors at `level = :unit` or `:unit_obs`. The
-log-likelihood, `sigma_y_site`, `correlation` and
+the tier-scoped extractors at `level = :unit` or `:unit_obs`. When also
+`K_W == 0`, `extract_Sigma` at `level = :unit` is the exception: it returns the
+identified total, `sigma_y_site`. The log-likelihood, `sigma_y_site`, `correlation` and
 `extract_Sigma(fit; level = :site)` use only the identified total and are
 safe to report. To separate between-unit from within-unit variation, the
 data need repeated observations of each unit: use `fit_twolevel_gaussian`,

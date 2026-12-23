@@ -43,8 +43,15 @@ end
     @test size(predict(fitb, Y; type = :mean)) == (p, n)
     @test size(predict(fitb, Y; type = :response)) == (p, n)
     Y1 = Y[:, 1:1]
-    @test size(predict(fitb, Y1; type = :link)) == (p, 1)
     @test size(predict(fitb, Y1; type = :zeroinfl)) == (p, 1)
+    # The latent mode uses the stored trials too, so everything built on it refuses a Y
+    # that is not the training size (Y[:, 4:4] would be read against site 1's trials).
+    for Yk in (Y1, Y[:, 4:4])
+        @test_throws DimensionMismatch predict(fitb, Yk; type = :link)
+        @test_throws DimensionMismatch getLV(fitb, Yk)
+        @test_throws DimensionMismatch extract_latent_scores(fitb, Yk)
+        @test_throws DimensionMismatch residuals(fitb, Yk)
+    end
     @test_throws DimensionMismatch predict(fitb, Y1; type = :mean)
     @test_throws DimensionMismatch predict(fitb, Y1; type = :response)
     # A trials matrix that really is one column still predicts one column.
@@ -58,6 +65,15 @@ end
                  ZI_LAPLACE_EIGMIN_FLOOR)
     @test size(predict(fitp, Y1; type = :mean)) == (p, 1)
     @test size(predict(fitp, Y1; type = :response)) == (p, 1)
+    @test predict(fitp, Y[:, 4:4]; type = :link) ≈ predict(fitp, Y; type = :link)[:, 4:4]
+
+    # The field list before `eigmin_floor` (11 positional values) still builds a fit,
+    # which carries the default floor.
+    fit11 = ZiFit(:zi_poisson, β, Λ, lz, zi, Float64[], nothing, 0.0, true, 1, 1.0)
+    @test fit11.eigmin_floor == ZI_LAPLACE_EIGMIN_FLOOR
+    # extract_latent_scores takes a ZiFit: the unrotated getLV scores.
+    @test extract_latent_scores(fitb, Y) == getLV(fitb, Y; rotate = false)
+    @test size(extract_latent_scores(fitp, Y)) == (n, 1)
 
     # 2. coef lists zero-inflation intercepts before count intercepts. The Wald
     #    working vector (and therefore vcov / stderror) must use that same order,

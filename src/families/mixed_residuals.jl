@@ -47,8 +47,8 @@ approximately N(0,1) under a correct model. `:pearson` returns `(y − E[y]) / �
 a Normal trait both types are `(y − μ) / σ`.
 
 The fitted means are those of [`predict`](@ref), at the Laplace mode of each site, and
-include the fit's offset by the same rule. `N` is the p×n matrix of trial counts given to
-[`fit_mixed_gllvm`](@ref) (default all ones). A `missing` cell of `Y` is `NaN` and consumes
+include the fit's offset by the same rule. `N` is the p×n matrix of trial counts; by
+default the one given to [`fit_mixed_gllvm`](@ref) (all ones if none was), as in `predict`. A `missing` cell of `Y` is `NaN` and consumes
 no random draw.
 """
 function residuals(fit::MixedFamilyFit, Y::AbstractMatrix;
@@ -57,6 +57,9 @@ function residuals(fit::MixedFamilyFit, Y::AbstractMatrix;
                    N::Union{Nothing, AbstractMatrix} = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    # One trial-count matrix for the support check, the fitted mean and the residual: the
+    # given `N`, else the fit's own, by the same rule as `predict`.
+    N = _mixed_resolve_N(fit, N, Y, "residuals")
     _check_mixed_response_support(fit.families, Y, N; caller = "residuals")
     p, n = size(Y)
     μ = predict(fit, Y; type = :response, N = N, offset = offset)
@@ -64,7 +67,7 @@ function residuals(fit::MixedFamilyFit, Y::AbstractMatrix;
     @inbounds for s in 1:n, t in 1:p
         y = Y[t, s]
         R[t, s] = ismissing(y) ? NaN :
-            _mixed_residual_cell(fit.families[t], y, μ[t, s], N === nothing ? 1 : N[t, s],
+            _mixed_residual_cell(fit.families[t], y, μ[t, s], N[t, s],
                                  fit.dispersion[t], type, rng)
     end
     return R

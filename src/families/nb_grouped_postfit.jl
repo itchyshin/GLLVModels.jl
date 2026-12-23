@@ -147,6 +147,7 @@ predict(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :respon
 
 In-sample fitted values of a grouped-dispersion Tweedie fit at the Laplace mode:
 `type=:link` returns `η = β + offset + Λẑ`; `type=:response` the inverse-link mean.
+The `offset` and `modes` rules are those of `predict(::BetaGroupedFit)`.
 """
 predict(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
         mask = nothing, offset = nothing, modes::Symbol = :refit) =
@@ -328,3 +329,27 @@ function getResidualCor(fit::Union{NBGroupedFit, NBGroupedCovFit}; level::Symbol
         "(or the alias :B); got :$level"))
     return _latent_correlation(_latent_sigma(fit.Λ, zeros(size(fit.Λ, 1))))
 end
+
+"""
+    getResidualCor(fit::Union{PoissonFit, NBFit}; level=:unit) -> p×p matrix
+    getResidualCor(fit::Union{PoissonFit, NBFit}, Y; mask=nothing, level=:unit) -> p×p matrix
+
+Implied species correlation `cov2cor(ΛΛᵀ)` of a Laplace Poisson or NB2 fit: the latent part
+only, as in gllvmTMB's `getResidualCor()` (`extract_Sigma(link_residual = "none")`). The two
+match for an R fit with `latent(..., unique = FALSE)`. R's default `latent()` also adds a
+unique variance per species, which these fits do not have. `Y` and `mask` are accepted so that a call written for [`correlation`](@ref) also works; they do not
+change the result. `correlation(fit, Y)` is a different matrix: it adds the link-implicit
+residual to the diagonal before scaling.
+
+With `K = 1` every off-diagonal entry is `+1` or `-1`, because one latent variable carries
+all of the covariance. A species whose loadings row is zero has a `NaN` row and column.
+"""
+function getResidualCor(fit::Union{PoissonFit, NBFit}; level::Symbol = :unit)
+    lvl = _canonical_level(level)
+    lvl === :unit || throw(ArgumentError(
+        "getResidualCor(::$(nameof(typeof(fit)))) has a single latent tier, level = :unit " *
+        "(or the alias :B); got :$level"))
+    return _latent_correlation(_latent_sigma(fit.Λ, zeros(size(fit.Λ, 1))))
+end
+getResidualCor(fit::Union{PoissonFit, NBFit}, Y::AbstractMatrix; mask = nothing,
+               level::Symbol = :unit) = getResidualCor(fit; level = level)

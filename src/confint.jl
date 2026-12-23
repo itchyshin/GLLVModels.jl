@@ -798,8 +798,8 @@ function _confint_expand_derived(fit::GllvmFit, pr)
     kind, word, raw = pr.kind, pr.word, pr.raw
     # gllvmTMB's tier spellings (communality:unit:t, rho:unit:i,j) select its aligned
     # estimands (extract_communality, extract_correlations), which differ from the
-    # communality(fit) / correlation(fit) quantities this route computes; refuse them
-    # rather than let one name mean two numbers.
+    # communality(fit; denominator = :site) / correlation(fit) quantities this route
+    # computes; refuse them rather than let one name mean two numbers.
     tier_msg(q, form) = "confint: gllvmTMB's tier spelling \"$raw\" names its aligned $q estimand, " *
         "which differs from the $q this route computes; write $form instead (see the " *
         "confint docstring for which quantity that is)"

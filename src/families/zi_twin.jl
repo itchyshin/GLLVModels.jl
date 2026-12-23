@@ -326,6 +326,12 @@ struct ZiFit
     eigmin_floor::Float64
 end
 
+# Positional compatibility constructor (11 positional args, the prior field list):
+# those fits were made before the floor was recorded, so they carry the default.
+ZiFit(family, β, Λ, logit_zi, zi, phi, trials, loglik, converged, iterations, min_site_eigen) =
+    ZiFit(family, β, Λ, logit_zi, zi, phi, trials, loglik, converged, iterations, min_site_eigen,
+          ZI_LAPLACE_EIGMIN_FLOOR)
+
 function Base.show(io::IO, f::ZiFit)
     p, K = size(f.Λ)
     print(io, "ZiFit(", f.family, ", p=", p, ", K=", K,
@@ -588,6 +594,18 @@ function _zi_marker(sym::Symbol)
     sym === :zi_nbinom2 && return ZiNbinom2()
     sym === :zi_binomial && return ZiBinomial()
     throw(ArgumentError("ZiFit has unknown family $sym"))
+end
+
+# `zi_binomial` trials belong to the training cells: with a `Y` of another size, column s
+# of `Y` would be read against some other site's trials.
+function _zi_check_trials(fit::ZiFit, Y::AbstractMatrix)
+    fit.family === :zi_binomial || return nothing
+    fit.trials === nothing && throw(ArgumentError("ZiFit zi_binomial: missing trials matrix"))
+    size(fit.trials) == size(Y) || throw(DimensionMismatch(
+        "ZiFit zi_binomial: Y is $(size(Y, 1))×$(size(Y, 2)) but the fitted trials matrix is " *
+        "$(size(fit.trials)). The trials stored on the fit are those of the training cells, so " *
+        "Y must have the training size."))
+    return nothing
 end
 
 function _zi_site_family(fit::ZiFit, s::Integer)

@@ -88,4 +88,15 @@ const _CSS_SCALES = ((300.0, 5.0), (1e4, 0.0), (1e6, 50.0))
         @test f0.γc == [0.0] && f1.γc == [0.0] && f1.γz == [0.0]
         @test isapprox(f1.loglik, f0.loglik; atol = 1e-8)
     end
+
+    # Constant within every trait, at values whose running mean is off by rounding.
+    @testset "trait-level covariate: estimates stay on the scale of the data" begin
+        Xt = zeros(p, n, 1)
+        for t in 1:p; Xt[t, :, 1] .= (0.1, 0.37, 2.3, 1.7)[t]; end
+        fs = _CSS.fit_gllvm_speciescov(Yc; family = _CSS.Poisson(), X = Xt, K = 1)
+        @test maximum(abs, fs.B) < 1e3 && maximum(abs, fs.β) < 1e3
+        fz = _CSS.fit_zib_gllvm_cov(Yz; X = Xt, K = 1, N = trials)
+        @test maximum(abs, fz.γc) < 1e3 && maximum(abs, fz.βc) < 1e3
+        @test maximum(abs, fz.γz) < 1e3 && maximum(abs, fz.βz) < 1e3
+    end
 end

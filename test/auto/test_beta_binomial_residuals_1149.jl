@@ -97,6 +97,19 @@ Random.rand(r::_BB1149ConstRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float
             @test rp[mask] ≈ pearson.(Y, ηm, N, φ)[mask] atol = 1e-10
             @test count(isnan, rp) == 3
 
+            # A new unit where trait 2 was not measured: the parameters are already fitted.
+            m1 = trues(p, 1); m1[2, 1] = false
+            Y1 = Y[:, 1:1]; N1 = N[:, 1:1]
+            res1(; kw...) = key == "plain" ? residuals(fR, Y1; N = N1, mask = m1, kw...) :
+                                             residuals(fR, Y1, X[:, 1:1, :]; N = N1, mask = m1, kw...)
+            Z1 = key == "plain" ? getLV(fR, Y1; N = N1, rotate = false, mask = m1) :
+                                  getLV(fR, Y1, X[:, 1:1, :]; N = N1, rotate = false, mask = m1)
+            η1 = β .+ Λ * Z1' .+ (key == "plain" ? 0.0 : Float64.(s["gamma"])[1] .* X[:, 1:1, 1])
+            r1 = res1(type = :pearson)
+            @test isnan.(r1) == .!m1
+            @test r1[m1] ≈ pearson.(Y1, η1, N1, φ)[m1] atol = 1e-10
+            @test isnan.(res1(rng = MersenneTwister(3))) == .!m1
+
             # 5. arguments
             @test_throws ArgumentError res(fR; type = :deviance)
             @test_throws ArgumentError resb(fR)          # a count below zero at an observed cell

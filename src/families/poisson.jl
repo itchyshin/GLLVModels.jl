@@ -168,6 +168,36 @@ function _poisson_degenerate_converged(conv::Bool, Y::AbstractMatrix, mask)
     return conv
 end
 
+# Mean positive weight of each trait (row). β_t and the loadings of trait t enter the
+# objective only through that trait's weighted cells, so this is the scale of their gradient.
+_trait_weight_scale(weights) =
+    [mean(filter(>(0), view(weights, t, :))) for t in axes(weights, 1)]
+
+# Outer gradient tolerance of a weighted fit: `g_tol` per unit of weight, for the trait with
+# the smallest weights. Optim compares the largest single gradient entry with one number, so
+# a tolerance set by the mean over all traits would accept a gradient near 5 on traits of
+# weight 1 when the others have weight 1e6.
+_weighted_g_tol(g_tol, weights) =
+    weights === nothing ? g_tol : g_tol * minimum(_trait_weight_scale(weights))
+
+# The gradient test of the final verdict for a weighted fit: `_nb1_grouped_g_met` with the
+# gradient and the objective both taken per unit of weight. Each gradient entry is divided by
+# the scale of its own trait and the objective by the mean positive weight, so a constant
+# factor on all weights cancels, and heavy traits cannot hide a poor fit of light ones.
+# With equal weights of 1 it is the unweighted test. Central differences, one gradient.
+function _weighted_g_met(negll, θ, nll, g_tol, weights, K)
+    p = size(weights, 1)
+    scale = _trait_weight_scale(weights)
+    trait = vcat(1:p, pack_lambda(repeat(1:p, 1, K)))      # the trait of each entry of θ
+    limit = max(g_tol, g_tol * abs(nll) / mean(filter(>(0), weights)))
+    h = 1e-4      # keeps the rounding of a large objective below the limit; truncation is far smaller
+    return all(eachindex(θ)) do i
+        θp = copy(θ); θp[i] += h
+        θm = copy(θ); θm[i] -= h
+        abs(negll(θp) - negll(θm)) / (2h) <= limit * scale[trait[i]]
+    end
+end
+
 """
     fit_poisson_gllvm(Y; K, link=LogLink(), mask=nothing, …) -> PoissonFit
 
@@ -381,10 +411,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     controls = (g_tol = g_tol, iterations = iterations, show_trace = false)
     stages = OptimizerStage[]
     derivative_route = :finite
-    # The weighted objective is the unweighted one times the weights, so `g_tol` is
-    # taken per unit of mean positive weight: multiplying every weight by a constant
-    # then cannot change the convergence verdict. `weights = 1` (or none) is unchanged.
-    g_tol_fit = weights === nothing ? g_tol : (any(>(0), weights) ? g_tol * mean(filter(>(0), weights)) : g_tol)
+    g_tol_fit = _weighted_g_tol(g_tol, weights)
     opts = Optim.Options(g_tol = g_tol_fit, iterations = iterations)
     controls = merge(controls, (optim_options = opts,))
     # Exact gradient (issue #65): the implicit-step ForwardDiff gradient. Valid
@@ -511,7 +538,9 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     # a stationary point; require the scale-aware gradient test used by scalar NB1 and ordinal
     # (`_nb1_grouped_g_met`) on the stage that supplies the retained estimate, including
     # legacy BFGS continuation (#554).
-    conv_test = r -> Optim.converged(r) && _nb1_grouped_g_met(r, g_tol)
+    # A weighted fit takes the same test per unit of weight (`_weighted_g_met`).
+    conv_test = r -> Optim.converged(r) && (weights === nothing ? _nb1_grouped_g_met(r, g_tol) :
+        _weighted_g_met(negll, Optim.minimizer(r), Optim.minimum(r), g_tol, weights, K))
     θ̂, nll, conv, iters = if optimizer === nothing
         _bfgs_continuation(run_fit, initial; stage_callback = stage_callback, conv_test = conv_test)
     else

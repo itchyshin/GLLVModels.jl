@@ -30,9 +30,11 @@ function _bb_residual_cell(y::Integer, η::Real, N::Integer, φ::Real, link::Lin
     return _ds_z(lo, lo + m, chi + m, chi, rand(rng); lmass = lm)
 end
 
-# Observed responses must be integer counts in 0:N, as the fitters require.
+# Observed responses must be integer counts in 0:N, as the fitters require. A trait with no
+# observed cell is fine here (new units; the parameters are already fitted), so the mask is
+# read as `getLV` reads it, not with the fitters' `_resolve_obs_mask`.
 _bb_check_residual_input(Y, N, mask) =
-    _check_response_support(:binomial, Y, _resolve_obs_mask(mask, Y); caller = "residuals", N = N)
+    _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y); caller = "residuals", N = N)
 
 # Shared kernel. `η` is the p×n linear predictor, `φvec` the per-species precision. Cells
 # with `mask[t, s] == false` are NaN, are not read, and consume no random draw.

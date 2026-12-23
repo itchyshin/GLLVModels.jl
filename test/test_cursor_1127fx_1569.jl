@@ -14,4 +14,10 @@ using GLLVModels: StatsAPI
     @test StatsAPI.nobs(fit) == pn
     @test StatsAPI.nobs(fit, Y) == pn
     @test StatsAPI.bic(fit, StatsAPI.nobs(fit)) ≈ StatsAPI.bic(fit, Y)
+
+    # The loading-ridge route builds its own `pars`, so it must store `n_sites` too.
+    ridge = fit_gaussian_gllvm(Y; K = K, loading_ridge = 1.0)
+    @test ridge.pars.n_sites == 12
+    @test StatsAPI.nobs(ridge) == pn
+    @test StatsAPI.nobs(ridge) == StatsAPI.nobs(ridge, Y)
 end

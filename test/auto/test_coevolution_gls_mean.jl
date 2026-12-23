@@ -86,4 +86,28 @@ using GLLVModels, Test, Random, LinearAlgebra
         @test res.logLik ≈ dense atol = 1e-6
         @test res.mu ≈ μ̂ atol = 1e-6
     end
+
+    # With d ≥ max(T_H, T_P) the block-NA likelihood is often highest at σ = 0. On log σ
+    # that is a flat ridge to -Inf: these fits took 424, 1000 (`converged = false`) and 611
+    # iterations. On σ they take 30 to 50.
+    @testset "fit_coevolution_blockna converges when the residual variance is zero" begin
+        m = 24
+        Wm = [exp(-abs(i - j) / 3) for i in 1:m, j in 1:m]
+        Km = Matrix(make_cross_kernel(decay(m, 0.4), decay(m, 0.4), Wm; rho = 0.7))
+        A_H = Km[1:m, 1:m]; A_P = Km[(m + 1):end, (m + 1):end]; K_HP = Km[1:m, (m + 1):end]
+        L = cholesky(Symmetric(Λ * Λ' + 0.3^2 * I)).L
+        for seed in (5, 18, 24)
+            Random.seed!(seed)
+            Ym = L * randn(T, 2m) * cholesky(Symmetric(Km)).U
+            Y_HH = Ym[1:T_H, 1:m]; Y_PP = Ym[(T_H + 1):T, (m + 1):end]
+            res = fit_coevolution_blockna(Y_HH, Y_PP, A_H, A_P, K_HP; d = 2, iterations = 150)
+            @test res.converged
+            @test 0 ≤ res.σ < 1e-6
+            # σ = 0 is the maximum: the likelihood falls as σ grows from there
+            nll(σ) = GLLVModels._coevolution_blockna_nll(vcat(vec(res.Λ), log(σ)),
+                vcat(vec(Y_HH), vec(Y_PP)), A_H, A_P, K_HP, T, T_H, T_P, 2)
+            @test -nll(1e-8) ≈ res.logLik atol = 1e-8
+            @test nll(0.05) > nll(0.02) > nll(1e-8)
+        end
+    end
 end

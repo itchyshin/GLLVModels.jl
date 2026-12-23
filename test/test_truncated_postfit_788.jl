@@ -103,6 +103,22 @@ _p0(f::TruncatedNegBin2PerTraitFit, μ, t) = (f.r[t] / (f.r[t] + μ))^f.r[t]
     end
 end
 
+@testset "new units with a trait that was not measured (#788)" begin
+    for (name, (_, fit0, Y, _)) in fits
+        @testset "$name" begin
+            M = trues(p, n); M[2, 1] = false
+            Y1 = Y[:, 1:1]; m1 = M[:, 1:1]
+            @test getLV(fit0, Y1; mask = m1, rotate = false) ≈
+                  getLV(fit0, Y; mask = M, rotate = false)[1:1, :]
+            @test predict(fit0, Y1; mask = m1) ≈ predict(fit0, Y; mask = M)[:, 1:1]
+            for type in (:pearson, :dunnsmyth)
+                R1 = residuals(fit0, Y1; mask = m1, type = type, rng = MersenneTwister(1))
+                @test isnan(R1[2, 1]) && count(isnan, R1) == 1
+            end
+        end
+    end
+end
+
 @testset "truncated fits through extract_latent_scores / ordination (#788)" begin
     for name in sort(collect(keys(fits)))
         f, _, Y, O = fits[name]

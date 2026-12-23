@@ -45,7 +45,7 @@ end
 
     @testset "packed closures equal public accessors at θ̂" begin
         R = GLLVModels.correlation(fit)
-        c2 = GLLVModels.communality(fit)
+        c2 = GLLVModels.communality(fit; denominator = :site)
         θ̂ = fit.pars.θ_packed
         # Correlation: a couple of off-diagonals.
         for (i, j) in ((1, 2), (2, 3), (1, 4))

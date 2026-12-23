@@ -80,5 +80,14 @@ using GLLVModels, Test, Random, Distributions, Statistics
     @testset "_nparams matches rank-K ΛB' df (#1199)" begin
         @test 10 + 2 * (10 + 3 - 2) == 32
         @test 10 + 1 * (10 + 3 - 1) == 22
+
+        rrr(p, q, K; disp = NaN) = RRRFit(Poisson(), zeros(p), zeros(p, K), zeros(q, K), disp,
+                                          LogLink(), -1.0, true, 1)
+        @test GLLVModels._nparams(rrr(10, 3, 2)) == 32
+        @test GLLVModels._nparams(rrr(10, 3, 1)) == 22
+        # K > q: the 10×1 slope matrix has 10 free values however many axes are asked for.
+        @test GLLVModels._nparams(rrr(10, 1, 2)) == 20
+        @test GLLVModels._nparams(rrr(10, 1, 1)) == 20
+        @test GLLVModels._nparams(rrr(10, 1, 2; disp = 1.0)) == 21
     end
 end

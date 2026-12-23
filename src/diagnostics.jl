@@ -358,7 +358,8 @@ scan. This port composes [`sanity_multi`](@ref) with a boundary-flag
 scan over the implied `Σ_y`: for a `GllvmFit`, [`sigma_y_site`](@ref)
 (all non-phylo tiers — Λ_B, Λ_W, σ²_B, σ²_W, σ_eps); for any other fit
 type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry), except a
-`GaussianPerVarFit`, which uses `ΛΛᵀ + diag(ψ²)`:
+`GaussianPerVarFit`, which uses `ΛΛᵀ + diag(φ²)` with
+`φ² = ψ² + fixed_residual_sd²`, its full fitted diagonal:
 
   - `variance_near_zero` — any of `σ_eps`, `σ_B`, `σ_W`, `σ_phy` within
     `var_tol` of the zero boundary **on the variance scale**: `σ_eps` and
@@ -369,8 +370,8 @@ type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry), except a
     across parameterisations by orders of magnitude; comparing everything
     on the variance scale avoids that.
   - `correlation_near_boundary` — any off-diagonal entry of the
-    Σ_y-implied correlation matrix with `|ρ| > corr_tol`. Scanned only when
-    Σ_y has a residual tier. A fit type that carries loadings alone (the
+    `Σ_y`-implied correlation matrix with `|ρ| > corr_tol`. Scanned only when
+    `Σ_y` has a residual tier. A fit type that carries loadings alone (the
     non-Gaussian families) has `Σ_y = ΛΛᵀ` of rank `K`, whose correlations
     are ±1 for every pair at `K = 1` by construction, so the scan is
     skipped there and raises no flag; [`fit_diagnostic_table`](@ref) reports
@@ -993,9 +994,10 @@ _implied_Sigma_y(fit::GllvmFit) = sigma_y_site(fit)
 # estimate at a boundary, so the correlation scan of `gllvmTMB_diagnose` does not apply.
 _has_residual_tier(fit::GllvmFit) = true
 _has_residual_tier(fit) = !all(iszero, _sigma_eps_or_zero(fit))
-# A per-trait-variance Gaussian fit keeps its residual variances in `ψ²`.
-_has_residual_tier(fit::GaussianPerVarFit) = !all(iszero, fit.ψ²)
-_implied_Sigma_y(fit::GaussianPerVarFit) = fit.Λ * fit.Λ' + Diagonal(fit.ψ²)
+# A per-trait-variance Gaussian fit keeps its total residual variances in
+# `φ² = ψ² + fixed_residual_sd²`; `ψ²` alone leaves out a fixed residual SD.
+_has_residual_tier(fit::GaussianPerVarFit) = !all(iszero, fit.φ²)
+_implied_Sigma_y(fit::GaussianPerVarFit) = fit.Λ * fit.Λ' + Diagonal(fit.φ²)
 _implied_Sigma_y(fit) = begin
     Λ = _loadings(fit)
     σ = _sigma_eps_or_zero(fit)
@@ -1007,7 +1009,7 @@ end
 
 Port of R's `extract-sigma-table.R` comparison surface. Compares the
 implied `Σ_y = ΛΛᵀ + diag(σ_eps²)` of two fits of the same number of
-traits `p`. Rotation/sign of Λ are not identified, so this compares
+traits `p` (`ΛΛᵀ + diag(φ²)` for a `GaussianPerVarFit`). Rotation/sign of Λ are not identified, so this compares
 `Σ_y` itself (a tcrossprod invariant), never signed loading entries.
 
 Renamed from `compare_Sigma_table` because

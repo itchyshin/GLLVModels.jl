@@ -94,6 +94,23 @@ Random.rand(r::_MX1149ConstRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float
         @test_throws ArgumentError residuals(fR, Ybad; N = N)
     end
 
+    @testset "a fit made with N uses its stored trial counts" begin
+        N10 = fill(10, p, n)
+        Yb = copy(Y); Yb[3, :] .= Float64.(mod.(1:n, 11))       # counts 0..10
+        fN = fit_mixed_gllvm(Yb; families = fams, K = 1, N = N10)
+        for type in (:pearson, :dunnsmyth)
+            @test residuals(fN, Yb; type = type, rng = MersenneTwister(3)) ==
+                  residuals(fN, Yb; type = type, rng = MersenneTwister(3), N = N10)
+        end
+        # all counts 0 or 1: one trial was assumed silently here, with no support error
+        Y01 = copy(Y); Y01[3, :] .= Float64.(mod.(1:n, 2))
+        η = predict(fN, Y01; type = :link)
+        @test residuals(fN, Y01; type = :pearson) ≈ pearson(Y01, η, fN.dispersion; Nb = 10) atol = 1e-10
+        # new sites need their own N, as in predict
+        @test_throws ArgumentError residuals(fN, Yb[:, 1:10])
+        @test size(residuals(fN, Yb[:, 1:10]; N = N10[:, 1:10])) == (p, 10)
+    end
+
     @testset "missing cells are NaN" begin
         Ym = convert(Matrix{Union{Missing, Float64}}, Y)
         gone = [(2, 3), (5, 10), (1, n)]

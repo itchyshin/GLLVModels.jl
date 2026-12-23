@@ -412,12 +412,12 @@ function _sigma_y_site_packed(θ::AbstractVector, spec::NamedTuple)
     return _sigma_y_site_from_unpacked(u, spec)
 end
 
-# `denominator = :tier` (default, R's `extract_communality(level = "unit")`, #131):
-# unit-tier total `(Λ_B Λ_B')[t,t] + σ²_B[t]`, except a `has_diag`, `K_W == 0` fit,
-# whose identified total is `Σ_y_site[t,t]` (#701; see `_r_unit_folds_diag`).
-# `denominator = :site`: the full `Σ_y_site[t,t]` (used by `proportions`).
+# `denominator = :site` (default): the full `Σ_y_site[t,t]`. Intervals and `proportions`
+# use this one, so the default here differs from that of `communality(fit)`.
+# `denominator = :tier` (R's `extract_communality(level = "unit")`, #131): unit-tier total
+# `(Λ_B Λ_B')[t,t] + σ²_B[t]`, except a `has_diag`, `K_W == 0` fit, whose identified total is `Σ_y_site[t,t]` (#701; see `_r_unit_folds_diag`).
 function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer;
-                             denominator::Symbol = :tier)
+                             denominator::Symbol = :site)
     u = _derived_unpack(θ, spec)
     Λ_B = u.Λ_B
     ΛΛt_tt = zero(eltype(Λ_B))
@@ -1062,7 +1062,7 @@ helpers:
 
 ```julia
 spec = GLLVModels._derived_spec(fit)
-f_c1 = θ -> GLLVModels._communality_packed(θ, spec, 1)
+f_c1 = θ -> GLLVModels._communality_packed(θ, spec, 1; denominator = :site)
 ci   = GLLVModels.profile_ci_derived(fit, f_c1; y = y, bounds = (0, 1))
 ```
 

@@ -275,7 +275,7 @@ test of that block. Because `back` maps ℝ into the open natural range, the
 returned bounds are *guaranteed* to lie inside `(−1, 1)` (resp. `(0, 1)`).
 
 The point `estimate` is `g(θ̂)` — the raw derived quantity, identical to
-the public accessor (`correlation(fit)[i,j]`, `communality(fit)[t]`, …).
+the public accessor (`correlation(fit)[i,j]`, `communality(fit; denominator = :site)[t]`, …).
 
 `derived_fn_packed` must accept a packed-parameter vector and return a
 scalar; use the closure helpers in this file / confint_derived.jl:
@@ -974,7 +974,7 @@ R's `bootstrap_Sigma()` also bootstraps `R` (correlation), `communality`, `ICC`,
 and `cross_corr` in the SAME call, over multiple covariance tiers. This
 driver covers only the `Sigma` entries at the single `:unit` tier GLLVModels.jl
 has. The other summaries are already independently reachable via
-`bootstrap_ci_derived(fit, fb -> communality(fb)[t]; ...)` /
+`bootstrap_ci_derived(fit, fb -> communality(fb; denominator = :site)[t]; ...)` /
 `bootstrap_ci_derived(fit, fb -> correlation(fb)[i,j]; ...)`; a unified
 multi-summary table matching R's return shape is not yet available.
 """

@@ -122,13 +122,13 @@ The same four files after the change: `test_cv.jl` 197 passed (71+77+10+38+1),
 unsupported 19, species binomial 3, grouped 48; 267 passed, 0 failed, 0 errored.
 G18 alone on the fixed package: 38 passed, 0 failed. Full `Pkg.test` not run.
 No live RCall. See after-task `2026-12-12-g18-f1-gaussian-cv-mask.md`.
-2026-12-06: miss_fixed_effect_priors follow-up on PR #1679. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl"); include("test/auto/test_prior_table.jl")'`: fixed_effect_priors 80 passed, 0 failed (constructor 27, Gaussian wrap 20, Gaussian fixture 12, binomial K=0 12, shared slope 9); neighbor prior table 85 passed, 0 failed (45 + 40). R extension fixtures from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, TMB 1.9.10, `TMB::openmp(1)`. Comparator holds for binomial logit and probit `K=0` coefficients, unpenalised logLik, and local posterior SEs, and for the shared logit slope. Gaussian latent rank and species-specific `trait:x` slopes are not pinned. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. See after-task `2026-12-06-miss-fixed-effect-priors-ext.md`.
-
-2026-12-06: miss_fixed_effect_priors Gaussian slice. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl")'`: 54 passed, 0 failed (constructor 27, Gaussian wrap 17, R fixture 10). Neighbor `test/auto/test_prior_table.jl`: 85 passed, 0 failed (45 + 40). No `API_STABLE` test exists. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. R fixture from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, `TMB::openmp(1)`. Comparator holds: constructor SD max abs 4.44e-15; coef max abs 4.94e-8; logLik abs 2.21e-7; sigma abs 1.27e-8. See after-task `2026-12-06-miss-fixed-effect-priors.md`.
 2026-12-02: #1147 wrong close guard: commit `480738e` used a `fix:` headline; body declares issue 1147 via intended-closes HTML comment. Local `tools/wrong_close_guard.py` exit 0.
 
 2026-12-02: #1147 sources / phylo_latent / reml missing-NaN ArgumentError. Julia 1.10.14, 1 thread, OPENBLAS_NUM_THREADS=1. `test/auto/test_na_input_sources_phylo_reml_1147.jl` 24 passed (23.6s); neighbors `test_na_input_union_eltype_1252.jl` 22, `test_na_input_maskless_gaussian.jl` 23, news 9 (WALL 50.3s); `test_reml.jl` 23 (WALL 33.5s). Full `Pkg.test` not run. See after-task `2026-12-02-na-input-sources-phylo-reml-1147.md`.
 2026-12-12: G17-F1 missing-predictor Laplace determinant. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1`. The mi() log-det in `missing_predictor_poisson.jl` and `missing_predictor_multi.jl` used the Fisher weight; TMB uses the observed Hessian. Gamma/log fixed parameters: observed-predictor gap to `laplace_loglik_site(...; hessian=:observed)` was −0.03310632188353502 and matched `hessian=:fisher` at 0.0; missing-predictor gap to a ForwardDiff −∂²ℓ/∂η² oracle was +0.0018067849509435518 and matched the Fisher oracle at 1.8e-15. After the switch those observed gaps are −3.68e-13 and +1.8e-15. Suite `test/test_missing_predictor_{dispersion,fiml,multi,phylo,poisson,z}.jl` on unfixed source: 112 passed, 0 failed, 0 errored, 0 broken (3m15.2s). Same suite with the new test still on unfixed source: 116 passed, 4 failed, 0 errored (the four G17-F1 observed-curvature comparisons). After the change: 123 passed, 0 failed, 0 errored, 0 broken (3m15.9s); per file 15 / 69 / 18 / 9 / 6 / 6. JET, Aqua, Allocs, and `Pkg.test()` were not run.
+2026-12-06: miss_fixed_effect_priors follow-up on PR #1679. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl"); include("test/auto/test_prior_table.jl")'`: fixed_effect_priors 80 passed, 0 failed (constructor 27, Gaussian wrap 20, Gaussian fixture 12, binomial K=0 12, shared slope 9); neighbor prior table 85 passed, 0 failed (45 + 40). R extension fixtures from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, TMB 1.9.10, `TMB::openmp(1)`. Comparator holds for binomial logit and probit `K=0` coefficients, unpenalised logLik, and local posterior SEs, and for the shared logit slope. Gaussian latent rank and species-specific `trait:x` slopes are not pinned. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. See after-task `2026-12-06-miss-fixed-effect-priors-ext.md`.
+
+2026-12-06: miss_fixed_effect_priors Gaussian slice. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl")'`: 54 passed, 0 failed (constructor 27, Gaussian wrap 17, R fixture 10). Neighbor `test/auto/test_prior_table.jl`: 85 passed, 0 failed (45 + 40). No `API_STABLE` test exists. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. R fixture from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, `TMB::openmp(1)`. Comparator holds: constructor SD max abs 4.44e-15; coef max abs 4.94e-8; logLik abs 2.21e-7; sigma abs 1.27e-8. See after-task `2026-12-06-miss-fixed-effect-priors.md`.
 
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
@@ -170,6 +170,11 @@ changes. Julia 1.10.14 diagnostic only (not CI). After-task:
 and `_bfgs_continuation` use `_nb1_grouped_g_met` on the retained stage. Test
 `test/test_issue_1482_poisson_weighted_converged.jl`; `test_convergence_553_554.jl`
 and `test_optimizer_selection.jl` green locally.
+
+2026-11-22: #1186 `confint(...; objective = :va)` for `ExponentialFit`. Julia 1.10.14,
+`julia --project=. test/test_variational_exponential.jl`: 39 passed, 0 failed, 15.5s.
+`julia --project=. test/test_confint_family.jl`: 345 passed, 0 failed, 8m06s.
+See after-task `2026-11-22-confint-va-exponential-1186.md`.
 2026-11-22: #1215 ForwardDiff Cholesky diagonal-start gradient. Julia 1.12.7,
 `JULIA_NUM_THREADS=1`. `test/test_forwarddiff_cholesky_diagonal_start.jl`: 2/2;
 `test/test_lowrank_cholesky.jl`: 12/12; `test/test_likelihood.jl`: 4/4;
@@ -181,12 +186,10 @@ Julia 1.13.4, `JULIA_NUM_THREADS` default, cloud VM. New file
 `test/test_simulate_twopart.jl`: 9 passed, 0 failed, 31.3s. Neighbor
 `test/test_simulate.jl`: 5 passed, 0 failed, 27.0s. Full `Pkg.test` not run.
 See after-task `2026-11-26-simulate-twopart-1493.md`.
-2026-11-22: #1186 `confint(...; objective = :va)` for `ExponentialFit`. Julia 1.10.14,
-`julia --project=. test/test_variational_exponential.jl`: 39 passed, 0 failed, 15.5s.
-`julia --project=. test/test_confint_family.jl`: 345 passed, 0 failed, 8m06s.
-See after-task `2026-11-22-confint-va-exponential-1186.md`.
+
 2026-11-26: #1463 TweedieGroupedFit post-fit (`getLV`, `predict`, `residuals`;
 `fitted` via existing `AnyGllvmFit` dispatch). `julia --project=. test/test_tweedie_grouped_postfit.jl`: 18/18. After-task: `docs/dev-log/after-task/2026-11-26-tweedie-grouped-postfit-1463.md`.
+
 2026-11-26: #1432 ordinal post-fit eltype parity. `predict`/`fitted`/`residuals`/`getLV`
 for `OrdinalFit`, `OrdinalPerTraitFit`, and `OrdinalPerTraitCovFit` call
 `_ordinal_prepare_postfit_y` (same conversions as fit: integer `Float64`, `Union{Missing,Int}`).

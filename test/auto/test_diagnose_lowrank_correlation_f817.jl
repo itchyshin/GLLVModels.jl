@@ -29,19 +29,34 @@ using StableRNGs
     par2 = GLLVModels.PoissonFit((f === :Λ ? Λ2 : getfield(fit2, f) for f in fieldnames(GLLVModels.PoissonFit))...)
     @test !any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(par2).boundary_flags)
 
-    # A per-trait-variance Gaussian fit keeps its residual variances in `ψ²`, which the scan
+    # A per-trait-variance Gaussian fit keeps its residual variances in `φ²`, which the scan
     # does not read, so it saw ΛΛᵀ alone as well (10 flags at p = 5 before).
     Yp = lam[1:5] * randn(rng, 1, n) .+ 0.5 .* randn(rng, 5, n)
     fp = fit_gllvm(Yp; family = Normal(), K = 1, pervar = true)
     @test !any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(fp).boundary_flags)
-    # ... and the scan now runs on ΛΛᵀ + diag(ψ²): the row is a verdict, and a small ψ² is flagged.
+    # ... and the scan now runs on ΛΛᵀ + diag(φ²): the row is a verdict, and a small φ² is flagged.
     ctbl(f) = (t = fit_diagnostic_table(f); t.status[findfirst(==("correlation_boundary"), t.check)])
     @test ctbl(fp) === :pass
-    @test GLLVModels._implied_Sigma_y(fp) ≈ fp.Λ * fp.Λ' + Diagonal(fp.ψ²)
-    tightp = GLLVModels.GaussianPerVarFit(fp.β, fill(3.0, 5, 1), fp.φ², fp.loglik, fp.converged,
+    @test GLLVModels._implied_Sigma_y(fp) ≈ fp.Λ * fp.Λ' + Diagonal(fp.φ²)
+    tightp = GLLVModels.GaussianPerVarFit(fp.β, fill(3.0, 5, 1), fill(0.01, 5), fp.loglik, fp.converged,
                                           fp.iterations, fill(0.01, 5), 0.0)
     @test length(gllvmTMB_diagnose(tightp).boundary_flags) >= 10
     @test ctbl(tightp) === :fail
+    # A fixed residual SD is part of φ² = ψ² + fixed_residual_sd²: with Λ = 1 and φ² = 0.25
+    # every correlation is 1 / 1.25 = 0.8. Reading ψ² = 1e-6 alone gave 0.999999 and 10 flags.
+    ψ = fill(1e-6, 5)
+    fixedp = GLLVModels.GaussianPerVarFit(fp.β, ones(5, 1), ψ .+ 0.25, fp.loglik, fp.converged,
+                                          fp.iterations, ψ, 0.5)
+    Σf = GLLVModels._implied_Sigma_y(fixedp)
+    @test Σf[1, 1] ≈ 1.250001
+    @test Σf[1, 2] / Σf[1, 1] ≈ 0.8 atol = 1e-5
+    @test !any(f -> startswith(f, "correlation_near_boundary"), gllvmTMB_diagnose(fixedp).boundary_flags)
+    @test ctbl(fixedp) === :pass
+    @test compare_fits_Sigma_table(fixedp, fixedp).Sigma1 ≈ Σf
+    # ψ² at exactly zero still has the fixed residual tier, so the scan runs.
+    zerop = GLLVModels.GaussianPerVarFit(fp.β, ones(5, 1), fill(0.25, 5), fp.loglik, fp.converged,
+                                         fp.iterations, zeros(5), 0.5)
+    @test ctbl(zerop) === :pass
 
     # A Gaussian fit has a residual tier: the scan still runs and still flags.
     Yg = lam * randn(rng, 1, n) .+ 0.5 .* randn(rng, p, n)

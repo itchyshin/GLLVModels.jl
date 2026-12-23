@@ -43,6 +43,32 @@ end
         end
     end
 
+    # Mode exp(η/ν) near or above the 10,000-term cap: the draws were all 0, or piled up
+    # just below 10,000. The CMP mean is λ^(1/ν) - (ν - 1)/(2ν) and its variance
+    # λ^(1/ν)/ν, both to O(1/mode). Limits are 5 standard errors.
+    @testset "mode near or above the term cap: η=$ηc, ν=$νc" for (ηc, νc) in
+            ((5.0, 0.5), (4.7, 0.5), (3.0, 0.3), (2.8, 0.3), (4.58, 0.5))
+        m = 2_000
+        mode = exp(ηc / νc)
+        draws = [GLLVModels._compoisson_sample(rng, ηc, νc) for _ in 1:m]
+        @test abs(mean(draws) - (mode - (νc - 1) / (2νc))) < 5 * sqrt(mode / νc / m)
+        @test isapprox(var(draws), mode / νc; rtol = 5 * sqrt(2 / m))
+    end
+
+    @testset "both enumerations give the same pmf where both apply" begin
+        a = [GLLVModels._compoisson_sample(MersenneTwister(k), 3.0, 0.6) for k in 1:2_000]
+        b = [GLLVModels._compoisson_sample_from_mode(MersenneTwister(k), 3.0, 0.6) for k in 1:2_000]
+        @test a == b
+    end
+
+    @testset "simulate(fit, n) above the cap, and a refusal when too wide" begin
+        fit = COMPoissonFit([1.0, 3.0], zeros(2, 1), LogLink(), 0.3, -1.0, true, 1)
+        Yc = simulate(fit, 500; rng = MersenneTwister(5))
+        @test all(Yc[2, :] .> 15_000)            # mode exp(10) = 22026, sd 271
+        @test 15 < mean(Yc[1, :]) < 45           # mode 28, below the cap
+        @test_throws ArgumentError GLLVModels._compoisson_sample(rng, 30.0, 0.5)
+    end
+
     @testset "simulate(fit, n) vs predict rates" begin
         Random.seed!(42)
         p, n0, K = 3, 80, 1
