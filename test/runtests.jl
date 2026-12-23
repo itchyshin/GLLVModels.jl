@@ -1017,6 +1017,7 @@ println(_SHARD === nothing ?
     _shard_include("test_masked_gaussian_converged_735.jl")   # #735
     _shard_include("test_fix_1107.jl")   # #1107 derive Gaussian mask from missing
     _shard_include("test_issue_1430_docs.jl")   # #1430 docs: allowmissing before missing in Y
+    _shard_include("test_issue_1502.jl")   # refs #1502 masked fit_gllvm(Normal()) trait-intercept route
     _shard_include("test_confint_na_y.jl")   # #1144 confint / profile_ci / bootstrap_ci refuse missing / NaN in y
     _shard_include("test_confint_sigma_phy_1178.jl")   # #1178
     _shard_include("test_confint_y_keyword_1524.jl")
