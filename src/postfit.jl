@@ -3233,21 +3233,26 @@ function _nparams(fit::GllvmCovFit)
 end
 
 """
-    getLV(fit::GllvmCovFit, Y, X; rotate=true, N=nothing) -> n×K matrix
+    getLV(fit::GllvmCovFit, Y, X; rotate=true, N=nothing, mask=nothing) -> n×K matrix
 
 Conditional latent scores for a covariate fit: the per-site offset-aware Laplace
 mode `ẑₛ` at `η = β + Xγ + Λz`.
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
 """
-function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
+function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
+    Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
     O = _build_offset(X, fit.γ)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         η0 = fit.β .+ view(O, :, s)
-        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link)
+        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
+                                    mask = msk === nothing ? nothing : view(msk, :, s))
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
@@ -3259,23 +3264,26 @@ end
 Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
 as in the three-argument [`predict(fit, Y, X)`](@ref).
 """
-function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)
     throw(ArgumentError(
         "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
 end
 
 """
-    predict(fit::GllvmCovFit, Y, X; type=:response, N=nothing) -> p×n matrix
+    predict(fit::GllvmCovFit, Y, X; type=:response, N=nothing, mask=nothing) -> p×n matrix
 
 `:link` = the linear predictor `η = β + Xγ + Λẑ`; `:response` (= `:mean`) = the
 mean `μ = linkinv(link, η)` (a probability for Binomial, a positive mean for the
 count/positive families).
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
 """
-function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
-    Z = getLV(fit, Y, X; rotate = false, N = N)
+    Z = getLV(fit, Y, X; rotate = false, N = N, mask = mask)
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
@@ -3283,11 +3291,13 @@ function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<
 end
 
 """
-    fitted(fit::GllvmCovFit, Y, X; N=nothing) -> p×n matrix of fitted means.
+    fitted(fit::GllvmCovFit, Y, X; N=nothing, mask=nothing) -> p×n matrix of fitted means.
+
+`mask` and `missing` cells of `Y` follow [`predict`](@ref).
 """
-fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-       N::Union{Nothing, AbstractMatrix} = nothing) =
-    predict(fit, Y, X; type = :response, N = N)
+fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+       N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing) =
+    predict(fit, Y, X; type = :response, N = N, mask = mask)
 
 """
     predict(fit::GllvmCovFit, X; type=:response) -> p×n matrix

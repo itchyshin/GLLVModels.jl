@@ -66,40 +66,48 @@ function _nparams(fit::RowEffectFit)
 end
 
 """
-    getLV(fit::RowEffectFit, Y; rotate=true, N=nothing) -> n×K matrix
+    getLV(fit::RowEffectFit, Y; rotate=true, N=nothing, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a row-effect fit: the per-site offset-aware
 Laplace mode `ẑₛ` (`_laplace_mode_off`) at `η = β + ρ_s + Λz`, with the row-effect
 offset `O[t,s] = ρ_s`. `Y` is the `p×n` response matrix; `rotate=true` applies the
 canonical [`rotation`](@ref).
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
 """
-function getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Real};
-               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
+function getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
+    Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
     O = _build_offset_row(fit.ρ, p)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         η0 = fit.β .+ view(O, :, s)
-        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link)
+        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
+                                    mask = msk === nothing ? nothing : view(msk, :, s))
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::RowEffectFit, Y; type=:response, N=nothing) -> p×n matrix
+    predict(fit::RowEffectFit, Y; type=:response, N=nothing, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see [`getLV`](@ref)): `type=:link`
 returns the linear predictor `η = β + ρ_s + Λ ẑ`; `type=:response` applies the
 inverse link to the (clamped) `η`.
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
 """
-function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Real};
-                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
+function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    Z = getLV(fit, Y; rotate = false, N = N)          # n×K
+    Z = getLV(fit, Y; rotate = false, N = N, mask = mask)          # n×K
     O = _build_offset_row(fit.ρ, size(Y, 1))
     η = fit.β .+ O .+ fit.Λ * Z'                       # p×n
     type === :link && return η
