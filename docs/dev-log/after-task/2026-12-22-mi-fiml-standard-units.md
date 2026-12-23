@@ -44,7 +44,7 @@ Simulation against the base. 1,400 data sets (3 to 8 traits, 30 to 300 sites, 1 
 - The 5 others have two local maxima. In 3 both codes end on the same lower one (0.0997, 0.603 and 0.216 below the higher). In 1 the base ends on the lower one and the new code on the higher (0.0573 apart). In 1 it is the reverse (0.0046 apart; `b_x` 0.7866 for the new code, 0.8083 for the base). At each of the lower points the gradient is below 1.2e-05 in standard units, the Hessian has no negative eigenvalue, and restarts gain nothing.
 - Other units, new code: 21,478 refits. All report `converged = true`, and each is within 6.95e-10 in log-likelihood of the fit of the same data in ordinary units.
 - Other units, base: 14,376 refits of 938 of the data sets. 4,174 (29 percent) converged at the best maximum. 2,136 reported `converged = true` below it, 789 of them by more than 1 log-likelihood unit. 7,560 did not converge and stopped below it, and 506 reached it without reporting convergence. 941 returned non-finite or absurd numbers, the largest reported "log-likelihood" being 1.09e289.
-- Cost in ordinary units: 123,133 objective calls against 180,320 for the base (0.683 times). Fewer calls in 1,121 of the 1,395 data sets where both are at the best maximum, more in 258, at most 2.41 times. Total time 147.9 s against 181.3 s.
+- Cost in ordinary units: 123,133 objective calls against 180,320 for the base (0.683 times). Fewer calls in 1,121 of the 1,395 data sets where both are at the best maximum, more in 258, at most 2.41 times. Time on those 1,395 data sets: 147.9 s against 181.3 s.
 
 Strong slopes, a separate run of 160 data sets with slopes 30, -100 and 1000 (15 to 6,667 residual SDs of `y` per SD of `x`), every code in all 17 sets of units.
 
@@ -58,6 +58,11 @@ Choices measured.
 
 - Scale of `y`. Dividing by the total spread of `y` gave the same fits up to slope 10, but there it needed 1.50 times the objective calls of the base on 149 data sets (up to 5.19 times), against 0.74 times (at most 1.44) for the residual spread used here. In the strong-slope run it converged at the maximum in ordinary units in 114 of the 160 data sets, against 151 for the residual spread and 147 for the base, and it reported `converged = true` below the maximum in 14, where the other two did in none.
 - `x` only, as in draft PR 1970, on 200 data sets: all 1,600 refits with changed `x` are right, but of the 1,482 with changed `y` or `Z`, 818 are not at a converged maximum. The new code has all 3,082 right. In the strong-slope run the `x`-only variant converged at the maximum in 1,421 of 2,458 refits in other units, the new code in 2,305.
+
+Changes of units that are not in the test file, run once by script on 80 of the simulated data sets with the committed code.
+
+- A change of sign of `y` (80 refits) and of every column of `Z` (61 refits) gave results equal to the last bit after mapping back. A change of sign and scale of `x` and `y` together (80 refits) agreed within 1.1e-11 in log-likelihood and 3.6e-07 in the estimates.
+- The two columns of `Z` mixed by a 2 x 2 matrix, in the 30 of these data sets that have two columns: 29 agreed within 3.2e-12 in log-likelihood. The other has two local maxima, and the fit of the mixed columns ended on the higher one, 0.0997 above the fit in ordinary units.
 
 gllvmTMB 0.9.0 (`c6a2bce`, R 4.6.1, TMB 1.9.25) on five data sets.
 
@@ -78,6 +83,6 @@ Standard errors. The base has none. With the PR 2070 follow-up in the trial tree
 
 ## Not checked
 
-The full suite, Julia 1.12, macOS, Windows, a GitHub runner and the Documenter build. JET covers two sparse kernels in this repository, not this fitter. PRs 2045 and 1867 also edit the same file: 1867 merges without conflict; 2045 conflicts in six inserted lines, which must read `Zraw` where they read `Zf`. Neither was run on top of this change.
+The full suite, Julia 1.12, macOS, Windows, a GitHub runner and the Documenter build. JET covers two sparse kernels in this repository, not this fitter. PRs 2045 and 1867 also edit the same file: 1867 merges without conflict; 2045 conflicts in six inserted lines, which must read `Zraw` where they read `Zf`. Neither was run on top of this change. The changes of sign of `y` and `Z` and the mixing of columns of `Z` have no assertion in the test file; they rest on the proof and on the one run by script above. The phase state snapshot in `AGENTS.md` was not updated.
 
 Rose verdict: PASS WITH NOTES, as a self-audit without a second reviewer. The new tests fail on the base and the planted faults are caught. Notes: one simulated data set in 1,400 ends on a lower local maximum than the base did (0.0046 lower); at slope 1000 the optimiser still stalls in some data sets, and one refit in 636 reported convergence 822 below the maximum; the full suite was not run; `g_tol` changes meaning.
