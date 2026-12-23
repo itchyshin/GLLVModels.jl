@@ -128,7 +128,9 @@ end
     end
 
     @testset "the descent never raises g and stops at a stationary point" begin
-        for trial in 1:4
+        # 40 starts: an extrapolated point that is kept without its test spoils
+        # only about one descent in twenty.
+        for trial in 1:40
             ρ = 1.5 .* randn(rng, p)
             β = [mean(y), 0.4] .+ randn(rng, 2)
             g_start = G._phy_between_obj(b, ρ, β)
