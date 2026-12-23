@@ -21,6 +21,16 @@ using GLLVModels, Test, Random, LinearAlgebra
             @test m isa String && occursin("Σ_phy", m) && occursin(word, m)
         end
     end
+    # the fitter accepts a singular Σ_phy (rank 1), so the message must not send the user back
+    # to the matrix given to the fitter
+    S1 = ones(p, p)
+    f1 = fit_gaussian_gllvm(y; K = 1, has_phy_unique = true, Σ_phy = S1)
+    @test f1.converged
+    m1 = argerr(() -> bootstrap_ci(f1; y = y, Σ_phy = S1, n_boot = 12))
+    @test m1 isa String
+    @test m1 isa String && occursin("singular or not positive definite", m1) &&
+          occursin("even if the fitter accepted it", m1) && !occursin("Pass the matrix", m1)
+
     ok = bootstrap_ci(fp; y = yp, Σ_phy = Σ, n_boot = 12, seed = 1)
     @test ok.n_used == 12 && all(isfinite, ok.lower) && all(isfinite, ok.upper)
 
