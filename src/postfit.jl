@@ -2568,7 +2568,7 @@ function predict(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; type::Symbol = 
     # clamp η before the (exp) inverse link, matching the inner mode solver
     # (_clamp_eta) and the other predict methods: an extreme conditional mode
     # must not over/underflow μ (Exponential(0) is invalid; Inf corrupts residuals).
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -2755,7 +2755,7 @@ function predict(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :re
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
-    μ = linkinv.(Ref(fit.link), _clamp_eta.(η))
+    μ = linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
     type === :response && return μ
     return [_zt_mean(fit, μ[t, s], t) for t in axes(μ, 1), s in axes(μ, 2)]
 end
@@ -4060,7 +4060,7 @@ function predict(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :res
     Z = getLV(fit, Y; rotate = false)
     η = fit.β .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -4236,7 +4236,7 @@ function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X:
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -4263,7 +4263,7 @@ function predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 function Base.show(io::IO, ::MIME"text/plain", fit::GllvmCovFit)

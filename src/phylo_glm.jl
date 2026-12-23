@@ -215,6 +215,7 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
     p, n = size(Y)
     p == phy.n_leaves || throw(ArgumentError("size(Y,1)=$p must equal phy.n_leaves=$(phy.n_leaves)"))
     Ntr = N === nothing ? ones(eltype(Y), p, n) : N
+    _refuse_identity_link("fit_phylo_glm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_phylo_glm", N = Ntr)
     nd = _spde_disp_len(family)
 
