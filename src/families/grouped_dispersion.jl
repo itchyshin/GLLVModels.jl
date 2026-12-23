@@ -2004,13 +2004,13 @@ objective; set `hessian=:fisher` to retain the expected-information approximatio
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
 converged fits, with the same seeding and selection as `n_init` in
-[`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
+[`fit_nb_gllvm`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 """
 function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs)
+    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs; reports_stall = true)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).
@@ -2020,7 +2020,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         hessian::Symbol = :observed,
         Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, stalled = Ref(false))
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gamma_gllvm_grouped")
@@ -2085,6 +2085,8 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     # A stop on "no change" is tested for a real optimum (refs #505).
     loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
+    stalled[] = !conv && !any(boundary) &&
+        _eta_cap_verdict(_fit_verdict(res)[2], link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
     return GammaGroupedFit(β̂, Λ̂, α̂g, gidx, link, loglik, conv && !any(boundary), iters, hessian,
                            boundary, _stored_offset(offset), upper)
 end

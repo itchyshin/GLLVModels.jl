@@ -135,9 +135,14 @@ Evidence on that base, Linux x86_64 (Trillium), Julia 1.13.0 and 1.10.14:
   on the branch, of 297 with a reference. All 236 healthy converged fits keep flag and
   estimates. No reduced-rank or fourth-corner fit loses the flag: #1882 cures them.
 - 1200 grouped Gamma fits on each version: 90 flags taken on 1.10.14 and 80 on 1.13.0, none
-  within 1e-3 of the best point found. 16 and 17 fits are short and keep the flag. Each of
-  them stops with a gradient of about 1e-5 or less and at least one shape above 5e7: the
-  gradient test is met on the flat side of a large shape.
+  within 1e-3 of the best point found. 16 and 18 fits are short and keep the flag. All but one
+  stop with a gradient of about 1e-5 or less and at least one shape above 5e7: the gradient
+  test is met on the flat side of a large shape. The last one (1.13.0) was examined and is
+  0.00105 short, below the threshold that its rounding error gives.
+- `n_init = 4`, 400 fits of `fit_nb_gllvm` and `fit_gamma_gllvm_grouped` on small data: the
+  start selection dropped every stalled start, and 12 fits on 1.13.0 came back 0.002 to 54
+  lower than on the base. The selection now keeps such a start (`converged = false`) unless a
+  converged one is within 1e-3; no fit is then more than 1e-6 lower than on the base.
 - Documenter build on Julia 1.10: passes, with `_fit_stationarity` on its page.
 
 ## Limits

@@ -236,7 +236,10 @@ A changed flag has indirect effects, because other functions read it:
   for the same kind of change. `sanity_multi` reports the fit as not converged, and the R
   bridge passes the flag on.
 - `fit_nb_gllvm` and `fit_gamma_gllvm_grouped` with `n_init > 1` prefer a converged start over
-  one that is not.
+  one that is not. A start that lost the flag only to this rule is an exception: its
+  log-likelihood is real, so it still ranks by log-likelihood with the converged starts, and a
+  converged start wins when it is within `eta` of it. Without the exception a converged start at
+  a lower optimum replaced it.
 - The parametric bootstrap leaves out a replicate whose refit did not converge
   (`_bootstrap_refit_ok`, and the same rule in `confint_lv_effects`). Intervals for the
   negative binomial, Student-t, grouped Gamma and zero-inflated Poisson covariate fits no

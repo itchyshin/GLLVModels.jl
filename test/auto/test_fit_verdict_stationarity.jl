@@ -464,3 +464,37 @@ end
         @test !_fvs_by_hand(nll, fit.theta_packed, fit) || fit.converged || fit.iterations >= 500
     end
 end
+
+@testset "n_init: a stalled start is not dropped for a converged one at a lower optimum" begin
+    # The selection itself, with starts written by hand: (loglik, converged, stalled).
+    function pick(starts)
+        i = Ref(0)
+        fitter(Y; K, stalled, kwargs...) = (s = starts[i[] += 1]; stalled[] = s[3]; (loglik = s[1], converged = s[2], start = i[]))
+        return GLLVModels._best_of_starts(fitter, zeros(3, 4), 1, length(starts), (;); reports_stall = true).start
+    end
+    @test pick([(-10.0, false, true), (-64.0, true, false)]) == 1        # the higher one stays
+    @test pick([(-64.0, true, false), (-10.0, false, true)]) == 2
+    @test pick([(-10.0, false, true), (-10.0005, true, false)]) == 2     # as good, and converged
+    @test pick([(-10.0005, true, false), (-10.0, false, true)]) == 1
+    @test pick([(-10.0, false, false), (-64.0, true, false)]) == 2       # not finished: as before
+    @test pick([(-10.0, false, false), (-64.0, false, true)]) == 2
+    @test pick([(-64.0, true, false), (-10.0, true, false)]) == 2
+    # Start 1 is the call without `n_init`, so more starts must not give a lower optimum. When
+    # every stalled start is dropped, the NB fits end 19 to 63 lower. The Gamma fits end 2 to 10
+    # lower, each on one Julia version only: 20418 (1.10) and 20006 (1.13) with bounds checks
+    # forced, as `Pkg.test` does; 20005 (1.10), 20053 and 20109 (1.13) without.
+    for seed in (20024, 20086, 20127)
+        rng = StableRNG(seed); p, n = 6, 22
+        eta = -0.7 .+ 0.4 .* randn(rng, p) .+ randn(rng, p, 3) * randn(rng, 3, n)
+        Y = [rand(rng, NegativeBinomial(0.7, 0.7 / (0.7 + exp(clamp(e, -12, 6))))) for e in eta]
+        @test fit_nb_gllvm(Y; K = 3, n_init = 4).loglik >= fit_nb_gllvm(Y; K = 3).loglik - _FVS_TOL
+    end
+    for seed in (20005, 20006, 20053, 20109, 20418)
+        rng = StableRNG(seed); p, n = 6, 22
+        a = 1.5 .+ 4 .* rand(rng, p)
+        eta = 0.4 .* randn(rng, p) .+ 0.7 .* randn(rng, p, 2) * randn(rng, 2, n)
+        Y = [rand(rng, Gamma(a[i], exp(eta[i, j]) / a[i])) for i in 1:p, j in 1:n]
+        @test fit_gamma_gllvm_grouped(Y; K = 2, n_init = 4).loglik >=
+              fit_gamma_gllvm_grouped(Y; K = 2).loglik - _FVS_TOL
+    end
+end
