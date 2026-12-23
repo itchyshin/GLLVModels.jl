@@ -162,7 +162,9 @@ All 16 fold scores are available and the example selects (1,1).
 A failed required fold leaves the grid undecided.
 
 For this design, `gaussian_restarts=true` tries up to three
-starts per fit with a shared optimizer budget. The training fit
+starts per fit. Each start may use up to 500 iterations, the same cap as
+an ordinary fit. R's restart keeps smaller caps of 210, 145 and 145
+iterations for its three starts. The training fit
 for each fold is chosen by its training likelihood among starts
 that pass the fit checks. Inspect the attempt records alongside
 the fold scores.
@@ -180,7 +182,8 @@ kernel_restart_cv.best === nothing ? nothing : kernel_restart_cv.best.ranks
 
 This option uses fixed positive observation SD, trait intercepts,
 one measurement per shared group and positive ranks for both kernels.
-Leave the optimizer and its iteration cap at their defaults.
+Leave the optimizer and its iteration cap at their defaults. A value of
+`iterations` other than 500 is refused with `gaussian_restarts=true`.
 
 The restart is off by default (`gaussian_restarts=false`). With the
 default, each fold gets one start. A fold that fails its checks then
@@ -203,10 +206,14 @@ different ranks on 8. (Julia 1.13.5 gave the same no-winner counts. With the
 default it chose a different rank on 2 datasets, so the two packages differed
 on 7 of the 19 instead of 8.) With the restart, R returned a winner on all 30 and
 changed its choice on 1 of the 19 datasets where its default had returned one.
-Julia's restart did worse on these data: it returned no winner on 19 of the 30,
-each time because at least one fold ended with "No eligible Gaussian kernel fit
-after three starts". The two packages chose the same ranks on 10 of the 11
-datasets where both restarts returned a winner. Read these counts as one
+Julia's restart returned a winner on 29 of the 30, on both Julia versions. The
+one without a winner is dataset 14: at ranks (2,2) all three attempts in one
+fold stopped at the 500-iteration cap. The two packages chose the same ranks on
+26 of the 29 datasets where both restarts returned a winner. An earlier version
+of the Julia restart gave its three attempts only 210, 145 and 145 iterations,
+the caps R's restart still uses. It
+returned no winner on 19 of the 30 because at least one fold ended with "No
+eligible Gaussian kernel fit after three starts". Read these counts as one
 simulation design, not as a rate for your data.
 
 The quoted Julia formula uses the same named kernels as the R formula.

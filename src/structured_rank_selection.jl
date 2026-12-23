@@ -463,8 +463,11 @@ bounded restart policy for two positive-rank fixed kernel sources with
 trait-specific variances, trait intercepts, one column per shared group
 and fixed observation SD. Each source may have positive candidates or a
 fixed positive rank. Use the default optimizer and iteration cap.
-The result includes `restart_attempts` with fold labels, optimizer
-budgets and fit diagnostics.
+Each of the up to three attempts gets the full cap of 500 iterations, the
+same as an ordinary fit, so the three together may use up to 1500. A
+different `iterations` value is refused, because the three attempts have no
+shared total to split. The result includes `restart_attempts` with fold
+labels, optimizer budgets and fit diagnostics.
 
 For masked `:blocked_cv` with two named kernels sharing repeated site groups,
 `count_restarts=true` tries training-only starts at rank (1, 1) for NB1 and
@@ -1375,7 +1378,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     function fit_candidate(data, candidate, design, method=optimizer; fold=nothing)
         if gaussian_restarts
             return _rank_gaussian_restart_fit!(restart_attempts, data, nothing, candidate;
-                                               coefficient_names, sigma_eps_fixed, g_tol, fold)
+                                               coefficient_names, sigma_eps_fixed, g_tol, fold, iterations)
         end
         if lognormal && sigma_eps_fixed === nothing
             aliased = findfirst(source -> _source_aliases_shared_residual(source, p), candidate)
@@ -1567,7 +1570,7 @@ function _select_masked_gaussian_cv(Y, mask, sources, ranks, folds, site_groups,
     function fit_candidate(data, cells, candidate, X, method; fold=nothing)
         if gaussian_restarts
             return _rank_gaussian_restart_fit!(restart_attempts, data, cells, candidate;
-                                               coefficient_names, sigma_eps_fixed, g_tol, fold)
+                                               coefficient_names, sigma_eps_fixed, g_tol, fold, iterations)
         end
         return _fit_masked_gaussian_rank(data, cells, candidate;
             X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer=method,
