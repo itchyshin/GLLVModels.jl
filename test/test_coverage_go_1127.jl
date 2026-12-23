@@ -43,10 +43,10 @@ end
 @testset "link_residual scalar contracts (#coverage-go)" begin
     @test GLLVModels.link_residual(GLLVModels.Binomial(), GLLVModels.CLogLogLink(),
                                    0.5, nothing) ≈ π^2 / 6
-    @test GLLVModels.link_residual(GLLVModels.Poisson(), GLLVModels.LogLink(),
-                                   0.0, nothing) == 0.0
-    @test GLLVModels.link_residual(GLLVModels.Poisson(), GLLVModels.LogLink(),
-                                   -1.0, nothing) == 0.0
+    @test isnan(GLLVModels.link_residual(GLLVModels.Poisson(), GLLVModels.LogLink(),
+                                         0.0, nothing))
+    @test isnan(GLLVModels.link_residual(GLLVModels.Poisson(), GLLVModels.LogLink(),
+                                         -1.0, nothing))
     @test_throws ArgumentError GLLVModels.link_residual(
         GLLVModels.Binomial(), GLLVModels.IdentityLink(), 0.5, nothing)
 end

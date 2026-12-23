@@ -15,11 +15,13 @@ using GLLVModels, Test, Random
     r = tmbprofile_wrapper(fi, "sigma_eps"; y = y)
     @test r.method === :profile
     @test length(r.theta) >= 3
-    @test minimum(r.theta) < r.estimate < maximum(r.theta)
+    # `estimate` is on the SD scale and `theta` on the working (log SD) scale
+    θ̂ = log(r.estimate)
+    @test minimum(r.theta) < θ̂ < maximum(r.theta)
     @test issorted(r.theta)
     @test all(isfinite, r.nll)
     # the curve has its minimum at the estimate and rises on both sides
-    i0 = findfirst(==(r.estimate), r.theta)
+    i0 = findfirst(x -> isapprox(x, θ̂; atol = 1e-12), r.theta)
     @test i0 !== nothing
     @test r.nll[i0] ≈ -fi.logLik
     @test r.nll[1] > r.nll[i0] && r.nll[end] > r.nll[i0]
