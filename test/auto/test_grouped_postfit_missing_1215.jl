@@ -75,6 +75,58 @@ using Test, GLLVModels, Random
         end
     end
 
+    # residuals of the Beta, Gamma and NB1 grouped fits, predict of the Beta and Gamma
+    # grouped-cov fits, and the Tweedie grouped fit reached the tree after the block above
+    # was written; a `Y` with `missing` was a MethodError there.
+    Ytw = [rand(rng) < 0.2 ? 0.0 : Ypos[t, s] for t in 1:p, s in 1:n]
+    withmiss(Y) = (Z = Matrix{Union{Missing, eltype(Y)}}(Y); Z[miss] .= missing; Z)
+
+    @testset "$name residuals" for (name, Yc, ph, fitter) in [
+            ("NB1", Ycount, 0, fit_nb1_gllvm_grouped),
+            ("Gamma", Ypos, 1.0, fit_gamma_gllvm_grouped),
+            ("Beta", Ybeta, 0.5, fit_beta_gllvm_grouped),
+            ("Tweedie", Ytw, 1.0, fit_tweedie_gllvm_grouped)]
+        Ym = withmiss(Yc)
+        Yf = ifelse.(miss, eltype(Yc)(ph), Yc)
+        f = fitter(Ym; K = K, group = g)
+        @test getLV(f, Ym) == getLV(f, Yf; mask = M)
+        @test predict(f, Ym) == predict(f, Yf; mask = M)
+        for type in (:dunnsmyth, :pearson)
+            seeded() = name in ("NB1", "Tweedie") ? (; rng = MersenneTwister(7)) : (;)
+            R = residuals(f, Ym; type = type, seeded()...)
+            @test isnan.(R) == miss
+            @test isequal(R, residuals(f, Yf; type = type, mask = M, seeded()...))
+        end
+    end
+
+    @testset "$name grouped-cov predict" for (name, Yc, ph, fitter) in [
+            ("Gamma", Ypos, 1.0, fit_gamma_gllvm_grouped_cov),
+            ("Beta", Ybeta, 0.5, fit_beta_gllvm_grouped_cov)]
+        Ym = withmiss(Yc)
+        Yf = ifelse.(miss, eltype(Yc)(ph), Yc)
+        f = fitter(Ym; X = X, K = K, group = g)
+        @test predict(f, Ym, X) == predict(f, Yf, X; mask = M)
+        @test fitted(f, Ym, X) == fitted(f, Yf, X; mask = M)
+    end
+
+    @testset "counts stored as whole floats" begin
+        Ym = withmiss(Float64.(Ycount))
+        Yi = withmiss(Ycount)
+        Yfrac = copy(Ym); Yfrac[1, 1] = 2.5
+        for (fitter, fitter_cov) in [(fit_nb_gllvm_grouped, fit_nb_gllvm_grouped_cov),
+                                     (fit_nb1_gllvm_grouped, fit_nb1_gllvm_grouped_cov)]
+            f = fitter(Ym; K = K, group = g)
+            @test getLV(f, Ym) == getLV(f, Yi)
+            @test predict(f, Ym) == predict(f, Yi)
+            @test isequal(residuals(f, Ym; rng = MersenneTwister(7)),
+                          residuals(f, Yi; rng = MersenneTwister(7)))
+            @test getLV(f, Float64.(Ycount)) == getLV(f, Ycount)
+            @test_throws ArgumentError getLV(f, Yfrac)
+            fc = fitter_cov(Ym; X = X, K = K, group = g)
+            @test getLV(fc, Ym, X) == getLV(fc, Yi, X)
+        end
+    end
+
     @testset "complete Y, no mask: unchanged" begin
         f = fit_nb_gllvm_grouped(Ycount; K = K, group = g)
         @test getLV(f, Ycount) == getLV(f, Ycount; mask = trues(p, n))

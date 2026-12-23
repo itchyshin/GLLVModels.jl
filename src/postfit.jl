@@ -4140,12 +4140,16 @@ end
 Conditional residuals for a grouped-dispersion Tweedie fit. Species `t` uses dispersion
 `φ[group[t]]` at the shared `power`. The `:dunnsmyth` and `:pearson` definitions match
 [`residuals(::TweedieFit, Y)`](@ref); cells with `mask[t, s] == false` are `NaN`.
+
+`Y` may hold `missing`, as given to the fitter: those cells are unobserved, so the
+residual there is `NaN` (as R returns `NA`).
 """
-function residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+function residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                    type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
                    mask = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    Y, mask = _postfit_observed(Y, mask, 1e-6)
     p, n = size(Y)
     pw = fit.power
     φvec = _tweedie_grouped_phivec(fit, p)

@@ -24,11 +24,15 @@ end
 
 In-sample fitted values at the Laplace mode with covariate offset: `type=:link` returns
 `η = β + Xγ + Λẑ`; `type=:response` (= `:mean`) the mean `μ = linkinv(link, η)`.
+
+`Y` may hold `missing`, as given to the fitter; the mask is derived from it (combined with
+an explicit `mask`), as in [`getLV`](@ref).
 """
-function predict(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function predict(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                  X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, mask = nothing)
     _grouped_cov_check_predict_type(type)
+    Y, mask = _postfit_observed(Y, mask, 0.5)
     Z = getLV(fit, Y, X; rotate = false, mask = mask)
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
@@ -36,7 +40,7 @@ function predict(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real},
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
 end
 
-fitted(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
+fitted(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
        mask = nothing) = predict(fit, Y, X; type = :response, mask = mask)
 
 # ---------------------------------------------------------------------------
@@ -48,11 +52,15 @@ fitted(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Rea
 
 In-sample fitted values at the Laplace mode with covariate offset: `type=:link` returns
 `η = β + Xγ + Λẑ`; `type=:response` (= `:mean`) the mean `μ = linkinv(link, η)`.
+
+`Y` may hold `missing`, as given to the fitter; the mask is derived from it (combined with
+an explicit `mask`), as in [`getLV`](@ref).
 """
-function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                  X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, mask = nothing)
     _grouped_cov_check_predict_type(type)
+    Y, mask = _postfit_observed(Y, mask, 1.0)
     Z = getLV(fit, Y, X; rotate = false, mask = mask)
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
@@ -60,7 +68,7 @@ function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
 end
 
-fitted(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
+fitted(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
        mask = nothing) = predict(fit, Y, X; type = :response, mask = mask)
 
 # ---------------------------------------------------------------------------

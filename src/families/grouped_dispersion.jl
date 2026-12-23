@@ -317,6 +317,18 @@ function _postfit_observed(Y::AbstractMatrix, mask, placeholder)
     return _sanitize_unobserved(Y, msk, placeholder), msk
 end
 
+# The count fitters also take whole numbers stored as floats (`Integer.(Y)` once the
+# unobserved cells are replaced). Post-fit calls read `Y` the same way. An integer `Y`
+# is untouched.
+function _postfit_counts(Y::AbstractMatrix, mask, caller::AbstractString)
+    Y, mask = _postfit_observed(Y, mask, 0)
+    eltype(Y) <: Integer && return Y, mask
+    Yobs = _sanitize_unobserved(Y, mask, 0)
+    all(isinteger, Yobs) ||
+        throw(ArgumentError("$caller: the counts in `Y` must be whole numbers"))
+    return Integer.(Yobs), mask
+end
+
 function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
         link::Link, fams::AbstractVector; N = nothing, rotate::Bool = true,
         mask = nothing, offset = nothing)
@@ -642,10 +654,10 @@ the offset variable.
 `Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
 with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Union{Missing, Integer}};
+function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    Y, mask = _postfit_observed(Y, mask, 0)
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
@@ -899,10 +911,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion
 `Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
 with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Integer}},
+function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    Y, mask = _postfit_observed(Y, mask, 0)
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     p = size(Y, 1)
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
@@ -2189,7 +2201,7 @@ end
 Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
 as in the three-argument `predict(fit, Y, X)`.
 """
-function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)
     throw(ArgumentError(
         "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
 end
@@ -2563,10 +2575,10 @@ the offset variable.
 `Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
 with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Union{Missing, Integer}};
+function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    Y, mask = _postfit_observed(Y, mask, 0)
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
@@ -2758,10 +2770,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
 `Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
 with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Integer}},
+function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    Y, mask = _postfit_observed(Y, mask, 0)
+    Y, mask = _postfit_counts(Y, mask, "getLV")
     p = size(Y, 1)
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
@@ -3140,9 +3152,13 @@ per-trait dispersion `φ[group[t]]` and shared `power` in the same Laplace mode
 equations as the grouped likelihood. On a fit made with an `offset` the modes include it:
 the stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
 `offset` you pass; new units from an offset fit without an `offset` are refused.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _postfit_observed(Y, mask, 1e-6)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
