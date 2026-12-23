@@ -206,6 +206,8 @@ In-sample fitted values at the quadratic conditional mode `ẑ` (see [`getLV`](@
 `type=:link` returns the linear predictor `η = β + Λ ẑ + D ẑ²`; `type=:response`
 applies the inverse link to the (clamped) `η`. `N` is as in [`getLV`](@ref): it
 defaults to the trial counts stored in the fit.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix} = nothing)
