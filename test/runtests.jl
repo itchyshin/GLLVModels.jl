@@ -661,6 +661,7 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_sigma_phy_identity.jl")
     _shard_include("test_profile_rootfind.jl")
     _shard_include("test_confint_bootstrap.jl")
+    _shard_include("test_bootstrap_derived_beta_fixed_f803.jl")
     _shard_include("test_confint_derived.jl")
     _shard_include("test_profile_ci_derived_search_args_f803.jl")
     _shard_include("test_profile_better_optimum.jl")
