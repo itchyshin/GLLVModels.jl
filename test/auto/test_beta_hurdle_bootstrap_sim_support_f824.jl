@@ -6,6 +6,18 @@
 # method = :bootstrap)` then used only the replicates that happened to contain no such draw.
 # A draw that rounds to exactly 0.0 would be read as an absence. The simulator now keeps the
 # positive part inside the open interval, as the ordered-beta simulator already does.
+#
+# Example. On these data `confint(fit, Y; method = :bootstrap, n_boot = 40, seed = 1)` kept 18
+# of 40 replicates before the change and keeps 40 of 40 now:
+#   r = MersenneTwister(1); Λ = [0.5, -0.4, 0.3, 0.4]; z = randn(r, 150); βc = [1.0, 1.5, 0.5, 2.0]
+#   Y = zeros(4, 150)
+#   for t in 1:4, s in 1:150
+#       if rand(r) < 0.8
+#           μ = 1 / (1 + exp(-(βc[t] + Λ[t] * z[s])))
+#           Y[t, s] = clamp(rand(r, Beta(μ * 0.4, (1 - μ) * 0.4)), 0.001, 0.999)
+#       end
+#   end
+#   fit = fit_beta_hurdle_gllvm(Y; K = 1)
 using Test, GLLVModels, Random, Statistics
 
 @testset "Beta-hurdle bootstrap simulator stays inside the fitter's support (f8-24)" begin
