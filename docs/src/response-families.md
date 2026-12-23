@@ -615,7 +615,7 @@ One shared site factor is a separate **EXPERIMENTAL** fitter,
 [`fit_multinomial_gllvm_latent`](@ref). It is not selected by
 `family = Multinomial()` and it does not accept covariates. Pass integer
 category codes and a `site` id; observations that share a site share one
-`u ~ N(0, 1)`. Free parameters are the `K−1` intercepts and `K−1` contrast
+`u ~ N(0, 1)`. At least one site needs two or more observations. Free parameters are the `K−1` intercepts and `K−1` contrast
 loadings (`η₁ ≡ 0`, `η_k = β_k + λ_k u`). The marginal is one-dimensional
 Laplace. That route is the twin formula
 `latent(0 + trait | unit, d = 1, unique = FALSE)` with `family = multinomial()`.

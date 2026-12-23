@@ -75,6 +75,50 @@ end
         @test occursin("fixed-effects softmax only", e.msg)
     end
 
+    @testset "one observation per site is refused" begin
+        y = repeat([1, 2, 3], 10)
+        e = try
+            fit_multinomial_gllvm_latent(y; site = 1:30)
+            nothing
+        catch err
+            err isa InterruptException && rethrow()
+            err
+        end
+        @test e isa ArgumentError
+        @test occursin("every site has one observation", e.msg)
+        # A few single-observation sites among larger ones are fine.
+        @test isfinite(fit_multinomial_gllvm_latent(y; site = [1:15; 1:13; 16; 17]).loglik)
+    end
+
+    @testset "large loadings: the site value is taken at the mode" begin
+        # Laplace value at the mode found by bisection. The log-posterior slope is
+        # strictly decreasing in u, so bisection cannot miss the mode.
+        function by_bisection(counts, β, λ)
+            l = [0.0; λ]
+            η(u) = [0.0; β .+ λ .* u]
+            p(u) = (v = exp.(η(u) .- maximum(η(u))); v ./ sum(v))
+            slope(u) = -u + sum(counts .* l) - sum(counts) * sum(p(u) .* l)
+            lo, hi = -60.0, 60.0
+            for _ in 1:200
+                mid = (lo + hi) / 2
+                slope(mid) > 0 ? (lo = mid) : (hi = mid)
+            end
+            u = (lo + hi) / 2
+            q = p(u)
+            curv = 1 + sum(counts) * (sum(q .* l .^ 2) - sum(q .* l)^2)
+            return sum(counts .* log.(q)) - u^2 / 2 - log(curv) / 2
+        end
+        # A full Newton step from u = 0 overshoots at each of these sites.
+        for (β, λ, counts) in (([2.0, -2.0], [4.0, 3.0], [15, 0, 15]),
+                               ([-3.0, -3.0], [4.0, -3.0], [10, 10, 0]),
+                               ([-4.0, -1.0], [5.0, -2.0], [2, 26, 2]))
+            y = reduce(vcat, fill(k, counts[k]) for k in 1:3)
+            ll = multinomial_latent_marginal_loglik(y, ones(Int, length(y)), β, λ;
+                                                    n_categories = 3)
+            @test ll ≈ by_bisection(counts, β, λ) atol = 1e-8
+        end
+    end
+
     @testset "R Laplace fixture (seed 1206)" begin
         est = _fam_cat_estimates(joinpath(_FAM_CAT_DIR, "estimates.csv"))
         site, y = _fam_cat_data(joinpath(_FAM_CAT_DIR, "data.csv"))

@@ -62,7 +62,7 @@ end
 
 # Joint Laplace marginal for one site. Observations in `idxs` share one
 # u ~ N(0, 1). g(u) = Σ log softmax(y | β + λ u) − ½u² is strictly concave
-# (g'' ≤ −1), so a fixed Newton count reaches the unique mode. The reported
+# (g'' ≤ −1), so Newton with step halving reaches the unique mode. The reported
 # value is g(û) − ½log(−g''(û)), the same 1-D Laplace TMB uses (the Gaussian
 # (2π)^{-1/2} and the √(2π) from the integral cancel).
 function _mn_latent_group_loglik(y::AbstractVector{Int}, idxs, β::AbstractVector,
@@ -101,9 +101,16 @@ function _mn_latent_group_loglik(y::AbstractVector{Int}, idxs, β::AbstractVecto
         end
         return ll, gp, curv
     end
-    for _ in 1:16
-        _, gp, curv = eval_at(u)
-        u = u - gp / (-curv)
+    # Newton with step halving: the full step can overshoot when loadings are large.
+    for _ in 1:100
+        ll0, gp, curv = eval_at(u)
+        step = gp / curv
+        for _ in 1:40
+            first(eval_at(u + step)) >= ll0 - 1e-10 && break
+            step /= 2
+        end
+        u += step
+        abs(step) < 1e-10 && break
     end
     ll, _, curv = eval_at(u)
     return ll - T(0.5) * log(curv)
@@ -154,6 +161,8 @@ family id 16) with one latent factor, Laplace marginal.
 
 `y` holds integer category codes in `{1, …, K}`, `K ≥ 3`. `site` is an integer
 id per observation: observations that share a site share one `u ~ N(0, 1)`.
+At least one site must have two or more observations; otherwise the loadings
+cannot be estimated and the call throws an `ArgumentError`.
 That is the twin formula
 
 ```
@@ -198,6 +207,9 @@ function fit_multinomial_gllvm_latent(y::AbstractVector; site::AbstractVector,
             "fit_multinomial_gllvm_latent: non-baseline category $k is unobserved"))
     end
     groups = _mn_latent_groups(site, length(yi))
+    any(g -> length(g) > 1, groups) || throw(ArgumentError(
+        "fit_multinomial_gllvm_latent: every site has one observation, so the loadings " *
+        "cannot be estimated; at least some sites need two or more"))
     β0 = _multinomial_β_init(yi, ncat)
     λ0 = fill(0.25, nfree)
     θ0 = vcat(β0, λ0)
