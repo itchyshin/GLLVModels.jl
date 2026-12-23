@@ -258,8 +258,10 @@ end
 # `_ordinal_laplace_mode_pertrait` (#574): the undamped loop overshot at moderate
 # loadings, oscillated to `maxiter` and returned a point that is not a mode (7 of 400
 # random logit sites at loading scale 3, |∂q/∂z| up to 15.6), which the marginal then
-# used as the Laplace centre. A full step that already improves is taken unchanged, so
-# sites the old loop solved are bit-identical. If no halved step improves, the last
+# used as the Laplace centre. A full step that already improves is taken unchanged. Sites
+# the old loop solved give the same z up to about 6e-7 with the logit link and 8e-6 with
+# the probit link (most are identical): a last tiny step can be refused when its gain is
+# below the rounding error of the log-posterior. If no halved step improves, the last
 # accepted z is kept.
 function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::AbstractVector,
         link::Link = LogitLink(); mask = nothing, offset = nothing,
