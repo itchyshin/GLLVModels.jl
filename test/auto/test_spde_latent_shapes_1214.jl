@@ -3,8 +3,9 @@
 # against Y, so on main:
 #   * a p × 1 trial-count matrix was read past its end (garbage trials without bounds
 #     checks, a raw BoundsError with them);
-#   * a length-1 β, or a one-row projector A, broadcast to a different model and returned a
-#     finite log-likelihood (or a DomainError from the family) with no shape error;
+#   * a length-1 β broadcast to a different model and returned a finite log-likelihood with
+#     no error;
+#   * a one-row projector A stopped with an error that did not name the shape;
 #   * fit_spde_latent_gllvm(N = scalar / vector / p × 1) stopped with a raw BoundsError.
 # Each is now a DimensionMismatch (ArgumentError for an N that is not a matrix) naming the
 # argument. Correct shapes give the same value as before.
@@ -42,7 +43,7 @@ using GLLVModels, Test, Random, Distributions, SparseArrays, LinearAlgebra
         @test_throws DimensionMismatch ll(β = vcat(β, 0.0))
         @test_throws DimensionMismatch ll(Λ = ones(1, 1))
         @test_throws DimensionMismatch ll(Λ = ones(p + 1, 1))
-        # one-row projector broadcast one site score to every site on main.
+        # one-row projector: an unclear error on main.
         @test_throws DimensionMismatch ll(A = A[1:1, :])
         @test_throws DimensionMismatch ll(A = A[1:(M - 1), :])
         @test_throws DimensionMismatch ll(Q = Q[1:(Nn - 1), 1:(Nn - 1)])

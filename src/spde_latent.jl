@@ -79,9 +79,10 @@ function _spde_latent_hessian(Q::AbstractMatrix, A::AbstractMatrix,
 end
 
 # The joint-Laplace kernel reads `Ntr[t, s]` under `@inbounds` and broadcasts `β`, `Λ` and
-# the Fisher weights against `Y`, so a wrong shape was either read past the end of the array
-# (a `p × 1` trial-count matrix) or silently broadcast to a different model (a length-1 `β`,
-# a one-row projector). Refuse every shape that is not the one the model defines.
+# the Fisher weights against `Y`, so a wrong shape was read past the end of the array (a `p × 1`
+# trial-count matrix), silently broadcast to a different model (a length-1 `β`), or stopped
+# with an unclear error (a one-row projector). Refuse every shape that is not the one the
+# model defines.
 function _spde_latent_check_shapes(caller::AbstractString, Y::AbstractMatrix,
         Ntr::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
         A::AbstractMatrix, Q::AbstractMatrix)
