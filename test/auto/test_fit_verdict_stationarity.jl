@@ -1,5 +1,5 @@
 using GLLVModels, Test, LinearAlgebra, Random
-using Distributions: Poisson, TDist
+using Distributions: Gamma, NegativeBinomial, Poisson, TDist
 import Optim
 
 # refs #505. One shared rule for `converged`; the maths is in
@@ -8,8 +8,9 @@ import Optim
 # `Optim.converged` is also true when a line search could not move, and `_fit_verdict(res)`
 # passes that on. `_fit_verdict(res, objective)` asks one more question at such a stop: can
 # the objective still be lowered near the stopping point by more than
-# `max(eta, kappa * rounding error)`? The answer does not depend on the units of the
-# parameters or of the data, which a gradient bound does.
+# `max(eta, min(kappa * rounding error, 1e-2))`? The decrease that is there does not depend
+# on the units of the parameters or of the data, which a gradient does. Finding it can: the
+# probes start from a step in the units of the parameter.
 #
 # The unit cases have a known optimum, so the truth never comes from the code under test,
 # and they draw no random numbers. The fitter cases at the end are relations over several
@@ -104,6 +105,84 @@ end
     @test !GLLVModels._fit_stationarity(x -> NaN, [0.0, 0.0]).stationary
 end
 
+@testset "stationarity: a failure region or a jump right at the stopping point" begin
+    # The search stopped with one coordinate off its optimum by one standard error (0.5
+    # below is there) and with something next to it that a line search runs into. Going the
+    # other way is free, so the stop is not an optimum, however close the obstacle is.
+    # At the optimum the same obstacle must not cost the flag.
+    for at in (2.0, 20.0), off in (1.0, 0.0)
+        m = [at - off, -2.0, 0.5]
+        x = [at, -2.0, 0.5]
+        bowl(z) = 10.0 + 0.5 * sum(abs2, z .- m)
+        for gap in (1e-9, 1e-10, 0.0)                       # a failure region
+            wall(z) = z[1] > at + gap ? 1e12 : bowl(z)
+            st = GLLVModels._fit_stationarity(wall, x)
+            @test st.stationary == (off == 0)
+            @test wall(st.x_better) == bowl(x) - st.decrease
+        end
+        for jump in (1e-3, 0.1, 22.0)                       # a jump
+            step(z) = bowl(z) + (z[1] > at ? jump : 0.0)
+            st = GLLVModels._fit_stationarity(step, x)
+            @test st.stationary == (off == 0)
+            @test st.threshold <= GLLVModels._STATIONARITY_MAX_FLOOR
+        end
+    end
+    # The same with twelve parameters, where the joint steps are of no help.
+    A = [10.0^(k / 2) for k in 0:11]
+    m = [isodd(k) ? 0.5 : -1.5 for k in 1:12]
+    x = copy(m); x[4] += 1 / sqrt(A[4])
+    many(z) = z[4] > x[4] ? 1e12 : 1000.0 + 0.5 * sum(A .* (z .- m) .^ 2)
+    @test !GLLVModels._fit_stationarity(many, x).stationary
+end
+
+@testset "stationarity: a rough objective, and a value that is seen once" begin
+    # Jumps everywhere, as an inner solve with a loose tolerance leaves them: an optimum
+    # keeps its flag.
+    opt = [1.0, -2.0, 0.5]
+    for size in (1e-6, 1e-3)
+        rough(z) = _fvs_plain(z) + size * (sin(1e12 * z[1] + 3e12 * z[2]) + 1) / 2
+        @test GLLVModels._fit_stationarity(rough, opt).stationary
+    end
+    # An optimum whose own value came out too high, so that every other point looks better.
+    # The threshold is `kappa` times this roughness, up to its cap.
+    for (size, threshold) in ((5e-5, 5e-3), (2e-3, GLLVModels._STATIONARITY_MAX_FLOOR))
+        spike(z) = _fvs_plain(z) + (z == opt ? size : 0.0)
+        st = GLLVModels._fit_stationarity(spike, opt)
+        @test st.stationary
+        @test st.threshold ≈ threshold rtol = 1e-6
+    end
+    # One value that is lower by chance and does not come back is not a better point.
+    calls = Ref(0)
+    once(z) = (calls[] += 1; calls[] == 9 ? 5.0 : _fvs_plain(z))
+    st = GLLVModels._fit_stationarity(once, opt)
+    @test calls[] > 9
+    @test st.stationary && st.decrease == 0
+end
+
+@testset "stationarity: covariates in awkward units" begin
+    # Least squares by hand: `p` intercepts and one slope. The slope is still at 0 and the
+    # intercepts fit the mean, as when a search stalls early.
+    n = 100.0
+    # A covariate divided by 1e6: the slope has to move by 5e5.
+    small(z) = 300.0 + 0.5 * n * (z[1] - 1)^2 + 0.5 * n * (z[2] * 1e-6 - 0.5)^2
+    @test !GLLVModels._fit_stationarity(small, [1.0, 0.0]).stationary
+    @test GLLVModels._fit_stationarity(small, [1.0, 5e5]).stationary
+    # A covariate that is not centred: calendar years, mean 2010 and SD 6. The slope pulls
+    # every intercept along, and no step along one axis shows more than 1e-4 of the decrease.
+    for p in (1, 6, 30)
+        a = [0.3 * sin(j) for j in 1:p]
+        b = 0.05
+        year(z) = 200.0 + 0.5 * n * sum((z[j] - a[j] + 2010 * (z[p + 1] - b))^2 for j in 1:p) +
+                  0.5 * n * p * 36 * (z[p + 1] - b)^2
+        x = vcat(a .+ 2010 * b, 0.0)
+        st = GLLVModels._fit_stationarity(year, x)
+        @test year(x) - 200 > 4                                 # that much is there
+        @test !st.stationary
+        @test year(st.x_better) < year(x) - st.threshold
+        @test GLLVModels._fit_stationarity(year, vcat(a, b)).stationary
+    end
+end
+
 @testset "stationarity: small jumps in the objective do not fail a fit" begin
     # A jump of 1e-6 every 1e-7 along one coordinate, as an inner iteration that stops
     # after a different number of steps would give. This is the case where a gradient rule
@@ -194,8 +273,8 @@ end
     # Rescaling the response of a location-scale family does not change the model: in units
     # of 1e-4 the maximised log-likelihood moves by exactly n p log(1e-4). A fit in those
     # units that reports converged must therefore have reached the log-likelihood of the
-    # fit in natural units. Both are at most `eta` below the same optimum, so they differ
-    # by at most `eta`.
+    # fit in natural units. When the rule misses nothing, both are at most `eta` below the
+    # same optimum, so they differ by at most `eta`.
     for seed in 1:6
         rng = Xoshiro(seed); p, n = 6, 24
         eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) * randn(rng, n)'
@@ -227,5 +306,122 @@ end
         scaled = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = 1e4 .* x, TR = tr, K = 1)
         @test !(natural.converged && scaled.converged) ||
               abs(scaled.loglik - natural.loglik) <= _FVS_TOL
+    end
+end
+
+# A covariate that enters as a site-by-slope term, for the fitters that take `X` as p x n x 1.
+_fvs_X(x, p) = repeat(reshape(x, 1, :, 1), p, 1, 1)
+# No fit is better than the maximum. So of two fits of one model, in two codings of the
+# covariate, the lower one must not report converged.
+_fvs_bound(fit, other) = !fit.converged || fit.loglik >= other.loglik - _FVS_TOL
+
+@testset "fit_rrr_gllvm, fit_fourthcorner_gllvm: calendar years as the covariate" begin
+    # 2010 + 6x instead of x: the intercepts take up the shift. Both searches stop 2 to
+    # 4000 below the optimum with the covariate in years. The slope and the intercepts are
+    # then almost collinear, which hides the shortfall from a probe along one coordinate.
+    for seed in 1:8
+        rng = Xoshiro(seed); p, n = 6, 50
+        x = randn(rng, n); year = reshape(2010 .+ 6 .* x, :, 1)
+        mu = exp.((0.8 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) .* x')
+        for (family, Y) in ((Poisson(), [rand(rng, Poisson(m)) for m in mu]),
+                            (NegativeBinomial(), [rand(rng, NegativeBinomial(2.0, 2 / (2 + m))) for m in mu]))
+            standard = fit_rrr_gllvm(Y; family = family, X = reshape(x, :, 1), K = 1)
+            @test _fvs_bound(fit_rrr_gllvm(Y; family = family, X = year, K = 1), standard)
+        end
+    end
+    for seed in 1:3
+        rng = Xoshiro(seed); p, n = 6, 50
+        x = randn(rng, n); year = reshape(2010 .+ 6 .* x, :, 1); tr = randn(rng, p)
+        eta = (0.8 .+ 0.4 .* randn(rng, p)) .+ 0.4 .* tr .* x' .+ (0.6 .* randn(rng, p)) .* randn(rng, n)'
+        Y = [rand(rng, Poisson(exp(e))) for e in eta]
+        fit(X) = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = X, TR = reshape(tr, :, 1), K = 1)
+        @test _fvs_bound(fit(year), fit(reshape(x, :, 1)))
+    end
+end
+
+@testset "grouped Gamma, ZIP and NB with a covariate in other units" begin
+    # The covariate times 1e5: the slope divides by 1e5. All three searches stop early.
+    for seed in 1:2
+        rng = Xoshiro(seed); p, n = 6, 40
+        x = randn(rng, n); z = randn(rng, n); lam = 0.6 .* randn(rng, p); b = 0.4 .* randn(rng, p)
+        eta = b .+ 0.4 .* x' .+ lam .* z'
+        a = 1.5 .+ 3 .* rand(rng, p)
+        Y = [rand(rng, Gamma(a[j], exp(eta[j, i] + 0.4) / a[j])) for j in 1:p, i in 1:n]
+        gamma(x) = fit_gamma_gllvm_grouped_cov(Y; X = _fvs_X(x, p), K = 1)
+        @test _fvs_bound(gamma(1e5 .* x), gamma(x))
+        C = [rand(rng) < 1 / (1 + exp(1.2 - 0.5 * x[i])) ? 0 : rand(rng, Poisson(exp(eta[j, i] + 1))) for j in 1:p, i in 1:n]
+        zip(x) = fit_zip_gllvm_cov(C; X = _fvs_X(x, p), K = 1)
+        @test _fvs_bound(zip(1e5 .* x), zip(x))
+        B = [(m = exp(b[j] + 0.8 + lam[j] * (0.6 * x[i] + z[i])); rand(rng, NegativeBinomial(2.0, 2 / (2 + m)))) for j in 1:p, i in 1:n]
+        nb(x) = fit_nb_gllvm(B; K = 1, X_lv = reshape(x, :, 1))
+        @test _fvs_bound(nb(1e5 .* x), nb(x))
+    end
+end
+
+# For the other fitters the rule is asked directly. The objective is written out here from
+# the package's marginal log-likelihood, at the estimates that the fitter returned.
+function _fvs_by_hand(nll, theta, fit)
+    @test nll(theta) ≈ -fit.loglik rtol = 1e-9            # it is the fitter's objective
+    return GLLVModels._fit_stationarity(nll, theta).stationary
+end
+const _FVS_INNER = (maxiter = 100, tol = 1e-9)            # the fitters' inner iterations
+
+@testset "quadratic, grouped Gamma, NB and the Student-t retry: the rule asked by hand" begin
+    unpack(v, p, K) = GLLVModels.unpack_lambda(v, p, K)
+    pack(L) = GLLVModels.pack_lambda(L)
+    # On Julia 1.13.1 each of these four groups has a fit that stops short on "no change".
+    for seed in 1:2
+        rng = Xoshiro(seed); p, n, K, r = 6, 40, 2, 11
+        Z = randn(rng, K, n); opt = 1.2 .* randn(rng, p, K); tol = 0.7 .+ 0.6 .* rand(rng, p, K)
+        top = 1.2 .+ 0.5 .* randn(rng, p)
+        Y = [rand(rng, Poisson(exp(top[j] - sum(((Z[k, i] - opt[j, k]) / tol[j, k])^2 / 2 for k in 1:K))))
+             for j in 1:p, i in 1:n]
+        fit = fit_quadratic_gllvm(Y; family = Poisson(), K = K)
+        nll(t) = -GLLVModels.quadratic_marginal_loglik_laplace(Poisson(), Y, ones(Int, p, n),
+            unpack(t[(p + 1):(p + r)], p, K), reshape(t[(p + r + 1):end], p, K), t[1:p],
+            GLLVModels.LogLink(); _FVS_INNER...)
+        @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), vec(fit.D)), fit) || !fit.converged
+    end
+    for (seed, n) in ((34, 24), (13, 40))
+        rng = Xoshiro(seed); p, K, r = 6, 2, 11
+        Z = randn(rng, K, n); lam = 0.6 .* randn(rng, p, K); b = 0.4 .+ 0.4 .* randn(rng, p)
+        a = 1.5 .+ 3 .* rand(rng, p); mu = exp.(b .+ lam * Z)
+        Y = [rand(rng, Gamma(a[j], mu[j, i] / a[j])) for j in 1:p, i in 1:n]
+        fit = fit_gamma_gllvm_grouped(Y; K = K)
+        nll(t) = -GLLVModels.gamma_grouped_marginal_loglik_laplace(Y, unpack(t[(p + 1):(p + r)], p, K),
+            t[1:p], exp.(t[(p + r + 1):end]); _FVS_INNER...)
+        @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log.(fit.α)), fit) || !fit.converged
+    end
+    let rng = Xoshiro(914071752), p = 20, n = 100, K = 2, r = 39
+        b = 0.8 .+ 0.4 .* randn(rng, p); lam = 0.6 .* randn(rng, p, K); mu = exp.(b .+ lam * randn(rng, K, n))
+        Y = [rand(rng, NegativeBinomial(1.5, 1.5 / (1.5 + m))) for m in mu]
+        fit = fit_nb_gllvm(Y; K = K)
+        nll(t) = -GLLVModels.marginal_loglik_laplace(NegativeBinomial(exp(t[end]), 0.5), Y, ones(Int, p, n),
+            unpack(t[(p + 1):(p + r)], p, K), t[1:p], GLLVModels.LogLink(); hessian = fit.hessian, _FVS_INNER...)
+        @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log(fit.r)), fit) || !fit.converged
+    end
+    for seed in 1:4
+        rng = Xoshiro(seed); p, n = 6, 24
+        Z = randn(rng, 1, n); lam = 0.6 .* randn(rng, p, 1); eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ lam * Z
+        Y = 1e-4 .* [e + 0.5 * rand(rng, TDist(4.0)) for e in eta]
+        fit = fit_studentt_gllvm(Y; K = 1, nu = 4.0)
+        nll(t) = -GLLVModels.studentt_marginal_loglik_laplace(Y, unpack(t[(p + 1):(2p)], p, 1), t[1:p],
+            exp(t[end]); ν = 4.0, _FVS_INNER...)
+        @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log(fit.σ)), fit) || !fit.converged
+    end
+end
+
+@testset "fit_nb_gllvm with X_lv: a real optimum keeps its flag" begin
+    # With the predictor in units of 1e3 the search ends on "no change" at the optimum. The
+    # rule must be given the objective of this route, which has more parameters.
+    for seed in 3:4
+        rng = Xoshiro(seed); p, n = 6, 40
+        x = randn(rng, n); z = 0.6 .* x .+ randn(rng, n); lam = 0.6 .* randn(rng, p)
+        b = 0.8 .+ 0.4 .* randn(rng, p); X = reshape(1e3 .* x, :, 1)
+        Y = [(m = exp(b[j] + lam[j] * z[i]); rand(rng, NegativeBinomial(2.0, 2 / (2 + m)))) for j in 1:p, i in 1:n]
+        fit = fit_nb_gllvm(Y; K = 1, X_lv = X, iterations = 500)
+        nll(t) = GLLVModels.nb_lv_nll_packed(t, Y, p, 1, GLLVModels.LogLink(); X_lv = X, q_lv = 1,
+                                             mask = nothing, offset = nothing, _FVS_INNER...)
+        @test !_fvs_by_hand(nll, fit.theta_packed, fit) || fit.converged || fit.iterations >= 500
     end
 end

@@ -9,20 +9,21 @@ Date: 2026-12-22. Refs #505.
   one-argument verdict plus that test for a search that stopped because `x` or the objective
   no longer changed. A search that met its gradient test is not examined.
 - The test compares the largest decrease found near the stopping point with
-  `max(1e-3, 100 * rounding error of the objective)`. The quantity is the attainable decrease
-  `g' H^-1 g / 2`, which does not depend on the units of the data or of the parameters. A flag
-  is taken away only with a better point in hand.
+  `max(1e-3, min(100 * rounding error of the objective, 1e-2))`. The decrease that is there,
+  `g' H^-1 g / 2`, does not depend on the units of the data or of the parameters; what the
+  search finds of it can. A flag is taken away only with a better point in hand.
 - Eight fitters pass their objective: `fit_studentt_gllvm`, `fit_quadratic_gllvm`,
   `fit_nb_gllvm`, `fit_fourthcorner_gllvm`, `fit_gamma_gllvm_grouped`,
   `fit_gamma_gllvm_grouped_cov`, `fit_zip_gllvm_cov` and `fit_rrr_gllvm`. Every other fitter
   is unchanged.
 - The rule changes the flag only. One fitter reads its own flag: `fit_studentt_gllvm` sends a
   fit that is not converged to its rescaled retry, so a stalled Student-t fit can now come
-  back with the retry's estimates.
+  back with the retry's estimates. `select_lv`, `sanity_multi`, `fit_nb_gllvm` with
+  `n_init > 1`, the parametric bootstrap and the R bridge read the flag of a finished fit.
 - Maths: `docs/dev-log/decisions/convergence-verdict-stationarity.md`. News:
   `news/convergence-verdict-stationarity-505.md`.
 
-## Evidence
+## Evidence for the first version
 
 Linux x86_64, four threads, `OPENBLAS_NUM_THREADS=1`. Julia 1.13.1 unless a line says
 otherwise.
@@ -57,12 +58,50 @@ otherwise.
 - Cost of the check: a median of 4.9 objective evaluations per parameter, 0.16 percent of
   fitting time over all fits, and at most 111 percent of one fit's own time.
 
+## Correction after review
+
+An independent review found three ways in which the first version missed a stalled fit, and
+one page that the docs build needs. What changed:
+
+- The rounding term of the threshold is capped at 1e-2. Before, a jump in the objective next
+  to the stop could raise the threshold without limit (2240 and 6.4e7 in two simulated fits).
+- Next to a failure region the probe walks away from it. Before, a region 3e-10 or less from
+  the stop hid a lower point on the free side.
+- Up to six conjugate directions take the place of the second joint step. Before, a covariate
+  that was not centred hid the shortfall.
+- `GLLVModels._fit_stationarity` is on the low-level reference page. Without it the docs
+  build stops, because `docs/make.jl` does not allow a docstring that no page lists.
+
+Evidence for the corrected version, same machine and settings:
+
+- New tests: 205 pass on Julia 1.13.1 and on 1.10.14, with and without `--check-bounds=yes`.
+  The same file gives 163 passes, 24 failures and 13 errors with the first version, and 31,
+  29 and 35 on the base (33, 27 and 35 on 1.10.14).
+- 250 existing test files that use these fitters or their families (119 name one of the
+  fitters), without `--check-bounds=yes`: 24371 passed, 1 failed, 25 broken, no errors. The
+  failure is `test/test_gamma_beta_upper_boundary.jl:94`, which asserts `converged` for a
+  grouped Gamma fit that stops 0.187 below its optimum. The assertion is not changed here.
+  The log-likelihoods that its fixture recorded on macOS are 129 and 5.1 below the optimum,
+  so on macOS it is expected to fail with the first version too.
+- The 218 stops on "no change" of the main run: 75 flags taken (71 before) and 2 stalled fits
+  missed (5 before). Cost: a median of 4.9 and at most 16.5 objective evaluations per
+  parameter, 2.0 percent of the time of those fits (1.2 before).
+- 1280 new fits with the covariate in eight codings, 858 of them converged on the base. More
+  than 1e-3 short: 159 on the base, 39 with the first version, 24 with the corrected one. Of
+  these 24, 21 met their gradient test. No fit within 1e-3 lost the flag.
+- 48 reduced-rank and fourth-corner fits with calendar years as the covariate, all 2.1 to 4166
+  short: 25 converged on the base, 10 with the first version, none with the corrected one.
+- 320 reduced-rank fits against `glm` and `MASS::glm.nb` in R: 18 converged but short on the
+  base, 5 with the first version, none with the corrected one.
+- Documenter's document checks (Documenter 1.20.0, draft build): pass. They fail without the
+  added page line.
+
 ## Limits
 
 - A fit that met its gradient test is not examined. Ten simulated Gaussian `has_diag` fits
   in units of 1e-4 met it 11 to 52 below the reference optimum.
-- The check is a lower bound. It missed 5 of 76 stalled fits: 2 at a jump in the objective
-  and 3 that need a long curved path.
+- The check is a lower bound. The corrected version missed 2 of 76 stalled fits; the first
+  missed 5, 2 at a jump in the objective and 3 that need a long curved path.
 - The reference searches can stall as the fitters do. For 7 improved Student-t fits the
   retry ended 0.82 to 1220 above the best value a reference search had reached.
 - The main Gaussian route and the phylogenetic xlv fitters do not use the rule. Existing
@@ -74,6 +113,11 @@ otherwise.
   `src/fit_verdict.jl`. Each conflicts with this change in one place.
 - Three simulated Student-t fits come back from the retry at an optimum where the estimated
   degrees of freedom are above 1e6. The fitter's boundary rule reports them as not converged.
-- Not run: the suite on Julia 1.10, the docs build, R parity. `fit_nb_gllvm` with
-  `n_init > 1` and the parametric bootstrap read the flag; the effect on them was not
-  measured.
+- The flag has readers. `fit_nb_gllvm` with `n_init` of 1 and 5 gave the same flags on base
+  and branch in 719 fits. In 39 Student-t calls of `select_lv` one ended in an error on the
+  branch. Bootstrap intervals of four `fit_zip_gllvm_cov` fits, 40 refits each, used all 160
+  refits on the base and 134 on the branch, and interval ends moved by up to 0.13. Four
+  `fit_gamma_gllvm_grouped_cov` fits used all 160 on both. These were measured with the
+  first version.
+- Not run: the whole suite with the corrected version, the suite on Julia 1.10, macOS, R parity
+  outside the reduced-rank check.
