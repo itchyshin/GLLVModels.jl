@@ -281,6 +281,8 @@ ordiplot
 plot_Sigma_table
 plot_Sigma_heatmap
 plot_correlations
+compare_Sigma_table
+plot_Sigma_comparison
 ordination_uncertainty
 extract_latent_scores
 select_lv
