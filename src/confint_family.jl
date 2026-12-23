@@ -173,8 +173,8 @@ function _ci_refuse_mask(fit, mask, Y::AbstractMatrix)
     _ci_mask(mask, Y) === nothing && return nothing
     throw(ArgumentError(
         "confint: mask is not supported for $(nameof(typeof(fit))): its confidence-interval " *
-        "adapter uses every cell of Y, so the intervals would not be those of the masked fit. " *
-        "Drop the mask keyword; intervals for a fit made with a mask are not available for this fit type."))
+        "adapter uses every cell of Y that is not `missing`, so the intervals would not be those of " *
+        "the masked fit. Pass a Y with `missing` in the cells the mask leaves out, without the mask keyword."))
 end
 
 # Ordinal fits made from a `Y` with `missing` cells. The ordinal fitters read `missing` as
@@ -218,6 +218,29 @@ function _ci_missing_cells(Y::AbstractMatrix, placeholder)
     M = Matrix{Bool}(observed_mask(Y))
     any(M) || throw(ArgumentError("confint: every cell of Y is missing"))
     return _sanitize_unobserved(Y, M, placeholder), M
+end
+
+# The only unobserved cells the six adapters can honour are the `missing` cells of `Y`, and
+# their fits are not in `_OffsetCIFit`, so `_check_ci_objective` never compares the rebuilt
+# objective with `fit.loglik`. A `Y` whose `missing` cells are not the cells the fit left out
+# (a fit made with `mask` on top of `missing` cells, or a `Y` with more cells blanked than the
+# fit saw) would get finite intervals that belong to another model. Compared only when a cell
+# is `missing`, so a complete `Y` is not touched; the bootstrap does not read the objective.
+const _MissingCellsCIFit = Union{TweedieFit, BetaBinomialFit, OrderedBetaFit, RowEffectFit,
+                                 GllvmCovFit, OrdinalPerTraitCovFit}
+
+function _ci_check_missing_cells(fit, ad, Y::AbstractMatrix)
+    (fit isa _MissingCellsCIFit && Missing <: eltype(Y) && any(ismissing, Y)) || return nothing
+    ll = fit.loglik
+    isfinite(ll) || return nothing
+    rebuilt = -ad.nll(ad.θ)
+    _ci_reproduces(rebuilt, ll) && return nothing
+    throw(ArgumentError(
+        "confint: with the `missing` cells of Y read as unobserved, the objective at the fitted " *
+        "values gives log-likelihood $(round(rebuilt; digits = 4)), but the fit reports " *
+        "$(round(ll; digits = 4)), so intervals computed on it would belong to a different " *
+        "model. Pass the Y (and N, X) the fit was made from. If the fit left cells out with the " *
+        "`mask` keyword, pass a Y with `missing` in those cells."))
 end
 
 # ---------------------------------------------------------------------------
@@ -2359,6 +2382,12 @@ function _family_ci(fit::RowEffectFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
     Y, M = _ci_missing_cells(Y, _cov_placeholder(fit.family))   # `missing` cells are unobserved, as in the fitter
+    # rho[1] = 0 is the reference. With no observed cell in that column, shifting beta by c and
+    # every other rho by -c leaves the likelihood unchanged: the Hessian is singular in that
+    # direction and the finite-difference noise in it gave finite, arbitrary errors for beta.
+    M === nothing || any(view(M, :, 1)) || throw(ArgumentError(
+        "confint: the first column of Y, the reference of the row effects (rho[1] = 0), has no " *
+        "observed cell, so beta and rho are not identified. Drop that column and refit."))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); nfree = n - 1
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
@@ -3980,6 +4009,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         end
         _check_ci_objective(fit, ad, O, objective, alt)
     end
+    method === :bootstrap || _ci_check_missing_cells(fit, ad, Y)
     return ad, is_aghq
 end
 

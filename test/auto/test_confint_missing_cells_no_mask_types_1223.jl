@@ -155,15 +155,15 @@ end
     opt = (K = K, g_tol = 1e-8, iterations = 2000)
     # (kind, sites, fitter(Y, X), confint keywords(X, N), fit type)
     cases = Any[
-        (:tweedie, 60, (Y, X) -> fit_tweedie_gllvm(Y; opt...), (X, N) -> (;), TweedieFit),
-        (:betabinomial, 60, (Y, X) -> fit_beta_binomial_gllvm(Y; N = fill(8, size(Y)...), opt...),
+        (:tweedie, 60, (Y, X; kw...) -> fit_tweedie_gllvm(Y; opt..., kw...), (X, N) -> (;), TweedieFit),
+        (:betabinomial, 60, (Y, X; kw...) -> fit_beta_binomial_gllvm(Y; N = fill(8, size(Y)...), opt..., kw...),
          (X, N) -> (; N = N), BetaBinomialFit),
-        (:orderedbeta, 60, (Y, X) -> fit_ordered_beta_gllvm(Y; opt...), (X, N) -> (;), OrderedBetaFit),
-        (:roweffect, 30, (Y, X) -> fit_roweffect_gllvm(Y; family = Poisson(), opt...), (X, N) -> (;),
+        (:orderedbeta, 60, (Y, X; kw...) -> fit_ordered_beta_gllvm(Y; opt..., kw...), (X, N) -> (;), OrderedBetaFit),
+        (:roweffect, 30, (Y, X; kw...) -> fit_roweffect_gllvm(Y; family = Poisson(), opt..., kw...), (X, N) -> (;),
          RowEffectFit),
-        (:cov, 60, (Y, X) -> fit_gllvm_cov(Y; family = Poisson(), X = X, opt...), (X, N) -> (; X = X),
+        (:cov, 60, (Y, X; kw...) -> fit_gllvm_cov(Y; family = Poisson(), X = X, opt..., kw...), (X, N) -> (; X = X),
          GllvmCovFit),
-        (:ordinal_cov, 60, (Y, X) -> fit_ordinal_gllvm_pertrait_cov(Y; X = X, opt...),
+        (:ordinal_cov, 60, (Y, X; kw...) -> fit_ordinal_gllvm_pertrait_cov(Y; X = X, opt..., kw...),
          (X, N) -> (; X = X), OrdinalPerTraitCovFit),
     ]
 
@@ -252,6 +252,48 @@ end
                     @test isapprox(a.upper, b.upper; rtol = 1e-7, atol = 1e-9)
                 end
             end
+        end
+
+        # 5. a Y whose `missing` cells are not the cells the fit left out is refused, not scored
+        @testset "missing cells that are not the fit's are refused" begin
+            for (kind, n, fitter, cikw, T) in cases
+                @testset "$kind" begin
+                    Y0, X = _data1223(kind, p, n)
+                    Ym = _with_missing1223(Y0)
+                    kw = cikw(X, fill(8, p, n))
+                    fit = fitter(Y0, X)                      # complete data
+                    @test_throws ArgumentError confint(fit, Ym; kw...)
+                    @test_throws ArgumentError _SA1223.vcov(fit, Ym; kw...)
+                    @test all(isfinite, confint(fit, Y0; kw...).se)
+                end
+            end
+        end
+
+        # 6. a fit made with `mask`: `missing` in the masked cells gives its intervals
+        @testset "a masked fit needs its cells as missing" begin
+            for (kind, n, fitter, cikw, T) in cases
+                @testset "$kind" begin
+                    Y0, X = _data1223(kind, p, n)
+                    Ym = _with_missing1223(Y0)
+                    kw = cikw(X, fill(8, p, n))
+                    fit = fitter(Y0, X; mask = Matrix{Bool}(observed_mask(Ym)))
+                    @test all(isfinite, confint(fit, Ym; kw...).se)
+                    msg = try
+                        confint(fit, Y0; mask = Matrix{Bool}(observed_mask(Ym)), kw...); ""
+                    catch e
+                        sprint(showerror, e)
+                    end
+                    @test occursin("Pass a Y with `missing` in the cells", msg)
+                end
+            end
+        end
+
+        @testset "row effects: an unobserved reference column is refused" begin
+            Y0, _ = _data1223(:roweffect, p, 30)
+            Ym = Matrix{Union{Missing, Int}}(Y0); Ym[:, 1] .= missing
+            fit = fit_roweffect_gllvm(Ym; family = Poisson(), K = K, g_tol = 1e-8, iterations = 2000)
+            @test_throws ArgumentError confint(fit, Ym)
+            @test_throws ArgumentError _SA1223.vcov(fit, Ym)
         end
 
         @testset "every cell missing is refused by name" begin

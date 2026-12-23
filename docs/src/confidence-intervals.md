@@ -30,8 +30,11 @@ If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, p
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
 intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
 types that do not take a `mask` are listed in [`confint`](@ref); for those, pass the `Y`
-with its `missing` cells too. They are read as unobserved in the same way, but a fit made
-with the `mask` keyword still has no intervals.
+with its `missing` cells too. They are read as unobserved in the same way. These types
+cannot be told about a `mask` given to the fitter: put `missing` in the cells it left out and
+pass that `Y`. With `missing` cells in `Y`, Wald and profile intervals are refused when `Y` does
+not reproduce the fit's log-likelihood. A complete `Y` is not compared: with a fit made with
+`mask` it gives intervals computed from every cell, which are not those of the fit.
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
