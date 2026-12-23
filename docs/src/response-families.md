@@ -492,7 +492,8 @@ The zero-truncated counterpart of `NB1()` (R `truncated_nbinom1()`). Support is 
 the log link applies to the *untruncated* mean `μ = exp(η)` with `Var = μ(1+φ)` before
 truncation, and the per-cell density is `NB1(y; μ, φ) / (1 − p₀)` with
 `p₀ = (1+φ)^(−μ/φ)`. **Experimental, first slice:** one `φ` shared across species (the
-twin's NB1 route is per-trait), no Laplace breakdown guard, no post-fit extractors. The
+twin's NB1 route is per-trait) and no Laplace breakdown guard. `loglikelihood`, `dof`, `nobs`,
+`aic` and `bic` work; prediction, residuals, scores and intervals are not available. The
 gllvmTMB fitter currently rejects `truncated_nbinom1()`, so the R-side evidence is the
 density, `P(Y = 0)` and mean written as gllvmTMB writes them, plus an R maximum-likelihood
 fit of the independent model (`test/fixtures/truncated_nbinom1/`). Every observed cell must
