@@ -49,6 +49,7 @@ end
 _register_shard_table!(4, (
     (
         "test_package_rename_alias.jl", "test_none_dep.jl", "test_phylo_dep.jl",
+        "test_structured_postfit_phylo_dep_1164.jl",
         "test_kernel_indep.jl", "test_kernel_dep.jl", "test_kernel_latent.jl",
         "test_gaussian_K_bounds.jl", "test_unidentified_tier_warning.jl", "test_signed_sigma_phy.jl",
         "test_destination_b_grouping_invariance.jl", "test_destination_b_grouping_interval_matrix.jl", "test_grouped_profile_refit.jl",
@@ -1525,6 +1526,7 @@ println(_SHARD === nothing ?
     _shard_include("test_coverage_postfit_predict.jl")
     _shard_include("test_coverage_profile_suff.jl")
     _shard_include("test_coverage_1127_w4.jl")
+    _shard_include("test_structured_postfit_phylo_dep_1164.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))

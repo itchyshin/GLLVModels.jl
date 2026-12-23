@@ -392,6 +392,25 @@ new analysis, first decide whether the covariance belongs to rows or source
 groups, then start with a small fixed, complete Gaussian example and inspect
 the convergence and gradient diagnostics before extending the model.
 
+### Post-fit (`fit_phylo_dep_gllvm` pilot)
+
+[`fit_phylo_dep_gllvm`](@ref) returns a [`GllvmFit`](@ref) with a row-phylogeny
+block. For tips × sites Gaussian data, `predict`, `fitted`, `residuals`, `getLV`,
+`loglikelihood`, `aic`, and `coef` follow the ordinary `GllvmFit` call patterns.
+Public [`simulate`](@ref) refuses fits with an active phylogenetic loading block.
+
+The fit does not store `Σ_phy`, so pass it again to `confint`, `vcov`, and
+`stderror`. Without it, every standard error and bound is `NaN`. If you did not
+supply `Σ_phy` to the fit, rebuild the default from the tree:
+
+```julia
+Σ_phy = sigma_phy_dense(phy; σ²_phy = 1.0)   # the fitter's default
+confint(fit, Y; Σ_phy = Σ_phy)
+```
+
+The results can still be `NaN` when the Hessian is not positive definite; check
+`pd_hessian` in the `confint` result.
+
 ```@docs
 SourceCovariance
 GaussianSourcesFit
