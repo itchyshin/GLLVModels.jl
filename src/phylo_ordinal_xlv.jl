@@ -157,7 +157,19 @@ function _phylo_ordinal_xlv_mode(Y, Lambda, alpha_lv, tau,
             end
             step *= 0.5
         end
-        accepted || return nothing, nothing, nothing
+        if !accepted
+            # Refused at every length: decided by rounding of q, or a real failure
+            # (`_phylo_xlv_roundoff_step`, refs #1623).
+            rescued = _phylo_xlv_roundoff_step(
+                (z, v) -> _phylo_ordinal_xlv_logpost(
+                    Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, z, v, link),
+                (z, v) -> first(_phylo_ordinal_xlv_grad_hessian(
+                    Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, z, v, link)),
+                eps, u, delta, q0, grad)
+            rescued === nothing && return nothing, nothing, nothing
+            eps, u = rescued
+            step = 1.0
+        end
         if step * max_delta < tol
             mode_found = true
             break
