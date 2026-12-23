@@ -18,6 +18,11 @@ const _GOB810 = GLLVModels
     @test_throws DimensionMismatch M(Y, vcat(Λ, [0.1;;]), zeros(5), -1.0, 1.0, 5.0)
     @test_throws DimensionMismatch M(Y, Λ, zeros(3), -1.0, 1.0, 5.0)
     @test_throws DimensionMismatch M(Y, Λ, β, -1.0, 1.0, 5.0; mask = trues(4, 5))
+    # These returned the correct value before and are refused now: a mask with extra rows or
+    # columns, and a length-1 β standing for equal intercepts.
+    @test_throws DimensionMismatch M(Y, Λ, β, -1.0, 1.0, 5.0; mask = trues(4, 12))
+    @test_throws DimensionMismatch M(Y, Λ, β, -1.0, 1.0, 5.0; mask = trues(5, 10))
+    @test_throws DimensionMismatch M(Y, Λ, [0.0], -1.0, 1.0, 5.0)
     @test_throws ArgumentError M(Y, Λ, β, 1.0, -1.0, 5.0)
     @test_throws ArgumentError M(Y, Λ, β, 1.0, 1.0, 5.0)
     @test_throws ArgumentError M(Y, Λ, β, -1.0, 1.0, -5.0)
