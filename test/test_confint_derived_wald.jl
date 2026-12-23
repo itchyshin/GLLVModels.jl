@@ -79,7 +79,8 @@ end
     end
 
     @testset "communality transformed-Wald: estimate, bounds, range" begin
-        c2 = GLLVModels.communality(fit)
+        # CIs target the full per-site denominator (#131, :site).
+        c2 = GLLVModels.communality(fit; denominator = :site)
         for t in 1:p
             ci = GLLVModels.communality_wald_ci(fit, t; y = y)
             @test ci.method === :transformed_wald

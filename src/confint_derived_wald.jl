@@ -166,12 +166,12 @@ function _make_icc_closure(spec::NamedTuple, t::Integer)
 end
 
 # `proportions(fit; component)[t]` from the packed θ. The `:shared` share is the
-# communality, so it reuses `_communality_packed` (identical value, bit for bit).
+# site-denominator communality, so it reuses `_communality_packed(; denominator = :site)`.
 # AD-friendly. Callers check that the component is defined for the fit (a block
 # the fit does not have makes the share identically zero).
 function _proportion_packed(θ::AbstractVector, spec::NamedTuple, t::Integer,
                             component::Symbol)
-    component === :shared && return _communality_packed(θ, spec, t)
+    component === :shared && return _communality_packed(θ, spec, t; denominator = :site)
     u = _derived_unpack(θ, spec)
     Σ = _sigma_y_site_from_unpacked(u, spec)
     num = if component === :unique_W
