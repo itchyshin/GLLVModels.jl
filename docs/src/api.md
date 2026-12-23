@@ -56,6 +56,13 @@ whole-group blocked CV with repeated measured Gaussian responses and an
 estimated Gaussian observation SD. Use `missing` for unmeasured cells.
 See the [paired R and Julia examples](rank-selection.md).
 
+`fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
+`phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
+a separate function, so the Gaussian signature is unchanged. Log link only, tree source
+only, no covariates, no unique term; the phylogenetic fields are integrated out by a joint
+Laplace approximation over the augmented tree nodes. Compare with R on `loglik`, `beta`
+and the rotation-free `Sigma_phy = Lambda * Lambda'`.
+
 ```@docs
 fit_gllvm
 gllvm
@@ -63,6 +70,8 @@ fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
+fit_phylo_latent_poisson_gllvm
+PhyloLatentPoissonFit
 phylo_rr
 phylo_latent
 PhyloLatentKeyword
@@ -99,14 +108,18 @@ GroupedNonGaussianFit
 grouped_nongaussian_intervals
 fit_gaussian_reml
 fit_twolevel_gaussian
+fit_latent_unique_unit_gaussian
 fit_gaussian_mi_fiml
 miss_control
 GLLVModels.MissControl
 impute_model
 GLLVModels.ImputeModel
 fit_gaussian_mi_phylo
+phylo_signal_mi
 fit_gllvm_mi
 fit_gllvm_mi_multi
+fit_mi_discrete_gllvm
+MiDiscreteFit
 ```
 
 ### Loading ridge path
@@ -230,6 +243,28 @@ GLLVModels.LowRankPlusDiagChol
 
 ---
 
+## Experimental fixed-effect priors
+
+[`fixed_effect_priors`](@ref) builds the same link-aware normal prior table as
+R's `fixed_effect_priors()` (logit or probit latent-variance reference SDs).
+It does not fit a model. [`gllvmTMBcontrol`](@ref) carries that table, or the
+existing `priors` table, into [`fit_gllvm`](@ref) and [`gllvm`](@ref). Finite-SD
+rows become that prior table. Gaussian fits remain intercept-only
+(`family = Normal()`, `K = 0`). Binomial Laplace fits accept the same rows,
+including a shared slope on `@formula(y ~ 1 + x)`. `loglik` stays the
+unpenalized likelihood at the penalized point. Ridge rows, Gaussian latent
+rank, Gaussian covariates, and the rest of `gllvmTMBcontrol` are outside this
+slice. `confint` on a penalized Binomial fit stays refused.
+
+```@docs
+fixed_effect_priors
+FixedEffectPriorTable
+gllvmTMBcontrol
+GllvmTMBControl
+```
+
+---
+
 ## Post-Fit & Ordination
 
 For named covariance sources, see [Choose latent ranks](rank-selection.md)
@@ -243,6 +278,9 @@ getLoadings
 rotation
 ordination
 ordiplot
+plot_Sigma_table
+plot_Sigma_heatmap
+plot_correlations
 ordination_uncertainty
 extract_latent_scores
 select_lv
@@ -473,6 +511,7 @@ GLLVModels.laplace_loglik_site_xs
 gaussian_reml_loglik
 gaussian_grouped_intercept_loglik
 twolevel_marginal_loglik
+unit_latent_unique_marginal_loglik
 random_slope_marginal_loglik_laplace
 gaussian_pervar_marginal_loglik
 compoisson_marginal_loglik_laplace
@@ -656,6 +695,7 @@ CoevolutionGLMFit
 SPDEGaussianFit
 SPDELatentFit
 TwoLevelFit
+UnitLatentUniqueGaussianFit
 GaussianREMLFit
 GaussianRandomSlopeFit
 PoissonRandomSlopeFit

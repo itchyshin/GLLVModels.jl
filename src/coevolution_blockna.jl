@@ -17,6 +17,12 @@
 # with partner-species partner-traits across the phylogenetic bridge. (M verified
 # to equal the selection of observed cells from the full K* ⊗ Σ_T to 0.)
 #
+# Each trait has a free mean (μ_t, T of them; host traits are observed on host
+# species, partner traits on partner species). They are estimated by GLS under M
+# and profiled out of the likelihood: for given Σ_T, μ̂ = (Xᵀ M⁻¹ X)⁻¹ Xᵀ M⁻¹ d with
+# X the 0/1 design that repeats μ_t over the species where trait t is observed,
+# and the likelihood is evaluated at d − X μ̂ (maximum likelihood, not REML).
+#
 # Smallest slice: a direct cholesky of M (O((T_H n_H + T_P n_P)³)) — exact, fine
 # for moderate sizes; a Schur/Woodbury fast path is a perf follow-on. See
 # docs/dev-log/2026-06-13-coevolution-kronecker-design.md.
@@ -33,29 +39,53 @@ function _blockna_cov(Σ_T::AbstractMatrix, A_H, A_P, K_HP, T_H::Int, T_P::Int)
     return [kron(A_H, Σ_HH) M12; M12' kron(A_P, Σ_PP)]
 end
 
-# params = [vec(Λ) (T*d), log σ]
-function _coevolution_blockna_nll(params, d_obs, A_H, A_P, K_HP, T::Int, T_H::Int, T_P::Int, d::Int)
-    Λ = reshape(@view(params[1:(T * d)]), T, d)
-    σ2 = exp(2 * params[T * d + 1])
+# 0/1 design mapping the T trait means onto d = [vec(Y_HH); vec(Y_PP)] (column-major,
+# traits fastest within a species).
+function _blockna_mean_design(T_H::Int, T_P::Int, n_H::Int, n_P::Int)
+    X = zeros(T_H * n_H + T_P * n_P, T_H + T_P)
+    X[1:(T_H * n_H), 1:T_H] = kron(ones(n_H), Matrix{Float64}(I, T_H, T_H))
+    X[(T_H * n_H + 1):end, (T_H + 1):(T_H + T_P)] = kron(ones(n_P), Matrix{Float64}(I, T_P, T_P))
+    return X
+end
+
+# Profile negative log-likelihood (GLS mean profiled out) and the GLS mean.
+function _coevolution_blockna_profile(Λ, σ2, d_obs, A_H, A_P, K_HP, T_H::Int, T_P::Int)
     Σ_T = Λ * Λ' + σ2 * I
     M = _blockna_cov(Σ_T, A_H, A_P, K_HP, T_H, T_P)
-    chol = cholesky(Symmetric(M))
+    # Infeasible trial point (σ² underflowed to 0, or a line-search step sent Λ to
+    # Inf): +Inf so the line search backs off, not a raw PosDefException.
+    chol = cholesky(Symmetric(M); check = false)
+    issuccess(chol) || return convert(eltype(Λ), Inf), fill(convert(eltype(Λ), NaN), T_H + T_P)
     dim = length(d_obs)
-    return 0.5 * (dim * log(2π) + logdet(chol) + dot(d_obs, chol \ d_obs))
+    X = _blockna_mean_design(T_H, T_P, size(A_H, 1), size(A_P, 1))
+    μ = (X' * (chol \ X)) \ (X' * (chol \ d_obs))
+    r = d_obs - X * μ
+    return 0.5 * (dim * log(2π) + logdet(chol) + dot(r, chol \ r)), μ
 end
+
+# params = [vec(Λ) (T*d), log σ]
+_coevolution_blockna_nll(params, d_obs, A_H, A_P, K_HP, T::Int, T_H::Int, T_P::Int, d::Int) =
+    first(_coevolution_blockna_profile(reshape(@view(params[1:(T * d)]), T, d),
+                                       exp(2 * params[T * d + 1]), d_obs, A_H, A_P, K_HP, T_H, T_P))
 
 """
     fit_coevolution_blockna(Y_HH, Y_PP, A_H, A_P, K_HP; d, ...) -> NamedTuple
 
-Fit the block-NA cross-lineage coevolution model by maximum likelihood, where
+Fit the block-NA cross-lineage coevolution model by maximum likelihood, with one
+free mean per trait (estimated by generalised least squares and profiled out of
+the likelihood, so the data need not be centred), where
 `Y_HH` (`T_H × n_H`) are host traits for host species, `Y_PP` (`T_P × n_P`) are
 partner traits for partner species, and `A_H`, `A_P`, `K_HP` are the host/partner/
 cross blocks of the species kernel `K* = make_cross_kernel(...)`. Recovers the
 coevolution `Γ = (Λ Λᵀ)[1:T_H, (T_H+1):T]` from the realistic data structure where
 each lineage measures only its own traits.
 
-Returns a NamedTuple with `Λ` (`T × d`, `T = T_H + T_P`, host block first), `σ`,
-`logLik`, `converged`. Slice `Γ` from `Λ Λᵀ`.
+Returns a NamedTuple with `Λ` (`T × d`, `T = T_H + T_P`, host block first), `σ` (zero to
+rounding when the likelihood is highest with no residual variance),
+`logLik`, `converged`, and `mu` (the length-`T` GLS trait means, host block first).
+`logLik` is the maximum-likelihood value with `μ` profiled out (not REML). The `T`
+means are not counted by any parameter count here (this fit reports none). Slice
+`Γ` from `Λ Λᵀ`.
 """
 function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
                                  A_H::AbstractMatrix, A_P::AbstractMatrix,
@@ -70,25 +100,54 @@ function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
 
     d_obs = vcat(vec(Y_HH), vec(Y_PP))
 
-    # warm start: block-diagonal trait covariance (cross Γ starts ≈ 0, L-BFGS finds it).
-    S_HH = Symmetric((Y_HH * (Symmetric(A_H) \ Y_HH')) ./ n_H)
-    S_PP = Symmetric((Y_PP * (Symmetric(A_P) \ Y_PP')) ./ n_P)
+    # warm start: block-diagonal trait covariance (cross Γ starts ≈ 0, L-BFGS finds it),
+    # from the data centred at the within-block GLS means (the fit profiles the means).
+    wH = Symmetric(A_H) \ ones(n_H); wP = Symmetric(A_P) \ ones(n_P)
+    C_HH = Y_HH .- (Y_HH * wH) ./ sum(wH)
+    C_PP = Y_PP .- (Y_PP * wP) ./ sum(wP)
+    S_HH = Symmetric((C_HH * (Symmetric(A_H) \ C_HH')) ./ n_H)
+    S_PP = Symmetric((C_PP * (Symmetric(A_P) \ C_PP')) ./ n_P)
+    # Fit in units where the kernel-whitened trait variances average 1. The start
+    # floors (1e-2) and `g_tol` are absolute, so on the raw scale the start and the
+    # stopping rule depended on the units of the responses and on the scale of the
+    # kernel blocks (1e-4 × Y, or 1e5 × Y, ended in a PosDefException from the line
+    # search). The model is exactly equivariant (Y → cY gives μ → cμ, Λ → cΛ, σ → cσ,
+    # logLik → logLik − N log c with N the number of observed cells), so the
+    # estimates are mapped back below. The scale is that of the centred blocks. Blocks
+    # that are constant within every trait leave only rounding error after centring,
+    # hence the relative guard.
+    s2_raw = (dot(Y_HH', Symmetric(A_H) \ Y_HH') / n_H + dot(Y_PP', Symmetric(A_P) \ Y_PP') / n_P) / T
+    s2 = (tr(S_HH) + tr(S_PP)) / T
+    (isfinite(s2) && s2 > (1e3 * eps())^2 * s2_raw) || throw(ArgumentError(
+        "fit_coevolution_blockna: the responses have no variation around their trait means " *
+        "to fit (kernel-whitened mean square $s2); such blocks have an unbounded likelihood."))
+    s = sqrt(s2)
+    d_std = d_obs ./ s
     S = zeros(T, T)
-    S[1:T_H, 1:T_H] = S_HH
-    S[(T_H + 1):T, (T_H + 1):T] = S_PP
+    S[1:T_H, 1:T_H] = S_HH ./ s2
+    S[(T_H + 1):T, (T_H + 1):T] = S_PP ./ s2
     E = eigen(Symmetric(S))
     idx = sortperm(E.values, rev = true)
     σ0 = sqrt(max(Statistics.mean(E.values[idx[min(d + 1, T):end]]), 1e-2))
     Λ0 = E.vectors[:, idx[1:d]] .* sqrt.(max.(E.values[idx[1:d]] .- σ0^2, 1e-2))'
 
-    params0 = vcat(vec(Λ0), log(σ0))
-    nll(θ) = _coevolution_blockna_nll(θ, d_obs, A_H, A_P, K_HP, T, T_H, T_P, d)
+    # Optimise over σ itself (the likelihood depends on σ², so its sign is free), not
+    # log σ. With d ≥ max(T_H, T_P) the maximum is often at σ = 0 (a Heywood case): in
+    # log σ that is a flat ridge running to -Inf, where L-BFGS took hundreds of iterations
+    # and `converged` was a matter of rounding; in σ it is an ordinary quadratic minimum.
+    params0 = vcat(vec(Λ0), σ0)
+    profile(θ, dv) = _coevolution_blockna_profile(reshape(@view(θ[1:(T * d)]), T, d),
+                                                  θ[T * d + 1]^2, dv, A_H, A_P, K_HP, T_H, T_P)
+    nll(θ) = first(profile(θ, d_std))
     res = Optim.optimize(nll, params0, Optim.LBFGS(),
                          Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :forward)
     θ = Optim.minimizer(res)
-    Λ = reshape(θ[1:(T * d)], T, d)
-    σ = exp(θ[T * d + 1])
+    Λ = s .* reshape(θ[1:(T * d)], T, d)
+    σ = s * abs(θ[T * d + 1])
     _ll, _cv, _it = _fit_verdict(res)
-    return (Λ = Λ, σ = σ, logLik = _ll, converged = _cv)
+    # μ̂ depends on M only up to a constant factor, so `θ` (standardised units) with the
+    # raw `d_obs` gives the means in the units of the responses as supplied.
+    μ = last(profile(θ, d_obs))
+    return (Λ = Λ, σ = σ, logLik = _ll - length(d_obs) * log(s), converged = _cv, mu = μ)
 end

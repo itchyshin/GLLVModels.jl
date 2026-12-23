@@ -38,7 +38,8 @@ const G = GLLVModels
     @test all(>=(0), uq.s)
     tot = extract_Sigma(fit; level = :unit, part = :total)
     @test haskey(tot, :R)
-    @test tot.Sigma ≈ G._sigma_unit(fit) atol = 1e-12
+    # has_diag with K_W = 0: the :unit total is the identified site total, as in R.
+    @test tot.Sigma ≈ G.sigma_y_site(fit) atol = 1e-12
     site = extract_Sigma(fit; level = :site)
     @test site.level === :site
     @test size(site.Sigma) == (p, p)

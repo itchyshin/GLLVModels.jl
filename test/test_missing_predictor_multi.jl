@@ -226,3 +226,175 @@ end
         @test norm(res.b .- b_true) ≤ norm(res_cc.b .- b_true) + 0.1
     end
 end
+
+# G17-F1: the mi() Laplace determinant must use the observed response curvature
+# W_obs = −∂²ℓ/∂η² (TMB's joint Hessian), not the Fisher weight. Canonical links
+# hide the split. Gamma/log does not: W_obs = α y/μ, W_F = α.
+@testset "G17-F1 Gamma log-link Laplace determinant uses observed curvature" begin
+    α = 2.5
+    β = [0.1, -0.4, 0.6, 0.0]
+    Λ = reshape([0.7, -0.45, 0.55, 0.3], 4, 1)
+    b_x, μ_x, σ_x2 = 0.8, 0.15, 0.36
+    y = [0.12, 4.5, 0.18, 3.2]
+    N = ones(Int, length(y))
+    x_obs = 0.4
+    fam = Gamma(α, 1.0)
+    link = LogLink()
+    lpx(x) = -0.5 * log(2π) - 0.5 * log(σ_x2) - 0.5 * (x - μ_x)^2 / σ_x2
+
+    # Observed predictor: fold b x into the offset. The reference is the shared
+    # Laplace kernel at hessian=:observed, plus the marginal Gaussian density of x.
+    ll_xs = GLLVModels.laplace_loglik_site_xs(fam, y, N, Λ, β, link;
+        x_obs = x_obs, b_x = b_x, μ_x = μ_x, σ_x2 = σ_x2)
+    ll_obs = GLLVModels.laplace_loglik_site(fam, y, N, Λ, β, link;
+        offset = b_x * x_obs, hessian = :observed) + lpx(x_obs)
+    ll_fish = GLLVModels.laplace_loglik_site(fam, y, N, Λ, β, link;
+        offset = b_x * x_obs, hessian = :fisher) + lpx(x_obs)
+    @test abs(ll_obs - ll_fish) > 1e-3
+    @test ll_xs ≈ ll_obs atol = 1e-8
+    Lx = reshape([sqrt(σ_x2)], 1, 1)
+    ll_mi = GLLVModels.laplace_loglik_site_mi(fam, y, N, Λ, β, link;
+        x = [x_obs], b = [b_x], μ = [μ_x], Lx = Lx)
+    @test ll_mi ≈ ll_obs atol = 1e-8
+
+    # Missing predictor: independent Laplace whose log-det weight is the
+    # numerical −∂²ℓ/∂η² at the mode (and, as a check, the Fisher weight α).
+    function missing_oracle(; observed_logdet::Bool)
+        K = size(Λ, 2)
+        z = zeros(K)
+        x = float(μ_x)
+        for _ in 1:100
+            η = clamp.(β .+ b_x * x .+ Λ * z, -30.0, 30.0)
+            μ = exp.(η)
+            s = α .* (y .- μ) ./ μ
+            W = α .* y ./ μ
+            A = Λ' * (W .* Λ) + I
+            c = b_x .* (Λ' * W)
+            dd = b_x^2 * sum(W) + 1 / σ_x2
+            Δ = ([A c; c' dd]) \ vcat(Λ' * s .- z, b_x * sum(s) - (x - μ_x) / σ_x2)
+            z = z .+ Δ[1:K]
+            x = x + Δ[K + 1]
+            maximum(abs, Δ) < 1e-12 && break
+        end
+        η = clamp.(β .+ b_x * x .+ Λ * z, -30.0, 30.0)
+        μ = exp.(η)
+        Wdef = [-ForwardDiff.derivative(e -> ForwardDiff.derivative(
+                    ee -> logpdf(Gamma(α, exp(ee) / α), y[t]), e), η[t])
+                for t in eachindex(y)]
+        @assert maximum(abs, Wdef .- (α .* y ./ μ)) < 1e-8
+        W = observed_logdet ? Wdef : fill(α, length(y))
+        A = Λ' * (W .* Λ) + I
+        c = b_x .* (Λ' * W)
+        dd = b_x^2 * sum(W) + 1 / σ_x2
+        H = [A c; c' dd]
+        ℓ = sum(logpdf(Gamma(α, μ[t] / α), y[t]) for t in eachindex(y))
+        return ℓ - 0.5 * dot(z, z) - 0.5 * (x - μ_x)^2 / σ_x2 -
+               0.5 * log(σ_x2) - 0.5 * logdet(H)
+    end
+    ll_mis_obs = missing_oracle(observed_logdet = true)
+    ll_mis_fish = missing_oracle(observed_logdet = false)
+    ll_xs_mis = GLLVModels.laplace_loglik_site_xs(fam, y, N, Λ, β, link;
+        x_obs = nothing, b_x = b_x, μ_x = μ_x, σ_x2 = σ_x2)
+    ll_mi_mis = GLLVModels.laplace_loglik_site_mi(fam, y, N, Λ, β, link;
+        x = [missing], b = [b_x], μ = [μ_x], Lx = Lx)
+    @test abs(ll_mis_obs - ll_mis_fish) > 1e-3
+    @test ll_xs_mis ≈ ll_mis_obs atol = 1e-8
+    @test ll_mi_mis ≈ ll_mis_obs atol = 1e-8
+
+    # The same fixed parameters, integrated by Gauss–Hermite. The exact
+    # observed-Hessian comparison above is the regression; quadrature is the
+    # integral check of that Laplace value.
+    nodes, wts = GLLVModels._gauss_hermite(40)
+    zz = sqrt(2) .* nodes
+    wz = wts ./ sqrt(π)
+    xx = μ_x .+ sqrt(2 * σ_x2) .* nodes
+    wx = wts ./ sqrt(π)
+    acc = 0.0
+    for (zi, wzi) in zip(zz, wz), (xi, wxi) in zip(xx, wx)
+        μq = exp.(β .+ b_x * xi .+ Λ[:, 1] .* zi)
+        ℓq = sum(logpdf(Gamma(α, μq[t] / α), y[t]) for t in eachindex(y))
+        acc += wzi * wxi * exp(ℓq)
+    end
+    @test ll_mis_obs ≈ log(acc) rtol = 4e-2
+    @test ll_xs_mis ≈ log(acc) rtol = 4e-2
+end
+
+@testset "G17-F1 observed-curvature log-det guards positive definiteness" begin
+    # A negative weight is kept. When the assembled precision is still PD the
+    # log-det is that matrix's; when it is not, the value is −Inf and does not throw.
+    Hpd = [1.2 0.1; 0.1 2.0]
+    Wneg = [-0.25, 1.1]
+    @test GLLVModels._xs_laplace_logdet(Hpd, Wneg) ≈ logdet(Hpd)
+    Hbad = [-0.4 0.0; 0.0 2.0]
+    @test GLLVModels._xs_laplace_logdet(Hbad, [-1.5, 0.2]) == -Inf
+    Hpos = [2.0 0.3; 0.3 1.5]
+    @test GLLVModels._xs_laplace_logdet(Hpos, [1.0, 0.4]) ≈ logdet(Hpos)
+
+    # The term subtracted from the site value is +Inf at a non-PD precision.
+    @test GLLVModels._xs_half_logdet(Hbad, [-1.5, 0.2]) == Inf
+    @test GLLVModels._xs_half_logdet(Hpd, Wneg) ≈ 0.5 * logdet(Hpd)
+
+    # The site value, not only the helper. From z = x = 0 plain Newton on this Beta site stops
+    # at a saddle (smallest Hessian eigenvalue -8.26), which used to give the site value. The
+    # search must go on to a proper mode. The reference was computed outside the package, in
+    # mpmath with 40 digits: the root of the numerically differentiated log posterior near
+    # (2.5, 1.25), with the Hessian there by numerical differentiation too.
+    # This posterior has a second, higher mode at z = -2.8306, x = -1.4153 (Laplace value
+    # -43.7693; the integral is -43.6830). The search is local and does not look for it.
+    y = [0.013, 0.98]; n = ones(Int, 2)
+    β = [2.1, -1.8]; Λ = ones(2, 1)
+    v_xs = GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
+        x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0)
+    v_mi = GLLVModels.laplace_loglik_site_mi(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
+        x = [missing], b = [0.5], μ = [0.0], Lx = ones(1, 1))
+    @test v_xs ≈ -46.424835322227273 atol = 1e-8
+    @test v_mi ≈ -46.424835322227273 atol = 1e-8
+    z_xs, x_xs = GLLVModels._mode_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink(), 0.5, 0.0, 1.0)
+    z_mi, x_mi = GLLVModels._mode_mi(Beta(10.0, 1.0), y, n, Λ, β, LogitLink(), [0.5], 0.0,
+        [0.0], ones(1, 1))
+    @test vcat(z_xs, x_xs) ≈ [2.511578143867636, 1.255789071933818] atol = 1e-7
+    @test vcat(z_mi, x_mi) ≈ [2.511578143867636, 1.255789071933818] atol = 1e-7
+
+    # A symmetric site: the search starts exactly on a saddle, where the gradient is zero.
+    # Its two modes, z = ±2.6541, have the same Laplace value (same mpmath reference).
+    ysym = [0.02, 0.98]; βsym = [2.0, -2.0]
+    @test GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), ysym, n, Λ, βsym, LogitLink();
+        x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0) ≈ -43.223094136319870 atol = 1e-8
+    @test GLLVModels.laplace_loglik_site_mi(Beta(10.0, 1.0), ysym, n, Λ, βsym, LogitLink();
+        x = [missing], b = [0.5], μ = [0.0], Lx = ones(1, 1)) ≈ -43.223094136319870 atol = 1e-8
+
+    # The gradient at the repaired site agrees with central differences.
+    fβ(b) = GLLVModels._site_xs_diffable(Beta(10.0, 1.0), y, n, Λ, b, LogitLink(),
+        nothing, 0.5, 0.0, 1.0)
+    h = 1e-5
+    fd = [(fβ(β .+ h .* (1:2 .== t)) - fβ(β .- h .* (1:2 .== t))) / (2h) for t in 1:2]
+    @test ForwardDiff.gradient(fβ, β) ≈ fd rtol = 1e-5
+
+    # An ordinary Beta site keeps its value (same mpmath reference), and its mode is the one
+    # plain Newton gives, to the last bit: the second search is not entered.
+    yo = [0.62, 0.35, 0.48]; no = ones(Int, 3)
+    βo = [0.3, -0.4, 0.1]; Λo = reshape([0.6, -0.3, 0.5], 3, 1)
+    zo = zeros(1); xo = 0.0
+    for _ in 1:100
+        ηo = βo .+ 0.5 * xo .+ Λo * zo
+        _, s, W, _ = GLLVModels._xs_glm(Beta(10.0, 1.0), LogitLink(), ηo, no, yo)
+        c = 0.5 .* (Λo' * W)
+        H = [Λo' * (W .* Λo)+I c; c' 0.5^2 * sum(W)+1/1.0]
+        Δ = GLLVModels._safe_solve(H, vcat(Λo' * s .- zo, 0.5 * sum(s) - (xo - 0.0) / 1.0))
+        zo = zo .+ Δ[1:1]; xo = xo + Δ[2]
+        maximum(abs, Δ) < 1e-9 && break
+    end
+    z1, x1 = GLLVModels._mode_xs(Beta(10.0, 1.0), yo, no, Λo, βo, LogitLink(), 0.5, 0.0, 1.0)
+    @test z1 == zo && x1 == xo
+    @test GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), yo, no, Λo, βo, LogitLink();
+        x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0) ≈ 1.6808367775389733 atol = 1e-10
+    @test GLLVModels.laplace_loglik_site_mi(Beta(10.0, 1.0), yo, no, Λo, βo, LogitLink();
+        x = [missing], b = [0.5], μ = [0.0], Lx = ones(1, 1)) ≈ 1.6808367775389733 atol = 1e-10
+
+    # With the predictor observed the site value is never +Inf either.
+    for x_obs in -2.0:0.5:3.0
+        v = GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
+            x_obs = x_obs, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0)
+        @test v < Inf
+    end
+end
