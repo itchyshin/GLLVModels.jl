@@ -3,7 +3,7 @@
 # On main, `X_lv` and `row_eff = :fixed` were passed to the fold fits and then ignored when the
 # held-out cells were scored: the site scores were centred at 0 instead of X_lv * alpha_lv, and
 # the row effect was left out of every held-out mean. The call returned a CVResult with no
-# message, and data generated WITH the effect scored worse with the option than without it.
+# message, and the score did not describe the fitted model.
 # For the Gaussian family `row_eff`, `pervar` and `disp_group` stopped with a raw MethodError.
 # The precedent is `offset`, refused for the same reason (#772).
 
@@ -36,6 +36,7 @@ using Distributions: Poisson, Normal, Binomial
         e
     end
     @test err isa ArgumentError && occursin("X_lv", sprint(showerror, err))
+    @test occursin("does not describe the fitted model", sprint(showerror, err))
 
     @testset "row_eff = $re, split = $sp" for re in (:fixed, :random), sp in (:random, :site)
         @test_throws ArgumentError cv_gllvm(Yr; family = Poisson(), K = 1, k_folds = 3, split = sp,
@@ -48,6 +49,7 @@ using Distributions: Poisson, Normal, Binomial
         e
     end
     @test err isa ArgumentError && occursin("row_eff", sprint(showerror, err))
+    @test occursin("does not describe the fitted model", sprint(showerror, err))
 
     @testset "Gaussian: $(first(keys(kw)))" for kw in ((; row_eff = :fixed), (; pervar = true),
                                                          (; disp_group = :species), (; X_lv = xlv))

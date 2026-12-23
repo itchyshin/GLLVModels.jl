@@ -433,10 +433,11 @@ function cv_gllvm(Y::AbstractMatrix;
     get(kwargs, :X_lv, nothing) === nothing || throw(ArgumentError(
         "cv_gllvm does not support `X_lv`: the fold fits would use it but the held-out " *
         "predictions would not (the site scores are centred at 0, not at X_lv * alpha_lv), " *
-        "which inflates CV error."))
+        "so the score does not describe the fitted model."))
     get(kwargs, :row_eff, :none) === :none || throw(ArgumentError(
         "cv_gllvm does not support `row_eff`: the fold fits would estimate a row effect but " *
-        "the held-out predictions would leave it out, which inflates CV error."))
+        "the held-out predictions would leave it out, so the score does not describe " *
+        "the fitted model."))
     if family isa Normal
         get(kwargs, :pervar, false) === false || throw(ArgumentError(
             "cv_gllvm does not support `pervar = true`: the Gaussian fold fits and the " *
