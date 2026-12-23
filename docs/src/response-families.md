@@ -507,6 +507,17 @@ cutpoints carry the category levels. The fitted cutpoints are available as
 `fit.τ`. The cumulative link is `LogitLink()` by default; pass
 `link = ProbitLink()` for a cumulative-probit (ordered-probit) model.
 
+The number of categories is **inferred from the data**, not passed as a keyword: on the
+default per-trait routes each `C_t` is the largest observed code on trait `t`; on the
+shared-cutpoint [`fit_ordinal_gllvm`](@ref) comparator, `C` is the largest observed code
+among all observed cells. If the **top** category of the study scale never appears (e.g.
+a 1–5 item with no responses coded `5`), the fit uses a smaller `C` (one fewer cutpoint)
+and gives no warning. The lower cutpoints and the loadings keep their meaning; the fit
+only cannot give a probability for the unseen top category. An empty category **below**
+the largest observed code is different: the cutpoints around it are not identified, and
+the two fitters without covariates (`fit_ordinal_gllvm_pertrait` and
+`fit_ordinal_gllvm`) give a warning that names it.
+
 For native `gllvmTMB` bridge parity, use `fit_ordinal_gllvm_pertrait()` (no-X)
 or `fit_ordinal_gllvm_pertrait_cov()` / `@formula`+X / bridge X (shared site-X):
 per-trait cutpoints with τ₁=0 fixed and K−2 free log-spacings, plus shared `γ`
