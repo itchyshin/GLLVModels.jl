@@ -271,7 +271,7 @@ const ConcurrentOrdinationFit = ConstrainedOrdinationFit
 # Public API
 export OptimizerStage, OptimizerRecord, optimizer_info,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
-       fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi,
+       fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, phylo_signal_mi, fit_gllvm_mi, fit_gllvm_mi_multi,
        miss_control, impute_model,
        spatial_cov, relatedness_cov, pedigree_to_A, pedigree_to_Ainv_sparse,
        block_V, meta_V, meta_known_V, MetaVTerm,
