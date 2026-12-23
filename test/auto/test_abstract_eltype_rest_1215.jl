@@ -50,6 +50,32 @@ ll(f) = f isa GLLVModels.GllvmFit ? f.logLik : f.loglik
         end
     end
 
+    # A `missing` cell in a loose matrix: the message names `mask` only for fitters that
+    # take one, and what it suggests has to work.
+    @testset "missing in a loose matrix: advice fits the fitter" begin
+        msg(f, Y) = try; f(Y); ""; catch e; e isa ArgumentError ? e.msg : rethrow(); end
+        for (name, f, Y0) in fitters
+            name in ("fit_gllvm, Normal", "fit_gaussian_gllvm") && continue
+            Ym = Matrix{Any}(Y0); Ym[2, 3] = missing
+            m = msg(f, Ym)
+            @test occursin("Y[2, 3]", m)
+            if startswith(name, "fit_ordinal") || name == "fit_poisson_gllvm_va"
+                @test occursin("pass `mask`", m) && occursin("Union{Missing,Int}", m)
+            else
+                @test !occursin("mask", m) && occursin("does not take missing responses", m)
+            end
+        end
+        M = trues(p, n); M[2, 3] = false
+        for (f, Y0) in ((Y -> fit_ordinal_gllvm(Y; K = 1, mask = M), Yord),
+                        (Y -> fit_ordinal_gllvm_pertrait(Y; K = 1, mask = M), Yord),
+                        (Y -> fit_poisson_gllvm_va(Y; K = 1, mask = M), Ycnt))
+            Yu = Matrix{Union{Missing, Int}}(Y0); Yu[2, 3] = missing
+            ref = ll(f(Yu))
+            @test isfinite(ref)
+            @test ll(f(Matrix{Any}(Y0))) ≈ ref rtol = 1e-8     # a number in the masked cell
+        end
+    end
+
     @testset "a concrete matrix with no typed method keeps its MethodError" begin
         @test_throws MethodError fit_poisson_gllvm_va(Float64.(Ycnt); K = 1)
     end

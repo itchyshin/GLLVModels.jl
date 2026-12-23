@@ -188,6 +188,12 @@ function _sanitize_unobserved(Y::AbstractMatrix, mask, placeholder)
     return convert(Matrix{mapreduce(typeof, promote_type, out; init = typeof(placeholder))}, out)
 end
 
+# The fitters in the list below whose typed methods take a `mask`. The others refuse one
+# (`_refuse_mask_route`), so their message must not suggest it.
+const _LOOSE_MASK_FITTERS = ("fit_ordinal_gllvm", "fit_ordinal_gllvm_pertrait",
+    "fit_ordinal_gllvm_pertrait_cov", "fit_ordinal_gllvm_pertrait_aghq",
+    "fit_poisson_gllvm_va")
+
 # A response matrix with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds
 # ordinary numbers is narrowed to its promoted concrete type; a cell that is not a number (a
 # `String`, `nothing`, and, unless `allow_missing`, `missing`) is an `ArgumentError` naming the
@@ -199,7 +205,9 @@ function _narrow_loose_response(Y::AbstractMatrix, caller::AbstractString; allow
         (v isa Real || (allow_missing && ismissing(v))) && continue
         throw(ArgumentError("$caller: Y[$(I[1]), $(I[2])] is a $(typeof(v)), not a number; " *
             "a response matrix with an abstract element type may hold only real numbers" *
-            (ismissing(v) ? " (pass `mask` to mark unobserved cells; this fitter does not take `missing` in such a matrix)" : "")))
+            (!ismissing(v) ? "" : caller in _LOOSE_MASK_FITTERS ?
+             " (give Y the element type `Union{Missing,Int}`, or put a number in the cell and pass `mask`)" :
+             " (this fitter does not take missing responses)")))
     end
     return convert(Matrix{mapreduce(typeof, promote_type, Y; init = Int)}, Y)
 end
