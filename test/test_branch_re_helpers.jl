@@ -33,8 +33,13 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
         b = [2.0, 3.0, 4.0, 5.0]
         Ra = 1 + 3 + 3 + 5.5
         U = Ra - 4 * 5 / 2
-        z_ref = (U - 8) / sqrt(4 * 4 * 9 / 12)
+        # tie groups: three 2s and two 3s, N = 8; tie-corrected variance as R wilcox.test
+        z_ref = (U - 8) / sqrt(4 * 4 / 12 * (9 - (24 + 6) / (8 * 7)))
         @test rank_sum_z(a, b) ≈ z_ref rtol = 1e-12
+        # R: qnorm(wilcox.test(a, b, correct = FALSE, exact = FALSE)$p.value / 2)
+        @test rank_sum_z(a, b) ≈ -1.637187 atol = 1e-6
+        a2 = [1.0, 1.0, 1.0, 2.0, 2.0, 3.0]; b2 = [2.0, 3.0, 3.0, 3.0, 4.0, 4.0, 4.0]
+        @test rank_sum_z(a2, b2) ≈ -2.579156 atol = 1e-6   # untied variance gave -2.500
         @test rank_sum_z(a, b) < 0
         @test rank_sum_z(b, a) ≈ -z_ref rtol = 1e-12
         # no overlap: Ra = 1+2+3 = 6, U = 0, mean 6, sd sqrt(3*4*8/12)
