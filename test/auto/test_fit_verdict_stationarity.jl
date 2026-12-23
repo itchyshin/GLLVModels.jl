@@ -1,4 +1,4 @@
-using GLLVModels, Test, LinearAlgebra, Random
+using GLLVModels, Test, LinearAlgebra, Random, StableRNGs
 using Distributions: Gamma, NegativeBinomial, Poisson, TDist
 import Optim
 
@@ -14,7 +14,11 @@ import Optim
 #
 # The unit cases have a known optimum, so the truth never comes from the code under test,
 # and they draw no random numbers. The fitter cases at the end are relations over several
-# seeds, never one seed's outcome: the same seed gives other data on another Julia version.
+# seeds, never one seed's outcome. Their data come from StableRNGs, so they are the same on
+# every Julia version. The seeds were chosen (among 12 to 1200 data sets per fitter)
+# so that without the rule the fit stops short and is called converged, on Julia 1.10 and on
+# 1.13. Where a search stops can still depend on the platform, so the tests do not ask that
+# it does.
 
 # Tolerance of the fitter relations: the `eta` of the rule. It is written out so that those
 # tests also run, and fail, on a build without the rule.
@@ -274,10 +278,12 @@ end
     # of 1e-4 the maximised log-likelihood moves by exactly n p log(1e-4). A fit in those
     # units that reports converged must therefore have reached the log-likelihood of the
     # fit in natural units. When the rule misses nothing, both are at most `eta` below the
-    # same optimum, so they differ by at most `eta`.
-    for seed in 1:6
-        rng = Xoshiro(seed); p, n = 6, 24
-        eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) * randn(rng, n)'
+    # same optimum, so they differ by at most `eta`. Without the rule these fits stop 0.4 to
+    # 3.3 short.
+    for seed in (7, 8, 15, 34, 35)
+        rng = StableRNG(seed); p, n = 6, 24
+        Z = randn(rng, 1, n); lam = 0.6 .* randn(rng, p, 1)
+        eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ lam * Z
         Y = eta .+ 0.5 .* rand(rng, TDist(4.0), p, n)
         natural = fit_studentt_gllvm(Y; K = 1, nu = 4.0)
         scaled = fit_studentt_gllvm(1e-4 .* Y; K = 1, nu = 4.0)
@@ -289,12 +295,12 @@ end
 
 @testset "fit_rrr_gllvm, fit_fourthcorner_gllvm: a site covariate in other units" begin
     # Multiplying a site covariate by 1e4 does not change the model: the slope divides by
-    # 1e4 and the maximised log-likelihood stays the same. With the covariate in those units
-    # both searches stop early (the data are those of the comment of 13 Nov 2026 on #505).
-    # A fit that then reports converged must have reached the log-likelihood of the fit in
-    # natural units.
+    # 1e4 and the maximised log-likelihood stays the same. Both fitters centre and scale the
+    # covariate (#1882). Before that, both searches stopped early in those units and the fits
+    # were called converged (comment of 13 Nov 2026 on #505). A fit that reports converged
+    # must have reached the log-likelihood of the fit in natural units.
     for seed in 1:4
-        rng = Xoshiro(seed); p, n = 8, 80
+        rng = StableRNG(seed); p, n = 8, 80
         z = randn(rng, n); lam = 0.6 .+ 0.5 .* rand(rng, p); b = 0.3 .* randn(rng, p)
         x = reshape(randn(rng, n), :, 1); tr = reshape(randn(rng, p), :, 1)
         Y = [rand(rng, Poisson(exp(b[j] + lam[j] * z[i] + 0.8))) for j in 1:p, i in 1:n]
@@ -316,11 +322,12 @@ _fvs_X(x, p) = repeat(reshape(x, 1, :, 1), p, 1, 1)
 _fvs_bound(fit, other) = !fit.converged || fit.loglik >= other.loglik - _FVS_TOL
 
 @testset "fit_rrr_gllvm, fit_fourthcorner_gllvm: calendar years as the covariate" begin
-    # 2010 + 6x instead of x: the intercepts take up the shift. Both searches stop 2 to
-    # 4000 below the optimum with the covariate in years. The slope and the intercepts are
-    # then almost collinear, which hides the shortfall from a probe along one coordinate.
+    # 2010 + 6x instead of x: the intercepts take up the shift. Before the two fitters centred
+    # the covariate (#1882) both searches stopped 2 to 4000 below the optimum here. The slope
+    # and the intercepts were then almost collinear, which hides the shortfall from a probe
+    # along one coordinate.
     for seed in 1:8
-        rng = Xoshiro(seed); p, n = 6, 50
+        rng = StableRNG(seed); p, n = 6, 50
         x = randn(rng, n); year = reshape(2010 .+ 6 .* x, :, 1)
         mu = exp.((0.8 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) .* x')
         for (family, Y) in ((Poisson(), [rand(rng, Poisson(m)) for m in mu]),
@@ -330,7 +337,7 @@ _fvs_bound(fit, other) = !fit.converged || fit.loglik >= other.loglik - _FVS_TOL
         end
     end
     for seed in 1:3
-        rng = Xoshiro(seed); p, n = 6, 50
+        rng = StableRNG(seed); p, n = 6, 50
         x = randn(rng, n); year = reshape(2010 .+ 6 .* x, :, 1); tr = randn(rng, p)
         eta = (0.8 .+ 0.4 .* randn(rng, p)) .+ 0.4 .* tr .* x' .+ (0.6 .* randn(rng, p)) .* randn(rng, n)'
         Y = [rand(rng, Poisson(exp(e))) for e in eta]
@@ -339,10 +346,35 @@ _fvs_bound(fit, other) = !fit.converged || fit.loglik >= other.loglik - _FVS_TOL
     end
 end
 
+@testset "fit_rrr_gllvm, fit_fourthcorner_gllvm: two covariates that are almost the same" begin
+    # x1 and x1 + 1e-5 x2 span the same site scores as x1 and x2, so the maximised
+    # log-likelihood is the same. Centring and scaling each column does not remove this
+    # collinearity, and both searches still stop short: 2 to 12 below the optimum in the
+    # reduced-rank fits, 0.1 to 0.4 in the fourth-corner fits.
+    near(x) = hcat(x[:, 1], x[:, 1] .+ 1e-5 .* x[:, 2])
+    for seed in (8, 9, 10, 11)
+        rng = StableRNG(seed); p, n = 6, 50
+        x = randn(rng, n, 2)
+        mu = exp.((0.8 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) .* (x * [0.7, 0.7])')
+        Y = [rand(rng, Poisson(m)) for m in mu]
+        fit(X) = fit_rrr_gllvm(Y; family = Poisson(), X = X, K = 1)
+        @test _fvs_bound(fit(near(x)), fit(x))
+    end
+    for seed in (1, 7, 9, 12)
+        rng = StableRNG(seed); p, n = 6, 50
+        x = randn(rng, n, 2); tr = randn(rng, p)
+        eta = (0.8 .+ 0.4 .* randn(rng, p)) .+ 0.4 .* tr .* (x * [0.7, 0.7])' .+
+              (0.6 .* randn(rng, p)) .* randn(rng, n)'
+        Y = [rand(rng, Poisson(exp(e))) for e in eta]
+        fit(X) = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = X, TR = reshape(tr, :, 1), K = 1)
+        @test _fvs_bound(fit(near(x)), fit(x))
+    end
+end
+
 @testset "grouped Gamma, ZIP and NB with a covariate in other units" begin
     # The covariate times 1e5: the slope divides by 1e5. All three searches stop early.
     for seed in 1:2
-        rng = Xoshiro(seed); p, n = 6, 40
+        rng = StableRNG(seed); p, n = 6, 40
         x = randn(rng, n); z = randn(rng, n); lam = 0.6 .* randn(rng, p); b = 0.4 .* randn(rng, p)
         eta = b .+ 0.4 .* x' .+ lam .* z'
         a = 1.5 .+ 3 .* rand(rng, p)
@@ -369,9 +401,9 @@ const _FVS_INNER = (maxiter = 100, tol = 1e-9)            # the fitters' inner i
 @testset "quadratic, grouped Gamma, NB and the Student-t retry: the rule asked by hand" begin
     unpack(v, p, K) = GLLVModels.unpack_lambda(v, p, K)
     pack(L) = GLLVModels.pack_lambda(L)
-    # On Julia 1.13.1 each of these four groups has a fit that stops short on "no change".
-    for seed in 1:2
-        rng = Xoshiro(seed); p, n, K, r = 6, 40, 2, 11
+    # Each of these four groups has fits that stop short on "no change".
+    for seed in (4, 6, 22)
+        rng = StableRNG(seed); p, n, K, r = 6, 40, 2, 11
         Z = randn(rng, K, n); opt = 1.2 .* randn(rng, p, K); tol = 0.7 .+ 0.6 .* rand(rng, p, K)
         top = 1.2 .+ 0.5 .* randn(rng, p)
         Y = [rand(rng, Poisson(exp(top[j] - sum(((Z[k, i] - opt[j, k]) / tol[j, k])^2 / 2 for k in 1:K))))
@@ -382,30 +414,37 @@ const _FVS_INNER = (maxiter = 100, tol = 1e-9)            # the fitters' inner i
             GLLVModels.LogLink(); _FVS_INNER...)
         @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), vec(fit.D)), fit) || !fit.converged
     end
-    for (seed, n) in ((34, 24), (13, 40))
-        rng = Xoshiro(seed); p, K, r = 6, 2, 11
+    # The three Gamma cases passed under each of 60 rounding-size changes of the data on both
+    # Julia versions. Other seeds did not: there a change can make the search meet its gradient
+    # test short of the optimum, and the rule does not look at such a fit.
+    for (seed, n, unit) in ((50, 24, 1.0), (243, 40, 1.0), (243, 40, 1e-4))
+        rng = StableRNG(seed); p, K, r = 6, 2, 11
         Z = randn(rng, K, n); lam = 0.6 .* randn(rng, p, K); b = 0.4 .+ 0.4 .* randn(rng, p)
         a = 1.5 .+ 3 .* rand(rng, p); mu = exp.(b .+ lam * Z)
-        Y = [rand(rng, Gamma(a[j], mu[j, i] / a[j])) for j in 1:p, i in 1:n]
+        Y = unit .* [rand(rng, Gamma(a[j], mu[j, i] / a[j])) for j in 1:p, i in 1:n]
         fit = fit_gamma_gllvm_grouped(Y; K = K)
         nll(t) = -GLLVModels.gamma_grouped_marginal_loglik_laplace(Y, unpack(t[(p + 1):(p + r)], p, K),
             t[1:p], exp.(t[(p + r + 1):end]); _FVS_INNER...)
         @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log.(fit.α)), fit) || !fit.converged
     end
-    let rng = Xoshiro(914071752), p = 20, n = 100, K = 2, r = 39
-        b = 0.8 .+ 0.4 .* randn(rng, p); lam = 0.6 .* randn(rng, p, K); mu = exp.(b .+ lam * randn(rng, K, n))
-        Y = [rand(rng, NegativeBinomial(1.5, 1.5 / (1.5 + m))) for m in mu]
+    for seed in (45, 67, 107, 160)
+        rng = StableRNG(seed); p, n, K, r = 6, 24, 3, 15
+        b = -0.8 .+ 0.4 .* randn(rng, p); lam = 1.1 .* randn(rng, p, K)
+        mu = exp.(clamp.(b .+ lam * randn(rng, K, n), -12, 6))
+        Y = [rand(rng, NegativeBinomial(0.6, 0.6 / (0.6 + m))) for m in mu]
         fit = fit_nb_gllvm(Y; K = K)
         nll(t) = -GLLVModels.marginal_loglik_laplace(NegativeBinomial(exp(t[end]), 0.5), Y, ones(Int, p, n),
             unpack(t[(p + 1):(p + r)], p, K), t[1:p], GLLVModels.LogLink(); hessian = fit.hessian, _FVS_INNER...)
         @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log(fit.r)), fit) || !fit.converged
     end
-    for seed in 1:4
-        rng = Xoshiro(seed); p, n = 6, 24
-        Z = randn(rng, 1, n); lam = 0.6 .* randn(rng, p, 1); eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ lam * Z
-        Y = 1e-4 .* [e + 0.5 * rand(rng, TDist(4.0)) for e in eta]
-        fit = fit_studentt_gllvm(Y; K = 1, nu = 4.0)
-        nll(t) = -GLLVModels.studentt_marginal_loglik_laplace(Y, unpack(t[(p + 1):(2p)], p, 1), t[1:p],
+    # In the last Student-t case the rescaled retry stops short as well, so its flag needs the
+    # same test.
+    for (seed, K, unit) in ((7, 1, 1e-4), (8, 1, 1e-4), (15, 1, 1e-4), (34, 1, 1e-4), (44, 2, 1.0))
+        rng = StableRNG(seed); p, n = 6, 24
+        Z = randn(rng, K, n); lam = 0.6 .* randn(rng, p, K); eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ lam * Z
+        Y = unit .* (eta .+ 0.5 .* rand(rng, TDist(4.0), p, n))
+        fit = fit_studentt_gllvm(Y; K = K, nu = 4.0)
+        nll(t) = -GLLVModels.studentt_marginal_loglik_laplace(Y, unpack(t[(p + 1):(end - 1)], p, K), t[1:p],
             exp(t[end]); ν = 4.0, _FVS_INNER...)
         @test _fvs_by_hand(nll, vcat(fit.β, pack(fit.Λ), log(fit.σ)), fit) || !fit.converged
     end
@@ -414,8 +453,8 @@ end
 @testset "fit_nb_gllvm with X_lv: a real optimum keeps its flag" begin
     # With the predictor in units of 1e3 the search ends on "no change" at the optimum. The
     # rule must be given the objective of this route, which has more parameters.
-    for seed in 3:4
-        rng = Xoshiro(seed); p, n = 6, 40
+    for seed in (2, 19, 27, 33)
+        rng = StableRNG(seed); p, n = 6, 40
         x = randn(rng, n); z = 0.6 .* x .+ randn(rng, n); lam = 0.6 .* randn(rng, p)
         b = 0.8 .+ 0.4 .* randn(rng, p); X = reshape(1e3 .* x, :, 1)
         Y = [(m = exp(b[j] + lam[j] * z[i]); rand(rng, NegativeBinomial(2.0, 2 / (2 + m)))) for j in 1:p, i in 1:n]

@@ -96,6 +96,50 @@ Evidence for the corrected version, same machine and settings:
 - Documenter's document checks (Documenter 1.20.0, draft build): pass. They fail without the
   added page line.
 
+## On the landing queue, 23 December 2026
+
+The change was moved from `a16996a22` to `1f5d4846b` (main, PR 2095, two cleanup batches and
+two batches of parity work). What the queue changed:
+
+- `fit_rrr_gllvm` and `fit_fourthcorner_gllvm` centre and scale their covariates (#1882). The
+  cases above with units of 1e4 and calendar years no longer stall. They stay as units checks;
+  two covariates that are almost the same (`x1` and `x1 + 1e-5 x2`) take their place.
+- `QuadraticFit` stores the trial counts. Both changes to its return line are kept.
+- `_fit_phylo_ordinal_xlv` has a gradient test of its own (#1290) and does not use this rule.
+- `n_init` of `fit_gamma_gllvm_grouped` and the bootstrap of `confint_lv_effects` also read
+  the flag. The news and the maths note name them.
+- All fitter data in the new tests come from StableRNGs, so they are the same on every Julia
+  version. Base Julia's generators gave other data on 1.10 than on 1.13.
+
+Evidence on that base, Linux x86_64 (Trillium), Julia 1.13.0 and 1.10.14:
+
+- New test file, with and without `--check-bounds=yes`: it passes on the branch on both
+  versions and fails on the base source (19 failures and 43 errors of 118 reached on 1.10.14).
+  With the rule in place but no fitter passing its objective: 34 of 228 fail on 1.10.14, and
+  32 or 34 on 1.13.0. Each of ten faults that take the objective away from one call of the
+  verdict makes it fail on both versions. A Student-t case (seed 44) was added for the tenth,
+  the flag of the rescaled retry.
+- Seeds: the stalls of the grouped Gamma, Student-t, reduced-rank, fourth-corner and
+  covariate cases were repeated under 40 to 60 changes of the data by a few units of rounding.
+  On the branch no such change made a chosen case fail.
+- Whole suite in 32 shards on 1.13.0, `--check-bounds=yes`, before that last case was added:
+  325174 pass, 3 fail, 2 errors, 101 broken. The five are `test_package_rename_alias.jl:18`
+  and `:20`, `test_phylo_latent_twin.jl:90`,
+  `test_destination_b_a4_s4_tree_julia_own_optimum.jl:281` and `test_confint_offset.jl:621`.
+  Main has the same five.
+- 197 existing test files that use these fitters or their families, on 1.10.14: all pass on
+  the base and on the branch.
+- 300 simulated fits (the eight fitters and three controls, four seeds) on base and branch: 25
+  flags taken, none gained, 287 fits identical. 13 Student-t fits come back with a higher
+  log-likelihood, none with a lower one. Converged but more than 1e-3 short: 34 on the base, 1
+  on the branch, of 297 with a reference. All 236 healthy converged fits keep flag and
+  estimates. No reduced-rank or fourth-corner fit loses the flag: #1882 cures them.
+- 1200 grouped Gamma fits on each version: 90 flags taken on 1.10.14 and 80 on 1.13.0, none
+  within 1e-3 of the best point found. 16 and 17 fits are short and keep the flag. Each of
+  them stops with a gradient of about 1e-5 or less and at least one shape above 5e7: the
+  gradient test is met on the flat side of a large shape.
+- Documenter build on Julia 1.10: passes, with `_fit_stationarity` on its page.
+
 ## Limits
 
 - A fit that met its gradient test is not examined. Ten simulated Gaussian `has_diag` fits
@@ -119,5 +163,5 @@ Evidence for the corrected version, same machine and settings:
   refits on the base and 134 on the branch, and interval ends moved by up to 0.13. Four
   `fit_gamma_gllvm_grouped_cov` fits used all 160 on both. These were measured with the
   first version.
-- Not run: the whole suite with the corrected version, the suite on Julia 1.10, macOS, R parity
-  outside the reduced-rank check.
+- Not run: the whole suite on Julia 1.10, macOS, Windows, R parity outside the reduced-rank
+  check.
