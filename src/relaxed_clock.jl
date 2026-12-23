@@ -459,9 +459,12 @@ If either free parameter exits clamped at its floor, the corresponding
 `converged` is `false` (pinned parameters are never boundaries). The coordinate ascent alternates E-step (node-state
 posterior via Q = B W Bᵀ), per-edge rate shrinkage, and hyperparameter updates.
 
-`fix_τ²`, `fix_σ²_eps`, `σ²_eps_init` and `τ²_floor` are variances and must be positive
-(`fix_τ² = Inf`, no shrinkage, is allowed; the others must be finite), and `μ_init` must be
-finite; anything else is an `ArgumentError`.
+`fix_τ²`, `fix_σ²_eps` and `σ²_eps_init` are variances and must be positive (`fix_τ² = Inf`,
+no shrinkage, is allowed; the others must be finite). `τ²_floor` must be finite and not
+negative, and `μ_init` must be finite. Anything else is an `ArgumentError`. `τ²_floor = 0`
+means no floor: if the τ² estimate then falls to 0 the fit is all `NaN`, with
+`converged = false` and no error. `τ²_floor` and `σ²_eps_init` are used, and checked, only
+when τ² and σ²_eps are estimated, not when `fix_τ²` or `fix_σ²_eps` is given.
 
 The free-τ² update is **moment-matching / REML-style**: the dispersion of the
 per-edge log-rate modes equals the prior variance plus the per-edge sampling
@@ -499,12 +502,13 @@ function fit_relaxed_clock(phy::EdgePhy, y::AbstractMatrix;
         "fit_relaxed_clock: fix_τ² must be positive (the prior variance of the log-rates); got $fix_τ²"))
     (fix_σ²_eps === nothing || (isfinite(fix_σ²_eps) && fix_σ²_eps > 0)) || throw(ArgumentError(
         "fit_relaxed_clock: fix_σ²_eps must be positive and finite (the observation-noise variance); got $fix_σ²_eps"))
-    (σ²_eps_init === nothing || (isfinite(σ²_eps_init) && σ²_eps_init > 0)) || throw(ArgumentError(
+    (fix_σ²_eps !== nothing || σ²_eps_init === nothing ||
+     (isfinite(σ²_eps_init) && σ²_eps_init > 0)) || throw(ArgumentError(
         "fit_relaxed_clock: σ²_eps_init must be positive and finite; got $σ²_eps_init"))
     (μ_init === nothing || isfinite(μ_init)) || throw(ArgumentError(
         "fit_relaxed_clock: μ_init must be finite (the starting mean log-rate); got $μ_init"))
-    (isfinite(τ²_floor) && τ²_floor > 0) || throw(ArgumentError(
-        "fit_relaxed_clock: τ²_floor must be positive and finite; got $τ²_floor"))
+    (fix_τ² !== nothing || (isfinite(τ²_floor) && τ²_floor >= 0)) || throw(ArgumentError(
+        "fit_relaxed_clock: τ²_floor must be finite and not negative; got $τ²_floor"))
     cm = _cond_map(phy)
     df = float(n_rep)
     ℓ = phy.branch_lengths
