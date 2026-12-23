@@ -135,6 +135,10 @@ changes. Julia 1.10.14 diagnostic only (not CI). After-task:
 2026-11-26: #1425 grouped-models postfit docs. Julia 1.13.4, `JULIA_NUM_THREADS` default.
 `julia --project=. --startup-file=no -e 'include("test/test_issue_1425_grouped_models_docs.jl")'`.
 19 passed, 0 failed, 30.8s. Docs-only; see after-task `2026-11-26-grouped-models-postfit-docs-1425.md`.
+2026-11-26: #1482 weighted Poisson `converged` vs continuation BFGS. `fit_poisson_gllvm`
+and `_bfgs_continuation` use `_nb1_grouped_g_met` on the retained stage. Test
+`test/test_issue_1482_poisson_weighted_converged.jl`; `test_convergence_553_554.jl`
+and `test_optimizer_selection.jl` green locally.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
