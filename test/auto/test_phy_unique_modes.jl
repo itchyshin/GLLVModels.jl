@@ -2,6 +2,7 @@ using Test
 using LinearAlgebra
 using Statistics
 using Random
+using DelimitedFiles
 using GLLVModels
 
 # Mode search for the per-trait phylogenetic scales of a `has_phy_unique`
@@ -11,7 +12,8 @@ using GLLVModels
 #
 # The property tests draw their inputs from a seeded generator. Each property
 # holds for every input, so the tests do not depend on the stream of one Julia
-# version. The end-to-end fits use written-out data.
+# version. The end-to-end fits use written-out data; the two largest data sets
+# are in test/fixtures/phy_unique_modes/.
 
 # Scorecard tolerance for a log-likelihood: 1e-6 + 1e-6 * max(|R|, |Julia|).
 _modes_ll_tol(a, b) = 1e-6 + 1e-6 * max(abs(a), abs(b))
@@ -450,5 +452,39 @@ end
         ll_R = -64.4681800049
         fit = fit_gaussian_gllvm(Y; K = 2, has_phy_unique = true, Σ_phy = S, X = X)
         moved_to(fit, ll_R, Y, S, X, 2)
+    end
+
+    # Two parts of the search matter only with 10 or more traits in the
+    # measurements, so their data sets are read from files (rows are traits).
+    fixture(name) = readdlm(joinpath(@__DIR__, "..", "fixtures", "phy_unique_modes", name),
+                            ',', Float64)
+
+    @testset "two sizes in one sign pattern: 12 traits, 120 sites" begin
+        # Without the search: logLik -614.944709. gllvmTMB: -614.660417 with one start
+        # and with ten. The better mode has the signs of the trait means and larger
+        # scales than the closed-form start; the descent from that start ends
+        # elsewhere, and only the sizes tried along its ray reach the better mode.
+        # Σ_phy has two groups of identical tips here (rank 2). On such matrices
+        # gllvmTMB ends about 1.4e-4 below this fitter, inside the tolerance.
+        Y = fixture("size_y.csv")
+        S = fixture("size_S.csv")
+        @test size(Y) == (12, 120)
+        @test S == S' && rank(S) == 2
+        ll_R = -614.660416829
+        fit = fit_gaussian_gllvm(Y; K = 1, has_phy_unique = true, Σ_phy = S)
+        moved_to(fit, ll_R, Y, S, nothing, 1)
+    end
+
+    @testset "a turn at the fit: Σ_phy with negative entries, 10 traits, 80 sites" begin
+        # Without the search: logLik -346.160860. gllvmTMB: -345.530639 with one start
+        # and with ten. No start of the search ends below the fit here; turning signs
+        # at the fit and descending from there does.
+        Y = fixture("turn_y.csv")
+        S = fixture("turn_S.csv")
+        @test size(Y) == (10, 80)
+        @test S == S' && any(<(0), S)
+        ll_R = -345.530638622
+        fit = fit_gaussian_gllvm(Y; K = 1, has_phy_unique = true, Σ_phy = S)
+        moved_to(fit, ll_R, Y, S, nothing, 1)
     end
 end
