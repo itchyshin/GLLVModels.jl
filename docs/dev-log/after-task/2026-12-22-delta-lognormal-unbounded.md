@@ -15,7 +15,7 @@ Say for which data the delta-lognormal likelihood has no finite maximum, for `pr
 ## 3a. Decisions and Rejected Alternatives
 
 - Only the one-species condition is tested. The pair and group conditions hold for most sparse tables (in the simulations, all 24 tables at 15% occupancy with `K >= 1` and no planted defect), and a proper local maximum can exist beside them, so a rule on the data alone would mark nearly every sparse fit.
-- Equality is exact, with no tolerance. Nearly equal values give a finite maximum.
+- Equality is up to rounding: `log y - offset` may spread by at most 1e-13. Exact equality, the first choice, missed equal rates under an effort offset (found in review). Values 1e-12 apart are not equal; they give a finite maximum.
 - Under `:shared` the slope is read along the whole path (`beta - c`, the loadings row and the sdlog scaled together). The slope in the log sdlog alone was rejected: for `K = 0` it is zero wherever the sdlog is at its best value for the current predictor, on the rising path as well.
 - The numbers are kept and `converged` is set to false with one plain warning. This is the convention of draft PRs 1864, 2014 and 2015. Refusing the fit (as PR 1267 does for Gamma and Beta) and adding a keyword or a field were rejected as larger changes.
 - The check runs before the estimates are unpacked. The objective closure in the fitter assigns to the same local names as the estimates, so a call made afterwards changes the returned sdlog. The first version had this fault; the test now pins `loglik` against the objective at the returned estimates.
@@ -63,7 +63,7 @@ Refs #1243 and #1319. No issue or pull request was opened, changed or commented 
 - "No fit with a finite maximum is touched" holds by construction: the data condition proves an infinite supremum. Measured: 0 reports among 972 simulated fits on data with a provably finite maximum and 0 among 1266 fits on data where the conditions decide nothing.
 - "The numbers do not change" is measured: 3360 of 3360 simulated fits are bit-identical in `loglik`, estimates and iteration count, and 72 fits with the check switched on and off in one process return identical numbers.
 - The report is not complete. Of 394 base fits that said converged while the log-likelihood was still rising, the branch reports 205. The other 189 run away through two or more species at once or through the one common sdlog.
-- Under `:separate` any table with a species that has one positive value now returns `converged = false` with the default settings. That changes downstream behaviour: `aic`, `bic` and `loglikelihood` print their existing not-converged warning, and bootstrap refits of such replicates are rejected, each with the new warning.
+- Under `:separate` any table with a species that has one positive value now returns `converged = false` with the default settings. That changes downstream behaviour: `aic`, `bic` and `loglikelihood` print their existing not-converged warning, and bootstrap refits of such replicates are rejected, each with the new warning. `select_lv` keeps converged fits only, so it now stops with an error on such a table, and `sanity_multi` no longer passes.
 - The conditions for `K >= 1` are sufficient, not necessary. No simulated fit contradicted them, which is evidence and not a proof.
 
 Rose verdict: PASS WITH NOTES. The full `Pkg.test()`, the Documenter build and any comparison with gllvmTMB were not run.

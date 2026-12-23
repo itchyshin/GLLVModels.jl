@@ -175,7 +175,11 @@ same quantity is off by 0.09 to 54.
 Only the one-species case: `u` constant over `S_t`, `n_t >= 1` (with one common sdlog: every species
 with positive values). Reasons:
 
-- it is exact for `K = 0`, holds for every K, and is tested with equality only, so no threshold;
+- it is exact for `K = 0`, holds for every K, and needs no threshold beyond rounding. Values count
+  as equal when `log y - offset` spreads by at most 1e-13. Exact equality is not enough: one rate
+  times unequal effort, with the log effort as the offset, gives values that differ in their last
+  digits (by up to 1.4e-14 in simulations). The maximum of such data is finite only because of
+  that rounding, at an sdlog of 1e-14 or less;
 - under `:separate` Result 3 shows that no returned point can be a maximum, so the flag is always
   right there;
 - it names the species whose sdlog cannot be estimated.
@@ -212,9 +216,10 @@ is a whole number of at least 1 on a rising path and tends to 0 in a Heywood cas
 The argument uses only that the density at its centre grows without limit as the scale shrinks.
 
 - Lognormal and per-species Gaussian (complete tables): every site is a joint site, so Result 1
-  needs an exact linear relation among at most K + 1 species over all n sites: a constant species, or
-  `n <= K + 1`. With one common variance the supremum is infinite exactly when the centred table has
-  rank at most K (Tipping and Bishop 1999).
+  needs an exact linear relation among at most K + 1 species over all n sites, for example a constant
+  species, two species on one line (the same trait in two units), or `n <= K + 1`. With one common
+  variance the supremum is infinite exactly when the centred table has rank at most K and below p
+  (Tipping and Bishop 1999).
 - Delta-Gamma: the same conditions with the shape going to infinity; the gain is half a unit per
   lost dimension per e-fold of the shape. The delta-Gamma data of #1143 have two species that share
   exactly one site.

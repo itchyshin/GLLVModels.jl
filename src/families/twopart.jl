@@ -662,22 +662,25 @@ end
 # docs/dev-log/decisions/2026-12-22-delta-lognormal-unbounded-likelihood.md.
 #
 # Species whose positive values are all equal on the scale the model sees, `log y - offset`
-# (one positive value counts; equality is exact, no tolerance). Returns those species, the
-# number of positive values of each, the common value of each, and the number of species
-# whose positive values are not all equal.
+# (one positive value counts). Equal means equal up to rounding, a spread of at most 1e-13: one
+# rate times unequal effort, with the log effort as the offset, gives values that differ in
+# their last digits (by up to 1.4e-14 in simulations). Returns those species, the number of
+# positive values of each, the first value of each, and the number of species whose positive
+# values are not all equal.
 function _dln_equal_positive_species(Y::AbstractMatrix, offset)
     p, n = size(Y)
     sp = Int[]; np = Int[]; cv = Float64[]; nvar = 0
     @inbounds for t in 1:p
-        c = NaN; k = 0; eq = true
+        c = NaN; k = 0; lo = Inf; hi = -Inf
         for j in 1:n
             Y[t, j] > 0 || continue
             u = log(Y[t, j]) - (offset === nothing ? 0.0 : offset[t, j])
             k += 1
-            k == 1 ? (c = u) : (eq &= u == c)
+            k == 1 && (c = u)
+            lo = min(lo, u); hi = max(hi, u)
         end
         k == 0 && continue
-        eq ? (push!(sp, t); push!(np, k); push!(cv, c)) : (nvar += 1)
+        hi - lo <= 1e-13 ? (push!(sp, t); push!(np, k); push!(cv, c)) : (nvar += 1)
     end
     return sp, np, cv, nvar
 end
@@ -742,10 +745,11 @@ function _dln_unbounded(Y::AbstractMatrix, offset, predictor::Symbol, disp_group
     end
     which = join(("$(sp[i]) ($(np[i]))" for i in 1:min(length(sp), 10)), ", ") *
             (length(sp) > 10 ? " and $(length(sp) - 10) more" : "")
+    same = offset === nothing ? "equal" : "equal on the scale `log y - offset`"
     how = disp_group === :shared ?
-        "Every species with positive values has all of them equal, so the one common sdlog " *
+        "Every species with positive values has all of them $same, so the one common sdlog " *
         "(disp_group = :shared) can go to 0" :
-        "A species whose positive values are all equal (one positive value counts) lets its " *
+        "A species whose positive values are all $same (one positive value counts) lets its " *
         "own sdlog (disp_group = :species) go to 0"
     cure = disp_group === :shared ?
         "No species varies in its positive values, so no sdlog can be estimated." :
@@ -804,10 +808,10 @@ Exposing the kwarg is the measurement prerequisite for closing that gap. This
 holds under both `predictor` modes.
 
 Data with no finite maximum. If a species has its own sdlog (`disp_group = :species`)
-and its positive values are all equal on the scale the model sees (`log y - offset`;
-one positive value counts), the log-likelihood rises without limit as that sdlog goes
-to 0. The same holds for one common sdlog when every species with positive values has
-them equal. Under `predictor = :separate` such a fit is returned with
+and its positive values are all equal, up to rounding, on the scale the model sees
+(`log y - offset`; one positive value counts), the log-likelihood rises without limit
+as that sdlog goes to 0. The same holds for one common sdlog when every species with
+positive values has them equal. Under `predictor = :separate` such a fit is returned with
 `converged = false` and one warning that names the species. Under
 `predictor = :shared` a proper local maximum can exist as well, so the fit is reported
 that way only if the search was still on the rising path when it stopped, or had run

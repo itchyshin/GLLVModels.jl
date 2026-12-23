@@ -25,9 +25,16 @@ using Test, GLLVModels, Random, LinearAlgebra
     @test sp == [1, 2, 4] && np == [3, 1, 4] && cv[3] == 0.0 && nvar == 0
     @test eqsp([0 3 3; 1 2 0], nothing)[1] == [1]        # an integer table
     @test eqsp(zeros(2, 3), nothing) == (Int[], Int[], Float64[], 0)
-    # Equality is exact, with no tolerance: values one part in 1e12 apart are not equal. Such
-    # data have a finite maximum (the sdlog is the small spread) and must not be reported.
+    # Values one part in 1e12 apart are not equal. Such data have a finite maximum (the sdlog
+    # is the small spread) and must not be reported.
     @test eqsp([2.0 2.0 * (1 + 1e-12) 0.0], nothing) == (Int[], Int[], Float64[], 1)
+    # Equal up to rounding is equal: one rate times unequal effort, with the log effort as the
+    # offset, gives `log y - offset` that differs in the last digit. A rate that is one part in
+    # 1e12 larger at one site is still a difference.
+    e = [1.0 2.0 3.0 5.0 10.0]; ue = log.(0.3 .* e) .- log.(e)
+    @test 0 < maximum(ue) - minimum(ue) < 1e-15
+    @test eqsp(0.3 .* e, log.(e)) == ([1], [5], [ue[1]], 0)
+    @test eqsp(0.3 .* e .* [1 1 1 1 1 + 1e-12], log.(e)) == (Int[], Int[], Float64[], 1)
     # The warning names at most ten species and counts the rest.
     Ym = zeros(12, 3)
     for t in 1:12
@@ -137,6 +144,17 @@ end
             @test !(@test_logs min_level = quiet unbounded(Y, nothing, :shared, dg, negll, θ, 0))
         end
     end
+    # Two such species, one on its rising path and one at its local maximum (K = 0, so the
+    # objective is a sum over species): the fit is reported and only the rising one is named.
+    Y2 = zeros(2, n); Y2[1, 1:20] .= 1.5; Y2[2, 1:npos] .= exp(3.0); c1 = log(1.5)
+    nll2 = θ -> (sd = length(θ) == 3 ? exp(θ[3]) : exp.(θ[3:4]);
+                 -delta_lognormal_marginal_loglik_laplace(Y2, zeros(2, 0), θ[1:2], θ[1:2], sd; Λz = zeros(2, 0)))
+    @test (@test_logs (:warn, r"no finite maximum.*: 1 \(20\)\. ") unbounded(
+        Y2, nothing, :shared, :species, nll2, [c1 - 1e-4, θmax[1], log(1e-4), θmax[2]], 0))
+    # One common sdlog: every species moves along the path. Species 2 is 5 sdlogs from its
+    # common value here, so the slope would be negative if that species were left behind.
+    @test (@test_logs (:warn, r"no finite maximum.*: 1 \(20\), 2 \(5\)\. ") unbounded(
+        Y2, nothing, :shared, :shared, nll2, [c1 - 1e-3, c - 1e-2, log(2e-3)], 0))
     # If the objective cannot be evaluated beside the estimate (it then returns 1e12) the
     # slope cannot be read, and nothing is reported here.
     bad = θ -> 1e12
@@ -249,7 +267,7 @@ end
 
     # Offset. Equality is judged on log y - offset: species 3 of Y2 is no longer equal-valued
     # when its offsets differ, and a species with unequal values is when the offset explains
-    # them.
+    # them (one rate of 0.3 at efforts 1, 3 and 5; `log y - offset` differs in the last digit).
     O = zeros(4, 60); O[3, :] .= 0.3 .* randn(MersenneTwister(5), 60)
     logs, f = Test.collect_test_logs(min_level = quiet) do
         fit_delta_lognormal_gllvm(Y2; K = 1, offset = O)
@@ -258,14 +276,25 @@ end
     Y5 = copy(Y0); O5 = zeros(4, 60); k = 0
     for i in axes(Y5, 2)
         Y5[3, i] > 0 || continue
-        Y5[3, i] = (1.0, 2.0, 4.0)[1 + (k += 1) % 3]; O5[3, i] = log(Y5[3, i])
+        e = (1.0, 3.0, 5.0)[1 + (k += 1) % 3]; Y5[3, i] = 0.3 * e; O5[3, i] = log(e)
     end
     f = @test_logs (:warn, named("3 \\($n3\\)")) match_mode = :any fit_delta_lognormal_gllvm(Y5; K = 1, offset = O5)
     @test !f.converged
+    # The values of Y differ here, so the warning says on which scale they are equal.
+    @test_logs (:warn, r"all equal on the scale `log y - offset`") match_mode = :any fit_delta_lognormal_gllvm(Y5; K = 1, offset = O5)
     logs, f = Test.collect_test_logs(min_level = quiet) do
         fit_delta_lognormal_gllvm(Y5; K = 1)             # without the offset the values differ
     end
     @test !unbounded(logs)
+
+    # The verdict of the search still counts: a search stopped after two iterations is not
+    # converged, on ordinary data (nothing to report) and on such data (reported as well).
+    for pred in (:separate, :shared)
+        f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y0; K = 1, predictor = pred, iterations = 2)
+        @test !f.converged
+    end
+    f = @test_logs (:warn, named("2 \\(1\\)")) match_mode = :any fit_delta_lognormal_gllvm(Y1; K = 1, iterations = 2)
+    @test !f.converged
 
     # `fit_gllvm` reaches the same fitter.
     f = @test_logs (:warn, named("2 \\(1\\)")) match_mode = :any fit_gllvm(Y1; family = DeltaLogNormal(), K = 1)
@@ -312,4 +341,11 @@ end
     # the fit is left alone as well.
     f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y1; K = 1, predictor = :shared)
     @test f.converged
+    # The check reads the search that is returned. For very small responses the fitter searches
+    # twice (see its comment). Here the first search stops on the rising path and the second
+    # one ends at the local maximum, so there is nothing to report.
+    Y7 = zeros(1, 40); Y7[1, 1:29] .= 1e-8
+    f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y7; K = 1, predictor = :shared)
+    @test f.converged
+    @test f.σ[1] > 10
 end
