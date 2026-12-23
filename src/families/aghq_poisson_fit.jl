@@ -51,7 +51,8 @@ returned fit, `loglik` and `converged` are unchanged. Refit with `aghq = 9` to c
 quadrature gives no warning. Families without an existing quadrature marginal evaluated at given parameters
 (NB2, Tweedie, ordinal, delta-Gamma, Gaussian, and every other Laplace fitter) are not audited.
 """
-function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),kwargs...)
+function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),
+        _laplace_audit::Bool=true,kwargs...)
     n_init>=1 || throw(ArgumentError("fit_poisson_gllvm: n_init must be at least 1; got $n_init"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing &&
        _aghq_request(aghq) !== :off
@@ -63,7 +64,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
         "fit_poisson_gllvm: n_init > 1 is not available with aghq; use aghq_control=(multistart=true,)"))
     if request===:off
         fit=_poisson_best_of_starts(Y,K,n_init,kwargs)
-        _laplace_audit_warn(fit,"fit_poisson_gllvm") do
+        _laplace_audit && _laplace_audit_warn(fit,"fit_poisson_gllvm") do
             get(kwargs,:X_lv,nothing)===nothing && fit.weights===nothing && 1<=K<=3 && fit.link isa LogLink ?
                 aghq_poisson_problem(Y,K;k=9,mask=get(kwargs,:mask,nothing),offset=fit.offset) : nothing
         end

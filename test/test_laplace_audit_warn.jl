@@ -29,6 +29,12 @@ _is_audit(l) = occursin("Gauss-Hermite", string(l.message))
         @test fit.integration === nothing
         @test fit isa GLLVModels.BinomialFit
     end
+    @testset "bootstrap refits do not repeat the warning" begin
+        Y = _audit_binary(1)
+        fit, _ = _audit_msgs(() -> fit_gllvm(Y; family = Binomial(), K = 1))
+        _, logs = _audit_msgs(() -> confint(fit, Y; method = :bootstrap, n_boot = 4, seed = 1))
+        @test !any(_is_audit, logs)
+    end
     @testset "benign data and unsupported settings do not warn" begin
         rng = MersenneTwister(7); n = 60; z = randn(rng, n)
         Yb = [rand(rng) < 1 / (1 + exp(-(0.2 * t + 0.6 * z[s]))) ? 1 : 0 for t in 1:5, s in 1:n]

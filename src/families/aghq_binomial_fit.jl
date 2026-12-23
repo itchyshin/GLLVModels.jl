@@ -27,7 +27,8 @@ returned fit, `loglik` and `converged` are unchanged. Refit with `aghq = 9` to c
 quadrature gives no warning. Families without an existing quadrature marginal evaluated at given parameters
 (NB2, Tweedie, ordinal, delta-Gamma, Gaussian, and every other Laplace fitter) are not audited.
 """
-function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),kwargs...)
+function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
+        _laplace_audit::Bool=true,kwargs...)
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
@@ -35,7 +36,7 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     end
     if request===:off
         fit=_fit_binomial_gllvm_laplace(Y;K=K,kwargs...)
-        _laplace_audit_warn(fit,"fit_binomial_gllvm") do
+        _laplace_audit && _laplace_audit_warn(fit,"fit_binomial_gllvm") do
             get(kwargs,:X_lv,nothing)===nothing && 1<=K<=3 && fit.link isa Union{LogitLink,ProbitLink,CLogLogLink} ?
                 aghq_binomial_problem(Y,K;k=9,N=get(kwargs,:N,nothing),link=fit.link,mask=get(kwargs,:mask,nothing),offset=fit.offset) : nothing
         end

@@ -706,6 +706,7 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_failure_bounds.jl")
     _shard_include("test_aghq_binomial.jl")
     _shard_include("test_aghq_simulate_n_size.jl")
+    _shard_include("test_laplace_audit_warn.jl")
     # P1 numeric twins of the aghq policy rows vs gllvmTMB (Poisson / binomial / Gaussian fits).
     _shard_include("test_aghq_p1_twin.jl")
     _shard_include("test_aghq_public_binomial.jl")
