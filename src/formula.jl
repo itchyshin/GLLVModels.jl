@@ -694,7 +694,7 @@ struct SourceTermSpec
     unique::Union{Bool,Nothing}
     name::Symbol
     K::Union{Nothing,Expr,Symbol,QuoteNode}
-    d::Union{Nothing,Int}
+    d::Union{Nothing,Int,Symbol}
 end
 
 _is_structured_call(expr) = expr isa Expr && expr.head === :call &&
@@ -791,7 +791,7 @@ function _recognize_source_term(expr::Expr)
     return _build_source_term_spec(kind, group, kwargs)
 end
 
-function _build_source_term_spec(kind::Symbol, group::Symbol, kwargs::AbstractDict)
+function _build_source_term_spec(kind::Symbol, group::Symbol, kwargs::AbstractDict; quoted_rank=false)
     if kind === :dep
         _reject_unknown_kwargs(kwargs, (), kind)
         return SourceTermSpec(:dep, group, nothing, nothing, :source, nothing, nothing)
@@ -809,8 +809,16 @@ function _build_source_term_spec(kind::Symbol, group::Symbol, kwargs::AbstractDi
         name = haskey(kwargs, :name) ? _literal_symbol(kwargs[:name], :name) : :kernel
         if kind === :kernel_latent
             _reject_unknown_kwargs(kwargs, (:K, :d, :name, :unique), kind)
-            d = haskey(kwargs, :d) ? _literal_positive_int(kwargs[:d], :d) : 1
             unique = _read_optional_flag(kwargs, :unique, false)
+            rank = get(kwargs, :d, 1)
+            d = if quoted_rank && rank isa String && rank == "auto"
+                :auto
+            elseif quoted_rank && rank isa Integer && !(rank isa Bool) && rank == 0
+                unique || throw(ArgumentError("rank zero requires unique=true"))
+                0
+            else
+                _literal_positive_int(rank, :d)
+            end
             return SourceTermSpec(:kernel_latent, group, nothing, unique, name, K, d)
         elseif kind === :kernel_indep
             _reject_unknown_kwargs(kwargs, (:K, :name, :common), kind)
@@ -928,8 +936,7 @@ function _source_term_covariance(spec::SourceTermSpec, data; kernel_env=NamedTup
         size(K, 1) == length(levels) || throw(DimensionMismatch(
             "$(spec.kind)(...) K has $(size(K,1)) rows but group `$(spec.group)` has $(length(levels)) levels"))
         if spec.kind === :kernel_latent
-            return SourceCovariance(K; groups=ids, name=spec.name, mode=:latent,
-                rank=spec.d, unique=(spec.unique === true))
+            return _kernel_latent_source(spec, K, ids)
         elseif spec.kind === :kernel_indep
             common = spec.common === nothing ? false : spec.common
             return SourceCovariance(K; groups=ids, name=spec.name, mode=:indep, common=common)
@@ -939,6 +946,15 @@ function _source_term_covariance(spec::SourceTermSpec, data; kernel_env=NamedTup
             return SourceCovariance(K; groups=ids, name=spec.name, mode=:dep)
         end
     end
+end
+
+function _kernel_latent_source(spec::SourceTermSpec, K, groups)
+    automatic = spec.d === :auto
+    unique = spec.unique === true
+    source = spec.d === 0 ?
+        SourceCovariance(K; groups, name=spec.name, mode=:indep) :
+        SourceCovariance(K; groups, name=spec.name, rank=automatic ? 1 : spec.d, unique)
+    return automatic ? auto_rank(source) : source
 end
 
 """
@@ -1096,6 +1112,18 @@ confounds the residual variance require a positive `sigma_eps_fixed`.
 Complete Gaussian responses at fixed ranks use the direct Gaussian source
 fitter. Other supported responses at fixed ranks use the structured
 selector with a single candidate. Automatic selection uses the same selector.
+
+A quoted Gaussian identity-link formula can also contain two
+`kernel_latent(group, K=K, name="source", d=1, unique=true)` terms on the
+same grouping with distinct names. Resolve both matrices through
+`kernel_env` and give their common row order in `kernel_labels`. Supply a
+positive fixed `sigma_eps_fixed`. Mark terms with `d = "auto"` and pass
+name-keyed `ranks` to select ranks. For blocked CV, supply `folds` in
+measurement order and use `return_selection=true` to inspect the fold
+scores and failures. With one measurement per group, positive candidate
+ranks, and trait-specific variances on both kernels, `gaussian_restarts=true`
+uses the same bounded training restarts as the source selector. A positive
+numeric companion rank can remain fixed while the other term is searched.
 """
 function gllvm(formula::Expr, Y::AbstractMatrix, data;
                kernel_env=NamedTuple(), kernel_labels,
@@ -1119,6 +1147,14 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
     count(==(1), terms) == 1 ||
         throw(ArgumentError("the quoted formula requires one explicit intercept"))
     model_terms = filter(!=(1), terms)
+    kernel_pair = length(model_terms) == 2 &&
+        all(t -> Meta.isexpr(t, :call) && first(t.args) === :kernel_latent, model_terms)
+    if kernel_pair
+        family isa Normal || throw(ArgumentError("quoted kernel_latent pairs require Gaussian responses"))
+        sigma = get(kwargs, :sigma_eps_fixed, nothing)
+        sigma === nothing && throw(ArgumentError("quoted kernel_latent pairs require a positive sigma_eps_fixed"))
+        _source_fixed_sigma(sigma)
+    end
     cols = Tables.columntable(data)
     labels = collect(kernel_labels)
     all(x -> !ismissing(x) && !(x isa AbstractFloat && isnan(x)), labels) &&
@@ -1132,7 +1168,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         Meta.isexpr(term, :call) && length(term.args) >= 2 ||
             throw(ArgumentError("quoted formulas require a relatedness or latent covariance term"))
         kind, group = term.args[1:2]
-        kind in (:phylo_latent, :animal_latent, :latent, fixed_covariance_terms...) ||
+        (kernel_pair || kind in (:phylo_latent, :animal_latent, :latent, fixed_covariance_terms...)) ||
             throw(ArgumentError("unsupported quoted formula term: $kind"))
         if Meta.isexpr(group, :call, 3) && group.args[1] === :|
             group.args[2] in (1, :(0 + trait)) ||
@@ -1150,6 +1186,14 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
             throw(ArgumentError("kernel_labels must cover every observed group"))
         groups = [label_index[label] for label in observations]
         options = _structured_call_kwargs(term.args[3:end])
+        if kernel_pair
+            spec = _build_source_term_spec(kind, group, options; quoted_rank=true)
+            C = _resolve_kernel(spec.K, kernel_env)
+            size(C) == (length(labels), length(labels)) ||
+                throw(DimensionMismatch("kernel_labels must match the structured covariance dimensions"))
+            push!(sources, _kernel_latent_source(spec, C, groups))
+            continue
+        end
         matrix_key = kind in (:phylo_latent, :phylo_indep, :phylo_dep) ? :vcv :
                      kind in (:animal_latent, :animal_indep, :animal_dep) ? :A : nothing
         if kind in fixed_covariance_terms
@@ -1194,7 +1238,9 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
     base_sources = [s isa _AutoRankSource ? s.source : s for s in sources]
     names = Set(s.name for s in base_sources)
     single_fixed = length(sources) == 1 && first(model_terms).args[1] in fixed_covariance_terms
-    (single_fixed || length(sources) == 2 && (names == Set((:phy, :tip)) || names == Set((:animal, :tip)))) ||
+    kernel_pair && length(names) != 2 &&
+        throw(ArgumentError("the two kernel_latent terms require distinct names"))
+    (kernel_pair || single_fixed || length(sources) == 2 && (names == Set((:phy, :tip)) || names == Set((:animal, :tip)))) ||
         throw(ArgumentError("provide one fixed relatedness term, or pair one relatedness term with one latent term"))
     has_fixed_covariance = any(t -> t.args[1] in fixed_covariance_terms, model_terms)
     if has_fixed_covariance
@@ -1238,7 +1284,7 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
         # Gaussian source fitters already use the identity link.
         kwargs = Base.structdiff((; kwargs...), NamedTuple{(:link,)})
     end
-    if automatic && :animal in names
+    if !kernel_pair && automatic && :animal in names
         rho = something(animal_rho, 1)
         rho isa Real && !(rho isa Bool) && rho == 1 ||
             throw(ArgumentError("automatic animal rank selection requires rho=1"))
@@ -1290,6 +1336,8 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
     end
     animal_rho === nothing ||
         throw(ArgumentError("animal_latent(...) does not accept keyword(s) rho with numeric ranks"))
+    kernel_pair && !automatic && get(kwargs, :gaussian_restarts, false) &&
+        throw(ArgumentError("gaussian_restarts requires automatic kernel ranks"))
     !automatic && haskey(kwargs, :ranks) &&
         throw(ArgumentError("numeric formula ranks are fixed; omit ranks"))
     if family isa Normal && get(kwargs, :sigma_eps_fixed, nothing) === nothing
@@ -1311,6 +1359,9 @@ function gllvm(formula::Expr, Y::AbstractMatrix, data;
     automatic && return fit_gllvm(Y, sources; family, return_selection, kwargs...)
     if family isa Normal && eltype(Y) <: Real && !return_selection &&
             !any(key -> haskey(kwargs, key), (:mask, :criterion))
+        if kernel_pair && get(kwargs, :gaussian_restarts, nothing) === false
+            kwargs = Base.structdiff((; kwargs...), NamedTuple{(:gaussian_restarts,)})
+        end
         return fit_gaussian_sources(Y; sources=resolved, kwargs...)
     end
     any(s -> s.mode === :dep, resolved) && throw(ArgumentError(
