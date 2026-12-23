@@ -132,8 +132,8 @@ end
 end
 
 # Normal traits use the identity link, so η is the mean itself. The mixed kernels
-# called the link-blind `_clamp_eta(η)`, which caps η at ±30 for every link: a Normal
-# trait whose mean lay outside [-30, 30] was fitted against a mean pinned at ±30, and
+# called the link-blind `_clamp_eta(η)`, which caps η at ±30 for every link: any cell of a
+# Normal trait whose mean lay outside [-30, 30] was fitted against a mean pinned at ±30, and
 # `fit_mixed_gllvm` returned wrong β/σ with `converged = true`. They now call the
 # link-aware `_clamp_eta(link, η)` (#1154), which leaves identity-link η alone.
 @testset "mixed-family: identity-link η is not clamped at ±30" begin
