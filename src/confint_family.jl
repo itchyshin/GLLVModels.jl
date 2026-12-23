@@ -4060,7 +4060,7 @@ sits on the positive part only), and an offset error below about `3e-4` per cell
 the bootstrap draws do use the offset at those cells. AGHQ Poisson / binomial fits
 keep their offset and need no keyword. Offsets are accepted for the fit types whose
 fitters take one (`PoissonFit`, `BinomialFit`, `NBFit`, `NB1Fit`, `GP1Fit`, `BetaFit`,
-`GammaFit`, `ExponentialFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
+`GammaFit`, `ExponentialFit`, `LognormalFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
 fits without covariates, `TruncatedPoissonFit`, `TruncatedNegBin2Fit` and its per-trait
 form, `CensoredPoissonFit`, and the delta, hurdle and zero-inflated families `DeltaLogNormalFit`,
 `DeltaGammaFit`, `HurdlePoissonFit`, `HurdleNBFit`, `ZIPFit`, `ZINBFit`, `ZIBFit`). Any
