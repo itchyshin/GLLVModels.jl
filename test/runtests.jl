@@ -80,6 +80,7 @@ _register_shard_table!(4, (
         "test_beta_binomial_grouped_verdict_515.jl", "test_zi_twin.jl", "test_zi_recovery.jl",
         "test_missing_predictor_phylo.jl", "test_confint_offset.jl", "test_predict_offset_shared.jl",
         "test_predict_modes_training.jl", "test_confint_bootstrap_verdict_nb1.jl", "test_confint_bootstrap_verdict_zi.jl",
+        "test_bootstrap_ci_zip_1549.jl",
         "test_confint_bootstrap_verdict_bhob.jl", "test_confint_bootstrap_verdict_nb.jl", "test_second_order_delta_followup.jl",
         "test_second_order_lognormal_ci.jl", "test_covariates.jl", "test_fit_gllvm_cov_family_guard_1449.jl",
         "test_cov_mode_search_gamma.jl",
@@ -121,6 +122,7 @@ _register_shard_table!(4, (
         "test_laplace_dual_safety.jl", "test_phylo_nb_xlv.jl", "test_phylo_nb_xlv_mode_1125.jl", "test_destination_b_joint_identification.jl",
         "test_destination_b_joint_poisson.jl", "test_gp1_laplace.jl", "test_gp1_verdict.jl",
         "test_nb_shared_r_boundary.jl", "test_grouped_dispersion_beta_gamma.jl", "test_beta_clamp_weight_sites.jl", "test_nb_grouped_upper_warn.jl",
+        "test_compoisson_loglink_1231.jl", 
         "test_gamma_shape_upper_warn.jl", "test_gamma_logpdf_large_shape.jl", "test_beta_logpdf_large_phi.jl", "test_gamma_logpdf_siblings.jl", "test_nb_cov_two_starts.jl", "test_fit_verdict_gradient.jl",
         "test_nb_beta_x_identity.jl", "test_beta_grouped_mode_search.jl", "test_nb1_x_identity.jl",
         "test_zip_x_identity.jl", "test_issue_719_docs_deploy_guard.jl", "test_tweedie.jl",
@@ -132,6 +134,7 @@ _register_shard_table!(4, (
         "test_postfit_zib_tweedie.jl", "test_extract_latent_scores.jl", "test_select_lv_759.jl",
         "test_issue_1478_select_lv_kwargs.jl",
         "test_select_lv_p1_twin.jl", "test_issue_108_anova_docs.jl", "test_cross_kernel.jl",
+        "test_issue_1425_grouped_models_docs.jl", 
         "test_source_covariance.jl", "test_grouped_gaussian.jl", "test_destination_b_public.jl",
         "test_destination_b_b1_unit_obs_paired_fit.jl", "test_destination_b_b1_cluster2_paired_fit.jl", "test_b1_fixed_point_marginal_curvature_protocol.jl",
         "test_precision_shared_residual.jl", "test_phylo_latent_rounding_floor.jl", "test_destination_b_dense_uncertainty.jl",
@@ -156,7 +159,7 @@ _register_shard_table!(4, (
         "test_confint_inspect_p1.jl", "test_data_twins_p1.jl", "test_predict_offset_twin_p1.jl",
         "test_off_mixed_twin_p1.jl", "test_destination_b_s4_public_phylo_dep_probe_harness.jl", "test_temporal_api.jl",
         "test_temporal_helpers.jl", "test_zip_betaz_wald_926.jl", "test_zerostep_verdict_sweep.jl",
-        "test_derived_ci_sweep.jl", "test_nb_grouped_postfit.jl", "test_eta_clamp_rescue_874.jl",
+        "test_derived_ci_sweep.jl", "test_nb_grouped_postfit.jl", "test_grouped_cov_predict.jl", "test_eta_clamp_rescue_874.jl",
         "test_derived_decisions.jl", "test_random_slope_internals.jl", "test_interrupt_rethrow.jl",
         "test_docstring_ref_linebreaks.jl",
         "test_nb_mite_multistart_1022.jl",
@@ -190,6 +193,7 @@ _register_shard_table!(4, (
         "test_coevolution_kronecker.jl", "test_spde_delaunay.jl", "test_spde_fit.jl",
         "test_spde_latent_postfit.jl", "test_spde_converged_at_start_1220.jl",
         "test_spde_absolute_init_warn_1220.jl", "test_phylo_binomial_xlv_mode.jl", "test_delta_fit.jl",
+        "test_confint_spde_latent_ident_warn_1228.jl", 
         "test_delta_postfit.jl", "test_hurdle_poisson.jl", "test_hurdle_nb.jl",
         "test_delta_gamma.jl", "test_missing_data.jl", "test_missing_response_extra.jl",
         "test_missing_predictor_poisson.jl", "test_missing_predictor_multi.jl", "test_nb_grouped_wald_speed_552.jl",
@@ -197,7 +201,10 @@ _register_shard_table!(4, (
         "test_confint_bootstrap_verdict_poisson.jl", "test_confint_bootstrap_verdict_beta.jl", "test_confint_bootstrap_verdict_hurdle_delta.jl",
         "test_truncnb2_ci_boundary.jl", "test_confint_bootstrap_ordered_beta.jl", "test_confint_bootstrap_verdict_rest.jl",
         "test_confint_bootstrap_boundary_per_param.jl", "test_second_order_tweedie_grouped_ci.jl", "test_diagnostics.jl",
-        "test_summary_table.jl", "test_formula.jl", "test_simulate.jl",
+        "test_summary_table.jl", "test_formula.jl", "test_simulate.jl", "test_simulate_n_size.jl",
+        "test_simulate_1539.jl",
+        "test_simulate_1536.jl",
+        "test_simulate_1532.jl",
         "test_species_covariates.jl", "test_fourthcorner.jl", "test_structural_confint.jl",
         "test_variational_negbin.jl", "test_variational_dgamma.jl", "test_bridge_grouped_dispersion.jl",
         "test_bridge_x.jl", "test_bridge_lognormal.jl", "test_bridge_truncated_input.jl",
@@ -214,10 +221,12 @@ _register_shard_table!(4, (
         "test_cov_1125x_confint_select.jl", "test_cov_1125x_formula_internal.jl",
         "test_cov_1125x_links.jl", "test_cov_1125x_cv_show.jl",
         "test_cov_1125x_mi_lowrank.jl", "test_cov_1125x_postfit_loadings.jl",
+        "test_confint_sigma_phy_1178.jl",
     ),
     (
         "test_likelihood.jl", "test_packing.jl", "test_docstring_animal_dep_twin.jl",
-        "test_spatial_dep.jl", "test_fit.jl", "test_laplace_K_bounds.jl",
+        "test_spatial_dep.jl", "test_fit.jl", "test_forwarddiff_cholesky_diagonal_start.jl",
+        "test_laplace_K_bounds.jl",
         "test_fixed_effects.jl", "test_reml.jl", "test_lv_predictor.jl",
         "test_sparse_phy.jl", "test_grouped_profile_inversion.jl", "test_grouped_profile_dense_oracle.jl",
         "test_grouped_profile_public.jl", "test_marginal_target_intervals.jl", "test_lowrank_cholesky.jl",
@@ -261,6 +270,7 @@ _register_shard_table!(4, (
         "test_cov_ord_latent_p1.jl", "test_cov_phylo_twins_p1.jl", "test_totoro_323_track_a_harness.jl",
         "test_temporal_oracles.jl", "test_temporal_fit_receipts.jl", "test_temporal_composed_receipts.jl",
         "test_zip_zinb_stall.jl", "test_robustness_sweep.jl", "test_convergence_553_554.jl",
+        "test_issue_1482_poisson_weighted_converged.jl",
         "test_eta_clamp_869.jl", "test_response_support_730_va_ordinal.jl", "test_truncpois_boot_782.jl", "test_truncated_confint_masked_nan_730.jl",
         "test_n_lt_p.jl", "test_spde_projector_validation.jl", "test_response_support_730_siblings.jl",
         "test_covariate_nonfinite.jl",
@@ -302,7 +312,8 @@ _register_shard_table!(8, (
         "test_core070_receipts.jl", "test_ordinal_link_input.jl", "test_em_phylo_sigma_eps_floor.jl",
         "test_relaxed_clock_estep_clade.jl", "test_relaxed_clock_boundary_876.jl", "test_spatial_cov.jl",
         "test_gaussian_formula_covariates.jl", "test_loading_profile_stage1_harness.jl", "test_predict_missing_p1.jl",
-        "test_zip_observed_laplace.jl", "test_convergence_553_554.jl", "test_response_support_730.jl",
+        "test_zip_observed_laplace.jl", "test_convergence_553_554.jl",
+        "test_issue_1482_poisson_weighted_converged.jl", "test_response_support_730.jl",
         "test_derived_decisions.jl", "test_n_lt_p.jl", "test_random_slope_internals.jl",
         "test_docstring_postfit_mask_offset_750.jl", "test_docstring_confint_lv_effects.jl", "test_mask_missing_763.jl",
         "test_cov_1124e_fixed_mask.jl", "test_cov_1124e_optimizer.jl",
@@ -319,6 +330,7 @@ _register_shard_table!(8, (
         "test_grouped_dispersion_tweedie_nb1.jl", "test_beta_grouped_mode_search.jl", "test_nb1_x_identity.jl",
         "test_issue_719_docs_deploy_guard.jl", "test_tweedie_grouped_engine_health.jl", "test_studentt_scale_invariance_1154.jl", "test_studentt_input_validation.jl",
         "test_com_poisson_mode_search.jl", "test_formula_pervar.jl", "test_issue_108_anova_docs.jl",
+        "test_issue_1425_grouped_models_docs.jl",
         "test_destination_b_b1_joint_gaussian_paired_fit.jl", "test_phylo_latent_twin.jl", "test_destination_b_phylo_independent_receipt.jl",
         "test_destination_b_pedigree_precision.jl", "test_destination_b_a4_s4_public_dense_bridge.jl", "test_destination_b_phylo_uncertainty.jl",
         "test_bridge_precision_multivariate.jl", "test_cross_objective_known_answer.jl", "test_cross_objective_helpers.jl",
@@ -384,7 +396,7 @@ _register_shard_table!(8, (
         "test_bridge_zip_nox.jl", "test_bridge_truncated_input.jl", "test_hessian_kwarg.jl",
         "test_core070_interface_registry.jl", "test_core070_shape_boundaries.jl", "test_derived_ci_surfaces.jl",
         "test_cross_lineage_extract_internals.jl", "test_off_all_count_twin_p1.jl", "test_temporal_api.jl",
-        "test_temporal_likelihood_internals.jl", "test_nb_grouped_postfit.jl", "test_extractors_invariants.jl",
+        "test_temporal_likelihood_internals.jl", "test_nb_grouped_postfit.jl", "test_grouped_cov_predict.jl", "test_extractors_invariants.jl",
         "test_changelog_structure.jl",
     ),
     (
@@ -608,6 +620,7 @@ println(_SHARD === nothing ?
     _shard_include("test_kernel_dep.jl")
     _shard_include("test_kernel_latent.jl")
     _shard_include("test_fit.jl")
+    _shard_include("test_forwarddiff_cholesky_diagonal_start.jl")
     _shard_include("test_gaussian_K_bounds.jl")
     _shard_include("test_laplace_K_bounds.jl")
     _shard_include("test_fixed_effects.jl")
@@ -648,6 +661,7 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_sigma_phy_identity.jl")
     _shard_include("test_profile_rootfind.jl")
     _shard_include("test_confint_bootstrap.jl")
+    _shard_include("test_bootstrap_derived_beta_fixed_f803.jl")
     _shard_include("test_confint_derived.jl")
     _shard_include("test_profile_ci_derived_search_args_f803.jl")
     _shard_include("test_profile_better_optimum.jl")
@@ -767,6 +781,7 @@ println(_SHARD === nothing ?
     _shard_include("test_laplace_alloc_equiv.jl")
     _shard_include("test_nb_fit.jl")
     _shard_include("test_nb1.jl")
+    _shard_include("test_compoisson_loglink_1231.jl")
     _shard_include("test_gp1_laplace.jl")
     _shard_include("test_gp1_verdict.jl")
     _shard_include("test_gp1_mode_backtrack.jl")
@@ -883,6 +898,7 @@ println(_SHARD === nothing ?
     _shard_include("test_model_comparison.jl")
     # #108: tutorial gllvm_anova section (status vocabulary, claim boundary) and the behaviour it states.
     _shard_include("test_issue_108_anova_docs.jl")
+    _shard_include("test_issue_1425_grouped_models_docs.jl")
     # P1 behavioural twins (itchyshin/GLLVModels.jl#684 item 2): print.anova table fields and the
     # extract_latent_scores refusal vs gllvmTMB R/aghq-report.R and R/extract-latent-scores.R.
     _shard_include("test_c1_behaviour_p1.jl")
@@ -956,6 +972,7 @@ println(_SHARD === nothing ?
     _shard_include("test_spde_latent.jl")
     _shard_include("test_miss_spatial.jl")
     _shard_include("test_spde_latent_postfit.jl")
+    _shard_include("test_confint_spde_latent_ident_warn_1228.jl")
     _shard_include("test_spde_latent_binomial_trials.jl")
     _shard_include("test_spde_latent_mode_flag_747.jl")
     _shard_include("test_spde_converged_at_start_1220.jl")
@@ -996,7 +1013,9 @@ println(_SHARD === nothing ?
     _shard_include("test_masked_gaussian_converged_735.jl")   # #735
     _shard_include("test_fix_1107.jl")   # #1107 derive Gaussian mask from missing
     _shard_include("test_issue_1430_docs.jl")   # #1430 docs: allowmissing before missing in Y
+    _shard_include("test_issue_1502.jl")   # refs #1502 masked fit_gllvm(Normal()) trait-intercept route
     _shard_include("test_confint_na_y.jl")   # #1144 confint / profile_ci / bootstrap_ci refuse missing / NaN in y
+    _shard_include("test_confint_sigma_phy_1178.jl")   # #1178
     _shard_include("test_confint_y_keyword_1524.jl")
     _shard_include("test_na_input_maskless_gaussian.jl")   # #1147 typed error for missing / NaN on maskless Gaussian fitters
     _shard_include("test_missing_predictor_fiml.jl")
@@ -1030,6 +1049,7 @@ println(_SHARD === nothing ?
     _shard_include("test_confint_bootstrap_verdict_tweedie.jl")
     _shard_include("test_confint_bootstrap_verdict_ordinal.jl")
     _shard_include("test_confint_bootstrap_verdict_zi.jl")
+    _shard_include("test_bootstrap_ci_zip_1549.jl")
     _shard_include("test_confint_bootstrap_verdict_hurdle_delta.jl")
     _shard_include("test_confint_bootstrap_verdict_truncated.jl")
     _shard_include("test_truncnb2_ci_boundary.jl")
@@ -1070,9 +1090,14 @@ println(_SHARD === nothing ?
     _shard_include("test_optimizer_selection.jl")
     _shard_include("test_formula_no_intercept_default.jl")
     _shard_include("test_simulate.jl")
+    _shard_include("test_simulate_n_size.jl")
+    _shard_include("test_simulate_1539.jl")
+    _shard_include("test_simulate_1536.jl")
+    _shard_include("test_simulate_1532.jl")
     _shard_include("test_species_covariates.jl")
     _shard_include("test_fourthcorner.jl")
     _shard_include("test_row_effects.jl")
+    _shard_include("test_cursor_1127fx_1564.jl")
     _shard_include("test_row_random.jl")
     _shard_include("test_constrained_ordination.jl")
     _shard_include("test_rrr.jl")
@@ -1159,6 +1184,8 @@ println(_SHARD === nothing ?
     _shard_include("test_cv_species_binomial_trials.jl")
     _shard_include("test_cv_grouped_dispersion_1211.jl")
     _shard_include("test_gaussian_intercept.jl")
+    # #1631: `link = IdentityLink()` on the Gaussian routes is accepted and stripped; other links error.
+    _shard_include("test_gaussian_normal_link.jl")
     _shard_include("test_gaussian_formula_covariates.jl")
     _RUN_QUALITY && include("test_quality.jl")
     _shard_include("test_loading_profile_stage0.jl")
@@ -1249,7 +1276,9 @@ println(_SHARD === nothing ?
     _shard_include("test_derived_ci_sweep.jl")
     _shard_include("test_tweedie_speed.jl")
     _shard_include("test_nb_grouped_postfit.jl")
+    _shard_include("test_grouped_cov_predict.jl")
     _shard_include("test_convergence_553_554.jl")
+    _shard_include("test_issue_1482_poisson_weighted_converged.jl")
     _shard_include("test_eta_clamp_869.jl")
     _shard_include("test_eta_clamp_rescue_874.jl")
     _shard_include("test_response_support_730.jl")
@@ -1426,6 +1455,16 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y_relaxed_grouped_show.jl")
     _shard_include("test_cov_1125y_reml_misc.jl")
     _shard_include("test_cov_1125y_zi_fit_show.jl")
+    # cursor-cloud-1125y15 coverage lane (appended; does not shift prior shard pins).
+    _shard_include("test_cov_1125y15_takahashi.jl")
+    _shard_include("test_cov_1125y15_sparse_likelihood.jl")
+    _shard_include("test_cov_1125y15_na_profile.jl")
+    _shard_include("test_cov_1125y15_twopart_ordered.jl")
+    _shard_include("test_cov_1125y15_trunc_negbin_va.jl")
+    _shard_include("test_cov_1125y15_joint_precision.jl")
+    _shard_include("test_cov_1125y15_isdm_nb.jl")
+    _shard_include("test_cov_1125y15_phylo_node.jl")
+    _shard_include("test_cov_1125y15_misc_guards.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")

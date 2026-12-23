@@ -352,7 +352,12 @@ With `has_diag = true` and `K_W == 0`, the data identify only the sum
 and R fits that whole sum as the unit-tier unique part. The `:unit` value
 therefore uses the identified denominator `sigma_y_site(fit)` and equals
 [`communality`](@ref) (#701); `level = :unit_obs` carries no separate tier in
-that case. With `K_W > 0`, a `GllvmFit` does not identify the split between
+that case.
+
+`level = :unit_obs` needs a within-unit loading block (`K_W > 0`). Without
+one there is no reduced-rank term at that tier and no communality to report:
+the result is `NaN` for every trait, whether or not the fit stores a diagonal
+`σ²_W` (`gllvmTMB` returns `NULL` for a tier without a reduced-rank term). With `K_W > 0`, a `GllvmFit` does not identify the split between
 the `:unit` and `:unit_obs` tiers, so the tier-scoped value depends on the
 starting values; see [`extract_Sigma(::GllvmFit)`](@ref). With `K_W > 0` this
 holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
@@ -360,6 +365,13 @@ holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
 function extract_communality(fit::GllvmFit; level::Symbol = :unit)
     lvl = _validate_communality_level(level)
     lvl === :total && return communality(fit)
+    # No W-tier loading block: no reduced-rank term at `:unit_obs`, so there is
+    # no tier-scoped communality (R returns NULL). Without this guard a stored
+    # diagonal `σ²_W > 0` gave 0 / σ²_W = 0, a zero communality for a tier that
+    # `_r_tier_present` treats as folded into the unit tier.
+    if lvl === :unit_obs && !(fit.model.K_W > 0 && fit.pars.Λ_W !== nothing)
+        return fill(NaN, fit.model.p)
+    end
     shared = diag(_r_tier_shared(fit, lvl))
     total = diag(_r_tier_total(fit, lvl))
     return [(isfinite(t) && t > 0) ? s / t : NaN for (s, t) in zip(shared, total)]
@@ -558,12 +570,16 @@ Per-trait variance-share decomposition. For `component = :shared` (the
 default), mirrors `gllvmTMB::extract_proportions()`'s `shared_unit` row:
 numerator `(Λ_B Λ_Bᵀ)_tt`, denominator the sum of every R tier component the
 fit genuinely carries (`shared_unit` + `unique_unit` + `shared_unit_obs` +
-`unique_unit_obs`, whichever are present — `σ_eps²` is never one of them,
-same tier-scoping as [`extract_communality`](@ref) /
-[`extract_correlations`](@ref)). This tier-scoped `:shared` route is now the
-DEFAULT; on a fit with only a `:unit`
-tier and no diagonal (e.g. `has_diag = false`), it degenerates to `1.0` for
-every trait, matching R's own degenerate behaviour on such a fit.
+`unique_unit_obs`, whichever are present) PLUS the Gaussian observation
+variance `σ_eps²`, which gllvmTMB 0.9.0 reports as its `residual` component
+and counts in the denominator for Gaussian traits. This is the DEFAULT, and it
+equals `extract_proportions(fit; level = :total)` for a fit without a W tier
+or diagonal. (Before 15 Dec 2026 the default left `σ_eps²` out and returned
+`1.0` for every trait on such a fit; [`extract_communality`](@ref) and
+[`extract_correlations`](@ref) still describe the selected source alone and
+exclude `σ_eps²`.) Exception: with `has_diag = true` and `K_W == 0` the
+identified unit denominator `sigma_y_site(fit)` already contains `σ_eps²`, so it
+is not added a second time.
 
 Any other `component` (`:unique_W`, `:unique_B`, `:unique_Wd`, `:residual`),
 or `level = :total`, forwards unchanged to the existing [`proportions`](@ref)
@@ -582,6 +598,7 @@ function extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::
     total = zeros(Float64, fit.model.p)
     _r_tier_present(fit, :unit) && (total .+= diag(_r_tier_total(fit, :unit)))
     _r_tier_present(fit, :unit_obs) && (total .+= diag(_r_tier_total(fit, :unit_obs)))
+    _r_unit_folds_diag(fit) || (total .+= fit.pars.σ_eps^2)   # R's `residual` component
     shared_unit = diag(_r_tier_shared(fit, :unit))
     return [(isfinite(t) && t > 0) ? s / t : NaN for (s, t) in zip(shared_unit, total)]
 end

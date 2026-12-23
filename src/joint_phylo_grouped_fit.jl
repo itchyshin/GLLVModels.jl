@@ -209,7 +209,8 @@ function fit_joint_phylo_grouped_gaussian(Y::AbstractMatrix{<:Real}, phy::Precis
     trait_variance = vec(sum(abs2, residual0; dims = 2)) ./ max(n - 1, 1)
     trait_variance .= max.(trait_variance, 1e-3)
     theta0 = if start === nothing
-        theta = vcat(beta0, init_theta_rr(p, rank))
+        # loadings start at the residual SD scale when that is above 1 (Q-F16B-2), not O(1)
+        theta = vcat(beta0, max(sqrt(sum(trait_variance) / p), 1.0) .* init_theta_rr(p, rank))
         phylo_mode === :explicitunique && append!(theta, log.(sqrt.(0.15 .* trait_variance)))
         append!(theta, log.(sqrt.(0.70 .* trait_variance)))
         for _ in termvec

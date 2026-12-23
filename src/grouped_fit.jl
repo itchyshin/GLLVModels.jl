@@ -280,18 +280,26 @@ function _grouped_initial_parameters(data::Matrix{Float64}, D::Matrix{Float64},
         terms::Vector{GroupingTerm})
     p = size(data, 1)
     theta = collect(D \ vec(data))
+    # Scale-aware start (Q-F16B-2): group SDs and loadings start at a fraction of the
+    # residual SD of the mean-only fit (when that is above 1), not at the fixed 0.25 / O(1).
+    # On a response of size 1e4 or more the fixed start sits where the likelihood is flat in the group
+    # variance and LBFGS stops at once.
+    residual = vec(data) - D * view(theta, 1:size(D, 2))
+    residual_sd = std(residual)
+    # one-sided: a response below unit scale keeps the fixed start, which already works there
+    scale = isfinite(residual_sd) ? max(residual_sd, 1.0) : 1.0
+    group_log_sd = log(0.25 * scale)
     for term in terms
         if term.mode === :latent
-            append!(theta, init_theta_rr(p, term.rank))
-            term.unique && append!(theta, fill(log(0.25), term.common ? 1 : p))
+            append!(theta, scale .* init_theta_rr(p, term.rank))
+            term.unique && append!(theta, fill(group_log_sd, term.common ? 1 : p))
         elseif term.mode === :indep
-            append!(theta, fill(log(0.25), term.common ? 1 : p))
+            append!(theta, fill(group_log_sd, term.common ? 1 : p))
         else
-            append!(theta, init_theta_rr(p, p))
+            append!(theta, scale .* init_theta_rr(p, p))
         end
     end
-    residual = vec(data) - D * view(theta, 1:size(D, 2))
-    push!(theta, log(max(std(residual) / 2, 0.1)))
+    push!(theta, log(max(residual_sd / 2, 0.1)))
     return theta
 end
 

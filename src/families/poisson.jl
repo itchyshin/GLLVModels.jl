@@ -269,6 +269,20 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             "fit_poisson_gllvm: weights are not supported together with X_lv; remove one of them"))
         weights = _normalize_weights(weights, p, n; Y = Y, mask = msk,
                                      caller = "fit_poisson_gllvm")
+        # A zero weight drops the cell exactly like `mask`, so fold it into the observation
+        # mask: the placeholder at unobserved cells, the warm start and the η-clamp check then
+        # treat a zero-weight cell as they treat a masked one, and a trait whose weights are
+        # all zero is refused like a trait with no observed cell (its intercept and loadings
+        # are not identified; the fit used to keep their start values and report convergence).
+        if any(iszero, weights)
+            msk = weights .> 0
+            for t in 1:p
+                any(view(msk, t, :)) || throw(ArgumentError(
+                    "fit_poisson_gllvm: trait $t (row $t of `Y`) has no cell with a positive " *
+                    "weight: every cell is unobserved or has weight 0, so its parameters are " *
+                    "not identified. Drop that trait from `Y` or give it a positive weight."))
+            end
+        end
     end
     # A zero weight drops the cell exactly like `mask`, so the support check skips it too.
     _check_response_support(:count, Y, weights === nothing ? msk : weights .> 0;
@@ -489,10 +503,15 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     _optimizer_stage!(stages, :primary, outer_optimizer, derivative_route, controls, initial)
     stage_callback = (name, method, result; accepted = true) ->
         _optimizer_stage!(stages, name, method, derivative_route, controls, result; accepted = accepted)
+    # #505 / #1482: `Optim.converged` also fires on a zero-length line-search step far from
+    # a stationary point; require the scale-aware gradient test used by scalar NB1 and ordinal
+    # (`_nb1_grouped_g_met`) on the stage that supplies the retained estimate, including
+    # legacy BFGS continuation (#554).
+    conv_test = r -> Optim.converged(r) && _nb1_grouped_g_met(r, g_tol)
     θ̂, nll, conv, iters = if optimizer === nothing
-        _bfgs_continuation(run_fit, initial; stage_callback = stage_callback)
+        _bfgs_continuation(run_fit, initial; stage_callback = stage_callback, conv_test = conv_test)
     else
-        (Optim.minimizer(initial), Optim.minimum(initial), Optim.converged(initial),
+        (Optim.minimizer(initial), Optim.minimum(initial), conv_test(initial),
          Optim.iterations(initial))
     end
     actual_optimizer = _last_accepted_optimizer(stages)

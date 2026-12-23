@@ -27,20 +27,25 @@ StatsAPI.deviance(fit::AnyGllvmFit) = -2 * StatsAPI.loglikelihood(fit)
 # ---------------------------------------------------------------------------
 
 # Linear-interpolation crossing of the line through (x1,y1)-(x2,y2) at y=threshold.
+# Equal ordinates have no crossing to interpolate: return x1, as R's `interp()` does.
 function _cross_rho_interp(x1::Real, y1::Real, x2::Real, y2::Real, threshold::Real)
+    y2 == y1 && return x1
     return x1 + (threshold - y1) * (x2 - x1) / (y2 - y1)
 end
 
 # Walk the (sorted-by-rho) grid away from `best_i` in direction `dir` (:down
-# decreasing index / :up increasing index) looking for the first point whose
-# delta_deviance crosses `threshold`. Returns (bound, bounded::Bool).
+# decreasing index / :up increasing index) looking for the first PAIR of
+# neighbours that brackets `threshold` (inner point at or below it, outer point
+# at or above it), as R does (`kernel-helpers.R`). Requiring only the outer point
+# to be above the threshold extrapolated when the best point itself was above it,
+# which gave a bound on the wrong side of the estimate. Returns (bound, bounded::Bool).
 function _cross_rho_bracket(r::AbstractVector, dd::AbstractVector, best_i::Integer,
                             threshold::Real, dir::Symbol)
     n = length(r)
     if dir === :down
         j = best_i - 1
         while j >= 1
-            if dd[j] >= threshold
+            if dd[j] >= threshold && dd[j + 1] <= threshold
                 return _cross_rho_interp(r[j], dd[j], r[j + 1], dd[j + 1], threshold), true
             end
             j -= 1
@@ -49,7 +54,7 @@ function _cross_rho_bracket(r::AbstractVector, dd::AbstractVector, best_i::Integ
     else
         j = best_i + 1
         while j <= n
-            if dd[j] >= threshold
+            if dd[j] >= threshold && dd[j - 1] <= threshold
                 return _cross_rho_interp(r[j - 1], dd[j - 1], r[j], dd[j], threshold), true
             end
             j += 1
@@ -413,6 +418,9 @@ end
 
 """
     profile_cross_rho(A_H, A_P, W, refit; rho_grid = range(-0.9, 0.9; length=19),
+                      rho = nothing, eps = 1e-8, metrics = nothing, keep_fits = false)
+        -> NamedTuple
+    profile_cross_rho(A_H, A_P, W, rho::AbstractVector{<:Real}, refit;
                       eps = 1e-8, metrics = nothing, keep_fits = false)
         -> NamedTuple
 
@@ -442,21 +450,32 @@ Returns `(table, best_rho, fits)`, `fits === nothing` unless `keep_fits`.
 `table` is a `NamedTuple` of equal-length vectors with columns `rho, logLik,
 relative_logLik, delta_deviance, is_best, convergence, pd_hessian, status,
 error` (+ any `metrics` columns) — `relative_logLik = logLik - max(logLik)`,
-`delta_deviance = 2*(max(logLik) - logLik)`, `is_best` flags the eligible maximiser,
+`delta_deviance = 2*(max(logLik) - logLik)`, where the maximum is taken over the
+eligible refits only (as in gllvmTMB); both columns are `NaN` on rows that are not
+eligible (errored, non-finite `logLik`, not converged, or non-PD Hessian), so
+`profile_cross_rho_ci(table.rho, table.delta_deviance)` is centred on the eligible
+maximiser. `is_best` flags the eligible maximiser,
 `status` is `:ok`/`:error`, `error` the caught exception message (empty
 string on success).
 """
 function profile_cross_rho(A_H, A_P, W, refit;
-                           rho_grid::AbstractVector{<:Real} = range(-0.9, 0.9; length = 19),
+                           rho_grid::Union{Nothing, AbstractVector{<:Real}} = nothing,
+                           rho::Union{Nothing, AbstractVector{<:Real}} = nothing,
                            eps::Real = 1e-8,
                            metrics::Union{Nothing, Function} = nothing,
                            keep_fits::Bool = false)
+    rho_grid !== nothing && rho !== nothing &&
+        throw(ArgumentError("pass either rho_grid or rho, not both."))
+    grid = rho !== nothing ? rho :
+           rho_grid !== nothing ? rho_grid :
+           range(-0.9, 0.9; length = 19)
     applicable(refit, A_H, 0.0) || throw(ArgumentError("refit must be callable as refit(K, rho)."))
-    all(r -> isfinite(r) && abs(r) <= 1, rho_grid) ||
+    !isempty(grid) || throw(ArgumentError("rho_grid must be non-empty."))
+    all(r -> isfinite(r) && abs(r) <= 1, grid) ||
         throw(ArgumentError("every rho_grid entry must be finite and in [-1, 1]."))
 
-    n = length(rho_grid)
-    rho = Float64.(collect(rho_grid))
+    n = length(grid)
+    rho_vals = Float64.(collect(grid))
     logLik = fill(NaN, n)
     convergence = falses(n)
     pd_hessian = falses(n)
@@ -467,11 +486,11 @@ function profile_cross_rho(A_H, A_P, W, refit;
 
     for i in 1:n
         try
-            K = make_cross_kernel(A_H, A_P, W; rho = rho[i], eps = eps)
-            f = refit(K, rho[i])
+            K = make_cross_kernel(A_H, A_P, W; rho = rho_vals[i], eps = eps)
+            f = refit(K, rho_vals[i])
             fits[i] = f
             logLik[i] = Float64(_cross_rho_field(f, (:logLik, :loglik), NaN))
-            convergence[i] = Bool(_cross_rho_field(f, (:converged, :convergence), false))
+            convergence[i] = Bool(_cross_rho_field(f, (:converged,), false))
             pd_hessian[i] = Bool(_cross_rho_field(f, (:pd_hessian,), true))
             status[i] = :ok
             if metrics !== nothing
@@ -491,19 +510,22 @@ function profile_cross_rho(A_H, A_P, W, refit;
     finite_ll = findall(isfinite, logLik)
     isempty(finite_ll) &&
         throw(ArgumentError("every refit failed or returned a non-finite logLik; see the `error` column."))
-    maxll = maximum(view(logLik, finite_ll))
-    relative_logLik = logLik .- maxll
-    delta_deviance = 2 .* (maxll .- logLik)
     eligible = findall(i -> status[i] == :ok && convergence[i] && pd_hessian[i], 1:n)
     eligible = intersect(eligible, finite_ll)
     isempty(eligible) && throw(ArgumentError(
         "no refit with finite logLik, converged=true, and pd_hessian=true; " *
         "see the table columns convergence, pd_hessian, and error"))
+    # Reference is the best ELIGIBLE refit (as gllvmTMB kernel-helpers.R); other rows get NaN.
+    maxll = maximum(view(logLik, eligible))
+    relative_logLik = fill(NaN, n)
+    delta_deviance = fill(NaN, n)
+    relative_logLik[eligible] = logLik[eligible] .- maxll
+    delta_deviance[eligible] = 2 .* (maxll .- logLik[eligible])
     is_best = falses(n)
     is_best[eligible[argmax(view(logLik, eligible))]] = true
-    best_rho = rho[findfirst(is_best)]
+    best_rho = rho_vals[findfirst(is_best)]
 
-    table = (rho = rho, logLik = logLik, relative_logLik = relative_logLik,
+    table = (rho = rho_vals, logLik = logLik, relative_logLik = relative_logLik,
             delta_deviance = delta_deviance, is_best = is_best,
             convergence = convergence, pd_hessian = pd_hessian,
             status = status, error = errmsg)
@@ -512,6 +534,14 @@ function profile_cross_rho(A_H, A_P, W, refit;
     end
 
     return (table = table, best_rho = best_rho, fits = keep_fits ? fits : nothing)
+end
+
+function profile_cross_rho(A_H, A_P, W, rho::AbstractVector{<:Real}, refit;
+                           eps::Real = 1e-8,
+                           metrics::Union{Nothing, Function} = nothing,
+                           keep_fits::Bool = false)
+    return profile_cross_rho(A_H, A_P, W, refit;
+                             rho = rho, eps = eps, metrics = metrics, keep_fits = keep_fits)
 end
 
 # ---------------------------------------------------------------------------
@@ -525,8 +555,11 @@ end
 
 # Kaiser-normalized orthogonal varimax (standard SVD-iteration algorithm).
 # Returns (Λ_rotated, T) with T orthogonal, T'T ≈ I.
+# Same iteration and stopping rule as R `stats::varimax` (which gllvmTMB's
+# rotate_loadings calls), including its default `eps = 1e-5`, so both packages
+# stop at the same iterate (card Q-E2).
 function _varimax_rotation(Λ::AbstractMatrix; normalize::Bool = true,
-                           maxit::Integer = 1000, tol::Real = 1e-6)
+                           maxit::Integer = 1000, tol::Real = 1e-5)
     p, k = size(Λ)
     if k <= 1
         return Matrix{Float64}(Λ), Matrix{Float64}(I, k, k)
@@ -559,21 +592,30 @@ function _promax_rotation(Λ::AbstractMatrix; m::Real = 4)
     k <= 1 && return Λv, Tv
     Q = Λv .* abs.(Λv) .^ (m - 1)
     U = (Λv' * Λv) \ (Λv' * Q)
-    dscale = 1.0 ./ diag(U' * U)
+    # Column scaling as in R `stats::promax`: d = diag(solve(U'U)). Computed as
+    # the squared row norms of inv(U) (identical in exact arithmetic) so the
+    # condition number of U is not squared by forming the Gram matrix U'U.
+    Uinv = U \ Matrix{Float64}(I, k, k)
+    dscale = vec(sum(abs2, Uinv; dims = 2))
     U = U * Diagonal(sqrt.(dscale))
     T = Tv * U
     return Λ * T, T
 end
 
 """
-    rotate_loadings(fit::GllvmFit, Y; level = :unit, method = :varimax,
+    rotate_loadings(fit::GllvmFit, Y; X = nothing, level = :unit, method = :varimax,
                     order_axes = true, sign_anchor = :auto,
                     anchor_traits = nothing) -> NamedTuple
 
 Rotate a fitted GLLVM's loadings, mirroring `gllvmTMB::rotate_loadings`
 (`rotate-loadings.R:90-217`). `method`: `:varimax` (orthogonal, Kaiser-
 normalized), `:promax` (oblique, `m = 4`), or `:none` (identity — also the
-automatic short-circuit at `d = 1`). `order_axes = true` reorders axes by
+automatic short-circuit at `d = 1`). Both follow R's `stats::varimax` /
+`stats::promax`: the varimax iteration stops when the sum of singular values
+grows by less than a factor `1 + 1e-5` (R's `eps = 1e-5`, `maxit = 1000`), and
+promax uses the varimax start with power `m = 4` and column scaling
+`sqrt(diag(solve(U'U)))`; varimax loadings can therefore differ from R by about
+`1e-5` on start-sensitive fits. `order_axes = true` reorders axes by
 decreasing loading sum-of-squares (`colSums(Λ²)`, computed on the raw
 rotated `Λ` before any standardization); `sign_anchor = :auto` flips each
 axis's sign so its anchor trait (the largest-`|loading|` trait, or
@@ -585,7 +627,11 @@ skips sign-fixing. Permutation and sign are folded into the returned `T` so
 Current scope: `fit::GllvmFit` at `level = :unit` only — the
 R contract's `TwoLevelFit`-level mapping (`:unit`/`:unit_obs`) is not built.
 `Y` must match what was passed to the fit (as everywhere else in
-`GLLVModels.jl` — the fit does not store its data).
+`GLLVModels.jl` — the fit does not store its data). For a fit made with fixed
+effects (`fit_gaussian_gllvm(y; K, X = X)`), pass the same `X` (a `p × n × q`
+array) as the `X` keyword; it is forwarded to `getLV(fit, Y; X = X, rotate = false)`
+for the scores only, and the rotated loadings do not depend on it. Without `X`
+such a fit throws the `ArgumentError` from `getLV`.
 
 Returns `(Lambda, scores, T, method, axis_variance, axis_order, axis_sign,
 anchor_traits)`: `axis_variance` is `colSums(Λ_rotated²)` in the RETURNED
@@ -595,6 +641,7 @@ axis order; `axis_order` is the permutation applied (`1:d` when
 `sign_anchor = :none`).
 """
 function rotate_loadings(fit::GllvmFit, Y::AbstractMatrix;
+                         X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                          level::Symbol = :unit, method::Symbol = :varimax,
                          order_axes::Bool = true, sign_anchor::Symbol = :auto,
                          anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing)
@@ -608,7 +655,7 @@ function rotate_loadings(fit::GllvmFit, Y::AbstractMatrix;
 
     Λ = Matrix{Float64}(fit.pars.Λ)
     p, d = size(Λ)
-    S = getLV(fit, Y; rotate = false)   # n×d
+    S = getLV(fit, Y; X = X, rotate = false)   # n×d
 
     if anchor_traits !== nothing
         length(anchor_traits) == d ||
@@ -668,14 +715,15 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    extract_rotated_loadings_table(fit::GllvmFit, Y; level = :unit,
+    extract_rotated_loadings_table(fit::GllvmFit, Y; X = nothing, level = :unit,
         method = :varimax, order_axes = true, sign_anchor = :auto,
         anchor_traits = nothing, loading_scale = :raw) -> NamedTuple
 
 Long (tidy) table of [`rotate_loadings`](@ref)'s output, one row per
 `(trait, axis)` (axis-major order: all traits for axis 1, then axis 2, …).
 Mirrors `gllvmTMB::extract_rotated_loadings_table`
-(`rotate-loadings.R:282-378`).
+(`rotate-loadings.R:282-378`). For a fit made with fixed effects, pass the
+same `X` as in [`rotate_loadings`](@ref).
 
 `loading_scale = :raw` (default) reports the rotated loadings as returned by
 `rotate_loadings`. `loading_scale = :standardized` divides each trait's row
@@ -690,6 +738,7 @@ abs_loading, axis_variance, axis_share, rotation, order_axes, sign_anchor,
 anchor_trait, loading_scale`.
 """
 function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
+                                        X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                         level::Symbol = :unit, method::Symbol = :varimax,
                                         order_axes::Bool = true, sign_anchor::Symbol = :auto,
                                         anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing,
@@ -697,7 +746,7 @@ function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
     loading_scale in (:raw, :standardized) ||
         throw(ArgumentError("loading_scale must be :raw or :standardized; got :$loading_scale"))
 
-    rot = rotate_loadings(fit, Y; level = level, method = method, order_axes = order_axes,
+    rot = rotate_loadings(fit, Y; X = X, level = level, method = method, order_axes = order_axes,
                           sign_anchor = sign_anchor, anchor_traits = anchor_traits)
     p, d = size(rot.Lambda)
 
@@ -755,17 +804,22 @@ end
 # (Γ·ρ, needing a stored ρ) are §2.7, not built.
 # ---------------------------------------------------------------------------
 
-# Symmetric pseudo-inverse-square-root: keeps only eigenvalues > eps (a
+# Symmetric pseudo-inverse-square-root: keeps only eigenvalues > eps * scale (a
 # Moore-Penrose-style pseudo-inverse for the discarded near-zero subspace),
-# throws on a non-PSD matrix or a numerically-zero block.
+# throws on a non-PSD matrix or a numerically-zero block. `scale` is
+# max(largest |eigenvalue|, 1), as in gllvmTMB's `.matrix_inv_sqrt`: with an absolute
+# cutoff the rounding-error eigenvalues of a rank-deficient block (about 1e-16 times the
+# largest one) passed `eps` once the block was large, and were either inverted as real
+# directions or read as a non-PSD block.
 function _matrix_inv_sqrt(A::AbstractMatrix; eps::Real = 1e-8)
     Asym = Symmetric((A .+ A') ./ 2)
     ev = eigen(Asym)
-    minimum(ev.values) >= -eps ||
+    cut = eps * max(maximum(abs, ev.values), 1.0)
+    minimum(ev.values) >= -cut ||
         throw(ArgumentError("block is not positive semidefinite (min eigenvalue $(minimum(ev.values)))."))
-    keep = findall(v -> v > eps, ev.values)
+    keep = findall(v -> v > cut, ev.values)
     isempty(keep) &&
-        throw(ArgumentError("block is numerically zero (max eigenvalue $(maximum(ev.values)) <= eps=$eps)."))
+        throw(ArgumentError("block is numerically zero (max eigenvalue $(maximum(ev.values)) <= $cut, eps=$eps)."))
     V = ev.vectors[:, keep]
     return V * Diagonal(1.0 ./ sqrt.(ev.values[keep])) * V'
 end
@@ -790,7 +844,9 @@ vectors into `Sigma_shared` selecting the host/partner sub-blocks:
 `Σ_row^(-1/2)`/`Σ_col^(-1/2)` use a symmetric pseudo-inverse-square-root
 (`eps` floors near-zero eigenvalues out of the pseudo-inverse); throws
 `ArgumentError` if a block is not positive semidefinite or is numerically
-zero.
+zero. The cutoff is `eps * max(λmax, 1)` with `λmax` the block's largest absolute
+eigenvalue, as in `gllvmTMB`, so `R` does not depend on the units of a block
+whose eigenvalues are above 1.
 
 Returns `(R, modules, row_axes, col_axes)`:
 - `R` — the `length(row_traits) × length(col_traits)` correlation-scaled

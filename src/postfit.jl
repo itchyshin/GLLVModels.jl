@@ -727,6 +727,9 @@ function _nparams(fit::GllvmFit)
     k = q + 1                                          # fixed effects + σ_eps
     _has_lv_predictor(fit) && (k += length(fit.pars.alpha_lv))
     k += p * m.K - div(m.K * (m.K - 1), 2)            # Λ_B
+    # Loadings pinned by `lambda_constraint` are fixed constants, not parameters (#794): the
+    # Wald routes already drop them (SE 0), and gllvmTMB's df is the free-parameter count.
+    k -= length(_lambda_constraint_pinned_theta_indices(fit))
     m.K_W > 0        && (k += p * m.K_W - div(m.K_W * (m.K_W - 1), 2))
     m.has_diag       && (k += 2p)                      # σ²_B, σ²_W
     m.K_phy > 0      && (k += p * m.K_phy - div(m.K_phy * (m.K_phy - 1), 2))
@@ -742,12 +745,14 @@ function _nparams(fit::BinomialFit)
 end
 
 _nparams(f::CensoredPoissonFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); p + (p * K - div(K * (K - 1), 2)))
-_nparams(f::CoevolutionGLMFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + 1 + length(f.dispersion))
+# The stored dispersion is NaN on a family without one (Poisson, binomial): not a parameter then. The
+# coevolution fitter holds σ²_phy at 1 (folded into Λ), so it is not counted either.
+_nparams(f::CoevolutionGLMFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + (isnan(f.dispersion) ? 0 : 1))
 _nparams(f::GaussianREMLFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (f.β === nothing ? 0 : length(f.β)) + 1 + (p * K - div(K * (K - 1), 2)))
 _nparams(f::GaussianRandomSlopeFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (p * K - div(K * (K - 1), 2)) + 1 + div(f.q * (f.q + 1), 2))
 _nparams(f::LognormalFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); (p * K - div(K * (K - 1), 2)) + length(f.β) + length(f.σ))
 _nparams(f::MultinomialFit) = length(f.β) + (f.γ === nothing ? 0 : length(f.γ))
-_nparams(f::PhyloGLMFit) = length(f.β) + 1 + length(f.dispersion)
+_nparams(f::PhyloGLMFit) = length(f.β) + 1 + (isnan(f.dispersion) ? 0 : 1)   # β + σ²_phy + dispersion, when the family has one
 _nparams(f::PhyloGaussianFit) = 3
 _nparams(f::PoissonRandomSlopeFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + div(f.q * (f.q + 1), 2))
 _nparams(f::SPDEGaussianFit) = 4
@@ -1931,19 +1936,23 @@ function predict(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    residuals(fit::OrdinalFit, Y; type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
+    residuals(fit::OrdinalFit, Y; X_lv=nothing, type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
 
 Dunn–Smyth randomized quantile residuals for an ordinal fit — `Φ⁻¹(u)`, `u` uniform
 on `[P(Y≤c−1), P(Y≤c)]` under the fitted cumulative-logit model at the Laplace mode
 — ≈ N(0,1) under a correct model (pass a fixed `rng` to reproduce). Only
-`:dunnsmyth` is defined for ordered categories.
+`:dunnsmyth` is defined for ordered categories. For a fit made with `X_lv`, pass
+the same `X_lv` (n×q); it is forwarded to [`getLV`](@ref), so the linear predictor
+includes the latent-mean term exactly as `predict(fit, Y; X_lv)` does. Without it
+such a fit throws an `ArgumentError`.
 """
 function residuals(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
+                   X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())
     type === :dunnsmyth ||
         throw(ArgumentError("ordinal residuals support type=:dunnsmyth only; got :$type"))
     p, n = size(Y); C = fit.C
-    Z = getLV(fit, Y; rotate = false)
+    Z = getLV(fit, Y; X_lv = X_lv, rotate = false)
     η = fit.Λ * Z'
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
@@ -2244,7 +2253,10 @@ _loglik(fit::DeltaLogNormalFit)   = fit.loglik
 function _nparams(fit::DeltaLogNormalFit)
     p, K = size(fit.Λc)
     ndisp = fit.disp_group === :shared ? 1 : p
-    return 2p + (p * K - div(K * (K - 1), 2)) + ndisp   # βz + βc + Λc + σ
+    # `predictor = :shared` ties βz to βc (one η drives both parts, as in gllvmTMB), so the
+    # intercepts are p free parameters there, not 2p.
+    nint = _delta_is_shared(fit) ? p : 2p
+    return nint + (p * K - div(K * (K - 1), 2)) + ndisp   # β (βz + βc when :separate) + Λc + σ
 end
 
 """
@@ -2581,7 +2593,9 @@ _loglik(fit::DeltaGammaFit)   = fit.loglik
 function _nparams(fit::DeltaGammaFit)
     p, K = size(fit.Λc)
     ndisp = fit.disp_group === :shared ? 1 : p
-    return 2p + (p * K - div(K * (K - 1), 2)) + ndisp   # βz + βc + Λc + α
+    # See DeltaLogNormalFit: `:shared` ties βz to βc, so p intercepts, not 2p.
+    nint = _delta_is_shared(fit) ? p : 2p
+    return nint + (p * K - div(K * (K - 1), 2)) + ndisp   # β (βz + βc when :separate) + Λc + α
 end
 
 """
@@ -3219,21 +3233,26 @@ function _nparams(fit::GllvmCovFit)
 end
 
 """
-    getLV(fit::GllvmCovFit, Y, X; rotate=true, N=nothing) -> n×K matrix
+    getLV(fit::GllvmCovFit, Y, X; rotate=true, N=nothing, mask=nothing) -> n×K matrix
 
 Conditional latent scores for a covariate fit: the per-site offset-aware Laplace
 mode `ẑₛ` at `η = β + Xγ + Λz`.
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
 """
-function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
+function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
+    Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
     O = _build_offset(X, fit.γ)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         η0 = fit.β .+ view(O, :, s)
-        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link)
+        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
+                                    mask = msk === nothing ? nothing : view(msk, :, s))
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
@@ -3245,23 +3264,26 @@ end
 Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
 as in the three-argument [`predict(fit, Y, X)`](@ref).
 """
-function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)
     throw(ArgumentError(
         "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
 end
 
 """
-    predict(fit::GllvmCovFit, Y, X; type=:response, N=nothing) -> p×n matrix
+    predict(fit::GllvmCovFit, Y, X; type=:response, N=nothing, mask=nothing) -> p×n matrix
 
 `:link` = the linear predictor `η = β + Xγ + Λẑ`; `:response` (= `:mean`) = the
 mean `μ = linkinv(link, η)` (a probability for Binomial, a positive mean for the
 count/positive families).
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
 """
-function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
-    Z = getLV(fit, Y, X; rotate = false, N = N)
+    Z = getLV(fit, Y, X; rotate = false, N = N, mask = mask)
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
@@ -3269,11 +3291,13 @@ function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<
 end
 
 """
-    fitted(fit::GllvmCovFit, Y, X; N=nothing) -> p×n matrix of fitted means.
+    fitted(fit::GllvmCovFit, Y, X; N=nothing, mask=nothing) -> p×n matrix of fitted means.
+
+`mask` and `missing` cells of `Y` follow [`predict`](@ref).
 """
-fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
-       N::Union{Nothing, AbstractMatrix} = nothing) =
-    predict(fit, Y, X; type = :response, N = N)
+fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
+       N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing) =
+    predict(fit, Y, X; type = :response, N = N, mask = mask)
 
 """
     predict(fit::GllvmCovFit, X; type=:response) -> p×n matrix

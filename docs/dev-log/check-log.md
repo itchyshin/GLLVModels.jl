@@ -102,6 +102,20 @@ not run. See after-task `2026-12-06-parity-miss-screen.md`.
 `julia --project=. --startup-file=no -e 'include("test/auto/test_studentt_est_df_wald_se.jl"); include("test/test_second_order_studentt_ci.jl")'`:
 88 passed, 0 failed, 1 skipped (`GLLVM_PARITY_TESTS` live cell), exit 0.
 The pin file alone: 51 passed, 0 failed, 1m14.4s. Max relative SE difference versus gllvmTMB `sdreport` on the scorecard student model: 9.860e-6 (largest absolute difference 1.067e-6 on `sigma[4]`, log scale). R logLik pin −1068.9467024692576160 passed the scorecard logLik tolerance. Full `Pkg.test` / `test/runtests.jl`, JET and Aqua were not run. See after-task `2026-12-07-studentt-est-df-wald-se.md`.
+2026-12-12: G18-F1 Gaussian random-split CV observed-cell refit. Julia 1.10.13,
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1`.
+Existing CV files on main `dc132ec95`: `test_cv.jl` 159 passed (71+77+10+1),
+`test_cv_unsupported_773.jl` 19, `test_cv_species_binomial_trials.jl` 3,
+`test_cv_grouped_dispersion_1211.jl` 48; 229 passed, 0 failed, 0 errored.
+The new G18 test on that main source: 14 passed, 24 failed, 0 errored
+(fold logLik, σ_eps, β, and Λ disagree with the masked observed-cell fit).
+The same four files after the change: `test_cv.jl` 197 passed (71+77+10+38+1),
+unsupported 19, species binomial 3, grouped 48; 267 passed, 0 failed, 0 errored.
+G18 alone on the fixed package: 38 passed, 0 failed. Full `Pkg.test` not run.
+No live RCall. See after-task `2026-12-12-g18-f1-gaussian-cv-mask.md`.
+2026-12-06: miss_fixed_effect_priors follow-up on PR #1679. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl"); include("test/auto/test_prior_table.jl")'`: fixed_effect_priors 80 passed, 0 failed (constructor 27, Gaussian wrap 20, Gaussian fixture 12, binomial K=0 12, shared slope 9); neighbor prior table 85 passed, 0 failed (45 + 40). R extension fixtures from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, TMB 1.9.10, `TMB::openmp(1)`. Comparator holds for binomial logit and probit `K=0` coefficients, unpenalised logLik, and local posterior SEs, and for the shared logit slope. Gaussian latent rank and species-specific `trait:x` slopes are not pinned. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. See after-task `2026-12-06-miss-fixed-effect-priors-ext.md`.
+
+2026-12-06: miss_fixed_effect_priors Gaussian slice. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl")'`: 54 passed, 0 failed (constructor 27, Gaussian wrap 17, R fixture 10). Neighbor `test/auto/test_prior_table.jl`: 85 passed, 0 failed (45 + 40). No `API_STABLE` test exists. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. R fixture from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, `TMB::openmp(1)`. Comparator holds: constructor SD max abs 4.44e-15; coef max abs 4.94e-8; logLik abs 2.21e-7; sigma abs 1.27e-8. See after-task `2026-12-06-miss-fixed-effect-priors.md`.
 
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
@@ -113,6 +127,7 @@ cursor-cloud-1128.
 'include("test/test_ordination.jl")'`: 39 passed, 0 failed, ~45s. Docs-only
 behaviour claim; regression test documents pairing rules on seed 200. See
 after-task `2026-11-26-docs-1487-ordination-rotation-pairing.md`.
+2026-12-14: extract_communality(:unit_obs) without a W loading block (W7G-19). `test/test_extractors.jl` on Julia 1.12.6 with `--check-bounds=yes`: 126 passed, 0 failed. Same test file on `main` 11ff898cf fails (124 passed, 2 failed). Full suite, Totoro, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`, `GLLVM_TEST_SHARD=k/8` for k = 1..8, `julia --project=. -e 'using Pkg; Pkg.test()'` (bounds checks on, Aqua and JET included): Julia 1.12.6 45337 passed, 0 failed, 0 errored, 115 broken; Julia 1.13.4 45339 passed, 1 failed, 0 errored, 115 broken (the one failure is `test/test_phylo_latent_twin.jl:90`, the known 1.13 baseline). After-task `2026-12-14-w7g-19-communality-unit-obs-no-loadings.md`.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia
@@ -131,6 +146,18 @@ diagnosis on gllvm `eSpider` prep (12×28, scaled covariates): formula =
 dispatch paragraph itself was corrected on main by PR 1460). No `src/` or test
 changes. Julia 1.10.14 diagnostic only (not CI). After-task:
 `docs/dev-log/after-task/2026-11-26-issue-1437-formula-routes.md`.
+2026-11-26: #1425 grouped-models postfit docs. Julia 1.13.4, `JULIA_NUM_THREADS` default.
+`julia --project=. --startup-file=no -e 'include("test/test_issue_1425_grouped_models_docs.jl")'`.
+19 passed, 0 failed, 30.8s. Docs-only; see after-task `2026-11-26-grouped-models-postfit-docs-1425.md`.
+2026-11-26: #1482 weighted Poisson `converged` vs continuation BFGS. `fit_poisson_gllvm`
+and `_bfgs_continuation` use `_nb1_grouped_g_met` on the retained stage. Test
+`test/test_issue_1482_poisson_weighted_converged.jl`; `test_convergence_553_554.jl`
+and `test_optimizer_selection.jl` green locally.
+2026-11-22: #1215 ForwardDiff Cholesky diagonal-start gradient. Julia 1.12.7,
+`JULIA_NUM_THREADS=1`. `test/test_forwarddiff_cholesky_diagonal_start.jl`: 2/2;
+`test/test_lowrank_cholesky.jl`: 12/12; `test/test_likelihood.jl`: 4/4;
+`test/test_profile_quad_cancellation.jl`: (included in run below). Full
+`Pkg.test` not run.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on

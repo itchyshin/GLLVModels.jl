@@ -201,7 +201,10 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # component=:shared)` forward. Same degeneracy as
         # extract_communality above (K > 0, no diag, no W tier): shared ==
         # total tier sum exactly -- algebraic identity, exact tolerance.
-        @test extract_proportions(fit) ≈ ones(p) atol = 1e-10
+        # Q-F5P2-1 (15 Dec 2026): sigma_eps^2 is in the default denominator, as R's
+        # `residual` component, so the default equals the :total route.
+        @test extract_proportions(fit) ≈ GLLVModels.proportions(fit; component = :shared) atol = 1e-10
+        @test all(extract_proportions(fit) .< 1)
         @test extract_proportions(fit; level = :total) ≈
               GLLVModels.proportions(fit; component = :shared)
         # Any non-:shared component forwards unchanged regardless of level
@@ -420,7 +423,10 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         # -- and GLLVModels.jl's new tier-scoped default reproduces that
         # degeneracy exactly.
         @test extract_communality(fit_g) ≈ ones(p_g) atol = 1e-10
-        @test extract_proportions(fit_g) ≈ ones(p_g) atol = 1e-10
+        # (Q-F5P2-1: extract_proportions now adds sigma_eps^2, R's `residual`
+        # component, to the default denominator, so it no longer degenerates to 1.)
+        @test extract_proportions(fit_g) ≈ extract_proportions(fit_g; level = :total) atol = 1e-10
+        @test extract_proportions(fit_g) ≈ diag(Σ_R) ./ (diag(Σ_R) .+ fit_g.pars.σ_eps^2) atol = 1e-4   # R shared_unit / (shared_unit + residual)
 
         # extract_correlations default (level = :unit) pins against R's
         # traced GETRESIDUALCOR / EXTRACT-SIGMA-derived correlation matrix.
@@ -473,5 +479,44 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test extract_proportions(fit) ≈ GLLVModels.proportions(fit; component = :shared) atol = 1e-10
         # Omega: the diagonal W tier is already inside the unit total.
         @test diag(extract_Omega(fit)) ≈ diag(Σ) atol = 1e-10
+    end
+
+    @testset "extract_communality(level = :unit_obs) needs a W-tier loading block" begin
+        # With K_W = 0 and has_diag = true the fit stores a positive sigma2_W
+        # but has no reduced-rank term at the within-unit tier. The W shared
+        # variance is 0 and the W total is sigma2_W, so the ratio used to come
+        # out as 0 for every trait, although `_r_tier_present` treats that
+        # tier as folded into the unit tier. gllvmTMB returns NULL for a tier
+        # without a reduced-rank term.
+        Random.seed!(99)
+        p, n = 4, 250
+        Λ0 = [0.9, 0.7, 0.4, 0.6]
+        Y = Λ0 * randn(1, n) .+ sqrt.([0.1, 0.4, 1.5, 0.7]) .* randn(p, n)
+        Y .-= sum(Y; dims = 2) ./ n
+        fit = fit_gaussian_gllvm(Y; K = 1, has_diag = true)
+        @test fit.model.K_W == 0 && fit.model.has_diag
+        @test all(fit.pars.σ²_W .> 0)
+        @test !GLLVModels._r_tier_present(fit, :unit_obs)
+        cW = extract_communality(fit; level = :unit_obs)
+        @test cW isa Vector{Float64}
+        @test length(cW) == p
+        @test all(isnan, cW)
+        @test all(isnan, extract_communality(fit; level = :W))  # legacy alias
+        # The other levels of the same fit are unchanged.
+        @test extract_communality(fit; level = :unit) ≈ communality(fit) atol = 1e-10
+        @test extract_communality(fit; level = :total) ≈ communality(fit) atol = 1e-10
+
+        # Same answer as a fit with neither a W loading block nor a diagonal
+        # (already NaN before this change: 0 / 0).
+        fit0 = fit_gaussian_gllvm(Y; K = 1)
+        @test all(isnan, extract_communality(fit0; level = :unit_obs))
+
+        # A genuine W loading block still reports the tier-scoped ratio.
+        Random.seed!(7)
+        fitW = fit_gaussian_gllvm(Y; K = 1, K_W = 1, has_diag = true)
+        cWW = extract_communality(fitW; level = :unit_obs)
+        sW = diag(fitW.pars.Λ_W * fitW.pars.Λ_W')
+        @test cWW ≈ sW ./ (sW .+ fitW.pars.σ²_W) atol = 1e-10
+        @test all(isfinite, cWW)
     end
 end

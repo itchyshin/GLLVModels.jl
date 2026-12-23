@@ -70,9 +70,9 @@ function _va_site_exponential(y::AbstractVector, Λ::AbstractMatrix, Λ2::Abstra
     K = size(Λ, 2)
     negelbo(ψ) = -_va_site_exponential_elbo(ψ, y, Λ, Λ2, β; obs = obs)
     g!(G, ψ) = _va_site_exponential_grad!(G, ψ, y, Λ, Λ2, β; obs = obs)
-    res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(),
-                         Optim.Options(g_tol = tol, iterations = maxiter))
-    return -Optim.minimum(res)
+    # Second start and the choice between the two: `_va_site_profile_value` (variational_gamma.jl).
+    return _va_site_profile_value(negelbo, g!, K, () -> _va_gamma_alt_start(y, Λ2, β, 1.0, obs);
+                                  maxiter = maxiter, tol = tol)
 end
 
 """
