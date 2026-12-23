@@ -291,6 +291,20 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         sub = extract_cross_correlations(fit; level = :unit, traits_i = [1], traits_j = [2, 3])
         @test sub ≈ correlation_B(fit)[[1], [2, 3]] atol = 1e-12
 
+        # A two-level fit has no :site tier. extract_Sigma refused it, but these three read
+        # level = :site as :unit_obs and returned the within-unit values without a message.
+        @test_throws ArgumentError extract_Sigma(fit; level = :site)
+        @test_throws ArgumentError extract_communality(fit; level = :site)
+        @test_throws ArgumentError extract_correlations(fit; level = :site)
+        @test_throws ArgumentError extract_cross_correlations(fit; level = :site, traits_i = [1],
+                                                              traits_j = [2, 3])
+        @test_throws ArgumentError extract_communality(fit; level = :bogus)
+        # The legacy :B / :W names still map to the two tiers.
+        @test extract_communality(fit; level = :B) ≈ communality_B(fit)
+        @test extract_correlations(fit; level = :W) ≈ correlation_W(fit)
+        @test extract_cross_correlations(fit; level = :unit_obs, traits_i = [1], traits_j = [2, 3]) ≈
+              correlation_W(fit)[[1], [2, 3]] atol = 1e-12
+
         # extract_proportions / extract_residual_split: structure and identities (the R-vs-Julia
         # numbers are in test_variance_decomp_p1.jl)
         pr = extract_proportions(fit)

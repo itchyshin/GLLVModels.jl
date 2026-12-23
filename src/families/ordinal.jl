@@ -310,7 +310,21 @@ independent cumulative-link log-likelihood `Σ log(F(τ_c) − F(τ_{c−1}))`.
 """
 function ordinal_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
         τ::AbstractVector; link::Link = LogitLink(), mask = nothing,
-        offset = nothing, kwargs...)
+        offset = nothing, _ordered_cutpoints::Bool = true, kwargs...)
+    # The site loop below runs under `@inbounds` and takes its trait count from `Λ`, so
+    # every shape is checked here: fewer `Λ` rows than `Y` rows dropped the extra traits
+    # with no message, and more rows, or an `offset` with fewer columns, read past the
+    # end of an array.
+    p, n = size(Y)
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "ordinal_marginal_loglik_laplace: Λ has $(size(Λ, 1)) rows; Y has $p (traits × units)"))
+    offset === nothing || size(offset) == (p, n) || throw(DimensionMismatch(
+        "ordinal_marginal_loglik_laplace: offset is $(size(offset)); Y is ($p, $n)"))
+    # The interval code passes `_ordered_cutpoints = false`: its finite-difference steps can
+    # move one cutpoint past a neighbour when an empty category puts the two almost together.
+    # A category no cell holds adds nothing to the sum, so the value there is still smooth.
+    (!any(isnan, τ) && (!_ordered_cutpoints || issorted(τ))) || throw(ArgumentError(
+        "ordinal_marginal_loglik_laplace: the cutpoints τ must be non-decreasing and not NaN; got $τ"))
     _check_ordinal_levels(Y, mask; caller = "ordinal_marginal_loglik_laplace",
                           C = length(τ) + 1)
     acc = 0.0
@@ -420,8 +434,28 @@ end
 function ordinal_marginal_loglik_laplace_pertrait(Y::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, τ::AbstractMatrix,
         C::AbstractVector{<:Integer};
-        link::Link = LogitLink(), mask = nothing, offset = nothing, kwargs...)
-    _check_ordinal_levels(Y, mask; caller = "ordinal_marginal_loglik_laplace_pertrait", C = C)
+        link::Link = LogitLink(), mask = nothing, offset = nothing,
+        _ordered_cutpoints::Bool = true, kwargs...)
+    # Shapes are checked here because the site loop runs under `@inbounds` and takes its
+    # trait count from `Λ` (see `ordinal_marginal_loglik_laplace`). A trait's `C[t] − 1`
+    # cutpoints must lie in the stored columns of `τ` and exclude its `NaN` padding.
+    p, n = size(Y)
+    who = "ordinal_marginal_loglik_laplace_pertrait"
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "$who: Λ has $(size(Λ, 1)) rows; Y has $p (traits × units)"))
+    length(β) == p || throw(DimensionMismatch("$who: β has length $(length(β)); Y has $p traits"))
+    length(C) == p || throw(DimensionMismatch("$who: C has length $(length(C)); Y has $p traits"))
+    size(τ, 1) == p || throw(DimensionMismatch("$who: τ has $(size(τ, 1)) rows; Y has $p traits"))
+    offset === nothing || size(offset) == (p, n) || throw(DimensionMismatch(
+        "$who: offset is $(size(offset)); Y is ($p, $n)"))
+    for t in 1:p
+        1 <= C[t] <= size(τ, 2) + 1 || throw(ArgumentError(
+            "$who: trait $t has C = $(C[t]) categories but τ stores $(size(τ, 2)) cutpoint column(s)"))
+        τt = view(τ, t, 1:(C[t] - 1))
+        (!any(isnan, τt) && (!_ordered_cutpoints || issorted(τt))) || throw(ArgumentError(
+            "$who: the $(C[t] - 1) cutpoint(s) of trait $t must be non-decreasing and not NaN; got $(collect(τt))"))
+    end
+    _check_ordinal_levels(Y, mask; caller = who, C = C)
     acc = 0.0
     @inbounds for s in axes(Y, 2)
         mcol = mask === nothing ? nothing : view(mask, :, s)

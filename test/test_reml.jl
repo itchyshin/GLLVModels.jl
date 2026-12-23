@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random, LinearAlgebra, Statistics, ForwardDiff
+using GLLVModels, Test, Random, LinearAlgebra, Statistics, ForwardDiff, StableRNGs
 
 # REML for the Gaussian GLLVModels (`src/reml.jl`). The load-bearing check is that
 # `gaussian_reml_loglik` equals the standard REML formula computed independently
@@ -143,4 +143,41 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics, ForwardDiff
         @test isapprox(br.alpha, oracle.β; rtol = 1e-8)
         @test isapprox(br.sigma_eps, oracle.σ_eps; rtol = 1e-8)
     end
+end
+
+# Design checks. A rank-deficient design used to end in a raw `PosDefException` (from
+# the REML log-determinant) or `SingularException` (from the OLS start), and a saturated
+# design (as many coefficients as responses) returned `reml_loglik = 0.0` with
+# `converged = true`.
+@testset "fit_gaussian_reml refuses a rank-deficient or saturated design" begin
+    rng = StableRNG(8)         # the same data, so the same value below, on every Julia version
+    p, n = 4, 30
+    X = cat(ones(p, n), randn(rng, p, n); dims = 3)
+    Y = 0.5 .+ 0.7 .* X[:, :, 2] .+ 0.6 .* randn(rng, p) * randn(rng, n)' .+ 0.5 .* randn(rng, p, n)
+    x = X[:, :, 2:2]
+    deficient = (cat(X, x; dims = 3),                    # duplicated column
+                 cat(X, 2 .* x; dims = 3),               # rescaled copy
+                 cat(X, x .+ 3.0; dims = 3),             # x plus the intercept
+                 cat(X, zeros(p, n); dims = 3),          # all-zero column
+                 cat(X, fill(2.0, p, n); dims = 3))      # second constant column
+    for Xd in deficient
+        err = try fit_gaussian_reml(Y, Xd; K = 1); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("full column rank", err.msg)
+    end
+    Xsat = reshape(Matrix(1.0I, p * n, p * n), p, n, p * n)
+    err = try fit_gaussian_reml(Y, Xsat; K = 1); nothing catch e; e end
+    @test err isa ArgumentError
+    @test occursin("more responses than fixed-effect coefficients", err.msg)
+    Xnan = copy(X)
+    Xnan[1, 1, 2] = NaN
+    err = try fit_gaussian_reml(Y, Xnan; K = 1); nothing catch e; e end
+    @test err isa ArgumentError
+    @test occursin("finite", err.msg)
+    # Unchanged: a full-rank design, and no fixed effects at all (q = 0).
+    fit = fit_gaussian_reml(Y, X; K = 1)
+    @test fit.converged
+    @test fit.reml_loglik ≈ -113.6375 atol = 1e-3
+    fit0 = fit_gaussian_reml(Y, zeros(p, n, 0); K = 1)
+    @test fit0.converged && isempty(fit0.β) && isfinite(fit0.reml_loglik)
 end

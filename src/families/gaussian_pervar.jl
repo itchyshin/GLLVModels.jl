@@ -60,7 +60,8 @@ function gaussian_pervar_marginal_loglik(y::AbstractMatrix, Λ::AbstractMatrix,
     K    = size(Λ, 2)
     length(φ²vec) == p ||
         throw(ArgumentError("φ²vec length ($(length(φ²vec))) must equal p ($p)"))
-    T = promote_type(eltype(y), eltype(Λ), eltype(φ²vec))
+    # float(...): all-integer arguments must not make T an Int (InexactError below).
+    T = float(promote_type(eltype(y), eltype(Λ), eltype(φ²vec)))
 
     # Residual ε = y - X β if fixed effects supplied (mirrors likelihood.jl).
     if X === nothing && β === nothing
@@ -375,12 +376,16 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
                                    em_tol::Real = 1e-8,
                                    iterations::Integer = 1000)
     p, n = size(Y)
-    @assert K ≥ 1
+    K >= 1 || throw(ArgumentError(
+        "fit_gaussian_pervar_gllvm: K must be at least 1 (got K = $K); this fitter has " *
+        "no model without a latent variable."))
     _ledermann_pervar_k_admissible(p, K) || throw(ArgumentError(
         "fit_gaussian_pervar_gllvm: per-species residual variances require the " *
         "Ledermann bound (p - K)^2 >= p + K for identifiable Λ and ψ; got p=$p, " *
         "K=$K. The shared-σ fitter fit_gaussian_gllvm uses a different condition."))
-    @assert n ≥ 2 "Need n_sites ≥ 2 for per-species variances"
+    n >= 2 || throw(ArgumentError(
+        "fit_gaussian_pervar_gllvm: per-species variances need at least 2 sites " *
+        "(got n_sites = $n): one response per species leaves nothing to estimate a variance from."))
     method in (:em, :lbfgs) || throw(ArgumentError("method must be :em or :lbfgs"))
     c = Float64(fixed_residual_sd)
     c² = c^2

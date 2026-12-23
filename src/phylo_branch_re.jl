@@ -758,9 +758,13 @@ function welch_t(a::AbstractVector, b::AbstractVector)
     ma, mb = mean(a), mean(b)
     va, vb = var(a), var(b)
     se = sqrt(va / na + vb / nb)
-    t = se > 0 ? (ma - mb) / se : (ma == mb ? 0.0 : Inf)
     pooled_sd = sqrt(((na - 1) * va + (nb - 1) * vb) / max(na + nb - 2, 1))
-    d = pooled_sd > 0 ? (ma - mb) / pooled_sd : Inf
+    # Zero spread in both samples: the statistic keeps the sign of the mean
+    # difference (it was +Inf for mean(a) < mean(b) too) and is 0 for equal
+    # means. A sample of one observation has no variance, so the result is NaN.
+    degenerate(scale) = isnan(scale) ? NaN : (ma == mb ? 0.0 : copysign(Inf, ma - mb))
+    t = se > 0 ? (ma - mb) / se : degenerate(se)
+    d = pooled_sd > 0 ? (ma - mb) / pooled_sd : degenerate(pooled_sd)
     return t, ma - mb, d
 end
 

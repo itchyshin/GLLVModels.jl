@@ -77,7 +77,7 @@ function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(
         η = fit.β .+ fit.Λ * randn(rng, K)
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -210,7 +210,7 @@ function simulate(fit::PoissonFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off !== nothing && (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -253,7 +253,7 @@ function simulate(fit::NBFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -296,7 +296,7 @@ function simulate(fit::GammaFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -339,7 +339,7 @@ function simulate(fit::BetaFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -450,7 +450,7 @@ function simulate(fit::StudentTFit, n::Integer; rng::AbstractRNG = default_rng()
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
         for t in 1:p
-            μ = linkinv(fit.link, _clamp_eta(η[t]))
+            μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
             σ_t = fit.σ isa Real ? fit.σ : fit.σ[t]
             ν_t = fit.ν isa Real ? fit.ν : fit.ν[t]
             Y[t, s] = μ + σ_t * rand(rng, TDist(ν_t))
@@ -647,7 +647,7 @@ function simulate(fit::TweedieFit, n::Integer; rng::AbstractRNG = default_rng())
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
         for t in 1:p
-            μ = linkinv(fit.link, _clamp_eta(η[t]))
+            μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
             Y[t, s] = _tweedie_sample(μ, fit.φ, fit.p, rng)
         end
     end
@@ -827,7 +827,7 @@ function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
     @inbounds for s in 1:n
         η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
         for t in 1:p
-            μ = linkinv(fit.link, _clamp_eta(η[t]))
+            μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, Nm[t, s], rng)
         end
     end

@@ -86,6 +86,9 @@ function _va_site_dgamma(y::AbstractVector, Λc::AbstractMatrix, Λc2::AbstractM
         βz::AbstractVector, βc::AbstractVector, α::Real;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λc, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_dgamma_elbo(Float64[], y, Λc, Λc2, βz, βc, α; obs = obs)
     negelbo(ψ) = -_va_site_dgamma_elbo(ψ, y, Λc, Λc2, βz, βc, α; obs = obs)
     g!(G, ψ) = _va_site_dgamma_grad!(G, ψ, y, Λc, Λc2, βz, βc, α; obs = obs)
     # Second start and the choice between the two: `_va_site_profile_value` (variational_gamma.jl).
@@ -116,6 +119,7 @@ function delta_gamma_marginal_loglik_va(Y::AbstractMatrix, Λc::AbstractMatrix,
         throw(DimensionMismatch("Λc, Y, βz, βc must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("delta_gamma_marginal_loglik_va", Y, mask)
+    _check_response_support(:nonneg_real, Y, mask; caller = "delta_gamma_marginal_loglik_va")
     α > 0 || throw(ArgumentError("shape α must be > 0"))
     Λc2 = Λc .^ 2
     acc = 0.0

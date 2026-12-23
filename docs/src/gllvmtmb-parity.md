@@ -383,9 +383,11 @@ remain unsupported.
 Gaussian traits differ from gllvmTMB here. `fit_mixed_gllvm` estimates
 one SD per Gaussian trait (as CRAN `gllvm` does), whereas gllvmTMB estimates a single
 `sigma_eps` shared by all Gaussian traits in a mixed-family fit. With two or more
-Gaussian traits Julia has (number of Gaussian traits minus 1) more parameters, its
-`logLik` is the higher, and `logLik` and `aic` are not comparable across the two.
-The likelihood function itself is the same (tying the Julia sigmas to one value
+Gaussian traits Julia has (number of Gaussian traits minus 1) more parameters, so the
+two packages' `logLik`, `df`, `aic` and `bic` are not expected to match. The Julia
+`logLik` is at least as high at the optimum, but the sign of the `aic` difference is
+not fixed: it is 2 times the extra parameters minus 2 times the `logLik` gain. The
+likelihood function itself is the same (tying the Julia sigmas to one value
 reproduces gllvmTMB's `logLik`). Mixes with no Gaussian trait are unaffected.
 
 REML is currently available only for Gaussian models. Non-Gaussian models use
