@@ -52,7 +52,7 @@ Owner choices, measured on fits that did not converge:
 
 - `select_lv(...; pd_hessian = true)` gives `missing` and `sanity_multi` gives `max_se = missing`. On main both give a value.
 - `confint_inspect` and `standard_errors` raise.
-- A bridge call with `ci_method = "wald"` raises, so the caller also loses the fit.
+- A bridge call with `ci_method = "wald"` and no `X_lv` raises, so the caller also loses the fit. With `X_lv` it returns the intervals of `confint_lv_effects`, which does not check convergence.
 - `loading_ci`, `raw_loading_wald_ci` and `confint(...; parm = "communality")` refuse only on fits that keep a data record (mask, offset or `aghq`; measured for the mask and an `aghq` request). On plain Gaussian fits they still return Wald intervals.
 - `r/gllvmjl.R` and `r/gllvmtmb_julia.R` read `coef_table`, so their coefficient tables now stop with the error (by reading, not run).
 - With `aghq = 3` a Poisson fit is often flagged as not converged (18 of 20 data sets in the review), and it then loses its Wald intervals. More nodes help.
