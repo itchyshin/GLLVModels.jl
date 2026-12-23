@@ -159,4 +159,21 @@ predict(fitb, Yb)               # fitted probabilities
 residuals(fitb, Yb)             # Dunn–Smyth (set rng to reproduce)
 ```
 
-See also: [Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md).
+## Communality and correlation denominators
+
+[`communality`](@ref) and [`correlation`](@ref) use the per-trait, per-site
+variance [`sigma_y_site`](@ref)`(fit)[t, t]` as the denominator: unit-tier
+loadings, the optional W-tier, the residual `σ_eps²`, and any diagonal terms the
+fit carries. This is the `level = :total` quantity of
+[`extract_communality`](@ref). `sigma_y_site` leaves out the phylogenetic part, so
+on a phylogenetic fit it is not the full marginal variance of a trait.
+
+For the tier-local quantity that R reports with `extract_communality(level = "unit")`,
+call `extract_communality(fit; level = :unit)`. The default fit has
+`has_diag = false`; `:unit` is then exactly 1.0 for every trait, because the unit
+tier holds nothing but the loadings. With `has_diag = true` and no W-tier, `:unit`
+equals `communality(fit)`.
+
+## See also
+
+[Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md)
