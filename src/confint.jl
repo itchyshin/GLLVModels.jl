@@ -162,7 +162,7 @@ function _confint_select_indices_one(selector::String, terms::Vector{String})
 
     throw(ArgumentError(
         "Could not resolve parm selector \"$selector\" against term names. " *
-        "Use one of the names returned by confint(fit).term."))
+        "Use one of the names returned by confint(fit, y).term."))
 end
 
 function _confint_select_indices(parm, terms::Vector{String})
@@ -177,11 +177,11 @@ function _confint_select_indices(parm, terms::Vector{String})
         for p in parm
             p isa Union{AbstractString, Symbol} || throw(ArgumentError(
                 "`parm` entries must be term names (String or Symbol); got $(repr(p)) " *
-                "($(typeof(p))). Use the names returned by confint(fit).term."))
+                "($(typeof(p))). Use the names returned by confint(fit, y).term."))
             r = _confint_select_indices_one(String(p), terms)
             isempty(r) && throw(ArgumentError(
                 "`parm` entry \"$(String(p))\" matches no term of this fit " *
-                "(for example a group the fit does not have). Use the names returned by confint(fit).term."))
+                "(for example a group the fit does not have). Use the names returned by confint(fit, y).term."))
             append!(idxs, r)
         end
         return idxs

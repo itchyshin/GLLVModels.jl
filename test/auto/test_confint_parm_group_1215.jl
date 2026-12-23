@@ -21,6 +21,16 @@ using GLLVModels, Test, Random
     e = try confint(fit, y; parm = ["Lambda_W", "sigma_eps"]) catch err; err end
     @test e isa ArgumentError && occursin("Lambda_W", e.msg)
 
+    # A group the fit does not have is refused even where the other entries gave rows,
+    # and the message points to a call that runs: confint(fit, y).term.
+    e = try confint(fit, y; parm = ["beta", "Lambda"]) catch err; err end
+    @test e isa ArgumentError && occursin("\"beta\"", e.msg)
+    @test occursin("confint(fit, y).term", e.msg)
+    e = try confint(fit, y; parm = "nonsense") catch err; err end
+    @test e isa ArgumentError && occursin("confint(fit, y).term", e.msg)
+    @test confint(fit, y; parm = "Lambda").term == ["Lambda_B[$i,1]" for i in 1:p]
+    @test "sigma_eps" in confint(fit, y).term
+
     # names the fit has are unchanged
     c = confint(fit, y; parm = ["sigma_eps", "Lambda_B"])
     @test c.term == vcat("sigma_eps", ["Lambda_B[$i,1]" for i in 1:p])
