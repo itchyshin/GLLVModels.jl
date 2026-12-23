@@ -16,7 +16,7 @@
 # covariance, with the same fixed residual. This file is that slice only.
 
 """
-    gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal())
+    gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal(), weights = nothing)
 
 !!! warning "Experimental"
     EXPERIMENTAL: `gllvm_tmb_wide` is an experimental export. The repository
@@ -63,17 +63,29 @@ fit.ψ²           # unique variances (R's sd_B.^2)
 fit.loglik
 ```
 
-This slice is the complete-data Gaussian call. `X`, weights, `phylo_vcv`,
+`weights` is gllvmTMB's likelihood multiplier, in the same layout as `Y`
+(units × traits). `nothing` is unit weight. A scalar is broadcast. A vector of
+length `nrow(Y)` is one weight per unit, copied across traits. A matrix must
+have `size(Y)`. Each cell's Gaussian log-density, at the Q7 residual SD, is
+multiplied by its weight; the latent-factor and unique-effect priors are not.
+Weights are not rescaled. The Q7 residual still uses the unweighted `sd(Y)`.
+`nothing` and weights that are all exactly 1 return the unweighted fit.
+`fit.loglik` is the weighted marginal. R reports the same number as the negative
+of the optimised objective (`logLik()` is undefined for non-unit weights). A zero
+weight drops that cell.
+
+This slice is the complete-data Gaussian call. `X`, `phylo_vcv`,
 `formula_extra`, `REML`, missing cells, other families, and the `traits()`
 formula left-hand side are not accepted: an extra keyword or a non-`Normal`
 family throws `ArgumentError` rather than being ignored. [`gllvm`](@ref)
 with `@formula` is a different front end.
 """
-function gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal(), kwargs...)
+function gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal(),
+        weights = nothing, kwargs...)
     isempty(kwargs) || throw(ArgumentError(
-        "gllvm_tmb_wide: this slice accepts Y, d and family = Normal() only. " *
+        "gllvm_tmb_wide: this slice accepts Y, d, family = Normal() and weights only. " *
         "Unsupported keyword(s): $(join(sort!(collect(string.(keys(kwargs)))), ", ")). " *
-        "X, weights, phylo_vcv, formula_extra, REML, missing cells and traits() " *
+        "X, phylo_vcv, formula_extra, REML, missing cells and traits() " *
         "are not implemented here."))
     family isa Normal || throw(ArgumentError(
         "gllvm_tmb_wide: this slice fits family = Normal() only " *
@@ -86,8 +98,35 @@ function gllvm_tmb_wide(Y::AbstractMatrix; d = 2, family = Normal(), kwargs...)
     p >= 1 || throw(ArgumentError(
         "gllvm_tmb_wide: need at least 1 trait (column); got $p."))
     # Q7, R/fit-multi.R: stats::sd over the stacked responses, divisor n_obs - 1.
+    # Unweighted, including when weights are supplied: sd(y) does not use them.
     c = max(1e-3 * std(vec(Yf)), 1e-6)
-    return fit_gaussian_pervar_gllvm(permutedims(Yf); K = K, fixed_residual_sd = c)
+    return fit_gaussian_pervar_gllvm(permutedims(Yf); K = K, fixed_residual_sd = c,
+        weights = _gllvm_tmb_wide_weights(weights, n, p))
+end
+
+# Wide layout (units × traits) to the fitter's traits × units layout.
+function _gllvm_tmb_wide_weights(weights, n, p)
+    weights === nothing && return nothing
+    if weights isa Bool
+        throw(ArgumentError(
+            "gllvm_tmb_wide: weights must be numeric; got Bool."))
+    elseif weights isa Real
+        return weights
+    elseif weights isa AbstractVector
+        length(weights) == n || throw(ArgumentError(
+            "gllvm_tmb_wide: a weights vector has one value per unit (row of Y); " *
+            "length must be $n, got $(length(weights)). A per-cell matrix has size(Y)."))
+        return weights
+    elseif weights isa AbstractMatrix
+        size(weights) == (n, p) || throw(ArgumentError(
+            "gllvm_tmb_wide: a weights matrix must have size(Y) = ($n, $p); " *
+            "got $(size(weights))."))
+        return permutedims(Matrix{Float64}(weights))
+    else
+        throw(ArgumentError(
+            "gllvm_tmb_wide: weights must be nothing, a non-negative scalar, a " *
+            "length-$n vector, or an $n×$p matrix; got $(typeof(weights))."))
+    end
 end
 
 function _gllvm_tmb_wide_rank(d)

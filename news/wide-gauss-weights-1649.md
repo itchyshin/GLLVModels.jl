@@ -1,0 +1,1 @@
+- **`gllvm_tmb_wide`: Gaussian observation weights (refs #1649).** `weights` multiplies each cell's Gaussian log-density and leaves the latent-factor and unique-effect priors unweighted, matching gllvmTMB's likelihood-multiplier rule. `nothing` and weights that are all exactly 1 stay on the unweighted fit.
