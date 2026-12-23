@@ -104,6 +104,27 @@ using GLLVModels, Test, Random, Distributions, Statistics, LinearAlgebra, Forwar
         @test cor(fit.β, β) > 0.8
     end
 
+    # Regression: the Brent bracket around the best profile grid point stopped AT the last
+    # grid value when that point was the best one, so α̂ could not pass 1.5 whatever
+    # `α_bound` was. On main both fits below return α̂ = 1.408, loglik -562.56,
+    # converged = true; the optimum is at 2.35 with loglik -559.48.
+    @testset "α̂ is not held at the top profile grid point" begin
+        Random.seed!(1061)
+        p, K, n, αtrue = 3, 1, 120, 3.0
+        β = 0.2 .* randn(p) .+ 1.0
+        Y = [rand_gp1(αtrue, exp(β[t])) for t in 1:p, _ in 1:n]
+        fit10 = GLLVModels.fit_gp1_gllvm(Y; K = K, α_bound = 10.0, iterations = 100)
+        @test fit10.α > 2.0                                     # main: 1.408
+        @test isapprox(fit10.α, αtrue; atol = 1.0)
+        # default bound: the estimate runs on to the documented cap 0.99·α_bound
+        fit2 = GLLVModels.fit_gp1_gllvm(Y; K = K, iterations = 100)
+        @test 1.5 < fit2.α <= 0.99 * 2.0
+        @test fit10.loglik > fit2.loglik
+        for bad in (0.0, -1.0, NaN, Inf)
+            @test_throws ArgumentError GLLVModels.fit_gp1_gllvm(Y; K = K, α_bound = bad)
+        end
+    end
+
     @testset "fit + post-fit API on data with a latent factor" begin
         # n=300: K=2 loadings recovery is power-limited at small n (the Poisson
         # baseline also only reaches Gram cor ≈0.2 at n=150 for this seed); GP-1
