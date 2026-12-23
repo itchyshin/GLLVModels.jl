@@ -26,6 +26,9 @@ using Test, Random, LinearAlgebra, GLLVModels, StatsModels
             m = msg(() -> fit_gaussian_structured(Y, (g = gb,); structure = st))
             @test occursin("group column `g` has 2 missing or NaN label(s), first at row 1", m)
         end
+        g_nothing = Vector{Union{Nothing, Int}}(g); g_nothing[1:2] .= nothing
+        m = msg(() -> fit_gaussian_structured(Y, (g = g_nothing,); structure = st))
+        @test occursin("group column `g` has 2 missing or NaN label(s), first at row 1", m)
         # kernel term: the missing label used to take the last row of a 10 x 10 K
         K10 = let M = randn(rng, 10, 10); M * M' + 10I end
         stk = [:(kernel_indep(g, K = K))]
@@ -48,7 +51,8 @@ using Test, Random, LinearAlgebra, GLLVModels, StatsModels
         @test isfinite(base.loglik)
         g_missing = Vector{Union{Missing, String}}(ser); g_missing[1:2] .= missing
         g_nan = Float64[parse(Float64, s[2:end]) for s in ser]; g_nan[1:2] .= NaN
-        for gb in (g_missing, g_nan)
+        g_nothing = Vector{Union{Nothing, String}}(ser); g_nothing[1:2] .= nothing
+        for gb in (g_missing, g_nan, g_nothing)
             m = msg(() -> fitc(merge(d, (g = gb,)); unit = :series, structure = [:(1 | g)]))
             @test occursin("the (1 | g) group column `g` has 2 missing or NaN label(s), first at row 1", m)
         end
