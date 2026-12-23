@@ -603,7 +603,7 @@ function _promax_rotation(Λ::AbstractMatrix; m::Real = 4)
 end
 
 """
-    rotate_loadings(fit::GllvmFit, Y; level = :unit, method = :varimax,
+    rotate_loadings(fit::GllvmFit, Y; X = nothing, level = :unit, method = :varimax,
                     order_axes = true, sign_anchor = :auto,
                     anchor_traits = nothing) -> NamedTuple
 
@@ -627,7 +627,11 @@ skips sign-fixing. Permutation and sign are folded into the returned `T` so
 Current scope: `fit::GllvmFit` at `level = :unit` only — the
 R contract's `TwoLevelFit`-level mapping (`:unit`/`:unit_obs`) is not built.
 `Y` must match what was passed to the fit (as everywhere else in
-`GLLVModels.jl` — the fit does not store its data).
+`GLLVModels.jl` — the fit does not store its data). For a fit made with fixed
+effects (`fit_gaussian_gllvm(y; K, X = X)`), pass the same `X` (a `p × n × q`
+array) as the `X` keyword; it is forwarded to `getLV(fit, Y; X = X, rotate = false)`
+for the scores only, and the rotated loadings do not depend on it. Without `X`
+such a fit throws the `ArgumentError` from `getLV`.
 
 Returns `(Lambda, scores, T, method, axis_variance, axis_order, axis_sign,
 anchor_traits)`: `axis_variance` is `colSums(Λ_rotated²)` in the RETURNED
@@ -637,6 +641,7 @@ axis order; `axis_order` is the permutation applied (`1:d` when
 `sign_anchor = :none`).
 """
 function rotate_loadings(fit::GllvmFit, Y::AbstractMatrix;
+                         X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                          level::Symbol = :unit, method::Symbol = :varimax,
                          order_axes::Bool = true, sign_anchor::Symbol = :auto,
                          anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing)
@@ -650,7 +655,7 @@ function rotate_loadings(fit::GllvmFit, Y::AbstractMatrix;
 
     Λ = Matrix{Float64}(fit.pars.Λ)
     p, d = size(Λ)
-    S = getLV(fit, Y; rotate = false)   # n×d
+    S = getLV(fit, Y; X = X, rotate = false)   # n×d
 
     if anchor_traits !== nothing
         length(anchor_traits) == d ||
@@ -710,14 +715,15 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    extract_rotated_loadings_table(fit::GllvmFit, Y; level = :unit,
+    extract_rotated_loadings_table(fit::GllvmFit, Y; X = nothing, level = :unit,
         method = :varimax, order_axes = true, sign_anchor = :auto,
         anchor_traits = nothing, loading_scale = :raw) -> NamedTuple
 
 Long (tidy) table of [`rotate_loadings`](@ref)'s output, one row per
 `(trait, axis)` (axis-major order: all traits for axis 1, then axis 2, …).
 Mirrors `gllvmTMB::extract_rotated_loadings_table`
-(`rotate-loadings.R:282-378`).
+(`rotate-loadings.R:282-378`). For a fit made with fixed effects, pass the
+same `X` as in [`rotate_loadings`](@ref).
 
 `loading_scale = :raw` (default) reports the rotated loadings as returned by
 `rotate_loadings`. `loading_scale = :standardized` divides each trait's row
@@ -732,6 +738,7 @@ abs_loading, axis_variance, axis_share, rotation, order_axes, sign_anchor,
 anchor_trait, loading_scale`.
 """
 function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
+                                        X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                         level::Symbol = :unit, method::Symbol = :varimax,
                                         order_axes::Bool = true, sign_anchor::Symbol = :auto,
                                         anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing,
@@ -739,7 +746,7 @@ function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
     loading_scale in (:raw, :standardized) ||
         throw(ArgumentError("loading_scale must be :raw or :standardized; got :$loading_scale"))
 
-    rot = rotate_loadings(fit, Y; level = level, method = method, order_axes = order_axes,
+    rot = rotate_loadings(fit, Y; X = X, level = level, method = method, order_axes = order_axes,
                           sign_anchor = sign_anchor, anchor_traits = anchor_traits)
     p, d = size(rot.Lambda)
 
