@@ -894,6 +894,30 @@ function StatsAPI.nobs(fit::AnyGllvmFit)
     end
 end
 
+# Information criteria for the four AGHQ-only fit types (the fit type a request returns
+# whenever `aghq` is requested, including `aghq = 1`, which holds the Laplace estimate).
+# Same conventions as `AnyGllvmFit` above: aic = 2k - 2ll, nobs = p*n observed cells, and
+# the bic(fit, Y) form uses it. `_loglik` and `_nparams` are defined next to each fit struct.
+const _IcAghqFit = Union{NBGroupedAGHQFit, TweedieGroupedAGHQFit, DeltaGammaAGHQFit,
+                         OrdinalPerTraitAGHQFit}
+
+StatsAPI.dof(fit::_IcAghqFit) = _nparams(fit)
+function StatsAPI.loglikelihood(fit::_IcAghqFit)
+    ll = _loglik(fit)
+    _warn_ic_not_converged!(fit)
+    return ll
+end
+StatsAPI.aic(fit::_IcAghqFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
+StatsAPI.bic(fit::_IcAghqFit, n::Integer) =
+    StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
+StatsAPI.bic(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing) =
+    StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+function StatsAPI.nobs(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)
+    mask !== nothing && return count(mask)
+    Missing <: eltype(Y) && return count(!ismissing, Y)
+    return length(Y)
+end
+
 """
     coef(fit) -> Vector{Float64}
 
