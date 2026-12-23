@@ -1,0 +1,1 @@
+- **`rank_sum_z`: tie-corrected variance, as R's `wilcox.test(correct = FALSE)`.** Ties were ranked by midrank but divided by the untied standard deviation, so |z| was too small whenever values tied (`a = [1,1,1,2,2,3]`, `b = [2,3,3,3,4,4,4]`: -2.500, now -2.579). Data without ties give the same value as before.

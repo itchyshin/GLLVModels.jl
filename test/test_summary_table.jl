@@ -50,3 +50,18 @@ end
     @test occursin("estimate", str)
     @test occursin(ct.term[1], str)
 end
+
+# The two-sided p-value is the upper tail, taken directly. `2 * (1 - cdf(|z|))` cancels
+# to exactly 0 once |z| > 8.3, so a z of 9 (true p = 2.26e-19) was stored as p = 0.
+# Reference values: R, `2 * pnorm(-abs(z))`.
+@testset "coef_table: p-value keeps the upper tail for large |z|" begin
+    ci = (term = ["a", "b", "c", "d"], estimate = [9.0, -20.0, 1.0, 0.0],
+          se = [1.0, 1.0, 1.0, 1.0], lower = fill(-1.0, 4), upper = fill(1.0, 4))
+    ct = GLLVModels._coef_table_from_ci(ci)
+    @test ct.z == [9.0, -20.0, 1.0, 0.0]
+    @test ct.pvalue[1] ≈ 2.2571768119076816e-19 rtol = 1e-10
+    @test ct.pvalue[2] ≈ 5.5072482372124675e-89 rtol = 1e-10
+    @test ct.pvalue[3] ≈ 0.31731050786291409 rtol = 1e-13
+    @test ct.pvalue[4] == 1.0
+    @test all(>(0), ct.pvalue)
+end

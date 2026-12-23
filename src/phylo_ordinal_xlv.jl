@@ -360,13 +360,13 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = Optim.minimizer(res)
     Lambda_hat, alpha_hat, tau_hat, sigma2_hat =
         _phylo_ordinal_xlv_unpack_packed(theta_hat, p, K, q_lv, C)
-    loglik, conv0, iters = _fit_verdict(res)
-    gate = _nongauss_phylo_sigma2_convergence(sigma2_hat, loglik, conv0,
+    verdict = _phylo_xlv_verdict(res, g_tol)   # gradient test, as the other phylo xlv fitters (#1290)
+    gate = _nongauss_phylo_sigma2_convergence(sigma2_hat, verdict.loglik, verdict.converged,
         Optim.g_residual(res); scale = _nongauss_phylo_reference_scale(Lambda_hat))
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
-            loglik = loglik, converged = gate.converged,
-            iterations = iters, theta_packed = collect(theta_hat),
+            loglik = verdict.loglik, converged = gate.converged,
+            iterations = verdict.iterations, theta_packed = collect(theta_hat),
             convergence = gate.convergence)
 end
 

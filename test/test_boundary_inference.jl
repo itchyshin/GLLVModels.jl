@@ -80,6 +80,33 @@ using GLLVModels, Test, Distributions
         @test variance_lrt(-105.0, -100.0).pvalue == 1.0
     end
 
+    @testset "variance_lrt: narrow float inputs do not overflow the statistic" begin
+        # Finite Float32 log-likelihoods whose difference is finite in Float32
+        # (2f38) but whose doubled difference (4e38) exceeds floatmax(Float32)
+        # (about 3.4e38). R computes 2 * (ll_full - ll_reduced) in double.
+        @test isfinite(-1f38 - (-3f38))
+        r = variance_lrt(-1f38, -3f38)
+        @test r.LRT isa Float64
+        @test isfinite(r.LRT)
+        @test r.LRT == 2 * (Float64(-1f38) - Float64(-3f38))
+        @test r.LRT ≈ 4e38 rtol = 1e-6
+        @test r.pvalue == 0.0
+        # Mixed widths and an ordinary Float32 pair give the Float64 answer.
+        @test variance_lrt(-1f38, -3.0e38).LRT == 2 * (Float64(-1f38) + 3.0e38)
+        r32 = variance_lrt(-100f0, -102.5f0)
+        @test r32.LRT === 5.0
+        @test r32.pvalue ≈ chibar2_pvalue(5.0, 1) rtol = 1e-12
+        @test variance_lrt(Float16(-100), Float16(-103)).LRT === 6.0
+        # Integer inputs keep working, and wider types are kept, not narrowed.
+        @test variance_lrt(-100, -103).LRT === 6.0
+        rb = variance_lrt(big"-100.0", big"-102.5")
+        @test rb.LRT isa BigFloat
+        @test rb.LRT == big"5.0"
+        @test variance_lrt(big"-100.0", -102.5).LRT isa BigFloat
+        # NaN refusal is unchanged for narrow inputs.
+        @test_throws ArgumentError variance_lrt(NaN32, -1f0)
+    end
+
     @testset "profile_ci_variance: exact quadratic profile has a closed form" begin
         # ℓ(v) = ℓmax − (v−v̂)²/(2s²)  ⇒  the (1−α) interval is v̂ ± s·√(χ²₁(level)).
         v̂, s, ℓmax, lvl = 4.0, 1.0, -50.0, 0.95
@@ -129,4 +156,26 @@ using GLLVModels, Test, Distributions
         @test c99.lower < c95.lower
         @test c99.upper > c95.upper
     end
+end
+
+@testset "chibar2_pvalue: the integer type of q does not change the answer (W7G-15)" begin
+    # `-q` wraps for an unsigned `q` (`-UInt8(1) == 0xff`), so the mixture weight
+    # `2.0^(-q)` was 2^255 rather than 1/2: `chibar2_pvalue(1.0, UInt8(1))` returned
+    # 1.8e76, and `UInt(2)` returned `Inf`. gllvmTMB's `R/chibar.R` gives 0.158655 at
+    # `LRT = 1, q = 1`.
+    @test chibar2_pvalue(1.0, UInt8(1)) ≈ 0.15865525393145707 rtol = 1e-12
+    for L in (0.5, 1.0, 3.84, 10.0), q in (1, 2, 3, 12)
+        ref = chibar2_pvalue(L, q)
+        @test 0 ≤ ref ≤ 1
+        for T in (UInt8, UInt16, UInt, Int8, Int32, BigInt)
+            @test chibar2_pvalue(L, T(q)) == ref
+        end
+    end
+    # variance_lrt forwards n_boundary to the same weight.
+    @test variance_lrt(-100.0, -102.5; n_boundary = UInt8(1)).pvalue ==
+          variance_lrt(-100.0, -102.5; n_boundary = 1).pvalue
+    @test variance_lrt(-100.0, -103.0; n_boundary = UInt(2)).pvalue ==
+          variance_lrt(-100.0, -103.0; n_boundary = 2).pvalue
+    # Validation is unchanged for unsigned input.
+    @test_throws ArgumentError chibar2_pvalue(1.0, UInt8(0))
 end

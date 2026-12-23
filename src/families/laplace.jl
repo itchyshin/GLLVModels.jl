@@ -559,7 +559,8 @@ offset-absorption identity), which serves as the exact verification anchor.
 observed cell's conditional log-density is multiplied by its weight (gllvmTMB's
 `weights`); a zero weight drops the cell like `mask`. Weights at masked cells are
 set to zero before use, so any value there (including `NaN`) leaves the marginal
-unchanged. `nothing` is the unweighted marginal, bit for bit.
+unchanged. A negative or non-finite weight at an observed cell is an `ArgumentError`.
+`nothing` is the unweighted marginal, bit for bit.
 
 `zs` (optional `Vector` of length-K per-site modes, R8 shared mode solve): when
 given, threads `zs[i]` into site `i` as `laplace_loglik_site`'s `z_precomputed`,
@@ -573,6 +574,7 @@ function marginal_loglik_laplace(family, Y::AbstractMatrix, N::AbstractMatrix,
     if weights !== nothing && mask !== nothing
         weights = ifelse.(mask, weights, zero(eltype(weights)))
     end
+    weights === nothing || _laplace_check_weight_values(weights)
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask    === nothing ? nothing : view(mask, :, i)
@@ -583,6 +585,19 @@ function marginal_loglik_laplace(family, Y::AbstractMatrix, N::AbstractMatrix,
                                    mask = mi, offset = oi, weights = wi, z_precomputed = zi, kwargs...)
     end
     return acc
+end
+
+# Observation weights must be finite and non-negative at every observed cell, the rule the
+# fitters apply to their `weights` keyword (`_normalize_weights`). Called after the weights of
+# unobserved cells are zeroed, so only observed cells can be refused.
+function _laplace_check_weight_values(weights::AbstractMatrix)
+    @inbounds for s in axes(weights, 2), t in axes(weights, 1)
+        v = weights[t, s]
+        (v isa Real && isfinite(v) && v >= 0) || throw(ArgumentError(
+            "marginal_loglik_laplace: weights must be finite and non-negative at every observed cell; got " *
+            "$(repr(v)) at trait $t, unit $s"))
+    end
+    return nothing
 end
 
 """
@@ -605,10 +620,17 @@ end
 # `residuals`, `confint`) when `Y` still carries `missing` or has a concrete eltype after fit-time
 # sanitisation (#1409).
 function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::Integer = 0)
+    # An explicit mask must not mark a `missing` cell observed: the cell holds the
+    # placeholder below, so its mode, prediction and residual were those of a count of 0.
+    # Same refusal, same message, as the fitters (`_resolve_obs_mask_cells`, #763).
+    if mask !== nothing && Missing <: eltype(Y) && size(mask) == size(Y)
+        _resolve_obs_mask_cells(mask, Y)
+    end
     m = mask
     if m === nothing && Missing <: eltype(Y) && any(ismissing, Y)
         m = observed_mask(Y)
     end
+    _require_int_range(Y, "Laplace Poisson post-fit"; mask = m)
     if m !== nothing
         Yc = Integer.(_sanitize_unobserved(Y, m, placeholder))
         all(m) && (m = nothing)

@@ -39,11 +39,11 @@ effects or phylogeny, so L-BFGS typically reports convergence in 0–1 iteration
 
 ## How much of each trait is shared?
 
-`communality(fit)` returns the fraction of each trait's variance explained by the
+`communality(fit; denominator = :site)` returns the fraction of each trait's variance explained by the
 shared latent axes — the remainder is trait-specific:
 
 ```julia
-communality(fit)   # 8-element vector, each in [0,1]
+communality(fit; denominator = :site)   # 8-element vector, each in [0,1]
 ```
 
 ![Per-trait communality](assets/communality_bars.png)
