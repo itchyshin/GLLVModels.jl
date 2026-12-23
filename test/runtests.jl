@@ -184,7 +184,7 @@ _register_shard_table!(4, (
         "test_betabinomial_x_identity.jl", "test_zinb_x_identity.jl", "test_beta_fit.jl",
         "test_link_honoured.jl", "test_issue_725_extractor_docs.jl", "test_studentt_disp_group.jl",
         "test_studentt_normalizer_precision.jl", "test_studentt_retained_precision.jl", "test_studentt_grouped_mode_search.jl",
-        "test_ordinal_pertrait.jl", "test_ordinal_gradient_gate.jl", "test_ordinal_level_check.jl", "test_ordinal_float_y.jl", "test_ordinal_rowcheck.jl", "test_getlv_rowcheck.jl", "test_fit_gllvm.jl",
+        "test_ordinal_pertrait.jl", "test_ordinal_gradient_gate.jl", "test_ordinal_level_check.jl", "test_ordinal_float_y.jl", "test_ordinal_postfit_eltype.jl", "test_ordinal_rowcheck.jl", "test_getlv_rowcheck.jl", "test_fit_gllvm.jl",
         "test_truncated_formula.jl", "test_gaussian_pervar.jl", "test_ledermann_pervar_k.jl",
         "test_postfit.jl", "test_issue_1420_predict_float01.jl", "test_issue_737_omega_doc.jl", "test_model_selection.jl",
         "test_postfit.jl", "test_issue_1413_deviance_y.jl", "test_issue_737_omega_doc.jl", "test_model_selection.jl",
@@ -867,6 +867,7 @@ println(_SHARD === nothing ?
     _shard_include("test_ordinal_logit_twin.jl")
     _shard_include("test_ordinal_level_check.jl")
     _shard_include("test_ordinal_float_y.jl")
+    _shard_include("test_ordinal_postfit_eltype.jl")
     _shard_include("test_ordinal_rowcheck.jl")
     _shard_include("test_getlv_rowcheck.jl")
     _shard_include("test_fit_gllvm.jl")
