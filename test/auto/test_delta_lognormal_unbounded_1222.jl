@@ -104,12 +104,24 @@ end
     w = r"no finite maximum.*: 1 \(5\)\. "
     @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :species, negll, θrise, 0))
     @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :shared, negll, θrise, 0))
+    # At the end of the number range the slope cannot be read: a step of 0.001 in the logarithm
+    # does not change an sdlog of 2e-323, so the two objective values are equal. Only a search
+    # that kept rising gets that far (one simulated fit did, and came back as converged with a
+    # log-likelihood of 9838.8), so it is reported.
+    θedge = [c, -743.0]
+    @test exp(θedge[2] + 1e-3) == exp(θedge[2] - 1e-3)
+    @test negll(θedge) < negll(θmax) - 3000
+    @test slope(negll, θedge, 1, 0, [1], [c], 1) == Inf
+    @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :species, negll, θedge, 0))
+    @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :shared, negll, θedge, 0))
+    # Above that end the slope is read as before.
+    @test slope(negll, [c, log(1e-150)], 1, 0, [1], [c], 1) ≈ npos rtol = 1e-2
     # :separate has no stationary point on such data, so any point is reported.
     @test (@test_logs (:warn, w) unbounded(Y, nothing, :separate, :species, negll, [-2.7, 1.0, 0.5], 0))
     # A species with unequal positive values: nothing to report, under either predictor.
     Yv = copy(Y); Yv[1, 1] = exp(2.0)
-    for pred in (:separate, :shared)
-        @test !(@test_logs min_level = quiet unbounded(Yv, nothing, pred, :species, negll, θrise, 0))
+    for pred in (:separate, :shared), θ in (θrise, θedge)
+        @test !(@test_logs min_level = quiet unbounded(Yv, nothing, pred, :species, negll, θ, 0))
     end
 end
 
