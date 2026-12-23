@@ -335,13 +335,15 @@ function _check_ci_objective(fit, ad::_FamilyCI, offset, objective::Symbol, alt)
         "`newton_maxiter` / `newton_tol` differ from the fit's."))
 end
 
-# Trial counts `N` and the design `X` are data a fit does not store, so `confint` takes them
-# again. The adapters below read them inside the objective's `try`, where a mistake cannot
-# surface: an omitted `N` on a Binomial fit made with several trials puts every `y > 1`
-# outside its support, and an `N` or `X` of another size is read out of bounds. Both came
-# back as the failure sentinel, hence all-NaN standard errors and bounds with
-# `pd_hessian = false` and no message. Checked up front instead. These fit types have no
-# mask route (`_ci_refuse_mask`, or a fitter that refuses a mask), so every cell is observed.
+# `confint` on these fits takes the trial counts `N` and the design `X` from the call; it does
+# not read the trial counts some of them store. The adapters below read both inside the
+# objective's `try`, where a mistake cannot surface: an omitted `N` on a Binomial fit made
+# with several trials puts every `y > 1` outside its support, and an `N` or `X` that is too
+# small is read out of bounds. Both came back as the failure sentinel, hence all-NaN standard
+# errors and bounds with `pd_hessian = false` and no message. A larger `N` or `X` did not
+# fail: its leading p×n block was read, so it worked only if that block was the fitted data.
+# All are checked up front. These fit types have no mask route (`_ci_refuse_mask`, or a
+# fitter that refuses a mask), so every cell is observed.
 function _ci_check_cov_trials(fit, N, Y::AbstractMatrix)
     fit.family isa Binomial || return nothing
     p, n = size(Y)
@@ -353,8 +355,8 @@ function _ci_check_cov_trials(fit, N, Y::AbstractMatrix)
         (y isa Real && m isa Real && y > m) || continue
         throw(ArgumentError(N === nothing ?
             "confint: Y[$t, $s] = $y exceeds one trial, the default when `N` is not passed. A " *
-            "Binomial $(nameof(typeof(fit))) does not store its trial counts: pass the `N` given to " *
-            "the fitter, confint(fit, Y; N = N)." :
+            "confint on a Binomial $(nameof(typeof(fit))) does not take the trial counts from the " *
+            "fit: pass the `N` given to the fitter, confint(fit, Y; N = N)." :
             "confint: Y[$t, $s] = $y exceeds N[$t, $s] = $m. `N` must be the trial counts the fit " *
             "was made with."))
     end

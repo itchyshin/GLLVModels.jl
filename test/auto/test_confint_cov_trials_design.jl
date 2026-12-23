@@ -32,6 +32,10 @@ end
         e = _refused(() -> confint(fit, Ycov; X = X))                         # N omitted
         @test e isa ArgumentError
         e isa ArgumentError && @test occursin("N", e.msg) && occursin("trial", e.msg)
+        e isa ArgumentError && @test !occursin("does not store", e.msg)
+        # A larger N or X used to be read by its leading p×n block; it is now refused.
+        @test _refused(() -> confint(fit, Ycov; N = hcat(N, N), X = X)) isa ArgumentError
+        @test _refused(() -> confint(fit, Ycov; N = N, X = cat(X, X; dims = 2))) isa ArgumentError
         @test _refused(() -> confint(fit, Ycov; N = fill(10, 3, 3), X = X)) isa ArgumentError
         @test _refused(() -> confint(fit, Ycov; N = fill(5, p, n), X = X)) isa ArgumentError   # y > N
         @test _refused(() -> confint(fit, Ycov; N = N, X = randn(rng, p, n - 7, 1))) isa ArgumentError
