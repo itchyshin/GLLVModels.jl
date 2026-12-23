@@ -1519,6 +1519,10 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y8_source_loglik.jl")
     _shard_include("test_cov_1125y8_confint_derived_wald.jl")
     _shard_include("test_cov_1125y8_em_squarem_map.jl")
+    _shard_include("test_coverage_link_residual.jl")
+    _shard_include("test_coverage_simulate_fit.jl")
+    _shard_include("test_coverage_postfit_predict.jl")
+    _shard_include("test_coverage_profile_suff.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))
