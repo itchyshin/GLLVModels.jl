@@ -38,6 +38,8 @@ end
                 @test !any(ad.boundary[1:(end - 1)])
             end
             @test _N828._family_ci(_n828_pin(fit, Y, field, far_value), Y).boundary[end]
+            # The limit is on the dispersion alone, whatever the size of the means (refs #1880).
+            field === :r && @test _N828._family_ci(_n828_pin(fit, Y, field, 2.76e6), Y).boundary[end]
             @test !any(_N828._family_ci(_n828_pin(fit, Y, field, interior), Y).boundary)
         end
         @testset "confint at $field = $v" for v in limit_values
