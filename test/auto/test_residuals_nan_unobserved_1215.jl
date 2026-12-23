@@ -67,6 +67,15 @@ using GLLVModels, Test, Random, Distributions
         @test isnan(P[2, 5]) && isnan(P[4, 30]) && count(isnan, P) == 2
     end
 
+    @testset "a sum over residuals has to skip NaN" begin
+        Y = [rand(Poisson(exp(eta[t, s]))) for t in 1:p, s in 1:n]
+        fit = fit_gllvm(Y; family = Poisson(), K = 1, mask = M)
+        P = G.residuals(fit, Y; mask = M, type = :pearson)
+        mu = G.predict(fit, Y; mask = M)
+        @test isnan(sum(abs2, P))
+        @test sum(abs2, filter(!isnan, P)) ≈ sum(abs2, ((Y .- mu) ./ sqrt.(mu))[M])
+    end
+
     N = fill(6, p, n)
     Yb = [rand(Binomial(6, 1 / (1 + exp(-eta[t, s])))) for t in 1:p, s in 1:n]
     bin_d = (t, s, m) -> Binomial(6, m)
