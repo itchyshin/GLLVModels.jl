@@ -72,13 +72,15 @@ fitted(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Re
 
 In-sample predictions at `η = β + Xγ + Λẑ`. `type=:link` returns `η` (p×n);
 `type=:prob` category probabilities (p×n×Cₘₐₓ); `type=:class` / `:response` the
-modal category (p×n integers). A cell with `mask[t, s] == false` is `0` (not a
-category; categories are `1:C`), the same fill the probability array leaves in
-a masked slot.
+modal category (p×n integers). `Y` may have the element types the fitter takes:
+integers, whole-valued floats, or either with `missing`. A `missing` cell, or one
+with `mask[t, s] == false`, is `0` (not a category; categories are `1:C`), the same
+fill the probability array leaves in a masked slot.
 """
-function predict(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
+function predict(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix,
                  X::AbstractArray{<:Real, 3};
                  type::Symbol = :class, mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "predict")
     _grouped_cov_check_ordinal_predict_type(type)
     p, n = size(Y)
     Cmax = maximum(fit.C)
@@ -116,6 +118,6 @@ function predict(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
     return M
 end
 
-fitted(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
+fitted(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix,
        X::AbstractArray{<:Real, 3}; mask = nothing) =
     predict(fit, Y, X; type = :response, mask = mask)

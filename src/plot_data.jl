@@ -123,7 +123,7 @@ function _plot_sigma_rows(fit, fname; level, part::Symbol, measure::Symbol, entr
     rows = NamedTuple[]
     for lv in _plot_levels(level)
         lv isa Union{Symbol, AbstractString} || throw(ArgumentError("$fname: `level` must be a Symbol or String; got $(repr(lv))"))
-        out = extract_Sigma(fit; level = Symbol(lv), part = part)
+        out = _extract_sigma_split(fit; level = Symbol(lv), part = part)
         lvl_label = String(out.level)
         if part === :unique
             mat = Matrix(diagm(out.s)); mlabel = "Psi"; ents = :diag; scale = "latent"

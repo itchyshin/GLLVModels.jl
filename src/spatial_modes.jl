@@ -239,6 +239,8 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
         "spatial_indep: locs must have one row per site (M = $M); got $(size(locs, 1))"))
     κ_init > 0 || throw(ArgumentError("spatial_indep κ_init must be positive; got $κ_init"))
     τ_init > 0 || throw(ArgumentError("spatial_indep τ_init must be positive; got $τ_init"))
+    _spde_check_start_scale("spatial_indep", "κ_init", κ_init)      # Inf passes `> 0`
+    _spde_check_start_scale("spatial_indep", "τ_init", τ_init)
     Yv = Matrix{Float64}(Y)
     if !all(isfinite, Yv)
         throw(ArgumentError(

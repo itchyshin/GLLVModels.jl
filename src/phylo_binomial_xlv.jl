@@ -163,7 +163,19 @@ function _phylo_binomial_xlv_mode(Y, N, beta, Lambda, mean_eta, Q, leaf_pos;
             end
             step *= 0.5
         end
-        accepted || return nothing, nothing, nothing
+        if !accepted
+            # Refused at every length: decided by rounding of q, or a real failure
+            # (`_phylo_xlv_roundoff_step`, refs #1623).
+            rescued = _phylo_xlv_roundoff_step(
+                (z, v) -> _phylo_binomial_xlv_logpost(
+                    Y, N, beta, Lambda, mean_eta, Q, leaf_pos, z, v),
+                (z, v) -> first(_phylo_binomial_xlv_grad_hessian(
+                    Y, N, beta, Lambda, mean_eta, Q, leaf_pos, z, v)),
+                eps, u, delta, q0, grad)
+            rescued === nothing && return nothing, nothing, nothing
+            eps, u = rescued
+            step = 1.0
+        end
         if step * max_delta < tol
             mode_found = true
             break
@@ -314,6 +326,38 @@ function _phylo_binomial_xlv_theta0(Y::AbstractMatrix, N::AbstractMatrix,
         throw(ArgumentError("alpha_lv_init size $(size(alpha0)) must equal ($q_lv, $K)"))
 
     return vcat(beta0, vec(alpha0), pack_lambda(Lambda0), log(float(sigma2_phy_init)))
+end
+
+# Shared by the phylogenetic xlv mode searches (Poisson, binomial, NB2, Beta, ordinal), for
+# a Newton step `delta` that the line search refused at all 30 lengths. `delta` is an
+# ascent direction, so in exact arithmetic a short enough step raises the log posterior q.
+# A refusal at every length therefore says that the gain is below the rounding error of q.
+# Near the mode that happens once the step is about 1e-7 (1e-5 with counts near 1e5), long
+# before `tol`. The search then returned `nothing`, and the marginal was -Inf (1e12 from the
+# packed objective) at a point where the mode exists (refs #1623). The score has no such
+# cancellation, so it decides. The full step is taken when three things hold: the gain the
+# step predicts (grad' delta / 2) is at rounding level, q fell by no more than that level,
+# and the largest score component shrank. Anything else is still a failed search
+# (`nothing`). A search whose line search accepts a step never reaches this function.
+function _phylo_xlv_roundoff_step(logpost, score, z::AbstractMatrix, u::AbstractVector,
+        delta::AbstractVector, q0::Real, grad::AbstractVector)
+    level = sqrt(eps(Float64)) * max(abs(q0), 1.0)
+    dot(grad, delta) / 2 <= level || return nothing
+    n, K = size(z)
+    n_z = n * K
+    z1 = copy(z)
+    u1 = copy(u)
+    @inbounds for s in 1:n, k in 1:K
+        z1[s, k] += delta[(s - 1) * K + k]
+    end
+    @inbounds for j in eachindex(u1)
+        u1[j] += delta[n_z + j]
+    end
+    q1 = logpost(z1, u1)
+    isfinite(q1) && q0 - q1 <= level || return nothing
+    grad1 = score(z1, u1)
+    all(isfinite, grad1) && maximum(abs, grad1) < maximum(abs, grad) || return nothing
+    return z1, u1
 end
 
 # Verdict shared by the phylogenetic xlv point fitters (binomial, NB2, Gamma). #505 class:

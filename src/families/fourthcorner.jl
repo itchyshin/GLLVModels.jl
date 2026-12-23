@@ -207,6 +207,11 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
 
+    # Search on the centred and scaled site covariates and the scaled species traits
+    # (see `_standardise_site_design`). The traits are scaled only: there are no trait
+    # main effects to absorb a shift.
+    X_std, x_centre, x_scale = _standardise_site_design(Xenv)
+    TR_std, _, tr_scale = _standardise_site_design(TR; centre = false)
     θ0 = has_disp ? vcat(β0, zeros(q * r), pack_lambda(Λ0), log(_cov_disp_init(family))) :
                     vcat(β0, zeros(q * r), pack_lambda(Λ0))
     function negll(θ)
@@ -214,7 +219,7 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
         C = reshape(θ[(p + 1):(p + q * r)], q, r)
         Λ = unpack_lambda(θ[(p + q * r + 1):(p + q * r + rr)], p, K)
         disp = has_disp ? exp(θ[p + q * r + rr + 1]) : NaN
-        O = _build_offset_fourthcorner(Xenv, TR, C)
+        O = _build_offset_fourthcorner(X_std, TR_std, C)
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(family, disp)
@@ -230,8 +235,9 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
-    Ĉ = reshape(θ̂[(p + 1):(p + q * r)], q, r)
+    # Back to the scale of `Xenv` and `TR` as supplied.
+    Ĉ = reshape(θ̂[(p + 1):(p + q * r)], q, r) ./ (x_scale * tr_scale')
+    β̂ = θ̂[1:p] .- TR * (Ĉ' * x_centre)
     Λ̂ = unpack_lambda(θ̂[(p + q * r + 1):(p + q * r + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + q * r + rr + 1]) : NaN
     return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, _fit_verdict(res)...)

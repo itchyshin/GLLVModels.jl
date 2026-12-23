@@ -450,6 +450,17 @@ function cv_gllvm(Y::AbstractMatrix;
     n_obs = count(base_mask)
     n_obs > 0 || throw(ArgumentError("No observed cells in response matrix Y"))
 
+    # `missing` cells are already out of `base_mask`, and the Gaussian fold fits subset or
+    # impute them. The other families hand `Y` itself to `fit_gllvm(...; mask = train_mask)`
+    # and to the site-mode solver, where a column of `Union{Missing, T}` stopped with a raw
+    # `MethodError` although the same data with the cells marked by `mask` ran. Those cells
+    # get a placeholder inside the family's support, as in the fitters (`_sanitize_unobserved`);
+    # no fold fit and no score reads it, because every use of `Y` below is behind a mask.
+    if !(family isa Normal) && Missing <: eltype(Y) && any(ismissing, Y)
+        Y = _sanitize_unobserved(Y, base_mask, family isa Beta ? 0.5 :
+                                 family isa Union{Gamma, Exponential} ? 1.0 : 0)
+    end
+
     # Partitioning into K folds
     test_cell_groups = Vector{Vector{Tuple{Int, Int}}}(undef, k_folds)
 

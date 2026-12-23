@@ -198,7 +198,7 @@ is refused by name. The default is still `method = :wald`.
 
 | `parm` | quantity | `:wald` | `:profile` | `:bootstrap` |
 |--------|----------|---------|------------|--------------|
-| `"communality[t]"` | `communality(fit)[t]` | `communality_wald_ci` (logit) | withdrawn (refused) | `bootstrap_ci_derived` |
+| `"communality[t]"` | `communality(fit; denominator = :site)[t]` | `communality_wald_ci` (logit) | withdrawn (refused) | `bootstrap_ci_derived` |
 | `"icc[t]"`, `"repeatability[t]"` | `extract_ICC_site(fit)[t]` | `icc_wald_ci` (logit) | withdrawn (refused) | `bootstrap_ci_derived` |
 | `"rho[i,j]"`, `"correlation[i,j]"` | `correlation(fit)[i,j]` | `correlation_wald_ci` (Fisher-z) | withdrawn (refused) | `bootstrap_ci_derived` |
 | `"proportion:<component>[t]"` | `proportions(fit; component)[t]` | `icc_wald_ci` (logit) | withdrawn (refused) | `bootstrap_ci_derived` |
@@ -210,7 +210,7 @@ one of `shared`, `unique_B`, `unique_W`, `unique_Wd`, `residual`. gllvmTMB's tie
 spellings (`communality:unit:t`, `rho:unit:i,j`, `proportion:shared_unit:t`) are
 refused with an error: they name gllvmTMB's aligned estimands
 (`extract_communality`, `extract_correlations`, `extract_proportions`), which
-differ from `communality(fit)`, `correlation(fit)` and `proportions(fit)`. The bootstrap
+differ from `communality(fit; denominator = :site)`, `correlation(fit)` and `proportions(fit)`. The bootstrap
 runs one set of refits per requested quantity, as gllvmTMB does, so ask for the
 traits you need. gllvmTMB withdrew its profile interval for icc, communality,
 rho and proportion; `confint(...; method = :profile)` refuses those `parm`

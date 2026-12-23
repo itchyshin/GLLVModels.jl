@@ -307,7 +307,9 @@ Result of [`fit_zi_gllvm`](@ref) (gllvmTMB `zi_poisson()` / `zi_nbinom2()` /
   `A = I + Λ' diag(W) Λ` over sites at the returned point. A fit whose optimum
   sits at the breakdown guard ([`ZI_LAPLACE_EIGMIN_FLOOR`](@ref), within 10%) is
   reported with `converged = false`: its Laplace value is not a usable
-  log-likelihood (gllvmTMB's objective shares this surface).
+  log-likelihood (gllvmTMB's objective shares this surface);
+- `eigmin_floor`: the floor passed to the fitter. Wald, profile, and bootstrap
+  intervals rebuild the marginal with this same floor.
 """
 struct ZiFit
     family::Symbol
@@ -321,7 +323,14 @@ struct ZiFit
     converged::Bool
     iterations::Int
     min_site_eigen::Float64
+    eigmin_floor::Float64
 end
+
+# Positional compatibility constructor (11 positional args, the prior field list):
+# those fits were made before the floor was recorded, so they carry the default.
+ZiFit(family, β, Λ, logit_zi, zi, phi, trials, loglik, converged, iterations, min_site_eigen) =
+    ZiFit(family, β, Λ, logit_zi, zi, phi, trials, loglik, converged, iterations, min_site_eigen,
+          ZI_LAPLACE_EIGMIN_FLOOR)
 
 function Base.show(io::IO, f::ZiFit)
     p, K = size(f.Λ)
@@ -461,12 +470,13 @@ from Julia's own zero-inflated fitters, which remain available unchanged:
 use the expected (Fisher) count weight in the log-determinant, and
 `fit_zinb_gllvm` estimates one shared dispersion, `fit_zib_gllvm` takes one
 shared trials count. Only the no-covariate, no-row-effect model is offered on
-this route; `predict`, `confint`, `simulate` and the `@formula` front door with
-covariates are not wired for [`ZiFit`](@ref). Missing responses (`missing` in a
+this route; post-fit methods work on the training `Y` as for [`ZIBFit`](@ref). The
+`@formula` front door with covariates is not wired. Missing responses (`missing` in a
 `Union{Missing, Real}` matrix, or `NaN`) are refused with an `ArgumentError`
 (gllvmTMB masks them per row). `hessian` is accepted only as `:observed`.
 `eigmin_floor` sets the Laplace breakdown guard ([`ZI_LAPLACE_EIGMIN_FLOOR`](@ref));
-an optimum at the guard is reported with `converged = false`.
+an optimum at the guard is reported with `converged = false`. The floor is stored
+on the fit, and `confint` rebuilds the marginal with that same floor.
 """
 function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing, family::_ZiTwinFamily, K::Integer,
         trials = nothing, link = nothing, hessian = nothing,
@@ -551,7 +561,8 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
     end
     converged = _eta_cap_verdict(converged, zlink, β, nothing; caller = "fit_zi_gllvm")
     return ZiFit(Symbol(_zi_rname(family)), β, Λ, lz, zi,
-                 phi === nothing ? Float64[] : phi, N, loglik, converged, iters, mineig)
+                 phi === nothing ? Float64[] : phi, N, loglik, converged, iters, mineig,
+                 Float64(eigmin_floor))
 end
 
 # Smallest per-site Laplace precision eigenvalue at given parameters (Inf if n = 0,
@@ -576,3 +587,31 @@ end
 
 _fit_gllvm(family::_ZiTwinFamily, Y::AbstractMatrix; kwargs...) =
     fit_zi_gllvm(Y; family = family, kwargs...)
+
+# Post-fit / CI helpers (#1547).
+function _zi_marker(sym::Symbol)
+    sym === :zi_poisson && return ZiPoisson()
+    sym === :zi_nbinom2 && return ZiNbinom2()
+    sym === :zi_binomial && return ZiBinomial()
+    throw(ArgumentError("ZiFit has unknown family $sym"))
+end
+
+# `zi_binomial` trials belong to the training cells: with a `Y` of another size, column s
+# of `Y` would be read against some other site's trials.
+function _zi_check_trials(fit::ZiFit, Y::AbstractMatrix)
+    fit.family === :zi_binomial || return nothing
+    fit.trials === nothing && throw(ArgumentError("ZiFit zi_binomial: missing trials matrix"))
+    size(fit.trials) == size(Y) || throw(DimensionMismatch(
+        "ZiFit zi_binomial: Y is $(size(Y, 1))×$(size(Y, 2)) but the fitted trials matrix is " *
+        "$(size(fit.trials)). The trials stored on the fit are those of the training cells, so " *
+        "Y must have the training size."))
+    return nothing
+end
+
+function _zi_site_family(fit::ZiFit, s::Integer)
+    p = size(fit.Λ, 1)
+    fam = _zi_marker(fit.family)
+    return Vector{Any}([_zi_cell(fam, fit.logit_zi[t],
+                          fit.family === :zi_nbinom2 ? fit.phi[t] : NaN,
+                          fit.trials === nothing ? 0 : fit.trials[t, s]) for t in 1:p])
+end

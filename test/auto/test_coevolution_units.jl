@@ -76,6 +76,33 @@ using GLLVModels, Test, Random, LinearAlgebra
         end
     end
 
+    # Free trait means and standardised units together: Y → c(Y + shift) gives
+    # mu → c(mu + shift), and everything else follows c alone.
+    @testset "units and trait shifts together" begin
+        shift = [100.0, -50.0, 3.0, 7.0]
+        A_Hk = K[1:n_H, 1:n_H]; A_Pk = K[(n_H + 1):n, (n_H + 1):n]; K_HP = K[1:n_H, (n_H + 1):n]
+        hh(A) = A[1:T_H, 1:n_H]
+        pp(A) = A[(T_H + 1):T, (n_H + 1):n]
+        N = T_H * n_H + T_P * n_P
+        ref = fit_coevolution_gaussian(Y, K; d = 2)
+        refb = fit_coevolution_blockna(hh(Y), pp(Y), A_Hk, A_Pk, K_HP; d = 1)
+        for c in (1e-3, 1e3)
+            Yc = c .* (Y .+ shift)
+            f = fit_coevolution_gaussian(Yc, K; d = 2)
+            @test f.logLik + T * n * log(c) ≈ ref.logLik atol = 1e-6
+            @test f.σ / c ≈ ref.σ rtol = 1e-6
+            @test f.mu ./ c ≈ ref.mu .+ shift rtol = 1e-8
+            g = fit_coevolution_blockna(hh(Yc), pp(Yc), A_Hk, A_Pk, K_HP; d = 1)
+            @test g.logLik + N * log(c) ≈ refb.logLik atol = 1e-5
+            @test g.σ / c ≈ refb.σ rtol = 1e-4
+            @test g.mu ./ c ≈ refb.mu .+ shift rtol = 1e-6
+        end
+        # constant within every trait: nothing is left to fit once the means are free
+        flat = repeat(shift, 1, n)
+        @test_throws ArgumentError fit_coevolution_gaussian(flat, K; d = 1)
+        @test_throws ArgumentError fit_coevolution_blockna(hh(flat), pp(flat), A_Hk, A_Pk, K_HP; d = 1)
+    end
+
     @testset "an infeasible trial point is +Inf, not an exception" begin
         V, dv = GLLVModels._coevolution_kron_precompute(K)
         θ = vcat(vec(Λ[:, 1:1]), -400.0)                        # σ² underflows: Σ_T has rank 1

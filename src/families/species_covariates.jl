@@ -194,6 +194,10 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
 
+    # The search runs on a centred and scaled copy of `X` (an exact reparametrisation,
+    # see `_standardise_cov_design`): on the raw scale of a covariate in large units it
+    # stopped below the maximum and could still report `converged = true`.
+    X_std, x_centre, x_scale = _standardise_cov_design(X, msk)
     θ0 = has_disp ? vcat(β0, zeros(p * q), pack_lambda(Λ0), log(_cov_disp_init(family))) :
                     vcat(β0, zeros(p * q), pack_lambda(Λ0))
     function negll(θ)
@@ -201,7 +205,7 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
         B = reshape(θ[(p + 1):(p + p * q)], p, q)
         Λ = unpack_lambda(θ[(p + p * q + 1):(p + p * q + rr)], p, K)
         disp = has_disp ? exp(θ[p + p * q + rr + 1]) : NaN
-        O = _build_offset_species(X, B)
+        O = _build_offset_species(X_std, B)
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(family, disp)
@@ -217,8 +221,9 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
-    B̂ = reshape(θ̂[(p + 1):(p + p * q)], p, q)
+    # Back to the scale of `X` as supplied.
+    B̂ = reshape(θ̂[(p + 1):(p + p * q)], p, q) ./ reshape(x_scale, 1, q)
+    β̂ = θ̂[1:p] .- vec(sum(x_centre .* B̂; dims = 2))
     Λ̂ = unpack_lambda(θ̂[(p + p * q + 1):(p + p * q + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + p * q + rr + 1]) : NaN
     return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, _fit_verdict(res)...)
