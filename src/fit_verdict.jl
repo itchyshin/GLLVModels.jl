@@ -342,7 +342,7 @@ function _fit_verdict(nll::Real, converged::Bool, iterations::Integer)
     return (-Float64(nll), converged, Int(iterations))
 end
 
-# Dispersion-bound honesty. Responses with no spread (constant, or one site) leave a
+# Dispersion-bound honesty. Responses with no or almost no spread (constant, or one site) leave a
 # dispersion parameter nothing to describe: the likelihood rises without bound as a Gamma
 # shape, a Beta precision or a lognormal log-scale sigma runs to its edge, and the
 # optimiser's zero-length last step reads as converged. `value` is the estimate on its own
@@ -351,6 +351,6 @@ end
 function _disp_bound_verdict(conv::Bool, caller::AbstractString, name::AbstractString,
                              value::Real, bound::Real, runaway::Bool)
     conv && runaway || return conv
-    @warn "$caller: the dispersion estimate $name = $(value) ran past the bound $(bound) (the responses show no spread for it to describe, for example constant responses), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
+    @warn "$caller: the dispersion estimate $name = $(value) ran past the bound $(bound) (the responses show no or almost no spread for it to describe, for example constant responses), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
     return false
 end

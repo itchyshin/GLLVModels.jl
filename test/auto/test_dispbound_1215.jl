@@ -17,6 +17,15 @@ using GLLVModels, Test, Random, Distributions
     @test !f.converged
     @test f.σ < 1e-12
 
+    # the X_lv (predictor on the latent variable) routes of Gamma and Beta take the same check
+    Xlv = reshape(randn(MersenneTwister(12), 60), 60, 1)
+    f = @test_logs (:warn, w) match_mode = :any fit_gamma_gllvm(fill(5.0, 5, 60); K = 1, X_lv = Xlv)
+    @test !f.converged
+    @test f.α > 1e12
+    f = @test_logs (:warn, w) match_mode = :any fit_beta_gllvm(fill(0.4, 5, 60); K = 1, X_lv = Xlv)
+    @test !f.converged
+    @test f.φ > 1e12
+
     # ordinary data: no warning, converged, dispersion well inside the bounds
     rng = MersenneTwister(11)
     Yg = rand(rng, Gamma(4.0, 0.5), 5, 80)
