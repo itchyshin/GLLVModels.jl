@@ -1,1 +1,12 @@
-- **`select_lv(...; gaussian_restarts=true)`: each of the up to three attempts now gets 500 iterations, the same cap as an ordinary fit (it had 210, 145 and 145).** On 30 simulated datasets with two fixed kernels and blocked cross-validation, the old caps left 19 datasets without a chosen rank, because at least one fold had no attempt that converged. With 500 iterations each, 1 of the 30 is left without a chosen rank. The switch is still off by default, and an `iterations` value other than 500 is still refused with it.
+- **`select_lv`: new optional restarts, and two `kernel_latent` terms in a quoted formula.**
+  All three restart switches are off by default and apply only to blocked
+  cross-validation on the layouts listed in the `select_lv` help.
+  `gaussian_restarts=true` gives each Gaussian fit for two kernel sources three
+  attempts of at most 500 iterations each. `count_restarts=true` tries alternative
+  starts for NB1 and zero-inflated NB2 counts with unmeasured cells; the starts
+  share the `iterations` value among them. `nb1_restarts=true` is the NB1-only
+  form of `count_restarts=true`; supply only one of the two. A quoted `gllvm`
+  formula with Gaussian responses can now hold two
+  `kernel_latent(group, K=K, name="source", d=1, unique=true)` terms on the same
+  grouping, with distinct names and a fixed `sigma_eps_fixed`. Use `d="auto"`
+  with `ranks` to choose the ranks.

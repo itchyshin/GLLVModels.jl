@@ -37,6 +37,6 @@ const G = GLLVModels
         @test occursin("σ_eps", s)
         @test occursin("reml_loglik", s)
         @test_throws ArgumentError fit_gaussian_reml(Y, X; K = 1, mask = trues(p, n))
-        @test_throws ArgumentError G._refuse_missing_gaussian_reml("fit_gaussian_reml", fill(missing, p, n))
+        @test_throws ArgumentError fit_gaussian_reml(fill(missing, p, n), X; K = 1)
     end
 end

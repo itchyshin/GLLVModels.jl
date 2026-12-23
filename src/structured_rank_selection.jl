@@ -477,6 +477,8 @@ folds and `site_groups`. The `iterations` budget is split across the available
 starts and includes optimizer retries. Inspect `restart_attempts` for the
 fold diagnostics. If no start qualifies for a required fold, the selector
 withholds its winner.
+`nb1_restarts=true` is the NB1-only form of `count_restarts=true`; supply only
+one of the two.
 
 For a masked `DeltaGamma` `:blocked_cv` grid, `delta_restarts=true` adds one
 training-only restart to the rank (1, 0) candidate (`phy` rank one, `tip` rank

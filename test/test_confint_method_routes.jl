@@ -347,7 +347,7 @@ end
 
     @testset "bootstrap routes to bootstrap_ci_derived" begin
         r = confint(fitS, YS; parm = "communality[1]", method = :bootstrap, n_boot = 10, seed = 9, kw...)
-        d = GLLVModels.bootstrap_ci_derived(fitS, f -> communality(f)[1]; y = YS, Σ_phy = Σ_phy,
+        d = GLLVModels.bootstrap_ci_derived(fitS, f -> communality(f; denominator = :site)[1]; y = YS, Σ_phy = Σ_phy,
                                             n_boot = 10, seed = 9)
         @test _route_tag(r) == :bootstrap && r.method === :bootstrap
         @test isequal((r.estimate[1], r.lower[1], r.upper[1]), (d.estimate, d.lower, d.upper))
@@ -430,7 +430,7 @@ end
         () -> GLLVModels.tmbprofile_wrapper(pinned, "sigma_eps"; y = Y),
         () -> GLLVModels.profile_curve_targets(pinned, [1]; y = Y),
         () -> GLLVModels.bootstrap_ci(pinned; y = Y, n_boot = 2),
-        () -> GLLVModels.bootstrap_ci_derived(pinned, fb -> GLLVModels.communality(fb)[1]; y = Y, n_boot = 2),
+        () -> GLLVModels.bootstrap_ci_derived(pinned, fb -> GLLVModels.communality(fb; denominator = :site)[1]; y = Y, n_boot = 2),
         () -> GLLVModels.profile_ci_derived(pinned, θ -> θ[1]; y = Y),
         () -> GLLVModels.loading_profile_exploratory(pinned, 3, 1; y = Y),
     )

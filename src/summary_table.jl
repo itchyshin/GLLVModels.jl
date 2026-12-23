@@ -10,7 +10,7 @@
 # through to `confint`, so subsetting and covariate/Binomial designs work
 # unchanged.
 
-using Distributions: Normal, cdf
+using Distributions: Normal, cdf, ccdf
 using Printf: @sprintf
 
 """
@@ -95,7 +95,8 @@ function _coef_table_from_ci(ci)
         if isfinite(se[i]) && se[i] > 0
             zi = est[i] / se[i]
             z[i]  = zi
-            pv[i] = 2 * (1 - cdf(nd, abs(zi)))
+            # Upper tail directly: 1 - cdf(|z|) cancels to exactly 0 once |z| > 8.3.
+            pv[i] = 2 * ccdf(nd, abs(zi))
         else
             z[i]  = NaN
             pv[i] = NaN

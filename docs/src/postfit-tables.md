@@ -23,9 +23,14 @@ statistic, defined across the full family surface.
 
 ## Loadings rotation
 
-`rotate_loadings(fit, Y)` (varimax/promax) and its tidy wrapper
-`extract_rotated_loadings_table(fit, Y; loading_scale = :raw | :standardized)`
-accept `GllvmFit` at `level = :unit`. They do not accept `TwoLevelFit`.
+`rotate_loadings(fit, Y; X = nothing)` (varimax/promax) and its tidy wrapper
+`extract_rotated_loadings_table(fit, Y; X = nothing, loading_scale = :raw | :standardized)`
+accept `GllvmFit` and the one-part non-Gaussian fits (`PoissonFit`, `NBFit`,
+`BinomialFit`, `GammaFit`, `BetaFit`, `OrdinalFit`) at `level = :unit`. They do not
+accept `TwoLevelFit`. For a `GllvmFit` made with fixed effects, pass the same `X` you
+gave `fit_gaussian_gllvm`; the non-Gaussian fits take no `X`. Pass `X_lv`, `mask` and a
+binomial fit's trial counts `N` in the same way. For the non-Gaussian fits
+`loading_scale = :standardized` divides by `sqrt.(diag(sigma_y_site(fit, Y)))`.
 
 ## Prediction and imputation
 
@@ -105,6 +110,7 @@ profile_cross_rho
 profile_cross_rho_ci
 extract_coevolution_modules
 simulate_unit_trait
+simulate_site_trait
 ```
 
 See also: [Working with a fit](working-with-a-fit.md) ·
