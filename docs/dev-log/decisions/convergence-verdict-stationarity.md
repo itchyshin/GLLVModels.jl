@@ -196,8 +196,9 @@ log-likelihood or iteration counts.
   optimum, because `g_tol` depends on the units. On a plateau (small-unit Gaussian data,
   refs #1933, #1419) no test at one point can see this: `g' H^-1 g / 2` is small there as
   well. The search of this rule cannot see it either for a covariate that was divided by
-  `1e8`: 12 of 12 simulated reduced-rank and fourth-corner fits were 0.38 to 170 short. #1882
-  centres and scales that covariate, and with it all 12 reach the optimum. In other cases the
+  `1e8`: 12 of 12 simulated reduced-rank and fourth-corner fits were 0.38 to 170 short. #1882,
+  which landed first, centres and scales that covariate, and with it all 12 reach the optimum.
+  The simulated reduced-rank and fourth-corner fits of this note were made without it. In other cases the
   test would see it: 16 of 20 simulated `fit_nb_gllvm` fits with `X_lv` in units of `1e-6` met
   their gradient test 0.03 to 2.2 short, and (1) predicts that shortfall at the stop. To test
   those stops too would take 15 to 71 percent of the time of an NB fit (20 to 100 responses,
@@ -219,8 +220,9 @@ Eight fitters pass their objective: `fit_studentt_gllvm`, `fit_quadratic_gllvm`,
 `fit_gamma_gllvm_grouped`, `fit_gamma_gllvm_grouped_cov`, `fit_zip_gllvm_cov` and
 `fit_rrr_gllvm`. Every other fitter keeps `_fit_verdict(res)` or its own verdict.
 
-The main Gaussian route and the phylogenetic xlv fitters are not changed here: open pull
-requests already change their verdict lines, and two existing tests assert `converged`
+The main Gaussian route and the phylogenetic xlv fitters are not changed here (the ordinal one
+has a gradient test since #1290): open pull requests already change their verdict lines, and
+two existing tests assert `converged`
 for fits that the rule refuses (`test/test_phylo_beta_xlv.jl`, 8.0 short of the reference
 optimum, and the null fit in `test/test_cross_kernel_fit.jl`, 1814.6 short).
 
@@ -233,7 +235,9 @@ A changed flag has indirect effects, because other functions read it:
   with an error when no rank is left. #1273 (ordinal, merged 17 Nov 2026) named this effect
   for the same kind of change. `sanity_multi` reports the fit as not converged, and the R
   bridge passes the flag on.
-- `fit_nb_gllvm` with `n_init > 1` prefers a converged start over one that is not.
+- `fit_nb_gllvm` and `fit_gamma_gllvm_grouped` with `n_init > 1` prefer a converged start over
+  one that is not.
 - The parametric bootstrap leaves out a replicate whose refit did not converge
-  (`_bootstrap_refit_ok`). Intervals for the negative binomial, Student-t, grouped Gamma
-  and zero-inflated Poisson covariate fits no longer include replicates that stalled.
+  (`_bootstrap_refit_ok`, and the same rule in `confint_lv_effects`). Intervals for the
+  negative binomial, Student-t, grouped Gamma and zero-inflated Poisson covariate fits no
+  longer include replicates that stalled.
