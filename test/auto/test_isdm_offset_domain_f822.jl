@@ -53,7 +53,10 @@ using GLLVModels, Test, Random, Distributions
         @test fit.loglik ≈ fit_col.loglik atol = 1e-10
         @test fit.table.offset == log.(support)
         @test predict(fit; newdata = dat).est ≈ fit.eta atol = 1e-10
-        # an error that is not a domain error is not swallowed
-        @test_throws ArgumentError isdm_table(form(:(log(no_such_column))), dat; family = fam)
+        # An error that is not a domain error is not swallowed: these go THROUGH the wrapper
+        # (`log` with three arguments is a MethodError), so they fail if it catches everything.
+        @test_throws MethodError isdm_table(form(:(log(support, support, support))), dat; family = fam)
+        @test_throws ErrorException G._isdm_nan_outside_domain(_ -> error("other"))(1.0)
+        @test isnan(G._isdm_nan_outside_domain(log)(-1.0))
     end
 end
