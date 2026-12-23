@@ -7,6 +7,7 @@
 # recomputed live from the stored response. A missing receipt is a counted
 # skip, never a pass.
 using Test, LinearAlgebra, SHA, GLLVModels
+using Random: MersenneTwister
 
 include(joinpath(@__DIR__, "..", "tools", "phylo_latent", "compare_phylo_latent_p1.jl"))
 
@@ -230,8 +231,34 @@ end
         @test isapprox(fit.residual_variance[1] / c^2, base.residual_variance[1]; rtol = 1e-3)
         @test isapprox(fit.beta ./ c, base.beta; atol = 1e-3)
     end
-    # Large units: reported converged at the rescaled optimum.
-    @test fit_phylo_latent_gllvm(1e4 .* Y, species; d = 2, tree = newick).converged
+    # Large units: reported converged at the rescaled optimum, with the iterations
+    # of the search that found it (the refit from that optimum takes none).
+    large = fit_phylo_latent_gllvm(1e4 .* Y, species; d = 2, tree = newick)
+    @test large.converged
+    @test large.iterations > 5
+    # A healthy fit keeps its verdict in small units: these data converge from the
+    # default start at 0.01, and the second fit reaches the same log-likelihood.
+    rng = MersenneTwister(2)
+    Lam1 = randn(rng, 4, 1)
+    g = randn(rng, 8)
+    e = 0.4 .* randn(rng, 4, m)
+    Y1 = [t + Lam1[t, 1] * g[idx[o]] + e[t, o] for t in 1:n_t, o in 1:m]
+    unit = fit_phylo_latent_gllvm(Y1, species; d = 1, tree = newick)
+    small = fit_phylo_latent_gllvm(0.01 .* Y1, species; d = 1, tree = newick)
+    @test unit.converged && small.converged
+    @test isapprox(small.loglik, unit.loglik - n_t * m * log(0.01); atol = 1e-6)
+    # Which fit is returned: the first, unless the second is higher by more than
+    # 1e-6, or converged at the same value when the first did not.
+    prefer = GLLVModels._phylo_latent_prefer_rescued
+    fit_at(loglik, converged) = (loglik = loglik, converged = converged)
+    @test !prefer(fit_at(-10.0, true), fit_at(-10.0 + 1e-8, false))
+    @test !prefer(fit_at(-10.0, true), fit_at(-10.0 + 1e-8, true))
+    @test !prefer(fit_at(-10.0, false), fit_at(-10.0 + 1e-8, false))
+    @test prefer(fit_at(-10.0, false), fit_at(-10.0 - 1e-8, true))
+    @test !prefer(fit_at(-10.0, false), fit_at(-10.1, true))
+    @test prefer(fit_at(-80.0, true), fit_at(-10.0, false))
+    @test prefer(fit_at(NaN, false), fit_at(-10.0, false))
+    @test !prefer(fit_at(-10.0, false), fit_at(NaN, false))
     # A response whose scale is inside the band takes the unchanged path.
     @test GLLVModels._phylo_latent_scale_rescue(base, Y, (data, s) -> error("not called"), 1e-5) === base
 end

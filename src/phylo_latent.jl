@@ -312,9 +312,11 @@ not yet).
 
 The fit is equivariant to a common rescaling of `Y`: when the within-trait
 standard deviation of `Y` is outside `0.1` to `10` and no `start` is given, the
-standardised response is fitted as well and the fit with the higher
-log-likelihood is returned, so a response in units of 1e4 does not stop at the
-default start with the phylogenetic loadings near zero.
+standardised response is fitted as well. That second fit is returned only when
+its log-likelihood is higher by more than `1e-6`, or when it converged at the
+same value and the first did not, so a response in units of 1e4 does not stop at
+the default start with the phylogenetic loadings near zero. `iterations` then
+counts the search on the standardised response.
 
 `unique = true` adds a per-trait phylogenetic unique variance (positive log
 link); it corresponds to the folded diagonal of gllvmTMB's
@@ -443,10 +445,21 @@ end
 #
 # When the within-trait standard deviation of `Y` is outside
 # `_PHYLO_LATENT_SCALE_BAND`, also fit `Y / scale` from its own default start,
-# map that optimum back to the units of `Y`, refit from it so the unchanged
-# fitter recomputes every diagnostic, and keep whichever fit has the higher
-# log-likelihood. Inside the band the fit above is returned untouched.
+# map that optimum back to the units of `Y`, and refit from it so the unchanged
+# fitter recomputes every diagnostic. The band only decides when this second fit
+# is tried. The first fit is kept unless the second log-likelihood is higher by
+# more than `_PHYLO_LATENT_SCALE_GAIN`, or the second converged at the same value
+# and the first did not. Inside the band the fit above is returned untouched.
 const _PHYLO_LATENT_SCALE_BAND = (0.1, 10.0)
+const _PHYLO_LATENT_SCALE_GAIN = 1e-6
+
+function _phylo_latent_prefer_rescued(fit, rescued)
+    isfinite(rescued.loglik) || return false
+    isfinite(fit.loglik) || return true
+    gain = rescued.loglik - fit.loglik
+    return gain > _PHYLO_LATENT_SCALE_GAIN ||
+        (gain >= -_PHYLO_LATENT_SCALE_GAIN && rescued.converged && !fit.converged)
+end
 
 function _phylo_latent_data_scale(Y::AbstractMatrix{<:Real})
     size(Y, 2) >= 2 || return NaN
@@ -462,10 +475,13 @@ function _phylo_latent_scale_rescue(fit::PrecisionMultivariateFit, Y::AbstractMa
     is_log = [startswith(l, "log_sd") for l in labels]
     is_linear = [startswith(l, "beta") || startswith(l, "phylo.loading") for l in labels]
     all(is_log .| is_linear) || return fit
+    search_iterations = 0
     rescued = try
         Ys = Float64.(Y) ./ scale
         run_std = s -> run_on(Ys, s)
-        standardised = _phylo_latent_newton_polish(run_std(nothing), run_std, g_tol)
+        search = run_std(nothing)
+        search_iterations = search.iterations
+        standardised = _phylo_latent_newton_polish(search, run_std, g_tol)
         isfinite(standardised.loglik) || return fit
         theta = copy(standardised.parameters)
         theta[is_log] .+= log(scale)
@@ -477,8 +493,18 @@ function _phylo_latent_scale_rescue(fit::PrecisionMultivariateFit, Y::AbstractMa
         err isa InterruptException && rethrow()
         return fit
     end
-    isfinite(rescued.loglik) || return fit
-    return (!isfinite(fit.loglik) || rescued.loglik >= fit.loglik) ? rescued : fit
+    _phylo_latent_prefer_rescued(fit, rescued) || return fit
+    # The refit starts at the optimum, so its own count (often 0) says nothing
+    # about the search that found it.
+    return PrecisionMultivariateFit(rescued.beta, rescued.loading,
+        rescued.phylo_unique_variance, rescued.residual_variance, rescued.mode,
+        rescued.rank, rescued.phy, rescued.species_id, rescued.parameters,
+        rescued.loglik, rescued.converged, rescued.gradient_norm,
+        rescued.hessian_min_eigenvalue, rescued.hessian_positive_definite,
+        rescued.hessian_condition_number, search_iterations + rescued.iterations,
+        rescued.stopping_reason, rescued.response, rescued.mean_design,
+        rescued.response_shape, rescued.coefficient_names, rescued.residual_mode,
+        rescued.parameter_labels)
 end
 
 const _PHYLO_LATENT_POLISH_STEPS = 3
