@@ -44,3 +44,32 @@ end
     @test f.converged
     @test f.φ != 10.0
 end
+
+@testset "beta-binomial grouped: a group with N <= 1 is not identified (dec-a-1215 bbn1)" begin
+    Y = _bbn1_binary()
+    f = @test_logs (:warn, r"dispersion group\(s\) 1, 2, 3, 4, 5 has N <= 1") match_mode = :any fit_beta_binomial_gllvm_grouped(Y; K = 1)
+    @test f.converged == false
+    @test isfinite(f.loglik)
+
+    # one group with one trial, the other with 8: only that group is named
+    rng = MersenneTwister(17)
+    p, n = 4, 80
+    z = randn(rng, n)
+    lam = [0.9, -0.7, 0.6, 0.5]; b = [0.1, -0.2, 0.3, 0.0]
+    N = [t <= 2 ? 1 : 8 for t in 1:p, i in 1:n]
+    Ym = [let m = 1 / (1 + exp(-(b[t] + lam[t] * z[i])))
+              rand(rng, BetaBinomial(N[t, i], 12m, 12(1 - m)))
+          end for t in 1:p, i in 1:n]
+    g = @test_logs (:warn, r"dispersion group\(s\) 1 has N <= 1") match_mode = :any fit_beta_binomial_gllvm_grouped(Ym; K = 1, N = N, group = [1, 1, 2, 2])
+    @test g.converged == false
+
+    h = @test_logs fit_beta_binomial_gllvm_grouped(Ym; K = 1, N = fill(8, p, n) , group = [1, 1, 2, 2])
+    @test h isa GLLVModels.BetaBinomialGroupedFit
+end
+
+@testset "beta-binomial with N <= 1: bootstrap bounds are NaN (dec-a-1215 bbn1)" begin
+    Y = _bbn1_binary()
+    f = fit_beta_binomial_gllvm(Y; K = 1)
+    ci = confint(f, Y; method = :bootstrap, n_boot = 4, seed = 1)
+    @test all(isnan, ci.lower) && all(isnan, ci.upper)
+end
