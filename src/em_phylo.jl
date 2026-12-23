@@ -815,8 +815,11 @@ const EM_DEFAULT_TOL = 1e-9
 # `S Q_cond⁻¹ S'` (= `sigma_phy_dense(phy)`), not the Σ_phy argument. Compare
 # the two through three fixed probe vectors: O(p²) for the dense products on a
 # matrix the caller already holds, O(p) for the tree side, so the sparse path
-# keeps its cost. A relative gap above `_EM_PHYLO_SIGMA_MATCH_RTOL` refuses.
-const _EM_PHYLO_SIGMA_MATCH_RTOL = 1e-6
+# keeps its cost. A relative gap above `_EM_PHYLO_SIGMA_MATCH_RTOL` refuses. The
+# limit is loose on purpose: a Σ_phy rounded to 4 decimals, one with 1e-6 added to
+# the diagonal, and the tree's own `sigma_phy_dense(phy)` when tip branches are near
+# 1e-9 (a badly conditioned dense inverse) are all still that tree's covariance.
+const _EM_PHYLO_SIGMA_MATCH_RTOL = 1e-3
 
 function _em_phylo_check_sigma_matches_tree(Σ_phy::AbstractMatrix,
                                             phy::GLLVModels.AugmentedPhy{Float64})
@@ -887,8 +890,10 @@ the only option when `phy` is omitted, since an `AugmentedPhy` cannot be
 recovered from the dense `Σ_phy` alone). When `phy === nothing` the dense path
 is always used regardless of `force_dense_estep`. On the sparse path the
 covariance is read from `phy`, so `Σ_phy` must be that tree's tip covariance
-(`sigma_phy_dense(phy)`); a `Σ_phy` that differs raises an `ArgumentError`
-rather than being ignored. `λ_init` must be `p × K_B`.
+(`sigma_phy_dense(phy)`); a `Σ_phy` that differs by more than a relative 1e-3
+raises an `ArgumentError` rather than being ignored. A smaller difference, such as
+rounding to 4 decimals, is accepted, and the tree's own covariance is used.
+`λ_init` must be `p × K_B`.
 
 Note on `σ_phy` (#136; see the gllvmTMB parity page): here `σ_phy` is the
 signed row-model parameter of `fit_gaussian_gllvm` with no `Λ_phy` columns,

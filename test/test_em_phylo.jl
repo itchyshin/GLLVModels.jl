@@ -201,6 +201,33 @@ end
         @test isfinite(em_fit_phylo(y, 1, Σ .* (1 + 1e-10); phy = tree, max_iter = 5).logLik)
     end
 
+    # Near copies of the tree's covariance are accepted, and give the tree fit exactly,
+    # because the sparse path reads the covariance from the tree.
+    @testset "a rounded or jittered Σ_phy, and very short tips, are accepted" begin
+        t1 = GLLVModels.augmented_phy(
+            "(((A:0.3123457,B:0.3123457):0.2,(C:0.2345678,D:0.2345678):0.3):0.1777777," *
+            "((E:0.4111111,F:0.4111111):0.1,(G:0.3876543,H:0.3876543):0.1):0.2);")
+        Σ1 = GLLVModels.sigma_phy_dense(t1)
+        exact = em_fit_phylo(y, 1, Σ1; phy = t1, max_iter = 20)
+        for Σ_near in (round.(Σ1; digits = 4), round.(Σ1; digits = 5), Σ1 + 1e-6 * I)
+            @test Σ_near != Σ1
+            near = em_fit_phylo(y, 1, Σ_near; phy = t1, max_iter = 20)
+            @test near.logLik == exact.logLik
+        end
+
+        # Ladder tree with tip branches of 1e-9 and 5e-10. The dense inverse behind
+        # `sigma_phy_dense` loses digits there: the second one is 5e-6 away from the tree.
+        for b in ("1.0e-9", "0.5e-9")
+            nw = "(A:$b,B:$b)"
+            for x in "CDEFGH"
+                nw = "($nw:0.3,$x:$b)"
+            end
+            short = GLLVModels.augmented_phy(nw * ";")
+            fit = em_fit_phylo(y, 1, GLLVModels.sigma_phy_dense(short); phy = short, max_iter = 5)
+            @test isfinite(fit.logLik)
+        end
+    end
+
     @testset "λ_init must be p × K_B" begin
         @test_throws ArgumentError em_fit_phylo(y, 1, Σ; λ_init = ones(p, 2),
                                                 σ_eps_init = 1.0, max_iter = 5)
