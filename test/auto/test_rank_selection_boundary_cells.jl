@@ -367,6 +367,19 @@ end
         kind, _ = bt_run(fid, "cross2", "bic"; hook=drop_cell)
         @test ("$fid cross2 bic missing response", kind) == ("$fid cross2 bic missing response", :result)
     end
+    # With the second trait missing in the seventh column, NB1 scores every fold and
+    # returns a winner, while NB2 and beta-binomial still record failed folds, as the
+    # guides state (4 and 2 failed folds).
+    drop_cell_27(Y, N) = (Z = Matrix{Union{Missing,Float64}}(Y); Z[2, 7] = missing; (Z, N))
+    for (fid, nfailed) in (("nb1", 0), ("nb2", 4), ("betabinomial", 2))
+        label = "$fid cross2 blocked_cv cell (2, 7)"
+        kind, res = bt_run(fid, "cross2", "blocked_cv"; hook=drop_cell_27, detail=true)
+        @test (label, kind) == (label, :result)
+        if kind == :result
+            @test (label, length(failed_folds(res)), res.best === nothing) ==
+                  (label, nfailed, nfailed > 0)
+        end
+    end
     # One trial in a cell: both languages stop with an error before any fit.
     one_trial(Y, N) = (N2 = copy(N); N2[1, 3] = 1; Y2 = copy(Y); Y2[1, 3] = min(Y2[1, 3], 1); (Y2, N2))
     for score in ("bic", "blocked_cv")
