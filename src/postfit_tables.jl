@@ -7,6 +7,7 @@
 
 """
     deviance(fit) -> Float64
+    deviance(fit, Y) -> Float64
 
 `-2 * loglikelihood(fit)`. Mirrors `gllvmTMB`'s `deviance.gllvmTMB_multi`
 (`methods-gllvmTMB.R:2862-2864`), which is exactly `-2 * logLik(object)` — no
@@ -14,11 +15,25 @@ null/saturated-model comparison, delegating through the same maximised
 marginal log-likelihood that a ridged fit reports (R's "unpenalised logLik at
 penalised MAP" caveat is inherited unchanged here).
 
+The `deviance(fit, Y)` form checks that `Y` matches the training response shape
+(species and site counts) and then returns `deviance(fit)`; a mismatch is an
+`ArgumentError`. Only the shape is checked, not the values. A fit from
+[`fit_gaussian_gllvm`](@ref) records its site count, and so does a fit made with an
+`offset`, `weights` or AGHQ; for a fit that does not record a count, that count cannot
+be checked and a warning says so. A fit made from a response vector also takes the
+vector.
+
 This calculation does not use [`nobs`](@ref). When comparing [`bic`](@ref)
 across R and Julia, check the observation-count convention: site counts and
 counts of likelihood-contributing cells can differ.
 """
 StatsAPI.deviance(fit::AnyGllvmFit) = -2 * StatsAPI.loglikelihood(fit)
+function StatsAPI.deviance(fit::AnyGllvmFit, Y::AbstractMatrix)
+    _check_training_response(fit, Y, "deviance")
+    return StatsAPI.deviance(fit)
+end
+StatsAPI.deviance(fit::Union{PhyloGaussianFit, BranchREFit, SPDEGaussianFit, MultinomialFit},
+                  y::AbstractVector) = StatsAPI.deviance(fit, reshape(y, :, 1))
 
 # ---------------------------------------------------------------------------
 # Item 1.2 — profile_cross_rho_ci (mirrors kernel-helpers.R:294-359; the
@@ -27,20 +42,25 @@ StatsAPI.deviance(fit::AnyGllvmFit) = -2 * StatsAPI.loglikelihood(fit)
 # ---------------------------------------------------------------------------
 
 # Linear-interpolation crossing of the line through (x1,y1)-(x2,y2) at y=threshold.
+# Equal ordinates have no crossing to interpolate: return x1, as R's `interp()` does.
 function _cross_rho_interp(x1::Real, y1::Real, x2::Real, y2::Real, threshold::Real)
+    y2 == y1 && return x1
     return x1 + (threshold - y1) * (x2 - x1) / (y2 - y1)
 end
 
 # Walk the (sorted-by-rho) grid away from `best_i` in direction `dir` (:down
-# decreasing index / :up increasing index) looking for the first point whose
-# delta_deviance crosses `threshold`. Returns (bound, bounded::Bool).
+# decreasing index / :up increasing index) looking for the first PAIR of
+# neighbours that brackets `threshold` (inner point at or below it, outer point
+# at or above it), as R does (`kernel-helpers.R`). Requiring only the outer point
+# to be above the threshold extrapolated when the best point itself was above it,
+# which gave a bound on the wrong side of the estimate. Returns (bound, bounded::Bool).
 function _cross_rho_bracket(r::AbstractVector, dd::AbstractVector, best_i::Integer,
                             threshold::Real, dir::Symbol)
     n = length(r)
     if dir === :down
         j = best_i - 1
         while j >= 1
-            if dd[j] >= threshold
+            if dd[j] >= threshold && dd[j + 1] <= threshold
                 return _cross_rho_interp(r[j], dd[j], r[j + 1], dd[j + 1], threshold), true
             end
             j -= 1
@@ -49,7 +69,7 @@ function _cross_rho_bracket(r::AbstractVector, dd::AbstractVector, best_i::Integ
     else
         j = best_i + 1
         while j <= n
-            if dd[j] >= threshold
+            if dd[j] >= threshold && dd[j - 1] <= threshold
                 return _cross_rho_interp(r[j - 1], dd[j - 1], r[j], dd[j], threshold), true
             end
             j += 1
@@ -246,8 +266,9 @@ end
                         K_B=1, K_W=1, alpha=zeros(n_traits),
                         Lambda_B=nothing, Lambda_W=nothing,
                         psi_B=fill(0.5, n_traits), psi_W=fill(0.5, n_traits),
-                        sigma2_eps=0.5)
-        -> (Y, individual, truth)
+                        sigma2_eps=0.5, r_compat=false)
+        -> (Y, individual, truth)      # r_compat = false
+        -> (data, truth)               # r_compat = true
 
 Balanced two-level Gaussian DGP, mirroring `gllvmTMB::simulate_unit_trait`
 (`simulate-unit-trait.R:78-164`):
@@ -269,18 +290,52 @@ returns `(Y, individual, truth)` — `Y` is `n_traits × (n_units*n_obs_per_unit
 `individual` is the length-matching grouping vector `fit_twolevel_gaussian`
 expects, and `truth` is a `NamedTuple` with fields `alpha, Lambda_B, Lambda_W,
 psi_B, psi_W, sigma2_eps, Sigma_B, Sigma_W`.
+
+`r_compat = true` follows the argument and output rules of
+`gllvmTMB::simulate_unit_trait` instead:
+
+- **Omitted terms.** Without `alpha`, the intercepts are drawn from `N(0, 1)`.
+  Without `Lambda_B`, `Lambda_W`, `psi_B` or `psi_W`, that term is left out of
+  the model, so a call with none of them has only intercepts and residual noise.
+- **Shapes.** The number of latent variables is the number of columns of
+  `Lambda_B` and `Lambda_W`; leave `K_B` and `K_W` at 1. `psi_B` and `psi_W` may
+  be a single number, and are recycled to length `n_traits`.
+- **Output.** `data` is a long table (a `NamedTuple` of columns) with one row per
+  unit, observation and trait: `unit`, `observation`, `trait` (`"trait_1"`, ...),
+  `value` and `unit_observation` (`"1_1"`, ...). Traits vary fastest, so
+  `reshape(data.value, n_traits, :)` is the `Y` matrix.
+- **Truth.** Fields `alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps`.
+  Omitted terms are `nothing`, and `psi_W` does **not** include `sigma2_eps`
+  (in the default output it does).
+
+Pass a seeded `rng` for a reproducible data set. R and Julia have different random
+number generators, so the same seed does not give the same numbers in both.
+
+```julia
+sim = simulate_unit_trait(Random.MersenneTwister(1); n_units = 40, n_traits = 4,
+                          psi_W = 0.3, r_compat = true)
+sim.data.value
+```
 """
 function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
                              n_units::Integer = 50, n_obs_per_unit::Integer = 3,
                              n_traits::Integer = 5, K_B::Integer = 1, K_W::Integer = 1,
-                             alpha::AbstractVector{<:Real} = zeros(n_traits),
+                             alpha::Union{Nothing, AbstractVector{<:Real}} = nothing,
                              Lambda_B::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
                              Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
-                             psi_B::AbstractVector{<:Real} = fill(0.5, n_traits),
-                             psi_W::AbstractVector{<:Real} = fill(0.5, n_traits),
-                             sigma2_eps::Real = 0.5)
+                             psi_B::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
+                             psi_W::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
+                             sigma2_eps::Real = 0.5, r_compat::Bool = false)
     n_units >= 1 && n_obs_per_unit >= 1 ||
         throw(ArgumentError("n_units and n_obs_per_unit must be ≥ 1."))
+    r_compat && return _simulate_unit_trait_r(rng, n_units, n_obs_per_unit, n_traits, K_B, K_W,
+                                              alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps)
+    (psi_B isa Real || psi_W isa Real) &&
+        throw(ArgumentError("psi_B and psi_W must be vectors of length n_traits = $n_traits; " *
+                            "a single number is accepted only with r_compat = true."))
+    alpha === nothing && (alpha = zeros(n_traits))
+    psi_B === nothing && (psi_B = fill(0.5, n_traits))
+    psi_W === nothing && (psi_W = fill(0.5, n_traits))
     length(alpha) == n_traits ||
         throw(ArgumentError("alpha must have length n_traits = $n_traits."))
     length(psi_B) == n_traits && length(psi_W) == n_traits ||
@@ -318,6 +373,50 @@ function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
     return (Y = Y, individual = individual, truth = truth)
 end
 
+# `r_compat = true`: gllvmTMB R/simulate-unit-trait.R, drawing the normals in the same order as R
+# (test/auto/test_simulate_unit_trait_r_compat_1649.jl replays R's own draws through it).
+function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_W, psi_B, psi_W, sigma2_eps)
+    recycle(::Nothing) = nothing
+    function recycle(psi)                                       # R's rep_len(psi, n_traits)
+        v = collect(Float64, psi isa Real ? [psi] : psi)
+        !isempty(v) && all(>=(0), v) ||
+            throw(ArgumentError("psi_B and psi_W must be non-empty and ≥ 0."))
+        return [v[mod1(t, length(v))] for t in 1:T]
+    end
+    function loadings(L, K, nm)
+        k = L === nothing ? 0 : size(L, 2)
+        L === nothing || size(L, 1) == T || throw(ArgumentError("Lambda_$nm must have n_traits = $T rows."))
+        K == 1 || K == k || throw(ArgumentError(
+            "with r_compat = true the number of latent variables is the number of columns of " *
+            "Lambda_$nm ($k); got K_$nm = $K."))
+        return L === nothing ? nothing : Matrix{Float64}(L)
+    end
+    sigma2_eps >= 0 || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+    alpha === nothing || length(alpha) == T || throw(ArgumentError("alpha must have length n_traits = $T."))
+    ΛB, ΛW = loadings(Lambda_B, K_B, "B"), loadings(Lambda_W, K_W, "W")
+    ψB, ψW = recycle(psi_B), recycle(psi_W)
+
+    α = alpha === nothing ? randn(rng, T) : collect(Float64, alpha)
+    b = zeros(U, T)
+    ΛB === nothing || (b += randn(rng, U, size(ΛB, 2)) * ΛB')
+    ψB === nothing || (b += randn(rng, U, T) .* sqrt.(ψB'))
+    value = Float64[]
+    for u in 1:U, _ in 1:O
+        w = zeros(T)
+        ΛW === nothing || (w += ΛW * randn(rng, size(ΛW, 2)))
+        ψW === nothing || (w += sqrt.(ψW) .* randn(rng, T))
+        append!(value, α .+ b[u, :] .+ w .+ sqrt(sigma2_eps) .* randn(rng, T))
+    end
+
+    cells = [(u, o, t) for t in 1:T, o in 1:O, u in 1:U]         # trait fastest, then observation
+    data = (unit = [c[1] for c in vec(cells)], observation = [c[2] for c in vec(cells)],
+            trait = ["trait_$(c[3])" for c in vec(cells)], value = value,
+            unit_observation = ["$(c[1])_$(c[2])" for c in vec(cells)])
+    truth = (alpha = α, Lambda_B = ΛB, Lambda_W = ΛW, psi_B = ψB, psi_W = ψW,
+             sigma2_eps = Float64(sigma2_eps))
+    return (data = data, truth = truth)
+end
+
 # ---------------------------------------------------------------------------
 # Item 1.6 — profile_cross_rho (mirrors kernel-helpers.R:166-262): a
 # fixed-kernel sensitivity driver over the cross-lineage rho, NOT a TMB
@@ -334,6 +433,9 @@ end
 
 """
     profile_cross_rho(A_H, A_P, W, refit; rho_grid = range(-0.9, 0.9; length=19),
+                      rho = nothing, eps = 1e-8, metrics = nothing, keep_fits = false)
+        -> NamedTuple
+    profile_cross_rho(A_H, A_P, W, rho::AbstractVector{<:Real}, refit;
                       eps = 1e-8, metrics = nothing, keep_fits = false)
         -> NamedTuple
 
@@ -363,21 +465,32 @@ Returns `(table, best_rho, fits)`, `fits === nothing` unless `keep_fits`.
 `table` is a `NamedTuple` of equal-length vectors with columns `rho, logLik,
 relative_logLik, delta_deviance, is_best, convergence, pd_hessian, status,
 error` (+ any `metrics` columns) — `relative_logLik = logLik - max(logLik)`,
-`delta_deviance = 2*(max(logLik) - logLik)`, `is_best` flags the eligible maximiser,
+`delta_deviance = 2*(max(logLik) - logLik)`, where the maximum is taken over the
+eligible refits only (as in gllvmTMB); both columns are `NaN` on rows that are not
+eligible (errored, non-finite `logLik`, not converged, or non-PD Hessian), so
+`profile_cross_rho_ci(table.rho, table.delta_deviance)` is centred on the eligible
+maximiser. `is_best` flags the eligible maximiser,
 `status` is `:ok`/`:error`, `error` the caught exception message (empty
 string on success).
 """
 function profile_cross_rho(A_H, A_P, W, refit;
-                           rho_grid::AbstractVector{<:Real} = range(-0.9, 0.9; length = 19),
+                           rho_grid::Union{Nothing, AbstractVector{<:Real}} = nothing,
+                           rho::Union{Nothing, AbstractVector{<:Real}} = nothing,
                            eps::Real = 1e-8,
                            metrics::Union{Nothing, Function} = nothing,
                            keep_fits::Bool = false)
+    rho_grid !== nothing && rho !== nothing &&
+        throw(ArgumentError("pass either rho_grid or rho, not both."))
+    grid = rho !== nothing ? rho :
+           rho_grid !== nothing ? rho_grid :
+           range(-0.9, 0.9; length = 19)
     applicable(refit, A_H, 0.0) || throw(ArgumentError("refit must be callable as refit(K, rho)."))
-    all(r -> isfinite(r) && abs(r) <= 1, rho_grid) ||
+    !isempty(grid) || throw(ArgumentError("rho_grid must be non-empty."))
+    all(r -> isfinite(r) && abs(r) <= 1, grid) ||
         throw(ArgumentError("every rho_grid entry must be finite and in [-1, 1]."))
 
-    n = length(rho_grid)
-    rho = Float64.(collect(rho_grid))
+    n = length(grid)
+    rho_vals = Float64.(collect(grid))
     logLik = fill(NaN, n)
     convergence = falses(n)
     pd_hessian = falses(n)
@@ -388,11 +501,11 @@ function profile_cross_rho(A_H, A_P, W, refit;
 
     for i in 1:n
         try
-            K = make_cross_kernel(A_H, A_P, W; rho = rho[i], eps = eps)
-            f = refit(K, rho[i])
+            K = make_cross_kernel(A_H, A_P, W; rho = rho_vals[i], eps = eps)
+            f = refit(K, rho_vals[i])
             fits[i] = f
             logLik[i] = Float64(_cross_rho_field(f, (:logLik, :loglik), NaN))
-            convergence[i] = Bool(_cross_rho_field(f, (:converged, :convergence), false))
+            convergence[i] = Bool(_cross_rho_field(f, (:converged,), false))
             pd_hessian[i] = Bool(_cross_rho_field(f, (:pd_hessian,), true))
             status[i] = :ok
             if metrics !== nothing
@@ -412,19 +525,22 @@ function profile_cross_rho(A_H, A_P, W, refit;
     finite_ll = findall(isfinite, logLik)
     isempty(finite_ll) &&
         throw(ArgumentError("every refit failed or returned a non-finite logLik; see the `error` column."))
-    maxll = maximum(view(logLik, finite_ll))
-    relative_logLik = logLik .- maxll
-    delta_deviance = 2 .* (maxll .- logLik)
     eligible = findall(i -> status[i] == :ok && convergence[i] && pd_hessian[i], 1:n)
     eligible = intersect(eligible, finite_ll)
     isempty(eligible) && throw(ArgumentError(
         "no refit with finite logLik, converged=true, and pd_hessian=true; " *
         "see the table columns convergence, pd_hessian, and error"))
+    # Reference is the best ELIGIBLE refit (as gllvmTMB kernel-helpers.R); other rows get NaN.
+    maxll = maximum(view(logLik, eligible))
+    relative_logLik = fill(NaN, n)
+    delta_deviance = fill(NaN, n)
+    relative_logLik[eligible] = logLik[eligible] .- maxll
+    delta_deviance[eligible] = 2 .* (maxll .- logLik[eligible])
     is_best = falses(n)
     is_best[eligible[argmax(view(logLik, eligible))]] = true
-    best_rho = rho[findfirst(is_best)]
+    best_rho = rho_vals[findfirst(is_best)]
 
-    table = (rho = rho, logLik = logLik, relative_logLik = relative_logLik,
+    table = (rho = rho_vals, logLik = logLik, relative_logLik = relative_logLik,
             delta_deviance = delta_deviance, is_best = is_best,
             convergence = convergence, pd_hessian = pd_hessian,
             status = status, error = errmsg)
@@ -433,6 +549,14 @@ function profile_cross_rho(A_H, A_P, W, refit;
     end
 
     return (table = table, best_rho = best_rho, fits = keep_fits ? fits : nothing)
+end
+
+function profile_cross_rho(A_H, A_P, W, rho::AbstractVector{<:Real}, refit;
+                           eps::Real = 1e-8,
+                           metrics::Union{Nothing, Function} = nothing,
+                           keep_fits::Bool = false)
+    return profile_cross_rho(A_H, A_P, W, refit;
+                             rho = rho, eps = eps, metrics = metrics, keep_fits = keep_fits)
 end
 
 # ---------------------------------------------------------------------------
@@ -444,10 +568,29 @@ end
 # `_svd_rotation`/`rotation`/`getLoadings(rotate=true)` convention untouched.
 # ---------------------------------------------------------------------------
 
+# Fits that `rotate_loadings` / `extract_rotated_loadings_table` accept: the Gaussian
+# `GllvmFit` and the one-part non-Gaussian fits (the six that have `sigma_y_site(fit, Y)`
+# in src/link_residual.jl). Their loadings and `getLV` scores need nothing family-specific.
+const _RotatableFit = Union{GllvmFit, PoissonFit, NBFit, BinomialFit, GammaFit, BetaFit, OrdinalFit}
+
+# What the scores need besides `Y`, as keywords for this fit's `getLV`: only those the
+# caller gave, and by name when the fit has no use for one, so nothing is dropped silently.
+function _rotation_getlv_kwargs(fit::_RotatableFit; X, X_lv, N, mask)
+    X === nothing || fit isa GllvmFit || throw(ArgumentError(
+        "X is for a GllvmFit made with fixed effects; a $(nameof(typeof(fit))) has none."))
+    N === nothing || fit isa BinomialFit || throw(ArgumentError(
+        "N (trial counts) is for a BinomialFit; got a $(nameof(typeof(fit)))."))
+    given = (X = X, X_lv = X_lv, N = N, mask = mask)
+    return (; (k => v for (k, v) in pairs(given) if v !== nothing)...)
+end
+
 # Kaiser-normalized orthogonal varimax (standard SVD-iteration algorithm).
 # Returns (Λ_rotated, T) with T orthogonal, T'T ≈ I.
+# Same iteration and stopping rule as R `stats::varimax` (which gllvmTMB's
+# rotate_loadings calls), including its default `eps = 1e-5`, so both packages
+# stop at the same iterate (card Q-E2).
 function _varimax_rotation(Λ::AbstractMatrix; normalize::Bool = true,
-                           maxit::Integer = 1000, tol::Real = 1e-6)
+                           maxit::Integer = 1000, tol::Real = 1e-5)
     p, k = size(Λ)
     if k <= 1
         return Matrix{Float64}(Λ), Matrix{Float64}(I, k, k)
@@ -480,21 +623,31 @@ function _promax_rotation(Λ::AbstractMatrix; m::Real = 4)
     k <= 1 && return Λv, Tv
     Q = Λv .* abs.(Λv) .^ (m - 1)
     U = (Λv' * Λv) \ (Λv' * Q)
-    dscale = 1.0 ./ diag(U' * U)
+    # Column scaling as in R `stats::promax`: d = diag(solve(U'U)). Computed as
+    # the squared row norms of inv(U) (identical in exact arithmetic) so the
+    # condition number of U is not squared by forming the Gram matrix U'U.
+    Uinv = U \ Matrix{Float64}(I, k, k)
+    dscale = vec(sum(abs2, Uinv; dims = 2))
     U = U * Diagonal(sqrt.(dscale))
     T = Tv * U
     return Λ * T, T
 end
 
 """
-    rotate_loadings(fit::GllvmFit, Y; level = :unit, method = :varimax,
+    rotate_loadings(fit, Y; X = nothing, X_lv = nothing, N = nothing, mask = nothing,
+                    level = :unit, method = :varimax,
                     order_axes = true, sign_anchor = :auto,
                     anchor_traits = nothing) -> NamedTuple
 
 Rotate a fitted GLLVM's loadings, mirroring `gllvmTMB::rotate_loadings`
 (`rotate-loadings.R:90-217`). `method`: `:varimax` (orthogonal, Kaiser-
 normalized), `:promax` (oblique, `m = 4`), or `:none` (identity — also the
-automatic short-circuit at `d = 1`). `order_axes = true` reorders axes by
+automatic short-circuit at `d = 1`). Both follow R's `stats::varimax` /
+`stats::promax`: the varimax iteration stops when the sum of singular values
+grows by less than a factor `1 + 1e-5` (R's `eps = 1e-5`, `maxit = 1000`), and
+promax uses the varimax start with power `m = 4` and column scaling
+`sqrt(diag(solve(U'U)))`; varimax loadings can therefore differ from R by about
+`1e-5` on start-sensitive fits. `order_axes = true` reorders axes by
 decreasing loading sum-of-squares (`colSums(Λ²)`, computed on the raw
 rotated `Λ` before any standardization); `sign_anchor = :auto` flips each
 axis's sign so its anchor trait (the largest-`|loading|` trait, or
@@ -503,10 +656,17 @@ skips sign-fixing. Permutation and sign are folded into the returned `T` so
 `Λ_rotated ≈ Λ * T` and, for orthogonal `T`, `scores ≈ getLV(fit, Y) * T`
 (`scores ≈ getLV(fit, Y) * inv(T)'` for the oblique `:promax` case).
 
-Current scope: `fit::GllvmFit` at `level = :unit` only — the
+Current scope: `fit` is a `GllvmFit` or a one-part non-Gaussian fit (`PoissonFit`,
+`NBFit`, `BinomialFit`, `GammaFit`, `BetaFit`, `OrdinalFit`), at `level = :unit` only — the
 R contract's `TwoLevelFit`-level mapping (`:unit`/`:unit_obs`) is not built.
 `Y` must match what was passed to the fit (as everywhere else in
-`GLLVModels.jl` — the fit does not store its data).
+`GLLVModels.jl` — the fit does not store its data). For a fit made with fixed
+effects (`fit_gaussian_gllvm(y; K, X = X)`), pass the same `X` (a `p × n × q`
+array) as the `X` keyword; it is forwarded to `getLV(fit, Y; X = X, rotate = false)`
+for the scores only, and the rotated loadings do not depend on it. Without `X`
+such a fit throws the `ArgumentError` from `getLV`. The non-Gaussian fits take no `X`.
+In the same way, pass the `X_lv`, the `mask` and, for a `BinomialFit`, the trial counts
+`N` that the fit was made with; without `N`, `getLV` takes every cell as one trial.
 
 Returns `(Lambda, scores, T, method, axis_variance, axis_order, axis_sign,
 anchor_traits)`: `axis_variance` is `colSums(Λ_rotated²)` in the RETURNED
@@ -515,21 +675,25 @@ axis order; `axis_order` is the permutation applied (`1:d` when
 `anchor_traits` is the resolved per-axis anchor trait index (`missing` when
 `sign_anchor = :none`).
 """
-function rotate_loadings(fit::GllvmFit, Y::AbstractMatrix;
+function rotate_loadings(fit::_RotatableFit, Y::AbstractMatrix;
+                         X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+                         X_lv::Union{Nothing, AbstractMatrix} = nothing,
+                         N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing,
                          level::Symbol = :unit, method::Symbol = :varimax,
                          order_axes::Bool = true, sign_anchor::Symbol = :auto,
                          anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing)
     level === :unit || throw(ArgumentError(
-        "rotate_loadings currently supports level = :unit only for GllvmFit " *
+        "rotate_loadings currently supports level = :unit only " *
         "(TwoLevelFit level mapping is not built — core070 spec §1.8 scope note)."))
     method in (:varimax, :promax, :none) ||
         throw(ArgumentError("method must be :varimax, :promax, or :none; got :$method"))
     sign_anchor in (:auto, :none) ||
         throw(ArgumentError("sign_anchor must be :auto or :none; got :$sign_anchor"))
 
-    Λ = Matrix{Float64}(fit.pars.Λ)
+    Λ = Matrix{Float64}(_loadings(fit))
     p, d = size(Λ)
-    S = getLV(fit, Y; rotate = false)   # n×d
+    S = getLV(fit, Y; _rotation_getlv_kwargs(fit; X = X, X_lv = X_lv, N = N, mask = mask)...,
+              rotate = false)   # n×d
 
     if anchor_traits !== nothing
         length(anchor_traits) == d ||
@@ -589,20 +753,24 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    extract_rotated_loadings_table(fit::GllvmFit, Y; level = :unit,
+    extract_rotated_loadings_table(fit, Y; X = nothing, X_lv = nothing, N = nothing,
+        mask = nothing, level = :unit,
         method = :varimax, order_axes = true, sign_anchor = :auto,
         anchor_traits = nothing, loading_scale = :raw) -> NamedTuple
 
 Long (tidy) table of [`rotate_loadings`](@ref)'s output, one row per
 `(trait, axis)` (axis-major order: all traits for axis 1, then axis 2, …).
 Mirrors `gllvmTMB::extract_rotated_loadings_table`
-(`rotate-loadings.R:282-378`).
+(`rotate-loadings.R:282-378`). For a fit made with fixed effects, pass the
+same `X` as in [`rotate_loadings`](@ref); `X_lv`, `N` and `mask` work the same way.
 
 `loading_scale = :raw` (default) reports the rotated loadings as returned by
 `rotate_loadings`. `loading_scale = :standardized` divides each trait's row
-by `sqrt(diag(extract_Sigma(fit; level, part = :total).Sigma))` — the
+by `sqrt(diag(extract_residual_cov(fit; level)))` — the
 `.standardize_loadings_by_total_variance` step (`:381-405`) — and throws
-`ArgumentError` if any trait's total variance is non-positive.
+`ArgumentError` if any trait's total variance is non-positive. For the non-Gaussian
+fits the total variance is `diag(sigma_y_site(fit, Y))`, the latent-scale
+`ΛΛᵀ + diag(σ²_d)`.
 `axis_variance`/`axis_share` are always computed from the RAW rotated `Λ`
 (pre-standardization), matching R.
 
@@ -610,7 +778,10 @@ Returns a `NamedTuple` of equal-length vectors: `level, trait, axis, loading,
 abs_loading, axis_variance, axis_share, rotation, order_axes, sign_anchor,
 anchor_trait, loading_scale`.
 """
-function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
+function extract_rotated_loadings_table(fit::_RotatableFit, Y::AbstractMatrix;
+                                        X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+                                        X_lv::Union{Nothing, AbstractMatrix} = nothing,
+                                        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing,
                                         level::Symbol = :unit, method::Symbol = :varimax,
                                         order_axes::Bool = true, sign_anchor::Symbol = :auto,
                                         anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing,
@@ -618,13 +789,15 @@ function extract_rotated_loadings_table(fit::GllvmFit, Y::AbstractMatrix;
     loading_scale in (:raw, :standardized) ||
         throw(ArgumentError("loading_scale must be :raw or :standardized; got :$loading_scale"))
 
-    rot = rotate_loadings(fit, Y; level = level, method = method, order_axes = order_axes,
+    rot = rotate_loadings(fit, Y; X = X, X_lv = X_lv, N = N, mask = mask, level = level, method = method, order_axes = order_axes,
                           sign_anchor = sign_anchor, anchor_traits = anchor_traits)
     p, d = size(rot.Lambda)
 
     Λout = rot.Lambda
     if loading_scale === :standardized
-        total_var = diag(extract_Sigma(fit; level = level, part = :total).Sigma)
+        total_var = fit isa GllvmFit ? diag(extract_residual_cov(fit; level = level)) :
+            fit isa BinomialFit ? diag(sigma_y_site(fit, Y; N = N, mask = mask)) :
+            diag(sigma_y_site(fit, Y; mask = mask))
         all(v -> v > 0, total_var) ||
             throw(ArgumentError("extract_rotated_loadings_table(loading_scale=:standardized) " *
                 "requires strictly positive per-trait total variance."))
@@ -676,17 +849,22 @@ end
 # (Γ·ρ, needing a stored ρ) are §2.7, not built.
 # ---------------------------------------------------------------------------
 
-# Symmetric pseudo-inverse-square-root: keeps only eigenvalues > eps (a
+# Symmetric pseudo-inverse-square-root: keeps only eigenvalues > eps * scale (a
 # Moore-Penrose-style pseudo-inverse for the discarded near-zero subspace),
-# throws on a non-PSD matrix or a numerically-zero block.
+# throws on a non-PSD matrix or a numerically-zero block. `scale` is
+# max(largest |eigenvalue|, 1), as in gllvmTMB's `.matrix_inv_sqrt`: with an absolute
+# cutoff the rounding-error eigenvalues of a rank-deficient block (about 1e-16 times the
+# largest one) passed `eps` once the block was large, and were either inverted as real
+# directions or read as a non-PSD block.
 function _matrix_inv_sqrt(A::AbstractMatrix; eps::Real = 1e-8)
     Asym = Symmetric((A .+ A') ./ 2)
     ev = eigen(Asym)
-    minimum(ev.values) >= -eps ||
+    cut = eps * max(maximum(abs, ev.values), 1.0)
+    minimum(ev.values) >= -cut ||
         throw(ArgumentError("block is not positive semidefinite (min eigenvalue $(minimum(ev.values)))."))
-    keep = findall(v -> v > eps, ev.values)
+    keep = findall(v -> v > cut, ev.values)
     isempty(keep) &&
-        throw(ArgumentError("block is numerically zero (max eigenvalue $(maximum(ev.values)) <= eps=$eps)."))
+        throw(ArgumentError("block is numerically zero (max eigenvalue $(maximum(ev.values)) <= $cut, eps=$eps)."))
     V = ev.vectors[:, keep]
     return V * Diagonal(1.0 ./ sqrt.(ev.values[keep])) * V'
 end
@@ -711,7 +889,9 @@ vectors into `Sigma_shared` selecting the host/partner sub-blocks:
 `Σ_row^(-1/2)`/`Σ_col^(-1/2)` use a symmetric pseudo-inverse-square-root
 (`eps` floors near-zero eigenvalues out of the pseudo-inverse); throws
 `ArgumentError` if a block is not positive semidefinite or is numerically
-zero.
+zero. The cutoff is `eps * max(λmax, 1)` with `λmax` the block's largest absolute
+eigenvalue, as in `gllvmTMB`, so `R` does not depend on the units of a block
+whose eigenvalues are above 1.
 
 Returns `(R, modules, row_axes, col_axes)`:
 - `R` — the `length(row_traits) × length(col_traits)` correlation-scaled
@@ -909,6 +1089,10 @@ function tidy(fit::GllvmFit, Y::AbstractMatrix;
     effs = effects isa Symbol ? (effects,) : effects
     all(e -> e in (:fixed, :ran_pars, :cutpoint), effs) ||
         throw(ArgumentError("effects entries must be :fixed, :ran_pars, or :cutpoint."))
+    # Checked here: the tier builders below read an ArgumentError from `coef_table` as
+    # "this fit has no such terms", so a bad level would come back as an empty table.
+    0 < conf_level < 1 ||
+        throw(ArgumentError("conf_level must be in (0, 1); got $conf_level"))
 
     rows = NamedTuple[]
     for e in effs
@@ -957,8 +1141,10 @@ Fields: `p, K_B, K_W, has_diag, K_phy, has_phy_unique` (dims, from
 `fit.model`), `estimator` (always `:ML` — `GLLVModels.jl`'s Gaussian path has no
 REML variance-component-only estimator distinct from `fit_gaussian_reml`),
 `logLik`, `converged`, `n_iter`, `fixef` (`Vector{NamedTuple}`, the `:fixed`
-tier of [`tidy`](@ref)), `Sigma_B`/`Sigma_W` (`extract_Sigma` at
-`level=:unit`/`:unit_obs`), `ICC` ([`extract_ICC_site`](@ref)),
+tier of [`tidy`](@ref)), `Sigma_B`/`Sigma_W` (the fitted between-/within-unit
+split, which sums to `sigma_y_site(fit)`; equal to `extract_Sigma` at
+`level=:unit`/`:unit_obs`, except that `extract_Sigma` at `:unit` is the
+identified total when `has_diag = true` and `K_W == 0`), `ICC` ([`extract_ICC_site`](@ref)),
 `communality` ([`extract_communality`](@ref)), `se_status`
 (`:ok`/`:sdreport_nonfinite`/`:sdreport_error`, see `Base.summary` docstring
 below).
@@ -1019,8 +1205,8 @@ function Base.summary(fit::GllvmFit, Y::AbstractMatrix;
                       X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)
     m = fit.model
     fixef = _tidy_fixed_rows(fit, Y; conf_int = true, conf_level = 0.95, X = X)
-    Sigma_B = extract_Sigma(fit; level = :unit, part = :total).Sigma
-    Sigma_W = extract_Sigma(fit; level = :unit_obs, part = :total).Sigma
+    Sigma_B = _sigma_unit(fit)
+    Sigma_W = _sigma_unit_obs(fit)
     ICC = extract_ICC_site(fit)
     comm = extract_communality(fit)
     status = _gllvm_se_status(fit, Y; X = X)
@@ -1037,4 +1223,242 @@ function Base.show(io::IO, s::GllvmSummary)
     println(io, "  fixef: $(length(s.fixef)) coefficient(s)")
     println(io, "  ICC (per trait): ", round.(s.ICC; sigdigits = 4))
     println(io, "  communality (per trait): ", round.(s.communality; sigdigits = 4))
+end
+
+
+# ---------------------------------------------------------------------------
+# simulate_site_trait (mirrors gllvmTMB R/simulate-site-trait.R:78-300).
+# ---------------------------------------------------------------------------
+
+function _rep_len_float(x, n::Int, name::AbstractString)
+    v = x isa Real ? [Float64(x)] : Float64.(collect(x))
+    isempty(v) && throw(ArgumentError("$name must be non-empty."))
+    all(y -> isfinite(y) && y >= 0, v) ||
+        throw(ArgumentError("$name entries must be finite and >= 0."))
+    return [v[mod1(i, length(v))] for i in 1:n]
+end
+
+function _sample_without_replacement(rng::Random.AbstractRNG, n::Int, k::Int)
+    perm = Random.randperm(rng, n)
+    return sort!(perm[1:k])
+end
+
+"""
+    simulate_site_trait([rng]; n_sites = 50, n_species = 20, n_traits = 3,
+                        mean_species_per_site = 5, n_predictors = 2,
+                        alpha = nothing, beta = nothing, sigma2_eps = 0.5,
+                        Lambda_B = nothing, Lambda_W = nothing,
+                        psi_B = nothing, psi_W = nothing,
+                        sigma2_phy = nothing, sigma2_sp = nothing, Cphy = nothing,
+                        spatial_range = nothing, sigma2_spa = nothing,
+                        coords = nothing, seed = nothing) -> NamedTuple
+
+Simulate a multi-trait site-by-species Gaussian community dataset, mirroring
+`gllvmTMB::simulate_site_trait()` (`R/simulate-site-trait.R`).
+
+Supports site-level covariates (`env_1`, ...), optional exponential spatial
+random effects (`spatial_range` + `sigma2_spa` + `coords`), between-site
+reduced-rank (`Lambda_B`) and diagonal (`psi_B`) effects, within-site
+(`Lambda_W`, `psi_W`) effects, and phylogenetic (`Cphy`, `sigma2_phy`) plus
+non-phylogenetic (`sigma2_sp`) species effects.
+
+Returns `(data, truth, Cphy, coords)` where `data` is a long-format
+`NamedTuple` of equal-length columns (`site`, `species`, `site_species`,
+`trait`, `value`, optional `env_1..env_k`, and optional `lon`, `lat`).
+
+`truth.z_B` has one row per site. `truth.z_W` has one row per `site_species` in
+order of first appearance in `data.site_species` (`unique(data.site_species)`).
+R names those rows and orders them by the sorted factor levels of `site_species`
+instead, so match rows by label when comparing with R.
+"""
+function simulate_site_trait(rng::Random.AbstractRNG = Random.default_rng();
+                             n_sites::Integer = 50,
+                             n_species::Integer = 20,
+                             n_traits::Integer = 3,
+                             mean_species_per_site::Real = 5,
+                             n_predictors::Integer = 2,
+                             alpha::Union{Nothing, AbstractVector{<:Real}} = nothing,
+                             beta::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             sigma2_eps::Real = 0.5,
+                             Lambda_B::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             psi_B = nothing,
+                             psi_W = nothing,
+                             sigma2_phy = nothing,
+                             sigma2_sp = nothing,
+                             Cphy::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             spatial_range::Union{Nothing, Real} = nothing,
+                             sigma2_spa = nothing,
+                             coords::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                             seed::Union{Nothing, Integer} = nothing)
+    n_sites >= 1 && n_species >= 1 && n_traits >= 1 ||
+        throw(ArgumentError("n_sites, n_species, and n_traits must be >= 1."))
+    n_predictors >= 0 ||
+        throw(ArgumentError("n_predictors must be a non-negative integer; got $n_predictors. Use n_predictors = 0 for a covariate-free dataset."))
+    isfinite(mean_species_per_site) && mean_species_per_site > 0 ||
+        throw(ArgumentError("mean_species_per_site must be finite and > 0."))
+    isfinite(sigma2_eps) && sigma2_eps >= 0 ||
+        throw(ArgumentError("sigma2_eps must be finite and >= 0."))
+
+    if spatial_range !== nothing && sigma2_spa === nothing
+        throw(ArgumentError("spatial_range was supplied but sigma2_spa is nothing; pass sigma2_spa or omit spatial_range."))
+    end
+    if sigma2_spa !== nothing && spatial_range === nothing
+        throw(ArgumentError("sigma2_spa was supplied but spatial_range is nothing; pass spatial_range or omit sigma2_spa."))
+    end
+    if sigma2_phy !== nothing && Cphy === nothing
+        throw(ArgumentError("sigma2_phy was supplied but Cphy is nothing; pass Cphy or omit sigma2_phy."))
+    end
+
+    eff_rng = seed === nothing ? rng : Random.MersenneTwister(Int(seed))
+    ns = Int(n_sites); nsp = Int(n_species); nt = Int(n_traits); np = Int(n_predictors)
+
+    α = alpha === nothing ? randn(eff_rng, nt) : Float64.(collect(alpha))
+    β = beta === nothing ? 0.5 .* randn(eff_rng, nt, np) : Matrix{Float64}(beta)
+    length(α) == nt || throw(ArgumentError("alpha must have length n_traits = $nt."))
+    size(β) == (nt, np) || throw(ArgumentError("beta must have size ($nt, $np); got $(size(β))."))
+
+    X = randn(eff_rng, ns, np)
+
+    # Spatial r_{st} (exponential kernel exp(-D / spatial_range))
+    r_mat = zeros(Float64, ns, nt)
+    coords_out = coords === nothing ? nothing : Matrix{Float64}(coords)
+    s2_spa_out = nothing
+    if spatial_range !== nothing && sigma2_spa !== nothing
+        isfinite(spatial_range) && spatial_range > 0 ||
+            throw(ArgumentError("spatial_range must be finite and > 0."))
+        if coords_out === nothing
+            coords_out = rand(eff_rng, ns, 2)
+        else
+            size(coords_out, 1) == ns && size(coords_out, 2) >= 2 ||
+                throw(ArgumentError("coords must have $ns rows and at least 2 columns; got $(size(coords_out))."))
+        end
+        D = Matrix{Float64}(undef, ns, ns)
+        @inbounds for j in 1:ns, i in 1:ns
+            D[i, j] = hypot(coords_out[i, 1] - coords_out[j, 1], coords_out[i, 2] - coords_out[j, 2])
+        end
+        K_spa = exp.(-D ./ Float64(spatial_range))
+        s2_spa_out = _rep_len_float(sigma2_spa, nt, "sigma2_spa")
+        for t in 1:nt
+            C_t = Symmetric(s2_spa_out[t] .* K_spa + 1e-8 * I)
+            L = cholesky(C_t).L
+            r_mat[:, t] = L * randn(eff_rng, ns)
+        end
+    end
+
+    # Between-site u_{st}
+    u_mat = zeros(Float64, ns, nt)
+    ΛB = Lambda_B === nothing ? nothing : Matrix{Float64}(Lambda_B)
+    Z_B = nothing
+    if ΛB !== nothing
+        size(ΛB, 1) == nt || throw(ArgumentError("Lambda_B must have $nt rows; got $(size(ΛB, 1))."))
+        Z_B = randn(eff_rng, ns, size(ΛB, 2))
+        u_mat .+= Z_B * ΛB'
+    end
+    ψB_out = psi_B === nothing ? nothing : _rep_len_float(psi_B, nt, "psi_B")
+    if ψB_out !== nothing
+        for t in 1:nt
+            u_mat[:, t] .+= sqrt(ψB_out[t]) .* randn(eff_rng, ns)
+        end
+    end
+
+    # Species-level p_{it} (phylo) and q_{it} (non-phylo)
+    p_mat = zeros(Float64, nsp, nt)
+    q_mat = zeros(Float64, nsp, nt)
+    Cphy_out = Cphy === nothing ? nothing : Matrix{Float64}(Cphy)
+    s2_phy_out = nothing
+    if Cphy_out !== nothing
+        size(Cphy_out) == (nsp, nsp) ||
+            throw(ArgumentError("Cphy must be ($nsp, $nsp); got $(size(Cphy_out))."))
+        s2_phy_out = sigma2_phy === nothing ? ones(Float64, nt) : _rep_len_float(sigma2_phy, nt, "sigma2_phy")
+        Lphy = cholesky(Symmetric(0.5 .* (Cphy_out .+ Cphy_out') + 1e-8 * I)).L
+        for t in 1:nt
+            p_mat[:, t] = sqrt(s2_phy_out[t]) .* (Lphy * randn(eff_rng, nsp))
+        end
+    end
+    s2_sp_out = sigma2_sp === nothing ? nothing : _rep_len_float(sigma2_sp, nt, "sigma2_sp")
+    if s2_sp_out !== nothing
+        for t in 1:nt
+            q_mat[:, t] = sqrt(s2_sp_out[t]) .* randn(eff_rng, nsp)
+        end
+    end
+
+    # Species occurrence per site
+    occur = Vector{Vector{Int}}(undef, ns)
+    pois_dist = Poisson(Float64(mean_species_per_site))
+    for s in 1:ns
+        n_obs = clamp(rand(eff_rng, pois_dist), 1, nsp)
+        occur[s] = _sample_without_replacement(eff_rng, nsp, n_obs)
+    end
+
+    # Build long-format data
+    ΛW = Lambda_W === nothing ? nothing : Matrix{Float64}(Lambda_W)
+    ΛW !== nothing && size(ΛW, 1) != nt &&
+        throw(ArgumentError("Lambda_W must have $nt rows; got $(size(ΛW, 1))."))
+    ψW_out = psi_W === nothing ? nothing : _rep_len_float(psi_W, nt, "psi_W")
+
+    n_pairs = sum(length, occur)
+    n_rows = n_pairs * nt
+    site_v = Vector{Int}(undef, n_rows)
+    sp_v = Vector{Int}(undef, n_rows)
+    ss_v = Vector{String}(undef, n_rows)
+    trait_v = Vector{String}(undef, n_rows)
+    value_v = Vector{Float64}(undef, n_rows)
+    z_W_draws = Dict{String, Vector{Float64}}()
+    ss_order = String[]
+
+    k = 0
+    for s in 1:ns
+        for sp in occur[s]
+            ss_key = string(s, "_", sp)
+            push!(ss_order, ss_key)
+            e_sit = zeros(Float64, nt)
+            if ΛW !== nothing
+                z_w = randn(eff_rng, size(ΛW, 2))
+                z_W_draws[ss_key] = z_w
+                e_sit .+= ΛW * z_w
+            end
+            if ψW_out !== nothing
+                e_sit .+= sqrt.(ψW_out) .* randn(eff_rng, nt)
+            end
+            noise = sqrt(Float64(sigma2_eps)) .* randn(eff_rng, nt)
+            for t in 1:nt
+                eta_st = α[t] + (np > 0 ? dot(view(X, s, :), view(β, t, :)) : 0.0)
+                eta = eta_st + r_mat[s, t] + u_mat[s, t] + e_sit[t] + p_mat[sp, t] + q_mat[sp, t]
+                k += 1
+                site_v[k] = s
+                sp_v[k] = sp
+                ss_v[k] = ss_key
+                trait_v[k] = string("trait_", t)
+                value_v[k] = eta + noise[t]
+            end
+        end
+    end
+
+    data_nt = (site = site_v, species = sp_v, site_species = ss_v,
+               trait = trait_v, value = value_v)
+    for j in 1:np
+        col_name = Symbol("env_", j)
+        col_vals = [X[s, j] for s in site_v]
+        data_nt = merge(data_nt, NamedTuple{(col_name,)}((col_vals,)))
+    end
+    if coords_out !== nothing
+        data_nt = merge(data_nt, (lon = [coords_out[s, 1] for s in site_v],
+                                  lat = [coords_out[s, 2] for s in site_v]))
+    end
+
+    Z_W = nothing
+    if ΛW !== nothing && !isempty(z_W_draws)
+        Z_W = Matrix{Float64}(undef, length(ss_order), size(ΛW, 2))
+        for (idx, key) in enumerate(ss_order)
+            Z_W[idx, :] = z_W_draws[key]
+        end
+    end
+
+    truth = (alpha = α, beta = β, sigma2_eps = Float64(sigma2_eps),
+             Lambda_B = ΛB, Lambda_W = ΛW, psi_B = ψB_out, psi_W = ψW_out,
+             sigma2_phy = s2_phy_out, sigma2_sp = s2_sp_out,
+             sigma2_spa = s2_spa_out, spatial_range = spatial_range,
+             z_B = Z_B, z_W = Z_W)
+    return (data = data_nt, truth = truth, Cphy = Cphy_out, coords = coords_out)
 end

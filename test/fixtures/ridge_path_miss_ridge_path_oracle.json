@@ -1,0 +1,170 @@
+{
+  "meta": {
+    "provenance": "test/fixtures/gen_ridge_path_miss_ridge_path.R",
+    "seed": 42,
+    "p": 5,
+    "n": 80,
+    "K": 2,
+    "tau": [0.5, 2, 8, "Inf"],
+    "r_version": "4.3.3",
+    "gllvmTMB_sha": "1763c294b874ef2eb55dac73383d157d5200b7f5",
+    "command": "ridge_path(..., tau = c(0.5, 2, 8, Inf), control = gllvmTMBcontrol(n_init = 1, se = FALSE))"
+  },
+  "rows": [
+    {
+      "tau": 0.5,
+      "trait": "t1",
+      "max_loading": 0.749838915472322,
+      "communality": 1,
+      "logLik_at_map": -501.642907982061,
+      "convergence": 0
+    },
+    {
+      "tau": 0.5,
+      "trait": "t2",
+      "max_loading": 0.67519743442308,
+      "communality": 1,
+      "logLik_at_map": -501.642907982061,
+      "convergence": 0
+    },
+    {
+      "tau": 0.5,
+      "trait": "t3",
+      "max_loading": 0.358267308164271,
+      "communality": 1,
+      "logLik_at_map": -501.642907982061,
+      "convergence": 0
+    },
+    {
+      "tau": 0.5,
+      "trait": "t4",
+      "max_loading": 0.290764232998241,
+      "communality": 1,
+      "logLik_at_map": -501.642907982061,
+      "convergence": 0
+    },
+    {
+      "tau": 0.5,
+      "trait": "t5",
+      "max_loading": 0.181534547396074,
+      "communality": 1,
+      "logLik_at_map": -501.642907982061,
+      "convergence": 0
+    },
+    {
+      "tau": 2,
+      "trait": "t1",
+      "max_loading": 0.791834667327623,
+      "communality": 1,
+      "logLik_at_map": -501.451586107892,
+      "convergence": 0
+    },
+    {
+      "tau": 2,
+      "trait": "t2",
+      "max_loading": 0.714256871287272,
+      "communality": 1,
+      "logLik_at_map": -501.451586107892,
+      "convergence": 0
+    },
+    {
+      "tau": 2,
+      "trait": "t3",
+      "max_loading": 0.377184638341669,
+      "communality": 1,
+      "logLik_at_map": -501.451586107892,
+      "convergence": 0
+    },
+    {
+      "tau": 2,
+      "trait": "t4",
+      "max_loading": 0.30611469813831,
+      "communality": 1,
+      "logLik_at_map": -501.451586107892,
+      "convergence": 0
+    },
+    {
+      "tau": 2,
+      "trait": "t5",
+      "max_loading": 0.191123382594709,
+      "communality": 1,
+      "logLik_at_map": -501.451586107892,
+      "convergence": 0
+    },
+    {
+      "tau": 8,
+      "trait": "t1",
+      "max_loading": 0.794786196738341,
+      "communality": 1,
+      "logLik_at_map": -501.450703840741,
+      "convergence": 0
+    },
+    {
+      "tau": 8,
+      "trait": "t2",
+      "max_loading": 0.717089575489269,
+      "communality": 1,
+      "logLik_at_map": -501.450703840741,
+      "convergence": 0
+    },
+    {
+      "tau": 8,
+      "trait": "t3",
+      "max_loading": 0.3784340640906,
+      "communality": 1,
+      "logLik_at_map": -501.450703840741,
+      "convergence": 0
+    },
+    {
+      "tau": 8,
+      "trait": "t4",
+      "max_loading": 0.307130633233987,
+      "communality": 1,
+      "logLik_at_map": -501.450703840741,
+      "convergence": 0
+    },
+    {
+      "tau": 8,
+      "trait": "t5",
+      "max_loading": 0.191754849428849,
+      "communality": 1,
+      "logLik_at_map": -501.450703840741,
+      "convergence": 0
+    },
+    {
+      "trait": "t1",
+      "max_loading": 0.794984587949437,
+      "communality": 1,
+      "logLik_at_map": -501.450700347405,
+      "convergence": 0
+    },
+    {
+      "trait": "t2",
+      "max_loading": 0.717279785569098,
+      "communality": 1,
+      "logLik_at_map": -501.450700347405,
+      "convergence": 0
+    },
+    {
+      "trait": "t3",
+      "max_loading": 0.378520831110488,
+      "communality": 1,
+      "logLik_at_map": -501.450700347405,
+      "convergence": 0
+    },
+    {
+      "trait": "t4",
+      "max_loading": 0.307195167080856,
+      "communality": 1,
+      "logLik_at_map": -501.450700347405,
+      "convergence": 0
+    },
+    {
+      "trait": "t5",
+      "max_loading": 0.191798605787632,
+      "communality": 1,
+      "logLik_at_map": -501.450700347405,
+      "convergence": 0
+    }
+  ]
+}

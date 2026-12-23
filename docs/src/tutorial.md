@@ -332,29 +332,36 @@ delta-Gamma).
 ## 3. Ordination and post-fit
 
 All single- and two-part fits share one post-fit API. The headline ecology
-summary is `ordination`, which returns the site/species coordinates in the shared
-latent space as a named tuple:
+summary is `ordination`, which returns site and species coordinates rotated
+together for biplots:
 
 ```julia
 o = ordination(fp, Y)        # Y must match the matrix passed to the fitter
-o.sites                       # n×K site scores (the ordination point cloud)
-o.species                     # p×K species loadings (the "arrows")
-o.rotation                    # K×K canonical (principal-axis) rotation
+o.sites                       # n×K site scores (principal rotation of scores)
+o.species                     # p×K species loadings rotated with the same R
+o.rotation                    # K×K rotation (SVD of centred site scores)
 ```
 
-The two coordinate sets are also available directly:
+Use `o.sites` with `o.species` (or `ordiplot(fp, Y)`) so the biplot stays
+internally consistent.
+
+The loading-based accessors share a different default rotation (sign-fixed SVD
+of the fitted loadings Λ):
 
 ```julia
-getLV(fp, Y)                  # n×K conditional latent scores (site ordination)
-getLoadings(fp)               # p×K species loadings, canonically rotated
+getLV(fp, Y)                  # n×K conditional latent scores
+getLoadings(fp)               # p×K species loadings (Λ R)
 getLoadings(fp; rotate = false)   # raw fitted Λ
-rotation(fp)                  # the canonical K×K rotation alone
+rotation(fp)                  # loading SVD rotation R (shared by the pair above)
 ```
 
-Latent factors are identified only up to a `K×K` orthogonal rotation, so
-`getLV` / `getLoadings` / `ordination` apply a canonical principal-axis,
-sign-fixed rotation by default (`rotate = false` returns the raw fitted
-orientation).
+Pair `getLV(fp, Y)` with `getLoadings(fp)` for loading-based biplots.
+
+Latent factors are identified only up to a `K×K` orthogonal rotation. With
+default `rotate = true`, `ordination` and `getLV` / `getLoadings` use **different**
+canonical rotations, so `ordination(...).sites` is not generally equal to
+`getLV(fp, Y)` and must not be combined with `getLoadings(fp)`. Pass
+`rotate = false` on either path to work in the raw fitted orientation.
 
 Fitted values come from `predict`, on the link or the response scale; `fitted` is
 the response-scale shorthand:
@@ -570,6 +577,20 @@ coef_table(fp, Y; parm = "beta", level = 0.90)
 Any extra keywords flow through to `confint`, so `X = X` (covariate fits) and
 `N = N` (Binomial) work unchanged.
 
+Gaussian response-column coefficients use a different table. `column_coef`
+parses an IID bar, `fit_gaussian_column_coef` maximises the marginal
+likelihood, and `column_coef(fit)` returns `term`, `Estimate`, `Std.Err`, and
+`status`. `extract_Sigma(fit; level=:column_coef)` returns the coefficient
+covariance. `phylo_coef`, `animal_coef`, `kernel_coef`, and `spatial_coef`
+parse the same bars for those sources; this slice does not fit them.
+
+```julia
+term = column_coef(:(0 + x | trait))
+fit = fit_gaussian_column_coef(Y, x, term; column_labels=labels)
+column_coef(fit)
+extract_Sigma(fit; level=:column_coef)
+```
+
 ## 5. Covariates and structure
 
 Real surveys carry site environment and species traits. GLLVModels.jl exposes several
@@ -676,6 +697,12 @@ log-likelihood on the same data when `p > 1`).
 gllvm(@formula(y ~ 1 + temp + depth), Y, site_data; family = Poisson(), K = 2)
 ```
 
+On the same `Y` and covariate design, `gllvm(@formula(y ~ 1 + …), …;
+family = NegativeBinomial(), …)` and `fit_nb_gllvm_grouped_cov(Y; X = X, …)` target
+the same model (log-likelihoods agree to numerical tolerance). `fit_gllvm_cov(Y;
+family = NegativeBinomial(), X = X, …)` fits a **different** model (one shared `r`),
+so log-likelihoods need not match even when both runs converge.
+
 For Gaussian trait-specific variances, add `pervar=true`. This route preserves
 trait intercepts in `y ~ 1 + temp`, shared site slopes, and the zero-mean choice
 `y ~ 0`. An explicit `fixed_residual_sd` can separate known residual variation
@@ -700,6 +727,28 @@ then fit with the observation locations `locs` (`M×2`):
 nodes, tris = spde_mesh_delaunay(locs)          # mesh from site coordinates
 fs = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Poisson(), K = 1)
 fs.κ, fs.τ                                       # fitted Matérn range / precision params
+```
+
+`spatial_latent` is the R `spatial_latent(0 + trait | coords, d = K)` name for that
+fit. It calls `fit_spde_latent_gllvm` with `K = d`. Pass the mesh as `nodes`
+and `tris` (the same arguments as the fitter). `unique = true` and `rho != 1`
+are refused in this slice. The rank is `d`, matching R; do not pass `K`.
+A quoted term is accepted as the first argument:
+
+```julia
+fit = spatial_latent(:(spatial_latent(0 + trait | coords, d = 1)),
+                     Y, nodes, tris, locs; family = Normal())
+```
+
+`spatial_dep(0 + trait | coords)` is that same fit at full rank (`K` equal to the
+number of traits). `spatial_indep` fits independent per-trait Matérn fields with
+a shared range, summing [`spde_gaussian_marginal_loglik`](@ref); pass
+`common = true`, or call `spatial_scalar`, when every trait shares one precision
+scale. Both are Gaussian. `rho` other than 1 is refused.
+
+```julia
+spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
+spatial_dep(:(spatial_dep(0 + trait | coords)), Y, nodes, tris, locs; family = Normal())
 ```
 
 The headline capability is **kriging** to new, unobserved locations:

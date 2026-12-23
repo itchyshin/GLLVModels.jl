@@ -318,3 +318,44 @@ end
         @test isfinite(r.estimate)
     end
 end
+
+@testset "loading_profile: a finite but unconverged refit is not a profile point (W7G-13)" begin
+    # `_profile_refit_with_multi_fixed` returns finiteness in slot 2 and Optim's
+    # convergence verdict in slot 4. The grid-point worker used to drop slot 4, so
+    # `loading_profile` labelled a refit stopped at the iteration cap `converged = true`
+    # and reported its deviance. gllvmTMB returns `NA` for such a refit.
+    rng = MersenneTwister(49)
+    Y = randn(rng, _P, 40)
+    pins = loading_profile_fixture_mask_b_pins()
+    fit = fit_gaussian_gllvm(Y; K = _K, lambda_constraint = pins)
+
+    # One L-BFGS iteration from a pin far from the estimate: finite, not converged.
+    fixes = GLLVModels._confirmatory_lambda_pin_theta_fixes(fit, pins, 2, 1, 3.0)
+    ll_raw, finite, _, converged = GLLVModels._profile_refit_with_multi_fixed(
+        fit, fixes, Y; iterations = 1)
+    @test finite
+    @test isfinite(ll_raw)
+    @test !converged
+    ll, ok = GLLVModels._confirmatory_profile_refit_lambda_pin(
+        fit, Y, pins, 2, 1, 3.0; require_paste = false, iterations = 1)
+    @test !ok
+
+    # The same pin under the default controls converges and is kept.
+    ll2, ok2 = GLLVModels._confirmatory_profile_refit_lambda_pin(
+        fit, Y, pins, 2, 1, 3.0; require_paste = false)
+    @test ok2
+    @test isfinite(ll2)
+    @test ll2 >= ll_raw - 1e-8
+
+    # Public table: `converged` agrees with the optimiser's verdict at every grid
+    # point, and an unavailable point carries no objective or deviance.
+    result = loading_profile(fit; y = Y, n_grid = 5)
+    for row in result.table
+        fx = GLLVModels._confirmatory_lambda_pin_theta_fixes(
+            fit, pins, row.i, row.k, row.profile_value)
+        _, fin, _, conv = GLLVModels._profile_refit_with_multi_fixed(fit, fx, Y)
+        @test row.converged == (fin && conv)
+        @test row.converged ? isfinite(row.delta_deviance) :
+              (isnan(row.objective) && isnan(row.delta_deviance))
+    end
+end

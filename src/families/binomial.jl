@@ -272,7 +272,7 @@ function binomial_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
 end
 
 """
-    _laplace_saturation_health(Y, N, Λ, β, link, hessian; mask = nothing)
+    _laplace_saturation_health(Y, N, Λ, β, link, hessian; mask = nothing, offset = nothing)
 
 Post-fit Laplace saturation diagnostic. Recomputes each observed site's
 conditional mode at the fitted `(β, Λ)` (the same solve `getLV` performs) and
@@ -282,26 +282,33 @@ bounds `1e-12` / `1 − 1e-12` — or the ±30 η-clamp itself; and (`n_wcollaps
 cells whose log-det weight under `hessian` (the FIT's own selector) is
 `≤ 1e-8`. Where either count is positive, the Laplace log-det penalty is
 locally deleted and the reported loglik can overstate the exact marginal
-without bound. Assessed for the dense Binomial kernel only; the grouped /
+without bound. `offset` (p×n, or `nothing`) is the fit's link-scale offset,
+including the `X_lv` mean `Λ * alpha_lv' * X_lv[s, :]` on that route: the modes
+and the linear predictor are those of the fitted objective, `η = β + offset + Λz`.
+Assessed for the dense Binomial kernel only; the grouped /
 covariate / quadratic / mixed / SPDE / phylo / AGHQ / coevolution kernels and
 the VA route (`variational_binomial.jl`) are out of scope and carry
 `saturation = nothing`.
 """
 function _laplace_saturation_health(Y::AbstractMatrix, N::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link, hessian::Symbol;
-        mask = nothing)
+        mask = nothing, offset = nothing)
     p, n = size(Y)
+    offset === nothing || size(offset) == (p, n) || throw(DimensionMismatch(
+        "_laplace_saturation_health: offset is $(size(offset)); Y is ($p, $n)"))
     η_hi = linkfun(link, 1 - 1e-12)
     η_lo = linkfun(link, 1e-12)
     fam = Binomial()
     n_clamp = 0; n_wcol = 0; n_obs = 0; maxeta = 0.0
     for s in 1:n
         mi = mask === nothing ? nothing : view(mask, :, s)
-        z = _laplace_mode(fam, view(Y, :, s), view(N, :, s), Λ, β, link; mask = mi)
+        oi = offset === nothing ? nothing : view(offset, :, s)
+        z = _laplace_mode(fam, view(Y, :, s), view(N, :, s), Λ, β, link; mask = mi, offset = oi)
         for t in 1:p
             (mi === nothing || mi[t]) || continue
             n_obs += 1
-            η = _clamp_eta(sum(Λ[t, k] * z[k] for k in 1:size(Λ, 2); init = β[t]))
+            η0 = oi === nothing ? β[t] : β[t] + oi[t]
+            η = _clamp_eta(sum(Λ[t, k] * z[k] for k in 1:size(Λ, 2); init = η0))
             a = abs(η); a > maxeta && (maxeta = a)
             if η >= η_hi || η <= η_lo || a >= 30.0
                 n_clamp += 1
@@ -453,6 +460,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_binomial_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -589,9 +597,13 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                 -Inf
             end
         end
+        # The fitted linear predictor carries the X_lv mean (and any offset); assess
+        # saturation at that η, not at β + Λz alone.
+        lv_off = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
+        sat_off = offset === nothing ? lv_off : offset .+ lv_off
         sat = isfinite(ll) ?
             _warn_saturation(_laplace_saturation_health(Yc, Nm, Λ̂, β̂, link, hessian;
-                                                        mask = msk), link, Λ̂) : nothing
+                                                        mask = msk, offset = sat_off), link, Λ̂) : nothing
         _warn_runaway_loadings(Λ̂)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters,
                            alpha_hat, collect(Float64, θ̂), hessian, sat, nothing, loading_ridge,
@@ -612,7 +624,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         end
         sat = isfinite(ll) ?
             _warn_saturation(_laplace_saturation_health(Yc, Nm, Λ̂, β̂, link, hessian;
-                                                        mask = msk), link, Λ̂) : nothing
+                                                        mask = msk, offset = offset), link, Λ̂) : nothing
         _warn_runaway_loadings(Λ̂)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters, nothing, Float64[], hessian, sat, nothing, loading_ridge,
                            _stored_offset(offset), Matrix{Int}(Nm))

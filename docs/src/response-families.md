@@ -128,6 +128,22 @@ Laplace-fitted families below do not (see [Common pitfalls](pitfalls.md)).
 `missing` entries in `Y` derive an observation mask, the same rule as Poisson,
 and one `@info` records that the mask was derived.
 
+A `Matrix{Float64}` from `randn` or many CSV readers cannot store `missing`:
+`Y[i, j] = missing` raises Base `MethodError: Cannot convert Missing to Float64`
+before `fit_gaussian_gllvm` runs. Widen the element type first — for example `Ym = Matrix{Union{Missing, Float64}}(Y)`
+works on Julia 1.10+ with no extra packages; `allowmissing(Y)` does the same
+after `using Missings: allowmissing` — then mark absent cells; or pass an
+explicit boolean `mask` and keep numeric placeholders in `Y`.
+
+```julia
+using GLLVModels, Random
+rng = MersenneTwister(777)
+Y = randn(rng, 4, 10)                       # Matrix{Float64}
+Ym = Matrix{Union{Missing, Float64}}(Y)      # or allowmissing(Y) with Missings.jl
+Ym[2, 3] = missing
+fit = fit_gaussian_gllvm(Ym; K = 1)         # derives the mask; one @info
+```
+
 ### Binomial — `Binomial()`
 
 ```julia
@@ -258,11 +274,21 @@ before any fitting (`"fit_censored_poisson_gllvm: only LogLink is supported
 (Identity lock)"`), because the censored η-derivatives are hand-coded
 against `μ = exp(η)`.
 
-`CensoredPoisson` is **Julia-forward**: the twin `gllvmTMB` exposes a
-constructor for it but has no working density behind it, so there is no
-twin-parity claim for this family. `CensoredPoissonFit` is not among the fit
-types handled by the package's Wald confidence-interval dispatch, and there
-is no R-bridge route for it.
+The twin `gllvmTMB` fits the same model with `censored_poisson()`. The test
+suite compares one simulated data set (5 traits, 200 units, one latent variable,
+counts above 4 recorded as "at least 4") with stored `gllvmTMB` 0.9.0 results:
+the log-likelihood, the intercepts, their Wald standard errors and their 95%
+limits agree to a relative difference of 1e-4. That is agreement on one data
+set, not a study of interval coverage. There is no R-bridge route for this
+family in GLLVModels.jl.
+
+`CensoredPoissonFit` supports Wald and profile intervals through
+[`confint`](@ref). The fit keeps its censoring design (`Yc` / `Nc`), so
+`confint(fit, Y)` does not need the censoring design again. A fit made with
+missing cells takes that same `Y`, and a fit made with an offset needs the same
+`offset`. `method = :bootstrap` throws an
+`ArgumentError`: the censoring limits of the uncensored cells are not known, so
+censored data cannot be simulated from the fit.
 
 ### Negative Binomial — `NegativeBinomial()`
 
@@ -722,9 +748,12 @@ lognormal_response_mean(fit.β[1], fit.σ)    # E[y] for trait 1 at z = 0
 lognormal_response_mean.(fit.β, fit.σ)      # broadcast over the p intercepts
 ```
 
-Note that you must supply `η` yourself: `LognormalFit` defines no `getLV`,
-`predict`, or `link_residual` method, so latent scores and fitted linear
-predictors are not extracted from the fit object on this engine.
+To get these from a fit, use `predict(fit, Y)`, which returns
+`exp(η + σ²/2)` for each cell; `type = :link` returns `η`. `getLV(fit, Y)`
+returns the latent scores, and `residuals(fit, Y)` the quantile residuals
+(`type = :pearson` for `(log y − η) / σ`). A fit made with an `offset` uses the
+stored training offset; for new units from such a fit, pass theirs as
+`offset = O`, or the call is refused. `link_residual` has no `LognormalFit` method.
 
 **Surface limits.** Natively, `confint(fit, Y; method)` covers `LognormalFit`,
 but the R bridge rejects CI requests loudly, requiring `ci_method = "none"`. On the bridge,
@@ -964,7 +993,7 @@ named drivers; use a `_grouped` driver or `disp_group = :species` to vary by
 species (gllvm's `disp.group`):
 
 ```julia
-fit_nb_gllvm_grouped(Yc;  K = 2, group = group)   # NB2 dispersion r per group
+fit_nb_gllvm_grouped(Yc;  K = 2)                  # NB2 dispersion r per species (default group = 1:p)
 fit_nb1_gllvm_grouped(Yc; K = 2)                  # NB1 dispersion φ, default per-species
 fit_beta_gllvm_grouped(Yp;    K = 2)              # Beta precision φ per species
 fit_beta_binomial_gllvm_grouped(Yb; K = 2, N = trials)  # beta-binomial φ per species
@@ -972,8 +1001,8 @@ fit_gamma_gllvm_grouped(Yc;   K = 2)              # Gamma shape α per species
 fit_tweedie_gllvm_grouped(Yc; K = 2)             # Tweedie dispersion φ per species (shared power p)
 ```
 
-(`fit_nb_gllvm_grouped` requires an explicit `group`; the other five default to
-per-species. The beta-binomial drivers additionally need the trial counts `N`.)
+(All six default to per-species dispersion; pass `group = ...` to share a dispersion
+across traits. The beta-binomial drivers additionally need the trial counts `N`.)
 
 ```julia
 fit_gllvm(Yc; family = NegativeBinomial(), K = 2)                 # default = shared r
@@ -1301,9 +1330,12 @@ does, not on every dataset. The guard does not remove Laplace error above the fl
 Missing responses (`missing` or `NaN`) are refused with an `ArgumentError` (gllvmTMB
 masks them per row).
 
-Only the no-covariate model is offered on this route,
-and `predict`, `confint`, `simulate` and the extractors below are not wired for
-its [`ZiFit`](@ref) result yet.
+Only the no-covariate model is offered on this route. `predict`, `fitted`,
+`residuals`, `getLV`, `confint`, `simulate`, `aic` and `bic` work on its
+[`ZiFit`](@ref) result; `communality`, `correlation` and `sigma_y_site` below are
+not wired for it yet. For `zi_binomial()`, `getLV`, `residuals` and
+`predict` (except `type = :zeroinfl`) use the trials stored on the fit, so they
+need a `Y` of the training size.
 
 ## Extractors
 

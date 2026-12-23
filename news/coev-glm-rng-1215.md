@@ -1,0 +1,1 @@
+- **`fit_coevolution_glm`: new `rng` keyword for the starting loadings.** `rng::AbstractRNG = Random.default_rng()`; the starting `Λ` is drawn with `randn(rng, T, d)`. The default is the global RNG as before, so existing calls are unchanged; `rng = Random.Xoshiro(seed)` makes a call reproducible without `Random.seed!`.
