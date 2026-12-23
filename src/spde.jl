@@ -66,12 +66,22 @@ Returns:
 Throws an `ArgumentError` for a zero-area triangle, and for a node that belongs to no
 triangle (zero lumped mass, so the SPDE precision is singular); the message names the
 nodes. A duplicated input point to [`spde_mesh_delaunay`](@ref) produces such a node.
+A triangle index outside `1:N` is refused the same way, naming the row and the index.
 """
 function spde_fem(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
     N = size(nodes, 1)
     T = size(tris, 1)
     size(nodes, 2) == 2 || throw(ArgumentError("nodes must be N × 2; got $(size(nodes))"))
     size(tris, 2) == 3 || throw(ArgumentError("tris must be T × 3; got $(size(tris))"))
+    @inbounds for k in 1:T
+        for j in 1:3
+            gi = tris[k, j]
+            (1 <= gi <= N) ||
+                throw(ArgumentError(
+                    "triangle row $k references node index $gi, but there are only $N nodes",
+                ))
+        end
+    end
 
     Cdiag = zeros(Float64, N)
 
@@ -291,4 +301,27 @@ function matern_correlation(r::Real, κ::Real; ν::Real = 1.0)
     r == 0 && return 1.0
     x = κ * r
     return (x^ν) * besselk(ν, x) / (2.0^(ν - 1) * gamma(ν))
+end
+
+# Largest axis-aligned span of a 2-D coordinate matrix (rows are points).
+function _spde_domain_extent(pts::AbstractMatrix{<:Real})
+    mn = [minimum(view(pts, :, d)) for d in 1:2]
+    mx = [maximum(view(pts, :, d)) for d in 1:2]
+    return maximum(mx .- mn)
+end
+
+# Issue #1220: κ_init and τ_init are absolute; (κ, τ) and (κ/s, τ·s) are equivalent under
+# joint scaling of mesh nodes and site locations. Defaults assume an O(1) domain extent.
+function _spde_warn_absolute_kappa_tau(nodes::AbstractMatrix, locs::AbstractMatrix,
+        κ_init::Real, τ_init::Real, caller::AbstractString)
+    κ_init == 1.0 && τ_init == 1.0 || return
+    ext = max(_spde_domain_extent(nodes), _spde_domain_extent(locs))
+    (ext < 0.05 || ext > 50.0) || return
+    @info (
+        "$caller: defaults κ_init=1 and τ_init=1 are absolute Matérn scales; for domain " *
+        "extent ≈ $(round(ext; sigdigits=3)) (max of nodes and locations) the implied range " *
+        "may be poorly scaled. Under joint rescaling of coordinates, (κ, τ) and (κ/s, τ·s) " *
+        "give the same likelihood; consider scaling κ_init and τ_init with the coordinate units."
+    ) maxlog = 1
+    return nothing
 end

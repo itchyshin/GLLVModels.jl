@@ -268,7 +268,7 @@ function _studentt_grouped_mode(fams::AbstractVector{<:StudentTFamily}, y::Abstr
     off = offset === nothing ? false : offset
     z = zeros(K)
     for _ in 1:maxiter
-        η  = _clamp_eta.(β .+ off .+ Λ * z)
+        η  = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
         μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(fams, μ, n, me, y)
@@ -358,7 +358,7 @@ function _studentt_grouped_loglik_site(fams::AbstractVector{<:StudentTFamily}, y
     # fit-level check (an ESTIMATED ν running to the flat Gaussian-limit boundary)
     # and is untouched by this change.
     ok || return -Inf
-    η  = _clamp_eta.(β .+ off .+ Λ * z)
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     μ  = _clamp_mu.(fams, linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     W  = _studentt_grouped_laplace_weight.(Ref(hessian), fams, μ, me, y, Ref(link), η)
@@ -476,6 +476,9 @@ R 0.7.0 constructor requires `df > 1`. The Gaussian limit does not admit `nu = I
 `Y` is a p×n response matrix; `K` the latent dimension.
 
 Initial values: `σ₀ = 1.0`, `ν₀ = 3.0` (`log(ν₀ - 1) = log(2.0)`), matching gllvmTMB.
+If an identity-link fit with the default scale start fails to converge, the
+optimizer retries in response-scaled coordinates and returns the fit in the
+original response units.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
 """
@@ -502,6 +505,15 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     disp_group in (:shared, :species) || throw(ArgumentError(
         "fit_studentt_gllvm: disp_group must be :shared or :species; got :$disp_group"))
     _check_response_support(:finite, Y, nothing; caller = "fit_studentt_gllvm")
+    for (nm, v) in (("σ_init", σ_init), ("nu_init", nu === nothing ? nu_init : nothing))
+        v isa AbstractVector || continue
+        disp_group === :species || throw(ArgumentError(
+            "fit_studentt_gllvm: $nm is a vector but disp_group = :shared has one dispersion; pass a scalar or use disp_group = :species"))
+        length(v) == p || throw(ArgumentError(
+            "fit_studentt_gllvm: length($nm)=$(length(v)) must equal p=$p"))
+    end
+    _check_dispersion_init(σ_init, "σ_init", "fit_studentt_gllvm")
+    nu === nothing && _check_dispersion_init(nu_init, "nu_init", "fit_studentt_gllvm"; lo = 1.0)
     rr = rr_theta_len(p, K)
 
     Zemp = float.(Y)                                   # identity link ⇒ Z = Y
@@ -545,7 +557,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         vcat(β0, pack_lambda(Λ0), logσ0)
     end
 
-    function negll(θ)
+    function negll(θ, response = Y)
         β = θ[1:p]
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
         σ = disp_group === :shared ? exp(θ[p + rr + 1]) : exp.(θ[(p + rr + 1):(p + rr + ndisp)])
@@ -555,7 +567,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             ν_fixed
         end
         v = try
-            -studentt_marginal_loglik_laplace(Y, Λ, β, σ; ν = ν, link = link,
+            -studentt_marginal_loglik_laplace(response, Λ, β, σ; ν = ν, link = link,
                                               hessian = hessian,
                                               maxiter = newton_maxiter, tol = newton_tol)
         catch
@@ -583,8 +595,43 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             res_r = Optim.optimize(negll, θr, ls, opts; autodiff = :finite)
             Optim.minimum(res_r) < Optim.minimum(res) - 1e-8 && (res = res_r)
         end
+        # #1153: the ν₀ = 3 start can stall at a heavy-tail local maximum several
+        # logLik units below the optimum while reporting convergence (seed-2 draw:
+        # -234.6 against -228.19 from gllvmTMB). One extra start with every
+        # estimated ν reset to 10 (β, Λ, σ from the first fit) keeps the better
+        # optimum; it never lowers the likelihood.
+        θr = copy(θb)
+        θr[iν] .= log(10.0 - 1.0)
+        res_r = Optim.optimize(negll, θr, ls, opts; autodiff = :finite)
+        Optim.minimum(res_r) < Optim.minimum(res) - 1e-8 && (res = res_r)
     end
     θ̂ = Optim.minimizer(res)
+    loglik, conv, iters = _fit_verdict(res)
+    if !conv && σ_init === nothing && link isa IdentityLink && iterations > 0
+        scale = norm(Zemp .- mean(Zemp; dims = 2)) / sqrt(length(Y))
+        if isfinite(scale) && scale > 0
+            # A common response scale leaves the latent modes and curvature
+            # unchanged. Start the retry at unit dispersion in scaled units.
+            scaled_response = Zemp ./ scale
+            scaled_start = copy(θ0)
+            scaled_start[1:(p + rr)] ./= scale
+            retry = Optim.optimize(θ -> negll(θ, scaled_response), scaled_start,
+                                   ls, opts; autodiff = :finite)
+            if _fit_verdict(retry)[2]
+                original = copy(Optim.minimizer(retry))
+                original[1:(p + rr)] .*= scale
+                original[(p + rr + 1):(p + rr + ndisp)] .+= log(scale)
+                # Extreme responses can still overflow the original likelihood.
+                # Accept only a finite likelihood at the returned parameters.
+                retry_nll = negll(original)
+                original_nll = Optim.minimum(res)
+                if !_nll_failed(retry_nll) && retry_nll <= original_nll + 8eps(original_nll)
+                    θ̂ = original
+                    loglik, conv, iters = _fit_verdict(retry_nll, true, Optim.iterations(retry))
+                end
+            end
+        end
+    end
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     σ̂ = disp_group === :shared ? exp(θ̂[p + rr + 1]) : exp.(θ̂[(p + rr + 1):(p + rr + ndisp)])
@@ -596,7 +643,6 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     estimated = nu === nothing
     boundary = _studentt_nu_boundary(estimated, ν̂)
     boundary && @warn "Student-t estimated ν reached the flat Gaussian-limit boundary (ν > 1e6); the Student model is not distinguishable from Gaussian on this data, and optimizer convergence flags are unreliable at this boundary. Consider a fixed ν or the Gaussian family." maxlog=1
-    loglik, conv, iters = _fit_verdict(res)
     # Boundary honesty wiring (mirrors `_tweedie_verdict`'s `:power_at_boundary` rule,
     # families/tweedie.jl: a family parameter that has run to the edge of its domain
     # forces `converged = false` regardless of what Optim itself reported — Optim

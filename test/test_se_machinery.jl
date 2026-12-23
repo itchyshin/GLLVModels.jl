@@ -138,6 +138,59 @@ using Distributions: Poisson
         end
     end
 
+    # -----------------------------------------------------------------
+    # latent_score_sd — a fit made with an offset keeps it in `fit.offset`, and
+    # `getLV(fit, Y)` uses it. The SDs must belong to those same modes: checked
+    # against a hand-written per-site Hessian at η = β + offset + Λẑ. Before the
+    # fix the stored offset was ignored (mode and curvature taken at η = β + Λz),
+    # which put the SDs here off by a factor of 1.02 to 2.7.
+    # -----------------------------------------------------------------
+    @testset "latent_score_sd: an offset fit uses its stored training offset" begin
+        rng = MersenneTwister(11)
+        p, n, K = 5, 60, 1
+        Λt = 0.6 .* randn(rng, p, K)
+        z = randn(rng, n, K)
+        off = repeat(reshape(log.(rand(rng, n) .* 20 .+ 1), 1, n), p, 1)
+        η = 0.2 .+ Λt * z' .+ off
+        Y = [rand(rng, Poisson(exp(η[t, s]))) for t in 1:p, s in 1:n]
+
+        fit = fit_poisson_gllvm(Y; K = K, offset = off)
+        @test fit.offset !== nothing
+        sd = latent_score_sd(fit, Y)
+        Z = getLV(fit, Y; rotate = false)
+        sd_direct = similar(sd)
+        for s in 1:n
+            μhat = exp.(fit.β .+ off[:, s] .+ fit.Λ * Z[s, :])
+            A = fit.Λ' * Diagonal(μhat) * fit.Λ + I       # Poisson/log weight W = μ
+            sd_direct[s, :] = sqrt.(diag(inv(Symmetric(A))))
+        end
+        @test isapprox(sd, sd_direct; atol = 1e-8, rtol = 1e-6)
+        @test sd == latent_score_sd(fit, Y; offset = off)
+        # An explicit offset still wins over the stored one.
+        @test !isapprox(latent_score_sd(fit, Y; offset = zeros(p, n)), sd; rtol = 1e-3)
+        # New units need their own offset, as in getLV.
+        @test_throws ArgumentError latent_score_sd(fit, Y[:, 1:10])
+        @test latent_score_sd(fit, Y[:, 1:10]; offset = off[:, 1:10]) == sd[1:10, :]
+
+        # The same rule on the NB2 and binomial methods.
+        fit_nb = fit_nb_gllvm(Y; K = K, offset = off)
+        @test fit_nb.offset !== nothing
+        @test latent_score_sd(fit_nb, Y) == latent_score_sd(fit_nb, Y; offset = off)
+        @test !isapprox(latent_score_sd(fit_nb, Y), latent_score_sd(fit_nb, Y; offset = zeros(p, n)); rtol = 1e-3)
+
+        offb = repeat(reshape(1.5 .* randn(rng, n), 1, n), p, 1)
+        Yb = [Int(rand(rng) < 1 / (1 + exp(-(0.1 + Λt[t, 1] * z[s, 1] + offb[t, s])))) for t in 1:p, s in 1:n]
+        fit_b = fit_binomial_gllvm(Yb; K = K, offset = offb)
+        @test fit_b.offset !== nothing
+        @test latent_score_sd(fit_b, Yb) == latent_score_sd(fit_b, Yb; offset = offb)
+        @test !isapprox(latent_score_sd(fit_b, Yb), latent_score_sd(fit_b, Yb; offset = zeros(p, n)); rtol = 1e-3)
+
+        # A fit without an offset is unchanged.
+        fit0 = fit_poisson_gllvm(Y; K = K)
+        @test fit0.offset === nothing
+        @test latent_score_sd(fit0, Y) == latent_score_sd(fit0, Y; offset = zeros(p, n))
+    end
+
     @testset "latent_score_sd Binomial: predictor-informed (X_lv) fit refuses (honest ArgumentError)" begin
         rng = MersenneTwister(21)
         p, n, K = 5, 60, 1
@@ -261,7 +314,13 @@ using Distributions: Poisson
         # (monotone-in-|θ−θ̂| near the optimum): the point closest to
         # theta_hat on each side has the smallest nll among that side's
         # points.
-        ihat = findfirst(==(curve.estimate), curve.theta)
+        # estimate is on the scale of lower/upper (natural for sigma_eps,
+        # card Q-E3); theta stays on the working (log) scale.
+        i_eps = GLLVModels._profile_parm_index(fit, "sigma_eps")
+        θ̂_eps = fit.pars.θ_packed[i_eps]
+        @test curve.estimate == exp(θ̂_eps)
+        @test curve.lower < curve.estimate < curve.upper
+        ihat = findfirst(==(θ̂_eps), curve.theta)
         @test ihat !== nothing
         left = [(curve.theta[k], curve.nll[k]) for k in 1:ihat]
         right = [(curve.theta[k], curve.nll[k]) for k in ihat:length(curve.theta)]
@@ -278,6 +337,59 @@ using Distributions: Poisson
                 @test right[k][2] <= right[k + 1][2] + 1e-6
             end
         end
+    end
+
+    @testset "tmbprofile_wrapper: estimate scale follows the bounds (Q-E3)" begin
+        rng = MersenneTwister(5)
+        p, n, K = 4, 120, 1
+        Λtrue = randn(rng, p, K)
+        z = randn(rng, n, K)
+        y = Λtrue * z' .+ 0.4 .* randn(rng, p, n) .+ [1.0, -0.5, 0.3, 2.0]
+        fit = fit_gaussian_gllvm(y; K = K)
+        names, kinds = GLLVModels._profile_all_term_names(fit)
+        i_lin = findfirst(==(:linear), kinds)
+        @test i_lin !== nothing
+        c = tmbprofile_wrapper(fit, i_lin; y = y, max_expand = 12)
+        @test c.estimate == fit.pars.θ_packed[i_lin]
+        @test c.lower < c.estimate < c.upper
+        @test c.estimate in c.theta
+    end
+
+    @testset "tmbprofile_wrapper: estimate inside [lower, upper] for every term kind (Q-E3)" begin
+        # :linear terms (beta, Lambda_B, sigma_phy) keep the packed value. (sigma_B / sigma_W are
+        # the other :log_sd terms but are not identified with one observation per unit, so their
+        # profile lower bound is NaN; sigma_eps above covers the :log_sd branch.)
+        rng = MersenneTwister(11)
+        p, n = 4, 120
+        X = randn(rng, p, n, 1)
+        z = randn(rng, n)
+        y = 0.8 .* [1.0, 0.6, -0.4, 0.5] .* z' .+ 0.5 .* X[:, :, 1] .+ 0.4 .* randn(rng, p, n)
+        fit = fit_gaussian_gllvm(y; K = 1, X = X, has_diag = true)
+        names, kinds = GLLVModels._profile_all_term_names(fit)
+        for nm in ("beta[1]", "Lambda_B[2,1]")
+            i = findfirst(==(nm), names)
+            @test i !== nothing
+            c = tmbprofile_wrapper(fit, i; y = y, X = X, max_expand = 12)
+            θ̂ = fit.pars.θ_packed[i]
+            @test c.estimate == (kinds[i] === :log_sd ? exp(θ̂) : θ̂)
+            @test c.lower <= c.estimate <= c.upper
+            @test θ̂ in c.theta
+        end
+        # string selector forwards to the same curve
+        i_l = findfirst(==("Lambda_B[2,1]"), names)
+        @test tmbprofile_wrapper(fit, "Lambda_B[2,1]"; y = y, X = X, max_expand = 12).estimate ==
+              fit.pars.θ_packed[i_l]
+
+        # sigma_phy uses an identity (signed) link: :linear, estimate stays packed
+        Σ_phy = Matrix{Float64}(I, p, p)
+        yp = 0.8 .* [1.0, 0.6, -0.4, 0.5] .* z' .+ 0.4 .* randn(rng, p, n) .+ 0.3 .* randn(rng, p)
+        fit_phy = fit_gaussian_gllvm(yp; K = 1, has_phy_unique = true, Σ_phy = Σ_phy)
+        nm_p, kd_p = GLLVModels._profile_all_term_names(fit_phy)
+        i_p = findfirst(==("sigma_phy[1]"), nm_p)
+        @test kd_p[i_p] === :linear
+        cp = tmbprofile_wrapper(fit_phy, i_p; y = yp, Σ_phy = Σ_phy, max_expand = 12)
+        @test cp.estimate == fit_phy.pars.θ_packed[i_p]
+        @test cp.lower <= cp.estimate <= cp.upper
     end
 
     @testset "tmbprofile_wrapper refuses masked/AGHQ Gaussian-record fits (no mixed surfaces)" begin

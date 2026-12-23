@@ -1,0 +1,11 @@
+"component","name","value"
+"coef","traitt1",-0.197443096078507
+"coef","traitt2",0.501801176555834
+"coef","traitt3",0.302357823684596
+"coef","x",0.323164110215065
+"beta_mi","(Intercept)",0.180351945072772
+"sigma_mi","sigma_mi",0.684882236300727
+"loading","L1",0.83597930535738
+"loading","L2",-0.519889550629037
+"loading","L3",0.518313326733508
+"logLik","logLik",-234.34496409783

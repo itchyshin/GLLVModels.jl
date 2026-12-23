@@ -310,6 +310,8 @@ not meaningful in the rate form.
 function compoisson_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
         β::AbstractVector, ν::Real; mask = nothing, link::Link = LogLink(),
         maxiter::Integer = 100, tol::Real = 1e-9)
+    link isa LogLink || throw(ArgumentError(
+        "compoisson_marginal_loglik_laplace: only LogLink is supported (λ = exp(η)); got $(typeof(link))"))
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)
@@ -357,26 +359,40 @@ function _nparams(fit::COMPoissonFit)
 end
 
 """
-    getLV(fit::COMPoissonFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::COMPoissonFit, Y; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a CMP fit: the per-site Laplace mode `ẑₛ`
 (`_compoisson_mode`) at the fitted `(Λ, β)` and dispersion `ν`. `Y` is the `p×n`
 integer count matrix; `rotate=true` applies the canonical [`rotation`](@ref).
+
+Missing cells: `mask` (p×n, `true` = observed) or `missing` entries in `Y` mark
+unobserved cells, as in [`fit_compoisson_gllvm`](@ref); both may be given and a cell
+is unobserved if either says so. Unobserved cells are dropped from each site's mode
+search, so the scores do not depend on whatever sits in them (a `NaN` placeholder
+used to make the search fail and the score came back as 0). With a complete `Y` and
+no `mask` the result is unchanged.
 
 A site whose mode search does not certify a stationary point at the default
 budget is retried at 20x the iterations (mirrors `_compoisson_loglik_site`);
 unlike that function there is no `-Inf` sentinel here (a latent score, not a
 log-likelihood), so the best `z` the retried search found is still returned.
 """
-function getLV(fit::COMPoissonFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+function getLV(fit::COMPoissonFit, Y::AbstractMatrix; rotate::Bool = true, mask = nothing)
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
+    # Observation mask from `missing` and/or an explicit `mask`; unobserved cells get a
+    # safe placeholder (0) so a NaN there cannot reach the mode search.
+    msk = _resolve_obs_mask_cells(mask, Y)
+    if msk !== nothing
+        Y = _sanitize_unobserved(Y, msk, 0)
+    end
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         y = view(Y, :, s)
-        z, ok = _compoisson_mode(y, fit.Λ, fit.β, fit.ν)
-        ok || ((z, ok) = _compoisson_mode(y, fit.Λ, fit.β, fit.ν; maxiter = 2000))
+        mi = msk === nothing ? nothing : view(msk, :, s)
+        z, ok = _compoisson_mode(y, fit.Λ, fit.β, fit.ν; mask = mi)
+        ok || ((z, ok) = _compoisson_mode(y, fit.Λ, fit.β, fit.ν; mask = mi, maxiter = 2000))
         Z[:, s] = z
     end
     Zt = permutedims(Z)
@@ -384,18 +400,21 @@ function getLV(fit::COMPoissonFit, Y::AbstractMatrix{<:Real}; rotate::Bool = tru
 end
 
 """
-    predict(fit::COMPoissonFit, Y; type=:rate) -> p×n matrix
+    predict(fit::COMPoissonFit, Y; type=:rate, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see [`getLV`](@ref)): `type=:link`
 returns the linear predictor `η = β + Λ ẑ`; `type=:rate` returns the CMP **rate**
 `λ = exp(η)` (η clamped). NOTE: in the rate parameterisation `λ` is NOT the mean
 `E[y]` (they coincide only at `ν=1`); there is no closed-form mean, so `predict`
 returns the rate, not the expectation.
+
+`mask` (p×n, `true` = observed) and `missing` entries in `Y` mark unobserved cells,
+exactly as in [`getLV`](@ref); predictions are still returned at every cell.
 """
-function predict(fit::COMPoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol = :rate)
+function predict(fit::COMPoissonFit, Y::AbstractMatrix; type::Symbol = :rate, mask = nothing)
     type in (:link, :rate) ||
         throw(ArgumentError("type must be :link or :rate; got :$type"))
-    Z = getLV(fit, Y; rotate = false)                 # n×K
+    Z = getLV(fit, Y; rotate = false, mask = mask)               # n×K
     η = fit.β .+ fit.Λ * Z'                            # p×n
     type === :link && return η
     return exp.(_clamp_eta.(η))
@@ -432,6 +451,8 @@ function fit_compoisson_gllvm(Y::AbstractMatrix; K::Integer,
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    link isa LogLink || throw(ArgumentError(
+        "fit_compoisson_gllvm: only LogLink is supported (λ = exp(η)); got $(typeof(link))"))
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_compoisson_gllvm")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
@@ -461,6 +482,7 @@ function fit_compoisson_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(ν_init, "ν_init", "fit_compoisson_gllvm")
     logν0 = log(float(ν_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logν0)

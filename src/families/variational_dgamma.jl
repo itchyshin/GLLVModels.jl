@@ -88,9 +88,10 @@ function _va_site_dgamma(y::AbstractVector, Λc::AbstractMatrix, Λc2::AbstractM
     K = size(Λc, 2)
     negelbo(ψ) = -_va_site_dgamma_elbo(ψ, y, Λc, Λc2, βz, βc, α; obs = obs)
     g!(G, ψ) = _va_site_dgamma_grad!(G, ψ, y, Λc, Λc2, βz, βc, α; obs = obs)
-    res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(),
-                         Optim.Options(g_tol = tol, iterations = maxiter))
-    return -Optim.minimum(res)
+    # Second start and the choice between the two: `_va_site_profile_value` (variational_gamma.jl).
+    # Only the positive cells enter the search, as in the gradient above.
+    return _va_site_profile_value(negelbo, g!, K, () -> _va_gamma_alt_start(y, Λc2, βc, α, obs);
+                                  maxiter = maxiter, tol = tol)
 end
 
 """

@@ -37,7 +37,11 @@ function _coevolution_kron_nll(params, Y, V, dv, T::Int, n::Int, d::Int)
     Λ = reshape(@view(params[1:(T * d)]), T, d)
     σ2 = exp(2 * params[T * d + 1])
     Σ_T = Λ * Λ' + σ2 * I
-    cholΣ = cholesky(Symmetric(Σ_T))
+    # A trial point whose Σ_T has no Cholesky factor (σ² underflowed to 0, or a
+    # line-search step sent Λ to Inf) is infeasible: return +Inf so the line
+    # search backs off. This used to throw a raw PosDefException out of the fit.
+    cholΣ = cholesky(Symmetric(Σ_T); check = false)
+    issuccess(cholΣ) || return convert(eltype(params), Inf)
     Ỹ = Y * V                                   # T×n (Y, V constant data)
     quad = zero(eltype(params))
     @inbounds for j in 1:n
@@ -79,7 +83,20 @@ function fit_coevolution_gaussian(Y::AbstractMatrix, K_star::AbstractMatrix;
 
     # warm start: trait covariance estimate S = Ỹ diag(1/d_j) Ỹᵀ / n, then PCA.
     Ỹ = Y * V
-    S = Symmetric((Ỹ * Diagonal(1 ./ dv) * Ỹ') ./ n)
+    S0 = (Ỹ * Diagonal(1 ./ dv) * Ỹ') ./ n
+    # Fit in units where the kernel-whitened trait covariance has mean variance 1.
+    # The start floors (1e-2, 0.1) and `g_tol` below are absolute, so on the raw
+    # scale the start and the stopping rule depended on the units of `Y` and on the
+    # scale of `K_star`: `0.1 .* Y` already sent the line search to a singular Σ_T
+    # (PosDefException). The model is exactly equivariant (Y → cY gives Λ → cΛ,
+    # σ → cσ, logLik → logLik − T n log c), so the estimates are mapped back below.
+    s2 = tr(S0) / T
+    (isfinite(s2) && s2 > 0) || throw(ArgumentError(
+        "fit_coevolution_gaussian: Y has no variation to fit (kernel-whitened mean " *
+        "square $s2); an all-zero response has an unbounded likelihood."))
+    s = sqrt(s2)
+    Y = Y ./ s
+    S = Symmetric(S0 ./ s2)
     E = eigen(S)
     idx = sortperm(E.values, rev = true)
     σ0 = d < T ? sqrt(max(Statistics.mean(E.values[idx[(d + 1):end]]), 1e-2)) : 0.1
@@ -91,8 +108,8 @@ function fit_coevolution_gaussian(Y::AbstractMatrix, K_star::AbstractMatrix;
                          Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :forward)
     θ = Optim.minimizer(res)
-    Λ = reshape(θ[1:(T * d)], T, d)
-    σ = exp(θ[T * d + 1])
+    Λ = s .* reshape(θ[1:(T * d)], T, d)
+    σ = s * exp(θ[T * d + 1])
     _ll, _cv, _it = _fit_verdict(res)
-    return (Λ = Λ, σ = σ, logLik = _ll, converged = _cv)
+    return (Λ = Λ, σ = σ, logLik = _ll - T * n * log(s), converged = _cv)
 end

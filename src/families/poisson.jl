@@ -154,6 +154,20 @@ function poisson_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
                                             maxiter = maxiter, tol = tol)
 end
 
+function _check_poisson_laplace_link(link::Link, caller::AbstractString = "fit_poisson_gllvm")
+    link isa Union{LogLink, IdentityLink} || throw(ArgumentError(
+        "$caller: Poisson Laplace fitters support only LogLink and IdentityLink; " *
+        "got $(nameof(typeof(link)))."))
+    return nothing
+end
+
+# An all-zero response has no finite maximum-likelihood intercept for any species, so the
+# point where the optimiser stops is not a converged fit (refs #1422).
+function _poisson_degenerate_converged(conv::Bool, Y::AbstractMatrix, mask)
+    _all_species_all_zero_counts(Y, mask) && return false
+    return conv
+end
+
 """
     fit_poisson_gllvm(Y; K, link=LogLink(), mask=nothing, …) -> PoissonFit
 
@@ -183,8 +197,15 @@ Weights: pass `weights` (observation weights, gllvmTMB's `weights`): each observ
 conditional log-density is multiplied by its weight, so the fit maximises a weighted
 objective (`loglik` reports it). Shapes follow [`fit_gllvm`](@ref): a scalar, a length-`n`
 vector (one weight per unit), or a `p×n` matrix (`1×n` / `p×1` stretch). Values must be
-finite and non-negative at observed cells; unobserved cells are ignored. Weighted fits
+finite and non-negative at observed cells; unobserved cells are ignored. With `K = 0` and
+a truly duplicated design (stacked rows), constant weights reproduce replicating
+observations; with `K ≥ 1` the weights are **not** frequency weights — multiplying every
+weight by the same constant does **not** scale `loglik` by that constant. Weighted fits
 use the finite-difference gradient and are refused together with `X_lv` or AGHQ.
+
+All-zero data: when every observed count of every species is zero, no intercept has a finite
+maximum-likelihood value under the log link (under the identity link the maximum is not unique).
+The fit still returns, with a warning and `converged = false`.
 
 `hessian` selects the Laplace log-det curvature only (`:fisher` expected /
 `:observed` joint — TMB's choice); the inner mode search is always
@@ -201,6 +222,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         optimizer = nothing, _warn_zero_columns::Bool = true)
+    _check_poisson_laplace_link(link, "fit_poisson_gllvm")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "_fit_poisson_gllvm_laplace")
@@ -223,6 +245,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_poisson_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -246,6 +269,20 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             "fit_poisson_gllvm: weights are not supported together with X_lv; remove one of them"))
         weights = _normalize_weights(weights, p, n; Y = Y, mask = msk,
                                      caller = "fit_poisson_gllvm")
+        # A zero weight drops the cell exactly like `mask`, so fold it into the observation
+        # mask: the placeholder at unobserved cells, the warm start and the η-clamp check then
+        # treat a zero-weight cell as they treat a masked one, and a trait whose weights are
+        # all zero is refused like a trait with no observed cell (its intercept and loadings
+        # are not identified; the fit used to keep their start values and report convergence).
+        if any(iszero, weights)
+            msk = weights .> 0
+            for t in 1:p
+                any(view(msk, t, :)) || throw(ArgumentError(
+                    "fit_poisson_gllvm: trait $t (row $t of `Y`) has no cell with a positive " *
+                    "weight: every cell is unobserved or has weight 0, so its parameters are " *
+                    "not identified. Drop that trait from `Y` or give it a positive weight."))
+            end
+        end
     end
     # A zero weight drops the cell exactly like `mask`, so the support check skips it too.
     _check_response_support(:count, Y, weights === nothing ? msk : weights .> 0;
@@ -466,10 +503,15 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     _optimizer_stage!(stages, :primary, outer_optimizer, derivative_route, controls, initial)
     stage_callback = (name, method, result; accepted = true) ->
         _optimizer_stage!(stages, name, method, derivative_route, controls, result; accepted = accepted)
+    # #505 / #1482: `Optim.converged` also fires on a zero-length line-search step far from
+    # a stationary point; require the scale-aware gradient test used by scalar NB1 and ordinal
+    # (`_nb1_grouped_g_met`) on the stage that supplies the retained estimate, including
+    # legacy BFGS continuation (#554).
+    conv_test = r -> Optim.converged(r) && _nb1_grouped_g_met(r, g_tol)
     θ̂, nll, conv, iters = if optimizer === nothing
-        _bfgs_continuation(run_fit, initial; stage_callback = stage_callback)
+        _bfgs_continuation(run_fit, initial; stage_callback = stage_callback, conv_test = conv_test)
     else
-        (Optim.minimizer(initial), Optim.minimum(initial), Optim.converged(initial),
+        (Optim.minimizer(initial), Optim.minimum(initial), conv_test(initial),
          Optim.iterations(initial))
     end
     actual_optimizer = _last_accepted_optimizer(stages)
@@ -482,10 +524,14 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         cursor += q_lv * K
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
+        obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
-                                    mask = msk, caller = "fit_poisson_gllvm"),
+                   _poisson_degenerate_converged(
+                       _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
+                                        mask = msk, caller = "fit_poisson_gllvm"),
+                       Y, obs),
                    verdict[3])
+        _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict...,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
@@ -493,9 +539,13 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
+        obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
+                   _poisson_degenerate_converged(
+                       _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
+                       Y, obs),
                    verdict[3])
+        _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,

@@ -130,3 +130,25 @@ using GLLVModels, Test, Distributions
         @test c99.upper > c95.upper
     end
 end
+
+@testset "chibar2_pvalue: the integer type of q does not change the answer (W7G-15)" begin
+    # `-q` wraps for an unsigned `q` (`-UInt8(1) == 0xff`), so the mixture weight
+    # `2.0^(-q)` was 2^255 rather than 1/2: `chibar2_pvalue(1.0, UInt8(1))` returned
+    # 1.8e76, and `UInt(2)` returned `Inf`. gllvmTMB's `R/chibar.R` gives 0.158655 at
+    # `LRT = 1, q = 1`.
+    @test chibar2_pvalue(1.0, UInt8(1)) ≈ 0.15865525393145707 rtol = 1e-12
+    for L in (0.5, 1.0, 3.84, 10.0), q in (1, 2, 3, 12)
+        ref = chibar2_pvalue(L, q)
+        @test 0 ≤ ref ≤ 1
+        for T in (UInt8, UInt16, UInt, Int8, Int32, BigInt)
+            @test chibar2_pvalue(L, T(q)) == ref
+        end
+    end
+    # variance_lrt forwards n_boundary to the same weight.
+    @test variance_lrt(-100.0, -102.5; n_boundary = UInt8(1)).pvalue ==
+          variance_lrt(-100.0, -102.5; n_boundary = 1).pvalue
+    @test variance_lrt(-100.0, -103.0; n_boundary = UInt(2)).pvalue ==
+          variance_lrt(-100.0, -103.0; n_boundary = 2).pvalue
+    # Validation is unchanged for unsigned input.
+    @test_throws ArgumentError chibar2_pvalue(1.0, UInt8(0))
+end

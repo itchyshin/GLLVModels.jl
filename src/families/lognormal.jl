@@ -60,7 +60,8 @@ Result of [`fit_lognormal_gllvm`](@ref): intercepts `β` (length `p`; mean of
 `log y`), loadings `Λ` (`p×K`) on the log scale, residual SD `σ`
 (`Var(log y) = σ²`), `link` (always `LogLink()`), maximised y-scale `loglik`
 (includes Jacobian), `converged`, `iterations`, and free-σ reference packing
-`theta_packed = [β; pack(Λ); log σ]` (Identity layout; fit path may profile σ).
+`theta_packed = [β; pack(Λ); log σ]` (Identity layout; fit path may profile σ), and
+`offset`, the training offset (`p×n`) or `nothing` for a fit made without one.
 """
 struct LognormalFit
     β::Vector{Float64}
@@ -71,7 +72,12 @@ struct LognormalFit
     converged::Bool
     iterations::Int
     theta_packed::Vector{Float64}
+    offset::Union{Nothing, Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (8 positional args): no stored training offset.
+LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed) =
+    LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed, nothing)
 
 function Base.show(io::IO, f::LognormalFit)
     p, K = size(f.Λ)
@@ -119,6 +125,9 @@ loadings as free parameters. Fit the confirmatory model on the log scale with
 `fit_gaussian_gllvm(Z .- β; K, lambda_constraint = M)`, `Z = log.(Y)` (minus the offset,
 if any) and `β` its trait means, which gives the same `Λ` and `σ`, with Wald intervals
 for `Λ` and `σ` from the free-parameter information.
+
+The training offset is stored in the fit (`fit.offset`, `nothing` without one), so
+[`simulate`](@ref) draws with it at the training site count.
 """
 function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
         link::Link = LogLink(), offset = nothing, kwargs...)
@@ -158,5 +167,6 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     ll = Float64(gfit.logLik - sum(Z))
     θ = vcat(collect(float.(β̂)), pack_lambda(Λ̂), log(σ̂))
     return LognormalFit(collect(float.(β̂)), Λ̂, σ̂, LogLink(), ll,
-                        gfit.converged, gfit.n_iter, θ)
+                        gfit.converged, gfit.n_iter, θ,
+                        offset === nothing ? nothing : Matrix{Float64}(offset))
 end
