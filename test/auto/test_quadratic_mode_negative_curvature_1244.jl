@@ -106,6 +106,20 @@ using StableRNGs
         top2, quad2 = grid(q2, 2)
         @test q2(z2) > top2 - 1e-3
         @test abs(G.quadratic_loglik_site(Poisson(), y, n, Λ2, D2, β, link) - quad2) < 1.0
+
+        # A point of inflection: at z = 0 the gradient and the curvature are both exactly
+        # zero and the objective is q(0) - sgn·z^3/6 - z^4/6 + ..., so it rises on one side
+        # only. The search must try both senses of the line before it calls z = 0 a mode.
+        for sgn in (1.0, -1.0)
+            y3 = [1.0, 3.0]; n3 = [1, 1]; β3 = zeros(2)
+            Λ3 = reshape([sgn, 0.0], 2, 1); D3 = reshape([0.0, 0.5], 2, 1)
+            q3(z) = G._quadratic_mode_logpost(Poisson(), y3, n3, Λ3, D3, β3, link, z)
+            @test q3([-0.5sgn]) > q3([0.0]) > q3([0.5sgn])
+            z3, ok3 = G._quadratic_mode_conv(Poisson(), y3, n3, Λ3, D3, β3, link)
+            @test ok3 && sgn * z3[1] < -0.1
+            @test is_local_max(q3, z3)
+            @test q3(z3) > first(grid(q3, 1)) - 1e-3
+        end
     end
 
     @testset "a flat-topped maximum is still certified" begin
