@@ -181,7 +181,11 @@ almost the same number for every trait (one common draw of the tree's shared
 component) and the site covariance explains the rest. The coordinate moves of
 section 4 started at the sizes of (4) end in the first, which is worse than the
 fit by 0.96 log-likelihood units; the second is better than the fit by 0.28. So
-the size of a start matters and is searched too.
+the size of a start matters and is searched too. The `S` of this data set has
+only two distinct tips (two groups of identical tips, rank 2), so (4), which
+needs `S⁻¹`, does not describe its optimum. It is the only fit in the
+measurements that the sizes changed; with 0.001 added to the diagonal of its
+`S` the fit needs no search.
 
 **Second correction: modes that differ in the site covariance.** Everything
 above holds the site covariance fixed. A fit can also explain some trait means
@@ -283,10 +287,12 @@ unchanged, bit for bit.
   trees with unequal tips, 248 trees with a root edge, 124 pairs of independent
   trees, 124 compound-symmetry matrices) no inverse has a positive
   off-diagonal entry: 1121 of 1121. In the confirmation set the same holds for
-  its 40 compound-symmetry matrices and its 80 trees without a root edge. Of
-  its 80 tree matrices 79 are singular (tips at zero distance); the last one
-  has no off-diagonal entry of the inverse above 2.7e-16 times the largest
-  diagonal entry.
+  its 40 compound-symmetry matrices and its 80 trees without a root edge. Its
+  other 80 tree matrices have coinciding tips: with rows compared to 10
+  decimals none has all tips distinct (1 to 9 distinct tips among 10 to 20
+  traits, a single distinct tip in 32 of them), and a Cholesky factorisation
+  fails for 79 of the 80. The statement of section 3 holds for them as the
+  limit described there.
 - The measurements of the fits are in
   `docs/dev-log/after-task/2026-12-22-phy-unique-mode-search.md`.
 
