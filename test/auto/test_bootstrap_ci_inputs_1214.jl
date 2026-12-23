@@ -44,6 +44,13 @@ using GLLVModels, Test, Random, LinearAlgebra
         @test m isa String
         @test m isa String && occursin("X", m) && occursin("non-finite", m)
     end
+    # the fitter accepts a NaN in the column of a coefficient fixed at zero, so the message must
+    # not send the user back to the array given to the fitter
+    fz = fit_gaussian_gllvm(yx; K = 1, X = Xnan, β_fixed = [false, true])
+    @test fz.converged
+    mz = argerr(() -> bootstrap_ci(fz; y = yx, X = Xnan, n_boot = 12))
+    @test mz isa String && occursin("even if the fitter accepted it", mz)
+
     okx = bootstrap_ci(fx; y = yx, X = X, n_boot = 12, seed = 1)
     @test okx.n_used == 12 && all(isfinite, okx.lower)
 

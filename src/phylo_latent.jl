@@ -310,9 +310,9 @@ uncovered level has no observations). One Julia scope fence is labelled as
 such: `rho != 1` (`GJL-GATE-PHYLO-LATENT-RHO`; R accepts `rho`, the twin does
 not yet).
 
-The fit is equivariant to a common rescaling of `Y`: when the within-trait
-standard deviation of `Y` is outside `0.1` to `10` and no `start` is given, the
-standardised response is fitted as well. That second fit is returned only when
+The model is equivariant to a common rescaling of `Y`, but the search is not:
+when the within-trait standard deviation of `Y` is outside `0.1` to `10` and no
+`start` is given, the standardised response is fitted as well. That second fit is returned only when
 its log-likelihood is higher by more than `1e-6`, or when it converged at the
 same value and the first did not, so a response in units of 1e4 does not stop at
 the default start with the phylogenetic loadings near zero. `iterations` then

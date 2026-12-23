@@ -378,7 +378,8 @@ function bootstrap_ci(fit::GllvmFit;
         # A non-finite X makes every simulated data set non-finite: all refits fail and the
         # call returned all-NaN bounds after running them.
         all(isfinite, X) || throw(ArgumentError(
-            "bootstrap_ci: X holds a non-finite value; pass the design array given to the fitter"))
+            "bootstrap_ci: X holds a non-finite value, so the bootstrap cannot simulate from it, " *
+            "even if the fitter accepted it"))
     end
     if has_phy_block && Σ_phy === nothing
         throw(ArgumentError(

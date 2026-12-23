@@ -263,20 +263,6 @@ function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
     return V, se_all, pd
 end
 
-# Observed-information covariance for the legacy (no retained integration
-# record) Gaussian GllvmFit path, shared by `confint(fit::GllvmFit; ...)` and
-# `vcov(fit::GllvmFit, Y)`. Returns (θ̂, terms, kinds, Σ, se_all, pd) over the
-# full θ_packed layout. H is the ForwardDiff Hessian of the marginal NLL at θ̂ —
-# no regularisation. Positive definiteness is `cholesky` success (#727). On a
-# fit with `lambda_constraint` pins the Cholesky and inverse are taken over the
-# free parameters only, and the pinned loadings get SE 0 and zero rows and
-# columns in Σ (R's `cov.fixed`, #794). If the Hessian errors, is non-finite,
-# or fails the Cholesky, every SE is NaN and Σ is all-NaN. If the Cholesky
-# succeeds but a diagonal entry is non-finite or non-positive, that SE is NaN
-# and pd = false. For Σ, the rows and columns of such entries are set to NaN,
-# off-diagonals are symmetrised (`inv` is symmetric only up to rounding), and
-# the diagonal is set to se_all.^2 so that diag(vcov) is bit-identical to the
-# squared Wald SEs that `confint` reports.
 # The Wald route rebuilds the likelihood from `y`, `X` and `Σ_phy`. A mis-shaped argument
 # made `gaussian_nll_packed` throw inside the Hessian `try` below (or index out of bounds),
 # and the caller got all-NaN bounds with `pd_hessian = false`: that reads as "the model is
@@ -310,6 +296,20 @@ function _check_wald_data_shapes(fit::GllvmFit, y::AbstractMatrix, X, Σ_phy)
     return nothing
 end
 
+# Observed-information covariance for the legacy (no retained integration
+# record) Gaussian GllvmFit path, shared by `confint(fit::GllvmFit; ...)` and
+# `vcov(fit::GllvmFit, Y)`. Returns (θ̂, terms, kinds, Σ, se_all, pd) over the
+# full θ_packed layout. H is the ForwardDiff Hessian of the marginal NLL at θ̂ —
+# no regularisation. Positive definiteness is `cholesky` success (#727). On a
+# fit with `lambda_constraint` pins the Cholesky and inverse are taken over the
+# free parameters only, and the pinned loadings get SE 0 and zero rows and
+# columns in Σ (R's `cov.fixed`, #794). If the Hessian errors, is non-finite,
+# or fails the Cholesky, every SE is NaN and Σ is all-NaN. If the Cholesky
+# succeeds but a diagonal entry is non-finite or non-positive, that SE is NaN
+# and pd = false. For Σ, the rows and columns of such entries are set to NaN,
+# off-diagonals are symmetrised (`inv` is symmetric only up to rounding), and
+# the diagonal is set to se_all.^2 so that diag(vcov) is bit-identical to the
+# squared Wald SEs that `confint` reports.
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
                                            Σ_phy::Union{Nothing, AbstractMatrix})
