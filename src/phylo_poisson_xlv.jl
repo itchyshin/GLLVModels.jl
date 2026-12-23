@@ -307,9 +307,11 @@ function _fit_phylo_poisson_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = Optim.minimizer(res)
     beta_hat, Lambda_hat, alpha_hat, sigma2_hat =
         _phylo_poisson_xlv_unpack_packed(theta_hat, p, K, q_lv)
+    # #505 class: shared stall rule, as the binomial, NB2 and Gamma siblings.
+    verdict = _phylo_xlv_verdict(res, g_tol)
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), sigma2_phy = sigma2_hat,
-            loglik = _fit_verdict(res)[1], converged = _fit_verdict(res)[2],
+            loglik = verdict.loglik, converged = verdict.converged,
             iterations = Optim.iterations(res), theta_packed = collect(theta_hat))
 end
 
