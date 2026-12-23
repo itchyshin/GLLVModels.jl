@@ -1934,19 +1934,23 @@ function predict(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    residuals(fit::OrdinalFit, Y; type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
+    residuals(fit::OrdinalFit, Y; X_lv=nothing, type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
 
 Dunn–Smyth randomized quantile residuals for an ordinal fit — `Φ⁻¹(u)`, `u` uniform
 on `[P(Y≤c−1), P(Y≤c)]` under the fitted cumulative-logit model at the Laplace mode
 — ≈ N(0,1) under a correct model (pass a fixed `rng` to reproduce). Only
-`:dunnsmyth` is defined for ordered categories.
+`:dunnsmyth` is defined for ordered categories. For a fit made with `X_lv`, pass
+the same `X_lv` (n×q); it is forwarded to [`getLV`](@ref), so the linear predictor
+includes the latent-mean term exactly as `predict(fit, Y; X_lv)` does. Without it
+such a fit throws an `ArgumentError`.
 """
 function residuals(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
+                   X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())
     type === :dunnsmyth ||
         throw(ArgumentError("ordinal residuals support type=:dunnsmyth only; got :$type"))
     p, n = size(Y); C = fit.C
-    Z = getLV(fit, Y; rotate = false)
+    Z = getLV(fit, Y; X_lv = X_lv, rotate = false)
     η = fit.Λ * Z'
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
