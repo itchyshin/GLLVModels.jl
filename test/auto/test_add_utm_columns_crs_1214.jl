@@ -19,6 +19,23 @@ using GLLVModels
         @test err isa ArgumentError
         @test err !== nothing && occursin("WGS84 UTM EPSG code", sprint(showerror, err))
     end
+    # The message names the code to use: the WGS84 code of the same zone for the national
+    # UTM grids, and `nothing` for a code that carries no zone.
+    sydney = (longitude = [151.2], latitude = [-33.9])
+    refusal(code) = try
+        add_utm_columns(sydney; utm_crs = code)
+        ""
+    catch e
+        sprint(showerror, e)
+    end
+    for (bad, good) in ((28356, 32756), (7856, 32756), (26910, 32610), (25833, 32633))
+        @test occursin("Pass utm_crs = $good,", refusal(bad))
+    end
+    for bad in (3857, 4326)
+        @test occursin("utm_crs = nothing", refusal(bad))
+        @test !occursin("Pass utm_crs =", refusal(bad))
+    end
+    @test add_utm_columns(sydney; utm_crs = 32756).X == add_utm_columns(sydney).X
     for bad in (32610.5, "EPSG:32610", true)
         @test_throws ArgumentError add_utm_columns(ll; utm_crs = bad)
     end

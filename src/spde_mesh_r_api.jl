@@ -58,6 +58,21 @@ function _mesh_extract_xy(cols, xy_cols::Vector{String})
     return loc
 end
 
+# What to pass instead of a refused code. For the national UTM grids whose code ends in the
+# zone number (GDA94 283##, GDA2020 78##, NAD83 269##, ETRS89 258##) name the WGS84 code of
+# that zone; for any other code, say that `nothing` picks one from the data.
+function _utm_code_hint(epsg::Integer)
+    family, zone = fldmod(epsg, 100)
+    code = if family in (283, 78) && 46 <= zone <= 59
+        32700 + zone
+    elseif (family == 269 && 1 <= zone <= 23) || (family == 258 && 28 <= zone <= 38)
+        32600 + zone
+    else
+        return "`utm_crs = nothing` picks the WGS84 UTM code from the coordinates"
+    end
+    return "Pass utm_crs = $code, the WGS84 code of the same zone"
+end
+
 # WGS84 UTM forward transform (EPSG 326## north / 327## south). Matches sf::st_transform for tests.
 function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     # Only the WGS84 UTM codes are implemented. Any other code (NAD83 UTM 269##, Web
@@ -65,7 +80,8 @@ function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     # hemisphere and returned coordinates in the wrong zone or 10 000 km off.
     (32601 ≤ epsg ≤ 32660 || 32701 ≤ epsg ≤ 32760) || throw(ArgumentError(
         "utm_crs must be a WGS84 UTM EPSG code (32601 to 32660 north, 32701 to 32760 south); " *
-        "got $epsg. Other coordinate reference systems are not implemented in this Julia port"))
+        "got $epsg. Other coordinate reference systems are not implemented in this Julia port. " *
+        _utm_code_hint(epsg)))
     zone = epsg % 100
     northern = epsg < 32700
     λ = deg2rad(float(lon))
