@@ -2907,7 +2907,10 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
                  _confint_lambda_term_names("Lambda", p, K))
     isnb && append!(names, ["phi[$t]" for t in 1:p])
     kinds = vcat(fill(:linear, 2p + rr), isnb ? fill(:log, p) : Symbol[])
-    return _FamilyCI(θ, nll, names, kinds, sim, refit)
+    # A `phi[t]` at the Poisson limit (or the opposite end) is conditioned out of the Wald
+    # Hessian, as `r` is for ZINBFit (T14 F1).
+    boundary = vcat(falses(2p + rr), isnb ? _dispersion_group_boundary(fit.phi) : Bool[])
+    return _FamilyCI(θ, nll, names, kinds, sim, refit, boundary)
 end
 
 # Working vector [pack_lambda(Λ); τ] in the NATURAL cutpoint parameterisation
