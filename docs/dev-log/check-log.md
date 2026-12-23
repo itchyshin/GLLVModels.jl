@@ -1,4 +1,10 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-07: reader-surface issue link on draft #1651. Removed the `gllvmTMB` issue URL from `docs/src/response-families.md` (the `censored_poisson()` sentence stays, without an issue reference). No `src/` or test change. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `python3 tools/check_reader_surface.py --landing-contract`: READER_SURFACE_PASS, source_files=23. `julia --project=. --startup-file=no test/test_censored_poisson.jl`: 83 passed, 0 failed, 17.2s. `test/test_confint_family.jl` does not mention `CensoredPoisson` and was not run. Full `Pkg.test` not run. See after-task `2026-12-07-censored-poisson-reader-link.md`.
+
+2026-12-03: CensoredPoissonFit confint (parity scorecard `fam_censored_poisson`). Julia 1.13.4 (juliaup), `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`. `julia --project=. test/test_censored_poisson.jl`: 53 passed, 0 failed, 22.7s. See after-task `2026-12-03-censored-poisson-confint.md`.
+
+2026-12-22: Student-t with estimated ν, PRs 1689 and 1639 merged together on main `7fe716a60` (refs #1153). Linux x86_64, Julia 1.13.1, `OPENBLAS_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`, each file in its own process. `test/auto/test_studentt_default_start_1153.jl` 2 passed (on main alone: 1 passed, 1 failed, logLik -234.6178 against the pin -228.1877). `test/auto/test_studentt_est_df_wald_se.jl` 51, `test_second_order_studentt_ci.jl` 37 plus 1 broken (live R cell, switched off), `test_studentt.jl` 42, `test_studentt_boundary.jl` 14, `test_studentt_boundary_honesty.jl` 6 and 2, `test_studentt_core070.jl` 8, `test_studentt_disp_group.jl` 26, `test_studentt_grouped_mode_search.jl` 6 and 791, `test_studentt_input_validation.jl` 27, `test_studentt_normalizer_precision.jl` 51, `test_studentt_retained_precision.jl` 900, `test_studentt_scale_invariance_1154.jl` 8, `test/auto/test_news_fragments.jl` 150: all passed. The pin was rerun in R (gllvmTMB 0.9.0 `c6a2bced7`): -228.1876688 with 1 and 10 starts; script and output are in `test/fixtures/studentt_default_start_1153/`. Scorecard row `fam_student_est_df`, `compare.py`: PASS, 35 quantities, largest relative difference 4.58e-6, `d.df.1` skipped by its existing rule. No tolerance or pin changed. JET, Aqua and the docs build were not run for this entry. See after-task `2026-12-22-studentt-est-df-1689-1639.md`.
+
 2026-12-13: Documenter repair for the miss_screen page. Julia 1.10.14.
 `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`:
 exit 0. No `:docs_block`, `:missing_docs`, or `:cross_references` errors (`warnonly` stays false).
@@ -92,7 +98,21 @@ not run. See after-task `2026-12-06-parity-miss-screen.md`.
 
 2026-12-06: refs #1649 proposed parity rows (cursor 1206). No `src/` change. New pin `test/auto/test_parity_new_rows_cursor_1206.jl` against fixtures from `test/fixtures/parity_new_rows_cursor_1206/generate.R` (R 4.3.3, gllvmTMB 0.9.1 git `79f276a56ed3c2c48fadc38c96e6e0feb514a668`, TMB 1.9.25, `TMB::openmp(1)`). Julia 1.10.10, `JULIA_NUM_THREADS=4`, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`. `julia --project=. --startup-file=no -e 'include("test/auto/test_parity_new_rows_cursor_1206.jl")'`: 118 passed, 0 failed, 28.3s. Neighbours: `test/test_kernel_indep.jl` 10 passed; `test/test_kernel_dep.jl` 10 passed; `test/test_twolevel.jl` 134 passed in a temp env that added StableRNGs and ForwardDiff (those are not direct deps of `--project=.`). Full `Pkg.test` not run. Proposed rows only, in `docs/dev-log/parity-scorecard/proposed-rows-cursor-1206.tsv`; `rows.tsv` not edited. `scalar()` / `indep(common=TRUE)` on `cluster="unit"` did not pool and is not asserted.
 
+2026-12-07: fam_student_est_df Wald SEs when ν is estimated. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`.
+`julia --project=. --startup-file=no -e 'include("test/auto/test_studentt_est_df_wald_se.jl"); include("test/test_second_order_studentt_ci.jl")'`:
+88 passed, 0 failed, 1 skipped (`GLLVM_PARITY_TESTS` live cell), exit 0.
+The pin file alone: 51 passed, 0 failed, 1m14.4s. Max relative SE difference versus gllvmTMB `sdreport` on the scorecard student model: 9.860e-6 (largest absolute difference 1.067e-6 on `sigma[4]`, log scale). R logLik pin −1068.9467024692576160 passed the scorecard logLik tolerance. Full `Pkg.test` / `test/runtests.jl`, JET and Aqua were not run. See after-task `2026-12-07-studentt-est-df-wald-se.md`.
+
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
+
+2026-11-28: #1487 working-with-a-fit ordination pairing repair (refs #1491).
+cursor-cloud-1128.
+
+2026-11-26: #1487 ordination vs loading rotation docs. Julia 1.10.14,
+`JULIA_NUM_THREADS=1`, `julia --project=. --startup-file=no -e
+'include("test/test_ordination.jl")'`: 39 passed, 0 failed, ~45s. Docs-only
+behaviour claim; regression test documents pairing rules on seed 200. See
+after-task `2026-11-26-docs-1487-ordination-rotation-pairing.md`.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia
@@ -103,6 +123,14 @@ No `src/` change. See after-task `2026-11-26-issue-1430-missing-eltype-docs.md`.
 Julia 1.10.14: `julia --project=. test/test_fit_gllvm_cov_family_guard_1449.jl` —
 14 passed, 0 failed. Full `Pkg.test` not run.
 2026-11-25: Coverage lane cursor-cloud-1125y10. Six new `test/test_cov_1125y10_*.jl` files (140 passing cases, ~69s local Julia 1.10.14); `test/runtests.jl` append only; no `src/` edits. After-task `docs/dev-log/after-task/2026-11-25-coverage-1125y10.md`.
+
+2026-11-26: #1437 eSpider NB2 formula vs `fit_gllvm_cov` (docs only). Read-only
+diagnosis on gllvm `eSpider` prep (12×28, scaled covariates): formula =
+`fit_nb_gllvm_grouped_cov` (Δ logLik 0); `fit_gllvm_cov` = shared scalar `r` (Δ
+≈ 19.16 NB2, ≈ 12.74 NB1). Tutorial §5 gains an NB2 matched-route note (the
+dispatch paragraph itself was corrected on main by PR 1460). No `src/` or test
+changes. Julia 1.10.14 diagnostic only (not CI). After-task:
+`docs/dev-log/after-task/2026-11-26-issue-1437-formula-routes.md`.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
@@ -22892,3 +22920,5 @@ the paired mask. The reader source check passed for 24 files.
 2026-12-17: The masked beta-binomial rank test uses a fixed count matrix. The previous seeded generator produced different fixtures on Julia 1.10.14 and 1.13.5. A cross-replay on Linux found the same boundary refusal for the 1.10 draw on both runtimes and two eligible folds for the fixed draw. Both versions passed all 50 masked-fixture assertions. See [the after-task report](after-task/2026-12-17-masked-betabinomial-julia-110.md).
 
 2026-12-17. Public structured ranks for Gaussian, Poisson, and Gamma traits on base `bf56c814`. Julia 1.13.4 used one Julia thread and one BLAS thread. The new public test passed 77 assertions, and six neighboring files passed 366 more. The explicit and shortcut comparisons agreed for all four cell BIC candidates, all 16 held scores, and the respective full-data fits. Both BIC conventions and blocked CV selected ranks (1,1) on 392 measured responses. Removing the last Gamma trait from a training split withheld the CV winner. Held-score checks preserved positive continuous densities and refused positive scores for count-only holdouts. See [the after-task report](after-task/2026-12-17-structured-rank-mixed-gaussian-poisson-gamma.md).
+
+2026-12-22: refs #1651 censored Poisson intervals. `confint(fit, Y; method = :bootstrap)` now throws an ArgumentError; it used to return NaN limits with no converged replicate. The docs state when `mask` and `offset` are needed. Julia 1.13.1 with 4 threads, `OPENBLAS_NUM_THREADS=1`; R 4.6.1, gllvmTMB 0.9.0 (`c6a2bced7`), TMB 1.9.25, on Totoro. An independent review of `ada83436e` passed 1732 assertions in the new and neighbouring files, compared 154 quantities with R on four data sets with none outside `1e-6 + 1e-4 * max(|R|, |Julia|)`, and saw each of four planted faults fail the tests. The full `Pkg.test`, JET, Aqua and the Documenter build were not run in that review. See [the after-task report](after-task/2026-12-22-censored-poisson-bootstrap-refusal.md).
