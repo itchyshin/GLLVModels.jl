@@ -92,7 +92,7 @@ end
         nll(θ) = _TVB._derived_safe_nll(θ, Y, spec, X, nothing)
         # Ordinary point: the Woodbury path is still the one in use, bit for bit.
         @test !_TVB._derived_woodbury_unsafe(θ̂, spec)
-        @test nll(θ̂) === gaussian_nll_packed(θ̂, Y; spec = spec, X = X)
+        @test nll(θ̂) === _TVB.gaussian_nll_packed(θ̂, Y; spec = spec, X = X)
         @test isapprox(_TVB._derived_dense_nll(θ̂, Y, spec, X), nll(θ̂); rtol = 1e-12)
         @test isapprox(nll(θ̂), _tvb_direct_nll(θ̂, Y, X); rtol = 1e-12)
 
