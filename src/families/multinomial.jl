@@ -141,9 +141,6 @@ function _multinomial_response(Y::AbstractMatrix; n_categories = nothing)
     end
     if _is_onehot_columns(Y)
         ncat = r
-        (n_categories === nothing || n_categories == r) || throw(ArgumentError(
-            "multinomial: one-hot Y has $r rows (K = $r) but n_categories = " *
-            "$n_categories; drop n_categories or pass the K = $n_categories one-hot rows"))
         ncat >= 3 || throw(ArgumentError(
             "multinomial requires K ≥ 3 categories; K = 2 is binomial-logit — " *
             "use Binomial() / LogitLink()"))
