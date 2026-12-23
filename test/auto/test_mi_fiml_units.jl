@@ -134,7 +134,8 @@ end
     cases = (
         (name = "K = 1, x ~ 1, complete y",           seed = 201, p = 4, n = 60,  K = 1, q = 0, nmx = 12, fy = 0.0,  empty = Int[], response = nothing,   b = 0.7),
         (name = "K = 1, x ~ z, missing y",            seed = 202, p = 4, n = 55,  K = 1, q = 1, nmx = 11, fy = 0.1,  empty = Int[], response = "include", b = 0.7),
-        (name = "K = 2, x ~ z + w, missing y",        seed = 203, p = 6, n = 110, K = 2, q = 2, nmx = 18, fy = 0.1,  empty = [7],   response = "include", b = 0.7),
+        # site 7 has x but no response, site 19 has neither
+        (name = "K = 2, x ~ z + w, missing y",        seed = 203, p = 6, n = 110, K = 2, q = 2, nmx = 18, fy = 0.1,  empty = [7, 19], response = "include", b = 0.7),
         (name = "K = 3, x ~ z + w",                   seed = 204, p = 7, n = 160, K = 3, q = 2, nmx = 16, fy = 0.05, empty = Int[], response = "include", b = 0.7),
         (name = "response = drop, two empty sites",   seed = 205, p = 3, n = 40,  K = 1, q = 1, nmx = 8,  fy = 0.1,  empty = [3, 21], response = "drop",  b = 0.7),
         (name = "K = 2, x ~ z, slope 60 residual SDs", seed = 206, p = 5, n = 90,  K = 2, q = 1, nmx = 20, fy = 0.1,  empty = Int[], response = "include", b = 30.0),
@@ -152,6 +153,12 @@ end
         n_x = count(!ismissing, x[ks]); N_y = count(!ismissing, Y[:, ks])
         mis = findall(ismissing, x[ks]); obs = findall(!ismissing, x[ks])
         S0 = f0.Λ * f0.Λ'
+        # a site with neither a response nor x is imputed by the covariate-model mean
+        bare = [s for s in mis if all(ismissing, Y[:, ks[s]])]
+        @test length(bare) == (c.seed == 203 ? 1 : 0)
+        for s in bare
+            @test f0.eblup_x[s] ≈ f0.μ_x + dot(Z[ks[s], :], f0.γ) rtol = 1e-10
+        end
         @testset "$lab" for (lab, ax, cx, dy, ey, hz, gz) in units
             (c.q == 0 && (hz != 0 || gz != 1) && ax == 0) && continue
             Yt = permutedims(hcat([_fu_tf.(Y[t, :], dy * t, ey) for t in 1:c.p]...))
@@ -224,6 +231,8 @@ end
         @test _G_fu._mi_center_scale([1.0, 2.0, 3.0]) == (2.0, 1.0)
         m, s = _G_fu._mi_center_scale(fill(0.1, 50))                     # computed SD is about 1e-17
         @test m ≈ 0.1 && s == 1.0
+        # a small but real spread far from zero is still used
+        @test _G_fu._mi_center_scale(1e6 .+ 1e-3 .* [1.0, 2.0, 3.0])[2] ≈ 1e-3 rtol = 1e-6
 
         # the scale of y falls back on its total spread when the spread about x cannot be used
         let n = 40, p = 3, K = 1
@@ -243,6 +252,7 @@ end
 
         Y, x, Z = _fu_data(301; p = 4, n = 60, K = 1, q = 1, nmx = 10)
         f0 = fit_gaussian_mi_fiml(Y, x; K = 1, Z = Z)
+        @test !fit_gaussian_mi_fiml(Y, x; K = 1, Z = Z, iterations = 2).converged     # stopped early
         # a complete y held as Union{Missing,Float64} used to stop with a MethodError
         fu = fit_gaussian_mi_fiml(Matrix{Union{Missing,Float64}}(Y), x; K = 1, Z = Z)
         @test fu.logLik == f0.logLik && fu.b_x == f0.b_x && fu.eblup_x == f0.eblup_x
