@@ -1,6 +1,7 @@
-# Parity row ext_temporal (refs #1649).
+# Self-check of the temporal models, no R values (row ext_temporal, refs #1649).
 #
-# Numeric twin of the longitudinal Gaussian temporal source. Every covariance,
+# No number in this file comes from R, so a pass is not evidence of agreement
+# with gllvmTMB. Longitudinal Gaussian temporal source: every covariance,
 # log-likelihood, and forecast moment below is recomputed from the AR1/OU
 # correlation and the trait block (diag, L L', or λλ' [+ diag]), then checked
 # against Distributions.MvNormal. Nothing here calls the package covariance
@@ -353,7 +354,7 @@ const REGULAR = ["a" => [1.0, 2.0, 3.0, 4.0], "b" => [1.0, 2.0, 3.0, 4.0]]
 const UNBALANCED = ["a" => [1.0, 2.0, 4.0, 7.0], "b" => [1.0, 3.0, 6.0]]
 const OU_GRID = ["a" => [0.0, 0.5, 1.5, 3.0], "b" => [0.25, 1.0, 2.75]]
 
-@testset "ext_temporal numeric parity" begin
+@testset "ext_temporal self-check, no R values" begin
     @testset "exact marginal loglik vs MvNormal / Kronecker" begin
         specs = [
             (name="indep AR1 regular", series_times=REGULAR, structure=:ar1, a=0.65,
