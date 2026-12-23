@@ -37,9 +37,10 @@ using GLLVModels, Test, Statistics, Distributions, DelimitedFiles, Logging
 # PROVENANCE.md). R has no fixed-effect bootstrap (confint(method = "bootstrap") returns the Wald interval
 # there), so the fixed-effect bootstrap has no R twin. It is tested against the Wald interval instead: for
 # trait intercepts of a Gaussian fit the estimator is the sample mean, so the bootstrap draws are normal
-# around the estimate with the Wald standard error, and the percentile ends must sit on the 95% Wald ends.
-# What this shows is agreement within about 0.1 Wald SE (the band); the finite-B shift of the expected
-# type-7 percentile of 999 normal draws (about 0.009 SE inward) is far below that and is ignored.
+# around the estimate with the Wald standard error, and the percentile ends must sit where the type-7 2.5%
+# and 97.5% percentiles of 999 normal draws sit on average: 1.951 SE from the estimate, not 1.960. Comparing
+# with 1.960 raises the false-alarm rate of this family, and raises it further as the seeds grow.
+# What this shows is agreement within about 0.1 Wald SE (the band).
 #
 # Not covered: fits with a unique variance (has_diag = true), other tiers, R / communality / ICC, families
 # other than Gaussian. Cost: about 30,000 Gaussian refits plus 20 x 999 for the fixed effects; about 50 to
@@ -52,6 +53,7 @@ const _BMC_SEEDS = 1:30            # Julia seeds for bootstrap_Sigma_r
 const _BMC_FIXED_SEEDS = 1:20      # Julia seeds for the fixed-effect bootstrap
 const _BMC_RES_END = 0.15          # declared resolution, interval ends (bootstrap-SD units)
 const _BMC_RES_MOMENT = 0.05       # declared resolution, bootstrap SD and mean (bootstrap-SD units)
+const _BMC_END_FIXED = 1.951        # expected distance, in SE, of the type-7 95% percentile ends of _BMC_B normal draws
 const _BMC_RES_FIXED = 0.10        # declared resolution, fixed-effect interval ends (bootstrap-SD units)
 
 _bmc_quiet(f) = with_logger(f, NullLogger())
@@ -147,7 +149,15 @@ end
         @info "bootstrap_Sigma_r vs R" max_abs_z = maximum(abs.(w.z)) tcrit = minimum(w.tcrit) band_ends = maximum(band[1:(2E)]) band_moments = maximum(band[(2E + 1):(4E)])
     end
 
-    @testset "fixed-effect bootstrap against the 95% Wald ends" begin
+    @testset "comparison point: expected percentile ends of _BMC_B normal draws" begin
+        # E[Z_(k)] of _BMC_B standard normal draws, by integrating over the order statistic's Beta law
+        E_order(k) = sum(quantile(Normal(), u) * pdf(Beta(k, _BMC_B - k + 1), u) for u in 5e-6:1e-5:1) * 1e-5
+        h = (_BMC_B - 1) * 0.025 + 1                         # type-7 position
+        k = floor(Int, h)
+        @test -((k + 1 - h) * E_order(k) + (h - k) * E_order(k + 1)) ≈ _BMC_END_FIXED atol = 1e-3
+    end
+
+    @testset "fixed-effect bootstrap against the Wald centre and standard error" begin
         wald = _bmc_quiet(() -> confint(fit; y = Y))
         @test wald.term[1:p] == [string("beta[", j, "]") for j in 1:p]   # the trait intercepts
         centre = (wald.lower[1:p] .+ wald.upper[1:p]) ./ 2
@@ -164,8 +174,7 @@ end
         m = vec(mean(ends; dims = 1))
         se = vec(std(ends; dims = 1)) ./ sqrt(S)
         tcrit = _bmc_tcrit(S - 1, 2p)
-        z975 = quantile(Normal(), 0.975)
-        target = vcat(centre .- z975 .* se_wald, centre .+ z975 .* se_wald)
+        target = vcat(centre .- _BMC_END_FIXED .* se_wald, centre .+ _BMC_END_FIXED .* se_wald)
         @test all(abs.(m .- target) .<= tcrit .* se)
         @test maximum(tcrit .* se ./ vcat(se_wald, se_wald)) <= _BMC_RES_FIXED
         # sanity check on the rule: the 90% Wald ends are rejected
