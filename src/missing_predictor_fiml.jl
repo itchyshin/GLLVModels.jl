@@ -106,6 +106,81 @@ end
 _mi_fiml_nll(params, y, xobs, isobs, p::Int, n::Int, K::Int) =
     _mi_fiml_nll(params, y, xobs, isobs, nothing, p, n, K, 0)
 
+# Centre and scale used to standardise a predictor inside the missing-predictor fitters: the
+# mean and SD of its observed values. The scale is 1 when the SD is zero or cannot be computed
+# (one observed value, a constant column, non-finite entries), so the predictor is then only
+# centred, or left as given. An SD no larger than the rounding error of the mean counts as zero:
+# a constant column such as fill(0.1, n) has a computed SD near 1e-17, not 0.
+function _mi_center_scale(xo::AbstractVector{<:Real})
+    m = Statistics.mean(xo)
+    isfinite(m) || return (0.0, 1.0)
+    s = length(xo) > 1 ? Statistics.std(xo) : 1.0
+    return (isfinite(s) && s > 64 * eps(Float64) * maximum(abs, xo)) ? (m, s) : (m, 1.0)
+end
+
+# Data in standard units, so that the start values, the first step and the stopping rule of the
+# optimiser do not depend on the units of y, x or Z (docs/dev-log/decisions/mi-fiml-units.md).
+# x and each column of Z are centred and scaled by `_mi_center_scale`. y is centred by trait over
+# its observed cells and divided by one common scale, because b_x and σ_eps are shared by the
+# traits. That scale is the root mean square of y about per-trait least-squares lines on x with one
+# slope, over the cells whose x is observed: with a strong slope the total spread of y is far
+# larger than its residual spread, and scaling by the total made the optimiser slower and, at
+# very strong slopes, less reliable (measured in that note). The total spread is used when the
+# residual one is zero or at rounding level. Masked cells of y and missing x are stored as 0. The
+# packed parameters map back as θ = A θs + k, a missing x as x = x_m + x_s xs, and the
+# log-likelihood as loglik = loglik_s - ll_shift.
+function _mi_fiml_standardise(y::AbstractMatrix, yobs::AbstractMatrix{Bool},
+                              xobs::Vector{Float64}, isobs::Vector{Bool},
+                              Z::Union{Nothing,Matrix{Float64}}, K::Integer)
+    p, n = size(y)
+    q = Z === nothing ? 0 : size(Z, 2)
+    x_m, x_s = _mi_center_scale(xobs[isobs])
+    xs = [isobs[s] ? (xobs[s] - x_m) / x_s : 0.0 for s in 1:n]
+    y_m = [Statistics.mean(Float64(y[t, s]) for s in 1:n if yobs[t, s]) for t in 1:p]
+    ys = [yobs[t, s] ? Float64(y[t, s]) - y_m[t] : 0.0 for t in 1:p, s in 1:n]
+    W = yobs .& isobs'                              # the cells with y and x both observed
+    nw = max.(vec(sum(W, dims = 2)), 1)
+    xd = (xs' .- (W * xs) ./ nw) .* W               # x and y centred by trait over those cells
+    yd = (ys .- vec(sum(ys .* W, dims = 2)) ./ nw) .* W
+    sxx = sum(abs2, xd)
+    b0 = sxx > 0 ? dot(xd, yd) / sxx : 0.0
+    y_res = sqrt(sum(abs2, yd .- b0 .* xd) / max(count(W), 1))
+    y_tot = sqrt(sum(abs2, ys) / count(yobs))
+    tiny = 64 * eps(Float64) * max(maximum(abs, y_m), y_tot)
+    y_s = (isfinite(y_res) && y_res > tiny) ? y_res : (isfinite(y_tot) && y_tot > tiny) ? y_tot : 1.0
+    ys ./= y_s
+    z_m, z_s, Zs = zeros(q), ones(q), Z
+    if q > 0
+        for j in 1:q
+            z_m[j], z_s[j] = _mi_center_scale(view(Z, :, j))
+        end
+        Zs = (Z .- z_m') ./ z_s'
+    end
+    base = p + 2 + q
+    npar = base + 2 + p * K
+    A = Matrix{Float64}(I, npar, npar)          # the two log SDs keep their unit entry
+    k = zeros(npar)
+    for t in 1:p                                # a_t = ȳ_t + y_s a_s,t - b_x x_m
+        A[t, t] = y_s
+        A[t, p + 1] = -(y_s / x_s) * x_m
+        k[t] = y_m[t]
+    end
+    A[p + 1, p + 1] = y_s / x_s                 # b_x
+    A[p + 2, p + 2] = x_s                       # μ_x = x_m + x_s μ_s - Σ_j z_m[j] γ_j
+    k[p + 2] = x_m
+    for j in 1:q
+        A[p + 2 + j, p + 2 + j] = x_s / z_s[j]  # γ_j
+        A[p + 2, p + 2 + j] = -x_s * z_m[j] / z_s[j]
+    end
+    k[base + 1] = log(x_s)                      # log σ_x
+    k[base + 2] = log(y_s)                      # log σ_eps
+    for i in (base + 3):npar                    # Λ
+        A[i, i] = y_s
+    end
+    ll_shift = count(isobs) * log(x_s) + count(yobs) * log(y_s)
+    return (y = ys, x = xs, Z = Zs, A = A, k = k, x_m = x_m, x_s = x_s, ll_shift = ll_shift)
+end
+
 """
     fit_gaussian_mi_fiml(y, x; K, Z=nothing, g_tol=1e-8, iterations=1000,
                          missing=nothing, impute=nothing) -> NamedTuple
@@ -139,6 +214,12 @@ the conditional modes `eblup_x` (one entry per retained site; observed values at
 or when `missing` is omitted), `logLik`, `converged`,
 `n_missing` (missing `x` entries) and `n_missing_y` (missing response cells).
 
+The optimiser works in standard units: `x` and each column of `Z` are centred and divided by
+their SD, and `y` is centred by trait and divided by one common scale. The estimates, the
+conditional modes and the log-likelihood are mapped back to the units of the data, so a change
+of units or origin of `y`, `x` or `Z` can change the fit only through rounding. `g_tol` applies
+on that scale.
+
 Faithful to gllvmTMB's `mi()` Phase 2a (continuous site-level predictor). The
 closed-form FIML is exact for the all-Gaussian case — no imputation, no Laplace.
 """
@@ -171,8 +252,6 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
         throw(ArgumentError("every trait (row of y) needs at least one observed response."))
     n_missing_y = count(!, yobs)
     oidx = n_missing_y == 0 ? nothing : [findall(view(yobs, :, s)) for s in 1:n]
-    # a complete y is used as given (its element type kept); masked cells are stored as 0
-    n_missing_y == 0 || (y = [yobs[t, s] ? Float64(y[t, s]) : 0.0 for t in 1:p, s in 1:n])
     length(x) == n ||
         throw(ArgumentError("length(x) = $(length(x)) must equal n_sites = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
@@ -186,12 +265,17 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
             throw(ArgumentError("Z must have n_sites = $n rows; got $(size(Z, 1))."))
         any(ismissing, Z) && throw(ArgumentError("Z must be fully observed."))
     end
-    Zf = Z === nothing ? nothing : Matrix{Float64}(Z)
+    Zraw = Z === nothing ? nothing : Matrix{Float64}(Z)
 
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     any(isobs) || throw(ArgumentError("x has no observed values."))
-    xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
+    xraw = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
     n_missing = count(!, isobs)
+
+    # The optimiser works in standard units and the estimates are mapped back at the end. The
+    # model is equivariant under a change of units of y, x and Z, so the maximum is the same one.
+    u = _mi_fiml_standardise(y, yobs, xraw, isobs, Zraw, K)
+    y, xobs, Zf = u.y, u.x, u.Z
 
     # warm start
     a0 = n_missing_y == 0 ? vec(Statistics.mean(y, dims = 2)) :
@@ -235,18 +319,14 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
     method = n_missing_y == 0 ? Optim.LBFGS() :
              Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking())
     res = Optim.optimize(nll, params0, method, opts; autodiff = :forward)
-    θ = Optim.minimizer(res)
+    θs = Optim.minimizer(res)
 
-    a = θ[1:p]
-    b_x = θ[p + 1]
-    μ_x = θ[p + 2]
-    γ = q_z > 0 ? θ[(p + 3):(p + 2 + q_z)] : Float64[]
     base = p + 2 + q_z
-    σ_x = exp(θ[base + 1])
-    σ_eps = exp(θ[base + 2])
-    Λ = reshape(θ[(base + 3):(base + 2 + p * K)], p, K)
+    unpack(θ) = (θ[1:p], θ[p + 1], θ[p + 2], θ[(p + 3):base], exp(θ[base + 1]),
+                 exp(θ[base + 2]), reshape(θ[(base + 3):(base + 2 + p * K)], p, K))
+    a, b_x, μ_x, γ, σ_x, σ_eps, Λ = unpack(θs)             # standard units
 
-    # EBLUPs: observed value, or E[x_s | y_s] at missing sites.
+    # EBLUPs: observed value, or E[x_s | y_s] at missing sites (standard units here).
     Λ_aug = hcat(Λ, (b_x * σ_x) .* ones(p))
     eblup = Vector{Float64}(undef, n)
     for s in 1:n
@@ -264,8 +344,15 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
         end
     end
 
+    # Back to the units of the data: θ = A θs + k, a missing x is x_m + x_s times its value in
+    # standard units, an observed x is returned as given, and the log-likelihood loses ll_shift.
+    a, b_x, μ_x, γ, σ_x, σ_eps, Λ = unpack(u.A * θs .+ u.k)
+    for s in 1:n
+        eblup[s] = isobs[s] ? xraw[s] : u.x_m + u.x_s * eblup[s]
+    end
+
     _ll, _cv, _it = _fit_verdict(res)
     return (b_x = b_x, a = a, μ_x = μ_x, γ = γ, σ_x = σ_x, σ_eps = σ_eps, Λ = Λ,
-            eblup_x = eblup, kept_sites = kept_sites, logLik = _ll,
+            eblup_x = eblup, kept_sites = kept_sites, logLik = _ll - u.ll_shift,
             converged = _cv, n_missing = n_missing, n_missing_y = n_missing_y)
 end
