@@ -27,9 +27,10 @@ using GLLVModels, Test, Random, LinearAlgebra
     upper_unmodified = 0.7971364185161999
 
     @testset "#142 near-singular fit: upper bound above 1 is clamped to 1" begin
-        # #670's fit2: trait 1 communality is 0.99967. On macOS the raw profile
-        # upper bound overshoots the support (1.0435); whether it does depends on
-        # the optimiser path, so the clamp is asserted only when it overshoots.
+        # #670's fit2: trait 1 communality is 0.99967. The profile can stay below
+        # the cutoff out to 1, depending on the optimiser path. The search without
+        # bounds then has no crossing (NaN; on macOS it used to return 1.0435, the
+        # edge of the failing refits), and with bounds the edge 1 is returned.
         # The clamp itself is pinned deterministically by the side() unit tests
         # and the exactly-flat profile below.
         Random.seed!(11)
@@ -45,7 +46,7 @@ using GLLVModels, Test, Random, LinearAlgebra
         raw = GLLVModels.profile_ci_derived(fit2, f2_c1; y = y2)
         ci = GLLVModels.profile_ci_derived(fit2, f2_c1; y = y2, bounds = (0, 1))
         @test ci.estimate ≈ c2_hand rtol = 1e-10
-        if raw.upper > 1                          # the defect: outside [0, 1]
+        if isnan(raw.upper) || raw.upper > 1      # no crossing inside [0, 1]
             @test ci.upper == 1.0
             @test ci.boundary
         else
@@ -60,7 +61,7 @@ using GLLVModels, Test, Random, LinearAlgebra
         raw_ρ = GLLVModels.profile_ci_derived(fit2, f2_ρ; y = y2)
         cr = GLLVModels.profile_ci_derived(fit2, f2_ρ; y = y2, bounds = (-1, 1))
         @test cr.estimate ≈ ρ12_hand rtol = 1e-10
-        if raw_ρ.upper > 1
+        if isnan(raw_ρ.upper) || raw_ρ.upper > 1
             @test cr.upper == 1.0
             @test cr.boundary
         else
@@ -198,9 +199,12 @@ using GLLVModels, Test, Random, LinearAlgebra
 
     @testset "#142 profile_ci_total_variance and profile_ci_phylo_signal use the natural bounds" begin
         # Phylogenetic signal near 1: a strong trait-level phylogenetic effect
-        # and a small site-level variance. On macOS the raw profile upper bound
-        # overshoots 1 (on Linux, Julia 1, it lands at 0.968), so the clamp is
-        # asserted only when it overshoots; otherwise the bound is unchanged.
+        # and a small site-level variance. The data depend on the Julia version.
+        # On Linux with Julia 1.13 the raw upper bound lands at 0.968 and must be
+        # unchanged. On Julia 1.10 the profile is still below the cutoff at 1 and
+        # refits past 1.05 fail: the search without bounds has no crossing (NaN;
+        # it used to return the edge of the failing refits, about 1.05), and the
+        # public function must then return the edge 1.
         rng = MersenneTwister(11)
         pp, Kp, np_ = 3, 1, 300
         Σ_phy = Matrix{Float64}(I, pp, pp)
@@ -216,7 +220,7 @@ using GLLVModels, Test, Random, LinearAlgebra
         raw_H = GLLVModels.profile_ci_derived(fp, fH; y = yp, Σ_phy = Σ_phy)
         ph = GLLVModels.profile_ci_phylo_signal(fp, 1; y = yp, Σ_phy = Σ_phy)
         @test ph.estimate ≈ H2_hand rtol = 1e-10
-        if raw_H.upper > 1                        # the defect: outside [0, 1]
+        if isnan(raw_H.upper) || raw_H.upper > 1  # no crossing inside [0, 1]
             @test ph.upper == 1.0
             @test ph.boundary
         else
