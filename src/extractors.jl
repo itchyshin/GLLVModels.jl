@@ -714,7 +714,7 @@ function extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::
     (component !== :shared || level === :total) && return proportions(fit; component = component)
     # Only the :unit tier-scoped row and the :total composition exist for :shared. Any
     # other level used to be read as :unit without a word.
-    _canonical_level(level) === :unit || throw(ArgumentError(
+    level in (:unit, :B) || throw(ArgumentError(
         "extract_proportions(::GllvmFit) with component = :shared supports level = :unit " *
         "(or legacy :B) and level = :total; got :$level"))
     total = zeros(Float64, fit.model.p)

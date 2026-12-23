@@ -215,6 +215,11 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test_throws ArgumentError extract_proportions(fit; level = :W)
         @test_throws ArgumentError extract_proportions(fit; level = :site)
         @test_throws ArgumentError extract_proportions(fit; level = :totl)
+        # The message names the levels this function takes, for a misspelt level too.
+        for level in (:unit_obs, :totl)
+            err = try extract_proportions(fit; level = level); nothing catch e; e end
+            @test err isa ArgumentError && occursin("level = :total; got :$level", err.msg)
+        end
         # Any non-:shared component forwards unchanged regardless of level
         # (not part of this alignment slice).
         @test extract_proportions(fit; component = :residual) ≈

@@ -1,5 +1,5 @@
 using GLLVModels, Test, Random
-using Distributions: NegativeBinomial, Poisson, logpdf
+using Distributions: NegativeBinomial, Normal, Poisson, logpdf, quantile
 
 # cv_gllvm scored a held-out NB2 cell with the success probability r / (r + μ) clamped to
 # [1e-12, 1 - 1e-12]. At the upper clamp the scored distribution has mean r·1e-12, not μ, so
@@ -35,8 +35,7 @@ _f828_pois(y, μ) =
     end
 
     @testset "cv NB2 cell: scored mean is μ at every size" begin
-        # The score is continuous in r across the switch to the Poisson limit (r = 1e9·max(μ, 1)),
-        # and already close to Poisson a decade before it.
+        # The score is continuous in r near the Poisson limit, and close to Poisson at r = 1e8.
         for μ in (0.3, 2.0, 40.0), y in (0, 2, 6, 60)
             below = _f828_cell(_F828Shared(0.99e9 * max(μ, 1.0)), y, μ)
             above = _f828_cell(_F828Shared(1.01e9 * max(μ, 1.0)), y, μ)
@@ -57,9 +56,10 @@ _f828_pois(y, μ) =
         @test isfinite(res)
     end
 
-    @testset "cv NB2 cell: a tiny mean below the Poisson switch" begin
-        # r / (r + μ) is within rounding of 1 here, so a density formed from it is off, and is
-        # -Inf for a positive count once it rounds to 1. Reference: the NB2 density in BigFloat.
+    @testset "cv NB2 cell: a tiny mean" begin
+        # r / (r + μ) is within rounding of 1 here, so a density or a tail probability formed
+        # from it is off, and the density is -Inf for a positive count once it rounds to 1.
+        # Reference: the NB2 density in BigFloat, and for the residual its upper-tail sum.
         nb2_big(r, μ, y) = Float64(setprecision(BigFloat, 256) do
             R, M = BigFloat(r), BigFloat(μ)
             sum(log(R + k) - log(BigFloat(k + 1)) for k in 0:(y - 1); init = big(0.0)) +
@@ -68,10 +68,18 @@ _f828_pois(y, μ) =
         for r in (1e5, 1e6, 1e7, 1e8, 5e8), μ in (1e-12, 1e-11, 1e-10, 1e-9), y in (0, 1, 2, 6)
             ll, res = _f828_cell(_F828Shared(r), y, μ)
             @test isapprox(ll, nb2_big(r, μ, y); atol = 1e-14, rtol = 1e-10)
-            @test isfinite(res)
-            # Where r / (r + μ) rounds to 1 the residual is the Poisson one.
-            r / (r + μ) == 1 && @test res == _f828_pois(y, μ)[2]
+            y == 0 && continue
+            v = rand(MersenneTwister(1))
+            uc = exp(nb2_big(r, μ, y)) * (1 - v) + sum(exp(nb2_big(r, μ, k)) for k in (y + 1):(y + 4))
+            @test isapprox(res, -quantile(Normal(), uc); rtol = 1e-10)
         end
+        # Three counts at r = 7.5e8 and mean 1.6e-7: with the rounded r / (r + μ) the residual
+        # was about 0.2 too large.
+        _, res = _f828_cell(_F828Shared(7.5e8), 3, 1.6e-7)
+        v = rand(MersenneTwister(1))
+        uc = exp(nb2_big(7.5e8, 1.6e-7, 3)) * (1 - v) + exp(nb2_big(7.5e8, 1.6e-7, 4))
+        @test isapprox(res, -quantile(Normal(), uc); rtol = 1e-10)
+        @test_throws DomainError _f828_cell(_F828Shared(NaN), 1, 2.0)
         # An ordinary r with a mean near 0 was clamped too.
         @test isapprox(_f828_cell(_F828Shared(3.5), 1, 1e-12)[1], nb2_big(3.5, 1e-12, 1); rtol = 1e-10)
     end
