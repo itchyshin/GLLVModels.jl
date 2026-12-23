@@ -352,6 +352,16 @@ function _r_tier_present(fit::GllvmFit, lvl::Symbol)
     fit.model.K_W > 0 || (fit.model.has_diag && fit.pars.σ²_W !== nothing)
 end
 
+# A TwoLevelFit has the two tiers :unit and :unit_obs only. `:site` is a valid level name
+# (the GllvmFit extension), so `_canonical_level` passes it; without this check it fell
+# through to the :unit_obs branch of the two-level methods below.
+function _twolevel_level(level::Symbol)
+    lvl = _canonical_level(level)
+    lvl === :site && throw(ArgumentError(
+        "TwoLevelFit has no :site tier; use level = :unit or :unit_obs"))
+    return lvl
+end
+
 function _validate_communality_level(level::Symbol)
     level === :total && return :total
     lvl = _canonical_level(level)
@@ -413,10 +423,11 @@ end
     extract_communality(fit::TwoLevelFit; level::Symbol = :unit) -> Vector
 
 `level = :unit` returns [`communality_B`](@ref); `level = :unit_obs` returns
-[`communality_W`](@ref).
+[`communality_W`](@ref). `level = :site` throws an `ArgumentError`: a two-level fit
+has no `:site` tier.
 """
 function extract_communality(fit::TwoLevelFit; level::Symbol = :unit)
-    lvl = _canonical_level(level)
+    lvl = _twolevel_level(level)
     return lvl === :unit ? communality_B(fit) : communality_W(fit)
 end
 
@@ -465,10 +476,11 @@ end
     extract_correlations(fit::TwoLevelFit; level::Symbol = :unit) -> Matrix
 
 `level = :unit` returns [`correlation_B`](@ref); `level = :unit_obs` returns
-[`correlation_W`](@ref).
+[`correlation_W`](@ref). `level = :site` throws an `ArgumentError`: a two-level fit
+has no `:site` tier.
 """
 function extract_correlations(fit::TwoLevelFit; level::Symbol = :unit)
-    lvl = _canonical_level(level)
+    lvl = _twolevel_level(level)
     return lvl === :unit ? correlation_B(fit) : correlation_W(fit)
 end
 

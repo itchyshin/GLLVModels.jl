@@ -80,6 +80,33 @@ using GLLVModels, Test, Distributions
         @test variance_lrt(-105.0, -100.0).pvalue == 1.0
     end
 
+    @testset "variance_lrt: narrow float inputs do not overflow the statistic" begin
+        # Finite Float32 log-likelihoods whose difference is finite in Float32
+        # (2f38) but whose doubled difference (4e38) exceeds floatmax(Float32)
+        # (about 3.4e38). R computes 2 * (ll_full - ll_reduced) in double.
+        @test isfinite(-1f38 - (-3f38))
+        r = variance_lrt(-1f38, -3f38)
+        @test r.LRT isa Float64
+        @test isfinite(r.LRT)
+        @test r.LRT == 2 * (Float64(-1f38) - Float64(-3f38))
+        @test r.LRT ≈ 4e38 rtol = 1e-6
+        @test r.pvalue == 0.0
+        # Mixed widths and an ordinary Float32 pair give the Float64 answer.
+        @test variance_lrt(-1f38, -3.0e38).LRT == 2 * (Float64(-1f38) + 3.0e38)
+        r32 = variance_lrt(-100f0, -102.5f0)
+        @test r32.LRT === 5.0
+        @test r32.pvalue ≈ chibar2_pvalue(5.0, 1) rtol = 1e-12
+        @test variance_lrt(Float16(-100), Float16(-103)).LRT === 6.0
+        # Integer inputs keep working, and wider types are kept, not narrowed.
+        @test variance_lrt(-100, -103).LRT === 6.0
+        rb = variance_lrt(big"-100.0", big"-102.5")
+        @test rb.LRT isa BigFloat
+        @test rb.LRT == big"5.0"
+        @test variance_lrt(big"-100.0", -102.5).LRT isa BigFloat
+        # NaN refusal is unchanged for narrow inputs.
+        @test_throws ArgumentError variance_lrt(NaN32, -1f0)
+    end
+
     @testset "profile_ci_variance: exact quadratic profile has a closed form" begin
         # ℓ(v) = ℓmax − (v−v̂)²/(2s²)  ⇒  the (1−α) interval is v̂ ± s·√(χ²₁(level)).
         v̂, s, ℓmax, lvl = 4.0, 1.0, -50.0, 0.95

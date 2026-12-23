@@ -305,11 +305,15 @@ sites) observed at the M rows of `locs`, over the triangular mesh (`nodes`,
 `tris`). The FEM matrices and the projector `A` are built once; each evaluation
 rebuilds the sparse precision `Q = spde_precision(Cdiag, G, exp(logκ), exp(logτ); α)`.
 
-The parameter vector is `θ = [β; pack_lambda(Λ); log κ; log τ; <log-dispersion>]`,
-where the trailing dispersion block is empty for the no-dispersion families
-(Poisson, Bernoulli/Binomial) and a single `log σ²` (Gaussian) or `log r` (negative
-binomial) otherwise — jointly estimated. Supply trial counts `N` (p×M) for
-Binomial. Warm start: empirical link-scale intercepts + an SVD loadings init;
+The parameter vector is `θ = [β; pack_lambda(Λ); log κ; log τ; <log-dispersion>]`.
+The trailing dispersion block has length 0 for families with no free nuisance
+(Poisson, Bernoulli/Binomial, Gamma, Beta, and the other Laplace families
+admitted here): the shape or precision carried by the `family` argument is
+**fixed for the fit** (unlike `fit_gllvm`, which estimates Gamma shape and Beta
+precision). Only `Normal` (one shared `log σ²`) and `NegativeBinomial` (one
+shared `log r`) append a jointly estimated dispersion scalar. Supply trial
+counts `N` (p×M) for Binomial. Warm start: empirical link-scale intercepts + an
+SVD loadings init;
 `κ`, `τ` from `κ_init`, `τ_init`; a family-appropriate dispersion init.
 """
 function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
@@ -321,6 +325,12 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_spde_latent_gllvm", mask, Y)
     p, M = size(Y)
+    # K = 0 leaves no spatial field: the Hessian assembly had nothing to build and the
+    # call stopped with a raw MethodError.
+    K ≥ 1 || throw(ArgumentError(
+        "fit_spde_latent_gllvm: K must be at least 1 (the number of spatial latent fields); got K = $K"))
+    _spde_check_start_scale("fit_spde_latent_gllvm", "κ_init", κ_init)
+    _spde_check_start_scale("fit_spde_latent_gllvm", "τ_init", τ_init)
     rr = rr_theta_len(p, K)
 
     Cdiag, G = spde_fem(nodes, tris)
@@ -332,6 +342,7 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
 
     # Warm start: empirical link-scale intercepts + SVD loadings (PPCA-like).
     Zemp = [linkfun(link, _ws_mean(family, Y[t, s], Ntr[t, s])) for t in 1:p, s in 1:M]
+    _spde_finite_start!(Zemp)
     β0 = vec(sum(Zemp; dims = 2)) ./ M
     Zc = Zemp .- β0
     F = svd(Zc)
@@ -378,6 +389,30 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
 
     return SPDELatentFit(β̂, Λ̂, κ̂, τ̂, disp, link, family, _spde_fit_verdict(res, θ0)...,
                          nodes, tris, Matrix{Float64}(Ntr), Int(α))
+end
+
+# A family without its own `_ws_mean` method starts at the raw response, so a response on
+# the boundary of the link (a zero count or amount under the log link: NB1, generalised
+# Poisson, Tweedie, censored Poisson) started at -Inf. The intercept start was then -Inf,
+# the centred matrix NaN, and the call stopped inside the SVD with "invalid argument #4 to
+# LAPACK call". Such a cell now starts at the smallest (for -Inf or NaN) or largest (for
+# +Inf) finite link-scale value of its trait, or at 0 when the trait has none. A cell that
+# was finite is not touched, so every fit that ran before starts exactly where it did.
+function _spde_finite_start!(Z::AbstractMatrix)
+    for t in axes(Z, 1)
+        row = view(Z, t, :)
+        all(isfinite, row) && continue
+        lo, hi = Inf, -Inf
+        for z in row
+            isfinite(z) || continue
+            lo = min(lo, z); hi = max(hi, z)
+        end
+        isfinite(lo) || (lo = 0.0; hi = 0.0)
+        for s in eachindex(row)
+            isfinite(row[s]) || (row[s] = row[s] == Inf ? hi : lo)
+        end
+    end
+    return Z
 end
 
 # Domain-safe empirical mean for the link-scale warm start.

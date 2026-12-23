@@ -289,6 +289,20 @@ function _bridge_gradient_max_gaussian(fit::GllvmFit, Y, X, Σ_phy)
     end
 end
 
+# Gradient of a rebuilt packed objective at `θ`. Several `_family_ci` adapters (NB1,
+# beta-binomial, ZIP, ZINB, ZIB and their covariate forms) wrap a Laplace kernel that
+# does not accept ForwardDiff Duals and catch their own failure, returning the constant
+# `1e12`. ForwardDiff then differentiates a constant and returns exact zeros, which the
+# payload used to report as `gradient_max = 0.0`. An all-zero ForwardDiff result is
+# therefore not trusted: the gradient is retaken by central differences on the Float64
+# objective (`2 * length(θ)` evaluations). A failed stencil point gives NaN there, so an
+# objective that fails at `θ` itself is reported as NaN, as before.
+function _bridge_objective_gradient(nll, θ::AbstractVector)
+    g = ForwardDiff.gradient(nll, θ)
+    any(!iszero, g) && return g
+    return _grouped_fd_gradient(nll, Vector{Float64}(θ))
+end
+
 # Non-Gaussian (Laplace) family path: reuse the `_family_ci` per-family adapter
 # (src/confint_family.jl) for the fit's own (θ, nll). Families with no adapter
 # there (lognormal, truncated_poisson, ordinal per-trait +/- X, mixed-family)
@@ -297,9 +311,10 @@ end
 function _bridge_gradient_max_family(fit, Y; kwargs...)
     try
         ci = _family_ci(fit, Y; kwargs...)
-        # An adapter's exact gradient (#552) when it has one; else ForwardDiff.
+        # An adapter's exact gradient (#552) when it has one; else ForwardDiff, or
+        # central differences where the rebuilt objective is not Dual-safe.
         g = ci.grad === nothing ? nothing : ci.grad(ci.θ)
-        g === nothing && (g = ForwardDiff.gradient(ci.nll, ci.θ))
+        g === nothing && (g = _bridge_objective_gradient(ci.nll, ci.θ))
         return all(isfinite, g) ? maximum(abs, g) : NaN
     catch e
         e isa InterruptException && rethrow()

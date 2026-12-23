@@ -764,7 +764,7 @@ function _family_ci(fit::StudentTFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = linkinv(link, _clamp_eta(η[t]))
+                μ = linkinv(link, _clamp_eta(link, η[t]))
                 σ_t = shared ? fit.σ : fit.σ[t]
                 ν_t = fit.ν isa Real ? fit.ν : fit.ν[t]
                 Yb[t, s] = μ + σ_t * rand(rng, TDist(ν_t))
@@ -2597,7 +2597,11 @@ function _family_ci(fit::HurdleNBFit, Y::AbstractMatrix;
                 loglik = fb.loglik)
     end
     names = vcat(_twopart_lin_names(p, K), "r")
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit)
+    # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
+    # Wald Hessian, as for NBGroupedFit and the truncated NB2 fits. Without the flag the
+    # flat direction passed the PD test and r got a finite SE of tens of log units.
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
 end
 
 # --- Zero-inflated Poisson -------------------------------------------------
@@ -2727,7 +2731,11 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
                 loglik = fb.loglik)
     end
     names = vcat(_twopart_lin_names(p, K), "r")
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit)
+    # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
+    # Wald Hessian, as for NBGroupedFit and the truncated NB2 fits. Without the flag the
+    # flat direction passed the PD test and r got a finite SE of tens of log units.
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
 end
 
 # --- Zero-inflated NB + shared site-X (dual γz/γc; Λz=0; shared scalar r) ---
@@ -2790,7 +2798,8 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
                  ["gammac[$k]" for k in γ_free_idx],
                  _confint_lambda_term_names("Lambda", p, K),
                  "r")
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit)
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))   # T14 F1
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
 end
 
 # --- Zero-inflated binomial ------------------------------------------------
@@ -3435,6 +3444,11 @@ function _family_select(parm, names::Vector{String})
     sels = parm isa AbstractVector ? parm : [parm]
     idx = Int[]
     for s in sels
+        # `String(3)` is a MethodError; a position is not a selector here (R's `parm = 1` habit).
+        s isa Union{AbstractString, Symbol} || throw(ArgumentError(
+            "parm must be a term name, a group (\"beta\", \"Lambda\"), a dispersion name, or a vector " *
+            "of these; got $(repr(s)) of type $(typeof(s)). Positions are not accepted: use the names " *
+            "in the `term` column."))
         ss = String(s)
         exact = findall(==(ss), names)
         if !isempty(exact)
@@ -3758,6 +3772,9 @@ end
 
 function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
                            n_boot::Integer, seed::Integer, parallel::Bool; retain_replicates::Bool=false)
+    # Same rule and message as the Gaussian route (confint_bootstrap.jl); n_boot = 0 used to
+    # return all-NaN intervals with n_converged = 0 and no message.
+    n_boot ≥ 1 || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))
     # Surface a deliberate "not supported" error before the replicate loop.
     # A stub simulate used to become n_converged = 0 and all-NaN intervals.
     try
@@ -3824,6 +3841,26 @@ function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
     return retain_replicates ? merge(result,(replicates=reps,converged=ok,seed=seed,)) : result
 end
 
+# The variational marginals (`<family>_marginal_loglik_va`) take no `link`: each is derived
+# for its family's canonical link, and the variational fitters refuse any other
+# (`_va_require_canonical_link`). `objective = :va` on a fit made with another link therefore
+# differenced the canonical-link ELBO at the estimates of a different model, and returned
+# its standard errors with no message (probit binomial, p = 4, n = 120: 0.21 against the
+# fit's own 0.15, `pd_hessian = true`). Refused here for the same reason the fitters refuse.
+_ci_va_canonical_link(::Union{PoissonFit, NBFit, GammaFit, DeltaGammaFit}) = LogLink()
+_ci_va_canonical_link(::Union{BinomialFit, BetaFit}) = LogitLink()
+_ci_va_canonical_link(fit) = nothing
+
+function _ci_va_require_canonical_link(fit)
+    canonical = _ci_va_canonical_link(fit)
+    (canonical === nothing || !hasproperty(fit, :link)) && return nothing
+    typeof(fit.link) === typeof(canonical) || throw(ArgumentError(
+        "confint: objective = :va is derived for the $(nameof(typeof(canonical))) only, and this " *
+        "$(nameof(typeof(fit))) was made with link = $(nameof(typeof(fit.link))); the variational " *
+        "standard errors would be those of a different model. Use objective = :laplace (the default)."))
+    return nothing
+end
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -3844,6 +3881,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
     if objective === :va && method !== :wald
         throw(ArgumentError("objective=:va currently supports method=:wald only"))
     end
+    objective === :va && _ci_va_require_canonical_link(fit)
     if objective === :va && mask !== nothing
         throw(ArgumentError("objective=:va is not routed for masked confidence intervals; use objective=:laplace"))
     end
@@ -4817,6 +4855,7 @@ end
 function _lv_bootstrap(fit, Y, X_lv, N, q_lv::Integer, level::Real,
                        n_boot::Integer, seed::Integer;
                        bootstrap_iterations::Union{Nothing, Integer} = nothing)
+    n_boot ≥ 1 || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))
     simfn, refitfn = _lv_boot_fns(fit, Y, X_lv, N, bootstrap_iterations)
     b̂ = vec(extract_lv_effects(fit)); nb = length(b̂); p = nb ÷ q_lv
     reps = Vector{Vector{Float64}}()
@@ -4824,7 +4863,11 @@ function _lv_bootstrap(fit, Y, X_lv, N, q_lv::Integer, level::Real,
         rng = MersenneTwister(seed + b)
         Bb = try
             fb = refitfn(simfn(rng))
-            fb === nothing ? nothing : vec(extract_lv_effects(fb))
+            # A refit that did not converge is not a draw from the estimator's sampling
+            # distribution. It used to be kept, and counted in `n_converged`: with every
+            # refit stopped at its iteration cap the result still said all had converged.
+            # Same rule as `_bootstrap_refit_ok` on the `confint(fit, Y)` route (#504).
+            (fb === nothing || !fb.converged) ? nothing : vec(extract_lv_effects(fb))
         catch
             nothing
         end

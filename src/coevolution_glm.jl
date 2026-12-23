@@ -243,6 +243,26 @@ function coevolution_gamma(fit::CoevolutionGLMFit;
     return Matrix(Σ[1:T_H, (T_H + 1):T])
 end
 
+# Trial counts as Float64. A cell the mask drops is never read, so a `missing` count there
+# (the natural layout when `N` has the block-NA pattern of `Y`) gets a placeholder; it used
+# to be a raw MethodError from `convert`. A `missing` count at an observed cell is an error.
+function _coevolution_glm_trials(N::AbstractMatrix, mask)
+    Missing <: eltype(N) || return Matrix{Float64}(N)
+    out = Matrix{Float64}(undef, size(N))
+    @inbounds for I in CartesianIndices(N)
+        v = N[I]
+        if v === missing
+            (mask !== nothing && !mask[I]) || throw(ArgumentError(
+                "fit_coevolution_glm: the trial count N is missing at an observed cell, " *
+                "(row, column) = ($(I[1]), $(I[2])). N may be missing only where Y is missing."))
+            out[I] = 1.0
+        else
+            out[I] = v
+        end
+    end
+    return out
+end
+
 """
     fit_coevolution_glm(Y, K_star; family=Poisson(), link=default_link(family),
                         N=nothing, d=1, n_host_traits=nothing,
@@ -287,7 +307,7 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         size(N) == (T, n) ||
             throw(ArgumentError("size(N)=$(size(N)) must equal size(Y)=$((T, n))."))
     end
-    Ntr = N === nothing ? ones(Float64, T, n) : Matrix{Float64}(N)
+    Ntr = N === nothing ? ones(Float64, T, n) : _coevolution_glm_trials(N, mask)
     _check_family_response_support_normal(family, Y, mask;
         caller = "fit_coevolution_glm", N = Ntr)
     nd = _spde_disp_len(family)
