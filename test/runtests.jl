@@ -1096,6 +1096,7 @@ println(_SHARD === nothing ?
     _shard_include("test_simulate_1536.jl")
     _shard_include("test_simulate_1532.jl")
     _shard_include("test_simulate_1537.jl")
+    _shard_include("test_simulate_compoisson.jl")
     _shard_include("test_species_covariates.jl")
     _shard_include("test_fourthcorner.jl")
     _shard_include("test_row_effects.jl")
