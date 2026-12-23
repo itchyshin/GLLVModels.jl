@@ -55,6 +55,26 @@ class Syntax(unittest.TestCase):
     def test_keyword_inside_word_is_ignored(self):
         self.assertEqual(bad("prefix #1, fixture #2, unresolved #3, disclosed #4"), [])
 
+    def test_keyword_inside_identifier_is_ignored(self):
+        # Q-N1: `fixed_effect_priors (#12)` is an identifier, not `fixed ... #12`.
+        self.assertEqual(bad("Add fixed_effect_priors() twin (refs #12)"), [])
+        self.assertEqual(bad("miss_fixed_effect_priors (#1677)"), [])
+        self.assertEqual(bad("effect_fixed and x__closes__y #4"), [])
+        self.assertEqual(bad("fixed_ #5"), [(None, 5)])
+        self.assertEqual(bad("fixed_effect_priors; fixes #6"), [(None, 6)])
+
+    def test_identifier_with_any_underscore_count_is_ignored(self):
+        for t in ("x___fixed #1", "x____closes___ #2", "is_fixed #3", "pre_closes #4",
+                  "isFixed #5", "x9__resolved #6", "fixed___effect #7"):
+            self.assertEqual(bad(t), [], t)
+
+    def test_standalone_keyword_forms_still_flagged(self):
+        for t, n in (("__fixed #2", 2), ("a.fixed #5", 5), ("fixed_ #6", 6), ("fixed___ #7", 7),
+                     ("_fixes #1_", 1), ("*fixes* #3", 3), ("- fixes #4", 4), ("x. fixes #8", 8),
+                     ("a-fixes #9", 9), ("a:fixes #10", 10), ("(fixes #11)", 11),
+                     ("x___ fixes #12", 12), ("__x fixes #13", 13)):
+            self.assertEqual(bad(t), [(None, n)], t)
+
     def test_keyword_on_other_line_is_ignored(self):
         self.assertEqual(bad("This fixes the guard.\nrefs #149"), [])
 

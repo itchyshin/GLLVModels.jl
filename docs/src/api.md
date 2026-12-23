@@ -56,6 +56,13 @@ whole-group blocked CV with repeated measured Gaussian responses and an
 estimated Gaussian observation SD. Use `missing` for unmeasured cells.
 See the [paired R and Julia examples](rank-selection.md).
 
+`fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
+`phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
+a separate function, so the Gaussian signature is unchanged. Log link only, tree source
+only, no covariates, no unique term; the phylogenetic fields are integrated out by a joint
+Laplace approximation over the augmented tree nodes. Compare with R on `loglik`, `beta`
+and the rotation-free `Sigma_phy = Lambda * Lambda'`.
+
 ```@docs
 fit_gllvm
 gllvm
@@ -63,6 +70,8 @@ fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
+fit_phylo_latent_poisson_gllvm
+PhyloLatentPoissonFit
 phylo_rr
 phylo_latent
 PhyloLatentKeyword
@@ -99,6 +108,7 @@ GroupedNonGaussianFit
 grouped_nongaussian_intervals
 fit_gaussian_reml
 fit_twolevel_gaussian
+fit_latent_unique_unit_gaussian
 fit_gaussian_mi_fiml
 miss_control
 GLLVModels.MissControl
@@ -473,6 +483,7 @@ GLLVModels.laplace_loglik_site_xs
 gaussian_reml_loglik
 gaussian_grouped_intercept_loglik
 twolevel_marginal_loglik
+unit_latent_unique_marginal_loglik
 random_slope_marginal_loglik_laplace
 gaussian_pervar_marginal_loglik
 compoisson_marginal_loglik_laplace
@@ -656,6 +667,7 @@ CoevolutionGLMFit
 SPDEGaussianFit
 SPDELatentFit
 TwoLevelFit
+UnitLatentUniqueGaussianFit
 GaussianREMLFit
 GaussianRandomSlopeFit
 PoissonRandomSlopeFit

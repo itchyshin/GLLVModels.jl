@@ -515,6 +515,17 @@ can retry with a derivative-based line search and a perturbed start.
 For two fixed named covariance kernels on common groups, map each
 measurement column to its group in both sources. Supply `site_groups`
 for repeated measurements and assign all columns from a group to one fold.
+The paired crossed NB1 example uses complete log-linked counts, two
+fixed kernels and whole groups of one source for blocked CV. A required
+training fold at the Poisson-limit dispersion boundary prevents CV selection.
+For all complete NB1 fits, a held log score that is positive or not finite
+stops that fold and the fold keeps the error message.
+
+The paired crossed beta-binomial example uses complete responses, two
+fixed named kernels, trait intercepts, and at least two trials per cell.
+It compares measured-cell `:bic` and `:blocked_cv` with whole groups of
+one source held out and retains trait-specific variances at ranks zero
+and one.
 Zero-truncated Poisson `:blocked_cv` uses positive measured counts and
 explicit `site_groups`. Keep all measurements of each group in the same
 fold. Use a Boolean `mask` or `missing` for unmeasured cells. Each masked
@@ -1176,7 +1187,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
                     return (; n_train=p*length(training), n_held=p*(n-length(training)),
                             groups_train, groups_held=sites-groups_train)
                 end
-                record_counts = exponential || (mixed && !isempty(family.dispersion_start))
+                record_counts = nb1 || exponential || (mixed && !isempty(family.dispersion_start))
                 return _structured_blocked_grid(evaluate_dispersed, fit_laplace, sources, ranks, folds, p, n, tie_atol;
                     groups=site_groups, check_refit, fold_counts=record_counts ? measured_counts : Returns((;)))
             end
@@ -1828,7 +1839,8 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family; N=nothi
     if family isa NegativeBinomial
         return _nb2_rank_mode_value(y, trials, design, covariance, fit.beta, log.(fit.sizes), lift; predictive=true)
     elseif family isa NB1
-        return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.nb1_dispersion), lift)
+        return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.nb1_dispersion), lift;
+                                          allow_roundoff_psd=_has_crossed_rank_sources(sources))
     elseif family isa Gamma
         return _dispersed_rank_mode_value(family, y, trials, design, covariance, fit.beta, log.(fit.shapes), lift;
                                           allow_roundoff_psd=true)
@@ -1923,6 +1935,11 @@ function _structured_dispersed_cv_point(Y, design, sources, fit, family::Student
     return point
 end
 
+function _check_nb1_held_score(score)
+    isfinite(score) && score <= 0 || error("NB1 held log probability must be finite and nonpositive")
+    return score
+end
+
 function _structured_dispersed_cv_score(Y, design, training, sources, fit_candidate, family; N=nothing)
     label = _structured_dispersed_cv_label(family)
     p = size(Y, 1)
@@ -1950,6 +1967,7 @@ function _structured_dispersed_cv_score(Y, design, training, sources, fit_candid
     full = _structured_dispersed_cv_point(Y, design, sources, fit, family; N)
     full === nothing && error("joint $label Laplace likelihood failed at the training parameters")
     score = full.value - training_point.value
+    family isa NB1 && _check_nb1_held_score(score)
     family isa Exponential && !isfinite(score) && error("Exponential held log density must be finite")
     family isa _MixedRankResponse && _check_mixed_rank_held_score(family, score, label)
     return score

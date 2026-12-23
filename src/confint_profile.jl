@@ -729,6 +729,12 @@ function tmbprofile_wrapper(fit::GllvmFit, param_index::Integer;
         "tmbprofile_wrapper for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path"))
     y === nothing && throw(ArgumentError(
         "tmbprofile_wrapper requires the data matrix `y` (the same matrix passed to fit_gaussian_gllvm)"))
+    0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    # A fit that estimated an intercept design without a caller `X` (`fit_gllvm(Y;
+    # family = Normal(), K)`) needs that design in every refit of the trace, as
+    # `profile_ci` supplies it for the bounds. Without it each refit threw and was
+    # swallowed, and the trace came back as the single point θ̂.
+    X = _mean_X(fit, X, size(y, 2))
     return _tmbprofile_curve(fit, param_index;
                              level = level, grid_extent = grid_extent,
                              max_expand = max_expand, max_bisect = max_bisect,

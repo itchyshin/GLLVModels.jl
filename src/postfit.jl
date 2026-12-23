@@ -126,19 +126,26 @@ end
 """
     rotation(fit) -> K×K orthogonal matrix
 
-Canonical rotation `R` of the latent space (sign-fixed SVD of the loadings):
+Loading-based canonical rotation `R` (sign-fixed SVD of the loadings Λ):
 `getLoadings(fit; rotate=true) == getLoadings(fit; rotate=false) * R` and
 `getLV(fit, y; rotate=true) == getLV(fit, y; rotate=false) * R`. `R'R == I`.
+
+Pair [`getLV`](@ref) with [`getLoadings`](@ref) for biplots. [`ordination`](@ref)
+uses a different default rotation (principal axes of centred site scores); use
+`ordination(...).sites` with `ordination(...).species` there.
 """
 rotation(fit) = _svd_rotation(_loadings(fit))
 
 """
     getLoadings(fit; rotate=true) -> p×K matrix
 
-Species loadings. `rotate=true` (default) returns them in the canonical
-ordination orientation (`Λ R`, columns ordered by decreasing variance, signs
-fixed); `rotate=false` returns the raw fitted `Λ`. Rotation leaves `Λ Λᵀ` (and
-`Σ_y`) unchanged.
+Species loadings. `rotate=true` (default) returns `Λ R` where `R` is the loading
+SVD rotation from [`rotation`](@ref) (columns ordered by decreasing variance in
+Λ, signs fixed); `rotate=false` returns the raw fitted `Λ`. Rotation leaves
+`Λ Λᵀ` (and `Σ_y`) unchanged.
+
+Use with [`getLV`](@ref) for biplots. [`ordination`](@ref) applies a different
+default rotation to both sites and species.
 """
 function getLoadings(fit; rotate::Bool = true)
     Λ = _loadings(fit)
@@ -237,8 +244,10 @@ passed to `fit_gaussian_gllvm` — the fit does not store the data.
 
 For fits with `X_lv`, `component` chooses which latent-score layer to return:
 `:mean` is `X_lv * alpha_lv`, `:innovation` is the zero-mean posterior latent
-score, and `:total` is their sum. `rotate=true` applies the canonical
-[`rotation`](@ref) to whichever component is returned.
+score, and `:total` is their sum. `rotate=true` applies the loading SVD
+[`rotation`](@ref) to whichever component is returned (pair with
+[`getLoadings`](@ref); [`ordination`](@ref) uses principal rotation of centred
+scores instead).
 
 These are scores for the unit-tier loadings `Λ` only; with a W tier,
 `Λ_W Λ_Wᵀ` is part of `Ψ`. With `K_W > 0`, each column of `y` is one unit
@@ -295,8 +304,9 @@ Fisher-scoring solve of the marginal). `Y` is the p×n integer response matrix;
 
 For fits with `X_lv`, `component` chooses which latent-score layer to return:
 `:mean` is `X_lv * alpha_lv`, `:innovation` is the zero-mean Laplace mode, and
-`:total` is their sum. `rotate=true` applies the canonical [`rotation`](@ref)
-to whichever component is returned.
+`:total` is their sum. `rotate=true` applies the loading SVD [`rotation`](@ref)
+to whichever component is returned (pair with [`getLoadings`](@ref);
+[`ordination`](@ref) uses principal rotation of centred scores).
 
 On a fit made with an `offset` the mode search uses it (η = β + offset + Λz): the
 stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
@@ -483,6 +493,35 @@ _ds_z_discrete(d, y, v) =
 
 # Continuous distribution: u = F(y), no jitter (v = 1).
 _ds_z_continuous(d, y) = _ds_z(0.0, cdf(d, y), 1.0, ccdf(d, y), 1.0)
+
+# NB2 count distribution by its mean μ and size r, for the Dunn–Smyth CDFs.
+# `NegativeBinomial(r, r/(r+μ))` keeps only the rounded success probability p, so the tail
+# weight 1 − p = μ/(r+μ) is lost as r grows: the CDF is off by 2e-5 at r = 1e12 and 1e-4 at
+# r = 1e13 (sizes an NB2 fit to Poisson-like data reaches), wrong in the first digit at 1e16,
+# a point mass at 0 from 1e18, and a DomainError at r = Inf. Here 1 − p is formed directly
+# and the CDF is the regularised incomplete beta at it, P(Y > k) = I_{1−p}(k + 1, r); when
+# 1 − p > 1/2 (small r, large μ) p is the small exact one and the Distributions form is kept.
+# r = Inf is the Poisson limit. The log mass is the fitter's own `_nb2_logpdf_mean`.
+struct _NB2Mean
+    μ::Float64
+    r::Float64
+end
+function _nb2_tails(d::_NB2Mean, k::Real)          # (P(Y ≤ k), P(Y > k))
+    k < 0 && return (0.0, 1.0)
+    μ, r = d.μ, d.r
+    isfinite(r) || return (cdf(Poisson(μ), k), ccdf(Poisson(μ), k))
+    x = μ / (r + μ)
+    if x <= 0.5
+        b = Beta(floor(k) + 1, r)
+        return (ccdf(b, x), cdf(b, x))
+    end
+    nb = NegativeBinomial(r, r / (r + μ))
+    return (cdf(nb, k), ccdf(nb, k))
+end
+Distributions.cdf(d::_NB2Mean, k::Real) = _nb2_tails(d, k)[1]
+Distributions.ccdf(d::_NB2Mean, k::Real) = _nb2_tails(d, k)[2]
+Distributions.logpdf(d::_NB2Mean, k::Real) =
+    isfinite(d.r) ? _nb2_logpdf_mean(d.μ, d.r, Int(k)) : logpdf(Poisson(d.μ), k)
 
 """
     residuals(fit::GllvmFit, y; type=:dunnsmyth, X=nothing, X_lv=nothing,
@@ -786,6 +825,20 @@ function StatsAPI.loglikelihood(fit::AnyGllvmFit)
 end
 
 """
+    loglikelihood(fit, Y) — not supported
+
+Use [`loglikelihood`](@ref)(`fit`) for the stored maximised marginal log-likelihood
+(`fit.loglik` on Laplace families, `fit.logLik` on Gaussian). Unlike
+[`bic`](@ref)(`fit`, `Y`), the response matrix is not accepted.
+"""
+function StatsAPI.loglikelihood(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
+    throw(ArgumentError(
+        "loglikelihood returns the maximised marginal log-likelihood stored on the fit " *
+        "(use loglikelihood(fit)); loglikelihood(fit, Y) is not supported — " *
+        "unlike bic(fit, Y), Y is not used here."))
+end
+
+"""
     aic(fit) -> Float64
 
 Akaike information criterion `2k − 2ℓ`: `k` the free-parameter count (`dof(fit)`),
@@ -806,6 +859,15 @@ StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * St
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
+# Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
+# `nothing`). Only the size is compared, as for the stored offset in `predict`.
+function _training_gaussian_mask(fit::GllvmFit, Y::AbstractMatrix)
+    _has_gaussian_record(fit) || return nothing
+    d = fit.integration.data
+    size(Y) == size(d.responses) || return nothing
+    return d.mask
+end
+
 """
     nobs(fit, [Y]; mask = nothing) -> Integer
 
@@ -816,9 +878,11 @@ which counts `is_y_observed == 1` cells rather than the number of sites.
 If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 `count(!ismissing, Y)` when `Y`'s eltype allows `missing`, otherwise
 `length(Y)` (== `p * n`, complete data). `mask` is `p×n` with `true` meaning
-*observed* (the same convention as `fit_*_gllvm(...; mask)`); a fit struct
-does not retain the mask it was fitted with, so pass it explicitly here for a
-masked fit.
+*observed* (the same convention as `fit_*_gllvm(...; mask)`). Most fit structs
+do not retain the mask they were fitted with, so pass it explicitly here for a
+masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
+the training size whose eltype does not allow `missing` (for example with imputed
+values in the unobserved cells), its training mask is counted.
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -832,6 +896,10 @@ without requiring `Y`.
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return count(mask)
     Missing <: eltype(Y) && return count(!ismissing, Y)
+    fit isa GllvmFit && begin
+        m = _training_gaussian_mask(fit, Y)
+        m !== nothing && return count(m)
+    end
     return length(Y)
 end
 # Fits made from a response VECTOR (`fit_phylo_gaussian`, `fit_branch_re`, `fit_branch_re_dense`,
@@ -995,25 +1063,28 @@ Return a tidy coefficient table for `fit` at response matrix `Y`.
 """
 StatsAPI.coeftable(fit::AnyGllvmFit, Y::AbstractMatrix; kwargs...) = coef_table(fit, Y; kwargs...)
 
+_summary_not_converged_suffix(fit) =
+    hasproperty(fit, :converged) && !fit.converged ? ", NOT CONVERGED" : ""
+
 """
     summary(fit) -> String
 
 Return a concise string summary of a fitted GLLVM model.
 """
-Base.summary(fit::GllvmFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "exact Gaussian/Laplace ($(fit.integration.reason)) ") * "Gaussian GLLVM fit (p=$(fit.model.p), K=$(fit.model.K), logLik=$(round(fit.logLik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::BinomialFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Binomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::PoissonFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Poisson GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::NBFit) = "NegativeBinomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::NB1Fit) = "NB1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::GP1Fit) = "GP1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::BetaFit) = "Beta GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::GammaFit) = "Gamma GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::OrdinalFit) = "Ordinal GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::TweedieFit) = "Tweedie GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::GaussianREMLFit) = "Gaussian REML fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), reml_loglik=$(round(fit.reml_loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::PhyloGaussianFit) = "PhyloGaussian fit (logLik=$(round(-fit.negll; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::GllvmCovFit) = "GLLVM Covariates fit (logLik=$(round(fit.loglik; sigdigits=5)), dof=$(_nparams(fit)), AIC=$(round(aic(fit); sigdigits=5)))"
-Base.summary(fit::TwoLevelFit) = "TwoLevel GLLVM fit (p=$(size(fit.Λ_B, 1)), K_B=$(size(fit.Λ_B, 2)), K_W=$(size(fit.Λ_W, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))"
+Base.summary(fit::GllvmFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "exact Gaussian/Laplace ($(fit.integration.reason)) ") * "Gaussian GLLVM fit (p=$(fit.model.p), K=$(fit.model.K), logLik=$(round(fit.logLik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::BinomialFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Binomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::PoissonFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Poisson GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::NBFit) = "NegativeBinomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::NB1Fit) = "NB1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::GP1Fit) = "GP1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::BetaFit) = "Beta GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::GammaFit) = "Gamma GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::OrdinalFit) = "Ordinal GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::TweedieFit) = "Tweedie GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::GaussianREMLFit) = "Gaussian REML fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), reml_loglik=$(round(fit.reml_loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::PhyloGaussianFit) = "PhyloGaussian fit (logLik=$(round(-fit.negll; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::GllvmCovFit) = "GLLVM Covariates fit (logLik=$(round(fit.loglik; sigdigits=5)), dof=$(_nparams(fit)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::TwoLevelFit) = "TwoLevel GLLVM fit (p=$(size(fit.Λ_B, 1)), K_B=$(size(fit.Λ_B, 2)), K_W=$(size(fit.Λ_W, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 
 
 # Rich REPL display (the idiomatic "summary").
@@ -1105,7 +1176,7 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         return _poisson_aghq_scores(fit,Y;rotate=rotate,mask=mask,offset=offset)
     end
     Y, mask = _laplace_count_postfit(Y; mask = mask)
-    eltype(Y)<:Integer || throw(ArgumentError("Laplace Poisson getLV currently requires integer responses"))
+    _require_integer_responses(Y, "Laplace Poisson getLV")
     p, n = size(Y)
     # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
     # defined for the training cells only.
@@ -1263,7 +1334,7 @@ end
 
 """
     getLV(fit::NBFit, Y; N=nothing, X_lv=nothing,
-          component=:total, rotate=true, offset=nothing) -> n×K matrix
+          component=:total, rotate=true, mask=nothing, offset=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a negative-binomial fit: the per-site
 Laplace mode `ẑₛ` (computed at the fitted dispersion `r`). `rotate=true` applies
@@ -1277,13 +1348,15 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    _require_integer_responses(Y, "Laplace NB getLV")
+    _require_int_range(Y, "Laplace NB getLV"; mask = mask)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -1307,7 +1380,8 @@ function getLV(fit::NBFit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    predict(fit::NBFit, Y; type=:response, N=nothing, offset=nothing) -> p×n matrix
+    predict(fit::NBFit, Y; type=:response, N=nothing, X_lv=nothing,
+            offset=nothing, modes=:refit) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)`.
@@ -1320,7 +1394,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NBFit, Y::AbstractMatrix;
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
@@ -1337,14 +1411,15 @@ function predict(fit::NBFit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    residuals(fit::NBFit, Y; type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
+    residuals(fit::NBFit, Y; type=:dunnsmyth, X_lv=nothing,
+              rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
 Conditional residuals for a negative-binomial fit. `:dunnsmyth` returns Dunn–Smyth
 randomized quantile residuals — `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]` under
 `NegativeBinomial(r, r/(r+μ))` — ≈ N(0,1) under a correct model (pass a fixed
 `rng` to reproduce). `:pearson` returns `(Y − μ) / √(μ + μ²/r)`.
 """
-function residuals(fit::NBFit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NBFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
@@ -1358,7 +1433,7 @@ function residuals(fit::NBFit, Y::AbstractMatrix{<:Integer};
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = NegativeBinomial(r, r / (r + μ[t, s]))
+        d = _NB2Mean(μ[t, s], r)
         R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
     end
     return R
@@ -1469,7 +1544,7 @@ function residuals(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = NegativeBinomial(μ[t, s] / φ, 1 / (1 + φ))
+        d = _NB2Mean(μ[t, s], μ[t, s] / φ)          # NB1 = NB2 of size μ/φ; φ = 0 is Poisson
         R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
     end
     return R
@@ -2330,6 +2405,29 @@ end
 # Hurdle-Poisson post-fit (occurrence Bernoulli × zero-truncated Poisson count).
 # ---------------------------------------------------------------------------
 
+# q = P(count ≥ 1) = 1 − p₀ of the untruncated count part, formed without the subtraction.
+# `1 - exp(-μ)` (and `1 - (r/(r+μ))^r`) loses every digit once μ is small: at μ = 2e-16 the
+# zero-truncated mean μ/(1 − p₀) came out as 1.04 (Poisson) or 0.52 (NB2) instead of 1, and below
+# μ ≈ 1e-16 as Inf, with NaN residuals. A trait whose positive counts are all 1 drives μ there.
+_hurdle_q_poisson(μ) = -expm1(-μ)
+_hurdle_q_nb(μ, r) = -expm1(-r * log1p(μ / r))
+# Zero-truncated mean μ/q; its μ → 0 limit is 1 (the truncated count is then always 1).
+_hurdle_trunc_mean(μ, q) = q > 0 ? μ / q : one(μ)
+
+# Dunn–Smyth residual for a positive count y ≥ 1 under the hurdle CDF
+# F(k) = (1 − π) + π·P(1 ≤ Y ≤ k)/q, with `d` the untruncated count distribution, `p0` its
+# mass at zero and `q = 1 − p0`. P(1 ≤ Y ≤ k) is taken from whichever of `cdf(k) − p0` and
+# `q − ccdf(k)` does not cancel (the first when p0 is small, the second when p0 is near 1).
+function _hurdle_ds_z(πt::Real, d, p0::Real, q::Real, y::Integer, v::Real)
+    mass(k) = (q < 0.5 ? q - ccdf(d, k) : cdf(d, k) - p0) / q
+    Flo = y == 1 ? 0.0 : clamp(mass(y - 1), 0.0, 1.0)
+    Fhi = clamp(mass(y), 0.0, 1.0)
+    clo = y == 1 ? πt : πt * min(ccdf(d, y - 1) / q, 1.0)
+    chi = πt * min(ccdf(d, y) / q, 1.0)
+    lm = log(πt) + logpdf(d, y) - log(q)
+    return _ds_z((1 - πt) + πt * Flo, (1 - πt) + πt * Fhi, clo, chi, v; lmass = lm)
+end
+
 _loadings(fit::HurdlePoissonFit) = fit.Λc
 _loglik(fit::HurdlePoissonFit)   = fit.loglik
 
@@ -2377,7 +2475,7 @@ function predict(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol 
     π = inv.(1 .+ exp.(-fit.βz))
     type === :occurrence && return repeat(π, 1, n)
     μ = exp.(ηc)
-    μtr = μ ./ (1 .- exp.(-μ))
+    μtr = _hurdle_trunc_mean.(μ, _hurdle_q_poisson.(μ))
     type === :positive && return μtr
     return π .* μtr
 end
@@ -2404,19 +2502,12 @@ function residuals(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real};
     @inbounds for s in 1:n, t in 1:p
         πt = π[t]; y = Int(Y[t, s])
         if y == 0
-            lo = 0.0; hi = 1 - πt
-            clo = 1.0; chi = πt; lm = log1p(-πt)
+            R[t, s] = _ds_z(0.0, 1 - πt, 1.0, πt, rand(rng); lmass = log1p(-πt))
         else
-            μ = exp(ηc[t, s]); p0 = exp(-μ)
-            Flo = y == 1 ? 0.0 : (cdf(Poisson(μ), y - 1) - p0) / (1 - p0)
-            Fhi = (cdf(Poisson(μ), y) - p0) / (1 - p0)
-            lo = (1 - πt) + πt * Flo
-            hi = (1 - πt) + πt * Fhi
-            clo = πt * ccdf(Poisson(μ), y - 1) / (1 - p0)
-            chi = πt * ccdf(Poisson(μ), y) / (1 - p0)
-            lm = log(πt) + logpdf(Poisson(μ), y) - log1p(-p0)
+            # floor: exp underflows to 0 below η ≈ −745, and q = 0 would divide by zero
+            μ = max(exp(ηc[t, s]), floatmin(Float64))
+            R[t, s] = _hurdle_ds_z(πt, Poisson(μ), exp(-μ), _hurdle_q_poisson(μ), y, rand(rng))
         end
-        R[t, s] = _ds_z(lo, hi, clo, chi, rand(rng); lmass = lm)
     end
     return R
 end
@@ -2490,7 +2581,7 @@ function predict(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :re
     π = inv.(1 .+ exp.(-fit.βz))
     type === :occurrence && return repeat(π, 1, n)
     μ = exp.(ηc); r = fit.r
-    μtr = μ ./ (1 .- (r ./ (r .+ μ)) .^ r)
+    μtr = _hurdle_trunc_mean.(μ, _hurdle_q_nb.(μ, r))
     type === :positive && return μtr
     return π .* μtr
 end
@@ -2516,20 +2607,12 @@ function residuals(fit::HurdleNBFit, Y::AbstractMatrix{<:Real};
     @inbounds for s in 1:n, t in 1:p
         πt = π[t]; y = Int(Y[t, s])
         if y == 0
-            lo = 0.0; hi = 1 - πt
-            clo = 1.0; chi = πt; lm = log1p(-πt)
+            R[t, s] = _ds_z(0.0, 1 - πt, 1.0, πt, rand(rng); lmass = log1p(-πt))
         else
-            μ = exp(ηc[t, s]); p0 = (r / (r + μ))^r
+            μ = max(exp(ηc[t, s]), floatmin(Float64))   # as in the hurdle-Poisson method
             nb = NegativeBinomial(r, r / (r + μ))
-            Flo = y == 1 ? 0.0 : (cdf(nb, y - 1) - p0) / (1 - p0)
-            Fhi = (cdf(nb, y) - p0) / (1 - p0)
-            lo = (1 - πt) + πt * Flo
-            hi = (1 - πt) + πt * Fhi
-            clo = πt * ccdf(nb, y - 1) / (1 - p0)
-            chi = πt * ccdf(nb, y) / (1 - p0)
-            lm = log(πt) + logpdf(nb, y) - log1p(-p0)
+            R[t, s] = _hurdle_ds_z(πt, nb, exp(-r * log1p(μ / r)), _hurdle_q_nb(μ, r), y, rand(rng))
         end
-        R[t, s] = _ds_z(lo, hi, clo, chi, rand(rng); lmass = lm)
     end
     return R
 end
@@ -2904,7 +2987,7 @@ function residuals(fit::ZINBFit, Y::AbstractMatrix{<:Real};
     ηc = fit.βc .+ fit.Λc * Z'
     O === nothing || (ηc .+= O)
     π = inv.(1 .+ exp.(-fit.βz)); r = fit.r
-    return _zi_residuals(π, ηc, Y, μ -> NegativeBinomial(r, r / (r + μ)), rng)
+    return _zi_residuals(π, ηc, Y, μ -> _NB2Mean(μ, r), rng)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", fit::ZIPFit)

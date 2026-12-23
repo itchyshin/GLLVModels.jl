@@ -445,8 +445,10 @@ Newton starting point, never the converged answer (see
 `joint_grouped_laplace_loglik`'s docstring and
 `test/test_grouped_laplace_identity.jl --gate warm_identity`). A non-`:ok`
 result leaves the cache untouched (never poisons the next call with a bad
-guess); `destination_b_fixed_effects.jl`'s call site does not pass this
-keyword and stays cold, unaffected.
+guess), and a warm solve that fails or does not converge is repeated cold, so
+a cached mode that is far from the current `value` cannot turn a valid
+evaluation into the failure sentinel; `destination_b_fixed_effects.jl`'s call
+site does not pass this keyword and stays cold, unaffected.
 """
 function _grouped_nongaussian_objective(data::Matrix{Float64}, trials::Matrix{Float64},
         D::Matrix{Float64}, terms::Vector{GroupingTerm},
@@ -471,11 +473,31 @@ function _grouped_nongaussian_objective(data::Matrix{Float64}, trials::Matrix{Fl
             family = _grouped_nongaussian_family(kind, value, dispersion_indices, p, n, mode)
             family === nothing && return _NLL_SENTINEL
             W = _grouped_laplace_design(incidences, loads; uniques=uniques)
-            b_init = warm_start_inner ? b_cache[] : nothing
-            result = joint_grouped_laplace_loglik(family, vec(data), vec(trials), D, gamma, W;
+            solve = b_init -> joint_grouped_laplace_loglik(family, vec(data), vec(trials), D, gamma, W;
                 link=_grouped_nongaussian_link(Val(kind)), maxiter=inner_maxiter, tol=inner_tol,
                 b_init=b_init, diag_precision=diag_precision_kernel,
                 reuse_identical_hf_ho=diag_precision_kernel)
+            usable = r -> r.status === :ok && r.converged && isfinite(r.loglik)
+            warm = warm_start_inner && b_cache[] !== nothing
+            result = if warm
+                try
+                    solve(b_cache[])
+                catch err
+                    err isa InterruptException && rethrow()
+                    nothing
+                end
+            else
+                solve(nothing)
+            end
+            # The cached mode belongs to the last successful evaluation, which a line
+            # search can place far from `value`. There it can put the linear predictor
+            # outside the kernel's domain before the first Newton step, so the warm solve
+            # fails where the cold one succeeds. Without a cold retry every later call
+            # reused the same cache and returned the sentinel, and the outer search
+            # stalled on that plateau. The start must not change the answer.
+            if warm && (result === nothing || !usable(result))
+                result = solve(nothing)
+            end
             if warm_start_inner && result.status === :ok
                 b_cache[] = copy(result.mode)
             end

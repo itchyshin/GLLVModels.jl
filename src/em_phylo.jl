@@ -832,6 +832,9 @@ floor so rescaling `y` cannot flip the flags.
 
 When `assert_monotone` (default), a log-lik DECREASE beyond `1e-7` triggers an
 error — a monotone non-decrease is an EM invariant, so a decrease is a bug.
+The check stops once an M-step has clamped `σ_eps²` to the floor: a clamped
+step is not the M-step maximiser, so the invariant no longer applies and the
+fit is returned with `sigma_eps_boundary = true` instead.
 
 E-STEP PATH. The phylo block's per-trait posterior variance `diag(V_φ)` is the
 only O(p³) ingredient of the E-step. When the tree (`phy::AugmentedPhy`) is
@@ -915,7 +918,14 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     if λ_init === nothing || σ_eps_init === nothing
         Λ0, σ0 = GLLVModels.ppca_init(yf, K_B)
         Λ_B   = λ_init === nothing ? Matrix{Float64}(Λ0) : Matrix{Float64}(λ_init)
-        σ_eps = σ_eps_init === nothing ? float(σ0) : float(σ_eps_init)
+        # On exactly rank-K_B data PPCA returns a residual SD at rounding level
+        # (about 1e-8 of the data scale), far below the M-step's own floor, and
+        # the first log-lik Cholesky then fails with a raw PosDefException. Start
+        # the PPCA default from that same data-relative floor instead; a start
+        # the caller supplied is left alone.
+        σ_eps = σ_eps_init === nothing ?
+            max(float(σ0), sqrt(max(_sigma_eps2_data_floor(yf), float(eps())))) :
+            float(σ_eps_init)
     else
         Λ_B   = Matrix{Float64}(λ_init)
         σ_eps = float(σ_eps_init)
@@ -946,7 +956,12 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
 
         if iter > 1
             inc = ll - loglik_prev
-            if assert_monotone && inc < -1e-7
+            # Once an M-step has clamped σ_eps² to the floor, that step was not
+            # the maximiser of the Q-function, so the EM guarantee no longer
+            # holds and a decrease is expected, not a bug. The fit is already
+            # marked `sigma_eps_boundary` / `converged = false`; raising here
+            # turned the documented boundary result into a crash.
+            if assert_monotone && !sigma_eps_boundary && inc < -1e-7
                 error("EM log-lik decreased by $(abs(inc)) at iter $iter " *
                       "(was $loglik_prev, now $ll) — EM monotonicity violated.")
             end

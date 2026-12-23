@@ -651,10 +651,20 @@ function _grouped_warm_start(Zemp::AbstractMatrix, K::Integer, β_init, Λ_init;
     if β_init !== nothing
         length(β_init) == p || throw(ArgumentError(
             "β_init has length $(length(β_init)); expected p = $p"))
+        # A NaN or Inf start reached the SVD of the centred warm-start matrix as a raw
+        # LAPACK error.
+        all(isfinite, β_init) || throw(ArgumentError(
+            "$caller: β_init must be finite; got $(β_init[findfirst(!isfinite, β_init)]) " *
+            "at index $(findfirst(!isfinite, β_init))"))
     end
     if Λ_init !== nothing
         size(Λ_init) == (p, K) || throw(ArgumentError(
             "Λ_init has size $(size(Λ_init)); expected (p, K) = ($p, $K)"))
+        # A NaN or Inf loading put every objective evaluation on the failure sentinel, so
+        # the call returned the start with loglik = -Inf and no message.
+        all(isfinite, Λ_init) || throw(ArgumentError(
+            "$caller: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
     end
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
          _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = mask,
@@ -936,8 +946,20 @@ end
 
 # Shared-slope least squares start: Z[t,i] ≈ β_t + Σ_k γ_k X[t,i,k]. Per-trait centring removes
 # β; γ solves the pooled normal equations; returns (β, γ, residual matrix).
-function _cov_ols_start(Z::AbstractMatrix, X::AbstractArray{<:Real, 3})
+# With a `mask` and a non-finite covariate, which `_check_finite_covariates` allows at unobserved
+# cells only, the unobserved cells of `Z` and of every covariate are first set to their trait's
+# observed mean (`_mask_warmstart!`). Otherwise γ came out NaN and the fit stopped with a
+# linear algebra error. Finite covariates keep the start they always had, bit for bit,
+# also at unobserved cells: the start picks the optimum, so changing it can change the fit.
+function _cov_ols_start(Z::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing)
     p, n = size(Z); q = size(X, 3)
+    if mask !== nothing && !all(isfinite, X)
+        Z = _mask_warmstart!(float.(Z), mask)
+        X = float.(X)
+        for k in 1:q
+            _mask_warmstart!(view(X, :, :, k), mask)
+        end
+    end
     zbar = vec(sum(Z; dims = 2)) ./ n
     Zc = Z .- zbar
     q == 0 && return zbar, Float64[], Zc
@@ -1054,7 +1076,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
         # The objective is multimodal and the start picks the basin. Second start: shared-slope
         # least squares for β, γ and loadings from the SVD of what is left (gllvmTMB's start).
         # Keep the better fit; differences under 1e-6 count as ties and keep the default-start fit.
-        β1, γ1, Zc1 = _cov_ols_start(Zemp, X_fit)
+        β1, γ1, Zc1 = _cov_ols_start(Zemp, X_fit; mask = msk)
         F1 = svd(Zc1); kk1 = min(K, length(F1.S))
         Λ1 = zeros(p, K)
         @inbounds for j in 1:kk1
@@ -1494,7 +1516,7 @@ function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
     _mask_warmstart!(Zemp, msk)
-    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init)
+    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init; caller = "fit_beta_gllvm_grouped")
     θ0 = vcat(β0, pack_lambda(Λ0), fill(log(10.0), G))
 
     function negll(θ)
@@ -2911,6 +2933,11 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    # The same range check as the vector-`power` method below. Without it `power = 1`
+    # returned NaN, `power = NaN` returned -Inf, `power = 2` was a raw InexactError and a
+    # power above 2 a raw DomainError.
+    isfinite(power) && 1.0 < power < 2.0 ||
+        throw(ArgumentError("the Tweedie power must be finite and strictly between 1 and 2; got $power"))
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power)) for t in 1:p]
     acc = 0.0
@@ -3103,7 +3130,7 @@ suggesting a larger `iterations` (for example `2000`). The `1e-3` only decides
 whether the message appears; `converged`, the fitted values and every default
 are unchanged.
 """
-function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer,
+function fit_tweedie_gllvm_grouped(Y::AbstractMatrix; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         power::Union{Nothing,Real} = nothing, power_group::Symbol = :shared,
         power_init::Union{Real,AbstractVector} = 1.5,

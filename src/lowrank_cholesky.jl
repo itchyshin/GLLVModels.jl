@@ -57,7 +57,9 @@ function low_rank_chol(Λ::AbstractMatrix, d::AbstractVector)
     all(>(0), d) ||
         throw(ArgumentError("low_rank_chol requires strictly positive diagonal d; " *
                             "got min = $(minimum(d))"))
-    T = promote_type(eltype(Λ), eltype(d))
+    # `float`: integer Λ and d promote to an integer T, but the capacitance
+    # Cholesky is floating point, and the constructor then failed with a TypeError.
+    T = float(promote_type(eltype(Λ), eltype(d)))
     dT = collect(T, d)                      # Vector{T}, owns its storage
     ΛT = Matrix{T}(Λ)                       # p × K, owns its storage
     # Scale rows of Λ by 1/d (broadcasting handles AD element types).

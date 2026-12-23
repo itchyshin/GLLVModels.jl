@@ -25,6 +25,15 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
         @test t2 ≈ -t
         @test dm2 ≈ -dm
         @test d2 ≈ -d
+        # Zero spread in both samples: the sign of the difference is kept, and
+        # equal constants give 0 for both statistics (d was +Inf).
+        @test welch_t([1.0, 1.0, 1.0], [2.0, 2.0, 2.0]) == (-Inf, -1.0, -Inf)
+        @test welch_t([2.0, 2.0, 2.0], [1.0, 1.0, 1.0]) == (Inf, 1.0, Inf)
+        @test welch_t([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]) == (0.0, 0.0, 0.0)
+        # One observation has no variance: NaN, not +Inf.
+        t1, dm1, _ = welch_t([1.0], [2.0, 3.0])
+        @test isnan(t1)
+        @test dm1 == -1.5
     end
 
     @testset "rank_sum_z" begin

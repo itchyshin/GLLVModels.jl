@@ -513,6 +513,14 @@ using Distributions: Normal, quantile
 
         @test_throws ArgumentError tidy(fit, y; effects = [:bogus], X = X)
 
+        # A conf_level outside (0, 1) is an error. It used to come back as an empty
+        # table: the tier builders read the ArgumentError as "no such terms".
+        @test_throws ArgumentError tidy(fit, y; conf_int = true, conf_level = 1.5, X = X)
+        @test_throws ArgumentError tidy(fit, y; conf_level = 0.0, X = X)
+        @test_throws ArgumentError tidy(fit, y; effects = :ran_pars, conf_int = true,
+                                        conf_level = -0.1, X = X)
+        @test_throws ArgumentError tidy(fit, y; effects = :cutpoint, conf_level = 1.0, X = X)
+
         # no-diag fit: ran_pars tier is empty.
         fit_nodiag = fit_gaussian_gllvm(y; K = K)
         @test tidy(fit_nodiag, y; effects = :ran_pars) == NamedTuple[]

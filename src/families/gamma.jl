@@ -26,6 +26,22 @@ function _gamma_logpdf(a, μ, y)
     return 0.5 * log(a / (2π)) - stirling - log(y) - a * (u - log1p(u))
 end
 
+# Same density with the mean given on the log scale, μ = exp(η), for shape `a >= _GAMMA_STIRLING_FROM`
+# (the delta-Gamma AGHQ cell). `_gamma_logpdf(a, exp(η), y)` loses the value when exp(η) overflows or
+# underflows (NaN) and when y/μ < 1e-16 (u rounds to -1, `log1p(u) = -Inf`), though the density is
+# finite. Where μ is a normal float and 1e-3 < y/μ < 1e300 it calls `_gamma_logpdf` unchanged
+# (bit-identical); elsewhere it works from log r = log(y) - η, with a (1 + log r - r) = -a (u - log1p(u)).
+function _gamma_logpdf_logmean(a, η, y)
+    μ = exp(η)
+    if isfinite(μ) && μ > floatmin(typeof(float(η))) && 1e-3 < y / μ < 1e300
+        return _gamma_logpdf(a, μ, y)
+    end
+    lr = log(y) - η
+    t = abs(lr) < 0.5 ? expm1(lr) - lr : exp(lr) - 1 - lr        # u - log1p(u), r = y/μ
+    stirling = inv(12a) - inv(360 * a^3) + inv(1260 * a^5)
+    return 0.5 * log(a / (2π)) - stirling - log(y) - a * t
+end
+
 # ---------------------------------------------------------------------------
 # Log-det curvature default for Gamma/log (2026-08-25). PER-FAMILY, deliberately
 # not a global flip.
@@ -258,6 +274,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(α_init, "α_init", "fit_gamma_gllvm")
     logα0 = α_init === nothing ? log(2.0) : log(float(α_init))
 
     # alpha_lv warm start: least-squares regression of the initial PPCA scores on X_lv.

@@ -278,7 +278,9 @@ accepted solution padded with small lower-triangular loading columns, for
 families whose fitter accepts
 `β_init`/`Λ_init`; the refit is kept only if it passes every check. Rejected fits stay in
 `attempts` with their reason and are never chosen. At least one `K` must be
-accepted or an error is thrown. Healthy sweeps never trigger a refit, so their
+accepted or an error is thrown. A Poisson response whose observed counts are all zero stops with an error that says so when
+no fit in the sweep converges, as on the default route; with `aghq` or `row_eff` a fit can
+still report convergence. Healthy sweeps never trigger a refit, so their
 results are unchanged. An interrupt is never swallowed.
 
 The information criteria are read straight off the fits via [`aic`](@ref) and
@@ -435,9 +437,17 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
                                  "logLik below a converged fit at a smaller K ($(llprev))")))
             continue
         end
-        llbar = max(llbar, _lv_bar_value(fit))
-        push!(attempts, (K = k, status = status, loglik = _loglik(fit),
-                         message = withridge(_lv_converged(fit) ? "" : "optimiser did not report convergence; kept (not runaway, logLik non-decreasing)")))
+        # A non-finite value (NaN, ±Inf) is not a point a larger K can be compared with, and it
+        # must not become the bar: max(llbar, NaN) is NaN and every comparison with NaN is
+        # false, which switched the non-monotone check off for the rest of the sweep.
+        bar_k = _lv_bar_value(fit)
+        isfinite(bar_k) && (llbar = max(llbar, bar_k))
+        kept = _lv_converged(fit) ? "" : "optimiser did not report convergence; kept (not runaway, logLik non-decreasing)"
+        if !isfinite(bar_k)
+            nonfinite = "log-likelihood is not finite; kept in the table, cannot be chosen, and is not the bar for larger K"
+            kept = isempty(kept) ? nonfinite : kept * "; " * nonfinite
+        end
+        push!(attempts, (K = k, status = status, loglik = _loglik(fit), message = withridge(kept)))
         push!(Ks, k)
         push!(nps, _nparams(fit))
         push!(lls, _loglik(fit))
@@ -450,6 +460,10 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         push!(fits, fit)
     end
 
+    family isa Poisson && !any(convs) && _all_species_all_zero_counts(Y, mask) && error(
+        "select_lv: every observed count in Y is zero, so no latent dimension K can be chosen. " *
+        "A Poisson intercept has no finite estimate for a species with only zeros, and no fit " *
+        "in K = 1:$Kmax converged. Check that Y holds the counts you meant to fit.")
     isempty(Ks) && error("select_lv: no K in 1:$Kmax was accepted; attempts: " *
                          join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
 

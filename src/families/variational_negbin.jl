@@ -116,6 +116,9 @@ function _va_site_negbin(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMat
         β::AbstractVector, r::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_negbin_elbo(Float64[], y, Λ, Λ2, β, r, x, w; obs = obs)
     negelbo(ψ) = -_va_site_negbin_elbo(ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     g!(G, ψ) = _va_site_negbin_grad!(G, ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     ψ0 = zeros(2K)
@@ -132,6 +135,8 @@ function _va_site_negbin_mv(y::AbstractVector, Λ::AbstractMatrix, Λ2::Abstract
         β::AbstractVector, r::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    K == 0 && return (_va_site_negbin_elbo(Float64[], y, Λ, Λ2, β, r, x, w; obs = obs),
+                      Float64[], Float64[])                  # see `_va_site_negbin`
     negelbo(ψ) = -_va_site_negbin_elbo(ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     g!(G, ψ) = _va_site_negbin_grad!(G, ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     ψ0 = zeros(2K)
@@ -260,7 +265,8 @@ function nb_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("nb_marginal_loglik_va", Y, mask)
-    r > 0 || throw(ArgumentError("dispersion r must be > 0"))
+    _check_response_support(:count, Y, mask; caller = "nb_marginal_loglik_va")
+    (isfinite(r) && r > 0) || throw(ArgumentError("dispersion r must be finite and > 0"))
     Λ2 = Λ .^ 2
     x, w = _gauss_hermite(gh)
     acc = 0.0

@@ -76,7 +76,7 @@ using StableRNGs
         @test all(isfinite, cv_pois.predictions)
         @test all(isfinite, cv_pois.residuals)
 
-        # Dunn–Smyth residuals on Poisson counts should have mean ≈ 0, std ≈ 1
+        # Dunn–Smyth residuals on Poisson counts should have mean near 0 and std not far above 1
         @test abs(cv_pois.residual_mean) < 0.35
         @test 0.6 < cv_pois.residual_std < 1.4
 

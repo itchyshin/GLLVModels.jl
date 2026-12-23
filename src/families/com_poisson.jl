@@ -310,6 +310,16 @@ not meaningful in the rate form.
 function compoisson_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
         β::AbstractVector, ν::Real; mask = nothing, link::Link = LogLink(),
         maxiter::Integer = 100, tol::Real = 1e-9)
+    # The site loop below is `@inbounds`: with the shapes unchecked, a `Y` with extra rows was
+    # read as if the extra traits were absent, and a mask with too few columns was read past
+    # its end, both returning a finite value for a different model.
+    p = size(Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: Y has $(size(Y, 1)) rows but Λ has $p (traits)"))
+    length(β) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: β length ($(length(β))) must equal p ($p)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: mask size $(size(mask)) must equal size(Y) $(size(Y))"))
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)
@@ -461,6 +471,7 @@ function fit_compoisson_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(ν_init, "ν_init", "fit_compoisson_gllvm")
     logν0 = log(float(ν_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logν0)

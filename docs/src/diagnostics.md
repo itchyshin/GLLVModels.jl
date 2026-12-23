@@ -54,13 +54,26 @@ family-mixing branch of R's check is vacuously `false` here, since GLLVModels.jl
 fit types are one family per whole model (no native per-trait mixed-family
 surface).
 
-`diagnose_kernel_separability` checks only the two-tier `Λ_B` vs `Λ_W` case
-GLLVModels.jl currently fits; single-tier fits report `separable = missing`.
-For a `GllvmFit`, each column of `Y` is one unit observed once, so the data
-never separate `Λ_B` from `Λ_W`: only `Λ_B Λ_B' + Λ_W Λ_W'` is identified.
-The reported angle then reflects the starting values, and
-`separable = true` does not mean the two tiers are identified (see the
-Identifiability section of [Model](model.md)).
+`diagnose_kernel_separability` does two jobs. On a fitted model it checks
+the two-tier `Λ_B` vs `Λ_W` case and reports the smallest principal angle;
+single-tier fits report `separable = missing`. For a `GllvmFit`, each column
+of `Y` is one unit observed once, so the data never separate `Λ_B` from
+`Λ_W`: only `Λ_B Λ_B' + Λ_W Λ_W'` is identified. The reported angle then
+reflects the starting values, and `separable = true` does not mean the two
+tiers are identified (see the Identifiability section of [Model](model.md)).
+
+On fixed kernels it matches gllvmTMB. Pass two or more square numeric
+matrices as extra arguments, as a vector, or as a named tuple such as
+`(phylo = K1, spatial = K2)`. Each kernel is symmetrized, then each pair is
+scored by the cosine of its off-diagonal entries. The result carries the
+symmetric similarity matrix (`1` on the diagonal), the tier names, one row
+per pair (`overlap_class` of `near_orthogonal`, `moderate`, or `high`, and
+a recommendation), the thresholds, and a short note. Default thresholds are
+`near_orthogonal = 0.25` and `high = 0.70`, and a similarity equal to a
+threshold takes the higher class. Level names are optional: pass `levels`,
+or store matching row and column names on the matrices. When names are
+present they must be the same set on every kernel, and each kernel is
+reordered to the first kernel's level order before the comparison.
 
 `fit_diagnostic_table` computes its summary rows directly from the raw fit
 (unlike R's `diagnostic_table`, which reads metadata already attached by a
