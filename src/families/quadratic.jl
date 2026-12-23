@@ -27,6 +27,16 @@
 
 # --- per-site quadratic Laplace (mirrors families/laplace.jl, recomputing J) ---
 
+# μ clamp of the quadratic kernels. The shared Beta clamp (1e-6) is reached at η = ±13.8.
+# A species with a narrow tolerance is beyond that at ordinary sites, and there the clamped
+# log density is flat in η while the score formula is not: the line search sees no gain
+# along the step and the site gets no value, even at the parameters that made the data.
+# For Beta only the η clamp (±30) is left to act; this one keeps μ inside (0, 1) for the
+# links that reach 0 or 1 before that. At D = 0 the value therefore equals the linear Beta
+# kernel's only while every |η| is below 13.8.
+_quadratic_clamp_mu(family, μ) = _clamp_mu(family, μ)
+_quadratic_clamp_mu(::Beta, μ) = clamp(μ, 1e-14, 1 - 1e-14)
+
 # Per-site log-posterior `ℓ(z) − ½z'z` under the quadratic predictor, with the same
 # η/μ clamps as the mode search. The line search in `_quadratic_mode_conv` compares it.
 function _quadratic_mode_logpost(family, y::AbstractVector, n::AbstractVector,
@@ -38,7 +48,7 @@ function _quadratic_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         for k in eachindex(z)
             η += Λ[t, k] * z[k] + D[t, k] * z[k]^2
         end
-        μ = _clamp_mu(family, linkinv(link, _clamp_eta(link, η)))
+        μ = _quadratic_clamp_mu(family, linkinv(link, _clamp_eta(link, η)))
         q += _glm_logpdf(family, μ, n[t], y[t])
     end
     return q
@@ -107,7 +117,7 @@ function _quadratic_mode_search(family, y::AbstractVector, n::AbstractVector,
     r = _QUADRATIC_MODE_RADIUS
     for _ in 1:maxiter
         η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
-        μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+        μ  = _quadratic_clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(Ref(family), μ, n, me, y)
         W  = _glm_weight.(Ref(family), μ, n, me)
@@ -184,7 +194,10 @@ latent predictor is `η_t(z) = β_t + Σ_k Λ_tk z_k + Σ_k D_tk z_k²`. `Λ`, `
 both p×K (`D` are the per-species quadratic coefficients). Returns
 `ℓ(ẑ) − ½ẑ'ẑ − ½logdet(J'WJ + I)`, with the Jacobian `J[t,k] = Λ_tk + 2 D_tk ẑ_k`
 evaluated at the converged mode `ẑ`. At `D = 0` this equals `laplace_loglik_site`.
-Returns `-Inf` when the mode search does not converge.
+
+The mode is searched from `z = 0`, by up to two searches of at most `maxiter` steps
+each. A site can have several modes; the value is taken at the one the search reaches,
+which need not be the highest. Returns `-Inf` when neither search is certified.
 """
 function quadratic_loglik_site(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
@@ -198,7 +211,7 @@ function quadratic_loglik_site(family, y::AbstractVector, n::AbstractVector,
     # (the rule of the linear kernels, `_laplace_site_off` and `_mixed_loglik_site`).
     ok || return -Inf
     η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
-    μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+    μ  = _quadratic_clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # This kernel builds its own J'WJ + I and logdet, so the generic core's
     # selector never reached it. The MODE SEARCH (`_quadratic_mode`) stays on
@@ -308,8 +321,9 @@ end
     getLV(fit::QuadraticFit, Y; rotate=true, N=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a quadratic-response fit: the per-site mode
-`ẑₛ` from the quadratic Fisher-scoring solve (`_quadratic_mode`) at the fitted
-`(Λ, D, β)` and dispersion. `Y` is the `p×n` response matrix; `rotate=true`
+`ẑₛ` from the per-site mode search (`_quadratic_mode`) at the fitted
+`(Λ, D, β)` and dispersion; a site whose search fails gets its last point, without a
+warning. `Y` is the `p×n` response matrix; `rotate=true`
 applies the canonical [`rotation`](@ref). `N` is the `p×n` Binomial trial-count
 matrix; when omitted it defaults to the `N` stored in the fit (one trial if the fit
 had none). If `Y` has a different shape from the stored `N`, pass `N` explicitly.
@@ -370,6 +384,10 @@ counts (default all-ones). Finite-difference gradient (the Laplace inner mode-fi
 is not forward-AD-friendly). Warm start: empirical link-scale intercepts `β0`
 (`_cov_zemp` row means), an SVD loadings init `Λ0`, and `D0 = 0` — i.e. the fit
 starts at the linear model and lets the optimiser bend in the quadratic surface.
+
+A parameter value at which the mode search fails at any site has no likelihood value
+(see `GLLVModels.quadratic_loglik_site`) and the optimiser steps back from it. With strong curvature a site can have several modes and the Laplace
+value can be far from the integral, so a higher `loglik` is not proof of a better fit.
 
 ```julia
 fit = fit_quadratic_gllvm(Y; family = Poisson(), K = 2)
