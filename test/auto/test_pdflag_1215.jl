@@ -42,3 +42,21 @@ const G = GLLVModels
     @test fp.term_covariances[1][1, 1] < 1e-6
     @test !fp.hessian_positive_definite
 end
+
+# The ratio must not depend on the units of the response (refs #2023): a healthy fit keeps the
+# flag with Y times 1e4, times 1e-2 and with traits in different units.
+@testset "grouped fits: the positive-definite flag does not depend on the units of Y" begin
+    rng = MersenneTwister(2023)
+    p, ng, per = 3, 20, 6
+    ids = repeat(1:ng, inner = per)
+    eff = 0.8 .* randn(rng, p, ng) .+ [0.7, 0.5, -0.6] * randn(rng, 1, ng)
+    Y = [1.0, -0.5, 0.3] .+ eff[:, ids] .+ 0.6 .* randn(rng, p, ng * per)
+    for term in (GroupingTerm(:unit; mode = :indep), GroupingTerm(:unit; mode = :dep)),
+        units in (1.0, 1e-2, 1e2, 1e4, [1e3, 1.0, 1e-2])
+        f = G.fit_grouped_gaussian(units .* Y; terms = [term], unit = ids, iterations = 1000)
+        @test f.converged
+        @test f.hessian_positive_definite
+    end
+    @test G._grouped_hessian_pd([1e-9 0.0; 0.0 1.0]; units = [1e4, 1.0]) == (1e-9, true)
+    @test G._grouped_hessian_pd([1.0 0.0; 0.0 -1e-12]; units = [1.0, 1e4])[2] === false
+end
