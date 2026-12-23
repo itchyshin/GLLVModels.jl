@@ -648,9 +648,10 @@ Arguments:
   two-source contract) is not admitted here.
 
 Each `Normal()` trait carries its own residual SD (as in CRAN `gllvm`). gllvmTMB
-instead estimates one shared `sigma_eps` for all Gaussian traits in a mixed-family fit,
-so with two or more Gaussian traits `logLik` and `aic` are not comparable across the
-two programs (Julia's is higher, with more parameters); see the gllvmTMB parity page.
+instead estimates one shared `sigma_eps` for all Gaussian traits in a mixed-family fit.
+With two or more Gaussian traits the per-trait SD adds parameters, so the two programs'
+`logLik`, `df`, `aic` and `bic` are not expected to match; the sign of the `aic`
+difference is not fixed. See the gllvmTMB parity page.
 
 The L-BFGS gradient is a DIRECT ForwardDiff gradient of the pure-value mixed
 marginal (correctness-first v1; analytic per-trait kernels are future performance
@@ -682,6 +683,11 @@ function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVe
 
     _check_mixed_offset_admission(offset, families)
     _check_mixed_response_support(families, Y, N; caller = "fit_mixed_gllvm")
+    # A trait whose cells are all `missing` has no data for its intercept, loading or
+    # dispersion: the NA-aware objective drops every one of its cells, so the fit kept them at
+    # their start values, reported convergence and counted them in `dof`. Same rule and
+    # message as the Laplace and VA fitters (`_check_every_trait_observed`, #1134).
+    any(ismissing, Y) && _check_every_trait_observed(observed_mask(Y), Y)
 
     # Family-aware PPCA warm start: per-trait link-scale pseudodata, one SVD.
     Zemp = Matrix{Float64}(undef, p, n)
@@ -902,11 +908,12 @@ function communality(fit::MixedFamilyFit, Y::AbstractMatrix;
 end
 
 # ---------------------------------------------------------------------------
-# Information criteria for the three fits that are not in `AnyGllvmFit` (refs #1149):
+# Information criteria for the two fits that are not in `AnyGllvmFit` (refs #1149):
 # `loglikelihood`, `dof`, `aic`, `bic`, `nobs`, with the same conventions as
 # `AnyGllvmFit` in src/postfit.jl (aic = 2k - 2ll; nobs = p*n observed cells; the
-# bic(fit, Y) form uses nobs). `_loglik` and `_nparams` already exist for
-# OrderedBetaFit and QuadraticFit; the mixed-family count is beta + reduced Lambda +
+# bic(fit, Y) form uses nobs). A type must be in only one of the two unions, or every
+# method below is ambiguous for it. `_loglik` and `_nparams` already exist for
+# QuadraticFit; the mixed-family count is beta + reduced Lambda +
 # one dispersion per dispersion-carrying trait (`n_disp`), as for the other fits.
 # ---------------------------------------------------------------------------
 _loglik(fit::MixedFamilyFit) = fit.loglik
@@ -915,7 +922,7 @@ function _nparams(fit::MixedFamilyFit)
     return length(fit.β) + (p * K - div(K * (K - 1), 2)) + fit.n_disp
 end
 
-const _IcExtraFit = Union{OrderedBetaFit, QuadraticFit, MixedFamilyFit}
+const _IcExtraFit = Union{QuadraticFit, MixedFamilyFit}
 
 StatsAPI.loglikelihood(fit::_IcExtraFit) = _loglik(fit)
 StatsAPI.dof(fit::_IcExtraFit) = _nparams(fit)

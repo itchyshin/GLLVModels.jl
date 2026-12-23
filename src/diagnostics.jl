@@ -357,7 +357,9 @@ holistic fit-health summary that wraps `check_gllvmTMB()`'s boundary
 scan. This port composes [`sanity_multi`](@ref) with a boundary-flag
 scan over the implied `Σ_y`: for a `GllvmFit`, [`sigma_y_site`](@ref)
 (all non-phylo tiers — Λ_B, Λ_W, σ²_B, σ²_W, σ_eps); for any other fit
-type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry):
+type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry), except a
+`GaussianPerVarFit`, which uses `ΛΛᵀ + diag(φ²)` with
+`φ² = ψ² + fixed_residual_sd²`, its full fitted diagonal:
 
   - `variance_near_zero` — any of `σ_eps`, `σ_B`, `σ_W`, `σ_phy` within
     `var_tol` of the zero boundary **on the variance scale**: `σ_eps` and
@@ -368,7 +370,12 @@ type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry):
     across parameterisations by orders of magnitude; comparing everything
     on the variance scale avoids that.
   - `correlation_near_boundary` — any off-diagonal entry of the
-    Σ_y-implied correlation matrix with `|ρ| > corr_tol`.
+    `Σ_y`-implied correlation matrix with `|ρ| > corr_tol`. Scanned only when
+    `Σ_y` has a residual tier. A fit type that carries loadings alone (the
+    non-Gaussian families) has `Σ_y = ΛΛᵀ` of rank `K`, whose correlations
+    are ±1 for every pair at `K = 1` by construction, so the scan is
+    skipped there and raises no flag; [`fit_diagnostic_table`](@ref) reports
+    that row as `:unavailable`.
 
 **Gap vs R**: R's `.gllvmTMB_build_fit_health()` (`diagnose.R:15-127`)
 also inspects TMB `sdreport` estimability flags, per-family boundary
@@ -410,7 +417,7 @@ function gllvmTMB_diagnose(fit; y = nothing, X = nothing, Σ_phy = nothing,
 
     Σy = _implied_Sigma_y(fit)
     d = sqrt.(diag(Σy))
-    if all(isfinite, d) && all(d .> 0)
+    if _has_residual_tier(fit) && all(isfinite, d) && all(d .> 0)
         R = Σy ./ (d * d')
         pcount = size(R, 1)
         for i in 1:pcount, j in (i + 1):pcount
@@ -473,7 +480,9 @@ message::Vector{String})` with one row per named check
 (`:converged`, `:loadings_finite`, `:pd_hessian`, `:gradient_ok`,
 `:variance_boundary`, `:correlation_boundary`, `:auto_residual`); each
 `status` is `:pass`, `:fail`, or `:unavailable` (the GLLVModels.jl-gap
-cases documented as `missing` upstream).
+cases documented as `missing` upstream). `:correlation_boundary` is
+`:unavailable` for a fit with no residual tier (loadings only), where the
+correlation scan does not run.
 """
 function fit_diagnostic_table(fit; y = nothing, X = nothing, Σ_phy = nothing, kwargs...)
     verdict = check_gllvmTMB(fit; y = y, X = X, Σ_phy = Σ_phy, kwargs...)
@@ -501,8 +510,14 @@ function fit_diagnostic_table(fit; y = nothing, X = nothing, Σ_phy = nothing, k
     push!(message, join(filter(f -> startswith(f, "variance_near_zero"), verdict.diagnose.boundary_flags), "; "))
 
     cboundary = any(f -> startswith(f, "correlation_near_boundary"), verdict.diagnose.boundary_flags)
-    push!(check, "correlation_boundary"); push!(status, cboundary ? :fail : :pass)
-    push!(message, join(filter(f -> startswith(f, "correlation_near_boundary"), verdict.diagnose.boundary_flags), "; "))
+    push!(check, "correlation_boundary")
+    if _has_residual_tier(fit)
+        push!(status, cboundary ? :fail : :pass)
+        push!(message, join(filter(f -> startswith(f, "correlation_near_boundary"), verdict.diagnose.boundary_flags), "; "))
+    else
+        push!(status, :unavailable)
+        push!(message, "no residual tier on this fit type: the correlation scan was not run")
+    end
 
     push!(check, "auto_residual"); push!(status, verdict.residual.coherent ? :pass : :fail)
     push!(message, join(verdict.residual.messages, "; "))
@@ -971,6 +986,18 @@ _sigma_eps_or_zero(fit) = (hasfield(typeof(fit), :pars) && haskey(fit.pars, :σ_
 # on a genuinely well-separated multi-tier fit. Other fit types (single-Λ,
 # single-σ_eps by construction) keep the exact ΛΛᵀ + diag(σ_eps²) formula.
 _implied_Sigma_y(fit::GllvmFit) = sigma_y_site(fit)
+
+# Whether the implied Σ_y has a residual tier on its diagonal. A fit type that carries only
+# loadings (the non-Gaussian families: no `σ_eps`) has Σ_y = ΛΛᵀ of rank K < p. Its
+# correlations are ±1 for every pair at K = 1, and at K ≥ 2 they pass any `corr_tol`
+# whenever two loading rows are nearly parallel. That is the rank of the model, not an
+# estimate at a boundary, so the correlation scan of `gllvmTMB_diagnose` does not apply.
+_has_residual_tier(fit::GllvmFit) = true
+_has_residual_tier(fit) = !all(iszero, _sigma_eps_or_zero(fit))
+# A per-trait-variance Gaussian fit keeps its total residual variances in
+# `φ² = ψ² + fixed_residual_sd²`; `ψ²` alone leaves out a fixed residual SD.
+_has_residual_tier(fit::GaussianPerVarFit) = !all(iszero, fit.φ²)
+_implied_Sigma_y(fit::GaussianPerVarFit) = fit.Λ * fit.Λ' + Diagonal(fit.φ²)
 _implied_Sigma_y(fit) = begin
     Λ = _loadings(fit)
     σ = _sigma_eps_or_zero(fit)
@@ -982,7 +1009,7 @@ end
 
 Port of R's `extract-sigma-table.R` comparison surface. Compares the
 implied `Σ_y = ΛΛᵀ + diag(σ_eps²)` of two fits of the same number of
-traits `p`. Rotation/sign of Λ are not identified, so this compares
+traits `p` (`ΛΛᵀ + diag(φ²)` for a `GaussianPerVarFit`). Rotation/sign of Λ are not identified, so this compares
 `Σ_y` itself (a tcrossprod invariant), never signed loading entries.
 
 Renamed from `compare_Sigma_table` because
@@ -1141,11 +1168,16 @@ function _predictive_simulate(fit, n; rng, N = nothing, X_lv = nothing, offset =
     return simulate(fit, n; rng = rng, extras...)
 end
 
+# The statistic is taken on Float64 values. Simulated draws are Float64, so a statistic of a
+# Float32 (or other non-Float64, non-integer) observed row computed in its own type differed
+# from the simulated one in the last digits (mean 79.42 against 79.41999816894531): exact ties
+# with the simulations broke and the p-value moved.
+_predictive_f64(x) = x isa Union{Float64, Integer, Missing} ? x : Float64(x)
 function _predictive_row_stat(f, row, maskrow)
     if maskrow === nothing
-        return float(f(row))
+        return float(f(eltype(row) <: Union{Float64, Integer, Missing} ? row : map(_predictive_f64, row)))
     end
-    kept = [row[j] for j in eachindex(row) if maskrow[j]]
+    kept = [_predictive_f64(row[j]) for j in eachindex(row) if maskrow[j]]
     isempty(kept) && return NaN
     return float(f(kept))
 end
@@ -1166,7 +1198,8 @@ p-value `2·min(mean(sim ≤ obs), mean(sim ≥ obs))`.
 `N`, `X_lv`, and `offset` are forwarded to `simulate` when supplied
 (Binomial trial counts must be passed as `N`; the default there is
 all-ones / Bernoulli). `mask` is applied to both the observed and
-simulated row before each statistic. A non-finite observed statistic
+simulated row before each statistic; with no `mask`, the `missing` cells of `y`
+are the unobserved cells. A non-finite observed statistic
 returns `p_value = NaN` rather than `0`.
 
 **Gap vs R**: works on any fit type with a `simulate(fit, n)` method
@@ -1193,6 +1226,10 @@ function predictive_check(fit, y::AbstractMatrix; nsim::Integer = 100,
     if mask !== nothing
         size(mask) == (p, n) || throw(DimensionMismatch("mask must be $(p)×$(n)"))
     end
+    # `missing` cells of `y` are unobserved, as in the fitters. With no `mask` they used to
+    # reach the statistic: `mean` of a row with a `missing` is `missing`, and the
+    # `isfinite(obs)` test below stopped with a raw `TypeError`.
+    mask = _resolve_obs_mask_cells(mask, y)
     draws = Array{Float64}(undef, nsim, p, length(stats))
     for s in 1:nsim
         ysim = _predictive_simulate(fit, n; rng = rng, N = N, X_lv = X_lv, offset = offset)

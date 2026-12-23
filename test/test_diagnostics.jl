@@ -418,6 +418,14 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
     end
 
     @testset "predictive_check — a fit type with no simulate() method documents the gap" begin
+        # BetaBinomialFit has no simulate(fit, n) method (OrdinalPerTraitFit, used here
+        # before, now has one). The check refuses on the fit type, before any draw.
+        fit = GLLVModels.BetaBinomialFit(zeros(4), zeros(4, 1), GLLVModels.LogitLink(),
+                                         5.0, NaN, true, 0)
+        Y = ones(Int, 4, 6)
+        @test !hasmethod(GLLVModels.simulate, Tuple{typeof(fit), Int})
+        @test_throws ArgumentError GLLVModels.predictive_check(fit, Y)
+
         # A stand-in, not a package fit type: those gain simulate methods over time (#1545).
         nosim = (loglik = 0.0,)
         @test !hasmethod(GLLVModels.simulate, Tuple{typeof(nosim), Int})

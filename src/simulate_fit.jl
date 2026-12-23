@@ -77,7 +77,7 @@ function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(
         η = fit.β .+ fit.Λ * randn(rng, K)
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -210,7 +210,7 @@ function simulate(fit::PoissonFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off !== nothing && (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -253,7 +253,7 @@ function simulate(fit::NBFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -296,7 +296,7 @@ function simulate(fit::GammaFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -339,7 +339,7 @@ function simulate(fit::BetaFit, n::Integer;
         η = fit.β .+ fit.Λ * z_total
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, 1, rng)
         end
     end
@@ -413,6 +413,29 @@ function simulate(fit::OrdinalPerTraitFit, n::Integer; rng::AbstractRNG = defaul
 end
 
 """
+    simulate(fit::MultinomialFit, n; rng=Random.default_rng()) -> 1×n matrix
+
+Simulate integer categories `1:K` i.i.d. from the fitted intercept-only FE softmax
+(`η₁≡0` at the covariate reference `x = 0`). Covariate fits are refused: new sites
+need covariate values that `simulate(fit, n)` does not accept.
+"""
+function simulate(fit::MultinomialFit, n::Integer; rng::AbstractRNG = default_rng())
+    p_cov = size(fit.γ, 2)
+    p_cov > 0 && throw(ArgumentError(
+        "simulate(fit::MultinomialFit, n) applies to intercept-only fits; " *
+        "this fit used site covariates (new-unit simulation needs covariate values " *
+        "not accepted on this route)"))
+    probs = _multinomial_category_probs(fit.β, fit.γ, Float64[])
+    n >= 1 || throw(ArgumentError("simulate: n must be ≥ 1 (got $n)"))
+    Y = Matrix{Int}(undef, 1, n)
+    d = Distributions.Categorical(probs)
+    @inbounds for i in 1:n
+        Y[1, i] = rand(rng, d)
+    end
+    return Y
+end
+
+"""
     simulate(fit::StudentTFit, n; rng=Random.default_rng()) -> p×n matrix
 
 Simulate from a fitted Student-t GLLVM (heavy-tailed continuous, fixed `ν`,
@@ -427,7 +450,7 @@ function simulate(fit::StudentTFit, n::Integer; rng::AbstractRNG = default_rng()
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
         for t in 1:p
-            μ = linkinv(fit.link, _clamp_eta(η[t]))
+            μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
             σ_t = fit.σ isa Real ? fit.σ : fit.σ[t]
             ν_t = fit.ν isa Real ? fit.ν : fit.ν[t]
             Y[t, s] = μ + σ_t * rand(rng, TDist(ν_t))
@@ -447,6 +470,29 @@ function _tweedie_sample(μ::Real, φ::Real, p::Real, rng::AbstractRNG)
     α = (2.0 - p) / (p - 1.0)
     scale = φ * (p - 1.0) * μ^(p - 1.0)
     return rand(rng, Gamma(N * α, scale))
+end
+
+"""
+    simulate(fit::COMPoissonFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Simulate a fresh `p×n` integer count matrix from a fitted Conway–Maxwell–Poisson
+GLLVM: a new latent `z_s ~ N(0, I_K)` per site, `η = β + Λ z`, and each trait
+count drawn from the CMP at rate `λ = exp(η)` and fitted dispersion `ν` (inversion
+on the truncated normalised pmf shared with the likelihood, or on the counts around
+the mode when that mode is near or above the likelihood's 10,000-term cap). A count
+distribution too wide to enumerate raises an `ArgumentError`. Pass a fixed `rng`
+to reproduce.
+"""
+function simulate(fit::COMPoissonFit, n::Integer; rng::AbstractRNG = default_rng())
+    p, K = size(fit.Λ)
+    Y = Matrix{Int}(undef, p, n)
+    @inbounds for s in 1:n
+        η = fit.β .+ fit.Λ * randn(rng, K)
+        for t in 1:p
+            Y[t, s] = _compoisson_sample(rng, η[t], fit.ν)
+        end
+    end
+    return Y
 end
 
 """
@@ -470,6 +516,26 @@ function simulate(fit::LognormalFit, n::Integer; rng::AbstractRNG = default_rng(
         off === nothing || (η .+= view(off, :, s))
         for t in 1:p
             Y[t, s] = rand(rng, LogNormal(η[t], σ))
+        end
+    end
+    return Y
+end
+
+"""
+    simulate(fit::OrderedBetaFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Draw a fresh `p×n` ordered-beta response matrix: per site, draw `z ~ N(0,I_K)`,
+form `η = β + Λ z`, then sample each trait's `0`, interior `Beta`, or `1` mass
+from the fitted cutpoints and precision.
+"""
+function simulate(fit::OrderedBetaFit, n::Integer; rng::AbstractRNG = default_rng())
+    p, K = size(fit.Λ)
+    Y = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n
+        z = randn(rng, K)
+        η = fit.β .+ fit.Λ * z
+        for t in 1:p
+            Y[t, s] = _ob_sample(1.0, η[t], fit.c0, fit.c1, fit.φ, rng)
         end
     end
     return Y
@@ -533,6 +599,40 @@ function simulate(fit::DeltaGammaFit, n::Integer; rng::AbstractRNG = default_rng
 end
 
 """
+    simulate(fit::ZiFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Parametric simulation for a gllvmTMB-style `zi_*` fit: structural zero with
+probability `zi_t`, otherwise a draw from the active count family at `η^c`.
+For `zi_binomial`, trial counts cycle the columns of the fitted `trials` matrix.
+"""
+function simulate(fit::ZiFit, n::Integer; rng::AbstractRNG = default_rng())
+    p, K = size(fit.Λ)
+    Y = Matrix{Int}(undef, p, n)
+    ncol = fit.trials === nothing ? 1 : size(fit.trials, 2)
+    @inbounds for s in 1:n
+        col = mod1(s, ncol)
+        ηc = fit.β .+ fit.Λ * randn(rng, K)
+        for t in 1:p
+            π = fit.zi[t]
+            if rand(rng) < π
+                Y[t, s] = 0
+            elseif fit.family === :zi_poisson
+                Y[t, s] = rand(rng, Poisson(exp(ηc[t])))
+            elseif fit.family === :zi_nbinom2
+                φ = fit.phi[t]
+                μ = exp(ηc[t])
+                Y[t, s] = rand(rng, NegativeBinomial(φ, φ / (φ + μ)))
+            else
+                Nt = fit.trials[t, col]
+                μ = inv(1 + exp(-ηc[t]))
+                Y[t, s] = rand(rng, Binomial(Nt, μ))
+            end
+        end
+    end
+    return Y
+end
+
+"""
     simulate(fit::TweedieFit, n; rng=Random.default_rng()) -> p×n matrix
 
 Simulate a fresh response matrix from a fitted Tweedie GLLVM (compound Poisson–
@@ -547,15 +647,15 @@ function simulate(fit::TweedieFit, n::Integer; rng::AbstractRNG = default_rng())
     @inbounds for s in 1:n
         η = fit.β .+ fit.Λ * randn(rng, K)
         for t in 1:p
-            μ = linkinv(fit.link, _clamp_eta(η[t]))
+            μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
             Y[t, s] = _tweedie_sample(μ, fit.φ, fit.p, rng)
         end
     end
     return Y
 end
 
-# Count offset on two-part fits (`HurdleNBFit`, `ZIBFit`, …): only the stored p×n
-# training matrix applies, and `n` must match its site count.
+# Count offset on two-part fits (`HurdleNBFit`, `HurdlePoissonFit`, `ZIPFit`, `ZINBFit`,
+# `ZIBFit`): only the stored p×n training matrix applies, and `n` must match its site count.
 function _twopart_sim_offset(fit, n::Integer)
     off = fit.offset
     off === nothing && return nothing
@@ -619,23 +719,115 @@ function simulate(fit::BetaBinomialGroupedFit, n::Integer;
 end
 
 """
+    simulate(fit::ZIPFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Zero-inflated Poisson simulation: per site draw `z ~ N(0, I_K)`, form the count
+linear predictor `η^c = β^c + Λ^c z` (plus the stored training offset when
+present), structural zero with probability `π_t = logistic(β^z_t)`, otherwise
+`Poisson(exp(η^c_t))`. Pass a fixed `rng` to reproduce.
+"""
+function simulate(fit::ZIPFit, n::Integer; rng::AbstractRNG = default_rng())
+    offset = _twopart_sim_offset(fit, n)
+    p, K = size(fit.Λc)
+    Y = zeros(Int, p, n)
+    @inbounds for s in 1:n
+        ηc = fit.βc .+ fit.Λc * randn(rng, K) .+ _ci_offcol(offset, s)
+        for t in 1:p
+            π = inv(1 + exp(-fit.βz[t]))
+            Y[t, s] = rand(rng) < π ? 0 : rand(rng, Poisson(exp(ηc[t])))
+        end
+    end
+    return Y
+end
+
+"""
+    simulate(fit::ZINBFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Zero-inflated NB2 simulation. As [`simulate(::ZIPFit, …)`](@ref), with count draws
+`NegativeBinomial(r, r/(r+μ))` at `μ = exp(η^c_t)`.
+"""
+function simulate(fit::ZINBFit, n::Integer; rng::AbstractRNG = default_rng())
+    offset = _twopart_sim_offset(fit, n)
+    p, K = size(fit.Λc)
+    Y = zeros(Int, p, n)
+    r = fit.r
+    @inbounds for s in 1:n
+        ηc = fit.βc .+ fit.Λc * randn(rng, K) .+ _ci_offcol(offset, s)
+        for t in 1:p
+            π = inv(1 + exp(-fit.βz[t]))
+            μ = exp(ηc[t])
+            Y[t, s] = rand(rng) < π ? 0 :
+                      rand(rng, NegativeBinomial(r, r / (r + μ)))
+        end
+    end
+    return Y
+end
+
+"""
+    simulate(fit::HurdlePoissonFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Hurdle-Poisson simulation: `π_t = logistic(β^z_t)`; if the occurrence draw passes,
+sample from a zero-truncated Poisson at `exp(η^c_t)` (otherwise `0`). Pass a fixed
+`rng` to reproduce.
+"""
+function simulate(fit::HurdlePoissonFit, n::Integer; rng::AbstractRNG = default_rng())
+    offset = _twopart_sim_offset(fit, n)
+    p, K = size(fit.Λc)
+    Y = zeros(Int, p, n)
+    @inbounds for s in 1:n
+        ηc = fit.βc .+ fit.Λc * randn(rng, K) .+ _ci_offcol(offset, s)
+        for t in 1:p
+            π = inv(1 + exp(-fit.βz[t]))
+            rand(rng) < π && (Y[t, s] = _rand_ztpois(rng, exp(ηc[t])))
+        end
+    end
+    return Y
+end
+
+"""
+    simulate(fit::ZIBFit, n; rng=Random.default_rng()) -> p×n matrix
+
+Zero-inflated binomial simulation at `N` trials per cell (from the fit): structural
+zero with probability `π_t = logistic(β^z_t)`, otherwise `Binomial(N, logistic(η^c_t))`.
+Uses the stored training offset when present. Pass a fixed `rng` to reproduce.
+"""
+function simulate(fit::ZIBFit, n::Integer; rng::AbstractRNG = default_rng())
+    offset = _twopart_sim_offset(fit, n)
+    p, K = size(fit.Λc)
+    Ntr = fit.N
+    Y = zeros(Int, p, n)
+    @inbounds for s in 1:n
+        ηc = fit.βc .+ fit.Λc * randn(rng, K) .+ _ci_offcol(offset, s)
+        for t in 1:p
+            π = inv(1 + exp(-fit.βz[t]))
+            μ = inv(1 + exp(-ηc[t]))
+            Y[t, s] = rand(rng) < π ? 0 : rand(rng, Binomial(Ntr, μ))
+        end
+    end
+    return Y
+end
+
+"""
     simulate(fit::GllvmCovFit, X; N=nothing, rng=Random.default_rng()) -> p×n matrix
 
 Simulate from a fitted covariate model at the design `X` (`(p, n, q)`), with the
-fixed-effect offset: `η = β + Xγ + Λ z`. `n` is taken from `size(X, 2)`.
+fixed-effect offset: `η = β + Xγ + Λ z`. `n` is taken from `size(X, 2)`. For a
+Binomial fit, `N` defaults to the trial counts stored on the fit (one trial when
+none were stored); an explicit `N` wins. If `X` has a different number of sites
+from the stored `N` and no `N` is given, an `ArgumentError` asks for `N`.
 """
 function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
                   N::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())
     p, K = size(fit.Λ); n = size(X, 2)
     fam = _cov_family(fit.family, fit.dispersion)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     O = _build_offset(X, fit.γ)
     Y = Matrix{_sim_eltype(fit.family)}(undef, p, n)
     @inbounds for s in 1:n
         η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
         for t in 1:p
-            μ = linkinv(fit.link, _clamp_eta(η[t]))
+            μ = linkinv(fit.link, _clamp_eta(fit.link, η[t]))
             Y[t, s] = _cov_sample(fam, μ, Nm[t, s], rng)
         end
     end

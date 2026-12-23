@@ -152,6 +152,80 @@ function compoisson_logpdf(y, η, ν)
     return y * logλ - ν * loggamma(oftype(logλ, y) + 1) - logZ
 end
 
+# One CMP count at rate `λ = exp(η)` and dispersion `ν`, by inversion on the
+# normalised pmf implied by [`compoisson_logpdf`](@ref) / [`compoisson_logz`](@ref).
+# Truncates the support with the same relative tolerance and hard cap as the
+# normalising series (`_CMP_LOGZ_TOL`, `_CMP_LOGZ_CAP`). At `ν = 1` delegates to
+# `Poisson(λ)` (the Poisson anchor). When the mass reaches past the cap, 0:cap-1 holds
+# little or none of it (every term can underflow, which returned 0 on every draw), so
+# the support is enumerated outward from the mode instead.
+function _compoisson_sample(rng::AbstractRNG, η::Real, ν::Real)
+    logλ = float(_clamp_eta(η))
+    ν = float(ν)
+    ν == 1.0 && return rand(rng, Poisson(exp(logλ)))
+    mode = exp(logλ / ν)                       # the CMP variance is about mode / ν
+    mode + 10 * sqrt(mode / ν) > _CMP_LOGZ_CAP && return _compoisson_sample_from_mode(rng, logλ, ν)
+    logZ = compoisson_logz(logλ, ν)
+    total = 0.0
+    masses = Float64[]
+    y = 0
+    @inbounds while y < _CMP_LOGZ_CAP
+        logp = y * logλ - ν * loggamma(y + 1) - logZ
+        mass = exp(logp)
+        push!(masses, mass)
+        total += mass
+        y += 1
+        mass < _CMP_LOGZ_TOL * total && break
+    end
+    u = rand(rng) * total
+    cdf = 0.0
+    @inbounds for (k, mass) in enumerate(masses)
+        cdf += mass
+        cdf >= u && return k - 1
+    end
+    return length(masses) - 1
+end
+
+const _CMP_SAMPLE_MAX_TERMS = 1_000_000
+
+# Inversion over the counts whose mass is at least 1e-16 of the modal mass, built from the
+# ratio p(y) / p(y - 1) = λ / y^ν, so neither `log Z` nor the term cap enters.
+function _compoisson_sample_from_mode(rng::AbstractRNG, logλ::Float64, ν::Float64)
+    toowide() = throw(ArgumentError(
+        "cannot simulate a Conway–Maxwell–Poisson count at log λ = $logλ, ν = $ν: the distribution " *
+        "(mode about $(exp(logλ / ν))) spreads over more than $(_CMP_SAMPLE_MAX_TERMS) counts"))
+    mode = exp(logλ / ν)
+    mode < 1e15 || toowide()
+    y0 = floor(Int, mode)
+    below = Float64[]                          # y0 - 1, y0 - 2, …
+    lp = 0.0
+    for y in y0:-1:1
+        lp -= logλ - ν * log(y)
+        lp < log(1e-16) && break
+        push!(below, exp(lp))
+        length(below) > _CMP_SAMPLE_MAX_TERMS && toowide()
+    end
+    above = Float64[]                          # y0 + 1, y0 + 2, …
+    lp = 0.0
+    y = y0
+    while true
+        y += 1
+        lp += logλ - ν * log(y)
+        lp < log(1e-16) && break
+        push!(above, exp(lp))
+        length(above) > _CMP_SAMPLE_MAX_TERMS && toowide()
+    end
+    masses = vcat(reverse!(below), 1.0, above)
+    ymin = y0 - length(below)
+    u = rand(rng) * sum(masses)
+    cdf = 0.0
+    for (k, mass) in enumerate(masses)
+        cdf += mass
+        cdf >= u && return ymin + k - 1
+    end
+    return ymin + length(masses) - 1
+end
+
 # Per-trait score s_t = ∂log p/∂η and weight W_t = −∂²log p/∂η², via ForwardDiff
 # on the scalar map η → log p. W clamped to ≥ 1e-8 to keep Λ'WΛ + I SPD.
 function _cmp_score_weight(y, η, ν)
@@ -312,6 +386,16 @@ function compoisson_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatri
         maxiter::Integer = 100, tol::Real = 1e-9)
     link isa LogLink || throw(ArgumentError(
         "compoisson_marginal_loglik_laplace: only LogLink is supported (λ = exp(η)); got $(typeof(link))"))
+    # The site loop below is `@inbounds`: with the shapes unchecked, a `Y` with extra rows was
+    # read as if the extra traits were absent, and a mask with too few columns was read past
+    # its end, both returning a finite value for a different model.
+    p = size(Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: Y has $(size(Y, 1)) rows but Λ has $p (traits)"))
+    length(β) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: β length ($(length(β))) must equal p ($p)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: mask size $(size(mask)) must equal size(Y) $(size(Y))"))
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)

@@ -116,6 +116,32 @@ function _grouped_warn_identification(terms, p::Integer)
     return nothing
 end
 
+# Binomial with one trial per cell: the unique (trait-specific) variance next to
+# a latent term is not identified from binary data. R gllvmTMB drops it with a
+# message; do the same here (the latent term is kept, `unique` is cleared).
+# Where R does it: always at `:unit`, and at the other levels only when every column has
+# its own label (R's `per_row_diag_W`). With repeated columns per label the 0/1 rows do
+# identify the variance, and there the caller's `unique = true` is kept. `labels` holds
+# one label vector per term; `nothing` means one column per label.
+function _grouped_drop_binary_unique(terms, trials::AbstractMatrix, kind::Symbol, labels = nothing)
+    kind === :binomial && all(==(1.0), trials) || return terms
+    any(term -> term.mode === :latent && term.unique, terms) || return terms
+    out = GroupingTerm[]
+    for (i, term) in enumerate(terms)
+        per_column = labels === nothing || allunique(labels[i])
+        if term.mode === :latent && term.unique && (per_column || term.name === :unit)
+            if per_column
+                @info "Binomial with one trial per cell: dropping the unique variances (unique=true) next to the latent term; they are not identified from binary data. The fit is the latent-only model, as in R gllvmTMB." source=term.name
+            else
+                @info "Binomial with one trial per cell: dropping the unique variances (unique=true) next to the latent term at the unit level, as R gllvmTMB does for its default Psi. The fit is the latent-only model. The repeated columns per unit could identify these variances: to estimate them, sum the repeats to one column per unit and pass the counts as N." source=term.name
+            end
+            term = GroupingTerm(term.name, term.mode, term.rank, false, false)
+        end
+        push!(out, term)
+    end
+    return out
+end
+
 function _warn_covariance_redundancy(source, parameter_count, covariance_dimension)
     parameter_count > covariance_dimension || return nothing
     @warn "Covariance is structurally non-identifiable in its current coordinates; loadings and unique variances cannot be separated. Total covariance may still be identifiable. Use a non-redundant supported covariance representation; full-coordinate Wald intervals may be unavailable." source parameter_count covariance_dimension

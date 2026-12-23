@@ -299,6 +299,7 @@ _grouped_site_mode(fams::AbstractVector{<:NegativeBinomial}, a...; kw...) = _nb_
 _grouped_site_mode(fams::AbstractVector{<:NB1}, a...; kw...)              = _nb1_grouped_site_mode(fams, a...; kw...)
 _grouped_site_mode(fams::AbstractVector{<:Gamma}, a...; kw...)            = _gamma_grouped_site_mode(fams, a...; kw...)
 _grouped_site_mode(fams::AbstractVector{<:Beta}, a...; kw...)             = _beta_grouped_site_mode(fams, a...; kw...)
+_grouped_site_mode(fams::AbstractVector{<:TweedieED}, a...; kw...)       = _tweedie_grouped_mode(fams, a...; kw...)
 _grouped_site_mode(fams::AbstractVector, a...; kw...)                     = (_grouped_laplace_mode(fams, a...; kw...), true)
 function _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = nothing, offset = nothing)
     size(Λ, 2) == 0 && return zeros(Float64, 0)
@@ -326,7 +327,7 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
 end
 
 # The offset `getLV` / `predict` add for a grouped fit that keeps its training offset in
-# `fit.offset` (NBGroupedFit, NB1GroupedFit, BetaGroupedFit, GammaGroupedFit; #788). An
+# `fit.offset` (NBGroupedFit, NB1GroupedFit, BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit; #788). An
 # explicit matrix whose size is not that of Y is a DimensionMismatch, as before the fit kept
 # its offset; otherwise the rule of `_laplace_prediction_offset` (src/postfit.jl): a Y of
 # the training size uses the stored offset, new units need their own offset (a p×n matrix,
@@ -651,10 +652,20 @@ function _grouped_warm_start(Zemp::AbstractMatrix, K::Integer, β_init, Λ_init;
     if β_init !== nothing
         length(β_init) == p || throw(ArgumentError(
             "β_init has length $(length(β_init)); expected p = $p"))
+        # A NaN or Inf start reached the SVD of the centred warm-start matrix as a raw
+        # LAPACK error.
+        all(isfinite, β_init) || throw(ArgumentError(
+            "$caller: β_init must be finite; got $(β_init[findfirst(!isfinite, β_init)]) " *
+            "at index $(findfirst(!isfinite, β_init))"))
     end
     if Λ_init !== nothing
         size(Λ_init) == (p, K) || throw(ArgumentError(
             "Λ_init has size $(size(Λ_init)); expected (p, K) = ($p, $K)"))
+        # A NaN or Inf loading put every objective evaluation on the failure sentinel, so
+        # the call returned the start with loglik = -Inf and no message.
+        all(isfinite, Λ_init) || throw(ArgumentError(
+            "$caller: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
     end
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
          _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = mask,
@@ -1522,7 +1533,7 @@ function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
     _mask_warmstart!(Zemp, msk)
-    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init)
+    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init; caller = "fit_beta_gllvm_grouped")
     θ0 = vcat(β0, pack_lambda(Λ0), fill(log(10.0), G))
 
     function negll(θ)
@@ -2037,6 +2048,9 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     if Λ_init !== nothing
         size(Λ_init) == (p, K) ||
             throw(ArgumentError("fit_gamma_gllvm_grouped: Λ_init must be $(p)×$(K); got $(size(Λ_init))"))
+        all(isfinite, Λ_init) || throw(ArgumentError(   # as in `_grouped_warm_start`
+            "fit_gamma_gllvm_grouped: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
         Λ0 = Matrix{Float64}(Λ_init)
     end
     θ0 = vcat(β0, pack_lambda(Λ0), fill(log(2.0), G))
@@ -2973,6 +2987,11 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    # The same range check as the vector-`power` method below. Without it `power = 1`
+    # returned NaN, `power = NaN` returned -Inf, `power = 2` was a raw InexactError and a
+    # power above 2 a raw DomainError.
+    isfinite(power) && 1.0 < power < 2.0 ||
+        throw(ArgumentError("the Tweedie power must be finite and strictly between 1 and 2; got $power"))
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power)) for t in 1:p]
     acc = 0.0
@@ -3019,7 +3038,8 @@ species→group map `group` (length p), the `link`, the maximised Laplace `logli
 (`Var_t = φ[group[t]]·μ_t^power`). `converged` uses the same `_tweedie_verdict`
 contract as [`fit_tweedie_gllvm`](@ref): a successfully evaluated objective, a
 strictly interior power, and a gradient residual small relative to the
-objective's scale.
+objective's scale. `offset` is the training offset (p×n), or `nothing` for a fit made
+without one.
 """
 struct TweedieGroupedFit
     β::Vector{Float64}
@@ -3033,7 +3053,13 @@ struct TweedieGroupedFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     power_fixed::Bool # true only when `power = p0` removed all power coordinates
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (11 positional args): no stored training offset.
+TweedieGroupedFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian, power_fixed) =
+    TweedieGroupedFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian,
+                      power_fixed, nothing)
 
 # Positional compatibility constructor (2026-08-28): see NBGroupedFit above.
 # Defaults to `:observed` (2026-08-28 alignment), matching the NB2/Beta/NB1/
@@ -3062,6 +3088,25 @@ _loglik(fit::TweedieGroupedFit)   = fit.loglik
 function _nparams(fit::TweedieGroupedFit)
     p, K = size(fit.Λ)
     return p + rr_theta_len(p, K) + length(fit.φ) + (fit.power_fixed ? 0 : 1)
+end
+
+"""
+    getLV(fit::TweedieGroupedFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+
+Conditional latent-variable scores for a grouped-dispersion Tweedie fit, using the
+per-trait dispersion `φ[group[t]]` and shared `power` in the same Laplace mode
+equations as the grouped likelihood. On a fit made with an `offset` the modes include it:
+the stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
+`offset` you pass; new units from an offset fit without an `offset` are refused.
+"""
+function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+               rotate::Bool = true, mask = nothing, offset = nothing)
+    p = size(Y, 1)
+    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
+    φvec = [fit.φ[fit.group[t]] for t in 1:p]
+    fams = [TweedieED(float(φvec[t]), float(fit.power)) for t in 1:p]
+    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = mask, offset = offset)
 end
 
 """
@@ -3174,13 +3219,13 @@ converged fits, with the same seeding and selection as `n_init` in
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 """
-function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+function fit_tweedie_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_tweedie_gllvm_grouped: n_init must be at least 1; got $n_init"))
     return _best_of_starts(_fit_tweedie_gllvm_grouped_start, Y, K, n_init, kwargs)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_tweedie_gllvm_grouped` body).
-function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix{<:Real}; K::Integer,
+function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         power::Union{Nothing,Real} = nothing, power_group::Symbol = :shared,
         power_init::Union{Real,AbstractVector} = 1.5,
@@ -3221,6 +3266,9 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix{<:Real}; K::Integer,
     if Λ_init !== nothing
         size(Λ_init) == (p, K) ||
             throw(ArgumentError("fit_tweedie_gllvm_grouped: Λ_init must be $(p)×$(K); got $(size(Λ_init))"))
+        all(isfinite, Λ_init) || throw(ArgumentError(   # as in `_grouped_warm_start`
+            "fit_tweedie_gllvm_grouped: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
         Λ0 = Matrix{Float64}(Λ_init)
     end
     ξ0 = spec.nfree == 0 ? Float64[] :
@@ -3295,5 +3343,6 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix{<:Real}; K::Integer,
                                        Optim.iterations(res), hessian)
     end
     return TweedieGroupedFit(β̂, Λ̂, φ̂g, p̂[1], gidx, link, loglik, conv,
-                             Optim.iterations(res), hessian, spec.fixed)
+                             Optim.iterations(res), hessian, spec.fixed,
+                             offset === nothing ? nothing : Matrix{Float64}(offset))
 end

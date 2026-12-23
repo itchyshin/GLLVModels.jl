@@ -432,7 +432,7 @@ bootstrap refits would drop the pins.
 
 | `parm`                        | quantity                                      | `:wald` (transform)                    | `:profile`               | `:bootstrap` |
 |-------------------------------|-----------------------------------------------|----------------------------------------|--------------------------|--------------|
-| `"communality[t]"`            | `communality(fit)[t]`                         | [`communality_wald_ci`](@ref) (logit)  | withdrawn (refused)      | `bootstrap_ci_derived` |
+| `"communality[t]"`            | `communality(fit; denominator = :site)[t]`    | [`communality_wald_ci`](@ref) (logit)  | withdrawn (refused)      | `bootstrap_ci_derived` |
 | `"icc[t]"` or `"repeatability[t]"` | [`extract_ICC_site`](@ref)`(fit)[t]`  | [`icc_wald_ci`](@ref) (logit)          | withdrawn (refused)      | `bootstrap_ci_derived` |
 | `"rho[i,j]"` or `"correlation[i,j]"` | `correlation(fit)[i,j]`                | [`correlation_wald_ci`](@ref) (Fisher-z; `:fisher_z` is the same interval) | withdrawn (refused) | same |
 | `"proportion:<component>[t]"` | `proportions(fit; component)[t]`              | [`icc_wald_ci`](@ref) (logit)          | withdrawn (refused)      | same |
@@ -798,8 +798,8 @@ function _confint_expand_derived(fit::GllvmFit, pr)
     kind, word, raw = pr.kind, pr.word, pr.raw
     # gllvmTMB's tier spellings (communality:unit:t, rho:unit:i,j) select its aligned
     # estimands (extract_communality, extract_correlations), which differ from the
-    # communality(fit) / correlation(fit) quantities this route computes; refuse them
-    # rather than let one name mean two numbers.
+    # communality(fit; denominator = :site) / correlation(fit) quantities this route
+    # computes; refuse them rather than let one name mean two numbers.
     tier_msg(q, form) = "confint: gllvmTMB's tier spelling \"$raw\" names its aligned $q estimand, " *
         "which differs from the $q this route computes; write $form instead (see the " *
         "confint docstring for which quantity that is)"
@@ -887,7 +887,7 @@ end
 # The public accessor of the quantity, as a function of a fit: what the bootstrap
 # evaluates on every refit (so the interval is for exactly that accessor).
 function _confint_derived_accessor(tg, Σ_phy)
-    tg.kind === :communality && return f -> communality(f)[tg.t]
+    tg.kind === :communality && return f -> communality(f; denominator = :site)[tg.t]
     tg.kind === :icc && return f -> extract_ICC_site(f)[tg.t]
     tg.kind === :rho && return f -> correlation(f)[tg.i, tg.j]
     tg.kind === :proportion && return f -> proportions(f; component = tg.comp)[tg.t]

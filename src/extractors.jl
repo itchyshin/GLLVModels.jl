@@ -59,7 +59,11 @@ end
 # Between-unit (species/site "B") and within-unit ("W") covariance pieces
 # for a Gaussian GllvmFit, mirroring the v_B,t / v_W,t split documented in
 # extract-repeatability.R: v_B,t = (Λ_B Λ_B')_tt + σ²_B,t;
-# v_W,t = (Λ_W Λ_W')_tt + σ²_W,t + σ²_eps.
+# v_W,t = (Λ_W Λ_W')_tt + σ²_W,t + σ²_eps. These two always sum to
+# `sigma_y_site(fit)`. On a has_diag fit with K_W == 0 the public
+# `extract_Sigma(level = :unit)` is that whole sum, so callers that ADD or
+# compare the two tiers (ICC, Omega at :total, `summary`) must use these
+# helpers, or `σ²_W + σ²_eps` is counted twice.
 function _sigma_unit(fit::GllvmFit)
     Λ = fit.pars.Λ
     Σ = Λ * Λ'
@@ -103,7 +107,10 @@ Implied trait covariance at one tier of a fitted Gaussian GLLVM, mirroring
 `gllvmTMB::extract_Sigma()`. `level`:
 
   - `:unit`     — between-unit (species/site, "B") tier,
-                  `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)`.
+                  `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)`. With `has_diag = true` and
+                  `K_W == 0` it is instead the identified total
+                  `sigma_y_site(fit)`, as in R, and the `:unique` part is
+                  `σ²_B + σ²_W + σ²_eps`.
   - `:unit_obs` — within-unit (observation, "W") tier,
                   `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W) + σ²_eps·I`.
   - `:site`     — the full per-site covariance `sigma_y_site(fit)` (a GLLVModels.jl
@@ -126,17 +133,38 @@ Deviation from R: GLLVModels.jl has no `phy`/`spatial`/`*_slope` tiers yet (thos
 augmented-block tiers belong to structured-term recognizers, Cluster 3 of
 the missing-surface work order); requesting them throws `ArgumentError`.
 
+With `has_diag = true` and `K_W == 0`, do not add the `:unit` and `:unit_obs`
+results: `:unit` already contains all of `:unit_obs`. Use `level = :site` for
+the total.
+
 Identification: each column of `y` is one unit observed once, so the data
 identify only the sum of the two tiers, `Λ_B Λ_Bᵀ + Λ_W Λ_Wᵀ` and
 `σ²_B + σ²_W + σ²_eps`, not the split (#135). With `K_W > 0` (for the
 loadings) or `has_diag = true` (for the diagonal), the `:unit` and
 `:unit_obs` results depend on the starting values and should not be
-interpreted; `:site` uses only the identified total. A `GllvmFit` with
+interpreted, except `:unit` with `has_diag = true` and `K_W == 0`, which is
+the identified total; `:site` uses only the identified total. A `GllvmFit` with
 `K_W > 0` matches a single-tier fit with `K + K_W` axes. To separate the
 tiers, fit repeated observations per unit with
 [`fit_twolevel_gaussian`](@ref) and use the [`TwoLevelFit`](@ref) method.
 """
 function extract_Sigma(fit::GllvmFit; level::Symbol = :unit, part::Symbol = :total)
+    out = _extract_sigma_split(fit; level = level, part = part)
+    (out.level === :unit && part !== :shared && _r_unit_folds_diag(fit)) || return out
+    Σ = Matrix(sigma_y_site(fit))  # identified total, as R (#701)
+    part === :total && return (Sigma = Σ, R = _cov2cor(Σ), level = out.level, part = part)
+    # Identified unit-tier unique part: diag(Σ_y) - diag(ΛΛ').
+    return (s = diag(Σ) .- diag(fit.pars.Λ * fit.pars.Λ'), level = out.level, part = part)
+end
+
+# `extract_Sigma` with the fitted tier split at every level: on a has_diag fit with
+# K_W == 0 the `:unit` tier is `_sigma_unit(fit)`, not the identified total. The other
+# readouts of a tier covariance (`extract_Sigma_table`, `extract_residual_cov`/`_cor`,
+# `getResidualCov`/`Cor`, `plot_Sigma_table`/`_heatmap`, the standardized rotated
+# loadings) report this; #1307 changes `extract_Sigma` only. Other fit types have no
+# such difference.
+_extract_sigma_split(fit; kwargs...) = extract_Sigma(fit; kwargs...)
+function _extract_sigma_split(fit::GllvmFit; level::Symbol = :unit, part::Symbol = :total)
     lvl = _canonical_level(level)
     if lvl === :site
         part === :total || throw(ArgumentError(
@@ -200,12 +228,16 @@ value)`, mirroring `gllvmTMB::extract_Sigma_table()`'s tidy-data-frame
 return but as a `Vector{NamedTuple}` rather than an R `data.frame`. `part`
 must be `:total` or `:shared` (the two matrix-valued parts); `:unique` is a
 vector, not a table — call [`extract_Sigma`](@ref) directly for it.
+
+On a Gaussian fit with `has_diag = true` and `K_W == 0`, `level = :unit` gives the
+fitted split `Λ_B Λ_Bᵀ + diag(σ²_B)`, not the identified total that `extract_Sigma`
+returns there.
 """
 function extract_Sigma_table(fit::_GllvmOrTwoLevel; level::Symbol = :unit, part::Symbol = :total)
     part === :unique && throw(ArgumentError(
         "extract_Sigma_table is for matrix-valued parts (:total, :shared); " *
         "for :unique call extract_Sigma(fit; level=level, part=:unique) directly"))
-    out = extract_Sigma(fit; level = level, part = part)
+    out = _extract_sigma_split(fit; level = level, part = part)
     Σ = out.Sigma
     p = size(Σ, 1)
     rows = NamedTuple{(:trait_i, :trait_j, :value), Tuple{Int, Int, Float64}}[]
@@ -271,7 +303,7 @@ extract_rotated_loadings(fit) = (Λ = getLoadings(fit; rotate = true), R = rotat
 # has one unit per column of `y`, so the data identify only the SUM
 # `σ²_B + σ²_W + σ_eps²` of its diagonal terms, never the split. R fits that
 # whole sum as the single unit-tier unique part, so the matching unit-tier
-# total is `sigma_y_site(fit)` (the same denominator `communality()` uses),
+# total is `sigma_y_site(fit)` (the same denominator `communality(fit; denominator = :site)` uses),
 # and the diagonal W tier is already folded into it (#701).
 _r_unit_folds_diag(fit::GllvmFit) = fit.model.has_diag && fit.model.K_W == 0
 
@@ -320,6 +352,16 @@ function _r_tier_present(fit::GllvmFit, lvl::Symbol)
     fit.model.K_W > 0 || (fit.model.has_diag && fit.pars.σ²_W !== nothing)
 end
 
+# A TwoLevelFit has the two tiers :unit and :unit_obs only. `:site` is a valid level name
+# (the GllvmFit extension), so `_canonical_level` passes it; without this check it fell
+# through to the :unit_obs branch of the two-level methods below.
+function _twolevel_level(level::Symbol)
+    lvl = _canonical_level(level)
+    lvl === :site && throw(ArgumentError(
+        "TwoLevelFit has no :site tier; use level = :unit or :unit_obs"))
+    return lvl
+end
+
 function _validate_communality_level(level::Symbol)
     level === :total && return :total
     lvl = _canonical_level(level)
@@ -343,7 +385,7 @@ shared and total tiers coincide exactly and `c²_t` degenerates to `1.0` for
 every trait, matching `gllvmTMB` for the same model structure.
 
 `level = :total` returns the total-variance estimand
-(forwards to [`communality`](@ref)): shared / `sigma_y_site(fit)`, i.e.
+(forwards to `communality(fit; denominator = :site)`): shared / `sigma_y_site(fit)`, i.e.
 every non-phylo tier the fit carries plus `σ_eps²`. The two estimands agree
 only when `σ_eps == 0` and there is no W-tier.
 
@@ -351,7 +393,7 @@ With `has_diag = true` and `K_W == 0`, the data identify only the sum
 `σ²_B + σ²_W + σ_eps²` of the diagonal terms (one unit per column of `y`),
 and R fits that whole sum as the unit-tier unique part. The `:unit` value
 therefore uses the identified denominator `sigma_y_site(fit)` and equals
-[`communality`](@ref) (#701); `level = :unit_obs` carries no separate tier in
+`communality(fit)` (#701); `level = :unit_obs` carries no separate tier in
 that case.
 
 `level = :unit_obs` needs a within-unit loading block (`K_W > 0`). Without
@@ -364,7 +406,7 @@ holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
 """
 function extract_communality(fit::GllvmFit; level::Symbol = :unit)
     lvl = _validate_communality_level(level)
-    lvl === :total && return communality(fit)
+    lvl === :total && return communality(fit; denominator = :site)
     # No W-tier loading block: no reduced-rank term at `:unit_obs`, so there is
     # no tier-scoped communality (R returns NULL). Without this guard a stored
     # diagonal `σ²_W > 0` gave 0 / σ²_W = 0, a zero communality for a tier that
@@ -381,10 +423,11 @@ end
     extract_communality(fit::TwoLevelFit; level::Symbol = :unit) -> Vector
 
 `level = :unit` returns [`communality_B`](@ref); `level = :unit_obs` returns
-[`communality_W`](@ref).
+[`communality_W`](@ref). `level = :site` throws an `ArgumentError`: a two-level fit
+has no `:site` tier.
 """
 function extract_communality(fit::TwoLevelFit; level::Symbol = :unit)
-    lvl = _canonical_level(level)
+    lvl = _twolevel_level(level)
     return lvl === :unit ? communality_B(fit) : communality_W(fit)
 end
 
@@ -433,10 +476,11 @@ end
     extract_correlations(fit::TwoLevelFit; level::Symbol = :unit) -> Matrix
 
 `level = :unit` returns [`correlation_B`](@ref); `level = :unit_obs` returns
-[`correlation_W`](@ref).
+[`correlation_W`](@ref). `level = :site` throws an `ArgumentError`: a two-level fit
+has no `:site` tier.
 """
 function extract_correlations(fit::TwoLevelFit; level::Symbol = :unit)
-    lvl = _canonical_level(level)
+    lvl = _twolevel_level(level)
     return lvl === :unit ? correlation_B(fit) : correlation_W(fit)
 end
 
@@ -452,37 +496,105 @@ extract_correlations(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
 """
     extract_cross_correlations(fit; level::Symbol = :unit,
                                 traits_i, traits_j) -> Matrix
+    extract_cross_correlations(fit; level::Symbol = :unit,
+                                block_indices, partner_indices=nothing)
 
-Cross-trait correlation SUBMATRIX `R[traits_i, traits_j]` between two named
-groups of traits (by positional integer index), mirroring the block-slicing
-intent of `gllvmTMB::extract_cross_correlations()`. Deviation from R: no
-Fisher-z confidence band and no name-based trait subsetting (positional
-integer indices only, matching GLLVModels.jl's convention elsewhere — see
-[`extract_Gamma`](@ref)); the CI band is Cluster 2 (derived-CI surfaces).
+Two readings of the same name.
 
-`level = :unit` is the only value accepted for `fit::GllvmFit` (it forwards
-to [`extract_correlations`](@ref)'s own `level` default, R-tier-scoped as
-of the estimand-alignment decision — see `extract_correlations`'s
-docstring); any other value is validated and thrown, matching
-[`bootstrap_Sigma`](@ref)'s validate-and-throw pattern, rather than being
-silently ignored.
+With `traits_i` and `traits_j`, return the cross-trait correlation submatrix
+`R[traits_i, traits_j]` (positional integer indices). That submatrix is the
+historical GLLVModels.jl method. It reads [`extract_correlations`](@ref), has
+no Fisher-z band, and does not subset by trait name (see [`extract_Gamma`](@ref)).
+For `fit::GllvmFit`, `level = :unit` is the only accepted value; any other
+level is validated and thrown, matching [`bootstrap_Sigma`](@ref).
+
+With `block_indices`, return the nominal-block multiple correlation of
+`gllvmTMB::extract_cross_correlations()`: each partner column against the
+linear span of the block. The block is the caller's contrast columns (this
+package does not infer a multinomial trait). The correlation is the one
+[`extract_correlations`](@ref) returns at the same `level`, so a one-column
+block gives the absolute value of the `traits_i` and `traits_j` result.
+`partner_indices` defaults to every column outside the block. `GllvmFit`
+again accepts only `level = :unit`; `TwoLevelFit` accepts `:unit` and
+`:unit_obs`. Point estimates only: no interval columns. See the matrix
+method for the quadratic form, the returned fields, and the input checks.
+
+The block route applies the formula to a Gaussian fit's own columns. It does not
+give the nominal-trait result of gllvmTMB, because GLLVModels.jl cannot fit a
+multinomial trait with latent variables. On a fit with no diagonal term
+(`has_diag = false`, the default), a block whose loadings span all `K` latent
+axes explains every partner exactly, so `multiple_r` is 1 whatever the data.
+With `K_W > 0`, the `:unit` tier of a `GllvmFit` is not identified, and neither
+is this result.
 """
 function extract_cross_correlations(fit::GllvmFit; level::Symbol = :unit,
-                                    traits_i::AbstractVector{<:Integer},
-                                    traits_j::AbstractVector{<:Integer})
-    lvl = _canonical_level(level)
-    lvl === :unit || throw(ArgumentError(
-        "extract_cross_correlations(::GllvmFit) currently supports level = :unit only " *
-        "(GLLVModels.jl computes one site-level correlation tier for GllvmFit); got :$level"))
-    R = extract_correlations(fit)
-    return Matrix(R[traits_i, traits_j])
+                                    traits_i::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    traits_j::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    block_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    partner_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing)
+    block_mode = block_indices !== nothing
+    slice_mode = traits_i !== nothing || traits_j !== nothing
+    if block_mode && slice_mode
+        throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) accepts either traits_i and traits_j " *
+            "(positional correlation submatrix) or block_indices (nominal-block multiple-R), not both"))
+    elseif block_mode
+        lvl = _canonical_level(level)
+        lvl === :unit || throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) currently supports level = :unit only " *
+            "(GLLVModels.jl computes one site-level correlation tier for GllvmFit); got :$level"))
+        Σ = _r_tier_total(fit, lvl)
+        return extract_cross_correlations(Σ, block_indices;
+                                           partner_idx = partner_indices, is_covariance = true)
+    elseif slice_mode
+        (traits_i === nothing || traits_j === nothing) && throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) requires both traits_i and traits_j " *
+            "for a positional correlation submatrix"))
+        lvl = _canonical_level(level)
+        lvl === :unit || throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) currently supports level = :unit only " *
+            "(GLLVModels.jl computes one site-level correlation tier for GllvmFit); got :$level"))
+        R = extract_correlations(fit)
+        return Matrix(R[traits_i, traits_j])
+    else
+        throw(ArgumentError(
+            "extract_cross_correlations(::GllvmFit) requires traits_i and traits_j, " *
+            "or block_indices for the nominal-block multiple correlation"))
+    end
 end
 function extract_cross_correlations(fit::TwoLevelFit; level::Symbol = :unit,
-                                    traits_i::AbstractVector{<:Integer},
-                                    traits_j::AbstractVector{<:Integer})
-    R = extract_correlations(fit; level = level)
-    return Matrix(R[traits_i, traits_j])
+                                    traits_i::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    traits_j::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    block_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+                                    partner_indices::Union{Nothing,AbstractVector{<:Integer}} = nothing)
+    block_mode = block_indices !== nothing
+    slice_mode = traits_i !== nothing || traits_j !== nothing
+    if block_mode && slice_mode
+        throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) accepts either traits_i and traits_j " *
+            "(positional correlation submatrix) or block_indices (nominal-block multiple-R), not both"))
+    elseif block_mode
+        lvl = _canonical_level(level)
+        (lvl === :unit || lvl === :unit_obs) || throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) block multiple-R supports " *
+            "level = :unit or :unit_obs; got :$level"))
+        Σ = extract_Sigma(fit; level = lvl, part = :total).Sigma
+        return extract_cross_correlations(Σ, block_indices;
+                                           partner_idx = partner_indices, is_covariance = true)
+    elseif slice_mode
+        (traits_i === nothing || traits_j === nothing) && throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) requires both traits_i and traits_j " *
+            "for a positional correlation submatrix"))
+        R = extract_correlations(fit; level = level)
+        return Matrix(R[traits_i, traits_j])
+    else
+        throw(ArgumentError(
+            "extract_cross_correlations(::TwoLevelFit) requires traits_i and traits_j, " *
+            "or block_indices for the nominal-block multiple correlation"))
+    end
 end
+
+include("extract_cross_correlations_block.jl")
 
 # ---------------------------------------------------------------------------
 # Residual covariance / correlation — thin re-slice of extract_Sigma, plus
@@ -495,19 +607,24 @@ end
 Implied trait covariance at the given tier — the `Sigma` component of
 [`extract_Sigma`](@ref) (`part = :total`). Mirrors
 `gllvmTMB::extract_residual_cov()`.
+
+On a Gaussian fit with `has_diag = true` and `K_W == 0`, `level = :unit` gives the
+fitted split `Λ_B Λ_Bᵀ + diag(σ²_B)`, not the identified total that `extract_Sigma`
+returns there.
 """
 extract_residual_cov(fit::_GllvmOrTwoLevel; level::Symbol = :unit) =
-    extract_Sigma(fit; level = level, part = :total).Sigma
+    _extract_sigma_split(fit; level = level, part = :total).Sigma
 
 """
     extract_residual_cor(fit; level::Symbol = :unit) -> Matrix
 
 Implied trait correlation at the given tier — the `R` component of
 [`extract_Sigma`](@ref) (`part = :total`). Mirrors
-`gllvmTMB::extract_residual_cor()`.
+`gllvmTMB::extract_residual_cor()`. It is the correlation of
+[`extract_residual_cov`](@ref), whose note on `has_diag = true` fits applies.
 """
 extract_residual_cor(fit::_GllvmOrTwoLevel; level::Symbol = :unit) =
-    extract_Sigma(fit; level = level, part = :total).R
+    _extract_sigma_split(fit; level = level, part = :total).R
 
 """
     getResidualCov(fit; level::Symbol = :unit) -> Matrix
@@ -588,7 +705,7 @@ denominator) — those components/level are not part of this alignment slice.
 
 With `has_diag = true` and `K_W == 0`, the denominator is the identified
 `sigma_y_site(fit)` diagonal and the `:shared` value equals
-[`communality`](@ref) (#701); the diagonal W tier is already inside it. With
+`communality(fit)` (#701); the diagonal W tier is already inside it. With
 `K_W > 0`, a `GllvmFit` does not identify the split between the `:unit` and
 `:unit_obs` tiers (one unit per column of `y`), so the tier-scoped value
 depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
@@ -708,8 +825,10 @@ extract_repeatability(fit::TwoLevelFit) = repeatability(fit)
     extract_ICC_site(fit::GllvmFit) -> Vector
 
 Per-trait unit-level intraclass correlation `ICC_t = v_B,t / (v_B,t + v_W,t)`,
-`v_B,t = diag(extract_Sigma(fit; level=:unit).Sigma)`,
-`v_W,t = diag(extract_Sigma(fit; level=:unit_obs).Sigma)`. Mirrors
+`v_B,t = (Λ_B Λ_Bᵀ)_tt + σ²_B,t`,
+`v_W,t = (Λ_W Λ_Wᵀ)_tt + σ²_W,t + σ²_eps`. This is the fitted split of
+`diag(sigma_y_site(fit))`, also on a `has_diag = true`, `K_W == 0` fit, where
+`extract_Sigma(fit; level = :unit)` reports the identified total instead. Mirrors
 `gllvmTMB::extract_ICC_site()` (`link_residual = "none"`; GLLVModels.jl's
 `GllvmFit` is Gaussian-only so there is no implicit link residual to add).
 NaN where `v_B,t + v_W,t` is not finite-positive, matching R's
@@ -721,8 +840,8 @@ the tier-scoped value depends on the starting values; see
 [`extract_Sigma(::GllvmFit)`](@ref).
 """
 function extract_ICC_site(fit::GllvmFit)
-    vB = diag(extract_Sigma(fit; level = :unit, part = :total).Sigma)
-    vW = diag(extract_Sigma(fit; level = :unit_obs, part = :total).Sigma)
+    vB = diag(_sigma_unit(fit))
+    vW = diag(_sigma_unit_obs(fit))
     denom = vB .+ vW
     return [((isfinite(denom[t]) && denom[t] > 0) ? vB[t] / denom[t] : NaN) for t in eachindex(denom)]
 end
@@ -794,15 +913,15 @@ Gram `Λ_phy_aug Λ_phy_augᵀ` (the historical value; it matches `B` on the
 diagonal when `diag(Σ_phy) == 1`, and everywhere only when `Σ_phy` is all ones).
 
 `level = :total` returns the unconditional-sum estimand
-(`Σ_unit + Σ_unit_obs` via `extract_Sigma`, `:unit_obs` always including
-`σ_eps²·I` regardless of W-tier presence) plus the same phylogenetic block.
+(`Σ_unit + Σ_unit_obs` from the fitted split, `Σ_unit_obs` always including
+`σ_eps²·I` regardless of W-tier presence; the sum is `sigma_y_site(fit)`) plus
+the same phylogenetic block.
 """
 function extract_Omega(fit::GllvmFit; level::Symbol = :auto,
                        Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     p = fit.model.p
     Ω = if level === :total
-        Matrix(extract_Sigma(fit; level = :unit, part = :total).Sigma .+
-               extract_Sigma(fit; level = :unit_obs, part = :total).Sigma)
+        Matrix(_sigma_unit(fit) .+ _sigma_unit_obs(fit))
     else
         level === :auto || throw(ArgumentError("level must be :auto or :total; got $(level)"))
         acc = zeros(Float64, p, p)

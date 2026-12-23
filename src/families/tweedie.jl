@@ -97,6 +97,13 @@ function _tweedie_logA(y::Float64, φ::Float64, p::Float64)
     return -log(y) + w0 + log(s)
 end
 
+# The normalising series `_tweedie_logA` is written for Float64. `float(y)` keeps a
+# Float32 or BigFloat as it is, so a Float32 response reached that helper and raised a
+# MethodError, which the fitters' guard turned into loglik = -Inf. Plain real numbers
+# are therefore taken to Float64; anything else (a dual number in μ) is left alone.
+_tweedie_f64(x::Union{AbstractFloat, Integer, Rational, AbstractIrrational}) = Float64(x)
+_tweedie_f64(x::Real) = float(x)
+
 """
     tweedie_logpdf(y, μ, φ, p) -> Float64
 
@@ -106,7 +113,7 @@ and `Var = φ μ^p`. Handles the exact point mass at `y = 0` and the positive
 continuous part (the latter via the μ-free normalising series `log a(y,φ,p)`).
 """
 function tweedie_logpdf(y::Real, μ::Real, φ::Real, p::Real)
-    y = float(y); μ = float(μ); φ = float(φ); p = float(p)
+    y = _tweedie_f64(y); μ = _tweedie_f64(μ); φ = _tweedie_f64(φ); p = _tweedie_f64(p)
     μ = max(μ, 1e-12)
     if y == 0.0
         # series term is 0, log a(0) = 0
