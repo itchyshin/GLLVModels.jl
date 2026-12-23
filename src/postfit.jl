@@ -18,7 +18,7 @@ const AnyGllvmFit = Union{
     CensoredPoissonFit, GP1Fit, NB1Fit, COMPoissonFit, BetaBinomialFit,
     BetaBinomialGroupedFit, BetaBinomialGroupedCovFit, BetaHurdleFit,
     DeltaLogNormalFit, HurdlePoissonFit, HurdleNBFit, DeltaGammaFit,
-    ZIPFit, ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, ZIBCovFit,
+    ZIPFit, ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, ZIBCovFit, ZiFit,
     NBGroupedFit, NBGroupedCovFit, BetaGroupedFit, BetaGroupedCovFit,
     GammaGroupedFit, GammaGroupedCovFit, NB1GroupedFit, NB1GroupedCovFit,
     TweedieGroupedFit, TweediePerTraitPowerFit, OrderedBetaFit
@@ -867,31 +867,45 @@ function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     return length(Y)
 end
 
-# Training response shape for post-fit routes that accept `Y` (e.g. `deviance(fit, Y)`).
-function _fit_training_shape(fit::AnyGllvmFit)
-    p = size(_loadings(fit), 1)
-    n = nothing
-    if hasfield(typeof(fit), :offset) && fit.offset !== nothing && ndims(fit.offset) == 2
-        n = size(fit.offset, 2)
-    elseif hasfield(typeof(fit), :weights) && fit.weights !== nothing
-        n = size(fit.weights, 2)
-    elseif hasfield(typeof(fit), :integration) && fit.integration !== nothing
+# Number of traits (rows of the training `Y`) a fit was made with, or `nothing` when the fit does
+# not record it: a fit to a response vector, a categorical response, or an edge-rate vector only.
+_training_p(fit::AnyGllvmFit) = size(_loadings(fit), 1)
+_training_p(fit::PhyloGLMFit) = length(fit.β)
+_training_p(fit::Union{TwoLevelFit, EMPhyloFit}) = size(fit.Λ_B, 1)
+_training_p(::Union{PhyloGaussianFit, BranchREFit, RelaxedClockFit, SPDEGaussianFit, MultinomialFit}) = nothing
+
+# Number of sites (columns of the training `Y`), or `nothing` when the fit does not record it.
+_training_n(fit::RowEffectFit) = length(fit.ρ)
+_training_n(fit::SPDELatentFit) = size(fit.N, 2) > 0 ? size(fit.N, 2) : nothing
+function _training_n(fit::AnyGllvmFit)
+    T = typeof(fit)
+    if fit isa GllvmFit && hasproperty(fit.pars, :n_sites)
+        return fit.pars.n_sites
+    elseif hasfield(T, :offset) && fit.offset !== nothing && ndims(fit.offset) == 2
+        return size(fit.offset, 2)
+    elseif hasfield(T, :weights) && fit.weights !== nothing
+        return size(fit.weights, 2)
+    elseif hasfield(T, :integration) && fit.integration !== nothing
         data = getfield(fit.integration, :data)
-        if hasfield(typeof(data), :responses)
-            n = size(data.responses, 2)
-        end
+        hasfield(typeof(data), :responses) && return size(data.responses, 2)
     end
-    return p, n
+    return nothing
 end
 
+# Training response shape check for post-fit routes that accept `Y` (e.g. `deviance(fit, Y)`).
+# A dimension the fit does not record cannot be checked, and the caller is told so.
 function _check_training_response(fit::AnyGllvmFit, Y::AbstractMatrix, caller::AbstractString)
-    p, n = _fit_training_shape(fit)
+    p, n = _training_p(fit), _training_n(fit)
     py, ny = size(Y)
-    py == p || throw(ArgumentError(
+    p === nothing || py == p || throw(ArgumentError(
         "$caller: response `Y` has $py species (rows), but this fit was made with $p."))
-    if n !== nothing && ny != n
-        throw(ArgumentError(
-            "$caller: response `Y` has $ny sites (columns), but this fit's training data had $n."))
+    n === nothing || ny == n || throw(ArgumentError(
+        "$caller: response `Y` has $ny sites (columns), but this fit's training data had $n."))
+    if p === nothing || n === nothing
+        what = p === nothing && n === nothing ? "size" :
+               n === nothing ? "number of sites (columns)" : "number of species (rows)"
+        @warn "$caller: $(nameof(typeof(fit))) does not record the $what of its training data, " *
+              "so that part of the shape of `Y` was not checked. The result is for the training data."
     end
     return nothing
 end
@@ -1077,11 +1091,16 @@ function StatsAPI.stderror(fit::GllvmFit, Y::AbstractMatrix; kwargs...)
     return copy(ci.se)
 end
 
-# `coef(::GllvmCovFit)` returns covariate effects `γ` only; match that slice.
+# `coef(::GllvmCovFit)` returns covariate effects `γ` only; match that slice, entry by entry.
+# `confint` names the free coefficients only, so one held at 0 by `γ_fixed` gets a
+# standard error of 0 here (`vcov` does the same for pinned loadings).
 function StatsAPI.stderror(fit::GllvmCovFit, Y::AbstractMatrix; kwargs...)
     _stderror_wald_only(kwargs)
-    ci = confint(fit, Y; method = :wald, parm = "gamma", kwargs...)
-    return copy(ci.se)
+    haskey(kwargs, :parm) && return copy(confint(fit, Y; kwargs..., method = :wald).se)
+    se = zeros(Float64, length(fit.γ))
+    free = findall(!, fit.γ_fixed)
+    isempty(free) || (se[free] = confint(fit, Y; kwargs..., method = :wald, parm = "gamma").se)
+    return se
 end
 
 function StatsAPI.stderror(fit::AnyGllvmFit, Y::AbstractMatrix; kwargs...)
@@ -1833,6 +1852,164 @@ function Base.show(io::IO, ::MIME"text/plain", fit::BetaFit)
 end
 
 # ---------------------------------------------------------------------------
+# Multinomial post-fit methods (unordered categorical; FE softmax, η₁≡0, no LV).
+# ---------------------------------------------------------------------------
+
+_loglik(fit::MultinomialFit) = fit.loglik
+
+function _multinomial_category_probs(β::AbstractVector, γ::AbstractMatrix, x::AbstractVector)
+    η = multinomial_eta(β, γ, x)
+    # Subtract the maximum, then divide by the sum. `exp(η - logsumexp(η))`
+    # drops the log-sum once it is smaller than eps(max(η)), so tied logits
+    # such as `[0, 1e16, 1e16]` each come back as 1.
+    m = η[1]
+    @inbounds for k in 2:length(η)
+        η[k] > m && (m = η[k])
+    end
+    probs = Vector{Float64}(undef, length(η))
+    s = 0.0
+    @inbounds for k in eachindex(η)
+        wk = exp(Float64(η[k] - m))
+        probs[k] = wk
+        s += wk
+    end
+    @inbounds for k in eachindex(probs)
+        probs[k] /= s
+    end
+    return probs
+end
+
+function _multinomial_postfit_X(fit::MultinomialFit, n::Integer,
+        X::Union{Nothing, AbstractMatrix{<:Real}}, who::AbstractString)
+    p = size(fit.γ, 2)
+    if p == 0
+        X !== nothing && throw(ArgumentError(
+            "$who: MultinomialFit was fit without covariates; omit X"))
+        return nothing
+    end
+    X === nothing && throw(ArgumentError(
+        "$who on a covariate MultinomialFit needs the design `X` " *
+        "(the same n×p matrix passed to fit_multinomial_gllvm): $who(fit, Y; X=X)"))
+    size(X) == (n, p) || throw(DimensionMismatch(
+        "$who: multinomial X must be n×p = ($n, $p); got $(size(X))"))
+    # `predict` / `residuals` index `X[i, j]` on `1:n`. `size` also matches an
+    # axis `0:n-1`, and `@inbounds` then skips the first row and reads past the last.
+    Base.require_one_based_indexing(X)
+    return X
+end
+
+"""
+    predict(fit::MultinomialFit, Y; type=:class, X=nothing) -> 1×n, K×n, or 1×n×K
+
+In-sample predictions from the fitted FE softmax. `Y` is a `1×n` integer row,
+length-`n` vector, or `K×n` one-hot matrix (v1, one trait). `type=:link` returns
+the linear predictors `η` (`K×n`, with `η₁≡0` in each column); `type=:prob`
+category probabilities (`1×n×K`); `type=:class` / `:response` the modal category
+(`1×n` integers). Covariate fits need the training `X` (`n×p`, no intercept column).
+"""
+function predict(fit::MultinomialFit, Y::AbstractVecOrMat;
+                 type::Symbol = :class,
+                 X::Union{Nothing, AbstractMatrix{<:Real}} = nothing)
+    type in (:link, :prob, :class, :response) ||
+        throw(ArgumentError("type must be :link, :prob, :class, or :response; got :$type"))
+    y, K = _multinomial_response(Y; n_categories = fit.n_categories)
+    K == fit.n_categories || throw(DimensionMismatch(
+        "predict: Y implies K=$K but fit has n_categories=$(fit.n_categories)"))
+    n = length(y)
+    Xmat = _multinomial_postfit_X(fit, n, X, "predict")
+    p_cov = size(fit.γ, 2)
+    xbuf = p_cov == 0 ? Float64[] : Vector{Float64}(undef, p_cov)
+    if type === :link
+        ηmat = Matrix{Float64}(undef, K, n)
+        @inbounds for i in 1:n
+            if p_cov == 0
+                η = multinomial_eta(fit.β, fit.γ, xbuf)
+            else
+                for j in 1:p_cov
+                    xbuf[j] = Xmat[i, j]
+                end
+                η = multinomial_eta(fit.β, fit.γ, xbuf)
+            end
+            ηmat[:, i] .= η
+        end
+        return ηmat
+    end
+    if type === :prob
+        P = Array{Float64, 3}(undef, 1, n, K)
+        @inbounds for i in 1:n
+            if p_cov == 0
+                probs = _multinomial_category_probs(fit.β, fit.γ, xbuf)
+            else
+                for j in 1:p_cov
+                    xbuf[j] = Xmat[i, j]
+                end
+                probs = _multinomial_category_probs(fit.β, fit.γ, xbuf)
+            end
+            for k in 1:K
+                P[1, i, k] = probs[k]
+            end
+        end
+        return P
+    end
+    M = Matrix{Int}(undef, 1, n)
+    @inbounds for i in 1:n
+        if p_cov == 0
+            probs = _multinomial_category_probs(fit.β, fit.γ, xbuf)
+        else
+            for j in 1:p_cov
+                xbuf[j] = Xmat[i, j]
+            end
+            probs = _multinomial_category_probs(fit.β, fit.γ, xbuf)
+        end
+        M[1, i] = argmax(probs)
+    end
+    return M
+end
+
+"""
+    residuals(fit::MultinomialFit, Y; type=:dunnsmyth, X=nothing, rng=...) -> 1×n matrix
+
+Dunn–Smyth randomized quantile residuals under the fitted FE softmax: `u` uniform
+on `[P(Y < y), P(Y ≤ y)]` for the observed category `y`. Only `:dunnsmyth` is
+supported. Covariate fits need the training `X`.
+"""
+function residuals(fit::MultinomialFit, Y::AbstractVecOrMat;
+                   type::Symbol = :dunnsmyth,
+                   X::Union{Nothing, AbstractMatrix{<:Real}} = nothing,
+                   rng::AbstractRNG = Random.default_rng())
+    type === :dunnsmyth ||
+        throw(ArgumentError("multinomial residuals support type=:dunnsmyth only; got :$type"))
+    y, K = _multinomial_response(Y; n_categories = fit.n_categories)
+    K == fit.n_categories || throw(DimensionMismatch(
+        "residuals: Y implies K=$K but fit has n_categories=$(fit.n_categories)"))
+    n = length(y)
+    Xmat = _multinomial_postfit_X(fit, n, X, "residuals")
+    p_cov = size(fit.γ, 2)
+    xbuf = p_cov == 0 ? Float64[] : Vector{Float64}(undef, p_cov)
+    R = Matrix{Float64}(undef, 1, n)
+    @inbounds for i in 1:n
+        if p_cov == 0
+            probs = _multinomial_category_probs(fit.β, fit.γ, xbuf)
+        else
+            for j in 1:p_cov
+                xbuf[j] = Xmat[i, j]
+            end
+            probs = _multinomial_category_probs(fit.β, fit.γ, xbuf)
+        end
+        c = y[i]
+        Flo = c <= 1 ? 0.0 : sum(probs[1:(c - 1)])
+        Fhi = sum(probs[1:c])
+        # Sum the upper tail. `1 - CDF` erases a category mass below eps(1)
+        # (for example `exp(-40)` beside a probability of 1), so both survival
+        # bounds become 0 and the randomization interval collapses.
+        clo = sum(probs[c:end])
+        chi = sum(probs[(c + 1):end])
+        R[1, i] = _ds_z(Flo, Fhi, clo, chi, rand(rng))
+    end
+    return R
+end
+
+# ---------------------------------------------------------------------------
 # Ordinal post-fit methods (ordered categories 1:C; cumulative logit, common
 # ordered cutpoints τ; latent η = (Λz)_t, no intercept). The "fitted value" is
 # the modal category; residuals are Dunn–Smyth randomized quantile (discrete CDF).
@@ -1870,16 +2047,17 @@ function _check_trait_rows(fit, Y::AbstractMatrix, who::AbstractString)
 end
 
 """
-    getLV(fit::OrdinalFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::OrdinalFit, Y; X_lv=nothing, component=:total, rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for an ordinal fit: the per-site Laplace mode
 `ẑₛ` (at the fitted cutpoints). `Y` is the p×n matrix of ordinal responses (`1:C`);
 `rotate=true` applies the canonical [`rotation`](@ref).
 """
-function getLV(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::OrdinalFit, Y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     _check_trait_rows(fit, Y, "getLV")
@@ -1901,8 +2079,9 @@ function getLV(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
     Zout = component === :innovation ? Zt : Zmean .+ Zt
     return rotate ? Zout * _svd_rotation(fit.Λ) : Zout
 end
-function getLV(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "getLV")
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
@@ -1921,9 +2100,10 @@ end
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait ordinal cutpoints.
 """
-function getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix,
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "getLV")
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
@@ -1941,20 +2121,21 @@ function getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix{<:Integer},
 end
 
 """
-    predict(fit::OrdinalFit, Y; type=:class) -> matrix or p×n×C array
+    predict(fit::OrdinalFit, Y; X_lv=nothing, type=:class, mask=nothing) -> matrix or p×n×C array
 
 In-sample predictions at the Laplace mode `ẑ` (η = Λẑ). `type=:link` returns the
 linear predictor `η` (p×n); `type=:prob` the category probabilities (p×n×C array,
 summing to 1 over the last axis); `type=:class` / `:response` the modal category
 (p×n integer matrix).
 """
-function predict(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
+function predict(fit::OrdinalFit, Y::AbstractMatrix;
                  X_lv::Union{Nothing, AbstractMatrix} = nothing,
-                 type::Symbol = :class)
+                 type::Symbol = :class, mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "predict")
     type in (:link, :prob, :class, :response) ||
         throw(ArgumentError("type must be :link, :prob, :class, or :response; got :$type"))
     p, n = size(Y); C = fit.C
-    Z = getLV(fit, Y; X_lv = X_lv, rotate = false)
+    Z = getLV(fit, Y; X_lv = X_lv, rotate = false, mask = mask)
     η = fit.Λ * Z'                                   # p×n
     type === :link && return η
     if type === :prob
@@ -1975,13 +2156,14 @@ function predict(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
     end
     return M
 end
-function predict(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
-                 type::Symbol = :class)
+function predict(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
+                 type::Symbol = :class, mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "predict")
     type in (:link, :prob, :class, :response) ||
         throw(ArgumentError("type must be :link, :prob, :class, or :response; got :$type"))
     p, n = size(Y)
     Cmax = maximum(fit.C)
-    Z = getLV(fit, Y; rotate = false)
+    Z = getLV(fit, Y; rotate = false, mask = mask)
     η = fit.β .+ fit.Λ * Z'
     type === :link && return η
     if type === :prob
@@ -2009,7 +2191,8 @@ function predict(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    residuals(fit::OrdinalFit, Y; X_lv=nothing, type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
+    residuals(fit::OrdinalFit, Y; X_lv=nothing, type=:dunnsmyth, rng=Random.default_rng(),
+              mask=nothing) -> p×n matrix
 
 Dunn–Smyth randomized quantile residuals for an ordinal fit — `Φ⁻¹(u)`, `u` uniform
 on `[P(Y≤c−1), P(Y≤c)]` under the fitted cumulative-logit model at the Laplace mode
@@ -2017,18 +2200,25 @@ on `[P(Y≤c−1), P(Y≤c)]` under the fitted cumulative-logit model at the Lap
 `:dunnsmyth` is defined for ordered categories. For a fit made with `X_lv`, pass
 the same `X_lv` (n×q); it is forwarded to [`getLV`](@ref), so the linear predictor
 includes the latent-mean term exactly as `predict(fit, Y; X_lv)` does. Without it
-such a fit throws an `ArgumentError`.
+such a fit throws an `ArgumentError`. A `missing` or masked-out cell (`mask` false)
+is `NaN` and consumes no random draw.
 """
-function residuals(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::OrdinalFit, Y::AbstractMatrix;
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
-                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())
+                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
+                   mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "residuals")
     type === :dunnsmyth ||
         throw(ArgumentError("ordinal residuals support type=:dunnsmyth only; got :$type"))
     p, n = size(Y); C = fit.C
-    Z = getLV(fit, Y; X_lv = X_lv, rotate = false)
+    Z = getLV(fit, Y; X_lv = X_lv, rotate = false, mask = mask)
     η = fit.Λ * Z'
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
+        if !(mask === nothing || mask[t, s])     # unobserved: NaN, no draw
+            R[t, s] = NaN
+            continue
+        end
         c = Int(Y[t, s])
         Fhi = c >= C ? 1.0 : _ord_F(fit.τ[c] - η[t, s], fit.link)
         Flo = c <= 1 ? 0.0 : _ord_F(fit.τ[c - 1] - η[t, s], fit.link)
@@ -2039,15 +2229,21 @@ function residuals(fit::OrdinalFit, Y::AbstractMatrix{<:Integer};
     end
     return R
 end
-function residuals(fit::OrdinalPerTraitFit, Y::AbstractMatrix{<:Integer};
-                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())
+function residuals(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
+                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
+                   mask = nothing)
+    Y, mask = _ordinal_prepare_postfit_y(Y, mask, "residuals")
     type === :dunnsmyth ||
         throw(ArgumentError("ordinal residuals support type=:dunnsmyth only; got :$type"))
     p, n = size(Y)
-    Z = getLV(fit, Y; rotate = false)
+    Z = getLV(fit, Y; rotate = false, mask = mask)
     η = fit.β .+ fit.Λ * Z'
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
+        if !(mask === nothing || mask[t, s])     # unobserved: NaN, no draw
+            R[t, s] = NaN
+            continue
+        end
         τt = _trait_cutpoints(fit.τ, fit.C, t)
         c = Int(Y[t, s])
         Fhi = c >= fit.C[t] ? 1.0 : _ord_F(τt[c] - η[t, s], fit.link)
@@ -2195,18 +2391,25 @@ _loadings(fit::LognormalFit) = fit.Λ
 _loglik(fit::LognormalFit)   = fit.loglik
 
 """
-    getLV(fit::LognormalFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::LognormalFit, Y; rotate=true, offset=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a one-part Lognormal fit: the per-site
 Laplace mode `ẑₛ` on the log scale at residual SD `σ`.
+
+On a fit made with an `offset` the scores are taken at `η = β + offset + Λz`: the stored
+training offset (`fit.offset`) when `Y` has the training size, otherwise the `offset` you
+pass. New units from an offset fit without an `offset` are refused.
 """
-function getLV(fit::LognormalFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+function getLV(fit::LognormalFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
+               offset = nothing)
     p, n = size(Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV"; maskable = false)
     all(>(0), Y) || throw(ArgumentError("Lognormal post-fit requires strictly positive Y"))
     Λ = fit.Λ
     Ψ = fit.σ^2 * I(p)
     Zlog = log.(Y)
     R = Zlog .- fit.β
+    O === nothing || (R .-= O)
     ΨiΛ = Ψ \ Λ
     M = Symmetric(I + Λ' * ΨiΛ)
     Z = M \ (ΨiΛ' * R)                  # K×n
@@ -2215,33 +2418,40 @@ function getLV(fit::LognormalFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true
 end
 
 """
-    predict(fit::LognormalFit, Y; type=:response) -> p×n matrix
+    predict(fit::LognormalFit, Y; type=:response, offset=nothing, modes=:refit) -> p×n matrix
 
 `:link` returns the log-mean predictor `η = β + Λ ẑ`; `:response` the fitted
-conditional mean `E[y | η] = exp(η + σ²/2)`.
+conditional mean `E[y | η] = exp(η + σ²/2)`. On a fit made with an `offset`, `η` includes
+it, by the same rule as [`getLV`](@ref). `modes = :training` keeps the training units'
+scores and swaps in the new `offset` (see the `PoissonFit` method).
 """
-function predict(fit::LognormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
+function predict(fit::LognormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+                 offset = nothing, modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
     all(>(0), Y) || throw(ArgumentError("Lognormal post-fit requires strictly positive Y"))
-    Z = getLV(fit, Y; rotate = false)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict"; maskable = false)
+    Z = getLV(fit, Y; rotate = false, offset = _prediction_mode_offset(fit, Y, O, modes))
     η = fit.β .+ fit.Λ * Z'
+    O === nothing || (η .+= O)
     type === :link && return η
     return exp.(η .+ fit.σ^2 / 2)
 end
 
 """
-    residuals(fit::LognormalFit, Y; type=:dunnsmyth) -> p×n matrix
+    residuals(fit::LognormalFit, Y; type=:dunnsmyth, offset=nothing) -> p×n matrix
 
 `:dunnsmyth` randomized quantile residuals on the log scale (deterministic PIT,
-Lognormal CDF continuous); `:pearson` returns `(log Y − η) / σ`.
+Lognormal CDF continuous); `:pearson` returns `(log Y − η) / σ`. `η` includes the offset,
+by the same rule as [`predict`](@ref).
 """
-function residuals(fit::LognormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth)
+function residuals(fit::LognormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth,
+                   offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     all(>(0), Y) || throw(ArgumentError("Lognormal post-fit requires strictly positive Y"))
     p, n = size(Y)
-    η = predict(fit, Y; type = :link)
+    η = predict(fit, Y; type = :link, offset = offset)
     if type === :pearson
         return (log.(Y) .- η) ./ fit.σ
     end
@@ -2337,6 +2547,204 @@ function residuals(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; type::Symbol 
     return R
 end
 
+# --- Zero-truncated count post-fit (TruncatedPoissonFit, TruncatedNegBin2Fit,
+#     TruncatedNegBin2PerTraitFit; #788) ---
+# These fits had no getLV / predict / residuals and dropped the training offset. They now keep it
+# (`fit.offset`) and follow the PoissonFit / NBFit offset rules. The latent mode is found under the
+# zero-truncated likelihood the fit was made with (Fisher-scoring mode search, as in the objective).
+
+const _ZTCountFit = Union{TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit}
+
+# Per-trait NB2 dispersions (length p); the shared-r fit repeats its scalar.
+_zt_rvec(fit::TruncatedNegBin2Fit, p::Integer) = fill(fit.r, p)
+_zt_rvec(fit::TruncatedNegBin2PerTraitFit, p::Integer) = fit.r
+
+# Observed cells must be integer counts >= 1: the zero-truncated support (y = 0 has probability 0).
+# The parameters are already fitted, so a trait with no observed cell in `Y` (new units) is fine:
+# `_resolve_obs_mask_cells`, not the fitters' `_resolve_obs_mask`.
+function _check_zerotrunc_Y(Y::AbstractMatrix, mask, caller::AbstractString)
+    msk = mask === nothing ? nothing : _resolve_obs_mask_cells(mask, Y)
+    _check_response_support(:count, Y, msk; caller = caller)
+    @inbounds for s in axes(Y, 2), t in axes(Y, 1)
+        (msk !== nothing && !msk[t, s]) && continue
+        Y[t, s] < 1 && throw(ArgumentError(
+            "$caller: a zero-truncated count fit needs y >= 1 at every observed cell; " *
+            "found y = $(Y[t, s]) at ($t, $s)"))
+    end
+    return nothing
+end
+
+# Zero-truncated Poisson mean and variance at the untruncated mean μ, safe for tiny μ.
+# `_truncpois_mean_var` forms 1 - exp(-μ) and 1 + μ - μ_tr by subtraction; at μ = exp(-30) that
+# gave a mean below 1 and a variance 1e9 times too large. Here 1 - P(0) uses `expm1` and the
+# variance factor 1 - P(0) - μ P(0) uses its series below μ = 0.01 (truncation error < 1e-13 relative).
+function _zt_pois_meanvar(μ)
+    s0 = -expm1(-μ)                                   # 1 - P(0)
+    m = μ / s0
+    num = μ < 1e-2 ? μ^2 * (1/2 - μ * (1/3 - μ * (1/8 - μ * (1/30 - μ / 144)))) :
+                     s0 - μ * exp(-μ)                 # 1 - P(0) - μ P(0)
+    return m, m * num / s0
+end
+
+# Zero-truncated mean E[y | y >= 1] for the untruncated mean μ (log-link μ = exp(η)).
+_zt_mean(fit::_ZTCountFit, μ, t) = first(_zt_meanvar(fit, μ, t))
+_zt_meanvar(::TruncatedPoissonFit, μ, t) = _zt_pois_meanvar(μ)
+_zt_meanvar(fit::TruncatedNegBin2Fit, μ, t) = _truncnb2_mean_var(μ, fit.r)
+_zt_meanvar(fit::TruncatedNegBin2PerTraitFit, μ, t) = _truncnb2_mean_var(μ, fit.r[t])
+
+# Dunn-Smyth z for y >= 1 under the zero-truncated version of a count law:
+# F(k) = (P(Y <= k) - P(0)) / (1 - P(0)). `cdfs(k)` returns (P(Y <= k), P(Y > k)) of the
+# untruncated law, `p0` and `s0` are P(0) and 1 - P(0), and `lmass` is the log of the truncated
+# mass at y. Each end is formed from the smaller tail to avoid cancellation, then handed to the
+# shared tail-safe `_ds_z`.
+function _ds_z_zerotrunc(cdfs, p0, s0, lmass, y, v)
+    function ends(k)                                  # (F(k), 1 - F(k)) of the truncated law
+        k < 1 && return 0.0, 1.0
+        c, cc = cdfs(k)
+        if c <= 0.5
+            F = (c - p0) / s0
+            return F, 1 - F
+        end
+        C = cc / s0
+        return 1 - C, C
+    end
+    Fy, Cy = ends(y)
+    Fm, Cm = ends(y - 1)
+    return _ds_z(Fm, Fy, Cm, Cy, v; lmass = lmass)
+end
+
+# The same from a Distributions.jl count law `d` whose `cdf` / `ccdf` are accurate (Poisson).
+function _ds_z_zerotrunc(d, y, v)
+    s0 = ccdf(d, 0)                                   # P(Y >= 1)
+    return _ds_z_zerotrunc(k -> (cdf(d, k), ccdf(d, k)), cdf(d, 0), s0,
+                           logpdf(d, y) - log(s0), y, v)
+end
+_ds_z_zt(::TruncatedPoissonFit, μ, t, y, v) = _ds_z_zerotrunc(Poisson(μ), y, v)
+
+# Zero-truncated NB2(μ, r). `NegativeBinomial(r, r/(r+μ))` cannot be used: its success
+# probability rounds to 1 once μ/r < 1e-16 (a large fitted r, or η at the lower clamp), which
+# made 1 - P(0) zero and every residual NaN, and it is already inaccurate well before that
+# (relative CDF error 1e-6 at r = 1e10). The regularized incomplete beta is given both
+# p = r/(r+μ) and q = μ/(r+μ), each computed from μ/r, so neither is formed by subtraction.
+function _ds_z_zt_nb2(μ, r, y, v)
+    a = μ / r
+    p = inv(1 + a); q = a / (1 + a)
+    logp0 = -r * log1p(a)
+    cdfs(k) = (bi = beta_inc(r, k + 1.0, p, q); (bi[1], bi[2]))
+    return _ds_z_zerotrunc(cdfs, exp(logp0), -expm1(logp0),
+                           _glm_logpdf(TruncatedNegBin2(float(r)), μ, 1, y), y, v)
+end
+_ds_z_zt(fit::TruncatedNegBin2Fit, μ, t, y, v) = _ds_z_zt_nb2(μ, fit.r, y, v)
+_ds_z_zt(fit::TruncatedNegBin2PerTraitFit, μ, t, y, v) = _ds_z_zt_nb2(μ, fit.r[t], y, v)
+
+"""
+    getLV(fit::TruncatedPoissonFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+    getLV(fit::TruncatedNegBin2Fit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+    getLV(fit::TruncatedNegBin2PerTraitFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+
+Conditional latent-variable scores for a zero-truncated count fit: the per-site Laplace mode `ẑₛ`
+under the zero-truncated likelihood, at the fitted dispersion(s). `Y` is the p×n matrix of counts
+with every observed cell `≥ 1`; `rotate=true` applies the canonical [`rotation`](@ref).
+
+On a fit made with an `offset` the mode search uses it (η = β + offset + Λz): the stored training
+offset (`fit.offset`) when `Y` has the training size, otherwise the `offset` you pass (a p×n matrix,
+a scalar or a length-p vector). New units from an offset fit without an `offset` are refused
+(`ArgumentError`), as gllvmTMB refuses `newdata` that lacks the offset variable. An explicit
+`offset` overrides the stored one. `mask` is the p×n Bool matrix of observed cells.
+"""
+function getLV(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
+               mask = nothing, offset = nothing)
+    _check_zerotrunc_Y(Y, mask, "getLV")
+    p, n = size(Y); K = size(fit.Λ, 2)
+    size(fit.Λ, 1) == p || throw(ArgumentError(
+        "getLV: Y has $p rows but the fit has $(size(fit.Λ, 1)) traits"))
+    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    n1 = ones(Int, p)
+    fams = fit isa TruncatedPoissonFit ? nothing : TruncatedNegBin2.(float.(_zt_rvec(fit, p)))
+    Z = Matrix{Float64}(undef, K, n)
+    @inbounds for s in 1:n
+        mi = mask === nothing ? nothing : view(mask, :, s)
+        oi = O === nothing ? nothing : view(O, :, s)
+        Z[:, s] = fams === nothing ?
+            _laplace_mode(TruncatedPoisson(), view(Y, :, s), n1, fit.Λ, fit.β, fit.link;
+                          mask = mi, offset = oi) :
+            _grouped_laplace_mode(fams, view(Y, :, s), n1, fit.Λ, fit.β, fit.link;
+                                  mask = mi, offset = oi)
+    end
+    Zt = permutedims(Z)
+    return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
+end
+
+"""
+    predict(fit::TruncatedPoissonFit, Y; type=:response, mask=nothing, offset=nothing, modes=:refit) -> p×n matrix
+    predict(fit::TruncatedNegBin2Fit, Y; ...) -> p×n matrix
+    predict(fit::TruncatedNegBin2PerTraitFit, Y; ...) -> p×n matrix
+
+In-sample fitted values at the Laplace mode, for a zero-truncated count fit. With `η = β + offset + Λ ẑ`:
+
+- `type = :link` returns `η`, the linear predictor of the **untruncated** count law.
+- `type = :response` (default) returns `exp(η)`, the **untruncated** mean `μ`, with `η` first
+  clamped to `[-30, 30]` as in every other `predict` method here. gllvmTMB's
+  `predict(type = "response")` returns the unclamped `exp(η)` for `truncated_poisson()` and
+  `truncated_nbinom2()` (its inverse-link rule is `exp(η)` for every log-link family), so the two
+  agree whenever `|η| ≤ 30` and differ beyond it (`type = :link` is never clamped). It is not the
+  mean of the observed (zero-truncated) counts.
+- `type = :mean` returns the **zero-truncated mean** `E[y | y ≥ 1] = μ / (1 − P(0))`, with
+  `P(0) = exp(−μ)` for Poisson and `(r / (r + μ))^r` for NB2 (trait-specific `r` for the per-trait
+  fit). This is the mean of the data the fit models, and always exceeds both `μ` and 1.
+
+The offset rules are those of the other Laplace fits: the stored training offset (`fit.offset`) is
+used when `Y` has the training size, otherwise the `offset` you pass; an explicit `offset`
+overrides it; new units from an offset fit without an `offset` are refused. `modes = :training`
+keeps the training units' latent modes and swaps in the new `offset` (see the `PoissonFit` method);
+the default `modes = :refit` re-solves the modes.
+"""
+function predict(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+                 mask = nothing, offset = nothing, modes::Symbol = :refit)
+    type in (:link, :response, :mean) ||
+        throw(ArgumentError("type must be :link, :response or :mean; got :$type"))
+    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
+    Omode = _prediction_mode_offset(fit, Y, O, modes)
+    Z = getLV(fit, Y; rotate = false, mask = mask, offset = Omode)
+    η = fit.β .+ fit.Λ * Z'
+    O === nothing || (η .+= O)
+    type === :link && return η
+    μ = linkinv.(Ref(fit.link), _clamp_eta.(η))
+    type === :response && return μ
+    return [_zt_mean(fit, μ[t, s], t) for t in axes(μ, 1), s in axes(μ, 2)]
+end
+
+"""
+    residuals(fit::TruncatedPoissonFit, Y; type=:dunnsmyth, rng=Random.default_rng(), mask=nothing, offset=nothing) -> p×n matrix
+    residuals(fit::TruncatedNegBin2Fit, Y; ...) -> p×n matrix
+    residuals(fit::TruncatedNegBin2PerTraitFit, Y; ...) -> p×n matrix
+
+Conditional residuals for a zero-truncated count fit, at the fitted mode. `:dunnsmyth` returns
+Dunn-Smyth randomized quantile residuals `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]` under the
+**zero-truncated** law, `F(k) = (P(Y ≤ k) − P(0)) / (1 − P(0))` with `Y` Poisson(`μ`) or
+NB2(`μ`, `r`); they are approximately N(0, 1) under a correct model (pass a fixed `rng` to
+reproduce). `:pearson` returns `(y − m) / √v` with `m` and `v` the zero-truncated mean and variance.
+`mask` and `offset` follow the rules in [`predict`](@ref); unobserved cells come back as `NaN`.
+"""
+function residuals(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth,
+                   rng::AbstractRNG = Random.default_rng(), mask = nothing, offset = nothing)
+    type in (:dunnsmyth, :pearson) ||
+        throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    p, n = size(Y)
+    μ = predict(fit, Y; type = :response, mask = mask, offset = offset)
+    R = fill(NaN, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        (mask === nothing || mask[t, s]) || continue
+        if type === :pearson
+            m, v = _zt_meanvar(fit, μ[t, s], t)
+            R[t, s] = (Y[t, s] - m) / sqrt(v)
+        else
+            R[t, s] = _ds_z_zt(fit, μ[t, s], t, Int(Y[t, s]), rand(rng))
+        end
+    end
+    return R
+end
+
 function Base.show(io::IO, ::MIME"text/plain", fit::ExponentialFit)
     p, K = size(fit.Λ)
     println(io, "Exponential GLLVM fit")
@@ -2361,13 +2769,15 @@ end
 # Gaussian per-species variance post-fit (heteroscedastic Gaussian; identity link).
 # ---------------------------------------------------------------------------
 
-function _gaussian_pervar_fitted_mean(fit::GaussianPerVarFit, y::AbstractMatrix{<:Real},
+function _gaussian_pervar_fitted_mean(fit::GaussianPerVarFit, y::AbstractMatrix,
         X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)
     p, n = size(y)
     β = fit.β
     if X === nothing
-        length(β) == p || throw(ArgumentError(
-            "GaussianPerVarFit with length(β)=$(length(β)) ≠ p=$p needs the same X used at fit time"))
+        fit.has_X && throw(ArgumentError(
+            "this GaussianPerVarFit used a design X; pass the same X used at fit time"))
+        length(β) == p || throw(DimensionMismatch(
+            "y has $p rows but the fit has $(length(β)) species"))
         return repeat(reshape(β, p, 1), 1, n)
     end
     q = size(X, 3)
@@ -2381,40 +2791,55 @@ function _gaussian_pervar_fitted_mean(fit::GaussianPerVarFit, y::AbstractMatrix{
 end
 
 """
-    getLV(fit::GaussianPerVarFit, Y; X=nothing, rotate=true) -> n×K matrix
+    getLV(fit::GaussianPerVarFit, Y; X=nothing, rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a per-species-variance Gaussian fit: the
 posterior mean `mₛ = (I + Λᵀ Ψ⁻¹ Λ)⁻¹ Λᵀ Ψ⁻¹ (yₛ − μₛ)` with `Ψ = diag(φ²)`.
 When the fit used a design `X`, pass the same `(p, n, q)` array.
+
+Cells that are `missing` in `Y`, or `false` in `mask` (p×n, `true` = observed), are
+left out: the score of a site then uses its observed species only. Pass the `mask`
+the fit was made with; the fit does not keep it.
 """
-function getLV(fit::GaussianPerVarFit, y::AbstractMatrix{<:Real};
+function getLV(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}};
                X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
-               rotate::Bool = true)
+               rotate::Bool = true, mask = nothing)
     Λ = fit.Λ
     K = size(Λ, 2)
     Ψ = Diagonal(fit.φ²)
     μ = _gaussian_pervar_fitted_mean(fit, y, X)
-    R = y .- μ
+    msk = _resolve_obs_mask_cells(mask, y)
     ΨiΛ = Ψ \ Λ
-    M = Symmetric(I + Λ' * ΨiΛ)
-    Z = M \ (ΨiΛ' * R)                  # K×n
+    if msk === nothing
+        R = y .- μ
+        M = Symmetric(I + Λ' * ΨiΛ)
+        Z = M \ (ΨiΛ' * R)              # K×n
+    else
+        Z = zeros(Float64, K, size(y, 2))
+        for s in axes(y, 2)
+            o = findall(view(msk, :, s))
+            M = Symmetric(I + Λ[o, :]' * ΨiΛ[o, :])
+            Z[:, s] = M \ (ΨiΛ[o, :]' * Float64.(y[o, s] .- μ[o, s]))
+        end
+    end
     Zt = permutedims(Z)                 # n×K
     return rotate ? Zt * _svd_rotation(Λ) : Zt
 end
 
 """
-    predict(fit::GaussianPerVarFit, Y; type=:response, X=nothing) -> p×n matrix
+    predict(fit::GaussianPerVarFit, Y; type=:response, X=nothing, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the conditional latent scores. For the identity-link
 Gaussian family, `:link` and `:response` both return `η = μ + Λ ẑ` (the conditional
-mean).
+mean). `X`, `mask` and `missing` cells are treated as in [`getLV`](@ref); an unobserved
+cell gets its predicted value.
 """
-function predict(fit::GaussianPerVarFit, y::AbstractMatrix{<:Real};
+function predict(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}};
                  type::Symbol = :response,
-                 X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)
+                 X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, mask = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    Z = getLV(fit, y; X = X, rotate = false)
+    Z = getLV(fit, y; X = X, rotate = false, mask = mask)
     return _gaussian_pervar_fitted_mean(fit, y, X) .+ fit.Λ * Z'
 end
 
@@ -3312,6 +3737,135 @@ function Base.show(io::IO, ::MIME"text/plain", fit::ZIBFit)
 end
 
 # ---------------------------------------------------------------------------
+# gllvmTMB zi_* twin post-fit (ZiFit: observed-curvature Laplace, per-trait φ/N).
+# Mirrors ZIP / ZINB / ZIB predict types; loadings and count intercepts match R names.
+# ---------------------------------------------------------------------------
+
+_loadings(fit::ZiFit) = fit.Λ
+_loglik(fit::ZiFit)   = fit.loglik
+
+function _nparams(fit::ZiFit)
+    p, K = size(fit.Λ)
+    rr = p * K - div(K * (K - 1), 2)
+    base = 2p + rr
+    return fit.family === :zi_nbinom2 ? base + p : base
+end
+
+StatsAPI.coef(fit::ZiFit) = vcat(fit.logit_zi, fit.β)
+
+"""
+    getLV(fit::ZiFit, Y; rotate=true) -> n×K matrix
+
+Conditional latent scores for a gllvmTMB-style `zi_*` fit: per-site Laplace mode
+with intercept-only structural zeros (`Λ_z = 0`).
+
+For `zi_binomial` the mode uses the trials matrix stored on the fit, so `Y` must have
+that same size; a different size raises `DimensionMismatch`.
+"""
+function getLV(fit::ZiFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+    _zi_check_trials(fit, Y)
+    p, n = size(Y)
+    K = size(fit.Λ, 2)
+    Λz = zeros(p, K)
+    Z = Matrix{Float64}(undef, K, n)
+    @inbounds for s in 1:n
+        fam = _zi_site_family(fit, s)
+        Z[:, s] = _twopart_mode(fam, view(Y, :, s), Λz, fit.Λ, fit.logit_zi, fit.β)
+    end
+    Zt = permutedims(Z)
+    return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
+end
+
+"""
+    predict(fit::ZiFit, Y; type=:response) -> p×n matrix
+
+`:link` = count linear predictor `η^c`; `:zeroinfl` = structural-zero probability
+`π`; `:mean` = the count mean (`exp(η^c)` for Poisson/NB2, `N·μ` for binomial);
+`:response` = unconditional mean `(1−π)·μ_count`.
+
+For `zi_binomial`, `:link`, `:mean` and `:response` use the trials matrix stored
+on the fit (the latent mode depends on it), so `Y` must have that same size; a
+different size raises `DimensionMismatch`. `:zeroinfl` does not depend on the
+trials and follows `size(Y)`.
+"""
+function predict(fit::ZiFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
+    type in (:response, :zeroinfl, :mean, :link) ||
+        throw(ArgumentError("type must be :response, :zeroinfl, :mean, or :link; got :$type"))
+    π = fit.zi
+    type === :zeroinfl && return repeat(π, 1, size(Y, 2))
+    Z = getLV(fit, Y; rotate = false)
+    ηc = fit.β .+ fit.Λ * Z'
+    type === :link && return ηc
+    μ = if fit.family === :zi_binomial
+        inv.(1 .+ exp.(-ηc))
+    else
+        exp.(ηc)
+    end
+    if fit.family === :zi_binomial
+        μ = fit.trials .* μ
+    end
+    type === :mean && return μ
+    return (1 .- π) .* μ
+end
+
+"""
+    residuals(fit::ZiFit, Y; rng=Random.default_rng()) -> p×n matrix
+
+Dunn–Smyth randomized quantile residuals under the zero-inflated count CDF.
+For `zi_binomial`, `Y` must have the size of the fitted trials matrix, as in
+[`getLV`](@ref).
+"""
+function residuals(fit::ZiFit, Y::AbstractMatrix{<:Real};
+                   rng::AbstractRNG = Random.default_rng())
+    p, n = size(Y)
+    Z = getLV(fit, Y; rotate = false)
+    ηc = fit.β .+ fit.Λ * Z'
+    R = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        πt = fit.zi[t]
+        y = Int(round(Y[t, s]))
+        μ = if fit.family === :zi_binomial
+            inv(1 + exp(-ηc[t, s]))
+        else
+            exp(ηc[t, s])
+        end
+        d = if fit.family === :zi_poisson
+            Poisson(μ)
+        elseif fit.family === :zi_nbinom2
+            φ = fit.phi[t]
+            NegativeBinomial(φ, φ / (φ + μ))
+        else
+            Nt = fit.trials[t, s]
+            Binomial(Nt, μ)
+        end
+        if y == 0
+            lo = 0.0
+            hi = πt + (1 - πt) * cdf(d, 0)
+            clo = 1.0
+            chi = (1 - πt) * ccdf(d, 0)
+            lm = log(hi)
+        else
+            lo = πt + (1 - πt) * cdf(d, y - 1)
+            hi = πt + (1 - πt) * cdf(d, y)
+            clo = (1 - πt) * ccdf(d, y - 1)
+            chi = (1 - πt) * ccdf(d, y)
+            lm = log1p(-πt) + logpdf(d, y)
+        end
+        R[t, s] = _ds_z(lo, hi, clo, chi, rand(rng); lmass = lm)
+    end
+    return R
+end
+
+function Base.show(io::IO, ::MIME"text/plain", fit::ZiFit)
+    p, K = size(fit.Λ)
+    println(io, "gllvmTMB zi_* GLLVM fit (", fit.family, ")")
+    println(io, "  responses p = ", p, ", latent factors K = ", K)
+    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
+            ", AIC = ", round(aic(fit); sigdigits = 7))
+    print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
+end
+
+# ---------------------------------------------------------------------------
 # Student-t post-fit (identity link, fixed or per-trait ν and σ).
 # ---------------------------------------------------------------------------
 
@@ -3336,7 +3890,9 @@ end
     getLV(fit::StudentTFit, Y; rotate=true) -> n×K matrix
 
 Conditional latent-variable scores: the per-site Laplace mode `ẑₛ` at the fitted
-`ν` and `σ`.
+`ν` and `σ`. With per-trait `ν` or `σ` the search repeats with 20 times the iterations
+where the first pass did not converge, as the fitted likelihood does; if a site still has
+no converged mode a warning gives the number of such sites.
 """
 function getLV(fit::StudentTFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
     p, n = size(Y)
@@ -3345,14 +3901,22 @@ function getLV(fit::StudentTFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
     Z = Matrix{Float64}(undef, K, n)
     fams = _studentt_site_fams(fit)
     shared = fit.σ isa Real && fit.ν isa Real
+    nfail = 0
     @inbounds for s in 1:n
         if shared
             Z[:, s] = _laplace_mode(fams[1], view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link)
         else
-            z, _ = _studentt_grouped_mode(fams, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link)
+            y = view(Y, :, s)
+            z, ok = _studentt_grouped_mode(fams, y, ones_p, fit.Λ, fit.β, fit.link)
+            # The same retry as `_studentt_grouped_loglik_site`, so the score is the fit's mode.
+            ok || ((z, ok) = _studentt_grouped_mode(fams, y, ones_p, fit.Λ, fit.β, fit.link;
+                                                    maxiter = 2000))
+            ok || (nfail += 1)
             Z[:, s] = z
         end
     end
+    nfail > 0 && @warn "getLV(::StudentTFit): the latent mode did not converge at $nfail of $n " *
+                       "sites; the scores there are not reliable"
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
@@ -3489,6 +4053,54 @@ function residuals(fit::TweedieFit, Y::AbstractMatrix{<:Real};
     return R
 end
 
+function _tweedie_grouped_phivec(fit::TweedieGroupedFit, p::Integer)
+    return [fit.φ[fit.group[t]] for t in 1:p]
+end
+
+"""
+    residuals(fit::TweedieGroupedFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
+              mask=nothing, offset=nothing) -> p×n matrix
+
+Conditional residuals for a grouped-dispersion Tweedie fit. Species `t` uses dispersion
+`φ[group[t]]` at the shared `power`. The `:dunnsmyth` and `:pearson` definitions match
+[`residuals(::TweedieFit, Y)`](@ref); cells with `mask[t, s] == false` are `NaN`.
+"""
+function residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
+                   mask = nothing, offset = nothing)
+    type in (:dunnsmyth, :pearson) ||
+        throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    p, n = size(Y)
+    pw = fit.power
+    φvec = _tweedie_grouped_phivec(fit, p)
+    μ = predict(fit, Y; type = :response, mask = mask, offset = offset)
+    if type === :pearson
+        R = (Y .- μ) ./ [sqrt(φvec[t] * μ[t, s]^pw) for t in 1:p, s in 1:n]
+        if mask !== nothing
+            @inbounds for s in 1:n, t in 1:p
+                mask[t, s] || (R[t, s] = NaN)
+            end
+        end
+        return R
+    end
+    R = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        if mask !== nothing && !mask[t, s]
+            R[t, s] = NaN
+        elseif Y[t, s] <= 0
+            φ = φvec[t]
+            F0 = exp(tweedie_logpdf(0.0, μ[t, s], φ, pw))
+            u = F0 * rand(rng)
+            R[t, s] = quantile(Normal(), clamp(u, 1e-12, 1 - 1e-12))
+        else
+            φ = φvec[t]
+            u = tweedie_cdf(float(Y[t, s]), μ[t, s], φ, pw)
+            R[t, s] = quantile(Normal(), clamp(u, 1e-12, 1 - 1e-12))
+        end
+    end
+    return R
+end
+
 function Base.show(io::IO, ::MIME"text/plain", fit::TweedieFit)
     p, K = size(fit.Λ)
     println(io, "Tweedie GLLVM fit")
@@ -3517,7 +4129,10 @@ end
     getLV(fit::GllvmCovFit, Y, X; rotate=true, N=nothing, mask=nothing) -> n×K matrix
 
 Conditional latent scores for a covariate fit: the per-site offset-aware Laplace
-mode `ẑₛ` at `η = β + Xγ + Λz`.
+mode `ẑₛ` at `η = β + Xγ + Λz`. For a Binomial fit, `N` defaults to the trial
+counts stored on the fit (all ones when none were stored); an `N` is required
+when stored multi-trial counts do not match the number of sites. An explicit `N`
+wins. The same rule applies to `predict(fit, Y, X)` and `fitted`.
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
@@ -3525,7 +4140,7 @@ keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` 
 function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
     O = _build_offset(X, fit.γ)
