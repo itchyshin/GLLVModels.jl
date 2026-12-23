@@ -326,7 +326,7 @@ end
 """
     leaf_block_inv(st::SparsePhyState) -> (LB_leaf, cols)
 
-Dense (K_aug·p) × (K_aug·p) leaf-row × leaf-col block of `M_sad⁻¹`. `cols`
+Dense (`K_aug`·p) × (`K_aug`·p) leaf-row × leaf-col block of `M_sad⁻¹`. `cols`
 are the augmented-state column indices corresponding to each column of
 `LB_leaf` (= the leaf positions, axis-stacked). Computed via the Woodbury
 form `M_sad⁻¹ = Q_eff⁻¹ + α · X_G · S_K⁻¹ · X_G'`, restricted to leaf rows

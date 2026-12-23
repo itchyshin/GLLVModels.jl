@@ -19,7 +19,7 @@
 """
     GllvmModel(p, K; K_W=0, has_diag=false, K_phy=0, has_phy_unique=false)
 
-Immutable spec describing a Gaussian GLLVM. `p` traits, `K` (= K_B)
+Immutable spec describing a Gaussian GLLVM. `p` traits, `K` (= `K_B`)
 unit-tier latent factors, plus optional W tier (`K_W`), per-trait
 diagonal random effects (`has_diag`), and phylogenetic block
 (`K_phy` axes of `Λ_phy` and/or per-trait `σ_phy` when
@@ -141,7 +141,7 @@ unchanged.
 
 Optional extensions:
 - J2-A-WD: `K_W::Integer = 0` (W-tier rank), `has_diag::Bool = false`
-  (per-trait diagonal RE σ²_B, σ²_W). The W-tier scores are shared by all
+  (per-trait diagonal RE `σ²_B`, `σ²_W`). The W-tier scores are shared by all
   traits of a unit, so `Λ_W` adds the full `Λ_W Λ_Wᵀ` block to the per-unit
   covariance, as in gllvmTMB. With one unit per column of `y`, only
   `Λ Λᵀ + Λ_W Λ_Wᵀ` is identified, not the split between the two tiers
@@ -155,8 +155,8 @@ Optional extensions:
   the same session is silent). To separate between-unit from
   within-unit variation, use `fit_twolevel_gaussian` on repeated
   observations per unit.
-- J3 phylogenetic: `K_phy::Integer = 0` (Λ_phy rank),
-  `has_phy_unique::Bool = false` (per-trait σ_phy), and
+- J3 phylogenetic: `K_phy::Integer = 0` (`Λ_phy` rank),
+  `has_phy_unique::Bool = false` (per-trait `σ_phy`), and
   `Σ_phy::AbstractMatrix` (p × p species covariance, required when
   `K_phy > 0` or `has_phy_unique`).
 
@@ -211,7 +211,7 @@ sign pattern that is not the best one. gllvmTMB's `phylo_unique` term (now
 spelled `phylo_indep()` on its own, or `phylo_latent(..., unique = TRUE)`
 when paired with a latent term) is a different model term: an independent
 phylogenetic field for each trait with its own scale
-(`exp(log_sd_phy_diag[t])` in the phylo_diag block of gllvmTMB's
+(`exp(log_sd_phy_diag[t])` in the `phylo_diag` block of gllvmTMB's
 `src/gllvmTMB.cpp`, for the paired form). Compare the fitted models
 (log-likelihood, implied covariance), not these parameters, and do not expect
 them to agree, even in absolute value. The Julia counterparts of those

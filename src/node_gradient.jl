@@ -199,9 +199,9 @@ _node_grad_takahashi_calls() = _NODE_GRAD_TAKAHASHI_CALLS[]
 """
     node_grad(st::SparsePhyState) -> (; dΛ_B, dσ²_eps, dσ²_phy, dσ_phy)
 
-Full NODE-FRAME analytic gradient of the phylo_unique marginal log-likelihood
+Full NODE-FRAME analytic gradient of the `phylo_unique` marginal log-likelihood
 `sparse_phy_value(st)`. Every block is O(p) given a sparse `chol_Q_eff`:
-`dσ_phy` from the node-diagonal `takahashi_diag` + rank-K_B Woodbury correction;
+`dσ_phy` from the node-diagonal `takahashi_diag` + rank-`K_B` Woodbury correction;
 `dσ²_phy` / `dσ²_eps` from the same-leaf Takahashi selected inverse; `dΛ_B`
 from the engine's low-rank algebra (identical to `sparse_phy_grad`'s `P_A Λ_B`
 block).
@@ -211,7 +211,7 @@ state (verified to machine precision, ≤1e-13), but extracts the tree-coupled
 trace from a NODE DIAGONAL rather than a dense leaf-leaf block, so it stays
 O(p) on every tree shape (balanced AND caterpillar).
 
-Assumes the phylo_unique configuration (`st.K_aug == 1`): one shared per-trait
+Assumes the `phylo_unique` configuration (`st.K_aug == 1`): one shared per-trait
 phylogenetic random effect with SDs `σ_phy = st.Λ_aug[:, 1]` and no separate
 `Λ_phy` axis.
 

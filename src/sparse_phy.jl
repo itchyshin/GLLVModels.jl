@@ -45,7 +45,7 @@ Fields
 ------
 * `n_leaves::Int`               – number of tip species (p).
 * `n_total::Int`                – 2p − 1, leaves + internal ancestor nodes.
-* `Q_topology::SparseMatrixCSC` – (n_total × n_total) topology contribution
+* `Q_topology::SparseMatrixCSC` – (`n_total` × `n_total`) topology contribution
   to the sparse precision. The actual phylogenetic precision is
   `Q_topology / σ²_phy`. About 8p non-zeros.
 * `leaf_indices::Vector{Int}`   – maps a leaf k ∈ 1:p to its row/col in the
@@ -285,7 +285,7 @@ Keyword arguments
   common root-to-tip height, mirroring `phylo-tree-precision.R:140-146`;
   raises `GJL-GATE-PHYLO-NONULTRAMETRIC` otherwise) and rescales
   `Q_topology` to the unit-height correlation form R's fit path always
-  uses. σ²_phy fitted under `correlation = true` is `height` times the
+  uses. `σ²_phy` fitted under `correlation = true` is `height` times the
   σ²_phy fitted under `correlation = false` for the same actual model —
   the estimand differs, not the log-likelihood. Default `false` keeps
   every existing native caller's behaviour bit-identical.

@@ -150,8 +150,8 @@ _twolevel_npar(p, K_B, K_W) = rr_theta_len(p, K_B) + p + rr_theta_len(p, K_W) + 
     TwoLevelFit
 
 Result of [`fit_twolevel_gaussian`](@ref): between-individual loadings `Λ_B`
-(p×K_B) and per-trait between variances `σ²_B`; within-individual loadings `Λ_W`
-(p×K_W) and per-trait within variances `σ²_W`; the assembled per-level covariances
+(p×`K_B`) and per-trait between variances `σ²_B`; within-individual loadings `Λ_W`
+(p×`K_W`) and per-trait within variances `σ²_W`; the assembled per-level covariances
 `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; number of
 individuals `nindiv`; maximised `loglik`; `converged`; `iterations`.
 """

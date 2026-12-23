@@ -33,7 +33,7 @@ where:
 
 - `Λ_B` (p × K) are the unit-tier loadings estimated freely,
 - `η_s ~ N(0, I_K)` are independent site-level latent variables,
-- `Λ_phy` (p × K_phy) and/or per-trait signed scales `σ_phy` (length p) capture structured dependence,
+- `Λ_phy` (p × `K_phy`) and/or per-trait signed scales `σ_phy` (length p) capture structured dependence,
 - `u ~ MVN(0, B)` is drawn once and shared across all columns,
 - `ε[t, s] ~ N(0, σ²_eps)` is the residual.
 
