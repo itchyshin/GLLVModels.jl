@@ -160,10 +160,9 @@ end
 function _trait_mean_fitted(fit::PoissonFit, Y::AbstractMatrix; mask = nothing)
     # `getLV` reads a `missing` cell of `Y` as unobserved when no mask is given. The
     # per-trait mean must skip the same cells, or `link_residual(fit, Y)` on a `Y` with
-    # `missing` differs from `link_residual(fit, Y; mask = observed_mask(Y))`.
-    if mask === nothing && Missing <: eltype(Y) && any(ismissing, Y)
-        mask = observed_mask(Y)
-    end
+    # `missing` differs from `link_residual(fit, Y; mask = observed_mask(Y))`. A mask that
+    # marks a `missing` cell as observed is an error, as in the fitters.
+    mask = _resolve_obs_mask_cells(mask, Y)
     if _has_lv_predictor(fit)
         # An X_lv fit cannot reconstruct per-site latent scores without X_lv (which
         # this latent-scale Σ extractor does not carry). The marginal per-trait mean

@@ -57,4 +57,9 @@ end
     @test all(isfinite, ref)
     @test link_residual(fit, Ym) ≈ ref rtol = 1e-12       # MethodError on main
     @test link_residual(fit, Ym; mask = M) ≈ ref rtol = 1e-12
+    # A mask that marks a missing cell as observed is an error, never a count of 0.
+    Mbad = copy(M)
+    Mbad[2, 1] = true
+    @test_throws ArgumentError link_residual(fit, Ym; mask = Mbad)
+    @test_throws ArgumentError link_residual(fit, Ym; mask = trues(p, n))
 end
