@@ -12,6 +12,8 @@ Say for which data the delta-lognormal likelihood has no finite maximum, for `pr
 - With one sdlog per species the check looks for a species with equal positive values. With one common sdlog it reports only when every species with positive values is like that.
 - Under `:separate` every such fit is reported, because no parameter point is a maximum there. Under `:shared` a proper local maximum can exist beside the rising path, so the fit is reported only if the objective still rises along the path at the estimate (by at least half a unit per positive value), or if that sdlog is below 1.5e-154, where the slope can no longer be read.
 
+- `confint(fit, Y; method = :bootstrap)` prints one warning per call and not one per draw. The refits hand the species back through the private keyword `_unbounded_species`, and `_warn_bootstrap_no_maximum` says how many draws were kept, how many were left out for this reason, how many failed otherwise, and which species caused it.
+
 ## 3a. Decisions and Rejected Alternatives
 
 - Only the one-species condition is tested. The pair and group conditions hold for most sparse tables (in the simulations, all 24 tables at 15% occupancy with `K >= 1` and no planted defect), and a proper local maximum can exist beside them, so a rule on the data alone would mark nearly every sparse fit.
@@ -23,7 +25,7 @@ Say for which data the delta-lognormal likelihood has no finite maximum, for `pr
 
 ## 4. Files Touched
 
-- `src/families/twopart.jl`
+- `src/families/twopart.jl`, `src/confint_family.jl` (the bootstrap warning and one paragraph of the `confint` docstring)
 - `test/auto/test_delta_lognormal_unbounded_1222.jl` (new, found automatically)
 - `docs/dev-log/decisions/2026-12-22-delta-lognormal-unbounded-likelihood.md` (new)
 - `news/delta-lognormal-unbounded-1222.md` (new)
@@ -63,10 +65,10 @@ Refs #1243 and #1319. No issue or pull request was opened, changed or commented 
 - "No fit with a finite maximum is touched" holds by construction: the data condition proves an infinite supremum. Measured: 0 reports among 972 simulated fits on data with a provably finite maximum and 0 among 1266 fits on data where the conditions decide nothing.
 - "The numbers do not change" is measured: 3360 of 3360 simulated fits are bit-identical in `loglik`, estimates and iteration count, and 72 fits with the check switched on and off in one process return identical numbers.
 - The report is not complete. Of 394 base fits that said converged while the log-likelihood was still rising, the branch reports 205. The other 189 run away through two or more species at once or through the one common sdlog.
-- Under `:separate` any table with a species that has one positive value now returns `converged = false` with the default settings. That changes downstream behaviour: `aic`, `bic` and `loglikelihood` print their existing not-converged warning, and bootstrap refits of such replicates are rejected, each with the new warning. `select_lv` chooses among converged fits only, so it now stops with an error on such a table, and `sanity_multi` no longer passes.
+- Under `:separate` any table with a species that has one positive value now returns `converged = false` with the default settings. That changes downstream behaviour: `aic`, `bic` and `loglikelihood` print their existing not-converged warning, and bootstrap refits of such replicates are rejected (one warning per `confint` call gives the number kept). `select_lv` chooses among converged fits only, so it now stops with an error on such a table, and `sanity_multi` no longer passes.
 - The conditions for `K >= 1` are sufficient, not necessary. No simulated fit contradicted them, which is evidence and not a proof.
 
-Rose verdict: PASS WITH NOTES. The full `Pkg.test()`, the Documenter build and any comparison with gllvmTMB were not run.
+Rose verdict: PASS WITH NOTES. The full suite and the Documenter build were run on 23 December on top of the queued batches; the pull request gives the results. The review compared 16 `:shared` fits with gllvmTMB 0.9.3; the default `:separate` predictor has no counterpart there.
 
 ## 9. What Did Not Go Smoothly
 

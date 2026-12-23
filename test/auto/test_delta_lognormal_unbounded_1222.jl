@@ -1,4 +1,4 @@
-using Test, GLLVModels, LinearAlgebra, StableRNGs
+using Test, GLLVModels, LinearAlgebra, Random, StableRNGs
 
 # refs #1243, #1319. The delta-lognormal likelihood has no finite maximum when a species with
 # its own sdlog has positive values that are all equal (one positive value counts): its sdlog
@@ -349,4 +349,85 @@ end
     f = @test_logs min_level = quiet fit_delta_lognormal_gllvm(Y7; K = 1, predictor = :shared)
     @test f.converged
     @test f.σ[1] > 10
+end
+
+@testset "DeltaLogNormal bootstrap: one warning per call, with the number of draws kept (#1649)" begin
+    quiet = Base.CoreLogging.Warn
+    warnings(f) = (r = Test.collect_test_logs(f; min_level = quiet); ([string(l.message) for l in r[1]], r[2]))
+    # `_family_bootstrap` with scripted refits: `raws[b]` is what the refit of draw b returns.
+    function scripted(raws)
+        b = 0
+        ad = GLLVModels._FamilyCI([0.0], θ -> 0.0, ["a"], [:linear], rng -> zeros(1, 1), Yb -> raws[b += 1])
+        warnings(() -> GLLVModels._family_bootstrap(ad, [1], 0.95, length(raws), 1, false))
+    end
+    good = (θ = [1.0], converged = true, loglik = 0.0, no_maximum = Int[])
+    stopped = (θ = [1.0], converged = false, loglik = 0.0, no_maximum = Int[])
+    nomax(sp...) = (θ = [1.0], converged = false, loglik = 0.0, no_maximum = Int[sp...])
+    msgs, r = scripted(vcat(fill(good, 20), fill(nomax(2), 2), fill(nomax(5), 11), [nomax(2, 5)], fill(stopped, 6)))
+    @test r.n_converged == 20
+    @test length(msgs) == 1
+    @test occursin("20 of 40 draws were kept. 14 were left out because", msgs[1])
+    # The species with the most such draws comes first.
+    @test occursin("in brackets): 5 (12), 2 (3). In 6 more the refit failed or did not converge.", msgs[1])
+    # Fewer than 10 kept: the bounds are NaN and the warning says so.
+    msgs, r = scripted(vcat(fill(good, 9), [nomax(1)]))
+    @test isnan(r.lower[1]) && r.n_converged == 9
+    @test length(msgs) == 1
+    @test occursin("9 of 10 draws were kept. At least 10 are needed, so every bound is NaN. 1 was left out because", msgs[1])
+    @test occursin("in brackets): 1 (1). Intervals from", msgs[1])
+    # At most ten species are named, and nothing is printed when no draw is of this kind.
+    msgs, _ = scripted(vcat(fill(good, 10), [nomax(1:12...)]))
+    @test occursin("10 (1) and 2 more. ", only(msgs)) && !occursin("11 (1)", only(msgs))
+    @test isempty(scripted(vcat(fill(good, 10), fill(stopped, 3), [nothing, [1.0]]))[1])
+
+    # A real fit with a rare species (two positive values). The draws come from StableRNGs, so
+    # they are the same on every Julia version. Each refit is silent, its numbers and verdict
+    # are those of a direct fit (which warns), and the call prints one warning.
+    rng = StableRNG(7); n = 60
+    Y = [rand(rng) < 0.7 ? exp(0.3t + 0.5 * randn(rng)) : 0.0 for t in 1:3, i in 1:n]
+    Y[2, :] .= 0.0; Y[2, 4] = 1.3; Y[2, 9] = 2.2
+    fit = fit_delta_lognormal_gllvm(Y; K = 0)
+    @test fit.converged
+    ad = GLLVModels._family_ci(fit, Y)
+    draws = [ad.simulate(StableRNG(b)) for b in 1:30]
+    single = [count(>(0), view(D, 2, :)) == 1 for D in draws]
+    @test 3 <= count(single) <= 20
+    nconv = 0
+    for (D, one) in zip(draws, single)
+        w, f = warnings(() -> fit_delta_lognormal_gllvm(D; K = 0))
+        wr, raw = warnings(() -> ad.refit(D))
+        @test any(m -> occursin("no finite maximum", m), w) == one
+        @test isempty(wr)
+        @test raw.no_maximum == (one ? [2] : Int[])
+        @test raw.converged == f.converged && (!one || !f.converged)
+        @test raw.loglik == f.loglik && raw.θ == vcat(f.βz, f.βc, GLLVModels.pack_lambda(f.Λc), log.(f.σ))
+        nconv += f.converged
+    end
+    k = -1                                               # the first call is a probe of `simulate`
+    ad30 = GLLVModels._FamilyCI(ad.θ, ad.nll, ad.names, ad.kinds, rng -> draws[max(k += 1, 1)], ad.refit)
+    msgs, r = warnings(() -> GLLVModels._family_bootstrap(ad30, [1], 0.95, 30, 1, false))
+    @test r.n_converged == nconv
+    @test length(msgs) == 1
+    @test occursin("$nconv of 30 draws were kept.", msgs[1])
+    @test occursin("in brackets): 2 ($(count(single))).", msgs[1])
+
+    # The public call, serial and threaded: one warning, and it gives `n_converged`.
+    for parallel in (false, true)
+        msgs, r = warnings(() -> confint(fit, Y; method = :bootstrap, n_boot = 40, seed = 3, parallel = parallel))
+        msgs = filter(m -> occursin("no finite maximum", m), msgs)
+        @test length(msgs) == 1
+        @test occursin("$(r.n_converged) of 40 draws were kept.", only(msgs))
+    end
+
+    # `predictor = :shared`: the refit reports a draw whose search was still rising (species 3
+    # as in the test set above, its values at its occurrence logit) and no other.
+    Ys = copy(Y); n3 = count(>(0), view(Ys, 3, :))
+    fs = fit_delta_lognormal_gllvm(Ys; K = 0, predictor = :shared)
+    ads = GLLVModels._family_ci(fs, Ys)
+    @test isempty(ads.refit(Ys).no_maximum)
+    for i in 1:n
+        Ys[3, i] > 0 && (Ys[3, i] = n3 / (n - n3))
+    end
+    w, raw = warnings(() -> ads.refit(Ys))
+    @test isempty(w) && raw.no_maximum == [3] && !raw.converged
 end

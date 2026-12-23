@@ -728,8 +728,11 @@ end
 #   or if the sdlog has run out of the number range, where that slope cannot be read.
 # Pairs and larger groups of species can give the same defect (see the note); they are not
 # tested here because the condition holds for most sparse tables.
+# `found`: a vector that receives the species instead of the warning. The bootstrap passes one
+# per refit and prints one warning for the whole call (`_warn_bootstrap_no_maximum`).
 function _dln_unbounded(Y::AbstractMatrix, offset, predictor::Symbol, disp_group::Symbol,
-                        negll, θ̂::AbstractVector, K::Integer)
+                        negll, θ̂::AbstractVector, K::Integer;
+                        found::Union{Nothing, Vector{Int}} = nothing)
     sp, np, cv, nvar = _dln_equal_positive_species(Y, offset)
     (isempty(sp) || (disp_group === :shared && nvar > 0)) && return false
     if predictor === :shared
@@ -743,6 +746,7 @@ function _dln_unbounded(Y::AbstractMatrix, offset, predictor::Symbol, disp_group
             sp, np = sp[rising], np[rising]
         end
     end
+    found === nothing || (append!(found, sp); return true)
     which = join(("$(sp[i]) ($(np[i]))" for i in 1:min(length(sp), 10)), ", ") *
             (length(sp) > 10 ? " and $(length(sp) - 10) more" : "")
     same = offset === nothing ? "equal" : "equal on the scale `log y - offset`"
@@ -826,7 +830,8 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
         predictor::Symbol = :separate,
         disp_group::Symbol = :species,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _unbounded_species::Union{Nothing, Vector{Int}} = nothing)
     _refuse_mask_route("fit_delta_lognormal_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -937,7 +942,8 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     θ̂ = Optim.minimizer(res)
     # Read here, before the estimates are unpacked: `negll` assigns to the same local names
     # (`β`, `Λc`, `σ`, ...), so a call made after that point would change what is returned.
-    unbounded = _dln_unbounded(Y, offset, predictor, disp_group, negll, θ̂, K)
+    unbounded = _dln_unbounded(Y, offset, predictor, disp_group, negll, θ̂, K;
+                               found = _unbounded_species)
     if predictor === :separate
         βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
         Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
