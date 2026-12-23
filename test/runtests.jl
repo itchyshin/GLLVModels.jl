@@ -161,6 +161,8 @@ _register_shard_table!(4, (
         "test_off_mixed_twin_p1.jl", "test_destination_b_s4_public_phylo_dep_probe_harness.jl", "test_temporal_api.jl",
         "test_temporal_helpers.jl", "test_zip_betaz_wald_926.jl", "test_zerostep_verdict_sweep.jl",
         "test_derived_ci_sweep.jl", "test_nb_grouped_postfit.jl", "test_grouped_cov_predict.jl", "test_eta_clamp_rescue_874.jl",
+        "test_derived_ci_sweep.jl", "test_nb_grouped_postfit.jl", "test_tweedie_grouped_postfit.jl",
+        "test_eta_clamp_rescue_874.jl",
         "test_derived_decisions.jl", "test_random_slope_internals.jl", "test_interrupt_rethrow.jl",
         "test_docstring_ref_linebreaks.jl",
         "test_nb_mite_multistart_1022.jl",
@@ -401,6 +403,8 @@ _register_shard_table!(8, (
         "test_core070_interface_registry.jl", "test_core070_shape_boundaries.jl", "test_derived_ci_surfaces.jl",
         "test_cross_lineage_extract_internals.jl", "test_off_all_count_twin_p1.jl", "test_temporal_api.jl",
         "test_temporal_likelihood_internals.jl", "test_nb_grouped_postfit.jl", "test_grouped_cov_predict.jl", "test_extractors_invariants.jl",
+        "test_temporal_likelihood_internals.jl", "test_nb_grouped_postfit.jl",
+        "test_tweedie_grouped_postfit.jl", "test_extractors_invariants.jl",
         "test_changelog_structure.jl",
     ),
     (
@@ -1286,6 +1290,7 @@ println(_SHARD === nothing ?
     _shard_include("test_tweedie_speed.jl")
     _shard_include("test_nb_grouped_postfit.jl")
     _shard_include("test_grouped_cov_predict.jl")
+    _shard_include("test_tweedie_grouped_postfit.jl")
     _shard_include("test_convergence_553_554.jl")
     _shard_include("test_issue_1482_poisson_weighted_converged.jl")
     _shard_include("test_eta_clamp_869.jl")
