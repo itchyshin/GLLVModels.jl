@@ -3272,7 +3272,7 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = linkinv(lk, _clamp_eta(η[t]))
+                μ = linkinv(lk, _clamp_eta(lk, η[t]))
                 Yb[t, s] = _cov_sample(fam, μ, Nm[t, s], rng)
             end
         end
