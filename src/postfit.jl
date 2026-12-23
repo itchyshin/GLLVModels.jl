@@ -106,8 +106,10 @@ function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, ma
     N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
         "predict: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
         "cell of Y."))
+    hint = N === nothing ? " `N` was not given, so one trial per cell is assumed: if the fit " *
+        "was made with trial counts, pass them to `predict` as `N`." : ""
     return _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y);
-                                   caller = "predict", N = N)
+                                   caller = "predict", N = N, hint = hint)
 end
 
 function _prediction_mode_offset(fit, Y::AbstractMatrix, O, modes::Symbol)

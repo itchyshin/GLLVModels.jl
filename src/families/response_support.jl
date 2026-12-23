@@ -67,9 +67,9 @@ end
 # support for `kind` (`:count`, `:binomial` with trials `N`, `:beta`, `:positive`,
 # `:nonneg_real`, `:unit_closed` or `:finite`).
 # Non-finite cells count as offending; mask them or use `missing` for unobserved cells.
-# `mask = nothing` means every non-`missing` cell is observed.
+# `mask = nothing` means every non-`missing` cell is observed. `hint` is added to the message.
 function _check_response_support(kind::Symbol, Y::AbstractMatrix, mask;
-        caller::AbstractString, N = nothing, row0::Integer = 0)
+        caller::AbstractString, N = nothing, row0::Integer = 0, hint::AbstractString = "")
     p, n = size(Y)
     bad = 0
     first_bad = (0, 0)
@@ -88,7 +88,7 @@ function _check_response_support(kind::Symbol, Y::AbstractMatrix, mask;
     throw(ArgumentError("$caller: Y[$(t + row0), $i] = $(Y[t, i]) is outside the " *
         _support_text(kind) * extra * " ($bad observed cell(s) in total). " *
         "Fix the data, or mark unobserved cells `missing` / `mask = false`; " *
-        "NaN and Inf are not valid responses."))
+        "NaN and Inf are not valid responses." * hint))
 end
 
 # _check_binomial_trials(N, Y, mask; caller, row0 = 0)

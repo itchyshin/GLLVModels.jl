@@ -39,7 +39,9 @@ using GLLVModels: predict, fitted, residuals
         Y5 = rand(0:5, 4, 20)
         fit5 = fit_binomial_gllvm(Y5; K = 1, N = N, iterations = 120)
         @test all(isfinite, predict(fit5, Y5; N = N))
-        @test errof(() -> predict(fit5, Y5)) isa ArgumentError
+        err = errof(() -> predict(fit5, Y5))
+        @test err isa ArgumentError && occursin("pass them to `predict` as `N`", err.msg)
+        @test !occursin("as `N`", errof(() -> predict(fit5, Y5 .+ 9; N = N)).msg)
         for Nbad in (N[:, 1:19], N[1:3, :])
             err = errof(() -> predict(fit5, Y5; N = Nbad))
             @test err isa DimensionMismatch

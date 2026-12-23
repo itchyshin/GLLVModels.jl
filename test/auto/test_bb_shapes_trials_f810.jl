@@ -75,4 +75,12 @@ const _GB810 = GLLVModels
     @test_throws DimensionMismatch getLV(cfit, Y, X[:, 1:(n - 5), :]; N = N)   # used to read past Xγ
     @test_throws DimensionMismatch getLV(cfit, Y[1:3, :], X[1:3, :, :]; N = N[1:3, :])
     @test_throws ArgumentError getLV(cfit, Y, X)
+
+    # predict for the grouped fits takes the mask too.
+    for (f, a) in ((gfit, ()), (cfit, (X,))), bad in (NaN, -1.0)
+        Yh = float.(Y); Yh[2, 3] = bad
+        Pg = predict(f, Yh, a...; N = N, mask = M1)
+        @test Pg == predict(f, Y, a...; N = N, mask = M1) && all(isfinite, Pg)
+        @test_throws ArgumentError predict(f, Yh, a...; N = N)
+    end
 end

@@ -312,8 +312,7 @@ function _bb_check_trials(who::AbstractString, Y::AbstractMatrix, N::AbstractMat
             (N_given ? "." : "; `N` was not given and defaults to one trial per cell. " *
                              "Pass the trial counts the fit was made with as `N`.") *
             (mask === nothing ? " If this cell was masked or missing in the fit, pass the " *
-                "observation mask as `mask` (true = observed): getLV takes it, and so does " *
-                "predict for a BetaBinomialFit." : "")))
+                "observation mask as `mask` (true = observed) to getLV or predict." : "")))
     end
     return nothing
 end
