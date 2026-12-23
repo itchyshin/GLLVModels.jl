@@ -142,4 +142,26 @@ end
         @test_throws r"Ainv must contain only finite values" fit_phylo_latent_gllvm(
             Y, species; d = 1, Ainv = bad, tip_labels = labels)
     end
+    # A tip that no species uses is not read: a NaN or a one-sided entry there
+    # leaves the fit unchanged. The same entries in Ainv enter its inverse.
+    V7 = Matrix{Float64}(I, 7, 7); V7[1:6, 1:6] = V
+    labels7 = [labels; "X"]
+    nan7 = copy(V7); nan7[7, 7] = NaN
+    one7 = copy(V7); one7[7, 1] = 0.3
+    for M in (V7, nan7, one7)
+        @test fit_phylo_latent_gllvm(Y, species; d = 1, vcv = M, tip_labels = labels7).loglik == fit.loglik
+    end
+    @test_throws r"Ainv must contain only finite values" fit_phylo_latent_gllvm(
+        Y, species; d = 1, Ainv = nan7, tip_labels = labels7)
+    @test_throws r"Ainv must be symmetric" fit_phylo_latent_gllvm(
+        Y, species; d = 1, Ainv = one7, tip_labels = labels7)
+    # Rounding in a stored matrix (1e-6 relative) is admitted; 1e-4 is not. The
+    # entries named are those of the matrix passed in.
+    round_off = copy(V); round_off[2, 1] += 1e-6
+    fit_round = fit_phylo_latent_gllvm(Y, species; d = 1, vcv = round_off, tip_labels = labels)
+    @test isapprox(fit_round.loglik, fit.loglik; atol = 1e-6)
+    far_off = copy(V); far_off[2, 1] += 1e-4
+    perm = [6, 5, 4, 3, 2, 1]
+    @test_throws r"entries \[5, 6\] and \[6, 5\] differ" fit_phylo_latent_gllvm(
+        Y, species; d = 1, vcv = far_off[perm, perm], tip_labels = labels[perm])
 end

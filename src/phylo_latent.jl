@@ -218,14 +218,17 @@ end
 # A covariance or precision matrix must be finite and symmetric. The dense
 # route factorises `Symmetric(A)`, which reads the upper triangle only, so a
 # non-symmetric matrix was fitted as if its lower triangle did not exist, and a
-# NaN reached LAPACK. Symmetry is judged relative to the largest entry.
-function _phylo_latent_check_dense(M::AbstractMatrix, what::AbstractString)
-    all(isfinite, M) || _phylo_latent_refuse(
+# NaN reached LAPACK. Only the rows and columns in `idx` are read and checked.
+# An asymmetry up to 1e-5 of the largest entry is accepted as rounding.
+function _phylo_latent_check_dense(M::AbstractMatrix, what::AbstractString,
+        idx::AbstractVector{<:Integer} = axes(M, 1))
+    B = view(M, idx, idx)
+    all(isfinite, B) || _phylo_latent_refuse(
         "$(what) must contain only finite values.", "GJL-GATE-PHYLO-LATENT-VCV")
-    scale = isempty(M) ? 0.0 : Float64(maximum(abs, M))
-    n = size(M, 1)
-    for j in 2:n, i in 1:(j - 1)
-        abs(M[i, j] - M[j, i]) <= 1e-8 * scale || _phylo_latent_refuse(
+    scale = isempty(B) ? 0.0 : Float64(maximum(abs, B))
+    for j in idx, i in idx
+        i < j || continue
+        abs(M[i, j] - M[j, i]) <= 1e-5 * scale || _phylo_latent_refuse(
             "$(what) must be symmetric; entries [$(i), $(j)] and [$(j), $(i)] differ.",
             "GJL-GATE-PHYLO-LATENT-VCV")
     end
@@ -402,10 +405,12 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
             "phylo_vcv must be square with one row per tip label.", "GJL-GATE-PHYLO-LATENT-LABELS")
         length(Base.unique(labels_d)) == length(labels_d) || _phylo_latent_refuse(
             "phylo_vcv rownames must be unique.", "GJL-GATE-PHYLO-LATENT-LABELS")
-        # A vcv obtained by inverting Ainv is symmetric only to rounding and
-        # was checked as Ainv above.
-        Ainv === nothing && _phylo_latent_check_dense(dense, "phylo_vcv")
         _phylo_latent_coverage(levels, labels_d, observed, "phylo_vcv rownames")
+        # Only the tips in the fit are read, so only they are checked. A vcv
+        # obtained by inverting Ainv was checked as Ainv above, over all rows
+        # because all of them enter the inverse.
+        Ainv === nothing && _phylo_latent_check_dense(dense, "phylo_vcv",
+            [findfirst(==(l), labels_d) for l in levels])
         (_phylo_latent_dense_precision(dense, labels_d, levels), levels)
     end
     tip_position = Dict(l => i for (i, l) in enumerate(tip_names))
