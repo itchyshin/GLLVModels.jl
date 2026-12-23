@@ -1036,6 +1036,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 end
                 if !closed_form_tried
                     closed_form_tried = true
+                    searching = true
                     # Means of y - Xβ₀, not of y, so that this start does not move with
                     # a constant added to y when X carries an intercept.
                     resid = Matrix{Float64}(y)
@@ -1075,7 +1076,6 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                     end
                 end
                 mode_restarts < 5 || break
-                searching = true
                 params_ms = _phy_unique_mode_candidate(params_hat, y, X_fit, spec, Σ_phy,
                                                        1:q_in_params, ρ_range, phy_patterns)
                 if (params_ms === nothing || !(nll(params_ms) < Optim.minimum(res) - 1e-8)) &&
