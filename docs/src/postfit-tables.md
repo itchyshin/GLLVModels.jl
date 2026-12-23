@@ -99,6 +99,7 @@ GllvmSummary
 deviance
 rotate_loadings
 extract_rotated_loadings_table
+plot_rotated_loadings
 predict_missing
 predict_cross_covariance
 imputed

@@ -397,6 +397,8 @@ spatial_scalar
 spatial_dep
 SPDEIndepFit
 predict_spatial
+plot_anisotropy
+plot_anisotropy2
 ```
 
 ### Phylogenetic & Coevolution Models
