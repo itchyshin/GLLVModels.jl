@@ -204,8 +204,8 @@ gllvmTMB `tweedie()` model is `group = 1:p` with `power_group = :species`. Also 
 [`fit_poisson_gllvm`](@ref) (`false` means call `fit_tweedie_gllvm_grouped` directly; `1`
 is Laplace; a node count; `true`/`:auto`) except that `:auto` uses **9 nodes**, the
 starting rung gllvmTMB's node ladder gives Tweedie, and is declined at 20 traits or more.
-Ineligible requests (`K` above 5, non-log link) keep the Laplace fit with a warning and a
-recorded reason. The warm start is the Laplace fit; convergence means the frozen-node
+Ineligible requests (`K` above 5) keep the Laplace fit with a warning and a
+recorded reason. A link other than `LogLink()` is refused. The warm start is the Laplace fit; convergence means the frozen-node
 gradient rule, not re-adapted stationarity, and additionally requires every free power to
 stay off the closed ends of `(1, 2)`. `aghq_control` is as for Poisson. `hessian` must be
 `:observed`.

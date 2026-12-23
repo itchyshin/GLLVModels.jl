@@ -721,6 +721,7 @@ above, including the boundary restarts and polish. Fit time is roughly `n_init` 
 single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
 fit is returned. On small data with strong overdispersion use `n_init = 5`.
 `n_init > 1` is not available with `aghq` in `fit_gllvm`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_nb_gllvm_grouped: n_init must be at least 1; got $n_init"))
@@ -1004,6 +1005,7 @@ Groups that end at the Poisson boundary get the same restart as
 [`fit_nb_gllvm_grouped`](@ref) (together and each on its own, kept only if better).
 Public / bridge default under X for NB2 (twin API B). Keep `fit_gllvm_cov` for
 the shared-`r` + X opt-in.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -2009,6 +2011,7 @@ converged fits, with the same seeding and selection as `n_init` in
 [`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm_grouped: n_init must be at least 1; got $n_init"))
@@ -2195,6 +2198,7 @@ offset `O = Xγ` is passed into the grouped Laplace marginal. Default
 under X for Gamma (twin API B; decision 2026-08-03). Keep [`fit_gllvm_cov`](@ref)
 for the shared-`α` + X opt-in. Identity checks against shared cov should use
 `group = ones(Int, p)` (G=1).
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -2586,6 +2590,7 @@ converged fits, with the same seeding and selection as `n_init` in
 [`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb1_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_nb1_gllvm_grouped: n_init must be at least 1; got $n_init"))
@@ -2745,6 +2750,7 @@ checks against shared [`fit_gllvm_cov`](@ref) / G=1 should force
 `hessian=:fisher`. Public / bridge default under X for NB1 (twin API B;
 decision 2026-08-05). Keep [`fit_gllvm_cov`](@ref) for the shared-`φ` + X
 opt-in. Identity checks against shared cov should use `group = ones(Int, p)`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -3224,6 +3230,7 @@ converged fits, with the same seeding and selection as `n_init` in
 [`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_tweedie_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_tweedie_gllvm_grouped: n_init must be at least 1; got $n_init"))

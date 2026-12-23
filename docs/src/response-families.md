@@ -921,9 +921,8 @@ marginal and the warm start); an `offset` keyword (`η = β + offset + Λz`) is
 accepted. GP-1 has no `X`-covariate keyword — it is a **no-X surface**.
 
 `link` defaults to `LogLink()` and the family pieces above are derived for
-`μ = exp(η)`. Note that — unlike `TruncatedPoisson()`, which throws on any
-other link — GP-1 has **no link guard**: another `link` is accepted without
-an error, so pass one only deliberately.
+`μ = exp(η)`. `IdentityLink()` and `InverseLink()` are also accepted; any other
+link throws an `ArgumentError`.
 
 Post-fit, a `GP1Fit` supports `getLV`, `predict(fit, Y; type = :link` or
 `:response)`, `residuals(fit, Y; type = :dunnsmyth` or `:pearson)`, and
