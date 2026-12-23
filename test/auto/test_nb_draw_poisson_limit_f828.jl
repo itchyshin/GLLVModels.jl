@@ -94,4 +94,17 @@ end
         @test size(Ys) == (p, 400)
         @test 0.5 * mean(Y) < mean(Ys) < 2 * mean(Y)
     end
+
+    # The zero-inflated NB2 routes draw their counts from the same distribution.
+    @testset "zero-inflated NB2 fits at the Poisson limit" begin
+        zinb = _d828_set(fit_zinb_gllvm(Yzi; K = 1), :r, 1e20)
+        zi = _d828_set(fit_zi_gllvm(Yzi; family = ZiNbinom2(), K = 1), :phi, fill(1e20, p))
+        for fit in (zinb, zi)
+            Ys = simulate(fit, 400; rng = MersenneTwister(12))
+            @test size(Ys) == (p, 400)
+            @test 0.5 * mean(Yzi) < mean(Ys) < 2 * mean(Yzi)
+        end
+        Yb = _D828._family_ci(zi, Yzi).simulate(MersenneTwister(11))
+        @test 0.5 * mean(Yzi) < mean(Yb) < 2 * mean(Yzi)
+    end
 end

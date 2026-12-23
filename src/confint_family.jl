@@ -2972,7 +2972,7 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
                 elseif fit.family === :zi_nbinom2
                     φ = fit.phi[t]
                     μ = exp(ηc[t])
-                    Yb[t, s] = rand(rng, NegativeBinomial(φ, φ / (φ + μ)))
+                    Yb[t, s] = rand(rng, _nb2_draw_dist(φ, μ))
                 else
                     Nt = trials[t, s]
                     μ = inv(1 + exp(-ηc[t]))
