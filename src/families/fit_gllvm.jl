@@ -136,6 +136,19 @@ _refuse_offset(caller::AbstractString, what::AbstractString) = throw(ArgumentErr
     "Offsets are accepted by the Normal, count, positive-continuous, two-part and " *
     "zero-inflated (ZIPoisson, ZINegBin, ZIB) routes listed in ?fit_gllvm."))
 
+# Families whose plain `fit_gllvm` route takes no site-design `X`; covariate models use
+# `fit_gllvm_cov`, `gllvm(@formula(...))`, or `fit_gllvm_speciescov`. Called only once the
+# prior-table, phylogenetic, grouping, Multinomial, `pervar` and row-effect routes have been
+# taken, so `X` is refused only where it would reach a fitter without an `X` keyword and end
+# in an internal `MethodError` (#1570). The `Normal` and `Lognormal` fitters handle `X` themselves.
+function _refuse_site_covariates(caller::AbstractString, family, X)
+    (X === nothing || family isa Union{Normal,Lognormal}) && return nothing
+    throw(ArgumentError(
+        "$caller: site covariates (X) are not supported on the default " *
+        "$(nameof(typeof(family))) route; use fit_gllvm_cov, gllvm(@formula(...)), " *
+        "or fit_gllvm_speciescov (see ?$caller)"))
+end
+
 # Fitters that take neither `mask` nor `missing` responses: every cell enters the likelihood.
 # A mask, or a `missing` cell in `Y`, is refused here, before any work, with the same
 # `ArgumentError` on every such route; without this the call ended in a raw `MethodError`
@@ -728,6 +741,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     if haskey(kwargs, :offset) && kwargs[:offset] === nothing
         kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:offset,)})
     end
+    # `X = nothing` means no site design; drop it so a route without an `X` keyword does
+    # not reject it. Any other `X` goes on, and is refused below on the plain routes.
+    if haskey(kwargs, :X) && kwargs[:X] === nothing
+        kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:X,)})
+    end
     # Observation weights: `nothing` never reaches a fitter (every route sees the kwargs it
     # saw before weights existed). Any other value is admitted on the Poisson Laplace route
     # only, normalised here once, and refused with an ArgumentError everywhere else.
@@ -900,6 +918,10 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                 "fit_gllvm: row_eff must be :none, :fixed, or :random (got :$(row_eff))"))
         end
     end
+
+    # --- Site covariates: every route below ends in a fitter without an `X` keyword,
+    # except Normal and Lognormal. ----------------------------------------------
+    _refuse_site_covariates("fit_gllvm", family, get(kwargs, :X, nothing))
 
     # --- Delta two-part: disp_group is shared vs per-trait σ/α (not NB grouped routing). ---
     if disp_group !== nothing && (family isa DeltaLogNormal || family isa DeltaGamma)
