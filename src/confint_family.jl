@@ -3056,7 +3056,8 @@ function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M, C = C) catch; return nothing end
+        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M, C = C,
+                                   _warn_empty_categories = false) catch; return nothing end
         fb.C == C || return nothing                 # category-count mismatch ⇒ drop replicate
         return (θ = vcat(pack_lambda(fb.Λ), fb.τ), converged = fb.converged,
                 loglik = fb.loglik)
@@ -3149,7 +3150,8 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M, C = C) catch; return nothing end
+        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M, C = C,
+                                            _warn_empty_categories = false) catch; return nothing end
         fb.C == C || return nothing
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), _pack_free_tau_pertrait(fb.τ, C)),
                 converged = fb.converged, loglik = fb.loglik)
@@ -4983,7 +4985,7 @@ function _lv_boot_fns(fit::OrdinalFit, Y, X_lv, N,
     boot_kwargs = _lv_boot_kwargs(bootstrap_iterations)
     return (rng -> simulate(fit, n; X_lv = X_lv, rng = rng),
             Yb -> (try fit_ordinal_gllvm(Yb; K = K, link = link, X_lv = X_lv,
-                                         boot_kwargs...) catch; nothing end))
+                                         boot_kwargs..., _warn_empty_categories = false) catch; nothing end))
 end
 function _lv_boot_fns(fit::GllvmFit, Y, X_lv, N,
                       bootstrap_iterations::Union{Nothing, Integer})

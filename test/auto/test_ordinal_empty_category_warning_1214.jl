@@ -67,4 +67,33 @@ using GLLVModels, Test, Random
         f1 = fit_ordinal_gllvm_pertrait(Yg; K = 1)
         @test f1.C == [4, 4, 4, 4] && isfinite(f1.loglik)
     end
+
+    # A bootstrap refit can lose a category that the user's data has once; the user's own
+    # data then has no empty category, so the refit must not warn about one.
+    @testset "bootstrap refits do not give the warning" begin
+        G = GLLVModels
+        Y = base(9); Y[2, Y[2, :] .== 2] .= 3; Y[2, 5] = 2          # trait 2 has category 2 once
+        Yb = copy(Y); Yb[2, 5] = 3                                  # a draw that lost it
+        Ys = base(10); Ys[Ys .== 2] .= 3; Ys[1, 5] = 2              # one cell of the response
+        Ysb = copy(Ys); Ysb[1, 5] = 3
+        x = reshape(randn(MersenneTwister(11), 60), 60, 1)
+        local fp, fs, fx
+        @test isempty(empties(() -> (fp = fit_ordinal_gllvm_pertrait(Y; K = 1))))
+        @test isempty(empties(() -> (fs = fit_ordinal_gllvm(Ys; K = 1))))
+        @test isempty(empties(() -> (fx = fit_ordinal_gllvm(Ys; K = 1, X_lv = x))))
+        # the same draws do warn when the user fits them
+        @test length(empties(() -> fit_ordinal_gllvm_pertrait(Yb; K = 1))) == 1
+        @test length(empties(() -> fit_ordinal_gllvm(Ysb; K = 1))) == 1
+        local rp, rs, rx
+        @test isempty(empties(() -> (rp = G._family_ci(fp, Y).refit(Yb))))
+        @test isempty(empties(() -> (rs = G._family_ci(fs, Ys).refit(Ysb))))
+        @test isempty(empties(() -> (rx = G._lv_boot_fns(fx, Ys, x, nothing, nothing)[2](Ysb))))
+        # and the refit is the same fit
+        @test rp.loglik == fit_ordinal_gllvm_pertrait(Yb; K = 1).loglik
+        @test rs.loglik == fit_ordinal_gllvm(Ysb; K = 1).loglik
+        @test rx.loglik == fit_ordinal_gllvm(Ysb; K = 1, X_lv = x).loglik
+        # through the public interval call
+        @test isempty(empties(() -> confint(fp, Y; method = :bootstrap, n_boot = 12, seed = 1)))
+        @test isempty(empties(() -> confint(fs, Ys; method = :bootstrap, n_boot = 12, seed = 1)))
+    end
 end

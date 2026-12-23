@@ -131,7 +131,9 @@ end
 # unobserved do not count. An unobserved TOP category cannot be seen from integer codes (the
 # category count is the largest observed code, #1648). `C` is one count per trait, or one
 # shared count, in which case the response is read as a whole. Each distinct message is
-# shown once per session, so bootstrap refits of the same data do not repeat it.
+# shown once per session. The bootstrap refits of the interval adapters (src/confint_family.jl)
+# pass `_warn_empty_categories = false`: a resampled response can lose a rare category that
+# the user's data has.
 function _warn_ordinal_empty_categories(Y::AbstractMatrix, obs, C::AbstractVector{<:Integer},
                                         caller::AbstractString)
     for t in eachindex(C)
@@ -736,7 +738,8 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         X_lv::Union{Nothing, AbstractMatrix} = nothing,
         alpha_lv_init = nothing, C::Union{Nothing, Integer} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_empty_categories::Bool = true)
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
@@ -751,7 +754,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
     end
     C = _ordinal_resolve_C(C, Cobs, "fit_ordinal_gllvm")
     C ≥ 2 || throw(ArgumentError("ordinal response needs ≥ 2 observed categories; got $C"))
-    _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm")
+    _warn_empty_categories && _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm")
     rr = rr_theta_len(p, K)
     q_lv = 0
     X_lv_fit = nothing
@@ -898,7 +901,8 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
         C::Union{Nothing, Integer, AbstractVector{<:Integer}} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_empty_categories::Bool = true)
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
@@ -912,7 +916,8 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     C = _ordinal_resolve_C(C, Cobs, "fit_ordinal_gllvm_pertrait")
     all(>=(2), C) || throw(ArgumentError(
         "ordinal response needs >= 2 observed categories for every trait; got $C"))
-    _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm_pertrait")
+    _warn_empty_categories &&
+        _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm_pertrait")
     rr = rr_theta_len(p, K)
     Ys = mask === nothing ? Y : [obs[t, i] ? Int(Y[t, i]) : 1 for t in 1:p, i in 1:n]
 
