@@ -687,9 +687,15 @@ end
 # (central difference in `τ`). `it` is the species whose own sdlog moves, or 0 for the one
 # common sdlog. Along this path the lognormal part of the log-likelihood changes by exactly
 # minus the number of positive values per unit of `τ`. NaN if the objective fails beside `θ̂`.
+# `Inf` if the sdlog is at the end of the number range: below `sqrt(floatmin)` its square is
+# not a normal floating-point number (one factor of 2 further down the reciprocal overflows),
+# and near 1e-321 a step of `h` no longer changes the sdlog, so the slope cannot be read.
+# Only a search that kept rising along the path gets that far.
 function _dln_path_slope(negll, θ̂::AbstractVector, p::Integer, K::Integer, sp, cv,
                          it::Integer; h::Real = 1e-3)
     rr = rr_theta_len(p, K)
+    iσ = p + rr + (it == 0 ? 1 : it)
+    exp(θ̂[iσ]) < sqrt(floatmin(Float64)) && return Inf
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     at = τ -> begin
         a = exp(τ); θ = copy(θ̂); Λ = copy(Λ̂)
@@ -698,7 +704,7 @@ function _dln_path_slope(negll, θ̂::AbstractVector, p::Integer, K::Integer, sp
             Λ[t, :] .*= a
         end
         θ[(p + 1):(p + rr)] = pack_lambda(Λ)
-        θ[p + rr + (it == 0 ? 1 : it)] += τ
+        θ[iσ] += τ
         negll(θ)
     end
     fp = at(h); fm = at(-h)
@@ -715,7 +721,8 @@ end
 # - `predictor = :shared`: the same path rises in the limit, but the occurrence part also
 #   depends on `β[t]` and a proper local maximum can exist beside the path. The fit is
 #   reported only if the objective still rises along the path at the estimate, by at least
-#   half of the `n_t` per unit of `log α` that the path gains in the limit (0 at a maximum).
+#   half of the `n_t` per unit of `log α` that the path gains in the limit (0 at a maximum),
+#   or if the sdlog has run out of the number range, where that slope cannot be read.
 # Pairs and larger groups of species can give the same defect (see the note); they are not
 # tested here because the condition holds for most sparse tables.
 function _dln_unbounded(Y::AbstractMatrix, offset, predictor::Symbol, disp_group::Symbol,
@@ -803,8 +810,9 @@ to 0. The same holds for one common sdlog when every species with positive value
 them equal. Under `predictor = :separate` such a fit is returned with
 `converged = false` and one warning that names the species. Under
 `predictor = :shared` a proper local maximum can exist as well, so the fit is reported
-that way only if the search was still on the rising path at the estimate. The
-estimates and `loglik` are returned as they are. Other data can have the same defect
+that way only if the search was still on the rising path when it stopped, or had run
+that sdlog out of the number range (below 1.5e-154). The estimates and `loglik` are
+returned as they are. Other data can have the same defect
 (for `K >= 1`, two species that are both positive at one site only); those are not
 tested.
 """
