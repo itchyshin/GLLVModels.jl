@@ -306,6 +306,8 @@ and their sparse Cholesky factors (O(p) on a tree).
 """
 function build_node_perspecies(phy::AugmentedPhy{Float64}, σ_phy::AbstractVector,
                                σ²_eps::Real)
+    σ²_eps > 0 ||
+        throw(ArgumentError("σ²_eps must be positive and not NaN; got $σ²_eps"))
     keep = filter(i -> i != phy.root_index, 1:phy.n_total)
     Qc = phy.Q_topology[keep, keep]
     nb = size(Qc, 1); p = phy.n_leaves
