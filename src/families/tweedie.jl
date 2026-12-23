@@ -252,7 +252,8 @@ end
 Result of [`fit_tweedie_gllvm`](@ref): intercepts `β` (length p), loadings `Λ`
 (p×K), the estimated dispersion `φ` and power `p ∈ (1,2)` (`Var = φ μ^p`), the
 `link`, the maximised Laplace `loglik`, the optimiser `converged` flag, and
-`iterations`.
+`iterations`. `offset` is the p×n training offset the fit was made with (`nothing` when
+it had none).
 """
 struct TweedieFit
     β::Vector{Float64}
@@ -264,14 +265,19 @@ struct TweedieFit
     converged::Bool
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (9 positional args): no stored training offset.
+TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian::Symbol) =
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian, nothing)
 
 # Positional compatibility constructor (2026-08-28): every pre-existing
 # construction site builds a default-curvature fit; the `hessian` field
 # records the objective identity so `confint`/bootstrap can rebuild THE
 # SAME objective instead of guessing (the audit's confint-consistency class).
 TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations) =
-    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, _default_hessian(TweedieED(1.0, 1.5), link))
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, _default_hessian(TweedieED(1.0, 1.5), link), nothing)
 
 function Base.show(io::IO, f::TweedieFit)
     pp, K = size(f.Λ)
@@ -301,7 +307,7 @@ _laplace_mode_step_weight(f::TweedieED, μ, n, me, y, link::LogLink, η) =
     max(_glm_obs_weight(f, μ, n, me, y, link, η), _glm_weight(f, μ, n, me))
 
 """
-    fit_tweedie_gllvm(Y; K, link=LogLink(), φ_init=1.0, p_init=1.5, …) -> TweedieFit
+    fit_tweedie_gllvm(Y; K, link=LogLink(), φ_init=1.0, p_init=1.5, offset=nothing, …) -> TweedieFit
 
 Fit a Tweedie GLLVM by L-BFGS over `[β; pack_lambda(Λ); log φ; ξ]` on the Laplace
 marginal (`tweedie_marginal_loglik_laplace`), jointly estimating the dispersion
@@ -319,6 +325,13 @@ relative to the objective's scale (see `_tweedie_verdict`). A fit that fails any
 of these reports `converged = false` rather than advertising a stalled,
 boundary, or unevaluable point as a maximum.
 
+`offset` is a known additive term in `η = β + offset + Λz` (for example log-exposure),
+normalised as in [`fit_gllvm`](@ref) (a scalar, a p×n matrix, a 1×n or p×1 matrix, or a
+length-p vector). `β` is the offset-free intercept, so a constant offset `c` is absorbed:
+the fit with `offset + c` has the same log-likelihood and loadings and intercepts shifted
+by `-c`. The fit keeps its training offset in `fit.offset`. `offset = nothing` is the
+fit made without one.
+
 Missing data: pass a `mask` (p×n Bool, `false` = unobserved) or simply include
 `missing` entries in `Y` — either way the masked cells are dropped from the
 marginal *and* from the warm start, so the fit depends only on the observed cells
@@ -331,12 +344,15 @@ matches TMB/`gllvmTMB`. Omitting it is exactly the default-path behaviour.
 """
 function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), φ_init::Real = 1.0, p_init::Real = 1.5, mask = nothing,
+        offset = nothing,
         hessian::Symbol = _default_hessian(TweedieED(1.0, 1.5), link),
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_response_support(:nonneg_real, Y, _resolve_obs_mask(mask, Y); caller = "fit_tweedie_gllvm")
     p_sp, n = size(Y)
+    offset = _normalize_offset(offset, p_sp, n; Y = Y, mask = mask,
+                               caller = "fit_tweedie_gllvm")
     rr = rr_theta_len(p_sp, K)
     hessian in (:fisher, :observed) || throw(ArgumentError(
         "fit_tweedie_gllvm: hessian must be :fisher or :observed; got :$hessian"))
@@ -347,9 +363,10 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
     Yc = float.(_sanitize_unobserved(Y, msk, 0))
 
     Zemp = log.(Yc .+ _tweedie_log_offset(Yc, msk))
+    offset === nothing || (Zemp .-= offset)           # offset (η = β + offset + Λz)
     _mask_warmstart!(Zemp, msk)
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
-         _rescue_beta_init(collect(float.(β_init)), Zemp, nothing; mask = msk,
+         _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = msk,
                            guarded = _eta_cap_guarded(link), caller = "fit_tweedie_gllvm")   # #874
     Λ0 = if Λ_init === nothing
         Zc = Zemp .- β0
@@ -375,12 +392,12 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         φ = exp(θ[p_sp + rr + 1])
         ξ = θ[p_sp + rr + 2]
         pw = 1.0 + 1.0 / (1.0 + exp(-ξ))
-        _eta_cap_guarded(link) && _eta_above_clamp(β, nothing; mask = msk) &&
+        _eta_cap_guarded(link) && _eta_above_clamp(β, offset; mask = msk) &&
             return _TWEEDIE_FAIL_PENALTY   # #869: η-clamp plateau
         v = try
             -tweedie_marginal_loglik_laplace(Yc, Λ, β, φ, pw;
                                              hessian = hessian,
-                                             mask = msk, link = link,
+                                             mask = msk, link = link, offset = offset,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
             return _TWEEDIE_FAIL_PENALTY
@@ -406,6 +423,7 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         @warn "fit_tweedie_gllvm: the power ran to the boundary of (1, 2) \
                (p̂ = $(p̂), φ̂ = $(φ̂)); the fit is flagged as not converged."
     end
-    conv = _eta_cap_verdict(conv, link, β̂, nothing; mask = msk, caller = "fit_tweedie_gllvm")
-    return TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian)
+    conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_tweedie_gllvm")
+    return TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian,
+                      _stored_offset(offset))
 end

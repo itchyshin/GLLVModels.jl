@@ -3116,43 +3116,56 @@ function _nparams(fit::TweedieFit)
 end
 
 """
-    getLV(fit::TweedieFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::TweedieFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a Tweedie fit: the per-site Laplace mode
 `ẑₛ` (computed at the fitted dispersion `φ` and power `p`). `Y` is the p×n matrix
 of non-negative reals; `rotate=true` applies the canonical [`rotation`](@ref).
+
+On a fit made with an `offset`, the mode search includes it: the stored training offset
+(`fit.offset`) when `Y` has the training size, otherwise the `offset` you pass. New units
+from an offset fit without an `offset` are refused, as for the other Laplace fits.
 """
-function getLV(fit::TweedieFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+function getLV(fit::TweedieFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
+               mask = nothing, offset = nothing)
     p, n = size(Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     K = size(fit.Λ, 2)
     fam = TweedieED(fit.φ, fit.p)
     ones_p = ones(Int, p)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        Z[:, s] = _laplace_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link)
+        mi = mask === nothing ? nothing : view(mask, :, s)
+        oi = O === nothing ? nothing : view(O, :, s)
+        Z[:, s] = _laplace_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link;
+                                mask = mi, offset = oi)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::TweedieFit, Y; type=:response) -> p×n matrix
+    predict(fit::TweedieFit, Y; type=:response, offset=nothing) -> p×n matrix
 
-In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
+In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + offset + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)`
-(non-negative reals).
+(non-negative reals). On a fit made with an `offset`, `η` includes it: the stored training
+offset when `Y` has the training size, otherwise the `offset` you pass (see [`getLV`](@ref)).
 """
-function predict(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
+function predict(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+                 offset = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    Z = getLV(fit, Y; rotate = false)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Z = getLV(fit, Y; rotate = false, offset = O)
     η = fit.β .+ fit.Λ * Z'
+    O === nothing || (η .+= O)
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
 end
 
 """
-    residuals(fit::TweedieFit, Y; type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
+    residuals(fit::TweedieFit, Y; type=:dunnsmyth, rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
 Conditional residuals for a Tweedie fit. The Tweedie CDF has an atom at `0` plus a
 continuous positive part, so the `:dunnsmyth` randomized quantile residual draws
@@ -3169,12 +3182,13 @@ returns `(Y − μ) / √(φ μ^p)`.
     of how extreme the observation is.
 """
 function residuals(fit::TweedieFit, Y::AbstractMatrix{<:Real};
-                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())
+                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
+                   offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     p, n = size(Y)
     φ = fit.φ; pw = fit.p
-    μ = predict(fit, Y; type = :response)
+    μ = predict(fit, Y; type = :response, offset = offset)
     if type === :pearson
         return (Y .- μ) ./ sqrt.(φ .* μ .^ pw)
     end
