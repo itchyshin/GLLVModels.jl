@@ -39,6 +39,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         end
     end
 
+    @testset "a larger matrix: the message asks for the traits' subset" begin
+        full = Matrix(2.0I, p + 3, p + 3)
+        idx = [6, 2, 8, 1, 4]                  # where the five traits sit among the tips
+        full[idx, idx] = A
+        m = msg(() -> GLLVModels.phylo_signal(fit; Σ_phy = full))
+        @test occursin("Σ_phy[idx, idx]", m)
+        @test GLLVModels.phylo_signal(fit; Σ_phy = full[idx, idx]) == GLLVModels.phylo_signal(fit; Σ_phy = A)
+    end
+
     @testset "a fit with no phylogenetic block still returns NaN" begin
         f0 = fit_gaussian_gllvm(yp; K = 1)
         @test all(isnan, GLLVModels.phylo_signal(f0))

@@ -368,7 +368,9 @@ function _derived_check_sigma_phy(Σ_phy::Union{Nothing, AbstractMatrix}, p::Int
     Σ_phy === nothing && return nothing
     size(Σ_phy) == (p, p) || throw(ArgumentError(
         "$caller: `Σ_phy` must be $p × $p, the matrix the fit was made with (one row " *
-        "per trait); got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+        "per trait); got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2)). From a larger matrix " *
+        "(more tips than traits), pass the rows and columns of the traits, in trait " *
+        "order: Σ_phy[idx, idx]"))
     return nothing
 end
 
@@ -391,7 +393,8 @@ phylogenetic block (`K_phy == 0` and `has_phy_unique == false`).
 `H²[t] = (Λ_phy_aug Λ_phy_aug')[t, t] / ((Λ_phy_aug Λ_phy_aug')[t, t] +
 Σ_y_site[t, t])`. Supply the fitted phylogenetic VCV explicitly when the
 diagonal is not unit. It must be `p × p`, the matrix the fit was made with; any
-other size is an `ArgumentError`.
+other size is an `ArgumentError`. From a larger matrix, pass the rows and columns
+of the traits in trait order, `Σ_phy[idx, idx]`.
 """
 function phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     spec = _derived_spec(fit)
