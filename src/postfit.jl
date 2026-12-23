@@ -859,6 +859,9 @@ Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
 cell-count convention, not the number of sites.
+
+A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
+`ArgumentError` that asks for `Y` or `n`.
 """
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
@@ -875,6 +878,10 @@ function StatsAPI.bic(fit::PoissonFit)
     throw(ArgumentError("bic for PoissonFit needs the number of observations: supply n or Y, " *
         "as bic(fit, n) or bic(fit, Y)."))
 end
+
+StatsAPI.bic(fit::GllvmCovFit) = throw(ArgumentError(
+    "bic for GllvmCovFit needs the number of observations: use bic(fit, Y), or bic(fit, n) " *
+    "for another observation count."))
 
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
 # `nothing`). Only the size is compared, as for the stored offset in `predict`.
