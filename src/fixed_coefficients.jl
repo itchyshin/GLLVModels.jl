@@ -98,3 +98,48 @@ function _fixed_init_free(init, fixed_mask::AbstractVector{Bool}, label::Abstrac
     free = _free_coeff_indices(fixed_mask)
     return collect(Float64, init[free])
 end
+
+# Affine reparametrisation of a covariate design for the optimiser:
+# `Xs[t, i, j] = (X[t, i, j] - centre[t, j]) / scale[j]`, with `centre[t, j]` the mean of
+# column `j` over the observed cells of trait `t` and `scale[j]` the largest per-trait
+# standard deviation of that column. Each trait has its own intercept, so
+# `β + Xγ = β̃ + Xs γ̃` with `γ = γ̃ ./ scale` and `β = β̃ - centre * γ`: the model and
+# its maximum are unchanged, only the coordinates the optimiser works in. A column that
+# is constant within every trait (it is aliased with the intercepts) is left as it is.
+# Cells the mask marks unobserved are transformed like the others and never read;
+# `obs = nothing` means every cell is observed. Used by the covariate fitters whose
+# search runs on a finite-difference gradient (ordinal per-trait, species-specific
+# slopes, zero-inflated binomial).
+function _standardise_cov_design(X::AbstractArray{<:Real, 3}, obs = nothing)
+    p, n, q = size(X)
+    obs === nothing && (obs = trues(p, n))
+    Xs = Array{Float64}(X)
+    centre = zeros(p, q)
+    scale = ones(q)
+    for j in 1:q
+        m = zeros(p)
+        s2 = 0.0
+        for t in 1:p
+            cnt = 0; acc = 0.0
+            for i in 1:n
+                obs[t, i] || continue
+                cnt += 1; acc += X[t, i, j]
+            end
+            cnt == 0 && continue
+            m[t] = acc / cnt
+            v = 0.0
+            for i in 1:n
+                obs[t, i] && (v += abs2(X[t, i, j] - m[t]))
+            end
+            s2 = max(s2, v / cnt)
+        end
+        sj = sqrt(s2)
+        (isfinite(sj) && sj > 0 && all(isfinite, m)) || continue
+        centre[:, j] .= m
+        scale[j] = sj
+        for t in 1:p, i in 1:n
+            Xs[t, i, j] = (X[t, i, j] - m[t]) / sj
+        end
+    end
+    return Xs, centre, scale
+end
