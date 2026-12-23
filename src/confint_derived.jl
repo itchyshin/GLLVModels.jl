@@ -878,6 +878,60 @@ function _derived_dense_nll(θ::AbstractVector, y::AbstractMatrix, spec::NamedTu
     return (n * p * log(2π) + n * logdet(C) + quad) / 2
 end
 
+# ---------------------------------------------------------------------------
+# The floor of a unique variance.
+#
+# With `has_diag` the unique variance of trait t is the sum of three terms,
+#   d[t] = σ²_eps + σ²_B[t] + σ²_W[t],
+# each stored as a log SD, and σ²_eps is shared by all traits. The Gaussian
+# likelihood of one row per unit sees only d[t], so the split is not
+# identified and the optimiser may leave it anywhere. Two facts follow.
+#   1. d[t] ≥ σ²_eps: the trait with the smallest unique variance usually sits
+#      on this floor, σ²_B[t] = σ²_W[t] = 0.
+#   2. ∂f/∂log σ_B[t] = 2 σ²_B[t] ∂f/∂d[t], which is zero on the floor
+#      whatever the sign of ∂f/∂d[t]. A trait on the floor is stationary in the
+#      log coordinates even when the optimum has d[t] > σ²_eps.
+# One trait on the floor costs nothing: σ²_eps is free and plays the part of
+# that trait's unique variance. Two traits on the floor are tied to each
+# other, d[s] = d[t], which is one equation the model does not have. A
+# constrained refit reaches this state when the profiled trait's unique
+# variance is pushed down to the floor where another trait already sits; from
+# there LBFGS moves the tied pair apart only at a rate proportional to σ²_B,
+# and stops on its tolerances first (measured: 0.10 to 0.15 above the
+# constrained optimum, a bound 0.6% to 0.9% short).
+#
+# The repair uses the freedom of the split: set σ²_eps to half the smallest
+# d[t] and give the rest of each d[t] to σ²_B[t] and σ²_W[t] in equal parts.
+# Σ is unchanged, so the likelihood and every function of Σ are unchanged, and
+# no trait is on the floor. Returns `nothing` unless at least two traits are
+# on the floor (own variance at most `_DERIVED_FLOOR_RATIO` times σ²_eps), so
+# a refit that is not tied is left exactly as it was.
+# ---------------------------------------------------------------------------
+const _DERIVED_FLOOR_RATIO = 1e-3
+
+function _derived_rebalance_unique(θ::AbstractVector{<:Real}, spec::NamedTuple)
+    spec.has_diag || return nothing
+    K_phy          = hasproperty(spec, :K_phy)          ? spec.K_phy          : 0
+    has_phy_unique = hasproperty(spec, :has_phy_unique) ? spec.has_phy_unique : false
+    (K_phy > 0 || has_phy_unique) && return nothing
+    q, p = spec.q, spec.p
+    i_eps = q + 1
+    i_B = (q + 2):(q + 1 + p)
+    i_W = (q + 2 + p):(q + 1 + 2p)
+    σ² = exp(2 * θ[i_eps])
+    own = exp.(2 .* θ[i_B]) .+ exp.(2 .* θ[i_W])
+    count(≤(_DERIVED_FLOOR_RATIO * σ²), own) ≥ 2 || return nothing
+    d = σ² .+ own
+    shared = minimum(d) / 2
+    (all(isfinite, d) && shared > 0) || return nothing
+    θ_new = collect(Float64, θ)
+    θ_new[i_eps] = log(shared) / 2
+    half = log.((d .- shared) ./ 2) ./ 2
+    θ_new[i_B] .= half
+    θ_new[i_W] .= half
+    return θ_new
+end
+
 # Absolute tolerance on |g(θ_refit) − c| (R: `.fix_and_refit_constraint_tol`).
 const _DERIVED_CONSTRAINT_TOL = 0.05
 
@@ -953,6 +1007,32 @@ function _derived_refit_with_fixed(fit::GllvmFit,
             return (NaN, false, θ0, NaN)
         end
         θ0 = Optim.minimizer(res)
+    end
+
+    # Floor release (see `_derived_rebalance_unique`). When two or more traits
+    # end with their own unique variances at zero, their unique variances are
+    # tied to σ²_eps and to each other, and the log-scale gradient that would
+    # untie them is zero whether or not the tie is optimal. Move the split of
+    # the unique variances off the floor, which changes neither the likelihood
+    # nor the profiled quantity, and run the last stage again from there. The
+    # result is kept only when it is a lower value of the same objective.
+    θ_free = _derived_rebalance_unique(θ0, spec)
+    if θ_free !== nothing
+        w = schedule[end]
+        nll_pen = θ -> target_nll(θ) + 0.5 * w * (derived_fn_packed(θ) - c_float)^2
+        f_floor = try nll_pen(θ0) catch; NaN end
+        f_free  = try nll_pen(θ_free) catch; NaN end
+        if isfinite(f_floor) && isfinite(f_free) &&
+           abs(f_free - f_floor) ≤ 1e-8 * max(1.0, abs(f_floor))
+            res = try
+                Optim.optimize(nll_pen, θ_free, method, opts; autodiff = :forward)
+            catch
+                nothing
+            end
+            if res !== nothing && Optim.minimum(res) < f_floor
+                θ0 = Optim.minimizer(res)
+            end
+        end
     end
 
     θ_min = θ0
