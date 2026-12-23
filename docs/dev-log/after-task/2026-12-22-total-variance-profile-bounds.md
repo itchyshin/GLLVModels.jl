@@ -34,3 +34,16 @@ Linux x86_64, Julia 1.13.0, `OPENBLAS_NUM_THREADS=1`. The exact reference is an 
 - `profile_ci_phylo_signal` is not changed and has a different fault: 5 of 42 checked bounds were 0.007 to 0.045 from the exact bound. The bracket search steps outside `[0, 1]`, the refit there ends at the edge and passes the constraint gate of 0.05, and later refits start from that point.
 - Not run: Julia 1.10, the Documenter build, the reader-surface check, R.
 - Draft PR 1794 edits the same refit and will conflict with this change in text.
+
+## On top of the queued pull requests (2026-12-23)
+
+The five commits were moved from `6fb8382a3` to `1f5d4846b` (main, PR 2095, two cleanup batches, J and K) without a conflict. Then came a reviewer's patch: when the reported fit is itself tied, no refit is released. This replaces the first item under "Limits": such fits keep the intervals they had before.
+
+- `test/auto/test_total_variance_profile_bounds.jl` passes 122 of 122 on Julia 1.13.0 and 1.10.14, with and without `--check-bounds=yes`. With the source of `1f5d4846b` 17 or 18 checks fail and 4 stop with an error; with the source before the reviewer's patch 10 fail. The test uses no random numbers.
+- The new file and 25 others on both Julia versions, with and without `--check-bounds=yes`: none fails on 1.13.0. On 1.10.14 `test_derived_decisions.jl` failed before its change (next item) and passes now, 68 of 68; `test_confirmatory_lambda_1649.jl` fails five checks with and without this change (known, a repair is waiting).
+- `test/test_derived_decisions.jl` failed on Julia 1.10 with this change: its random data differ between Julia versions, and there the profile of a phylogenetic signal stays below the cutoff out to 1. The search without `bounds` used to return about 1.05 and now gives `NaN`. Three checks in that file now accept `NaN` there and still require the interval with `bounds` to end at 1 with its flag.
+- Full suite on Julia 1.13.0, 32 shards, at the reviewer's patch: 324,995 checks pass and five fail, in four files. All five fail on main too: `test_package_rename_alias.jl:18` and `:20`, `test_phylo_latent_twin.jl:90`, `test_destination_b_a4_s4_tree_julia_own_optimum.jl:281`, `test_confint_offset.jl:621`.
+- A communality or correlation above about 0.9999 (40 intervals on 20 simulated data sets, on each Julia version): the lower bound was 0.95, only the edge of the refit's own tolerance. It is now `NaN` with `:partial` in 36 to 39 of the 40.
+- 447 simulated fits against the reviewer's exact profile, the same data on `1f5d4846b` and here. In the fits at the maximum with variances of ordinary size: total variance, 3,808 bounds, more than 1% off 216 before (and 117 `NaN`), 11 now (none `NaN`); communality, 3,616 bounds, more than 0.01 off 445 before (35 `NaN`), 116 now (7 `NaN`). Of 2,872 communality bounds that were right to 0.001, 12 are now off by 0.0015 to 0.021 and still say `:profile`. Of 3,386 such total-variance bounds, 1 is now 0.4% off.
+- The Documenter build (Julia 1.10, offline) and the reader-surface check pass.
+- Not run: Julia 1.12, macOS, Windows, the full suite on Julia 1.10.
