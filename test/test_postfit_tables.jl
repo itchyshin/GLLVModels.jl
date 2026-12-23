@@ -69,6 +69,26 @@ using Distributions: Normal, quantile
         @test out_trunc.lower == minimum(r[keep])
         @test out_trunc.upper_bounded == true
 
+        # A side with no pair of grid points bracketing the threshold has no crossing:
+        # it is the grid edge, flagged unbounded. Before the fix a best point above the
+        # threshold was extrapolated through, which gave lower = 0.116 > estimate and
+        # upper = -0.116 here, and upper = -1 (from a 0/0 slope) for the flat tables.
+        # Expected values are gllvmTMB's profile_cross_rho_ci() on the same tables.
+        hi = profile_cross_rho_ci([-0.5, 0.0, 0.5], [10.0, 5.0, 10.0])
+        @test (hi.estimate, hi.lower, hi.upper) == (0.0, -0.5, 0.5)
+        @test !hi.lower_bounded && !hi.upper_bounded
+        flat2 = profile_cross_rho_ci([0.0, 0.5], [5.0, 5.0])
+        @test (flat2.estimate, flat2.lower, flat2.upper) == (0.0, 0.0, 0.5)
+        @test !flat2.lower_bounded && !flat2.upper_bounded
+        flat3 = profile_cross_rho_ci([-0.5, 0.0, 0.5], [5.0, 5.0, 5.0])
+        @test (flat3.estimate, flat3.lower, flat3.upper) == (-0.5, -0.5, 0.5)
+        @test !flat3.lower_bounded && !flat3.upper_bounded
+        # One side crosses, the other never reaches the threshold.
+        one = profile_cross_rho_ci([-0.5, 0.0, 0.5], [6.0, 0.0, 2.0])
+        @test one.lower ≈ -0.320121568391177 rtol = 1e-12
+        @test one.lower_bounded && !one.upper_bounded
+        @test one.upper == 0.5
+
         # Errors: too few finite points, bad level.
         @test_throws ArgumentError profile_cross_rho_ci([0.0], [0.0])
         @test_throws ArgumentError profile_cross_rho_ci(r, dd; level = 1.5)
@@ -225,6 +245,21 @@ using Distributions: Normal, quantile
                                       rho_grid = [-0.2, 0.2, 0.8])
         @test out_trick.best_rho ≈ 0.2
         @test !out_trick.table.is_best[3]
+        # Q-F5-1: the reference is the best ELIGIBLE refit; ineligible rows are NaN
+        # (as gllvmTMB), so the row with delta_deviance == 0 is the is_best row.
+        @test out_trick.table.delta_deviance[2] == 0
+        @test out_trick.table.relative_logLik[2] == 0
+        @test isnan(out_trick.table.delta_deviance[3])
+        @test isnan(out_trick.table.relative_logLik[3])
+        @test out_trick.table.delta_deviance[1] ≈ 0.32
+        @test argmin(replace(out_trick.table.delta_deviance, NaN => Inf)) == findfirst(out_trick.table.is_best)
+
+        # Q-F5-3: only `:converged` is read; an optim-style `convergence` field is ignored.
+        optim_refit(K, rho) = (logLik = -(rho - 0.2)^2, convergence = 0)
+        out_optim = profile_cross_rho(A_H, A_P, W, (K, rho) -> (logLik = -(rho - 0.2)^2,
+                                      converged = true, convergence = 1); rho_grid = [0.0, 0.2])
+        @test all(out_optim.table.convergence)
+        @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, optim_refit; rho_grid = [0.0, 0.2])
 
         # #732: finite_ll is grid indices — findall(..., finite_ll) would treat
         # positions in that short list as grid rows (wrong when point 1 is non-finite).
@@ -262,6 +297,21 @@ using Distributions: Normal, quantile
         @test out_mixed.fits[1] === nothing
 
         @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, stub_refit; rho_grid = [1.5])
+        @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, stub_refit; rho_grid = Float64[])
+
+        # R-compatible positional and keyword rho calling forms (additive parity)
+        out_kw = profile_cross_rho(A_H, A_P, W, stub_refit; rho = rho_grid)
+        @test out_kw.best_rho == out.best_rho
+        @test out_kw.table.rho == out.table.rho
+        @test out_kw.table.logLik == out.table.logLik
+
+        out_pos = profile_cross_rho(A_H, A_P, W, rho_grid, stub_refit)
+        @test out_pos.best_rho == out.best_rho
+        @test out_pos.table.rho == out.table.rho
+        @test out_pos.table.logLik == out.table.logLik
+
+        @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, stub_refit;
+            rho_grid = rho_grid, rho = rho_grid)
 
         # integration case through fit_coevolution_gaussian: K_star is the
         # n×n column (SPECIES) covariance of the T×n matrix-normal Y, T being
@@ -283,6 +333,125 @@ using Distributions: Normal, quantile
                                      rho_grid = [0.0, 0.2, 0.35, 0.5, 0.7])
         @test any(out_real.table.status .== :ok)
         @test isfinite(out_real.best_rho)
+    end
+
+    @testset "1.8 varimax stops where stats::varimax stops (Q-E2)" begin
+        # R 4.x: set.seed(107); L <- matrix(round(rnorm(24), 2), 8, 3);
+        # varimax(L) (default eps = 1e-5). On this matrix eps = 1e-6 moves
+        # the loadings by 0.039, so the stopping rule is what is tested.
+        L = permutedims(reshape([0.02, 0.53, 1.12, 0.01, 1.95, -0.88, -0.98, -0.58,
+            0.31, -0.49, -0.10, 1.37, -0.67, 0.25, 0.36, -0.86, 0.59, 0.03,
+            -1.12, 0.76, -1.32, -0.32, 1.15, -1.51], 3, 8))
+        V5 = permutedims(reshape([-0.13462050788090157, -0.052161367506689676,
+            1.2307950725436472, 0.22379815169728381, 2.1221107157121195,
+            0.1534942916094108, -1.0383623073773756, -0.54791607179682245,
+            -0.12038146404107336, -0.70170431822631718, -0.66719628716196311,
+            1.0906237500530744, -0.70773772785195477, 0.12643690391489701,
+            0.3523081292042064, -0.83034794535420586, 0.59861823975497219,
+            0.20193685319601151, -0.86922449387528555, 1.3992460136463292,
+            -0.92787896438172912, -0.034709101082992605, 1.7439262944376703,
+            -0.8139510783031777], 3, 8))
+        Lv, Tv = GLLVModels._varimax_rotation(L)
+        @test Lv ≈ V5 atol = 1e-10
+        @test Tv' * Tv ≈ Matrix(I, 3, 3) atol = 1e-12
+        # The tighter stopping rule is still available and does move this matrix.
+        Lv6, _ = GLLVModels._varimax_rotation(L; tol = 1e-6)
+        @test maximum(abs, Lv6 .- V5) > 1e-3
+        # promax(L) (m = 4): column scaling d = diag(solve(U'U)) as in R.
+        P5 = permutedims(reshape([0.083891131008847847, 0.45102300366609377,
+            1.362431103633031, 0.34228160277262598, 2.3064760985807484,
+            0.31338326864715643, -1.1028949955230205, -0.81081080314719189,
+            -0.12879646623769717, -0.54477095223447081, -0.35109962203786965,
+            1.1870281759265979, -0.65261130735203521, 0.15240199519158629,
+            0.42842962338860702, -0.78572504868476511, 0.55442600952743137,
+            0.30146165044695072, -0.99779292862142432, 0.89058692888749003,
+            -0.88800864146745218, -0.11218486614205933, 1.4504721502595042,
+            -0.77241184559911491], 3, 8))
+        Lp, Tp = GLLVModels._promax_rotation(L)
+        @test Lp ≈ P5 atol = 1e-10
+        @test Lp ≈ L * Tp atol = 1e-10
+    end
+
+    @testset "1.8 varimax/promax vs stats:: on K = 2 and a Kaiser-sensitive K = 3 (Q-E2)" begin
+        # R 4.6.1 (base stats), OPENBLAS_NUM_THREADS=1:
+        #   set.seed(11); L2 <- matrix(round(rnorm(12), 2), 6, 2)
+        #   set.seed(12); L3 <- matrix(round(rnorm(15), 2), 5, 3)
+        #   L3[1, ] <- c(5, 0.1, -0.2)  # one large-norm row: Kaiser scaling matters
+        #   varimax(L)$loadings; promax(L)$loadings   (defaults: eps = 1e-5, m = 4)
+        L2 = [-0.59 1.32; 0.03 0.62; -1.52 -0.05; -1.36 -1.00; 1.18 -0.83; -0.93 -0.35]
+        V2 = [-0.10099919888702986 1.4423242221581726863;
+               0.24101802492900190 0.5720229992398233598;
+              -1.44479216375372821 0.4748427145443224195;
+              -1.62064317117806644 -0.4723512588253592215;
+               0.82335728362042226 -1.1846445810913919239;
+              -0.99363491869913489 -0.0094682808240974924]
+        P2 = [0.27405438473470989 1.4860611201195805808;
+              0.38863721969736909 0.5847652770337189443;
+             -1.31566044643558255 0.5123613231563021175;
+             -1.73684378578169385 -0.4595886430675470424;
+              0.51234224189198907 -1.2326946177260833526;
+             -0.99211260377325550 0.0065301339556935569]
+        Lv2, Tv2 = GLLVModels._varimax_rotation(L2)
+        @test Lv2 ≈ V2 atol = 1e-10
+        @test Tv2' * Tv2 ≈ Matrix(I, 2, 2) atol = 1e-12
+        Lp2, Tp2 = GLLVModels._promax_rotation(L2)
+        @test Lp2 ≈ P2 atol = 1e-10
+        @test Lp2 ≈ L2 * Tp2 atol = 1e-10
+
+        L3 = [5.0 0.1 -0.2; 1.58 -0.32 -1.29; -0.96 -0.63 -0.78;
+              -0.92 -0.11 0.01; -2.0 0.43 -0.15]
+        V3 = [2.00310355152948816 2.845358116836279816 -3.597431493274592551;
+              0.38480700250432148 0.020441160477065842 -2.028399795351496060;
+             -0.25208053596453667 -1.362025246354283903 0.090788940303235727;
+             -0.30750968345182017 -0.593938473705343584 0.641307168239938608;
+             -1.27233642301859429 -0.975928819467952735 1.279110224332578261]
+        P3 = [5.7675691178394191 12.8705577815536110 -12.2562356088981161;
+              1.2625264601897834 3.1049613561802185 -4.3396639617880757;
+             -1.5014457443187808 -4.5696480775232624 3.3314650771920680;
+             -1.0780343600496423 -2.7140980018083787 2.5325878901201260;
+             -2.3828515206912182 -3.2537713928317800 2.9781223398588796]
+        Lv3, _ = GLLVModels._varimax_rotation(L3)
+        @test Lv3 ≈ V3 atol = 1e-10
+        Lp3, _ = GLLVModels._promax_rotation(L3)
+        @test Lp3 ≈ P3 atol = 1e-8
+    end
+
+    @testset "1.8 promax column scaling survives an ill-conditioned U (no U'U Gram inverse)" begin
+        # Full-rank loadings (cond ~ 3e4) whose oblique transform U has cond ~ 2e8:
+        # forming U'U squares that to ~ 5e16, so diag(inv(U'U)) came out NEGATIVE
+        # (sqrt -> DomainError) or inv threw SingularException. The scaling is now
+        # taken from the rows of U \ I (diag(inv(U'U)) = squared row norms of inv(U)).
+        p = 12
+        base = [sin(1.3i) + 0.5 for i in 1:p]
+        pert = [cos(2.1i^1.1) for i in 1:p]
+        Lill = hcat(base, base .+ 1e-4 .* pert)
+        @test rank(Lill) == 2
+        Lpi, Tpi = GLLVModels._promax_rotation(Lill)
+        @test all(isfinite, Lpi)
+        @test Lpi ≈ Lill * Tpi atol = 1e-8
+        # R's promax scaling makes diag(solve(U'U)) = 1, i.e. unit row norms of inv(T).
+        @test [norm(row) for row in eachrow(inv(Tpi))] ≈ ones(2) atol = 1e-4
+    end
+
+    @testset "1.8 varimax/promax edge cases: K = 1 and an all-zero row" begin
+        # K = 1: no rotation, identity T (stats::varimax also returns x unchanged).
+        L1 = reshape([0.4, -0.7, 1.1, 0.2], 4, 1)
+        for rot in (GLLVModels._varimax_rotation, GLLVModels._promax_rotation)
+            Lr, Tr = rot(L1)
+            @test Lr == L1
+            @test Tr == Matrix(I, 1, 1)
+        end
+        # All-zero row: the Kaiser norm is floored at 1e-12, so the row stays 0
+        # and nothing is NaN. (R's stats::varimax would give NaN here, so this
+        # pins the Julia guard, not R parity.)
+        Lz = [0.02 0.53 1.12; 0.0 0.0 0.0; 0.31 -0.49 -0.10; 1.95 -0.88 -0.98; -0.67 0.25 0.36]
+        Lvz, Tvz = GLLVModels._varimax_rotation(Lz)
+        @test all(isfinite, Lvz)
+        @test all(iszero, Lvz[2, :])
+        @test Tvz' * Tvz ≈ Matrix(I, 3, 3) atol = 1e-12
+        Lpz, _ = GLLVModels._promax_rotation(Lz)
+        @test all(isfinite, Lpz)
+        @test all(iszero, Lpz[2, :])
     end
 
     @testset "1.8 rotate_loadings — varimax/promax invariants" begin
@@ -405,6 +574,31 @@ using Distributions: Normal, quantile
         Σ_shared_bad[1:3, 1:3] .= 0.0
         @test_throws ArgumentError extract_coevolution_modules(Σ_shared_bad;
             row_traits = collect(row_traits), col_traits = collect(col_traits))
+
+        # R = Σ_row^(-1/2) Γ Σ_col^(-1/2) does not change when Σ_shared is multiplied by a
+        # constant. Each 3×3 block of a rank-2 ΛΛᵀ has one zero eigenvalue, which is computed
+        # as rounding error of about 1e-16 times the largest one. With an absolute cutoff of
+        # 1e-8 that error was kept as a direction (wrong singular values) or read as a
+        # non-PSD block (ArgumentError) once the largest eigenvalue passed about 1e8.
+        # gllvmTMB's cutoff is tol * max(|eigenvalue|, 1).
+        for seed in 1:20
+            L = randn(Random.MersenneTwister(seed), 6, 2)
+            ref = extract_coevolution_modules(L * L'; row_traits = [1, 2, 3], col_traits = [4, 5, 6])
+            @test ref.modules.singular_value ≈ [1.0, 1.0, 0.0] atol = 1e-8
+            for c in (1e9, 1e12)
+                big = extract_coevolution_modules(c .* (L * L'); row_traits = [1, 2, 3],
+                                                  col_traits = [4, 5, 6])
+                @test big.modules.singular_value ≈ ref.modules.singular_value atol = 1e-6
+                @test maximum(abs, big.R) <= 1 + 1e-6
+            end
+        end
+        # A block that is not positive semidefinite, or is zero, is still refused at any scale.
+        notpsd = 1e9 .* [1.0 0.0 0.2 0.1; 0.0 -0.5 0.1 0.2; 0.2 0.1 1.0 0.0; 0.1 0.2 0.0 1.0]
+        @test_throws ArgumentError extract_coevolution_modules(notpsd; row_traits = [1, 2],
+                                                               col_traits = [3, 4])
+        tiny = 1e-12 .* [1.0 0.0 0.2 0.1; 0.0 1.0 0.1 0.2; 0.2 0.1 1.0 0.0; 0.1 0.2 0.0 1.0]
+        @test_throws ArgumentError extract_coevolution_modules(tiny; row_traits = [1, 2],
+                                                               col_traits = [3, 4])
     end
 
     @testset "1.12 imputed — reduced Gaussian-FIML table" begin
@@ -512,6 +706,14 @@ using Distributions: Normal, quantile
         @test length(rows_all) == length(rows_fixed) + length(rows_ran)
 
         @test_throws ArgumentError tidy(fit, y; effects = [:bogus], X = X)
+
+        # A conf_level outside (0, 1) is an error. It used to come back as an empty
+        # table: the tier builders read the ArgumentError as "no such terms".
+        @test_throws ArgumentError tidy(fit, y; conf_int = true, conf_level = 1.5, X = X)
+        @test_throws ArgumentError tidy(fit, y; conf_level = 0.0, X = X)
+        @test_throws ArgumentError tidy(fit, y; effects = :ran_pars, conf_int = true,
+                                        conf_level = -0.1, X = X)
+        @test_throws ArgumentError tidy(fit, y; effects = :cutpoint, conf_level = 1.0, X = X)
 
         # no-diag fit: ran_pars tier is empty.
         fit_nodiag = fit_gaussian_gllvm(y; K = K)

@@ -382,6 +382,25 @@ P1; promotion pending).
 residual SD; omitted means it is estimated. Fixed coordinates are excluded from
 `dof`, gradients and Hessians. This does not establish full source-model parity.
 
+Use `gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) + latent(group, d=0)),
+Y, data; kernel_env=(K=K,), kernel_labels=labels, sigma_eps_fixed=known_sd)`
+for trait intercepts and two sources on the same grouping column. Here `labels`
+follow the matrix row order. With one measurement per group, use a known
+positive observation SD for this rank-zero ordinary term. A phylogenetic pair
+also accepts `d = "auto"`.
+For a supplied animal relationship matrix, use
+`animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
+`0 + trait | group` terms for complete Gaussian responses with BIC. Supply a
+positive fixed observation SD for one measurement per group, or omit it
+to estimate a common observation SD with repeated measurements.
+Gaussian–NB2 and Gaussian–Gamma–NB2 mixtures support BIC and
+whole-group blocked CV with repeated measured Gaussian responses and an
+estimated Gaussian observation SD. Use `missing` for unmeasured cells.
+With complete Gaussian responses, quoted `animal_indep`, `animal_dep`,
+`phylo_indep`, and `phylo_dep` also accept fixed labelled matrices. Use them
+alone or pair them with ordinary `latent` to choose that term's rank.
+See the [paired R and Julia examples](docs/src/rank-selection.md).
+
 Local development candidate: `SourceCovariance` and `fit_gaussian_sources`
 represent fixed covariance among source nodes with explicit observation-to-node
 projections. Targeted numerical checks and six retained comparisons with R

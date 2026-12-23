@@ -609,10 +609,6 @@ end
 function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, log_dispersion, lift;
                                     traits=nothing, allow_roundoff_psd=false)
     all(isfinite, covariance) && all(isfinite, beta) || return nothing
-    trait_dispersion = exp.(log_dispersion)
-    dispersion = traits === nothing ? repeat(trait_dispersion; outer=length(y) ÷ length(trait_dispersion)) :
-        trait_dispersion[traits]
-    all(x -> isfinite(x) && x > 0, dispersion) || return nothing
     factor = if allow_roundoff_psd
         _rank_covariance_loading(covariance, true)
     else
@@ -622,7 +618,15 @@ function _dispersed_rank_mode_value(::NB1, y, trials, design, covariance, beta, 
     end
     factor === nothing && return nothing
     loading = lift === nothing ? Matrix(factor) : lift * factor
-    intercept = design * beta
+    return _nb1_rank_loading_value(y, trials, loading, design * beta, log_dispersion; traits)
+end
+
+function _nb1_rank_loading_value(y, trials, loading, intercept, log_dispersion; traits=nothing)
+    all(isfinite, loading) && all(isfinite, intercept) || return nothing
+    trait_dispersion = exp.(log_dispersion)
+    dispersion = traits === nothing ? repeat(trait_dispersion; outer=length(y) ÷ length(trait_dispersion)) :
+        trait_dispersion[traits]
+    all(x -> isfinite(x) && x > 0, dispersion) || return nothing
     families = NB1.(dispersion)
     link = LogLink()
     mode, converged = _nb1_grouped_site_mode(families, y, trials, loading, intercept, link;
@@ -830,7 +834,9 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
     dispersed = ndisp > 0 || family isa _MixedRankResponse
     covariance_end = length(theta) - ndisp
     coordinates = view(theta, q+1:covariance_end)
-    source_factorized = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
+    # The fit supplies NB1 factors only for complete crossed sources.
+    nb1_factorized = family isa NB1 && kernel_factors !== nothing
+    source_factorized = nb1_factorized || family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing
     covariance = if !source_factorized
         trait_covariances = _source_trait_covariances(sources, p, coordinates)
         observed === nothing || lift !== nothing ? sum(kron(K, B) for (K, B) in zip(projected, trait_covariances)) :
@@ -844,6 +850,8 @@ function _laplace_rank_fg!(F, gradient, theta, y, trials, design, projected, sou
         dispersion = view(theta, covariance_end+1:length(theta))
         if loading === nothing
             nothing
+        elseif nb1_factorized
+            _nb1_rank_loading_value(y, trials, loading, design * beta, dispersion)
         elseif binomial_link !== nothing
             _binomial_rank_loading_value(y, trials, loading, design * beta, binomial_link)
         else
@@ -1311,6 +1319,18 @@ function _rank_source_span(sources, projected, p)
     return reduced, kron(basis, Matrix{Float64}(I, p, p))
 end
 
+# Two sources are crossed when neither grouping of the measurement columns
+# refines the other. Shared and nested groupings are not crossed.
+function _has_crossed_rank_sources(sources)
+    groups = map(sources) do source
+        rows = collect(eachrow(source.projection))
+        indexin(rows, unique(rows))
+    end
+    count_groups(labels) = length(unique(labels))
+    return any(count_groups(collect(zip(groups[i], groups[j]))) > max(count_groups(groups[i]), count_groups(groups[j]))
+               for i in eachindex(groups) for j in 1:i-1)
+end
+
 # Reduce the original rectangular kernel factors in the same basis used by
 # the covariance derivatives. An individual kernel may have a smaller span.
 function _rank_kernel_factors(sources, lift, p)
@@ -1459,6 +1479,50 @@ function _prefer_student_rank_retry(retry, best)
     return isfinite(retry.value) && (!isfinite(best.value) || retry.value < best.value)
 end
 
+# Propose one Newton correction when roundoff stalls a small masked mixed fit.
+function _mixed_rank_stationary_start(fg!, theta, value, g_tol)
+    1 <= length(theta) <= 32 || return nothing
+    gradient = similar(theta)
+    current = fg!(true, gradient, theta)
+    magnitude = norm(gradient, Inf)
+    isfinite(current) && g_tol < magnitude <= min(10g_tol, 1e-5) || return nothing
+
+    hessian = Matrix{eltype(theta)}(undef, length(theta), length(theta))
+    plus, minus = similar(theta), similar(theta)
+    trial = copy(theta)
+    step = 1e-5
+    for k in eachindex(theta)
+        trial[k] = theta[k] + step
+        upper = fg!(true, plus, trial)
+        trial[k] = theta[k] - step
+        lower = fg!(true, minus, trial)
+        trial[k] = theta[k]
+        isfinite(upper) && isfinite(lower) || return nothing
+        hessian[:, k] .= (plus .- minus) ./ (2step)
+    end
+    all(isfinite, hessian) || return nothing
+    curvature = eigen(Symmetric((hessian + hessian') / 2))
+    scale = maximum(abs, curvature.values)
+    all(isfinite, curvature.values) && scale > 0 || return nothing
+    precision = eps(eltype(theta))
+    minimum(curvature.values) >= -length(theta) * precision * scale || return nothing
+    # Near-zero variance coordinates can have almost no curvature. Leave
+    # those directions alone and require stationarity in the full space.
+    active = findall(>(sqrt(precision) * scale), curvature.values)
+    isempty(active) && return nothing
+    basis = curvature.vectors[:, active]
+    projected = basis' * gradient
+    norm(gradient - basis * projected, Inf) <= g_tol || return nothing
+    direction = -basis * (projected ./ curvature.values[active])
+    norm(direction, Inf) <= 1e-4 && dot(direction, gradient) < 0 || return nothing
+
+    candidate = theta + direction
+    score = fg!(true, plus, candidate)
+    limit = min(value, current) + 8eps(max(1, abs(current)))
+    isfinite(score) && score <= limit && norm(plus, Inf) <= g_tol || return nothing
+    return (; candidate, limit)
+end
+
 function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sources, X=nothing,
                                     family::_LaplaceRankFamily=Poisson(), N=nothing,
                                     g_tol=1e-5, iterations=500, optimizer=nothing,
@@ -1521,7 +1585,8 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
     kernels = projected
     projected, lift = ndisp > 0 || family isa Union{Exponential,_MixedRankResponse} || binomial_link !== nothing ?
         _rank_source_span(sources, projected, p) : (projected, nothing)
-    kernel_factors = family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
+    nb1_factorized = family isa NB1 && observed === nothing && _has_crossed_rank_sources(sources)
+    kernel_factors = nb1_factorized || family isa Union{TruncatedNegBin2,StudentTFamily} || binomial_link !== nothing ?
         _rank_kernel_factors(sources, lift, p) : nothing
     if observed !== nothing && lift !== nothing
         # Reduce the covariance in the shared source span before gathering
@@ -1681,6 +1746,22 @@ function _fit_laplace_rank_sources(Y::AbstractMatrix{<:Union{Missing,Real}}; sou
         end
         if !best.ok && family isa _MixedRankResponse
             consider_retry(warm, best.theta, :final_warm)
+            stalled = best.diagnostic.termination in ("NoXChange", "NoObjectiveChange")
+            if observed !== nothing && !best.ok && stalled
+                try
+                    proposal = _mixed_rank_stationary_start(fg!, best.theta, best.value, g_tol)
+                    if proposal !== nothing
+                        polished = diagnose(run(warm, proposal.candidate), warm, :stationary_polish)
+                        accepted = polished.ok && polished.value <= proposal.limit &&
+                            norm(polished.theta - best.theta, Inf) <= 1e-4
+                        push!(diagnostics, (; polished.diagnostic..., accepted))
+                        accepted && (best = polished)
+                    end
+                catch err
+                    err isa InterruptException && rethrow()
+                    record_retry_failure(warm, :stationary_polish, "Error", sprint(showerror, err))
+                end
+            end
         end
         if !best.ok && observed !== nothing && family isa CensoredPoisson
             continuation = _masked_censored_stall_options(warm_attempt, g_tol, iterations)

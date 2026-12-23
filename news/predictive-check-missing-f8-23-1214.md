@@ -1,0 +1,1 @@
+- **`predictive_check(fit, y)` reads the `missing` cells of `y` as unobserved when no `mask` is given.** The call used to stop with a raw `TypeError: non-boolean (Missing) used in boolean context`; it now gives the result of `predictive_check(fit, y; mask = observed_mask(y))`. A `mask` that marks a `missing` cell as observed is an `ArgumentError`, as in the fitters.

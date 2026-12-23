@@ -321,6 +321,19 @@ _cov_default_link(::Beta)             = LogitLink()
 _cov_default_link(::Gamma)            = LogLink()
 _cov_default_link(::Exponential)      = LogLink()
 
+function _refuse_fit_gllvm_cov_family(family)
+    alt = if family isa Ordinal
+        "use `fit_ordinal_gllvm_pertrait_cov` or `gllvm(@formula(...), Y, data; family = Ordinal(), ...)`"
+    elseif family isa ZIPoisson
+        "use `fit_zip_gllvm_cov` or `gllvm(@formula(...), Y, data; family = ZIPoisson(), ...)`"
+    elseif family isa ZINegBin
+        "use `fit_zinb_gllvm_cov` or `gllvm(@formula(...), Y, data; family = ZINegBin(), ...)`"
+    else
+        return nothing
+    end
+    throw(ArgumentError("fit_gllvm_cov does not support family $(nameof(typeof(family)))(); " * alt))
+end
+
 _cov_has_disp(::Poisson)          = false
 _cov_has_disp(::Binomial)         = false
 _cov_has_disp(::Exponential)      = false
@@ -392,6 +405,17 @@ _cov_sample(::Exponential, μ, nt, rng)      = rand(rng, Exponential(max(μ, 1e-
 _cov_placeholder(::Beta) = 0.5                       # in (0,1)
 _cov_placeholder(f)      = 0.0                        # counts / Gamma (Zemp uses max(·,ε))
 
+# Post-fit `Y` / `mask` for the covariate-kernel fits (GllvmCovFit, RowEffectFit,
+# GllvmSpeciesCovFit, FourthCornerFit): the mask is derived from `missing` cells of `Y` and
+# combined with an explicit `mask` as the fitters do (`_resolve_obs_mask_cells`); `missing`
+# cells are replaced by the fitters' placeholder so the typed methods run (the mask keeps
+# those cells out of the mode search). Complete `Y`, `mask = nothing`: `(Y, nothing)`.
+function _cov_postfit_Y_mask(fam, Y::AbstractMatrix, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Missing <: eltype(Y) && (Y = map(y -> ismissing(y) ? _cov_placeholder(fam) : y, Y))
+    return Y, msk
+end
+
 # Link-scale latent proxy for the warm start (per family).
 function _cov_zemp(family, Y::AbstractMatrix, N::AbstractMatrix, link::Link)
     p, n = size(Y)
@@ -417,7 +441,10 @@ covariate coefficients `γ` (length q, including fixed-zero entries), `γ_fixed`
 `loglik`, `converged`, and `iterations`. `prior_metadata` is `nothing` without priors; with
 priors it records the input table, resolved targets, separate penalties, and the combined
 penalized objective. `convergence` records the objective, gradient, boundary, and Hessian
-checks used for the final status.
+checks used for the final status. `N` is the p×n training trial matrix of a Binomial fit
+(`nothing` for other families, and for a fit built with the older constructor);
+[`simulate`](@ref), [`getLV`](@ref), [`predict`](@ref) and [`fitted`](@ref) use it
+when no `N` is passed.
 """
 struct GllvmCovFit
     # Distributions markers (Poisson, NB2, …) plus custom NB1(φ) for the
@@ -434,6 +461,29 @@ struct GllvmCovFit
     iterations::Int
     prior_metadata::Any
     convergence::FitConvergence
+    N::Union{Nothing, Matrix{Int}}   # Binomial training trials (p×n); `nothing` = none
+end
+# Pre-N compat tier (12 positional args): no stored trials.
+GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+            prior_metadata, convergence) =
+    GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+                prior_metadata, convergence, nothing)
+
+# Trials to keep on the fit: an Int copy when every count is a finite whole number, else
+# `nothing` (a fit on fractional or non-finite counts keeps its old outcome: no stored N).
+_cov_stored_trials(Nm::AbstractMatrix) =
+    all(x -> x isa Real && isfinite(x) && x == round(x), Nm) ? Matrix{Int}(Nm) : nothing
+
+# Trial matrix for a covariate-fit post-fit call that was given no `N`: the stored
+# training trials when they fit the `n` sites, one trial when none were stored or all are
+# one, and an error when multi-trial training counts cannot be reused at a new `n`.
+function _cov_default_trials(fit::GllvmCovFit, p::Integer, n::Integer)
+    stored = fit.N
+    (stored === nothing || all(==(1), stored)) && return fill(1, p, n)
+    size(stored) == (p, n) && return stored
+    throw(ArgumentError(
+        "this Binomial fit was made with trial counts N of size $(size(stored)); the call has " *
+        "$n sites, so pass N (p×n) explicitly"))
 end
 
 function Base.getproperty(f::GllvmCovFit, name::Symbol)
@@ -555,6 +605,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         loading_ridge = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_fit_gllvm_cov_family(family)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -789,5 +840,6 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
             log_prior, objective=loglik + log_prior))
     end
     return GllvmCovFit(family, β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, disp̂,
-        lk, loglik, conv, iters, prior_metadata, diagnostics)
+        lk, loglik, conv, iters, prior_metadata, diagnostics,
+        family isa Binomial ? _cov_stored_trials(Nm) : nothing)
 end

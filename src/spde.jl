@@ -66,12 +66,22 @@ Returns:
 Throws an `ArgumentError` for a zero-area triangle, and for a node that belongs to no
 triangle (zero lumped mass, so the SPDE precision is singular); the message names the
 nodes. A duplicated input point to [`spde_mesh_delaunay`](@ref) produces such a node.
+A triangle index outside `1:N` is refused the same way, naming the row and the index.
 """
 function spde_fem(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
     N = size(nodes, 1)
     T = size(tris, 1)
     size(nodes, 2) == 2 || throw(ArgumentError("nodes must be N × 2; got $(size(nodes))"))
     size(tris, 2) == 3 || throw(ArgumentError("tris must be T × 3; got $(size(tris))"))
+    @inbounds for k in 1:T
+        for j in 1:3
+            gi = tris[k, j]
+            (1 <= gi <= N) ||
+                throw(ArgumentError(
+                    "triangle row $k references node index $gi, but there are only $N nodes",
+                ))
+        end
+    end
 
     Cdiag = zeros(Float64, N)
 

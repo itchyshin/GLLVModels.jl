@@ -270,7 +270,7 @@ end
 Build a triangular SPDE mesh over coordinate columns (R `make_mesh()`).
 
 Supported `type` values: `:cutoff` (regular lattice via [`spde_mesh_grid`](@ref)),
-`:kmeans` (k-means centres + lattice), `:cutoff_search` (search lattice dimensions toward `n_knots`).
+`:kmeans` (k-means centres + a 15 x 15 lattice over the bounding box of the data and the centres, so every observation is inside the mesh), `:cutoff_search` (search lattice dimensions toward `n_knots`).
 Pass a pre-built `(nodes, tris)` pair as `mesh = (nodes, tris)` to mirror the R `mesh =` argument.
 """
 function make_mesh(
@@ -307,7 +307,9 @@ function make_mesh(
         k = Int(n_knots)
         k ≥ 1 || throw(ArgumentError("n_knots must be a positive integer"))
         centres = _kmeans_centres(loc_xy, min(k, size(loc_xy, 1) - 1), seed)
-        nodes, tris = spde_mesh_grid(centres; nx = 15, ny = 15, pad = 0.2)
+        # Lattice over the data and the centres together (R bounds the mesh by the data),
+        # so every observation is inside the mesh whatever n_knots is.
+        nodes, tris = spde_mesh_grid(vcat(loc_xy, centres); nx = 15, ny = 15, pad = 0.2)
         return _wrap_mesh(loc_xy, xy_vec, nodes, tris; loc_centers = centres)
     elseif type === :cutoff_search
         n_knots === nothing && throw(ArgumentError("n_knots is required for type = :cutoff_search"))

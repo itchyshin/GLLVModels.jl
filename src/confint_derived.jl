@@ -222,24 +222,40 @@ function sigma_y_site(fit::GllvmFit)
 end
 
 """
-    communality(fit::GllvmFit) -> Vector
+    communality(fit::GllvmFit; denominator::Symbol = :tier) -> Vector
 
-Per-trait communality `c²[t] = (Λ_B Λ_B')[t, t] / Σ_y_site[t, t]`. This
-is the fraction of the per-site trait variance explained by the unit-tier
-latent factors `Λ_B`. Values are in [0, 1]. The W-tier block `Λ_W Λ_W'` is
-also shared across traits (#135) but is not counted here.
+Per-trait communality of the unit tier, matching
+`gllvmTMB::extract_communality(level = "unit")` by default.
+
+`denominator = :tier` (default, R's convention, #131): `c²[t] = (Λ_B Λ_B')[t, t] /
+Σ_unit,total[t, t]`, where the denominator is the unit-tier total only
+(`Λ_B Λ_B' + diag(σ²_B)`). The Gaussian observation residual `σ²_eps` and the
+W tier are not in it. On a `has_diag = true`, `K_W == 0` fit the data identify
+only the sum of the diagonal terms, and R fits that whole sum as the unit-tier
+unique part, so the denominator is then `sigma_y_site(fit)` (#701).
+
+`denominator = :site`: the full per-site variance,
+`c²[t] = (Λ_B Λ_B')[t, t] / Σ_y_site[t, t]`, i.e. every non-phylo tier the fit
+carries plus `σ²_eps` (the pre-#131 behaviour). Values are in [0, 1].
 
 With `K_W > 0`, each column of `y` is one unit observed once, so the data
 identify only `Λ_B Λ_B' + Λ_W Λ_W'`, not how it splits between the tiers.
-This value then depends on the starting values and should not be
+Either value then depends on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 """
-function communality(fit::GllvmFit)
-    spec = _derived_spec(fit)
-    Λ_B = fit.pars.Λ
-    ΛΛt = Λ_B * Λ_B'
-    Σ = sigma_y_site(fit)
-    return [ΛΛt[t, t] / Σ[t, t] for t in 1:spec.p]
+function communality(fit::GllvmFit; denominator::Symbol = :tier)
+    if denominator === :tier
+        return extract_communality(fit; level = :unit)
+    elseif denominator === :site
+        spec = _derived_spec(fit)
+        Λ_B = fit.pars.Λ
+        ΛΛt = Λ_B * Λ_B'
+        Σ = sigma_y_site(fit)
+        return [ΛΛt[t, t] / Σ[t, t] for t in 1:spec.p]
+    end
+    throw(ArgumentError(
+        "denominator must be :tier (R's tier-local) or :site (full per-site " *
+        "variance); got $(denominator)"))
 end
 
 """
@@ -259,7 +275,7 @@ shares within each sum depend on the starting values and should not be
 interpreted; see the Identifiability section of the Model page.
 
 `component` can be:
-  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality)
+  - `:shared`    — `(Λ_B Λ_B')[t,t] / Σ_y_site[t,t]`   (== communality(fit; denominator = :site))
   - `:unique_W`  — `(Λ_W Λ_W')[t,t] / Σ_y_site[t,t]`
   - `:unique_B`  — `σ²_B[t] / Σ_y_site[t,t]`            (J2-A-WD path)
   - `:unique_Wd` — `σ²_W[t] / Σ_y_site[t,t]`            (J2-A-WD path)
@@ -396,20 +412,34 @@ function _sigma_y_site_packed(θ::AbstractVector, spec::NamedTuple)
     return _sigma_y_site_from_unpacked(u, spec)
 end
 
-function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer)
+# `denominator = :site` (default): the full `Σ_y_site[t,t]`. Intervals and `proportions`
+# use this one, so the default here differs from that of `communality(fit)`.
+# `denominator = :tier` (R's `extract_communality(level = "unit")`, #131): unit-tier total
+# `(Λ_B Λ_B')[t,t] + σ²_B[t]`, except a `has_diag`, `K_W == 0` fit, whose identified total is `Σ_y_site[t,t]` (#701; see `_r_unit_folds_diag`).
+function _communality_packed(θ::AbstractVector, spec::NamedTuple, t::Integer;
+                             denominator::Symbol = :site)
     u = _derived_unpack(θ, spec)
     Λ_B = u.Λ_B
     ΛΛt_tt = zero(eltype(Λ_B))
     @inbounds for k in 1:size(Λ_B, 2)
         ΛΛt_tt += Λ_B[t, k]^2
     end
+    if denominator === :tier && !(spec.has_diag && spec.K_W == 0)
+        tot = ΛΛt_tt
+        if spec.has_diag && u.σ²_B !== nothing
+            tot += u.σ²_B[t]
+        end
+        return ΛΛt_tt / tot
+    end
     Σ = _sigma_y_site_from_unpacked(u, spec)
     return ΛΛt_tt / Σ[t, t]
 end
 
-# Wrapper that bundles spec for use as a generic derived_fn closure.
+# Wrapper that bundles spec for use as a generic derived_fn closure. Intervals stay
+# on the full per-site denominator: the tier-local value is identically 1 without a
+# diagonal term and its split is not identified with one (see DECISIONS-PENDING, #131).
 function _make_communality_closure(spec::NamedTuple, t::Integer)
-    return θ -> _communality_packed(θ, spec, t)
+    return θ -> _communality_packed(θ, spec, t; denominator = :site)
 end
 
 # σ_eps² closure (for the parameter ↔ derived sanity check).
@@ -586,6 +616,9 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
     has_phy_unique = model.has_phy_unique
     has_phy_block = (K_phy > 0) || has_phy_unique
     q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    # Coefficients the fit held at zero stay fixed in every refit, as in `bootstrap_ci`.
+    β_fixed = _pars_fixed_mask(fit.pars, :β_fixed, q)
+    fixed_opts = any(β_fixed) ? (β_fixed = β_fixed,) : NamedTuple()
 
     # ----- Determine n_sites
     n = if n_sites !== nothing
@@ -663,7 +696,8 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
                            K_phy = K_phy,
                            has_phy_unique = has_phy_unique,
                            Σ_phy = Σ_phy,
-                           X = X)
+                           X = X,
+                           fixed_opts...)
             converged[b] = fit_b.converged
             v = call_derived(fit_b)
             if isfinite(v)
@@ -882,14 +916,20 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
                               cutoff::Real;
                               max_expand::Integer = 20,
                               max_bisect::Integer = 30,
-                              tol_x::Real = 1e-4)
+                              tol_x::Real = 1e-4,
+                              bound::Real = NaN)
     sign_step = sign(step_init)
     sign_step == 0 && return NaN
     abs_step = abs(step_init)
+    has_bound = isfinite(bound)
 
     x_in = float(x0)
     D_in = 0.0
     x_out = x_in + sign_step * abs_step
+    hit_bound = has_bound && sign_step * (x_out - bound) ≥ 0
+    if hit_bound
+        x_out = float(bound)
+    end
     D_out = NaN
     found = false
     n_in_advances = 0   # how many times we successfully advanced x_in (i.e. real progress)
@@ -905,11 +945,20 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
             found = true
             break
         end
+        # Reached the natural support boundary without crossing the cutoff:
+        # return NaN so _derived_bound_side clamps to the edge with boundary=true.
+        if hit_bound
+            return NaN
+        end
         x_in = x_out
         D_in = D_val
         n_in_advances += 1
         abs_step *= 2
         x_out = x_in + sign_step * abs_step
+        hit_bound = has_bound && sign_step * (x_out - bound) ≥ 0
+        if hit_bound
+            x_out = float(bound)
+        end
     end
     found || return NaN
     # If we found the bracket on the *very first* refit and it was a
@@ -1013,7 +1062,7 @@ helpers:
 
 ```julia
 spec = GLLVModels._derived_spec(fit)
-f_c1 = θ -> GLLVModels._communality_packed(θ, spec, 1)
+f_c1 = θ -> GLLVModels._communality_packed(θ, spec, 1; denominator = :site)
 ci   = GLLVModels.profile_ci_derived(fit, f_c1; y = y, bounds = (0, 1))
 ```
 
@@ -1119,6 +1168,12 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_lower,
             penalty_weight = penalty_weight)
+        if !ok
+            ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
+                fit, derived_fn, c, y, X, Σ_phy;
+                θ_warm = θ̂,
+                penalty_weight = penalty_weight)
+        end
         if ok
             θ_warm_lower = θ_new
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
@@ -1131,6 +1186,12 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_upper,
             penalty_weight = penalty_weight)
+        if !ok
+            ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
+                fit, derived_fn, c, y, X, Σ_phy;
+                θ_warm = θ̂,
+                penalty_weight = penalty_weight)
+        end
         if ok
             θ_warm_upper = θ_new
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
@@ -1139,6 +1200,10 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
         end
     end
 
+    # The bracket search itself is not capped at the natural bounds: the bounds
+    # are applied afterwards by _derived_bound_side. Capping the expansion
+    # changes which points are refitted, and so the warm-start path, which can
+    # move an interior bound (refs #2067, test_derived_decisions.jl #142).
     lower = _derived_bisect_side(deviance_lower, g_hat, -step_init, cutoff;
                                  max_expand = max_expand,
                                  max_bisect = max_bisect)
