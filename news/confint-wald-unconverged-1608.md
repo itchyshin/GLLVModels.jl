@@ -12,4 +12,5 @@
   (`parm = "communality"`, `"icc"`, `"rho"`, `loading_ci`) are refused only on a Gaussian fit that
   keeps its data record (mask, offset or `aghq`). Profile and bootstrap intervals are not refused
   for this reason, also through `bridge_fit(...; options = Dict("ci_method" => "profile"))`.
-  Results for a converged fit do not change.
+  Results for a converged fit do not change. A Student-t fit with an estimated `ν` above 1e6
+  (`fit.nu_boundary`) is not refused, although its `converged` flag is `false`.

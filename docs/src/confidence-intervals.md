@@ -91,7 +91,10 @@ the asymptotic covariance; `lower/upper = θ̂ ± z·SE`. Returns an extra
 `pd_hessian::Bool` flagging whether the FULL joint observed information was
 positive definite. Cheapest method; assumes approximate normality on the
 working scale. For the model parameters, `confint(fit, Y; method = :wald)` and
-`vcov(fit, Y)` throw an `ArgumentError` when `fit.converged` is `false`.
+`vcov(fit, Y)` throw an `ArgumentError` when `fit.converged` is `false`. The exception is a
+Student-t fit with an estimated `ν` above 1e6 (`fit.nu_boundary` is `true`). That limit
+always sets `converged = false`, and the Wald route conditions such a `ν` out. The flag then
+does not show whether the optimiser also failed for another reason.
 
 **Per-parameter degradation at a boundary (T14 F1, 2026-09-02).** If the fit flags a
 grouped NB2/NB1/Beta/Gamma dispersion parameter at its `dispersion_boundary` (the

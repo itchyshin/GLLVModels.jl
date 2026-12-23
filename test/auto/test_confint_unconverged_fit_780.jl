@@ -81,3 +81,22 @@ end
     # No fixed effects: still no rows.
     @test isempty(tidy(fit_gaussian_gllvm(Y; K = 1, iterations = 1), Y))
 end
+
+# An estimated ν above 1e6 always sets `converged = false`. The Wald route conditions that ν
+# out, so these fits keep their intervals (refs #1153). Any other failed Student-t fit is refused.
+@testset "Student-t at the Gaussian limit of ν is not refused (refs #1608)" begin
+    rng = MersenneTwister(1608)
+    Y = [0.8, -0.5, 0.6, 0.4] * randn(rng, 1, 120) .+ 0.6 .* randn(rng, 4, 120)
+    fit = fit_studentt_gllvm(Y; K = 1, nu = nothing, disp_group = :species)
+    @test fit.nu_boundary && !fit.converged
+    ci = confint(fit, Y; parm = "beta")
+    @test length(ci.se) == 4 && all(isfinite, ci.se)
+    V = vcov(fit, Y; parm = "beta")
+    @test sqrt.([V[i, i] for i in 1:4]) ≈ ci.se
+    for nu in (nothing, 5.0)
+        stopped = fit_studentt_gllvm(Y; K = 1, nu = nu, disp_group = :species, iterations = 1)
+        @test !stopped.nu_boundary && !stopped.converged
+        @test_throws "did not converge" confint(stopped, Y)
+        @test_throws "did not converge" vcov(stopped, Y)
+    end
+end
