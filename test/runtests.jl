@@ -194,6 +194,7 @@ _register_shard_table!(4, (
         "test_coevolution_kronecker.jl", "test_spde_delaunay.jl", "test_spde_fit.jl",
         "test_spde_latent_postfit.jl", "test_spde_converged_at_start_1220.jl",
         "test_spde_absolute_init_warn_1220.jl", "test_phylo_binomial_xlv_mode.jl", "test_delta_fit.jl",
+        "test_confint_spde_latent_ident_warn_1228.jl", "test_phylo_binomial_xlv_mode.jl", "test_delta_fit.jl",
         "test_delta_postfit.jl", "test_hurdle_poisson.jl", "test_hurdle_nb.jl",
         "test_delta_gamma.jl", "test_missing_data.jl", "test_missing_response_extra.jl",
         "test_missing_predictor_poisson.jl", "test_missing_predictor_multi.jl", "test_nb_grouped_wald_speed_552.jl",
@@ -968,6 +969,7 @@ println(_SHARD === nothing ?
     _shard_include("test_spde_latent.jl")
     _shard_include("test_miss_spatial.jl")
     _shard_include("test_spde_latent_postfit.jl")
+    _shard_include("test_confint_spde_latent_ident_warn_1228.jl")
     _shard_include("test_spde_latent_binomial_trials.jl")
     _shard_include("test_spde_latent_mode_flag_747.jl")
     _shard_include("test_spde_converged_at_start_1220.jl")
