@@ -20,4 +20,22 @@ using GLLVModels, Test, Random
     y2 = rand(rng, 2:4, 50)
     f6 = @test_logs (:warn, r"category 1 of 4 has no observations") fit_multinomial_gllvm(y2; n_categories = 4)
     @test f6.converged == false
+
+    # without n_categories the warning does not say "declared"
+    y3 = [c == 2 ? 3 : c for c in y]                    # category 2 never occurs
+    f7 = @test_logs (:warn, r"gllvm: category 2 of 3 has no observations.*Recode y") fit_multinomial_gllvm(y3)
+    @test f7.converged == false
+end
+
+@testset "multinomial bootstrap refits keep a lost rare category (dec-a-1215 multiempty)" begin
+    y = vcat(fill(1, 30), fill(2, 27), fill(3, 3))     # category 3 seen 3 times in 60
+    f = fit_multinomial_gllvm(y; n_categories = 3)
+    @test f.converged
+    Ym = reshape(y, 1, :)
+    logs, ci = Test.collect_test_logs() do
+        confint(f, Ym; method = :bootstrap, n_boot = 60, seed = 1)
+    end
+    @test !any(l -> occursin("no observations", string(l.message)), logs)
+    # with the refit flag on, the draws that lose category 3 would be dropped
+    @test ci.n_converged == 60
 end

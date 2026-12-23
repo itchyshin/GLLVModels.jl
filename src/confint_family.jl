@@ -3215,7 +3215,8 @@ function _family_ci(fit::MultinomialFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_multinomial_gllvm(Yb; X = X, n_categories = K, link = fit.link)
+            fit_multinomial_gllvm(Yb; X = X, n_categories = K, link = fit.link,
+                                  _flag_empty = false)
         catch
             return nothing
         end
