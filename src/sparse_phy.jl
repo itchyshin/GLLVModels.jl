@@ -341,6 +341,9 @@ function augmented_phy(newick::AbstractString; correlation::Bool = false)
             error("tree is not binary (an internal node has $(n_children[i]) " *
                   "children; every internal node must have exactly two)")
     end
+    p >= 2 ||
+        throw(ArgumentError("augmented_phy: the tree must have at least two tips; " *
+                            "got $p tip$(p == 1 ? "" : "s")"))
     _check_unique_tip_names(leaf_names)
 
     perm = Vector{Int}(undef, n_total)   # perm[new_idx] = old_idx
