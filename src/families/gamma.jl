@@ -339,6 +339,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         conv = _eta_cap_verdict(conv, link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                 mask = msk, caller = "fit_gamma_gllvm")
+        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
         return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
                        alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
     else
@@ -347,6 +348,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         α̂ = exp(θ̂[p + rr + 1])
         loglik, conv, iters = _fit_verdict(res)
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm")
+        conv = _disp_bound_verdict(conv, "fit_gamma_gllvm", "shape α", α̂, 1e12, α̂ > 1e12)
         return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
                         _stored_offset(offset))
     end
