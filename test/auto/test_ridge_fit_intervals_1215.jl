@@ -38,4 +38,39 @@ using GLLVModels, Test, Random
     @test profile_ci(plain, "sigma_eps"; y = y).method === :profile
     inf = fit_gaussian_gllvm(y; K = 1, loading_ridge = Inf)
     @test confint(inf, y).pd_hessian
+
+    # Wald intervals of derived quantities are intervals too (refs #1991).
+    wald = (
+        () -> loading_ci(fit, y),
+        () -> loading_ci(fit, y; method = :wald_asym),
+        () -> loading_ci(fit, y; method = :profile),
+        () -> GLLVModels.communality_wald_ci(fit, 1; y = y),
+        () -> GLLVModels.correlation_wald_ci(fit, 1, 2; y = y),
+        () -> GLLVModels.raw_loading_wald_ci(fit, 1, 1; y = y),
+        () -> GLLVModels.standardized_loading_wald_ci(fit, 1, 1; y = y),
+        () -> standard_errors(fit, y),
+    )
+    for f in wald
+        e = try f() catch err; err end
+        @test e isa ArgumentError && occursin("loading_ridge", e.msg)
+    end
+    @test all(r -> isfinite(r.lower) && isfinite(r.upper), loading_ci(plain, y))
+
+    # A pinned value refits the unpenalised likelihood, so that fit keeps its intervals.
+    y2 = y .+ reshape([0.0, 0.6, -0.5, 0.4, -0.3], p, 1) * randn(rng, 1, n)
+    M = fill(NaN, p, 2); M[2, 1] = 0.5
+    pinned = fit_gaussian_gllvm(y2; K = 2, loading_ridge = 0.3, lambda_constraint = M)
+    @test pinned.pars.loading_ridge == Inf
+    @test confint(pinned, y2) isa NamedTuple
+    @test length(flag_unreliable_loadings(pinned, y2)) == 2p
+    # Structural zeros only: no refit, the estimates are still the penalised ones.
+    Z = fill(NaN, p, 2); Z[1, 2] = 0.0
+    same = fit_gaussian_gllvm(y2; K = 2, loading_ridge = 0.3, lambda_constraint = Z)
+    @test same.pars.loading_ridge == 0.3
+    for f in (() -> confint(same, y2), () -> loading_ci(same, y2),
+              () -> flag_unreliable_loadings(same, y2),
+              () -> GLLVModels.loading_profile(same; y = y2))
+        e = try f() catch err; err end
+        @test e isa ArgumentError && occursin("loading_ridge", e.msg)
+    end
 end

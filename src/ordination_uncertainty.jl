@@ -412,9 +412,8 @@ warning. A fit that did not converge gets no message here either, so check
 `fit.converged`. In a `has_diag` fit only the sum
 ``\\sigma^2_\\varepsilon + \\sigma^2_B + \\sigma^2_W`` is identified, so the
 information is taken in the mean coefficients, the log of that sum and the
-loadings. A fit made with a finite `loading_ridge` does not record the
-ridge, so the information leaves the ridge out and the standard errors do not
-match gllvmTMB's for such a fit. This is not a bootstrap and it does not
+loadings. A fit made with a finite `loading_ridge` is a penalised estimate, and
+the parameter-uncertainty part throws an `ArgumentError` for it. This is not a bootstrap and it does not
 rebuild a TMB joint-precision factorisation.
 
 `parm_uncertainty = false` holds the fitted parameters fixed and returns the

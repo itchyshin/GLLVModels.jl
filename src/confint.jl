@@ -462,7 +462,8 @@ with `lambda_constraint` pins takes `:wald` only, because the profile and
 bootstrap refits would drop the pins.
 A fit made with a finite `loading_ridge` (recorded in `fit.pars.loading_ridge`) is a
 penalised estimate, and every method, `profile_ci`, `tmbprofile_wrapper`, `bootstrap_ci`,
-their derived-quantity forms and `vcov` throw an `ArgumentError` for it.
+their derived-quantity forms, `loading_ci`, the `*_wald_ci` functions, `loading_profile`,
+`flag_unreliable_loadings` and `vcov` throw an `ArgumentError` for it.
 
 # Derived quantities
 
