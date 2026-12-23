@@ -42,6 +42,7 @@ include("reml.jl")                       # REML for the Gaussian path (restricte
 include("random_effects.jl")             # RE foundation — grouping-factor coding
 include("fit_random_effects.jl")         # Gaussian grouped random slopes (random regression)
 include("twolevel.jl")                    # Gaussian two-level (between/within-individual) reduced-rank decomposition
+include("unit_latent_unique.jl")         # replicated unit-tier Gaussian latent(unit, unique=TRUE)
 include("simulate.jl")
 include("families/gaussian_pervar.jl")   # Gaussian with per-species variance (gllvmTMB heteroscedastic default)
 include("miss_control.jl")              # miss_control / impute_model: gllvmTMB missing-predictor front end
@@ -221,6 +222,7 @@ include("grouped_nongaussian_fit.jl")   # internal five-family joint grouping ex
 include("destination_b_postfit.jl")     # explicit population-only Gaussian postfit routes
 include("phylo_latent_precision.jl")    # observation/tip labels on PrecisionMultivariateFit
 include("phylo_latent.jl")              # fit_phylo_latent_gllvm: twin of R's bare Gaussian phylo_latent()
+include("phylo_latent_poisson.jl")      # fit_phylo_latent_poisson_gllvm: multi-trait Poisson phylo_latent (Laplace)
 include("phylo_latent_postfit.jl")      # extract_phylo_signal for the phylo_latent twin
 include("deprecated_aliases.jl")        # VP, phylo_rr, gr, spde markers (parity; gr/spde/VP unexported)
 include("grouped_nongaussian_postfit.jl") # conditional means at zero random effects
@@ -297,6 +299,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        gaussian_reml_loglik, fit_gaussian_reml, GaussianREMLFit,
        fit_gaussian_random_slope, GaussianRandomSlopeFit, gaussian_grouped_intercept_loglik,
        fit_twolevel_gaussian, TwoLevelFit, twolevel_marginal_loglik,
+       fit_latent_unique_unit_gaussian, UnitLatentUniqueGaussianFit,
+       unit_latent_unique_marginal_loglik,
        repeatability, communality_B, communality_W, correlation_B, correlation_W,
        repeatability_wald_ci, repeatability_bootstrap_ci, repeatability_ci,
        TwoLevelRepeatabilityProfileWithdrawn,
@@ -404,6 +408,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_dep_gllvm,
        fit_phylo_dep_gllvm,
        fit_phylo_latent_gllvm,
+       fit_phylo_latent_poisson_gllvm, PhyloLatentPoissonFit,
        fit_animal_dep_gllvm,
        fit_animal_latent_gllvm,
        fit_spatial_dep_gllvm,

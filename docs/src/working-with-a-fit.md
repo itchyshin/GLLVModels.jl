@@ -53,9 +53,48 @@ u.upper      # n×K upper score interval
 
 This is a conditional bootstrap of the scores with the fitted parameters held
 fixed; it quantifies uncertainty in each site's latent score, not full
-refit-level parameter uncertainty. It is currently routed for the single-`Y`
-ordination fits with scalar response means: Poisson, NB2, Beta, Gamma,
-Exponential, and Binomial (with `N` when trial counts are needed).
+refit-level parameter uncertainty. It is routed for the single-`Y` ordination
+fits with scalar response means: Poisson, NB2, Beta, Gamma, Exponential, and
+Binomial (with `N` when trial counts are needed).
+
+A Gaussian `GllvmFit` (`fit_gaussian_gllvm`, or `fit_gllvm` with
+`family = Normal()`) takes a different route. `ordination_uncertainty` returns
+the conditional posterior covariance of each site's latent score in the native
+`rotate = :none` orientation:
+
+```julia
+u = ordination_uncertainty(fit, Y)
+u.scores        # n×K posterior means, getLV(fit, Y; rotate = false)
+u.cov[:, :, s]  # K×K covariance of site s
+u.se            # n×K standard deviations, the square roots of those diagonals
+```
+
+With the fitted parameters held fixed, every site shares
+`(I + Λ' Σ_ε^{-1} Λ)^{-1}`, where `Σ_ε` is the diagonal residual covariance:
+`σ²_eps` on the diagonal, plus `σ²_B + σ²_W` when `has_diag = true`. The default
+`parm_uncertainty = true` adds a delta-method term for uncertainty in those
+parameters. gllvmTMB's `ordination_uncertainty` always includes that term, so
+the default is the setting that corresponds to R. One exception is a fit made
+with a finite `loading_ridge`: the fit does not record the ridge, so the
+information leaves it out and the standard errors do not match gllvmTMB's. If
+the Cholesky factorization of the information fails, `se` and `cov` are `NaN`
+and the call warns. That check is numerical: a model that is not identified,
+such as four traits with `K = 2` and `has_diag = true`, can pass it by rounding
+and return arbitrary, often very large standard errors without a warning. Check
+`fit.converged` too, because this function gives no message for a fit that did
+not converge.
+
+```julia
+u0 = ordination_uncertainty(fit, Y; parm_uncertainty = false)
+```
+
+`parm_uncertainty = false` returns the fixed-parameter covariance alone. It
+does not match R: its standard errors are smaller than the ones gllvmTMB
+reports.
+
+`K = 0`, a within-unit tier, a phylogenetic block, and post-hoc rotations
+(`rotate = true`, `:varimax`, `:promax`) throw an `ArgumentError`. The
+bootstrap method above is unchanged.
 
 ## Predictions and fitted values
 

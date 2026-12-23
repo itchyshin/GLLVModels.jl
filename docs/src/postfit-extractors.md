@@ -90,6 +90,31 @@ extract_ordination
 extract_phylo_signal
 ```
 
+## Multiple correlation with a nominal trait
+
+For a multinomial trait, `gllvmTMB::extract_cross_correlations()` returns one
+multiple correlation per partner trait: how strongly the partner is associated
+with the trait's whole block of contrast columns. GLLVModels.jl has **the formula
+only**. It cannot fit a multinomial trait with latent variables, so you supply
+the trait covariance, for example the `Sigma` that gllvmTMB's `extract_Sigma()`
+returns, and say which columns are the contrasts:
+
+```julia
+Sigma = [1.0 0.3 0.2; 0.3 2.0 0.5; 0.2 0.5 1.5]   # columns 2 and 3 are the contrasts
+extract_cross_correlations(Sigma, [2, 3]; is_covariance = true).table
+```
+
+Without `is_covariance = true` the matrix must be a correlation, and a diagonal
+that is not 1 is an error. There are no intervals, and no link residual is added;
+the `Sigma` from `extract_Sigma()` in R already includes it by default.
+
+On a Gaussian fit, `block_indices` applies the same formula to the fit's own
+columns, using the correlation that `extract_correlations` returns at the chosen
+level. If the fit has no diagonal term (`has_diag = false`, the default) and the
+block spans all `K` latent axes, the result is 1 for every partner whatever the
+data. With `K_W > 0` a `GllvmFit` does not identify the `:unit` tier, so do not
+interpret the result.
+
 ## What is not here
 
 `extract_residual_split` exists only for the Gaussian two-level fit
