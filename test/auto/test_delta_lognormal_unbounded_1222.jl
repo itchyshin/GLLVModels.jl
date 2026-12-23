@@ -25,6 +25,17 @@ using Test, GLLVModels, Random, LinearAlgebra
     @test sp == [1, 2, 4] && np == [3, 1, 4] && cv[3] == 0.0 && nvar == 0
     @test eqsp([0 3 3; 1 2 0], nothing)[1] == [1]        # an integer table
     @test eqsp(zeros(2, 3), nothing) == (Int[], Int[], Float64[], 0)
+    # Equality is exact, with no tolerance: values one part in 1e12 apart are not equal. Such
+    # data have a finite maximum (the sdlog is the small spread) and must not be reported.
+    @test eqsp([2.0 2.0 * (1 + 1e-12) 0.0], nothing) == (Int[], Int[], Float64[], 1)
+    # The warning names at most ten species and counts the rest.
+    Ym = zeros(12, 3)
+    for t in 1:12
+        Ym[t, 1 + t % 3] = t
+    end
+    w12 = Regex("brackets\\): " * join(("$t \\(1\\)" for t in 1:10), ", ") * " and 2 more\\. ")
+    @test (@test_logs (:warn, w12) GLLVModels._dln_unbounded(Ym, nothing, :separate, :species,
+                                                            θ -> 0.0, zeros(1), 0))
 end
 
 @testset "DeltaLogNormal: the paths along which the log-likelihood has no limit (#1243)" begin
@@ -104,6 +115,34 @@ end
     w = r"no finite maximum.*: 1 \(5\)\. "
     @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :species, negll, θrise, 0))
     @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, :shared, negll, θrise, 0))
+    # The cut is at half of the number of positive values. In this example the slope along
+    # the path depends on b only: npos - (npos - n π(b)) (b - c). It falls from npos at the
+    # occurrence logit to 0 at the local maximum. A point where it is 0.3 npos is left alone
+    # and a point where it is 0.7 npos is reported, for both dispersion modes.
+    spath(b) = npos - (npos - n / (1 + exp(-b))) * (b - c)
+    function b_with_slope(target)
+        lo, hi = log(npos / (n - npos)), θmax[1]
+        for _ in 1:80
+            mid = (lo + hi) / 2
+            spath(mid) > target ? (lo = mid) : (hi = mid)
+        end
+        (lo + hi) / 2
+    end
+    for (frac, reported) in ((0.3, false), (0.7, true)), dg in (:species, :shared)
+        θ = [b_with_slope(frac * npos), 0.0]
+        @test slope(negll, θ, 1, 0, [1], [c], 1) ≈ frac * npos atol = 1e-3
+        if reported
+            @test (@test_logs (:warn, w) unbounded(Y, nothing, :shared, dg, negll, θ, 0))
+        else
+            @test !(@test_logs min_level = quiet unbounded(Y, nothing, :shared, dg, negll, θ, 0))
+        end
+    end
+    # If the objective cannot be evaluated beside the estimate (it then returns 1e12) the
+    # slope cannot be read, and nothing is reported here.
+    bad = θ -> 1e12
+    @test isnan(slope(bad, θrise, 1, 0, [1], [c], 1))
+    @test !(@test_logs min_level = quiet unbounded(Y, nothing, :shared, :species, bad, θrise, 0))
+    @test !(@test_logs min_level = quiet unbounded(Y, nothing, :shared, :shared, bad, θrise, 0))
     # At the end of the number range the slope cannot be read: a step of 0.001 in the logarithm
     # does not change an sdlog of 2e-323, so the two objective values are equal. Only a search
     # that kept rising gets that far (one simulated fit did, and came back as converged with a
@@ -123,6 +162,39 @@ end
     for pred in (:separate, :shared), θ in (θrise, θedge)
         @test !(@test_logs min_level = quiet unbounded(Yv, nothing, pred, :species, negll, θ, 0))
     end
+end
+
+@testset "DeltaLogNormal :shared: the path slope with several species and a latent variable (#1243)" begin
+    # Three species, all with equal positive values, K = 1. θ is laid out as in the fitter: the
+    # three intercepts, the loadings column, then the log sdlog (one, or one per species).
+    Y = zeros(3, 40); Y[1, 1:10] .= 2.0; Y[2, 5:30] .= 0.3; Y[3, 38] = 7.0
+    cv = log.([2.0, 0.3, 7.0]); npos = [10, 26, 1]
+    β = [0.5, -1.2, 1.0]; λ = [0.4, -0.3, 0.2]; h = 1e-3
+    slope = GLLVModels._dln_path_slope
+    ll(b, l, sd) = delta_lognormal_marginal_loglik_laplace(Y, reshape(l, 3, 1), b, b, sd;
+                                                           Λz = reshape(l, 3, 1))
+    # One common sdlog: all species move together. The helper's slope is the difference
+    # quotient of the log-likelihood along the path built by hand.
+    s = 0.05
+    negll1 = θ -> -ll(θ[1:3], θ[4:6], exp(θ[7]))
+    byhand1(τ) = (a = exp(τ); -ll(cv .+ a .* (β .- cv), a .* λ, a * s))
+    @test slope(negll1, vcat(β, λ, log(s)), 3, 1, [1, 2, 3], cv, 0) ≈
+          (byhand1(h) - byhand1(-h)) / (2h) rtol = 1e-6
+    # On the path itself (intercepts at the common values, loadings 0) only the sdlog moves,
+    # and the slope is the number of positive cells.
+    @test slope(negll1, vcat(cv, zeros(3), log(1e-3)), 3, 1, [1, 2, 3], cv, 0) ≈ sum(npos) rtol = 1e-6
+    # One sdlog per species: only species 2 moves, with its own sdlog.
+    sv = [0.7, 0.05, 1.1]
+    negll3 = θ -> -ll(θ[1:3], θ[4:6], exp.(θ[7:9]))
+    function byhand3(τ)
+        a = exp(τ); b = copy(β); l = copy(λ); sd = copy(sv)
+        b[2] = cv[2] + a * (β[2] - cv[2]); l[2] *= a; sd[2] *= a
+        -ll(b, l, sd)
+    end
+    @test slope(negll3, vcat(β, λ, log.(sv)), 3, 1, [2], cv[2:2], 2) ≈
+          (byhand3(h) - byhand3(-h)) / (2h) rtol = 1e-6
+    b2 = copy(β); b2[2] = cv[2]; l2 = copy(λ); l2[2] = 0.0
+    @test slope(negll3, vcat(b2, l2, log.([0.7, 1e-3, 1.1])), 3, 1, [2], cv[2:2], 2) ≈ npos[2] rtol = 1e-6
 end
 
 @testset "DeltaLogNormal: a fit on data with no finite maximum is not reported converged (#1243)" begin
