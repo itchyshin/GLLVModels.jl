@@ -120,7 +120,7 @@ The standardising constants are themselves moved by a change of units in the sam
 the data. For a shift and a positive scale of each variable (`c > 0`, `e > 0`, `G`
 diagonal with positive entries) the standard-unit data are therefore the same in any
 units up to rounding. So are the path of the optimiser and the reported fit, unless the
-run stalls and the rounding is amplified (last section). A
+rounding is amplified (last section). A
 negative scale changes the sign of that standard-unit variable and mirrors the path. A
 `G` that mixes the columns of `Z` gives other standard-unit columns: the likelihood
 surface is still the same one, the path over it is not. The map back is exact; the
@@ -132,24 +132,69 @@ rounding it adds is a few units in the last place of each reported number, excep
 
 ## What standard units do not give
 
-The likelihood can have more than one local maximum. In 5 of 1,400 simulated data sets
-two were found, 0.005 to 0.6 log-likelihood units apart; all five had missing responses
-and 30 or 50 sites. The fitter is a local optimiser with one start, so it ends on one of
-them. In standard units it ends on the same one whatever the units of the data. The old
-code ended on one or the other depending on the units. On such data the new fit in
-ordinary units can therefore differ from the old one by more than optimiser tolerance:
-in those five data sets it was the same lower maximum three times, the higher one once
-where the old code gave the lower, and the lower one once where the old code gave the
-higher.
+**Several local maxima.** The likelihood can have more than one local maximum. In 5 of
+1,400 simulated data sets two were found by comparing codes and units, 0.005 to 0.6
+log-likelihood units apart; all five had missing responses and 30 or 50 sites. Random
+starts found 3 more such data sets. The fitter is a local optimiser with one start, so it
+ends on one of them. A change of units now reaches the optimiser only as rounding, and in
+those five data sets it ended on the same one in every set of units tried. The old code
+ended on one or the other depending on the units. This is not a rule: in one data set of
+a second simulation (10 traits, 120 sites, `K = 3` fitted to data made with one latent
+axis) the two maxima are 1.44 apart, and over 201 sets of units the new code ended 108
+times on the higher one and 93 times on the lower, always with `converged = true`. On such
+data the new fit in ordinary units can differ from the old one by more than optimiser
+tolerance: in the first five data sets it was the same lower maximum three times, the
+higher one once where the old code gave the lower, and the lower one once where the old
+code gave the higher.
 
-Standard units also do not make the optimiser finish. With a slope of 1000 (500 to 6,667
-residual SDs of `y` per SD of `x`) L-BFGS stalled in some data sets, in the old code and
-in the new: of 42 such data sets the old code converged at the maximum in 29 and the new
-code in 33, in ordinary units. A run that stalls is sensitive to rounding, so its result
-is not the same in all units: the new fit differed between units in 6 of the 42 data
-sets, and 1 of 636 refits reported convergence 822 log-likelihood units below the
-maximum. At the stuck points one latent axis has taken a huge variance to stand in for
-the missing `x` (leading eigenvalue of `ΛΛ'` of 4e4 to 2e7). They are not maxima: one
-restart of L-BFGS from each of 7 such points gained 109 to 822 units. With slopes of 30
-and -100 (up to 667 residual SDs) none of this was seen: 1,822 of 1,822 refits in other
-units converged at the maximum.
+**Runs that do not finish.** Standard units also do not make the optimiser finish. With a
+slope of 1000 (500 to 6,667 residual SDs of `y` per SD of `x`) L-BFGS stalled in some data
+sets, in the old code and in the new: of 42 such data sets the old code converged at the
+maximum in 29 and the new code in 33, in ordinary units. A run that stalls is sensitive to
+rounding, so its result is not the same in all units: the new fit differed between units
+in 6 of the 42 data sets, and 1 of 636 refits reported convergence 822 log-likelihood
+units below the maximum. At the stuck points one latent axis has taken a huge variance to
+stand in for the missing `x` (leading eigenvalue of `ΛΛ'` of 4e4 to 2e7). They are not
+maxima: one restart of L-BFGS from each of 7 such points gained 109 to 822 units. With
+slopes of 30 and -100 (up to 667 residual SDs) none of this was seen: 1,822 of 1,822
+refits in other units converged at the maximum.
+
+Traits on very different scales have the same effect, because one scale serves all traits.
+In 100 simulated data sets with traits multiplied by factors between 0.03 and 32, fitted
+in the units given, the new code ended lower than the old one in 5 (by 1,337, 1,145, 21.8,
+2.9 and 0.007), higher in 3 (by at most 0.03) and on the same value in 92. In those 5
+neither code reported convergence, and the old code had stopped 5.4 and 0.2 below the best
+maximum in two and at it in three. The new fit changed between units in 7 of the 100, and
+in one of these a refit 14.5 too low reported convergence. The loadings start from the
+total spread of `y`, which holds the slope on `x` as well as the latent axes. When they
+were started from the spread about the lines on `x`, none of the 5 ended lower than the
+old code by more than 5e-06. That start is not part of this change. More `iterations` also
+help: with 10,000 the new code came within 3e-04 of the best maximum in all 5.
+
+**No maximum.** Let `m` be the number of sites with `x` and all `p` responses observed.
+With `K = p − 1` the likelihood has no upper bound when `1 ≤ m ≤ p + 1`. The `m` equations
+`v'y_s + c + d x_s = 0` in the `p + 2` unknowns `(v, c, d)` then have a solution other
+than zero. Take `b = −d / (v'1)`, `a` with `v'a = −c`, and `Λ` with columns that span the
+space orthogonal to `v`. As `σ_ε → 0` each of the `m` sites adds `log(1/σ_ε)` to `ℓ`, and
+the other sites stay bounded: a site with a missing response has at most `K` observed
+ones, and at a site with `x` missing the variance along `v` is at least `b² σ_x² (v'1)²`.
+This held in 19 of 1,344 simulated data sets with `K < p`. In 13 of them both codes
+reported `converged = true` with `σ_ε` near 0, at a point that moved by 4 to 25
+log-likelihood units under changes of scale of 0.1 percent. With one latent axis fewer,
+possible in 11 of the 13, both codes gave one stable result.
+
+**`K = p`, so also one trait.** A covariance matrix whose smallest eigenvalue is above
+`σ_ε²` can be written as `ΛΛ' + σ_ε² I` for every smaller `σ_ε` too. The data then fix the
+sum but not its two parts, and `ℓ` is flat in `σ_ε`. The reported `σ_ε` and `Λ` depend on
+the start values, so they differ from the old code's, and rounding can change them between
+units. `ΛΛ' + σ_ε² I`, `a`, `b`, `μ`, `γ`, `σ_x`, the imputed `x` and `ℓ̂` do not depend on
+that choice. The optimiser can also fail along the flat direction, in both codes. In 600
+simulated data sets with `K = p` of 1, 2 or 4 and complete `y` it stopped with a
+line-search error in 97 with the old code and in 101 with the new. In 360 with one trait
+and missing `y` an absurd log-likelihood (up to 1e195) was reported with
+`converged = true` in 17 with the old code and in 10 with the new.
+
+**Columns of `Z` that repeat each other or the intercept,** for example one dummy for
+every level of a factor. Only the values `μ + z_s'γ` are then fixed, not `μ` and `γ`. The
+start decides which of the equivalent pairs is reported, and the start is now taken in
+standard units, so `μ` and `γ` can differ from the old code's. All other quantities agree.
