@@ -4266,8 +4266,10 @@ function predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
 end
 
-function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X::AbstractArray{<:Real, 3},
+function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing,
                kwargs...)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
     getLV(fit, Y, X; kwargs...)
 end
 
@@ -4286,15 +4288,27 @@ function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwarg
     return predict(fit, Y, X; kwargs...)
 end
 
-fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X::AbstractArray{<:Real, 3}, kwargs...) =
-    predict(fit, Y; X = X, type = :response, kwargs...)
+"""
+    fitted(fit::GllvmCovFit, Y; X = nothing, kwargs...) -> p×n matrix
+
+Keyword form of [`fitted(fit, Y, X)`](@ref). Omitting `X` (or passing
+`X = nothing`) throws the same `ArgumentError` as [`fitted(fit, Y)`](@ref) on
+a covariate fit: this fit estimated fixed effects β; provide the same `X` to
+`getLV`, `predict`, `fitted`, or `residuals`.
+"""
+function fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    return predict(fit, Y; X = X, type = :response, kwargs...)
+end
 
 """
-    residuals(fit::GllvmCovFit, Y; X, type=:dunnsmyth, rng=..., N=nothing) -> p×n matrix
+    residuals(fit::GllvmCovFit, Y; X = nothing, type=:dunnsmyth, rng=..., N=nothing) -> p×n matrix
 
 Conditional residuals for a covariate fit at `η = β + Xγ + Λẑ`. Pass the same
 `(p, n, q)` design `X` as at fit time (positional `residuals(fit, Y, X; …)` or
-keyword `X = X`).
+keyword `X = X`). Omitting `X` throws `ArgumentError`. For a Binomial fit, `N`
+defaults to the trial counts stored on the fit, matching [`fitted`](@ref).
 """
 function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
                    type::Symbol = :dunnsmyth,
@@ -4304,15 +4318,17 @@ function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray
 end
 
 function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real};
-                   X::AbstractArray{<:Real, 3},
+                   X = nothing,
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
                    N::Union{Nothing, AbstractMatrix} = nothing)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
-    μ = predict(fit, Y; X = X, type = :response, N = N)
+    Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
+    μ = predict(fit, Y; X = X, type = :response, N = Nm)
     if type === :pearson
         if fit.family isa Poisson
             return (Y .- μ) ./ sqrt.(μ)
