@@ -1,4 +1,4 @@
-# refs #1535 — weighted PoissonFit: bic(fit) should match aic ArgumentError
+# refs #1535: weighted PoissonFit, bic(fit) should match aic ArgumentError
 using GLLVModels, Test, Random, Distributions
 
 @testset "weighted PoissonFit bic vs aic (#1535)" begin

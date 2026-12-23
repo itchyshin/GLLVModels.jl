@@ -890,7 +890,7 @@ StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
 """
-    bic(fit::PoissonFit) — not supported
+    bic(fit::PoissonFit)
 
 Always an `ArgumentError`: a weighted fit gives the same refusal as [`aic`](@ref), and any
 other fit asks for the observation count, as `bic(fit, n)` or `bic(fit, Y)`.
