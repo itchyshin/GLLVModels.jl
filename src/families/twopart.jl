@@ -1796,6 +1796,17 @@ end
 _zip_min_site_eigen(Y, Λc, βz, βc, offset, maxiter, tol) =
     _zi_min_site_eigen(ZIPoisson(), Y, Λc, βz, βc, offset, maxiter, tol)
 
+# The restart `fit_zip_gllvm` has (#739), for the covariate fitters: when the observed-curvature
+# run did not end both converged and clear of the breakdown guard, run again from the
+# Fisher-weight optimum (`fisher_start()`) and keep whichever end has the higher observed
+# log-likelihood.
+function _zi_cov_fisher_restart(negll, res, clear_of_guard, fisher_start, ls, opts)
+    _nll_failed(Optim.minimum(res)) && return res
+    Optim.converged(res) && clear_of_guard(Optim.minimizer(res)) && return res
+    res2 = Optim.optimize(negll, fisher_start(), ls, opts; autodiff = :finite)
+    return Optim.minimum(res2) < Optim.minimum(res) ? res2 : res
+end
+
 # Verdict of the covariate fitters at the Laplace breakdown guard. As in `fit_zip_gllvm`
 # (#739) and `fit_zinb_gllvm` (#932): an optimum whose smallest site precision eigenvalue is
 # within 10% of `ZI_LAPLACE_EIGMIN_FLOOR` is stalled against the guard (a line search into
@@ -1809,10 +1820,10 @@ function _zi_cov_guard_verdict(conv::Bool, fam, Y, Λc, βz, βc, Oz, Oc, hessia
     me < 1.1 * ZI_LAPLACE_EIGMIN_FLOOR || return conv
     @warn "$caller: the optimum sits at the Laplace breakdown guard (smallest site " *
           "precision eigenvalue $(round(me; sigdigits = 3)), floor " *
-          "$(ZI_LAPLACE_EIGMIN_FLOOR)); reported as not converged. The observed-curvature " *
-          "Laplace likelihood still rises toward a singular site precision, so it has no " *
-          "interior maximum on these data. `hessian = :fisher` fits the Fisher-weight " *
-          "Laplace, which has no such wall."
+          "$(ZI_LAPLACE_EIGMIN_FLOOR)), also after a restart from the Fisher-weight fit; " *
+          "reported as not converged. The estimates stop at the edge of the region where " *
+          "the observed-curvature Laplace likelihood is used, so they are not a maximum " *
+          "of it. `hessian = :fisher` fits the Fisher-weight Laplace, which has no such wall."
     return false
 end
 
@@ -1865,8 +1876,10 @@ is out of scope (twin ZIP cut).
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. As for the no-covariate
-fitter, `:observed` is the exact ZIP curvature with the eigenvalue floor (#739), and
-an optimum within 10% of the floor is reported `converged = false` with a warning.
+fitter, `:observed` is the exact ZIP curvature with the eigenvalue floor (#739). A run
+that does not end converged and clear of the floor is restarted from the `:fisher`
+optimum, and an optimum still within 10% of the floor is reported `converged = false`
+with a warning.
 `:fisher` is unguarded.
 """
 function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
@@ -1907,8 +1920,22 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
         return isfinite(v) ? v : 1e12
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
+    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
+    res = Optim.optimize(negll, θ0, ls, opts; autodiff = :finite)
+    if hessian === :observed
+        clear = θ -> _zi_min_site_eigen(ZIPoisson(), Y,
+            unpack_lambda(θ[(2p + 2q + 1):(2p + 2q + rr)], p, K), θ[1:p],
+            θ[(p + q + 1):(2p + q)], _build_offset(X_fit, θ[(2p + q + 1):(2p + 2q)]),
+            newton_maxiter, newton_tol;
+            offsetz = _build_offset(X_fit, θ[(p + 1):(p + q)])) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR
+        fisher_start = () -> begin
+            ff = fit_zip_gllvm_cov(Y; X = X, K = K, γ_fixed = γ_fixed, hessian = :fisher,
+                g_tol = g_tol, iterations = iterations,
+                newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+            vcat(ff.βz, ff.γz[.!γ_fixed_mask], ff.βc, ff.γc[.!γ_fixed_mask], pack_lambda(ff.Λc))
+        end
+        res = _zi_cov_fisher_restart(negll, res, clear, fisher_start, ls, opts)
+    end
     θ̂ = Optim.minimizer(res)
     βẑ = θ̂[1:p]
     γz_free = θ̂[(p + 1):(p + q)]
@@ -2163,8 +2190,10 @@ runs and no gradient is tested.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. As for the no-covariate
-fitter, `:observed` is the exact ZINB curvature with the eigenvalue floor (#932), and an
-optimum within 10% of the floor is reported `converged = false` with a warning.
+fitter, `:observed` is the exact ZINB curvature with the eigenvalue floor (#932). A run
+that does not end converged and clear of the floor is restarted from the `:fisher`
+optimum, and an optimum still within 10% of the floor is reported `converged = false`
+with a warning.
 `:fisher` is unguarded.
 """
 function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
@@ -2236,8 +2265,23 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
                           ll, conv, iters)
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
+    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
+    res = Optim.optimize(negll, θ0, ls, opts; autodiff = :finite)
+    if hessian === :observed
+        clear = θ -> _zi_min_site_eigen(ZINB(exp(θ[2p + 2q + rr + 1])), Y,
+            unpack_lambda(θ[(2p + 2q + 1):(2p + 2q + rr)], p, K), θ[1:p],
+            θ[(p + q + 1):(2p + q)], _build_offset(X_fit, θ[(2p + q + 1):(2p + 2q)]),
+            newton_maxiter, newton_tol;
+            offsetz = _build_offset(X_fit, θ[(p + 1):(p + q)])) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR
+        fisher_start = () -> begin
+            ff = fit_zinb_gllvm_cov(Y; X = X, K = K, γ_fixed = γ_fixed, θ_init = θ_init,
+                hessian = :fisher, g_tol = g_tol, iterations = iterations,
+                newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+            vcat(ff.βz, ff.γz[.!γ_fixed_mask], ff.βc, ff.γc[.!γ_fixed_mask],
+                 pack_lambda(ff.Λc), log(ff.r))
+        end
+        res = _zi_cov_fisher_restart(negll, res, clear, fisher_start, ls, opts)
+    end
     θ̂ = Optim.minimizer(res)
     βẑ = θ̂[1:p]
     γz_free = θ̂[(p + 1):(p + q)]
