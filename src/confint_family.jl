@@ -3984,6 +3984,15 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
     return ad, is_aghq
 end
 
+function _family_inference_requires_y(caller::AbstractString, kwargs)
+    hint = haskey(kwargs, :y) ?
+        " It is the second positional argument, not the keyword y used on Gaussian " *
+        "GllvmFit (confint(fit; y = y))." : ""
+    throw(ArgumentError(
+        "$caller requires the response matrix `Y` (the same matrix passed to the fitter): " *
+        "$caller(fit, Y). A covariate fit also needs its design, X = X.$hint"))
+end
+
 """
     confint(fit, Y; method = :wald, level = 0.95, parm = nothing, N = nothing,
             mask = nothing, offset = nothing,
@@ -4132,28 +4141,9 @@ confint(fit, Y; method = :profile, parm = "beta[1]")
 confint(fit, Y; method = :bootstrap, n_boot = 500, parallel = true)
 ```
 """
-function _family_inference_requires_y(caller::AbstractString)
-    throw(ArgumentError(
-        "$caller requires the response matrix `Y` (the same matrix passed to the fitter): $caller(fit, Y)"))
-end
-
-function confint(fit::_CIFit; kwargs...)
-    isempty(kwargs) || throw(ArgumentError(
-        "confint requires the response matrix `Y`; pass confint(fit, Y) instead of keyword-only confint(fit; ...)"))
-    _family_inference_requires_y("confint")
-end
-
-function StatsAPI.vcov(fit::_CIFit; kwargs...)
-    isempty(kwargs) || throw(ArgumentError(
-        "vcov requires the response matrix `Y`; pass vcov(fit, Y) instead of keyword-only vcov(fit; ...)"))
-    _family_inference_requires_y("vcov")
-end
-
-function StatsAPI.coeftable(fit::_CIFit; kwargs...)
-    isempty(kwargs) || throw(ArgumentError(
-        "coeftable requires the response matrix `Y`; pass coeftable(fit, Y) instead of keyword-only coeftable(fit; ...)"))
-    _family_inference_requires_y("coeftable")
-end
+confint(fit::_CIFit; kwargs...) = _family_inference_requires_y("confint", kwargs)
+StatsAPI.vcov(fit::_CIFit; kwargs...) = _family_inference_requires_y("vcov", kwargs)
+StatsAPI.coeftable(fit::_CIFit; kwargs...) = _family_inference_requires_y("coeftable", kwargs)
 
 function confint(fit::_CIFit, Y::AbstractMatrix;
                  method::Symbol = :wald,

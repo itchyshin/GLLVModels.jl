@@ -19,6 +19,18 @@ using GLLVModels, Random, Distributions
             end
             @test err isa ArgumentError
             @test occursin(msg, sprint(showerror, err))
+            # a covariate fit needs X too, and the message says so
+            @test occursin("X = X", sprint(showerror, err))
+            # the keyword y of the Gaussian call is named when it is what was passed
+            kwerr = try
+                f(fit; y = Y)
+                nothing
+            catch e
+                e
+            end
+            @test kwerr isa ArgumentError
+            @test occursin("keyword y", sprint(showerror, kwerr))
+            @test !occursin("keyword y", sprint(showerror, err))
         end
         @test confint(fit, Y) isa NamedTuple
         @test vcov(fit, Y) isa AbstractMatrix
