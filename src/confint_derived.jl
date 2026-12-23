@@ -878,6 +878,13 @@ end
 # to `(lo + hi)/2 ≈ x0`. The old code returned a near-x0 midpoint when
 # the expansion exited on the very first refit failure, which is what
 # produced the "zero-width CI" pathology in phylo-active cells.
+# Decision of 15 Dec 2026 (dec-b-1215, Q-F03-3): when the bracket ends in a
+# failed refit (non-finite deviance) after at least one successful step, the
+# bisection would return the edge of numerical failure, not a deviance
+# crossing. That side is returned as NaN unless the last finite deviance was
+# already within 10% of the cutoff (>= this fraction of it).
+const _DERIVED_FAILED_BRACKET_NEAR_CUTOFF = 0.9
+
 function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
                               cutoff::Real;
                               max_expand::Integer = 20,
@@ -933,6 +940,11 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
     # so callers see this as a failure rather than a degenerate
     # near-x0 interval.
     if n_in_advances == 0 && !isfinite(D_out)
+        return NaN
+    end
+    # Bracket ended in failed refits well short of the cutoff: no crossing
+    # was found, so do not report the failure edge as a bound.
+    if !isfinite(D_out) && D_in < _DERIVED_FAILED_BRACKET_NEAR_CUTOFF * cutoff
         return NaN
     end
 
@@ -1075,6 +1087,11 @@ A bound already inside the support is returned unchanged. `bounds` must
 contain the estimate, so every finite result satisfies
 `lower ≤ estimate ≤ upper`. With `bounds = nothing` no check is made, and a
 bound may lie outside the support or be `NaN` on a flat profile.
+
+A side whose bracket ends in failed refits, with the last finite deviance
+below 90% of the cutoff, is returned as `NaN` (`:partial` or `:failed`),
+because its bisected value would be the edge of numerical failure and not a
+deviance crossing.
 
 Returns a NamedTuple with fields:
   - `estimate::Float64` — `g(θ̂)` at the original MLE
