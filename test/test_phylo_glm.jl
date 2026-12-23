@@ -61,7 +61,8 @@ end
     p = phy.n_leaves; n = 7                      # n != p, so the transposed N is a wrong shape
     Y = rand(0:5, p, n)
     β = zeros(p)
-    for badN in (fill(5, p, 1), fill(5, p, n - 1), fill(5, p - 1, n), fill(5, n, p))
+    # Extra columns (p x (n + 1)) used to be ignored and are refused too.
+    for badN in (fill(5, p, 1), fill(5, p, n - 1), fill(5, p, n + 1), fill(5, p - 1, n), fill(5, n, p))
         @test_throws ArgumentError phylo_glm_marginal_loglik(Binomial(), Y, badN, β, 1.0, phy)
         @test_throws ArgumentError fit_phylo_glm(Y, phy; family = Binomial(), N = badN)
     end
