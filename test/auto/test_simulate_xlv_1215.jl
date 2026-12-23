@@ -18,14 +18,19 @@ using GLLVModels, Test, Random, Distributions
     Ybe = clamp.(rand.(rng, Beta.(2 .* (1 ./ (1 .+ exp.(-η))), 2 .* (1 .- 1 ./ (1 .+ exp.(-η))))), 0.01, 0.99)
     Yo = [1 + sum(rand(rng) .> 1 ./ (1 .+ exp.(-([-1.0, 0.2, 1.3] .- Λ0[t] * Z[s])))) for t in 1:p, s in 1:n]
 
+    ys = (Yp, Yn, Yg, Yb, Ybe, Yo)
     fits = (PoissonFit  => fit_poisson_gllvm(Yp; K = K),
             NBFit       => fit_nb_gllvm(Yn; K = K),
             GammaFit    => fit_gamma_gllvm(Yg; K = K),
             BinomialFit => fit_binomial_gllvm(Yb; K = K, N = fill(5, p, n)),
             BetaFit     => fit_beta_gllvm(Ybe; K = K),
             OrdinalFit  => fit_ordinal_gllvm(Yo; K = K))
-    for (T, f) in fits
+    for ((T, f), Y) in zip(fits, ys)
         @test f isa T
+        # predict and getLV still accept the same X_lv on this fit and ignore it, as the news says
+        kw = T === BinomialFit ? (; N = fill(5, p, n)) : (;)
+        @test predict(f, Y; X_lv = Xlv, kw...) == predict(f, Y; kw...)
+        @test getLV(f, Y; X_lv = Xlv, kw...) == getLV(f, Y; kw...)
         @test f.alpha_lv === nothing
         e = try simulate(f, n; X_lv = Xlv) catch err; err end
         @test e isa ArgumentError
