@@ -391,6 +391,8 @@ returns the linear predictor `η = β + Λ ẑ`; `type=:rate` returns the CMP **
 `λ = exp(η)` (η clamped). NOTE: in the rate parameterisation `λ` is NOT the mean
 `E[y]` (they coincide only at `ν=1`); there is no closed-form mean, so `predict`
 returns the rate, not the expectation.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::COMPoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol = :rate)
     type in (:link, :rate) ||
