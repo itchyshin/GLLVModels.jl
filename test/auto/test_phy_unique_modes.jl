@@ -1,8 +1,8 @@
 using Test
 using LinearAlgebra
 using Statistics
-using Random
 using DelimitedFiles
+using StableRNGs
 using GLLVModels
 
 # Mode search for the per-trait phylogenetic scales of a `has_phy_unique`
@@ -10,10 +10,9 @@ using GLLVModels
 # docs/dev-log/decisions/2026-12-22-phy-unique-modes.md; the sections below
 # follow its equation numbers.
 #
-# The property tests draw their inputs from a seeded generator. Each property
-# holds for every input, so the tests do not depend on the stream of one Julia
-# version. The end-to-end fits use written-out data; the two largest data sets
-# are in test/fixtures/phy_unique_modes/.
+# The property tests draw their inputs from StableRNGs, so every Julia version
+# tests the same numbers. The end-to-end fits use written-out data; the two
+# largest data sets are in test/fixtures/phy_unique_modes/.
 
 # Scorecard tolerance for a log-likelihood: 1e-6 + 1e-6 * max(|R|, |Julia|).
 _modes_ll_tol(a, b) = 1e-6 + 1e-6 * max(abs(a), abs(b))
@@ -38,7 +37,7 @@ end
 
 @testset "phylogenetic unique variance: the between-part problem" begin
     G = GLLVModels
-    rng = Xoshiro(20261222)
+    rng = StableRNG(20261222)
     p, n = 5, 7
     S = _modes_tree5_uneven()
     y = randn(rng, p, n) .+ 2 .* randn(rng, p)
@@ -176,7 +175,7 @@ end
 
 @testset "phylogenetic unique variance: which sign pattern is best" begin
     G = GLLVModels
-    rng = Xoshiro(1222)
+    rng = StableRNG(1222)
 
     @testset "eq. (7): tree covariance, diagonal site covariance, any noise level" begin
         # Giving every scale the sign of its trait mean never raises g.
@@ -262,7 +261,7 @@ end
 
 @testset "phylogenetic unique variance: starts of the search" begin
     G = GLLVModels
-    rng = Xoshiro(2067)
+    rng = StableRNG(2067)
 
     @testset "every sign pattern of Σ_phy gets the closed form and the shifts" begin
         s = [1.0, -1.0, 1.0, -1.0, 1.0]
