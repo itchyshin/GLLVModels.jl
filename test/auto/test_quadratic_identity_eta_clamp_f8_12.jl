@@ -42,7 +42,7 @@ using Distributions: Poisson, logpdf
         @test fid.loglik > flog.loglik - 5.0
         @test maximum(abs.(fid.β .- beta)) < 3.0
         # predict on the response scale is the linear predictor itself.
-        @test predict(fid, Y) == predict(fid, Y; type = :link) ||
-              maximum(predict(fid, Y; type = :link)) > 30.0
+        @test maximum(predict(fid, Y; type = :link)) > 30.0
+        @test predict(fid, Y) == predict(fid, Y; type = :link)
     end
 end

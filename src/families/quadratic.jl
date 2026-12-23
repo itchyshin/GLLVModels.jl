@@ -357,7 +357,7 @@ function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :r
     Z = getLV(fit, Y; rotate = false, N = N)                 # n×K
     η = fit.β .+ fit.Λ * Z' .+ fit.D * ((Z') .^ 2)    # p×n
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 function Base.show(io::IO, f::QuadraticFit)
