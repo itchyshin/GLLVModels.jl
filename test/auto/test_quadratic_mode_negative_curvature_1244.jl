@@ -10,7 +10,7 @@
 # refs #1244.
 using Test
 using GLLVModels
-using Distributions: NegativeBinomial, Poisson
+using Distributions: Beta, NegativeBinomial, Poisson
 using LinearAlgebra
 using StableRNGs
 
@@ -142,6 +142,37 @@ using StableRNGs
         zi, oki = G._quadratic_mode_conv(Poisson(), [Inf, 1.0], [1, 1], reshape([0.3, -0.2], 2, 1),
                                          reshape([-0.1, 0.2], 2, 1), [0.5, 0.5], link)
         @test !oki
+    end
+
+    @testset "a site the first search certifies keeps its mode" begin
+        # Two maxima: the first search ends at the higher one, the second search run alone
+        # ends 38 units lower. The second must run only where the first fails.
+        y = [0.0, 18.0, 40.0]; n = ones(Int, 3); β = [0.1, 1.0, 0.1]
+        Λ = [0.8 0.9; -0.6 -0.4; 0.0 -0.6]; D = [-0.6 0.0; 0.5 0.2; 0.6 -0.1]
+        q(z) = G._quadratic_mode_logpost(Poisson(), y, n, Λ, D, β, link, z)
+        z1, ok1 = G._quadratic_mode_search(Poisson(), y, n, Λ, D, β, link, false, 100, 1e-9)
+        z2, ok2 = G._quadratic_mode_search(Poisson(), y, n, Λ, D, β, link, true, 100, 1e-9)
+        @test ok1 && ok2 && q(z1) > q(z2) + 30
+        z, ok = G._quadratic_mode_conv(Poisson(), y, n, Λ, D, β, link)
+        @test ok && z == z1
+    end
+
+    @testset "Beta species far from their optimum do not cost the site its value" begin
+        # Eight species with optimum u, tolerance t and top (logit scale), one site drawn from
+        # them. Just past the mode the mean of the last species is below 1e-6. With the mean
+        # held at 1e-6 the search ended there and the site had no value.
+        u = [-0.2, -0.8, 1.5, 0.2, -1.7, -1.7, 0.0, -2.0]; t = [1.1, 0.9, 0.8, 0.9, 1.1, 0.8, 1.0, 0.6]
+        top = [1.5, 0.9, 0.7, 1.3, 1.9, 0.7, 1.5, 0.5]
+        y = [0.455, 0.0528, 0.787, 0.233, 0.0264, 0.0001, 0.872, 0.0001]; n = ones(Int, 8)
+        D = reshape(-1 ./ (2 .* t .^ 2), 8, 1); Λ = reshape(u ./ t .^ 2, 8, 1); β = top .- u .^ 2 ./ (2 .* t .^ 2)
+        fam = G._cov_family(Beta(), 8.0); logit = G.LogitLink()
+        q(z) = G._quadratic_mode_logpost(fam, y, n, Λ, D, β, logit, z)
+        z, ok = G._quadratic_mode_conv(fam, y, n, Λ, D, β, logit)
+        @test ok && is_local_max(q, z)
+        top1, quad = grid(q, 1)
+        @test q(z) > top1 - 1e-2
+        @test abs(quad - 1.9102661) < 1e-3       # adaptive quadrature of the model's own density
+        @test abs(G.quadratic_loglik_site(fam, y, n, Λ, D, β, logit) - quad) < 0.5
     end
 
     @testset "new random sites: certified means a local maximum" begin
