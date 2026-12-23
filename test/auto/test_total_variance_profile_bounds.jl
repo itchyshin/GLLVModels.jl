@@ -248,4 +248,26 @@ end
             end
         end
     end
+
+    @testset "a fit that is itself tied keeps its interval" begin
+        # K = 2, 5 traits, 300 units. The main fit reports converged = true with two
+        # traits on the floor, 0.49 below the likelihood maximum. A refit that is
+        # released from the floor and measured against that fit gives bounds 1.8%
+        # to 2.2% too wide on every trait, with no warning.
+        S = [1.804110 1.648820 -0.010242 -0.416228 -2.003720;
+             1.648820 3.631640 0.755117 -0.309264 -3.289170;
+             -0.010242 0.755117 3.187590 1.351200 -1.000040;
+             -0.416228 -0.309264 1.351200 1.203560 0.395100;
+             -2.003720 -3.289170 -1.000040 0.395100 4.355370]
+        lower = [1.54372066, 3.10747678, 2.72751340, 1.02984961, 3.72674808]
+        upper = [2.12651402, 4.28062738, 3.75721827, 1.41864373, 5.13368917]
+        Yt, Xt = _tvb_data(zeros(5), S, 300)
+        ft = fit_gaussian_gllvm(Yt; K = 2, has_diag = true, X = Xt)
+        for t in 1:5
+            r = profile_ci_total_variance(ft, t; y = Yt, X = Xt)
+            @test r.method === :profile
+            @test isapprox(r.lower, lower[t]; rtol = 1e-3)
+            @test isapprox(r.upper, upper[t]; rtol = 1e-3)
+        end
+    end
 end

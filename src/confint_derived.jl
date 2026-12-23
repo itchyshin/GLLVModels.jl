@@ -1016,7 +1016,11 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     # the unique variances off the floor, which changes neither the likelihood
     # nor the profiled quantity, and run the last stage again from there. The
     # result is kept only when it is a lower value of the same objective.
-    θ_free = _derived_rebalance_unique(θ0, spec)
+    # A fit that is itself tied is left alone: `fit.logLik` is then the maximum
+    # of the tied model, and a released refit measured against it gives a
+    # deviance that is too small and an interval that is too wide.
+    θ_free = _derived_rebalance_unique(θ̂, spec) === nothing ?
+        _derived_rebalance_unique(θ0, spec) : nothing
     if θ_free !== nothing
         w = schedule[end]
         nll_pen = θ -> target_nll(θ) + 0.5 * w * (derived_fn_packed(θ) - c_float)^2
@@ -1295,11 +1299,14 @@ side. On 1,780 simulated total-variance bounds from 153 fits at the likelihood
 maximum (3 to 8 traits, 50 to 1000 units, `K` = 1 and 2, unique variances down
 to 0.002) the median relative difference from the exact profile bound was 3e-5,
 99% were within 8e-4 and the largest was 2.3e-3 (a variance near 0.15 with 1000
-units, where the second term is largest).
+units, where the second term is largest). Both terms are absolute, so the
+relative error grows as the quantity gets smaller: on 100 bounds between 0.013
+and 0.3 the median was 1.1e-2 and the largest 0.18.
 
 The interval is measured from the reported fit. If that fit is not the
-likelihood maximum, a refit can reach a higher likelihood than the fit; the
-call then warns that the interval is unreliable, and it is.
+likelihood maximum, the interval can be wrong. The call warns when a refit
+reaches a higher likelihood than the fit, but a fit below the maximum does not
+always give that warning.
 
 Returns a NamedTuple with fields:
   - `estimate::Float64` — `g(θ̂)` at the original MLE
