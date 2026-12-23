@@ -802,6 +802,16 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     end
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_delta_lognormal_gllvm")
+    # Scale-collapse honesty: with no residual left on the log scale (one site, or
+    # positive responses that are constant within a trait) the likelihood rises without
+    # bound as σ → 0 and Optim's zero-length last step reads as converged. The score in
+    # log σ is about one per positive cell on that ray and zero at a real optimum.
+    iσ = (length(θ̂) - ndisp + 1):length(θ̂)
+    npos = disp_group === :shared ? count(>(0), Y) : [count(>(0), view(Y, t, :)) for t in 1:p]
+    if conv && _log_scale_collapsed(negll, θ̂, iσ, npos; floor = 1e-6, gate = 1e-2)
+        @warn "fit_delta_lognormal_gllvm: the log-scale σ ran towards zero ($(disp_group === :shared ? "σ = $(σ)" : "smallest σ = $(minimum(σ))")) and the log-likelihood was still rising when the optimiser stopped. The positive responses leave no residual for σ to describe (one site, or a trait whose positive responses are constant), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
+        conv = false
+    end
     return DeltaLogNormalFit(βz, βc, Λc, σ, ll, conv, iters, predictor, disp_group,
                              _stored_offset(offset))
 end

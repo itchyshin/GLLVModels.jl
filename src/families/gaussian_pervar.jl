@@ -457,7 +457,9 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
             conv_em,
             nit_em,
         )
-        conv_em && return _pervar_with_fallback(fit, request, integration_controls)
+        conv_em && return _pervar_with_fallback(
+            _pervar_collapse_verdict(fit, ψ² -> gaussian_pervar_marginal_loglik(Yc, Λ_em, ψ²), fill(n, p)),
+            request, integration_controls)
         # EM converges only linearly as a unique variance tends to 0 (a Heywood
         # case), so it can exhaust its budget short of the optimum (#736). Polish
         # from the EM point with L-BFGS on the log-variance scale, where the
@@ -546,7 +548,10 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         collect(Float64, ψ²_hat),
         c,
     )
-    return _pervar_with_fallback(fit, request, integration_controls)
+    llψ = Xf === nothing ? (ψ² -> gaussian_pervar_marginal_loglik(Yc, Λ_hat, ψ² .+ c²)) :
+          (ψ² -> gaussian_pervar_marginal_loglik(Yf, Λ_hat, ψ² .+ c²; X = Xf, β = β_hat))
+    return _pervar_with_fallback(_pervar_collapse_verdict(fit, llψ, fill(n, p)),
+                                 request, integration_controls)
 end
 
 # Incomplete responses: L-BFGS on the observed-subvector marginal. EM (`em_fa`)
@@ -652,5 +657,26 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         collect(Float64, ψ²_hat),
         c,
     )
-    return _pervar_with_fallback(fit, request, integration_controls)
+    llψ = ψ² -> _pervar_observed_loglik_sites(Yf, Λ_hat, ψ² .+ c², design, β_hat, obs_by_site)
+    return _pervar_with_fallback(_pervar_collapse_verdict(fit, llψ, [count(@view msk[t, :]) for t in 1:p]),
+                                 request, integration_controls)
+end
+
+# Scale-collapse honesty. A trait whose responses leave no residual (constant within the
+# trait, or one site) has no maximum: the likelihood rises without bound as its unique
+# variance ψ² → 0, and the optimiser's zero-length last step reads as converged. The
+# score in log ψ²_t is about half a unit per cell on that ray (the score in log σ is one)
+# and zero at a real optimum, so `_log_scale_collapsed` is called with half the cell
+# count. `llψ(ψ²)` is the fit's log-likelihood at the other estimates; `ncell[t]` the
+# observed cells of trait t. Estimates and loglik are returned unchanged.
+function _pervar_collapse_verdict(fit::GaussianPerVarFit, llψ, ncell)
+    fit.converged || return fit
+    nll = lψ -> try -llψ(exp.(lψ)) catch; NaN end
+    # A constant trait can also sit at ψ² = (rounding of its mean)², where the score is zero
+    # by balance, so a ψ² below 1e-20 of the largest implied trait variance counts too.
+    floor = 1e-20 * maximum(vec(sum(abs2, fit.Λ; dims = 2)) .+ fit.ψ²)
+    _log_scale_collapsed(nll, log.(fit.ψ²), eachindex(fit.ψ²), ncell ./ 2; floor) || return fit
+    @warn "fit_gaussian_pervar_gllvm: a unique variance ψ² ran towards zero (smallest ψ² = $(minimum(fit.ψ²))) and the log-likelihood was still rising when the optimiser stopped. A trait whose responses are constant (or one site) leaves no residual for its variance to describe, so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
+    return GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, false, fit.iterations,
+                             fit.ψ², fit.fixed_residual_sd)
 end

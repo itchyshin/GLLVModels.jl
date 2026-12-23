@@ -152,5 +152,37 @@ function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask 
     Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
     σ̂ = exp(θ̂[rr + 1])
     β̂, _ = _gaussian_gls(y, X, Λ̂, σ̂)
-    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, _fit_verdict(res)...)
+    rll, conv, iters = _fit_verdict(res)
+    if conv && _log_scale_collapsed(nll, θ̂, rr + 1, p * n; floor = 1e-6 * std(vec(y)))
+        @warn "fit_gaussian_reml: the residual scale σ_eps ran towards zero (σ_eps = $(σ̂)) and the REML log-likelihood was still rising when the optimiser stopped. The responses leave no residual for σ_eps to describe (for example one site), so the likelihood has no maximum and the reported reml_loglik is not one. The fit is reported as not converged."
+        conv = false
+    end
+    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, rll, conv, iters)
+end
+
+# Is a fit sitting on the scale → 0 ray rather than at a stationary point? Central
+# difference of the fitter's own objective in log scale `θ̂[i]` (i in `iσ`), every other
+# parameter held at the estimate. For a cell with standardised residual z the Gaussian or
+# log-normal conditional gives ∂(−log f)/∂ log σ = 1 − z²: one when the residual is zero,
+# so a scale collapsing onto reproduced responses scores about its number of cells
+# (`ncell`, one count per index of `iσ`, or one count for all), while the scores of a
+# real optimum are zero. Half a unit per cell separates the two with a wide margin. A
+# neighbour the objective cannot evaluate leaves that scale alone. The score is not
+# readable once the scale is at the edge of what the objective can represent (it is zero
+# when the objective returns its failure plateau, and arbitrary when the scale and the
+# loadings collapse together, as REML does at one site), so a scale below `floor` counts as
+# collapsed without it. A scale at or above `gate` is not read at all: the extra objective
+# calls are skipped, which keeps the fit's own warm-start state untouched on ordinary fits.
+function _log_scale_collapsed(negll, θ̂::AbstractVector, iσ, ncell; h::Real = 1e-4, floor::Real = 0.0,
+                              gate::Real = Inf)
+    for (m, i) in enumerate(iσ)
+        exp(θ̂[i]) < floor && return true
+        exp(θ̂[i]) >= gate && continue
+        θp = copy(θ̂); θp[i] += h
+        θm = copy(θ̂); θm[i] -= h
+        fp = negll(θp); fm = negll(θm)
+        (isfinite(fp) && isfinite(fm)) || continue
+        (fp - fm) / (2h) > 0.5 * (ncell isa Integer ? ncell : ncell[m]) && return true
+    end
+    return false
 end
