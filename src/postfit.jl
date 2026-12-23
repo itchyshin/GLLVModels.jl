@@ -3322,9 +3322,19 @@ function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X::AbstractArray{<:R
     getLV(fit, Y, X; kwargs...)
 end
 
-function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X::AbstractArray{<:Real, 3},
-                 kwargs...)
-    predict(fit, Y, X; kwargs...)
+"""
+    predict(fit::GllvmCovFit, Y; X = nothing, kwargs...) -> p×n matrix
+
+Keyword form of [`predict(fit, Y, X)`](@ref). Omitting `X` (or passing
+`X = nothing`) throws the same `ArgumentError` as the two-argument method:
+this fit estimated fixed effects β; provide the same `X` to `getLV`,
+`predict`, `fitted`, or `residuals`. When `X` is supplied, delegates to
+`predict(fit, Y, X; kwargs...)`.
+"""
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    return predict(fit, Y, X; kwargs...)
 end
 
 fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X::AbstractArray{<:Real, 3}, kwargs...) =
