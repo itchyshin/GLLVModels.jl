@@ -215,6 +215,34 @@ function Base.show(io::IO, f::TwoLevelFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
+# Extra starts. LBFGS can stop at a worse local optimum (often one with a unique variance at
+# the boundary) and still report converged = true. The fit therefore also runs from these
+# three (σ²_B, σ²_W) starting values. The extra runs are made on traits divided by their root
+# mean square, so each value is a share of that trait's mean square and the runs do not
+# depend on the units of any trait; their estimates are mapped back to the data's units. The
+# run from the caller's start is made in the data's units, so it is returned bit for bit
+# unless another run replaces it (`_twolevel_replaces`). No random numbers are used. This is a
+# bounded search, not a proof of a global maximum.
+const _TWOLEVEL_EXTRA_STARTS = ((0.5, 0.5), (0.01, 0.3), (0.3, 0.01))
+const _TWOLEVEL_START_GAIN = 1e-6
+const _TWOLEVEL_ITERATIONS = 1000
+
+# Does the run `new = (loglik, converged)` replace the run `old`?
+function _twolevel_replaces(new, old, iterations)
+    gain = new[1] - old[1]
+    if new[2]
+        return gain > _TWOLEVEL_START_GAIN || (!old[2] && gain >= -_TWOLEVEL_START_GAIN)
+    end
+    return !old[2] && iterations >= _TWOLEVEL_ITERATIONS && gain > _TWOLEVEL_START_GAIN
+end
+
+# Packed θ of a fit to the traits divided by `s` -> packed θ in the data's units.
+function _twolevel_rescale(θ, s, p, K_B, K_W)
+    Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
+    return vcat(pack_lambda(s .* Λ_B), log.(σ²_B) .+ 2 .* log.(s),
+                pack_lambda(s .* Λ_W), log.(σ²_W) .+ 2 .* log.(s))
+end
+
 # Boundary restart. The unique variances are optimised on the log scale, so a variance that
 # collapses towards 0 has a vanishing gradient (d/d log σ² = σ² · d/dσ²): LBFGS can report
 # convergence there although the likelihood still rises for a positive value. Seen on a
@@ -263,6 +291,17 @@ A unique variance that collapses to 0 on the log scale is reset and the fit reru
 (kept only if the log-likelihood rises), so a fit is not left at that boundary when
 an interior maximum exists; `iterations` then counts the last run only.
 
+Because one start can stop at a worse local optimum and still report convergence, the
+fit is also run from three fixed starting values, on traits divided by their root mean
+square, so these runs do not depend on the units of the traits (`g_tol` applies to them
+on that scale). The run from your start (`σ²_B_init`, `σ²_W_init`) is replaced only by a
+converged run that is higher by more than 1e-6 (or ties it within 1e-6 when yours did
+not converge) or, when neither converged and `iterations` is at least the default 1000,
+by a higher run. So a converged fit is never traded for an unconverged one, and
+`iterations`, which limits each run, cannot make an unconverged run replace yours when
+set below 1000. `converged` and `iterations` describe the run that is returned. This
+costs up to four runs instead of one and does not prove a global maximum.
+
 If no individual is observed more than once, Σ_B and Σ_W are not separately
 identified (only their sum is): the fit keeps its numbers, returns
 `converged = false` and warns once.
@@ -274,7 +313,7 @@ the result to [`repeatability`](@ref), [`communality_B`](@ref) /
 function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         K_B::Integer, K_W::Integer, center::Bool = true,
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
-        g_tol::Real = 1e-8, iterations::Integer = 1000)
+        g_tol::Real = 1e-8, iterations::Integer = _TWOLEVEL_ITERATIONS)
     _refuse_na_response("fit_twolevel_gaussian", y)
     p, ntot = size(y)
     length(individual) == ntot ||
@@ -301,38 +340,66 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
     rrB = rr_theta_len(p, K_B)
     rrW = rr_theta_len(p, K_W)
 
-    # Warm-start the loadings from PPCA on the full y (split the total variance
-    # roughly between the two levels via the diag inits). The PPCA loadings give a
-    # sane scale; the optimiser refines the between/within split.
-    Λ0, _ = ppca_init(yf, max(K_B, K_W))
-    θ0 = vcat(pack_lambda(Λ0[:, 1:K_B] ./ sqrt(2)),
-              fill(log(float(σ²_B_init)), p),
-              pack_lambda(Λ0[:, 1:K_W] ./ sqrt(2)),
-              fill(log(float(σ²_W_init)), p))
-
-    nll = θ -> begin
+    negloglik(z) = θ -> begin
         v = try
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
-            -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
+            -_twolevel_loglik(z, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
                               profile_mean = center)
         catch
             return 1e12
         end
         return isfinite(v) ? v : 1e12
     end
-
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, θ0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :forward)
-    res = _twolevel_boundary_restart(nll, res, ls, yf, p, rrB, rrW, g_tol, iterations)
+
+    # Warm-start the loadings from PPCA on the full data (split the total variance
+    # roughly between the two levels via the diag inits). The PPCA loadings give a
+    # sane scale; the optimiser refines the between/within split.
+    function run_from(z, f, Λ0, vB, vW)
+        θ0 = vcat(pack_lambda(Λ0[:, 1:K_B] ./ sqrt(2)),
+                  fill(log(float(vB)), p),
+                  pack_lambda(Λ0[:, 1:K_W] ./ sqrt(2)),
+                  fill(log(float(vW)), p))
+        res = Optim.optimize(f, θ0, ls,
+                             Optim.Options(g_tol = g_tol, iterations = iterations);
+                             autodiff = :forward)
+        return _twolevel_boundary_restart(f, res, ls, z, p, rrB, rrW, g_tol, iterations)
+    end
+
+    nll = negloglik(yf)
+    res = run_from(yf, nll, first(ppca_init(yf, max(K_B, K_W))), σ²_B_init, σ²_W_init)
     th = Optim.minimizer(res)
+    ll_hat, conv_hat, iters_hat = _fit_verdict(res)
+
+    # Extra runs on unit-free traits (see `_TWOLEVEL_EXTRA_STARTS`). Not made when the
+    # split is not identified.
+    if !unidentified_split
+        s = [m > 0 ? sqrt(m) : 1.0 for m in vec(sum(abs2, yf; dims = 2)) ./ ntot]
+        z = yf ./ s
+        nllz = negloglik(z)
+        Λz = first(ppca_init(z, max(K_B, K_W)))
+        for (vB, vW) in _TWOLEVEL_EXTRA_STARTS
+            θ, conv, iters = try
+                r = run_from(z, nllz, Λz, vB, vW)
+                (_twolevel_rescale(Optim.minimizer(r), s, p, K_B, K_W),
+                 _fit_verdict(r)[2], Optim.iterations(r))
+            catch e
+                e isa InterruptException && rethrow()
+                continue
+            end
+            # the log-likelihood in the data's units, evaluated there
+            new = _fit_verdict(nll(θ), conv, iters)
+            if _twolevel_replaces(new, (ll_hat, conv_hat), iterations)
+                th = θ
+                ll_hat, conv_hat, iters_hat = new
+            end
+        end
+    end
     Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(th, p, K_B, K_W)
     Λ_Bf = Matrix{Float64}(Λ_B); σ²_Bf = Vector{Float64}(σ²_B)
     Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W)
     Σ_B = Matrix{Float64}(_dense_sigma(Λ_Bf, σ²_Bf))
     Σ_W = Matrix{Float64}(_dense_sigma(Λ_Wf, σ²_Wf))
-    ll_hat, conv_hat, iters_hat = _fit_verdict(res)
     return TwoLevelFit(Λ_Bf, σ²_Bf, Λ_Wf, σ²_Wf, Σ_B, Σ_W, L,
                        ll_hat, conv_hat && !unidentified_split, iters_hat)
 end
