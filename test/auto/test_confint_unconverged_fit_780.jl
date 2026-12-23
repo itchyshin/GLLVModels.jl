@@ -93,10 +93,13 @@ end
     @test length(ci.se) == 4 && all(isfinite, ci.se)
     V = vcov(fit, Y; parm = "beta")
     @test sqrt.([V[i, i] for i in 1:4]) ≈ ci.se
+    # `select_lv` reports `false` for such a rank, not `missing`: its interval table exists.
+    @test GLLVModels._lv_pd_hessian(fit, Y, (;)) === false
     for nu in (nothing, 5.0)
         stopped = fit_studentt_gllvm(Y; K = 1, nu = nu, disp_group = :species, iterations = 1)
         @test !stopped.nu_boundary && !stopped.converged
         @test_throws "did not converge" confint(stopped, Y)
         @test_throws "did not converge" vcov(stopped, Y)
+        @test ismissing(GLLVModels._lv_pd_hessian(stopped, Y, (;)))
     end
 end
