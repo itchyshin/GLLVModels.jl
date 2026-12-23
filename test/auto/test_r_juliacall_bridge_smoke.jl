@@ -1,6 +1,6 @@
-# Side effects when GLLVM_PARITY_TESTS=1: the test writes to the shared Julia depot
-# (Pkg.add of RCall and Suppressor, plus precompile caches) and needs network access
-# for that Pkg.add. The libunwind preload below assumes the official Linux binary
+# Side effects when GLLVM_PARITY_TESTS=1: the test adds RCall and Suppressor and writes
+# precompile caches in a throwaway Julia depot; the shared depot is only read. The
+# Pkg.add needs network access. The libunwind preload below assumes the official Linux binary
 # layout (<bindir>/../lib/julia/libunwind.so.8); on another layout nothing is
 # preloaded and the R run fails (segmentation fault) rather than skips.
 #
@@ -33,6 +33,7 @@ using Test
 using GLLVModels
 
 const _JCB_REPO = normpath(joinpath(@__DIR__, "..", ".."))
+const _JCB_DEPOT = mktempdir()
 const _JCB_RSCRIPT = joinpath(@__DIR__, "test_r_juliacall_bridge_smoke.R")
 
 # Run a command with a clean Julia environment (Pkg.test sets JULIA_LOAD_PATH and
@@ -41,7 +42,9 @@ const _JCB_RSCRIPT = joinpath(@__DIR__, "test_r_juliacall_bridge_smoke.R")
 # Returns (process, stdout, stderr); stdout and stderr are kept apart so that the
 # SKIP/OK markers are read from stdout only.
 function _jcb_run(cmd::Cmd, extra::Pair...)
-    cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing, extra...)
+    # Packages this test adds go to a throwaway folder; the shared one is only read.
+    depot = join(vcat(_JCB_DEPOT, DEPOT_PATH), Sys.iswindows() ? ';' : ':')
+    cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing, "JULIA_DEPOT_PATH" => depot, extra...)
     out, err = IOBuffer(), IOBuffer()
     proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
     return proc, String(take!(out)), String(take!(err))
@@ -61,6 +64,10 @@ _jcb_num(d, k) = parse.(Float64, split(d[k]))
 
 @testset "R -> JuliaCall -> bridge_fit smoke (Gaussian, refs #1649)" begin
     @test isfile(_JCB_RSCRIPT)
+    # Every child writes to the throwaway depot and still finds what is installed here.
+    dproc, dout, _ = _jcb_run(`$(Base.julia_cmd()) --startup-file=no -e 'foreach(println, DEPOT_PATH)'`)
+    @test success(dproc)
+    @test split(dout, '\n'; keepempty = false) == vcat(_JCB_DEPOT, DEPOT_PATH)
     rscript = Sys.which("Rscript")
     if get(ENV, "GLLVM_PARITY_TESTS", "0") != "1"
         @test_skip "set GLLVM_PARITY_TESTS=1 with R + JuliaCall + gllvmTMB to run the bridge from R"
