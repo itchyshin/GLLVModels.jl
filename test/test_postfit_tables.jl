@@ -297,6 +297,21 @@ using Distributions: Normal, quantile
         @test out_mixed.fits[1] === nothing
 
         @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, stub_refit; rho_grid = [1.5])
+        @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, stub_refit; rho_grid = Float64[])
+
+        # R-compatible positional and keyword rho calling forms (additive parity)
+        out_kw = profile_cross_rho(A_H, A_P, W, stub_refit; rho = rho_grid)
+        @test out_kw.best_rho == out.best_rho
+        @test out_kw.table.rho == out.table.rho
+        @test out_kw.table.logLik == out.table.logLik
+
+        out_pos = profile_cross_rho(A_H, A_P, W, rho_grid, stub_refit)
+        @test out_pos.best_rho == out.best_rho
+        @test out_pos.table.rho == out.table.rho
+        @test out_pos.table.logLik == out.table.logLik
+
+        @test_throws ArgumentError profile_cross_rho(A_H, A_P, W, stub_refit;
+            rho_grid = rho_grid, rho = rho_grid)
 
         # integration case through fit_coevolution_gaussian: K_star is the
         # n×n column (SPECIES) covariance of the T×n matrix-normal Y, T being

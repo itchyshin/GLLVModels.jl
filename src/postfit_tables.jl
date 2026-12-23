@@ -418,6 +418,9 @@ end
 
 """
     profile_cross_rho(A_H, A_P, W, refit; rho_grid = range(-0.9, 0.9; length=19),
+                      rho = nothing, eps = 1e-8, metrics = nothing, keep_fits = false)
+        -> NamedTuple
+    profile_cross_rho(A_H, A_P, W, rho::AbstractVector{<:Real}, refit;
                       eps = 1e-8, metrics = nothing, keep_fits = false)
         -> NamedTuple
 
@@ -456,16 +459,23 @@ maximiser. `is_best` flags the eligible maximiser,
 string on success).
 """
 function profile_cross_rho(A_H, A_P, W, refit;
-                           rho_grid::AbstractVector{<:Real} = range(-0.9, 0.9; length = 19),
+                           rho_grid::Union{Nothing, AbstractVector{<:Real}} = nothing,
+                           rho::Union{Nothing, AbstractVector{<:Real}} = nothing,
                            eps::Real = 1e-8,
                            metrics::Union{Nothing, Function} = nothing,
                            keep_fits::Bool = false)
+    rho_grid !== nothing && rho !== nothing &&
+        throw(ArgumentError("pass either rho_grid or rho, not both."))
+    grid = rho !== nothing ? rho :
+           rho_grid !== nothing ? rho_grid :
+           range(-0.9, 0.9; length = 19)
     applicable(refit, A_H, 0.0) || throw(ArgumentError("refit must be callable as refit(K, rho)."))
-    all(r -> isfinite(r) && abs(r) <= 1, rho_grid) ||
+    !isempty(grid) || throw(ArgumentError("rho_grid must be non-empty."))
+    all(r -> isfinite(r) && abs(r) <= 1, grid) ||
         throw(ArgumentError("every rho_grid entry must be finite and in [-1, 1]."))
 
-    n = length(rho_grid)
-    rho = Float64.(collect(rho_grid))
+    n = length(grid)
+    rho_vals = Float64.(collect(grid))
     logLik = fill(NaN, n)
     convergence = falses(n)
     pd_hessian = falses(n)
@@ -476,8 +486,8 @@ function profile_cross_rho(A_H, A_P, W, refit;
 
     for i in 1:n
         try
-            K = make_cross_kernel(A_H, A_P, W; rho = rho[i], eps = eps)
-            f = refit(K, rho[i])
+            K = make_cross_kernel(A_H, A_P, W; rho = rho_vals[i], eps = eps)
+            f = refit(K, rho_vals[i])
             fits[i] = f
             logLik[i] = Float64(_cross_rho_field(f, (:logLik, :loglik), NaN))
             convergence[i] = Bool(_cross_rho_field(f, (:converged,), false))
@@ -513,9 +523,9 @@ function profile_cross_rho(A_H, A_P, W, refit;
     delta_deviance[eligible] = 2 .* (maxll .- logLik[eligible])
     is_best = falses(n)
     is_best[eligible[argmax(view(logLik, eligible))]] = true
-    best_rho = rho[findfirst(is_best)]
+    best_rho = rho_vals[findfirst(is_best)]
 
-    table = (rho = rho, logLik = logLik, relative_logLik = relative_logLik,
+    table = (rho = rho_vals, logLik = logLik, relative_logLik = relative_logLik,
             delta_deviance = delta_deviance, is_best = is_best,
             convergence = convergence, pd_hessian = pd_hessian,
             status = status, error = errmsg)
@@ -524,6 +534,14 @@ function profile_cross_rho(A_H, A_P, W, refit;
     end
 
     return (table = table, best_rho = best_rho, fits = keep_fits ? fits : nothing)
+end
+
+function profile_cross_rho(A_H, A_P, W, rho::AbstractVector{<:Real}, refit;
+                           eps::Real = 1e-8,
+                           metrics::Union{Nothing, Function} = nothing,
+                           keep_fits::Bool = false)
+    return profile_cross_rho(A_H, A_P, W, refit;
+                             rho = rho, eps = eps, metrics = metrics, keep_fits = keep_fits)
 end
 
 # ---------------------------------------------------------------------------
