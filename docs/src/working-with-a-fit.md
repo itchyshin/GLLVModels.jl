@@ -161,6 +161,7 @@ residuals(fitb, Yb)             # Dunn–Smyth (set rng to reproduce)
 
 ## Communality and correlation denominators
 
+This section is about Gaussian fits (`GllvmFit`).
 [`communality`](@ref) and [`correlation`](@ref) use the per-trait, per-site
 variance [`sigma_y_site`](@ref)`(fit)[t, t]` as the denominator: unit-tier
 loadings, the optional W-tier, the residual `σ_eps²`, and any diagonal terms the
@@ -173,6 +174,10 @@ call `extract_communality(fit; level = :unit)`. The default fit has
 `has_diag = false`; `:unit` is then exactly 1.0 for every trait, because the unit
 tier holds nothing but the loadings. With `has_diag = true` and no W-tier, `:unit`
 equals `communality(fit)`.
+
+For a one-part non-Gaussian fit, such as `fitb` above, pass the data:
+`communality(fitb, Yb)`. Its denominator uses [`link_residual`](@ref) in place of
+`σ_eps²`, and `extract_communality` has no method for such a fit.
 
 ## See also
 

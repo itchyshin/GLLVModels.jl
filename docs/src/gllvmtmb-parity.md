@@ -224,7 +224,9 @@ not establish agreement for its uncertainty or for other family combinations.
     not identical post-fit surfaces. As a documented pilot, `fit_phylo_dep_gllvm`
     (tips × sites Gaussian row-phylogeny) supports `predict`, `fitted`, `residuals`,
     `getLV`, `loglikelihood`, `aic`, and `coef` on the same call patterns as
-    [`GllvmFit`](@ref). `confint`, `vcov`, and `stderror` need the `Σ_phy` of the fit
+    [`GllvmFit`](@ref). `predict`, `fitted`, `residuals`, and `getLV` leave out the
+    phylogenetic row effect, so the residuals of a tip need not be centred at zero.
+    `confint`, `vcov`, and `stderror` need the `Σ_phy` of the fit
     again, as in `confint(fit, Y; Σ_phy = Σ_phy)`; without it every standard error
     and bound is `NaN`. Public `simulate` is refused while a phylogenetic loading
     block is active. Kernel, SPDE, phylogenetic-GLM, and remaining tree fit types

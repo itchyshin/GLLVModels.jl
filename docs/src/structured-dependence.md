@@ -399,6 +399,11 @@ block. For tips × sites Gaussian data, `predict`, `fitted`, `residuals`, `getLV
 `loglikelihood`, `aic`, and `coef` follow the ordinary `GllvmFit` call patterns.
 Public [`simulate`](@ref) refuses fits with an active phylogenetic loading block.
 
+`predict`, `fitted`, `residuals`, and `getLV` use only the fixed effects and the
+unit-tier factor. They leave out the phylogenetic row effect, which all sites share,
+so the residuals of a tip need not be centred at zero, even when the model is right.
+`coef` returns the fixed effects, and is empty for a fit made without `X`.
+
 The fit does not store `Σ_phy`, so pass it again to `confint`, `vcov`, and
 `stderror`. Without it, every standard error and bound is `NaN`. If you did not
 supply `Σ_phy` to the fit, rebuild the default from the tree:

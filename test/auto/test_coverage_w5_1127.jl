@@ -50,7 +50,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions, Statistics
         @test fit8c.hessian === :fisher
     end
 
-    @testset "beta-binomial mode search: non-finite log-posterior step (undamped)" begin
+    @testset "beta-binomial mode search converges on a one-cell example" begin
         Λ = reshape([1.0], 1, 1)
         β = [0.0]
         y, N = [0], [1]

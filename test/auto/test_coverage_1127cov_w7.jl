@@ -61,7 +61,7 @@ using GLLVModels
         v1 = warm_obj(bridge_theta)
         v2 = warm_obj(bridge_theta .+ [1e-5, -1e-5])
         @test isfinite(v1)
-        @test isfinite(v2) || v2 >= 1e11
+        @test isfinite(v2)
     end
 
     @testset "confint_profile term lists and Symbol routes" begin
