@@ -41,6 +41,7 @@ using GLLVModels, Test, Random
     @testset "binomial: trial matrix N" begin
         @test_throws ArgumentError GLLVModels.binomial_laplace_grad(Yb, fill(8, p, n - 2), Λ, β)
         @test_throws ArgumentError GLLVModels.binomial_laplace_grad(Yb, fill(8, p - 1, n), Λ, β)
+        @test_throws ArgumentError GLLVModels.binomial_laplace_grad(Yb, fill(8, p, n + 2), Λ, β)
     end
 
     @testset "β and Y against size(Λ, 1)" begin
