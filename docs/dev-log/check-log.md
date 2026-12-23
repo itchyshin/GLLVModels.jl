@@ -113,6 +113,7 @@ cursor-cloud-1128.
 'include("test/test_ordination.jl")'`: 39 passed, 0 failed, ~45s. Docs-only
 behaviour claim; regression test documents pairing rules on seed 200. See
 after-task `2026-11-26-docs-1487-ordination-rotation-pairing.md`.
+2026-12-14: extract_communality(:unit_obs) without a W loading block (W7G-19). `test/test_extractors.jl` on Julia 1.12.6 with `--check-bounds=yes`: 126 passed, 0 failed. Same test file on `main` 11ff898cf fails (124 passed, 2 failed). Full suite, Totoro, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`, `GLLVM_TEST_SHARD=k/8` for k = 1..8, `julia --project=. -e 'using Pkg; Pkg.test()'` (bounds checks on, Aqua and JET included): Julia 1.12.6 45337 passed, 0 failed, 0 errored, 115 broken; Julia 1.13.4 45339 passed, 1 failed, 0 errored, 115 broken (the one failure is `test/test_phylo_latent_twin.jl:90`, the known 1.13 baseline). After-task `2026-12-14-w7g-19-communality-unit-obs-no-loadings.md`.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia

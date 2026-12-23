@@ -352,7 +352,12 @@ With `has_diag = true` and `K_W == 0`, the data identify only the sum
 and R fits that whole sum as the unit-tier unique part. The `:unit` value
 therefore uses the identified denominator `sigma_y_site(fit)` and equals
 [`communality`](@ref) (#701); `level = :unit_obs` carries no separate tier in
-that case. With `K_W > 0`, a `GllvmFit` does not identify the split between
+that case.
+
+`level = :unit_obs` needs a within-unit loading block (`K_W > 0`). Without
+one there is no reduced-rank term at that tier and no communality to report:
+the result is `NaN` for every trait, whether or not the fit stores a diagonal
+`σ²_W` (`gllvmTMB` returns `NULL` for a tier without a reduced-rank term). With `K_W > 0`, a `GllvmFit` does not identify the split between
 the `:unit` and `:unit_obs` tiers, so the tier-scoped value depends on the
 starting values; see [`extract_Sigma(::GllvmFit)`](@ref). With `K_W > 0` this
 holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
@@ -360,6 +365,13 @@ holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
 function extract_communality(fit::GllvmFit; level::Symbol = :unit)
     lvl = _validate_communality_level(level)
     lvl === :total && return communality(fit)
+    # No W-tier loading block: no reduced-rank term at `:unit_obs`, so there is
+    # no tier-scoped communality (R returns NULL). Without this guard a stored
+    # diagonal `σ²_W > 0` gave 0 / σ²_W = 0, a zero communality for a tier that
+    # `_r_tier_present` treats as folded into the unit tier.
+    if lvl === :unit_obs && !(fit.model.K_W > 0 && fit.pars.Λ_W !== nothing)
+        return fill(NaN, fit.model.p)
+    end
     shared = diag(_r_tier_shared(fit, lvl))
     total = diag(_r_tier_total(fit, lvl))
     return [(isfinite(t) && t > 0) ? s / t : NaN for (s, t) in zip(shared, total)]
