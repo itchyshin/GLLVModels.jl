@@ -31,20 +31,26 @@ Say for which data the delta-lognormal likelihood has no finite maximum, for `pr
 
 ## 5. Checks Run
 
-The counts are in `docs/dev-log/check-log.d/2026-12-22-delta-lognormal-unbounded.md`. On Totoro with Julia 1.13.1 the new file passes 85 of 85 with and without `--check-bounds=yes`; 25 related files give the same 5124 assertions as the base; `test_quality.jl` passes 11 of 11; 3360 simulated fits keep their numbers bit for bit, and `converged` changes from true to false in 231 of them and from false to true in none. On Julia 1.10.12 the new file passes 85 of 85.
+The counts are in `docs/dev-log/check-log.d/2026-12-22-delta-lognormal-unbounded.md`. On Totoro with Julia 1.13.1 the new file passes 109 of 109 with and without `--check-bounds=yes`; 25 related files give the same 5124 assertions as the base; `test_quality.jl` passes 11 of 11; 3360 simulated fits keep their numbers bit for bit, and `converged` changes from true to false in 231 of them and from false to true in none. On Julia 1.10.12 the new file passes 109 of 109.
 
 ## 6. Tests of the Tests
 
-The first version of the new file gave 38 passed, 16 failed and 2 errors on the base. Its five assertions for a search that ran the sdlog out of the number range failed before that rule was added (80 passed, 5 failed). Six faults were then planted in the new code, one at a time, on the final source:
+The first version of the new file gave 38 passed, 16 failed and 2 errors on the base. Its five assertions for a search that ran the sdlog out of the number range failed before that rule was added (80 passed, 5 failed). Ten faults were then planted in the new code, one at a time, on the final source. The file had 85 assertions at first and has 109 now:
 
-| fault | failures of 85 |
-| --- | --- |
-| the check never reports | 26 |
-| `:shared` slope always read as rising | 9 |
-| `:shared` slope never read as rising | 13 |
-| offset ignored | 5 |
-| one positive value not counted | 10 |
-| one common sdlog treated like one per species | 4 |
+| fault | failures of 85 (earlier file) | failures of 109 |
+| --- | --- | --- |
+| the check never reports | 26 | 32 |
+| `:shared` slope always read as rising | 9 | 26 |
+| `:shared` slope never read as rising | 13 | 26 |
+| offset ignored | 5 | 5 |
+| one positive value not counted | 10 | 12 |
+| one common sdlog treated like one per species | 4 | 5 |
+| cut moved from half to 0.2 of the count | 0 | 4 |
+| cut moved from half to 0.8 of the count | 0 | 4 |
+| values compared with a tolerance of 1e-8 | 0 | 1 |
+| every species listed in the warning | 0 | 1 |
+
+The earlier 85 assertions did not pin the cut, exact equality or the length of the species list: with each of the last four faults in place they still passed 85 of 85. `2a675f715` adds 24 assertions for these, for a slope that cannot be read, and for the slope helper with three species and one latent variable.
 
 A version with the check placed after the estimates are unpacked gave 59 passed, 2 failed and 1 error of 62 at that stage.
 
@@ -66,6 +72,7 @@ Rose verdict: PASS WITH NOTES. The full `Pkg.test()`, the Documenter build and a
 
 - The first version read the objective after the estimates were unpacked and returned an sdlog that was off by a factor exp(-0.001). A test caught it.
 - One simulated `:shared` fit had run its sdlog to 1.5e-323 and was not reported by the second version, because a step of 0.001 in the logarithm does not change such a number. The end-of-range rule was added for it.
+- The first test file still passed with four planted faults in place (the cut moved either way, equality with a tolerance, the species list not cut at ten). 24 assertions were added for them.
 - A first bootstrap comparison (200 serial draws, four cases) overran its estimate and was stopped after two cases; a smaller one replaced it. The last census took 53 minutes against an estimate of 45.
 
 ## 10. Known Residuals
