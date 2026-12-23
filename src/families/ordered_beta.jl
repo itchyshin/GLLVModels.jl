@@ -266,6 +266,18 @@ placeholder).
 function ordered_beta_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
         β::AbstractVector, c0::Real, c1::Real, φ::Real;
         mask = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+    # The site loop runs under `@inbounds` and takes the trait count from `Λ`: fewer `Λ`
+    # rows than `Y` rows dropped the extra traits with no message, and a `mask` with fewer
+    # columns than `Y` was read past its end.
+    p, n = size(Y)
+    who = "ordered_beta_marginal_loglik_laplace"
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "$who: Λ has $(size(Λ, 1)) rows; Y has $p (traits × units)"))
+    length(β) == p || throw(DimensionMismatch("$who: β has length $(length(β)); Y has $p traits"))
+    mask === nothing || size(mask) == (p, n) || throw(DimensionMismatch(
+        "$who: mask is $(size(mask)); Y is ($p, $n)"))
+    c0 < c1 || throw(ArgumentError("$who: the cutpoints must satisfy c0 < c1; got c0 = $c0, c1 = $c1"))
+    φ > 0 || throw(ArgumentError("$who: the Beta precision φ must be positive; got $φ"))
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)
