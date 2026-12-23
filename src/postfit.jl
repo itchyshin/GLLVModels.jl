@@ -3243,7 +3243,7 @@ function residuals(fit::HurdleNBFit, Y::AbstractMatrix{<:Real};
             R[t, s] = _ds_z(0.0, 1 - πt, 1.0, πt, rand(rng); lmass = log1p(-πt))
         else
             μ = max(exp(ηc[t, s]), floatmin(Float64))   # as in the hurdle-Poisson method
-            nb = NegativeBinomial(r, r / (r + μ))
+            nb = _NB2Mean(μ, r)                          # as `residuals(::NBFit)`
             R[t, s] = _hurdle_ds_z(πt, nb, exp(-r * log1p(μ / r)), _hurdle_q_nb(μ, r), y, rand(rng))
         end
     end
