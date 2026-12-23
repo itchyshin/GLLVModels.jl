@@ -72,7 +72,9 @@ function _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
     # loop then ends at `maxiter` thousands of units from the mode and the caller
     # returned that point's value (about -5e14) as the Laplace marginal. Halve the
     # step until the log-posterior does not decrease. Full steps are still taken
-    # wherever they were taking the search uphill, so those paths are unchanged.
+    # wherever they take the search uphill. A search that already converged gives the
+    # same result, but not always by the same steps: a step that went downhill on the
+    # way to the mode is now halved.
     damp = isfinite(f)
     local cholH
     for _ in 1:maxiter
