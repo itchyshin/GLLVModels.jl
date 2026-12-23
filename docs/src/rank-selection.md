@@ -455,6 +455,64 @@ all 1,144 measured counts. If any required fold lacks a score,
 the comparison keeps its diagnostic and withholds selection.
 Use blocked CV for this COM-Poisson workflow.
 
+## Compare NB2 ranks for two crossed groups
+
+The five count responses follow a negative binomial model with a
+quadratic mean-variance relationship (NB2). The two kernels describe
+different groupings of the same twenty measurements. Keep the left
+rank at zero and compare zero and one for the right source. At rank
+zero a source adds no shared trait axis, but it still gives each trait
+its own variance, because both sources are built with `unique = true`.
+The counts have no missing cells, as in the NB1 example below.
+
+Download the [counts](assets/rank-crossed-nb2.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("rank-crossed-nb2.csv", ','; header = true)
+left, right = Int.(data[:, 2]), Int.(data[:, 3])
+Y = permutedims(Int.(data[:, 4:end]))
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
+sources = [
+    SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
+    SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
+]
+candidates = (left = [0], right = 0:1)
+family = GLLVModels.NegativeBinomial(1.4, 0.5)
+
+bic = select_lv(Y, sources; ranks = candidates, criterion = :bic, family)
+cv_options = (; ranks = candidates, criterion = :blocked_cv, family,
+              folds = left, site_groups = left)
+cv = select_lv(Y, sources; cv_options...)
+fit = fit_gllvm(Y, auto_rank.(sources); cv_options..., return_selection = true)
+@show bic.best.ranks cv.best.ranks
+foreach(row -> println(row.ranks, " ", row.status), bic.attempts)
+@assert cv.complete
+@assert bic.best.ranks == cv.best.ranks == fit.selection.best.ranks == (left = 0, right = 0)
+candidate_rows(selection) = [
+    (; row.ranks, row.status, score = row.blocked_cv, row.folds) for row in selection.attempts
+]
+@assert isequal(candidate_rows(cv), candidate_rows(fit.selection))
+```
+
+Both measured-cell BIC and blocked CV select `(0, 0)`, as R does. Each CV
+fold holds out one complete left group, and there are five folds per
+candidate. All ten folds are scored on this fixture. The BIC run differs from
+R in one respect: Julia marks the `(0, 1)` candidate as not converged (the
+optimizer stopped with a gradient norm of 2.1e-5), so `bic.complete` is
+`false` even though `(0, 0)` has the lower BIC of the two. Passing
+`optimizer = Optim.BFGS()` (after `using Optim`) did not change this on the
+same data. Julia 1.10.14 and 1.13.5 gave the same result. If a CV fold fails,
+read its `message` in `cv.attempts`, because the selector withholds a CV winner
+while any required fold has no score.
+
+Use measured-cell BIC (`criterion = :bic`) for crossed sources, as in the NB1
+example below.
+
 ## Compare NB1 ranks for two crossed groups
 
 The five count responses follow a negative binomial model with a
@@ -2894,8 +2952,8 @@ Read the table with these limits.
   reports on these small datasets is not caused by the missing cell. With
   no missing response, blocked CV already recorded failed folds and
   returned no winner for NB2 (6 of 8 folds, with the information scores
-  flagged incomplete) and for beta-binomial (2 of 8), each with the
-  Poisson-limit or binomial-limit message. NB1 scored all 8 folds on the
+  flagged incomplete) and for beta-binomial (2 of 8), each with a
+  message that the fit's extra-spread parameter had shrunk to zero, so the model could not be told apart from a plain Poisson or binomial model. NB1 scored all 8 folds on the
   complete data. We tried two positions for the missing cell. With the first
   trait missing in the third column of the response matrix, NB1 failed 3 of 8
   folds and returned no winner, and the NB2 and beta-binomial counts matched
