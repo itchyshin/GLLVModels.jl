@@ -43,7 +43,8 @@ using Test, GLLVModels, Random, Distributions, Logging
                 fit = fitter(Y)
                 @test fit isa T
                 @test fit isa GLLVModels._NoMaskKeywordCIFit
-                # premise: the fitter takes no mask, so no fit of this type is a masked fit
+                # none of the fitters used here reads a `missing` cell as unobserved (the
+                # variational delta-Gamma fitter `fit_delta_gamma_gllvm_va` does)
                 @test_throws Exception fitter(Matrix{Union{Missing, eltype(Y)}}(Y) .* ifelse.(msk, 1, missing))
                 ref = confint(fit, Y; kw...)
                 e = try confint(fit, Y; mask = msk, kw...); nothing catch err; err end

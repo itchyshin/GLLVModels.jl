@@ -50,9 +50,10 @@ const _CIFit = Union{_FamilyFit, _TwoPartFit, _GroupedDispersionFit, _GroupedDis
 # Fit types whose `_family_ci` adapter has no `mask` keyword at all: it arrived in the
 # adapter's `kwargs...` and was dropped, so `confint(fit, Y; mask = M)` returned the intervals
 # of the all-cells objective with no message (a ZIP fit, p = 4, n = 60, five cells masked: the
-# standard errors were equal to the unmasked ones to the last digit). Their fitters take no
-# mask, so a fit of these types is never a masked fit, and the keyword is refused as for the
-# types that call `_ci_refuse_mask` themselves. A mask with no `false` entry still passes.
+# standard errors were equal to the unmasked ones to the last digit). The interval code has no
+# mask route for these types, whether or not a fitter does (`fit_delta_gamma_gllvm_va` takes a
+# mask and returns a `DeltaGammaFit`), so the keyword is refused as for the types that call
+# `_ci_refuse_mask` themselves. A mask with no `false` entry still passes.
 const _NoMaskKeywordCIFit = Union{LognormalFit, StudentTFit, RowRandomFit, DeltaLogNormalFit, DeltaGammaFit,
                                   BetaHurdleFit, QuadraticFit, HurdlePoissonFit, HurdleNBFit, ZIPFit,
                                   ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, MultinomialFit}
@@ -4036,7 +4037,10 @@ observed cells, so it cannot bring a `missing` cell back; a Laplace `PoissonFit`
 `ArgumentError` when the `mask` marks a `missing` cell as observed. A mask is refused
 with an `ArgumentError` for the fit types whose adapter has no mask route (`TweedieFit`,
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`,
-`OrdinalPerTraitCovFit`), rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
+`OrdinalPerTraitCovFit`, `LognormalFit`, `StudentTFit`, `RowRandomFit`,
+`DeltaLogNormalFit`, `DeltaGammaFit`, `BetaHurdleFit`, `QuadraticFit`, `HurdlePoissonFit`,
+`HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`, `MultinomialFit`),
+rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
 it, combine it with any `missing` cells of `Y`, and pass it to bootstrap refits; an all-`true` mask
 is the unmasked call.
 `StudentTFit` with `ν` pinned at fit time reports Wald intervals for `β`, `Λ`
