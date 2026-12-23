@@ -65,25 +65,42 @@ end
 # iteration is the linear model's Fisher scoring.
 #
 # Where C is not positive definite the second-order model of the log-posterior has no
-# maximum. Until 2026-12-23 the step there came from the Gauss–Newton matrix J'WJ + I.
-# That is an ascent direction, but its length ignores the negative curvature: near a
-# saddle the search crept away from it, used all `maxiter` steps and left the site
-# without a value at parameters where a mode exists (two NB2 sites needed 117 and 134
-# steps), and at a point with zero gradient it did not move, so a saddle or a local
-# minimum was certified. Now, with C = V·diag(λ)·V' and the gradient γ = V'g in that
-# basis, the step along each eigenvector is γ_i/|λ_i|: the Newton step where λ_i > 0,
-# and the same length uphill where λ_i < 0 (the model rises on that side). Each
-# component is at most `_QUADRATIC_MODE_RADIUS`, because the model says nothing about
-# how far to go where it has no maximum. The same backtracking applies. A point reached
-# this way whose step is below `tol` is stationary but is not known to be a maximum:
-# the search first tries to leave it along the eigenvector of the smallest λ, in both
-# senses, and certifies it only if no step along that line gains more than rounding.
-# The Gauss–Newton step remains for a C that is not finite.
+# maximum, and the step comes from the Gauss–Newton matrix J'WJ + I. That is an ascent
+# direction, but its length ignores the negative curvature: near a saddle the search
+# creeps away from it and can use all `maxiter` steps at parameters where a mode
+# exists (two NB2 sites needed 117 and 134 steps). Until 2026-12-23 such a site was
+# left without a value, and a point with zero gradient was certified even when it was
+# a saddle or a local minimum.
+#
+# Now the search has two stages (`_quadratic_mode_search`). The first is the search
+# just described, with one change: a point where C is not positive definite and the
+# step is below `tol` is stationary but is not known to be a maximum. The search
+# first tries to leave it along the eigenvector of the smallest eigenvalue of C, in
+# both senses, and certifies it only if no step along that line gains more than
+# rounding. A site the first stage does not certify gets a second search from z = 0
+# that follows the negative curvature: with C = V·diag(λ)·V' and the gradient
+# γ = V'g in that basis, the step along each eigenvector is γ_i/|λ_i|, the Newton
+# step where λ_i > 0 and the same length uphill where λ_i < 0 (the model rises on
+# that side). Each component is at most `_QUADRATIC_MODE_RADIUS`, because the model
+# says nothing about how far to go where it has no maximum. The same backtracking and
+# the same certificate apply; the Gauss–Newton step remains there only for a C that
+# is not finite. The first stage is kept so that a site it certifies keeps its mode:
+# where a site has several maxima the two steps can end at different ones.
 const _QUADRATIC_MODE_RADIUS = 1.0
 
 function _quadratic_mode_conv(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
         maxiter::Integer = 100, tol::Real = 1e-9)
+    z, ok = _quadratic_mode_search(family, y, n, Λ, D, β, link, false, maxiter, tol)
+    ok && return z, true
+    return _quadratic_mode_search(family, y, n, Λ, D, β, link, true, maxiter, tol)
+end
+
+# One stage of the search. `curved = false`: Gauss–Newton step where C is not positive
+# definite. `curved = true`: the step from the eigen decomposition of C.
+function _quadratic_mode_search(family, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link,
+        curved::Bool, maxiter::Integer, tol::Real)
     K = size(Λ, 2)
     z = zeros(K)
     canonical = _glm_weight_matches_observed(family, link)
@@ -102,7 +119,8 @@ function _quadratic_mode_conv(family, y::AbstractVector, n::AbstractVector,
         finiteC = all(isfinite, C)
         ch = finiteC ? cholesky(C; check = false) : nothing
         newton = ch !== nothing && issuccess(ch)
-        E  = !newton && finiteC && all(isfinite, g) ? eigen(C) : nothing
+        indefinite = !newton && finiteC && all(isfinite, g)
+        E  = indefinite && curved ? eigen(C) : nothing
         Δ  = if newton
             ch \ g
         elseif E !== nothing
@@ -112,7 +130,8 @@ function _quadratic_mode_conv(family, y::AbstractVector, n::AbstractVector,
         end
         (Δ === nothing || !all(isfinite, Δ)) && return z, false
         stationary = maximum(abs, Δ) < tol
-        stationary && E === nothing && return z .+ Δ, true
+        stationary && !indefinite && return z .+ Δ, true
+        stationary && E === nothing && (E = eigen(C))
         q0 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, z)
         if isfinite(q0)
             # The slack only absorbs rounding in q once the step is tiny. Leaving a
