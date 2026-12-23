@@ -29,12 +29,21 @@ end
             @test isapprox(mean(x), μ; atol = 0.08)
             @test isapprox(mean(==(0), x), exp(-μ); atol = 0.02)
         end
-        # Inside the limit the distribution object is the one used before, so seeded draws
+        # Below the switch the distribution object is the one used before, so seeded draws
         # do not change.
         @test _D828._nb2_draw_dist(3.0, μ) == NegativeBinomial(3.0, 3.0 / (3.0 + μ))
         @test _D828._nb2_draw_dist(1e8, μ) == NegativeBinomial(1e8, 1e8 / (1e8 + μ))
         @test _D828._nb1_draw_dist(0.5, μ) == NegativeBinomial(μ / 0.5, 1 / 1.5)
         @test _D828._nb1_draw_dist(1e-6, μ) == NegativeBinomial(μ / 1e-6, 1 / (1 + 1e-6))
+        # The switch: r >= 1e12·max(μ, 1) and φ <= 1e-12. Just below it the old call is kept.
+        for (m, r) in ((μ, 1.9e12), (0.01, 1e8), (0.01, 9.9e11), (50.0, 4.9e13))
+            @test _D828._nb2_draw_dist(r, m) == NegativeBinomial(r, r / (r + m))
+        end
+        for (m, r) in ((μ, 2e12), (0.01, 1e12), (50.0, 5e13))
+            @test _D828._nb2_draw_dist(r, m) == Poisson(m)
+        end
+        @test _D828._nb1_draw_dist(1.1e-12, μ) == NegativeBinomial(μ / 1.1e-12, 1 / (1 + 1.1e-12))
+        @test _D828._nb1_draw_dist(1e-12, μ) == Poisson(μ)
     end
 
     @testset "shared samplers" begin

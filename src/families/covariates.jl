@@ -393,13 +393,17 @@ _cov_sample(::Poisson, μ, nt, rng)          = rand(rng, Poisson(max(μ, 1e-12))
 # near r = 1e16·μ, and above that p rounds to 1 and every draw is 0. Fits on counts with no
 # overdispersion do stop there (per-species r up to 1e38 has been seen), so a simulated or
 # bootstrap data set from such a fit was all zeros. NB1 does the same as φ falls below 1e-16.
-# Past the Poisson limit the draw is Poisson(μ): at μ / r < 1e-9 (φ < 1e-9) the two
-# distributions differ by about 1e-9 in total variation, below what any sample can show.
-# Inside the limit the call is unchanged, so seeded draws are the same as before.
+# The draw is Poisson(μ) once r >= 1e12·max(μ, 1) (NB1: φ <= 1e-12): there the variance exceeds
+# μ by a factor of at most 1 + 1e-12, below what any sample can show. Below that size the call
+# is the one used before, so seeded draws of those fits do not change. For a mean well under 1
+# the old draw loses accuracy earlier (its error grows with r / μ, not r); those cells are left
+# as they were.
+# `_nb_grouped_dist` (families/nb_grouped_postfit.jl) switches at 1e6, not 1e12, because it
+# serves residuals: no seeded draw depends on it.
 _nb2_draw_dist(r::Real, μ::Real) =
-    r >= 1e9 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
+    r >= 1e12 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
 _nb1_draw_dist(φ::Real, μ::Real) =
-    φ <= 1e-9 ? Poisson(μ) : NegativeBinomial(μ / φ, 1 / (1 + φ))
+    φ <= 1e-12 ? Poisson(μ) : NegativeBinomial(μ / φ, 1 / (1 + φ))
 
 _cov_sample(f::NegativeBinomial, μ, nt, rng) = rand(rng, _nb2_draw_dist(f.r, max(μ, 1e-12)))
 _cov_sample(f::NB1, μ, nt, rng) = rand(rng, _nb1_draw_dist(f.φ, max(μ, 1e-12)))
