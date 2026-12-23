@@ -1426,6 +1426,16 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y_relaxed_grouped_show.jl")
     _shard_include("test_cov_1125y_reml_misc.jl")
     _shard_include("test_cov_1125y_zi_fit_show.jl")
+    # cursor-cloud-1125y15 coverage lane (appended; does not shift prior shard pins).
+    _shard_include("test_cov_1125y15_takahashi.jl")
+    _shard_include("test_cov_1125y15_sparse_likelihood.jl")
+    _shard_include("test_cov_1125y15_na_profile.jl")
+    _shard_include("test_cov_1125y15_twopart_ordered.jl")
+    _shard_include("test_cov_1125y15_trunc_negbin_va.jl")
+    _shard_include("test_cov_1125y15_joint_precision.jl")
+    _shard_include("test_cov_1125y15_isdm_nb.jl")
+    _shard_include("test_cov_1125y15_phylo_node.jl")
+    _shard_include("test_cov_1125y15_misc_guards.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
