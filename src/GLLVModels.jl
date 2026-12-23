@@ -160,6 +160,7 @@ include("families/variational_exponential.jl") # VA/ELBO marginal — Exponentia
 include("spde_latent.jl")
 include("spatial_latent.jl")            # spatial_latent(): R formula term → fit_spde_latent_gllvm
 include("spatial_modes.jl")              # spatial_indep / spatial_scalar / spatial_dep
+include("plot_data_anisotropy.jl")       # plot_anisotropy / plot_anisotropy2: isotropic-range geometry of SPDE fits
 include("spde_latent_postfit.jl")
 include("phylo_glm.jl")                   # phylogenetic GLLVM for non-Gaussian families (issue #61, working fit)
 include("phylo_poisson_xlv.jl")           # internal S1 proof: phylo + Poisson + predictor-informed LV
@@ -435,6 +436,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        getLV, getLoadings, rotation, ordination, ordiplot, ordination_uncertainty,
        plot_Sigma_table, plot_Sigma_heatmap, plot_correlations,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
+       plot_anisotropy, plot_anisotropy2,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
        column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
        ColumnCoefTerm, ColumnCoefTable, GaussianColumnCoefFit, fit_gaussian_column_coef,
