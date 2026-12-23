@@ -29,6 +29,11 @@ Two regimes:
   approximation with the same per-site curvature assembled for the marginal
   likelihood's log-determinant term.
 
+Every method takes `rotate` (default `true`, as `getLV`): the SDs are for the
+canonical SVD-rotated scores, `sqrt.(diag(R' Cov R))` with `R = rotation(fit)`.
+Pass `rotate = false` to pair them with `getLV(fit, Y; rotate = false)`. For
+`K = 1` the two agree.
+
 AGHQ-integrated fits use a different conditional covariance object, so this
 function raises `ArgumentError` when `aghq > 0`. Ordinal and other unsupported
 families raise `MethodError` when you call `latent_score_sd`.
