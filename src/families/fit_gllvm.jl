@@ -870,7 +870,9 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
             "fit_gllvm: pervar=true is only supported for family=Normal() " *
             "(got $(nameof(typeof(family))))"))
         K === nothing && throw(ArgumentError("fit_gllvm: K (or num_lv) is required"))
-        return fit_gaussian_pervar_gllvm(Y; K = K, kwargs...)
+        # the pervar fitter has no `link` keyword (#1631): same identity-only rule as the shared-σ route
+        return fit_gaussian_pervar_gllvm(Y; K = K,
+            _peel_gaussian_link(kwargs; route = "fit_gllvm(pervar = true)")...)
     end
 
     # --- row_eff: community (fixed) or random row effect. --------------------
