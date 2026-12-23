@@ -104,7 +104,8 @@ _register_shard_table!(4, (
         "test_coverage_go_1127.jl",
         "test_dup_tip_names.jl",
         "test_zero_sites_check.jl",
-        "test_bootstrap_decisions.jl", "test_wtier_crosscov.jl", "test_branch_re_helpers.jl",
+        "test_bootstrap_decisions.jl", "test_wtier_crosscov.jl", "test_coverage_1127_w4.jl",
+        "test_branch_re_helpers.jl",
         "test_extractors_invariants.jl", "test_docstring_postfit_mask_offset_750.jl", "test_docstring_confint_lv_effects.jl",
         "test_mask_missing_763.jl", "test_bootstrap_sigma_r.jl",
         "test_sparse_phy_grad.jl",
@@ -1523,6 +1524,7 @@ println(_SHARD === nothing ?
     _shard_include("test_coverage_simulate_fit.jl")
     _shard_include("test_coverage_postfit_predict.jl")
     _shard_include("test_coverage_profile_suff.jl")
+    _shard_include("test_coverage_1127_w4.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))
