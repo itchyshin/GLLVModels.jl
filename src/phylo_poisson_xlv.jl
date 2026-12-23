@@ -143,7 +143,19 @@ function _phylo_poisson_xlv_mode(Y, beta, Lambda, mean_eta, Q, leaf_pos;
             end
             step *= 0.5
         end
-        accepted || return nothing, nothing, nothing
+        if !accepted
+            # Refused at every length: decided by rounding of q, or a real failure
+            # (`_phylo_xlv_roundoff_step`, refs #1623).
+            rescued = _phylo_xlv_roundoff_step(
+                (z, v) -> _phylo_poisson_xlv_logpost(
+                    Y, beta, Lambda, mean_eta, Q, leaf_pos, z, v),
+                (z, v) -> first(_phylo_poisson_xlv_grad_hessian(
+                    Y, beta, Lambda, mean_eta, Q, leaf_pos, z, v)),
+                eps, u, delta, q0, grad)
+            rescued === nothing && return nothing, nothing, nothing
+            eps, u = rescued
+            step = 1.0
+        end
         if step * max_delta < tol
             mode_found = true
             break

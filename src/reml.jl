@@ -36,7 +36,8 @@ function _gaussian_gls(y::AbstractMatrix, X::AbstractArray{<:Real, 3},
         Λ_B::AbstractMatrix, σ_eps::Real;
         Λ_W = nothing, σ²_B = nothing, σ²_W = nothing)
     p, n = size(y); q = size(X, 3)
-    T = promote_type(eltype(y), eltype(Λ_B), eltype(X), typeof(σ_eps^2))
+    # float(...): all-integer arguments must not make T an Int (InexactError below).
+    T = float(promote_type(eltype(y), eltype(Λ_B), eltype(X), typeof(σ_eps^2)))
     d_total = _gaussian_d_total(p, σ_eps^2, T, σ²_B, σ²_W)
     d_inv = one(T) ./ d_total
     # Λ = hcat(Λ_B, Λ_W): the W tier carries its full cross-trait block (issue #135).
@@ -124,6 +125,22 @@ function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask 
     K < p || throw(ArgumentError("need K < p; got K=$K, p=$p"))
     size(X, 1) == p && size(X, 2) == n || throw(DimensionMismatch("X must be p×n×q"))
     q = size(X, 3)
+    # Design checks. A column that is constant twice over, duplicated or a combination
+    # of the others makes `Σ XᵀV⁻¹X` singular: the OLS start then threw a raw
+    # `SingularException`, or the REML term `log det(Σ XᵀV⁻¹X)` a raw `PosDefException`.
+    # With as many coefficients as responses there are no error contrasts left: the
+    # restricted likelihood is the constant 0 and the fit reported it as converged.
+    all(isfinite, X) || throw(ArgumentError(
+        "fit_gaussian_reml: X must contain only finite values"))
+    q < p * n || throw(ArgumentError(
+        "fit_gaussian_reml: REML needs more responses than fixed-effect coefficients " *
+        "(got q = $q coefficients for p*n = $(p * n) responses), so no error contrasts are left."))
+    if q > 0
+        design_rank = rank(reshape(Array{Float64, 3}(X), p * n, q))
+        design_rank == q || throw(ArgumentError(
+            "fit_gaussian_reml: X must have full column rank (its $q columns have rank " *
+            "$design_rank); drop the constant, duplicated or collinear column(s)."))
+    end
     rr = rr_theta_len(p, K)
 
     # warm start: OLS β, PPCA on residuals

@@ -652,10 +652,20 @@ function _grouped_warm_start(Zemp::AbstractMatrix, K::Integer, β_init, Λ_init;
     if β_init !== nothing
         length(β_init) == p || throw(ArgumentError(
             "β_init has length $(length(β_init)); expected p = $p"))
+        # A NaN or Inf start reached the SVD of the centred warm-start matrix as a raw
+        # LAPACK error.
+        all(isfinite, β_init) || throw(ArgumentError(
+            "$caller: β_init must be finite; got $(β_init[findfirst(!isfinite, β_init)]) " *
+            "at index $(findfirst(!isfinite, β_init))"))
     end
     if Λ_init !== nothing
         size(Λ_init) == (p, K) || throw(ArgumentError(
             "Λ_init has size $(size(Λ_init)); expected (p, K) = ($p, $K)"))
+        # A NaN or Inf loading put every objective evaluation on the failure sentinel, so
+        # the call returned the start with loglik = -Inf and no message.
+        all(isfinite, Λ_init) || throw(ArgumentError(
+            "$caller: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
     end
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
          _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = mask,
@@ -1523,7 +1533,7 @@ function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
     _mask_warmstart!(Zemp, msk)
-    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init)
+    β0, Λ0 = _grouped_warm_start(Zemp, K, β_init, Λ_init; caller = "fit_beta_gllvm_grouped")
     θ0 = vcat(β0, pack_lambda(Λ0), fill(log(10.0), G))
 
     function negll(θ)
@@ -2038,6 +2048,9 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     if Λ_init !== nothing
         size(Λ_init) == (p, K) ||
             throw(ArgumentError("fit_gamma_gllvm_grouped: Λ_init must be $(p)×$(K); got $(size(Λ_init))"))
+        all(isfinite, Λ_init) || throw(ArgumentError(   # as in `_grouped_warm_start`
+            "fit_gamma_gllvm_grouped: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
         Λ0 = Matrix{Float64}(Λ_init)
     end
     θ0 = vcat(β0, pack_lambda(Λ0), fill(log(2.0), G))
@@ -2974,6 +2987,11 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    # The same range check as the vector-`power` method below. Without it `power = 1`
+    # returned NaN, `power = NaN` returned -Inf, `power = 2` was a raw InexactError and a
+    # power above 2 a raw DomainError.
+    isfinite(power) && 1.0 < power < 2.0 ||
+        throw(ArgumentError("the Tweedie power must be finite and strictly between 1 and 2; got $power"))
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power)) for t in 1:p]
     acc = 0.0
@@ -3201,13 +3219,13 @@ converged fits, with the same seeding and selection as `n_init` in
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 """
-function fit_tweedie_gllvm_grouped(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+function fit_tweedie_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_tweedie_gllvm_grouped: n_init must be at least 1; got $n_init"))
     return _best_of_starts(_fit_tweedie_gllvm_grouped_start, Y, K, n_init, kwargs)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_tweedie_gllvm_grouped` body).
-function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix{<:Real}; K::Integer,
+function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         power::Union{Nothing,Real} = nothing, power_group::Symbol = :shared,
         power_init::Union{Real,AbstractVector} = 1.5,
@@ -3248,6 +3266,9 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix{<:Real}; K::Integer,
     if Λ_init !== nothing
         size(Λ_init) == (p, K) ||
             throw(ArgumentError("fit_tweedie_gllvm_grouped: Λ_init must be $(p)×$(K); got $(size(Λ_init))"))
+        all(isfinite, Λ_init) || throw(ArgumentError(   # as in `_grouped_warm_start`
+            "fit_tweedie_gllvm_grouped: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
         Λ0 = Matrix{Float64}(Λ_init)
     end
     ξ0 = spec.nfree == 0 ? Float64[] :

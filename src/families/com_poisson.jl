@@ -386,6 +386,16 @@ function compoisson_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatri
         maxiter::Integer = 100, tol::Real = 1e-9)
     link isa LogLink || throw(ArgumentError(
         "compoisson_marginal_loglik_laplace: only LogLink is supported (λ = exp(η)); got $(typeof(link))"))
+    # The site loop below is `@inbounds`: with the shapes unchecked, a `Y` with extra rows was
+    # read as if the extra traits were absent, and a mask with too few columns was read past
+    # its end, both returning a finite value for a different model.
+    p = size(Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: Y has $(size(Y, 1)) rows but Λ has $p (traits)"))
+    length(β) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: β length ($(length(β))) must equal p ($p)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: mask size $(size(mask)) must equal size(Y) $(size(Y))"))
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)

@@ -258,6 +258,7 @@ function poisson_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("poisson_marginal_loglik_va", Y, mask)
+    _check_response_support(:count, Y, mask; caller = "poisson_marginal_loglik_va")
     Λ2 = Λ .^ 2
     acc = 0.0
     @inbounds for s in axes(Y, 2)
@@ -315,7 +316,9 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
 
     Zemp = [linkfun(link, max(Y[t, i] + 0.5, 1e-4)) for t in 1:p, i in 1:n]
     mask === nothing || _mask_warmstart!(Zemp, mask)
-    β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n : collect(float.(β_init))
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
+    β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n : collect(Float64, β_init)
     Λ0 = if Λ_init === nothing
         Zc = Zemp .- β0
         F = svd(Zc); kk = min(K, length(F.S))
@@ -325,7 +328,7 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
         end
         L
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))

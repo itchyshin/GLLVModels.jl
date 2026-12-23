@@ -371,6 +371,10 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
     p, n = size(Y)
     size(X, 1) == n || throw(ArgumentError("size(X, 1) = $(size(X, 1)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    # The warm start takes the K leading eigenvectors of a p × p matrix, and a p × K
+    # loading matrix has rank at most p: K > p used to end in a raw `BoundsError`.
+    K ≤ p || throw(ArgumentError(
+        "fit_gllvm_mi_multi: K must be at most the number of traits p (got K = $K, p = $p)."))
     q = size(X, 2)
     q ≥ 1 || throw(ArgumentError("X must have ≥ 1 column."))
     _xs_supported(family, link) || throw(ArgumentError(

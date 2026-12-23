@@ -356,6 +356,16 @@ function isdm_table(formula::Expr, data; family::IsdmSources, trait::Symbol = :t
         "family entries for: $(join(missing_lv, ", ")). Unused family entries for: $(join(extra, ", "))."))
     source_id = [findfirst(==(s), nms) for s in sel]
     fid = family.fid[source_id]; lid = family.lid[source_id]
+    # `string(missing)` is "missing": without this check a row with no trait or no unit
+    # label joined a made-up level called "missing", which then got its own intercept or
+    # its own latent score.
+    for key in (trait, unit)
+        nmiss = count(ismissing, getproperty(cols, key))
+        nmiss == 0 || throw(ArgumentError(
+            "column `$key` has $nmiss missing value(s) on rows with an observed response; " *
+            "every such row must name its $(key === trait ? "trait" : "unit"). Remove those " *
+            "rows or fill in the label before fitting."))
+    end
     trait_lab = string.(getproperty(cols, trait))
     unit_lab = string.(getproperty(cols, unit))
 
@@ -366,11 +376,20 @@ function isdm_table(formula::Expr, data; family::IsdmSources, trait::Symbol = :t
     # 4. fixed design, then source-masked observation columns.
     for s in pf.fixed_symbols
         haskey(cols, s) || throw(ArgumentError("column `$s` not found in `data`."))
+        any(ismissing, getproperty(cols, s)) && throw(ArgumentError(
+            "column `$s` of the fixed formula has missing values on rows with an observed " *
+            "response. Remove or impute them before fitting."))
     end
     fcols = NamedTuple{Tuple(pf.fixed_symbols)}(Tuple(_isdm_narrow(getproperty(cols, s)) for s in pf.fixed_symbols))
     X, Xn, fixed_rhs = _isdm_model_matrix(pf.fixed, fcols, _isdm_contrasts_for(pf.fixed_symbols, cols))
     fixed_names = copy(Xn)
     X, Xn, basis = _isdm_observation_design(X, Xn, cols, sel, family)
+    # A NaN or Inf covariate otherwise reached the fitter and stopped it inside LAPACK.
+    for j in axes(X, 2)
+        all(isfinite, view(X, :, j)) || throw(ArgumentError(
+            "design column `$(Xn[j])` has non-finite values (NaN or Inf). Remove or impute " *
+            "them before fitting."))
+    end
 
     # 5. the offset gate.
     off = pf.offset === nothing ? zeros(n) : _isdm_eval_expr(pf.offset, cols, n)
