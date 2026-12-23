@@ -32,3 +32,17 @@ using Test, GLLVModels, Random, LinearAlgebra
     @test o.rotation ≈ Matrix(svd(Sc).V)
     @test length(ordiplot(fit, Y).axis_prop) == K
 end
+
+# Memory grows with the number of sites, not with its square: the full SVD is only for
+# n < K. An n×n matrix at n = 4000 is 128 MB; one call must stay below a quarter of that.
+@testset "ordination memory with many sites" begin
+    Random.seed!(2)
+    p, n, K = 6, 30, 3
+    Y = randn(K, p)' * randn(K, n) .+ 0.3 .* randn(p, n)
+    fit = fit_gllvm(Y; K = K)
+    m = 4000
+    Ym = randn(K, p)' * randn(K, m) .+ 0.3 .* randn(p, m)
+    ordination(fit, Ym[:, 1:10]); ordiplot(fit, Ym[:, 1:10])   # compile first
+    @test (@allocated ordination(fit, Ym)) < 8 * m^2 / 4
+    @test (@allocated ordiplot(fit, Ym)) < 8 * m^2 / 4
+end
