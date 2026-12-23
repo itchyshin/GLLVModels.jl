@@ -864,6 +864,18 @@ StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * St
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
+"""
+    bic(fit::PoissonFit) — not supported
+
+Always an `ArgumentError`: a weighted fit gives the same refusal as [`aic`](@ref), and any
+other fit asks for the observation count, as `bic(fit, n)` or `bic(fit, Y)`.
+"""
+function StatsAPI.bic(fit::PoissonFit)
+    _loglik(fit)                       # weighted fit: same refusal as aic(fit)
+    throw(ArgumentError("bic for PoissonFit needs the number of observations: supply n or Y, " *
+        "as bic(fit, n) or bic(fit, Y)."))
+end
+
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
 # `nothing`). Only the size is compared, as for the stored offset in `predict`.
 function _training_gaussian_mask(fit::GllvmFit, Y::AbstractMatrix)
