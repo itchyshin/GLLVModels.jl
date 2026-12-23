@@ -254,6 +254,8 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_quadratic_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_quadratic_gllvm")
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N

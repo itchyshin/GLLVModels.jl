@@ -757,6 +757,8 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
         diag_precision_kernel::Bool=false)
     _refuse_mask_route("fit_grouped_nongaussian", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_grouped_nongaussian")
     p > 0 && n >= 2 || throw(ArgumentError("grouped fitting needs at least one trait and two observations"))
     all(isfinite, Y) || throw(ArgumentError("grouped fitting requires finite complete responses"))
     isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))

@@ -401,6 +401,8 @@ function cv_gllvm(Y::AbstractMatrix;
                   N = nothing,
                   kwargs...)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "cv_gllvm")
     K_actual = num_lv === nothing ? K : num_lv
     k_folds >= 2 || throw(ArgumentError("k_folds must be ≥ 2; got $k_folds"))
 

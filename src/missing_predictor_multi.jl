@@ -369,6 +369,8 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
                             link = _mi_canonical_link(family),
                             g_tol::Real = 1e-8, iterations::Integer = 1000)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_gllvm_mi_multi")
     size(X, 1) == n || throw(ArgumentError("size(X, 1) = $(size(X, 1)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
     # The warm start takes the K leading eigenvectors of a p × p matrix, and a p × K

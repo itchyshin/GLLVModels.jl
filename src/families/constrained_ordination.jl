@@ -202,6 +202,8 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_constrained_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_constrained_gllvm")
     size(X, 1) == n ||
         throw(DimensionMismatch("X must be (n, q) = ($n, q) with one row per site; got $(size(X))"))
     q = size(X, 2)

@@ -481,6 +481,8 @@ function fit_gllvm_mi(family, Y::AbstractMatrix, x::AbstractVector; K::Integer,
                       link = _mi_canonical_link(family),
                       g_tol::Real = 1e-8, iterations::Integer = 1000)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_gllvm_mi")
     length(x) == n || throw(ArgumentError("length(x) = $(length(x)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
     _xs_supported(family, link) || throw(ArgumentError(

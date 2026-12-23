@@ -882,6 +882,8 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "select_lv")
     if family isa COMPoisson
         return _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, folds, mask, tie_atol,
             X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,

@@ -213,6 +213,8 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_phylo_glm", mask, Y)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_phylo_glm")
     p == phy.n_leaves || throw(ArgumentError("size(Y,1)=$p must equal phy.n_leaves=$(phy.n_leaves)"))
     Ntr = N === nothing ? ones(eltype(Y), p, n) : N
     _check_family_response_support(family, Y, nothing; caller = "fit_phylo_glm", N = Ntr)
