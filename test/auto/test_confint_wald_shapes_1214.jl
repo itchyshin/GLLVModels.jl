@@ -47,7 +47,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         yx = y .+ 2 .+ X[:, :, 2]
         fx = fit_gaussian_gllvm(yx; K = 1, X = X)
         Xnan = copy(X); Xnan[2, 3, 2] = NaN
-        for bad in (X[:, :, 1:1], X[:, 1:40, :], cat(X, X[:, :, 1:1]; dims = 3), X[1:3, :, :], Xnan)
+        for bad in (X[:, :, 1:1], X[:, 1:40, :], X[1:3, :, :], Xnan)
             for f in (() -> confint(fx, yx; X = bad), () -> vcov(fx, yx; X = bad))
                 m = argerr(f)
                 @test m isa String
@@ -56,6 +56,20 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         end
         c = confint(fx, yx; X = X)
         @test c.pd_hessian && all(isfinite, c.lower) && all(isfinite, c.upper)
+        # extra trailing columns are not read by the likelihood and are still ignored
+        cx = confint(fx, yx; X = cat(X, fill(NaN, p, n, 1); dims = 3))
+        @test cx.lower == c.lower && cx.upper == c.upper
+        # nor are the values in the column of a coefficient fixed at zero
+        f0 = fit_gaussian_gllvm(yx; K = 1, X = Xnan, β_fixed = [false, true])
+        c0 = confint(f0, yx; X = X)
+        cn = confint(f0, yx; X = Xnan)
+        @test cn.pd_hessian && any(isfinite, cn.lower)
+        @test isequal(cn.lower, c0.lower) && isequal(cn.upper, c0.upper)
+        @test isequal(vcov(f0, yx; X = Xnan), vcov(f0, yx; X = X))
+        # a NaN in a free column is refused on the same fit
+        Xfree = copy(X); Xfree[2, 3, 1] = NaN
+        m = argerr(() -> confint(f0, yx; X = Xfree))
+        @test m isa String && occursin("`X` holds a non-finite value", m)
         # an X handed to a fit without coefficients is still ignored
         @test confint(fit, y; X = X).lower == confint(fit, y).lower
     end

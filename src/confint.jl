@@ -280,9 +280,10 @@ end
 # The Wald route rebuilds the likelihood from `y`, `X` and `Σ_phy`. A mis-shaped argument
 # made `gaussian_nll_packed` throw inside the Hessian `try` below (or index out of bounds),
 # and the caller got all-NaN bounds with `pd_hessian = false`: that reads as "the model is
-# badly identified", not "an argument has the wrong shape". An `X` with more columns than
-# the fit has coefficients was read by its leading columns. A missing `X` or `Σ_phy` is
-# outside this check.
+# badly identified", not "an argument has the wrong shape". Only what the likelihood reads is
+# checked: trailing columns of `X` beyond the fit's coefficients are ignored, as are the
+# values in the column of a coefficient fixed at zero. A missing `X` or `Σ_phy` is outside
+# this check.
 function _check_wald_data_shapes(fit::GllvmFit, y::AbstractMatrix, X, Σ_phy)
     p = fit.model.p
     n = size(y, 2)
@@ -291,10 +292,11 @@ function _check_wald_data_shapes(fit::GllvmFit, y::AbstractMatrix, X, Σ_phy)
         "given to the fitter (traits in rows, sites in columns)"))
     q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
     if X !== nothing && q > 0
-        size(X) == (p, n, q) || throw(ArgumentError(
+        (size(X, 1) == p && size(X, 2) == n && size(X, 3) >= q) || throw(ArgumentError(
             "confint: `X` has size $(size(X)), but the fit and `y` need (p, n_sites, q) = " *
             "($p, $n, $q). Pass the design array given to the fitter"))
-        all(isfinite, X) || throw(ArgumentError(
+        β_free = _free_coeff_indices(_pars_fixed_mask(fit.pars, :β_fixed, q))
+        all(isfinite, view(X, :, :, β_free)) || throw(ArgumentError(
             "confint: `X` holds a non-finite value; pass the design array given to the fitter"))
     end
     if Σ_phy !== nothing
