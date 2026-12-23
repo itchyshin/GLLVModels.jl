@@ -2048,6 +2048,9 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     if Λ_init !== nothing
         size(Λ_init) == (p, K) ||
             throw(ArgumentError("fit_gamma_gllvm_grouped: Λ_init must be $(p)×$(K); got $(size(Λ_init))"))
+        all(isfinite, Λ_init) || throw(ArgumentError(   # as in `_grouped_warm_start`
+            "fit_gamma_gllvm_grouped: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
         Λ0 = Matrix{Float64}(Λ_init)
     end
     θ0 = vcat(β0, pack_lambda(Λ0), fill(log(2.0), G))
@@ -3263,6 +3266,9 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     if Λ_init !== nothing
         size(Λ_init) == (p, K) ||
             throw(ArgumentError("fit_tweedie_gllvm_grouped: Λ_init must be $(p)×$(K); got $(size(Λ_init))"))
+        all(isfinite, Λ_init) || throw(ArgumentError(   # as in `_grouped_warm_start`
+            "fit_tweedie_gllvm_grouped: Λ_init must be finite; got $(Λ_init[findfirst(!isfinite, Λ_init)]) " *
+            "at (row, column) = $(Tuple(findfirst(!isfinite, Λ_init)))"))
         Λ0 = Matrix{Float64}(Λ_init)
     end
     ξ0 = spec.nfree == 0 ? Float64[] :

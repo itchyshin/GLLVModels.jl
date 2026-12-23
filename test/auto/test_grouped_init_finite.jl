@@ -47,4 +47,15 @@ import Distributions
     b = zeros(p); b[1] = NaN
     refused(() -> fit_nb_gllvm_grouped(Yc; K = 1, group = g, β_init = b, n_init = 2, iterations = 3),
             "fit_nb_gllvm_grouped: β_init must be finite")
+    # The Gamma and Tweedie fitters take `Λ_init` only. With `n_init = 2` a NaN start was
+    # dropped without a message and the second start returned.
+    for (name, fitter) in (("fit_gamma_gllvm_grouped", fit_gamma_gllvm_grouped),
+                           ("fit_tweedie_gllvm_grouped", GLLVModels.fit_tweedie_gllvm_grouped))
+        for bad in (NaN, Inf, -Inf), n_init in (1, 2)
+            L = fill(0.1, p, 1); L[2, 1] = bad
+            refused(() -> fitter(Yc .+ 0.5; K = 1, group = g, Λ_init = L, n_init = n_init, iterations = 3),
+                    "$name: Λ_init must be finite; got $bad at (row, column) = (2, 1)")
+        end
+        @test isfinite(fitter(Yc .+ 0.5; K = 1, group = g, Λ_init = fill(0.1, p, 1)).loglik)
+    end
 end
