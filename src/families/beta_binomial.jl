@@ -662,11 +662,15 @@ end
 
 Conditional latent-variable scores for a grouped-precision beta-binomial fit,
 using the per-trait Beta precision `φ[group[t]]` in the same Laplace mode
-equations as `betabinomial_grouped_marginal_loglik_laplace`.
+equations as `betabinomial_grouped_marginal_loglik_laplace`. `mask` (p×n Bool,
+`false` = unobserved) and `missing` cells of `Y` are both read as unobserved: those
+cells contribute nothing to the scores, whatever value `Y` holds there.
 """
-function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)
     _check_trait_rows(fit, Y, "getLV")
+    mask = _resolve_obs_mask_cells(mask, Y)       # explicit mask and/or `missing` cells
+    mask === nothing || (Y = _sanitize_unobserved(Y, mask, 0))
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
@@ -682,17 +686,20 @@ function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
 end
 
 """
-    predict(fit::BetaBinomialGroupedFit, Y; N=nothing, type=:mean) -> p×n matrix
+    predict(fit::BetaBinomialGroupedFit, Y; N=nothing, type=:mean, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 `type=:link` returns `η = β + Λẑ`; `type=:mean` returns the per-trial success
-probability `μ = linkinv(link, η)`.
+probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` = unobserved) and
+`missing` cells of `Y` are read as unobserved when the site scores are found, so
+a fit made with masked cells is predicted without the placeholder values there.
 """
-function predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
+function predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean,
+        mask = nothing)
     type in (:link, :mean) ||
         throw(ArgumentError("type must be :link or :mean; got :$type"))
-    Z = getLV(fit, Y; N = N, rotate = false)           # n×K
+    Z = getLV(fit, Y; N = N, rotate = false, mask = mask)   # n×K
     η = fit.β .+ fit.Λ * Z'                              # p×n
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
@@ -834,11 +841,14 @@ end
     getLV(fit::BetaBinomialGroupedCovFit, Y, X; N=nothing, rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait beta-binomial
-precision `φ[group[t]]`.
+precision `φ[group[t]]`. `mask` (p×n Bool, `false` = unobserved) and `missing`
+cells of `Y` are both read as unobserved.
 """
-function getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix,
         X::AbstractArray{<:Real, 3};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)
+    mask = _resolve_obs_mask_cells(mask, Y)       # explicit mask and/or `missing` cells
+    mask === nothing || (Y = _sanitize_unobserved(Y, mask, 0))
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
@@ -856,18 +866,21 @@ function getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real},
 end
 
 """
-    predict(fit::BetaBinomialGroupedCovFit, Y, X; N=nothing, type=:mean) -> p×n matrix
+    predict(fit::BetaBinomialGroupedCovFit, Y, X; N=nothing, type=:mean, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 `type=:link` returns `η = β + Xγ + Λẑ`; `type=:mean` returns the per-trial
-success probability `μ = linkinv(link, η)`.
+success probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` =
+unobserved) and `missing` cells of `Y` are read as unobserved when the site
+scores are found.
 """
-function predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real},
+function predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix,
         X::AbstractArray{<:Real, 3};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean,
+        mask = nothing)
     type in (:link, :mean) ||
         throw(ArgumentError("type must be :link or :mean; got :$type"))
-    Z = getLV(fit, Y, X; N = N, rotate = false)         # n×K
+    Z = getLV(fit, Y, X; N = N, rotate = false, mask = mask)   # n×K
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'                          # p×n
     type === :link && return η
