@@ -1,5 +1,5 @@
 using GLLVModels, Test, LinearAlgebra, Random
-using Distributions: TDist
+using Distributions: Poisson, TDist
 import Optim
 
 # refs #505. One shared rule for `converged`; the maths is in
@@ -12,8 +12,12 @@ import Optim
 # parameters or of the data, which a gradient bound does.
 #
 # The unit cases have a known optimum, so the truth never comes from the code under test,
-# and they draw no random numbers. The fitter case at the end is a relation over several
+# and they draw no random numbers. The fitter cases at the end are relations over several
 # seeds, never one seed's outcome: the same seed gives other data on another Julia version.
+
+# Tolerance of the fitter relations: the `eta` of the rule. It is written out so that those
+# tests also run, and fail, on a build without the rule.
+const _FVS_TOL = 1e-3
 
 const _FVS_A = [1e10, 1.0, 1e-2]          # curvatures: a stiff, a plain and a flat direction
 const _FVS_M = [0.3, -2.0, 5.0]           # the optimum
@@ -136,6 +140,8 @@ end
     r = _FVSResult(far, f(far), true, false)
     @test GLLVModels._fit_verdict(r) == (-f(far), true, 7)         # the one-argument form
     @test verdict(r) == (-f(far), false, 7)
+    # The default tolerance is the one the fitter relations below are written for.
+    @test GLLVModels._STATIONARITY_ETA == _FVS_TOL
     # The tolerance can be set by the caller.
     @test GLLVModels._fit_verdict(r, counted; eta = 0.1) == (-f(far), true, 7)
     @test GLLVModels._fit_verdict(_FVSResult(near, f(near), true, false), counted;
@@ -182,7 +188,7 @@ end
 end
 
 # ---------------------------------------------------------------------------------------
-# A fitter that passes its objective to the rule.
+# Fitters that pass their objective to the rule.
 
 @testset "fit_studentt_gllvm: a response in other units" begin
     # Rescaling the response of a location-scale family does not change the model: in units
@@ -190,7 +196,6 @@ end
     # units that reports converged must therefore have reached the log-likelihood of the
     # fit in natural units. Both are at most `eta` below the same optimum, so they differ
     # by at most `eta`.
-    tolerance = GLLVModels._STATIONARITY_ETA
     for seed in 1:6
         rng = Xoshiro(seed); p, n = 6, 24
         eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) * randn(rng, n)'
@@ -199,6 +204,28 @@ end
         scaled = fit_studentt_gllvm(1e-4 .* Y; K = 1, nu = 4.0)
         natural.converged || continue
         @test !scaled.converged ||
-              abs(scaled.loglik + n * p * log(1e-4) - natural.loglik) <= tolerance
+              abs(scaled.loglik + n * p * log(1e-4) - natural.loglik) <= _FVS_TOL
+    end
+end
+
+@testset "fit_rrr_gllvm, fit_fourthcorner_gllvm: a site covariate in other units" begin
+    # Multiplying a site covariate by 1e4 does not change the model: the slope divides by
+    # 1e4 and the maximised log-likelihood stays the same. With the covariate in those units
+    # both searches stop early (the data are those of the comment of 13 Nov 2026 on #505).
+    # A fit that then reports converged must have reached the log-likelihood of the fit in
+    # natural units.
+    for seed in 1:4
+        rng = Xoshiro(seed); p, n = 8, 80
+        z = randn(rng, n); lam = 0.6 .+ 0.5 .* rand(rng, p); b = 0.3 .* randn(rng, p)
+        x = reshape(randn(rng, n), :, 1); tr = reshape(randn(rng, p), :, 1)
+        Y = [rand(rng, Poisson(exp(b[j] + lam[j] * z[i] + 0.8))) for j in 1:p, i in 1:n]
+        natural = fit_rrr_gllvm(Y; family = Poisson(), X = x, K = 1)
+        scaled = fit_rrr_gllvm(Y; family = Poisson(), X = 1e4 .* x, K = 1)
+        @test !(natural.converged && scaled.converged) ||
+              abs(scaled.loglik - natural.loglik) <= _FVS_TOL
+        natural = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = x, TR = tr, K = 1)
+        scaled = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = 1e4 .* x, TR = tr, K = 1)
+        @test !(natural.converged && scaled.converged) ||
+              abs(scaled.loglik - natural.loglik) <= _FVS_TOL
     end
 end
