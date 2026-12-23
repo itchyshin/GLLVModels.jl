@@ -2474,6 +2474,9 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     _check_twopart_support("fit_zib_gllvm_cov", Y, _tp_count_ok, "integer counts 0..N")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K)
+    # Search on a centred and scaled copy of the design (an exact reparametrisation of
+    # both linear predictors, see `_standardise_cov_design`).
+    X_std, x_centre, x_scale = _standardise_cov_design(X_fit)
     θ0 = vcat(βz0, zeros(q), βc0, zeros(q), pack_lambda(Λc0))
     function negll(θ)
         βz = θ[1:p]
@@ -2481,8 +2484,8 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
         βc = θ[(p + q + 1):(2p + q)]
         γc = θ[(2p + q + 1):(2p + 2q)]
         Λc = unpack_lambda(θ[(2p + 2q + 1):(2p + 2q + rr)], p, K)
-        Oz = _build_offset(X_fit, γz)
-        Oc = _build_offset(X_fit, γc)
+        Oz = _build_offset(X_std, γz)
+        Oc = _build_offset(X_std, γc)
         v = try
             -zib_marginal_loglik_laplace(Y, Λc, βz, βc, N; hessian = hessian,
                                          offsetz = Oz, offsetc = Oc,
@@ -2496,10 +2499,11 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    βẑ = θ̂[1:p]
-    γz_free = θ̂[(p + 1):(p + q)]
-    βĉ = θ̂[(p + q + 1):(2p + q)]
-    γc_free = θ̂[(2p + q + 1):(2p + 2q)]
+    # Back to the scale of `X` as supplied.
+    γz_free = θ̂[(p + 1):(p + q)] ./ x_scale
+    βẑ = θ̂[1:p] .- x_centre * γz_free
+    γc_free = θ̂[(2p + q + 1):(2p + 2q)] ./ x_scale
+    βĉ = θ̂[(p + q + 1):(2p + q)] .- x_centre * γc_free
     Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
     γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
     γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))

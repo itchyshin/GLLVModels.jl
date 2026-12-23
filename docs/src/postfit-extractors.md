@@ -35,8 +35,9 @@ Choose the denominator to match your biological question:
   fit with `has_diag = true` and `K_W == 0`: the data identify only the sum
   `σ²_B + σ²_W + σ_eps²`, so the `:unit` source uses the identified
   denominator `sigma_y_site(fit)`, as `gllvmTMB` does, and
-  `extract_communality(fit)` equals `communality(fit)`.
-- `communality(fit)` and `extract_communality(fit; level = :total)` describe
+  `extract_communality(fit)` equals `communality(fit; denominator = :site)`.
+  Plain `communality(fit)` is the same tier-local value as `extract_communality(fit)`.
+- `communality(fit; denominator = :site)` and `extract_communality(fit; level = :total)` describe
   the unit latent fraction of `sigma_y_site(fit)`. That denominator includes
   the other site-specific variances and observation noise, but excludes the
   structured phylogenetic block. The analogous `:total` option is available
@@ -55,17 +56,21 @@ For example, with one latent source and no source-specific diagonal
 variance, `extract_communality(fit)` is `1.0` wherever that source has
 positive variance. This means all variation **within that source** is
 shared. It does not mean all response variation is shared: if observation
-noise is positive, `communality(fit)` is smaller than `1.0`. The two
+noise is positive, `communality(fit; denominator = :site)` is smaller than `1.0`. The two
 denominators coincide only when the additional variance contributions
 are zero. A source with zero total variance has an undefined fraction.
 
 Check the individual accessor's definition when comparing outputs:
 `extract_Sigma(fit; level = :unit_obs)` includes observation noise, unlike
 the source-only `extract_communality` denominator at that level.
-`extract_Sigma` and `extract_ICC_site` still report the fitted split of the
-diagonal between `:unit` and `:unit_obs` on a `has_diag = true`, `K_W == 0`
-fit, where that split is not identified; the `:unit` extractors above use the
-identified sum instead.
+On a `has_diag = true`, `K_W == 0` fit, `extract_Sigma(fit; level = :unit)` is
+the identified total `sigma_y_site(fit)`, like the `:unit` extractors above.
+Do not add its `:unit_obs` result to it: that variance is already inside.
+`extract_ICC_site`, `summary`, `extract_Sigma_table`, `extract_residual_cov`,
+`extract_residual_cor`, `getResidualCov`, `getResidualCor`, `plot_Sigma_table`,
+`plot_Sigma_heatmap`, `extract_rotated_loadings_table` with
+`loading_scale = :standardized`, and `extract_Sigma` at `level = :unit_obs` still
+report the fitted split of the diagonal, which is not identified on such a fit.
 `extract_Sigma(fit; level = :site)` returns `sigma_y_site(fit)`.
 
 ```@docs

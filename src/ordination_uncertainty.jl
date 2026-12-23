@@ -11,12 +11,16 @@
 #
 #   1. fitted means       μ̂ = predict(fit, Y; type=:response)      (p×n)
 #      — μ̂[:, s] encodes site s's estimated latent position ẑ_s.
-#   2. for b = 1..B: resample each cell y*_{ts} ~ family(μ̂_{ts}; fitted disp),
-#      recompute the score matrix S*_b = getLV(fit, Y*_b; rotate=false),
-#      then PROCRUSTES-align S*_b to the reference scores S0 (centred, best
-#      orthogonal R) to remove the K×K rotation/reflection ambiguity between
-#      replicates.
-#   3. per site s and axis k: SE = std of the aligned replicate scores,
+#   2. for b = 1..B: resample each cell y*_{ts} ~ family(μ̂_{ts}; fitted disp)
+#      and recompute the score matrix S*_b = getLV(fit, Y*_b; rotate) under the
+#      SAME fitted loadings. Every replicate is therefore already in the
+#      reference frame: `rotate=false` is the native loading frame, and
+#      `rotate=true` applies the one rotation fixed by the fitted Λ to all of
+#      them. No replicate-wise centring or alignment is applied — the fitted
+#      parameters are frozen, so there is no rotation ambiguity to remove, and
+#      centring a replicate across sites would erase the very shifts in site
+#      position that this bootstrap measures (W7G-12).
+#   3. per site s and axis k: SE = std of the replicate scores,
 #      interval = empirical quantiles at level α.
 #
 # The per-site identity is preserved (replicate site s always maps to original
@@ -42,9 +46,9 @@ using Random: AbstractRNG, default_rng
 
 # Procrustes alignment of A (n×K) onto reference B (n×K): centre both, find the
 # best orthogonal R (R'R = I) minimising ‖Ac R − Bc‖_F (Schönemann 1966), and
-# return the aligned, RE-CENTRED-TO-B coordinates Ac R .+ mean(B). Used to put
-# every bootstrap score matrix in the reference fit's orientation before taking
-# per-site spreads.
+# return the aligned, RE-CENTRED-TO-B coordinates Ac R .+ mean(B). Not used by
+# `ordination_uncertainty`, whose replicates already share the fitted frame (#1756); kept
+# for the coverage tests that call it directly.
 function _procrustes_align(A::AbstractMatrix, B::AbstractMatrix)
     μA = mean(A; dims = 1)
     μB = mean(B; dims = 1)
@@ -88,16 +92,17 @@ Per-site latent-score uncertainty for a fitted GLLVM, by a conditional
 (posterior-predictive) parametric bootstrap of the ordination scores. The fitted
 parameters `(Λ, β, link, dispersion)` are held fixed; for each of `n_boot`
 replicates the response matrix is resampled at the fitted means
-`μ̂ = predict(fit, Y; type=:response)`, the per-site scores are recomputed
-(`getLV`), and each replicate is **procrustes-aligned** to the reference scores
-to remove the `K×K` rotation/reflection ambiguity. Per site and axis we then
-report the bootstrap standard error and an empirical quantile interval — the
-spread you draw as a CI / ellipse on a biplot.
+`μ̂ = predict(fit, Y; type=:response)` and the per-site scores are recomputed
+(`getLV`) under the same fitted loadings, so every replicate is already in the
+reference frame and none is centred or re-aligned. Per site and axis we then
+report the bootstrap standard error and an empirical quantile interval of each
+site's absolute position — the spread you draw as a CI / ellipse on a biplot.
 
 `Y` (the `p×n` response matrix) must match the fitting call — the fit does not
 store the data. `rotate=true` (default) reports the scores and intervals in the
 canonical principal orientation (the same orientation as `getLV(fit, Y)` /
-`ordination(fit, Y).sites`); the procrustes alignment is applied in that frame.
+`ordination(fit, Y).sites`): the one rotation fixed by the fitted loadings is
+applied to every replicate. `rotate=false` keeps the native loading frame.
 `N` supplies Binomial trial counts (default all-ones). Returns a `NamedTuple`:
 
 - `scores` — `n×K` reference site scores (`getLV(fit, Y; rotate)`).
@@ -138,7 +143,7 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
                  predict(fit, Y; type = :response)
     n, K = size(S0)
 
-    # Accumulate aligned replicate scores: n×K×B (only successful replicates kept).
+    # Accumulate replicate scores: n×K×B (only successful replicates kept).
     boots = Array{Float64}(undef, n, K, n_boot)
     nok = 0
     for _ in 1:n_boot
@@ -152,7 +157,7 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
         end
         (Sb === nothing || !all(isfinite, Sb)) && continue
         nok += 1
-        boots[:, :, nok] = _procrustes_align(Sb, S0)
+        boots[:, :, nok] = Sb
     end
     nok ≥ 2 || error("ordination_uncertainty: fewer than 2 usable bootstrap replicates")
 

@@ -45,7 +45,7 @@ const _GroupedDispersionCovFit = Union{NBGroupedCovFit, NB1GroupedCovFit, BetaGr
 const _CIFit = Union{_FamilyFit, _TwoPartFit, _GroupedDispersionFit, _GroupedDispersionCovFit,
                      OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit, MultinomialFit,
                      GllvmCovFit, ZIPCovFit, ZINBCovFit, OrderedBetaFit, QuadraticFit, RowEffectFit,
-                     TruncatedNegBin2PerTraitFit}
+                     TruncatedNegBin2PerTraitFit, ZiFit}
 
 # ---------------------------------------------------------------------------
 # Per-family adapter. Bundles everything the generic routines need:
@@ -1782,14 +1782,24 @@ end
 function _family_ci(fit::ExponentialFit, Y::AbstractMatrix;
                     offset = nothing,
                     mask = nothing,
+                    objective::Symbol = :laplace,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
+    # The variational marginal is written for the log link only; at another link's
+    # coefficients it is not this fit's likelihood.
+    objective === :va && _va_require_canonical_link("confint(objective = :va)", link, LogLink())
+    # It takes no offset either, so at coefficients fitted with one it is another model's.
+    objective === :va && fit.offset !== nothing && throw(ArgumentError(
+        "confint: objective = :va has no offset route (the variational marginal takes no offset), " *
+        "and this ExponentialFit was made with an offset; use objective = :laplace with the offset"))
     M = _ci_mask(mask, Y)
     θ = vcat(fit.β, pack_lambda(fit.Λ))
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         v = try
-            -exponential_marginal_loglik_laplace(Y, Λ, β; link = link, mask = M, offset = offset, hessian = fit.hessian, maxiter = newton_maxiter, tol = newton_tol)
+            objective === :va ?
+                -exponential_marginal_loglik_va(Y, Λ, β; maxiter = newton_maxiter, tol = newton_tol) :
+                -exponential_marginal_loglik_laplace(Y, Λ, β; link = link, mask = M, offset = offset, hessian = fit.hessian, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -2817,6 +2827,80 @@ function _family_ci(fit::ZIBFit, Y::AbstractMatrix;
     end
     return _FamilyCI(θ, nll, _twopart_lin_names(p, K), fill(:linear, length(θ)), sim, refit)
 end
+
+# --- gllvmTMB zi_* twin (ZiFit) ---------------------------------------------
+function _family_ci(fit::ZiFit, Y::AbstractMatrix;
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+    p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
+    fam = _zi_marker(fit.family)
+    isnb = fit.family === :zi_nbinom2
+    # Same intercept order as `coef` and the other two-part adapters: zero-inflation
+    # logits, then count intercepts. The fitter's own Optim vector is the reverse.
+    θ = isnb ? vcat(fit.logit_zi, fit.β, pack_lambda(fit.Λ), log.(fit.phi)) :
+                vcat(fit.logit_zi, fit.β, pack_lambda(fit.Λ))
+    trials = fit.trials
+    floor = fit.eigmin_floor
+    nll = function (θv)
+        lz = θv[1:p]; β = θv[(p + 1):(2p)]
+        Λ = unpack_lambda(θv[(2p + 1):(2p + rr)], p, K)
+        phi = isnb ? exp.(θv[(2p + rr + 1):(3p + rr)]) : nothing
+        v = try
+            -zi_marginal_loglik_laplace(fam, Y, Λ, β, lz; phi = phi, trials = trials,
+                                        eigmin_floor = floor,
+                                        maxiter = newton_maxiter, tol = newton_tol)
+        catch
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    sim = function (rng)
+        Yb = zeros(Int, p, n)
+        @inbounds for s in 1:n
+            ηc = fit.β .+ fit.Λ * randn(rng, K)
+            for t in 1:p
+                π = inv(1 + exp(-fit.logit_zi[t]))
+                if rand(rng) < π
+                    Yb[t, s] = 0
+                elseif fit.family === :zi_poisson
+                    Yb[t, s] = rand(rng, Poisson(exp(ηc[t])))
+                elseif fit.family === :zi_nbinom2
+                    φ = fit.phi[t]
+                    μ = exp(ηc[t])
+                    Yb[t, s] = rand(rng, NegativeBinomial(φ, φ / (φ + μ)))
+                else
+                    Nt = trials[t, s]
+                    μ = inv(1 + exp(-ηc[t]))
+                    Yb[t, s] = rand(rng, Binomial(Nt, μ))
+                end
+            end
+        end
+        return Yb
+    end
+    refit = function (Yb)
+        kw = (K = K, iterations = 400, eigmin_floor = floor)
+        fb = try
+            if fit.family === :zi_poisson
+                fit_zi_gllvm(Yb; family = ZiPoisson(), kw...)
+            elseif fit.family === :zi_nbinom2
+                fit_zi_gllvm(Yb; family = ZiNbinom2(), kw...)
+            else
+                fit_zi_gllvm(Yb; family = ZiBinomial(), trials = trials, kw...)
+            end
+        catch
+            return nothing
+        end
+        θb = isnb ? vcat(fb.logit_zi, fb.β, pack_lambda(fb.Λ), log.(fb.phi)) :
+                    vcat(fb.logit_zi, fb.β, pack_lambda(fb.Λ))
+        return (θ = θb, converged = fb.converged, loglik = fb.loglik)
+    end
+    names = vcat(["betaz[$t]" for t in 1:p],
+                 ["betac[$t]" for t in 1:p],
+                 _confint_lambda_term_names("Lambda", p, K))
+    isnb && append!(names, ["phi[$t]" for t in 1:p])
+    kinds = vcat(fill(:linear, 2p + rr), isnb ? fill(:log, p) : Symbol[])
+    return _FamilyCI(θ, nll, names, kinds, sim, refit)
+end
+
 # Working vector [pack_lambda(Λ); τ] in the NATURAL cutpoint parameterisation
 # (the fitter optimises ψ-increments, but the MLE τ̂ is strictly ordered, so the
 # Wald Hessian / profile / bootstrap all run directly in τ-space — the
@@ -2862,7 +2946,7 @@ function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M) catch; return nothing end
+        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M, C = C) catch; return nothing end
         fb.C == C || return nothing                 # category-count mismatch ⇒ drop replicate
         return (θ = vcat(pack_lambda(fb.Λ), fb.τ), converged = fb.converged,
                 loglik = fb.loglik)
@@ -2954,7 +3038,7 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M) catch; return nothing end
+        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M, C = C) catch; return nothing end
         fb.C == C || return nothing
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), _pack_free_tau_pertrait(fb.τ, C)),
                 converged = fb.converged, loglik = fb.loglik)
@@ -3023,7 +3107,7 @@ function _family_ci(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_ordinal_gllvm_pertrait_cov(Yb; X = X, K = K, link = fit.link,
-                                           γ_fixed = fit.γ_fixed)
+                                           γ_fixed = fit.γ_fixed, C = C)
         catch
             return nothing
         end
@@ -3754,8 +3838,8 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
     is_aghq && objective!==:aghq && throw(ArgumentError("AGHQ intervals require the fitted frozen objective; use objective=:fit"))
     objective in (:laplace, :va, :aghq) && (objective!==:aghq || is_aghq) ||
         throw(ArgumentError("objective must select :fit or an available estimator; got :$objective"))
-    if objective === :va && !(fit isa Union{PoissonFit, NBFit, BinomialFit, BetaFit, GammaFit, DeltaGammaFit})
-        throw(ArgumentError("objective=:va is only available for Poisson/NB/Binomial/Beta/Gamma/Delta-Gamma fits"))
+    if objective === :va && !(fit isa Union{PoissonFit, NBFit, BinomialFit, BetaFit, GammaFit, ExponentialFit, DeltaGammaFit})
+        throw(ArgumentError("objective=:va is only available for Poisson/NB/Binomial/Beta/Gamma/Exponential/Delta-Gamma fits"))
     end
     if objective === :va && method !== :wald
         throw(ArgumentError("objective=:va currently supports method=:wald only"))
@@ -3782,13 +3866,9 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         # legitimately differ from the adapter's default (see `_check_ci_objective`).
         alt = function (kind::Symbol)
             try
-                if fit isa ExponentialFit
-                    return exponential_marginal_loglik_va(Y, fit.Λ, fit.β; maxiter = newton_maxiter, tol = newton_tol)
-                else
-                    a = _family_ci(fit, Y; N = N, X = X, objective = :va, mask = nothing, offset = nothing,
-                                   newton_maxiter = newton_maxiter, newton_tol = newton_tol)
-                    return -a.nll(a.θ)
-                end
+                a = _family_ci(fit, Y; N = N, X = X, objective = :va, mask = nothing, offset = nothing,
+                               newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                return -a.nll(a.θ)
             catch e
                 e isa InterruptException && rethrow()
                 return NaN
@@ -3931,8 +4011,9 @@ and convergence flag. These are functional inference routes, not a coverage
 validation. AGHQ rejects requests for Laplace or VA intervals to avoid changing
 the estimator silently. `:laplace` explicitly selects Laplace for other fits. `:va` instead uses the negative variational (ELBO) marginal and is
 available only for the scalar-μ GLM families (`PoissonFit`, `NBFit`,
-`BinomialFit`, `BetaFit`, `GammaFit`) with `method = :wald`; combine it with a VA
-fit (e.g. `fit_poisson_gllvm_va`) for VA-consistent standard errors. Masked
+`BinomialFit`, `BetaFit`, `GammaFit`, `ExponentialFit`) and `DeltaGammaFit` with
+`method = :wald`; combine it with a VA fit (e.g. `fit_poisson_gllvm_va`) for
+VA-consistent standard errors. Masked
 confidence intervals currently require `objective = :laplace`.
 
 ```julia

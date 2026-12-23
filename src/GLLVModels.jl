@@ -7,7 +7,7 @@ module GLLVModels
 const GLLVM = GLLVModels
 
 using LinearAlgebra, Optim, ForwardDiff, Random, SparseArrays, Statistics, SHA
-using SpecialFunctions: digamma, trigamma, besselk, gamma, loggamma
+using SpecialFunctions: digamma, trigamma, besselk, gamma, loggamma, beta_inc
 import StatsModels: coef, vcov, nobs, dof, loglikelihood, aic, bic, coeftable, stderror, confint, predict, residuals, fitted, StatsAPI, deviance
 import Tables
 # Import Distributions without `Multinomial` so the Identity marker
@@ -136,6 +136,7 @@ include("kernel_latent.jl")               # kernel × latent Gaussian wrapper (S
 include("laplace_grad.jl")               # exact (AD + implicit-step) Poisson Laplace gradient (issue #65)
 include("grouped_laplace.jl")            # internal global grouped non-Gaussian objective
 include("missing_predictor_poisson.jl")  # non-Gaussian missing predictor (mi Phase 5a): Poisson augmented-Laplace FIML
+include("missing_predictor_discrete.jl")  # one missing discrete (categorical / cumulative-logit) predictor, exact K-state sum (mi() Phase 5b/5c)
 include("missing_predictor_multi.jl")    # multiple missing predictors, jointly integrated (mi() vector axis, Track T3)
 include("families/covariates.jl")        # fixed-effect covariates (Xβ) for the Laplace families
 include("families/species_covariates.jl") # species-specific covariate coefficients (XB) for the Laplace families
@@ -204,8 +205,10 @@ include("extractors.jl")                # extract_*/get* post-fit extractor fami
 include("plot_data.jl")                # plot_Sigma_table / plot_Sigma_heatmap / plot_correlations: plot-ready data twins of gllvmTMB (no plotting dependency). AFTER extractors.jl (extract_Sigma, extract_correlations).
 include("families/nb_grouped_postfit.jl") # predict/fitted/residuals/getResidualCor for NBGroupedFit + NBGroupedCovFit (#555). AFTER extractors.jl (getResidualCor, _canonical_level) and link_residual.jl (_latent_correlation).
 include("families/grouped_cov_postfit.jl") # in-sample predict/fitted for Beta/Gamma/Ordinal grouped cov fits (#1529).
+include("families/beta_binomial_postfit.jl") # residuals for the beta-binomial fits (#1149). AFTER nb_grouped_postfit.jl (_nb_grouped_check_residual_type) and postfit.jl (_ds_z).
 include("re_sd.jl")                      # latent_score_sd (renamed from getREsd): TMB-sdreport-style conditional-on-θ̂ random-effect SDs (core070 E-cluster)
 include("families/mixed.jl")             # mixed-family GLLVM (cross-family VCV): fit_mixed_gllvm + MixedFamilyFit. AFTER link_residual + the family fitters so all dispatch targets exist.
+include("families/mixed_residuals.jl")   # residuals for MixedFamilyFit (#1149); its helpers (_ds_z, postfit.jl) resolve at call time.
 include("families/isdm_sources.jl")      # iSDM: isdm_source()/isdm_sources() declarations (gllvmTMB P1 twin)
 include("families/isdm_formula.jl")      # iSDM: quoted-formula reader (offset, zero or one latent())
 include("families/isdm_table.jl")        # iSDM: long-table assembly and contract refusals
@@ -276,6 +279,7 @@ const ConcurrentOrdinationFit = ConstrainedOrdinationFit
 export OptimizerStage, OptimizerRecord, optimizer_info,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
        fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, phylo_signal_mi, fit_gllvm_mi, fit_gllvm_mi_multi,
+       fit_mi_discrete_gllvm, MiDiscreteFit,
        miss_control, impute_model,
        spatial_cov, relatedness_cov, pedigree_to_A, pedigree_to_Ainv_sparse,
        block_V, meta_V, meta_known_V, MetaVTerm,
@@ -455,7 +459,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        compare_fits_indep_vs_two_psi, compare_indep_vs_two_psi, compare_loadings,
        predictive_check, confint_inspect,
        deviance, profile_cross_rho_ci, predict_cross_covariance, predict_missing,
-       simulate_unit_trait, profile_cross_rho, rotate_loadings,
+       simulate_unit_trait, simulate_site_trait, profile_cross_rho, rotate_loadings,
        extract_rotated_loadings_table, extract_coevolution_modules, imputed,
        tidy, GllvmSummary,
        temporal_indep, temporal_dep, temporal_latent, TemporalTerm, TemporalContractError,

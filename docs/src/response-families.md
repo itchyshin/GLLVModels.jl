@@ -748,9 +748,12 @@ lognormal_response_mean(fit.β[1], fit.σ)    # E[y] for trait 1 at z = 0
 lognormal_response_mean.(fit.β, fit.σ)      # broadcast over the p intercepts
 ```
 
-Note that you must supply `η` yourself: `LognormalFit` defines no `getLV`,
-`predict`, or `link_residual` method, so latent scores and fitted linear
-predictors are not extracted from the fit object on this engine.
+To get these from a fit, use `predict(fit, Y)`, which returns
+`exp(η + σ²/2)` for each cell; `type = :link` returns `η`. `getLV(fit, Y)`
+returns the latent scores, and `residuals(fit, Y)` the quantile residuals
+(`type = :pearson` for `(log y − η) / σ`). A fit made with an `offset` uses the
+stored training offset; for new units from such a fit, pass theirs as
+`offset = O`, or the call is refused. `link_residual` has no `LognormalFit` method.
 
 **Surface limits.** Natively, `confint(fit, Y; method)` covers `LognormalFit`,
 but the R bridge rejects CI requests loudly, requiring `ci_method = "none"`. On the bridge,
@@ -1327,9 +1330,12 @@ does, not on every dataset. The guard does not remove Laplace error above the fl
 Missing responses (`missing` or `NaN`) are refused with an `ArgumentError` (gllvmTMB
 masks them per row).
 
-Only the no-covariate model is offered on this route,
-and `predict`, `confint`, `simulate` and the extractors below are not wired for
-its [`ZiFit`](@ref) result yet.
+Only the no-covariate model is offered on this route. `predict`, `fitted`,
+`residuals`, `getLV`, `confint`, `simulate`, `aic` and `bic` work on its
+[`ZiFit`](@ref) result; `communality`, `correlation` and `sigma_y_site` below are
+not wired for it yet. For `zi_binomial()`, `getLV`, `residuals` and
+`predict` (except `type = :zeroinfl`) use the trials stored on the fit, so they
+need a `Y` of the training size.
 
 ## Extractors
 

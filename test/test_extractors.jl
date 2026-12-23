@@ -164,7 +164,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test all(x -> isapprox(abs(x), 1.0; atol = 1e-8), extract_correlations(fit))
 
         # `level = :total` recovers the legacy total-variance forward.
-        @test extract_communality(fit; level = :total) ≈ GLLVModels.communality(fit)
+        @test extract_communality(fit; level = :total) ≈ GLLVModels.communality(fit; denominator = :site)
         @test extract_correlations(fit; level = :total) ≈ GLLVModels.correlation(fit)
         R_total = extract_correlations(fit; level = :total)
         @test all(≈(1.0; atol = 1e-10), diag(R_total))
@@ -479,6 +479,54 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test extract_proportions(fit) ≈ GLLVModels.proportions(fit; component = :shared) atol = 1e-10
         # Omega: the diagonal W tier is already inside the unit total.
         @test diag(extract_Omega(fit)) ≈ diag(Σ) atol = 1e-10
+
+        # extract_Sigma(level = :unit) must use the same identified total, so
+        # its diagonal agrees with sigma_y_site and the unique part is the
+        # remainder (LL' + diag(s) = Sigma), consistent with extract_correlations.
+        LL = fit.pars.Λ * fit.pars.Λ'
+        tot = extract_Sigma(fit; level = :unit, part = :total)
+        @test tot.Sigma ≈ Σ atol = 1e-10
+        @test tot.R ≈ extract_correlations(fit; level = :unit) atol = 1e-10
+        un = extract_Sigma(fit; level = :unit, part = :unique)
+        @test un.s ≈ diag(Σ) .- diag(LL) atol = 1e-10
+        @test Matrix(extract_Sigma(fit; level = :unit, part = :shared).Sigma) +
+              Diagonal(un.s) ≈ tot.Sigma atol = 1e-10
+
+        # Quantities that combine the two tiers keep the fitted split, so
+        # σ²_W + σ²_eps is not counted twice: the ICC is v_B / diag(Σ_y), and
+        # Omega at :total is Σ_y, the same as :auto.
+        vB = diag(LL) .+ fit.pars.σ²_B
+        @test extract_ICC_site(fit) ≈ vB ./ diag(Σ) atol = 1e-10
+        @test extract_Omega(fit; level = :total) ≈ Σ atol = 1e-10
+        @test extract_Omega(fit; level = :total) ≈ extract_Omega(fit) atol = 1e-10
+        s = summary(fit, Y)
+        @test s.ICC ≈ vB ./ diag(Σ) atol = 1e-10
+        @test s.Sigma_B .+ s.Sigma_W ≈ Σ atol = 1e-10
+
+        # Only extract_Sigma moved to the identified total. The other tier readouts
+        # keep the fitted split LL' + diag(σ²_B).
+        Σ_B = LL + Diagonal(fit.pars.σ²_B)
+        R_B = Σ_B ./ sqrt.(diag(Σ_B) * diag(Σ_B)')
+        @test maximum(abs, Σ .- Σ_B) > 1e-3
+        @test extract_residual_cov(fit) ≈ Σ_B atol = 1e-10
+        @test extract_residual_cor(fit) ≈ R_B atol = 1e-10
+        @test getResidualCov(fit) ≈ Σ_B atol = 1e-10
+        @test getResidualCor(fit) ≈ R_B atol = 1e-10
+        @test all(r.value ≈ Σ_B[r.trait_i, r.trait_j] for r in extract_Sigma_table(fit))
+        for r in plot_Sigma_table(fit; entries = :all, include_diagonal = true).data
+            @test r.estimate ≈ Σ_B[r.i, r.j] atol = 1e-10
+        end
+        for r in plot_Sigma_table(fit; part = :unique, entries = :diag, include_diagonal = true).data
+            @test r.estimate ≈ fit.pars.σ²_B[r.i] atol = 1e-10
+        end
+        @test all(r.estimate ≈ R_B[r.i, r.j] for r in plot_Sigma_heatmap(fit).data)
+        raw = extract_rotated_loadings_table(fit, Y)
+        stdz = extract_rotated_loadings_table(fit, Y; loading_scale = :standardized)
+        @test stdz.loading ≈ raw.loading ./ sqrt.(diag(Σ_B)[raw.trait]) atol = 1e-10
+
+        # The interval code reports the same ICC as the extractor.
+        @test GLLVModels._icc_packed(fit.pars.θ_packed, GLLVModels._derived_spec(fit), 3) ≈
+              extract_ICC_site(fit)[3] atol = 1e-10
     end
 
     @testset "extract_communality(level = :unit_obs) needs a W-tier loading block" begin

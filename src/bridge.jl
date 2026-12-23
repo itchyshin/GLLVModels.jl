@@ -662,16 +662,18 @@ const _BRIDGE_NO_CI_FAMILIES = (_BRIDGE_PERTRAIT_ORDINAL_FAMILIES..., "lognormal
                                 "truncated_poisson")
 # One-part families with no scalar-mean postfit extractor (residuals = y - mu,
 # parametric simulate): the ordinal families (no scalar response mean), plus
-# beta-binomial (no `residuals`/`simulate` method for BetaBinomialFit or its
-# grouped/grouped_cov siblings yet), plus lognormal (no extractor on
-# `LognormalFit` yet) and truncated Poisson (no extractor on
-# `TruncatedPoissonFit` yet).
+# beta-binomial (BetaBinomialFit and its grouped/grouped_cov siblings have
+# Dunn-Smyth and Pearson `residuals(fit, Y; N)` (#1979), and BetaBinomialGroupedFit has
+# `simulate` (#1542), but the bridge does not route either yet), plus lognormal (`LognormalFit`
+# has the extractors natively, but the bridge does not route them yet) and truncated Poisson
+# (`TruncatedPoissonFit` has `residuals` since #788 but no `simulate`, and this route does
+# not call it yet).
 const _BRIDGE_NO_SCALAR_POSTFIT_FAMILIES = (_BRIDGE_PERTRAIT_ORDINAL_FAMILIES...,
     "betabinomial", "lognormal", "truncated_poisson")
-# One-part families with `residuals` but NO `simulate` method on this engine: the
-# three zero-inflated fit types. They share the scalar-mean `residuals` extractor,
-# so the broader set above would advertise `postfit_simulate` for a route that
-# does not exist; this narrows that one column without changing any behaviour.
+# One-part families with `residuals` but no `simulate` ROUTE on the bridge: the
+# three zero-inflated fit types. `simulate(fit, n)` exists for them on this engine
+# (#1495, #1543), but the bridge does not route it yet, so the broader set above
+# would advertise `postfit_simulate` for a route that does not exist.
 const _BRIDGE_NO_SIMULATE_FAMILIES = ("zip", "zinb", "zib")
 
 # ZIB carries ONE shared scalar trials count `N::Int` (`struct ZIB`), not the
@@ -842,13 +844,13 @@ function bridge_capabilities()
     mask_ci_families = Set(_BRIDGE_MASK_CI_FAMILIES)
     no_ci_families = Set(_BRIDGE_NO_CI_FAMILIES)
     # Scalar-mean post-fit (residuals = y − μ, parametric simulate) excludes the
-    # ordinal families (no scalar response mean) and beta-binomial (no
-    # residuals/simulate extractor on this build yet). predict() IS wired for
+    # ordinal families (no scalar response mean) and beta-binomial (its `residuals`
+    # and `simulate` methods are not routed by the bridge yet). predict() IS wired for
     # ordinal via the cutpoints payload (type "prob"/"class") AND for
     # beta-binomial (the success probability μ), so it uses every one-part family.
     postfit_families = Set(filter(f -> !(f in _BRIDGE_NO_SCALAR_POSTFIT_FAMILIES), onepart))
     # `simulate` is narrower than `residuals`: the zero-inflated fit types have a
-    # residuals method but no simulate method on this engine.
+    # simulate method on this engine that the bridge does not route yet.
     simulate_families = Set(filter(f -> !(f in _BRIDGE_NO_SIMULATE_FAMILIES),
                                    collect(postfit_families)))
     predict_families = Set(onepart)
@@ -1050,7 +1052,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                                      size(Xlv, 2)) : NamedTuple()
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
-            comm  = Vector{Float64}(communality(fit))
+            comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
             scores_total = Matrix{Float64}(
                 getLV(fit, Yres; X_lv = Xlv, component = :total, rotate = true))
             scores_mean = Matrix{Float64}(
@@ -1103,7 +1105,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             end
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
-            comm  = Vector{Float64}(communality(fit))
+            comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
             scores = _bridge_scores(() -> getLV(fit, Yf; X = Xarr, rotate = true))
             df = count(!, coef_fixed) + _bridge_rr_df(p, K) + 1
             ci = ci_method == "none" ? nothing :
@@ -1146,7 +1148,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             Yc = Yf .- alpha
             Sigma = Matrix{Float64}(sigma_y_site(fit))
             corr  = Matrix{Float64}(correlation(fit))
-            comm  = Vector{Float64}(communality(fit))
+            comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
             scores = _bridge_scores(() -> getLV(fit, Yc; rotate = true))
             df = p + _bridge_rr_df(p, K) + 1
             # REML's synthetic GllvmFit carries no packed vector ⇒ no observed-
@@ -1189,7 +1191,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
         fit = fit_gaussian_gllvm(Yc; K = K, mask = M, offset = O)
         Sigma = Matrix{Float64}(sigma_y_site(fit))
         corr  = Matrix{Float64}(correlation(fit))
-        comm  = Vector{Float64}(communality(fit))
+        comm  = Vector{Float64}(communality(fit; denominator = :site))  # same denominator as Sigma
         scores = _bridge_scores(() -> getLV(fit, Yc; rotate = true))
         df = p + _bridge_rr_df(p, K) + 1
         ci = ci_method == "none" ? nothing :
@@ -1265,8 +1267,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             alpha = fit.β, dispersion = fill(NaN, p), df = p + _bridge_rr_df(p, K),
             scores = scores, ci = ci, mask = M)
     elseif key == "lognormal"
-        # No-X only. LognormalFit has no getLV / link-residual / confint adapter
-        # on this engine, so assemble the shared block ΛΛᵀ directly (the same
+        # No-X only. The bridge does not route getLV / confint for LognormalFit, and
+        # there is no link_residual method for it, so assemble the shared block ΛΛᵀ directly (the same
         # honest fallback `_bridge_assemble_ng` uses) and fence CI / X / X_lv /
         # masks via the existing list membership plus a loud CI guard.
         all(>(0), Yf) || throw(ArgumentError(
@@ -1291,7 +1293,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                    "shared scalar σ; y-scale loglik includes −Σ log y; " *
                    "no-X only; Sigma/correlation use the shared block " *
                    "Lambda*Lambda' only (communality 1); scores empty " *
-                   "(no getLV(::LognormalFit)); CI, X, X_lv, and masks " *
+                   "(the bridge does not call getLV(::LognormalFit) yet); CI, X, X_lv, and masks " *
                    "remain follow-ups; light no-X RCall logLik Δ PAID " *
                    "(test/parity/test_lognormal_parity.jl @ GLLVM_PARITY_TESTS=1; " *
                    "receipt abs≈2.24e-8 @ rtol 1e-6, seed=52, p=5, K=2, n=60)",
@@ -1300,7 +1302,8 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             # objective to rebuild on this engine yet).
             gradient_max = NaN)
     elseif key == "truncated_poisson"
-        # No-X only. TruncatedPoissonFit has no getLV / link-residual / confint
+        # No-X only. TruncatedPoissonFit has getLV since #788 but this route does not
+        # call it yet, and it has no link-residual / confint
         # adapter on this engine, so assemble the shared block ΛΛᵀ directly
         # (same honest fallback as lognormal) and fence CI / X / X_lv / masks
         # via list membership plus a loud CI guard. Frozen twin fid 10 admits
@@ -1335,7 +1338,7 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
                    "y ~ TruncPois(μ = exp(η)), log link on the untruncated " *
                    "mean; support y ≥ 1; no-X only; Sigma/correlation use " *
                    "the shared block Lambda*Lambda' only (communality 1); " *
-                   "scores empty (no getLV(::TruncatedPoissonFit)); CI, X, " *
+                   "scores empty (the bridge does not call getLV(::TruncatedPoissonFit) yet); CI, X, " *
                    "X_lv, and masks remain follow-ups; light no-X RCall logLik Δ PAID " *
                    "(test/parity/test_truncated_poisson_parity.jl @ GLLVM_PARITY_TESTS=1; " *
                    "receipt abs≈2.71e-9 @ rtol 1e-6, seed=53, p=5, K=2, n=60)",

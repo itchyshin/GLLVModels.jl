@@ -16,7 +16,7 @@ Z = randn(K, n)
 Y = Λ_true * Z .+ 0.4 .* randn(p, n)        # p × n: traits × individuals
 
 fit = fit_gaussian_gllvm(Y; K = K)
-c   = communality(fit)                       # p-vector, each in [0,1]
+c   = communality(fit; denominator = :site)  # p-vector, each in [0,1]
 
 labels = ["T$i" for i in 1:p]
 fig = Figure(size = (560, 360), backgroundcolor = :white)

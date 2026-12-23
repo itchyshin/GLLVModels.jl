@@ -122,6 +122,10 @@ The same four files after the change: `test_cv.jl` 197 passed (71+77+10+38+1),
 unsupported 19, species binomial 3, grouped 48; 267 passed, 0 failed, 0 errored.
 G18 alone on the fixed package: 38 passed, 0 failed. Full `Pkg.test` not run.
 No live RCall. See after-task `2026-12-12-g18-f1-gaussian-cv-mask.md`.
+2026-12-02: #1147 wrong close guard: commit `480738e` used a `fix:` headline; body declares issue 1147 via intended-closes HTML comment. Local `tools/wrong_close_guard.py` exit 0.
+
+2026-12-02: #1147 sources / phylo_latent / reml missing-NaN ArgumentError. Julia 1.10.14, 1 thread, OPENBLAS_NUM_THREADS=1. `test/auto/test_na_input_sources_phylo_reml_1147.jl` 24 passed (23.6s); neighbors `test_na_input_union_eltype_1252.jl` 22, `test_na_input_maskless_gaussian.jl` 23, news 9 (WALL 50.3s); `test_reml.jl` 23 (WALL 33.5s). Full `Pkg.test` not run. See after-task `2026-12-02-na-input-sources-phylo-reml-1147.md`.
+2026-12-12: G17-F1 missing-predictor Laplace determinant. Julia 1.10.10, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=1`. The mi() log-det in `missing_predictor_poisson.jl` and `missing_predictor_multi.jl` used the Fisher weight; TMB uses the observed Hessian. Gamma/log fixed parameters: observed-predictor gap to `laplace_loglik_site(...; hessian=:observed)` was −0.03310632188353502 and matched `hessian=:fisher` at 0.0; missing-predictor gap to a ForwardDiff −∂²ℓ/∂η² oracle was +0.0018067849509435518 and matched the Fisher oracle at 1.8e-15. After the switch those observed gaps are −3.68e-13 and +1.8e-15. Suite `test/test_missing_predictor_{dispersion,fiml,multi,phylo,poisson,z}.jl` on unfixed source: 112 passed, 0 failed, 0 errored, 0 broken (3m15.2s). Same suite with the new test still on unfixed source: 116 passed, 4 failed, 0 errored (the four G17-F1 observed-curvature comparisons). After the change: 123 passed, 0 failed, 0 errored, 0 broken (3m15.9s); per file 15 / 69 / 18 / 9 / 6 / 6. JET, Aqua, Allocs, and `Pkg.test()` were not run.
 2026-12-06: miss_fixed_effect_priors follow-up on PR #1679. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl"); include("test/auto/test_prior_table.jl")'`: fixed_effect_priors 80 passed, 0 failed (constructor 27, Gaussian wrap 20, Gaussian fixture 12, binomial K=0 12, shared slope 9); neighbor prior table 85 passed, 0 failed (45 + 40). R extension fixtures from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, TMB 1.9.10, `TMB::openmp(1)`. Comparator holds for binomial logit and probit `K=0` coefficients, unpenalised logLik, and local posterior SEs, and for the shared logit slope. Gaussian latent rank and species-specific `trait:x` slopes are not pinned. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. See after-task `2026-12-06-miss-fixed-effect-priors-ext.md`.
 
 2026-12-06: miss_fixed_effect_priors Gaussian slice. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl")'`: 54 passed, 0 failed (constructor 27, Gaussian wrap 17, R fixture 10). Neighbor `test/auto/test_prior_table.jl`: 85 passed, 0 failed (45 + 40). No `API_STABLE` test exists. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. R fixture from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, `TMB::openmp(1)`. Comparator holds: constructor SD max abs 4.44e-15; coef max abs 4.94e-8; logLik abs 2.21e-7; sigma abs 1.27e-8. See after-task `2026-12-06-miss-fixed-effect-priors.md`.
@@ -137,6 +141,10 @@ cursor-cloud-1128.
 behaviour claim; regression test documents pairing rules on seed 200. See
 after-task `2026-11-26-docs-1487-ordination-rotation-pairing.md`.
 2026-12-14: extract_communality(:unit_obs) without a W loading block (W7G-19). `test/test_extractors.jl` on Julia 1.12.6 with `--check-bounds=yes`: 126 passed, 0 failed. Same test file on `main` 11ff898cf fails (124 passed, 2 failed). Full suite, Totoro, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`, `GLLVM_TEST_SHARD=k/8` for k = 1..8, `julia --project=. -e 'using Pkg; Pkg.test()'` (bounds checks on, Aqua and JET included): Julia 1.12.6 45337 passed, 0 failed, 0 errored, 115 broken; Julia 1.13.4 45339 passed, 1 failed, 0 errored, 115 broken (the one failure is `test/test_phylo_latent_twin.jl:90`, the known 1.13 baseline). After-task `2026-12-14-w7g-19-communality-unit-obs-no-loadings.md`.
+2026-11-27: #1533 `simulate(COMPoissonFit, n)`. Julia 1.10+:
+`julia --project=. --startup-file=no -e 'include("test/test_simulate_compoisson.jl")'`.
+Internal `_compoisson_sample` (inversion on truncated pmf); `simulate(fit::COMPoissonFit, n; rng)`.
+No new exports. See after-task `2026-11-27-simulate-compoisson-1533.md`.
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia
@@ -162,11 +170,30 @@ changes. Julia 1.10.14 diagnostic only (not CI). After-task:
 and `_bfgs_continuation` use `_nb1_grouped_g_met` on the retained stage. Test
 `test/test_issue_1482_poisson_weighted_converged.jl`; `test_convergence_553_554.jl`
 and `test_optimizer_selection.jl` green locally.
+
+2026-11-22: #1186 `confint(...; objective = :va)` for `ExponentialFit`. Julia 1.10.14,
+`julia --project=. test/test_variational_exponential.jl`: 39 passed, 0 failed, 15.5s.
+`julia --project=. test/test_confint_family.jl`: 345 passed, 0 failed, 8m06s.
+See after-task `2026-11-22-confint-va-exponential-1186.md`.
 2026-11-22: #1215 ForwardDiff Cholesky diagonal-start gradient. Julia 1.12.7,
 `JULIA_NUM_THREADS=1`. `test/test_forwarddiff_cholesky_diagonal_start.jl`: 2/2;
 `test/test_lowrank_cholesky.jl`: 12/12; `test/test_likelihood.jl`: 4/4;
 `test/test_profile_quad_cancellation.jl`: (included in run below). Full
 `Pkg.test` not run.
+
+2026-11-26: #1493 `simulate(fit, n)` for `ZIPFit`, `ZINBFit`, `HurdlePoissonFit`.
+Julia 1.13.4, `JULIA_NUM_THREADS` default, cloud VM. New file
+`test/test_simulate_twopart.jl`: 9 passed, 0 failed, 31.3s. Neighbor
+`test/test_simulate.jl`: 5 passed, 0 failed, 27.0s. Full `Pkg.test` not run.
+See after-task `2026-11-26-simulate-twopart-1493.md`.
+
+2026-11-26: #1463 TweedieGroupedFit post-fit (`getLV`, `predict`, `residuals`;
+`fitted` via existing `AnyGllvmFit` dispatch). `julia --project=. test/test_tweedie_grouped_postfit.jl`: 18/18. After-task: `docs/dev-log/after-task/2026-11-26-tweedie-grouped-postfit-1463.md`.
+
+2026-11-26: #1432 ordinal post-fit eltype parity. `predict`/`fitted`/`residuals`/`getLV`
+for `OrdinalFit`, `OrdinalPerTraitFit`, and `OrdinalPerTraitCovFit` call
+`_ordinal_prepare_postfit_y` (same conversions as fit: integer `Float64`, `Union{Missing,Int}`).
+`julia --project=. test/test_ordinal_postfit_eltype.jl`: 7/7 pass.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
@@ -22959,3 +22986,4 @@ the paired mask. The reader source check passed for 24 files.
 
 2026-12-22: refs #1651 censored Poisson intervals. `confint(fit, Y; method = :bootstrap)` now throws an ArgumentError; it used to return NaN limits with no converged replicate. The docs state when `mask` and `offset` are needed. Julia 1.13.1 with 4 threads, `OPENBLAS_NUM_THREADS=1`; R 4.6.1, gllvmTMB 0.9.0 (`c6a2bced7`), TMB 1.9.25, on Totoro. An independent review of `ada83436e` passed 1732 assertions in the new and neighbouring files, compared 154 quantities with R on four data sets with none outside `1e-6 + 1e-4 * max(|R|, |Julia|)`, and saw each of four planted faults fail the tests. The full `Pkg.test`, JET, Aqua and the Documenter build were not run in that review. See [the after-task report](after-task/2026-12-22-censored-poisson-bootstrap-refusal.md).
 2026-12-22: refs #2061 Gaussian `ordination_uncertainty`. PR 2061 (head `a3ee747f5`) is merged into main `2567fb2e5` with the `has_diag` fix `8f42e68bd`, and the default is now `parm_uncertainty = true`, because gllvmTMB always includes parameter uncertainty. `parm_uncertainty = false` stays and is documented as not matching R. Totoro, one Julia and one BLAS thread per process; Julia 1.13.1 and 1.10.12, R 4.6.1, gllvmTMB 0.9.3; code `af90b8b79`. `test_ordination_uncertainty.jl` passed 1784 of 1784 on both Julia versions; the same file gave 66 failures and 52 errors on the PR head merged into main and 12 failures with the `has_diag` fix but the old default. Seven neighbouring files passed 1526 assertions and the quality file passed 11 with Aqua 0.8.16 and JET 0.13.7. Against R on 16 Gaussian fits (4 scorecard fits, 6 on three new seeds, 6 on fixed matrices; 8 with `has_diag`), all 16 logLik, 1782 default standard errors and 2542 covariances were inside `1e-6 + 1e-4 * max(|R|, |Julia|)`. Scores missed in 22 of 1782 cases in the three K = 2 fits with R's default optimiser and in none with a tight R optimiser. With `parm_uncertainty = false` all 1782 standard errors were too small, by up to 9.5% on the scorecard data and up to 36% at 60 sites. Documenter `--local` build exit 0, reader check passed on 39 pages. After independent review (code `9e1ba228a`) the warning for an information matrix that is not positive definite appears on every call, four statements in the text were corrected, and K = 2 values from gllvmTMB and the NaN path are tested. `test_ordination_uncertainty.jl` then passed 1963 of 1963 on both Julia versions, with and without `--check-bounds=yes`, and the seven neighbouring files passed the same 1526 on 1.13.1. The full suite was not run. See [the after-task note](after-task/2026-12-22-gaussian-ordination-uncertainty-default.md).
+- Tests: `FifthReviewTests` (3). Pinned bytes change in `tools/core070_postcoef_fit_health.py` and `tools/test_postcoef_numerical_admission.py`, so the launcher pins need the planned rebind (branch `claude/postcoef-pin-rebind-20261107` not touched).

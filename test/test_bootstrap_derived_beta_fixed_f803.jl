@@ -27,7 +27,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
     @testset "bootstrap_ci_derived: the refit receives the mask" begin
         seen = Any[]
         spy = (yb; kw...) -> (push!(seen, get(kw, :β_fixed, nothing)); fit_gaussian_gllvm(yb; kw...))
-        r = quiet(() -> GLLVModels.bootstrap_ci_derived(fit, f -> GLLVModels.communality(f)[1];
+        r = quiet(() -> GLLVModels.bootstrap_ci_derived(fit, f -> GLLVModels.communality(f; denominator = :site)[1];
                                                         y = yx, X = X, n_boot = 12, seed = 2, _refit = spy))
         @test length(seen) == 12
         @test all(m -> m == [false, true], seen)
@@ -54,7 +54,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Logging
         fit0 = fit_gaussian_gllvm(yx; K = 1, X = X)
         seen = Any[]
         spy = (yb; kw...) -> (push!(seen, haskey(kw, :β_fixed)); fit_gaussian_gllvm(yb; kw...))
-        quiet(() -> GLLVModels.bootstrap_ci_derived(fit0, f -> GLLVModels.communality(f)[1];
+        quiet(() -> GLLVModels.bootstrap_ci_derived(fit0, f -> GLLVModels.communality(f; denominator = :site)[1];
                                                     y = yx, X = X, n_boot = 10, seed = 4, _refit = spy))
         quiet(() -> GLLVModels.bootstrap_Sigma_r(fit0; y = yx, X = X, n_boot = 10, seed = 5,
                                                  progress = false, _refit = spy))

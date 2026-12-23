@@ -118,6 +118,8 @@ fit_gaussian_mi_phylo
 phylo_signal_mi
 fit_gllvm_mi
 fit_gllvm_mi_multi
+fit_mi_discrete_gllvm
+MiDiscreteFit
 ```
 
 ### Loading ridge path
