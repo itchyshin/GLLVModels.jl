@@ -79,7 +79,7 @@ function _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
     local cholH
     for _ in 1:maxiter
         a = u[leaf_pos]                              # length p species effects
-        η = _clamp_eta.(β .+ a)
+        η = _clamp_eta.(Ref(link), β .+ a)
         μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s_tot = zeros(p); W_tot = zeros(p)
@@ -159,7 +159,7 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
     û === nothing && return -Inf
 
     a = û[leaf_pos]
-    η = _clamp_eta.(β .+ a)
+    η = _clamp_eta.(Ref(link), β .+ a)
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     ℓ = 0.0
     @inbounds for t in 1:p, s in 1:n
