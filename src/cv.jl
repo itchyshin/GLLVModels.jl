@@ -280,7 +280,10 @@ end
 function _cv_cell_eval(fit, family::NegativeBinomial, y::Real, μ::Real, t::Int, s::Int, N_mat, rng::AbstractRNG; heldout::Bool = false)
     μ_c = max(Float64(μ), 1e-12)
     r_disp = _cv_disp(fit, heldout ? (:r, :rvec) : (:r, :rvec, :r_group), 1.0, t, heldout)
-    d = _NB2Mean(μ_c, r_disp)    # accurate at the Poisson limit, for the score and the residual
+    # Accurate at the Poisson limit, for the score and the residual. The mean is capped at 1e12
+    # times the size (success probability 1e-12), so a predicted mean that overflows to Inf still
+    # gives a finite score.
+    d = _NB2Mean(min(μ_c, 1e12 * r_disp), r_disp)
     yi = round(Int, y)
     ll = logpdf(d, yi)
     r = _ds_z_discrete(d, yi, rand(rng))

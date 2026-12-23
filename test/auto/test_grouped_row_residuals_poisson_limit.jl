@@ -31,4 +31,14 @@ import Distributions
         @test first.(nbcv) ≈ first.(pcv) atol = 1e-6
         @test last.(nbcv) ≈ last.(pcv) atol = 1e-6
     end
+    # A predicted mean far above the size, or overflowed to Inf, still gives a finite score and
+    # residual: the mean is capped at 1e12 times the size.
+    for y in (0, 3)
+        ref_cap = G._cv_cell_eval((r = 2.0,), nb, y, 2e12, 1, 1, nothing, Xoshiro(1))
+        @test all(isfinite, ref_cap)
+        for μ in (1e20, 1e300, Inf)
+            @test collect(G._cv_cell_eval((r = 2.0,), nb, y, μ, 1, 1, nothing, Xoshiro(1))) ≈
+                  collect(ref_cap) rtol = 1e-10
+        end
+    end
 end
