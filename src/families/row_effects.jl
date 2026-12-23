@@ -189,6 +189,7 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
 
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
+    _refuse_identity_link("fit_roweffect_gllvm", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_roweffect_gllvm", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 
