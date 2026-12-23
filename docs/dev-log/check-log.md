@@ -150,6 +150,11 @@ changes. Julia 1.10.14 diagnostic only (not CI). After-task:
 and `_bfgs_continuation` use `_nb1_grouped_g_met` on the retained stage. Test
 `test/test_issue_1482_poisson_weighted_converged.jl`; `test_convergence_553_554.jl`
 and `test_optimizer_selection.jl` green locally.
+2026-11-22: #1215 ForwardDiff Cholesky diagonal-start gradient. Julia 1.12.7,
+`JULIA_NUM_THREADS=1`. `test/test_forwarddiff_cholesky_diagonal_start.jl`: 2/2;
+`test/test_lowrank_cholesky.jl`: 12/12; `test/test_likelihood.jl`: 4/4;
+`test/test_profile_quad_cancellation.jl`: (included in run below). Full
+`Pkg.test` not run.
 
 2026-11-18: Plan A draft CI (Shinichi approved 18 Nov 2026). No Julia tests:
 the change is workflow YAML only. `actionlint` 1.7.7 on
