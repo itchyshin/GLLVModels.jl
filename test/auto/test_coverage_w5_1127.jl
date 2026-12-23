@@ -43,8 +43,8 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions, Statistics
         @test GLLVModels._nparams(fgc) == p + q + GLLVModels.rr_theta_len(p, K) + length(fgc.φ)
         @test occursin("BetaBinomialGroupedCovFit", sprint(show, fgc))
         @test_throws ArgumentError predict(fgc, Y, X3; type = :bogus)
-        _ = predict(fgc, Y, X3; type = :mean)
-        _ = getLV(fgc, Y, X3; rotate = false)
+        _ = predict(fgc, Y, X3; type = :mean, N = N)
+        _ = getLV(fgc, Y, X3; N = N, rotate = false)
         fit8c = BetaBinomialGroupedCovFit(fgc.β, fgc.γ, fgc.γ_fixed, fgc.Λ, fgc.φ, fgc.group,
                                            fgc.link, fgc.loglik, fgc.converged, fgc.iterations)
         @test fit8c.hessian === :fisher

@@ -41,7 +41,10 @@ using GLLVModels, Test, Random, Distributions, Statistics
     Nm = fill(4, p, 15)
     Y2 = simulate(fit, 15; N = Nm, rng = MersenneTwister(4))
     @test size(Y2) == (p, 15) && all(0 .≤ Y2 .≤ 4)
-    @test_throws ArgumentError simulate(fit, 10; offset = zeros(p, 10))
+    # The Laplace BinomialFit takes `offset`: zeros draw as no offset does.
+    @test simulate(fit, 10; offset = zeros(p, 10), rng = MersenneTwister(5)) ==
+          simulate(fit, 10; rng = MersenneTwister(5))
+    @test_throws DimensionMismatch simulate(fit, 10; offset = zeros(p, 9))
   end
 
   @testset "ordinal simulation" begin
