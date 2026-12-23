@@ -81,16 +81,29 @@ using Distributions: Poisson, Binomial
                 e
             end
             @test err isa ArgumentError && occursin("Y[2, 7] = NaN", err.msg)
+            @test occursin("put a valid value there", err.msg) && !occursin("`N`", err.msg)
 
             # Binomial N = 10 fit: omitting N (one trial assumed) is refused, not a
             # silent ordination against the wrong trial counts.
             @test_throws ArgumentError lv(fb, Yb, nothing)
             @test_throws ArgumentError pr(fb, Yb, nothing)
+            # The advice to pass `N` is given only where the method takes it.
+            err = try
+                lv(fb, Yb, nothing)
+                nothing
+            catch e
+                e
+            end
+            @test occursin("pass the trial counts", err.msg) == takesN
+            @test occursin("Trial counts above 1 are not supported here", err.msg) == !takesN
             if takesN
                 @test all(isfinite, lv(fb, Yb, N10))
                 @test all(isfinite, pr(fb, Yb, N10))
-                # A trial matrix of the wrong shape names both shapes.
-                @test_throws DimensionMismatch lv(fb, Yb, fill(10, p, n + 1))
+                # Extra columns of N are ignored; a missing column or an extra row is refused.
+                Nwide = hcat(N10, fill(3, p, 2))
+                @test lv(fb, Yb, Nwide) == lv(fb, Yb, N10)
+                @test pr(fb, Yb, Nwide) == pr(fb, Yb, N10)
+                @test_throws DimensionMismatch lv(fb, Yb, fill(10, p, n - 1))
                 @test_throws DimensionMismatch lv(fb, Yb, fill(10, p + 1, n))
             end
         end

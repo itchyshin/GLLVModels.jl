@@ -867,22 +867,33 @@ end
 # the whole site is returned at z = 0, and a Binomial count above the trial count (what
 # an omitted `N` gives after an `N > 1` fit) yields a finite, wrong mode. Both are
 # refused here, with the fitters' own support table (`_family_support_kind`).
-function _check_postfit_response(family, Y::AbstractMatrix, N, caller::AbstractString)
-    N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
-        "$caller: N must have the shape of Y, $(size(Y)); got $(size(N))"))
+# `N` may have more columns than `Y` (only the first `size(Y, 2)` are read). `takes_N = false`
+# is for a method without an `N` keyword (quadratic), where the advice to pass `N` is useless.
+function _check_postfit_response(family, Y::AbstractMatrix, N, caller::AbstractString;
+        takes_N::Bool = true)
+    p, n = size(Y)
+    N === nothing || (size(N, 1) == p && size(N, 2) >= n) || throw(DimensionMismatch(
+        "$caller: N must have a row for each row and a column for each column of Y, " *
+        "$(size(Y)); got $(size(N))"))
     kind = _family_support_kind(family)
     kind === nothing && return nothing
-    p, n = size(Y)
     for s in 1:n, t in 1:p
+        y = Y[t, s]
         nt = N === nothing ? 1 : N[t, s]
-        _in_support(kind, Y[t, s], nt) && continue
+        _in_support(kind, y, nt) && continue
         trials = kind === :binomial ? " with N[$t, $s] = $nt" : ""
-        hint = kind === :binomial && N === nothing ?
-            " `N` was not given, so one trial per cell is assumed: pass the trial counts " *
-            "the model was fitted with." : ""
-        throw(ArgumentError("$caller: Y[$t, $s] = $(Y[t, s]) is outside the " *
+        hint = if kind === :binomial && N === nothing && isfinite(y) && y > nt
+            takes_N ? " `N` was not given, so one trial per cell is assumed: pass the trial " *
+                      "counts the model was fitted with." :
+                      " Trial counts above 1 are not supported here: this method takes no `N` " *
+                      "and assumes one trial per cell."
+        else
+            " If this cell was masked or missing in the fit, put a valid value there: this " *
+            "method takes no mask, so it uses that value as an observed response."
+        end
+        throw(ArgumentError("$caller: Y[$t, $s] = $y is outside the " *
             _support_text(kind) * trials * ". The latent scores are conditional modes " *
-            "given Y, so every cell must hold a valid response; NaN and Inf are not." * hint))
+            "given Y, so every cell must hold a valid response." * hint))
     end
     return nothing
 end
