@@ -355,8 +355,8 @@ end
 
 # Largest attainable decrease, in log-likelihood units, that still counts as an optimum.
 # A decrease `D` puts every estimate within `sqrt(2D)` standard errors of the optimum, so
-# 1e-4 means within 0.014 standard errors.
-const _STATIONARITY_ETA = 1e-4
+# 1e-3 means within 0.045 standard errors.
+const _STATIONARITY_ETA = 1e-3
 
 # A decrease below `kappa` times the measured rounding error of the objective cannot be
 # told from rounding and also counts as an optimum.
