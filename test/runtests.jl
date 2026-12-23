@@ -205,6 +205,7 @@ _register_shard_table!(4, (
         "test_simulate_1539.jl",
         "test_simulate_1536.jl",
         "test_simulate_1532.jl",
+        "test_summary_table.jl", "test_formula.jl", "test_simulate.jl", "test_simulate_1537.jl",
         "test_species_covariates.jl", "test_fourthcorner.jl", "test_structural_confint.jl",
         "test_variational_negbin.jl", "test_variational_dgamma.jl", "test_bridge_grouped_dispersion.jl",
         "test_bridge_x.jl", "test_bridge_lognormal.jl", "test_bridge_truncated_input.jl",
@@ -1094,6 +1095,7 @@ println(_SHARD === nothing ?
     _shard_include("test_simulate_1539.jl")
     _shard_include("test_simulate_1536.jl")
     _shard_include("test_simulate_1532.jl")
+    _shard_include("test_simulate_1537.jl")
     _shard_include("test_species_covariates.jl")
     _shard_include("test_fourthcorner.jl")
     _shard_include("test_row_effects.jl")
