@@ -272,9 +272,10 @@ Otherwise the bootstrap model spec would not match the fitted spec.
 
 `parms` selects a subset of returned terms (default `nothing` = all).
 Accepts a `String` or `Symbol` (single term name) or a vector of them (a mixed
-vector of `String` and `Symbol` is fine), as `confint` and `profile_ci` do. A
-`Symbol` selects the same terms as the equal `String`. Anything else throws an
-`ArgumentError` naming `parms`.
+vector of `String` and `Symbol` is fine), as `confint` does; `profile_ci` takes
+one name (`String` or `Symbol`) at a time, not a vector. A `Symbol` selects the
+same terms as the equal `String`. Anything else throws an `ArgumentError` naming
+`parms`.
 
 `n_boot` defaults to 100; publication-grade is 500–2000.
 

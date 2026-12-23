@@ -30,4 +30,11 @@ using GLLVModels, Test, Random
     @test occursin("parms", e.msg)
     @test_throws ArgumentError bootstrap_ci(fit; kw..., parms = [1])
     @test_throws ArgumentError bootstrap_ci(fit; kw..., parms = 2.5)
+
+    # What the docstring says about profile_ci: one name at a time, String or Symbol.
+    a = profile_ci(fit, "sigma_eps"; y = y)
+    b = profile_ci(fit, :sigma_eps; y = y)
+    @test isequal(a, b)
+    @test_throws MethodError profile_ci(fit, ["sigma_eps"]; y = y)
+    @test_throws MethodError profile_ci(fit, [:sigma_eps]; y = y)
 end
