@@ -142,8 +142,8 @@ gllvmTMB `nbinom2` model) fitted with adaptive Gauss-Hermite quadrature. Also
 reached as `fit_gllvm(Y; family=NegativeBinomial(), K, disp_group=..., aghq=...)`.
 `aghq` follows [`fit_poisson_gllvm`](@ref): `false` (use `fit_nb_gllvm_grouped`
 directly), `1` (Laplace), a node count, or `true`/`:auto` (5 nodes, declined at 20
-traits or more). Ineligible requests (`K` above 5, non-log link) keep the Laplace
-fit with a warning and a recorded reason. The warm start is the Laplace fit;
+traits or more). Ineligible requests (`K` above 5) keep the Laplace
+fit with a warning and a recorded reason. A link other than `LogLink()` is refused. The warm start is the Laplace fit;
 convergence means the frozen-node gradient rule, not re-adapted stationarity.
 `aghq_control` is as for Poisson. `hessian` must be `:observed`.
 """

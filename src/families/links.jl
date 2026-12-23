@@ -86,13 +86,14 @@ function _check_laplace_log_link_only(link::Link, caller::AbstractString, family
 end
 
 function _check_count_laplace_links(link::Link, caller::AbstractString, family_label::AbstractString;
-        allow_identity::Bool = false)
-    if allow_identity
-        link isa Union{LogLink, IdentityLink} || throw(ArgumentError(
-            "$caller: $family_label Laplace fitters support only LogLink and IdentityLink; " *
-            "got $(nameof(typeof(link)))."))
-    else
-        _check_laplace_log_link_only(link, caller, family_label)
-    end
-    return nothing
+        allow_identity::Bool = false, allow_inverse::Bool = false)
+    link isa LogLink && return nothing
+    allow_identity && link isa IdentityLink && return nothing
+    allow_inverse && link isa InverseLink && return nothing
+    names = ["LogLink"]
+    allow_identity && push!(names, "IdentityLink")
+    allow_inverse && push!(names, "InverseLink")
+    throw(ArgumentError(
+        "$caller: $family_label Laplace fitters support only $(join(names, ", ", " and ")); " *
+        "got $(nameof(typeof(link)))."))
 end
