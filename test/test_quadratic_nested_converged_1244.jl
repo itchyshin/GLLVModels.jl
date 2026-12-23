@@ -26,4 +26,44 @@ using GLLVModels, Test, Random, Distributions
         @test isfinite(quad.loglik)
         @test quad.loglik >= lin.loglik - 1e-6 || !quad.converged
     end
+
+    # The reference fit must run for every family. It once passed a Poisson-only keyword to
+    # all of them, threw, and the check was then skipped without a message.
+    lg(x) = 1 / (1 + exp(-x))
+    function cell(family, n, p, K, seed, curvature)
+        rng = MersenneTwister(1000 * seed + 10 * p + n)
+        β = rand(rng, p) .* 0.8 .+ 0.3
+        Λ = 0.5 .* randn(rng, p, 2)
+        z = randn(rng, n, 2)
+        n == 400 || (Λ = Λ[:, 1:K]; z = z[:, 1:K])
+        η = β .+ Λ * z' .+ curvature .* sum(abs2, z; dims = 2)'
+        draw(x) = family isa Poisson ? rand(rng, Poisson(exp(x))) :
+                  family isa NegativeBinomial ? rand(rng, NegativeBinomial(3, 3 / (3 + exp(x)))) :
+                  family isa Gamma ? rand(rng, Gamma(3, exp(x) / 3)) :
+                  family isa Beta ? clamp(rand(rng, Beta(8lg(x - 0.7), 8(1 - lg(x - 0.7)))), 1e-4, 1 - 1e-4) :
+                  rand(rng, Binomial(8, lg(x - 0.7)))
+        return Float64.(draw.(η))
+    end
+    # Each cell stopped below its linear fit and said converged = true.
+    cells = (
+        ("Poisson", Poisson(), (80, 6, 2, 3, -0.15), (Y, N, K) -> fit_poisson_gllvm(Y; K = K)),
+        ("NB2", NegativeBinomial(), (400, 5, 1, 2, 0.0), (Y, N, K) -> fit_nb_gllvm(Int.(Y); K = K)),
+        ("Gamma", Gamma(), (30, 8, 1, 1, -0.15), (Y, N, K) -> fit_gamma_gllvm(Y; K = K)),
+        ("Beta", Beta(), (80, 6, 2, 1, 0.0), (Y, N, K) -> fit_beta_gllvm(Y; K = K)),
+        ("Binomial", Binomial(), (80, 6, 2, 1, 0.0), (Y, N, K) -> fit_binomial_gllvm(Int.(Y); K = K, N = N)),
+    )
+    @testset "$name: the check runs, against the nested model" for (name, family, c, linear) in cells
+        Y = cell(family, c...)
+        K = c[3]
+        N = family isa Binomial ? fill(8, size(Y)) : nothing
+        lin = linear(Y, N, K)
+        @test lin.converged
+        nested = GLLVModels._quadratic_nested_linear_loglik(Y, family, K,
+            GLLVModels._cov_default_link(family), N; g_tol = 1e-5, iterations = 500,
+            newton_maxiter = 100, newton_tol = 1e-9)
+        @test nested ≈ lin.loglik atol = 1e-6
+        quad = N === nothing ? fit_quadratic_gllvm(Y; family = family, K = K) :
+               fit_quadratic_gllvm(Y; family = family, K = K, N = N)
+        @test quad.loglik >= lin.loglik || !quad.converged
+    end
 end

@@ -381,10 +381,14 @@ end
 
 function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, link::Link,
         N; g_tol::Real, iterations::Integer, newton_maxiter::Integer, newton_tol::Real)
-    kwargs = (; family = family, K = K, link = link, g_tol = g_tol, iterations = iterations,
-              newton_maxiter = newton_maxiter, newton_tol = newton_tol,
-              _warn_zero_columns = false)
-    nf = N === nothing ? fit_gllvm(Y; kwargs...) : fit_gllvm(Y; N = N, kwargs...)
+    kwargs = (; K = K, link = link, g_tol = g_tol, iterations = iterations,
+              newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+    # `_warn_zero_columns` is a Poisson-only keyword. Beta must use its shared-dispersion
+    # fitter: `fit_gllvm` gives Beta one dispersion per trait, which is not nested here.
+    nf = family isa Poisson ? fit_poisson_gllvm(Y; kwargs..., _warn_zero_columns = false) :
+         family isa Beta ? fit_beta_gllvm(Y; kwargs...) :
+         N === nothing ? fit_gllvm(Y; family = family, kwargs...) :
+         fit_gllvm(Y; family = family, N = N, kwargs...)
     return nf.loglik
 end
 
@@ -475,7 +479,8 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
                                         iterations = iterations,
                                         newton_maxiter = newton_maxiter,
                                         newton_tol = newton_tol)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         NaN
     end
     conv = _quadratic_veto_converged_below_nested(loglik, nested_ll, conv)
