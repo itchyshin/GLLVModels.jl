@@ -123,9 +123,9 @@ _glm_logpdf(f::TweedieED, μ, n, y) = tweedie_logpdf(y, μ, f.φ, f.p)
     tweedie_cdf(y, μ, φ, p) -> Float64
 
 Tweedie (compound Poisson–Gamma, `1 < p < 2`) CDF `P(Y ≤ y)` for `y ≥ 0`: the exact
-atom `P(Y = 0) = exp(−μ^{2−p}/(φ(2−p)))` plus, for `y > 0`, the integral of the
-positive continuous density (`exp(tweedie_logpdf)`) over `(0, y]` by composite
-Simpson quadrature. Used by the Dunn–Smyth residual.
+atom `P(Y = 0) = exp(−μ^{2−p}/(φ(2−p)))` plus, for `y > 0`, the positive-part mass
+`P(0 < Y ≤ y)` from the compound Poisson–Gamma representation (a Poisson-weighted sum
+of Gamma CDFs). Used by the Dunn–Smyth residual.
 """
 function tweedie_cdf(y::Real, μ::Real, φ::Real, p::Real)
     y = float(y); μ = float(μ); φ = float(φ); p = float(p)
@@ -134,20 +134,65 @@ function tweedie_cdf(y::Real, μ::Real, φ::Real, p::Real)
     return clamp(F0 + _tweedie_cdf_pos(y, μ, φ, p), 0.0, 1.0)
 end
 
-# Integral of the positive-part Tweedie density over (0, y] by composite Simpson's
-# rule (the density is smooth and bounded on (0, y]; the `m`-point grid is ample for
-# the residual PIT). The 0 endpoint is finite (the density → 0 there) but evaluated
-# at a tiny ε to avoid log(0).
+# Positive-part mass P(0 < Y ≤ y). A Tweedie variable with 1 < p < 2 is a Poisson(λ) sum
+# of independent Gamma(shape a, scale γ) jumps,
+#   λ = μ^(2−p) / (φ (2−p)),   a = (2−p)/(p−1),   γ = φ (p−1) μ^(p−1)      (λ a γ = μ),
+# so  P(0 < Y ≤ y) = Σ_{N ≥ 1} Poisson(N; λ) · P(Gamma(N a, γ) ≤ y).
+# The summand has a single peak in N: climb to it from a guess, then add terms on both
+# sides until they are exp(−45) of the peak. Every term is a probability, so nothing
+# cancels and nothing depends on a grid in y.
+#
+# This replaces a 200-point composite Simpson rule over (0, y]. That rule was wrong
+# whenever the density was narrow against the grid step y/200 (it returned 1.4e-6 at
+# y = 1000, μ = 1, φ = 0.1, p = 1.5, where the CDF is 1 to 14 digits) and whenever
+# p > 1.5, where the jump shape a is below 1 and the density is unbounded at 0 (0.093
+# at y = 0.02, μ = 3, φ = 1, p = 1.6, where the CDF is 0.0272).
 function _tweedie_cdf_pos(y::Float64, μ::Float64, φ::Float64, p::Float64)
-    m = 200                                   # even → m+1 grid points
-    h = y / m
-    ε = 1e-12 * y
-    f(t) = exp(tweedie_logpdf(max(t, ε), μ, φ, p))
-    s = f(0.0) + f(y)
-    @inbounds for i in 1:(m - 1)
-        s += (isodd(i) ? 4.0 : 2.0) * f(i * h)
+    μ = max(μ, 1e-12)                          # as in `tweedie_logpdf`
+    λ = μ^(2.0 - p) / (φ * (2.0 - p))
+    a = (2.0 - p) / (p - 1.0)
+    x = y / (φ * (p - 1.0) * μ^(p - 1.0))      # y on the unit-scale Gamma axis
+    (isfinite(λ) && λ > 0 && x > 0) || return 0.0
+    logλ = log(λ)
+    @inline logterm(N) = N * logλ - λ - loggamma(N + 1.0) + logcdf(Gamma(N * a, 1.0), x)
+
+    # Start near the smaller of the Poisson mode and the largest N whose Gamma mean is
+    # below y, then climb to the peak of the summand.
+    N0 = max(1, round(Int, min(λ, x / a, 1.0e15)))
+    w0 = logterm(N0)
+    while true
+        wu = logterm(N0 + 1)
+        if wu > w0
+            N0 += 1; w0 = wu
+        elseif N0 > 1
+            wd = logterm(N0 - 1)
+            if wd > w0
+                N0 -= 1; w0 = wd
+            else
+                break
+            end
+        else
+            break
+        end
     end
-    return s * h / 3.0
+    isfinite(w0) || return 0.0                 # every term underflows: no mass below y
+    drop = 45.0
+    s = 1.0                                    # Σ exp(logterm − w0), peak term = 1
+    N = N0 + 1
+    while true
+        d = logterm(N) - w0
+        d > -drop || break                     # also stops on a NaN term
+        s += exp(d)
+        N += 1
+    end
+    N = N0 - 1
+    while N >= 1
+        d = logterm(N) - w0
+        d > -drop || break
+        s += exp(d)
+        N -= 1
+    end
+    return min(exp(w0) * s, 1.0)
 end
 
 """
@@ -363,6 +408,8 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_tweedie_gllvm")
+    _check_dispersion_init(p_init, "p_init", "fit_tweedie_gllvm"; lo = 1.0, hi = 2.0)
     logφ0 = log(float(φ_init))
     ξ0 = log((float(p_init) - 1.0) / (2.0 - float(p_init)))   # logit(p_init - 1)
 

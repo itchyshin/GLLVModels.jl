@@ -23,9 +23,10 @@ statistic, defined across the full family surface.
 
 ## Loadings rotation
 
-`rotate_loadings(fit, Y)` (varimax/promax) and its tidy wrapper
-`extract_rotated_loadings_table(fit, Y; loading_scale = :raw | :standardized)`
-accept `GllvmFit` at `level = :unit`. They do not accept `TwoLevelFit`.
+`rotate_loadings(fit, Y; X = nothing)` (varimax/promax) and its tidy wrapper
+`extract_rotated_loadings_table(fit, Y; X = nothing, loading_scale = :raw | :standardized)`
+accept `GllvmFit` at `level = :unit`. They do not accept `TwoLevelFit`. For a fit
+made with fixed effects, pass the same `X` you gave `fit_gaussian_gllvm`.
 
 ## Prediction and imputation
 
@@ -48,9 +49,14 @@ one row per site. Observed predictor values are left as recorded, with a
 standard error of zero. Missing sites get the plug-in conditional mean,
 standard error, and normal interval of `x` given the observed responses.
 
-`predict_cross_covariance(fit, K)` returns the cross-covariance implied by a
-supplied kernel matrix `K`. Its output does not record `rho` or whether `K`
-already includes that multiplier; retain that information with your analysis.
+`predict_cross_covariance(fit, K)` returns the pair-level cross-covariance
+`kernel_value * gamma_shape` implied by a supplied kernel matrix `K`. On a
+`GllvmFit` the shape block is the phylo-loading cross block. On a
+`GaussianSourcesFit`, pass `level` and the shape block is that source's shared
+trait covariance `Λ_row Λ_colᵀ`. The table keeps `gamma_shape` on the shape
+scale. A kernel built by `make_cross_kernel` already carries its fixed `rho`
+inside `K`; retain that multiplier with your analysis.
+
 `imputed(fitmi, x)` returns point estimates for supported Gaussian models fitted
 with full-information maximum likelihood. Without `y`, it does not compute
 conditional standard errors; every row reports `status = :se_not_computed`.
@@ -91,7 +97,9 @@ there is no stored ρ for a `scale = :effect` variant.
 `simulate_unit_trait` draws from a balanced two-level Gaussian
 data-generating process (units × traits, within/between variance
 components). Use it to make example data or to check whether fitting recovers
-known parameter values.
+known parameter values. With `r_compat = true` it follows the argument and
+output rules of gllvmTMB's `simulate_unit_trait`: terms you leave out are not in
+the model, and the result is a long table.
 
 ```@docs
 tidy

@@ -16,6 +16,7 @@ using GLLVModels, Distributions
 
 fit = fit_gllvm(Y; family = Poisson(), K = 2)
 
+# Julia defaults to Wald; R `gllvmTMB` defaults to profile (see gllvmtmb-parity.md).
 confint(fit, Y; method = :wald)                          # observed-information Wald
 confint(fit, Y; method = :profile,  parm = "beta[1]")    # profile-likelihood (LRT)
 confint(fit, Y; method = :bootstrap, n_boot = 500)       # parametric bootstrap
@@ -24,6 +25,12 @@ confint(fit, Y; method = :bootstrap, n_boot = 500)       # parametric bootstrap
 `Y` is the same response matrix you fitted — it is needed to reconstruct the
 marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 `lower`, `upper`, and `method` (plus method-specific extras below).
+
+If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
+same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
+intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
+types that do not take a `mask` are listed in [`confint`](@ref); for those, a `Y` with
+`missing` cells gives `NaN` standard errors, so intervals are not available.
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
@@ -191,15 +198,14 @@ is refused by name. The default is still `method = :wald`.
 
 | `parm` | quantity | `:wald` | `:profile` | `:bootstrap` |
 |--------|----------|---------|------------|--------------|
-| `"communality[t]"` | `communality(fit)[t]` | `communality_wald_ci` (logit) | `profile_ci_derived` | `bootstrap_ci_derived` |
+| `"communality[t]"` | `communality(fit)[t]` | `communality_wald_ci` (logit) | withdrawn (refused) | `bootstrap_ci_derived` |
 | `"icc[t]"`, `"repeatability[t]"` | `extract_ICC_site(fit)[t]` | `icc_wald_ci` (logit) | withdrawn (refused) | `bootstrap_ci_derived` |
-| `"rho[i,j]"`, `"correlation[i,j]"` | `correlation(fit)[i,j]` | `correlation_wald_ci` (Fisher-z) | `profile_ci_derived` | `bootstrap_ci_derived` |
-| `"proportion:<component>[t]"` | `proportions(fit; component)[t]` | `icc_wald_ci` (logit) | `profile_ci_derived` | `bootstrap_ci_derived` |
+| `"rho[i,j]"`, `"correlation[i,j]"` | `correlation(fit)[i,j]` | `correlation_wald_ci` (Fisher-z) | withdrawn (refused) | `bootstrap_ci_derived` |
+| `"proportion:<component>[t]"` | `proportions(fit; component)[t]` | `icc_wald_ci` (logit) | withdrawn (refused) | `bootstrap_ci_derived` |
 | `"phylo_signal[t]"` | `phylo_signal(fit)[t]` | `phylo_signal_wald_ci` (logit) | `profile_ci_phylo_signal` | `bootstrap_ci_derived` |
 | any term name (`"sigma_eps"`, `"Lambda"`, ...) | the packed parameter | observed information | `profile_ci` | `bootstrap_ci` |
 
-The derived intervals are the direct functions' own, value for value. The profile
-route clamps to the quantity's natural range. The component of a `proportion` is
+The derived intervals are the direct functions' own, value for value. The component of a `proportion` is
 one of `shared`, `unique_B`, `unique_W`, `unique_Wd`, `residual`. gllvmTMB's tier
 spellings (`communality:unit:t`, `rho:unit:i,j`, `proportion:shared_unit:t`) are
 refused with an error: they name gllvmTMB's aligned estimands
@@ -207,8 +213,10 @@ refused with an error: they name gllvmTMB's aligned estimands
 differ from `communality(fit)`, `correlation(fit)` and `proportions(fit)`. The bootstrap
 runs one set of refits per requested quantity, as gllvmTMB does, so ask for the
 traits you need. gllvmTMB withdrew its profile interval for icc, communality,
-rho and proportion; the profile route here is the existing penalty-based
-`profile_ci_derived` and is exploratory. A fit made with `lambda_constraint`
+rho and proportion; `confint(...; method = :profile)` refuses those `parm`
+values with an `ArgumentError`, as in gllvmTMB (the penalty-based
+`profile_ci_derived` function remains available as an exploratory
+internal call, but not through `confint`). A fit made with `lambda_constraint`
 pins takes `method = :wald` only, and its Wald intervals use the covariance of
 the free parameters, as gllvmTMB's `cov.fixed` does: a pinned loading has
 `se = 0` and `lower = upper = estimate`. If that information is not positive

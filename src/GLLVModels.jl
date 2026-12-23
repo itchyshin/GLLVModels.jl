@@ -35,6 +35,7 @@ include("na_input.jl")                   # typed ArgumentError for missing / NaN
 include("profile.jl")                    # σ_eps profile-out (used by fit)
 include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficients
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
+include("fixed_effect_priors.jl")        # fixed_effect_priors + gllvmTMBcontrol prior fields
 include("fit.jl")
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
@@ -97,7 +98,7 @@ include("families/aghq_poisson_fit.jl")
 include("families/aghq_binomial_gradient.jl")
 include("families/aghq_binomial_fit.jl")
 include("families/truncated_poisson.jl") # Zero-truncated Poisson (twin fid 10)
-include("families/censored_poisson.jl") # Right-censored Poisson (Julia-forward; twin constructor-only)
+include("families/censored_poisson.jl") # Right-censored Poisson (twin fid 21)
 include("families/truncated_nbinom2.jl") # Zero-truncated NB2 (twin fid 11; shared-r Arc1 + per-trait Arc1b)
 include("families/negbin.jl")            # Negative-binomial (NB2) family pieces (Phase 3)
 include("families/gp1.jl")               # Generalized-Poisson type-1 (GP-1, signed dispersion) — issue #104
@@ -143,6 +144,7 @@ include("families/quadratic.jl")          # quadratic-response GLLVM (species op
 include("families/fourthcorner.jl")       # fourth-corner trait–environment interaction for the Laplace families
 include("families/row_effects.jl")        # community row effects (per-site intercepts) for the Laplace families
 include("families/row_random.jl")          # random row effects (ρ_s ~ N(0,σ_row²), gllvmTMB row.eff="random")
+include("families/row_residuals.jl")       # residuals for RowEffectFit and RowRandomFit (#1149); its helpers (_ds_z, postfit.jl) resolve at call time.
 include("families/random_slopes.jl")       # non-Gaussian grouped random slopes (Poisson; per-group Laplace super-site)
 include("families/variational.jl")       # Gaussian-variational (VA/ELBO) marginal — Poisson (increment 1) + GH helper
 include("families/variational_binomial.jl") # VA/ELBO marginal — Binomial/Bernoulli (Gauss–Hermite)
@@ -198,7 +200,9 @@ include("confint_derived_wald.jl")       # transformed-Wald CIs for bounded deri
 # adds methods to). Additive: the ::GllvmFit methods are unchanged.
 include("link_residual.jl")
 include("extractors.jl")                # extract_*/get* post-fit extractor family (core070 Cluster 1)
+include("plot_data.jl")                # plot_Sigma_table / plot_Sigma_heatmap / plot_correlations: plot-ready data twins of gllvmTMB (no plotting dependency). AFTER extractors.jl (extract_Sigma, extract_correlations).
 include("families/nb_grouped_postfit.jl") # predict/fitted/residuals/getResidualCor for NBGroupedFit + NBGroupedCovFit (#555). AFTER extractors.jl (getResidualCor, _canonical_level) and link_residual.jl (_latent_correlation).
+include("families/grouped_cov_postfit.jl") # in-sample predict/fitted for Beta/Gamma/Ordinal grouped cov fits (#1529).
 include("re_sd.jl")                      # latent_score_sd (renamed from getREsd): TMB-sdreport-style conditional-on-θ̂ random-effect SDs (core070 E-cluster)
 include("families/mixed.jl")             # mixed-family GLLVM (cross-family VCV): fit_mixed_gllvm + MixedFamilyFit. AFTER link_residual + the family fitters so all dispatch targets exist.
 include("families/isdm_sources.jl")      # iSDM: isdm_source()/isdm_sources() declarations (gllvmTMB P1 twin)
@@ -235,7 +239,7 @@ include("screen.jl")                     # screen_gllvmtmb / screen_control / sc
 include("summary_table.jl")              # coef_table: tidy Wald inference table
 include("postfit_tables.jl")             # final missing-surface cluster (core070 §1): deviance, cross-rho profiles,
                                           # predict_cross_covariance, predict_missing, rotate_loadings, tidy, summary, imputed
-include("cross_lineage_extract.jl")      # extract_Gamma / extract_coevolution_modules on a GaussianSourcesFit kernel tier (gllvmTMB P1 orientation)
+include("cross_lineage_extract.jl")      # extract_Gamma / extract_coevolution_modules / predict_cross_covariance on a GaussianSourcesFit kernel tier (gllvmTMB P1 orientation)
 include("temporal.jl")                   # temporal source: constructors, pre-pass, unit/unit_obs composition, TemporalContractError (gllvmTMB P1 port)
 include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockdiag ⊗ Sigma_T (+ unit/unit_obs blocks) + sigma_eps² I
 include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussianFit (separate door; no formula.jl hook)
@@ -269,7 +273,7 @@ const ConcurrentOrdinationFit = ConstrainedOrdinationFit
 # Public API
 export OptimizerStage, OptimizerRecord, optimizer_info,
        make_cross_kernel, extract_Gamma, fit_coevolution_gaussian, fit_coevolution_blockna,
-       fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, fit_gllvm_mi, fit_gllvm_mi_multi,
+       fit_gaussian_mi_fiml, fit_gaussian_mi_phylo, phylo_signal_mi, fit_gllvm_mi, fit_gllvm_mi_multi,
        miss_control, impute_model,
        spatial_cov, relatedness_cov, pedigree_to_A, pedigree_to_Ainv_sparse,
        block_V, meta_V, meta_known_V, MetaVTerm,
@@ -283,7 +287,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        confint_speciescov, confint_fourthcorner, confint_rrr, confint_constrained,
        confint_lv_effects,
        fit_gaussian_gllvm, GllvmModel, GllvmFit,
-       SourceCovariance, fit_gaussian_sources, GaussianSourcesFit,
+       SourceCovariance, auto_rank, fit_gaussian_sources, GaussianSourcesFit,
        GroupingTerm, GroupedGaussianFit, grouped_gaussian_intervals,
        grouped_gaussian_variance_profile,
        PrecisionMultivariateFit, precision_multivariate_intervals,
@@ -395,6 +399,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        zi_poisson, zi_nbinom2, zi_binomial, ZiPoisson, ZiNbinom2, ZiBinomial,
        fit_zi_gllvm, ZiFit, zi_marginal_loglik_laplace, ZI_LAPLACE_EIGMIN_FLOOR,
        fit_gllvm,
+       fixed_effect_priors, FixedEffectPriorTable,
+       gllvmTMBcontrol, GllvmTMBControl,
        fit_dep_gllvm,
        fit_phylo_dep_gllvm,
        fit_phylo_latent_gllvm,
@@ -426,6 +432,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        gamma_marginal_loglik_va, fit_gamma_gllvm_va,
        exponential_marginal_loglik_va, fit_exponential_gllvm_va,
        getLV, getLoadings, rotation, ordination, ordiplot, ordination_uncertainty,
+       plot_Sigma_table, plot_Sigma_heatmap, plot_correlations,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
        column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
@@ -436,7 +443,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        predict, fitted, residuals, aic, bic, simulate,
        bridge_fit, bridge_capabilities,
        gllvmTMB_check_consistency, gllvmTMB_diagnose, check_gllvmTMB,
-       screen_control, screen_gllvmtmb, screen_table,
+       screen_control, screen_gllvmtmb, screen_gllvmTMB, screen_table,
        check_auto_residual, sanity_multi, fit_diagnostic_table, diagnostic_table,
        diagnose_kernel_separability, compare_fits_Sigma_table, compare_Sigma_table,
        compare_fits_dep_vs_two_psi, compare_dep_vs_two_psi,

@@ -321,6 +321,19 @@ _cov_default_link(::Beta)             = LogitLink()
 _cov_default_link(::Gamma)            = LogLink()
 _cov_default_link(::Exponential)      = LogLink()
 
+function _refuse_fit_gllvm_cov_family(family)
+    alt = if family isa Ordinal
+        "use `fit_ordinal_gllvm_pertrait_cov` or `gllvm(@formula(...), Y, data; family = Ordinal(), ...)`"
+    elseif family isa ZIPoisson
+        "use `fit_zip_gllvm_cov` or `gllvm(@formula(...), Y, data; family = ZIPoisson(), ...)`"
+    elseif family isa ZINegBin
+        "use `fit_zinb_gllvm_cov` or `gllvm(@formula(...), Y, data; family = ZINegBin(), ...)`"
+    else
+        return nothing
+    end
+    throw(ArgumentError("fit_gllvm_cov does not support family $(nameof(typeof(family)))(); " * alt))
+end
+
 _cov_has_disp(::Poisson)          = false
 _cov_has_disp(::Binomial)         = false
 _cov_has_disp(::Exponential)      = false
@@ -391,6 +404,17 @@ _cov_sample(::Exponential, μ, nt, rng)      = rand(rng, Exponential(max(μ, 1e-
 # broadcast in-domain (the values there are computed then zeroed).
 _cov_placeholder(::Beta) = 0.5                       # in (0,1)
 _cov_placeholder(f)      = 0.0                        # counts / Gamma (Zemp uses max(·,ε))
+
+# Post-fit `Y` / `mask` for the covariate-kernel fits (GllvmCovFit, RowEffectFit,
+# GllvmSpeciesCovFit, FourthCornerFit): the mask is derived from `missing` cells of `Y` and
+# combined with an explicit `mask` as the fitters do (`_resolve_obs_mask_cells`); `missing`
+# cells are replaced by the fitters' placeholder so the typed methods run (the mask keeps
+# those cells out of the mode search). Complete `Y`, `mask = nothing`: `(Y, nothing)`.
+function _cov_postfit_Y_mask(fam, Y::AbstractMatrix, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Missing <: eltype(Y) && (Y = map(y -> ismissing(y) ? _cov_placeholder(fam) : y, Y))
+    return Y, msk
+end
 
 # Link-scale latent proxy for the warm start (per family).
 function _cov_zemp(family, Y::AbstractMatrix, N::AbstractMatrix, link::Link)
@@ -555,6 +579,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         loading_ridge = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_fit_gllvm_cov_family(family)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))

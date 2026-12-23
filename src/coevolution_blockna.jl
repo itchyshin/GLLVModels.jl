@@ -39,7 +39,10 @@ function _coevolution_blockna_nll(params, d_obs, A_H, A_P, K_HP, T::Int, T_H::In
     σ2 = exp(2 * params[T * d + 1])
     Σ_T = Λ * Λ' + σ2 * I
     M = _blockna_cov(Σ_T, A_H, A_P, K_HP, T_H, T_P)
-    chol = cholesky(Symmetric(M))
+    # Infeasible trial point (σ² underflowed to 0, or a line-search step sent Λ to
+    # Inf): +Inf so the line search backs off, not a raw PosDefException.
+    chol = cholesky(Symmetric(M); check = false)
+    issuccess(chol) || return convert(eltype(params), Inf)
     dim = length(d_obs)
     return 0.5 * (dim * log(2π) + logdet(chol) + dot(d_obs, chol \ d_obs))
 end
@@ -73,22 +76,35 @@ function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
     # warm start: block-diagonal trait covariance (cross Γ starts ≈ 0, L-BFGS finds it).
     S_HH = Symmetric((Y_HH * (Symmetric(A_H) \ Y_HH')) ./ n_H)
     S_PP = Symmetric((Y_PP * (Symmetric(A_P) \ Y_PP')) ./ n_P)
+    # Fit in units where the kernel-whitened trait variances average 1. The start
+    # floors (1e-2) and `g_tol` are absolute, so on the raw scale the start and the
+    # stopping rule depended on the units of the responses and on the scale of the
+    # kernel blocks (1e-4 × Y, or 1e5 × Y, ended in a PosDefException from the line
+    # search). The model is exactly equivariant (Y → cY gives Λ → cΛ, σ → cσ,
+    # logLik → logLik − N log c with N the number of observed cells), so the
+    # estimates are mapped back below.
+    s2 = (tr(S_HH) + tr(S_PP)) / T
+    (isfinite(s2) && s2 > 0) || throw(ArgumentError(
+        "fit_coevolution_blockna: the responses have no variation to fit (kernel-whitened " *
+        "mean square $s2); all-zero blocks have an unbounded likelihood."))
+    s = sqrt(s2)
+    d_std = d_obs ./ s
     S = zeros(T, T)
-    S[1:T_H, 1:T_H] = S_HH
-    S[(T_H + 1):T, (T_H + 1):T] = S_PP
+    S[1:T_H, 1:T_H] = S_HH ./ s2
+    S[(T_H + 1):T, (T_H + 1):T] = S_PP ./ s2
     E = eigen(Symmetric(S))
     idx = sortperm(E.values, rev = true)
     σ0 = sqrt(max(Statistics.mean(E.values[idx[min(d + 1, T):end]]), 1e-2))
     Λ0 = E.vectors[:, idx[1:d]] .* sqrt.(max.(E.values[idx[1:d]] .- σ0^2, 1e-2))'
 
     params0 = vcat(vec(Λ0), log(σ0))
-    nll(θ) = _coevolution_blockna_nll(θ, d_obs, A_H, A_P, K_HP, T, T_H, T_P, d)
+    nll(θ) = _coevolution_blockna_nll(θ, d_std, A_H, A_P, K_HP, T, T_H, T_P, d)
     res = Optim.optimize(nll, params0, Optim.LBFGS(),
                          Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :forward)
     θ = Optim.minimizer(res)
-    Λ = reshape(θ[1:(T * d)], T, d)
-    σ = exp(θ[T * d + 1])
+    Λ = s .* reshape(θ[1:(T * d)], T, d)
+    σ = s * exp(θ[T * d + 1])
     _ll, _cv, _it = _fit_verdict(res)
-    return (Λ = Λ, σ = σ, logLik = _ll, converged = _cv)
+    return (Λ = Λ, σ = σ, logLik = _ll - length(d_obs) * log(s), converged = _cv)
 end

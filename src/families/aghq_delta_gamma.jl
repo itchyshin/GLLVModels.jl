@@ -100,7 +100,8 @@ function aghq_delta_gamma_problem(Y::AbstractMatrix, K; k, predictor::Symbol=:sh
             logjoint=v->joint(v,βz,βc,Λ,α,s)
             gradient=ForwardDiff.gradient(logjoint,z)
             g=maximum(abs,gradient)
-            ok && all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=mode_gradient_tol ||
+            ok && all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) &&
+                (g<=mode_gradient_tol || _aghq_mode_step_negligible(logjoint,z)) ||
                 error("AGHQ Delta-Gamma conditional mode failed at site $s (gradient_max=$g, tolerance=$mode_gradient_tol)")
             H=-ForwardDiff.hessian(logjoint,z)
             all(isfinite,H) && isposdef(Symmetric(H)) ||

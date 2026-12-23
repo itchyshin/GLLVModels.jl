@@ -284,7 +284,9 @@ intercepts + SVD loadings + a moderate `r₀`) and finite-difference gradient. T
 returned `NBFit`'s `loglik` field holds the maximised ELBO (a lower bound on the
 true log-marginal), so it is directly comparable across VA fits but sits slightly
 below the Laplace `loglik` for the same data. The ELBO is derived for the log link
-only: any other `link` throws `ArgumentError`.
+only: any other `link` throws `ArgumentError`. The dispersion verdict is that of
+[`fit_nb_gllvm`](@ref): a fitted `r` above 1e6 (the Poisson limit) warns once, and `r` below
+1e-6 (not identified) warns once and sets `converged = false`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
@@ -339,7 +341,7 @@ function fit_nb_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     r̂ = exp(θ̂[p + rr + 1])
-    return NBFit(β̂, Λ̂, r̂, link, _fit_verdict(res)...)
+    return NBFit(β̂, Λ̂, r̂, link, _nb_shared_r_verdict(res, r̂)...)
 end
 
 function fit_nb_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

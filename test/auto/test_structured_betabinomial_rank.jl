@@ -1,4 +1,4 @@
-using GLLVModels, LinearAlgebra, Test
+using DelimitedFiles, GLLVModels, LinearAlgebra, Test
 
 @testset "structured beta-binomial trials and signed-curvature gradients" begin
     G = GLLVModels
@@ -110,4 +110,27 @@ end
               only(all_failed.attempts).folds)
     @test all_failed.best === nothing
     @test_throws ArgumentError select_lv(no_events, sources; family, N, ranks, criterion=:bic)
+end
+
+@testset "beta-binomial ranks for two crossed sources" begin
+    assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+    data, _ = readdlm(joinpath(assets, "rank-crossed-betabinomial.csv"), ','; header=true)
+    left, right = Int.(data[:, 2]), Int.(data[:, 3])
+    Y = permutedims(Int.(data[:, 4:end]))
+    N = fill(24, size(Y))
+    sources = [SourceCovariance(readdlm(joinpath(assets, "rank-crossed-$name.csv"), ',', Float64) + 1e-8I;
+                                groups, name, rank=1, unique=true)
+               for (groups, name) in ((left, :left), (right, :right))]
+    options = (; ranks=(left=[0], right=0:1), family=BetaBinom(5.0), N)
+    bic = select_lv(Y, sources; options..., criterion=:bic)
+    @test bic.complete && bic.best.ranks == (left=0, right=0)
+    @test [row.npar for row in bic.attempts] == [20, 25]
+    @test all(row -> row.nobs == 100, bic.attempts)
+    for (groups, nfolds) in ((left, 10), (right, 8))
+        cv = select_lv(Y, sources; options..., criterion=:blocked_cv, folds=groups, site_groups=groups)
+        held = [fold for row in cv.attempts for fold in row.folds]
+        @test cv.complete && cv.best.ranks == (left=0, right=0)
+        @test length(held) == nfolds
+        @test all(fold -> isfinite(fold.log_score), held)
+    end
 end

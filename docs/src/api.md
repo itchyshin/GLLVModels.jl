@@ -40,6 +40,22 @@ is not currently available through the public R bridge.
 `1e-8` ridge (`Ainv` is inverted first, as R's keyword does), one shared
 residual, and R's refusals. `rho != 1` is refused by a labelled Julia scope fence.
 
+Use `gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) + latent(group, d=0)),
+Y, data; kernel_env=(K=K,), kernel_labels=labels, sigma_eps_fixed=known_sd)`
+for trait intercepts and two sources on the same grouping column. Here `labels`
+follow the matrix row order. With one measurement per group, use a known
+positive observation SD for this rank-zero ordinary term. A phylogenetic pair
+also accepts `d = "auto"`.
+For a supplied animal relationship matrix, use
+`animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
+`0 + trait | group` terms for complete Gaussian responses with BIC. Supply a
+positive fixed observation SD for one measurement per group, or omit it
+to estimate a common observation SD with repeated measurements.
+Gaussian–NB2 and Gaussian–Gamma–NB2 mixtures support BIC and
+whole-group blocked CV with repeated measured Gaussian responses and an
+estimated Gaussian observation SD. Use `missing` for unmeasured cells.
+See the [paired R and Julia examples](rank-selection.md).
+
 ```@docs
 fit_gllvm
 gllvm
@@ -89,6 +105,7 @@ GLLVModels.MissControl
 impute_model
 GLLVModels.ImputeModel
 fit_gaussian_mi_phylo
+phylo_signal_mi
 fit_gllvm_mi
 fit_gllvm_mi_multi
 ```
@@ -214,6 +231,28 @@ GLLVModels.LowRankPlusDiagChol
 
 ---
 
+## Experimental fixed-effect priors
+
+[`fixed_effect_priors`](@ref) builds the same link-aware normal prior table as
+R's `fixed_effect_priors()` (logit or probit latent-variance reference SDs).
+It does not fit a model. [`gllvmTMBcontrol`](@ref) carries that table, or the
+existing `priors` table, into [`fit_gllvm`](@ref) and [`gllvm`](@ref). Finite-SD
+rows become that prior table. Gaussian fits remain intercept-only
+(`family = Normal()`, `K = 0`). Binomial Laplace fits accept the same rows,
+including a shared slope on `@formula(y ~ 1 + x)`. `loglik` stays the
+unpenalized likelihood at the penalized point. Ridge rows, Gaussian latent
+rank, Gaussian covariates, and the rest of `gllvmTMBcontrol` are outside this
+slice. `confint` on a penalized Binomial fit stays refused.
+
+```@docs
+fixed_effect_priors
+FixedEffectPriorTable
+gllvmTMBcontrol
+GllvmTMBControl
+```
+
+---
+
 ## Post-Fit & Ordination
 
 For named covariance sources, see [Choose latent ranks](rank-selection.md)
@@ -227,9 +266,13 @@ getLoadings
 rotation
 ordination
 ordiplot
+plot_Sigma_table
+plot_Sigma_heatmap
+plot_correlations
 ordination_uncertainty
 extract_latent_scores
 select_lv
+auto_rank
 cv_gllvm
 simulate
 predict
@@ -809,7 +852,10 @@ convergence, caches and observed-input identity. Default `aghq=false` leaves
 legacy fitting unchanged. `X=nothing` remains zero mean, and `β_fixed` retains
 fixed-zero coefficients. `mask`/missing responses and offsets are supported on
 the ordinary loadings-only route. Omitting `mask` when `Y` contains `missing`
-derives the mask and logs that once. See the executed Gaussian quickstart.
+derives the mask and logs that once. `Y` must already allow `missing` (for
+example `Matrix{Union{Missing,T}}(Y)`, or `allowmissing(Y)` via Missings.jl);
+a plain `Matrix{Float64}` cannot be assigned `missing` in Base Julia. See
+[Response families](response-families.md) (Gaussian — `Normal()`) for the full workflow.
 
 `getLV`, `predict`, `residuals`, `simulate`, `confint`, `profile_ci` and
 `bootstrap_ci` use recorded data and estimator identity. Gaussian `vcov` for a

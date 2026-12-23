@@ -3,6 +3,18 @@
 const _MASKED_GAUSSIAN_POLISH_RESTARTS=5
 _masked_gaussian_g_met(res,g_tol)=(g=Optim.g_residual(res);isfinite(g)&&g<=g_tol)
 
+# `fit_gllvm(Y; family = Normal(), link = …)` and direct `fit_gaussian_gllvm(...; link = …)`
+# used to forward `link` into `_fit_gaussian_gllvm_exact`, which does not admit it (#1631).
+function _peel_gaussian_link(kwargs; route = "fit_gaussian_gllvm")
+    haskey(kwargs, :link) || return kwargs
+    link = kwargs[:link]
+    link === nothing || link isa IdentityLink || throw(ArgumentError(
+        "$route: Gaussian responses use the identity link (IdentityLink()); " *
+        "got $(nameof(typeof(link))). Pass link = IdentityLink() or omit link."))
+    # an explicit `link = nothing` is also dropped: the exact fitter has no `link` keyword
+    return Base.structdiff((; kwargs...), NamedTuple{(:link,)})
+end
+
 """
     fit_gaussian_gllvm(Y; K, aghq=false, aghq_control=(;), mask=nothing,
                        offset=nothing, hessian=:observed,
@@ -121,6 +133,7 @@ latter a documented extra, not yet a verified twin).
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,kwargs...)
+    kwargs = _peel_gaussian_link(kwargs)
     requested_optimizer = get(kwargs, :optimizer, nothing)
     _optimizer_method(requested_optimizer, Optim.LBFGS(); route = "fit_gaussian_gllvm")
     lambda_constraint === nothing || _refuse_optimizer(requested_optimizer,
@@ -183,7 +196,8 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     end
     X=get(kwargs,:X,nothing);fullX=X===nothing ? zeros(p,n,0) : X
     # Validation uses k=1 so ineligible node requests can retain Laplace.
-    checked=aghq_gaussian_problem(Y,K;k=1,X=fullX,mask=mask,offset=offset,mode_gradient_tol=c.mode_gradient_tol)
+    checked=aghq_gaussian_problem(Y,K;k=1,X=fullX,mask=mask,offset=offset,
+        mode_maxiter=c.mode_maxiter,mode_tol=c.mode_tol,mode_gradient_tol=c.mode_gradient_tol)
     qfull=size(checked.data.design,3)
     fixed=_fixed_zero_mask(get(kwargs,:β_fixed,nothing),qfull,"β_fixed")
     X===nothing && get(kwargs,:β_fixed,nothing)!==nothing && !isempty(get(kwargs,:β_fixed,[])) &&
@@ -244,7 +258,16 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         # selected optimiser and require the original gradient test.
         if requested_optimizer === nothing && !_masked_gaussian_g_met(res, g_tol)
             bfgs = Optim.BFGS()
-            nxt = Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            nxt = try
+                Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            catch err
+                # The objective is +Inf at a non-positive-definite trial point (#716). The
+                # default HagerZhang search asserts a finite value there and aborts the fit.
+                # Repeat the polish with BackTracking, which backs off, as the other stages do.
+                err isa AssertionError || rethrow()
+                bfgs = Optim.BFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+                Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            end
             total_iters += Optim.iterations(nxt)
             current_nll = Optim.minimum(res)
             accepted = _masked_gaussian_g_met(nxt, g_tol) &&
@@ -262,7 +285,8 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             optimizer_info=info)
     end
     problem=aghq_gaussian_problem(Y,K;k=reason===:eligible ? k : 1,X=Xfree,
-        mask=data.mask,offset=data.offset,mode_gradient_tol=c.mode_gradient_tol)
+        mask=data.mask,offset=data.offset,mode_maxiter=c.mode_maxiter,mode_tol=c.mode_tol,
+        mode_gradient_tol=c.mode_gradient_tol)
     if reason!==:eligible
         reason in (:laplace_rule,:exact_gaussian) || @warn "AGHQ request retained exact Gaussian/Laplace" reason=reason requested=request
         cache=problem.adapt(base.pars.θ_packed)
@@ -340,6 +364,7 @@ function _gaussian_record_problem(f,Y;X=nothing,mask=nothing,offset=nothing,requ
     !same && offset===nothing && any(!iszero,d.offset) && throw(ArgumentError("new-data Gaussian prediction requires explicit offset"))
     free=findall(!,f.pars.β_fixed)
     q=aghq_gaussian_problem(Y,f.model.K;k=i.k,X=full.data.design[:,:,free],mask=full.data.mask,offset=full.data.offset,
+        mode_maxiter=i.controls.mode_maxiter,mode_tol=i.controls.mode_tol,
         mode_gradient_tol=i.controls.mode_gradient_tol)
     return q,same
 end

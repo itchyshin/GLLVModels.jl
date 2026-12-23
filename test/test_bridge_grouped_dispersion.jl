@@ -35,7 +35,6 @@ using GLLVModels
             parameter = "alpha",
             engine = "mu^2 / alpha",
             public = "1 / sqrt(alpha)",
-            grouping = :shared,
         ),
     )
 
@@ -75,6 +74,21 @@ using GLLVModels
                 @test br_ci.ci_estimate[j] ≈ br_ci.dispersion_group[g]
             end
         end
+    end
+
+    @testset "masked no-X Gamma bridge fits one shape per trait (Q-F16B-1)" begin
+        Y = [0.8 1.0 1.4 1.7 2.2 2.6 3.0 3.4 3.9 4.3
+             4.2 3.7 3.2 2.8 2.4 2.0 1.6 1.3 1.1 0.9
+             1.1 0.9 1.6 1.2 2.0 1.5 2.6 1.9 3.1 2.2]
+        p = size(Y, 1)
+        mask = trues(size(Y)); mask[1, 2] = false; mask[3, 7] = false
+        br = bridge_fit(; y = Y, family = "gamma", d = K, mask = mask)
+        @test br.dispersion_group_id == collect(1:p)
+        @test length(br.dispersion_group) == p
+        @test br.df == p + GLLVModels.rr_theta_len(p, K) + p
+        Yf = copy(Y); Yf[.!mask] .= 1.0
+        ref = fit_gamma_gllvm_grouped(Yf; K = K, group = collect(1:p), mask = mask)
+        @test br.loglik ≈ ref.loglik rtol = 1e-8
     end
 
     @testset "betabinomial grouped Wald (no-X, N as data)" begin

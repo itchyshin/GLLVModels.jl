@@ -181,6 +181,33 @@ function _lv_runaway(fit, family; max_latent_sd::Real, ratio_max::Real)
     return ""
 end
 
+# R/gllvmTMB names (`d_max`, `method`) and common misspellings (`K_max`) belong to
+# `select_lv`, not `fit_gllvm`. If they land in `kwargs...`, every K fails inside the
+# fitter with a buried MethodError (#1478).
+const _SELECT_LV_KW_ALIASES = (
+    K_max = :Kmax,
+    d_max = :Kmax,
+    method = :criterion,
+)
+
+# Exception: `method` is a real keyword of `fit_gaussian_pervar_gllvm` (`:em` or
+# `:lbfgs`), so it is accepted, and forwarded unchanged through `fit_gllvm`, when
+# the sweep is the per-variable Normal route (`pervar = true`, `family = Normal()`).
+function _select_lv_check_kwargs(kwargs, family = nothing)
+    pervar_normal = get(kwargs, :pervar, false) === true && family isa Normal
+    bad = Symbol[]
+    for (wrong, right) in pairs(_SELECT_LV_KW_ALIASES)
+        haskey(kwargs, wrong) || continue
+        (wrong === :method && pervar_normal) && continue
+        push!(bad, wrong)
+    end
+    isempty(bad) && return nothing
+    sort!(bad)
+    hints = [string(wrong, " (use ", _SELECT_LV_KW_ALIASES[wrong], ")") for wrong in bad]
+    throw(ArgumentError("select_lv: unsupported keyword argument" *
+                        (length(bad) == 1 ? " " : "s ") * join(hints, ", ")))
+end
+
 """
     select_lv(Y; family = Normal(), Kmax = 3, criterion = :bic_sites,
               warm_start = true, tol = 1e-3, max_latent_sd = 10.0,
@@ -251,7 +278,9 @@ accepted solution padded with small lower-triangular loading columns, for
 families whose fitter accepts
 `β_init`/`Λ_init`; the refit is kept only if it passes every check. Rejected fits stay in
 `attempts` with their reason and are never chosen. At least one `K` must be
-accepted or an error is thrown. Healthy sweeps never trigger a refit, so their
+accepted or an error is thrown. A Poisson response whose observed counts are all zero stops with an error that says so when
+no fit in the sweep converges, as on the default route; with `aghq` or `row_eff` a fit can
+still report convergence. Healthy sweeps never trigger a refit, so their
 results are unchanged. An interrupt is never swallowed.
 
 The information criteria are read straight off the fits via [`aic`](@ref) and
@@ -282,7 +311,9 @@ The chosen `K` is itself an estimate: intervals and tests computed on
 `sel.best` are conditional on it and do not include uncertainty about `K`.
 
 `family` is a Distributions.jl marker (the [`fit_gllvm`](@ref) convention);
-`kwargs...` pass through to the underlying fitter.
+`kwargs...` pass through to the underlying fitter. R-style `K_max`, `d_max` and
+`method` are rejected (use `Kmax` and `criterion`), except that `method` (`:em` or
+`:lbfgs`) is accepted and forwarded when `pervar = true` with `family = Normal()`.
 
 ```julia
 sel = select_lv(Y; family = Poisson(), Kmax = 3)   # pick K by BIC with log(n sites)
@@ -299,6 +330,11 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
                    ratio_max::Real = 25.0, require_converged::Bool = false,
                    binary_ridge::Real = 2.0, pd_hessian::Bool = false,
                    _fitter = fit_gllvm, kwargs...)
+    _select_lv_check_kwargs(kwargs, family)
+    if haskey(kwargs, :method) && !(kwargs[:method] in (:em, :lbfgs))
+        throw(ArgumentError("select_lv: method for pervar = true, family = Normal() must be " *
+                            ":em or :lbfgs; got $(repr(kwargs[:method])) (use `criterion` to pick the information criterion)"))
+    end
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "select_lv")
@@ -416,6 +452,10 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         push!(fits, fit)
     end
 
+    family isa Poisson && !any(convs) && _all_species_all_zero_counts(Y, mask) && error(
+        "select_lv: every observed count in Y is zero, so no latent dimension K can be chosen. " *
+        "A Poisson intercept has no finite estimate for a species with only zeros, and no fit " *
+        "in K = 1:$Kmax converged. Check that Y holds the counts you meant to fit.")
     isempty(Ks) && error("select_lv: no K in 1:$Kmax was accepted; attempts: " *
                          join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
 

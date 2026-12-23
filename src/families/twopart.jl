@@ -29,16 +29,48 @@
 @inline _tp_observed_Wc_at(family, t, y, ηc, Wc) = _tp_observed_Wc(family, y, ηc, Wc)
 @inline _tp_observed_Wc_at(fams::AbstractVector, t, y, ηc, Wc) = _tp_observed_Wc(fams[t], y, ηc, Wc)
 
+# Clamp on the positive-part predictor η^c. The ±30 cap suits log/logit links; the
+# DeltaLogNormal η^c is an identity-scale meanlog (log y reaches -690 at y = 1e-300), so a
+# cap there makes the clamped score unable to vanish at the exact mode and the search
+# reports failure (#1243). Families other than DeltaLogNormal keep ±30. The family is
+# resolved PER ELEMENT by value (`_tp_fam_at`), never by container type, so a
+# `Vector{Any}` / `Vector{<:Abstract...}` of families gets the same cap as a concrete one.
+# `m = β^c + offset^c` and `Λz` are the site's fixed inputs (see `_tp_etac_cap`).
+_tp_fam_at(fam, t) = fam
+_tp_fam_at(fams::AbstractVector, t) = fams[t]
+_tp_has_deltaln(fam) = fam isa DeltaLogNormal
+_tp_has_deltaln(fams::AbstractVector) = any(f -> f isa DeltaLogNormal, fams)
+
+function _tp_clamp_ηc_vec(family, η, y, m, Λz)
+    _tp_has_deltaln(family) || return _clamp_eta.(η)
+    c = _tp_etac_cap(family, y, m, Λz)
+    return [_tp_fam_at(family, t) isa DeltaLogNormal ? clamp(η[t], -c, c) : _clamp_eta(η[t])
+            for t in eachindex(η)]
+end
+
 # Site log-posterior q(z) = Σ_t logf_t − ½z'z: the objective the mode search climbs.
 function _twopart_logpost(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,
         βz::AbstractVector, βc::AbstractVector, offz, offc, z::AbstractVector)
     ηz = _clamp_eta.(βz .+ offz .+ Λz * z)
-    ηc = _clamp_eta.(βc .+ offc .+ Λc * z)
+    ηc = _tp_clamp_ηc_vec(family, βc .+ offc .+ Λc * z, y, βc .+ offc, Λz)
     ℓ = 0.0
     @inbounds for t in eachindex(y)
         ℓ += _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])[5]
     end
     return ℓ - 0.5 * dot(z, z)
+end
+
+# Score of the site log-posterior, g(z) = sum of the Lz, Lc score pieces minus z (as in the mode stage).
+function _twopart_grad(family, y::AbstractVector, Λz::AbstractMatrix, Λc::AbstractMatrix,
+        βz::AbstractVector, βc::AbstractVector, offz, offc, z::AbstractVector)
+    ηz = _clamp_eta.(βz .+ offz .+ Λz * z)
+    ηc = _clamp_eta.(βc .+ offc .+ Λc * z)
+    sz = similar(ηz); sc = similar(ηc)
+    @inbounds for t in eachindex(y)
+        pc = _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])
+        sz[t] = pc[1]; sc[t] = pc[2]
+    end
+    return Λz' * sz .+ Λc' * sc .- z
 end
 
 # Observed positive-part curvature −∂s^c/∂η^c, used ONLY to set the step of the Newton
@@ -95,7 +127,7 @@ function _twopart_mode_stage(family, y::AbstractVector,
         mul!(Λzz, Λz, z)
         mul!(Λcz, Λc, z)
         ηz .= _clamp_eta.(βz .+ offz .+ Λzz)
-        ηc .= _clamp_eta.(βc .+ offc .+ Λcz)
+        ηc .= _tp_clamp_ηc_vec(family, βc .+ offc .+ Λcz, y, βc .+ offc, Λz)
         ℓ0 = 0.0
         @inbounds for t in 1:p
             s_z, s_c, W_z, W_c, logf = _tp_pieces_at(family, t, y[t], ηz[t], ηc[t])
@@ -166,6 +198,19 @@ function _twopart_mode_stage(family, y::AbstractVector,
                     # false failures; checking the relaxed exit first, as here, removed
                     # that regression (0 introduced) while still fixing the 35 genuine
                     # R1 sites below (see docstring note on the relaxed tolerance, S1).
+                    # At this point the full step changes q by a few ulps, so `q1 < q0`
+                    # can be rounding alone. Keeping z then leaves the mode ~1e-8 off on
+                    # one side of the rounding and not the other, and the Laplace value
+                    # (first order in that error through the log-det) turns jagged at
+                    # ~1e-9, enough to bias central-difference Hessians. Take the step
+                    # when q fell by no more than its rounding error.
+                    # The allowance scales with |q0|, but the family densities (Gamma:
+                    # lgamma, alpha*log, (alpha-1)*log y) sum terms far larger than q, so
+                    # their rounding error can exceed it. The score has no such
+                    # cancellation: a step that also shrinks max|g| is no descent failure.
+                    isfinite(q1) && (q1 >= q0 - _tp_q_roundoff(q0, length(y)) ||
+                        maximum(abs, _twopart_grad(family, y, Λz, Λc, βz, βc, offz, offc, ztrial)) <
+                        maximum(abs, g)) && return ztrial, true
                     return z, true
                 else
                     # max|g| >= sqrt(tol): the gradient is NOT already close to
@@ -214,6 +259,9 @@ function _twopart_mode_stage(family, y::AbstractVector,
     return z, false
 end
 
+# Rounding error of the site log-posterior q, a sum of p + 1 terms: the slack within which
+# a change in q is not evidence of a descent (used only at the relaxed exit above).
+_tp_q_roundoff(q0, p) = 4 * (p + 1) * eps(max(abs(q0), 1.0))
 # Row check for one site. The site kernels read `y[t]` (and `fams[t]` for a per-species
 # family vector) for t in 1:size(Λc, 1) under `@inbounds`, and `_twopart_logpost` walks
 # `eachindex(y)` into predictors of length size(Λc, 1). A response with a different number
@@ -343,7 +391,7 @@ function twopart_loglik_site(family, y::AbstractVector,
     # the fitters' objective return its 1e12 sentinel instead of a garbage surface.
     ok || return -Inf
     ηz = _clamp_eta.(βz .+ offz .+ Λz * ẑ)
-    ηc = _clamp_eta.(βc .+ offc .+ Λc * ẑ)
+    ηc = _tp_clamp_ηc_vec(family, βc .+ offc .+ Λc * ẑ, y, βc .+ offc, Λz)
     Wz = Vector{Float64}(undef, p); Wc = Vector{Float64}(undef, p)
     ℓ = 0.0
     @inbounds for t in 1:p
@@ -431,6 +479,39 @@ struct DeltaLogNormal
 end
 
 DeltaLogNormal() = DeltaLogNormal(1.0)
+
+# Cap on |η^c| for the DeltaLogNormal traits of a site, chosen so that it contains the exact
+# conditional mode. Let P = the DeltaLogNormal traits with y_t > 0 (η^c enters the
+# likelihood only there), D = diag(1/σ_t²) on P, m = β^c + offset^c, u = log y − m on P,
+# Λ = Λc[P, :], and σ* = max_P σ_t. q(z) is concave, so the mode solves the score equation
+#   (I + Λ'DΛ) z = Λ'D u + Λz' s^z,
+# where |s^z_t| ≤ 1 for every trait (s^z = 1 − π or −π). Hence
+#   η_t − m_t = Λ_t (I + Λ'DΛ)^{-1} [Λ'D u + Λz' s^z].
+# (i) D^{1/2}Λ(I + Λ'DΛ)^{-1}Λ'D^{1/2} is symmetric with eigenvalues in [0, 1), so
+#     ‖D^{1/2}(η − m)_P‖₂ ≤ ‖D^{1/2}u‖₂ and |η_t − m_t| ≤ σ* ‖u/σ‖₂ for the first part;
+# (ii) ‖Λ_t (I + Λ'DΛ)^{-1}‖₂ ≤ σ*/2 (singular values s/(1 + s²/σ*²) ≤ σ*/2) and
+#     ‖Λz' s^z‖₂ ≤ Σ_s ‖Λz[s, :]‖₂ bound the occurrence-loading part.
+# So |η_t| ≤ |m_t| + σ*‖u/σ‖₂ + (σ*/2) Σ_s‖Λz[s, :]‖₂ at the mode, for every t in P. The
+# cap adds the usual 30 on top, so the exact mode is strictly inside it and the clamped
+# score equals the exact score there. With no positive cell the cap is just ±30. (The bound
+# is for a site whose non-Delta traits, if any, add no η^c score; mixed vectors keep their
+# other traits at ±30.)
+function _tp_etac_cap(family, y, m, Λz)
+    c0 = float(_ETA_CLAMP)
+    mmax = 0.0; ss = 0.0; σs = 0.0
+    @inbounds for t in eachindex(y)
+        f = _tp_fam_at(family, t)
+        (f isa DeltaLogNormal && y[t] > 0) || continue
+        mmax = max(mmax, abs(m[t])); σs = max(σs, f.σ)
+        ss += ((log(y[t]) - m[t]) / f.σ)^2
+    end
+    σs == 0.0 && return c0
+    Λzn = 0.0
+    @inbounds for s in axes(Λz, 1)
+        Λzn += sqrt(sum(abs2, view(Λz, s, :)))
+    end
+    return c0 + mmax + σs * sqrt(ss) + 0.5 * σs * Λzn
+end
 
 function _tp_pieces(f::DeltaLogNormal, y, ηz, ηc)
     π = inv(one(ηz) + exp(-ηz))                 # occurrence prob = logistic(η^z)
@@ -558,6 +639,25 @@ function _check_twopart_support(fname::AbstractString, Y::AbstractMatrix, ok,
     return nothing
 end
 
+# Log sdlog for the occurrence-anchored point of the `:shared` fitter: with the one shared
+# predictor held at `β` (the occurrence logits), the sdlog that maximises the lognormal part
+# is the root mean square of `log y - β - offset` over the positive cells (per species, or
+# pooled under `disp_group = :shared`), floored at 0.1 as the ordinary start is. A species
+# with no positive cell keeps its ordinary start.
+function _dln_shared_occ_logσ(Y::AbstractMatrix, β::AbstractVector, offset, logσ0, disp_group::Symbol)
+    p, n = size(Y)
+    ss = zeros(p); np = zeros(Int, p)
+    @inbounds for t in 1:p, j in 1:n
+        Y[t, j] > 0 || continue
+        ss[t] += (log(Y[t, j]) - β[t] - (offset === nothing ? 0.0 : offset[t, j]))^2
+        np[t] += 1
+    end
+    if disp_group === :shared
+        return sum(np) > 0 ? [log(max(sqrt(sum(ss) / sum(np)), 0.1))] : logσ0
+    end
+    return [np[t] > 0 ? log(max(sqrt(ss[t] / np[t]), 0.1)) : logσ0[t] for t in 1:p]
+end
+
 """
     fit_delta_lognormal_gllvm(Y; K, …) -> DeltaLogNormalFit
 
@@ -578,7 +678,9 @@ log-responses + `σ₀ = sd(log y_{>0})`.
   parameterisation (occurrence log-odds and log-abundance move together by
   construction), not a general-purpose recommendation over `:separate`. A
   supplied `offset` is threaded into BOTH `offsetz` and `offsetc` under
-  `:shared` so the tie `ηz ≡ ηc` is preserved.
+  `:shared` so the tie `ηz ≡ ηc` is preserved. A search that ends below a simple
+  reference point is run once more from that point; `iterations` then counts the
+  second search only.
 
 `disp_group` selects the dispersion parameterisation (`:species` default, or
 `:shared`) for grouped or species-specific dispersion:
@@ -696,6 +798,26 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    if predictor === :shared
+        # The shared start `β0` is the midpoint of the occurrence logit and the mean log
+        # response. When the two are far apart (responses near 1e-6: logit about 1, mean log
+        # about -14) the midpoint fits neither part, the first steps are very long, and the
+        # search can stop where the line search cannot move: a point far below the optimum
+        # that Optim still reports as converged (no change in x, gradient not small). The
+        # optimum for such data has η near the occurrence logit and an sdlog wide enough to
+        # reach log y, and that point is known in closed form. A fit that ends below it is
+        # not at the maximum, so the search is run again from there. In simulations the second
+        # search never ended below that point. A fit at or above it is returned as it was. That
+        # does not prove it is at the maximum: the check is one-sided. The reference keeps the
+        # loadings start and ignores the offset in the logit, so it is a valid point of the
+        # model but not the best one of its kind. A first run
+        # that ended on the failure sentinel is left as the failure it is.
+        θocc = vcat(βz0, pack_lambda(Λc0), _dln_shared_occ_logσ(Y, βz0, offset, logσ0, disp_group))
+        if !_nll_failed(Optim.minimum(res)) && Optim.minimum(res) > negll(θocc)
+            res = Optim.optimize(negll, θocc, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
+                                 autodiff = :finite)
+        end
+    end
     θ̂ = Optim.minimizer(res)
     if predictor === :separate
         βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]

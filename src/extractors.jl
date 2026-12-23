@@ -352,7 +352,12 @@ With `has_diag = true` and `K_W == 0`, the data identify only the sum
 and R fits that whole sum as the unit-tier unique part. The `:unit` value
 therefore uses the identified denominator `sigma_y_site(fit)` and equals
 [`communality`](@ref) (#701); `level = :unit_obs` carries no separate tier in
-that case. With `K_W > 0`, a `GllvmFit` does not identify the split between
+that case.
+
+`level = :unit_obs` needs a within-unit loading block (`K_W > 0`). Without
+one there is no reduced-rank term at that tier and no communality to report:
+the result is `NaN` for every trait, whether or not the fit stores a diagonal
+`σ²_W` (`gllvmTMB` returns `NULL` for a tier without a reduced-rank term). With `K_W > 0`, a `GllvmFit` does not identify the split between
 the `:unit` and `:unit_obs` tiers, so the tier-scoped value depends on the
 starting values; see [`extract_Sigma(::GllvmFit)`](@ref). With `K_W > 0` this
 holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
@@ -360,6 +365,13 @@ holds for `level = :total` too, because its numerator is `Λ_B Λ_Bᵀ` alone.
 function extract_communality(fit::GllvmFit; level::Symbol = :unit)
     lvl = _validate_communality_level(level)
     lvl === :total && return communality(fit)
+    # No W-tier loading block: no reduced-rank term at `:unit_obs`, so there is
+    # no tier-scoped communality (R returns NULL). Without this guard a stored
+    # diagonal `σ²_W > 0` gave 0 / σ²_W = 0, a zero communality for a tier that
+    # `_r_tier_present` treats as folded into the unit tier.
+    if lvl === :unit_obs && !(fit.model.K_W > 0 && fit.pars.Λ_W !== nothing)
+        return fill(NaN, fit.model.p)
+    end
     shared = diag(_r_tier_shared(fit, lvl))
     total = diag(_r_tier_total(fit, lvl))
     return [(isfinite(t) && t > 0) ? s / t : NaN for (s, t) in zip(shared, total)]
@@ -558,12 +570,16 @@ Per-trait variance-share decomposition. For `component = :shared` (the
 default), mirrors `gllvmTMB::extract_proportions()`'s `shared_unit` row:
 numerator `(Λ_B Λ_Bᵀ)_tt`, denominator the sum of every R tier component the
 fit genuinely carries (`shared_unit` + `unique_unit` + `shared_unit_obs` +
-`unique_unit_obs`, whichever are present — `σ_eps²` is never one of them,
-same tier-scoping as [`extract_communality`](@ref) /
-[`extract_correlations`](@ref)). This tier-scoped `:shared` route is now the
-DEFAULT; on a fit with only a `:unit`
-tier and no diagonal (e.g. `has_diag = false`), it degenerates to `1.0` for
-every trait, matching R's own degenerate behaviour on such a fit.
+`unique_unit_obs`, whichever are present) PLUS the Gaussian observation
+variance `σ_eps²`, which gllvmTMB 0.9.0 reports as its `residual` component
+and counts in the denominator for Gaussian traits. This is the DEFAULT, and it
+equals `extract_proportions(fit; level = :total)` for a fit without a W tier
+or diagonal. (Before 15 Dec 2026 the default left `σ_eps²` out and returned
+`1.0` for every trait on such a fit; [`extract_communality`](@ref) and
+[`extract_correlations`](@ref) still describe the selected source alone and
+exclude `σ_eps²`.) Exception: with `has_diag = true` and `K_W == 0` the
+identified unit denominator `sigma_y_site(fit)` already contains `σ_eps²`, so it
+is not added a second time.
 
 Any other `component` (`:unique_W`, `:unique_B`, `:unique_Wd`, `:residual`),
 or `level = :total`, forwards unchanged to the existing [`proportions`](@ref)
@@ -582,6 +598,7 @@ function extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::
     total = zeros(Float64, fit.model.p)
     _r_tier_present(fit, :unit) && (total .+= diag(_r_tier_total(fit, :unit)))
     _r_tier_present(fit, :unit_obs) && (total .+= diag(_r_tier_total(fit, :unit_obs)))
+    _r_unit_folds_diag(fit) || (total .+= fit.pars.σ_eps^2)   # R's `residual` component
     shared_unit = diag(_r_tier_shared(fit, :unit))
     return [(isfinite(t) && t > 0) ? s / t : NaN for (s, t) in zip(shared_unit, total)]
 end
@@ -723,29 +740,65 @@ extract_ICC_site(fit::TwoLevelFit) = extract_repeatability(fit)
 # Omega — sum of the fitted covariance tiers.
 # ---------------------------------------------------------------------------
 
+# Phylogenetic trait block of the Gaussian marginal:
+# `B = (Λ_phy_aug Λ_phy_aug') .* Σ_phy` (`src/likelihood.jl`). `Σ_phy` is not
+# stored on the profiled Gaussian fit, so it is a keyword (or `fit.pars.Σ_phy`
+# when a route retained it). Omitting it keeps the historical loading Gram,
+# which equals `B` only when `Σ_phy` is a matrix of ones.
+function _omega_phy_block(fit::GllvmFit, Σ_phy::Union{Nothing, AbstractMatrix})
+    p = fit.model.p
+    Λ_phy_aug = if fit.pars.Λ_phy !== nothing && fit.pars.σ_phy !== nothing
+        hcat(fit.pars.Λ_phy, reshape(collect(Float64, fit.pars.σ_phy), p, 1))
+    elseif fit.pars.Λ_phy !== nothing
+        fit.pars.Λ_phy
+    else
+        reshape(collect(Float64, fit.pars.σ_phy), p, 1)
+    end
+    gram = Λ_phy_aug * Λ_phy_aug'
+    Σuse = Σ_phy
+    if Σuse === nothing && hasproperty(fit.pars, :Σ_phy)
+        Σuse = fit.pars.Σ_phy
+    end
+    if Σuse !== nothing
+        size(Σuse, 1) == p && size(Σuse, 2) == p || throw(DimensionMismatch(
+            "Σ_phy must be $(p)×$(p); got $(size(Σuse))"))
+        gram = gram .* Σuse
+    end
+    return gram
+end
+
 """
-    extract_Omega(fit::GllvmFit; level::Symbol = :auto) -> Matrix
+    extract_Omega(fit::GllvmFit; level::Symbol = :auto, Σ_phy=nothing) -> Matrix
 
 Total implied trait covariance, summing only the covariance TIERS the fit
-genuinely carries — the phylogenetic block (`Λ_phy_aug Λ_phy_augᵀ` when
-`K_phy > 0 || has_phy_unique`), the `:unit` tier (when `K > 0` or a diagonal
-`σ²_B` is present), and the `:unit_obs` tier (when `K_W > 0` or a diagonal
-`σ²_W` is present) — using each present tier's R-tier-scoped total (no
-`σ_eps²`, see [`extract_communality`](@ref)). On a Gaussian fit with
-`has_diag = true` and `K_W == 0` the data identify only the sum
-`σ²_B + σ²_W + σ_eps²`, so the `:unit` tier is the identified total
-`sigma_y_site(fit)` (which includes `σ_eps²`) and the diagonal `:unit_obs`
-tier is folded into it rather than added again (#701). Mirrors
-`gllvmTMB::extract_Omega()` with `tiers = NULL` (auto-detected) and
-`link_residual = "none"` (Gaussian `GllvmFit` has no implicit link residual
-to add). The default `level = :auto` includes only tiers present in the fit
-and excludes the Gaussian observation residual `σ_eps²`.
+genuinely carries — the phylogenetic block (when `K_phy > 0 || has_phy_unique`),
+the `:unit` tier (when `K > 0` or a diagonal `σ²_B` is present), and the
+`:unit_obs` tier (when `K_W > 0` or a diagonal `σ²_W` is present) — using each
+present tier's R-tier-scoped total (no `σ_eps²`, see
+[`extract_communality`](@ref)). On a Gaussian fit with `has_diag = true` and
+`K_W == 0` the data identify only the sum `σ²_B + σ²_W + σ_eps²`, so the
+`:unit` tier is the identified total `sigma_y_site(fit)` (which includes
+`σ_eps²`) and the diagonal `:unit_obs` tier is folded into it rather than
+added again (#701). Mirrors `gllvmTMB::extract_Omega()` with `tiers = NULL`
+(auto-detected) and `link_residual = "none"` (Gaussian `GllvmFit` has no
+implicit link residual to add). The default `level = :auto` includes only
+tiers present in the fit and excludes the Gaussian observation residual
+`σ_eps²`.
+
+The phylogenetic block is the marginal species covariance
+`B = (Λ_phy_aug Λ_phy_augᵀ) .* Σ_phy` from the Gaussian likelihood, with
+`Λ_phy_aug = hcat(Λ_phy, σ_phy)` (each piece only when its flag is on). Pass
+the same `Σ_phy` used to fit. A fit that retained `pars.Σ_phy` uses that
+matrix when the keyword is omitted. With neither, the block is the loading
+Gram `Λ_phy_aug Λ_phy_augᵀ` (the historical value; it matches `B` on the
+diagonal when `diag(Σ_phy) == 1`, and everywhere only when `Σ_phy` is all ones).
 
 `level = :total` returns the unconditional-sum estimand
 (`Σ_unit + Σ_unit_obs` via `extract_Sigma`, `:unit_obs` always including
-`σ_eps²·I` regardless of W-tier presence).
+`σ_eps²·I` regardless of W-tier presence) plus the same phylogenetic block.
 """
-function extract_Omega(fit::GllvmFit; level::Symbol = :auto)
+function extract_Omega(fit::GllvmFit; level::Symbol = :auto,
+                       Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     p = fit.model.p
     Ω = if level === :total
         Matrix(extract_Sigma(fit; level = :unit, part = :total).Sigma .+
@@ -759,14 +812,7 @@ function extract_Omega(fit::GllvmFit; level::Symbol = :auto)
     end
     has_phy = (fit.model.K_phy > 0) || fit.model.has_phy_unique
     if has_phy
-        Λ_phy_aug = if fit.pars.Λ_phy !== nothing && fit.pars.σ_phy !== nothing
-            hcat(fit.pars.Λ_phy, reshape(collect(Float64, fit.pars.σ_phy), p, 1))
-        elseif fit.pars.Λ_phy !== nothing
-            fit.pars.Λ_phy
-        else
-            reshape(collect(Float64, fit.pars.σ_phy), p, 1)
-        end
-        Ω = Ω .+ Λ_phy_aug * Λ_phy_aug'
+        Ω = Ω .+ _omega_phy_block(fit, Σ_phy)
     end
     return Matrix(Ω)
 end
