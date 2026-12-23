@@ -303,6 +303,17 @@ function _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
     return ℓ - 0.5 * dot(z, z)
 end
 
+# Whether some observed cell has a probability at or below the 1e-12 floor used in
+# `_ordinal_site_logpost`. There the log-posterior is flat in that cell, so a step towards
+# the mode can look like a loss.
+function _ordinal_site_floored(y, η, τ, link, mask)
+    @inbounds for t in eachindex(η)
+        (mask !== nothing && !mask[t]) && continue
+        _ord_prob(Int(y[t]), η[t], τ, link) <= 1e-12 && return true
+    end
+    return false
+end
+
 # Per-site Laplace mode ẑ (Newton on the observed curvature); η = Λ z (no intercept).
 # The step is halved until the penalised site log-posterior does not decrease, as in
 # `_ordinal_laplace_mode_pertrait` (#574): the undamped loop overshot at moderate
@@ -312,7 +323,8 @@ end
 # the old loop solved give the same z up to about 6e-7 with the logit link and 8e-6 with
 # the probit link (most are identical): a last tiny step can be refused when its gain is
 # below the rounding error of the log-posterior. If no halved step improves, the last
-# accepted z is kept.
+# accepted z is kept. While a cell sits at the 1e-12 probability floor the full step is
+# taken, as the old loop did (a strong `X_lv` effect with the probit link can start there).
 function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::AbstractVector,
         link::Link = LogitLink(); mask = nothing, offset = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
@@ -339,7 +351,8 @@ function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::Abstra
         accepted = false
         for _ in 1:30
             q1 = _ordinal_site_logpost(y, Λ, τ, link, znew, mask, offset)
-            if isfinite(q1) && q1 >= q0 - 1e-12
+            if isfinite(q1) && (q1 >= q0 - 1e-12 ||
+                                 _ordinal_site_floored(y, η, τ, link, mask))
                 accepted = true
                 break
             end

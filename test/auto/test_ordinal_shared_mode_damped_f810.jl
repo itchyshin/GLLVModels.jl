@@ -58,4 +58,17 @@ _f810_q(y, Λ, τ, z, link) =
         Y = rand(1:3, 4, 30); Λ = reshape([0.5, 0.4, -0.3, 0.6], 4, 1); τ = [-0.5, 0.7]
         @test _GO810.ordinal_marginal_loglik_laplace(Y, Λ, τ) ≈ -133.72011861740438 rtol = 1e-12
     end
+
+    # At z = 0 the observed category has probability 3e-15, below the 1e-12 floor of the
+    # log-posterior, so the first steps towards the mode look like a loss. A strong X_lv
+    # effect reaches this through `offset`. The search must not stop there.
+    @testset "a start below the probability floor still reaches the mode" begin
+        l = _GO810.ProbitLink(); Λ = fill(2.0, 1, 1); τ = [-0.5, 0.5]; y = [3]; o = [-7.3]
+        q(z) = log(max(_GO810._ord_prob(3, 2z + o[1], τ, l), 1e-300)) - z^2 / 2
+        zs = range(-12, 12; length = 48001)
+        z = _GO810._ordinal_laplace_mode(y, Λ, τ, l; offset = o)
+        @test z[1] ≈ zs[argmax(q.(zs))] atol = 1e-3
+        exact = log(step(zs) * sum(exp ∘ q, zs) / sqrt(2π))
+        @test abs(_GO810.ordinal_loglik_site(y, Λ, τ, l; offset = o) - exact) < 0.1
+    end
 end
