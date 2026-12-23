@@ -405,7 +405,7 @@ so the residuals of a tip need not be centred at zero, even when the model is ri
 `coef` returns the fixed effects, and is empty for a fit made without `X`.
 
 The fit does not store `Σ_phy`, so pass it again to `confint`, `vcov`, and
-`stderror`. Without it, every standard error and bound is `NaN`. If you did not
+`stderror`. Without it, each of them raises an `ArgumentError`. If you did not
 supply `Σ_phy` to the fit, rebuild the default from the tree:
 
 ```julia

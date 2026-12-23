@@ -227,8 +227,8 @@ not establish agreement for its uncertainty or for other family combinations.
     [`GllvmFit`](@ref). `predict`, `fitted`, `residuals`, and `getLV` leave out the
     phylogenetic row effect, so the residuals of a tip need not be centred at zero.
     `confint`, `vcov`, and `stderror` need the `Σ_phy` of the fit
-    again, as in `confint(fit, Y; Σ_phy = Σ_phy)`; without it every standard error
-    and bound is `NaN`. Public `simulate` is refused while a phylogenetic loading
+    again, as in `confint(fit, Y; Σ_phy = Σ_phy)`; without it they raise an
+    `ArgumentError`. Public `simulate` is refused while a phylogenetic loading
     block is active. Kernel, SPDE, phylogenetic-GLM, and remaining tree fit types
     are not yet catalogued here.
 

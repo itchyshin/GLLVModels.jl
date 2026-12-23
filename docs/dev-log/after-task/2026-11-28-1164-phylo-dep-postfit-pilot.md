@@ -16,3 +16,7 @@ every standard error and bound until `Σ_phy` is passed again, and so do `vcov` 
 simulated fits with `Σ_phy` passed, 11 still had a Hessian that is not positive definite
 and `NaN` standard errors; the page mentions this. The issue links are left out of the
 public pages, because `tools/check_reader_surface.py` rejects them on scanned pages.
+
+**Batch L, 2026-12-22:** the change for #1178, merged in the same batch, makes `confint`
+and `vcov` refuse a phylogenetic fit without `Σ_phy`. The pages and the test now say that
+an `ArgumentError` is raised, in place of the `NaN` results described above.
