@@ -2670,18 +2670,22 @@ end
 # --- Zero-inflated Poisson -------------------------------------------------
 # The Laplace curvature a ZIP fit was made with. For ZIP, `hessian = :observed` (the default
 # of `fit_zip_gllvm`) and `:fisher` are two different objectives (#739), and `ZIPFit` does not
-# record which one the fitter used. It is read off the fit: the curvature whose marginal
-# reproduces `fit.loglik` at the fitted values. `:observed` wins when both do (no loadings,
-# where the two coincide), and is kept when neither does, so that `_check_ci_objective`
-# still refuses a call whose data are not the fit's (an offset that was not passed, another
-# `Y`). Before this, the adapter always rebuilt the `:observed` objective: a fit made with
-# `hessian = :fisher`, which the fitter's own warning recommends when the observed-curvature
-# surface has no interior maximum, had every interval call refused with a message about an
-# offset, `N`, `X` or a mask, and its bootstrap refits would have been `:observed` fits.
+# record which one the fitter used. It is read off the fit: of the curvatures whose marginal
+# reproduces `fit.loglik` at the fitted values (`_ci_reproduces`), the one that comes closer.
+# On large data both can pass, because the tolerance is relative: with 12 traits and 1500
+# sites the two marginals differed by 0.19 at a `:fisher` fit, inside the tolerance of 0.32.
+# `:observed` wins a tie up to rounding (no loadings, where the two coincide), and is kept
+# when neither passes, so that `_check_ci_objective` still refuses a call whose data are not
+# the fit's (an offset that was not passed, another `Y`). Before this, the adapter always
+# rebuilt the `:observed` objective: a fit made with `hessian = :fisher`, which the fitter's
+# own warning recommends when the observed-curvature surface has no interior maximum, had
+# every interval call refused with a message about an offset, `N`, `X` or a mask, and its
+# bootstrap refits would have been `:observed` fits.
 function _zip_fit_curvature(fit::ZIPFit, Y::AbstractMatrix, offset, maxiter::Integer, tol::Real)
     ll = fit.loglik
     isfinite(ll) || return :observed
-    for h in (:observed, :fisher)
+    # Distance from the fit's log-likelihood; Inf when it is not reproduced.
+    gap = function (h)
         v = try
             zip_marginal_loglik_laplace(Y, fit.Λc, fit.βz, fit.βc; offsetc = offset, hessian = h,
                                         maxiter = maxiter, tol = tol)
@@ -2689,9 +2693,9 @@ function _zip_fit_curvature(fit::ZIPFit, Y::AbstractMatrix, offset, maxiter::Int
             e isa InterruptException && rethrow()
             NaN
         end
-        _ci_reproduces(v, ll) && return h
+        return _ci_reproduces(v, ll) ? abs(v - ll) : Inf
     end
-    return :observed
+    return gap(:fisher) < gap(:observed) - 1e-10 * max(1.0, abs(ll)) ? :fisher : :observed
 end
 
 function _family_ci(fit::ZIPFit, Y::AbstractMatrix;
