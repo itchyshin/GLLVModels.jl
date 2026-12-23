@@ -265,9 +265,31 @@ end
         @test_throws r"σ_phy_init must be finite" em_fit_phylo(y, 1, Σ;
             σ_phy_init = [0.3, Inf, 0.3, 0.3, 0.3, 0.3], force_dense_estep = fd)
     end
-    # A start with some zero entries is not a fixed point and is still admitted:
-    # it reaches the same optimum as the default start.
-    part = em_fit_phylo(y, 1, Σ; σ_phy_init = [0.3, 0.0, 0.3, 0.0, 0.3, 0.3])
+    # The accelerated fitter refuses the same starts. Without its safety check it used to
+    # return the zero start as a converged fit.
+    for sc in (false, true)
+        @test_throws r"em_fit_phylo_squarem: σ_phy_init must not be all zeros" em_fit_phylo_squarem(
+            y, 1, Σ; σ_phy_init = zeros(p), safety_check = sc)
+        @test_throws r"em_fit_phylo_squarem: σ_phy_init must be finite" em_fit_phylo_squarem(
+            y, 1, Σ; σ_phy_init = fill(NaN, p), safety_check = sc)
+    end
+    # The default start is not checked: it is zero only for an all-zero y, which still ends
+    # as a boundary fit rather than in an error about a start the caller did not give.
+    @test !em_fit_phylo_squarem(zeros(p, 30), 1, Σ).converged
+    # A start with some zero entries is admitted, with a warning. Here each daughter clade
+    # of the root (A to D, and E with F) keeps a non-zero entry, and the fit reaches the
+    # same optimum as the default start.
+    part = @test_logs (:warn, r"σ_phy_init has zero entries") em_fit_phylo(y, 1, Σ;
+        σ_phy_init = [0.3, 0.0, 0.3, 0.0, 0.3, 0.3])
     @test part.converged
     @test isapprox(part.logLik, good.logLik; atol = 1e-6)
+    # Zeros for the whole clade (E, F) are a fixed point too: those entries stay at zero and
+    # the fit stops at a lower log-likelihood. The warning is the only sign of it.
+    for (name, fitter) in (("em_fit_phylo", em_fit_phylo),
+                           ("em_fit_phylo_squarem", (a...; k...) -> em_fit_phylo_squarem(a...; safety_check = false, k...)))
+        stuck = @test_logs (:warn, Regex(name * ": σ_phy_init has zero entries")) fitter(y, 1, Σ;
+            σ_phy_init = [0.3, 0.3, 0.3, 0.3, 0.0, 0.0])
+        @test stuck.σ_phy[5:6] == [0.0, 0.0]
+        @test stuck.logLik < good.logLik - 1
+    end
 end

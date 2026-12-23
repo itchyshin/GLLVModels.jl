@@ -851,6 +851,26 @@ function _em_phylo_check_sigma_matches_tree(Σ_phy::AbstractMatrix,
     return nothing
 end
 
+# Check a caller's `σ_phy_init` (shared with `em_fit_phylo_squarem`). σ_phy = 0 is an
+# exact fixed point of the EM map (the phylogenetic E-step moments and the M-step
+# right-hand side are all zero there), so the fit stopped at once with converged = true
+# on the model without a phylogenetic term. The same holds inside each group of tips
+# that `Σ_phy` links (a daughter clade of the root, for a tree): if the whole group
+# starts at zero it stays there. That start is admitted, with a warning.
+function _em_phylo_check_sigma_phy_init(fname::AbstractString, σ_phy::AbstractVector)
+    all(isfinite, σ_phy) || throw(ArgumentError(
+        "$fname: σ_phy_init must be finite; got $(σ_phy)"))
+    all(iszero, σ_phy) && throw(ArgumentError(
+        "$fname: σ_phy_init must not be all zeros: σ_phy = 0 is a fixed point " *
+        "of the EM map, so the phylogenetic term could never enter the fit. " *
+        "Leave σ_phy_init unset for the data-scaled default."))
+    any(iszero, σ_phy) && @warn(
+        "$fname: σ_phy_init has zero entries. If all tips of a clade below the root start " *
+        "at zero they stay at zero, and the fit can stop at a lower log-likelihood with " *
+        "converged = true. Use non-zero starts, or leave σ_phy_init unset.")
+    return nothing
+end
+
 """
     em_fit_phylo(y, K_B, Σ_phy;
                  λ_init=nothing, σ_eps_init=nothing, σ_phy_init=nothing,
@@ -996,18 +1016,7 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     else
         Vector{Float64}(σ_phy_init)
     end
-    if σ_phy_init !== nothing
-        all(isfinite, σ_phy) || throw(ArgumentError(
-            "em_fit_phylo: σ_phy_init must be finite; got $(σ_phy_init)"))
-        # σ_phy = 0 is an exact fixed point of the EM map (the phylogenetic
-        # E-step moments and the M-step right-hand side are all zero there), so
-        # the fit stopped at iteration 2 with converged = true on the model
-        # without a phylogenetic term.
-        all(iszero, σ_phy) && throw(ArgumentError(
-            "em_fit_phylo: σ_phy_init must not be all zeros: σ_phy = 0 is a fixed point " *
-            "of the EM map, so the phylogenetic term could never enter the fit. " *
-            "Leave σ_phy_init unset for the data-scaled default."))
-    end
+    σ_phy_init === nothing || _em_phylo_check_sigma_phy_init("em_fit_phylo", σ_phy)
 
     loglik_trace = Float64[]
     loglik_prev  = -Inf
