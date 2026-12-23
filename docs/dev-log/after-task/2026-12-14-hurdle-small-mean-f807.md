@@ -56,7 +56,7 @@ Two errors that cancel look like a correct value until one of them is fixed. Tes
 
 ## Remaining Risks
 
-Values at ordinary means move at rounding level; Hurdle-NB at a large dispersion r now follows the `TruncatedNegBin2` series branch.
+At ordinary means the values move at rounding level for a moderate r only. For a large r the old Hurdle-NB value was off (by up to 7e-6 per cell at r = 1e8) and moves by that much; Hurdle-NB there now follows the `TruncatedNegBin2` series branch. A Hurdle-NB fit to data near the Poisson limit can stop at another r with nearly the same log-likelihood.
 
 ## Known Limitations
 
