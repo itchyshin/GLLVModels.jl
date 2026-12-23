@@ -81,8 +81,9 @@ end
     # Found by repeating test_phylo_xlv_verdict.jl with the starting intercepts moved by
     # 1e-13 (relative): one finite-difference point beside a converged optimum returned
     # 1e12 on Julia 1.10.12 (x86-64 Linux), so the central difference was 5e17. Before the
-    # repair the second point fails in all ten configurations named above and the first on
-    # Julia 1.10.12 only. After it both must be finite everywhere.
+    # repair the second point fails in all ten configurations named above. The first fails
+    # on Julia 1.10.12, and on 1.13.1 only under `--check-bounds=yes`. After it both must
+    # be finite everywhere.
     phy = GLLVModels.augmented_phy(_XR23_TREE)
     p, n = 6, 30
     X = reshape(collect(range(-1.0, 1.0; length = n)), n, 1)
@@ -119,8 +120,10 @@ end
     # neighbours 1e-6 away in the first coordinate were finite. Which of them fail before
     # the repair depends on the configuration: all five on Julia 1.10.12 with the default
     # and SkylakeX core types, the Poisson and ordinal points on 1.13.1 with the same two,
-    # none on 1.13.1 with Haswell, Zen or Sandybridge. The check needs no stored value: the
-    # objective is smooth, so the value must sit at the mean of its two neighbours.
+    # none on 1.13.1 with Haswell, Zen or Sandybridge. Under `--check-bounds=yes` 1.13.1
+    # fails in the same pattern as 1.10.12: at least one of the five in every
+    # configuration. The check needs no stored value: the objective is smooth, so the value
+    # must sit at the mean of its two neighbours.
     phy = GLLVModels.augmented_phy(_XR23_TREE)
     p, n = 6, 30
     X = reshape([(2s - 31) / 29 for s in 1:n], n, 1)
