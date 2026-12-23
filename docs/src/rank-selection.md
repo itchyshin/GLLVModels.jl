@@ -163,7 +163,8 @@ A failed required fold leaves the grid undecided.
 
 For this design, `gaussian_restarts=true` tries up to three
 starts per fit. Each start may use up to 500 iterations, the same cap as
-an ordinary fit. The training fit
+an ordinary fit. R's restart keeps smaller caps of 210, 145 and 145
+iterations for its three starts. The training fit
 for each fold is chosen by its training likelihood among starts
 that pass the fit checks. Inspect the attempt records alongside
 the fold scores.
@@ -209,7 +210,8 @@ Julia's restart returned a winner on 29 of the 30, on both Julia versions. The
 one without a winner is dataset 14: at ranks (2,2) all three attempts in one
 fold stopped at the 500-iteration cap. The two packages chose the same ranks on
 26 of the 29 datasets where both restarts returned a winner. An earlier version
-of this restart gave its three attempts only 210, 145 and 145 iterations. It
+of the Julia restart gave its three attempts only 210, 145 and 145 iterations,
+the caps R's restart still uses. It
 returned no winner on 19 of the 30 because at least one fold ended with "No
 eligible Gaussian kernel fit after three starts". Read these counts as one
 simulation design, not as a rate for your data.
