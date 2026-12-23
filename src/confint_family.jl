@@ -56,7 +56,7 @@ const _CIFit = Union{_FamilyFit, _TwoPartFit, _GroupedDispersionFit, _GroupedDis
 # `_ci_refuse_mask` themselves. A mask with no `false` entry still passes.
 const _NoMaskKeywordCIFit = Union{LognormalFit, StudentTFit, RowRandomFit, DeltaLogNormalFit, DeltaGammaFit,
                                   BetaHurdleFit, QuadraticFit, HurdlePoissonFit, HurdleNBFit, ZIPFit,
-                                  ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, MultinomialFit}
+                                  ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, ZiFit, MultinomialFit}
 
 # ---------------------------------------------------------------------------
 # Per-family adapter. Bundles everything the generic routines need:
@@ -4090,7 +4090,7 @@ with an `ArgumentError` for the fit types whose adapter has no mask route (`Twee
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`,
 `OrdinalPerTraitCovFit`, `LognormalFit`, `StudentTFit`, `RowRandomFit`,
 `DeltaLogNormalFit`, `DeltaGammaFit`, `BetaHurdleFit`, `QuadraticFit`, `HurdlePoissonFit`,
-`HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`, `MultinomialFit`),
+`HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`, `ZiFit`, `MultinomialFit`),
 rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
 it, combine it with any `missing` cells of `Y`, and pass it to bootstrap refits; an all-`true` mask
 is the unmasked call.

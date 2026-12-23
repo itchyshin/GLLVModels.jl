@@ -34,6 +34,7 @@ using Test, GLLVModels, Random, Distributions, Logging
         ("lognormal", Ypos, Y -> fit_lognormal_gllvm(Y; K = 1), (;), LognormalFit),
         ("quadratic", Yc, Y -> fit_quadratic_gllvm(Y; family = Poisson(), K = 1), (;), QuadraticFit),
         ("row random", Yc, Y -> fit_gllvm(Y; family = Poisson(), K = 1, row_eff = :random), (;), RowRandomFit),
+        ("gllvmTMB zi_poisson", Yz, Y -> fit_zi_gllvm(Y; family = ZiPoisson(), K = 1), (;), ZiFit),
         ("ZIP, covariate", Yz, Y -> fit_zip_gllvm_cov(Y; X = X, K = 1), (; X = X), ZIPCovFit),
         ("ZINB, covariate", Yz, Y -> fit_zinb_gllvm_cov(Y; X = X, K = 1), (; X = X), ZINBCovFit),
     ]
@@ -56,6 +57,17 @@ using Test, GLLVModels, Random, Distributions, Logging
                 @test_throws ArgumentError confint(fit, Y; mask = trues(p, n + 1), kw...)
                 # an all-observed mask is the unmasked call
                 @test isequal(confint(fit, Y; mask = full, kw...).se, ref.se)
+            end
+        end
+        # Every fit type of `confint(fit, Y)`: its adapter takes the keyword or the type is on
+        # the refusal list, so a type added later cannot drop a mask in silence.
+        @testset "no interval adapter drops the keyword" begin
+            for T in Base.uniontypes(GLLVModels._CIFit)
+                ms = [m for m in methods(GLLVModels._family_ci)
+                      if T <: Base.unwrap_unionall(m.sig).parameters[2]]
+                @test length(ms) == 1
+                takes = all(m -> :mask in Base.kwarg_decl(m), ms)
+                @test takes || T <: GLLVModels._NoMaskKeywordCIFit
             end
         end
         @testset "types with a mask route are not touched" begin
