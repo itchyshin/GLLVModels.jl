@@ -68,6 +68,21 @@ using GLLVModels, Test, Random
         @test f1.C == [4, 4, 4, 4] && isfinite(f1.loglik)
     end
 
+    # A count fixed with the keyword `C` above the largest observed code asks for the unobserved
+    # top category, so it is not reported as empty; a gap below the largest code still is.
+    @testset "the keyword C does not turn a requested top category into a warning" begin
+        Ytop = min.(base(12), 3)
+        @test isempty(empties(() -> fit_ordinal_gllvm_pertrait(Ytop; K = 1, C = 4)))
+        @test isempty(empties(() -> fit_ordinal_gllvm_pertrait(Ytop; K = 1, C = [3, 4, 5, 3])))
+        @test isempty(empties(() -> fit_ordinal_gllvm(Ytop; K = 1, C = 4)))
+        Ygap = copy(Ytop); Ygap[2, Ygap[2, :] .== 2] .= 3
+        w = empties(() -> fit_ordinal_gllvm_pertrait(Ygap; K = 1, C = 4))
+        @test length(w) == 1 && occursin("trait 2 has no observations in category 2 of 1..3", w[1])
+        Ysgap = copy(Ytop); Ysgap[Ysgap .== 2] .= 3
+        w = empties(() -> fit_ordinal_gllvm(Ysgap; K = 1, C = 4))
+        @test length(w) == 1 && occursin("the response has no observations in category 2 of 1..3", w[1])
+    end
+
     # A bootstrap refit can lose a category that the user's data has once; the user's own
     # data then has no empty category, so the refit must not warn about one.
     @testset "bootstrap refits do not give the warning" begin

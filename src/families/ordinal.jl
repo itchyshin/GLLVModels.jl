@@ -22,14 +22,14 @@
 
 Family marker for the ordered-categorical (proportional-odds cumulative-logit)
 GLLVM. `Distributions` has no ordinal type, so GLLVModels defines its own. Categories
-are coded `1:C`; the number of levels `C` is inferred from the largest observed code
-in each fitter (`maximum(Y)` among observed cells for shared cutpoints; per-trait
+are coded `1:C`; by default the number of levels `C` is inferred from the largest observed
+code in each fitter (`maximum(Y)` among observed cells for shared cutpoints; per-trait
 `C_t` from the largest observed level on trait `t` for the per-trait routes), and equals
 `length(τ) + 1` in the marginal. If the top category of the study scale never appears
-(e.g. a 1–5 Likert item with no `5`s), `C` is set to the largest observed level, the
+(e.g. a 1–5 Likert item with no `5`s), `C` is then set to the largest observed level, the
 fit has one fewer cutpoint than the designed scale, and no warning is issued. The lower
 cutpoints and the loadings keep their meaning; the fit only cannot give a probability
-for the unseen top category. An empty category **below** the largest observed code is a
+for the unseen top category. The keyword `C` of the fitters fixes the count instead. An empty category **below** the largest observed code is a
 separate case: [`fit_ordinal_gllvm`](@ref) and [`fit_ordinal_gllvm_pertrait`](@ref) warn
 about it, because the cutpoints around it are not identified.
 """
@@ -136,9 +136,10 @@ end
 # unidentified: the optimiser sends them to a boundary (and, for a trait with one observed
 # level, the intercept with them) while the gradient test still passes, so the fit came back
 # with `converged = true` and no message. Warn, naming the empty codes. Cells the mask marks
-# unobserved do not count. An unobserved TOP category cannot be seen from integer codes (the
-# category count is the largest observed code, #1648). `C` is one count per trait, or one
-# shared count, in which case the response is read as a whole. Each distinct message is
+# unobserved do not count. `C` is the largest observed code, one per trait or one shared, in
+# which case the response is read as a whole. The fitters pass it also when the user fixed a
+# larger count with their `C` keyword: an unobserved TOP category is then intended, and the
+# advice to merge it would undo the request (#1648). Each distinct message is
 # shown once per session. The bootstrap refits of the interval adapters (src/confint_family.jl)
 # pass `_warn_empty_categories = false`: a resampled response can lose a rare category that
 # the user's data has.
@@ -780,7 +781,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
     end
     C = _ordinal_resolve_C(C, Cobs, "fit_ordinal_gllvm")
     C ≥ 2 || throw(ArgumentError("ordinal response needs ≥ 2 observed categories; got $C"))
-    _warn_empty_categories && _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm")
+    _warn_empty_categories && _warn_ordinal_empty_categories(Y, obs, Cobs, "fit_ordinal_gllvm")
     rr = rr_theta_len(p, K)
     q_lv = 0
     X_lv_fit = nothing
@@ -947,7 +948,7 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     all(>=(2), C) || throw(ArgumentError(
         "ordinal response needs >= 2 observed categories for every trait; got $C"))
     _warn_empty_categories &&
-        _warn_ordinal_empty_categories(Y, obs, C, "fit_ordinal_gllvm_pertrait")
+        _warn_ordinal_empty_categories(Y, obs, Cobs, "fit_ordinal_gllvm_pertrait")
     rr = rr_theta_len(p, K)
     Ys = mask === nothing ? Y : [obs[t, i] ? Int(Y[t, i]) : 1 for t in 1:p, i in 1:n]
 
