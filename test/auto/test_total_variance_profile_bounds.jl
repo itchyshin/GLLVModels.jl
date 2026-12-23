@@ -18,6 +18,13 @@
 # Fault 2. The search read a failed refit as "deviance above the cutoff", so the
 # bound stopped at the first failed refit instead of at the cutoff.
 #
+# Fault 3. d[t] = σ²_eps + σ²_B[t] + σ²_W[t] with σ²_eps shared, so d[t] ≥ σ²_eps,
+# and the log-scale gradient of σ_B[t] is zero at σ_B[t] = 0 whether or not that
+# floor is optimal. Two traits on the floor are tied, d[s] = d[t], and a refit
+# that reaches or starts from that state stays in it: it stopped 0.10 to 0.15
+# above the constrained optimum in the traced searches, and a bound was 0.6% to
+# 0.9% short.
+#
 # The exact bounds below are from an independent profile (no penalty: the
 # constraint is built into the parameterisation, dense Cholesky of Σ, Newton with
 # several starts). An R implementation by the reviewer of the scorecard rows gives
@@ -168,6 +175,60 @@ end
         b = side(fails_inside, 1.0, -0.05, cutoff)
         lo, at_edge = _TVB._derived_bound_side(fails_inside, b, 0.0, cutoff, true)
         @test isnan(lo) && !at_edge
+    end
+
+    @testset "two unique variances tied on the σ²_eps floor are released" begin
+        rebalance = _TVB._derived_rebalance_unique
+        cutoff = 3.841458820694124
+        set = _TVB_SETS[1]
+        nll(θ) = _TVB._derived_safe_nll(θ, Y, spec, X, nothing)
+        own(θ) = exp.(2 .* θ[(p + 2):(2p + 1)]) .+ exp.(2 .* θ[(2p + 2):(3p + 1)])
+        d(θ) = exp(2 * θ[p + 1]) .+ own(θ)
+        d̂ = d(θ̂)
+        s = argmin(d̂)
+        # θ̂ with the split of the unique variances set by hand: σ²_eps is the
+        # smallest d, and the traits in `on_floor` have no variance of their own.
+        function with_floor(on_floor)
+            θ = copy(θ̂)
+            θ[p + 1] = log(d̂[s]) / 2
+            for j in 1:p
+                o = (j in on_floor) ? 1e-9 * d̂[s] : max(d̂[j] - d̂[s], 1e-9 * d̂[s])
+                θ[p + 1 + j] = log(o / 2) / 2
+                θ[2p + 1 + j] = log(o / 2) / 2
+            end
+            return θ
+        end
+        # No trait on the floor, or one: nothing is tied, nothing is changed.
+        @test rebalance(θ̂, spec) === nothing
+        θ_one = with_floor((s,))
+        @test isapprox(nll(θ_one), nll(θ̂); rtol = 1e-8)
+        @test rebalance(θ_one, spec) === nothing
+        for t in 1:p
+            t == s && continue
+            θ_tied = with_floor((s, t))
+            @test isapprox(d(θ_tied)[t], d(θ_tied)[s]; rtol = 1e-12)
+            # The release keeps every d[t], so Σ, the likelihood and the
+            # profiled quantity are the same, and no trait is left on the floor.
+            θ_free = rebalance(θ_tied, spec)
+            @test θ_free !== nothing
+            gfn = _TVB._make_total_variance_closure(spec, t)
+            if θ_free !== nothing
+                @test isapprox(d(θ_free), d(θ_tied); rtol = 1e-12)
+                @test isapprox(nll(θ_free), nll(θ_tied); rtol = 1e-12)
+                @test isapprox(gfn(θ_free), gfn(θ_tied); rtol = 1e-12)
+                @test minimum(own(θ_free)) ≥ 0.999 * exp(2 * θ_free[p + 1])
+            end
+            # A refit that starts tied, at the exact bound, where the profile
+            # deviance is the cutoff. Before the change it stayed tied and
+            # returned a deviance of 9 to 42.
+            for c in (set.lower[t], set.upper[t])
+                ll_c, ok, θ_new, _ = _TVB._derived_refit_with_fixed(fit, gfn, c, Y, X, nothing;
+                                                                    θ_warm = θ_tied)
+                @test ok
+                @test isapprox(2 * (fit.logLik - ll_c), cutoff; atol = 0.02)
+                @test rebalance(θ_new, spec) === nothing
+            end
+        end
     end
 
     @testset "sixteen bounds, two data sets" begin

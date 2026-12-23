@@ -1290,10 +1290,16 @@ given, such a side is then tested at the edge of the support as above.
 
 Accuracy of a reported bound: the search stops at a bracket `1e-4` wide (in the
 units of the quantity), and each refit meets its target only to about
-`|dNLL/dc| / penalty_weight`. On 630 simulated total-variance bounds (3 to 8
-traits, 50 to 1000 units, `K` = 1 and 2, unique variances down to 0.002) the
-largest relative difference from the exact profile bound was 1.2e-3 and the
-median 3e-5.
+`|dNLL/dc| / penalty_weight`, which widens the interval by that much on each
+side. On 1,780 simulated total-variance bounds from 153 fits at the likelihood
+maximum (3 to 8 traits, 50 to 1000 units, `K` = 1 and 2, unique variances down
+to 0.002) the median relative difference from the exact profile bound was 3e-5,
+99% were within 8e-4 and the largest was 2.3e-3 (a variance near 0.15 with 1000
+units, where the second term is largest).
+
+The interval is measured from the reported fit. If that fit is not the
+likelihood maximum, a refit can reach a higher likelihood than the fit; the
+call then warns that the interval is unreliable, and it is.
 
 Returns a NamedTuple with fields:
   - `estimate::Float64` — `g(θ̂)` at the original MLE
