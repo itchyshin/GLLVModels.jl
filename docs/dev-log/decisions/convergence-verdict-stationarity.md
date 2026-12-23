@@ -2,6 +2,8 @@
 
 **Status:** maths note, written before the code (22 Dec 2026). refs #505, #485, #1632, #1623.
 The rule is in `src/fit_verdict.jl` (`_fit_stationarity`, `_fit_verdict(res, objective)`).
+Revised the same day after the main measurement: `eta` went from `1e-4` to `1e-3` (section 3),
+and the list of fitters that use the rule is at the end.
 
 ## The defect
 
@@ -81,16 +83,33 @@ A stopping point is a real optimum, as far as the data and the arithmetic can te
     D(x) <= T,        T = max(eta, kappa * eps_f).                           (3)
 
 `eta` is the statistical tolerance of section 1 and `kappa * eps_f` the floor of section 2.
-Defaults: `eta = 1e-4` log-likelihood units (every estimate within 0.014 standard errors
+Defaults: `eta = 1e-3` log-likelihood units (every estimate within 0.045 standard errors
 of the optimum) and `kappa = 100`.
 
-`eta = 1e-4` was chosen on a pilot run before the main measurement (493 fits, one seed, 69
-flag sites). Among the 53 fits reported converged without a gradient test, the reference
-search could still gain between `1e-6` and `3.3e-5` in 16 fits, `4.4e-4` in one, and
-`4.2e-3` to `244` in 18; the other 18 were within `1e-6`. Of the 16, 11 were on
-objectives whose measured rounding error was `1e-9` or more (the floor (2b)). `1e-4` sits
-in the gap. The report gives the counts for `1e-6`, `1e-5`, `1e-4` and `1e-3` on the main
-run.
+`eta` was first set to `1e-4`, on a pilot run before the main measurement (493 fits, one
+seed, 69 flag sites). Among the 53 fits reported converged without a gradient test, the
+reference search could still gain between `1e-6` and `3.3e-5` in 16 fits, `4.4e-4` in one,
+and `4.2e-3` to `244` in 18; the other 18 were within `1e-6`. Of the 16, 11 were on
+objectives whose measured rounding error was `1e-9` or more (the floor (2b)). On that run
+`1e-4` sat in a gap.
+
+The main run (2016 fits analysed, seeds 2 to 5) and the package's own tests showed that the
+gap was an accident of one seed, and `eta` was moved to `1e-3`:
+
+- Of the 218 fits reported converged without a gradient test, the reference search could
+  still gain at most `1e-6` in 90, up to `1e-5` in 25, up to `1e-4` in 16, up to `1e-3` in
+  11, up to `1e-2` in 5, up to 1 in 32, and more than 1 in 39. There is no empty stretch.
+  The thinnest decade is `1e-3` to `1e-2`.
+- `test/test_studentt_disp_group.jl` asserts `converged` for a fit whose reference optimum
+  is `7.7e-4` higher. The package's own suite thus treats that distance as converged, and
+  `eta = 1e-4` took the flag from that fit.
+- The price of the wider tolerance: the rule takes the flag from 83 of the 218 at `1e-4` and
+  from 71 at `1e-3`. Of the 12 fits in between, 9 are `1.3e-4` to `1.0e-3` short. The other
+  3 are `4.5e-3`, `0.55` and `2.9` short, and the probe found only `1.7e-4` to `9.6e-4` of
+  that: `1e-4` catches them and `1e-3` does not.
+
+No value of `eta` can take the flag from a fit that is less than `eta` short (section 4), so
+the choice only moves the line between "close enough" and "not converged".
 
 This is the test that the PORT optimiser behind R's `nlminb` calls relative function
 convergence (the predicted decrease `g' H^-1 g / 2` is at most `rel.tol * |f|`), with two
@@ -116,7 +135,9 @@ finite-difference step `u^(1/3) max(1, |x_i|)` and rescales `h` so that `c2` is 
 
 Coordinates alone miss a valley that runs across the axes, so two joint steps are also
 tried: every coordinate moved to its own parabola minimum, and the steepest-descent step of
-the diagonal model.
+the diagonal model. The first joint step is repeated at four times the length while the
+objective keeps falling, because next to a failure region the coordinate probes have to be
+short and the moves they suggest are short as well.
 
 The verdict uses what was actually found, not what was predicted:
 
@@ -146,8 +167,10 @@ never lose `converged = true`.
                       or the stopping point passes (5) ).
 
 A fit that stops on its gradient test is not touched and pays nothing. Only a stop on
-"no change" or "small change" is checked, at a cost of about four to nine objective
-evaluations per parameter. Estimates, log-likelihood and iteration counts never change.
+"no change" or "small change" is checked. In the main run that took a median of 4.9 and at
+most 9.8 objective evaluations per parameter (1.7 when the flag was taken away, because the
+check stops at the first decrease that is large enough). The rule itself never changes
+estimates, log-likelihood or iteration counts.
 
 ## What the rule does not do
 
@@ -157,6 +180,32 @@ evaluations per parameter. Estimates, log-likelihood and iteration counts never 
   small as well.
 - A stopping point on the edge of a jump has a large `eps_f` and passes (3) by its second
   term. The returned `noise` shows it.
-- It does not look for a better optimum elsewhere, and it does not test for a saddle point.
+- It does not look for a better optimum elsewhere. A saddle point is caught only when the
+  objective falls along a coordinate or along one of the joint steps.
 - It does not continue the search. `_fit_stationarity` returns the better point, so a
-  fitter can restart from it; that changes estimates and is a separate decision.
+  fitter can restart from it; that changes estimates and is a separate decision. In the
+  main run a continued search from the better point reached a stop that the rule accepts
+  in 18 of 71 refused fits, at up to 32 times the time of the fit.
+
+## Where the rule is used
+
+Eight fitters pass their objective: `fit_studentt_gllvm`, `fit_quadratic_gllvm`,
+`fit_nb_gllvm` (through `_nb_shared_r_verdict`), `fit_fourthcorner_gllvm`,
+`fit_gamma_gllvm_grouped`, `fit_gamma_gllvm_grouped_cov`, `fit_zip_gllvm_cov` and
+`fit_rrr_gllvm`. Every other fitter keeps `_fit_verdict(res)` or its own verdict.
+
+The main Gaussian route and the phylogenetic xlv fitters are not changed here: open pull
+requests already change their verdict lines, and two existing tests assert `converged`
+for fits that the rule refuses (`test/test_phylo_beta_xlv.jl`, 8.0 short of the reference
+optimum, and the null fit in `test/test_cross_kernel_fit.jl`, 1814.6 short).
+
+The flag is read in three places besides the user, so a changed flag has three indirect
+effects:
+
+- `fit_studentt_gllvm` sends a fit that did not converge to its rescaled retry and keeps
+  the retry when it is better. A stalled fit that used to be returned as converged can
+  now come back with the retry's estimates.
+- `fit_nb_gllvm` with `n_init > 1` prefers a converged start over one that is not.
+- The parametric bootstrap leaves out a replicate whose refit did not converge
+  (`_bootstrap_refit_ok`). Intervals for the negative binomial, Student-t, grouped Gamma
+  and zero-inflated Poisson covariate fits no longer include replicates that stalled.

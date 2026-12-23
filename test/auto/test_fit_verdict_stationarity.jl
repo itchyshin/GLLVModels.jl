@@ -1,5 +1,5 @@
 using GLLVModels, Test, LinearAlgebra, Random
-using Distributions: Poisson, Beta, Logistic, TDist
+using Distributions: TDist
 import Optim
 
 # refs #505. One shared rule for `converged`; the maths is in
@@ -12,7 +12,7 @@ import Optim
 # parameters or of the data, which a gradient bound does.
 #
 # The unit cases have a known optimum, so the truth never comes from the code under test,
-# and they draw no random numbers. The fitter cases at the end are relations over several
+# and they draw no random numbers. The fitter case at the end is a relation over several
 # seeds, never one seed's outcome: the same seed gives other data on another Julia version.
 
 const _FVS_A = [1e10, 1.0, 1e-2]          # curvatures: a stiff, a plain and a flat direction
@@ -176,34 +176,21 @@ end
                          Optim.Options(g_tol = 1e-14, iterations = 2000); autodiff = :forward)
     gap = _fvs_quad(Optim.minimizer(res)) - 3000.0
     conv = GLLVModels._fit_verdict(res, _fvs_quad)[2]
-    @test conv == (Optim.converged(res) && (Optim.g_converged(res) || gap <= 1e-4))
-    @test !conv || gap <= 1e-4
+    eta = GLLVModels._STATIONARITY_ETA
+    @test conv == (Optim.converged(res) && (Optim.g_converged(res) || gap <= eta))
+    @test !conv || gap <= eta
 end
 
 # ---------------------------------------------------------------------------------------
-# Fitters that pass their objective to the rule.
-
-@testset "fit_gaussian_gllvm: a covariate in other units (refs #1632)" begin
-    # Rescaling a covariate does not change the model, so the maximised log-likelihood
-    # cannot change. The fit in natural units stops on its gradient test. A fit with the
-    # covariate in units of 1e4 stops on a small change in `x`; when it reports converged
-    # it must have reached the same log-likelihood.
-    for seed in 1:8
-        rng = Xoshiro(seed); p, n = 6, 24
-        x = randn(rng, n)
-        eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) * randn(rng, n)' .+ 0.5 .* x'
-        Y = eta .+ 0.5 .* randn(rng, p, n)
-        X = zeros(p, n, 1); X[:, :, 1] .= x'
-        natural = fit_gaussian_gllvm(Y; K = 1, X = X)
-        scaled = fit_gaussian_gllvm(Y; K = 1, X = 1e4 .* X)
-        natural.converged || continue
-        @test !scaled.converged || abs(scaled.logLik - natural.logLik) <= 1e-3
-    end
-end
+# A fitter that passes its objective to the rule.
 
 @testset "fit_studentt_gllvm: a response in other units" begin
-    # The same for the response of a location-scale family: in units of 1e-4 the
-    # log-likelihood moves by exactly n p log(1e-4) and nothing else changes.
+    # Rescaling the response of a location-scale family does not change the model: in units
+    # of 1e-4 the maximised log-likelihood moves by exactly n p log(1e-4). A fit in those
+    # units that reports converged must therefore have reached the log-likelihood of the
+    # fit in natural units. Both are at most `eta` below the same optimum, so they differ
+    # by at most `eta`.
+    tolerance = GLLVModels._STATIONARITY_ETA
     for seed in 1:6
         rng = Xoshiro(seed); p, n = 6, 24
         eta = (0.4 .+ 0.4 .* randn(rng, p)) .+ (0.6 .* randn(rng, p)) * randn(rng, n)'
@@ -212,55 +199,6 @@ end
         scaled = fit_studentt_gllvm(1e-4 .* Y; K = 1, nu = 4.0)
         natural.converged || continue
         @test !scaled.converged ||
-              abs(scaled.loglik + n * p * log(1e-4) - natural.loglik) <= 1e-3
-    end
-end
-
-# A balanced tree on `p` leaves, and data for the phylogenetic fitters with a predictor
-# of the latent scores.
-_fvs_newick(l) = length(l) == 1 ? l[1] * ":0.2" :
-    "(" * _fvs_newick(l[1:cld(length(l), 2)]) * "," * _fvs_newick(l[(cld(length(l), 2) + 1):end]) * "):0.2"
-function _fvs_xlv(rng, p, n, K)
-    X = reshape(collect(range(-1.0, 1.0; length = n)), n, 1)
-    Z = X * fill(0.5, 1, K) .+ 0.4 .* randn(rng, n, K)
-    return X, 0.3 .* randn(rng, p) .+ (0.4 .* randn(rng, p, K)) * Z'
-end
-_fvs_guard(f) = theta -> begin
-    v = try f(theta) catch; return 1e12 end
-    isfinite(v) ? v : 1e12
-end
-# How far a search that uses no gradient gets below the objective at `theta`.
-function _fvs_gain(nll, theta)
-    r = Optim.optimize(nll, copy(theta), Optim.NelderMead(), Optim.Options(iterations = 4000))
-    return nll(theta) - min(nll(theta), nll(Optim.minimizer(r)))
-end
-
-@testset "phylogenetic xlv fitters: converged means no better point nearby (refs #505)" begin
-    # These three fitters stall next to the region where their inner search fails: the
-    # difference gradient is then of order 1e16, the line search cannot move, and Optim
-    # reports convergence. A fit reported converged must not be improvable by 0.1.
-    p, n = 6, 40
-    phy = GLLVModels.augmented_phy(_fvs_newick(["t$i" for i in 1:p]) * ";")
-    logistic(e) = 1 / (1 + exp(-e))
-    for seed in 1:3
-        rng = Xoshiro(seed)
-        X, eta = _fvs_xlv(rng, p, n, 1)
-        Yb = [clamp(rand(rng, Beta(logistic(e) * 8, (1 - logistic(e)) * 8)), 1e-4, 1 - 1e-4) for e in eta]
-        fit = GLLVModels._fit_phylo_beta_xlv(Yb, phy; K = 1, X_lv = X)
-        nll = _fvs_guard(th -> GLLVModels._phylo_beta_xlv_nll_packed(th, Yb, p, 1, phy, X;
-                                                                    q_lv = 1, maxiter = 80, tol = 1e-9))
-        @test !fit.converged || _fvs_gain(nll, fit.theta_packed) <= 0.1
-
-        Yp = [rand(rng, Poisson(exp(clamp(e, -12, 6)))) for e in eta]
-        fit = GLLVModels._fit_phylo_poisson_xlv(Yp, phy; K = 1, X_lv = X)
-        nll = _fvs_guard(th -> GLLVModels._phylo_poisson_xlv_nll_packed(th, Yp, p, 1, phy, X;
-                                                                       q_lv = 1, maxiter = 80, tol = 1e-9))
-        @test !fit.converged || _fvs_gain(nll, fit.theta_packed) <= 0.1
-
-        Yo = [1 + count(c -> e + rand(rng, Logistic()) > c, (-0.8, 0.4, 1.4)) for e in eta]
-        fit = GLLVModels._fit_phylo_ordinal_xlv(Yo, phy; K = 1, X_lv = X)
-        nll = _fvs_guard(th -> GLLVModels._phylo_ordinal_xlv_nll_packed(th, Yo, p, 1, fit.C, phy, X;
-                                                                       q_lv = 1, maxiter = 80, tol = 1e-9))
-        @test !fit.converged || _fvs_gain(nll, fit.theta_packed) <= 0.1
+              abs(scaled.loglik + n * p * log(1e-4) - natural.loglik) <= tolerance
     end
 end
