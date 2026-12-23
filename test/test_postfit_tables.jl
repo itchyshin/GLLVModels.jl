@@ -425,6 +425,31 @@ using Distributions: Normal, quantile
         Σ_shared_bad[1:3, 1:3] .= 0.0
         @test_throws ArgumentError extract_coevolution_modules(Σ_shared_bad;
             row_traits = collect(row_traits), col_traits = collect(col_traits))
+
+        # R = Σ_row^(-1/2) Γ Σ_col^(-1/2) does not change when Σ_shared is multiplied by a
+        # constant. Each 3×3 block of a rank-2 ΛΛᵀ has one zero eigenvalue, which is computed
+        # as rounding error of about 1e-16 times the largest one. With an absolute cutoff of
+        # 1e-8 that error was kept as a direction (wrong singular values) or read as a
+        # non-PSD block (ArgumentError) once the largest eigenvalue passed about 1e8.
+        # gllvmTMB's cutoff is tol * max(|eigenvalue|, 1).
+        for seed in 1:20
+            L = randn(Random.MersenneTwister(seed), 6, 2)
+            ref = extract_coevolution_modules(L * L'; row_traits = [1, 2, 3], col_traits = [4, 5, 6])
+            @test ref.modules.singular_value ≈ [1.0, 1.0, 0.0] atol = 1e-8
+            for c in (1e9, 1e12)
+                big = extract_coevolution_modules(c .* (L * L'); row_traits = [1, 2, 3],
+                                                  col_traits = [4, 5, 6])
+                @test big.modules.singular_value ≈ ref.modules.singular_value atol = 1e-6
+                @test maximum(abs, big.R) <= 1 + 1e-6
+            end
+        end
+        # A block that is not positive semidefinite, or is zero, is still refused at any scale.
+        notpsd = 1e9 .* [1.0 0.0 0.2 0.1; 0.0 -0.5 0.1 0.2; 0.2 0.1 1.0 0.0; 0.1 0.2 0.0 1.0]
+        @test_throws ArgumentError extract_coevolution_modules(notpsd; row_traits = [1, 2],
+                                                               col_traits = [3, 4])
+        tiny = 1e-12 .* [1.0 0.0 0.2 0.1; 0.0 1.0 0.1 0.2; 0.2 0.1 1.0 0.0; 0.1 0.2 0.0 1.0]
+        @test_throws ArgumentError extract_coevolution_modules(tiny; row_traits = [1, 2],
+                                                               col_traits = [3, 4])
     end
 
     @testset "1.12 imputed — reduced Gaussian-FIML table" begin

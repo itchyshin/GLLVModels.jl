@@ -760,17 +760,22 @@ end
 # (Γ·ρ, needing a stored ρ) are §2.7, not built.
 # ---------------------------------------------------------------------------
 
-# Symmetric pseudo-inverse-square-root: keeps only eigenvalues > eps (a
+# Symmetric pseudo-inverse-square-root: keeps only eigenvalues > eps * scale (a
 # Moore-Penrose-style pseudo-inverse for the discarded near-zero subspace),
-# throws on a non-PSD matrix or a numerically-zero block.
+# throws on a non-PSD matrix or a numerically-zero block. `scale` is
+# max(largest |eigenvalue|, 1), as in gllvmTMB's `.matrix_inv_sqrt`: with an absolute
+# cutoff the rounding-error eigenvalues of a rank-deficient block (about 1e-16 times the
+# largest one) passed `eps` once the block was large, and were either inverted as real
+# directions or read as a non-PSD block.
 function _matrix_inv_sqrt(A::AbstractMatrix; eps::Real = 1e-8)
     Asym = Symmetric((A .+ A') ./ 2)
     ev = eigen(Asym)
-    minimum(ev.values) >= -eps ||
+    cut = eps * max(maximum(abs, ev.values), 1.0)
+    minimum(ev.values) >= -cut ||
         throw(ArgumentError("block is not positive semidefinite (min eigenvalue $(minimum(ev.values)))."))
-    keep = findall(v -> v > eps, ev.values)
+    keep = findall(v -> v > cut, ev.values)
     isempty(keep) &&
-        throw(ArgumentError("block is numerically zero (max eigenvalue $(maximum(ev.values)) <= eps=$eps)."))
+        throw(ArgumentError("block is numerically zero (max eigenvalue $(maximum(ev.values)) <= $cut, eps=$eps)."))
     V = ev.vectors[:, keep]
     return V * Diagonal(1.0 ./ sqrt.(ev.values[keep])) * V'
 end
@@ -795,7 +800,9 @@ vectors into `Sigma_shared` selecting the host/partner sub-blocks:
 `Σ_row^(-1/2)`/`Σ_col^(-1/2)` use a symmetric pseudo-inverse-square-root
 (`eps` floors near-zero eigenvalues out of the pseudo-inverse); throws
 `ArgumentError` if a block is not positive semidefinite or is numerically
-zero.
+zero. The cutoff is `eps * max(λmax, 1)` with `λmax` the block's largest absolute
+eigenvalue, as in `gllvmTMB`, so `R` does not depend on the units of a block
+whose eigenvalues are above 1.
 
 Returns `(R, modules, row_axes, col_axes)`:
 - `R` — the `length(row_traits) × length(col_traits)` correlation-scaled
