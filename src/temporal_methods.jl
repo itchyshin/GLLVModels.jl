@@ -230,12 +230,6 @@ function forecast_temporal(fit, newdata; se_fit=false)
     if spec.structure === :ar1 && any(t -> abs(t - round(t)) > sqrt(eps(Float64)), times)
         _temporal_fit_abort(fit, "AR1 temporal forecasts require integer occasions.")
     end
-    # Beyond 2^53 the lag to the fitted occasions is no longer an exact integer,
-    # and beyond the Int64 range it stopped with a raw InexactError.
-    if spec.structure === :ar1 && any(t -> abs(t) > _TEMPORAL_MAX_AR1_TIME, times)
-        _temporal_fit_abort(fit, "AR1 temporal forecasts require integer occasions.";
-            info="Found an occasion beyond 2^53 in absolute value, where integer occasions are no longer exact.")
-    end
     series = string.(raw_series); traits = string.(raw_trait)
     unknown = setdiff(unique(series), unique(spec.row_series))
     isempty(unknown) || _temporal_abort("`forecast_temporal()` supports existing series only.";
@@ -258,6 +252,13 @@ function forecast_temporal(fit, newdata; se_fit=false)
         _temporal_abort("Temporal forecast occasions must be strictly after each series' fitted occasions.";
             kind=:gllvmTMB_temporal_forecast_not_future,
             action="Use `predict()` for fitted rows; this route forecasts future occasions only.")
+    # A forecast lag beyond the Int64 range stopped with a raw InexactError. The largest
+    # lag of a series runs from its first fitted occasion.
+    if spec.structure === :ar1
+        first_time = Dict(s => minimum(spec.row_time[spec.row_series .== s]) for s in keys(latest))
+        any(i -> times[i] - first_time[series[i]] >= _TEMPORAL_AR1_GAP_LIMIT, eachindex(times)) &&
+            _temporal_fit_abort(fit, "The AR1 forecast lag is too large: a forecast occasion must be less than 2^63 after the first fitted occasion of its series.")
+    end
 
     X_new = StatsModels.modelcols(_temporal_bound_formula(fit).rhs, nd)
     X_new = X_new isa AbstractVector ? reshape(X_new, :, 1) : X_new

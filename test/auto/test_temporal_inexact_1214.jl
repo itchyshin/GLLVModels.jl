@@ -4,9 +4,9 @@ using StatsModels
 using Random
 
 # Raw InexactError from the temporal routes:
-# - an AR1 `time` column with an integer-valued occasion beyond the Int64 range
-#   (1e19) passed the "integer-valued" check and stopped at `Int(gap)`, in
-#   fit_temporal_gllvm and in forecast_temporal;
+# - an AR1 series with two occasions 2^63 or more apart passed the "integer-valued"
+#   check and stopped at `Int(gap)` in fit_temporal_gllvm, or at the lag in the
+#   likelihood; forecast_temporal stopped at the same lag;
 # - profile_temporal(ystep = 0) and (ystep = NaN) stopped at
 #   `ceil(Int, 5 ytol / ystep)`.
 # profile_temporal with a negative ystep or ytol, or h = 0, took no step and
@@ -29,12 +29,12 @@ using Random
         e
     end
 
-    # AR1 occasions beyond 2^53: the temporal contract error, with R's message.
-    for scale in (1e19, 1e300, -1e19)
+    # A gap that does not fit in Int64: the temporal contract error. With scale = 2.0^61
+    # each gap fits and only the lag from the first to the last occasion does not.
+    for scale in (1e19, 1e300, -1e19, 2.0^61)
         err = caught(() -> fit_temporal_gllvm(panel(scale = scale); formula = f, temporal = ar1))
         @test err isa TemporalContractError
-        @test err !== nothing && occursin("AR1 `time` must contain finite integer-valued occasions",
-            sprint(showerror, err))
+        @test err !== nothing && occursin("gap that is too large", sprint(showerror, err))
     end
     # OU takes elapsed time and has no integer limit.
     ou = fit_temporal_gllvm(panel(scale = 1e19); formula = f,
@@ -49,12 +49,26 @@ using Random
     @test fit_shift.loglik == fit.loglik
     @test fit_shift.time_value == fit.time_value
 
-    # forecast_temporal: the same limit on the new occasions.
+    # The limit is on the gap, not on the occasion: integer Unix nanosecond stamps (Int64,
+    # beyond 2^53) fit, as do 2^53 + 2k and occasions beyond the Int64 range. Each panel
+    # has the lags of `panel(scale = step)`, so it must give exactly that fit.
+    for (origin, step) in ((1_765_670_400_000_000_000, 1024), (2^53, 2), (2.0^64, 4096))
+        big = merge(base, (occ = [origin + step * round(Int, t) for t in base.occ],))
+        fit_big = fit_temporal_gllvm(big; formula = f, temporal = ar1)
+        fit_ref = fit_temporal_gllvm(panel(scale = step); formula = f, temporal = ar1)
+        @test fit_big.loglik == fit_ref.loglik
+        @test fit_big.time_value == fit_ref.time_value
+        @test fit_big.converged == fit_ref.converged
+        fc(ft, t) = forecast_temporal(ft, (series = fill("s1", 3), occ = fill(t, 3),
+            trait = ["t1", "t2", "t3"])).est
+        @test fc(fit_big, origin + 7 * step) == fc(fit_ref, 7 * step)
+    end
+
+    # forecast_temporal: the same limit on the lag.
     nd(t) = (series = fill("s1", 3), occ = fill(t, 3), trait = ["t1", "t2", "t3"])
     err = caught(() -> forecast_temporal(fit, nd(1e19)))
     @test err isa TemporalContractError
-    @test err !== nothing && occursin("AR1 temporal forecasts require integer occasions",
-        sprint(showerror, err))
+    @test err !== nothing && occursin("forecast lag is too large", sprint(showerror, err))
     @test length(forecast_temporal(fit, nd(7.0)).est) == 3
 
     # profile_temporal: step arguments are checked.
