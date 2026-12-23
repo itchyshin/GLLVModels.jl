@@ -76,8 +76,8 @@ end
 # component is at most `_QUADRATIC_MODE_RADIUS`, because the model says nothing about
 # how far to go where it has no maximum. The same backtracking applies. A point reached
 # this way whose step is below `tol` is stationary but is not known to be a maximum:
-# the search first tries to leave it along the eigenvector of the smallest λ, and
-# certifies it only if no step along that direction gains more than rounding.
+# the search first tries to leave it along the eigenvector of the smallest λ, in both
+# senses, and certifies it only if no step along that line gains more than rounding.
 # The Gauss–Newton step remains for a C that is not finite.
 const _QUADRATIC_MODE_RADIUS = 1.0
 
@@ -101,39 +101,43 @@ function _quadratic_mode_conv(family, y::AbstractVector, n::AbstractVector,
         C  = Symmetric(J' * (Wo .* J) + I - 2 .* Diagonal(D' * s))   # full curvature
         finiteC = all(isfinite, C)
         ch = finiteC ? cholesky(C; check = false) : nothing
-        escape = nothing        # way out of a stationary point where C is not positive definite
-        Δ  = if ch !== nothing && issuccess(ch)
+        newton = ch !== nothing && issuccess(ch)
+        E  = !newton && finiteC && all(isfinite, g) ? eigen(C) : nothing
+        Δ  = if newton
             ch \ g
-        elseif finiteC && all(isfinite, g)
-            E = eigen(C)
-            γ = E.vectors' * g
-            i = argmin(E.values)
-            escape = (γ[i] < 0 ? -r : r) .* E.vectors[:, i]
-            E.vectors * clamp.(γ ./ max.(abs.(E.values), eps()), -r, r)
+        elseif E !== nothing
+            E.vectors * clamp.((E.vectors' * g) ./ max.(abs.(E.values), eps()), -r, r)
         else
             _safe_solve(Symmetric(J' * (W .* J) + I), g)             # Gauss–Newton, SPD
         end
         (Δ === nothing || !all(isfinite, Δ)) && return z, false
         stationary = maximum(abs, Δ) < tol
-        stationary && escape === nothing && return z .+ Δ, true
+        stationary && E === nothing && return z .+ Δ, true
         q0 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, z)
         if isfinite(q0)
             # The slack only absorbs rounding in q once the step is tiny. Leaving a
             # stationary point must gain more than that.
             slack = 1e-12 * (1 + abs(q0))
-            d = stationary ? escape : Δ
+            v = Δ
+            if stationary
+                v = E.vectors[:, argmin(E.values)]
+                v = (dot(v, g) < 0 ? -r : r) .* v
+            end
             gain = stationary ? slack : -slack
             accepted = false
-            step = 1.0
-            for _half in 1:40
-                ztrial = z .+ step .* d
-                q1 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, ztrial)
-                if isfinite(q1) && q1 >= q0 + gain
-                    z = ztrial
-                    accepted = true
-                    break
+            for d in (stationary ? (v, -v) : (v,))
+                step = 1.0
+                for _half in 1:40
+                    ztrial = z .+ step .* d
+                    q1 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, ztrial)
+                    if isfinite(q1) && q1 >= q0 + gain
+                        z = ztrial
+                        accepted = true
+                        break
+                    end
+                    step *= 0.5
                 end
-                step *= 0.5
+                accepted && break
             end
             # No way up from a stationary point: a maximum as far as rounding can tell.
             accepted || return (stationary ? (z .+ Δ, true) : (z, false))
