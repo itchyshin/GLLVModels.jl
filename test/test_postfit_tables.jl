@@ -69,6 +69,26 @@ using Distributions: Normal, quantile
         @test out_trunc.lower == minimum(r[keep])
         @test out_trunc.upper_bounded == true
 
+        # A side with no pair of grid points bracketing the threshold has no crossing:
+        # it is the grid edge, flagged unbounded. Before the fix a best point above the
+        # threshold was extrapolated through, which gave lower = 0.116 > estimate and
+        # upper = -0.116 here, and upper = -1 (from a 0/0 slope) for the flat tables.
+        # Expected values are gllvmTMB's profile_cross_rho_ci() on the same tables.
+        hi = profile_cross_rho_ci([-0.5, 0.0, 0.5], [10.0, 5.0, 10.0])
+        @test (hi.estimate, hi.lower, hi.upper) == (0.0, -0.5, 0.5)
+        @test !hi.lower_bounded && !hi.upper_bounded
+        flat2 = profile_cross_rho_ci([0.0, 0.5], [5.0, 5.0])
+        @test (flat2.estimate, flat2.lower, flat2.upper) == (0.0, 0.0, 0.5)
+        @test !flat2.lower_bounded && !flat2.upper_bounded
+        flat3 = profile_cross_rho_ci([-0.5, 0.0, 0.5], [5.0, 5.0, 5.0])
+        @test (flat3.estimate, flat3.lower, flat3.upper) == (-0.5, -0.5, 0.5)
+        @test !flat3.lower_bounded && !flat3.upper_bounded
+        # One side crosses, the other never reaches the threshold.
+        one = profile_cross_rho_ci([-0.5, 0.0, 0.5], [6.0, 0.0, 2.0])
+        @test one.lower ≈ -0.320121568391177 rtol = 1e-12
+        @test one.lower_bounded && !one.upper_bounded
+        @test one.upper == 0.5
+
         # Errors: too few finite points, bad level.
         @test_throws ArgumentError profile_cross_rho_ci([0.0], [0.0])
         @test_throws ArgumentError profile_cross_rho_ci(r, dd; level = 1.5)
