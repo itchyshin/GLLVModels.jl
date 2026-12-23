@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random
+using GLLVModels, Test, Random, StableRNGs
 using Distributions: Poisson, NegativeBinomial
 
 # Wald intervals of the zero-inflated and hurdle NB2 fits when the size r sits at the
@@ -35,7 +35,9 @@ function _b828_pin(fit, Y, r; kw...)
 end
 
 const _B828_P, _B828_N = 5, 80
-const _B828_Y = _b828_data(MersenneTwister(828), _B828_P, _B828_N)
+# A stable generator: the same counts on every Julia version. On these the three fits stop at
+# r above 1e6, so the point pinned at 1e8 below is still their optimum.
+const _B828_Y = _b828_data(StableRNG(1), _B828_P, _B828_N)
 const _B828_X = reshape(Float64[((7s + 3t) % 11) / 5 - 1 for t in 1:_B828_P, s in 1:_B828_N],
                         _B828_P, _B828_N, 1)
 

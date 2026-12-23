@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random, LinearAlgebra, Statistics, ForwardDiff
+using GLLVModels, Test, Random, LinearAlgebra, Statistics, ForwardDiff, StableRNGs
 
 # REML for the Gaussian GLLVModels (`src/reml.jl`). The load-bearing check is that
 # `gaussian_reml_loglik` equals the standard REML formula computed independently
@@ -150,7 +150,7 @@ end
 # design (as many coefficients as responses) returned `reml_loglik = 0.0` with
 # `converged = true`.
 @testset "fit_gaussian_reml refuses a rank-deficient or saturated design" begin
-    rng = MersenneTwister(8)
+    rng = StableRNG(8)         # the same data, so the same value below, on every Julia version
     p, n = 4, 30
     X = cat(ones(p, n), randn(rng, p, n); dims = 3)
     Y = 0.5 .+ 0.7 .* X[:, :, 2] .+ 0.6 .* randn(rng, p) * randn(rng, n)' .+ 0.5 .* randn(rng, p, n)
@@ -177,7 +177,7 @@ end
     # Unchanged: a full-rank design, and no fixed effects at all (q = 0).
     fit = fit_gaussian_reml(Y, X; K = 1)
     @test fit.converged
-    @test fit.reml_loglik ≈ -112.0856 atol = 1e-3
+    @test fit.reml_loglik ≈ -113.6375 atol = 1e-3
     fit0 = fit_gaussian_reml(Y, zeros(p, n, 0); K = 1)
     @test fit0.converged && isempty(fit0.β) && isfinite(fit0.reml_loglik)
 end
