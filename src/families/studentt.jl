@@ -481,6 +481,8 @@ optimizer retries in response-scaled coordinates and returns the fit in the
 original response units.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         nu::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
