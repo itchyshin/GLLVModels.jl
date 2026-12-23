@@ -40,8 +40,8 @@ offset, so `confint` checks that the objective it rebuilds reproduces the fit's 
 log-likelihood and refuses (with an `ArgumentError`) when it does not, for example
 when the offset is left out, instead of returning the intervals of an offset-free
 model. The check compares like with like, so offset-free fits from the variational
-fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma and
-truncated NB2 families are not refused. It cannot see a wrong offset at cells that
+fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma,
+truncated NB2 and ZIP (without covariates) families are not refused. It cannot see a wrong offset at cells that
 do not enter the likelihood (masked cells; the `y = 0` cells of hurdle and
 separate-predictor delta fits, where the offset sits on the positive part only), and
 the bootstrap draws do use the offset there. AGHQ Poisson and binomial fits keep
