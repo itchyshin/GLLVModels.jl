@@ -28,6 +28,10 @@ warning. `fit.converged` is the Laplace fit's flag, not the quadrature run's. A 
 as an AGHQ fit even if it did not converge (inspect `fit.converged`). The rule is exact, not
 thresholded, and it also applies to `aghq_control=(n_adapt=1,)`.
 
+This fitter, like the NB2 and ordinal AGHQ fitters, adds one exception: a run that moved but stopped
+on `:adaptation_failed` or `:optimizer_failed` before converging is also discarded when the Laplace
+fit converged. The Laplace fit is returned, with a warning that gives both log-likelihoods.
+
 `aghq_control` is a named tuple of `n_adapt`, `iter_cap`, `continuation`,
 `escalate_patience`, `shift_tol`, `grad_tol`, `grad_tol_rel`, `f_tol`, `rho_min`,
 `optimizer_iterations`, `multistart`, `mode_gradient_tol`, `mode_maxiter`, and `mode_tol`. Defaults match the
