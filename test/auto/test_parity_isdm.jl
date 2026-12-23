@@ -161,6 +161,10 @@ end
     @test_throws ArgumentError isdm_sources(presence = _BERN_CLOGLOG, survey = _CLOGLOG)
     three = isdm_sources(abundance = Poisson(), literature = Poisson(), presence = _BERN_CLOGLOG)
     @test three.fid == [2, 2, 1] && three.lid == [0, 0, 2]
+    # A probability inside the marker is not used (news/isdm-bernoulli-cloglog-2071.md).
+    prob = isdm_sources(abundance = Poisson(), presence = (Bernoulli(0.3), CLogLogLink()))
+    @test prob.fid == pois.fid && prob.lid == pois.lid
+    @test prob.families[2] == pois.families[2] == Binomial()
 end
 
 @testset "shared intensity: effort scales λ, cloglog pairs with Poisson" begin
