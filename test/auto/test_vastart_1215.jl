@@ -35,6 +35,9 @@ using Random
             @test e isa ArgumentError
             @test occursin("φ_init", e.msg)
         end
+        # a vector is not a starting value for the one Beta precision
+        e = try; fit_beta_gllvm_va(Yb; K = K, φ_init = fill(5.0, p)); nothing; catch err; err; end
+        @test e isa ArgumentError && occursin("φ_init", e.msg)
         @test fit_beta_gllvm_va(Yb; K = K, φ_init = 5.0).φ > 0
     end
 end
