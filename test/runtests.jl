@@ -1312,6 +1312,8 @@ println(_SHARD === nothing ?
     _shard_include("test_issue_1161_link_check.jl")
     # G14: Wald standard errors and intervals for axis effects in extract_lv_effects (refs #1649).
     _shard_include("test_axis_effect_wald.jl")
+    # R-compatible options for loadings, lv_effects, correlations, proportions (refs #1649, #2081).
+    _shard_include("test_r_compat_extractors_loadings.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")

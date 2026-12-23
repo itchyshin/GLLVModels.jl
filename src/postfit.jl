@@ -651,6 +651,13 @@ be passed because fit structs do not store the training matrices:
   `"non_pd_hessian_no_lv_se"`. `:bootstrap` and `:profile` are refused for
   `type = :axis_effect` because raw axis effects are rotation- and
   sign-dependent across refits.
+
+  Gaussian `X_lv` fits from `fit_gaussian_gllvm` have no per-trait intercepts,
+  while gllvmTMB's usual Gaussian formula `value ~ 0 + trait + latent(...)` fits
+  one intercept per trait. For a like-for-like comparison with gllvmTMB, drop
+  the trait intercepts on the R side (for example
+  `value ~ 0 + latent(0 + trait | site, d = K, unique = FALSE, lv = ~ x1)`) as
+  well as the per-trait unique variances.
 """
 function extract_lv_effects(fit::GllvmFit;
                             type::Union{Nothing, Symbol, AbstractString} = nothing,
