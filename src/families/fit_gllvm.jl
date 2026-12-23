@@ -274,6 +274,7 @@ function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothi
                             "vector or a $(p)×$(n) matrix; got a value of type $(typeof(w))"))
     end
     W = Matrix{Float64}(undef, p, n)
+    any_observed = any_positive = false
     @inbounds for s in 1:n, t in 1:p
         observed = (mask === nothing || mask[t, s]) && (Y === nothing || !ismissing(Y[t, s]))
         v = shape === :scalar ? w : shape === :unit ? w[s] :
@@ -286,7 +287,15 @@ function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothi
             "$caller: weights must be finite and non-negative at every observed cell; got " *
             "$(repr(v)) at trait $t, unit $s"))
         W[t, s] = Float64(v)
+        any_observed = true
+        any_positive |= v > 0
     end
+    # All-zero weights leave nothing to fit: the start values came back with loglik 0 and
+    # `converged = true` (#1571). With no observed cell at all, the fitter's own message
+    # (a trait has no observed cell) is the right one, so say nothing here.
+    any_observed && !any_positive && throw(ArgumentError(
+        "$caller: observation weights are zero at every observed cell; at least one " *
+        "positive weight is required to fit."))
     return W
 end
 
