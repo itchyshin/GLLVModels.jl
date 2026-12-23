@@ -39,6 +39,27 @@ const _GB810 = GLLVModels
     Yb = Int.(Y .> 4)                                       # a genuine one-trial response still works
     @test all(isfinite, getLV(fit, Yb))
 
+    # A masked cell may hold anything: with `mask` it is not read, and the scores and fitted
+    # values are those of any other value there. Without `mask` it is refused, and the message
+    # names `mask`.
+    M1 = trues(p, n); M1[2, 3] = false
+    Zm = getLV(fit, Y; N = N, mask = M1)
+    Pm = predict(fit, Y; N = N, mask = M1)
+    @test getLV(fit, Y; N = N, mask = trues(p, n)) == Z
+    @test Zm[3, :] != Z[3, :]                               # the mask reaches the mode search
+    @test Zm[setdiff(1:n, 3), :] == Z[setdiff(1:n, 3), :]
+    for bad in (NaN, -1.0)
+        Yh = float.(Y); Yh[2, 3] = bad
+        @test getLV(fit, Yh; N = N, mask = M1) == Zm
+        @test predict(fit, Yh; N = N, mask = M1) == Pm
+        for f in (getLV, predict)
+            e = try f(fit, Yh; N = N); nothing catch err; err end
+            @test e isa ArgumentError && occursin("Y[2, 3] = $bad", e.msg) && occursin("`mask`", e.msg)
+        end
+    end
+    @test all(isfinite, Pm)
+    @test_throws DimensionMismatch getLV(fit, Y; N = N, mask = trues(p, n - 5))
+
     gfit = _GB810.BetaBinomialGroupedFit(β, Λ, fill(12.0, p), collect(1:p), _GB810.LogitLink(), base, true, 1)
     @test getLV(gfit, Y; N = N) ≈ Z rtol = 1e-10
     @test_throws ArgumentError getLV(gfit, Y)
