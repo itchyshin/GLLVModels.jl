@@ -222,3 +222,19 @@ _restart_cs(r) = [1.0 r r; r 1.0 r; r r 1.0]
         @test GLLVModels._phy_unique_mean_scale(ones(3, 3)) ≈ fill(sqrt(3.0), 3) rtol = 1e-8
     end
 end
+
+@testset "phylogenetic unique variance: Σ_phy not positive definite after rounding" begin
+    # A correlation matrix rounded to one decimal can lose positive definiteness.
+    # The closed-form restart then meets a covariance that cannot be factorised;
+    # the fit in hand must come back, not a PosDefException.
+    read_csv(name) = reduce(vcat, [permutedims(parse.(Float64, split(l, ',')))
+        for l in eachline(joinpath(@__DIR__, "..", "fixtures", "phy_unique_modes", name))])
+    Y = read_csv("round_y.csv")
+    S = read_csv("round_S.csv")
+    @test eigmin(Symmetric(S)) < 0
+    fit = fit_gaussian_gllvm(Y; K = 2, has_phy_unique = true, Σ_phy = S)
+    @test fit.converged
+    # The value of the fitter before the restarts were added.
+    ll_before = -192.0836298248
+    @test abs(fit.logLik - ll_before) ≤ _restart_ll_tol(fit.logLik, ll_before)
+end
