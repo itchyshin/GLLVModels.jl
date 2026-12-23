@@ -577,7 +577,10 @@ mean is `X_lv * alpha_lv`, `alpha_lv_init` can seed that q×K coefficient matrix
 and [`extract_lv_effects`](@ref) / [`confint_lv_effects`](@ref) target the
 rotation-stable `B_lv = Λ * alpha_lv'` product. Finite-difference gradient; warm
 start = empirical cumulative-proportion cutpoints + a normal-scores SVD loadings
-init. Unsupported links throw `ArgumentError` before response access.
+init. Unsupported links throw `ArgumentError` before response access. `Y` may also be a
+`Union{Missing, Float64}` matrix: the mask is derived from `missing`, and whole-valued floats
+(3.0) are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`.
+`mask` goes through the shared `_resolve_obs_mask`, as in the other families.
 """
 function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
@@ -586,6 +589,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_ordinal_link(link)
+    mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
     obs = mask === nothing ? trues(p, n) : mask
     _check_ordinal_trait_observed(obs, "fit_ordinal_gllvm")
@@ -729,13 +733,15 @@ Fit a cumulative ordinal GLLVM with one ordered cutpoint vector per trait. The
 cutpoint contribution to the degrees of freedom is `sum(C_t - 1)`, matching the
 native `gllvmTMB` ordinal bridge target. Only `LogitLink()` and `ProbitLink()`
 are supported; other links throw `ArgumentError` before response access. The shared-cutpoint
-[`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests.
+[`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests. `Y` may also be a `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats
+are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
 """
 function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_ordinal_link(link)
+    mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
     obs = mask === nothing ? trues(p, n) : mask
     _check_ordinal_trait_observed(obs, "fit_ordinal_gllvm_pertrait")
@@ -838,7 +844,9 @@ log-spacings; offset `O = Xγ` enters the per-trait Laplace marginal as
 (twin API B; decision 2026-08-03). Keep shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) as an explicit comparator — do not route public X
 through shared cutpoints. Only `LogitLink()` and `ProbitLink()` are supported;
-other links throw `ArgumentError` before response access.
+other links throw `ArgumentError` before response access. `Y` may also be a
+`Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats are converted to
+`Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
 """
 function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         X::AbstractArray{<:Real, 3}, K::Integer,
@@ -847,6 +855,7 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_ordinal_link(link)
+    mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -952,3 +961,31 @@ fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:AbstractFloat}; mask = nothing, k
 fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:AbstractFloat}; mask = nothing, kwargs...) =
     fit_ordinal_gllvm_pertrait_cov(_ordinal_float_to_int(Y, mask; caller = "fit_ordinal_gllvm_pertrait_cov");
                                    mask = mask, kwargs...)
+
+# `Union{Missing, AbstractFloat}` matrices: mask from `missing`, then whole-valued floats to Int
+# through `_ordinal_float_to_int` (a non-whole or non-finite observed cell is its named error).
+function _ordinal_resolve_float_missing_y(Y::AbstractMatrix, mask, caller::AbstractString)
+    msk = if mask !== nothing
+        _resolve_obs_mask(mask, Y)
+    elseif any(ismissing, Y)
+        @info "$caller: derived the observation mask from missing entries in Y" maxlog=1
+        observed_mask(Y)
+    else
+        nothing
+    end
+    Yf = Matrix{Float64}(_sanitize_unobserved(Y, msk, 1.0))
+    return _ordinal_float_to_int(Yf, msk; caller = caller), msk
+end
+
+function fit_ordinal_gllvm(Y::AbstractMatrix{<:Union{Missing, AbstractFloat}}; mask = nothing, kwargs...)
+    Yint, msk = _ordinal_resolve_float_missing_y(Y, mask, "fit_ordinal_gllvm")
+    return fit_ordinal_gllvm(Yint; mask = msk, kwargs...)
+end
+function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Union{Missing, AbstractFloat}}; mask = nothing, kwargs...)
+    Yint, msk = _ordinal_resolve_float_missing_y(Y, mask, "fit_ordinal_gllvm_pertrait")
+    return fit_ordinal_gllvm_pertrait(Yint; mask = msk, kwargs...)
+end
+function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Union{Missing, AbstractFloat}}; mask = nothing, kwargs...)
+    Yint, msk = _ordinal_resolve_float_missing_y(Y, mask, "fit_ordinal_gllvm_pertrait_cov")
+    return fit_ordinal_gllvm_pertrait_cov(Yint; mask = msk, kwargs...)
+end
