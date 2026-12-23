@@ -8,7 +8,8 @@
   A change of units of `y` means one factor for all traits, with any shift per trait.
   In ordinary units the fit agrees with the old one within optimiser tolerance, with four exceptions.
   (1) With several local maxima, or when `σ_eps` runs to 0 (`K = p - 1` and very few sites with `x` and
-  every response), the fit can end elsewhere than before, and still differently in different units.
+  every response) or `σ_x` does (observed `x` constant, or an exact linear function of `Z`), the fit can
+  end elsewhere than before, and still differently in different units.
   (2) So can a run that the optimiser does not finish. That was seen with a slope of 500 or more residual
   SDs of `y` per SD of `x`, and with traits on very different scales, where the new fit can end lower than
   the old one. (3) With `K = p`, always so with one trait, the data fix `Λ Λ' + σ_eps² I` but not `σ_eps`

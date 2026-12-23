@@ -183,6 +183,11 @@ reported `converged = true` with `σ_ε` near 0, at a point that moved by 4 to 2
 log-likelihood units under changes of scale of 0.1 percent. With one latent axis fewer,
 possible in 11 of the 13, both codes gave one stable result.
 
+The likelihood also has no maximum when the observed `x` are constant or an exact linear
+function of `Z`, whatever `K` is: each of the `n_x` sites adds `log(1/σ_x)` as `σ_x → 0`.
+Old and new code then stop at an arbitrary point, sometimes with `converged = true`, and
+that point changes with the units.
+
 **`K = p`, so also one trait.** A covariance matrix whose smallest eigenvalue is above
 `σ_ε²` can be written as `ΛΛ' + σ_ε² I` for every smaller `σ_ε` too. The data then fix the
 sum but not its two parts, and `ℓ` is flat in `σ_ε`. The reported `σ_ε` and `Λ` depend on

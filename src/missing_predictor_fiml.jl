@@ -220,11 +220,12 @@ conditional modes and the log-likelihood are mapped back to the units of the dat
 units or origin of `x`, of a column of `Z`, or of `y` (one factor for all traits, any shift per
 trait) therefore changes the fit only through rounding. `g_tol` applies on that scale.
 
-Rounding can still decide the result in four cases: the likelihood has several local maxima; the
+Rounding can still decide the result in five cases: the likelihood has several local maxima; the
 run stops at `iterations`, which traits on very different scales or a very strong slope can cause;
 `K = p - 1` and only 1 to `p + 1` sites have `x` and every response observed, where the likelihood
-has no maximum (`σ_eps` runs to 0); and `K = p`, always so with one trait, where the data determine
-`Λ Λ' + σ_eps² I` but not `σ_eps` and `Λ` separately.
+has no maximum (`σ_eps` runs to 0); the observed `x` are constant or an exact linear function of
+`Z`, where it has none either (`σ_x` runs to 0); and `K = p`, always so with one trait, where the
+data determine `Λ Λ' + σ_eps² I` but not `σ_eps` and `Λ` separately.
 
 Faithful to gllvmTMB's `mi()` Phase 2a (continuous site-level predictor). The
 closed-form FIML is exact for the all-Gaussian case — no imputation, no Laplace.
