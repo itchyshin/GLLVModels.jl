@@ -132,6 +132,7 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     _check_response_support(:positive, Y, mask; caller = "fit_exponential_gllvm_va")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
+    _va_check_start("fit_exponential_gllvm_va", p, K; β_init = β_init, Λ_init = Λ_init)
 
     Zemp = log.(max.(Y, 1e-6))
     mask === nothing || _mask_warmstart!(Zemp, mask)
