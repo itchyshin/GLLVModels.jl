@@ -978,14 +978,27 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         # means. It passes by a partial collapse (the PPCA start on the uncentred
         # y - Xβ₀ puts the trait means into Λ_B, and ρ_phy ends small but not
         # zero), and a sign pattern that the single flips below cannot reach.
-        # So after the flips (pass 1) build one more start in closed form: take
+        # So after the flips build one more start in closed form, once: take
         # the trait means of y - Xβ₀ out, fit Λ_B and σ_eps to what is left
         # (PPCA), and give the means to ρ_phy, scaled for one draw with
         # covariance Σ_phy. Restart from it only when its NLL is already below
         # the optimum in hand. A fit that needs no restart pays one NLL
         # evaluation and is returned unchanged; an accepted restart is followed
-        # by the flips again (pass 2).
-        for pass in 1:2
+        # by the flips again.
+        # The last stage is the mode search (src/phy_unique_modes.jl). With the
+        # site covariance held at the fit, the best ρ_phy and β are searched for
+        # in closed-form sign patterns by exact coordinate moves, on p × p
+        # matrices. A point found below the optimum in hand starts one more run,
+        # which is kept only when it ends lower, and the flips and the search
+        # are then repeated, at most 5 times. When the search finds nothing at
+        # the fitted site covariance it is run once more with the loadings taken
+        # from the within-site scatter alone, which the fitted mode does not
+        # bend. A fit for which the search finds nothing is returned unchanged.
+        phy_patterns = _phy_unique_sign_patterns(Σ_phy)
+        closed_form_tried = false
+        within_tried = false
+        mode_restarts = 0
+        while true
             max_flip_iters = p + 2  # safety cap
             for _ in 1:max_flip_iters
                 nll_current = nll(params_hat)
@@ -1016,41 +1029,68 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                     break
                 end
             end
-            pass == 2 && break
-            # Means of y - Xβ₀, not of y, so that this start does not move with
-            # a constant added to y when X carries an intercept.
-            resid = Matrix{Float64}(y)
-            if q > 0
-                @inbounds for k in 1:q, s in 1:n, t in 1:p
-                    resid[t, s] -= X_fit[t, s, k] * β₀[k]
+            if !closed_form_tried
+                closed_form_tried = true
+                # Means of y - Xβ₀, not of y, so that this start does not move with
+                # a constant added to y when X carries an intercept.
+                resid = Matrix{Float64}(y)
+                if q > 0
+                    @inbounds for k in 1:q, s in 1:n, t in 1:p
+                        resid[t, s] -= X_fit[t, s, k] * β₀[k]
+                    end
+                end
+                resid_means = vec(mean(resid, dims = 2))
+                params_cf = copy(params₀)
+                σ_cf = max(σ_e₀, 1e-3)
+                if rr_B > 0
+                    b_range = (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B)
+                    if K < p
+                        Λ_cf, σ_ppca_cf = ppca_init(resid .- resid_means, K)
+                        σ_cf = max(σ_ppca_cf, 1e-3)
+                        params_cf[b_range] .= pack_lambda(Λ_cf ./ σ_cf)
+                    else
+                        params_cf[b_range] .*= 0.1
+                    end
+                end
+                v_cf = phy_patterns[1][2]
+                for t in 1:p
+                    params_cf[ρ_range[t]] = v_cf[t] > 0 ? resid_means[t] / (σ_cf * v_cf[t]) : 0.0
+                end
+                if nll(params_cf) < Optim.minimum(res) - 1e-8
+                    res_cf = Optim.optimize(nll, params_cf, outer_optimizer, opts;
+                                            autodiff = :forward)
+                    accepted_cf = Optim.minimum(res_cf) < Optim.minimum(res) - 1e-8
+                    _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
+                                      controls, res_cf; accepted = accepted_cf)
+                    if accepted_cf
+                        res = res_cf
+                        params_hat = Optim.minimizer(res)
+                        continue
+                    end
                 end
             end
-            resid_means = vec(mean(resid, dims = 2))
-            params_cf = copy(params₀)
-            σ_cf = max(σ_e₀, 1e-3)
-            if rr_B > 0
-                b_range = (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B)
-                if K < p
-                    Λ_cf, σ_ppca_cf = ppca_init(resid .- resid_means, K)
-                    σ_cf = max(σ_ppca_cf, 1e-3)
-                    params_cf[b_range] .= pack_lambda(Λ_cf ./ σ_cf)
-                else
-                    params_cf[b_range] .*= 0.1
-                end
+            mode_restarts < 5 || break
+            params_ms = _phy_unique_mode_candidate(params_hat, y, X_fit, spec, Σ_phy,
+                                                   1:q_in_params, ρ_range, phy_patterns)
+            if (params_ms === nothing || !(nll(params_ms) < Optim.minimum(res) - 1e-8)) &&
+               !within_tried && rr_B > 0 && K < p
+                within_tried = true
+                params_w = _phy_unique_within_params(
+                    params_hat, y, X_fit, K, 1:q_in_params,
+                    (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B))
+                params_ms = _phy_unique_mode_candidate(params_w, y, X_fit, spec, Σ_phy,
+                                                       1:q_in_params, ρ_range, phy_patterns)
             end
-            v_cf = _phy_unique_mean_scale(Σ_phy)
-            for t in 1:p
-                params_cf[ρ_range[t]] = v_cf[t] > 0 ? resid_means[t] / (σ_cf * v_cf[t]) : 0.0
-            end
-            nll(params_cf) < Optim.minimum(res) - 1e-8 || break
-            res_cf = Optim.optimize(nll, params_cf, outer_optimizer, opts;
+            (params_ms !== nothing && nll(params_ms) < Optim.minimum(res) - 1e-8) || break
+            res_ms = Optim.optimize(nll, params_ms, outer_optimizer, opts;
                                     autodiff = :forward)
-            accepted_cf = Optim.minimum(res_cf) < Optim.minimum(res) - 1e-8
-            _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
-                              controls, res_cf; accepted = accepted_cf)
-            accepted_cf || break
-            res = res_cf
+            accepted_ms = Optim.minimum(res_ms) < Optim.minimum(res) - 1e-8
+            _optimizer_stage!(stages, :phy_mode_search, outer_optimizer, :forwarddiff,
+                              controls, res_ms; accepted = accepted_ms)
+            accepted_ms || break
+            res = res_ms
             params_hat = Optim.minimizer(res)
+            mode_restarts += 1
         end
         t1 = time()  # account for sign-exploration time in cputime
     end
