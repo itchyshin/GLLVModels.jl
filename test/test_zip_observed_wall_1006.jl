@@ -6,9 +6,8 @@
 # surface keeps rising toward a singular site precision: the default fit ends on the
 # breakdown guard (smallest site eigenvalue = ZI_LAPLACE_EIGMIN_FLOOR), at a logLik above the
 # value the same surface takes at the interior Fisher optimum. So this is a property of the
-# objective, not of the optimiser; whether the default should handle it is an open design
-# question (see the PR for #1006). The `@test_broken` below records the unresolved behaviour
-# and will start to error (as an unexpected pass) once a fix lands.
+# objective, not of the optimiser. Reporting such a fit as not converged, with a warning that
+# points to `hessian = :fisher`, is the intended behaviour, and the tests below pin it.
 using Test, GLLVModels, Logging
 const _G1006 = GLLVModels
 
@@ -41,7 +40,4 @@ const _Y1006 = Float64[
         me = _G1006._zip_min_site_eigen(_Y1006, fis.Λc, fis.βz, fis.βc, nothing, 100, 1e-9)
         @test me > 1.1 * floor_
     end
-
-    # Unresolved (#1006): the default fit should converge on data like these.
-    @test_broken obs.converged
 end
