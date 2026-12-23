@@ -115,3 +115,11 @@ function _gllvm_tmb_wide_responses(Y::AbstractMatrix)
         "gllvm_tmb_wide: Y must contain only finite responses."))
     return Yf
 end
+
+"""
+    gllvmTMB_wide
+
+R-spelling alias of [`gllvm_tmb_wide`](@ref). The two names are the same
+function: `gllvmTMB_wide === gllvm_tmb_wide`.
+"""
+const gllvmTMB_wide = gllvm_tmb_wide

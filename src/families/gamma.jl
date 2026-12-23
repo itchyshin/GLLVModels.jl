@@ -221,6 +221,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_gamma_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -238,8 +239,22 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
     _check_response_support(:positive, Y, msk; caller = "fit_gamma_gllvm")
     Yc  = _sanitize_unobserved(Y, msk, 1.0)           # positive placeholder
 
-    # link-scale warm start (η = g(y)); for the default log link this is exactly `log.(max.(Yc, 1e-6))`
-    Zemp = [linkfun(link, max(Yc[t, i], 1e-6)) for t in 1:p, i in 1:n]
+    # Warm-start floor per trait. The floor used to be an absolute 1e-6: a trait whose responses
+    # are all below it (small units) got a constant start, and when that held for every trait
+    # the start was Λ = 0, a stationary point, so the fit came back at the K = 0 solution with
+    # `converged = true`. The floor is now 1e-6 times the trait's mean observed response when
+    # that mean is below 1 (unchanged otherwise).
+    ylo = map(1:p) do t
+        s = 0.0; c = 0
+        for i in 1:n
+            (msk === nothing || msk[t, i]) || continue
+            s += float(Yc[t, i]); c += 1
+        end
+        m = c > 0 ? s / c : 1.0
+        (isfinite(m) && 0 < m < 1) ? 1e-6 * m : 1e-6
+    end
+    # link-scale warm start (η = g(y)); for the default log link this is `log(max(y, floor))`
+    Zemp = [linkfun(link, max(Yc[t, i], ylo[t])) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)           # offset (η = β + offset + Λz)
     _mask_warmstart!(Zemp, msk)
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
@@ -257,6 +272,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(α_init, "α_init", "fit_gamma_gllvm")
     logα0 = α_init === nothing ? log(2.0) : log(float(α_init))
 
     # alpha_lv warm start: least-squares regression of the initial PPCA scores on X_lv.

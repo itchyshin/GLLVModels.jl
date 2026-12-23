@@ -66,6 +66,8 @@ end
     @test_throws ArgumentError gllvm_tmb_wide(Y; d = 1.5)
     @test_throws ArgumentError gllvm_tmb_wide(Y; d = true)
     @test :gllvm_tmb_wide in names(GLLVModels)
+    @test :gllvmTMB_wide in names(GLLVModels)
+    @test gllvmTMB_wide === gllvm_tmb_wide
     @test_throws ArgumentError gllvm_tmb_wide(Y; family = Poisson())
     @test_throws ArgumentError gllvm_tmb_wide(Y; X = nothing)
     @test_throws ArgumentError gllvm_tmb_wide(Y; REML = false)

@@ -238,6 +238,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                             β_init = nothing,
                             β_fixed = nothing,
                             alpha_lv_init = nothing,
+                            loading_ridge::Real = Inf,
                             x_tol = 1e-8,
                             f_tol = 0.0,
                             g_tol = 1e-6,
@@ -245,6 +246,9 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                             optimizer = nothing,
                             _sufficient_stat::Bool = false)
     p, n = size(y)
+    τ_ridge = Float64(loading_ridge)
+    (isfinite(τ_ridge) && τ_ridge > 0) || isinf(τ_ridge) ||
+        throw(ArgumentError("loading_ridge must be positive finite or Inf"))
     default_optimizer = Optim.LBFGS()
     outer_optimizer = _optimizer_method(optimizer, default_optimizer; route = "fit_gaussian_gllvm")
     stages = OptimizerStage[]
@@ -341,6 +345,16 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     end
 
     has_phy_block = (K_phy > 0) || has_phy_unique
+
+    # A finite loading_ridge is gllvmTMB's joint (log σ_eps, Λ) MAP on J1 only.
+    # Falling through to the profiled-σ path is not that MAP, so refuse it.
+    j1_route = X_lv_fit === nothing && !has_phy_block && K_W == 0 && !has_diag && q == 0
+    if isfinite(τ_ridge) && !j1_route
+        throw(ArgumentError(
+            "finite loading_ridge is only supported on the closed-form Gaussian J1 route " *
+            "(no X, no X_lv, no phylogenetic block, K_W = 0, has_diag = false). " *
+            "A profiled-σ penalty is not gllvmTMB's MAP."))
+    end
 
     # Build spec for profile NLL
     spec = (q = q, p = Int(p), K_B = Int(K), K_W = Int(K_W),
@@ -573,6 +587,41 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         )
     end
 
+    # J1 loading ridge: match gllvmTMB's joint (log σ_eps, Λ) optimisation with
+    # the R-level ridge on Λ. Profiling σ_eps out changes the penalised MAP.
+    if isfinite(τ_ridge) && j1_route
+        θ_rr₀ = isnothing(λ_init) ? init_theta_rr(p, K) : pack_lambda(λ_init)
+        params₀ = vcat(log(σ_e₀), θ_rr₀)
+        nll = function (params)
+            base = gaussian_nll_packed(params, y, p, K)
+            Λ = unpack_lambda(@view(params[2:end]), p, K)
+            return base + 0.5 * sum(abs2, Λ) / τ_ridge^2
+        end
+        opts = Optim.Options(
+            x_abstol = x_tol, f_reltol = f_tol, g_tol = g_tol,
+            iterations = iterations, show_trace = false)
+        controls = merge(controls, (optim_options = opts,))
+        t0 = time()
+        res = Optim.optimize(nll, params₀, outer_optimizer, opts; autodiff = :forward)
+        _optimizer_stage!(stages, :primary, outer_optimizer, :forwarddiff, controls, res)
+        t1 = time()
+        params_hat = Optim.minimizer(res)
+        σ_eps_hat = exp(params_hat[1])
+        Λ_hat = unpack_lambda(@view(params_hat[2:end]), p, K)
+        logLik = gaussian_marginal_loglik(y, Λ_hat, σ_eps_hat)
+        θ_packed = collect(Float64, params_hat)
+        _, converged, n_iter = _fit_verdict(res)
+        return GllvmFit(
+            GllvmModel(Int(p), Int(K), 0, false, 0, false),
+            (σ_eps = σ_eps_hat, Λ = Λ_hat, β = Float64[], β_fixed = Bool[],
+             alpha_lv = nothing, Λ_W = nothing, σ²_B = nothing, σ²_W = nothing,
+             Λ_phy = nothing, σ_phy = nothing, θ_packed = θ_packed),
+            logLik, n_iter, converged, res, t1 - t0, nothing,
+            _optimizer_record(optimizer, stages; controls = controls,
+                derivative = :forwarddiff, actual = outer_optimizer),
+        )
+    end
+
     # τ_B, τ_W on log-SD scale: log_τ = 0.5 * log(σ²_init / σ²_eps_init)
     log_τ_B₀ = has_diag ? fill(0.5 * log(σ²_B_init / σ_e₀^2), p) : Float64[]
     log_τ_W₀ = has_diag ? fill(0.5 * log(σ²_W_init / σ_e₀^2), p) : Float64[]
@@ -604,7 +653,8 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                                           spec = spec, X = X_fit,
                                           Σ_phy = Σ_phy,
                                           profile_beta = do_profile_beta,
-                                          suff = suff_ss)
+                                          suff = suff_ss,
+                                          loading_ridge = τ_ridge)
 
     opts = Optim.Options(
         x_abstol = x_tol,
@@ -640,6 +690,32 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         diag_count = has_diag ? 2 * p : 0
         offset_pre_ρ = q_in_params + diag_count + rr_B + rr_W
         ρ_range = (offset_pre_ρ + 1):(offset_pre_ρ + p)
+        # If the primary run collapsed ρ_phy to ~0, negating 0 in the sign-flip
+        # loop below cannot escape the saddle. Try one restart with signed ρ_phy
+        # seeded from the trait means and dampened Λ_B, keeping it only if it
+        # strictly lowers the NLL.
+        if maximum(abs, params_hat[ρ_range]) < 1e-3
+            params_esc = copy(params₀)
+            if rr_B > 0
+                b_start = q_in_params + diag_count + 1
+                params_esc[b_start:(b_start + rr_B - 1)] .*= 0.1
+            end
+            y_means = vec(mean(y, dims = 2))
+            denom = max(σ_e₀, 1e-3)
+            for t in 1:p
+                sgn = y_means[t] < 0 ? -1.0 : 1.0
+                params_esc[ρ_range[t]] = sgn * max(abs(y_means[t]) / denom, 0.5)
+            end
+            res_esc = Optim.optimize(nll, params_esc, outer_optimizer, opts;
+                                     autodiff = :forward)
+            accepted_esc = Optim.minimum(res_esc) < Optim.minimum(res) - 1e-8
+            _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
+                              controls, res_esc; accepted = accepted_esc)
+            if accepted_esc
+                res = res_esc
+                params_hat = Optim.minimizer(res)
+            end
+        end
         max_flip_iters = p + 2  # safety cap
         for _ in 1:max_flip_iters
             nll_current = nll(params_hat)

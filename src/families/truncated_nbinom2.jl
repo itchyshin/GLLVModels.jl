@@ -355,6 +355,7 @@ function fit_truncated_nbinom2_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_truncated_nbinom2_gllvm")
     logr0 = r_init === nothing ? log(10.0) : log(float(r_init))
 
     function negll(θ)
@@ -587,6 +588,11 @@ Throws if any observed cell is `< 1`. If any `r_t` ends below 1e-6 (the dispersi
 boundary: extreme overdispersion), the fit is reported with `converged = false` and a
 warning; an `r_t` above 1e6 (the Poisson limit, not identified) only warns.
 
+`eigmin_floor` sets the Laplace breakdown guard as in [`fit_truncated_nbinom2_gllvm`](@ref)
+(`GLLVModels.TRUNCNB2_LAPLACE_EIGMIN_FLOOR` = 0.1; `-Inf` disables it). A fit whose smallest
+site precision eigenvalue ends within 10% of the floor is reported with `converged = false`
+and a warning. Unlike the shared-`r` fitter there is no moment-start retry.
+
 `hessian=:observed` (the default) uses the exact conditional truncated-NB2/log
 curvature that TMB's Laplace objective uses; `hessian=:fisher` retains the
 expected-information approximation.
@@ -604,6 +610,7 @@ expected-information approximation.
 function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed,
+        eigmin_floor::Real = TRUNCNB2_LAPLACE_EIGMIN_FLOOR,
         β_init = nothing, Λ_init = nothing, r_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
@@ -653,6 +660,7 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_truncated_nbinom2_gllvm_pertrait")
     logr0 = if r_init === nothing
         fill(log(10.0), p)
     elseif r_init isa AbstractVector
@@ -674,7 +682,7 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
         v = try
             -truncated_nbinom2_pertrait_marginal_loglik_laplace(Yc, Λ, β, rvec;
                     link = link, mask = msk, offset = offset, hessian = hessian,
-                    maxiter = newton_maxiter, tol = newton_tol)
+                    eigmin_floor = eigmin_floor, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -696,6 +704,21 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     r̂ = exp.(θ̂[(p + rr + 1):(p + rr + p)])
     loglik, converged, iters = _fit_verdict(nll, conv0, iters0)
+    # Laplace breakdown guard: the same "within 10% of the floor is not converged" rule as
+    # `fit_truncated_nbinom2_gllvm`, which is load-bearing there for the same reason (Optim
+    # reports converged = true for a fit stalled at the 1e12 wall).
+    if converged && isfinite(eigmin_floor)
+        mineig = _truncnb2_min_site_eigen(Yc, Λ̂, β̂, r̂; link = link, mask = msk,
+                     offset = offset, hessian = hessian,
+                     maxiter = newton_maxiter, tol = newton_tol)
+        if mineig < 1.1 * eigmin_floor
+            converged = false
+            @warn "fit_truncated_nbinom2_gllvm_pertrait: the optimum sits at the Laplace " *
+                  "breakdown guard (smallest site precision eigenvalue " *
+                  "$(round(mineig; sigdigits = 3)), floor $(eigmin_floor)). The Laplace " *
+                  "approximation is not reliable here and the fit is reported as not converged."
+        end
+    end
     # Dispersion boundary (2026-09-29): see `fit_truncated_nbinom2_gllvm`.
     converged = _truncnb2_dispersion_verdict(converged, r̂,
                                              "fit_truncated_nbinom2_gllvm_pertrait")

@@ -134,8 +134,16 @@ function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Rea
         (all(isfinite, H) && all(isfinite, rhs)) || break
         Δ = _safe_solve(H, rhs)
         (Δ === nothing || !all(isfinite, Δ)) && break
-        z = z .+ Δ[1:K]
-        x = x .+ Δ[(K + 1):(K + qm)]
+        Δz = Δ[1:K]; Δx = Δ[(K + 1):(K + qm)]
+        # step control shared with the scalar path (`_mi_newton_step`, missing_predictor_poisson.jl)
+        step = _mi_newton_step(β .+ (off_pred + dot(b_m, x)) .+ Λ * z, dot(b_m, Δx) .+ Λ * Δz, t -> begin
+            zt = z .+ t .* Δz; xt = x .+ t .* Δx
+            μt = first(_xs_glm(family, link, _clamp_eta.(β .+ (off_pred + dot(b_m, xt)) .+ Λ * zt), n, y))
+            dxt = xt .- m_cond
+            _xs_logker_sum(family, μt, n, y) - 0.5 * dot(zt, zt) - 0.5 * dot(dxt, Pm * dxt)
+        end)
+        z = z .+ step .* Δz
+        x = x .+ step .* Δx
         maximum(abs, Δ) < tol && break
     end
     return z, x

@@ -117,6 +117,31 @@ _mi_primal_family(f::Gamma) = Gamma(ForwardDiff.value(f.α), 1.0; check_args = f
 _mi_primal_family(f::Beta) = Beta(ForwardDiff.value(f.α), 1.0; check_args = false)
 _mi_primal_family(f) = f
 
+# Step length for one augmented Newton step. `η0` is the linear predictor at the current
+# point (before the clamp), `dη` the change the full step makes in it, and `logpost(t)` the
+# log-posterior at the point a step of length `t` reaches.
+#
+# The full step is kept whenever it stays inside the η clamp, so an ordinary solve takes
+# the same iterates as before. A step that leaves the clamp is an overshoot (a site far
+# above its mean at z = 0 asks for a step of several hundred): every η is then evaluated
+# at the clamp, where the next steps are all about -1 in η, and 100 iterations cannot walk
+# back. Such a step is halved until it is inside the clamp and does not lower the
+# log-posterior. If the current point is already outside the clamp, or no shorter step
+# qualifies, the full step is taken as before.
+function _mi_newton_step(η0::AbstractVector, dη::AbstractVector, logpost)
+    inside(η) = all(e -> abs(e) <= _ETA_CLAMP, η)
+    (inside(η0 .+ dη) || !inside(η0)) && return 1.0
+    q0 = logpost(0.0)
+    step = 1.0
+    for _ in 1:60
+        step /= 2
+        inside(η0 .+ step .* dη) || continue
+        q1 = logpost(step)
+        isfinite(q1) && (!isfinite(q0) || q1 >= q0) && return step
+    end
+    return 1.0
+end
+
 # Primal augmented (z, x) Newton mode (Float64; called on primal parameter values).
 function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
                   maxiter::Integer = 100, tol::Real = 1e-9)
@@ -136,8 +161,14 @@ function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real
         (all(isfinite, H) && all(isfinite, rhs)) || break   # non-finite weights ⇒ stop
         Δ = _safe_solve(H, rhs)                              # nothing on singular/failed
         (Δ === nothing || !all(isfinite, Δ)) && break
-        z = z .+ Δ[1:K]
-        x = x + Δ[K + 1]
+        Δz = Δ[1:K]; Δx = Δ[K + 1]
+        step = _mi_newton_step(β .+ b_x * x .+ Λ * z, b_x * Δx .+ Λ * Δz, t -> begin
+            zt = z .+ t .* Δz; xt = x + t * Δx
+            μt = first(_xs_glm(family, link, _clamp_eta.(β .+ b_x * xt .+ Λ * zt), n, y))
+            _xs_logker_sum(family, μt, n, y) - 0.5 * dot(zt, zt) - 0.5 * (xt - μ_x)^2 / σ_x2
+        end)
+        z = z .+ step .* Δz
+        x = x + step * Δx
         maximum(abs, Δ) < tol && break
     end
     return z, x

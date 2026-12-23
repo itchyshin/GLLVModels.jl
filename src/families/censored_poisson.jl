@@ -1,9 +1,8 @@
 # Right-censored Poisson family for the generic Laplace core.
 #
 # Identity: docs/dev-log/decisions/2026-08-15-censored-poisson-identity.md
-# (Opus ceiling APPROVED). Twin gllvmTMB exports constructor-only
-# `censored_poisson()` — no cpp dens / no runtime admission (FAM-16 blocked).
-# Julia-forward engine; light RCall Δ FORBIDDEN.
+# The structured rank selector uses the same exact count and right-censored
+# mass conventions as the native gllvmTMB censored Poisson implementation.
 #
 # Estimand (right-censored at C ≥ 1): log P(Y ≥ C | μ) with μ = exp(η).
 # Evaluation (stable): logcdf(Gamma(C, 1), μ) — NOT naive log(1 − F(C−1)).
@@ -23,9 +22,9 @@
     CensoredPoisson()
 
 Marker for right-censored Poisson (log link on the untruncated mean
-`μ = exp(η)`). Distinct from Distributions.jl `Poisson()` and from
-zero-truncated Poisson. Twin `gllvmTMB` exposes a constructor only — this
-family is **Julia-forward**; do not claim twin fit parity.
+`μ = exp(η)`). In structured rank selection, the matching limit matrix
+uses zero for exact counts and a positive limit for right-censored cells.
+See [`select_lv`](@ref) for the complete-data blocked comparison.
 """
 struct CensoredPoisson end
 
@@ -157,6 +156,10 @@ end
 
 Result of [`fit_censored_poisson_gllvm`](@ref). Packing is Poisson-identical:
 `θ = [β; pack(Λ)]` — no dispersion; censor limits are data, not parameters.
+
+`Yc` and `Nc` are the Laplace-slot encoding used for the fit (see
+[`censored_poisson_marginal_loglik_laplace`](@ref)); [`confint`](@ref) rebuilds the
+objective from these slots so callers need not resupply the censor design.
 """
 struct CensoredPoissonFit
     β::Vector{Float64}
@@ -166,6 +169,8 @@ struct CensoredPoissonFit
     converged::Bool
     iterations::Int
     theta_packed::Vector{Float64}
+    Yc::Matrix{Int}
+    Nc::Matrix{Int}
 end
 
 function Base.show(io::IO, f::CensoredPoissonFit)
@@ -180,7 +185,7 @@ end
     fit_censored_poisson_gllvm(Y; K, censored=nothing, lower=nothing, upper=nothing, …)
 
 Fit a right-censored Poisson GLLVM by Laplace + LBFGS (finite-difference outer
-gradient). **Julia-forward** — twin constructor-only; no twin Δ.
+gradient). The twin `gllvmTMB` fits the same model with `censored_poisson()`.
 
 Censor encoding (interval-ready):
 
@@ -300,5 +305,5 @@ function fit_censored_poisson_gllvm(Y::AbstractMatrix; K::Integer,
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk,
                             caller = "fit_censored_poisson_gllvm")   # #869
-    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂))
+    return CensoredPoissonFit(β̂, Λ̂, link, ll, conv, iters, collect(Float64, θ̂), Yc, Nc)
 end
