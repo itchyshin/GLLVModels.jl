@@ -1066,9 +1066,10 @@ coevolution fit. `row_traits`/`col_traits` are 1-based positional index
 vectors into `Sigma_shared` selecting the host/partner sub-blocks:
 `Σ_row = Sigma_shared[row_traits, row_traits]`,
 `Σ_col = Sigma_shared[col_traits, col_traits]`,
-`Γ = Sigma_shared[row_traits, col_traits]`. `Sigma_shared` must be square, finite
-and symmetric, and each index vector non-empty and within `1:size(Sigma_shared, 1)`
-(`ArgumentError` otherwise).
+`Γ = Sigma_shared[row_traits, col_traits]`. `Sigma_shared` must be square, and
+finite and symmetric over the traits named (an asymmetry up to `1e-5` of the
+largest entry is accepted as rounding); each index vector must be non-empty and
+within `1:size(Sigma_shared, 1)` (`ArgumentError` otherwise).
 
 `Σ_row^(-1/2)`/`Σ_col^(-1/2)` use a symmetric pseudo-inverse-square-root
 (`eps` floors near-zero eigenvalues out of the pseudo-inverse); throws
@@ -1099,10 +1100,15 @@ function extract_coevolution_modules(Sigma_shared::AbstractMatrix;
     end
     # The blocks Σ_row and Σ_col are symmetrised below but Γ is read as given, so a matrix
     # that is not symmetric (not a covariance) gave an R with singular values above 1.
-    all(isfinite, Sigma_shared) || throw(ArgumentError("Sigma_shared must be finite."))
-    asym = maximum(abs, Sigma_shared .- Sigma_shared')
-    asym <= 1e-8 * max(maximum(abs, Sigma_shared), 1.0) || throw(ArgumentError(
-        "Sigma_shared must be symmetric (a covariance matrix); largest |Σ[i,j] - Σ[j,i]| is $asym."))
+    # Only the rows and columns of the named traits are read, so only they are checked.
+    used = union(row_traits, col_traits)
+    S = Sigma_shared[used, used]
+    all(isfinite, S) || throw(ArgumentError(
+        "Sigma_shared must be finite over the traits in row_traits and col_traits."))
+    asym = maximum(abs, S .- S')
+    asym <= 1e-5 * maximum(abs, S) || throw(ArgumentError(
+        "Sigma_shared must be symmetric (a covariance matrix) over the traits in row_traits " *
+        "and col_traits; largest |Σ[i,j] - Σ[j,i]| is $asym."))
     Σ_row = Sigma_shared[row_traits, row_traits]
     Σ_col = Sigma_shared[col_traits, col_traits]
     Γ = Sigma_shared[row_traits, col_traits]

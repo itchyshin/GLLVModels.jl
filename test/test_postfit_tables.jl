@@ -560,6 +560,17 @@ using Distributions: Normal, quantile
         Σ_nan = copy(Σ_shared); Σ_nan[2, 5] = NaN; Σ_nan[5, 2] = NaN
         @test_throws ArgumentError extract_coevolution_modules(Σ_nan; row_traits = [1, 2, 3],
                                                                col_traits = [4, 5, 6])
+        # A trait outside both index sets is not read: NaN or a one-sided entry there
+        # changes nothing.
+        ref = extract_coevolution_modules(Σ_shared; row_traits = [1, 2], col_traits = [3, 4])
+        Σ_unused = copy(Σ_shared); Σ_unused[6, :] .= NaN; Σ_unused[:, 6] .= NaN; Σ_unused[1, 5] += 1.0
+        @test extract_coevolution_modules(Σ_unused; row_traits = [1, 2], col_traits = [3, 4]).R == ref.R
+        # An asymmetry of 1e-6 of the largest entry is rounding; 1e-4 is not.
+        big = maximum(abs, Σ_shared)
+        Σ_near = copy(Σ_shared); Σ_near[1, 4] += 1e-6 * big
+        @test extract_coevolution_modules(Σ_near; row_traits = 1:3, col_traits = 4:6).R ≈ out.R atol = 1e-5
+        Σ_far = copy(Σ_shared); Σ_far[1, 4] += 1e-4 * big
+        @test_throws ArgumentError extract_coevolution_modules(Σ_far; row_traits = 1:3, col_traits = 4:6)
         # Rounding-level asymmetry (a Λ * Λ' product, or a symmetrised sum) is still accepted,
         # and a range or an overlap between the two index sets is allowed as before.
         Σ_round = copy(Σ_shared); Σ_round[1, 4] += 1e-13
