@@ -65,7 +65,7 @@ end
     @test_throws ArgumentError select_lv(fill(0.5, 3, 4), [source]; options..., criterion=:bic)
 end
 
-@testset "Poisson information scores with a covariance singular through rounding" begin
+@testset "Poisson information scores with a singular covariance" begin
     # Two measurements per group and no measurement-level source, so the
     # covariance of the 24 counts has many eigenvalues that are zero up to rounding.
     Y = [1 2 4 5 2 1 3 4; 2 3 3 2 1 1 4 5; 1 1 0 2 2 3 3 2]

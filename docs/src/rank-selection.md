@@ -186,10 +186,10 @@ Leave the optimizer and its iteration cap at their defaults. A value of
 `iterations` other than 500 is refused with `gaussian_restarts=true`.
 
 The restart is off by default (`gaussian_restarts=false`). With the
-default, each fold is fitted from one starting point. A fold fit that does not
-converge is retried once with BFGS, a second optimizer, from the same starting
-point. A fold that still fails leaves the comparison without a winner. On this example both settings
-score all 16 folds in Julia and in R and select (1,1). The restart is
+default, each fold is fitted from one starting point. In Julia, a fold fit
+that does not converge is retried once with BFGS, a second optimizer, from the
+same starting point. A fold that still fails leaves the comparison without a
+winner. On this example both settings score all 16 folds in Julia and in R and select (1,1). The restart is
 what brings the held scores together. The largest paired held-score
 gap between R and Julia is 0.00041 with the restart and 4.0 without
 it. On the same data with the two omitted cells restored (100 cells),
