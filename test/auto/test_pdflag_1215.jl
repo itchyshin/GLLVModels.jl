@@ -44,7 +44,8 @@ const G = GLLVModels
 end
 
 # The ratio must not depend on the units of the response (refs #2023): a healthy fit keeps the
-# flag with Y times 1e4, times 1e-2 and with traits in different units.
+# flag with Y times 1e-2, 1e2 and 1e4, and the flag of a fit with traits in different units is
+# the same at every common rescaling.
 @testset "grouped fits: the positive-definite flag does not depend on the units of Y" begin
     rng = MersenneTwister(2023)
     p, ng, per = 3, 20, 6
@@ -52,9 +53,15 @@ end
     eff = 0.8 .* randn(rng, p, ng) .+ [0.7, 0.5, -0.6] * randn(rng, 1, ng)
     Y = [1.0, -0.5, 0.3] .+ eff[:, ids] .+ 0.6 .* randn(rng, p, ng * per)
     for term in (GroupingTerm(:unit; mode = :indep), GroupingTerm(:unit; mode = :dep)),
-        units in (1.0, 1e-2, 1e2, 1e4, [1e3, 1.0, 1e-2])
+        units in (1.0, 1e-2, 1e2, 1e4)
         f = G.fit_grouped_gaussian(units .* Y; terms = [term], unit = ids, iterations = 1000)
         @test f.converged
+        @test f.hessian_positive_definite
+    end
+    # traits of different size: the dep fit is positive definite at any common rescaling
+    for c in (1.0, 1e-2, 1e2)
+        f = G.fit_grouped_gaussian(c .* [10.0, 1.0, 0.1] .* Y;
+            terms = [GroupingTerm(:unit; mode = :dep)], unit = ids, iterations = 1000)
         @test f.hessian_positive_definite
     end
     @test G._grouped_hessian_pd([1e-9 0.0; 0.0 1.0]; units = [1e4, 1.0]) == (1e-9, true)

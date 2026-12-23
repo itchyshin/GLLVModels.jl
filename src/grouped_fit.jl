@@ -325,36 +325,37 @@ function _grouped_hessian_pd(H::AbstractMatrix; rtol::Real = 1e-8,
     return (min_eigenvalue, lo > 0 && lo > rtol * max(last(ev), 0.0))
 end
 
-# The unit of each packed parameter. A loading of trait t is in the unit of trait t
-# (`trait_scale[t]`); a coefficient is in that unit divided by the size of its design
-# column; log SDs and other log parameters have no unit (1).
+# The unit of each packed parameter. A loading is in the unit of the response
+# (`response_scale`, one number because the traits share one residual SD); a
+# coefficient is in that unit divided by the size of its design column; log SDs and
+# other log parameters have no unit (1).
 function _grouped_parameter_units(D::AbstractMatrix, p::Integer,
-        terms::Vector{GroupingTerm}, trait_scale::Vector{Float64}, nparameters::Integer)
+        terms::Vector{GroupingTerm}, response_scale::Real, nparameters::Integer)
     units = ones(Float64, nparameters)
     q = size(D, 2)
     for j in 1:q
-        total = 0.0; square = 0.0; count = 0
+        square = 0.0; count = 0
         for r in axes(D, 1)
             x = D[r, j]
             iszero(x) && continue
-            total += abs2(trait_scale[mod1(r, p)]); square += abs2(x); count += 1
+            square += abs2(x); count += 1
         end
-        count > 0 && (units[j] = sqrt(total / square))
+        count > 0 && (units[j] = response_scale / sqrt(square / count))
     end
-    # Unpacking the positions 1, 2, ... shows where each loading of trait t is stored.
+    # Unpacking the positions 1, 2, ... shows where the loadings are stored.
     ncoordinates = sum(term -> _grouping_term_nparams(term, p), terms; init=0)
     loads, = _grouped_term_unpack(Float64.(1:ncoordinates), p, terms)
-    for L in loads, k in axes(L, 2), t in axes(L, 1)
-        iszero(L[t, k]) || (units[q + Int(L[t, k])] = trait_scale[t])
+    for L in loads, position in L
+        iszero(position) || (units[q + Int(position)] = response_scale)
     end
     return units
 end
 
-# The scale of each Gaussian trait about its least-squares mean; 1 when that is zero.
-function _grouped_trait_scales(data::Matrix{Float64}, D::AbstractMatrix)
-    residual = reshape(vec(data) - D * (D \ vec(data)), size(data))
-    return [(s = sqrt(mean(abs2, view(residual, t, :))); isfinite(s) && s > 0 ? s : 1.0)
-            for t in axes(data, 1)]
+# The scale of a Gaussian response about its least-squares mean, pooled over traits;
+# 1 when that is zero.
+function _grouped_response_scale(data::Matrix{Float64}, D::AbstractMatrix)
+    s = sqrt(mean(abs2, vec(data) - D * (D \ vec(data))))
+    return isfinite(s) && s > 0 ? s : 1.0
 end
 
 function _grouped_initial_parameters(data::Matrix{Float64}, D::Matrix{Float64},
@@ -493,7 +494,7 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
     gradient = valid ? _grouped_fd_gradient(objective, estimate) : fill(Inf, length(estimate))
     gradient_norm = all(isfinite, gradient) ? maximum(abs, gradient) : Inf
     H = valid ? _grouped_fd_hessian(objective, estimate) : fill(NaN, length(estimate), length(estimate))
-    units = _grouped_parameter_units(D, p, termvec, _grouped_trait_scales(data, D), total)
+    units = _grouped_parameter_units(D, p, termvec, _grouped_response_scale(data, D), total)
     min_eigenvalue, pd_hessian = _grouped_hessian_pd(H; units=units)
     converged = Optim.converged(result) && valid && gradient_norm <= g_tol
     reason = _grouped_stopping_reason(converged, valid, Optim.iterations(result),

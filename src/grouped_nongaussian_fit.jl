@@ -1003,7 +1003,7 @@ function fit_grouped_nongaussian(Y::AbstractMatrix{<:Real}; mask = nothing, fami
         _grouped_fd_hessian(objective, estimate)
     end
     # loadings are on the link scale (unit 1); a coefficient follows its design column
-    units = _grouped_parameter_units(D, p, termvec, ones(p), length(estimate))
+    units = _grouped_parameter_units(D, p, termvec, 1.0, length(estimate))
     min_eigenvalue, pd_hessian = _grouped_hessian_pd(H; units=units)
     converged = Optim.converged(result) && valid && gradient_norm <= g_tol
     reason = _grouped_stopping_reason(converged, valid, Optim.iterations(result),
