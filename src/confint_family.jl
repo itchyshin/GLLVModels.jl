@@ -3959,6 +3959,31 @@ function _lv_wald_critical(level::Real, method::Symbol, critical_df::Union{Nothi
     throw(ArgumentError("unknown LV Wald method :$method"))
 end
 
+function _lv_hessian_cov(H::AbstractMatrix)
+    if all(isfinite, H)
+        Hs = Symmetric((H .+ H') ./ 2)
+        F = cholesky(Hs; check = false)
+        issuccess(F) && return inv(F), true
+    end
+    return nothing, false
+end
+
+function _lv_fd_hessian(nll::Function, x::AbstractVector)
+    safenll = function (v)
+        val = try nll(v) catch; return 1e12 end
+        return isfinite(val) ? val : 1e12
+    end
+    return _fd_hessian(safenll, x)
+end
+
+function _lv_gaussian_hessian(nll::Function, x::AbstractVector)
+    return try
+        ForwardDiff.hessian(nll, x)
+    catch
+        _lv_fd_hessian(nll, x)
+    end
+end
+
 function _lv_wald_from_hessian(H::AbstractMatrix, x::AbstractVector, p::Integer,
                                K::Integer, q_lv::Integer, level::Real, extractor;
                                method::Symbol = :wald,
@@ -3967,14 +3992,9 @@ function _lv_wald_from_hessian(H::AbstractMatrix, x::AbstractVector, p::Integer,
     # `inv` succeeds on any nonsingular symmetric matrix, so an indefinite Hessian (a saddle, or a
     # fit that stopped early) used to be reported as `pd_hessian = true` with standard errors
     # read off a matrix that is not a covariance. Same test as `_family_wald`: a Cholesky attempt.
-    Σ = nothing
-    if all(isfinite, H)
-        Hs = Symmetric((H .+ H') ./ 2)
-        F = cholesky(Hs; check = false)
-        Σ = issuccess(F) ? inv(F) : nothing
-    end
+    Σ, pd = _lv_hessian_cov(H)
     b̂ = extractor(x, p, K, q_lv)
-    nb = length(b̂); se = fill(NaN, nb); pd = Σ !== nothing
+    nb = length(b̂); se = fill(NaN, nb)
     if pd
         J = _fd_jacobian(t -> extractor(t, p, K, q_lv), x)
         C = J * Σ * J'
@@ -3991,16 +4011,80 @@ function _lv_wald_from_hessian(H::AbstractMatrix, x::AbstractVector, p::Integer,
             level = level, method = method, pd_hessian = pd)
 end
 
+# Fixed-parameter Wald intervals for raw axis effects vec(alpha_lv) (column-major:
+# predictor varies fastest, axis varies slowest — matching R's expand.grid(predictor, axis)).
+# Reuses the exact same full packed-parameter observed-information Hessian H and Cholesky
+# PD check `_lv_hessian_cov` as `_lv_wald_from_hessian`.
+function _lv_axis_wald_from_hessian(H::AbstractMatrix, x::AbstractVector,
+                                    alpha_idx::AbstractUnitRange{Int},
+                                    alpha_fit::AbstractMatrix,
+                                    K::Integer, q_lv::Integer, level::Real;
+                                    method::Symbol = :wald,
+                                    critical_df::Union{Nothing, Integer} = nothing)
+    n_eff = Int(q_lv) * Int(K)
+    size(H) == (length(x), length(x)) || throw(ArgumentError(
+        "Hessian size $(size(H)) does not match packed parameter length $(length(x))"))
+    length(alpha_idx) == n_eff || throw(ArgumentError(
+        "axis-effect parameter block length ($(length(alpha_idx))) does not match q_lv * K ($n_eff)"))
+    (first(alpha_idx) >= 1 && last(alpha_idx) <= length(x)) || throw(ArgumentError(
+        "axis-effect parameter block $(alpha_idx) lies outside packed parameter vector of length $(length(x))"))
+    est_packed = Float64[x[i] for i in alpha_idx]
+    est_fit = vec(Matrix{Float64}(alpha_fit))
+    length(est_fit) == n_eff || throw(ArgumentError(
+        "fit alpha_lv has $(length(est_fit)) entries; expected $n_eff"))
+    all(i -> isapprox(est_packed[i], est_fit[i]; atol = 1e-12, rtol = 1e-12), 1:n_eff) ||
+        throw(ArgumentError(
+            "packed parameter vector does not match fit alpha_lv under the same axis " *
+            "parameterisation; axis-effect Wald SEs cannot be attached safely"))
+    Σ, pd = _lv_hessian_cov(H)
+    se = fill(NaN, n_eff)
+    status = if !pd
+        "non_pd_hessian_no_lv_se"
+    else
+        all_ok = true
+        @inbounds for j in 1:n_eff
+            idx = alpha_idx[j]
+            v = Σ[idx, idx]
+            if isfinite(v) && v > 0
+                se[j] = sqrt(v)
+            else
+                all_ok = false
+            end
+        end
+        if !all_ok
+            fill!(se, NaN)
+            "nonfinite_lv_se"
+        elseif method === :wald_t_unit
+            "wald_t_unit_fixed_hessian_no_ci_validation"
+        else
+            "wald_fixed_hessian_no_ci_validation"
+        end
+    end
+    crit = _lv_wald_critical(level, method, critical_df)
+    lo = [isfinite(se[j]) ? est_fit[j] - crit * se[j] : NaN for j in 1:n_eff]
+    hi = [isfinite(se[j]) ? est_fit[j] + crit * se[j] : NaN for j in 1:n_eff]
+    axis = ["LV$k" for k in 1:K for _ in 1:q_lv]
+    predictor = ["x$c" for _ in 1:K for c in 1:q_lv]
+    return (level = fill("unit", n_eff),
+            axis = axis,
+            predictor = predictor,
+            estimate = est_fit,
+            std_error = se,
+            lower = lo,
+            upper = hi,
+            rotation_status = fill("axis_scale_rotation_dependent", n_eff),
+            uncertainty_status = fill(status, n_eff),
+            conf_level = Float64(level),
+            method = method,
+            pd_hessian = pd)
+end
+
 # GLM families: finite-difference observed-information Hessian of the packed
 # objective (the Laplace marginal is not AD-friendly through its inner solve).
 function _lv_effect_wald(nll::Function, θ::AbstractVector, p::Integer, K::Integer,
                          q_lv::Integer, level::Real)
     x = collect(Float64, θ)
-    safenll = function (v)
-        val = try nll(v) catch; return 1e12 end
-        return isfinite(val) ? val : 1e12
-    end
-    return _lv_wald_from_hessian(_fd_hessian(safenll, x), x, p, K, q_lv, level,
+    return _lv_wald_from_hessian(_lv_fd_hessian(nll, x), x, p, K, q_lv, level,
                                  _lv_effects_from_packed)
 end
 
@@ -4186,6 +4270,113 @@ function _lv_effect_profile(nll::Function, x̂::AbstractVector, p::Integer, K::I
             pd_hessian = endpoints_ok && hessian_pd)
 end
 
+# Shared validation and packed-objective builders reused by both confint_lv_effects
+# (trait effects B_lv) and _confint_lv_axis_effects (axis effects alpha_lv).
+function _lv_glm_validated_nll(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit, BetaFit},
+                               Y::AbstractMatrix, X_lv::AbstractMatrix,
+                               N::Union{Nothing, AbstractMatrix}, O,
+                               caller::AbstractString)
+    fit.alpha_lv === nothing && throw(ArgumentError(
+        "$caller requires an X_lv fit (fit_*_gllvm(...; X_lv=...)); this fit has none"))
+    fit isa BinomialFit && _binomial_ridge_ci_guard(fit)
+    p, K = size(fit.Λ)
+    K >= 1 || throw(ArgumentError("$caller requires K >= 1; got K = $K"))
+    size(Y, 1) == p || throw(ArgumentError(
+        "Y must have p = $p rows; got $(size(Y, 1))"))
+    q_lv = size(X_lv, 2)
+    size(X_lv, 1) == size(Y, 2) || throw(ArgumentError(
+        "X_lv must have one row per site: got $(size(X_lv, 1)), need $(size(Y, 2))"))
+    size(fit.alpha_lv) == (q_lv, K) || throw(ArgumentError(
+        "X_lv has $(q_lv) column(s) but the fit carries α_lv of size $(size(fit.alpha_lv))"))
+    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N, O)
+    # Same rule as `confint(fit, Y)`, and it runs for every method: the rebuilt objective must
+    # reproduce the fit's own log-likelihood, or the fit used an offset (or N) that was not
+    # given here. The bootstrap simulates from and refits the offset-free model, so an offset
+    # fit has to be refused there too, not only on the Wald and profile routes.
+    let rebuilt = -nll(fit.theta_packed)
+        if !_ci_reproduces(rebuilt, fit.loglik)
+            throw(ArgumentError(
+                "$caller: the objective rebuilt from Y " *
+                (O === nothing ? "with no offset" : "with the offset you passed") *
+                " gives log-likelihood $(round(rebuilt; digits = 4)) at the fitted values, but the fit " *
+                "reports $(round(fit.loglik; digits = 4)), so intervals computed on it would belong to a " *
+                "different model. Possible causes: the fit was made with an `offset` that was not passed " *
+                "($caller(fit, Y, X_lv; offset = O)), or with a different one; `N` or " *
+                "`X_lv` differ from those used in the fit."))
+        end
+    end
+    return nll, p, K, q_lv
+end
+
+function _lv_ordinal_validated_nll(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractMatrix,
+                                   N::Union{Nothing, AbstractMatrix},
+                                   caller::AbstractString;
+                                   check_reproduces::Bool = false)
+    fit.alpha_lv === nothing && throw(ArgumentError(
+        "$caller requires an X_lv fit (fit_ordinal_gllvm(...; X_lv=...)); this fit has none"))
+    p, K = size(fit.Λ)
+    K >= 1 || throw(ArgumentError("$caller requires K >= 1; got K = $K"))
+    size(Y, 1) == p || throw(ArgumentError(
+        "Y must have p = $p rows; got $(size(Y, 1))"))
+    q_lv = size(X_lv, 2)
+    size(X_lv, 1) == size(Y, 2) || throw(ArgumentError(
+        "X_lv must have one row per site: got $(size(X_lv, 1)), need $(size(Y, 2))"))
+    size(fit.alpha_lv) == (q_lv, K) || throw(ArgumentError(
+        "X_lv has $(q_lv) column(s) but the fit carries α_lv of size $(size(fit.alpha_lv))"))
+    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N)
+    if check_reproduces && isfinite(fit.loglik)
+        rebuilt = -nll(fit.theta_packed)
+        if !_ci_reproduces(rebuilt, fit.loglik)
+            throw(ArgumentError(
+                "$caller: the objective rebuilt from Y and X_lv gives log-likelihood " *
+                "$(round(rebuilt; digits = 4)) at the fitted values, but the fit reports " *
+                "$(round(fit.loglik; digits = 4)), so intervals computed on it would belong to a " *
+                "different model. Possible causes: the fit used a mask or different Y / X_lv."))
+        end
+    end
+    return nll, p, K, q_lv
+end
+
+function _lv_gaussian_validated_nll(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatrix,
+                                    caller::AbstractString;
+                                    check_reproduces::Bool = false)
+    fit.pars.alpha_lv === nothing && throw(ArgumentError(
+        "$caller requires a Gaussian X_lv fit (fit_gaussian_gllvm(...; X_lv=...)); this fit has none"))
+    isempty(fit.pars.β) || throw(ArgumentError(
+        "$caller supports X_lv-only Gaussian fits (no fixed-effect X); got q = $(length(fit.pars.β))"))
+    (fit.model.K_W == 0 && !fit.model.has_diag) || throw(ArgumentError(
+        "$caller requires a single unit-tier latent block (K_W = 0, has_diag = false)"))
+    p, K = size(fit.pars.Λ)
+    K >= 1 || throw(ArgumentError("$caller requires K >= 1; got K = $K"))
+    size(Y, 1) == p || throw(ArgumentError(
+        "Y must have p = $p rows; got $(size(Y, 1))"))
+    q_lv = size(X_lv, 2)
+    size(X_lv, 1) == size(Y, 2) || throw(ArgumentError(
+        "X_lv must have one row per site: got $(size(X_lv, 1)), need $(size(Y, 2))"))
+    size(fit.pars.alpha_lv) == (q_lv, K) || throw(ArgumentError(
+        "X_lv has $(q_lv) column(s) but the fit carries α_lv of size $(size(fit.pars.alpha_lv))"))
+    x = collect(Float64, fit.pars.θ_packed)
+    # Model A: carry any phylo block so the observed-information Hessian is built
+    # on the SAME augmented objective the fit used.
+    K_phy = fit.model.K_phy
+    has_phy_unique = fit.model.has_phy_unique
+    Σ_phy = hasproperty(fit.pars, :Σ_phy) ? fit.pars.Σ_phy : nothing
+    nll = θv -> gaussian_lv_nll_packed(θv, Y, p, K; X_lv = X_lv, q_lv = q_lv,
+                                       K_phy = K_phy, has_phy_unique = has_phy_unique,
+                                       Σ_phy = Σ_phy)
+    if check_reproduces && isfinite(fit.logLik)
+        rebuilt = -nll(x)
+        if !_ci_reproduces(rebuilt, fit.logLik)
+            throw(ArgumentError(
+                "$caller: the objective rebuilt from Y and X_lv gives log-likelihood " *
+                "$(round(rebuilt; digits = 4)) at the fitted values, but the fit reports " *
+                "$(round(fit.logLik; digits = 4)), so intervals computed on it would belong to a " *
+                "different model. Possible causes: Y or X_lv differ from those used in the fit."))
+        end
+    end
+    return nll, x, p, K, q_lv
+end
+
 """
     confint_lv_effects(fit, Y, X_lv; N=nothing, offset=nothing, level=0.95,
                        method=:wald, n_boot=200, seed=0, bootstrap_iterations=nothing,
@@ -4233,18 +4424,6 @@ function confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit,
                             profile_max_expand::Union{Nothing, Integer} = nothing,
                             profile_max_bisect::Integer = 40)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
-    fit.alpha_lv === nothing && throw(ArgumentError(
-        "confint_lv_effects requires an X_lv fit (fit_*_gllvm(...; X_lv=...)); this fit has none"))
-    fit isa BinomialFit && _binomial_ridge_ci_guard(fit)
-    p, K = size(fit.Λ)
-    # B_lv = Λ·α' is invariant under the K×K orthogonal rotation Λ→ΛQ, α→αQ, so
-    # the interval is well-posed for any K (not just K = 1).
-    K >= 1 || throw(ArgumentError("confint_lv_effects requires K >= 1; got K = $K"))
-    q_lv = size(X_lv, 2)
-    size(X_lv, 1) == size(Y, 2) || throw(ArgumentError(
-        "X_lv must have one row per site: got $(size(X_lv, 1)), need $(size(Y, 2))"))
-    size(fit.alpha_lv) == (q_lv, K) || throw(ArgumentError(
-        "X_lv has $(q_lv) column(s) but the fit carries α_lv of size $(size(fit.alpha_lv))"))
     method in (:wald, :bootstrap, :profile) ||
         throw(ArgumentError("method must be :wald, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
@@ -4253,23 +4432,9 @@ function confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit,
     method === :bootstrap && O !== nothing && throw(ArgumentError(
         "confint_lv_effects: method = :bootstrap has no offset route (the simulator draws from " *
         "the offset-free model); use method = :wald or :profile with the offset"))
-    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N, O)
-    # Same rule as `confint(fit, Y)`, and it runs for every method: the rebuilt objective must
-    # reproduce the fit's own log-likelihood, or the fit used an offset (or N) that was not
-    # given here. The bootstrap simulates from and refits the offset-free model, so an offset
-    # fit has to be refused there too, not only on the Wald and profile routes.
-    let rebuilt = -nll(fit.theta_packed)
-        if !_ci_reproduces(rebuilt, fit.loglik)
-            throw(ArgumentError(
-                "confint_lv_effects: the objective rebuilt from Y " *
-                (O === nothing ? "with no offset" : "with the offset you passed") *
-                " gives log-likelihood $(round(rebuilt; digits = 4)) at the fitted values, but the fit " *
-                "reports $(round(fit.loglik; digits = 4)), so intervals computed on it would belong to a " *
-                "different model. Possible causes: the fit was made with an `offset` that was not passed " *
-                "(confint_lv_effects(fit, Y, X_lv; offset = O)), or with a different one; `N` or " *
-                "`X_lv` differ from those used in the fit."))
-        end
-    end
+    # B_lv = Λ·α' is invariant under the K×K orthogonal rotation Λ→ΛQ, α→αQ, so
+    # the interval is well-posed for any K (not just K = 1).
+    nll, p, K, q_lv = _lv_glm_validated_nll(fit, Y, X_lv, N, O, "confint_lv_effects")
     method === :bootstrap &&
         return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
                              bootstrap_iterations = bootstrap_iterations)
@@ -4298,29 +4463,16 @@ function confint_lv_effects(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractMa
                             profile_max_expand::Union{Nothing, Integer} = nothing,
                             profile_max_bisect::Integer = 40)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
-    fit.alpha_lv === nothing && throw(ArgumentError(
-        "confint_lv_effects requires an X_lv fit (fit_ordinal_gllvm(...; X_lv=...)); this fit has none"))
-    p, K = size(fit.Λ)
-    K >= 1 || throw(ArgumentError("confint_lv_effects requires K >= 1; got K = $K"))
-    q_lv = size(X_lv, 2)
-    size(X_lv, 1) == size(Y, 2) || throw(ArgumentError(
-        "X_lv must have one row per site: got $(size(X_lv, 1)), need $(size(Y, 2))"))
-    size(fit.alpha_lv) == (q_lv, K) || throw(ArgumentError(
-        "X_lv has $(q_lv) column(s) but the fit carries α_lv of size $(size(fit.alpha_lv))"))
     method in (:wald, :bootstrap, :profile) ||
         throw(ArgumentError("method must be :wald, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
+    nll, p, K, q_lv = _lv_ordinal_validated_nll(fit, Y, X_lv, N, "confint_lv_effects")
     method === :bootstrap &&
         return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
                              bootstrap_iterations = bootstrap_iterations)
-    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N)
     x = collect(Float64, fit.theta_packed)
-    safenll = function (v)
-        val = try nll(v) catch; return 1e12 end
-        return isfinite(val) ? val : 1e12
-    end
-    H = _fd_hessian(safenll, x)
+    H = _lv_fd_hessian(nll, x)
     if method === :profile
         wald = _lv_wald_from_hessian(H, x, p, K, q_lv, level,
                                      _lv_effects_from_packed_ordinal)
@@ -4372,46 +4524,17 @@ function confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatr
                             profile_max_expand::Union{Nothing, Integer} = nothing,
                             profile_max_bisect::Integer = 40)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
-    fit.pars.alpha_lv === nothing && throw(ArgumentError(
-        "confint_lv_effects requires a Gaussian X_lv fit (fit_gaussian_gllvm(...; X_lv=...)); this fit has none"))
-    isempty(fit.pars.β) || throw(ArgumentError(
-        "confint_lv_effects supports X_lv-only Gaussian fits (no fixed-effect X); got q = $(length(fit.pars.β))"))
-    p, K = size(fit.pars.Λ)
-    # B_lv = Λ·α' is invariant under the K×K orthogonal rotation Λ→ΛQ, α→αQ, so
-    # the interval is well-posed for any K (not just K = 1).
-    K >= 1 || throw(ArgumentError("confint_lv_effects requires K >= 1; got K = $K"))
-    q_lv = size(X_lv, 2)
-    size(X_lv, 1) == size(Y, 2) || throw(ArgumentError(
-        "X_lv must have one row per site: got $(size(X_lv, 1)), need $(size(Y, 2))"))
-    size(fit.pars.alpha_lv) == (q_lv, K) || throw(ArgumentError(
-        "X_lv has $(q_lv) column(s) but the fit carries α_lv of size $(size(fit.pars.alpha_lv))"))
     method in (:wald, :wald_t_unit, :bootstrap, :profile) ||
         throw(ArgumentError("method must be :wald, :wald_t_unit, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
+    # B_lv = Λ·α' is invariant under the K×K orthogonal rotation Λ→ΛQ, α→αQ, so
+    # the interval is well-posed for any K (not just K = 1).
+    nll, x, p, K, q_lv = _lv_gaussian_validated_nll(fit, Y, X_lv, "confint_lv_effects")
     method === :bootstrap &&
         return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
                              bootstrap_iterations = bootstrap_iterations)
-    x = collect(Float64, fit.pars.θ_packed)
-    # Model A: carry any phylo block so the observed-information Hessian is built
-    # on the SAME augmented objective the fit used. The B_lv extractor is unchanged
-    # (the phylo tail is appended after Λ_B), and the delta method correctly uses
-    # only the α/Λ block of Σ = inv(H), inflated by the phylo params being estimated.
-    K_phy = fit.model.K_phy
-    has_phy_unique = fit.model.has_phy_unique
-    Σ_phy = hasproperty(fit.pars, :Σ_phy) ? fit.pars.Σ_phy : nothing
-    nll = θv -> gaussian_lv_nll_packed(θv, Y, p, K; X_lv = X_lv, q_lv = q_lv,
-                                       K_phy = K_phy, has_phy_unique = has_phy_unique,
-                                       Σ_phy = Σ_phy)
-    H = try
-        ForwardDiff.hessian(nll, x)
-    catch
-        safenll = function (v)
-            val = try nll(v) catch; return 1e12 end
-            return isfinite(val) ? val : 1e12
-        end
-        _fd_hessian(safenll, x)
-    end
+    H = _lv_gaussian_hessian(nll, x)
     if method === :profile
         wald = _lv_wald_from_hessian(H, x, p, K, q_lv, level, _lv_effects_from_packed_gaussian)
         return _lv_effect_profile(nll, x, p, K, q_lv, level,
@@ -4426,6 +4549,70 @@ function confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatr
     df = method === :wald_t_unit ? _lv_wald_t_unit_df(size(X_lv, 1), K) : nothing
     return _lv_wald_from_hessian(H, x, p, K, q_lv, level, _lv_effects_from_packed_gaussian;
                                  method = method, critical_df = df)
+end
+
+# Fixed-parameter Wald tables for raw axis effects alpha_lv, invoked by
+# extract_lv_effects(fit; type = :axis_effect, method = :wald, Y, X_lv).
+# Reuses the exact same packed objectives and Hessian/covariance builders as
+# confint_lv_effects above.
+function _confint_lv_axis_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit, BetaFit},
+                                  Y::AbstractMatrix, X_lv::AbstractMatrix;
+                                  N::Union{Nothing, AbstractMatrix} = nothing,
+                                  offset = nothing,
+                                  level::Real = 0.95,
+                                  method::Symbol = :wald)
+    0 < level < 1 || throw(ArgumentError("conf_level must be in (0, 1); got $level"))
+    method === :wald || throw(ArgumentError(
+        "extract_lv_effects: type = :axis_effect supports method = :wald for $(nameof(typeof(fit))); got :$method"))
+    O = _ci_offset(offset, Y, nothing)
+    nll, p, K, q_lv = _lv_glm_validated_nll(fit, Y, X_lv, N, O, "extract_lv_effects")
+    x = collect(Float64, fit.theta_packed)
+    H = _lv_fd_hessian(nll, x)
+    return _lv_axis_wald_from_hessian(H, x, (p + 1):(p + q_lv * K), fit.alpha_lv,
+                                      K, q_lv, level; method = method)
+end
+
+function _confint_lv_axis_effects(fit::OrdinalFit,
+                                  Y::AbstractMatrix, X_lv::AbstractMatrix;
+                                  N::Union{Nothing, AbstractMatrix} = nothing,
+                                  offset = nothing,
+                                  level::Real = 0.95,
+                                  method::Symbol = :wald)
+    0 < level < 1 || throw(ArgumentError("conf_level must be in (0, 1); got $level"))
+    method === :wald || throw(ArgumentError(
+        "extract_lv_effects: type = :axis_effect supports method = :wald for OrdinalFit; got :$method"))
+    offset === nothing || throw(ArgumentError(
+        "extract_lv_effects: OrdinalFit does not support an offset"))
+    nll, _, K, q_lv = _lv_ordinal_validated_nll(fit, Y, X_lv, N, "extract_lv_effects";
+                                                check_reproduces = true)
+    x = collect(Float64, fit.theta_packed)
+    H = _lv_fd_hessian(nll, x)
+    return _lv_axis_wald_from_hessian(H, x, 1:(q_lv * K), fit.alpha_lv,
+                                      K, q_lv, level; method = method)
+end
+
+function _confint_lv_axis_effects(fit::GllvmFit,
+                                  Y::AbstractMatrix, X_lv::AbstractMatrix;
+                                  N::Union{Nothing, AbstractMatrix} = nothing,
+                                  offset = nothing,
+                                  level::Real = 0.95,
+                                  method::Symbol = :wald)
+    0 < level < 1 || throw(ArgumentError("conf_level must be in (0, 1); got $level"))
+    method in (:wald, :wald_t_unit) || throw(ArgumentError(
+        "extract_lv_effects: type = :axis_effect supports method = :wald (or :wald_t_unit on GllvmFit); got :$method"))
+    offset === nothing || throw(ArgumentError(
+        "extract_lv_effects: GllvmFit X_lv axis-effect intervals do not support an offset"))
+    nll, x, _, K, q_lv = _lv_gaussian_validated_nll(fit, Y, X_lv, "extract_lv_effects";
+                                                    check_reproduces = true)
+    H = _lv_gaussian_hessian(nll, x)
+    df = method === :wald_t_unit ? _lv_wald_t_unit_df(size(X_lv, 1), K) : nothing
+    return _lv_axis_wald_from_hessian(H, x, 1:(q_lv * K), fit.pars.alpha_lv,
+                                      K, q_lv, level; method = method, critical_df = df)
+end
+
+function _confint_lv_axis_effects(fit, Y::AbstractMatrix, X_lv::AbstractMatrix; kwargs...)
+    throw(ArgumentError(
+        "extract_lv_effects: Wald axis-effect intervals are not supported for fit type $(typeof(fit))"))
 end
 
 # ---------------------------------------------------------------------------
