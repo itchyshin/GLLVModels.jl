@@ -71,8 +71,12 @@ end
 function _nb1_fisher_mu_window(μ, r, q)
     σ = sqrt(μ * (1 + μ / r))           # = sqrt(μ (1 + φ)); Inf or NaN for a degenerate trial point
     span = 28σ + 40 * (1 + μ / r)
-    # Cost cap (about 2e5 terms): a degenerate or absurdly overdispersed point keeps the old path.
-    (isfinite(span) && span <= 2.0e5) || return nothing
+    isfinite(span) || return nothing
+    # Cost cap (about 2e5 terms). Past it a smooth pmf (r ≥ 100) is summed on a stride; a
+    # degenerate or absurdly overdispersed point keeps the old path.
+    if span > 2.0e5
+        return r >= 100 && μ < 1.0e15 ? _nb1_fisher_mu_stride(μ, r, q, σ) : nothing
+    end
     lo = max(0, floor(Int, μ - 14σ)); hi = ceil(Int, μ + 14σ + 40 * (1 + μ / r))   # + a heavy-tail margin
     P = 1.0                              # pmf relative to its value at `lo`; renormalised below
     S = _nb1_trigamma_rise(r, lo)
@@ -84,6 +88,41 @@ function _nb1_fisher_mu_window(μ, r, q)
     end
     return E / tot
 end
+
+# The window expectation of `_nb1_fisher_mu_window` on every h-th count, h = σ/32, for a
+# window past the 2e5-term cap. There the caller used to fall through to a path whose
+# weight is too large by the factor (1 + φ)/φ (1.5 at μ = 1e8, φ = 2; 101 at μ = 1e9,
+# φ = 0.01); the Newton steps of the mode search were that much too short, the search ran
+# out of iterations, and the Laplace marginal was evaluated away from the mode
+# (−390510.6 where the value is −2442.4, with no error). For r ≥ 100 the pmf and
+# Σ_{k<y} 1/(r+k)² vary on the scale of σ, so the stride sum equals the full sum to
+# rounding (its aliasing error is below (1 + 2500/r)^(−r)), with about 1000 terms
+# whatever the mean. The pmf is taken relative to its value at the rounded mean m:
+#   log P(m + d) − log P(m) = d·log q + [lnΓ(m+r+d) − lnΓ(m+r)] − [lnΓ(m+1+d) − lnΓ(m+1)],
+# each bracket through the Stirling series with the −d terms cancelled by hand, so no
+# two large values are subtracted. Counts below 16 are left out (no mass there when
+# r ≥ 100 and the window is this long).
+function _nb1_fisher_mu_stride(μ, r, q, σ)
+    h = max(1, floor(Int, σ / 32))
+    m = round(Int, μ)
+    a1 = m + r; a2 = m + 1.0
+    klo = floor(Int, min(14σ, m - 16.0) / h)
+    khi = ceil(Int, (14σ + 40 * (1 + μ / r)) / h)
+    tot = zero(float(r)); E = zero(float(r))
+    for k in (-klo):khi
+        d = float(k * h)
+        b1 = a1 + d; b2 = a2 + d
+        logP = d * log(q * b1 / b2) + (a1 - 0.5) * log1p(d / a1) - (a2 - 0.5) * log1p(d / a2) +
+               _nb1_stirling_tail(b1) - _nb1_stirling_tail(a1) -
+               _nb1_stirling_tail(b2) + _nb1_stirling_tail(a2)
+        P = exp(logP)
+        tot += P; E += P * _nb1_trigamma_rise(r, m + k * h)
+    end
+    return E / tot
+end
+
+# Stirling series of lnΓ(x) after its leading terms: 1/(12x) − 1/(360x³) + 1/(1260x⁵).
+_nb1_stirling_tail(x) = (u = inv(x); u * (1 / 12 - u^2 * (1 / 360 - u^2 / 1260)))
 
 # Expected Fisher information of NB1 w.r.t. the mean μ:
 #   I_μ = (1/φ²)[ψ'(r) − E_y ψ'(y+r)],  r = μ/φ,  y ~ NB(r, p = 1/(1+φ)).
@@ -284,6 +323,7 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_nb1_gllvm")
     logφ0 = φ_init === nothing ? log(1.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)

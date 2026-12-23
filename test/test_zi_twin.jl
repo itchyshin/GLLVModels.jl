@@ -107,6 +107,45 @@ end
           occursin("Binomial()", err.msg)
 end
 
+# Direct calls are admitted like the fitter's data (2026-12-14). The count kernels branch
+# on `y > 0`, so `zi_marginal_loglik_laplace` scored a negative or NaN count as an observed
+# zero and returned a finite value; a half count, a non-positive `phi` and a non-integer
+# `trials` failed with a raw InexactError / DomainError from inside the kernel.
+@testset "zi_marginal_loglik_laplace refuses out-of-support input" begin
+    Y = [0 1 3 0 2 5 0 1
+         2 0 0 1 4 0 3 0]
+    p, n = size(Y)
+    β = [0.4, 0.1]; lz = [-1.0, -0.3]; phi = [1.7, 3.2]; N = fill(6, p, n)
+    Λ = reshape([0.3, -0.2], p, 1)
+    calls = (
+        ("zi_poisson", (Y; kw...) -> zi_marginal_loglik_laplace(zi_poisson(), Y, Λ, β, lz)),
+        ("zi_nbinom2", (Y; phi = phi) -> zi_marginal_loglik_laplace(zi_nbinom2(), Y, Λ, β, lz; phi = phi)),
+        ("zi_binomial", (Y; trials = N) -> zi_marginal_loglik_laplace(zi_binomial(), Y, Λ, β, lz; trials = trials)),
+    )
+    @testset "$label" for (label, ll) in calls
+        @test isfinite(ll(Y))                                   # valid data: unchanged
+        @test ll(Float64.(Y)) == ll(Y)                          # integer-valued floats stay admitted
+        for v in (-1.0, NaN, 0.5, Inf)
+            B = Float64.(Y); B[1, 2] = v
+            err = try ll(B); nothing catch e; e end
+            @test err isa ArgumentError
+            err isa ArgumentError && @test occursin(label, err.msg) && occursin("Y must hold", err.msg)
+        end
+    end
+    llnb = calls[2][2]
+    for bad in ([-1.0, 3.2], [0.0, 3.2], [NaN, 3.2])
+        @test_throws ArgumentError llnb(Y; phi = bad)
+    end
+    @test isfinite(llnb(Y; phi = [1e8, 3.2]))                   # a large dispersion is fine
+    llb = calls[3][2]
+    Nbad = Float64.(N); Nbad[2, 1] = 5.5
+    @test_throws ArgumentError llb(Y; trials = Nbad)
+    Nbad[2, 1] = NaN
+    @test_throws ArgumentError llb(Y; trials = Nbad)
+    @test llb(Y; trials = Float64.(N)) == llb(Y)                # integer-valued floats stay admitted
+    @test llb(Y; trials = fill(2, p, n)) == -Inf                # y > trials: zero likelihood, as before
+end
+
 @testset "zi_marginal_loglik_laplace: exact at Λ = 0, observed curvature" begin
     Y = [0 1 3 0 2 5 0 1 0 4 2 0
          2 0 0 1 4 0 3 0 1 0 0 2]
@@ -270,4 +309,39 @@ end
     ll_unguarded = zi_marginal_loglik_laplace(args...; phi = Float64.(sp["phi"]),
                                               eigmin_floor = -Inf)
     @test ll_unguarded > Float64(c["r_loglik"]) + 100
+end
+
+# `trials` admission (2026-12-14). A `trials` that is neither one integer nor a p×n
+# matrix reached `Matrix{Int}(...)` / `round` and failed with a raw MethodError; a NaN
+# entry failed with an InexactError. Each is now an ArgumentError naming `trials`, and
+# every form that was accepted before is still accepted with the same fit.
+@testset "zi_binomial trials admission: clear errors, accepted forms unchanged" begin
+    p, n = 3, 16
+    Y = [mod(3t + 5s, 5) for t in 1:p, s in 1:n]            # counts in 0:4
+    N = fill(4, p, n)
+    msg(tr) = try
+        fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = tr)
+        "no throw"
+    catch e
+        e isa ArgumentError ? e.msg : "not an ArgumentError: $(typeof(e))"
+    end
+    Nnan = Float64.(N); Nnan[1, 1] = NaN
+    Nmiss = Matrix{Union{Missing, Int}}(N); Nmiss[2, 2] = missing
+    @testset "refused: $label" for (label, tr) in (
+            ("length-p vector", fill(4, p)), ("string", "4"),
+            ("NaN entry", Nnan), ("Inf entry", replace(Nnan, NaN => Inf)),
+            ("missing entry", Nmiss), ("non-integer entry", N .+ 0.5))
+        m = msg(tr)
+        @test occursin("zi_binomial: trials must be", m)
+    end
+    @test_throws DimensionMismatch fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = N[:, 1:(n - 1)])
+    # Accepted forms: one integer, a whole-valued float scalar (15 Dec decision), an Int matrix, an integer-valued float matrix, and a
+    # Union{Missing, Int} matrix that holds no missing value. All five are the same fit.
+    ref = fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = N, iterations = 30)
+    @test ref.trials == N
+    for tr in (4, 4.0, Float64.(N), Matrix{Union{Missing, Int}}(N))
+        f = fit_zi_gllvm(Y; family = zi_binomial(), K = 1, trials = tr, iterations = 30)
+        @test f.trials == N
+        @test f.loglik == ref.loglik
+    end
 end
