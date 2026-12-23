@@ -33,11 +33,9 @@ using LinearAlgebra
 using SparseArrays
 using SpecialFunctions: besselk, gamma
 
-# The mesh loops below index `nodes` and `Cdiag` with the entries of `tris` under
-# `@inbounds`. A vertex index outside `1:N` (a 0-based mesh, or `tris` of another mesh)
-# was read and written without a check: `spde_fem` wrote outside `Cdiag`, which corrupts
-# the heap (a later allocation segfaulted), or reported an unrelated "belongs to no
-# triangle" error. Refuse it before any loop runs.
+# The projector loops below index `nodes` with the entries of `tris` under `@inbounds`.
+# A vertex index outside `1:N` (a 0-based mesh, or `tris` of another mesh) was read
+# without a check. Refuse it before any loop runs. `spde_fem` has its own check.
 function _spde_check_tris(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer},
                           caller::AbstractString)
     size(nodes, 2) == 2 || throw(ArgumentError("nodes must be N × 2; got $(size(nodes))"))
@@ -80,7 +78,7 @@ Returns:
   total mesh area.
 - `G` — N × N sparse symmetric stiffness matrix (each row sums to ≈ 0).
 
-Throws an `ArgumentError` for a vertex index outside `1:N`, for a zero-area triangle, and for a node that belongs to no
+Throws an `ArgumentError` for a zero-area triangle, and for a node that belongs to no
 triangle (zero lumped mass, so the SPDE precision is singular); the message names the
 nodes. A duplicated input point to [`spde_mesh_delaunay`](@ref) produces such a node.
 A triangle index outside `1:N` is refused the same way, naming the row and the index.

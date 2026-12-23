@@ -32,20 +32,22 @@ using SparseArrays
         ("past the last node", tris .+ 3, "is not a node index in 1:$N"),
         ("negative", -tris, "is not a node index in 1:$N"),
     )
+    # spde_fem has its own wording; the fitters below build the FEM matrices first.
+    fem = Regex("triangle row \\d+ references node index -?\\d+, but there are only $N nodes")
     for (label, t, expected) in bad_meshes
         @testset "$label" begin
-            @test occursin(expected, msg(() -> spde_fem(nodes, t)))
+            @test occursin(fem, msg(() -> spde_fem(nodes, t)))
             @test occursin(expected, msg(() -> spde_projector(nodes, t, locs)))
             @test occursin(expected, msg(() -> spde_projector(nodes, t, locs; outside_tol = 1.0)))
-            @test occursin(expected, msg(() -> fit_spde_gaussian(y, nodes, t, locs)))
-            @test occursin(expected, msg(() -> fit_spde_latent_gllvm(Y, nodes, t, locs; iterations = 2)))
-            @test occursin(expected, msg(() -> spatial_indep(randn(rng, 3, 20), nodes, t, locs)))
+            @test occursin(fem, msg(() -> fit_spde_gaussian(y, nodes, t, locs)))
+            @test occursin(fem, msg(() -> fit_spde_latent_gllvm(Y, nodes, t, locs; iterations = 2)))
+            @test occursin(fem, msg(() -> spatial_indep(randn(rng, 3, 20), nodes, t, locs)))
             @test occursin(expected, msg(() -> make_mesh(tbl, ("x", "y"); mesh = (nodes, t))))
         end
     end
     # One bad entry is located by row and column.
     one_bad = copy(tris); one_bad[7, 2] = N + 1
-    @test occursin("tris[7, 2] = $(N + 1)", msg(() -> spde_fem(nodes, one_bad)))
+    @test occursin("triangle row 7 references node index $(N + 1)", msg(() -> spde_fem(nodes, one_bad)))
     @test occursin("spde_projector: tris[7, 2]", msg(() -> spde_projector(nodes, one_bad, locs)))
     # The projector also read a second column of `nodes` that may not exist.
     @test occursin("nodes must be N × 2", msg(() -> spde_projector(nodes[:, 1:1], tris, locs)))

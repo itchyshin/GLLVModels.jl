@@ -1,1 +1,4 @@
-- **`spde_fem`, `spde_projector`: a `tris` entry outside `1:N` is refused.** Both index `nodes` with the entries of `tris` under `@inbounds` (and `spde_fem` writes the lumped mass through them), with no check that they are node indices. A 0-based `tris`, or one pointing past the last node, wrote outside the mass vector: `fit_spde_gaussian` then segfaulted at a later allocation, and `spde_fem` alone reported an unrelated "belongs to no triangle" error. Both functions now throw an `ArgumentError` naming the first bad entry, and `spde_projector` also checks that `nodes` is `N × 2`. This covers `fit_spde_gaussian`, `fit_spde_latent_gllvm`, `spatial_indep`, `spatial_latent`, `spatial_dep` and `make_mesh(mesh = (nodes, tris))`. Valid meshes are unchanged. `test/auto/test_spde_tris_index_1214.jl` covers it.
+- **`spde_projector`: a `tris` entry outside `1:N` is refused (refs #1807).** It indexed `nodes` with the
+  entries of `tris` under `@inbounds`, with no check that they are node indices. It now throws an
+  `ArgumentError` naming the first bad entry, and also checks that `nodes` is `N × 2`. `spde_fem`
+  already refused such an entry. Valid meshes are unchanged.
