@@ -53,6 +53,9 @@ end
     A32 = Float32[1 0.5 0.25; 0.5 1 0.5; 0.25 0.5 1]
     @test Matrix(relatedness_cov(A32)) == Matrix(relatedness_cov(Float64.(A32)))
     @test relatedness_cov([2 1; 1 2]) isa Symmetric{Float64}
+    # `A + A'` must not wrap around for narrow integers
+    @test Matrix(relatedness_cov(Int8[100 1; 1 100])) == Matrix(relatedness_cov([100.0 1; 1 100]))
+    @test Matrix(relatedness_cov(UInt8[200 1; 1 200])) == Matrix(relatedness_cov([200.0 1; 1 200]))
     @test eltype(relatedness_cov(big.([2.0 1.0; 1.0 2.0]))) == BigFloat
 end
 end

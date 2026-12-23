@@ -148,9 +148,11 @@ function relatedness_cov(A::AbstractMatrix; jitter::Real = 1e-6)
 
     # Symmetrize to neutralise floating-point asymmetry from pedigree tools. Work in (at least)
     # Float64, as documented: in the element type of a Float32 matrix the jitter was rounded,
-    # and lost entirely beside a diagonal of 64 or more.
+    # and lost entirely beside a diagonal of 64 or more. Convert before adding: `A + A'` wrapped
+    # around for a narrow integer matrix (an Int8 diagonal of 100 came back as -28).
     T = promote_type(eltype(A), typeof(jitter), Float64)
-    A_sym = convert(AbstractMatrix{T}, (A + A') ./ 2)
+    A_T = convert(AbstractMatrix{T}, A)
+    A_sym = (A_T + A_T') ./ 2
 
     # Add jitter for strict PD.
     @inbounds for i in 1:m
