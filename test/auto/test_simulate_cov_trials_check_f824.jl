@@ -17,13 +17,13 @@ using Test, GLLVModels, Random, Distributions
     fit = fit_gllvm_cov(Y; family = Binomial(), X = X, K = K, N = N0)
 
     # Valid input: draws lie in 0:N, an integer-valued Float64 N gives the same draws, and
-    # the default (no N) is still Bernoulli.
+    # the default (no N) is the trial counts stored on the fit (N0 here).
     Ys = simulate(fit, X; N = N0, rng = MersenneTwister(1))
     @test size(Ys) == (p, n)
     @test all(0 .<= Ys .<= N0)
     @test maximum(Ys) > 1
     @test simulate(fit, X; N = float.(N0), rng = MersenneTwister(1)) == Ys
-    @test all(in((0, 1)), simulate(fit, X; rng = MersenneTwister(1)))
+    @test simulate(fit, X; rng = MersenneTwister(1)) == Ys
     @test all(iszero, simulate(fit, X; N = zeros(Int, p, n), rng = MersenneTwister(1)))
 
     # Wrong shapes are refused before anything is drawn (DimensionMismatch, as for the other
