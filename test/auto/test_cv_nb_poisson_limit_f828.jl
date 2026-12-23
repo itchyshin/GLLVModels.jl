@@ -4,8 +4,8 @@ using Distributions: NegativeBinomial, Poisson, logpdf
 # cv_gllvm scored a held-out NB2 cell with the success probability r / (r + μ) clamped to
 # [1e-12, 1 - 1e-12]. At the upper clamp the scored distribution has mean r·1e-12, not μ, so
 # a fold fit at the Poisson limit (r above about 1e12·μ; fold fits on data with no
-# overdispersion stop anywhere from 1e9 to 1e24) gave a wrong held-out log-likelihood and
-# wrong Dunn-Smyth residuals.
+# overdispersion stop anywhere from 1e9 to 1e24), or a predicted mean near 0 at an ordinary
+# r, gave a wrong held-out log-likelihood and wrong Dunn-Smyth residuals.
 
 const _F828 = GLLVModels
 
@@ -55,6 +55,25 @@ _f828_pois(y, μ) =
         ll, res = _f828_cell(_F828Shared(r), 3, μ)
         @test ll ≈ logpdf(NegativeBinomial(r, r / (r + μ)), 3)
         @test isfinite(res)
+    end
+
+    @testset "cv NB2 cell: a tiny mean below the Poisson switch" begin
+        # r / (r + μ) is within rounding of 1 here, so a density formed from it is off, and is
+        # -Inf for a positive count once it rounds to 1. Reference: the NB2 density in BigFloat.
+        nb2_big(r, μ, y) = Float64(setprecision(BigFloat, 256) do
+            R, M = BigFloat(r), BigFloat(μ)
+            sum(log(R + k) - log(BigFloat(k + 1)) for k in 0:(y - 1); init = big(0.0)) +
+                R * log(R / (R + M)) + y * log(M / (R + M))
+        end)
+        for r in (1e5, 1e6, 1e7, 1e8, 5e8), μ in (1e-12, 1e-11, 1e-10, 1e-9), y in (0, 1, 2, 6)
+            ll, res = _f828_cell(_F828Shared(r), y, μ)
+            @test isapprox(ll, nb2_big(r, μ, y); atol = 1e-14, rtol = 1e-10)
+            @test isfinite(res)
+            # Where r / (r + μ) rounds to 1 the residual is the Poisson one.
+            r / (r + μ) == 1 && @test res == _f828_pois(y, μ)[2]
+        end
+        # An ordinary r with a mean near 0 was clamped too.
+        @test isapprox(_f828_cell(_F828Shared(3.5), 1, 1e-12)[1], nb2_big(3.5, 1e-12, 1); rtol = 1e-10)
     end
 
     @testset "cv_gllvm NB2 on Poisson data agrees with its own predictions" begin
