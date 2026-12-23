@@ -393,6 +393,12 @@ release/tag, registry action, or public capability promotion.
   `.codex/agents/*` or `.agents/skills/*` edits, AGENTS.md or CLAUDE.md
   edits beyond Phase-state snapshot updates.
 
+### Open PR cap (Shinichi, 2026-12-22)
+
+- Small fixes share one PR. Do not open one PR per small fix.
+- A session with three open PRs in this repository lands or closes one of them before it opens another.
+- Age or draft status alone is never a reason to close a PR.
+
 ## Definition of Done
 
 A task is done only when **all** of these are present:

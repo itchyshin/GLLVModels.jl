@@ -9,8 +9,12 @@ const G = GLLVModels
     Y = [rand(Binomial(1, 0.4)) for _ in 1:p, _ in 1:n]
     fit = fit_binomial_gllvm(Y; K = 1, iterations = 15)
 
-    @testset "Laplace binomial refuses explicit offset" begin
-        @test_throws ArgumentError simulate(fit, 5; offset = zeros(p, 5))
+    @testset "Laplace binomial takes an explicit offset (#1785)" begin
+        @test simulate(fit, 5; offset = zeros(p, 5), rng = MersenneTwister(3)) ==
+              simulate(fit, 5; rng = MersenneTwister(3))
+        @test all(==(1), simulate(fit, 5; offset = fill(1e6, p, 5), rng = MersenneTwister(3)))
+        @test_throws DimensionMismatch simulate(fit, 5; offset = zeros(p, 4))
+        @test_throws ArgumentError simulate(fit, 5; offset = fill(NaN, p, 5))
     end
 
     @testset "binomial X_lv requirement" begin

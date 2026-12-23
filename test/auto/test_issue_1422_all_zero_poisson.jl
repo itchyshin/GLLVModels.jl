@@ -19,8 +19,9 @@ using Test, GLLVModels, Distributions, Random
     M = trues(size(Y)); M[2, 7] = false
     @test !fit_poisson_gllvm(Ym; K = 1, mask = M, iterations = 80).converged
     @test !fit_poisson_gllvm(Ym; K = 1, weights = Float64.(M), iterations = 80).converged
-    W = ones(size(Y)); W[3, :] .= 0        # a species with no observed cell at all
-    @test !fit_poisson_gllvm(Y; K = 1, weights = W, iterations = 80).converged
+    # A species with no weighted cell is not identified: refused, as when it is masked out (#1832).
+    W = ones(size(Y)); W[3, :] .= 0
+    @test_throws ArgumentError fit_poisson_gllvm(Y; K = 1, weights = W, iterations = 80)
 end
 
 @testset "One all-zero species leaves the verdict to the optimiser (#1422)" begin

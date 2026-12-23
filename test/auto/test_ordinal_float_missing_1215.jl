@@ -50,3 +50,14 @@ using Random
         @test_throws DimensionMismatch fit_ordinal_gllvm(Yc; mask = msk[1:4, :], kw2...)
     end
 end
+
+@testset "ordinal fitters: every cell missing is a named error, not a method ambiguity" begin
+    Y = fill(missing, 2, 6)
+    X = zeros(2, 6, 1)
+    for f in (() -> fit_ordinal_gllvm(Y; K = 1), () -> fit_ordinal_gllvm_pertrait(Y; K = 1),
+              () -> GLLVModels.fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = 1))
+        err = try f(); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("has no observed cell", err.msg)
+    end
+end

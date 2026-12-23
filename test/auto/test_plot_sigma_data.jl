@@ -101,7 +101,9 @@ struct _OnePassTable; rows::Vector{NamedTuple}; it::Base.RefValue{Any}; end
 _onepass(v) = _OnePassTable(v, Ref{Any}(Iterators.Stateful(v)))
 Tables.istable(::Type{_OnePassTable}) = true
 Tables.rowaccess(::Type{_OnePassTable}) = true
-Tables.rows(o::_OnePassTable) = o.it[]
+# filter(Returns(true), ...) hides the Stateful's length: on Julia 1.10 it counts only the
+# REMAINING items, so Tables.jl (which sizes columns after taking row 1) under-allocates.
+Tables.rows(o::_OnePassTable) = Iterators.filter(Returns(true), o.it[])
 Tables.schema(o::_OnePassTable) = Tables.Schema(keys(o.rows[1]), typeof.(values(o.rows[1])))
 
 const _corr_tbl = [(tier = t, trait_i = a, trait_j = b, correlation = c, lower = lo, upper = hi, method = m)

@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random, Distributions
+using GLLVModels, Test, Random, Distributions, StableRNGs
 
 # Q-F13-3: the Newton mode search of the Gamma and Beta phylo x predictor-informed-latent
 # (xlv) Laplace marginals used the Fisher weight. When y is far from mu the Fisher curvature
@@ -9,7 +9,7 @@ using GLLVModels, Test, Random, Distributions
 const _NW15_TREE = "(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);"
 
 function _nw15_data(seed, fam)
-    rng = MersenneTwister(seed)
+    rng = StableRNG(seed)      # the same data on every Julia version
     p, n, K, q = 6, 40, 2, 1
     X = randn(rng, n, q)
     Lam = 0.4 .* randn(rng, p, K)
@@ -31,19 +31,19 @@ end
 @testset "Gamma and Beta xlv mode search finds the mode at the default maxiter" begin
     phy = GLLVModels.augmented_phy(_NW15_TREE)
 
-    # Gamma, mean near 100 (on main: -Inf at maxiter = 80, -1350.926419250727 at 500)
-    Y, beta, Lam, alpha, X = _nw15_data(4, :gamma)
+    # Gamma, mean near 100 (on main: -Inf at maxiter = 80, -1337.1414256265384 at 500)
+    Y, beta, Lam, alpha, X = _nw15_data(2, :gamma)
     g80 = GLLVModels._phylo_gamma_xlv_marginal_loglik(Y, beta, Lam, alpha, 2.0, 0.5, phy, X)
     g500 = GLLVModels._phylo_gamma_xlv_marginal_loglik(Y, beta, Lam, alpha, 2.0, 0.5, phy, X; maxiter = 500)
     @test isfinite(g80)
     @test g80 ≈ g500 rtol = 1e-8
-    @test g80 ≈ -1350.926419250727 rtol = 1e-6
+    @test g80 ≈ -1337.1414256265384 rtol = 1e-6
 
-    # Beta, mean near 0.9 (on main: -Inf at maxiter = 80, 293.4525948607735 at 500)
-    Y, beta, Lam, alpha, X = _nw15_data(1, :beta)
+    # Beta, mean near 0.9 (on main: -Inf at maxiter = 80, 334.4634793190537 at 500)
+    Y, beta, Lam, alpha, X = _nw15_data(21, :beta)
     b80 = GLLVModels._phylo_beta_xlv_marginal_loglik(Y, beta, Lam, alpha, 20.0, 0.5, phy, X)
     b500 = GLLVModels._phylo_beta_xlv_marginal_loglik(Y, beta, Lam, alpha, 20.0, 0.5, phy, X; maxiter = 500)
     @test isfinite(b80)
     @test b80 ≈ b500 rtol = 1e-8
-    @test b80 ≈ 293.4525948607735 rtol = 1e-6
+    @test b80 ≈ 334.4634793190537 rtol = 1e-6
 end

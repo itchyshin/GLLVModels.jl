@@ -418,17 +418,16 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
     end
 
     @testset "predictive_check — a fit type with no simulate() method documents the gap" begin
-        Random.seed!(24)
-        p, K, n = 4, 1, 200
-        Λ_true = reshape([1.0, 0.8, -0.6, 0.5], p, K)
-        η = Λ_true * randn(K, n)
-        τ = [-1.0, 0.0, 1.0]
-        Y = Matrix{Int}(undef, p, n)
-        for t in 1:p, s in 1:n
-            Y[t, s] = 1 + sum(η[t, s] .> τ)
+        # A stand-in, not a package fit type: those gain simulate methods over time (#1545).
+        nosim = (loglik = 0.0,)
+        @test !hasmethod(GLLVModels.simulate, Tuple{typeof(nosim), Int})
+        err = try
+            GLLVModels.predictive_check(nosim, ones(2, 5)); nothing
+        catch e
+            e
         end
-        fit = fit_ordinal_gllvm_pertrait(Y; K = K)
-        @test_throws ArgumentError GLLVModels.predictive_check(fit, Y)
+        @test err isa ArgumentError
+        @test occursin("no simulate(fit, n) method", err.msg)
     end
 
     include("test_predictive_check_binomial.jl")

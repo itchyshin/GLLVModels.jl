@@ -258,7 +258,16 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         # selected optimiser and require the original gradient test.
         if requested_optimizer === nothing && !_masked_gaussian_g_met(res, g_tol)
             bfgs = Optim.BFGS()
-            nxt = Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            nxt = try
+                Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            catch err
+                # The objective is +Inf at a non-positive-definite trial point (#716). The
+                # default HagerZhang search asserts a finite value there and aborts the fit.
+                # Repeat the polish with BackTracking, which backs off, as the other stages do.
+                err isa AssertionError || rethrow()
+                bfgs = Optim.BFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+                Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            end
             total_iters += Optim.iterations(nxt)
             current_nll = Optim.minimum(res)
             accepted = _masked_gaussian_g_met(nxt, g_tol) &&

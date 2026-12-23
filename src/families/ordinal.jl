@@ -951,6 +951,16 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Union{Missing, Integ
     return fit_ordinal_gllvm_pertrait_cov(Yint; mask = msk, kwargs...)
 end
 
+# Every cell `missing`: both the `Union{Missing, Integer}` and the `Union{Missing, AbstractFloat}`
+# methods apply, so take the integer one, which refuses a trait with no observed cell by name.
+_ordinal_all_missing_y(Y::AbstractMatrix) = Matrix{Union{Missing, Int}}(Y)
+fit_ordinal_gllvm(Y::AbstractMatrix{<:Missing}; kwargs...) =
+    fit_ordinal_gllvm(_ordinal_all_missing_y(Y); kwargs...)
+fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Missing}; kwargs...) =
+    fit_ordinal_gllvm_pertrait(_ordinal_all_missing_y(Y); kwargs...)
+fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Missing}; kwargs...) =
+    fit_ordinal_gllvm_pertrait_cov(_ordinal_all_missing_y(Y); kwargs...)
+
 # Integer-valued float codes: convert once, then run the integer method (#1191).
 fit_ordinal_gllvm(Y::AbstractMatrix{<:AbstractFloat}; mask = nothing, kwargs...) =
     fit_ordinal_gllvm(_ordinal_float_to_int(Y, mask; caller = "fit_ordinal_gllvm");
