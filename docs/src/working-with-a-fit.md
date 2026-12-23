@@ -86,6 +86,12 @@ rp = residuals(fit, Y; type = :pearson)
 
 A normal quantile–quantile plot of `r` is the usual goodness-of-fit check.
 
+For a Gaussian fit the residual is `(y − μ) / s`, with `s = sqrt(diag(Σ_y_site − ΛΛ'))`
+the SD of `y` given the latent scores that `predict` conditions on. It equals `σ_eps` on a
+plain fit; with `has_diag = true` or `K_W > 0` it is larger, because the unique and W-tier
+variances stay in the residual. gllvmTMB divides by `σ_eps` instead, after putting the
+unit-level effects into the fitted mean, so the two packages' residuals differ on those fits.
+
 ## Model comparison
 
 ```julia
