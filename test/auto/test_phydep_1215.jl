@@ -18,9 +18,16 @@ using GLLVModels, Test, Random
     @test occursin("σ²_phy", sprint(showerror, err))
     @test occursin("Σ_phy", sprint(showerror, err))
 
+    # the message tells a user whose Σ_phy is already scaled not to scale it again
+    @test occursin("give only one; if Σ_phy is already scaled, leave σ²_phy out",
+                   sprint(showerror, err))
+
     # accepted calls are unchanged
     f1 = fit_phylo_dep_gllvm(y, phy; σ²_phy = 2.0)
     @test f1 isa GllvmFit
     f2 = fit_phylo_dep_gllvm(y, phy; Σ_phy = Σ)
     @test f2 isa GllvmFit
+    # following the message gives the same fit as σ²_phy = 2
+    f3 = fit_phylo_dep_gllvm(y, phy; Σ_phy = sigma_phy_dense(phy; σ²_phy = 2.0))
+    @test f3.logLik ≈ f1.logLik
 end
