@@ -477,6 +477,8 @@ folds and `site_groups`. The `iterations` budget is split across the available
 starts and includes optimizer retries. Inspect `restart_attempts` for the
 fold diagnostics. If no start qualifies for a required fold, the selector
 withholds its winner.
+`nb1_restarts=true` is the NB1-only form of `count_restarts=true`; supply only
+one of the two.
 
 Use `:aic`, `:bic` (measured cells), or `:bic_sites`. By default the
 sample size for `:bic_sites` is the number of columns in `Y`. Supply

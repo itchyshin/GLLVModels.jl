@@ -186,8 +186,9 @@ Leave the optimizer and its iteration cap at their defaults. A value of
 `iterations` other than 500 is refused with `gaussian_restarts=true`.
 
 The restart is off by default (`gaussian_restarts=false`). With the
-default, each fold gets one start. A fold that fails its checks then
-leaves the comparison without a winner. On this example both settings
+default, each fold is fitted from one starting point. A fold fit that does not
+converge is retried once with BFGS, a second optimizer, from the same starting
+point. A fold that still fails leaves the comparison without a winner. On this example both settings
 score all 16 folds in Julia and in R and select (1,1). The restart is
 what brings the held scores together. The largest paired held-score
 gap between R and Julia is 0.00041 with the restart and 4.0 without
@@ -807,6 +808,10 @@ enter only when the chosen training fit is scored. The other candidate
 ranks use the ordinary fit. Inspect the recorded attempts alongside the
 fold scores, especially when the leading losses are close. The
 source-based call fits one intercept per trait.
+
+`count_restarts` shares `iterations` among its starts, so this call passes
+`iterations = 1500`. With all four NB1 starts that is 375 each. The same value is
+the iteration cap for the other candidates' ordinary fits.
 
 ```julia
 options = (; ranks, criterion = :blocked_cv, family = nb1_family,
@@ -1523,6 +1528,10 @@ has rank zero. The fit chooses an eligible start by training
 likelihood, then scores its held counts. The other rank candidates
 use their ordinary fits. Inspect the attempt diagnostics alongside
 the fold scores.
+
+`count_restarts` shares `iterations` among its starts, so these calls pass
+`iterations=1500`. With all three zero-inflated NB2 starts that is 500 each. The
+same value is the iteration cap for the other candidates' ordinary fits.
 
 ```julia
 zinb2_retry = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
