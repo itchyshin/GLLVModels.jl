@@ -546,11 +546,12 @@ non-orthonormal loadings is NOT `cos(angle)` and can report identical
 column spaces as separable). An angle near zero means the two tiers'
 latent axes are not separable from the data.
 
-**Gap vs R**: R's kernel-keyword machinery covers a broader family of
-named structured-covariance kernels (spatial, phylogenetic,
-`ar1`, …); this port only checks the two loading-tier case GLLVModels.jl
-currently fits (`Λ_B` vs `Λ_W`). Single-tier fits (`K_W == 0`) return
-`separable = missing` — there is nothing to separate.
+**Fit method.** This method checks the two loading-tier case (`Λ_B` vs
+`Λ_W`). Single-tier fits (`K_W == 0`) return `separable = missing` —
+there is nothing to separate. Fixed kernel matrices are a different
+method (see below): two or more square matrices, a vector of them, or a
+`NamedTuple` of them. That result is gllvmTMB's off-diagonal
+Frobenius-style similarity (`kernel-helpers.R`), not a principal angle.
 
 **Caveat for `GllvmFit`:** each column of `y` is one unit observed once, so
 the data identify only `Λ_B Λ_Bᵀ + Λ_W Λ_Wᵀ`, never the split between the
@@ -570,6 +571,386 @@ function diagnose_kernel_separability(fit; angle_tol::Real = 1e-3)
     separable = angle > angle_tol
     msg = separable ? "" : "smallest principal angle $(round(angle, digits = 6)) rad is below angle_tol"
     return (separable = separable, min_principal_angle = angle, message = msg)
+end
+
+# Fixed-kernel separability. Port of gllvmTMB::diagnose_kernel_separability
+# and its helpers in R/kernel-helpers.R (.kernel_pair_similarity,
+# .kernel_separability_thresholds, .kernel_separability_matrix,
+# .kernel_separability_align, .kernel_separability_class). This is a pre-fit
+# comparison of square kernel matrices, not the principal-angle fit method above.
+
+const _KERNEL_SEPARABILITY_NOTE =
+    "Off-diagonal Frobenius-style similarity between fixed kernel tiers. " *
+    "High overlap means component-specific Gamma_shape separation is weak evidence; " *
+    "report one network-conditioned covariance unless simulations justify the split."
+
+# True for Float64 / Int and for Union{Missing,Float64}. False for Bool, String,
+# Complex, and a bare Missing eltype. Bool is logical in R, not numeric.
+function _kernel_numeric_eltype(::Type{Missing})
+    return false
+end
+function _kernel_numeric_eltype(::Type{T}) where {T}
+    T <: Bool && return false
+    T <: Real && return true
+    if T isa Union
+        a, b = T.a, T.b
+        num_a = a === Missing || _kernel_numeric_eltype(a)
+        num_b = b === Missing || _kernel_numeric_eltype(b)
+        return num_a && num_b && (a !== Missing || b !== Missing)
+    end
+    return false
+end
+
+function _as_square_kernel(K, name::AbstractString)
+    if !(K isa AbstractMatrix) || !_kernel_numeric_eltype(eltype(K)) ||
+            size(K, 1) != size(K, 2)
+        throw(ArgumentError("Kernel $name must be a numeric square matrix."))
+    end
+    n = size(K, 1)
+    A = Matrix{Float64}(undef, n, n)
+    @inbounds for j in 1:n, i in 1:n
+        v = K[i, j]
+        if v === missing || ismissing(v) || !isfinite(v)
+            throw(ArgumentError("Kernel $name must contain only finite values."))
+        end
+        A[i, j] = Float64(v)
+    end
+    return (A .+ transpose(A)) ./ 2
+end
+
+function _kernel_pair_similarity(K1::AbstractMatrix{<:Real}, K2::AbstractMatrix{<:Real})
+    n = size(K1, 1)
+    m = n * (n - 1)
+    x = Vector{Float64}(undef, m)
+    y = Vector{Float64}(undef, m)
+    t = 0
+    @inbounds for j in 1:n, i in 1:n
+        if i != j
+            t += 1
+            x[t] = K1[i, j]
+            y[t] = K2[i, j]
+        end
+    end
+    denom = sqrt(sum(abs2, x) * sum(abs2, y))
+    if isfinite(denom) && denom > 0
+        return dot(x, y) / denom
+    elseif all(abs.(x) .< 1e-12) && all(abs.(y) .< 1e-12)
+        return 1.0
+    else
+        return 0.0
+    end
+end
+
+function _kernel_separability_names(n::Integer, names)
+    if names === nothing
+        return ["K$i" for i in 1:n]
+    end
+    if !(names isa Union{AbstractVector,Tuple})
+        throw(ArgumentError("names must be a vector of kernel names, one per kernel."))
+    end
+    length(names) == n || throw(ArgumentError(
+        "names must have one entry per kernel; got $(length(names)) names for $n kernels."))
+    nms = Vector{String}(undef, n)
+    for i in 1:n
+        nm = names[i]
+        if nm isa AbstractArray && !(nm isa AbstractString)
+            throw(ArgumentError("names must be a vector of kernel names, one per kernel."))
+        end
+        if nm === missing || ismissing(nm)
+            nms[i] = "K$i"
+        else
+            s = string(nm)
+            nms[i] = isempty(s) ? "K$i" : s
+        end
+    end
+    length(unique(nms)) == n || throw(ArgumentError("Kernel names must be unique."))
+    return nms
+end
+
+function _threshold_lookup(thresholds::NamedTuple, key::Symbol)
+    return haskey(thresholds, key) ? getproperty(thresholds, key) : nothing
+end
+function _threshold_lookup(thresholds::AbstractDict, key::Symbol)
+    if haskey(thresholds, key)
+        return thresholds[key]
+    elseif haskey(thresholds, String(key))
+        return thresholds[String(key)]
+    else
+        return nothing
+    end
+end
+_threshold_lookup(::Any, ::Symbol) = :not_a_threshold_collection
+
+function _as_threshold_number(x)
+    (x isa Real && !(x isa Bool) && !ismissing(x)) || return nothing
+    v = Float64(x)
+    return isfinite(v) ? v : nothing
+end
+
+function _kernel_separability_thresholds(thresholds)
+    bad = ArgumentError(
+        "thresholds must provide near_orthogonal and high with finite numbers satisfying 0 < near_orthogonal < high < 1.")
+    near_raw = _threshold_lookup(thresholds, :near_orthogonal)
+    high_raw = _threshold_lookup(thresholds, :high)
+    (near_raw === nothing || high_raw === nothing || near_raw === :not_a_threshold_collection ||
+        high_raw === :not_a_threshold_collection) && throw(bad)
+    near = _as_threshold_number(near_raw)
+    high = _as_threshold_number(high_raw)
+    (near === nothing || high === nothing || !(0 < near < high < 1)) && throw(bad)
+    return (near_orthogonal = near, high = high)
+end
+
+function _kernel_overlap_class(similarity::Real, near::Real, high::Real)
+    if similarity < near
+        return "near_orthogonal"
+    elseif similarity < high
+        return "moderate"
+    else
+        return "high"
+    end
+end
+
+function _kernel_overlap_recommendation(class::AbstractString)
+    if class == "near_orthogonal"
+        return "separable_candidate"
+    elseif class == "moderate"
+        return "sensitivity_required"
+    else
+        return "collapse_or_single_covariance"
+    end
+end
+
+# `nothing` when the kernel carries no level names. A 2-tuple
+# `(rownames, colnames)` when it does (either side may be `nothing`).
+function _kernel_supplied_dimnames(K, name::AbstractString)
+    if hasproperty(K, :dimnames)
+        dns = getproperty(K, :dimnames)
+        dns === nothing && return nothing
+        if !(dns isa Union{Tuple,AbstractVector}) || length(dns) != 2
+            throw(ArgumentError("Row names and column names of kernel $name must match."))
+        end
+        return (dns[1], dns[2])
+    end
+    has_rn = hasproperty(K, :rownames)
+    has_cn = hasproperty(K, :colnames)
+    (has_rn || has_cn) || return nothing
+    rn = has_rn ? getproperty(K, :rownames) : nothing
+    cn = has_cn ? getproperty(K, :colnames) : nothing
+    (rn === nothing && cn === nothing) && return nothing
+    return (rn, cn)
+end
+
+function _level_label(x, name::AbstractString)
+    if x === missing || ismissing(x)
+        throw(ArgumentError("Kernel $name has empty or missing level names."))
+    end
+    # A String is an AbstractArray of Char; level names are strings, not arrays.
+    if x isa AbstractArray && !(x isa AbstractString)
+        throw(ArgumentError("Kernel $name has empty or missing level names."))
+    end
+    s = x isa AbstractString ? x : string(x)
+    isempty(s) && throw(ArgumentError("Kernel $name has empty or missing level names."))
+    return String(s)
+end
+
+function _validate_level_vector(labels, name::AbstractString, n::Integer)
+    labs = String[_level_label(x, name) for x in labels]
+    length(labs) == n || throw(ArgumentError(
+        "Kernel $name level names must have one entry per row; got $(length(labs)) names for a $(n)×$(n) kernel."))
+    length(unique(labs)) == n || throw(ArgumentError("Kernel $name has duplicated level names."))
+    return labs
+end
+
+function _validate_dimnames_pair(pair, name::AbstractString, n::Integer)
+    rn, cn = pair
+    (rn === nothing || cn === nothing) && throw(ArgumentError(
+        "Row names and column names of kernel $name must match."))
+    (rn isa Union{AbstractVector,Tuple} && cn isa Union{AbstractVector,Tuple}) || throw(ArgumentError(
+        "Row names and column names of kernel $name must match."))
+    rlabels = String[_level_label(x, name) for x in rn]
+    clabels = String[_level_label(x, name) for x in cn]
+    rlabels == clabels || throw(ArgumentError(
+        "Row names and column names of kernel $name must match."))
+    return _validate_level_vector(rlabels, name, n)
+end
+
+# `nothing` means "read names off each matrix". Otherwise a length-n collection
+# of name vectors (a shared vector is repeated once per kernel).
+function _expand_levels_keyword(levels, n_kernels::Integer)
+    levels === nothing && return nothing
+    if !(levels isa Union{AbstractVector,Tuple}) || isempty(levels)
+        throw(ArgumentError(
+            "levels must be one name vector for every kernel, or a single name vector shared by every kernel."))
+    end
+    per_kernel = all(x -> x isa Union{AbstractVector,Tuple} && !(x isa AbstractString), levels)
+    if per_kernel
+        length(levels) == n_kernels || throw(ArgumentError(
+            "levels must be one name vector for every kernel, or a single name vector shared by every kernel."))
+        return levels
+    end
+    return ntuple(_ -> levels, n_kernels)
+end
+
+function _align_kernel(K::AbstractMatrix, current::Vector{String}, reference::Vector{String},
+                       name::AbstractString, ref_name::AbstractString)
+    if sort(current) != sort(reference)
+        throw(ArgumentError(
+            "Kernel $name must have the same level set as kernel $ref_name."))
+    end
+    current == reference && return K
+    idx = [findfirst(==(lab), current) for lab in reference]
+    return K[idx, idx]
+end
+
+function _diagnose_fixed_kernels(kernels; names=nothing,
+                                 thresholds=(near_orthogonal=0.25, high=0.70),
+                                 levels=nothing)
+    n = length(kernels)
+    n < 2 && throw(ArgumentError("Provide at least two kernel matrices."))
+    nms = _kernel_separability_names(n, names)
+    thr = _kernel_separability_thresholds(thresholds)
+    prepared = Matrix{Float64}[_as_square_kernel(kernels[i], nms[i]) for i in 1:n]
+    n0 = size(prepared[1], 1)
+    for i in 2:n
+        size(prepared[i], 1) == n0 || throw(ArgumentError(
+            "All kernels must have the same dimensions."))
+    end
+
+    kw_levels = _expand_levels_keyword(levels, n)
+    level_names = Vector{Union{Nothing,Vector{String}}}(undef, n)
+    for i in 1:n
+        if kw_levels !== nothing
+            level_names[i] = _validate_level_vector(kw_levels[i], nms[i], n0)
+        else
+            raw = _kernel_supplied_dimnames(kernels[i], nms[i])
+            level_names[i] = raw === nothing ? nothing : _validate_dimnames_pair(raw, nms[i], n0)
+        end
+    end
+    present = [level_names[i] !== nothing for i in 1:n]
+    if any(present) && !all(present)
+        throw(ArgumentError(
+            "All kernels must either carry matching dimnames or all be unnamed."))
+    end
+    if all(present)
+        reference = level_names[1]
+        for i in 1:n
+            prepared[i] = _align_kernel(prepared[i], level_names[i], reference, nms[i], nms[1])
+        end
+    end
+
+    sim = Matrix{Float64}(I, n, n)
+    PairT = NamedTuple{(:level_1, :level_2, :similarity, :overlap_class, :recommendation),
+                       Tuple{String,String,Float64,String,String}}
+    pairs = PairT[]
+    for i in 1:(n - 1), j in (i + 1):n
+        value = _kernel_pair_similarity(prepared[i], prepared[j])
+        sim[i, j] = sim[j, i] = value
+        class = _kernel_overlap_class(value, thr.near_orthogonal, thr.high)
+        push!(pairs, (level_1 = nms[i], level_2 = nms[j], similarity = value,
+                      overlap_class = class,
+                      recommendation = _kernel_overlap_recommendation(class)))
+    end
+    return (similarity = sim, names = nms, kernel_names = nms, pairs = pairs,
+            thresholds = thr, note = _KERNEL_SEPARABILITY_NOTE)
+end
+
+"""
+    diagnose_kernel_separability(K1::AbstractMatrix, K2::AbstractMatrix, rest::AbstractMatrix...;
+                                 names=nothing,
+                                 thresholds=(near_orthogonal=0.25, high=0.70),
+                                 levels=nothing) -> NamedTuple
+    diagnose_kernel_separability(kernels::AbstractVector{<:AbstractMatrix};
+                                 names=nothing,
+                                 thresholds=(near_orthogonal=0.25, high=0.70),
+                                 levels=nothing) -> NamedTuple
+    diagnose_kernel_separability(kernels::NamedTuple;
+                                 thresholds=(near_orthogonal=0.25, high=0.70),
+                                 levels=nothing) -> NamedTuple
+
+Pre-fit diagnostic for two or more fixed kernel matrices, matching
+gllvmTMB's `diagnose_kernel_separability` (`R/kernel-helpers.R`). Each
+kernel is checked to be a finite square numeric matrix and replaced by
+`(K + K') / 2`. The similarity of a pair is the cosine of the
+off-diagonal entries,
+
+```math
+\\frac{\\sum_{i \\neq j} K_{1,ij} K_{2,ij}}
+      {\\sqrt{\\sum_{i \\neq j} K_{1,ij}^2 \\;\\sum_{i \\neq j} K_{2,ij}^2}},
+```
+
+or `1` when both off-diagonals are all below `1e-12` in absolute value,
+or `0` when that denominator is not a positive finite number. Values
+below `thresholds.near_orthogonal` are `"near_orthogonal"`
+(`"separable_candidate"`); values below `thresholds.high` are
+`"moderate"` (`"sensitivity_required"`); the rest are `"high"`
+(`"collapse_or_single_covariance"`). The comparisons are strict (`<`),
+so a similarity equal to a threshold takes the higher class.
+
+`names` defaults to `"K1"`, `"K2"`, …. An empty name is filled with
+`"K{index}"` (the kernel's position, as in R). Names must be unique.
+A `NamedTuple` such as `(phylo = K1, spatial = K2)` takes its names from
+the keys. `thresholds` is a `NamedTuple` or `AbstractDict` with finite
+`near_orthogonal` and `high` satisfying `0 < near_orthogonal < high < 1`.
+
+Level names are optional. Pass `levels` as one name vector per kernel,
+or one shared name vector. A matrix may also carry them as a `dimnames`
+property `(rownames, colnames)` or as matching `rownames` and `colnames`
+properties. When any kernel is named, every kernel must be named, the
+names must be unique and non-empty, row names must equal column names,
+and every kernel must have the same set of names. Each kernel is then
+reordered to the first kernel's level order. `levels`, when set, is the
+source of those names.
+
+A single matrix, or a collection of fewer than two kernels, raises
+`ArgumentError`. This method does not read a fitted model; the `fit`
+method above is unchanged.
+
+Returns `(similarity, names, kernel_names, pairs, thresholds, note)`.
+`similarity` is symmetric with `1` on the diagonal. `names` and
+`kernel_names` are the tier labels. `pairs` has one named tuple per
+`i < j`: `(level_1, level_2, similarity, overlap_class, recommendation)`.
+`note` is the gllvmTMB claim-boundary sentence.
+"""
+function diagnose_kernel_separability(K1::AbstractMatrix, K2::AbstractMatrix, rest::AbstractMatrix...;
+                                      names=nothing,
+                                      thresholds=(near_orthogonal=0.25, high=0.70),
+                                      levels=nothing)
+    return _diagnose_fixed_kernels(AbstractMatrix[K1, K2, rest...];
+                                   names=names, thresholds=thresholds, levels=levels)
+end
+
+function diagnose_kernel_separability(kernels::AbstractVector{<:AbstractMatrix};
+                                      names=nothing,
+                                      thresholds=(near_orthogonal=0.25, high=0.70),
+                                      levels=nothing)
+    return _diagnose_fixed_kernels(kernels; names=names, thresholds=thresholds, levels=levels)
+end
+
+function diagnose_kernel_separability(kernels::NamedTuple;
+                                      thresholds=(near_orthogonal=0.25, high=0.70),
+                                      levels=nothing)
+    n = length(kernels)
+    n < 2 && throw(ArgumentError("Provide at least two kernel matrices."))
+    mats = Vector{AbstractMatrix}(undef, n)
+    for (i, key) in enumerate(keys(kernels))
+        K = kernels[i]
+        if !(K isa AbstractMatrix)
+            throw(ArgumentError("Kernel $(string(key)) must be a numeric square matrix."))
+        end
+        mats[i] = K
+    end
+    return _diagnose_fixed_kernels(mats; names=collect(string.(keys(kernels))),
+                                   thresholds=thresholds, levels=levels)
+end
+
+# A lone matrix must not fall through to the fit method, which would report
+# `separable = missing` for any non-GllvmFit.
+function diagnose_kernel_separability(K::AbstractMatrix;
+                                      names=nothing,
+                                      thresholds=(near_orthogonal=0.25, high=0.70),
+                                      levels=nothing)
+    return _diagnose_fixed_kernels(AbstractMatrix[K];
+                                   names=names, thresholds=thresholds, levels=levels)
 end
 
 # ---------------------------------------------------------------------

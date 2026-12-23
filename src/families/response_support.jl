@@ -24,6 +24,21 @@ function _require_integer_responses(Y::AbstractMatrix, caller::AbstractString)
         "got eltype $(eltype(Y)) with a non-integral entry."))
 end
 
+# A whole number can still be too large for `Int` (1e20, say). The likelihood and the residuals
+# convert counts with `Int(y)`, which would stop with an `InexactError` that does not name the
+# cell. `mask` marks the observed cells (`nothing` = all); `missing` cells are skipped.
+function _require_int_range(Y::AbstractMatrix, caller::AbstractString; mask = nothing)
+    @inbounds for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        v = Y[t, i]
+        v isa Real && isfinite(v) && v > typemax(Int) || continue
+        throw(ArgumentError("$caller: Y[$t, $i] = $v is too large to be a count; the largest " *
+            "value accepted is typemax(Int) = $(typemax(Int)). Check the data for a wrong unit " *
+            "or a missing-value code."))
+    end
+    return nothing
+end
+
 function _in_support(kind::Symbol, y, Nti)
     y isa Real && isfinite(y) || return false
     kind === :beta     && return 0 < y < 1
@@ -76,6 +91,34 @@ function _check_response_support(kind::Symbol, Y::AbstractMatrix, mask;
         "NaN and Inf are not valid responses."))
 end
 
+# _check_binomial_trials(N, Y, mask; caller, row0 = 0)
+#
+# Binomial trial counts must be finite whole numbers at the observed cells. A NaN or negative
+# count was already caught (as a response outside `0 <= y <= N`), but a fractional count
+# (5.5) or `Inf` passed that test: the objective was then -Inf at every parameter value, so
+# the fitter returned `loglik = -Inf, converged = false` with no message. Only observed cells
+# are checked, as for the response; a mis-shaped `N` is left to the fitter's own shape check.
+function _check_binomial_trials(N, Y::AbstractMatrix, mask; caller::AbstractString,
+        row0::Integer = 0)
+    (N isa AbstractMatrix && size(N) == size(Y)) || return nothing
+    p, n = size(Y)
+    bad = 0
+    first_bad = (0, 0)
+    for i in 1:n, t in 1:p
+        (mask === nothing || mask[t, i]) || continue
+        ismissing(Y[t, i]) && continue
+        v = N[t, i]
+        (v isa Real && isfinite(v) && v >= 0 && v == round(v)) && continue
+        bad += 1
+        bad == 1 && (first_bad = (t, i))
+    end
+    bad == 0 && return nothing
+    t, i = first_bad
+    throw(ArgumentError("$caller: N[$(t + row0), $i] = $(N[t, i]) is not a Binomial trial " *
+        "count, which must be a finite whole number >= 0 ($bad observed cell(s) in total). " *
+        "Fix the trial counts, or mark the cell unobserved (`missing` / `mask = false`)."))
+end
+
 # Support kind for the families the model-structure fitters share (`_cov_default_link`
 # lists them); `nothing` for a family this table does not know, which is left unchecked.
 function _family_support_kind(family)
@@ -97,7 +140,9 @@ function _check_family_response_support(family, Y::AbstractMatrix, mask;
         caller::AbstractString, N = nothing)
     kind = _family_support_kind(family)
     kind === nothing && return nothing
-    return _check_response_support(kind, Y, mask; caller = caller, N = N)
+    _check_response_support(kind, Y, mask; caller = caller, N = N)
+    kind === :binomial && _check_binomial_trials(N, Y, mask; caller = caller)
+    return nothing
 end
 
 # Same as `_check_family_response_support` but a `Normal` family is also checked (finite).
@@ -105,7 +150,9 @@ function _check_family_response_support_normal(family, Y::AbstractMatrix, mask;
         caller::AbstractString, N = nothing)
     kind = _family_support_kind_normal(family)
     kind === nothing && return nothing
-    return _check_response_support(kind, Y, mask; caller = caller, N = N)
+    _check_response_support(kind, Y, mask; caller = caller, N = N)
+    kind === :binomial && _check_binomial_trials(N, Y, mask; caller = caller)
+    return nothing
 end
 
 # Mixed-family fitter: one family per row of `Y`, checked row by row so the message names
@@ -117,6 +164,9 @@ function _check_mixed_response_support(families, Y::AbstractMatrix, N;
         kind === nothing && continue
         _check_response_support(kind, view(Y, t:t, :), nothing; caller = caller,
                                 N = N === nothing ? nothing : view(N, t:t, :), row0 = t - 1)
+        kind === :binomial && N isa AbstractMatrix && size(N) == size(Y) &&
+            _check_binomial_trials(view(N, t:t, :), view(Y, t:t, :), nothing;
+                                   caller = caller, row0 = t - 1)
     end
     return nothing
 end
@@ -185,17 +235,8 @@ function _check_finite_covariates(X::AbstractArray, caller::AbstractString;
         "Covariates must be finite; NaN, `missing` and Inf are not accepted. " * hint))
 end
 
-# All-zero count columns (ruling on constant columns, second sentence). A species whose
-# observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
-# large negative value and still reports `converged = true`. The Poisson and ZIP fitters call
-# this once per public call; it only warns (no number changes). A column with even one non-zero
-# observed cell, a column with no observed cell at all, and sparse inputs are left alone.
-# `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
-# `_id`, which here is the fitter name and the exact column list written out (a Symbol made
-# from that text: equal only when the text is equal, so two different column sets can never
-# share a counter, and the same text gives the same id in every session and Julia version). A console therefore shows
-# one message per distinct (fitter, columns) per session, not one per session.
-function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractString)
+# Species (row) indices whose observed cells are all zero counts.
+function _all_zero_count_column_indices(Y::AbstractMatrix, mask)
     p, n = size(Y)
     cols = Int[]
     @inbounds for t in 1:p
@@ -213,10 +254,62 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
         end
         (allzero && nobs > 0) && push!(cols, t)
     end
+    return cols
+end
+
+# True when at least one cell is observed and every observed count is zero.
+function _all_species_all_zero_counts(Y::AbstractMatrix, mask)
+    seen = false
+    @inbounds for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        y = Y[t, i]
+        ismissing(y) && continue
+        iszero(y) || return false
+        seen = true
+    end
+    return seen
+end
+
+# All-zero count columns (ruling on constant columns, second sentence). A species whose
+# observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
+# large negative value and still reports `converged = true` (except a Poisson fit in which every
+# species is all zero, which reports `false`: `_poisson_degenerate_converged`). The Poisson and ZIP fitters call
+# this once per public call; it only warns (no number changes). A column with even one non-zero
+# observed cell, a column with no observed cell at all, and sparse inputs are left alone.
+# `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
+# `_id`, which here is the fitter name and the exact column list written out (a Symbol made
+# from that text: equal only when the text is equal, so two different column sets can never
+# share a counter, and the same text gives the same id in every session and Julia version). A console therefore shows
+# one message per distinct (fitter, columns) per session, not one per session.
+function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractString)
+    cols = _all_zero_count_column_indices(Y, mask)
     isempty(cols) && return nothing
     # ZIP only: the zero-inflation logit can also absorb the column, so it runs off too (observed on 24 fits:
     # logit +13 to +1600 and intercept -12 to -1500, with `converged = true`).
     zinote = caller == "fit_zip_gllvm" ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified.$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
+    return nothing
+end
+
+# _check_dispersion_init(x, name, caller; lo = 0.0, hi = Inf, scalar = false)
+#
+# Entry check for a dispersion / shape / scale start value (`r_init`, `φ_init`, `α_init`,
+# `σ_init`, `ν_init`, `nu_init`, `p_init`). Each entry of `x` (a real or a vector) must be
+# finite and lie strictly inside (`lo`, `hi`). Before this check such a start was logged
+# (`log(0)`, `log(NaN)`) into a `-Inf` objective and returned as `loglik = -Inf`,
+# `converged = false` with no message, or died in a raw `DomainError`. `nothing` is the
+# "use the default start" case and is left to the caller. `scalar = true` also refuses a
+# vector, for the fitters whose `log(float(x))` takes one number only.
+function _check_dispersion_init(x, name::AbstractString, caller::AbstractString;
+        lo::Real = 0.0, hi::Real = Inf, scalar::Bool = false)
+    x === nothing && return nothing
+    scalar && !(x isa Real) && throw(ArgumentError(
+        "$caller: $name must be one number; got $(repr(x))"))
+    want = isfinite(hi) ? "finite and strictly between $lo and $hi" : "finite and > $lo"
+    for (k, v) in pairs(x isa Real ? (x,) : x)
+        (v isa Real && isfinite(v) && lo < v < hi) && continue
+        cell = x isa Real ? "" : "[$k]"
+        throw(ArgumentError("$caller: $name$cell must be $want; got $v"))
+    end
     return nothing
 end
