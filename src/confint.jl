@@ -601,6 +601,7 @@ end
 
 # Wald on the packed θ: the observed-information interval, unchanged.
 function _confint_plain_wald(fit::GllvmFit, y, level::Real, parm, X, Σ_phy)
+    _require_converged_for_wald!(fit, "confint")
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     θ̂, terms, kinds, _, se_all, pd = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
 
