@@ -6,14 +6,14 @@ Add a comprehensive deterministic numeric twin for scorecard row `miss_ridge_pat
 
 ## Implemented
 
-`test/auto/test_parity_miss_ridge_path.jl` pins the gllvmTMB oracle, return structure, tau-grid sorting, shrinkage as the ridge scale grows, the J1 MAP objective, unpenalised `logLik_at_map`, reproducibility, and invalid-input handling.
+`test/auto/test_parity_miss_ridge_path_twin.jl` pins the gllvmTMB oracle, return structure, tau-grid sorting, shrinkage as the ridge scale grows, the J1 MAP objective, unpenalised `logLik_at_map`, reproducibility, and invalid-input handling.
 
 `_validate_ridge_tau` now rejects `-Inf`. The previous `t > 0 || isinf(t)` check admitted `-Inf`, which then took the plain-ML branch. gllvmTMB rejects `any(tau <= 0)`.
 
 ## Files Changed
 
 - `src/ridge_path.jl` — reject `-Inf` in the tau grid.
-- `test/auto/test_parity_miss_ridge_path.jl` — auto-discovered numeric twin.
+- `test/auto/test_parity_miss_ridge_path_twin.jl` — auto-discovered numeric twin.
 
 ## Tests Added
 
@@ -23,7 +23,7 @@ Add a comprehensive deterministic numeric twin for scorecard row `miss_ridge_pat
 
 Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`:
 
-- `test/auto/test_parity_miss_ridge_path.jl`: 210 passed, 0 failed
+- `test/auto/test_parity_miss_ridge_path_twin.jl`: 210 passed, 0 failed
 - `test/test_parity_miss_ridge_path.jl`: 125 passed, 0 failed
 - `test/auto/test_gaussian_ridge_refused_f808.jl`: 15 passed, 0 failed
 - `test/test_binomial_ridge.jl`: 32 passed, 0 failed

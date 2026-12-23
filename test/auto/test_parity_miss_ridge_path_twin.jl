@@ -6,14 +6,14 @@
 # small tau shrinks loadings and `tau = Inf` is plain ML. `tau = 0` is invalid.
 using GLLVModels, Test, LinearAlgebra, Random, Statistics, DelimitedFiles, ForwardDiff
 
-const _FIX = joinpath(@__DIR__, "..", "fixtures")
+const _RIDGE_FIX = joinpath(@__DIR__, "..", "fixtures")
 const _ORACLE_TAU = [0.5, 2.0, 8.0, Inf]
 const _FIT_KW = (iterations = 500, g_tol = 1e-6, x_tol = 1e-8)
 
-_parity_close(a::Real, b::Real) =
+_ridge_parity_close(a::Real, b::Real) =
     abs(a - b) <= 1e-6 + 1e-4 * max(abs(a), abs(b))
 
-function _parse_oracle_csv(path::AbstractString)
+function _ridge_parse_oracle_csv(path::AbstractString)
     lines = readlines(path)
     isempty(lines) && error("empty oracle $path")
     cols = [Symbol(replace(strip(h), "\"" => "")) for h in split(lines[1], ',')]
@@ -22,23 +22,23 @@ function _parse_oracle_csv(path::AbstractString)
         isempty(strip(line)) && continue
         vals = strip.(split(line, ','))
         length(vals) == length(cols) || error("oracle column mismatch at: $line")
-        nt = NamedTuple{Tuple(cols)}(map(_parse_oracle_field, vals))
+        nt = NamedTuple{Tuple(cols)}(map(_ridge_parse_oracle_field, vals))
         push!(rows, nt)
     end
     return rows
 end
 
-function _parse_oracle_field(s::AbstractString)
+function _ridge_parse_oracle_field(s::AbstractString)
     s == "NA" && return missing
     x = tryparse(Float64, s)
     x === nothing || return x
     return s
 end
 
-_oracle_float(x) = x === missing ? missing : (x isa Real ? Float64(x) : missing)
+_ridge_oracle_float(x) = x === missing ? missing : (x isa Real ? Float64(x) : missing)
 
 function _fixture_y()
-    y = readdlm(joinpath(_FIX, "ridge_path_gaussian_y_p1.csv"), ',', Float64)
+    y = readdlm(joinpath(_RIDGE_FIX, "ridge_path_gaussian_y_p1.csv"), ',', Float64)
     return y, ["t$i" for i in 1:size(y, 1)]
 end
 
@@ -84,9 +84,9 @@ end
 
 @testset "miss_ridge_path vs gllvmTMB oracle fixture" begin
     y, traits = _fixture_y()
-    oracle_path = joinpath(_FIX, "ridge_path_miss_ridge_path_oracle.csv")
+    oracle_path = joinpath(_RIDGE_FIX, "ridge_path_miss_ridge_path_oracle.csv")
     isfile(oracle_path) || error("missing oracle $oracle_path")
-    oracle = _parse_oracle_csv(oracle_path)
+    oracle = _ridge_parse_oracle_csv(oracle_path)
     jl = ridge_path(y; K = 2, tau = _ORACLE_TAU, trait_names = traits, _FIT_KW...)
     @test length(jl.tau) == length(oracle)
     Δml = 0.0
@@ -98,29 +98,29 @@ end
         j = findfirst(k -> (jl.tau[k] == τ || (isinf(τ) && isinf(jl.tau[k]))) &&
                            jl.trait[k] == tr, eachindex(jl.tau))
         @test j !== nothing
-        rv = _oracle_float(row.max_loading)
+        rv = _ridge_oracle_float(row.max_loading)
         if rv === missing
             @test ismissing(jl.max_loading[j])
         else
             jvf = Float64(jl.max_loading[j])
             Δml = max(Δml, abs(jvf - rv))
-            @test _parity_close(jvf, rv)
+            @test _ridge_parity_close(jvf, rv)
         end
-        rv = _oracle_float(row.communality)
+        rv = _ridge_oracle_float(row.communality)
         if rv === missing
             @test ismissing(jl.communality[j])
         else
             jvf = Float64(jl.communality[j])
             Δcm = max(Δcm, abs(jvf - rv))
-            @test _parity_close(jvf, rv)
+            @test _ridge_parity_close(jvf, rv)
         end
-        rv = _oracle_float(row.logLik_at_map)
+        rv = _ridge_oracle_float(row.logLik_at_map)
         if rv === missing
             @test ismissing(jl.logLik_at_map[j])
         else
             jvf = Float64(jl.logLik_at_map[j])
             Δll = max(Δll, abs(jvf - rv))
-            @test _parity_close(jvf, rv)
+            @test _ridge_parity_close(jvf, rv)
         end
         rc = row.convergence
         jc = jl.convergence[j]
@@ -181,7 +181,7 @@ end
     # Unpenalised logLik at the MAP approaches the ML value as tau grows.
     @test issorted(lls)
     ml = fit_gaussian_gllvm(y; K = 2, _FIT_KW...)
-    @test _parity_close(lls[end], ml.logLik)
+    @test _ridge_parity_close(lls[end], ml.logLik)
 end
 
 @testset "miss_ridge_path MAP objective and unpenalised logLik" begin
