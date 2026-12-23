@@ -1,4 +1,4 @@
-using Test, GLLVModels, Random, LinearAlgebra
+using Test, GLLVModels, LinearAlgebra, StableRNGs
 
 # refs #1243, #1319. The delta-lognormal likelihood has no finite maximum when a species with
 # its own sdlog has positive values that are all equal (one positive value counts): its sdlog
@@ -6,6 +6,7 @@ using Test, GLLVModels, Random, LinearAlgebra
 # point and could report `converged = true`. Such a fit now comes back with the same numbers,
 # `converged = false` and one warning that names the species. The maths is in
 # docs/dev-log/decisions/2026-12-22-delta-lognormal-unbounded-likelihood.md.
+# Simulated tables use StableRNGs, so they are the same on every Julia version.
 
 @testset "DeltaLogNormal: species with equal positive values are found (#1243)" begin
     eqsp = GLLVModels._dln_equal_positive_species
@@ -46,7 +47,7 @@ using Test, GLLVModels, Random, LinearAlgebra
 end
 
 @testset "DeltaLogNormal: the paths along which the log-likelihood has no limit (#1243)" begin
-    rng = MersenneTwister(11)
+    rng = StableRNG(11)
     p, n, K = 4, 30, 2
     Y = [rand(rng) < 0.6 ? exp(randn(rng)) : 0.0 for t in 1:p, i in 1:n]
     for i in 1:n
@@ -217,7 +218,7 @@ end
 
 @testset "DeltaLogNormal: a fit on data with no finite maximum is not reported converged (#1243)" begin
     function sim(seed, p, n, K, pocc)
-        rng = MersenneTwister(seed)
+        rng = StableRNG(seed)
         L = 0.6 .* randn(rng, p, K); b = randn(rng, p); s = 0.3 .+ rand(rng, p); Z = randn(rng, K, n)
         [rand(rng) < pocc ? exp(b[t] + dot(L[t, :], Z[:, i]) + s[t] * randn(rng)) : 0.0
          for t in 1:p, i in 1:n]
@@ -268,7 +269,7 @@ end
     # Offset. Equality is judged on log y - offset: species 3 of Y2 is no longer equal-valued
     # when its offsets differ, and a species with unequal values is when the offset explains
     # them (one rate of 0.3 at efforts 1, 3 and 5; `log y - offset` differs in the last digit).
-    O = zeros(4, 60); O[3, :] .= 0.3 .* randn(MersenneTwister(5), 60)
+    O = zeros(4, 60); O[3, :] .= 0.3 .* randn(StableRNG(5), 60)
     logs, f = Test.collect_test_logs(min_level = quiet) do
         fit_delta_lognormal_gllvm(Y2; K = 1, offset = O)
     end
@@ -303,7 +304,7 @@ end
 
 @testset "DeltaLogNormal :shared: reported only when the search is still rising (#1243)" begin
     function sim(seed, p, n, K, pocc)
-        rng = MersenneTwister(seed)
+        rng = StableRNG(seed)
         L = 0.6 .* randn(rng, p, K); b = randn(rng, p); s = 0.3 .+ rand(rng, p); Z = randn(rng, K, n)
         [rand(rng) < pocc ? exp(b[t] + dot(L[t, :], Z[:, i]) + s[t] * randn(rng)) : 0.0
          for t in 1:p, i in 1:n]
