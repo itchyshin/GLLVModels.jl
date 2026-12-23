@@ -217,6 +217,24 @@ using Distributions: Normal, quantile
 
         @test_throws ArgumentError simulate_unit_trait(; n_units = 0)
         @test_throws ArgumentError simulate_unit_trait(; alpha = [1.0, 2.0])
+
+        # psi_B / psi_W are variances. A negative entry used to be drawn as variance 0 while
+        # `truth.psi_B` and `truth.Sigma_B` reported the negative value.
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_B = [-0.5, 0.5])
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_W = [0.5, -0.1])
+        # psi_W + sigma2_eps is positive here, but psi_W itself is still not a variance.
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_W = [-0.3, 0.5], sigma2_eps = 0.5)
+        @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                       psi_B = [Inf, 0.5])
+        # A zero variance is valid: the unit-level draw of that trait is then all loadings.
+        sim0 = simulate_unit_trait(Random.MersenneTwister(2); n_units = 5, n_obs_per_unit = 2,
+                                   n_traits = 2, psi_B = [0.0, 0.5], psi_W = [0.0, 0.0],
+                                   sigma2_eps = 0.0)
+        @test all(isfinite, sim0.Y)
+        @test all(>=(0), diag(sim0.truth.Sigma_B)) && all(>=(0), diag(sim0.truth.Sigma_W))
     end
 
     @testset "1.6 profile_cross_rho — duck-typed grid driver" begin
