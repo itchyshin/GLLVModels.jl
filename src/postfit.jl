@@ -89,6 +89,27 @@ end
 _check_prediction_modes(modes::Symbol) = modes in (:refit, :training) ||
     throw(ArgumentError("predict: modes must be :refit or :training; got :$modes"))
 
+# Response support for the Laplace `predict` (hence `fitted` and `residuals`): the observed
+# cells must satisfy the fitter's own rule (#730). The mode search has no such check, so a
+# negative count or more successes than trials gave finite, meaningless fitted values. AGHQ
+# fits do not come here: they validate the response, with their stored mask and trials.
+function _check_predict_response_support(fit::PoissonFit, Y::AbstractMatrix, mask)
+    observed = _resolve_obs_mask_cells(mask, Y)
+    W = fit.weights
+    if W !== nothing && size(W) == size(Y)       # zero weight drops the cell, as in the fitter
+        observed = observed === nothing ? W .> 0 : observed .& (W .> 0)
+    end
+    return _check_response_support(:count, Y, observed; caller = "predict")
+end
+
+function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, mask, N)
+    N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
+        "predict: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
+        "cell of Y."))
+    return _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y);
+                                   caller = "predict", N = N)
+end
+
 function _prediction_mode_offset(fit, Y::AbstractMatrix, O, modes::Symbol)
     _check_prediction_modes(modes)
     modes === :refit && return O
@@ -422,6 +443,7 @@ function predict(fit::BinomialFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : _binomial_aghq_probability.(eta,Ref(fit.link))
     end
+    _check_predict_response_support(fit, Y, mask, N)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total,
@@ -1360,6 +1382,7 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : exp.(eta)
     end
+    _check_predict_response_support(fit, Y, mask)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=mask,offset=Omode)
