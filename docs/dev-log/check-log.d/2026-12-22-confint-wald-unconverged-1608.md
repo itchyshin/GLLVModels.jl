@@ -34,3 +34,16 @@ After the independent review (help text, error message, tests, `tidy` and `summa
   `test_confint_missing_as_mask_1215.jl` (beta-binomial fits to binomial counts) and the two
   Student-t files `test_studentt_est_df_wald_se.jl` and `test_studentt_default_start_1153.jl`.
 - The full suite was not repeated.
+
+After the merge with batch K (`6fb8382a3`, contains #2101 and #2102), on `a64beb240`:
+
+- Full suite, 32 shards on Trillium, Julia 1.13.0, `--check-bounds=yes` (job 3188270): 79159
+  passed. Nine checks did not pass. Five of them fail in the same way on batch K alone:
+  `test_package_rename_alias.jl:18` and `:20`, `test_phylo_latent_twin.jl:90`,
+  `test_destination_b_a4_s4_tree_julia_own_optimum.jl:281` and `test_confint_offset.jl:626`
+  (line 621 on batch K). The other four are the refusal of Student-t fits at the Gaussian limit:
+  `test_studentt_est_df_wald_se.jl:37`, `:44`, `:45` and `test_studentt_default_start_1153.jl:9`.
+- `test_confint_missing_as_mask_1215.jl`: 176 passed and 2 errors with the old binomial counts,
+  212 passed with overdispersed counts for the two beta-binomial cases.
+- `select_lv` files, news, file assignment and link docs passed on Totoro, Julia 1.13.1.
+- Later commits change only the news entry and the dev-log.

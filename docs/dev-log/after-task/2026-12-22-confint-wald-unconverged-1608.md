@@ -20,13 +20,14 @@ Replacing the loop by `confint(...; method = :profile)` was rejected. It gives t
 - `src/confint.jl`, `src/confint_family.jl`, `src/postfit.jl` (help text, message, comment)
 - `docs/src/confidence-intervals.md`, `docs/src/postfit-tables.md`
 - `test/auto/test_bridge_profile_unconverged_1608.jl`, `test/auto/test_confint_unconverged_fit_780.jl`
+- After the merge with batch K: `src/model_selection.jl` (help text, printed note), `test/auto/test_confint_missing_as_mask_1215.jl`
 - `news/confint-wald-unconverged-1608.md`
 - `docs/dev-log/check-log.d/2026-12-22-confint-wald-unconverged-1608.md`
 - This report
 
 ## 5. Checks Run
 
-See the check-log entry of the same name for the counts. The full suite ran on `e81f1a2c3`, before the review fixes, and was not repeated. The test files of the changed source files ran on the fixes.
+See the check-log entry of the same name for the counts. The full suite ran on `e81f1a2c3`, before the review fixes, and was not repeated. The test files of the changed source files ran on the fixes. After the merge with batch K (`6fb8382a3`) the full suite ran again, see the check-log entry.
 
 ## 6. Tests of the Tests
 
@@ -54,10 +55,11 @@ Owner choices, measured on fits that did not converge:
 - `confint_inspect` and `standard_errors` raise.
 - A bridge call with `ci_method = "wald"` and no `X_lv` raises, so the caller also loses the fit. With `X_lv` it returns the intervals of `confint_lv_effects`, which does not check convergence.
 - `loading_ci`, `raw_loading_wald_ci` and `confint(...; parm = "communality")` refuse only on fits that keep a data record (mask, offset or `aghq`; measured for the mask and an `aghq` request). On plain Gaussian fits they still return Wald intervals.
+- `slope_sd_ci`, `repeatability_wald_ci`, and `confint` and `vcov` on a `fit_latent_unique_unit_gaussian` fit do not check convergence. Each returned finite Wald numbers on a fit that was stopped early. The last fit type came with batch K.
 - `r/gllvmjl.R` and `r/gllvmtmb_julia.R` read `coef_table`, so their coefficient tables now stop with the error (by reading, not run).
 - With `aghq = 3` a Poisson fit is often flagged as not converged (18 of 20 data sets in the review), and it then loses its Wald intervals. More nodes help.
 - A beta-binomial fit whose dispersion reaches the binomial limit is flagged as not converged and is refused. An NB2 fit at its own limit is flagged as converged and is not.
-- Batch #2102 adds Wald intervals for Student-t fits with estimated degrees of freedom. Those fits are flagged as not converged whenever a degree of freedom passes 1e6 (49 of 60 simulated data sets), so with both changes they are refused. What should happen is the owner's choice, and it has to be settled before the second of the two is merged.
+- Batch #2102 adds Wald intervals for Student-t fits with estimated degrees of freedom. Those fits are flagged as not converged whenever a degree of freedom passes 1e6 (49 of 60 simulated data sets), so with both changes they are refused. This branch now contains #2102, and its two Student-t test files fail here for that reason. What should happen is the owner's choice. The exemption is a single commit on another branch.
 - The bridge's `ci_note` does not say that a profile interval comes from a fit that did not converge. Main is the same.
 
 ## 11. Team Learning
