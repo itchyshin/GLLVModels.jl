@@ -175,7 +175,35 @@ function _cv_site_mode(fit, family, Y::AbstractMatrix, s::Int, mask_s, N_mat, tr
         throw(DimensionMismatch("cv site mode: loadings have $p_fit rows; cannot score $(n_train) training species"))
     end
 
-    return _laplace_mode(family, y_sub, n_sub, Λ_sub, β_sub, link; mask = mask_sub)
+    rows = p_fit == n_train ? (1:n_train) : train_species
+    return _cv_laplace_mode(fit, family, y_sub, n_sub, Λ_sub, β_sub, link, mask_sub, rows)
+end
+
+# Dispersion fields of a fold fit, per family, as `_cv_cell_eval` reads them.
+_cv_disp_fields(::NegativeBinomial) = (:r, :rvec, :r_group)
+_cv_disp_fields(::Beta) = (:φ, :φvec)
+_cv_disp_fields(::Gamma) = (:α, :αvec)
+_cv_disp_fields(family) = ()
+
+# Family marker carrying dispersion `d`, in the layout the Laplace mode solvers read.
+_cv_with_disp(::NegativeBinomial, d) = NegativeBinomial(d, 0.5; check_args = false)
+_cv_with_disp(::Beta, d) = Beta(d, 1.0; check_args = false)
+_cv_with_disp(::Gamma, d) = Gamma(d, 1.0; check_args = false)
+
+# Site-mode solve at the fold fit's own dispersion. `family` is the marker the caller passed
+# (`NegativeBinomial()` has r = 1, `Gamma()` shape 1, `Beta()` precision 1) and says nothing
+# about the fitted value, but the mode of z depends on it: the score and curvature of the
+# NB2, Gamma and Beta log-densities scale with the dispersion. `rows` are the rows of the
+# fit that hold the training species. A fit with no dispersion field keeps the marker.
+function _cv_laplace_mode(fit, family, y, n, Λ, β, link, mask, rows)
+    names = _cv_disp_fields(family)
+    any(nm -> hasfield(typeof(fit), nm), names) ||
+        return _laplace_mode(family, y, n, Λ, β, link; mask = mask)
+    d = [_cv_disp(fit, names, 1.0, i, false) for i in rows]
+    all(==(first(d)), d) &&
+        return _laplace_mode(_cv_with_disp(family, first(d)), y, n, Λ, β, link; mask = mask)
+    fams = [_cv_with_disp(family, di) for di in d]
+    return _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = mask)
 end
 
 # -----------------------------------------------------------------------------
