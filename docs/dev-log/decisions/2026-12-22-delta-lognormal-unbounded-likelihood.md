@@ -66,7 +66,7 @@ positive. What is needed is more exactly fitted species at one site than their l
 "Any values" below means the statement holds whatever the positive values are.
 
 | K | Data | Supremum |
-|---|---|---|
+| --- | --- | --- |
 | any | a species with one positive value (`n_t = 1`) | infinite, any values |
 | any | a species whose positive values are all equal (`u` constant over `S_t`) | infinite |
 | >= 1 | two species that are both positive at exactly one site | infinite, any values |
@@ -155,7 +155,7 @@ of the species. When they are close there is none, and the search runs along the
 sdlog from 1e-1 to 1e-8. Gain in log-likelihood per e-fold of 1/sdlog:
 
 | Case | Expected | `:separate` | `:shared` |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | one species, 23, 19 and 16 equal values (K = 0, 1, 2) | 23, 19, 16 | 23.0000, 19.0000, 16.0000 | the same |
 | one species, one positive value (K = 0, 1, 2) | 1 | 1.0000 | 1.0000 |
 | two species, K = 1, one joint site | 1 | 1.0000 | 1.0000 |
@@ -187,6 +187,15 @@ unit of `-log(alpha)` along `(b_t - c, l_t, sd_t) -> alpha (b_t - c, l_t, sd_t)`
 `log sd_t` alone (the quantity read by PR 1864 and draft PR 2014) is `n_t (1 - (c - b_t)^2 / sd_t^2)`
 for `K = 0`, which is 0 wherever `sd_t` is at its best value for the current `b_t`, on the rising
 path as well; the slope along the path does not depend on that.
+
+The slope cannot be read at the end of the number range. Below `sqrt(floatmin)` = 1.5e-154 the
+square of the sdlog is not a normal floating-point number, at 7.5e-155 its reciprocal overflows,
+and near 1e-321 a step of 0.001 in the logarithm no longer changes the sdlog, so the two objective
+values are equal and their difference is 0. A search gets there only by rising along the path for
+more than 350 e-folds; a flat direction does not carry it that far (the smallest sdlog of a
+stationary `:shared` fit in the simulations was 8.5e-11). Under `:shared` a species whose sdlog is
+below 1.5e-154 is therefore reported without the slope. One simulated fit (`K = 0`) had ended
+there, with an sdlog of 1.5e-323, a log-likelihood of 9838.8 and `converged = true`.
 
 The check reads the objective at two points beside the estimate. In the fitter this has to happen
 before the estimates are unpacked: the objective closure assigns to local names that the fitter
