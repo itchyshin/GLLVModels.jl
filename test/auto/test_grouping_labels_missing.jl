@@ -1,4 +1,4 @@
-# A missing or NaN grouping label is an ArgumentError, not one extra pooled group.
+# A missing, NaN or nothing grouping label is an ArgumentError, not one extra pooled group.
 #
 # `_code_grouping` keys a `Dict` on the labels, and `isequal(missing, missing)` and
 # `isequal(NaN, NaN)` are both true, so every unlabelled observation was coded as the same
@@ -19,6 +19,8 @@ using Test, Random, GLLVModels
     ind_nan = Float64.(ind); ind_nan[bad] .= NaN
     ind_str = Vector{Union{Missing, String}}(string.("id", ind)); ind_str[bad] .= missing
 
+    ind_nothing = Vector{Union{Nothing, Int}}(ind); ind_nothing[bad] .= nothing
+
     @testset "the coder itself" begin
         codes, levels = GLLVModels._code_grouping(ind)
         @test codes == ind && levels == collect(1:L)
@@ -26,7 +28,7 @@ using Test, Random, GLLVModels
         @test codes == [1, 1, 2] && isequal(levels, [3, 1])
         codes, levels = GLLVModels._code_grouping([2.0, Inf, 2.0])                # Inf is a value
         @test codes == [1, 2, 1]
-        for g in (ind_missing, ind_nan, ind_str)
+        for g in (ind_missing, ind_nan, ind_str, ind_nothing)
             err = try GLLVModels._code_grouping(g); nothing catch e; e end
             @test err isa ArgumentError
             @test occursin("6 of $n", sprint(showerror, err))
@@ -37,7 +39,7 @@ using Test, Random, GLLVModels
     @testset "fitters and likelihoods" begin
         f0 = fit_twolevel_gaussian(y, ind; K_B = 1, K_W = 1)
         @test f0.converged && isfinite(f0.loglik)
-        for g in (ind_missing, ind_nan, ind_str)
+        for g in (ind_missing, ind_nan, ind_str, ind_nothing)
             @test_throws ArgumentError fit_twolevel_gaussian(y, g; K_B = 1, K_W = 1)
             @test_throws ArgumentError twolevel_marginal_loglik(y, g, f0.Λ_B, f0.σ²_B, f0.Λ_W, f0.σ²_W)
             @test_throws ArgumentError fit_gaussian_random_slope(y, g, Z; K = 1)
