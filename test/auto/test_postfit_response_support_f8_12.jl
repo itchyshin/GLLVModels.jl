@@ -25,6 +25,12 @@ using Distributions: Poisson, Binomial
     kw = (; iterations = 8)
 
     # (name, Poisson fit, Binomial N = 10 fit, post-fit call f(fit, Y, N), takes N?)
+    # A QuadraticFit stores its trial counts; the nine-argument form has none, so omitting `N`
+    # on it still means one trial per cell.
+    qb = fit_quadratic_gllvm(Yb; family = Binomial(), K = 1, N = N10, kw...)
+    qb0 = QuadraticFit(qb.family, qb.β, qb.Λ, qb.D, qb.dispersion, qb.link, qb.loglik,
+                       qb.converged, qb.iterations)
+    @test all(isfinite, getLV(qb, Yb)) && all(isfinite, predict(qb, Yb))
     cases = (
         ("RowEffectFit",
          fit_roweffect_gllvm(Yc; family = Poisson(), K = 1, kw...),
@@ -53,9 +59,9 @@ using Distributions: Poisson, Binomial
          (f, Y, N) -> N === nothing ? predict(f, Y, Xs) : predict(f, Y, Xs; N = N), true),
         ("QuadraticFit",
          fit_quadratic_gllvm(Yc; family = Poisson(), K = 1, kw...),
-         fit_quadratic_gllvm(Yb; family = Binomial(), K = 1, N = N10, kw...),
-         (f, Y, N) -> getLV(f, Y),
-         (f, Y, N) -> predict(f, Y), false),
+         qb0,
+         (f, Y, N) -> N === nothing ? getLV(f, Y) : getLV(f, Y; N = N),
+         (f, Y, N) -> N === nothing ? predict(f, Y) : predict(f, Y; N = N), true),
     )
 
     for (name, fc, fb, lv, pr, takesN) in cases
@@ -81,7 +87,10 @@ using Distributions: Poisson, Binomial
                 e
             end
             @test err isa ArgumentError && occursin("Y[2, 7] = NaN", err.msg)
-            @test occursin("put a valid value there", err.msg) && !occursin("`N`", err.msg)
+            # Methods with a `mask` keyword point to it; the others say to put a value there.
+            advice = name in ("RowEffectFit", "GllvmSpeciesCovFit", "FourthCornerFit") ?
+                     "pass the observation mask as `mask`" : "put a valid value there"
+            @test occursin(advice, err.msg) && !occursin("`N`", err.msg)
 
             # Binomial N = 10 fit: omitting N (one trial assumed) is refused, not a
             # silent ordination against the wrong trial counts.

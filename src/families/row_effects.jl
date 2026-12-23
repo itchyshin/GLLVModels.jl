@@ -79,10 +79,11 @@ keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` 
 function getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
-    _check_postfit_response(fit.family, Y, N, "getLV(::RowEffectFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
+    _check_postfit_response(fit.family, Y, N, "getLV(::RowEffectFit)";
+                            mask = msk, takes_mask = true)
     O = _build_offset_row(fit.ρ, p)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
