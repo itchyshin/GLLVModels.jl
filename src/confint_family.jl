@@ -288,6 +288,12 @@ function _ci_offset(offset, Y::AbstractMatrix, mask)
     return O
 end
 
+# Whether `confint(fit, Y; method = :bootstrap)` has a route for this fit. `QuadraticFit`,
+# `RowEffectFit` and `CensoredPoissonFit` have no simulator, and a Student-t fit with
+# estimated ν is refused in `confint`.
+_ci_has_bootstrap(fit) = !(fit isa Union{QuadraticFit, RowEffectFit, CensoredPoissonFit} ||
+                           (fit isa StudentTFit && fit.estimated_nu))
+
 # The adapter's objective must be computable at the fitted values. Every adapter wraps its
 # marginal in a `try` and returns the barrier 1e12 when the marginal throws or is not finite,
 # which is right inside an optimiser or a profile search but wrong at the estimates themselves:
@@ -297,6 +303,7 @@ end
 # has no route for unobserved cells (`GllvmCovFit`, `RowEffectFit`, `OrdinalPerTraitCovFit`,
 # `BetaBinomialFit`, `TweedieFit`, `OrderedBetaFit`): the marginal throws on the first
 # `missing`. It is refused here, with the count of `missing` cells when there are any.
+# Wald and profile only: the bootstrap never evaluates the objective on `Y`.
 function _ci_require_objective(fit, ad::_FamilyCI, Y::AbstractMatrix)
     v = try
         ad.nll(ad.θ)
@@ -310,8 +317,10 @@ function _ci_require_objective(fit, ad::_FamilyCI, Y::AbstractMatrix)
     nmiss > 0 && throw(ArgumentError(
         "confint: Y has $nmiss `missing` cell(s), and the interval code for $T has no route for " *
         "unobserved cells, so the log-likelihood of the fit cannot be evaluated and every standard " *
-        "error would be NaN. Intervals for a fit made from a Y with missing cells are not " *
-        "available for this fit type."))
+        "error would be NaN. Wald and profile intervals for a fit made from a Y with missing cells " *
+        "are not available for this fit type." *
+        (_ci_has_bootstrap(fit) ?
+         " method = :bootstrap still works; the data sets it simulates have no missing cells." : "")))
     throw(ArgumentError(
         "confint: the log-likelihood of this $T cannot be evaluated at the fitted values on the " *
         "data given (the marginal threw or was not finite), so every standard error would be NaN. " *
@@ -4030,7 +4039,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         end
         _check_ci_objective(fit, ad, O, objective, alt)
     end
-    _ci_require_objective(fit, ad, Y)
+    method === :bootstrap || _ci_require_objective(fit, ad, Y)
     return ad, is_aghq
 end
 

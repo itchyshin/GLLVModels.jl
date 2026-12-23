@@ -46,7 +46,16 @@ using Test, GLLVModels, Random, Distributions, Logging
                 applicable(stderror, fit, Ym) && @test_throws ArgumentError stderror(fit, Ym; kw...)
                 @test_throws ArgumentError vcov(fit, Ym; kw...)
                 @test_throws ArgumentError confint(fit, Ym; method = :profile, parm = "beta[1]", kw...)
+                # the message offers the bootstrap only where there is one
+                @test e isa ArgumentError && occursin("method = :bootstrap still works", e.msg) == (T !== RowEffectFit)
             end
+        end
+        @testset "bootstrap on data with missing cells still works" begin
+            _, Y0, fitter, kw, _ = cases[1]
+            Ym = wm(Y0)
+            b = confint(fitter(Ym), Ym; method = :bootstrap, n_boot = 12, seed = 1, parm = "beta", kw...)
+            @test b.n_converged >= 10
+            @test all(isfinite, b.lower) && all(isfinite, b.upper) && all(b.lower .< b.upper)
         end
         @testset "a fit on complete data is unchanged" begin
             for (label, Y0, fitter, kw, T) in cases[[1, 4]]

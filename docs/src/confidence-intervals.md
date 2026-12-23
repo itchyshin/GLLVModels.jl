@@ -29,8 +29,8 @@ marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
 intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
-types that do not take a `mask` are listed in [`confint`](@ref); for those, a `Y` with
-`missing` cells gives `NaN` standard errors, so intervals are not available.
+types that do not take a `mask` are listed in [`confint`](@ref); for those, Wald and
+profile intervals on a `Y` with `missing` cells are refused with an `ArgumentError`.
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
