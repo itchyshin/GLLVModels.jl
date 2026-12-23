@@ -10,10 +10,10 @@
 #
 # and -2ℓ_profile = np (log 2π + 1 - log np) + (n - 1) logdet Ã + g. `E` is Ã,
 # plus n (L_phy L_phy') .* S when K_phy > 0. g has many local minima: about one
-# for each sign pattern of ρ, and sometimes two scales within one pattern. The
-# search below is p × p algebra; the data are read once, to form ȳ, X̄, a0, a1
-# and A2. Its result is only a proposal: the fitter tests it on the full
-# likelihood before use.
+# for each sign pattern of ρ, and sometimes more than one within a pattern, mostly
+# with different β. The search below is p × p algebra; the data are read once, to
+# form ȳ, X̄, a0, a1 and A2. Its result is only a proposal: the fitter tests it on
+# the full likelihood before use.
 
 struct _PhyBetween
     E::Matrix{Float64}
@@ -374,11 +374,12 @@ end
 
 # `params` with the loadings of the site factors replaced by the PPCA loadings of
 # the within-site scatter of y - Xβ (trait means taken out), in σ_eps units. The
-# within-site scatter does not depend on the phylogenetic draw, so this site
-# covariance is the same whichever mode the fit is in. A fit that explains trait
-# means with the site factors has its loadings bent towards those means; a
-# better mode can then be above the fit at the fitted site covariance and below
-# it at this one.
+# within-site scatter does not depend on the phylogenetic draw, so without a
+# covariate that varies between sites this site covariance is the same whichever
+# mode the fit is in (with one it moves with the fitted slope). A fit that
+# explains trait means with the site factors has its loadings bent towards those
+# means; a better mode can then be above the fit at the fitted site covariance
+# and below it at this one.
 function _phy_unique_within_params(params::Vector{Float64}, y::AbstractMatrix, X,
                                    K::Integer, β_range::UnitRange{Int},
                                    b_range::UnitRange{Int})
@@ -392,9 +393,10 @@ function _phy_unique_within_params(params::Vector{Float64}, y::AbstractMatrix, X
     return out
 end
 
-# Scale factors tried along the ray of a start before the descent. Within one
-# sign pattern g can have two minima that differ in the size of ρ, and the
-# coordinate descent stays with the one it starts next to.
+# Scale factors tried along the ray of a start before the descent. When Σ_phy is
+# nearly singular (identical tips) g has a long narrow valley, along which the
+# coordinate descent can stop far from the minimum. A start of the right size gets
+# there.
 const _PHY_MODE_RAY = 2.0 .^ (-3:0.5:3)
 
 # Lowest point found for (ρ, β) at the site covariance of `params`, written back

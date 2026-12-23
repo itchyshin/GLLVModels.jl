@@ -73,10 +73,13 @@ local optimum, where
 a .* (S⁻¹ a) = 1,       f = p - 2 Σ_t log|a_t| + const.                        (4)
 ```
 
-That is `2^(p-1)` different fits up to the global flip, with different
-likelihoods, separated by barriers at `σ_phy,t = 0`. For the pattern `s` the
-solution is `a = s .* v_s`, where `v_s > 0` solves (4) for `s s' .* S`
-(`_phy_unique_mean_scale`).
+When `S` links all traits that is `2^(p-1)` different fits up to the global
+flip, in general with different likelihoods, separated by barriers at
+`σ_phy,t = 0`. When `S` has zero blocks (two independent trees, and every tree
+covariance from `sigma_phy_dense`, which drops the root edge) the traits of one
+block can flip together without a change in `B`, so `b` blocks leave `2^(p-b)`
+different likelihoods. For the pattern `s` the solution is `a = s .* v_s`, where
+`v_s > 0` solves (4) for `s s' .* S` (`_phy_unique_mean_scale`).
 
 **Finite barriers otherwise.** With `Ψ` present the barrier at `σ_phy,t = 0`
 is finite, but along one coordinate the likelihood is still a double well.
@@ -98,10 +101,12 @@ g = np log T(ρ_t) - (np - 1) log q(ρ_t) + logdet C₀.                        
 ```
 
 `T` and `q` are positive quadratics. Setting the derivative to zero gives
-`np T' q - (np - 1) q' T = 0`, a cubic in `ρ_t`: at most two local minima,
-one on each side, with a maximum between them. Which well is deeper is
-decided by the terms linear in `ρ_t`, that is by the other traits through `b`.
-A gradient method started in the shallower well stays there.
+`np T' q - (np - 1) q' T = 0`, a cubic in `ρ_t`: at most two local minima, with
+a maximum between them. They are almost always on either side of zero; with site
+factors both can be on one side (131 of 211,602 coordinates with two minima in
+random draws). Which well is deeper is decided by the terms linear in `ρ_t`, that
+is by the other traits through `b`. A gradient method started in the shallower
+well stays there.
 
 So the surface is that of `p` coupled double wells. The code before this
 change moves between wells only by negating one `ρ_t` at its current size and
@@ -117,7 +122,8 @@ optimum of pattern `s` is `2p - h(s)` with
 `S_ij ≥ 0`, `w' (s s' .* S) w ≤ w' S w`, so
 
 ```
-h(s) ≤ h(1):   the pattern sign(σ_phy) = sign(m) is best, up to the global flip.   (6)
+h(s) ≤ h(1):   the pattern sign(σ_phy) = sign(m) is best, up to a flip of all
+               traits of one block of S.                                        (6)
 ```
 
 **Any noise level, diagonal site covariance, `S⁻¹` without positive
@@ -172,20 +178,28 @@ tree covariance with the signs of some traits turned. In general it is a
 combinatorial problem; the sign patterns of the leading eigenvectors of `S`
 are cheap candidates, and single flips that raise `h` improve one of them.
 
-**Correction after the first measurements: two sizes within one pattern.**
-Sections 2 and 3 count one optimum per sign pattern. That holds in the limit
-(3) only. Data set 49 of the confirmation set (tree, 12 traits, 120 sites)
-has two minima of `g` in the pattern `sign(m)`: one with the sizes of (4), and
-a lower one with scales 1.3 to 2.2 times larger, in which `m ./ σ_phy` is
-almost the same number for every trait (one common draw of the tree's shared
-component) and the site covariance explains the rest. The coordinate moves of
-section 4 started at the sizes of (4) end in the first, which is worse than the
-fit by 0.96 log-likelihood units; the second is better than the fit by 0.28. So
-the size of a start matters and is searched too. The `S` of this data set has
-only two distinct tips (two groups of identical tips, rank 2), so (4), which
-needs `S⁻¹`, does not describe its optimum. It is the only fit in the
+**Correction after the first measurements: a descent can stop early.** Data
+set 49 of the confirmation set (tree, 12 traits, 120 sites) has an `S` with only
+two distinct tips (two groups of identical tips, rank 2), so (4), which needs
+`S⁻¹`, does not describe its optimum. In the pattern `sign(m)` its `g` has one
+minimum, 0.284 log-likelihood units better than the fit, with scales 2.3 to 2.6
+times the sizes of (4) and `m ./ σ_phy` almost the same number for every trait
+(one common draw of the tree's shared component). It lies in a long narrow
+valley. The coordinate moves of section 4 started at the sizes of (4) are still
+0.32 units worse than the fit after their 30 cycles, with a gradient of norm
+0.6, and 0.265 better after 10,000 cycles. Newton steps with exact derivatives
+reach the minimum from every size between 1/8 and 4. So the size of a start
+matters to the descent and is searched too. It is the only fit in the
 measurements that the sizes changed; with 0.001 added to the diagonal of its
-`S` the fit needs no search.
+`S` the fit needs no search. (This note first read the early stop as a second
+minimum in the same pattern.)
+
+**More than one minimum within one pattern.** Sections 2 and 3 count one optimum
+per sign pattern. That holds in the limit (3) only. The minima of `g` at the
+fitted site covariance were counted on 357 simulated data sets with 4 to 7
+traits, by Newton steps from every sign pattern at seven sizes. 121 of them have
+a pattern with two or more minima: 119 of the 289 with fixed effects, where the
+minima of one pattern mostly differ in `β`, and 2 of the 68 without.
 
 **Second correction: modes that differ in the site covariance.** Everything
 above holds the site covariance fixed. A fit can also explain some trait means
@@ -201,10 +215,11 @@ than the fit, at the value gllvmTMB reports.
 
 The within-site scatter `W` is free of this: its distribution does not depend
 on `u`, and it does not change when a constant is added to a trait. A PPCA of
-`W` gives loadings that are the same whichever mode the fit is in. At that
-site covariance the search of section 4 finds, for data set 2414, a point that
-is better than the fit by 0.869 log-likelihood units. So the search is run at
-two site covariances.
+`W` gives loadings that are the same whichever mode the fit is in, as long as no
+covariate varies between the sites. With such a covariate `W` is computed from
+`y - Xβ̂` and moves with the fitted slope. At that site covariance the search of
+section 4 finds, for data set 2414, a point that is better than the fit by 0.869
+log-likelihood units. So the search is run at two site covariances.
 
 ## 4. The search
 
@@ -260,13 +275,15 @@ because (2) needs only `p × p` algebra and no pass over the data.
    `y - Xβ̂` (`_phy_unique_within_params`). The point found is tested against
    the fitted optimum on the full likelihood, as in step 7.
 
-Every descent is run to its end. An earlier version ranked the descents after
-two cycles and finished only the three lowest; on the fresh set that rule
-dropped a start whose descent ends at a lower `g` than the fit in at least two
-data sets (1816 and 1333), so it was taken out.
+No descent is dropped before step 5 stops it. An earlier version ranked the
+descents after two cycles and finished only the three lowest; on the fresh set
+that rule dropped a start whose descent ends at a lower `g` than the fit in at
+least two data sets (1816 and 1333), so it was taken out.
 
 A fit already in the best mode found pays the two searches and is returned
-unchanged, bit for bit.
+unchanged, bit for bit. When a covariance cannot be factorised during the search
+or its restart (data with almost no noise, or a `Σ_phy` that is not positive
+definite), the fit in hand is returned.
 
 ## 5. What this does not do
 
@@ -277,6 +294,19 @@ unchanged, bit for bit.
 - For `S` with negative entries the candidates are a heuristic for a
   combinatorial problem. The measurements show the largest remaining shortfall
   there.
+- The shifts of step 3 move one fixed effect at a time from `β̂`. A better mode
+  that needs two of them to move together can be missed.
+- For `S` without a negative entry only `s = 1` is tried. Statement (7) covers
+  the `S` whose inverse has no positive off-diagonal entry. A kernel or a
+  pedigree can break that condition, and then a mixed pattern can be better.
+- With `has_diag` a fit can also stop at a local optimum of the site covariance,
+  which this search holds fixed.
+- It finds a higher likelihood, not estimates that are nearer to the truth. With
+  one draw for all sites the data say little about the scales. On the 470 of 1385
+  simulated fits that the search raised in the review, the covariance
+  `(σ_phy σ_phy') .* S` came nearer to the simulated one in 256 and moved away
+  from it in 214 (median relative error 0.96 before and 0.95 after), and the
+  scales came nearer in 210 and moved away in 260 (0.72 and 0.74).
 - Fits with `X_lv` take another path and are not searched.
 
 ## 6. Checks of the statements above

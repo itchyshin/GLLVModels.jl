@@ -150,6 +150,20 @@ end
         end
     end
 
+    @testset "the default descent reaches the end when Σ_phy is strongly correlated" begin
+        # Correlation 0.99 between all traits. Without the extrapolated point the
+        # default 30 cycles stop 7e-3 above the end of a long descent, and one
+        # cycle stops 0.2 above it.
+        ybar = [1.0, 2.0, 0.5, 1.5, 3.0]
+        S99 = 0.99 .* ones(5, 5) .+ 0.01 .* Matrix(1.0I, 5, 5)
+        b99 = G._PhyBetween(Matrix(1.0I, 5, 5), S99, 100, ybar, zeros(5, 0), 500.0,
+                            Float64[], zeros(0, 0))
+        short = 0.5 .* ybar; long = copy(short)
+        g_short = G._phy_between_descend!(short, Float64[], b99)
+        g_long = G._phy_between_descend!(long, Float64[], b99; maxcycle = 20_000, tol = 0.0)
+        @test g_short ≤ g_long + 1e-6
+    end
+
     @testset "real roots of a cubic" begin
         @test sort(G._real_cubic_roots(1.0, -6.0, 11.0, -6.0)) ≈ [1.0, 2.0, 3.0]
         @test G._real_cubic_roots(2.0, 0.0, 2.0, 4.0) ≈ [-1.0]
@@ -207,6 +221,31 @@ end
         hit = findfirst(q -> q[1] == s || q[1] == -s, turned)
         @test hit !== nothing
         @test turned[hit][2] ≈ G._phy_unique_mean_scale(tree)
+    end
+
+    @testset "candidates for a Σ_phy with negative entries" begin
+        # The signs of the four leading eigenvectors are offered, and one more
+        # pattern that no single flip improves. For this matrix that one is the
+        # best of all 32 patterns and none of the four eigenvectors has it.
+        S = [ 1.0  -0.1  -0.11  0.36  0.36 -0.35
+             -0.1   1.0  -0.01 -0.18  0.04 -0.31
+             -0.11 -0.01  1.0  -0.36  0.57 -0.05
+              0.36 -0.18 -0.36  1.0  -0.38 -0.21
+              0.36  0.04  0.57 -0.38  1.0  -0.01
+             -0.35 -0.31 -0.05 -0.21 -0.01  1.0]
+        pats = G._phy_unique_sign_patterns(S)
+        offered(s) = any(q -> q[1] == s || q[1] == -s, pats)
+        vecs = eigen(Symmetric(S)).vectors
+        leading = [sign.(vecs[:, 7 - k]) for k in 1:4]
+        @test all(offered, leading)
+        size_of(s) = sum(log, G._phy_unique_mean_scale(s .* S .* s'))
+        all_patterns = [[1.0; [isodd(code >> (t - 1)) ? -1.0 : 1.0 for t in 1:5]] for code in 0:31]
+        best = all_patterns[argmax(size_of.(all_patterns))]
+        @test offered(best)
+        @test !any(s -> s == best || s == -best, leading)
+        for (s, v) in pats
+            @test v ≈ G._phy_unique_mean_scale(s .* S .* s')
+        end
     end
 
     @testset "shifts of a pencil visit each sign pattern once" begin
@@ -454,16 +493,107 @@ end
         moved_to(fit, ll_R, Y, S, X, 2)
     end
 
+    @testset "a second restart: 3 traits, 7 sites" begin
+        # Without the search: logLik -15.087450. gllvmTMB: -11.017855 with one start
+        # and with ten. With one search restart the fit stops at -11.081513; the
+        # search from there finds a second point below it.
+        Y = [
+              0.92   1.03   0.51   1.18   0.96   0.43   0.75
+             -4.63  -4.29  -3.03  -4.33  -3.97  -2.25  -4.65
+             -1.36  -1.25  -0.89  -1.87  -1.22  -0.25  -1.55
+        ]
+        S = [
+                1.0  -0.4521  -0.4521
+            -0.4521      1.0  -0.4521
+            -0.4521  -0.4521      1.0
+        ]
+        x1 = [-0.87, 1.01, 1.11, 0.49, 0.59, 0.47, -0.18]
+        X = ones(size(Y, 1), size(Y, 2), 2)
+        X[:, :, 2] .= reshape(x1, 1, :)
+        ll_R = -11.0178554099
+        fit = fit_gaussian_gllvm(Y; K = 1, has_phy_unique = true, Σ_phy = S, X = X)
+        moved_to(fit, ll_R, Y, S, X, 1)
+        @test count(st -> st.name === :phy_mode_search && st.accepted,
+                    optimizer_info(fit).stages) ≥ 2
+    end
+
+    @testset "has_diag: the second site covariance is laid out correctly" begin
+        # The two diagonal blocks sit before Λ_B in the parameter vector. Without the
+        # search, or with the loadings of the second site covariance written to the
+        # wrong place, the fit stops at logLik -83.615741. gllvmTMB with
+        # `latent(0 + trait | site, d = 2, unique = TRUE)` also stops there with one
+        # start and with ten; with 50 starts it reports -83.115849.
+        Y = [
+            -7.12  -9.41   -6.5  -6.97  -8.73  -9.39  -8.63  -7.74  -7.39  -10.61  -9.21  -7.45  -7.65
+             2.37   4.96    0.3  -0.03   4.55  -0.75   1.72   4.24   1.14   -1.31   3.49  -0.54   0.44
+            -0.37  -4.52   0.16  -0.71  -5.98  -1.63  -2.62  -3.64  -2.57   -1.17  -4.39   0.06  -0.87
+            -0.65   0.69   0.08  -0.76   1.17   0.58   0.32  -1.86  -0.41    1.89   1.02  -0.47   -0.5
+        ]
+        S = [
+            6.5326  0.0055     0.0  0.0012
+            0.0055  0.0322     0.0  0.0026
+               0.0     0.0  0.1362     0.0
+            0.0012  0.0026     0.0  0.0014
+        ]
+        ll_R = -83.1158489796
+        fit = fit_gaussian_gllvm(Y; K = 2, X = ones(4, 13, 1), has_diag = true,
+                                 has_phy_unique = true, Σ_phy = S)
+        @test fit.converged
+        @test abs(fit.logLik - ll_R) ≤ _modes_ll_tol(fit.logLik, ll_R)
+        @test count(st -> st.name === :phy_mode_search && st.accepted,
+                    optimizer_info(fit).stages) ≥ 1
+    end
+
+    @testset "a failure in the search does not lose the fit in hand" begin
+        # Two trait correlation matrices that are not positive definite (smallest
+        # eigenvalues -0.030 and -0.251), as rounding or a pairwise estimate can give.
+        # The stages before the search return a converged fit. The restart of the
+        # search then reaches scales at which a covariance cannot be factorised; that
+        # must not turn the fit into an error. The log-likelihoods are those of the
+        # source before the search.
+        Y1 = [
+             0.59  -0.94   0.62  -0.33  -0.36   0.26   0.16   1.18   0.07
+             1.25   0.76   1.69  -0.04   0.74   0.54   0.98   0.33   0.94
+            -1.20   2.25   0.53   1.62   0.04   0.24   0.96   0.90   0.19
+             1.67   0.47   1.34   2.38  -0.12   1.63   1.92   0.55   0.66
+        ]
+        S1 = [
+             1.00  -0.44   0.43  -0.51
+            -0.44   1.00   0.14  -0.23
+             0.43   0.14   1.00   0.24
+            -0.51  -0.23   0.24   1.00
+        ]
+        Y2 = [
+             0.12  -0.37  -0.12  -0.52   0.56  -0.55  -4.38
+             1.84   0.44   1.26  -1.18   1.34   1.38  -5.45
+             0.07   0.94  -0.21   1.46  -1.54  -2.01   4.04
+            -0.40   0.53  -0.94  -0.94   0.78   1.22  -1.77
+        ]
+        S2 = [
+             1.00   0.71   0.06  -0.39
+             0.71   1.00   0.66  -0.90
+             0.06   0.66   1.00   0.16
+            -0.39  -0.90   0.16   1.00
+        ]
+        for (Y, S, ll) in ((Y1, S1, -41.6182697), (Y2, S2, -40.0701929))
+            @test eigmin(S) < -0.02
+            fit = fit_gaussian_gllvm(Y; K = 1, has_phy_unique = true, Σ_phy = S)
+            @test fit.converged
+            @test fit.logLik ≥ ll - 1e-5
+        end
+    end
+
     # Two parts of the search matter only with 10 or more traits in the
     # measurements, so their data sets are read from files (rows are traits).
     fixture(name) = readdlm(joinpath(@__DIR__, "..", "fixtures", "phy_unique_modes", name),
                             ',', Float64)
 
-    @testset "two sizes in one sign pattern: 12 traits, 120 sites" begin
+    @testset "a descent that needs a larger start: 12 traits, 120 sites" begin
         # Without the search: logLik -614.944709. gllvmTMB: -614.660417 with one start
-        # and with ten. The better mode has the signs of the trait means and larger
-        # scales than the closed-form start; the descent from that start ends
-        # elsewhere, and only the sizes tried along its ray reach the better mode.
+        # and with ten. The better mode has the signs of the trait means and scales
+        # 2.3 to 2.6 times the closed-form start. g has one minimum in this sign
+        # pattern, in a long narrow valley: the descent from the closed-form start
+        # stops on the way, above the fit, and a start with larger sizes gets there.
         # Σ_phy has two groups of identical tips here (rank 2). On such matrices
         # gllvmTMB ends about 1.4e-4 below this fitter, inside the tolerance.
         Y = fixture("size_y.csv")
