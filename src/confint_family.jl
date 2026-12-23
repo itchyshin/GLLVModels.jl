@@ -2934,6 +2934,7 @@ function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
         τ = θv[(rr + 1):(rr + C - 1)]
         v = try
             -ordinal_marginal_loglik_laplace(Yo, Λ, τ; link = fit.link, mask = M,
+                                             _ordered_cutpoints = false,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -3025,7 +3026,8 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         τ = _unpack_free_tau_pertrait(θv[(p + rr + 1):(p + rr + ncut)], C)
         v = try
             -ordinal_marginal_loglik_laplace_pertrait(Yo, Λ, β, τ, C;
-                link = fit.link, mask = M, maxiter = newton_maxiter, tol = newton_tol)
+                link = fit.link, mask = M, _ordered_cutpoints = false,
+                maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -3090,7 +3092,7 @@ function _family_ci(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix;
         O = _build_offset(Xfit, γ)
         v = try
             -ordinal_marginal_loglik_laplace_pertrait(Y, Λ, β, τ, C;
-                link = fit.link, offset = O,
+                link = fit.link, offset = O, _ordered_cutpoints = false,
                 maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
