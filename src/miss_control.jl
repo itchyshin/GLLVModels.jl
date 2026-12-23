@@ -181,8 +181,9 @@ end
 
 # Value checks on a predictor `x` for the missing-predictor fitters. `label(s)` names entry s in a
 # message. A predictor with a single observed value has no spread to start σ_x from (the start was
-# the std of one number, NaN, and the fit returned logLik = -Inf with no message), and an Inf entry
-# is neither observed nor missing (missing and NaN mark a missing value).
+# the std of one number, NaN; three fitters returned logLik = -Inf with no message and
+# fit_gaussian_mi_phylo raised a PosDefException), and an Inf entry is neither observed nor missing
+# (missing and NaN mark a missing value).
 function _check_mi_x_values(caller::AbstractString, x, label::Function)
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     for s in findall(isobs)

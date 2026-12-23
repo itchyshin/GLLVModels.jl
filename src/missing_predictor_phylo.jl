@@ -142,7 +142,8 @@ function fit_gaussian_mi_phylo(y::AbstractMatrix, x::AbstractVector,
         "fit_gaussian_mi_phylo: y[$(bady[1]), $(bady[2])] = $(y[bady]) is missing or not finite; " *
         "this fitter has no response mask, so pass a complete y."))
     Af = Float64.(A)
-    maximum(abs, Af .- Af') <= 1e-8 * max(1.0, maximum(abs, Af)) || throw(ArgumentError(
+    # an asymmetry up to 1e-5 of the largest entry is accepted as rounding
+    maximum(abs, Af .- Af') <= 1e-5 * maximum(abs, Af) || throw(ArgumentError(
         "fit_gaussian_mi_phylo: A must be symmetric (a phylogenetic correlation matrix)."))
     xo = Float64[Float64(x[i]) for i in obs]
     pc = _mi_phylo_precompute(Float64.(A), obs, mis)

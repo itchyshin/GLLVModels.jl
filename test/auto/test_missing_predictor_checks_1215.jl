@@ -1,9 +1,9 @@
 using GLLVModels, Test, Random, Distributions, LinearAlgebra
 
 # Input checks in the missing-predictor fitters. Each of these used to return logLik = -Inf with
-# converged = false and no message (a single observed x, a non-finite x or Z), run on a bad matrix
-# (a missing or NaN response, a non-symmetric A in fit_gaussian_mi_phylo) or end in a BoundsError
-# (K > p in fit_gllvm_mi).
+# converged = false and no message (a single observed x, a non-finite x or Z), raise a raw error
+# (a single observed x or a missing or NaN response in fit_gaussian_mi_phylo, K > p in
+# fit_gllvm_mi) or run on a bad matrix (a non-symmetric A in fit_gaussian_mi_phylo).
 @testset "missing-predictor fitters: input checks" begin
     rng = MersenneTwister(1215)
     p, n = 6, 40
@@ -40,7 +40,13 @@ using GLLVModels, Test, Random, Distributions, LinearAlgebra
     @test occursin("y[3, 8]", msg(() -> fit_gaussian_mi_phylo(ynan, xs, A; K = 1)))
     Aasym = copy(A); Aasym[1, 2] = 0.9
     @test occursin("symmetric", msg(() -> fit_gaussian_mi_phylo(y, xs, Aasym; K = 1)))
-    @test isfinite(fit_gaussian_mi_phylo(y, xs, A; K = 1).logLik)
+    fA = fit_gaussian_mi_phylo(y, xs, A; K = 1)
+    @test isfinite(fA.logLik)
+    # rounding asymmetry (1e-6 relative) is accepted and leaves the fit unchanged; 1e-4 is refused
+    Around = copy(A); Around[1, 2] += 1e-6
+    @test fit_gaussian_mi_phylo(y, xs, Around; K = 1).logLik ≈ fA.logLik atol = 1e-4
+    Afar = copy(A); Afar[1, 2] += 1e-4
+    @test occursin("symmetric", msg(() -> fit_gaussian_mi_phylo(y, xs, Afar; K = 1)))
 
     # --- fit_gllvm_mi and fit_gllvm_mi_multi
     Yc = rand.(rng, Poisson.(exp.(0.5 .+ 0.3 .* Λ * z' .+ 0.2 .* x')))
