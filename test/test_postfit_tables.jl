@@ -229,6 +229,13 @@ using Distributions: Normal, quantile
                                                        psi_W = [-0.3, 0.5], sigma2_eps = 0.5)
         @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
                                                        psi_B = [Inf, 0.5])
+        # The r_compat route has the same rule, for a single number and for a vector.
+        for bad in (Inf, NaN, -0.3, [0.5, Inf], [NaN, 0.5])
+            @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                           psi_B = bad, r_compat = true)
+            @test_throws ArgumentError simulate_unit_trait(Random.MersenneTwister(1); n_traits = 2,
+                                                           psi_W = bad, r_compat = true)
+        end
         # A zero variance is valid: the unit-level draw of that trait is then all loadings.
         sim0 = simulate_unit_trait(Random.MersenneTwister(2); n_units = 5, n_obs_per_unit = 2,
                                    n_traits = 2, psi_B = [0.0, 0.5], psi_W = [0.0, 0.0],

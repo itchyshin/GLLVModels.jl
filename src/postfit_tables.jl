@@ -385,8 +385,8 @@ function _simulate_unit_trait_r(rng, U, O, T, K_B, K_W, alpha, Lambda_B, Lambda_
     recycle(::Nothing) = nothing
     function recycle(psi)                                       # R's rep_len(psi, n_traits)
         v = collect(Float64, psi isa Real ? [psi] : psi)
-        !isempty(v) && all(>=(0), v) ||
-            throw(ArgumentError("psi_B and psi_W must be non-empty and ≥ 0."))
+        !isempty(v) && all(x -> isfinite(x) && x >= 0, v) ||
+            throw(ArgumentError("psi_B and psi_W must be non-empty, finite and ≥ 0."))
         return [v[mod1(t, length(v))] for t in 1:T]
     end
     function loadings(L, K, nm)
