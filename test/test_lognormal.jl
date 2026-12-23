@@ -140,7 +140,7 @@ end
     Σ = Matrix{Float64}(I, p, p)
     for kw in ((; X_lv = reshape(x, n, 1)), (; X = reshape(repeat(x', p), p, n, 1)),
                (; K_W = 1), (; has_diag = true), (; K_phy = 1, Σ_phy = Σ),
-               (; has_phy_unique = true, Σ_phy = Σ), (; Σ_phy = Σ),
+               (; has_phy_unique = true, Σ_phy = Σ),
                (; alpha_lv_init = zeros(1, 1)))
         err = try GLLVModels.fit_lognormal_gllvm(Y; K = 1, kw...); nothing catch e; e end
         @test err isa ArgumentError
@@ -152,4 +152,23 @@ end
                                           Σ_phy = nothing, iterations = 500)
     @test same.loglik == fit.loglik
     @test same.Λ == fit.Λ
+    # `Σ_phy` alone adds no term: the same fit as without it
+    phy = GLLVModels.fit_lognormal_gllvm(Y; K = 1, Σ_phy = Σ)
+    @test phy.loglik == fit.loglik
+    @test phy.Λ == fit.Λ
+
+    # The message says to centre X (and X_lv) as well as log(Y). With a covariate of mean 5
+    # that call agrees with a fit that estimates the trait intercepts; without centring X
+    # the slope is far off.
+    msg(kw) = try GLLVModels.fit_lognormal_gllvm(Y; K = 1, kw...); "" catch e; e.msg end
+    X5 = reshape(repeat((5 .+ x)', p), p, n, 1)
+    @test occursin("X .- mean(X; dims = 2)", msg((; X = X5)))
+    @test occursin("X_lv .- mean(X_lv; dims = 1)", msg((; X_lv = reshape(x, n, 1))))
+    Y5 = exp.(β .+ 0.7 .* X5[:, :, 1] .+ Λ * randn(rng, 1, n) .+ 0.3 .* randn(rng, p, n))
+    Z = log.(Y5); Zc = Z .- sum(Z; dims = 2) ./ n
+    advised = GLLVModels.fit_gaussian_gllvm(Zc; K = 1, X = X5 .- sum(X5; dims = 2) ./ n)
+    joint = GLLVModels.fit_gaussian_gllvm(Z; K = 1, X = cat(GLLVModels._trait_intercept_design(p, n), X5; dims = 3))
+    @test advised.pars.β[1] ≈ joint.pars.β[end] atol = 1e-4
+    @test advised.logLik ≈ joint.logLik atol = 1e-6
+    @test abs(advised.pars.β[1] - 0.7) < 0.1
 end
