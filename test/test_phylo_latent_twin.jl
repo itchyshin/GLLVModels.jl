@@ -146,8 +146,13 @@ const _PL_SHORT_TIP_1E10_NEWICK = replace(_PL_SHORT_TIP_NEWICK, "1e-08" => "1e-1
     end
 
     @testset "issue 1218: extreme short tips refuse with Float64 precision message" begin
+        # The shared builder does not refuse: the Poisson fitter uses it too.
+        phy, _ = GLLVModels._phylo_latent_tree_precision(_PL_SHORT_TIP_1E10_NEWICK)
+        @test precision_logdet_check(phy)[3] > 1e-8
+        sp = repeat(["sp$i" for i in 1:12], inner = 2)
+        Y = randn(MersenneTwister(1), 4, 24)
         err = try
-            GLLVModels._phylo_latent_tree_precision(_PL_SHORT_TIP_1E10_NEWICK)
+            fit_phylo_latent_gllvm(Y, sp; d = 1, tree = _PL_SHORT_TIP_1E10_NEWICK)
         catch e
             e
         end
@@ -158,17 +163,11 @@ const _PL_SHORT_TIP_1E10_NEWICK = replace(_PL_SHORT_TIP_NEWICK, "1e-08" => "1e-1
         @test occursin("within 1.0e-8", err.msg)
         @test occursin("ill-conditioned but not singular", err.msg)
         @test occursin("correlation-kernel route", err.msg)
+        @test !occursin("vcv", err.msg)
         @test !occursin("GJL-GATE-PRECISION-FIT-LOGDET", err.msg)
-        rng = MersenneTwister(1)
-        sp = repeat(["sp$i" for i in 1:12], inner = 2)
-        Y = randn(rng, 4, 24)
-        err_fit = try
-            fit_phylo_latent_gllvm(Y, sp; d = 1, tree = _PL_SHORT_TIP_1E10_NEWICK)
-        catch e
-            e
-        end
-        @test err_fit isa ArgumentError
-        @test occursin("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64", err_fit.msg)
+        Yp = rand(MersenneTwister(2), 0:4, 4, 24)
+        fp = fit_phylo_latent_poisson_gllvm(Yp, sp; d = 1, tree = _PL_SHORT_TIP_1E10_NEWICK)
+        @test isfinite(fp.loglik)
     end
 
     @testset "test-phylo-tree-precision.R:42 species-to-node map by label" begin

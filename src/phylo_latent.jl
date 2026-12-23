@@ -183,7 +183,6 @@ function _phylo_latent_tree_precision(tree)
     node_labels = vcat(["node$(i)" for i in internal], labels)
     species_aug_id = index[1:n_tip]
     phy = PrecisionPhy(I, J, V, n_aug, n_tip, node_labels, log_det, scale, species_aug_id)
-    _phylo_latent_tree_precision_float64_gate(phy, minimum(e.edge_length))
     return phy, labels
 end
 
@@ -191,8 +190,9 @@ end
 # to store in `Float64` without rounding in `Q`: the analytic `log_det` shipped
 # with the bundle is still the right target, but `precision_logdet_check` no
 # longer agrees with it within `_PRECISION_FIT_LOGDET_TOL` (issue #1218).
-@noinline function _phylo_latent_tree_precision_float64_gate(phy::PrecisionPhy,
-        min_branch::Real)
+# Called by the Gaussian fitter only: the Poisson fitter shares the builder
+# above but does not use `log_det` and fits such trees.
+@noinline function _phylo_latent_tree_precision_float64_gate(phy::PrecisionPhy, tree)
     _, _, abs_diff = try
         precision_logdet_check(phy)
     catch err
@@ -205,6 +205,7 @@ end
     issuccess(F) ||
         _phylo_latent_refuse("tree branch lengths do not yield a positive-definite " *
             "augmented precision.", "GJL-GATE-PRECISION-FIT-PD")
+    min_branch = minimum(_phylo_latent_tree_edges(tree).edge_length)
     tol = _PRECISION_FIT_LOGDET_TOL
     throw(ArgumentError("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64: shortest branch " *
         "length is $(min_branch); the augmented phylogenetic precision cannot be " *
@@ -212,8 +213,9 @@ end
         "from the stored matrix) to match the analytic value within $(tol) " *
         "(|Δ| = $(abs_diff)). The precision matrix is ill-conditioned but not " *
         "singular. Use the correlation-kernel route instead of the sparse tree " *
-        "route (`fit_phylo_latent_gllvm` with `vcv`/`A`, or `fit_kernel_indep_gllvm` " *
-        "/ `fit_kernel_dep_gllvm` with the tip correlation matrix)."))
+        "route: `fit_kernel_indep_gllvm` or `fit_kernel_dep_gllvm` with the tip " *
+        "correlation matrix (an independent or unstructured trait covariance, " *
+        "not a rank-d one)."))
 end
 
 """
@@ -431,6 +433,7 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
     phy, tip_names = if tree !== nothing
         phy_t, labels_t = _phylo_latent_tree_precision(tree)
         _phylo_latent_coverage(levels, labels_t, observed, "phylo_tree tip labels")
+        _phylo_latent_tree_precision_float64_gate(phy_t, tree)
         (phy_t, labels_t)
     else
         dense isa AbstractMatrix || _phylo_latent_refuse(
