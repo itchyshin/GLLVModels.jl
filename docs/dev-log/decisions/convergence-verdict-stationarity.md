@@ -52,11 +52,11 @@ along `d` therefore reports "no change" when `(g'd)^2 / (2 d'Hd) <= eps_f`, howe
 
     |g_i| <= sqrt(2 * eps_f * H_ii).                                         (2)
 
-Example: `|f| = 3000`, so `eps_f` is about `1e-12`; a parameter with `H_ii = 1e10` (a
-log-SD of data in units of `1e-5`, or a slope on a covariate in units of `1e4`) cannot
-reach a gradient below `0.14`. A fixed `g_tol = 1e-5` is out of reach there, and the fit is
-still at the optimum to the last bit of `f`. This is why healthy fits stop on "no change"
-with gradients of `1e-5` to `0.3`.
+Example: `|f| = 3000`, so `eps_f` is about `1e-12`; a parameter with `H_ii = 1e10` (with 100
+sites, an intercept of a response with an SD of `1e-4`, or a slope on a covariate in units of
+`1e4`) cannot reach a gradient below `0.14`. A fixed `g_tol = 1e-5` is out of reach there, and
+the fit is still at the optimum to the last bit of `f`. This is why healthy fits stop on
+"no change" with gradients of `1e-5` to `0.3`.
 
 `eps_f` is measured, not assumed: it is the largest of `16 u max(1, |f|)`, the change in
 `f` when `x` moves by a few units in the last place in every coordinate, and the change
@@ -80,11 +80,14 @@ the tolerance in (3) is not set near `eps_f`.
 
 A stopping point is a real optimum, as far as the data and the arithmetic can tell, when
 
-    D(x) <= T,        T = max(eta, kappa * eps_f).                           (3)
+    D(x) <= T,        T = max(eta, min(kappa * eps_f, 1e-2)).                (3)
 
 `eta` is the statistical tolerance of section 1 and `kappa * eps_f` the floor of section 2.
 Defaults: `eta = 1e-3` log-likelihood units (every estimate within 0.045 standard errors
-of the optimum) and `kappa = 100`.
+of the optimum) and `kappa = 100`. The floor is capped at `1e-2`: a change of more than
+`1e-4` under a move of a few units in the last place is a jump in the objective, not
+rounding, and without a cap a jump next to `x` raises the threshold until every shortfall
+passes (a jump of 22 gave a threshold of 2200 in one simulated fit that was 15.8 short).
 
 `eta` was first set to `1e-4`, on a pilot run before the main measurement (493 fits, one
 seed, 69 flag sites). Among the 53 fits reported converged without a gradient test, the
@@ -133,11 +136,23 @@ of `eps_f` and small enough to stay in the quadratic region. The code starts at 
 finite-difference step `u^(1/3) max(1, |x_i|)` and rescales `h` so that `c2` is about `1e-4`
 (a move of about 0.01 standard errors).
 
-Coordinates alone miss a valley that runs across the axes, so two joint steps are also
-tried: every coordinate moved to its own parabola minimum, and the steepest-descent step of
-the diagonal model. The first joint step is repeated at four times the length while the
-objective keeps falling, because next to a failure region the coordinate probes have to be
-short and the moves they suggest are short as well.
+Next to a failure region `h` has to become short and the parabola shows little or nothing.
+When one side fails and the other side is lower, the code therefore also walks along that
+coordinate, away from the failure region, while the objective falls.
+
+Coordinates alone miss a valley that runs across the axes, so joint steps are also tried.
+First every coordinate moves to its own parabola minimum, and this step is repeated at four
+times the length while the objective keeps falling. Then, when the slopes that are left add
+up to more than `T / 1000`, up to six conjugate directions are followed, with each coordinate
+measured in its own standard errors `H_ii^(-1/2)`. They are needed for a covariate that is
+not centred: with calendar years as covariate (mean 2010, SD 6) the slope and the intercepts
+are correlated at 0.999996, the decrease along any single axis is about `1e-5` of `D`, and
+fits 2 to 121 below the optimum passed the test without them.
+
+What the search finds does depend on the units in extreme cases. The first step along a
+coordinate is `u^(1/3) max(1, |x_i|)` and `h` never exceeds `max(1, |x_i|)`. The slope of a
+covariate that was divided by `1e8` shows no curvature within that range, and its decrease is
+missed.
 
 The verdict uses what was actually found, not what was predicted:
 
@@ -152,12 +167,14 @@ in the pilot run it exceeded 0.1 at 44 of 493 stopping points where the referenc
 could gain no more than `1e-8`. It only chooses where to look.
 
 A jump of size `J` in the objective changes `D_found` by at most `J`, so jumps below `T`
-cannot fail a fit. A difference gradient at the same point would be `J / h`, which is why a
-gradient bound fails such fits (#502).
+cannot fail a fit. A larger jump next to the stop can. A difference gradient at the same point
+would be `J / h`, which is why a gradient bound fails such fits (#502).
 
 `D_found` is a lower bound on `D`: the probe can miss a decrease that needs a long curved
 path. It cannot invent one. So a fit whose reference optimum is less than `T` away can
-never lose `converged = true`.
+never lose `converged = true`. The converse does not hold: a fit that keeps its flag has no
+better point among those that were tried, and the bound of 0.045 standard errors belongs to
+`D`, not to `D_found`.
 
 ## 5. The shared rule
 
@@ -167,25 +184,33 @@ never lose `converged = true`.
                       or the stopping point passes (5) ).
 
 A fit that stops on its gradient test is not touched and pays nothing. Only a stop on
-"no change" or "small change" is checked. In the main run that took a median of 4.9 and at
-most 9.8 objective evaluations per parameter (1.7 when the flag was taken away, because the
-check stops at the first decrease that is large enough). The rule itself never changes
-estimates, log-likelihood or iteration counts.
+"no change" or "small change" is checked. On the 218 stops of that kind in the main run it
+takes a median of 4.9 and at most 16.5 objective evaluations per parameter (1.8 when the
+flag is taken away, because the check stops at the first decrease that is large enough) and
+2 percent of the time of those fits. The rule itself never changes estimates,
+log-likelihood or iteration counts.
 
 ## What the rule does not do
 
 - It does not test a fit that met its gradient test. Such a fit can still be far from the
-  optimum when the objective is nearly flat in the units used (small-unit Gaussian data,
-  refs #1933, #1419). No test at one point can see this: on a plateau `g' H^-1 g / 2` is
-  small as well.
-- A stopping point on the edge of a jump has a large `eps_f` and passes (3) by its second
-  term. The returned `noise` shows it.
+  optimum, because `g_tol` depends on the units. On a plateau (small-unit Gaussian data,
+  refs #1933, #1419) no test at one point can see this: `g' H^-1 g / 2` is small there as
+  well. The search of this rule cannot see it either for a covariate that was divided by
+  `1e8`: 12 of 12 simulated reduced-rank and fourth-corner fits were 0.38 to 170 short. #1882
+  centres and scales that covariate, and with it all 12 reach the optimum. In other cases the
+  test would see it: 16 of 20 simulated `fit_nb_gllvm` fits with `X_lv` in units of `1e-6` met
+  their gradient test 0.03 to 2.2 short, and (1) predicts that shortfall at the stop. To test
+  those stops too would take 15 to 71 percent of the time of an NB fit (20 to 100 responses,
+  two latent variables).
+- A stopping point on the edge of a jump has a large `eps_f`, and the threshold is then at
+  its cap of `1e-2` instead of `1e-3`. The returned `noise` shows it.
 - It does not look for a better optimum elsewhere. A saddle point is caught only when the
   objective falls along a coordinate or along one of the joint steps.
 - It does not continue the search. `_fit_stationarity` returns the better point, so a
   fitter can restart from it; that changes estimates and is a separate decision. In the
-  main run a continued search from the better point reached a stop that the rule accepts
-  in 18 of 71 refused fits, at up to 32 times the time of the fit.
+  main run, with the first version of this rule, a continued search from the better point
+  reached a stop that the rule accepts in 18 of 71 refused fits, at up to 32 times the time
+  of the fit.
 
 ## Where the rule is used
 
@@ -199,12 +224,15 @@ requests already change their verdict lines, and two existing tests assert `conv
 for fits that the rule refuses (`test/test_phylo_beta_xlv.jl`, 8.0 short of the reference
 optimum, and the null fit in `test/test_cross_kernel_fit.jl`, 1814.6 short).
 
-The flag is read in three places besides the user, so a changed flag has three indirect
-effects:
+A changed flag has indirect effects, because other functions read it:
 
 - `fit_studentt_gllvm` sends a fit that did not converge to its rescaled retry and keeps
   the retry when it is better. A stalled fit that used to be returned as converged can
   now come back with the retry's estimates.
+- `select_lv` chooses `best_k` among converged fits only. It can choose another rank, or stop
+  with an error when no rank is left. #1273 (ordinal, merged 17 Nov 2026) named this effect
+  for the same kind of change. `sanity_multi` reports the fit as not converged, and the R
+  bridge passes the flag on.
 - `fit_nb_gllvm` with `n_init > 1` prefers a converged start over one that is not.
 - The parametric bootstrap leaves out a replicate whose refit did not converge
   (`_bootstrap_refit_ok`). Intervals for the negative binomial, Student-t, grouped Gamma

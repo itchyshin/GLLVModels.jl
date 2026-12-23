@@ -362,6 +362,11 @@ const _STATIONARITY_ETA = 1e-3
 # told from rounding and also counts as an optimum.
 const _STATIONARITY_KAPPA = 100.0
 
+# The rounding term never lifts the threshold above this. A larger change under a move of
+# a few units in the last place is a jump in the objective, not rounding, and a jump next
+# to `x` must not hide a better point.
+const _STATIONARITY_MAX_FLOOR = 1e-2
+
 function _stationarity_value(objective, x)
     v = try
         objective(x)
@@ -378,20 +383,23 @@ end
 Test whether `x` is a minimum of `objective`, using objective values only.
 
 The largest decrease found near `x` is compared with
-`threshold = max(eta, kappa * noise)`. `noise` is the measured rounding error of the
+`threshold = max(eta, min(kappa * noise, 1e-2))`. `noise` is the measured rounding error of the
 objective at `x`: the largest of `16 eps() max(1, |f|)`, the change when `x` moves by a
 few units in the last place, and the change when `x` is evaluated a second time.
 
 Each coordinate is probed at `x - h` and `x + h`. The parabola through the three values
 has its lowest point `c1^2 / (8 c2)` below `f(x)`, where `c1 = f(x+h) - f(x-h)` and
-`c2 = f(x+h) - 2 f(x) + f(x-h)`; that is `g_i^2 / (2 H_ii)`, and the step cancels. Two
-joint steps follow for valleys that run across the axes. The verdict uses the decrease
-that was actually found, so `stationary = false` always comes with a point `x_better`
-whose objective is lower than `f(x)` by more than `threshold`.
+`c2 = f(x+h) - 2 f(x) + f(x-h)`; that is `g_i^2 / (2 H_ii)`, and the step cancels. A joint
+step follows and, when the slopes that are left could matter, up to six conjugate
+directions for valleys that run across the axes. The verdict uses the decrease that was
+actually found, so `stationary = false` always comes with a point `x_better` whose
+objective is lower than `f(x)` by more than `threshold`. `stationary = true` means that no
+such point was found, not that there is none.
 
 Returns `(stationary, decrease, threshold, noise, x_better, evaluations)`. The search
 stops at the first point that is low enough unless `full = true`. The last evaluation is
-at `x`. Cost: about four to nine evaluations per parameter.
+at `x`. Cost: about four to ten evaluations per parameter, and at most ten more per
+parameter plus thirty when conjugate directions are tried.
 """
 function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARITY_ETA,
         kappa::Real = _STATIONARITY_KAPPA, full::Bool = false)
@@ -412,7 +420,7 @@ function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARI
     end
     v = value(x0)
     _nll_failed(v) || (noise = max(noise, abs(v - f0)))
-    threshold = max(Float64(eta), Float64(kappa) * noise)
+    threshold = max(Float64(eta), min(Float64(kappa) * noise, _STATIONARITY_MAX_FLOOR))
     # The second difference aimed for: a move of about 0.01 standard errors, and well
     # clear of the rounding error.
     target = max(1e-4, 1e3 * noise)
@@ -420,8 +428,8 @@ function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARI
     best = f0
     x_better = copy(x0)
     low_enough() = !full && f0 - best > threshold
-    gradient = zeros(d)
-    curvature = zeros(d)
+    unit = zeros(d)     # one standard error of each coordinate, the others held fixed
+    slope = zeros(d)    # the gradient in those units
     move = zeros(d)
     z = copy(x0)
     for i in 1:d
@@ -430,12 +438,19 @@ function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARI
         h = cbrt(u) * scale
         h_used = h
         fp = NaN; fm = NaN; c1 = NaN; c2 = NaN
+        away = 0.0
         for stage in 1:4
             z[i] = x0[i] + h; fp_try = value(z)
             z[i] = x0[i] - h; fm_try = value(z)
             z[i] = x0[i]
             if _nll_failed(fp_try) || _nll_failed(fm_try)
-                h /= 30    # a probe point is in a failure region: come closer
+                # A probe point is in a failure region: note the other side when it is
+                # lower, and come closer.
+                if away == 0
+                    !_nll_failed(fp_try) && fp_try < f0 && (away = h)
+                    !_nll_failed(fm_try) && fm_try < f0 && (away = -h)
+                end
+                h /= 30
                 continue
             end
             fp = fp_try; fm = fm_try; h_used = h
@@ -456,16 +471,29 @@ function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARI
                 h = min(h * 100, scale)
             end
         end
+        # Next to a failure region the pairs are too short to show what is to be gained:
+        # walk along this coordinate, away from the region, while the objective falls.
+        last = f0
+        while away != 0 && abs(away) <= scale && !low_enough()
+            z[i] = x0[i] + away; v = value(z); z[i] = x0[i]
+            (_nll_failed(v) || v >= last) && break
+            last = v
+            v < best && (best = v; x_better = copy(x0); x_better[i] = x0[i] + away)
+            away *= 4
+        end
         isfinite(c1) || continue
-        gradient[i] = c1 / (2 * h_used)
-        curvature[i] = c2 / h_used^2
         if c2 > clear
-            move[i] = clamp(-h_used * c1 / (2 * c2), -10 * h_used, 10 * h_used)
-            # Confirm the lowest point of the parabola when it could matter.
-            if c1^2 / (8 * c2) > threshold / 4 && move[i] != 0
-                z[i] = x0[i] + move[i]; fc = value(z); z[i] = x0[i]
+            unit[i] = h_used / sqrt(c2)
+            slope[i] = c1 / (2 * h_used) * unit[i]
+            lowest = -h_used * c1 / (2 * c2)
+            move[i] = clamp(lowest, -10 * h_used, 10 * h_used)
+            # Confirm the lowest point of the parabola when it could matter: the point
+            # itself, however far it is, then the shorter move.
+            for m in (lowest, move[i])
+                (c1^2 / (8 * c2) > threshold / 4 && !low_enough()) || break
+                z[i] = x0[i] + m; fc = value(z); z[i] = x0[i]
                 if !_nll_failed(fc) && fc < best
-                    best = fc; x_better = copy(x0); x_better[i] = x0[i] + move[i]
+                    best = fc; x_better = copy(x0); x_better[i] = x0[i] + m
                 end
             end
         elseif min(fp, fm) < f0
@@ -473,8 +501,7 @@ function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARI
             move[i] = fp < fm ? h_used : -h_used
         end
     end
-    # Joint steps: every coordinate to the lowest point of its own parabola, then the
-    # steepest-descent step of the diagonal model.
+    # Joint step: every coordinate to the lowest point of its own parabola.
     if !low_enough() && any(!iszero, move)
         whole = NaN
         for t in (1.0, 0.5, 0.25, 0.1)
@@ -499,15 +526,45 @@ function _fit_stationarity(objective, x::AbstractVector; eta::Real = _STATIONARI
             v < best && (best = v; x_better = zz)
         end
     end
-    gg = sum(abs2, gradient)
-    gHg = sum(gradient[i]^2 * max(curvature[i], 0.0) for i in 1:d; init = 0.0)
-    if !low_enough() && gg > 0 && gHg > 0
-        for t in (1.0, 0.3, 0.1)
-            zz = x0 .- (t * gg / gHg) .* gradient
+    # Conjugate directions, every coordinate in its own standard errors. A valley that runs
+    # across the axes, such as the one between the intercepts and the slope of an uncentred
+    # covariate, hides a large decrease behind small slopes, and the steps above show little
+    # of it. At an optimum no slope is left and this is skipped.
+    here = copy(x0)
+    f_here = f0
+    dir = -slope
+    small = sqrt(target)
+    rounds = sum(abs2, slope) / 2 > threshold / 1000 ? 6 : 0
+    for round in 1:rounds
+        along = dot(slope, dir)
+        (along < 0 && !low_enough()) || break
+        # The lowest point along `dir`, from the slope and one more value.
+        t = small / norm(dir)
+        v = value(here .+ t .* unit .* dir)
+        _nll_failed(v) && break
+        bend = 2 * (v - f_here - along * t) / t^2
+        step = bend > 0 ? -along / bend : 1 / norm(dir)
+        f_next = f_here
+        for part in (1.0, 0.25, 0.05, 0.01)
+            zz = here .+ (part * step) .* unit .* dir
             v = value(zz)
-            (!_nll_failed(v) && v < best) && (best = v; x_better = zz)
-            low_enough() && break
+            (!_nll_failed(v) && v < f_here) && (f_next = v; here = zz; break)
         end
+        f_next < f_here || break
+        f_here = f_next
+        f_here < best && (best = f_here; x_better = copy(here))
+        (low_enough() || round == rounds) && break
+        previous = slope
+        slope = zeros(d)
+        z .= here
+        for i in 1:d
+            unit[i] > 0 || continue
+            z[i] = here[i] + small * unit[i]; fp = value(z)
+            z[i] = here[i] - small * unit[i]; fm = value(z)
+            z[i] = here[i]
+            _nll_failed(fp) || _nll_failed(fm) || (slope[i] = (fp - fm) / (2 * small))
+        end
+        dir = -slope .+ max(0.0, dot(slope, slope .- previous) / sum(abs2, previous)) .* dir
     end
     # A lower value has to be seen twice, and the search ends at x.
     if best < f0
