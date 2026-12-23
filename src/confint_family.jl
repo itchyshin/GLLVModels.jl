@@ -4764,7 +4764,8 @@ function _lv_check_fit_data(rebuilt::Real, ll::Real)
         "confint_lv_effects: the objective rebuilt from Y and X_lv gives log-likelihood " *
         "$(round(rebuilt; digits = 4)) at the fitted values, but the fit reports " *
         "$(round(ll; digits = 4)), so intervals computed on it would belong to a different model. " *
-        "Y and X_lv must be the data the fit was made with."))
+        "Either Y and X_lv are not the data the fit was made with, or the fit was made with a " *
+        "mask or missing cells, which this interval does not support."))
 end
 
 function confint_lv_effects(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractMatrix;

@@ -56,5 +56,15 @@ end
             e isa ArgumentError && @test occursin("data the fit was made with", e.msg)
             @test _refused(() -> confint_lv_effects(fit, Yw, Xw; method = :bootstrap, n_boot = 12)) isa ArgumentError
         end
+        # A fit made with a mask or with missing cells is refused on its own data (the masked
+        # call returned finite intervals of the all-cells objective): the message says why.
+        msk = trues(p, n); msk[2, 3:20] .= false; msk[4, 50:70] .= false
+        Ym = Matrix{Union{Missing, Int}}(Y); Ym[.!msk] .= missing
+        for (fm, Yf) in ((fit_ordinal_gllvm(Y; K = K, X_lv = X_lv, mask = msk), Y),
+                         (fit_ordinal_gllvm(Ym; K = K, X_lv = X_lv), Ym))
+            e = _refused(() -> confint_lv_effects(fm, Yf, X_lv))
+            @test e isa ArgumentError
+            @test e isa ArgumentError && occursin("made with a mask or missing cells", e.msg)
+        end
     end
 end
