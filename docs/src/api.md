@@ -309,6 +309,7 @@ observed_mask
 ```@docs
 confint
 profile_ci
+confirmatory_lambda
 loading_profile
 bootstrap_ci
 transformed_wald_ci_derived
