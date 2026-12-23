@@ -27,10 +27,11 @@ using GLLVModels, Test, Random, LinearAlgebra
     upper_unmodified = 0.7971364185161999
 
     @testset "#142 near-singular fit: upper bound above 1 is clamped to 1" begin
-        # #670's fit2: trait 1 communality is 0.99967. The profile can stay below
-        # the cutoff out to 1, depending on the optimiser path. The search without
-        # bounds then has no crossing (NaN; on macOS it used to return 1.0435, the
-        # edge of the failing refits), and with bounds the edge 1 is returned.
+        # #670's fit2: trait 1 communality is 0.99967 and its exact upper bound is
+        # about 0.99975, closer to 1 than the refits resolve. The search without
+        # bounds returns 1.0435 (Linux, Julia 1.10 and 1.13), a value the refit
+        # meets only within its 0.05 tolerance, or NaN if no crossing is found on
+        # another platform; with bounds the edge 1 is returned.
         # The clamp itself is pinned deterministically by the side() unit tests
         # and the exactly-flat profile below.
         Random.seed!(11)
@@ -201,10 +202,10 @@ using GLLVModels, Test, Random, LinearAlgebra
         # Phylogenetic signal near 1: a strong trait-level phylogenetic effect
         # and a small site-level variance. The data depend on the Julia version.
         # On Linux with Julia 1.13 the raw upper bound lands at 0.968 and must be
-        # unchanged. On Julia 1.10 the profile is still below the cutoff at 1 and
-        # refits past 1.05 fail: the search without bounds has no crossing (NaN;
-        # it used to return the edge of the failing refits, about 1.05), and the
-        # public function must then return the edge 1.
+        # unchanged. On Julia 1.10 the exact upper bound is about 0.999993, which
+        # the refits do not resolve, and refits past 1.05 fail: the search without
+        # bounds has no crossing (NaN; it used to return the edge of the failing
+        # refits, about 1.05), and the public function must then return the edge 1.
         rng = MersenneTwister(11)
         pp, Kp, np_ = 3, 1, 300
         Σ_phy = Matrix{Float64}(I, pp, pp)
