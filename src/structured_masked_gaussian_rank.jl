@@ -161,7 +161,8 @@ function _fit_masked_gaussian_rank(Y, mask, sources; X, coefficient_names, sigma
         Optim.iterations(result), reason, length(y), fixed_sd !== nothing, D, (p, n), names)
 end
 
-function _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, sigma_eps_fixed, g_tol)
+function _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, sigma_eps_fixed, g_tol,
+                                           iterations=500)
     length(sources) == 2 && all(s -> s.mode === :latent && s.rank > 0 && s.unique && !s.common, sources) ||
         throw(ArgumentError("Gaussian kernel restarts require two positive-rank latent sources with trait-specific variances"))
     fixed_sd = _source_fixed_sigma(sigma_eps_fixed)
@@ -182,14 +183,14 @@ function _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, 
     end
     bfgs = Optim.BFGS(linesearch=Optim.LineSearches.BackTracking())
     stages = (
-        (; name=:primary, iterations=210, optimizer=Optim.LBFGS(), start=nothing),
-        (; name=:first_source_smaller, iterations=145, optimizer=bfgs, start=reciprocal_start(0.5)),
-        (; name=:first_source_larger, iterations=145, optimizer=bfgs, start=reciprocal_start(2.0)),
+        (; name=:primary, iterations, optimizer=Optim.LBFGS(), start=nothing),
+        (; name=:first_source_smaller, iterations, optimizer=bfgs, start=reciprocal_start(0.5)),
+        (; name=:first_source_larger, iterations, optimizer=bfgs, start=reciprocal_start(2.0)),
     )
     attempts = NamedTuple[]
     best = nothing
     chosen_start = nothing
-    for (; name, iterations, optimizer, start) in stages
+    for (; name, iterations, optimizer, start) in stages  # each attempt gets the full cap
         fit = try
             if mask === nothing
                 fit_gaussian_sources(Y; sources, coefficient_names, start,
@@ -216,8 +217,9 @@ function _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, 
 end
 
 function _rank_gaussian_restart_fit!(receipts, Y, mask, sources; coefficient_names, sigma_eps_fixed,
-                                     g_tol, fold)
-    result = _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, sigma_eps_fixed, g_tol)
+                                     g_tol, fold, iterations=500)
+    result = _fit_two_kernel_gaussian_restarts(Y, mask, sources; coefficient_names, sigma_eps_fixed, g_tol,
+                                               iterations)
     ranks = (; (s.name => s.rank for s in sources)...)
     observations = mask === nothing ? length(Y) : count(mask)
     push!(receipts, (; ranks, fold, observations, result.chosen_start, result.attempts))

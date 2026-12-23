@@ -37,7 +37,7 @@ end
     records = selection.restart_attempts
     @test length(records) == 5
     @test [record.fold for record in records] == [unique(folds); nothing]
-    @test all(record -> sum(attempt.budget for attempt in record.attempts) == 500, records)
+    @test all(record -> [attempt.budget for attempt in record.attempts] == [500, 500, 500], records)
 end
 
 @testset "Repeated Gaussian blocked CV validates the groups in each fold" begin
