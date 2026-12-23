@@ -67,9 +67,14 @@ diagonal between `:unit` and `:unit_obs` on a `has_diag = true`, `K_W == 0`
 fit, where that split is not identified; the `:unit` extractors above use the
 identified sum instead.
 `extract_Sigma(fit; level = :site)` returns `sigma_y_site(fit)`.
+For R compatibility, `extract_Sigma_B` and `extract_Sigma_W` wrap
+`extract_Sigma` at `level = :unit` and `level = :unit_obs` with
+`(Sigma_B, R_B)` and `(Sigma_W, R_W)` field names.
 
 ```@docs
 extract_Sigma
+extract_Sigma_B
+extract_Sigma_W
 extract_Sigma_table
 extract_loadings
 extract_rotated_loadings
