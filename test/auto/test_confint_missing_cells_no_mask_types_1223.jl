@@ -269,7 +269,8 @@ end
             end
         end
 
-        # 6. a fit made with `mask`: `missing` in the masked cells gives its intervals
+        # 6. a fit made with `mask`: `missing` in the masked cells gives its intervals, and the
+        # complete Y is refused
         @testset "a masked fit needs its cells as missing" begin
             for (kind, n, fitter, cikw, T) in cases
                 @testset "$kind" begin
@@ -278,6 +279,8 @@ end
                     kw = cikw(X, fill(8, p, n))
                     fit = fitter(Y0, X; mask = Matrix{Bool}(observed_mask(Ym)))
                     @test all(isfinite, confint(fit, Ym; kw...).se)
+                    @test_throws ArgumentError confint(fit, Y0; kw...)
+                    @test_throws ArgumentError _SA1223.vcov(fit, Y0; kw...)
                     msg = try
                         confint(fit, Y0; mask = Matrix{Bool}(observed_mask(Ym)), kw...); ""
                     catch e

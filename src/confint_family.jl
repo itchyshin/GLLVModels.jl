@@ -224,19 +224,20 @@ end
 # their fits are not in `_OffsetCIFit`, so `_check_ci_objective` never compares the rebuilt
 # objective with `fit.loglik`. A `Y` whose `missing` cells are not the cells the fit left out
 # (a fit made with `mask` on top of `missing` cells, or a `Y` with more cells blanked than the
-# fit saw) would get finite intervals that belong to another model. Compared only when a cell
-# is `missing`, so a complete `Y` is not touched; the bootstrap does not read the objective.
+# fit saw) would get finite intervals that belong to another model. The same holds for a fit
+# made with `mask` and a complete `Y`, so the comparison runs for every `Y`; the bootstrap does
+# not read the objective.
 const _MissingCellsCIFit = Union{TweedieFit, BetaBinomialFit, OrderedBetaFit, RowEffectFit,
                                  GllvmCovFit, OrdinalPerTraitCovFit}
 
 function _ci_check_missing_cells(fit, ad, Y::AbstractMatrix)
-    (fit isa _MissingCellsCIFit && Missing <: eltype(Y) && any(ismissing, Y)) || return nothing
+    fit isa _MissingCellsCIFit || return nothing
     ll = fit.loglik
     isfinite(ll) || return nothing
     rebuilt = -ad.nll(ad.θ)
     _ci_reproduces(rebuilt, ll) && return nothing
     throw(ArgumentError(
-        "confint: with the `missing` cells of Y read as unobserved, the objective at the fitted " *
+        "confint: the objective rebuilt from Y (any `missing` cell read as unobserved) at the fitted " *
         "values gives log-likelihood $(round(rebuilt; digits = 4)), but the fit reports " *
         "$(round(ll; digits = 4)), so intervals computed on it would belong to a different " *
         "model. Pass the Y (and N, X) the fit was made from. If the fit left cells out with the " *
