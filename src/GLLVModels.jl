@@ -97,7 +97,7 @@ include("families/aghq_poisson_fit.jl")
 include("families/aghq_binomial_gradient.jl")
 include("families/aghq_binomial_fit.jl")
 include("families/truncated_poisson.jl") # Zero-truncated Poisson (twin fid 10)
-include("families/censored_poisson.jl") # Right-censored Poisson (Julia-forward; twin constructor-only)
+include("families/censored_poisson.jl") # Right-censored Poisson (twin fid 21)
 include("families/truncated_nbinom2.jl") # Zero-truncated NB2 (twin fid 11; shared-r Arc1 + per-trait Arc1b)
 include("families/negbin.jl")            # Negative-binomial (NB2) family pieces (Phase 3)
 include("families/gp1.jl")               # Generalized-Poisson type-1 (GP-1, signed dispersion) — issue #104
@@ -235,7 +235,7 @@ include("screen.jl")                     # screen_gllvmtmb / screen_control / sc
 include("summary_table.jl")              # coef_table: tidy Wald inference table
 include("postfit_tables.jl")             # final missing-surface cluster (core070 §1): deviance, cross-rho profiles,
                                           # predict_cross_covariance, predict_missing, rotate_loadings, tidy, summary, imputed
-include("cross_lineage_extract.jl")      # extract_Gamma / extract_coevolution_modules on a GaussianSourcesFit kernel tier (gllvmTMB P1 orientation)
+include("cross_lineage_extract.jl")      # extract_Gamma / extract_coevolution_modules / predict_cross_covariance on a GaussianSourcesFit kernel tier (gllvmTMB P1 orientation)
 include("temporal.jl")                   # temporal source: constructors, pre-pass, unit/unit_obs composition, TemporalContractError (gllvmTMB P1 port)
 include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockdiag ⊗ Sigma_T (+ unit/unit_obs blocks) + sigma_eps² I
 include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussianFit (separate door; no formula.jl hook)

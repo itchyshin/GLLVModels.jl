@@ -936,8 +936,20 @@ end
 
 # Shared-slope least squares start: Z[t,i] ≈ β_t + Σ_k γ_k X[t,i,k]. Per-trait centring removes
 # β; γ solves the pooled normal equations; returns (β, γ, residual matrix).
-function _cov_ols_start(Z::AbstractMatrix, X::AbstractArray{<:Real, 3})
+# With a `mask` and a non-finite covariate, which `_check_finite_covariates` allows at unobserved
+# cells only, the unobserved cells of `Z` and of every covariate are first set to their trait's
+# observed mean (`_mask_warmstart!`). Otherwise γ came out NaN and the fit stopped with a
+# linear algebra error. Finite covariates keep the start they always had, bit for bit,
+# also at unobserved cells: the start picks the optimum, so changing it can change the fit.
+function _cov_ols_start(Z::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing)
     p, n = size(Z); q = size(X, 3)
+    if mask !== nothing && !all(isfinite, X)
+        Z = _mask_warmstart!(float.(Z), mask)
+        X = float.(X)
+        for k in 1:q
+            _mask_warmstart!(view(X, :, :, k), mask)
+        end
+    end
     zbar = vec(sum(Z; dims = 2)) ./ n
     Zc = Z .- zbar
     q == 0 && return zbar, Float64[], Zc
@@ -1054,7 +1066,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
         # The objective is multimodal and the start picks the basin. Second start: shared-slope
         # least squares for β, γ and loadings from the SVD of what is left (gllvmTMB's start).
         # Keep the better fit; differences under 1e-6 count as ties and keep the default-start fit.
-        β1, γ1, Zc1 = _cov_ols_start(Zemp, X_fit)
+        β1, γ1, Zc1 = _cov_ols_start(Zemp, X_fit; mask = msk)
         F1 = svd(Zc1); kk1 = min(K, length(F1.S))
         Λ1 = zeros(p, K)
         @inbounds for j in 1:kk1

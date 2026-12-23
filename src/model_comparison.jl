@@ -17,8 +17,9 @@
 # docstrings carry the same R-convention claim, but this PR did not fit each
 # one against a live gllvmTMB oracle. For data with missing cells, pass the
 # fit's own `mask` through explicitly (`nobs(fit, Y; mask = mask)` /
-# `bic(fit, Y; mask = mask)`, src/postfit.jl) — a fit struct does not retain
-# the mask it was fitted with, so the default (`mask = nothing`, "complete
+# `bic(fit, Y; mask = mask)`, src/postfit.jl) — most fit structs do not
+# retain the mask they were fitted with (a Gaussian `GllvmFit` with a data
+# record does), so the default (`mask = nothing`, "complete
 # data") silently overcounts `nobs` for a masked fit if `mask` is omitted.
 #
 # One care point verified while building the twin test
