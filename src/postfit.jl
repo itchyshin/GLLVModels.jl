@@ -3886,8 +3886,7 @@ function residuals(fit::ZiFit, Y::AbstractMatrix{<:Real};
         d = if fit.family === :zi_poisson
             Poisson(μ)
         elseif fit.family === :zi_nbinom2
-            φ = fit.phi[t]
-            NegativeBinomial(φ, φ / (φ + μ))
+            _NB2Mean(μ, fit.phi[t])          # exact at a large size, as for ZINBFit
         else
             Nt = fit.trials[t, s]
             Binomial(Nt, μ)
