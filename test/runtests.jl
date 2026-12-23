@@ -1478,6 +1478,8 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y8_source_loglik.jl")
     _shard_include("test_cov_1125y8_confint_derived_wald.jl")
     _shard_include("test_cov_1125y8_em_squarem_map.jl")
+    # extract_Sigma_table(; measure, entries) and part = :unique R-compat options (refs #1649).
+    _shard_include("test_r_compat_sigma_table_options.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))

@@ -190,27 +190,114 @@ function extract_Sigma(fit::TwoLevelFit; level::Symbol = :unit, part::Symbol = :
     end
 end
 
-"""
-    extract_Sigma_table(fit; level::Symbol = :unit, part::Symbol = :total)
-        -> Vector{<:NamedTuple}
+const _SIGMA_TABLE_MEASURES = (:covariance, :correlation)
+const _SIGMA_TABLE_ENTRIES  = (:unique, :all, :upper, :lower, :offdiag, :diag)
+const _SIGMA_TABLE_ROW      = NamedTuple{(:trait_i, :trait_j, :value), Tuple{Int, Int, Float64}}
 
-Tidy long-format companion to [`extract_Sigma`](@ref): one row per
-upper-triangular `(i, j)` pair (`i ≤ j`) with fields `(trait_i, trait_j,
-value)`, mirroring `gllvmTMB::extract_Sigma_table()`'s tidy-data-frame
-return but as a `Vector{NamedTuple}` rather than an R `data.frame`. `part`
-must be `:total` or `:shared` (the two matrix-valued parts); `:unique` is a
-vector, not a table — call [`extract_Sigma`](@ref) directly for it.
+function _sigma_table_sym(arg::Symbol, value)
+    value isa Symbol && return value
+    value isa AbstractString && return Symbol(value)
+    throw(ArgumentError("extract_Sigma_table: `$arg` must be a Symbol or String; got $(repr(value))"))
+end
+
+function _sigma_table_choice(arg::Symbol, value, choices::Tuple{Vararg{Symbol}})
+    v = _sigma_table_sym(arg, value)
+    v in choices && return v
+    throw(ArgumentError(
+        "extract_Sigma_table: `$arg` must be one of " *
+        join((":" * String(c) for c in choices), ", ") * "; got $(repr(value))"))
+end
+
+function _sigma_table_keep(entries::Symbol, i::Int, j::Int)
+    entries === :unique  && return i <= j
+    entries === :all     && return true
+    entries === :upper   && return i < j
+    entries === :lower   && return i > j
+    entries === :offdiag && return i != j
+    return i == j
+end
+
 """
-function extract_Sigma_table(fit::_GllvmOrTwoLevel; level::Symbol = :unit, part::Symbol = :total)
-    part === :unique && throw(ArgumentError(
-        "extract_Sigma_table is for matrix-valued parts (:total, :shared); " *
-        "for :unique call extract_Sigma(fit; level=level, part=:unique) directly"))
-    out = extract_Sigma(fit; level = level, part = part)
-    Σ = out.Sigma
-    p = size(Σ, 1)
-    rows = NamedTuple{(:trait_i, :trait_j, :value), Tuple{Int, Int, Float64}}[]
-    for i in 1:p, j in i:p
-        push!(rows, (trait_i = i, trait_j = j, value = Float64(Σ[i, j])))
+    extract_Sigma_table(fit; level = :unit, part = :total,
+                        measure = nothing, entries = nothing)
+        -> Vector{NamedTuple{(:trait_i, :trait_j, :value), Tuple{Int, Int, Float64}}}
+
+Tidy long-format companion to [`extract_Sigma`](@ref): one row per selected
+`(i, j)` pair with fields `(trait_i, trait_j, value)`, mirroring
+`gllvmTMB::extract_Sigma_table()`'s point-estimate table as a
+`Vector{NamedTuple}` rather than an R `data.frame`.
+
+`level`, `part`, `measure`, and `entries` accept either `Symbol` or
+`AbstractString` values (e.g. `:unit` / `"unit"`).
+
+When both `measure` and `entries` are `nothing` (the default), the call returns
+the upper triangle including the diagonal (`i <= j`) of `Sigma` for
+`part = :total` or `part = :shared`, and throws `ArgumentError` for
+`part = :unique` (call [`extract_Sigma`](@ref) directly, or supply `measure` /
+`entries`).
+
+Supplying `measure` or `entries` enables the `gllvmTMB` table options:
+
+  - `measure` (`:covariance` default when omitted, or `:correlation`):
+    `:correlation` reads `R` from [`extract_Sigma`](@ref) and is allowed only
+    with `part = :total` (other parts throw `ArgumentError`).
+  - `entries` (`:unique` default when omitted):
+    `:unique` (`i <= j`), `:all` (every `(i, j)`), `:upper` (`i < j`),
+    `:lower` (`i > j`), `:offdiag` (`i != j`), or `:diag` (`i == j`).
+  - `part = :unique` (with `measure` or `entries` supplied, and
+    `measure != :correlation`) reads the diagonal vector `s` from
+    [`extract_Sigma`](@ref) and returns the `p` diagonal rows
+    `(trait_i = i, trait_j = i, value = Float64(s[i]))`, matching `gllvmTMB`'s
+    forced diagonal subset for `part = "unique"`.
+"""
+function extract_Sigma_table(fit::_GllvmOrTwoLevel;
+                             level = :unit,
+                             part = :total,
+                             measure = nothing,
+                             entries = nothing)
+    lvl_sym = _sigma_table_sym(:level, level)
+    part_sym = _sigma_table_sym(:part, part)
+    if measure === nothing && entries === nothing
+        part_sym === :unique && throw(ArgumentError(
+            "extract_Sigma_table is for matrix-valued parts (:total, :shared); " *
+            "for :unique call extract_Sigma(fit; level=level, part=:unique) directly"))
+        out = extract_Sigma(fit; level = lvl_sym, part = part_sym)
+        Σ = out.Sigma
+        p = size(Σ, 1)
+        rows = _SIGMA_TABLE_ROW[]
+        for i in 1:p, j in i:p
+            push!(rows, (trait_i = i, trait_j = j, value = Float64(Σ[i, j])))
+        end
+        return rows
+    end
+
+    part_sym in (:total, :shared, :unique) || throw(ArgumentError(
+        "part must be one of :total, :shared, :unique; got $(part_sym)"))
+    meas_sym = measure === nothing ? :covariance :
+        _sigma_table_choice(:measure, measure, _SIGMA_TABLE_MEASURES)
+    ent_sym = entries === nothing ? :unique :
+        _sigma_table_choice(:entries, entries, _SIGMA_TABLE_ENTRIES)
+    if meas_sym === :correlation && part_sym !== :total
+        throw(ArgumentError(
+            "extract_Sigma_table: `measure = :correlation` is only available with " *
+            "`part = :total`; got `part = :$(part_sym)`"))
+    end
+
+    out = extract_Sigma(fit; level = lvl_sym, part = part_sym)
+    rows = _SIGMA_TABLE_ROW[]
+    if part_sym === :unique
+        psi = out.s
+        for i in 1:length(psi)
+            push!(rows, (trait_i = i, trait_j = i, value = Float64(psi[i])))
+        end
+        return rows
+    end
+
+    mat = meas_sym === :correlation ? out.R : out.Sigma
+    p = size(mat, 1)
+    for i in 1:p, j in 1:p
+        _sigma_table_keep(ent_sym, i, j) || continue
+        push!(rows, (trait_i = i, trait_j = j, value = Float64(mat[i, j])))
     end
     return rows
 end
