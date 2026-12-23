@@ -791,11 +791,91 @@ function _derived_safe_nll(θ::AbstractVector, y::AbstractMatrix,
                            Σ_phy::Union{Nothing, AbstractMatrix})
     T = eltype(θ)
     v = try
-        gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
+        if _derived_woodbury_unsafe(θ, spec)
+            _derived_dense_nll(θ, y, spec, X)
+        else
+            gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
+        end
     catch
         return T(_DERIVED_NLL_BARRIER)
     end
     return isfinite(v) ? v : T(_DERIVED_NLL_BARRIER)
+end
+
+# ---------------------------------------------------------------------------
+# Where the Woodbury form of the Gaussian likelihood stops being a number.
+#
+# Without a phylogenetic block `gaussian_marginal_loglik` evaluates
+#   Σ⁻¹ r = D⁻¹ r − D⁻¹ Λ (I + Λ' D⁻¹ Λ)⁻¹ Λ' D⁻¹ r,   D = diag(d),
+# with d[t] = σ²_B[t] + σ²_W[t] + σ²_eps. For trait t both terms are of size
+# r[t] / d[t] while their difference is of size r[t] / Σ[t, t], so the
+# subtraction loses about log10(κ_t) digits, κ_t = ‖Λ[t, :]‖² / d[t]. Once κ_t
+# passes 1 / eps the result has no correct digit: it is finite, it can be far
+# BELOW the true value (a negative log-likelihood of -1.75e13 was measured at
+# κ = 1e32), and a line search accepts it as a large decrease. The likelihood
+# itself is harmless there: Σ = Λ Λ' + D stays positive definite as d[t] → 0
+# with Λ[t, :] ≠ 0, and its log-determinant and quadratic form have finite
+# limits. The log-scale parameters only reach d[t] = 0 at −∞, where
+# ∂ℓ/∂log σ = 2 σ² ∂ℓ/∂d[t] → 0, so that edge is approached smoothly.
+#
+# The constrained refit can be sent there: the first trial point of each
+# penalty stage is the full steepest-descent step, whose length is the
+# gradient norm (120 to 145 in the traced refits at weights 1e4 and 1e5),
+# which moves three log SDs of the profiled trait by −30 or more at once.
+#
+# Past `_DERIVED_WOODBURY_KAPPA` the same likelihood is therefore evaluated
+# from a Cholesky factor of Σ itself, which is accurate whenever Σ is well
+# conditioned. Below the threshold nothing changes, so a refit that never
+# leaves the ordinary region follows exactly the path it followed before.
+# At the threshold the two forms differ by rounding only (relative size
+# about κ · eps = 2e-10).
+# ---------------------------------------------------------------------------
+const _DERIVED_WOODBURY_KAPPA = 1e6
+
+function _derived_woodbury_unsafe(θ::AbstractVector, spec::NamedTuple)
+    K_phy          = hasproperty(spec, :K_phy)          ? spec.K_phy          : 0
+    has_phy_unique = hasproperty(spec, :has_phy_unique) ? spec.has_phy_unique : false
+    # The phylogenetic path already factorises Σ directly.
+    (K_phy > 0 || has_phy_unique) && return false
+    u = _derived_unpack(θ, spec)
+    σ² = u.σ_eps^2
+    @inbounds for t in 1:spec.p
+        d = σ²
+        u.σ²_B === nothing || (d += u.σ²_B[t])
+        u.σ²_W === nothing || (d += u.σ²_W[t])
+        s = sum(abs2, @view u.Λ_B[t, :])
+        u.Λ_W === nothing || (s += sum(abs2, @view u.Λ_W[t, :]))
+        # Written as `s <= κ d` so that a NaN on either side is unsafe too.
+        s <= _DERIVED_WOODBURY_KAPPA * d || return true
+    end
+    return false
+end
+
+# The non-phylogenetic Gaussian negative log-likelihood from a Cholesky factor
+# of Σ = Λ_B Λ_B' + Λ_W Λ_W' + diag(d). Same value as `gaussian_nll_packed`
+# wherever that is accurate; throws `PosDefException` when Σ is not positive
+# definite (the caller turns that into the barrier).
+function _derived_dense_nll(θ::AbstractVector, y::AbstractMatrix, spec::NamedTuple,
+                            X::Union{Nothing, AbstractArray{<:Real, 3}})
+    p, n = size(y)
+    u = _derived_unpack(θ, spec)
+    A = _sigma_y_site_from_unpacked(u, spec)
+    C = cholesky(Symmetric((A + A') ./ 2))
+    resid = if X === nothing || u.β === nothing
+        y
+    else
+        R = Matrix{promote_type(eltype(y), eltype(X), eltype(u.β))}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            μ = zero(eltype(R))
+            for k in eachindex(u.β)
+                μ += X[t, s, k] * u.β[k]
+            end
+            R[t, s] = y[t, s] - μ
+        end
+        R
+    end
+    quad = sum(abs2, C.L \ resid)
+    return (n * p * log(2π) + n * logdet(C) + quad) / 2
 end
 
 # Absolute tolerance on |g(θ_refit) − c| (R: `.fix_and_refit_constraint_tol`).
@@ -989,6 +1069,17 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
             break
         end
     end
+    # A bound is the crossing of the cutoff, so it needs a deviance at or above
+    # the cutoff on its outer side. When the outer end of the final bracket is
+    # a failed refit, all that is known is that refits stop working there: the
+    # deviance just inside is still below the cutoff and the crossing was not
+    # located. Returning the midpoint would report the edge of where the
+    # optimiser works as a confidence bound (measured: lower bounds 1.8% to 10%
+    # too high, with method = :profile). Return NaN, as for any side whose
+    # crossing was not found and as `_profile_root_falsepos` does for the
+    # parameter profile; a caller that knows the natural support then tests
+    # the edge of the support (`_derived_bound_side`).
+    isfinite(D_hi) || return NaN
     return (lo + hi) / 2
 end
 
@@ -1110,10 +1201,24 @@ contain the estimate, so every finite result satisfies
 `lower ≤ estimate ≤ upper`. With `bounds = nothing` no check is made, and a
 bound may lie outside the support or be `NaN` on a flat profile.
 
+A bound is reported only when the search ends with a deviance below the cutoff
+on its inner side and a deviance at or above the cutoff on its outer side, both
+from refits that succeeded. If the refits start to fail before the deviance
+reaches the cutoff, that side is `NaN` and `method` is `:partial` or `:failed`:
+a failed refit is not counted as a deviance above the cutoff. With `bounds`
+given, such a side is then tested at the edge of the support as above.
+
+Accuracy of a reported bound: the search stops at a bracket `1e-4` wide (in the
+units of the quantity), and each refit meets its target only to about
+`|dNLL/dc| / penalty_weight`. On 630 simulated total-variance bounds (3 to 8
+traits, 50 to 1000 units, `K` = 1 and 2, unique variances down to 0.002) the
+largest relative difference from the exact profile bound was 1.2e-3 and the
+median 3e-5.
+
 Returns a NamedTuple with fields:
   - `estimate::Float64` — `g(θ̂)` at the original MLE
-  - `lower::Float64`    — lower CI bound (NaN if bracket failed)
-  - `upper::Float64`    — upper CI bound (NaN if bracket failed)
+  - `lower::Float64`    — lower CI bound (NaN if the crossing was not found)
+  - `upper::Float64`    — upper CI bound (NaN if the crossing was not found)
   - `method::Symbol`    — `:profile` (both bounds), `:partial`
                           (one side NaN), or `:failed` (both NaN)
   - `boundary::Bool`    — only when `bounds` is given: `true` when a bound
