@@ -335,7 +335,10 @@ end
 Private point-route wrapper for the phylo x shared-cutpoint Ordinal x
 predictor-informed LV S1 canary. This truth-startable optimiser is intentionally
 not exported; it exists only to support local selected-entry `B_eta_realized`
-profile-LR diagnostics.
+profile-LR diagnostics. `converged` is true only at an interior optimum, checked
+by the finite-difference gradient and Hessian of the packed objective; bound
+(`sigma2_phy` at zero, unobserved categories, collapsed cutpoints) and Heywood
+fits report `converged = false` and carry their own `status`.
 """
 function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
         K::Integer, X_lv::AbstractMatrix,
@@ -372,11 +375,17 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = Optim.minimizer(res)
     Lambda_hat, alpha_hat, tau_hat, sigma2_hat =
         _phylo_ordinal_xlv_unpack_packed(theta_hat, p, K, q_lv, C)
-    verdict = _phylo_xlv_verdict(res, g_tol)   # gradient test, as the other phylo xlv fitters (#1290)
+    boundary = _ordinal_boundary_params(Lambda_hat, tau_hat, Y, C, nothing;
+                                        sigma2_phy = sigma2_hat)
+    diagnostics = _ordinal_fd_diagnostics(res, nll, g_tol; boundary_params = boundary)
+    loglik, _, iterations = _fit_verdict(Optim.minimum(res),
+        diagnostics.status === :converged, Optim.iterations(res))
+    converged = diagnostics.status === :converged && isfinite(loglik)
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
-            loglik = verdict.loglik, converged = verdict.converged,
-            iterations = verdict.iterations, theta_packed = collect(theta_hat))
+            loglik = loglik, converged = converged,
+            iterations = iterations, theta_packed = collect(theta_hat),
+            status = diagnostics.status)
 end
 
 function _phylo_ordinal_xlv_profile_indices(indices, nb::Integer)
