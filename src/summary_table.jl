@@ -71,6 +71,12 @@ function coef_table(fit, Y::AbstractMatrix; level::Real = 0.95, kwargs...)
     return _coef_table_from_ci(confint(fit, Y; method = :wald, level = level, kwargs...))
 end
 
+function coef_table(fit::AnyGllvmFit; kwargs...)
+    throw(ArgumentError(
+        "response matrix `Y` must be supplied to compute coef_table for $(typeof(fit)): " *
+        "coef_table(fit, Y) (or coeftable(fit, Y))"))
+end
+
 """
     coef_table(fit::SPDELatentFit, Y, locs; level=0.95, kwargs...) -> GllvmCoefTable
 
