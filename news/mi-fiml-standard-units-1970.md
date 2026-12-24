@@ -15,6 +15,8 @@
   the old one. (3) With `K = p`, always so with one trait, the data fix `Λ Λ' + σ_eps² I` but not `σ_eps`
   and `Λ` separately, and those two change. (4) When columns of `Z` repeat each other or the intercept,
   `μ_x` and `γ` change; `μ_x + Z γ` does not.
+  The loadings `Λ` are fixed only up to sign and rotation, and the new fit often returns them with
+  other signs or rotated than the old one; `Λ Λ'` agrees.
   `g_tol` applies to the gradient in standard units. A complete `y` stored as
   `Matrix{Union{Missing,Float64}}` is accepted (it stopped with a `MethodError`), and a constant column of
   `Z` gets the coefficient 0.
