@@ -406,6 +406,8 @@ and `folds`. For supported Gaussian blocked CV, `gaussian_restarts=true`
 opts into training-only restarts, including a fixed positive companion rank. In the explicit source API,
 `count_restarts=true` enables bounded restarts for the supported NB1 and
 zero-inflated NB2 layouts. `nb1_restarts=true` remains available for NB1.
+`delta_restarts=true` enables one bounded restart for masked `DeltaGamma` blocked CV
+(the `(phy = 1, tip = 0)` candidate only); it cannot be combined with the other restart options.
 See the [paired R and Julia examples](docs/src/rank-selection.md).
 
 Local development candidate: `SourceCovariance` and `fit_gaussian_sources`
