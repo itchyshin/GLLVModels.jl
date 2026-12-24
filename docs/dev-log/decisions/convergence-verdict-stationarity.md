@@ -220,11 +220,14 @@ Eight fitters pass their objective: `fit_studentt_gllvm`, `fit_quadratic_gllvm`,
 `fit_gamma_gllvm_grouped`, `fit_gamma_gllvm_grouped_cov`, `fit_zip_gllvm_cov` and
 `fit_rrr_gllvm`. Every other fitter keeps `_fit_verdict(res)` or its own verdict.
 
-The main Gaussian route and the phylogenetic xlv fitters are not changed here (the ordinal one
-has a gradient test since #1290): open pull requests already change their verdict lines, and
-two existing tests assert `converged`
-for fits that the rule refuses (`test/test_phylo_beta_xlv.jl`, 8.0 short of the reference
-optimum, and the null fit in `test/test_cross_kernel_fit.jl`, 1814.6 short).
+The main Gaussian route (`fit_gaussian_gllvm`) does not use this rule. It has its own since
+PR 2125 (refs #1632): a stop is converged when the log-likelihood still to gain there,
+predicted from the exact gradient and curvature, is at most `1e-6`, and a stop that does not
+pass is continued. That rule also judges a stop that met `g_tol`, which this one does not.
+
+The phylogenetic xlv fitters are not changed here (the ordinal one has a gradient test since
+#1290). When this note was written, `test/test_phylo_beta_xlv.jl` asserted `converged` for a
+fit that the rule refuses, 8.0 short of the reference optimum.
 
 A changed flag has indirect effects, because other functions read it:
 

@@ -214,11 +214,24 @@ _gaussian_judging_coords(x::AbstractVector, blocks) =
 _gaussian_fit_coords(z::AbstractVector, blocks) =
     (x = collect(z); for (r, _, Rinv) in blocks; x[r] = Rinv * z[r]; end; x)
 
+# One continuation solve of `_gaussian_judge_stop!`: `nothing` when a trial point has a
+# covariance that cannot be factorised.
+function _gaussian_continue(solve)
+    try
+        return solve()
+    catch e
+        e isa PosDefException || rethrow()
+        return nothing
+    end
+end
+
 # Verdict on the stop `res` of the objective `nll`, and continuation of a stop that does not
 # pass (#1632); see the call in `_fit_gaussian_gllvm_exact` for the sequence. `blocks` are
 # the coefficient blocks of `_gaussian_judging_coords`, or `nothing` when a design is
 # rank-deficient at working precision: such a stop cannot be judged and is not converged.
 # With `continue_stop = false` a stop that does not pass is left where it is.
+# The continuation must not lose the fit in hand: when a solve reaches a covariance that
+# cannot be factorised, the fit before that solve is returned, not converged.
 # Returns the accepted result, its minimizer, the verdict and the iterations of all solves.
 function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
                                g_tol, iterations, continue_stop::Bool = true)
@@ -238,8 +251,10 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     polished = false
     for _ in 1:_MASKED_GAUSSIAN_POLISH_RESTARTS
         _masked_gaussian_g_met(res, g_tol) && break
-        nxt = Optim.optimize(nll, Optim.minimizer(res), outer_optimizer, polish_opts;
-                             autodiff = :forward)
+        start = Optim.minimizer(res)
+        nxt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
+                                                      polish_opts; autodiff = :forward))
+        nxt === nothing && break
         better = Optim.minimum(nxt) <= Optim.minimum(res)
         _optimizer_stage!(stages, :gradient_polish, outer_optimizer, :forwarddiff,
                           polish_controls, nxt; accepted = better)
@@ -263,17 +278,21 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     for _ in 1:_GAUSSIAN_SCALED_POLISH_RESTARTS
         stop_ok && break
         unit = scale
-        nxt = Optim.optimize(z -> nll_z(unit .* z),
-                             _gaussian_judging_coords(params_hat, blocks) ./ unit,
-                             outer_optimizer, scaled_opts; autodiff = :forward)
-        better = Optim.minimum(nxt) < Optim.minimum(res)
+        start = _gaussian_judging_coords(params_hat, blocks) ./ unit
+        nxt = _gaussian_continue(() -> Optim.optimize(z -> nll_z(unit .* z), start,
+                                                      outer_optimizer, scaled_opts;
+                                                      autodiff = :forward))
+        nxt === nothing && break
+        x = _gaussian_fit_coords(unit .* Optim.minimizer(nxt), blocks)
+        point = Optim.minimum(nxt) < Optim.minimum(res) ?
+            _gaussian_continue(() -> Optim.optimize(nll, x, outer_optimizer, point_opts;
+                                                    autodiff = :forward)) : nothing
+        better = point !== nothing
         _optimizer_stage!(stages, :scaled_polish, outer_optimizer, :forwarddiff,
                           scaled_controls, nxt; accepted = better)
         n_iter_total += Optim.iterations(nxt)
         better || break
-        params_hat = _gaussian_fit_coords(unit .* Optim.minimizer(nxt), blocks)
-        res = Optim.optimize(nll, params_hat, outer_optimizer, point_opts;
-                             autodiff = :forward)
+        params_hat, res = x, point
         stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
     end
     return res, params_hat, stop_ok, n_iter_total
