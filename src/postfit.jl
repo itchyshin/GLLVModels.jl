@@ -789,7 +789,7 @@ _nparams(f::StudentTFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) +
 _nparams(f::TruncatedNegBin2Fit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + length(f.r))
 _nparams(f::TruncatedNegBin2PerTraitFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + length(f.r))
 _nparams(f::TruncatedPoissonFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)))
-_nparams(f::TwoLevelFit) = (p = size(f.Λ_B, 1); K_B = size(f.Λ_B, 2); K_W = size(f.Λ_W, 2); p * K_B - div(K_B * (K_B - 1), 2) + p * K_W - div(K_W * (K_W - 1), 2) + length(f.σ²_B) + length(f.σ²_W))
+_nparams(f::TwoLevelFit) = (p = size(f.Λ_B, 1); K_B = size(f.Λ_B, 2); K_W = size(f.Λ_W, 2); p * K_B - div(K_B * (K_B - 1), 2) + p * K_W - div(K_W * (K_W - 1), 2) + length(f.σ²_B) + length(f.σ²_W) - length(_twolevel_pinned_indices(f)))   # pinned loadings are not free
 
 function _nparams(fit)
     k = 0
