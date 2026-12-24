@@ -118,3 +118,26 @@ Delta Gamma only, candidate (1,0) only. Fold 3 of the first pattern differs by
 fit (training log likelihood -405.61402 for R, -405.61384 for Julia). On the second
 pattern the default agreement on (1,0) came from fits that both stopped early in
 fold 4, and only the (1,0) candidate is restarted. The argument name awaits the maintainer.
+
+## 11. Addendum, 2026-12-23: The Retry From A Larger Source SD
+
+Hosted Julia 1.13.5, shard 4/8 at `5e9719397`, failed in the new test file. With
+the restart off and on, candidate `(1, 1)` was refused in fold 4 of the first
+pattern: "increasing a near-zero source variance improved the likelihood". No
+rank was chosen. The code is older than this branch.
+
+Cause: `_fit_delta_rank_sources` retries from an SD of 0.05 when that improves
+the likelihood. The retry reached log likelihood -396.3187282382 on every
+processor tried, but on AVX2 settings it stopped at gradient 1.17e-6 (limit
+1e-6) and was dropped. The first fit gets BFGS finishing steps in that case; the
+retry did not. The Tweedie route already finishes its retry.
+
+Change: the finishing steps are now a local function, `polish`, used for both.
+No tolerance changed. A retry that was accepted before does not enter `polish`,
+so accepted fits stay the same. This changes a default, approved by the
+maintainer on 2026-12-23.
+
+Check: `julia -C` native, haswell, znver3, generic, each with the automatic,
+Haswell, Zen and SkylakeX OpenBLAS kernels, on Julia 1.10.14 and 1.13.5, on both
+patterns, restart off (64 selections). Before: no winner in 8. After: a winner in
+all 64, and no fold score that existed before changed at 8 decimals.

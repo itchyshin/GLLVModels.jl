@@ -355,12 +355,11 @@ function _fit_delta_rank_sources(family, log_Y, sources, geometry;
             return nothing
         end
     end
-    best = attempt(method, initial, :initial)
-    retries = optimizer === nothing && iterations > 0
-    if retries && !best.accepted && isfinite(best.value)
-        # Near a stationary point, the objective can round to the same value
-        # even as the gradient improves. Try a Wolfe line search if the
-        # backtracking restart still falls short of the gradient tolerance.
+    # Near a stationary point, the objective can round to the same value
+    # even as the gradient improves. Try a Wolfe line search if the
+    # backtracking restart still falls short of the gradient tolerance.
+    function polish(best)
+        (best.accepted || !isfinite(best.value)) && return best
         for (stage, linesearch) in ((:warm_retry, Optim.LineSearches.BackTracking()),
                                     (:warm_wolfe_retry, Optim.LineSearches.HagerZhang()))
             retry = try_attempt(Optim.BFGS(; linesearch), best.theta, stage)
@@ -369,7 +368,11 @@ function _fit_delta_rank_sources(family, log_Y, sources, geometry;
             end
             best.accepted && break
         end
+        return best
     end
+    best = attempt(method, initial, :initial)
+    retries = optimizer === nothing && iterations > 0
+    retries && (best = polish(best))
     objective(theta) = fg!(true, nothing, theta)
     boundary_start(best) = best.accepted ?
         _delta_rank_boundary_start(objective, best.theta, best.value, sources, p) : nothing
@@ -378,7 +381,9 @@ function _fit_delta_rank_sources(family, log_Y, sources, geometry;
         for _ in 1:2
             release === nothing && break
             retry = try_attempt(default, release, :variance_release)
-            retry !== nothing && retry.accepted && retry.value < best.value || break
+            retry === nothing && break
+            retry = polish(retry)
+            retry.accepted && retry.value < best.value || break
             best = retry
             release = boundary_start(best)
         end
