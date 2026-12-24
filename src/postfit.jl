@@ -873,6 +873,14 @@ function _training_gaussian_mask(fit::GllvmFit, Y::AbstractMatrix)
     return d.mask
 end
 
+# Validate `mask` shape against `Y` before counting observed cells in `nobs(fit, Y; mask)`
+# (refs #1629).
+function _check_nobs_mask(mask, Y::AbstractMatrix)
+    size(mask) == size(Y) || throw(DimensionMismatch(
+        "nobs: mask is $(size(mask)); Y is $(size(Y)). `mask` must have the shape of `Y`."))
+    return nothing
+end
+
 """
     nobs(fit, [Y]; mask = nothing) -> Integer
 
@@ -883,7 +891,8 @@ which counts `is_y_observed == 1` cells rather than the number of sites.
 If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 `count(!ismissing, Y)` when `Y`'s eltype allows `missing`, otherwise
 `length(Y)` (== `p * n`, complete data). `mask` is `p×n` with `true` meaning
-*observed* (the same convention as `fit_*_gllvm(...; mask)`). Most fit structs
+*observed* (the same convention as `fit_*_gllvm(...; mask)`); a `mask` whose
+dimensions do not match `size(Y)` throws a `DimensionMismatch`. Most fit structs
 do not retain the mask they were fitted with, so pass it explicitly here for a
 masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
 the training size whose eltype does not allow `missing` (for example with imputed
@@ -901,7 +910,10 @@ stores the training site count on `pars.n_sites` (masked/offset fits use the
 stored training mask when present).
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    if mask !== nothing
+        _check_nobs_mask(mask, Y)
+        return count(mask)
+    end
     Missing <: eltype(Y) && return count(!ismissing, Y)
     fit isa GllvmFit && begin
         m = _training_gaussian_mask(fit, Y)
@@ -956,8 +968,15 @@ end
 # a length-n `fit_multinomial_gllvm`): the fallback error below tells the user to call
 # `nobs(fit, Y)`, and a vector `y` has no such method (#1164). Count it as the single column
 # it is; same rule as the matrix method (mask, then `missing`, then `length`).
-StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector;
-              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask)
+function StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector;
+                       mask = nothing)
+    if mask isa AbstractVector
+        size(mask) == size(y) || throw(DimensionMismatch(
+            "nobs: mask is $(size(mask)); y is $(size(y)). `mask` must have the shape of `y`."))
+        return StatsAPI.nobs(fit, reshape(y, :, 1); mask = reshape(mask, :, 1))
+    end
+    return StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask)
+end
 StatsAPI.nobs(fit::TwoLevelFit) = size(fit.Λ_B, 1) * fit.nindiv
 StatsAPI.nobs(fit::GaussianRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
 StatsAPI.nobs(fit::PoissonRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
@@ -1012,7 +1031,10 @@ StatsAPI.bic(fit::_IcAghqFit, n::Integer) =
 StatsAPI.bic(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 function StatsAPI.nobs(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    if mask !== nothing
+        _check_nobs_mask(mask, Y)
+        return count(mask)
+    end
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
