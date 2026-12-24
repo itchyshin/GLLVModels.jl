@@ -332,6 +332,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_gaussian_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -340,6 +341,13 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             size(alpha_lv_init, 2) == K ||
                 throw(ArgumentError(
                     "alpha_lv_init second dim ($(size(alpha_lv_init, 2))) must equal K ($K)"))
+            bad_alpha = findfirst(v -> !(v isa Real && isfinite(v)), alpha_lv_init)
+            if bad_alpha !== nothing
+                idx = bad_alpha isa CartesianIndex ? join(Tuple(bad_alpha), ", ") : string(bad_alpha)
+                throw(ArgumentError(
+                    "fit_gaussian_gllvm: alpha_lv_init[$idx] = $(alpha_lv_init[bad_alpha]) is not a finite number; " *
+                    "alpha_lv_init must contain only finite real entries."))
+            end
         end
     elseif alpha_lv_init !== nothing
         throw(ArgumentError("alpha_lv_init requires X_lv"))
