@@ -575,7 +575,10 @@ packed vector is contrast-major, `[β₂…β_K; γ₂; …; γ_K]`, of length
 directly on `fit_multinomial_gllvm` and passes through `fit_gllvm`. The
 returned `MultinomialFit` carries `β` (length `K−1`), `γ` (`(K−1)×p`),
 `n_categories`, `link`, `loglik`, `converged`, `iterations`, and
-`theta_packed`; there are no loadings in v1. Multinomial fits have no Wald
+`theta_packed`; there are no loadings in v1. After a fit, `predict`, `fitted`,
+`residuals`, and `simulate` work on the training data; `getLV(fit, Y)` returns
+an `n×0` score matrix because v1 has no latent variables. Covariate `predict`
+and `residuals` need the training `X`. Multinomial fits have no Wald
 confidence-interval dispatch and no R-bridge route.
 
 The marker is `GLLVModels.Multinomial`, not `Distributions.Multinomial` (the
