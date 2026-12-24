@@ -107,3 +107,44 @@ end
     @test st.gmax <= 1e-4
     @test abs(fit.loglik - Float64(fx["dep"]["loglik"])) <= 1e-6
 end
+
+# The Newton polish compares the objective at the stalled point and at the Newton point. When the
+# step is worth less than the objective can resolve, that comparison ranks rounding noise: on the
+# 50-species fit of test_phylo_latent_twin.jl (Julia 1.13, AVX-512 OpenBLAS kernel, one BLAS thread)
+# the Newton point read 4.0e-13 higher (28 rounding units) for a step worth 1.5e-13, the step was
+# refused, and a fit at its optimum reported `converged = false`. The rounding is made
+# deterministic here: a quadratic with value 100 (rounding unit 1.4e-14) that reads 4e-13 too high
+# within 5e-9 of its minimum. The start has gradient 1.2e-5 and Newton decrement 7.2e-14.
+@testset "Newton polish judges a step inside the rounding band by the gradient" begin
+    A = [1000.0 0.0; 0.0 10.0]
+    quad = x -> 100.0 + dot(x, A * x) / 2
+    x0 = [1.2e-8, 0.0]
+    gmax = (f, x) -> maximum(abs, GLLVModels._pmv_fd_gradient!(similar(x), f, x))
+    band = GLLVModels._phylo_latent_rounding_band(100.0)
+    @test band == 1000 * eps() * 100
+
+    noisy = x -> quad(x) + (norm(x) < 5e-9 ? 4e-13 : 0.0)
+    @test gmax(noisy, x0) > 1e-5
+    theta, moved = GLLVModels._phylo_latent_polish_steps(noisy, x0, 1e-5)
+    @test moved
+    @test norm(theta) < 5e-9
+    @test 0 < noisy(theta) - noisy(x0) <= band          # higher, but only inside the band
+    @test gmax(noisy, theta) <= 1e-5 < gmax(noisy, x0)   # and the gradient gate is now met
+
+    # A rise above the band is refused, as before.
+    high = x -> quad(x) + (norm(x) < 5e-9 ? 1e-9 : 0.0)
+    @test 1e-9 > band
+    theta, moved = GLLVModels._phylo_latent_polish_steps(high, x0, 1e-5)
+    @test !moved && theta == x0
+
+    # Inside the band, a step that does not lower the largest gradient entry is refused.
+    tilted = x -> abs(x[1]) < 5e-9 ? quad(x) + 4e-13 + 2e-5 * x[2] : quad(x)
+    @test gmax(tilted, [0.0, 0.0]) > gmax(tilted, x0)
+    theta, moved = GLLVModels._phylo_latent_polish_steps(tilted, x0, 1e-5)
+    @test !moved && theta == x0
+
+    # An ordinary descent step is taken as before.
+    far = [1e-4, 1e-3]
+    theta, moved = GLLVModels._phylo_latent_polish_steps(quad, far, 1e-5)
+    @test moved && quad(theta) < quad(far) && gmax(quad, theta) <= 1e-5
+end
