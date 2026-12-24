@@ -148,3 +148,44 @@ end
     theta, moved = GLLVModels._phylo_latent_polish_steps(quad, far, 1e-5)
     @test moved && quad(theta) < quad(far) && gmax(quad, theta) <= 1e-5
 end
+
+# The second half of the same repair: the rule at the end of `_phylo_latent_newton_polish` for
+# keeping the refit. Its log-likelihood can read lower by rounding noise. It is then kept only if it
+# converged with a smaller gradient. `run` is stubbed, so the refit is chosen by the test and does
+# not depend on the processor. The starting fit is a real one, evaluated just off the optimum with
+# no iterations, then labelled as the stall that the polish acts on.
+@testset "Newton polish keeps a refit inside the rounding band only if converged and flatter" begin
+    Y, sp = _plrf_data()
+    best = fit_phylo_latent_gllvm(Y, sp; d = 2, tree = _PLRF_NEWICK)
+    off = GLLVModels.fit_precision_multivariate(Y, best.phy; rank = 2, mode = :barelowrank,
+        residual_mode = :shared, species_id = best.species_id,
+        start = best.parameters .+ 1e-3, iterations = 0)
+    with(f; kwargs...) = GLLVModels.PrecisionMultivariateFit(
+        (get(kwargs, name, getfield(f, name)) for name in fieldnames(typeof(f)))...)
+    fit = with(off; converged = false, stopping_reason = :gradient_not_converged)
+    @test fit.gradient_norm > 1e-5
+    band = GLLVModels._phylo_latent_rounding_band(fit.loglik)
+    @test fit.loglik - band / 2 < fit.loglik < fit.loglik + band / 2
+
+    # Returns (the refit the stub offered, what the polish returned).
+    function polish(; loglik, converged, gradient_norm)
+        calls = Ref(0)
+        refit = with(fit; loglik, converged, gradient_norm)
+        out = GLLVModels._phylo_latent_newton_polish(fit,
+            theta -> (calls[] += 1; @test theta != fit.parameters; refit), 1e-5)
+        @test calls[] == 1
+        return refit, out
+    end
+    flatter, steeper = fit.gradient_norm / 2, fit.gradient_norm * 2
+
+    refit, out = polish(loglik = fit.loglik - band / 2, converged = true, gradient_norm = flatter)
+    @test out === refit
+    refit, out = polish(loglik = fit.loglik - 2band, converged = true, gradient_norm = flatter)
+    @test out === fit
+    refit, out = polish(loglik = fit.loglik - band / 2, converged = false, gradient_norm = flatter)
+    @test out === fit
+    refit, out = polish(loglik = fit.loglik - band / 2, converged = true, gradient_norm = steeper)
+    @test out === fit
+    refit, out = polish(loglik = fit.loglik + band, converged = false, gradient_norm = steeper)
+    @test out === refit
+end
