@@ -194,6 +194,7 @@ include("loading_profile_confirmatory_internal.jl")  # D3 confirmatory pins (not
 include("confint_bootstrap.jl")          # parametric bootstrap
 include("confint_derived.jl")            # derived quantities (Σ_y, communality, ...)
 include("loading_profile_confirmatory.jl") # D3 Stage 1 confirmatory loading_profile export
+include("confirmatory_lambda.jl")         # confirmatory_lambda: gllvmTMB lambda_constraint builder
 include("flag_unreliable_loadings.jl")    # flag_unreliable_loadings: gllvmTMB twin on confirmatory fits
 include("confint_derived_wald.jl")       # transformed-Wald CIs for bounded derived quantities
 # Cross-family latent-scale link-implicit residual table + non-Gaussian
@@ -316,7 +317,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        transformed_wald_ci_derived, correlation_wald_ci, communality_wald_ci,
        icc_wald_ci, phylo_signal_wald_ci,
        standardized_loading_wald_ci, raw_loading_wald_ci, loading_ci, flag_unreliable_loadings,
-       loading_profile_exploratory, loading_profile,
+       loading_profile_exploratory, loading_profile, confirmatory_lambda,
        profile_ci_total_variance, profile_ci_phylo_signal,
        slope_sd_ci, standard_errors,
        latent_score_sd, getREsd, bootstrap_Sigma, bootstrap_Sigma_r, BootstrapSigmaR, tmbprofile_wrapper, profile_targets, profile_curve_targets,
