@@ -322,6 +322,9 @@ observed_mask
 confint
 profile_ci
 loading_profile
+confirmatory_lambda
+suggest_lambda_constraint
+suggest_lambda_constraints
 bootstrap_ci
 transformed_wald_ci_derived
 correlation_wald_ci
