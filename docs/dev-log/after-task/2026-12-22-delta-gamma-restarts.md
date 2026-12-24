@@ -130,14 +130,23 @@ Cause: `_fit_delta_rank_sources` retries from an SD of 0.05 when that improves
 the likelihood. The retry reached log likelihood -396.3187282382 on every
 processor tried, but on AVX2 settings it stopped at gradient 1.17e-6 (limit
 1e-6) and was dropped. The first fit gets BFGS finishing steps in that case; the
-retry did not. The Tweedie route already finishes its retry.
+retry did not. The Tweedie route already refines its retry, with Newton steps
+when the gradient is within 100 times the limit.
 
 Change: the finishing steps are now a local function, `polish`, used for both.
 No tolerance changed. A retry that was accepted before does not enter `polish`,
-so accepted fits stay the same. This changes a default, approved by the
+so a single accepted fit stays the same. With `delta_restarts=true` a restart
+that was refused before can now win a fold. This changes a default, approved by the
 maintainer on 2026-12-23.
 
 Check: `julia -C` native, haswell, znver3, generic, each with the automatic,
 Haswell, Zen and SkylakeX OpenBLAS kernels, on Julia 1.10.14 and 1.13.5, on both
 patterns, restart off (64 selections). Before: no winner in 8. After: a winner in
 all 64, and no fold score that existed before changed at 8 decimals.
+
+No new test was added: the recorded-score and restart tests in
+`test_structured_delta_restarts.jl` fail without the change on the affected
+processor type and pass with it. A fresh reviewer read the change and found no
+fault in it. They noted two routes with a similar unfinished retry, not changed
+here: `src/poisson_rank_sources.jl` (one finishing step only) and
+`src/structured_masked_gaussian_rank.jl` (none).
