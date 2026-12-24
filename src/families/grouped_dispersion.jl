@@ -436,6 +436,37 @@ _dispersion_group_lower_boundary(dvec::AbstractVector{<:Real}) =
 const _GAMMA_SHAPE_UPPER_WARN = 1e5
 _gamma_shape_upper(α::AbstractVector{<:Real}) = Bool[a > _GAMMA_SHAPE_UPPER_WARN for a in α]
 
+# #1451. On ordinary Gamma data the grouped covariate fit can drive two shapes onto an
+# interpolation ridge (α ~ 1e8 to 1e14) and still report converged = true, with a Laplace
+# log-likelihood a few hundredths above the twin. The ridge is a second basin: resetting
+# every shape above 1e5 to 5 and reoptimising leaves it. The warm-start value 2 returns to
+# the ridge on that cell, so the restart uses 5. The restart is kept only when it converges
+# and strictly fewer groups remain above 1e5, and only when the log-likelihood drop is at
+# most 1. A genuine large shape climbs back above 1e5, the group count does not fall, and
+# the original run is kept.
+const _GAMMA_SHAPE_RESTART = 5.0
+const _GAMMA_SHAPE_RESTART_MAX_DROP = 1.0
+
+function _gamma_cov_shape_restart(negll, res, G::Integer, g_tol::Real, iterations::Integer, ls)
+    θ = Optim.minimizer(res)
+    α = exp.(θ[(end - G + 1):end])
+    n_upper = count(a -> a > _GAMMA_SHAPE_UPPER_WARN, α)
+    n_upper == 0 && return res
+    θr = copy(θ)
+    for g in 1:G
+        α[g] > _GAMMA_SHAPE_UPPER_WARN && (θr[end - G + g] = log(_GAMMA_SHAPE_RESTART))
+    end
+    trial = Optim.optimize(negll, θr, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
+                           autodiff = :finite)
+    Optim.converged(trial) || return res
+    αt = exp.(Optim.minimizer(trial)[(end - G + 1):end])
+    count(a -> a > _GAMMA_SHAPE_UPPER_WARN, αt) < n_upper || return res
+    ll0 = -Optim.minimum(res)
+    llt = -Optim.minimum(trial)
+    (isfinite(llt) && isfinite(ll0) && llt >= ll0 - _GAMMA_SHAPE_RESTART_MAX_DROP) || return res
+    return trial
+end
+
 # `_clamp_eta` caps η at ±_ETA_CLAMP, so once β_t (plus offset) is above the cap the
 # objective is exactly flat in β_t: its gradient is zero and the optimiser's gradient test
 # fires on that plateau (#553). On mvabund::spider (K = 0, per-species r) L-BFGS stepped one
@@ -2192,6 +2223,10 @@ offset `O = Xγ` is passed into the grouped Laplace marginal. Default
 under X for Gamma (twin API B; decision 2026-08-03). Keep [`fit_gllvm_cov`](@ref)
 for the shared-`α` + X opt-in. Identity checks against shared cov should use
 `group = ones(Int, p)` (G=1).
+If the first run leaves any shape above `1e5`, the fit resets those shapes to 5
+and reoptimises once. The restart is kept only when it converges and strictly
+fewer groups remain above `1e5` (refs #1451). A genuine large shape climbs back
+above `1e5`, so that run is left unchanged.
 """
 function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -2249,6 +2284,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    res = _gamma_cov_shape_restart(negll, res, G, g_tol, iterations, ls)
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     γ̂_free = θ̂[(p + 1):(p + q)]
