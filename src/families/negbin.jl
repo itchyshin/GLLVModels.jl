@@ -354,7 +354,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
     stages = OptimizerStage[]
     derivative_route = :finite
     opts = Optim.Options(g_tol = g_tol, iterations = iterations)
-    controls = merge(controls, (optim_options = opts,))
+    controls = merge(controls, (optim_options = opts, n_sites = n))
     res = if X_lv_fit !== nothing
         derivative_route = :finite
         # Predictor-informed latent-score route: joint (β, alpha_lv, Λ, log r) by

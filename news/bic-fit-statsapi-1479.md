@@ -1,0 +1,1 @@
+- **`bic(fit)` works on Laplace and other GLLVM fits that record training site count or observed-cell totals (refs #1479).** `aic(fit)` already worked fit-only, but `bic(fit)` stopped with `MethodError` on types such as `PoissonFit`. `bic(fit)` now uses the same `nobs(fit)` convention as `bic(fit, Y)`; `bic(fit, n)` and `bic(fit, Y)` are unchanged.

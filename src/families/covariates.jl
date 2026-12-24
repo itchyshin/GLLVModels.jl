@@ -462,12 +462,18 @@ struct GllvmCovFit
     prior_metadata::Any
     convergence::FitConvergence
     N::Union{Nothing, Matrix{Int}}   # Binomial training trials (p×n); `nothing` = none
+    n_sites::Union{Nothing, Int}     # training site count for StatsAPI `nobs`/`bic(fit)`
 end
+# Pre-n_sites compat tier (13 positional args): site count not stored.
+GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+            prior_metadata, convergence, N) =
+    GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+                prior_metadata, convergence, N, nothing)
 # Pre-N compat tier (12 positional args): no stored trials.
 GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
             prior_metadata, convergence) =
     GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
-                prior_metadata, convergence, nothing)
+                prior_metadata, convergence, nothing, nothing)
 
 # Trials to keep on the fit: an Int copy when every count is a finite whole number, else
 # `nothing` (a fit on fractional or non-finite counts keeps its old outcome: no stored N).
@@ -841,5 +847,5 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     end
     return GllvmCovFit(family, β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, disp̂,
         lk, loglik, conv, iters, prior_metadata, diagnostics,
-        family isa Binomial ? _cov_stored_trials(Nm) : nothing)
+        family isa Binomial ? _cov_stored_trials(Nm) : nothing, n)
 end

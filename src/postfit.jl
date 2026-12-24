@@ -852,14 +852,18 @@ Akaike information criterion `2k − 2ℓ`: `k` the free-parameter count (`dof(f
 StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
 
 """
+    bic(fit) -> Float64
     bic(fit, n) -> Float64
     bic(fit, Y; mask = nothing) -> Float64
 
-Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
-observation count (pass [`nobs`](@ref) explicitly if a non-default count is
-wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
-cell-count convention, not the number of sites.
+Bayesian information criterion `k·log(n) − 2ℓ`. `bic(fit)` uses
+[`nobs`](@ref)(`fit`), the same observed-cell count as `bic(fit, Y)` when the
+fit records its training shape (or a cell-count-carrying struct count). `n` is a
+directly supplied observation count (pass [`nobs`](@ref) explicitly if a
+non-default count is wanted); the `bic(fit, Y)` form infers it as
+`nobs(fit, Y; mask)` — R's p·n cell-count convention, not the number of sites.
 """
+StatsAPI.bic(fit::AnyGllvmFit) = StatsAPI.bic(fit, StatsAPI.nobs(fit))
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
@@ -920,17 +924,37 @@ _training_p(::Union{PhyloGaussianFit, BranchREFit, RelaxedClockFit, SPDEGaussian
 # Number of sites (columns of the training `Y`), or `nothing` when the fit does not record it.
 _training_n(fit::RowEffectFit) = length(fit.ρ)
 _training_n(fit::SPDELatentFit) = size(fit.N, 2) > 0 ? size(fit.N, 2) : nothing
-function _training_n(fit::AnyGllvmFit)
+function _training_n(fit)
     T = typeof(fit)
     if fit isa GllvmFit && hasproperty(fit.pars, :n_sites)
         return fit.pars.n_sites
+    elseif hasfield(T, :n_sites) && getfield(fit, :n_sites) isa Integer
+        return fit.n_sites
     elseif hasfield(T, :offset) && fit.offset !== nothing && ndims(fit.offset) == 2
         return size(fit.offset, 2)
     elseif hasfield(T, :weights) && fit.weights !== nothing
         return size(fit.weights, 2)
+    elseif hasfield(T, :N) && getfield(fit, :N) !== nothing && ndims(getfield(fit, :N)) == 2
+        return size(getfield(fit, :N), 2)
     elseif hasfield(T, :integration) && fit.integration !== nothing
         data = getfield(fit.integration, :data)
         hasfield(typeof(data), :responses) && return size(data.responses, 2)
+    elseif hasfield(T, :optimizer_info)
+        info = getfield(fit, :optimizer_info)
+        if info !== nothing
+            c = info.controls
+            if c isa NamedTuple && haskey(c, :n_sites) && c.n_sites isa Integer
+                return c.n_sites
+            end
+        end
+    elseif hasfield(T, :saturation)
+        sat = getfield(fit, :saturation)
+        if sat !== nothing
+            p = _training_p(fit)
+            if p !== nothing && sat.n_obs % p == 0
+                return div(sat.n_obs, p)
+            end
+        end
     end
     return nothing
 end
@@ -979,6 +1003,11 @@ function StatsAPI.nobs(fit::GllvmFit)
                         "or nobs(fit, y) when the fit was made from a vector y"))
 end
 function StatsAPI.nobs(fit::AnyGllvmFit)
+    p = _training_p(fit)
+    n = _training_n(fit)
+    if p !== nothing && n !== nothing
+        return p * n
+    end
     if hasfield(typeof(fit), :nindiv)
         return fit.nindiv
     elseif hasfield(typeof(fit), :nlevels)
@@ -1007,10 +1036,18 @@ function StatsAPI.loglikelihood(fit::_IcAghqFit)
     return ll
 end
 StatsAPI.aic(fit::_IcAghqFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
+StatsAPI.bic(fit::_IcAghqFit) = StatsAPI.bic(fit, StatsAPI.nobs(fit))
 StatsAPI.bic(fit::_IcAghqFit, n::Integer) =
     StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+function StatsAPI.nobs(fit::_IcAghqFit)
+    p = size(_loadings(fit), 1)
+    n = _training_n(fit)
+    n === nothing && throw(ArgumentError(
+        "nobs for $(typeof(fit)) requires the response: nobs(fit, Y)"))
+    return p * n
+end
 function StatsAPI.nobs(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return count(mask)
     Missing <: eltype(Y) && return count(!ismissing, Y)

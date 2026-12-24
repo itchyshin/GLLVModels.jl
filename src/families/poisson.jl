@@ -413,7 +413,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     derivative_route = :finite
     g_tol_fit = _weighted_g_tol(g_tol, weights)
     opts = Optim.Options(g_tol = g_tol_fit, iterations = iterations)
-    controls = merge(controls, (optim_options = opts,))
+    controls = merge(controls, (optim_options = opts, n_sites = n))
     # Exact gradient (issue #65): the implicit-step ForwardDiff gradient. Valid
     # for the plain Poisson marginal and the masked marginal — the mask is passed
     # through (masked-cell score/weight are zeroed, matching the masked objective;
