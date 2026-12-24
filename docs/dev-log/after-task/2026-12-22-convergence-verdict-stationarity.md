@@ -157,6 +157,9 @@ Evidence on that base, Linux x86_64 (Trillium), Julia 1.13.0 and 1.10.14:
   tests assert `converged` there for fits that the rule refuses
   (`test/test_phylo_beta_xlv.jl:183`, `test/test_cross_kernel_fit.jl:52`), and open pull
   requests change those lines.
+- Later note (24 December): the main Gaussian route now has its own, stricter test from
+  PR 2125, so the lines above about `fit_gaussian_gllvm` and `test_cross_kernel_fit.jl`
+  describe the code before that pull request.
 - Open pull requests 1610, 1708 and 1985 rewrite the return line of `fit_quadratic_gllvm`,
   2020 that of `fit_fourthcorner_gllvm`, and 1749, 2015 and 2018 append to
   `src/fit_verdict.jl`. Each conflicts with this change in one place.
