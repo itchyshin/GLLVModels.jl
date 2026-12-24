@@ -1,6 +1,6 @@
 using GLLVModels, Test, Random, Distributions, StatsModels
 
-# Issue #1529: Beta/Gamma/Ordinal grouped @formula covariate fits lacked in-sample predict.
+# Issue #1529: Beta/Gamma/Ordinal grouped @formula covariate fits lacked predict.
 
 @testset "#1529 grouped cov in-sample predict(fit, Y, X)" begin
   Random.seed!(11271127)
@@ -23,7 +23,7 @@ using GLLVModels, Test, Random, Distributions, StatsModels
   @test fitted(fitβ, Yβ, X) == μβ
   Lβ = predict(fitβ, Yβ, X; type = :link)
   @test size(Lβ) == (p, n)
-  @test_throws MethodError predict(fitβ, X)
+  @test size(predict(fitβ, X)) == (p, n)
 
   Yg = [rand(Gamma(2, 2.0)) for t in 1:p, s in 1:n]
   fitγ = gllvm(@formula(y ~ 1 + x), Yg, data; family = Gamma(), K = 1, iterations = 400)
@@ -32,7 +32,7 @@ using GLLVModels, Test, Random, Distributions, StatsModels
   @test size(μg) == (p, n)
   @test all(μg .> 0)
   @test fitted(fitγ, Yg, X) == μg
-  @test_throws MethodError predict(fitγ, X)
+  @test size(predict(fitγ, X)) == (p, n)
 
   Yo = [rand(1:4) for t in 1:p, s in 1:n]
   fito = gllvm(@formula(y ~ 1 + x), Yo, data; family = Ordinal(), K = 1, iterations = 500)
@@ -43,7 +43,7 @@ using GLLVModels, Test, Random, Distributions, StatsModels
   @test predict(fito, Yo, X; type = :response) == cls
   P = predict(fito, Yo, X; type = :prob)
   @test size(P) == (p, n, 4)
-  @test_throws MethodError predict(fito, X)
+  @test size(predict(fito, X)) == (p, n)
 
   # Masked cells are not a category. The probability array already leaves them
   # at 0; class, response, and fitted must do the same and agree with each other.
