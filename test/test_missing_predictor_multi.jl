@@ -336,24 +336,23 @@ end
 
     # The site value, not only the helper. From z = x = 0 plain Newton on this Beta site stops
     # at a saddle (smallest Hessian eigenvalue -8.26), which used to give the site value. The
-    # search must go on to a proper mode. The reference was computed outside the package, in
-    # mpmath with 40 digits: the root of the numerically differentiated log posterior near
-    # (2.5, 1.25), with the Hessian there by numerical differentiation too.
-    # This posterior has a second, higher mode at z = -2.8306, x = -1.4153 (Laplace value
-    # -43.7693; the integral is -43.6830). The search is local and does not look for it.
+    # search must go on to a proper mode. This posterior has two modes. The lower one is
+    # z = 2.5116, x = 1.2558 (Laplace value -46.4248). The higher one is
+    # z = -2.8306, x = -1.4153 (Laplace value -43.7693; the integral is -43.6830). Extra
+    # starts now keep the higher mode (refs #2103).
     y = [0.013, 0.98]; n = ones(Int, 2)
     β = [2.1, -1.8]; Λ = ones(2, 1)
     v_xs = GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
         x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0)
     v_mi = GLLVModels.laplace_loglik_site_mi(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
         x = [missing], b = [0.5], μ = [0.0], Lx = ones(1, 1))
-    @test v_xs ≈ -46.424835322227273 atol = 1e-8
-    @test v_mi ≈ -46.424835322227273 atol = 1e-8
+    @test v_xs ≈ -43.769314314809066 atol = 1e-8
+    @test v_mi ≈ -43.769314314809066 atol = 1e-8
     z_xs, x_xs = GLLVModels._mode_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink(), 0.5, 0.0, 1.0)
     z_mi, x_mi = GLLVModels._mode_mi(Beta(10.0, 1.0), y, n, Λ, β, LogitLink(), [0.5], 0.0,
         [0.0], ones(1, 1))
-    @test vcat(z_xs, x_xs) ≈ [2.511578143867636, 1.255789071933818] atol = 1e-7
-    @test vcat(z_mi, x_mi) ≈ [2.511578143867636, 1.255789071933818] atol = 1e-7
+    @test vcat(z_xs, x_xs) ≈ [-2.830633913700423, -1.4153169568502115] atol = 1e-7
+    @test vcat(z_mi, x_mi) ≈ [-2.830633913700423, -1.4153169568502115] atol = 1e-7
 
     # A symmetric site: the search starts exactly on a saddle, where the gradient is zero.
     # Its two modes, z = ±2.6541, have the same Laplace value (same mpmath reference).
