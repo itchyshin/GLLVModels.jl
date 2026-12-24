@@ -2030,16 +2030,17 @@ function _family_ci(fit::DeltaLogNormalFit, Y::AbstractMatrix;
             return Yb
         end
         refit = function (Yb)
+            nomax = Int[]
             fb = try
                 fit_delta_lognormal_gllvm(Yb; K = K, predictor = :shared,
-                    disp_group = fit.disp_group, offset = offset)
+                    disp_group = fit.disp_group, offset = offset, _unbounded_species = nomax)
             catch
                 return nothing
             end
             logσb = shared ? (fb.σ isa Real ? [log(fb.σ)] : nothing) : (fb.σ isa AbstractVector ? log.(fb.σ) : nothing)
             logσb === nothing && return nothing
             return (θ = vcat(fb.βc, pack_lambda(fb.Λc), logσb), converged = fb.converged,
-                    loglik = fb.loglik)
+                    loglik = fb.loglik, no_maximum = nomax)
         end
         names = vcat(_twopart_shared_lin_names(p, K), σ_names)
         return _FamilyCI(θ, nll, names, vcat(fill(:linear, p + rr), fill(:log, ndisp)), sim, refit)
@@ -2070,15 +2071,17 @@ function _family_ci(fit::DeltaLogNormalFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
+        nomax = Int[]
         fb = try
-            fit_delta_lognormal_gllvm(Yb; K = K, disp_group = fit.disp_group, offset = offset)
+            fit_delta_lognormal_gllvm(Yb; K = K, disp_group = fit.disp_group, offset = offset,
+                                      _unbounded_species = nomax)
         catch
             return nothing
         end
         logσb = shared ? (fb.σ isa Real ? [log(fb.σ)] : nothing) : (fb.σ isa AbstractVector ? log.(fb.σ) : nothing)
         logσb === nothing && return nothing
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc), logσb), converged = fb.converged,
-                loglik = fb.loglik)
+                loglik = fb.loglik, no_maximum = nomax)
     end
     names = vcat(_twopart_lin_names(p, K), σ_names)
     return _FamilyCI(θ, nll, names, vcat(fill(:linear, 2p + rr), fill(:log, ndisp)), sim, refit)
@@ -3775,6 +3778,34 @@ function _bootstrap_upper_boundary(raw, m::Integer)
     return ub
 end
 
+# Optional `no_maximum` field on the richer contract: the species (rows of `Y`) for which the
+# fitter reported that the likelihood of this draw has no finite maximum. Such a refit has
+# `converged = false` and is left out. The refit itself stays silent, and one warning after the
+# loop says how many draws that was, how many were kept, and which species caused it. Each
+# element of `nomax` belongs to one draw; `kept` is the result's `n_converged`.
+function _warn_bootstrap_no_maximum(nomax::Vector{Vector{Int}}, kept::Integer)
+    nout = count(!isempty, nomax)
+    nout == 0 && return nothing
+    n_boot = length(nomax)
+    all_sp = reduce(vcat, nomax)
+    sp = sort!(unique(all_sp))
+    ndraws = [count(==(t), all_sp) for t in sp]
+    ord = sortperm(ndraws; rev = true)                   # most frequent first, then by row
+    which = join(("$(sp[i]) ($(ndraws[i]))" for i in first(ord, 10)), ", ") *
+            (length(sp) > 10 ? " and $(length(sp) - 10) more" : "")
+    few = kept < 10 ? " At least 10 are needed, so every bound is NaN." : ""
+    nother = n_boot - kept - nout
+    other = nother > 0 ? " In $nother more the refit failed or did not converge." : ""
+    @warn "confint(method = :bootstrap): $kept of $n_boot draws were kept.$few " *
+          (nout == 1 ? "1 was" : "$nout were") * " left out because the likelihood of the " *
+          "simulated table has no finite maximum: a species has only one positive value, or " *
+          "positive values that are all equal (with one common sdlog: every species is like " *
+          "that). Species (row of Y, with its number of such draws in brackets): $which.$other " *
+          "Intervals from few draws are unreliable: raise `n_boot`, or leave these species out " *
+          "of the fit."
+    return nothing
+end
+
 function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
                            n_boot::Integer, seed::Integer, parallel::Bool; retain_replicates::Bool=false)
     # Same rule and message as the Gaussian route (confint_bootstrap.jl); n_boot = 0 used to
@@ -3793,11 +3824,13 @@ function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
     reps = fill(NaN, n_boot, m)
     ok = fill(false, n_boot)   # Vector{Bool} (one byte/elt) — safe for concurrent distinct-index writes (a BitVector is not)
     bnd = fill(false, n_boot, m)   # per-replicate `upper_boundary` flags (Matrix{Bool}, same reason)
+    nomax = [Int[] for _ in 1:n_boot]   # per-replicate `no_maximum` species
     work = function (b)
         rng = MersenneTwister(seed + b)
         raw = _family_catch_or(nothing) do
             ad.refit(ad.simulate(rng))     # guard both sim + refit so one bad replicate can't crash the run
         end
+        raw isa NamedTuple && (nomax[b] = get(raw, :no_maximum, nomax[b]))
         θb, good = _bootstrap_refit_ok(raw, m)
         ub = _bootstrap_upper_boundary(raw, m)
         if ub !== nothing
@@ -3822,6 +3855,7 @@ function _family_bootstrap(ad::_FamilyCI, sel::Vector{Int}, level::Real,
             work(b)
         end
     end
+    _warn_bootstrap_no_maximum(nomax, count(ok))
 
     a = (1 - level) / 2
     n_use = count(ok) + count(b -> any(view(bnd, b, :)), 1:n_boot)
@@ -4032,8 +4066,12 @@ power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled
                    objective, on adapters that expose that signal, is
                    excluded from the percentile bounds (#504). Returns an
                    extra `n_converged::Int` (`n_boot - n_converged` were
-                   rejected). Not available for `CensoredPoissonFit`, which throws an
-                   `ArgumentError`: use `:wald` or `:profile`.
+                   rejected). For a `DeltaLogNormalFit` this includes the draws
+                   that [`fit_delta_lognormal_gllvm`](@ref) reports as having no
+                   finite maximum; one warning per call then gives their number,
+                   the number of draws kept and the species. Not available for
+                   `CensoredPoissonFit`, which throws an `ArgumentError`: use
+                   `:wald` or `:profile`.
 
 All methods return `term`, `estimate` (dispersion on its natural scale),
 `lower`, `upper`, and `method`. Dispersion parameters (`r`, `phi`, `alpha`) are
