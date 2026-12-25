@@ -484,7 +484,7 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         θ0 = Vector{Float64}(undef, k + 1 + qchol)
         θ0[1:k] = β0
         θ0[k + 1] = log(σ0)
-        chol = θ0[(k + 2):end]
+        chol = @view θ0[(k + 2):end]
         fill!(chol, 0)
         if term.correlated
             idx = 1
