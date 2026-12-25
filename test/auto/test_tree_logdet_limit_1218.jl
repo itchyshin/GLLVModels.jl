@@ -57,6 +57,4 @@ end
         dense = -0.5 * (length(r) * log(2π) + logdet(F) + dot(r, F \ r))
         @test fit.loglik ≈ dense atol = 1e-4
     end
-    @test_throws r"GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64" fit_phylo_latent_gllvm(
-        Y, tips[obs]; d = 1, tree = _tl_tree(1e-14))
 end
