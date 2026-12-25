@@ -106,6 +106,54 @@ end
 _mi_fiml_nll(params, y, xobs, isobs, p::Int, n::Int, K::Int) =
     _mi_fiml_nll(params, y, xobs, isobs, nothing, p, n, K, 0)
 
+# L-BFGS can stop once |Δf| is 0 in Float64 (Optim's default `f_abstol`), with
+# |g| still above `g_tol`. The stall point depends on the column order of Z, so
+# swapping those columns moved `eblup_x` by a few 1e-9 and the Euclidean
+# residual crossed 1e-8 on Julia 1.10 CI. A few Newton steps on the ForwardDiff
+# Hessian finish the same MLE from either column order. Near the optimum the
+# objective is flat at ~1e-13, so a step is kept when the Hessian is positive
+# definite and either the objective does not increase or the gradient shrinks
+# while the objective stays within 1e-10 of the current value.
+function _mi_fiml_newton_polish(nll, θ::AbstractVector, g_tol::Real; steps::Int = 5)
+    θp = collect(Float64, θ)
+    value = nll(θp)
+    isfinite(value) || return θp
+    for _ in 1:steps
+        g = try
+            ForwardDiff.gradient(nll, θp)
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        (all(isfinite, g) && maximum(abs, g) > g_tol) || break
+        H = try
+            ForwardDiff.hessian(nll, θp)
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        all(isfinite, H) || break
+        F = cholesky(Symmetric(H); check = false)
+        issuccess(F) || break
+        candidate = θp .- (F \ g)
+        candidate_value = nll(candidate)
+        isfinite(candidate_value) || break
+        g_cand = try
+            ForwardDiff.gradient(nll, candidate)
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        all(isfinite, g_cand) || break
+        nll_ok = candidate_value <= value
+        grad_ok = maximum(abs, g_cand) < maximum(abs, g) &&
+                  candidate_value <= value + 1e-10
+        (nll_ok || grad_ok) || break
+        θp, value = candidate, candidate_value
+    end
+    return θp
+end
+
 """
     fit_gaussian_mi_fiml(y, x; K, Z=nothing, g_tol=1e-8, iterations=1000,
                          missing=nothing, impute=nothing) -> NamedTuple
@@ -236,6 +284,7 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
              Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking())
     res = Optim.optimize(nll, params0, method, opts; autodiff = :forward)
     θ = Optim.minimizer(res)
+    _nll_failed(Optim.minimum(res)) || (θ = _mi_fiml_newton_polish(nll, θ, g_tol))
 
     a = θ[1:p]
     b_x = θ[p + 1]
@@ -265,6 +314,10 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
     end
 
     _ll, _cv, _it = _fit_verdict(res)
+    if isfinite(_ll)
+        nll_hat = nll(θ)
+        _nll_failed(nll_hat) || (_ll = -Float64(nll_hat))
+    end
     return (b_x = b_x, a = a, μ_x = μ_x, γ = γ, σ_x = σ_x, σ_eps = σ_eps, Λ = Λ,
             eblup_x = eblup, kept_sites = kept_sites, logLik = _ll,
             converged = _cv, n_missing = n_missing, n_missing_y = n_missing_y)
