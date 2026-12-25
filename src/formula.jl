@@ -113,6 +113,15 @@ _formula_function_terms(terms::Union{Tuple, AbstractVector}) =
     FunctionTerm[f for t in terms for f in _formula_function_terms(t)]
 _formula_function_terms(term) = FunctionTerm[]
 
+# An `offset(x)` term has its coefficient held at 1. A function of that name in the caller
+# would otherwise be fitted as an ordinary covariate with an estimated slope (#1190).
+function _refuse_offset_term(rhs)
+    any(t -> t.f isa Function && nameof(t.f) === :offset, _formula_function_terms(rhs)) &&
+        throw(ArgumentError("gllvm: `offset()` is not supported as a formula term; pass " *
+                            "`offset = ...` as a keyword instead"))
+    return nothing
+end
+
 # Evaluate a formula design. A function term whose function cannot take the column (e.g.
 # `scale(x)`, which StatsModels does not define for a scalar) stopped with a raw
 # `MethodError` (#1190); name the term instead.
@@ -319,7 +328,8 @@ route refuses them with an `ArgumentError`.
 `1×n` or `p×1` matrix or a length-`p` vector is accepted; an unusable shape or a non-finite
 value at an observed cell throws an `ArgumentError`). With covariates in the formula only
 `family = Normal()` takes an offset; the other covariate routes, explicit `sources` and the
-families `fit_gllvm` lists as taking none refuse it with an `ArgumentError`.
+families `fit_gllvm` lists as taking none refuse it with an `ArgumentError`. An `offset()`
+formula term is refused too.
 
 `fixed_effect_priors` and `control = gllvmTMBcontrol(...)` use the same
 experimental prior fields as [`fit_gllvm`](@ref). They are translated into
@@ -332,6 +342,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
+    _refuse_offset_term(formula.rhs)
+    haskey(kwargs, :numlv) && throw(ArgumentError(
+        "gllvm: keyword `numlv` is not accepted; use `K` for the number of latent variables"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "gllvm")
