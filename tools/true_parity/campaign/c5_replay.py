@@ -44,7 +44,8 @@ def main():
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     t0 = time.time()
     r_json, j_toml = out / "replay-r.json", out / "replay-julia.toml"
-    env = dict(os.environ)
+    # the P1 guard of the R runner reads GLLVMTMB_P1_COMMIT when the oracle library has no commit marker file
+    env = dict(os.environ, GLLVMTMB_P1_COMMIT=json.loads((oracle / "build.json").read_text())["reference_commit"])
     subprocess.run(["Rscript", "tools/core070_grouping_p1_r.R", str(oracle), str(r_json)], cwd=ROOT, check=True, env=env)
     t_r = time.time() - t0; t1 = time.time()
     subprocess.run([JULIA, "--project=.", "tools/core070_grouping_p1_julia.jl", str(j_toml)], cwd=ROOT, check=True, env=env)
