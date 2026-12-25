@@ -464,7 +464,7 @@ no shrinkage, is allowed; the others must be finite). `τ²_floor` must be finit
 negative, and `μ_init` must be finite. Anything else is an `ArgumentError`. `τ²_floor = 0`
 means no floor: if the τ² estimate then falls to 0 the fit is all `NaN`, with
 `converged = false` and no error. `τ²_floor` and `σ²_eps_init` are used, and checked, only
-when τ² and σ²_eps are estimated, not when `fix_τ²` or `fix_σ²_eps` is given.
+when τ² and `σ²_eps` are estimated, not when `fix_τ²` or `fix_σ²_eps` is given.
 
 The free-τ² update is **moment-matching / REML-style**: the dispersion of the
 per-edge log-rate modes equals the prior variance plus the per-edge sampling

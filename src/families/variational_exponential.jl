@@ -158,7 +158,8 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
         v = try
             -exponential_marginal_loglik_va(Y, Λ, β; maxiter = maxiter, tol = tol,
                                             mask = mask)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

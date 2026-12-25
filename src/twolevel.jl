@@ -433,7 +433,8 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
             -_twolevel_loglik(z, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
                               profile_mean = center)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -519,7 +520,8 @@ function _twolevel_optimize_pinned(yf, ind_idx, p, K_B, K_W, L, pins;
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(full_from_red(θ_red), p, K_B, K_W)
             -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
                               profile_mean = center)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -761,14 +763,16 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
     end
     H = try
         ForwardDiff.hessian(nll, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         nothing
     end
     Σcov, pd = if H !== nothing && all(isfinite, H)
         try
             # pinned loadings are not parameters: invert the free block only
             (_inv_free_block((H .+ H') ./ 2, _twolevel_pinned_indices(fit)), true)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             (nothing, false)
         end
     else
@@ -790,7 +794,8 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
         end
         grad = try
             ForwardDiff.gradient(g, θ̂)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             nothing
         end
         if grad === nothing || !all(isfinite, grad)
@@ -876,7 +881,8 @@ function repeatability_bootstrap_ci(fit::TwoLevelFit, individual::AbstractVector
     R_hat = repeatability(fit)
     LB, LW = try
         (_psd_sqrt_factor(fit.Σ_B), _psd_sqrt_factor(fit.Σ_W))
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         # Σ_B / Σ_W is boundary-degenerate in a way even the PSD-safe
         # eigendecomposition cannot simulate from (e.g. non-finite entries).
         # Never abort the whole call — report the standard NaN-row convention.
@@ -897,7 +903,8 @@ function repeatability_bootstrap_ci(fit::TwoLevelFit, individual::AbstractVector
         rep = try
             fit_twolevel_gaussian(y_sim, individual; K_B = K_B, K_W = K_W,
                                   center = center, _twolevel_refit_pins(fit)...)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             nothing
         end
         (rep === nothing || !rep.converged) && continue

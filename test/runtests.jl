@@ -748,10 +748,8 @@ println(_SHARD === nothing ?
     # (src/phylo_*_xlv.jl) ARE shipped, included at src/GLLVModels.jl:103-107. That
     # is untested shipped code. All five pass; each was run individually first.
     #
-    # test_phylo_gamma_xlv.jl is deliberately NOT wired in yet: its :123
-    # assertion compares against a reference implementation inside the test file
-    # that still computes the Fisher log-det, and updating that oracle should
-    # not be done by whoever changed the code it judges.
+    # test_phylo_gamma_xlv.jl and test_phylo_ordinal_xlv.jl are included at the end
+    # of this list (refs #1048).
     _shard_include("test_phylo_xlv.jl")
     _shard_include("test_phylo_beta_xlv.jl")
 
@@ -761,14 +759,12 @@ println(_SHARD === nothing ?
     # snapshot too). Likelihood identities, likelihood ArgumentError
     # guards, and the cheap profile ArgumentError guards run in CI.
     # The NB sparse-vs-dense-leaf identity is `@test_broken` (1.3e-2
-    # gap at equal parameters; do not widen atol). test_phylo_ordinal_xlv
-    # stays unwired (same flake class; not in #948).
+    # gap at equal parameters; do not widen atol).
     _shard_include("test_phylo_binomial_xlv.jl")
     _shard_include("test_phylo_nb_xlv.jl")
     _shard_include("test_phylo_nb_xlv_mode_1125.jl")
     _shard_include("test_xlv_nb_binomial_wired.jl")
 
-    #   include("test_phylo_ordinal_xlv.jl")
     #   test_sparse_phy_grad.jl is now opt-in: GLLVM_SPARSE_PHY_GRAD_TESTS=1 (end of the list).
 
 
@@ -1367,9 +1363,7 @@ println(_SHARD === nothing ?
     # kernel-latent unique bridge, #770 predictive_check binomial trials, #1022 NB mite regressions.
     # Gated at the end of this list (see _shard_include_if): test_sparse_phy_grad
     # (912 s, opt-in) and test_destination_b_a4_s4_fixed_coordinate_evaluator (runs everywhere).
-    # Still unwired on purpose: test_phylo_ordinal_xlv and
-    # test_phylo_gamma_xlv (optimiser-sensitive canaries), test_binomial_case_contract
-    # (stale SHA pins).
+    # Still unwired on purpose: test_binomial_case_contract (stale SHA pins).
     _shard_include("test_core070_covariance_registry.jl")
     _shard_include("test_core070_covariance_formula_registry.jl")
     _shard_include("test_destination_b_a4_s4_receipts.jl")
@@ -1528,6 +1522,9 @@ println(_SHARD === nothing ?
     _shard_include("test_coverage_1127_w4.jl")
     _shard_include("test_structured_postfit_phylo_dep_1164.jl")
     _shard_include("test_communality_denominator_docs_131.jl")
+    # #1048: Gamma and ordinal phylo xLV canaries (a phylogenetic effect is drawn).
+    _shard_include("test_phylo_gamma_xlv.jl")
+    _shard_include("test_phylo_ordinal_xlv.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))

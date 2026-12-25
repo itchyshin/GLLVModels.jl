@@ -205,6 +205,7 @@ optimum the default start reaches). The default start is not always the best one
 time. A start that throws is skipped; if all of starts `2:n_init` fail, the first fit is returned.
 """
 function fit_nb_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_nb_gllvm")
     n_init >= 1 || throw(ArgumentError("fit_nb_gllvm: n_init must be at least 1; got $n_init"))
     return _best_of_starts(_fit_nb_gllvm_start, Y, K, n_init, kwargs)
 end
@@ -343,7 +344,8 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
                                      hessian = hessian,
                                      mask = msk, offset = offset,
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -372,7 +374,8 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
                                  X_lv = X_lv_fit, q_lv = q_lv,
                                  mask = msk, offset = offset,
                                  maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -385,7 +388,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         # :finite path below, which differentiates the actual objective.
         ag = θ -> begin
             β = θ[1:p]; Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K); rv = exp(θ[p + rr + 1])
-            try -nb_laplace_grad(Yc, Λ, β, rv; mask = msk) catch; nothing end
+            try -nb_laplace_grad(Yc, Λ, β, rv; mask = msk) catch e; e isa InterruptException && rethrow(); nothing end
         end
         _optimize_with_analytic(negll, ag, θ0, outer_optimizer, opts)
     else
