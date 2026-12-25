@@ -705,7 +705,8 @@ so log-likelihoods need not match even when both runs converge.
 
 For Gaussian trait-specific variances, add `pervar=true`. This route preserves
 trait intercepts in `y ~ 1 + temp`, shared site slopes, and the zero-mean choice
-`y ~ 0`. An explicit `fixed_residual_sd` can separate known residual variation
+`y ~ 0`. `predict(fit, Y)` and `getLV(fit, Y)` then work on the training data; for
+other sites pass their design as `X`. An explicit `fixed_residual_sd` can separate known residual variation
 from estimated unique variance. See the executed
 [per-variance examples](response-families.md#Gaussian-with-per-species-variance-—-fit_gaussian_pervar_gllvm).
 For this decomposition, AGHQ requests retain exact Gaussian/Laplace and report

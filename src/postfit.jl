@@ -2864,6 +2864,13 @@ function _gaussian_pervar_fitted_mean(fit::GaussianPerVarFit, y::AbstractMatrix,
     p, n = size(y)
     β = fit.β
     if X === nothing
+        kept = fit.formula_mean
+        if kept !== nothing
+            size(kept) == (p, n) && return kept
+            throw(ArgumentError("this GaussianPerVarFit was made from a formula with " *
+                "$(size(kept, 1)) traits and $(size(kept, 2)) sites, but y is $p × $n; for other " *
+                "sites pass `X`, their p × n × q design (one column per coefficient in `fit.β`)"))
+        end
         fit.has_X && throw(ArgumentError(
             "this GaussianPerVarFit used a design X; pass the same X used at fit time"))
         length(β) == p || throw(DimensionMismatch(
@@ -2873,11 +2880,9 @@ function _gaussian_pervar_fitted_mean(fit::GaussianPerVarFit, y::AbstractMatrix,
     q = size(X, 3)
     length(β) == q || throw(DimensionMismatch(
         "β length ($(length(β))) must equal q=$q (the third dimension of X)"))
-    μ = zeros(Float64, p, n)
-    @inbounds for s in 1:n, t in 1:p, k in 1:q
-        μ[t, s] += X[t, s, k] * β[k]
-    end
-    return μ
+    size(X)[1:2] == (p, n) || throw(DimensionMismatch(
+        "X is $(join(size(X), " × ")) but y is $p × $n; X must have one entry per cell of y"))
+    return _pervar_design_mean(X, β)
 end
 
 """
@@ -2885,7 +2890,11 @@ end
 
 Conditional latent-variable scores for a per-species-variance Gaussian fit: the
 posterior mean `mₛ = (I + Λᵀ Ψ⁻¹ Λ)⁻¹ Λᵀ Ψ⁻¹ (yₛ − μₛ)` with `Ψ = diag(φ²)`.
-When the fit used a design `X`, pass the same `(p, n, q)` array.
+When the fit used a design `X`, pass the same `(p, n, q)` array. A fit from a formula
+(`gllvm(...; pervar = true)`) needs no `X` for the training data: it keeps the fitted mean
+of its training sites and uses it for a `Y` of the training size. For other sites pass
+their `X`, also when their number is the same: per-trait intercept columns first (unless
+the formula removes them), then the covariate columns.
 
 Cells that are `missing` in `Y`, or `false` in `mask` (p×n, `true` = observed), are
 left out: the score of a site then uses its observed species only. Pass the `mask`
