@@ -14,7 +14,7 @@
 #
 # The older `extract_Gamma(fit::GllvmFit; ...)` method (src/extract_gamma.jl) is
 # a different estimand: it slices the phylo loadings of the Hadamard fit, whose
-# rows are the stacked species, not the traits. It is left unchanged.
+# rows are the stacked species, not the traits.
 
 # The shared (Lambda Lambda') trait covariance of the source named `level`.
 function _sources_shared_covariance(fit::GaussianSourcesFit, level)
@@ -31,7 +31,12 @@ function _sources_shared_covariance(fit::GaussianSourcesFit, level)
         "source `$(name)` has no separable shared covariance (mode = :$(s.mode)" *
         (s.unique ? ", unique = true" : "") * "); refit it as a latent tier with " *
         "unique = false (for example `fit_kernel_latent_gllvm`)."))
-    return Matrix{Float64}(fit.trait_covariances[k])
+    Sigma = Matrix{Float64}(fit.trait_covariances[k])
+    (size(Sigma, 1) == size(Sigma, 2) && !isempty(Sigma)) || throw(ArgumentError(
+        "shared trait covariance for source `$(name)` must be a non-empty square matrix."))
+    all(isfinite, Sigma) || throw(ArgumentError(
+        "shared trait covariance for source `$(name)` contains non-finite entries."))
+    return Sigma
 end
 
 # Resolve trait selectors (positional integers, or names looked up in `trait_names`)
@@ -49,10 +54,22 @@ function _cross_lineage_traits(x, arg::AbstractString, p::Integer, trait_names)
         throw(ArgumentError("`$arg` must be all integers or all trait names."))
     trait_names === nothing && throw(ArgumentError(
         "`$arg` gives trait names; pass `trait_names` (the names of the rows of Y, in order)."))
+    (trait_names isa AbstractVector || trait_names isa Tuple) || throw(ArgumentError(
+        "`trait_names` must be a vector or tuple of trait names in row order."))
     length(trait_names) == p ||
         throw(ArgumentError("`trait_names` must have length $p (one per row of Y)."))
-    names = string.(trait_names)
-    labels = string.(x)
+    all(t -> t isa AbstractString || t isa Symbol, trait_names) || throw(ArgumentError(
+        "`trait_names` must contain only strings or symbols."))
+    names = [string(t) for t in trait_names]
+    labels = [string(t) for t in x]
+    all(!isempty, names) || throw(ArgumentError(
+        "`trait_names` must not contain empty names."))
+    allunique(names) || throw(ArgumentError(
+        "`trait_names` must not contain duplicate trait names."))
+    all(!isempty, labels) || throw(ArgumentError(
+        "`$arg` must not contain empty trait names."))
+    allunique(labels) || throw(ArgumentError(
+        "`$arg` must not contain duplicate traits."))
     idx = [findfirst(==(t), names) for t in labels]
     missing_names = labels[idx .=== nothing]
     isempty(missing_names) || throw(ArgumentError(
@@ -84,6 +101,8 @@ name = "cross")`). The source's shared trait covariance `Lambda Lambdaᵀ` (R's
 columns `col_traits`, in the order given; either set may contain any trait. Traits
 are positional indices into the rows of `Y`, or names when `trait_names` (the names
 of the rows of `Y`, in order) is given. Duplicates and unknown traits are errors.
+Name lookup treats symbols and strings with the same spelling as the same name;
+`trait_names` must therefore be non-empty and unique after normalization.
 
 The source must be a latent tier with `unique = false` (or the full-rank tier that
 `fit_kernel_latent_gllvm` builds when `d` equals the number of traits). `scale` must be
@@ -130,7 +149,8 @@ when the selectors are names. The table fields match the `GllvmFit` method.
 already carries its fixed `rho` inside `K`.
 
 Throws `ArgumentError` for a missing or unknown `level`, trait selectors
-rejected by [`extract_Gamma`](@ref), or level indices outside `K`.
+rejected by [`extract_Gamma`](@ref), level indices outside `K`, or selected
+kernel entries or covariance products that are not finite real numbers.
 """
 function predict_cross_covariance(fit::GaussianSourcesFit, K::AbstractMatrix;
                                   level = nothing,
@@ -150,12 +170,11 @@ function predict_cross_covariance(fit::GaussianSourcesFit, K::AbstractMatrix;
     _cross_levels(row_levels, "row_levels", nK1)
     _cross_levels(col_levels, "col_levels", nK2)
 
-    p = size(_sources_shared_covariance(fit, level), 1)
+    Sigma = _sources_shared_covariance(fit, level)
+    p = size(Sigma, 1)
     ri, _ = _cross_lineage_traits(row_traits, "row_traits", p, trait_names)
     ci, _ = _cross_lineage_traits(col_traits, "col_traits", p, trait_names)
-    Γ = extract_Gamma(fit; level = level, row_traits = ri, col_traits = ci, scale = :shape)
-    size(Γ) == (length(ri), length(ci)) || throw(DimensionMismatch(
-        "extract_Gamma returned $(size(Γ)); expected $(length(ri)) × $(length(ci))."))
+    Γ = Sigma[ri, ci]
 
     n = length(row_levels) * length(col_levels) * length(ri) * length(ci)
     row_level = Vector{Int}(undef, n)
@@ -167,23 +186,38 @@ function predict_cross_covariance(fit::GaussianSourcesFit, K::AbstractMatrix;
     covariance = Vector{Float64}(undef, n)
 
     idx = 0
-    for rl in row_levels, cl in col_levels, (ti, rt) in enumerate(ri), (tj, ct) in enumerate(ci)
-        idx += 1
-        kv = Float64(K[rl, cl])
-        gs = Float64(Γ[ti, tj])
-        row_level[idx] = rl
-        col_level[idx] = cl
-        row_trait[idx] = rt
-        col_trait[idx] = ct
-        kernel_value[idx] = kv
-        gamma_shape[idx] = gs
-        covariance[idx] = kv * gs
+    for rl in row_levels, cl in col_levels
+        kv = _cross_kernel_value(K[rl, cl], rl, cl)
+        for (ti, rt) in enumerate(ri), (tj, ct) in enumerate(ci)
+            idx += 1
+            gs = Γ[ti, tj]
+            value = kv * gs
+            isfinite(value) || throw(ArgumentError(
+                "cross covariance is non-finite at kernel entry ($rl, $cl) " *
+                "and trait pair ($rt, $ct)."))
+            row_level[idx] = rl
+            col_level[idx] = cl
+            row_trait[idx] = rt
+            col_trait[idx] = ct
+            kernel_value[idx] = kv
+            gamma_shape[idx] = gs
+            covariance[idx] = value
+        end
     end
 
     return (row_level = row_level, col_level = col_level,
             row_trait = row_trait, col_trait = col_trait,
             kernel_value = kernel_value, gamma_shape = gamma_shape,
             covariance = covariance)
+end
+
+function _cross_kernel_value(value, rl, cl)
+    value isa Real || throw(ArgumentError(
+        "K[$rl, $cl] must be a finite real kernel value."))
+    kv = Float64(value)
+    isfinite(kv) || throw(ArgumentError(
+        "K[$rl, $cl] must be a finite real kernel value."))
+    return kv
 end
 
 function _cross_levels(x, arg::AbstractString, n::Integer)
@@ -208,24 +242,48 @@ the shared block for `unique = FALSE`). This is the cross-lineage counterpart of
 multiple-R on the unit tier only.
 
 Traits are positional indices into the rows of `Y`, or names when `trait_names`
-is supplied (same rules as [`extract_Gamma`](@ref)).
+is supplied (same rules as [`extract_Gamma`](@ref)). Each selected trait must
+have strictly positive shared variance for its correlation to be defined.
 """
 function extract_cross_correlations(fit::GaussianSourcesFit; level,
                                     traits_i::AbstractVector,
                                     traits_j::AbstractVector,
                                     trait_names = nothing)
-    R = _cov2cor(_sources_shared_covariance(fit, level))
-    p = size(R, 1)
+    Sigma = _sources_shared_covariance(fit, level)
+    p = size(Sigma, 1)
     ri, _ = _cross_lineage_traits(traits_i, "traits_i", p, trait_names)
     ci, _ = _cross_lineage_traits(traits_j, "traits_j", p, trait_names)
-    return R[ri, ci]
+    # An unrelated zero-loading trait must not invalidate the requested block.
+    selected = union(ri, ci)
+    for i in selected
+        Sigma[i, i] > 0 || throw(ArgumentError(
+            "trait $i at level `$(level)` must have positive shared variance " *
+            "to compute a correlation; got $(Sigma[i, i])."))
+    end
+    R = _cov2cor(Sigma[selected, selected])
+    positions = Dict(t => i for (i, t) in enumerate(selected))
+    result = R[[positions[t] for t in ri], [positions[t] for t in ci]]
+    all(isfinite, result) || throw(ArgumentError(
+        "cross-lineage correlations at level `$(level)` contain non-finite entries."))
+    return result
 end
 
 # gllvmTMB's .matrix_inv_sqrt: symmetric generalised inverse square root with a
 # tolerance relative to max(max |eigenvalue|, 1).
 function _matrix_inv_sqrt_rel(x::AbstractMatrix, tol::Real, arg::AbstractString)
-    xs = Symmetric((x .+ transpose(x)) ./ 2)
+    (!(tol isa Bool) && isfinite(tol) && tol > 0) || throw(ArgumentError(
+        "`tol` must be one positive finite number."))
+    (size(x, 1) == size(x, 2) && !isempty(x)) || throw(ArgumentError(
+        "the shared covariance block for `$arg` must be a non-empty square matrix."))
+    all(v -> v isa Real && isfinite(v), x) || throw(ArgumentError(
+        "the shared covariance block for `$arg` must contain only finite real entries."))
+    # Halve before adding to avoid overflow when finite entries are near floatmax.
+    xs = Symmetric(x ./ 2 .+ transpose(x) ./ 2)
+    all(isfinite, xs) || throw(ArgumentError(
+        "the symmetrized shared covariance block for `$arg` is non-finite."))
     eg = eigen(xs)
+    all(isfinite, eg.values) || throw(ArgumentError(
+        "the shared covariance block for `$arg` has non-finite eigenvalues."))
     sc = max(maximum(abs, eg.values), 1.0)
     minimum(eg.values) < -tol * sc && throw(ArgumentError(
         "cannot standardise the cross-lineage block: the shared covariance block for " *
@@ -277,20 +335,31 @@ function extract_coevolution_modules(fit::GaussianSourcesFit; level, row_traits,
         (n_modules isa Integer && !(n_modules isa Bool) && n_modules >= 1) ||
             throw(ArgumentError("`n_modules` must be a positive integer."))
     end
-    (isfinite(tol) && tol > 0) || throw(ArgumentError("`tol` must be one positive number."))
+    (!(tol isa Bool) && isfinite(tol) && tol > 0) || throw(ArgumentError(
+        "`tol` must be one positive number."))
     Sigma = _sources_shared_covariance(fit, level)
     p = size(Sigma, 1)
     ri, rl = _cross_lineage_traits(row_traits, "row_traits", p, trait_names)
     ci, cl = _cross_lineage_traits(col_traits, "col_traits", p, trait_names)
     R = _matrix_inv_sqrt_rel(Sigma[ri, ri], tol, "row_traits") * Sigma[ri, ci] *
         _matrix_inv_sqrt_rel(Sigma[ci, ci], tol, "col_traits")
+    all(isfinite, R) || throw(ArgumentError(
+        "cannot standardise the cross-lineage block: non-finite entries at level `$(level)`."))
     F = svd(R)
+    all(isfinite, F.S) || throw(ArgumentError(
+        "cross-lineage singular values at level `$(level)` are non-finite."))
     n_axis = n_modules === nothing ? length(F.S) : min(length(F.S), n_modules)
     component = string(level)
     modnames = ["module_$k" for k in 1:n_axis]
     sv = F.S[1:n_axis]
-    sq = sum(abs2, F.S)
-    share = sq > 0 ? sv .^ 2 ./ sq : fill(NaN, n_axis)
+    # Normalize before squaring so a nonzero but tiny block still has defined shares.
+    largest = maximum(F.S)
+    share = if largest > 0
+        scaled = F.S ./ largest
+        scaled[1:n_axis] .^ 2 ./ sum(abs2, scaled)
+    else
+        fill(NaN, n_axis)
+    end
     modules = NamedTuple{(:component, :module, :singular_value, :squared_share)}((
         fill(component, n_axis), modnames, sv, share))
     return (R = Matrix(R), modules = modules,
