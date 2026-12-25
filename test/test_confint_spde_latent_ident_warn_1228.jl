@@ -69,6 +69,6 @@ end
         t = confint_spde_latent(fit, Y, locs; parm = "tau")
         @test t.term == ["tau"] && isnan(t.se[1]) && t.estimate[1] ≈ fit.τ
         ct = coef_table(fit, Y, locs)
-        @test ct.term == ci.term && isequal(ct.se, ci.se)
+        @test ct.term == ci.term && isequal(ct.std_error, ci.se)
     end
 end

@@ -24,6 +24,9 @@ using Distributions: Poisson
     Yu[.!mk] .= 0.5
     Yp = rand(rng, 0:5, p, n); Yp[.!mk] .= 0
     X = randn(rng, p, n, 1)
+    # Row effects: every site has positive counts. In `Yp` the first ten sites are all zero, their
+    # effects run off to -Inf, and the log-likelihood is the same with and without the masked cells.
+    Yr = rand(MersenneTwister(776), 1:6, p, n)
     Yo = rand(rng, 1:3, p, n); Yo[1, :] .= rand(rng, 1:3, n)
 
     iters = 120
@@ -31,7 +34,7 @@ using Distributions: Poisson
         ("TweedieFit", mk, m -> fit_tweedie_gllvm(Yc; K = K, mask = m, iterations = iters), Yc, (;)),
         ("BetaBinomialFit", mk, m -> fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = m, iterations = iters), Yb, (N = Nb,)),
         ("OrderedBetaFit", mk, m -> fit_ordered_beta_gllvm(Yu; K = K, mask = m, iterations = iters), Yu, (;)),
-        ("RowEffectFit", mkr, m -> fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = m, iterations = iters), Yp, (;)),
+        ("RowEffectFit", mkr, m -> fit_roweffect_gllvm(Yr; family = Poisson(), K = K, mask = m, iterations = iters), Yr, (;)),
         ("GllvmCovFit", mk, m -> fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = m, iterations = iters), Yp, (X = X,)),
         ("OrdinalPerTraitCovFit", mk, m -> fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = m, iterations = iters), Yo, (X = X,)),
     ]
