@@ -5079,3 +5079,27 @@ function bootstrap_ci(fit::Union{ZIPFit, ZINBFit}, Y::AbstractMatrix;
         "bootstrap_ci is the parametric bootstrap; method must be :bootstrap, got $(repr(method))"))
     return confint(fit, Y; parm = parm, kwargs..., method = :bootstrap)
 end
+
+"""
+    bootstrap_ci(fit, args...; kwargs...)
+
+`bootstrap_ci` has a route for a Gaussian [`GllvmFit`](@ref) (`bootstrap_ci(fit; y = Y, …)`)
+and for a [`ZIPFit`](@ref) or [`ZINBFit`](@ref) (`bootstrap_ci(fit, Y; …)`). For every other
+fit type that `confint(fit, Y)` accepts, this method throws an `ArgumentError` that names the
+call to use: `confint(fit, Y; method = :bootstrap)`, or `method = :wald` when that fit has no
+bootstrap intervals.
+"""
+function bootstrap_ci(fit::_CIFit, args...; kwargs...)
+    # Less specific than the ZIP / ZINB method above, so `bootstrap_ci(fit, Y)` still runs
+    # there. Only a call without the matrix `Y` reaches this method for those two.
+    T = nameof(typeof(fit))
+    fit isa Union{ZIPFit, ZINBFit} && throw(ArgumentError(
+        "bootstrap_ci: for a $T pass the response as the second argument: " *
+        "bootstrap_ci(fit, Y; n_boot = ..., seed = ...)"))
+    _ci_has_bootstrap(fit) || throw(ArgumentError(
+        "bootstrap_ci: this $T has no bootstrap intervals; use confint(fit, Y; method = :wald)"))
+    throw(ArgumentError(
+        "bootstrap_ci has no method for a $T; use " *
+        "confint(fit, Y; method = :bootstrap, n_boot = ..., seed = ...), with the N, X, offset " *
+        "or mask of the fit if it had one"))
+end
