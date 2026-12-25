@@ -228,8 +228,8 @@ end
     TwoLevelFit
 
 Result of [`fit_twolevel_gaussian`](@ref): between-individual loadings `Λ_B`
-(p×K_B) and per-trait between variances `σ²_B`; within-individual loadings `Λ_W`
-(p×K_W) and per-trait within variances `σ²_W`; the assembled per-level covariances
+(p×`K_B`) and per-trait between variances `σ²_B`; within-individual loadings `Λ_W`
+(p×`K_W`) and per-trait within variances `σ²_W`; the assembled per-level covariances
 `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; number of
 individuals `nindiv`; maximised `loglik`; `converged`; `iterations`; and the pin
 matrices `lambda_constraint` (between) and `lambda_constraint_W` (within) the fit was
@@ -372,7 +372,7 @@ by a higher run. So a converged fit is never traded for an unconverged one, and
 set below 1000. `converged` and `iterations` describe the run that is returned. This
 costs up to four runs instead of one and does not prove a global maximum.
 
-If no individual is observed more than once, Σ_B and Σ_W are not separately
+If no individual is observed more than once, `Σ_B` and `Σ_W` are not separately
 identified (only their sum is): the fit keeps its numbers, returns
 `converged = false` and warns once.
 

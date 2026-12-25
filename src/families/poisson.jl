@@ -116,7 +116,7 @@ model. Parameter layout:
 
 The conditional latent variable is the zero-mean innovation. The predictor mean
 enters the Laplace core as the parameter-dependent offset
-`Λ * alpha_lv' * X_lv[s, :]` (the same offset trick as the binomial X_lv route).
+`Λ * alpha_lv' * X_lv[s, :]` (the same offset trick as the binomial `X_lv` route).
 """
 function poisson_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
         p::Integer, K::Integer, link::Link;

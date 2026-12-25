@@ -37,7 +37,17 @@
 rlib <- Sys.getenv("GLLVM_P1_RLIB", "")
 if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
 suppressPackageStartupMessages(library(gllvmTMB))
-stopifnot(as.character(packageVersion("gllvmTMB")) == "0.7.1")
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "p1_gllvmtmb_guard.R")
+  } else if (file.exists("p1_gllvmtmb_guard.R")) {
+    "p1_gllvmtmb_guard.R"
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
 normalise_weights <- getFromNamespace("normalise_weights", "gllvmTMB")
 
 p <- 6L; n <- 120L; tr <- paste0("t", seq_len(p))
@@ -146,7 +156,7 @@ con <- file("weights_twins_p1.toml", "w")
 w <- function(...) writeLines(sprintf(...), con)
 w("# Twin fixture for the 13 core070 rows data/DATA-W-* (observation weights on a Poisson fit), gllvmTMB P1.")
 w("# Generated once by gen_weights_twins_p1.R. Do not hand-edit; regenerate from the script.")
-w("gllvmtmb_commit = \"9539352f66f2db2cc26b1c393e67212a359b60c9\"")
+w("gllvmtmb_commit = \"%s\"", p1_commit)
 w("gllvmtmb_version = \"%s\"", as.character(packageVersion("gllvmTMB")))
 w("r_version = \"%s\"", R.version.string)
 w("p = %d", p); w("n_unit = %d", n)

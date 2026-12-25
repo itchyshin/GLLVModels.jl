@@ -324,8 +324,9 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   measurements, Poisson counts and Gamma amounts, and Gaussian or Poisson
   paired with NB2 count traits.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
-  NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
-  ordinal, and bridge-only edge rows remain status-gated before promotion
+  NB2/NB1/Beta/Gamma/Tweedie, per-trait ordinal, and two-part families;
+  bridge-only edge rows remain status-gated before promotion, and the R bridge
+  still refuses intervals for per-trait ordinal fits
 - Predictor-informed latent-score effect CIs target `B_lv = Lambda * alpha_lv'`
   for admitted ordinary Gaussian, Poisson, NB2, Binomial, Beta, Gamma, and
   shared-cutpoint Ordinal fits; profile-likelihood calls can be limited to

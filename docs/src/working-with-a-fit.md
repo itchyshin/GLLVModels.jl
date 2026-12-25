@@ -106,10 +106,36 @@ bootstrap method above is unchanged.
 
 For the Gaussian family the link is the identity, so `:link` and `:response`
 coincide. For a binary fit `:response` returns fitted probabilities in `[0, 1]`.
-Plain latent fits predict in-sample because the latent score is conditional on
-the observed response matrix. Covariate fits also support population-level
-new-site prediction from a supplied `X` design, with the latent at its prior
-mean, and spatial latent fits use `predict_spatial` for new locations.
+
+**In-sample (conditional) predictions** use `predict(fit, Y; …)` or, for most
+fits with fixed covariates, `predict(fit, Y, X; …)`. A Gaussian `GllvmFit` takes
+its design as a keyword, `predict(fit, Y; X = X)`. The latent score is
+solved at each site from `Y` (Laplace mode), so these values are not defined for
+unseen sites without the response matrix.
+
+**Population-level (new-site) predictions** from a design alone — latent held at
+its prior mean (`z = 0`) or otherwise not estimated — are implemented only for:
+
+- `GllvmCovFit`: `predict(fit, X; type = :link)` with trait-major design `X`
+  `(p, n, q)` (`fit_gllvm_cov`, Poisson / Binomial / Gamma routes);
+- `RRRFit`: `predict(fit, X)` with an `n×q` site-covariate matrix
+  (`fit_rrr_gllvm`; axes are deterministic in `X`);
+- Destination-B grouped records: `GroupedGaussianFit`, `PrecisionMultivariateFit`,
+  `GroupedNonGaussianFit`, and `JointPhyloGroupedGaussianFit` via
+  `predict(fit[, design])` (population mean with random effects at zero).
+
+These fit types do **not** implement `predict(fit, design)`. They raise an
+`ArgumentError` that names the supported types and, where one exists, the call for
+conditional in-sample predictions:
+
+- NB2, Beta, Gamma and beta-binomial grouped dispersion with `X`, per-trait ordinal
+  with `X`, species-specific `XB`, and constrained ordination: `predict(fit, Y, X)`;
+- Gaussian `GllvmFit` and `GaussianPerVarFit`: `predict(fit, Y; X = X)`;
+- `FourthCornerFit`: `predict(fit, Y, Xenv, TR)`;
+- ZIP, ZINB and ZIB with covariates, and NB1 grouped dispersion with `X`: these have
+  no conditional `predict` method either.
+
+Spatial latent fits use `predict_spatial` for new locations.
 
 ## Residual diagnostics
 

@@ -129,7 +129,7 @@ tier, `Sigma_W`), and the random intercept `(1 | g)`. `unit` defaults to the
 temporal series column; `unit_obs` must be nested in `unit`, and a stable unit
 term requires `series` and `unit` to have the same partition. The marginal
 covariance then gains `J_unit ∘ Sigma_B + J_unit_obs ∘ Sigma_W +
-sigma_re^2 J_g`. As in gllvmTMB, when a unit or unit_obs diagonal term is at
+sigma_re^2 J_g`. As in gllvmTMB, when a unit or `unit_obs` diagonal term is at
 the per-row level in a replicated workflow, `sigma_eps` is fixed at
 `max(1e-3 sd(y), 1e-6)` and leaves the parameter vector (so `dof` drops by
 one); an unreplicated fit keeps it free.
