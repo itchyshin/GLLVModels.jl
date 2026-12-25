@@ -228,5 +228,7 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     β̂ = θ̂[1:p] .- vec(sum(x_centre .* B̂; dims = 2))
     Λ̂ = unpack_lambda(θ̂[(p + p * q + 1):(p + p * q + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + p * q + rr + 1]) : NaN
-    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_gllvm_speciescov")
+    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, ll, conv, iters)
 end

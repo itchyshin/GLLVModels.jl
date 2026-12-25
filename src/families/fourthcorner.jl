@@ -242,5 +242,7 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     β̂ = θ̂[1:p] .- TR * (Ĉ' * x_centre)
     Λ̂ = unpack_lambda(θ̂[(p + q * r + 1):(p + q * r + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + q * r + rr + 1]) : NaN
-    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_fourthcorner_gllvm")
+    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, ll, conv, iters)
 end
