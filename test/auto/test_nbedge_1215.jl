@@ -59,9 +59,9 @@ end
     f4 = fit_fourthcorner_gllvm(Y; family = fam, Xenv = X, TR = TR, K = 1)
     fe = fit_roweffect_gllvm(Y; family = fam, K = 1)
     fr = fit_row_random_gllvm(Y; family = fam, K = 1)
-    routes = (("constrained", fc, f -> confint_constrained(f, Y, X), (1e9, 3e11, 1e12)),
+    routes = (("constrained", fc, f -> confint_constrained(f, Y, X), (1e9, 1.5e11, 3e12)),
               ("speciescov", fs, f -> confint_speciescov(f, Y, Xs), (1e9, 6e11, 3e12)),
-              ("fourthcorner", f4, f -> confint_fourthcorner(f, Y, X, TR), (1e9, 6e12, 3e13)),
+              ("fourthcorner", f4, f -> confint_fourthcorner(f, Y, X, TR), (1e9, 3e13, 3e14)),
               ("roweffect", fe, f -> confint(f, Y), (1e9,)), ("row_random", fr, f -> confint(f, Y), (1e9,)))
     @testset "$name, r = $r" for (name, fpois, ci, sizes) in routes, r in sizes
         cp = ci(fpois)

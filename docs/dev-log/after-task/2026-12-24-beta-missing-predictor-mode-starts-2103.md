@@ -26,12 +26,13 @@ The Laplace site value uses the joint mode of the log-posterior of `(z, x_missin
 
 ## Tests Added
 
-`test/auto/test_beta2103_mode_starts.jl`, 21 assertions.
+`test/auto/test_beta2103_mode_starts.jl`, 37 assertions.
 
 - The issue site returns the higher mode and the higher Laplace value on the scalar and the `q = 1` path. The unfixed source returns the lower mode.
 - An ordinary Beta site keeps the plain-Newton mode to the last bit.
 - Two sites with responses near 0 or 1 and positive weights keep the result of the first search to the last bit.
 - Poisson `q = 1` still matches the scalar path.
+- A predictor variance of 0, 1e-320 or infinity gives a value that is not finite, not an error, on both paths; one fit that reached such a variance returns.
 
 The pin in `test/test_missing_predictor_multi.jl` moved from the lower mode to the higher mode. No tolerance was widened.
 
@@ -42,6 +43,7 @@ Totoro, Julia 1.10.12, one thread, shared machine.
 - 16 ordinary `fit_gllvm_mi` Beta fits (phi 2 and 10, loadings 0.5 and 1.5): the same logLik to 8 decimals and the same `converged` as before the change, and times within about 25% of before in both directions. The first version of the change took 1.4 to 19 times as long on these fits.
 - 16,000 sites simulated from the model: a negative weight was met on 1.5% to 2.7% of them with loadings 0.5 and on 17% to 18% with loadings 1.5. The extra starts moved no mode there.
 - 27,000 sites whose responses were drawn without regard to the model, so that they fit badly: 19,456 met a negative weight. Against the best of 81 slow searches, the first search ended at a lower mode on 291 of them, and the six extra starts left 17.
+- 40 fits with many responses near 0 or 1 (precision 0.5, loadings 2.5) took 47 s against 28 s before the change (one run, in the review), with almost the same logLik.
 
 ## R-Parity Verdict
 

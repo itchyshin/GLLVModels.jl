@@ -15,7 +15,7 @@ Date: 2026-12-25. Refs #2019, #2020, #2046, #2103, #2134. Decision D-388.
 - 2046, ZINB, ZINB with covariates and hurdle NB2: a size above 1e6 is flagged by its value as well as by its curvature. `confint` blanks `r` only, by the same rule as the fitter.
 - Bootstrap refits: a refit whose only fault is a flat `r` still counts for every other term. Without this, `converged = false` would have thrown away most refits near the Poisson limit.
 - 2134, Beta missing predictor: see `2026-12-24-beta-missing-predictor-mode-starts-2103.md`.
-- Item 24: `predict_missing` and `imputed` accept `σ_eps = 0`. A singular site covariance is still an error.
+- Item 24, the calls after the fit only: `predict_missing` and `imputed` accept `σ_eps = 0`. A singular site covariance is still an error.
 
 ## Existing tests changed
 
@@ -42,3 +42,13 @@ The full suite, JET and Aqua were not run.
 - The known-V search stops at a heterogeneity SD of about 148, so effects in very small units can hit that upper limit. This was so before.
 - A Beta site with two modes whose weights stay positive keeps the first mode.
 - The curvature check adds one finite-difference Hessian to each converged two-part NB2 fit.
+- Item 24 is not finished. `fit_gaussian_mi_fiml` returns `exp(log σ_eps)` and does not give exactly 0; with as many factors as traits it can stop with an `AssertionError` (87 of 300 simulated fits in the review). The repair exists only as a source patch, conflicts with the rebuilt PR 2133, and is not on this branch. Its docstring sentence belongs with that repair.
+- The imputed standard error added for decision item 6 takes `log(σ_eps)`, so it needs a case for 0 when the two branches meet.
+
+## After the independent review
+
+- The extra starts of a Beta missing-predictor site inverted the prior precision without a guard, so a line-search step with an underflowing or overflowing predictor variance stopped the fit with a linear-algebra error. `_mi_beta_restarts` now returns the first result when the precision is not finite or not positive definite, or when the log-posterior is not finite.
+- The singularity check at `σ_eps = 0` compares each squared pivot with its own variance, so the units of a trait no longer matter.
+- `test_nbedge_1215.jl` uses sizes at which the base code gave `r` a standard error of thousands on the three design-matrix routes.
+- The `fit_zinb_gllvm` and `fit_zinb_gllvm_cov` docstrings say that `confint` uses the observed curvature after a `:fisher` fit too.
+- The news and docstring for item 24 no longer say that the fitter returns 0.
