@@ -123,7 +123,7 @@ end
         # the same fit, its slope written in the unit of the rescaled covariate
         θ = copy(fit.pars.θ_packed); θ[p + 1] /= u
         β = copy(fit.pars.β); β[p + 1] /= u
-        scaled = GLLVModels.GllvmFit(fit.model, merge(fit.pars, (β = β, θ_packed = θ)), fit.loglik,
+        scaled = GLLVModels.GllvmFit(fit.model, merge(fit.pars, (β = β, θ_packed = θ)), fit.logLik,
                                      fit.n_iter, fit.converged, fit.optim_result, fit.cputime,
                                      fit.integration)
         ci = confint(scaled, Y; X = design(u))
