@@ -32,13 +32,17 @@ def load(path):
     return d, meta
 
 def grp(k):
-    if k == "ll": return "logLik"
+    if is_ll(k): return "logLik"
     if k.startswith("se."): return "se"
     if k.startswith("b."): return "coef"
     if k.startswith("g."): return "coef"
     if k.startswith("S."): return "Sigma"
     if k.startswith("d."): return "dispersion"
     return "other"
+
+def is_ll(k):
+    """True for every log-likelihood key: "ll", and the per-fit keys of rows with several fits ("ind.ll", "ll1", "ll.K2", "cmp.ll.1")."""
+    return re.fullmatch(r"(?:[A-Za-z]+\.)*ll(?:\.?K?\d+)?", k) is not None
 
 ABS_FLOOR, ABS_FLOOR_BELOW, DF_SKIP = 1e-4, 0.05, 1e3  # 3 Dec PM decisions 1 and 2 (scorecard only)
 
@@ -48,18 +52,27 @@ def cmp_row(r, j, rrule, jrule):
         if k == "conv" or k.startswith("x."): continue
         a, b = r[k], j[k]
         if math.isnan(a) and math.isnan(b): continue
-        if k == "ll" and (rrule != jrule): skipped_ll = True; continue
+        if is_ll(k) and (rrule != jrule): skipped_ll = True; continue
         diff = abs(a - b) if not (math.isnan(a) or math.isnan(b)) else float("inf")
         scale = max(abs(a), abs(b))
         if k.startswith("d.df") and scale > DF_SKIP:
             skipped_df.append(k); continue
-        ar, br = 1e-6, (1e-6 if k == "ll" else 1e-4)
-        if k != "ll" and scale < ABS_FLOOR_BELOW: ar = ABS_FLOOR
+        ar, br = 1e-6, (1e-6 if is_ll(k) else 1e-4)
+        if not is_ll(k) and scale < ABS_FLOOR_BELOW: ar = ABS_FLOOR
         ratio = diff / (ar + br * scale)
         rel = diff / max(scale, 1e-6)
         n += 1; det.append((k, a, b, rel, ratio <= 1))
         if ratio > worst[0]: worst = (ratio, grp(k) + ":" + k, rel)
     return worst, n, det, skipped_ll, skipped_df
+
+def conv_check(r, j):
+    """Compare the converged flags (key "conv", 1 or 0). Returns (disagree, note); a flag only one side reports is noted, not failed."""
+    a, b = r.get("conv"), j.get("conv")
+    if a is None and b is None: return False, ""
+    if a is None: return False, f"convergence not compared: only Julia reports a flag ({b:g})"
+    if b is None: return False, f"convergence not compared: only R reports a flag ({a:g})"
+    if a != b: return True, f"convergence flags disagree: R={a:g}, Julia={b:g}"
+    return False, "neither side converged" if a == 0 else ""
 
 out = []; detail = []
 # KNOWN_GAP (Shinichi, 3 Dec 4:58 PM): rows listed in known_gaps.tsv that come out FAIL are relabelled KNOWN_GAP,
@@ -70,8 +83,9 @@ def load_known_gaps():
     if not os.path.exists(f): return {}
     return {l.split("\t")[0]: l.rstrip("\n").split("\t", 1)[1] for l in list(open(f))[1:] if "\t" in l}
 KNOWN_GAPS = load_known_gaps()
-def apply_known_gap(rec):
-    if rec["status"] == "FAIL" and rec["row_id"] in KNOWN_GAPS:
+def apply_known_gap(rec, conv_dis=False):
+    # the listed reasons are about numbers, so a row whose convergence flags disagree stays FAIL
+    if rec["status"] == "FAIL" and rec["row_id"] in KNOWN_GAPS and not conv_dis:
         rec["status"] = "KNOWN_GAP"; rec["notes"] = "KNOWN_GAP: " + KNOWN_GAPS[rec["row_id"]] + (" ; " + rec["notes"] if rec["notes"] else "")
     return rec
 
@@ -80,7 +94,7 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
     rec = {c: "" for c in COLS}
     rec.update(pair="gllvm", row_id=rid, family=row["family"], feature=row["feature"], r_call=row["r_call"], julia_call=row["julia_call"], notes=row["notes"], linked=linked.get(rid, ""))
     r, rm = load(os.path.join(outdir, rid + ".R.tsv")); j, jm = load(os.path.join(outdir, rid + ".J.tsv"))
-    notes = [row["notes"]] if row["notes"] else []
+    notes = [row["notes"]] if row["notes"] else []; conv_dis = False
     def err(m): return m.get("error", "") if m else ""
     def tmo(m): return m is not None and "timeout" in m
     if kind == "not_run":
@@ -134,6 +148,7 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         miss = []
         if rse and not jse: miss.append("Julia SE unavailable" + (" (" + jm.get("note", "")[:80] + ")" if "note" in jm else ""))
         if jse and not rse: miss.append("R SE unavailable")
+        part = sorted(rse ^ jse) if rse and jse else []   # both sides report SEs, but not for the same parameters
         extra = sorted((set(r) ^ set(j)) - {k for k in set(r) ^ set(j) if k.startswith("se.") or k.startswith("#")})
         extra = [k for k in extra if k != "conv" and not k.startswith("x.")]
         # one-sided non-SE keys: a coefficient/dispersion/covariance entry that only one side reports is a FAIL
@@ -145,19 +160,28 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         elif extra:
             rec["status"] = "FAIL"; rec["quantity"] = f"keyset(R-only={ur_[:4]};J-only={uj_[:4]})"
             if worst[0] > 0: rec["max_rel_diff"] = f"{worst[2]:.3g}"
+        elif part:
+            rec["status"] = "FAIL"; rec["quantity"] = f"se_missing(R-only={[k for k in part if k in r][:4]};J-only={[k for k in part if k in j][:4]})"
         elif miss and ("SE_FAILED" in jm.get("note", "") or "R SE unavailable" in miss):
             rec["status"] = "FAIL"; rec["quantity"] = "se_missing"; notes.extend(miss)
         elif miss:
-            rec["status"] = "PASS"; rec["quantity"] = f"{n} quantities (SE not computed by driver)"; rec["max_rel_diff"] = f"{max(d[3] for d in det):.3g}"; notes.append("Julia SE not compared (driver does not request SE for this fitter)")
+            rec["status"] = "PASS"; rec["max_rel_diff"] = f"{max(d[3] for d in det):.3g}"; refused = next((v for k, v in jm.items() if k.endswith("txt.se_skip")), "")   # jl_driver.jl writes "#txt.#txt.se_skip"
+            rec["quantity"] = f"{n} quantities (SE {'refused by Julia' if refused else 'not computed by driver'})"
+            notes.append("Julia SE not compared (" + ("the driver asks and Julia refuses: " + refused[:100] if refused else "driver does not request SE for this fitter") + ")")
         else:
             rec["status"] = "PASS"; rec["quantity"] = f"{n} quantities"; rec["max_rel_diff"] = f"{max(d[3] for d in det):.3g}"
+        # README: disagreeing converged flags are a FAIL. A row that already failed on a number keeps that quantity.
+        conv_dis, conv_note = conv_check(r, j)
+        if conv_note: notes.append(conv_note)
+        if conv_dis and rec["status"] == "PASS":
+            rec["status"] = "FAIL"; rec["quantity"] = f"conv(R={r['conv']:g};Julia={j['conv']:g})"
         if rm.get("note"): notes.append("R note: " + rm["note"][:100])
         if jm.get("note") and "SE_FAILED" not in jm["note"]: notes.append("Julia note: " + jm["note"][:100])
     if rec["status"] == "PASS" and row["notes"].startswith("behaviour-only"):
         # Same definition as DRModels.jl #1689: the row only checks that the feature runs; no value is compared.
         rec["status"] = "EXISTS_ONLY"; rec["quantity"] = "exists"; rec["max_rel_diff"] = ""
     rec["notes"] = "; ".join(n for n in notes if n)
-    apply_known_gap(rec)
+    apply_known_gap(rec, conv_dis)
     out.append(rec)
 with open(out_csv, "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=COLS); w.writeheader(); w.writerows(out)

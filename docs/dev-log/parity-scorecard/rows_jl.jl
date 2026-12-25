@@ -17,6 +17,7 @@ rdata(DATADIR, id) = read_csv(joinpath(DATADIR, id * ".csv"))[1]
 ynames(W) = sort([h for h in keys(W) if occursin(r"^y[0-9]+$", h)], by = h -> parse(Int, h[2:end]))
 Ymat(W) = permutedims(reduce(hcat, [W[h] for h in ynames(W)]))   # p x n (traits x units)
 
+conv_j(f) = f.converged ? 1.0 : 0.0   # converged flag that compare.py checks against R
 llof(f) = hasproperty(f, :loglik) ? f.loglik : hasproperty(f, :logLik) ? f.logLik : loglikelihood(f)
 betaof(f) = hasproperty(f, :pars) ? f.pars.β : hasproperty(f, :β) ? f.β : f.βc
 lamof(f) = hasproperty(f, :pars) ? f.pars.Λ : hasproperty(f, :Λ) ? f.Λ : f.Λc
@@ -428,7 +429,7 @@ end
 JROW["ext_extract_repeatability"] = function (DATADIR)
     W = rdata(DATADIR, "gauss_rep"); Y = Ymat(W); ind = Int.(W["unit"])
     f = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1)
-    o = Dict{String, Any}("ll" => f.loglik, ".rule" => "exact")
+    o = Dict{String, Any}("ll" => f.loglik, ".rule" => "exact", "conv" => conv_j(f))
     for (i, x) in enumerate(vec(extract_repeatability(f))); o["rep.$i"] = x; end
     for (i, x) in enumerate(vec(extract_ICC_site(f))); o["icc.$i"] = x; end
     o
@@ -627,7 +628,7 @@ JROW["ext_flag_unreliable_loadings"] = function (DATADIR)
     o
 end
 JROW["ext_extract_Omega"] = function (DATADIR)   # single unit tier: Julia extract_Omega has no method for the phylo_latent fit type (PrecisionMultivariateFit)
-    f, _ = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact"); smat!(o, extract_Omega(f), "Om"); o
+    f, _ = gbase_j(DATADIR); o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact", "conv" => conv_j(f)); smat!(o, extract_Omega(f), "Om"); o
 end
 ## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
 function cross_fit_j(DATADIR)
@@ -637,14 +638,14 @@ function cross_fit_j(DATADIR)
 end
 JROW["ext_extract_Gamma"] = function (DATADIR)
     f = cross_fit_j(DATADIR); G = extract_Gamma(f; level = :g, row_traits = [1, 2], col_traits = [3, 4])
-    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact")
+    o = Dict{String, Any}("ll" => llof(f), ".rule" => "exact", "conv" => conv_j(f))
     for i in 1:2, j in 1:2; o["G.$i.$j"] = G[i, j]; end   # Lambda Lambda' block: rotation- and sign-invariant
     o
 end
 JROW["ext_extract_coevolution_modules"] = function (DATADIR)
     f = cross_fit_j(DATADIR); M = extract_coevolution_modules(f; level = :g, row_traits = [1, 2], col_traits = [3, 4], n_modules = 1)
     s = M.row_axes.loading[1] < 0 ? -1.0 : 1.0   # the (U, V) axis pair is sign-ambiguous: orient so the first row loading is positive
-    o = Dict{String, Any}("sv.1" => M.modules.singular_value[1], "share.1" => M.modules.squared_share[1], ".rule" => "exact")
+    o = Dict{String, Any}("sv.1" => M.modules.singular_value[1], "share.1" => M.modules.squared_share[1], ".rule" => "exact", "conv" => conv_j(f))
     for k in 1:2; o["row.$k"] = s * M.row_axes.loading[k]; o["col.$k"] = s * M.col_axes.loading[k]; end
     for i in 1:2, j in 1:2; o["R.$i.$j"] = s * 0 + M.R[i, j]; end
     o
@@ -654,7 +655,7 @@ JROW["ext_predict_missing_imputed"] = function (DATADIR)
     W = rdata(DATADIR, "mi"); Y = Ymat(W); x = W["x"]   # NaN = missing x
     r = fit_gaussian_mi_fiml(Y, x; K = 1)
     im = imputed(r, x)
-    o = Dict{String, Any}("ll" => r.logLik, "bx" => r.b_x, "mux" => r.μ_x, "sdx" => r.σ_x, "sigeps" => r.σ_eps, ".rule" => "exact")
+    o = Dict{String, Any}("ll" => r.logLik, "bx" => r.b_x, "mux" => r.μ_x, "sdx" => r.σ_x, "sigeps" => r.σ_eps, ".rule" => "exact", "conv" => conv_j(r))
     for (j, v) in enumerate(r.a); o["b.t$j"] = v; end
     for (k, v) in enumerate(im.estimate); o["xhat.$k"] = v; end
     o
@@ -663,7 +664,7 @@ JROW["ext_temporal"] = function (DATADIR)
     W = rdata(DATADIR, "temporal"); n = length(W["series"]); tn = ["t1", "t2", "t3"]
     tbl = (series = repeat(string.(Int.(W["series"])), 3), occasion = repeat(W["occasion"], 3), trait = repeat(tn, inner = n),
            value = vcat(W["y1"], W["y2"], W["y3"]))
-    o = Dict{String, Any}(".rule" => "exact")
+    o = Dict{String, Any}(".rule" => "exact", "conv" => 1.0)
     for (m, term) in (("indep", temporal_indep(:(0 + trait | series), :occasion)),
                       ("latent", temporal_latent(:(0 + trait | series), :occasion; d = 1, unique = true)))
         pre = m[1:3]
@@ -675,6 +676,7 @@ JROW["ext_temporal"] = function (DATADIR)
         S = m == "indep" ? Matrix(Diagonal(ex.variance.value)) : ex.loadings * ex.loadings' + Diagonal(ex.variance.value)
         for i in 1:3, j in i:3; o["$pre.S.$i.$j"] = S[i, j]; end
         o["$pre.sigeps"] = f.sigma_eps
+        o["conv"] = min(o["conv"], conv_j(f))
         m == "latent" && (o["ll"] = f.loglik)
     end
     o
@@ -1138,4 +1140,10 @@ for nm in collect(keys(JROW))
     let g = JROW[nm], keep_np = keep_np, keep_fv = keep_fv
         JROW[nm] = DATADIR -> (o = g(DATADIR); if o isa AbstractDict; keep_np || delete!(o, "npar"); keep_fv || filter!(kv -> !startswith(kv.first, "fv."), o); end; o)
     end
+end
+
+## ---- rows of rows5.tsv (22 Dec): see the same block in rows_r.R
+include(joinpath(@__DIR__, "rows5_jl.jl"))
+for base in ("ext_predict_cross_covariance", "ext_diagnose_kernel_separability", "ext_extract_cross_correlations_formula", "ext_slope_sd_ci", "ext_profile_ci_total_variance")
+    JROW[base * "_seed2"] = DATADIR -> JROW[base](joinpath(DATADIR, "seed2"))
 end

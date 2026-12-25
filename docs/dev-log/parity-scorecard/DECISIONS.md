@@ -213,3 +213,14 @@ Shinichi ruled Q-EV1 (7 Dec 7:39 PM, relayed 8 Dec 5:55 AM): mark ext_rotate_loa
 - Main view now: unchanged at PASS 191, FAIL 7, KNOWN_GAP 2. No CSV was regenerated.
 
 No tolerance, skip or package default was changed.
+
+### 22 Dec (scorecard-final): one table for all drivers, full rescore
+Run: `scorecard-2026-12-22.csv`, 249 rows, gllvmTMB 72c6844db (`GLLVM_R_PIN=72c6844db`), GLLVModels.jl with open PR 2065 merged. PASS 198, FAIL 11, NOT_RUN 2, KNOWN_GAP 2, ERROR_R 1, REFUSED_BOTH 1, MISSING_IN_JULIA 17, MISSING_IN_R 10, EXISTS_ONLY 7.
+- This entry replaces the NOT_RUN reasons given above (4 Dec) for ext_slope_sd_ci, ext_diagnose_kernel_separability and ext_predict_cross_covariance. All three have a common model or input and PASS.
+- ext_extract_cross_correlations stays NOT_RUN: Julia cannot fit a multinomial trait that shares latent factors with other traits. ext_extract_cross_correlations_formula tests the formula alone, on the covariance that R fitted.
+- ext_profile_phylo_signal stays NOT_RUN: the two packages put the phylogenetic SD on different things (one per species in Julia, one per trait in R).
+- ext_profile_ci_total_variance is new and FAILs on both datasets. The fits agree; the 95% bounds do not. Checked against exact profile bounds computed separately: Julia's lower bounds for traits 2 and 4 are 1.8% to 10% too high, and they change when Julia runs with `--check-bounds=yes`. R's bounds are a penalty approximation, 0.05% to 0.7% from exact. All 16 exact bounds are outside the limit when compared with R, so repairing Julia alone will not make this row PASS. A rule for this row is an open decision.
+- compare.py: every log-likelihood key now has the logLik limit, and disagreeing converged flags are a FAIL. The flag rule turns three second-dataset rows from PASS to FAIL: fam_ordinal_logit_s2, cov_binomial_x_s2 and fam_nbinom2_k2. R's optimiser stops with "false convergence" or "singular convergence" there and Julia reports convergence; every compared number agrees.
+- str_latent_unique_unit_gaussian and other rows with a refused `vcov`: the note used to say that the driver does not request standard errors. The driver asks and Julia refuses; the note now says so. This also corrects the 5 Dec sentence "Julia SEs are not requested".
+
+No tolerance was loosened and no package default was changed.

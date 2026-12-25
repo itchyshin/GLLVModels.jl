@@ -54,6 +54,8 @@ fitrow <- function(id, fam, K = 1, rhs = "", xcols = c("x1", "x2", "N", "g"), we
     o
   }
 }
+# converged flag (1/0) that compare.py checks against Julia; several fits in one row count as converged only if all did
+conv_r <- function(...) as.numeric(all(vapply(list(...), function(f) f$opt$convergence == 0, logical(1))))
 rep_ <- function(v, nm) { names(v) <- NULL; setNames(as.list(as.numeric(v)), paste0(nm, ".", seq_along(v))) }
 
 ROW[["fam_gaussian_identity"]] <- fitrow("gauss", gaussian(), 1, rule = "exact",
@@ -164,17 +166,17 @@ ROW[["str_twolevel_gaussian"]] <- function(DATADIR) {
 ROW[["str_dep_unit_gaussian"]] <- function(DATADIR) {
   dr <- rep_long(DATADIR)
   fit <- gllvmTMB(value ~ 0 + trait + dep(0 + trait | unitf), data = dr, unit = "unitf", trait = "trait")
-  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "unit", part = "total")$Sigma, "SB")); o$d.sigma_eps <- fit$report$sigma_eps; o$.rule <- "exact"; o
+  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "unit", part = "total")$Sigma, "SB")); o$d.sigma_eps <- fit$report$sigma_eps; o$conv <- conv_r(fit); o$.rule <- "exact"; o
 }
 ROW[["str_indep_unit_gaussian"]] <- function(DATADIR) {
   dr <- rep_long(DATADIR)
   fit <- gllvmTMB(value ~ 0 + trait + indep(0 + trait | unitf), data = dr, unit = "unitf", trait = "trait")
-  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "unit", part = "total")$Sigma, "SB")); o$d.sigma_eps <- fit$report$sigma_eps; o$.rule <- "exact"; o
+  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "unit", part = "total")$Sigma, "SB")); o$d.sigma_eps <- fit$report$sigma_eps; o$conv <- conv_r(fit); o$.rule <- "exact"; o
 }
 ROW[["str_latent_unique_unit_gaussian"]] <- function(DATADIR) {
   dr <- rep_long(DATADIR)
   fit <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | unitf, d = 1, unique = TRUE), data = dr, unit = "unitf", trait = "trait")
-  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "unit", part = "total")$Sigma, "SB")); o$d.sigma_eps <- fit$report$sigma_eps; o$.rule <- "exact"; o
+  o <- c(list(ll = as.numeric(logLik(fit))), tidy_b(fit), Smat(extract_Sigma(fit, level = "unit", part = "total")$Sigma, "SB")); o$d.sigma_eps <- fit$report$sigma_eps; o$conv <- conv_r(fit); o$.rule <- "exact"; o
 }
 
 ## ---- feature (method / extractor) rows on a base Poisson latent fit ----------------------------------
@@ -260,7 +262,7 @@ ROW[["ext_extract_repeatability"]] <- function(DATADIR) {
   fit <- gllvmTMB(value ~ 0 + trait + latent(0 + trait | unitf, d = 1, unique = TRUE) + latent(0 + trait | obsf, d = 1, unique = TRUE), data = dr, unit = "unitf", unit_obs = "obsf", trait = "trait")
   x <- extract_repeatability(fit); v <- as.numeric(if (is.data.frame(x)) x[[grep("repeat|est|R", names(x))[1]]] else x)
   icc <- as.numeric(extract_ICC_site(fit))
-  c(setNames(as.list(v), paste0("rep.", seq_along(v))), setNames(as.list(icc), paste0("icc.", seq_along(icc))), list(ll = as.numeric(logLik(fit)), .rule = "exact"))
+  c(setNames(as.list(v), paste0("rep.", seq_along(v))), setNames(as.list(icc), paste0("icc.", seq_along(icc))), list(ll = as.numeric(logLik(fit)), conv = conv_r(fit), .rule = "exact"))
 }
 
 ROW[["cov_gaussian_weights"]] <- fitrow("gauss", gaussian(), 1, rule = "exact", weights_fn = function(df, W) rep(c(1, 2), length.out = nrow(df)))
@@ -461,7 +463,7 @@ ROW[["ext_flag_unreliable_loadings"]] <- function(DATADIR) {
   o$.rule <- "exact"; o
 }
 ROW[["ext_extract_Omega"]] <- function(DATADIR) {
-  f <- gbase(DATADIR); o <- c(list(ll = as.numeric(logLik(f))), Smat(extract_Omega(f)$Omega, "Om")); o$.rule <- "exact"; o
+  f <- gbase(DATADIR); o <- c(list(ll = as.numeric(logLik(f))), Smat(extract_Omega(f)$Omega, "Om")); o$conv <- conv_r(f); o$.rule <- "exact"; o
 }
 ## numeric drivers (4 Dec, gllvm-mij-1204 lane B): coevolution rows on the one-axis kernel_latent fit used by ext_profile_cross_rho (rho = 0.5)
 cross_fit <- function(DATADIR) {
@@ -473,7 +475,7 @@ ROW[["ext_extract_Gamma"]] <- function(DATADIR) {
   f <- cross_fit(DATADIR); G <- extract_Gamma(f, level = "g", row_traits = c("t1", "t2"), col_traits = c("t3", "t4"))
   o <- list(ll = as.numeric(logLik(f)))
   for (i in 1:2) for (j in 1:2) o[[sprintf("G.%d.%d", i, j)]] <- G[i, j]
-  o$.rule <- "exact"; o
+  o$conv <- conv_r(f); o$.rule <- "exact"; o
 }
 ROW[["ext_extract_coevolution_modules"]] <- function(DATADIR) {
   f <- cross_fit(DATADIR); M <- extract_coevolution_modules(f, level = "g", row_traits = c("t1", "t2"), col_traits = c("t3", "t4"), n_modules = 1)
@@ -481,7 +483,7 @@ ROW[["ext_extract_coevolution_modules"]] <- function(DATADIR) {
   o <- list(sv.1 = M$modules$singular_value[1], share.1 = M$modules$squared_share[1])
   for (k in 1:2) { o[[sprintf("row.%d", k)]] <- s * ra[k]; o[[sprintf("col.%d", k)]] <- s * ca[k] }
   for (i in 1:2) for (j in 1:2) o[[sprintf("R.%d.%d", i, j)]] <- M$R[i, j]
-  o$.rule <- "exact"; o
+  o$conv <- conv_r(f); o$.rule <- "exact"; o
 }
 ## numeric drivers (4 Dec, lane C)
 ROW[["ext_predict_missing_imputed"]] <- function(DATADIR) {
@@ -496,7 +498,7 @@ ROW[["ext_predict_missing_imputed"]] <- function(DATADIR) {
   o$mux <- as.numeric(fit$report$beta_mi)[1]; o$sdx <- as.numeric(fit$report$sigma_mi)[1]; o$sigeps <- as.numeric(fit$report$sigma_eps)
   im <- imputed(fit, rows = "all")
   for (k in seq_len(nrow(im))) o[[sprintf("xhat.%d", k)]] <- im$estimate[k]
-  o$.rule <- "exact"; o
+  o$conv <- conv_r(fit); o$.rule <- "exact"; o
 }
 ROW[["ext_temporal"]] <- function(DATADIR) {
   # AR1 temporal_indep and temporal_latent(d = 1, unique = TRUE) on the same 40 x 12 x 3 panel; compares logLik, trait means, AR1 phi (extract_temporal),
@@ -504,7 +506,7 @@ ROW[["ext_temporal"]] <- function(DATADIR) {
   W <- rd(DATADIR, "temporal"); tn <- paste0("t", 1:3)
   df <- data.frame(series = factor(rep(W$series, times = 3)), occasion = rep(W$occasion, times = 3), trait = factor(rep(tn, each = nrow(W)), levels = tn),
                    value = c(W$y1, W$y2, W$y3))
-  o <- list()
+  o <- list(conv = 1)
   for (m in c("indep", "latent")) {
     pre <- substr(m, 1, 3)
     term <- if (m == "indep") "temporal_indep(0 + trait | series, time = occasion)" else "temporal_latent(0 + trait | series, time = occasion, d = 1, unique = TRUE)"
@@ -516,6 +518,7 @@ ROW[["ext_temporal"]] <- function(DATADIR) {
     S <- if (m == "indep") diag(ex$variance$value) else tcrossprod(ex$loadings) + diag(ex$variance$value)
     for (i in 1:3) for (j in i:3) o[[sprintf("%s.S.%d.%d", pre, i, j)]] <- S[i, j]
     o[[paste0(pre, ".sigeps")]] <- as.numeric(fit$report$sigma_eps)
+    o$conv <- min(o$conv, conv_r(fit))
     if (m == "latent") o$ll <- as.numeric(logLik(fit))
   }
   o$.rule <- "exact"; o
@@ -954,3 +957,9 @@ NPAR_ROWS <- c(NPAR_ROWS, "cov_poisson_x_s2", "cov_binomial_x_s2", "cov_nbinom2_
 FV_ROWS <- c(FV_ROWS, "fam_binomial_logit_k2", "fam_gamma_log_k2")
 for (nm_npar in names(ROW)) ROW[[nm_npar]] <- local({ g <- ROW[[nm_npar]]; keep_np <- nm_npar %in% NPAR_ROWS; keep_fv <- nm_npar %in% FV_ROWS
   function(DATADIR) { o <- g(DATADIR); if (is.list(o)) { if (!keep_np) o$npar <- NULL; if (!keep_fv) o[grepl("^fv\\.", names(o))] <- NULL }; o } })   # own loop name: beh_r() rows read the global nm lazily
+
+## ---- rows of rows5.tsv (22 Dec): cross covariance, separability, slope SD interval, total variance interval, correlation formula.
+## They read their own fixtures (rows5_data.R); <row>_seed2 runs the same code on DATADIR/seed2.
+source(file.path(here, "rows5_r.R"))
+for (b in c("ext_predict_cross_covariance", "ext_diagnose_kernel_separability", "ext_extract_cross_correlations_formula", "ext_slope_sd_ci", "ext_profile_ci_total_variance"))
+  local({ base <- b; ROW[[paste0(base, "_seed2")]] <<- function(DATADIR) ROW[[base]](file.path(DATADIR, "seed2")) })
