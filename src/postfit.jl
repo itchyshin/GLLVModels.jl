@@ -932,6 +932,8 @@ do not retain the mask they were fitted with, so pass it explicitly here for a
 masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
 the training size whose eltype does not allow `missing` (for example with imputed
 values in the unobserved cells), its training mask is counted.
+A `mask` whose size differs from `size(Y)` throws a `DimensionMismatch` (so does
+`bic(fit, Y; mask)`).
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -945,7 +947,11 @@ stores the training site count on `pars.n_sites` (masked/offset fits use the
 stored training mask when present).
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    if mask !== nothing
+        size(mask) == size(Y) || throw(DimensionMismatch(
+            "mask must have the same size as Y, $(size(Y)); got $(size(mask)) (#1629)"))
+        return count(mask)
+    end
     Missing <: eltype(Y) && return count(!ismissing, Y)
     fit isa GllvmFit && begin
         m = _training_gaussian_mask(fit, Y)
@@ -1001,7 +1007,14 @@ end
 # `nobs(fit, Y)`, and a vector `y` has no such method (#1164). Count it as the single column
 # it is; same rule as the matrix method (mask, then `missing`, then `length`).
 StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector;
-              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask)
+              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = _vector_y_mask(mask, y))
+# a mask for a response vector is a vector or an n-by-1 matrix; same length but another shape is refused
+_vector_y_mask(::Nothing, y) = nothing
+function _vector_y_mask(mask, y)
+    (ndims(mask) == 1 || size(mask) == (length(y), 1)) ||
+        throw(DimensionMismatch("mask for a response vector must be a vector or $(length(y))x1; got size $(size(mask)) (#1629)"))
+    return reshape(mask, :, 1)
+end
 StatsAPI.nobs(fit::TwoLevelFit) = size(fit.Λ_B, 1) * fit.nindiv
 StatsAPI.nobs(fit::GaussianRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
 StatsAPI.nobs(fit::PoissonRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
