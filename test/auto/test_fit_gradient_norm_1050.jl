@@ -151,5 +151,36 @@ end
         @test isnan(o12.gradient_norm)
         oo = OrdinalFit(zeros(1, 1), [0.0], 2, GLLVModels.LogitLink(), -1.0, true, 3)
         @test isnan(oo.gradient_norm)
+        G = GLLVModels
+        pt = OrdinalPerTraitFit(zeros(2, 1), zeros(2), zeros(2, 1), [2, 2], G.LogitLink(), -1.0, true, 3)
+        @test isnan(pt.gradient_norm)
+        cv = OrdinalPerTraitCovFit(zeros(2), [0.1], [false], zeros(2, 1), zeros(2, 1), [2, 2],
+                                   G.LogitLink(), -1.0, true, 3)
+        @test isnan(cv.gradient_norm)
+        aghq = G.fit_ordinal_gllvm_pertrait_aghq(_gn_ordinal_data(1058); K = 1, aghq = 1)
+        old_args = [getfield(aghq, i) for i in 1:(fieldcount(typeof(aghq)) - 1)]
+        @test isnan(G.OrdinalPerTraitAGHQFit(old_args...).gradient_norm)
+    end
+
+    # A search that ends on the failure value 1e12 sits on a flat plateau with gradient 0. That
+    # must not read as a perfect optimum.
+    @testset "failed search records Inf, not 0" begin
+        G = GLLVModels
+        run(f) = G.Optim.optimize(f, [0.0], G.Optim.LBFGS(); autodiff = :finite)
+        failed = run(θ -> 1e12)
+        @test G.Optim.g_residual(failed) == 0
+        @test G._fit_gradient_norm(failed) == Inf
+        fine = run(θ -> (θ[1] - 1)^2)
+        @test G._fit_gradient_norm(fine) == G.Optim.g_residual(fine)
+    end
+
+    # The offset of an AGHQ binomial fit is kept beside the new last field.
+    @testset "AGHQ binomial fit with an offset" begin
+        Y = _gn_binomial_data(1059)
+        O = fill(0.2, size(Y))
+        g = fit_binomial_gllvm(Y; K = 1, N = fill(1, size(Y)...), offset = O, iterations = 2, aghq = 3)
+        @test g.integration.actual === :aghq
+        @test g.offset == O
+        @test isnan(g.gradient_norm)
     end
 end
