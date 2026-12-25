@@ -318,7 +318,8 @@ end
 _refuse_weights(caller::AbstractString, what::AbstractString) = throw(ArgumentError(
     "$caller: weights are not supported for $what; remove the weights keyword. " *
     "Observation weights are available on the Poisson Laplace route " *
-    "(fit_gllvm(Y; family = Poisson(), K, weights)) only."))
+    "(fit_gllvm(Y; family = Poisson(), K, weights)) and in fit_gaussian_pervar_gllvm(Y; K, " *
+    "fixed_residual_sd, weights) only."))
 
 # The one route that takes weights is the default Poisson Laplace fit. Everything else is
 # refused here, naming what blocks it, so no route silently ignores weights and none hits a
