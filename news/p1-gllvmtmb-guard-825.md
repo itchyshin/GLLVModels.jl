@@ -1,0 +1,1 @@
+- **Test fixtures: P1 `gllvmTMB` R fixture generators verify both package version `0.7.1` and the pinned git commit through a shared provenance guard (refs #825).** No runtime, fitting, or public API behaviour changes.
