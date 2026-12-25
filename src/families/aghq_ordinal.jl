@@ -41,7 +41,7 @@ observed level of each trait. Same contract as [`aghq_poisson_problem`](@ref):
 `adapt(theta)`, `objective(theta, caches)`, `mode_diagnostics(theta)`, `grid`, `nparams`;
 the objective differentiates the frozen-cache surrogate only; modes are checked against the
 actual joint gradient and observed Hessian before any cache is built. The normalized joint
-is the log category probability (floored at `1e-12` as in the Laplace code) plus a
+is the log category probability (`_ord_logprob`: log-scale CDF, floored at `log(1e-300)`) plus a
 standard-normal latent prior, no loading penalty.
 """
 function aghq_ordinal_problem(Y::AbstractMatrix, K; k, link::Link=LogitLink(), C=nothing, mask=nothing,
@@ -94,7 +94,7 @@ function aghq_ordinal_problem(Y::AbstractMatrix, K; k, link::Link=LogitLink(), C
         for t in 1:p
             observed[t,s] || continue
             eta=_clamp_eta(beta[t]+dot(view(loading,t,:),z))
-            value+=log(max(_ord_prob(levels[t,s],eta,tau[t],link),1e-12))
+            value+=_ord_logprob(levels[t,s],eta,tau[t],link)
         end
         return value
     end
