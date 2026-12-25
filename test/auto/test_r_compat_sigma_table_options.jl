@@ -11,10 +11,13 @@ using GLLVModels, Test, Random, LinearAlgebra
     Y = Λ_true * randn(rng, K, n) .+ 0.4 .* randn(rng, p, n)
     fit = fit_gaussian_gllvm(Y; K = K, has_diag = true)
 
-    Σ_unit = extract_Sigma(fit; level = :unit, part = :total).Sigma
-    R_unit = extract_Sigma(fit; level = :unit, part = :total).R
+    # This fit has has_diag = true and K_W = 0, where the table reads the fitted split of the
+    # two tiers and `extract_Sigma` returns the identified total (#1307).
+    split_unit = GLLVModels._extract_sigma_split(fit; level = :unit, part = :total)
+    Σ_unit = split_unit.Sigma
+    R_unit = split_unit.R
     Σ_shared = extract_Sigma(fit; level = :unit, part = :shared).Sigma
-    s_unit = extract_Sigma(fit; level = :unit, part = :unique).s
+    s_unit = GLLVModels._extract_sigma_split(fit; level = :unit, part = :unique).s
     s_obs = extract_Sigma(fit; level = :unit_obs, part = :unique).s
     R_site = extract_Sigma(fit; level = :site, part = :total).R
 
@@ -46,7 +49,18 @@ using GLLVModels, Test, Random, LinearAlgebra
         @test_throws ArgumentError extract_Sigma_table(fit; part = "unique")
     end
 
-    @testset "entries subsets match gllvmTMB::.sigma_entry_index" begin
+    @testset "the unit tier is the fitted split, not the identified total" begin
+        pars = fit.pars
+        @test fit.model.K_W == 0
+        @test Σ_unit ≈ pars.Λ * pars.Λ' + Diagonal(pars.σ²_B) rtol = 1e-12
+        @test s_unit == pars.σ²_B
+        Σ_tot = extract_Sigma(fit; level = :unit).Sigma
+        @test diag(Σ_tot) .- diag(Σ_unit) ≈ pars.σ²_W .+ pars.σ_eps^2 rtol = 1e-8
+        site = extract_Sigma_table(fit; level = :site, entries = :diag)
+        @test [r.value for r in site] ≈ diag(Σ_tot) rtol = 1e-12
+    end
+
+    @testset "entries subsets: the same cells as gllvmTMB, listed row by row" begin
         cases = (
             (:unique,  [(i, j) for i in 1:p for j in 1:p if i <= j]),
             (:upper,   [(i, j) for i in 1:p for j in 1:p if i < j]),
