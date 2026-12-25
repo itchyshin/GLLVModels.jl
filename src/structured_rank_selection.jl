@@ -929,6 +929,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
+    N = _resolve_binomial_family_trials(family, Y, N; caller = "structured rank selection")
     if gaussian_restarts
         family isa Normal && criterion === :blocked_cv && optimizer === nothing &&
             iterations == 500 && X === nothing && sigma_eps_fixed !== nothing ||

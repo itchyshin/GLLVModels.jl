@@ -390,7 +390,9 @@ Nested and other family routes reject explicit selection.
   one intercept per trait is estimated (`pars.β`); `fit_gaussian_gllvm` itself treats
   `X = nothing` as a zero mean. An explicit `X` defines the complete mean.
   `missing` entries in `Y` derive an observation mask and emit one `@info`.
-- `Binomial()` → [`fit_binomial_gllvm`](@ref) — Laplace marginal (binary / binomial)
+- `Binomial()` → [`fit_binomial_gllvm`](@ref) — Laplace marginal (binary / binomial; pass
+  `Binomial(n)` with `n > 1` to set a constant trial count when `N` is omitted — a conflicting
+  explicit `N` throws an `ArgumentError`)
 - `Poisson()`  → [`fit_poisson_gllvm`](@ref) — Laplace marginal (counts)
 - `TruncatedPoisson()` → [`fit_truncated_poisson_gllvm`](@ref) — zero-truncated Poisson
 - `CensoredPoisson()` → [`fit_censored_poisson_gllvm`](@ref) — right-censored Poisson
@@ -766,6 +768,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     end
     all(isnothing, (phylo_rank, phylo_mode, species_id)) || throw(ArgumentError(
         "phylo_rank, phylo_mode and species_id require an explicit phylo=PrecisionPhy"))
+    kwargs = _resolve_binomial_family_trials_kwargs(family, Y, kwargs; caller = "fit_gllvm")
     if grouping !== nothing
         haskey(kwargs, :offset) && _refuse_offset("fit_gllvm", "explicit grouping terms")
         (K === nothing && num_lv === nothing) || throw(ArgumentError(

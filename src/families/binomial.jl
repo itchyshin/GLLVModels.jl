@@ -100,6 +100,34 @@ _laplace_mode(y::AbstractVector, n::AbstractVector, Λ::AbstractMatrix,
         β::AbstractVector, link::Link; kwargs...) =
     _laplace_mode(Binomial(), y, n, Λ, β, link; kwargs...)
 
+# Propagate trial counts carried by Distributions.Binomial(n) (n > 1) to `N`,
+# or raise ArgumentError if an explicit `N` conflicts with n (#1523).
+# Leaves Binomial() / Binomial(1) (ntrials <= 1) and other families unchanged.
+function _resolve_binomial_family_trials(family, Y::AbstractMatrix, N;
+        caller::AbstractString = "fit_gllvm")
+    family isa Binomial || return N
+    nt = Distributions.ntrials(family)
+    nt > 1 || return N
+    p, n = size(Y)
+    N === nothing && return fill(Int(nt), p, n)
+    N isa AbstractMatrix || throw(ArgumentError(
+        "$caller: family Binomial($nt) needs `N` as a $(p)×$(n) matrix, got $(typeof(N))"))
+    size(N) == (p, n) || return N
+    idx = findfirst(x -> !isequal(x, nt), N)
+    idx === nothing || throw(ArgumentError(
+        "$caller: family Binomial($nt) specifies $nt trials, which conflicts with explicit `N` " *
+        "(got $(repr(N[idx])) at $(Tuple(idx))). Pass either family = Binomial() with `N`, " *
+        "or family = Binomial($nt) without `N` (or with all entries equal to $nt)."))
+    return N
+end
+
+function _resolve_binomial_family_trials_kwargs(family, Y::AbstractMatrix, kwargs;
+        caller::AbstractString = "fit_gllvm")
+    (family isa Binomial && Distributions.ntrials(family) > 1) || return kwargs
+    N = _resolve_binomial_family_trials(family, Y, get(kwargs, :N, nothing); caller = caller)
+    return merge(NamedTuple(kwargs), (N = N,))
+end
+
 laplace_loglik_site(y::AbstractVector, n::AbstractVector, Λ::AbstractMatrix,
         β::AbstractVector, link::Link; kwargs...) =
     laplace_loglik_site(Binomial(), y, n, Λ, β, link; kwargs...)

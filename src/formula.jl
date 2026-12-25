@@ -514,6 +514,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             "ZIB+X formula / bridge admission is still OWED"))
     else
         _check_cov_route_family_and_keywords(family, kwargs)
+        kwargs = _resolve_binomial_family_trials_kwargs(family, Y, kwargs; caller = "gllvm")
         return fit_gllvm_cov(Y; family = family, X = X, K = K,
                              coefficient_names = cnames, kwargs...)
     end
