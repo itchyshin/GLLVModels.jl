@@ -306,15 +306,13 @@ function _grouped_fd_hessian_from_gradient(gradfn, theta::Vector{Float64}; step:
     return (H .+ H') ./ 2
 end
 
-"""
-Observed-curvature check shared by the grouped fitters. A relative tolerance: the
-smallest eigenvalue must exceed `1e-8` times the largest, because a flat direction
-(a variance on its boundary) gives a smallest eigenvalue that is rounding noise of
-either sign. The ratio is taken with each parameter measured in its own unit
-(`units`, from `_grouped_parameter_units`), so that it does not depend on the units
-of `Y` or of `X`. Returns `(min_eigenvalue, positive_definite)`: the first is the
-smallest eigenvalue of `H` itself; both are NaN / false when `H` has a non-finite entry.
-"""
+# Observed-curvature check shared by the grouped fitters. A relative tolerance: the
+# smallest eigenvalue must exceed `1e-8` times the largest, because a flat direction
+# (a variance on its boundary) gives a smallest eigenvalue that is rounding noise of
+# either sign. The ratio is taken with each parameter measured in its own unit
+# (`units`, from `_grouped_parameter_units`), so that it does not depend on the units
+# of `Y` or of `X`. Returns `(min_eigenvalue, positive_definite)`: the first is the
+# smallest eigenvalue of `H` itself; both are NaN / false when `H` has a non-finite entry.
 function _grouped_hessian_pd(H::AbstractMatrix; rtol::Real = 1e-8,
         units::Union{Nothing,AbstractVector} = nothing)
     all(isfinite, H) || return (NaN, false)
