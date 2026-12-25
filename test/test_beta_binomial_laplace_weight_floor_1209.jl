@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random, Distributions, ForwardDiff, LinearAlgebra
+using GLLVModels, Test, Random, Distributions, ForwardDiff, LinearAlgebra, Logging
 
 # #1209: a floor of 1e-8 on each cell's weight in the Laplace log-determinant made the
 # log-likelihood wrong wherever a cell's observed curvature is negative. The log-determinant
@@ -72,5 +72,43 @@ using GLLVModels, Test, Random, Distributions, ForwardDiff, LinearAlgebra
         fit = GLLVModels.fit_beta_binomial_gllvm(Y; K = 0, N = Nt)
         @test GLLVModels._bb_negative_weight_cells(Y, Nt, fit.Λ, fit.β, fit.φ) == (0, 0)
         @test fit.converged
+    end
+
+    # The warning is the only sign of such cells, so every fit gives it, not only the first in a
+    # session. A ConsoleLogger obeys `maxlog`; `@test_logs` alone would not show the difference.
+    # Bootstrap refits go through the same fitters and stay quiet.
+    @testset "every affected fit warns; bootstrap refits do not" begin
+        p, n, Ntrials, phit = 4, 40, 20, 3.0
+        Nt = fill(Ntrials, p, n)
+        X = [isodd(i) ? -1.0 : 1.0 for t in 1:p, i in 1:n, _ in 1:1]
+        # No random numbers: the two Julia versions would give different data.
+        function affected(shift)
+            Λ = [1.0, -0.8, 0.6, 0.9]; β = [0.5, -0.3, 0.2, 0.0]
+            Y = zeros(Int, p, n)
+            for i in 1:n, t in 1:p
+                μ = 1 / (1 + exp(-(β[t] + Λ[t] * quantile(Normal(), (i - 0.5) / n))))
+                u = clamp(mod(0.37i * t + 0.21t + shift, 1.0), 0.02, 0.98)
+                Y[t, i] = quantile(BetaBinomial(Ntrials, μ * phit, (1 - μ) * phit), u)
+            end
+            Y[:, n] = [Ntrials, 0, 0, Ntrials]     # the third count is far from its fitted mean
+            return Y
+        end
+        Ys = [affected(0.0), affected(0.5)]
+        one = ones(Int, p)
+        routes = (
+            (Y -> GLLVModels.fit_beta_binomial_gllvm(Y; K = 1, N = Nt), (;)),
+            (Y -> GLLVModels.fit_beta_binomial_gllvm_grouped(Y; K = 1, N = Nt, group = one), (;)),
+            (Y -> GLLVModels.fit_beta_binomial_gllvm_grouped_cov(Y; X = X, K = 1, N = Nt, group = one),
+             (; X = X)))
+        for (fitter, extra) in routes
+            io = IOBuffer()
+            fits = with_logger(() -> map(fitter, Ys), ConsoleLogger(io, Logging.Warn))
+            @test length(collect(eachmatch(r"curves upwards in", String(take!(io))))) == 2
+            for (f, Y) in zip(fits, Ys)
+                ci = GLLVModels._family_ci(f, Y; N = Nt, extra...)
+                r = @test_logs min_level = Logging.Warn ci.refit(Y)
+                @test r !== nothing && isfinite(r.loglik)
+            end
+        end
     end
 end

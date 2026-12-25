@@ -358,13 +358,15 @@ end
 
 # Warn when a finished fit has such cells. The fit's `converged` is not changed: the
 # log-likelihood is right as a Laplace value, only the approximation is less certain.
+# No `maxlog`: the warning is the only sign, so every such fit gives it. Bootstrap refits pass
+# `_warn_negative_weights = false`.
 function _bb_warn_negative_weights(caller::AbstractString, loglik::Real, args...; kwargs...)
     isfinite(loglik) || return nothing
     n_neg, n_obs = _bb_negative_weight_cells(args...; kwargs...)
     n_neg > 0 && @warn "$caller: at the fitted values the log-likelihood curves upwards in " *
         "$n_neg of $n_obs observed cells (counts far from their fitted mean). The Laplace " *
         "approximation can be less accurate there, so treat the log-likelihood and the " *
-        "intervals with some care." maxlog = 1
+        "intervals with some care."
     return nothing
 end
 
@@ -641,7 +643,8 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
         link::Link = LogitLink(), mask = nothing,
         β_init = nothing, Λ_init = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_negative_weights::Bool = true)
     _check_response_support(:binomial, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm", N = N)
     _check_binomial_trials(N, Y, _resolve_obs_mask(mask, Y); caller = "fit_beta_binomial_gllvm")
     p, n = size(Y)
@@ -696,8 +699,10 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     φ̂ = exp(θ̂[p + rr + 1])
     conv, loglik, _reason = _beta_binomial_verdict(Optim.converged(res), Optim.minimum(res), φ̂)
-    _bb_warn_negative_weights("fit_beta_binomial_gllvm", loglik, Yc, Nm, Λ̂, β̂, φ̂; mask = msk,
-                              link = link, maxiter = newton_maxiter, tol = newton_tol)
+    if _warn_negative_weights
+        _bb_warn_negative_weights("fit_beta_binomial_gllvm", loglik, Yc, Nm, Λ̂, β̂, φ̂;
+            mask = msk, link = link, maxiter = newton_maxiter, tol = newton_tol)
+    end
     return BetaBinomialFit(β̂, Λ̂, link, φ̂, loglik, conv, Optim.iterations(res))
 end
 
@@ -831,7 +836,8 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         link::Link = LogitLink(), mask = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_negative_weights::Bool = true)
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
@@ -883,9 +889,10 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     φ̂g = exp.(θ̂[(p + rr + 1):(p + rr + G)])
     ll, conv, iters = _beta_binomial_grouped_verdict(Optim.minimum(res), Optim.converged(res),
                                                      Optim.iterations(res), φ̂g)
-    _bb_warn_negative_weights("fit_beta_binomial_gllvm_grouped", ll, Yc, Nm, Λ̂, β̂, φ̂g[gidx];
-                              mask = msk, link = link,
-                              maxiter = newton_maxiter, tol = newton_tol)
+    if _warn_negative_weights
+        _bb_warn_negative_weights("fit_beta_binomial_gllvm_grouped", ll, Yc, Nm, Λ̂, β̂, φ̂g[gidx];
+            mask = msk, link = link, maxiter = newton_maxiter, tol = newton_tol)
+    end
     return BetaBinomialGroupedFit(β̂, Λ̂, φ̂g, gidx, link, ll, conv, iters)
 end
 
@@ -1022,7 +1029,8 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
         group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
         link::Link = LogitLink(), mask = nothing, γ_fixed = nothing, φ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_negative_weights::Bool = true)
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
@@ -1085,9 +1093,10 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
     φ̂g = exp.(θ̂[(p + q + rr + 1):(p + q + rr + G)])
     ll, conv, iters = _beta_binomial_grouped_verdict(Optim.minimum(res), Optim.converged(res),
                                                      Optim.iterations(res), φ̂g)
-    _bb_warn_negative_weights("fit_beta_binomial_gllvm_grouped_cov", ll, Yc, Nm, Λ̂, β̂, φ̂g[gidx];
-                              mask = msk, link = link, offset = _build_offset(X_fit, γ̂_free),
-                              maxiter = newton_maxiter, tol = newton_tol)
+    if _warn_negative_weights
+        _bb_warn_negative_weights("fit_beta_binomial_gllvm_grouped_cov", ll, Yc, Nm, Λ̂, β̂, φ̂g[gidx];
+            mask = msk, link = link, offset = _build_offset(X_fit, γ̂_free), maxiter = newton_maxiter, tol = newton_tol)
+    end
     return BetaBinomialGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, φ̂g, gidx, link,
                                      ll, conv, iters)
 end

@@ -1465,7 +1465,7 @@ function _family_ci(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_beta_binomial_gllvm_grouped(Yb; K = K, N = Nm, group = group,
-                                            link = link, mask = M)
+                                            link = link, mask = M, _warn_negative_weights = false)
         catch
             return nothing
         end
@@ -1527,7 +1527,8 @@ function _family_ci(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_beta_binomial_gllvm_grouped_cov(Yb; X = X, K = K, N = Nm, group = group,
-                                                link = link, mask = M, γ_fixed = fit.γ_fixed)
+                                                link = link, mask = M, γ_fixed = fit.γ_fixed,
+                                                _warn_negative_weights = false)
         catch
             return nothing
         end
@@ -1918,7 +1919,8 @@ function _family_ci(fit::BetaBinomialFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm) catch; return nothing end
+        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm,
+                                         _warn_negative_weights = false) catch; return nothing end
         θb = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ))
         return (θ = θb, converged = fb.converged, loglik = fb.loglik,
                 upper_boundary = _bb_phi_upper_boundary(θb, 1))
