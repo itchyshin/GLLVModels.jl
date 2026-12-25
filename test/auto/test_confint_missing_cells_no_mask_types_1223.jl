@@ -305,7 +305,10 @@ end
             for (Y, fit, kw) in ((Yr, fit_tweedie_gllvm(Yr; opt...), (;)),
                                  (Yg, fit_gllvm_cov(Yg; family = Gamma(), X = Xc, opt...), (; X = Xc)))
                 a = confint(fit, Y; kw...)
-                b = @test_logs (:warn, r"rounded") confint(fit, round.(Y; sigdigits = 3); kw...)
+                # Digits cut off, not rounded to nearest: every cell moves the same way, so the
+                # log-likelihood moves on every data set (to nearest, the changes can cancel).
+                Yc = round.(Y, RoundDown; sigdigits = 3)
+                b = @test_logs (:warn, r"rounded") confint(fit, Yc; kw...)
                 @test b.se ≈ a.se rtol = 0.02
                 @test_logs min_level = Logging.Warn confint(fit, Y; kw...)
             end
