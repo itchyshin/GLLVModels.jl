@@ -163,7 +163,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         mask = nothing, offset = nothing, weights = nothing)
     p = size(Λ, 1)
     off = offset === nothing ? false : offset
-    η = _clamp_eta.(β .+ off .+ Λ * z)
+    η = _clamp_eta.(Ref(link), β .+ off .+ Λ * z)
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     q = -0.5 * dot(z, z)
     if weights === nothing
@@ -263,7 +263,7 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
     restarted = false
     for _ in 1:maxiter
         mul!(Λz, Λ, z)
-        η  .= _clamp_eta.(β .+ off .+ Λz)
+        η  .= _clamp_eta.(Ref(link), β .+ off .+ Λz)
         μ  .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me .= mu_eta.(Ref(link), η)
         s  .= _glm_score.(Ref(family), μ, n, me, y)
@@ -477,7 +477,7 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     # Per-call buffers (written in place with the SAME broadcast / BLAS expressions
     # as before ⇒ bit-identical values and FP-operation order).
     Λz = Λ * z                                # Λ*z (one-shot; result reused below)
-    η  = _clamp_eta.(β .+ off .+ Λz)          # clamped linear predictor
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λz)         # clamped linear predictor
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))  # clamped mean
     me = mu_eta.(Ref(link), η)                # dμ/dη
     # Role (b): the log-det weight. The `:fisher` arm is the ORIGINAL expression,
