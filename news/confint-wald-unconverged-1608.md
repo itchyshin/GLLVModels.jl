@@ -7,7 +7,9 @@
   standard errors, and `sanity_multi` reports `max_se = missing`.
   `select_lv(...; pd_hessian = true)` gives `missing` for a rank that did not converge.
   `confint_lv_effects`, which `bridge_fit` uses when it has `X_lv`, does not check convergence. Nor
-  do `slope_sd_ci`, `repeatability_wald_ci`, and `confint` and `vcov` on a
+  do `slope_sd_ci`, `repeatability_wald_ci`, `confint_spde_latent`, `confint_speciescov`,
+  `confint_fourthcorner`, `confint_rrr`, `confint_constrained`, `flag_unreliable_loadings`
+  called on a fit, and `confint` and `vcov` on a
   `fit_latent_unique_unit_gaussian` fit. Wald intervals for derived quantities and loadings
   (`parm = "communality"`, `"icc"`, `"rho"`, `loading_ci`) are refused only on a Gaussian fit that
   keeps its data record (mask, offset or `aghq`). Profile and bootstrap intervals are not refused
