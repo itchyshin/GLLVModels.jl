@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff
+using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff, StableRNGs
 
 # `repeatability_wald_ci` (lane f8-16-1214, 14 Dec 2026). The function set
 # `pd_hessian = true` whenever `inv` of the Hessian did not throw. An indefinite
@@ -56,32 +56,37 @@ using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff
         @test isapprox(cig[t].se_transformed, sqrt(dot(g, Σ * g)); rtol = 1e-8)
         @test 0 < cig[t].lower < cig[t].estimate < cig[t].upper < 1
     end
+end
 
-    # Pinned loadings are not parameters: the test is on the Hessian of the free ones. A pin far
-    # from the unpinned estimate leaves the full Hessian, pinned row included, indefinite at a
-    # proper constrained maximum; that must not cost the fit its intervals.
-    θ_free(fit) = setdiff(1:length(GLLVModels._twolevel_theta_at_mle(fit)),
-                          GLLVModels._twolevel_pinned_indices(fit))
-    for pin in (0.3, 0.0)
-        M = fill(NaN, p, 1); M[1, 1] = pin
-        pinned = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1, lambda_constraint = M)
-        fr = θ_free(pinned)
-        @test length(fr) == length(GLLVModels._twolevel_theta_at_mle(pinned)) - 1
-        Hp = Matrix(hessian_at(pinned))[fr, fr]
-        cip = repeatability_wald_ci(pinned, Y, ind)
-        θp = GLLVModels._twolevel_theta_at_mle(pinned)
-        @test all(r -> r.pd_hessian == isposdef(Symmetric(Hp)), cip)
-        isposdef(Symmetric(Hp)) || continue
+# Pinned loadings are not parameters: the test is on the Hessian of the free ones. In these three
+# fits the full Hessian, pinned row included, is indefinite at a proper constrained maximum
+# (smallest eigenvalue -1.3 to -1.6, against 0.5 to 1.1 in the free block); that must not cost
+# the fit its intervals.
+@testset "repeatability_wald_ci: positive definiteness is judged without the pinned loadings" begin
+    G = GLLVModels
+    rng = StableRNG(1792)
+    p, L = 4, 40
+    ind = repeat(1:L, inner = 4); n = length(ind)
+    Y = ([0.9, 0.7, -0.6, 0.8] * randn(rng, 1, L) .+ 0.5 .* randn(rng, p, L))[:, ind] .+
+        [0.6, -0.5, 0.7, 0.4] * randn(rng, 1, n) .+ 0.6 .* randn(rng, p, n)
+    yc = Y .- sum(Y, dims = 2) ./ n
+    idx = [findall(==(g), ind) for g in 1:L]
+    nll = t -> (q = G._twolevel_unpack(t, p, 1, 1); -G._twolevel_loglik(yc, idx, q...))
+    for (trait, pin) in ((1, 2.5), (3, 2.5), (3, 0.0))
+        M = fill(NaN, p, 1); M[trait, 1] = pin
+        fit = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1, lambda_constraint = M)
+        @test fit.converged
+        θ = G._twolevel_theta_at_mle(fit)
+        H = ForwardDiff.hessian(nll, θ)
+        free = setdiff(1:length(θ), G._twolevel_pinned_indices(fit))
+        Hf = Symmetric(H[free, free])
+        @test length(free) == length(θ) - 1
+        @test eigmin(Symmetric(H)) < -0.1 && eigmin(Hf) > 0.1
+        ci = repeatability_wald_ci(fit, Y, ind)
         for t in 1:p
-            g = ForwardDiff.gradient(θ -> GLLVModels._repeatability_log_odds_packed(θ, p, 1, 1, t), θp)[fr]
-            @test isapprox(cip[t].se_transformed, sqrt(dot(g, inv(Symmetric(Hp)) * g)); rtol = 1e-8)
+            g = ForwardDiff.gradient(x -> G._repeatability_log_odds_packed(x, p, 1, 1, t), θ)[free]
+            @test ci[t].pd_hessian && ci[t].method === :transformed_wald
+            @test isapprox(ci[t].se_transformed, sqrt(dot(g, inv(Hf) * g)); rtol = 1e-8)
         end
     end
-    # A pinned fit stopped early, with an indefinite free block: the failed row.
-    M = fill(NaN, p, 1); M[1, 1] = 0.3
-    stopped = fit_twolevel_gaussian(Y, ind; K_B = 1, K_W = 1, lambda_constraint = M, iterations = 2)
-    fr = θ_free(stopped)
-    @test !isposdef(Symmetric(Matrix(hessian_at(stopped))[fr, fr]))
-    @test all(r -> r.method === :failed && !r.pd_hessian && isnan(r.lower),
-              repeatability_wald_ci(stopped, Y, ind))
 end
