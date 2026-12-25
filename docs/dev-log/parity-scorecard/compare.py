@@ -88,6 +88,18 @@ def apply_known_gap(rec, conv_dis=False):
     if rec["status"] == "FAIL" and rec["row_id"] in KNOWN_GAPS and not conv_dis:
         rec["status"] = "KNOWN_GAP"; rec["notes"] = "KNOWN_GAP: " + KNOWN_GAPS[rec["row_id"]] + (" ; " + rec["notes"] if rec["notes"] else "")
     return rec
+# REFUSED_IN_R (Shinichi, 17 Dec 2026 6:49 AM MT): rows listed in refused_in_r.tsv that come out ERROR_R are relabelled
+# REFUSED_IN_R (R refuses the model by design and no valid R comparator exists), with the reason prefixed to the notes.
+# Same rules as KNOWN_GAP: scorecard label only, and a listed row that is not ERROR_R keeps its own status.
+def load_refused_in_r():
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "refused_in_r.tsv")
+    if not os.path.exists(f): return {}
+    return {l.split("\t")[0]: l.rstrip("\n").split("\t", 1)[1] for l in list(open(f))[1:] if "\t" in l}
+REFUSED_IN_R = load_refused_in_r()
+def apply_refused_in_r(rec):
+    if rec["status"] == "ERROR_R" and rec["row_id"] in REFUSED_IN_R:
+        rec["status"] = "REFUSED_IN_R"; rec["notes"] = "REFUSED_IN_R: " + REFUSED_IN_R[rec["row_id"]] + (" ; " + rec["notes"] if rec["notes"] else "")
+    return rec
 
 for row in csv.DictReader(open(rows_f), delimiter="\t"):
     rid = row["row_id"]; kind = row["kind"]
@@ -99,6 +111,29 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
     def tmo(m): return m is not None and "timeout" in m
     if kind == "not_run":
         rec["status"] = "NOT_RUN"; rec["notes"] = row["notes"]; out.append(rec); continue
+    if kind == "export_check_jl":
+        # Antigravity 16 Dec (refs #1649): Julia export check written by export_check.jl (jl.<name>: 1 exported,
+        # 0.5 defined but not exported, 0 absent). Scored from the check only, never PASS:
+        #   every listed name exported              -> EXISTS_ONLY (feature present; no value compared)
+        #   some listed names exported/defined      -> MISSING_IN_JULIA, note says partial and names what is missing
+        #   no listed name present, or check failed -> MISSING_IN_JULIA
+        names_ = [x.strip() for x in row["julia_call"].split("/") if x.strip()]
+        if j is None or err(jm):
+            rec["status"] = "MISSING_IN_JULIA"; notes.append("export check did not run" + (": " + err(jm)[:120] if err(jm) else ""))
+        else:
+            lab = {n: jm.get("txt.jl." + n, "absent") for n in names_}
+            full = [n for n in names_ if lab[n] == "exported"]
+            unexp = [n for n in names_ if lab[n] == "defined_not_exported"]
+            absent = [n for n in names_ if lab[n] == "absent"]
+            parts = ["export check: " + ", ".join(f"{n} {lab[n].replace('_', ' ')}" for n in names_)]
+            if len(full) == len(names_) and names_:
+                rec["status"] = "EXISTS_ONLY"; rec["quantity"] = "export check"; parts.append("all listed names exported; no values compared")
+            else:
+                rec["status"] = "MISSING_IN_JULIA"
+                if full or unexp:
+                    parts.append("partial: " + ", ".join(unexp + absent) + " not exported from GLLVModels")
+            notes.extend(parts)
+        rec["notes"] = "; ".join(n for n in notes if n); out.append(rec); continue
     if kind == "static_missing_jl" or kind == "static_missing_r":
         rec["status"] = "MISSING_IN_JULIA" if kind == "static_missing_jl" else "MISSING_IN_R"
         if kind == "static_missing_jl" and r is not None:
@@ -182,6 +217,7 @@ for row in csv.DictReader(open(rows_f), delimiter="\t"):
         rec["status"] = "EXISTS_ONLY"; rec["quantity"] = "exists"; rec["max_rel_diff"] = ""
     rec["notes"] = "; ".join(n for n in notes if n)
     apply_known_gap(rec, conv_dis)
+    apply_refused_in_r(rec)
     out.append(rec)
 with open(out_csv, "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=COLS); w.writeheader(); w.writerows(out)

@@ -2,7 +2,7 @@
 # run_one.sh <row_id> <lang: R|J> <datadir> <outdir>  -- one process per row/language, 600 s cap (status TIMEOUT)
 ROW=$1; LANG_=$2; DATADIR=$3; OUTDIR=$4
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS="${JULIA_NUM_THREADS:-4}"
 mkdir -p "$OUTDIR"
 if [ "$LANG_" = "R" ] && [ "$ROW" = "ext_gllvm_julia_bridge" ]; then
   # R-to-Julia bridge row: embedded Julia (JuliaCall) needs JULIA_HOME, the GLLVModels.jl path and libunwind preloaded

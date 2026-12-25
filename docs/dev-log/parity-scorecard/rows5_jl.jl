@@ -38,16 +38,18 @@ JROW["ext_diagnose_kernel_separability"] = function (DATADIR)
     r5_sep_out!(o, "diag", diagnose_kernel_separability((a = Matrix(1.0I, 5, 5), b = Matrix(2.0I, 5, 5), c = ones(5, 5))))   # no off-diagonal signal
 end
 
-JROW["ext_slope_sd_ci"] = function (DATADIR)
-    D = r5_mat(DATADIR, "slope.csv"); g = Int.(D[:, 1]); x = D[:, 2:2]; Y = permutedims(D[:, 3:end]); Z = hcat(ones(length(g)), x)
-    f = fit_per_trait_random_slope_gaussian(Y, g, Z; X = x)
-    o = Dict{String, Any}("ll" => f.loglik, "d.sigma_eps" => f.sigma_eps, "conv" => f.converged, ".rule" => "exact")
-    for j in axes(Y, 1); o["b.t$j"] = f.intercepts[j]; o["g.t$j"] = f.beta[j, 1]; o["d.sd_int.$j"] = f.sigma[j, 1]; end
-    for lv in (95, 80), r in filter(r -> r.term == "slope", slope_sd_ci(f; level = lv / 100))
-        j = findfirst(==(r.trait), f.trait_names)   # rows by trait name
-        o["est.$lv.$j"] = r.estimate; o["lo.$lv.$j"] = r.lower; o["hi.$lv.$j"] = r.upper; o["selog.$lv.$j"] = r.se_transformed
+if isdefined(GLLVModels, :fit_per_trait_random_slope_gaussian)   # open PR 2065; without it the row is MISSING_IN_JULIA
+    JROW["ext_slope_sd_ci"] = function (DATADIR)
+        D = r5_mat(DATADIR, "slope.csv"); g = Int.(D[:, 1]); x = D[:, 2:2]; Y = permutedims(D[:, 3:end]); Z = hcat(ones(length(g)), x)
+        f = fit_per_trait_random_slope_gaussian(Y, g, Z; X = x)
+        o = Dict{String, Any}("ll" => f.loglik, "d.sigma_eps" => f.sigma_eps, "conv" => f.converged, ".rule" => "exact")
+        for j in axes(Y, 1); o["b.t$j"] = f.intercepts[j]; o["g.t$j"] = f.beta[j, 1]; o["d.sd_int.$j"] = f.sigma[j, 1]; end
+        for lv in (95, 80), r in filter(r -> r.term == "slope", slope_sd_ci(f; level = lv / 100))
+            j = findfirst(==(r.trait), f.trait_names)   # rows by trait name
+            o["est.$lv.$j"] = r.estimate; o["lo.$lv.$j"] = r.lower; o["hi.$lv.$j"] = r.upper; o["selog.$lv.$j"] = r.se_transformed
+        end
+        o
     end
-    o
 end
 
 JROW["ext_profile_ci_total_variance"] = function (DATADIR)   # one column per unit: only the total variance is identified, and only it is compared

@@ -1228,5 +1228,6 @@ end
 ## ---- rows of rows5.tsv (22 Dec): see the same block in rows_r.R
 include(joinpath(@__DIR__, "rows5_jl.jl"))
 for base in ("ext_predict_cross_covariance", "ext_diagnose_kernel_separability", "ext_extract_cross_correlations_formula", "ext_slope_sd_ci", "ext_profile_ci_total_variance")
+    haskey(JROW, base) || continue
     JROW[base * "_seed2"] = DATADIR -> JROW[base](joinpath(DATADIR, "seed2"))
 end

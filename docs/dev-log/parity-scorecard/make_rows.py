@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_rows.py -- writes rows.tsv (the catalogue). kind: fit (R+Julia run), static_missing_jl, static_missing_r, not_run."""
+"""make_rows.py -- writes rows.tsv (the catalogue). kind: fit (R+Julia run), export_check_jl (Julia export lookup), static_missing_jl, static_missing_r, not_run."""
 R = []
 def add(rid, fam, feat, kind, rc, jc, notes=""): R.append((rid, fam, feat, kind, rc, jc, notes))
 F = "fit"
@@ -203,29 +203,42 @@ mj = [
  ("miss_gllvmTMB_wide","gllvmTMB_wide / traits() wide-format interface","Julia gllvm(@formula,Y,data) is a different front end"),
  ("miss_column_coef","column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...","no Julia export found"),
  ("miss_spatial","spatial_latent/indep/dep/scalar (SPDE spatial terms through formula)","Julia has fit_spde_latent_gllvm(mesh) - different interface; fit_spatial_dep_gllvm not implemented"),
- ("miss_family_gengamma","gengamma / delta_gengamma / gamma_mix / lognormal_mix / nbinom2_mix / delta_*_mix / delta_poisson_link_* / delta_truncated_nbinom1/2","no Julia family"),
+ ("miss_family_gengamma","gengamma / delta_gengamma / gamma_mix / lognormal_mix / nbinom2_mix / delta_*_mix / delta_poisson_link_* / delta_truncated_nbinom1/2","no latent-variable gengamma: fit_gengamma_independent fits generalised gamma without latent variables; the delta and mixture families are absent"),
  ("miss_categorical","categorical / cumulative_logit / multinomial predictor-model families","Julia Multinomial has no latent variables"),
  ("miss_VP_gr","VP / gr / phylo_rr / spde deprecated aliases","aliases"),
 ]
 add("fam_truncated_nbinom1","truncated_nbinom1","zero-truncated NB1","fit","truncated_nbinom1()","(none)","no Julia family; R call refused/unsupported in this version")
-# miss rows with a Julia twin on a draft GLLVModels.jl PR (6 Dec, gllvm-build-1206). The JROW is defined only when the
+# miss rows with a Julia twin on a GLLVModels.jl PR (6 Dec, gllvm-build-1206; 1680 and 1681 are merged, 1677 and 1678 were closed). The JROW is defined only when the
 # Julia function exists, so on main the row stays MISSING_IN_JULIA (NO_JULIA_ROW_DEFINED); with the draft PR it is scored.
 MJ_NUM = {
  "miss_fixed_effect_priors": ("fixed_effect_priors('logit',...); gllvmTMBcontrol(fixed_effect_priors=pri), binomial()",
-   "fixed_effect_priors(\"logit\";...); fit_gllvm_cov(Y;family=Binomial(),X,K=1,priors=pri) (draft #1677)",
+   "fixed_effect_priors(\"logit\";...); fit_gllvm_cov(Y;family=Binomial(),X,K=1,priors=pri) (closed #1677)",
    "numeric (Binomial logit only; Julia priors= route is fit_gllvm_cov): MAP fit of 0+trait+x1+latent(d=1) on bin_x with intercept_scale=2, slope_scale=0.5, additional_variance=0.7; compares penalised logLik, intercepts, x1 slope, prior nll and the two prior SDs. No probit/Gaussian fit, no loading-ridge or interval parity"),
  "miss_plot_Sigma": ("attr(plot_Sigma_table/plot_Sigma_heatmap/plot_correlations(fit), 'gllvmTMB_data')",
-   "plot_Sigma_table/plot_Sigma_heatmap/plot_correlations(fit).data (draft #1680)",
+   "plot_Sigma_table/plot_Sigma_heatmap/plot_correlations(fit).data (#1680)",
    "numeric (plot data only, Gaussian latent d=2 on gauss_k2): the rows R stores in attr(p,'gllvmTMB_data') for the three covariance-table plots; compares table estimates and pair labels in plotted order, heatmap cells and unit-tier correlations. plot_Sigma_comparison, plot_anisotropy(2), loadings plots, plot() methods, drawing/eye arguments and non-Gaussian fits are not covered"),
  "miss_categorical": ("gllvmTMB(value~0+trait+(0+trait):x2+mi(hab),impute=list(hab=impute_model(hab~x2,family=categorical()/cumulative_logit())))",
-   "fit_mi_discrete_gllvm(Y,x,Z,Xx;predictor=:categorical/:cumulative_logit) (draft #1681)",
+   "fit_mi_discrete_gllvm(Y,x,Z,Xx;predictor=:categorical/:cumulative_logit) (#1681)",
    "numeric (one missing 3-level predictor, Gaussian response, no latent): hab = cut(x1) on gauss_x, missing at 15 sites; categorical() and cumulative_logit() fits (ordered keys *.ord_*); compares logLik, intercepts, x2 slopes, level effects (treatment form), sigma_eps, predictor-model coefficients and cutpoints. Latent axes, non-Gaussian responses, grouped/phylo predictor models, several mi() and SEs not covered"),
  "miss_screen": ("screen_gllvmTMB(traits(...)~1+latent(1|unit,d=1),family=binomial()); screen_table(traits/pairs)",
-   "screen_gllvm(Y;family=Binomial()); screen_table(s,:traits/:pairs) (draft #1678)",
+   "screen_gllvm(Y;family=Binomial()); screen_table(s,:traits/:pairs) (closed #1678)",
    "numeric (binomial trait/pair core only): bin_logit plus a duplicate, a complement and a rare trait with scattered NAs; compares per-trait prevalence, counts and severity, and per-pair phi, discordant count, Hamming rate, n and severity. separation, known_groups/affine certificates, weights, missing, design/units tables are not covered"),
+}
+# Antigravity 16 Dec (refs #1649): seven rows whose Julia side landed on main after the catalogue was written.
+# They are no longer static: run_scorecard.sh runs export_check.jl, which looks each listed Julia name up in
+# GLLVModels (exported / defined but not exported / absent), and compare.py scores the row from that check.
+EXPORT_CHECK = {
+ "miss_ridge_path": ("ridge_path", "export check: ridge_path (GLLVModels.jl#1668)"),
+ "miss_miss_control": ("miss_control / impute_model / phylo_signal_mi", "export check: miss_control / impute_model / phylo_signal_mi (GLLVModels.jl#1671). PARTIAL (Shinichi, 7 Dec): disp_group deferred"),
+ "miss_make_mesh": ("make_mesh / get_crs / add_utm_columns", "export check: make_mesh / get_crs / add_utm_columns (GLLVModels.jl#1672)"),
+ "miss_pedigree": ("pedigree_to_A / pedigree_to_Ainv_sparse", "export check: pedigree_to_A / pedigree_to_Ainv_sparse (GLLVModels.jl#1663)"),
+ "miss_meta_V": ("meta_V / block_V / meta_known_V", "export check: meta_V / block_V / meta_known_V (GLLVModels.jl#1665; #1665 notes the known-V fit itself is still absent)"),
+ "miss_spatial": ("spatial_latent / spatial_indep / spatial_dep / spatial_scalar", "export check: spatial_latent / spatial_indep / spatial_dep / spatial_scalar (GLLVModels.jl#1674 added spatial_latent). MATCH for spatial_latent only (Shinichi, 7 Dec): Gaussian, d=1, unique=false, pinned against R by the Julia tests of #1674"),
+ "miss_VP_gr": ("VP / gr / phylo_rr / spde", "export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names). MATCH (Shinichi, 7 Dec): pinned against an R fixture by the Julia tests of #1673"),
 }
 for rid, ft, n in mj:
     if rid in MJ_NUM: rc_, jc_, nt = MJ_NUM[rid]; add(rid, "-", ft, "fit", rc_, jc_, nt)
+    elif rid in EXPORT_CHECK: jc_, nt = EXPORT_CHECK[rid]; add(rid, "-", ft, "export_check_jl", ft.split(" ")[0], jc_, nt)
     else: add(rid, "-", ft, "static_missing_jl", ft.split(" ")[0], "(none)", n)
 # ---- Julia-only exported features ----
 jo = [

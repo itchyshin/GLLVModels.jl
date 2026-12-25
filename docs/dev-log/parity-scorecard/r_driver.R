@@ -4,7 +4,7 @@ dir.create(OUTDIR, showWarnings = FALSE, recursive = TRUE)
 suppressPackageStartupMessages(library(gllvmTMB))
 # Pin: the scorecard is only valid against gllvmTMB at this commit. Fail loudly if the installed build differs.
 # GLLVM_R_PIN names another commit on purpose (for example a newer gllvmTMB main); the installed build must still match it.
-PIN_SHA <- Sys.getenv("GLLVM_R_PIN", "c6a2bce")
+PIN_SHA <- Sys.getenv("GLLVM_R_PIN", "77fe55fa5")
 prov <- file.path(find.package("gllvmTMB"), "build-provenance.dcf")
 got <- if (file.exists(prov)) tryCatch(read.dcf(prov, fields = "GitSHA")[1, 1], error = function(e) NA_character_) else NA_character_
 if (is.na(got) || !startsWith(got, PIN_SHA))
