@@ -759,6 +759,8 @@ init. Unsupported links throw `ArgumentError` before response access. `Y` may al
 `Union{Missing, Float64}` matrix: the mask is derived from `missing`, and whole-valued floats
 (3.0) are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`.
 `mask` goes through the shared `_resolve_obs_mask`, as in the other families.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
@@ -927,6 +929,8 @@ trait gives a warning, whatever `C` is. Only `LogitLink()` and `ProbitLink()`
 are supported; other links throw `ArgumentError` before response access. The shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests. `Y` may also be a `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats
 are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
@@ -1053,6 +1057,8 @@ other links throw `ArgumentError` before response access. `Y` may also be a
 The optimiser works on a centred and scaled copy of `X` and the estimates are
 transformed back, so the fit does not depend on the units or origin of a covariate;
 `β` and `γ` are reported for `X` as supplied.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
         X::AbstractArray{<:Real, 3}, K::Integer,

@@ -128,6 +128,8 @@ for `Λ` and `σ` from the free-parameter information.
 
 The training offset is stored in the fit (`fit.offset`, `nothing` without one), so
 [`simulate`](@ref) draws with it at the training site count.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
         link::Link = LogLink(), offset = nothing, kwargs...)
