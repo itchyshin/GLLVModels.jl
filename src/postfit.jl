@@ -287,6 +287,9 @@ integration data"). On a retained fit, `Y` of the training size reuses the store
 mask and offset, while new units from a fit made with a non-zero offset need an
 explicit `offset` (`ArgumentError`: "new-data Gaussian prediction requires explicit
 offset"). `X_lv` is refused on such a fit (`ArgumentError`).
+
+A fit without retained data was made on complete data. A `missing` cell in `y` is then
+refused (`ArgumentError`) for any number of axes; leave out the sites that have one.
 """
 function getLV(fit::GllvmFit, y::AbstractMatrix;
                X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
@@ -308,7 +311,18 @@ function getLV(fit::GllvmFit, y::AbstractMatrix;
     if component === :mean
         return rotate ? Zmean * _svd_rotation(Λ) : Zmean
     end
-    R = y .- _fitted_mean(fit, y, X) .- Λ * Zmean'
+    μ = _fitted_mean(fit, y, X)
+    # With two or more axes a `missing` cell ended in a `MethodError` from the solve below; with
+    # one axis it went through and the site's score, prediction and residuals were `missing`.
+    if Missing <: eltype(y) && any(ismissing, y)
+        bad = findall(ismissing, y)
+        throw(ArgumentError("getLV: `y` holds $(length(bad)) missing cell(s), first at " *
+            "(row, column) = ($(bad[1][1]), $(bad[1][2])). This fit was made on complete data and " *
+            "keeps no mask, so it cannot score a site with a gap. Leave those sites out: " *
+            "keep = [!any(ismissing, c) for c in eachcol(y)]; y[:, keep] (and the same sites of " *
+            "X or X_lv). A fit made from a y with missing cells does score such sites."))
+    end
+    R = y .- μ .- Λ * Zmean'
     ΨiΛ = Ψ \ Λ
     M = Symmetric(I + Λ' * ΨiΛ)
     Z = M \ (ΨiΛ' * R)                  # K×n
