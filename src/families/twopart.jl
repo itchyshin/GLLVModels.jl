@@ -2201,7 +2201,8 @@ The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the 
 `log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
 overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
 `converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
-standard error and Wald limits of `r` only.
+standard error and Wald limits of `r` only. `confint` always uses the `:observed` objective; after a
+`hessian = :fisher` fit its standard error of `log r` can therefore fall on the other side of 5.
 """
 function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -2342,7 +2343,8 @@ The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the 
 `log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
 overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
 `converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
-standard error and Wald limits of `r` only.
+standard error and Wald limits of `r` only. `confint` always uses the `:observed` objective; after a
+`hessian = :fisher` fit its standard error of `log r` can therefore fall on the other side of 5.
 """
 function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, θ_init = nothing, hessian::Symbol = :observed,

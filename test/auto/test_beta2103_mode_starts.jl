@@ -110,3 +110,34 @@ end
     @test all(isfinite, z) && isfinite(x)
     @test vcat(z, x) ≈ vcat(z2, x2) atol = 1e-8
 end
+
+# A line-search step of the fit can make the predictor variance underflow or overflow, so that its
+# inverse is Inf or 0. The first search can already have met a negative weight there. The site value
+# is then not finite and the optimiser steps back; the extra starts must not stop the fit.
+@testset "refs #2103 an extreme predictor variance gives a value, not an error" begin
+    site_xs(σ_x2) = GLLVModels.laplace_loglik_site_xs(_BETA2103_FAM, _BETA2103_Y, _BETA2103_N,
+        _BETA2103_LAMBDA, _BETA2103_BETA, _BETA2103_LINK;
+        x_obs = nothing, b_x = _BETA2103_BX, μ_x = _BETA2103_MUX, σ_x2 = σ_x2)
+    site_mi(l) = GLLVModels.laplace_loglik_site_mi(_BETA2103_FAM, _BETA2103_Y, _BETA2103_N,
+        _BETA2103_LAMBDA, _BETA2103_BETA, _BETA2103_LINK;
+        x = [missing], b = [_BETA2103_BX], μ = [_BETA2103_MUX], Lx = fill(l, 1, 1))
+    for σ_x2 in (0.0, 1e-320, Inf)
+        @test !isfinite(site_xs(σ_x2))
+    end
+    for l in (0.0, 1e-160, 1e160, Inf)
+        @test !isfinite(site_mi(l))
+    end
+    # small and large variances that can be inverted still give a finite value on both paths
+    for l in (1e-100, 1e-8, 1e8, 1e100)
+        @test isfinite(site_xs(l^2))
+        @test site_xs(l^2) ≈ site_mi(l) rtol = 1e-8
+    end
+
+    # The three observed x are equal, so σ_x runs to 0 during the fit.
+    Y = [0.924 0.103 0.129 0.891 0.532 0.109 0.336 0.818 0.103 0.859 0.02 0.849;
+         0.866 0.001 0.906 0.896 0.364 0.72 0.848 0.677 0.692 0.397 0.592 0.046;
+         0.976 0.998 0.257 0.752 0.276 0.287 0.32 0.644 0.331 0.515 0.238 0.444]
+    x = vcat(fill(missing, 9), fill(0.5, 3))
+    fit = fit_gllvm_mi(Beta(), Y, x; K = 1)
+    @test isfinite(fit.logLik)
+end

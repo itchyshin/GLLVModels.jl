@@ -1,6 +1,6 @@
-# D-388, item 24: a `fit_gaussian_mi_fiml` fit with as many factors as traits (K = p) may report a
-# residual SD of exactly 0. The post-fit calls that take `y` used to refuse such a fit
-# ("... and σ_eps > 0").
+# D-388, item 24: the post-fit calls that take `y` accept a residual SD of exactly 0, which they used
+# to refuse ("... and σ_eps > 0"). It is a valid answer with as many factors as traits (K = p), but
+# `fit_gaussian_mi_fiml` itself does not return 0 yet.
 using GLLVModels, Test, LinearAlgebra
 using Distributions: Normal, quantile
 
@@ -50,6 +50,15 @@ end
     # sites with at most one response are fine for the same fit
     y1 = copy(_ZSD_Y); y1[2:3, :] .= missing
     @test all(isfinite, predict_missing(one, _ZSD_X; y = y1).estimate)
+    # the units of one trait do not matter: a regular two-trait covariance passes at any scale, and
+    # a singular one is refused at any scale
+    for k in (1e-9, 1e-3, 1.0, 1e3, 1e9)
+        two(Λ, b) = merge(_zsd_fit(Λ, 0.0; b = b), (a = [0.0, 0.0], eblup_x = zeros(2), kept_sites = 1:2))
+        y2 = [0.1k 0.2k; 0.3 0.1]
+        @test all(isfinite, predict_missing(two([0.6k 0.0; 0.1 0.5], 0.0), [missing, missing]; y = y2).se)
+        @test occursin("not positive definite",
+                       msg(() -> predict_missing(two([0.6k 0.3k; 0.2 0.1], 0.0), [missing, missing]; y = y2)))
+    end
     for bad in (-0.1, NaN, Inf)
         @test occursin("σ_eps ≥ 0", msg(() -> predict_missing(_zsd_fit(_ZSD_LAMBDA, bad), _ZSD_X; y = _ZSD_Y)))
     end

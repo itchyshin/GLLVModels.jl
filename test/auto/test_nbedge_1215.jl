@@ -37,6 +37,8 @@ end
 
 # At r = 1e9 the NB2 likelihood is the Poisson one, so with r held there every other standard error
 # must be that of the Poisson fit. `nb(fit, r)` is that fit with the NB2 family and size r.
+# The larger sizes are ones where rounding makes the Hessian positive definite, so that the interval
+# code gave r a standard error of 5000 to 10000 when it was not told that r is at its limit.
 @testset "NB2 size at the upper boundary: no standard error for r, the others kept" begin
     # Poisson counts with a factor (loadings of both signs) and a row effect, drawn by inverting
     # the distribution function at fixed points, so that every Julia version has the same data
@@ -57,15 +59,15 @@ end
     f4 = fit_fourthcorner_gllvm(Y; family = fam, Xenv = X, TR = TR, K = 1)
     fe = fit_roweffect_gllvm(Y; family = fam, K = 1)
     fr = fit_row_random_gllvm(Y; family = fam, K = 1)
-    routes = (("constrained", fc, f -> confint_constrained(f, Y, X)),
-              ("speciescov", fs, f -> confint_speciescov(f, Y, Xs)),
-              ("fourthcorner", f4, f -> confint_fourthcorner(f, Y, X, TR)),
-              ("roweffect", fe, f -> confint(f, Y)), ("row_random", fr, f -> confint(f, Y)))
-    @testset "$name" for (name, fpois, ci) in routes
+    routes = (("constrained", fc, f -> confint_constrained(f, Y, X), (1e9, 3e11, 1e12)),
+              ("speciescov", fs, f -> confint_speciescov(f, Y, Xs), (1e9, 6e11, 3e12)),
+              ("fourthcorner", f4, f -> confint_fourthcorner(f, Y, X, TR), (1e9, 6e12, 3e13)),
+              ("roweffect", fe, f -> confint(f, Y), (1e9,)), ("row_random", fr, f -> confint(f, Y), (1e9,)))
+    @testset "$name, r = $r" for (name, fpois, ci, sizes) in routes, r in sizes
         cp = ci(fpois)
-        cn = ci(nb(fpois, 1e9))
+        cn = ci(nb(fpois, r))
         @test isnan(cn.se[end]) && isnan(cn.lower[end]) && isnan(cn.upper[end])
-        @test cn.estimate[end] ≈ 1e9
+        @test cn.estimate[end] ≈ r
         @test cn.boundary_terms == [cn.term[end]]
         @test cn.term[1:(end - 1)] == cp.term
         @test all(isfinite, cp.se)

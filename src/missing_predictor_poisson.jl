@@ -210,6 +210,9 @@ end
 # search above, because plain Newton steps can cycle where a weight is negative.
 # A new point is kept only when it is a proper mode with a log-posterior higher by more than
 # rounding, so a site with one mode keeps `u` to the last bit.
+# A line-search step of the fit can reach a predictor variance so small or so large that `P` is not
+# finite or not positive definite. `u` is then returned as it is, and so is a `u` whose
+# log-posterior is not finite: the site value is not finite there and the optimiser steps back.
 function _mi_beta_restarts(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
                            m::AbstractVector, P::AbstractMatrix, u::AbstractVector)
     function logpost_and_pd(v)
@@ -217,11 +220,13 @@ function _mi_beta_restarts(family, y, n, D::AbstractMatrix, η0::AbstractVector,
         lp = _xs_logker_sum(family, μ, n, y) - 0.5 * dot(v .- m, P * (v .- m))
         return lp, isfinite(lp) && _mi_isposdef(D' * (Wobs .* D) .+ P)
     end
+    _mi_isposdef(P) || return u
+    q, pd = logpost_and_pd(u)
+    sd = sqrt.(diag(inv(cholesky(Symmetric(P)))))
+    (isfinite(q) && all(isfinite, sd)) || return u
     d = length(m)
-    sd = sqrt.(diag(inv(Symmetric(P))))
     starts = [m .+ s .* sd .* (1:d .== i) for i in 1:d for s in (-2, 2)]
     d > 1 && push!(starts, m .- 2 .* sd, m .+ 2 .* sd)
-    q, pd = logpost_and_pd(u)
     for u0 in starts
         v = _mi_mode_rescue(family, y, n, D, η0, link, m, P; u0 = u0)
         qv, pdv = logpost_and_pd(v)
