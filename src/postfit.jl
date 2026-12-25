@@ -4265,11 +4265,18 @@ set of fit types. Besides `GllvmCovFit`, see [`predict(::RRRFit, ::AbstractMatri
 (`n×q` site matrix; latent axes deterministic in `X`), Destination-B grouped
 records (`GroupedGaussianFit`, `PrecisionMultivariateFit`, `GroupedNonGaussianFit`,
 `JointPhyloGroupedGaussianFit`; design-only population mean with random effects at
-zero), and [`predict_spatial`](@ref) for spatial latent fits. The other covariate
-fit types refuse this call with an `ArgumentError`. For conditional predictions
-most of them take `predict(fit, Y, design)`; `GllvmFit` takes
-`predict(fit, Y; X = design)`; `ZIPCovFit`, `ZINBCovFit`, `ZIBCovFit` and
-`NB1GroupedCovFit` have no `predict` method.
+zero), and [`predict_spatial`](@ref) for spatial latent fits.
+
+These types refuse the call with an `ArgumentError` that names the call to use for
+conditional predictions, where one exists:
+
+- `NBGroupedCovFit`, `BetaGroupedCovFit`, `GammaGroupedCovFit`,
+  `BetaBinomialGroupedCovFit`, `OrdinalPerTraitCovFit`, `GllvmSpeciesCovFit` and
+  `ConstrainedOrdinationFit`: `predict(fit, Y, design)`;
+- `GllvmFit` and `GaussianPerVarFit`: `predict(fit, Y; X = design)`;
+- `FourthCornerFit`: `predict(fit, Y, Xenv, TR)`;
+- `ZIPCovFit`, `ZINBCovFit`, `ZIBCovFit` and `NB1GroupedCovFit`: no `predict` method
+  for conditional predictions either.
 """
 function predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :response)
     type in (:response, :mean, :link) ||

@@ -73,4 +73,26 @@ end
         @test occursin("use predict(fit, Y, design)", msg)
         @test size(predict(fit, Yint, Xs)) == (p, n)         # the call it names works
     end
+
+    @testset "FourthCornerFit" begin
+        Xs = reshape(x, n, 1)
+        TR = reshape(collect(range(-1.0, 1.0; length = p)), p, 1)
+        fit = fit_fourthcorner_gllvm(Yint; family = Poisson(), Xenv = Xs, TR = TR, K = 1,
+                                     iterations = 40)
+        for design in (Xn, Xs[1:2, :])
+            msg = _expect_population_unsupported(fit, design)
+            @test occursin("use predict(fit, Y, Xenv, TR)", msg)
+            @test !occursin("predict(fit, Y, design)", msg)
+        end
+        @test size(predict(fit, Yint, Xs, TR)) == (p, n)     # the call it names works
+    end
+
+    @testset "GaussianPerVarFit with a design" begin
+        fit = fit_gaussian_pervar_gllvm(Y; K = 1, X = X)
+        msg = _expect_population_unsupported(fit, Xn)
+        @test occursin("predict(fit, Y; X = design)", msg)
+        @test size(predict(fit, Y; X = X)) == (p, n)         # the call it names works
+        # a matrix second argument is still the response, not a design
+        @test size(predict(fit_gaussian_pervar_gllvm(Y; K = 1), Y)) == (p, n)
+    end
 end

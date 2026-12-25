@@ -124,13 +124,16 @@ its prior mean (`z = 0`) or otherwise not estimated — are implemented only for
   `GroupedNonGaussianFit`, and `JointPhyloGroupedGaussianFit` via
   `predict(fit[, design])` (population mean with random effects at zero).
 
-Other covariate-capable fit types (grouped dispersion with `X`, ZIP/ZINB/ZIB with
-covariates, ordinal per-trait covariates, species-specific `XB`, constrained
-ordination, Gaussian `GllvmFit` with a retained design, and similar) do **not**
-implement `predict(fit, design)`; they raise an `ArgumentError` naming the
-supported types. For conditional in-sample predictions use `predict(fit, Y, X)`,
-or `predict(fit, Y; X = X)` on a Gaussian `GllvmFit`. The ZIP, ZINB and ZIB
-covariate fits and the NB1 grouped covariate fit have no `predict` method.
+These fit types do **not** implement `predict(fit, design)`. They raise an
+`ArgumentError` that names the supported types and, where one exists, the call for
+conditional in-sample predictions:
+
+- NB2, Beta, Gamma and beta-binomial grouped dispersion with `X`, per-trait ordinal
+  with `X`, species-specific `XB`, and constrained ordination: `predict(fit, Y, X)`;
+- Gaussian `GllvmFit` and `GaussianPerVarFit`: `predict(fit, Y; X = X)`;
+- `FourthCornerFit`: `predict(fit, Y, Xenv, TR)`;
+- ZIP, ZINB and ZIB with covariates, and NB1 grouped dispersion with `X`: these have
+  no conditional `predict` method either.
 
 Spatial latent fits use `predict_spatial` for new locations.
 
