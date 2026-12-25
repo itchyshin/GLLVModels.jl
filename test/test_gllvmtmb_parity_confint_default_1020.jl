@@ -22,6 +22,15 @@ end
     @test occursin("Wald and profile intervals here hold the power at its estimate", parity)
     @test occursin("### Tweedie: Wald and profile intervals hold the power fixed", ci)
     @test occursin("`method = :bootstrap` estimates the power again in every replicate", ci)
+    # Agreement and narrower intervals hold only for one pair of models: one phi and one power per trait,
+    # no extra variance per trait (gllvmTMB's latent() adds one unless unique = FALSE).
+    for page in (parity, ci)
+        @test occursin("`fit_tweedie_gllvm_grouped(Y; K, power_group = :species)`", page)
+        @test occursin(r"`fit_tweedie_gllvm` and the default `fit_tweedie_gllvm_grouped` share one estimated power.{0,60}different model", page)
+        @test occursin("unique = FALSE", page)
+        @test occursin("(tweedie-power.md)", page)
+        @test !occursin(r"The fits themselves agree|Every fitted value and the log-likelihood are the same", page)
+    end
 end
 
 @testset "Tweedie intervals: what the docs say holds (#1020)" begin
@@ -31,6 +40,11 @@ end
     Y = [GLLVModels._rand_tweedie(rng, exp(1 + (Λ * Z)[t, s]), φ[t], power[t]) for t in 1:3, s in 1:80]
     fit = fit_tweedie_gllvm_grouped(Y; K = 1, power_group = :species)
     @test fit.converged
+    # The two shared-power fits are smaller models, so they do not reproduce this fit.
+    grouped = fit_tweedie_gllvm_grouped(Y; K = 1)
+    single = fit_tweedie_gllvm(Y; K = 1)
+    @test grouped.power isa Float64 && single.p isa Float64
+    @test single.loglik < grouped.loglik < fit.loglik - 1
     ad = GLLVModels._family_ci(fit, Y)
     @test unique(first.(split.(ad.names, "["))) == ["beta", "Lambda", "phi"]   # no interval for the power
     # The Hessian and profile objective keeps the fitted power: it is the marginal at fit.power for any phi.

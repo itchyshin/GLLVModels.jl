@@ -4143,7 +4143,8 @@ between the intercept blocks (`ZINBCovFit` also reports shared scalar `r` on the
 `:log` scale). For `TweedieFit` the dispersion term is `phi`; the
 power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled.
 Wald and profile intervals of the Tweedie fits (this one and the grouped ones) therefore
-leave out the uncertainty of an estimated power; bootstrap refits estimate it again.
+leave out the uncertainty of an estimated power; bootstrap refits estimate it again
+(a power fixed in the fit stays fixed).
 
 `method` selects the inference:
 
