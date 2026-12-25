@@ -158,7 +158,9 @@ function _default_route_no_intercept_error(formula::FormulaTerm, family)
     return nothing
 end
 
-function _refuse_formula_covariate_minus_one(rhs)
+# `can_drop` is false on the routes that always keep species intercepts, so the message does
+# not send the caller to a `0 + x` formula that those routes refuse.
+function _refuse_formula_covariate_minus_one(rhs, family, can_drop::Bool)
     terms = rhs isa Tuple ? collect(rhs) : [rhs]
     for term in terms
         if term isa FunctionTerm && term.f === (-)
@@ -166,7 +168,9 @@ function _refuse_formula_covariate_minus_one(rhs)
             length(args) == 2 && args[2] == ConstantTerm(1) &&
                 throw(ArgumentError(
                     "formula term `$term` is a covariate shifted by one, not a no-intercept " *
-                    "formula; use `0 + x` or `-1 + x` to drop species intercepts"))
+                    "formula; write `1 + x` to keep species intercepts" *
+                    (can_drop ? ", or `0 + x` or `-1 + x` to drop them" :
+                     " ($(typeof(family)) always keeps them on this route)")))
         end
     end
     return nothing
@@ -279,6 +283,8 @@ For `Normal()`, `pervar=true` instead selects
 [`fit_gaussian_pervar_gllvm`](@ref). This route constructs the complete mean:
 `y ~ 1 + x` (or `y ~ x`) has trait-specific intercepts and a shared slope;
 `y ~ 0 + x` or `y ~ -1 + x` removes those intercepts. `y ~ 0` is zero mean.
+Every `gllvm` formula route refuses `y ~ x - 1`: StatsModels reads it as the covariate `x`
+shifted by one, not as a formula without intercepts.
 `fixed_residual_sd=c` passes an explicit fixed residual scale to this route;
 it does not choose R's data-dependent scale automatically. Categorical contrasts
 follow StatsModels' rank rules. Do not also supply `X` with a formula; every route
@@ -335,6 +341,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
+    # Before any route returns, so `pervar`, `sources` and grouping terms refuse `x - 1` too.
+    _refuse_formula_covariate_minus_one(formula.rhs, family,
+        family isa Normal || grouping !== nothing || get(kwargs, :phylo, nothing) !== nothing)
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "gllvm")
@@ -405,7 +414,6 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         X = _pervar_formula_design(formula.rhs, cols, p, n; contrasts=contrasts)
         return fit_gllvm(Y; family=family, K=K, pervar=true, X=X, kwargs...)
     end
-    _refuse_formula_covariate_minus_one(formula.rhs)
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
     q = size(mm, 2)
     priors_kw = get(kwargs, :priors, nothing)
