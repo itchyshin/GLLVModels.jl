@@ -1,4 +1,5 @@
 using GLLVModels, Test, LinearAlgebra, Random, Statistics
+using ForwardDiff
 using Distributions: Normal, Poisson, quantile
 using StatsModels: @formula
 
@@ -43,6 +44,25 @@ function _oracle_conditional(fit, y, x, Z, s)
     mean = m + dot(Syx, alpha)
     var = σx2 - dot(Syx, Symmetric(Syy) \ Syx)
     return (mean = mean, var = var)
+end
+
+# `fit` moved to the optimum of its own objective by Newton steps, and how far that was.
+function _mi_optimum(fit, y, x, Z)
+    p, n = size(y)
+    K, q = size(fit.Λ, 2), size(Z, 2)
+    seen = .!ismissing.(x)
+    x0, y0 = Float64.(coalesce.(x, 0.0)), Float64.(coalesce.(y, 0.0))
+    rows = [findall(!ismissing, view(y, :, s)) for s in 1:n]
+    nll(θ) = GLLVModels._mi_fiml_nll(θ, y0, x0, seen, Z, p, n, K, q, rows)
+    start = vcat(fit.a, fit.b_x, fit.μ_x, fit.γ, log(fit.σ_x), log(fit.σ_eps), vec(fit.Λ))
+    θ = start
+    for _ in 1:4
+        θ = θ - Symmetric(ForwardDiff.hessian(nll, θ)) \ ForwardDiff.gradient(nll, θ)
+    end
+    b = p + 2 + q
+    best = merge(fit, (a = θ[1:p], b_x = θ[p + 1], μ_x = θ[p + 2], γ = θ[(p + 3):b],
+        σ_x = exp(θ[b + 1]), σ_eps = exp(θ[b + 2]), Λ = reshape(θ[(b + 3):end], p, K)))
+    return (fit = best, moved = maximum(abs, θ - start))
 end
 
 function _synthetic_fit(; p = 3, σx = 0.7, σe = 0.4, b = 0.8)
@@ -353,9 +373,16 @@ end
     # the right-hand side together leaves the imputed predictor in place.
     fit_swap = fit_gaussian_mi_fiml(ym, x; K = K, Z = Z[:, [2, 1]],
         missing = ctrl, impute = impute_model(@formula(x ~ w + z)))
-    @test fit_swap.γ ≈ reverse(fit.γ) atol = 1e-8
-    @test fit_swap.eblup_x ≈ fit.eblup_x atol = 1e-8
-    @test imputed(fit_swap, x; y = ym, Z = Z[:, [2, 1]]).estimate ≈ tab.estimate atol = 1e-8
+    @test fit_swap.logLik ≈ fit.logLik atol = 1e-10
+    # L-BFGS stops when the objective no longer changes in Float64. That leaves each
+    # fit up to about 1e-8 from the optimum, whatever `g_tol` is, so the two fits are
+    # compared after Newton steps on the same objective.
+    top, top_swap = _mi_optimum(fit, ym, x, Z), _mi_optimum(fit_swap, ym, x, Z[:, [2, 1]])
+    @test top.moved < 1e-6                        # the fits were at that optimum
+    @test top_swap.moved < 1e-6
+    @test top_swap.fit.γ ≈ reverse(top.fit.γ) atol = 1e-10
+    @test imputed(top_swap.fit, x; y = ym, Z = Z[:, [2, 1]]).estimate ≈
+          imputed(top.fit, x; y = ym, Z = Z).estimate atol = 1e-10
 
     # fit_gllvm_mi has no conditional mode. The call must be an ArgumentError.
     Yp = [rand(MersenneTwister(3), Poisson(exp(0.2 + 0.1 * y[t, s]))) for t in 1:p, s in 1:n]
