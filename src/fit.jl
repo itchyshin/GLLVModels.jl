@@ -277,6 +277,7 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
         stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
     end
     return res, params_hat, stop_ok, n_iter_total
+end
 
 # Scale of one phylogenetic draw, for the restart start of a `has_phy_unique`
 # fit. With u = σ_phy .* φ and φ ~ N(0, Σ_phy) observed once, and no negative
