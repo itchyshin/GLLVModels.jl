@@ -58,6 +58,10 @@ const _NoMaskKeywordCIFit = Union{LognormalFit, StudentTFit, RowRandomFit, Delta
                                   BetaHurdleFit, QuadraticFit, HurdlePoissonFit, HurdleNBFit, ZIPFit,
                                   ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, ZiFit, MultinomialFit}
 
+# The `_CIFit` types whose likelihood always needs the design `X` again.
+const _DesignCIFit = Union{_GroupedDispersionCovFit, OrdinalPerTraitCovFit, GllvmCovFit, ZIPCovFit,
+                           ZINBCovFit}
+
 # ---------------------------------------------------------------------------
 # Per-family adapter. Bundles everything the generic routines need:
 #   θ        — MLE working vector (matches the fitter's negll layout)
@@ -4054,6 +4058,15 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
     return ad, is_aghq
 end
 
+function _family_inference_requires_y(caller::AbstractString, kwargs)
+    hint = haskey(kwargs, :y) ?
+        " It is the second positional argument, not the keyword y used on Gaussian " *
+        "GllvmFit (confint(fit; y = y))." : ""
+    throw(ArgumentError(
+        "$caller requires the response matrix `Y` (the same matrix passed to the fitter): " *
+        "$caller(fit, Y). A covariate fit also needs its design, X = X.$hint"))
+end
+
 """
     confint(fit, Y; method = :wald, level = 0.95, parm = nothing, N = nothing,
             mask = nothing, offset = nothing,
@@ -4205,12 +4218,9 @@ confint(fit, Y; method = :profile, parm = "beta[1]")
 confint(fit, Y; method = :bootstrap, n_boot = 500, parallel = true)
 ```
 """
-function confint(fit::_CIFit; y, kwargs...)
-    throw(ArgumentError(
-        "confint for Laplace and family GLLVM fits takes the response matrix as the second " *
-        "positional argument (confint(fit, Y)), not the keyword y used on Gaussian GllvmFit " *
-        "(confint(fit; y = y))."))
-end
+confint(fit::_CIFit; kwargs...) = _family_inference_requires_y("confint", kwargs)
+StatsAPI.vcov(fit::_CIFit; kwargs...) = _family_inference_requires_y("vcov", kwargs)
+StatsAPI.coeftable(fit::_CIFit; kwargs...) = _family_inference_requires_y("coeftable", kwargs)
 
 function confint(fit::_CIFit, Y::AbstractMatrix;
                  method::Symbol = :wald,
@@ -4281,6 +4291,9 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
                        profile_max_expand::Integer = 20,
                        profile_max_bisect::Integer = 30)
     method === :wald || throw(ArgumentError("vcov is the Wald (observed-information) covariance; method must be :wald"))
+    # Without this the shared adapter refuses the call with a message that names `confint`.
+    X === nothing && fit isa _DesignCIFit && throw(ArgumentError(
+        "vcov: a $(nameof(typeof(fit))) needs the design `X` it was fitted with: vcov(fit, Y; X=X)"))
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)

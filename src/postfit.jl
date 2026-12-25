@@ -24,6 +24,22 @@ const AnyGllvmFit = Union{
     TweedieGroupedFit, TweediePerTraitPowerFit, OrderedBetaFit
 }
 
+# `missing` cells of a Laplace binomial post-fit call become masked placeholders, as in the Poisson
+# methods. A `Y` with no `missing` is passed through as it is, so its checks do not change.
+function _binomial_missing_postfit(Y::AbstractMatrix, mask, caller::AbstractString)
+    any(ismissing, Y) || return Y, mask
+    _require_integer_responses(_sanitize_missing(Y, 0), caller)
+    return _laplace_count_postfit(Y; mask = mask)
+end
+
+# The same for Gamma, with a positive placeholder. Only a `Y` whose eltype allows `missing` is
+# touched.
+function _gamma_missing_postfit(Y::AbstractMatrix, mask)
+    Missing <: eltype(Y) || return Y, mask
+    m = _resolve_obs_mask_cells(mask, Y)
+    return Float64.(_sanitize_unobserved(Y, m, 1.0)), m
+end
+
 # Loadings accessor — dispatches over the fitted types.
 _loadings(fit::GllvmFit)    = fit.pars.Λ
 _loadings(fit::BinomialFit) = fit.Λ
@@ -53,6 +69,7 @@ end
 function _laplace_prediction_offset(stored, Y::AbstractMatrix, offset, mask,
                                     caller::AbstractString; maskable::Bool = true)
     p, n = size(Y)
+    _check_postfit_yn(p, n; mask = mask, caller = caller)     # every caller indexes `mask` next
     if offset !== nothing
         offset === stored && return stored     # already resolved by the calling predict
         return Matrix{Float64}(_normalize_offset(offset, p, n; Y = Y, mask = mask,
@@ -338,8 +355,9 @@ New units from an offset fit without an `offset` are refused, as gllvmTMB refuse
 `newdata` that lacks the offset variable (`ArgumentError`).
 
 `mask` is the p×n Bool matrix of observed cells (`true` = observed); unobserved
-cells are left out of the mode search. A supplied `offset` must be finite at every
-observed cell (`ArgumentError` otherwise).
+cells are left out of the mode search. A `missing` cell of `Y` is unobserved whether
+or not `mask` is given. A supplied `offset` must be finite at every observed cell
+(`ArgumentError` otherwise).
 """
 function getLV(fit::BinomialFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
@@ -356,8 +374,10 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
         end
         return _binomial_aghq_scores(fit,Y;N=N,rotate=rotate,mask=mask,offset=offset)
     end
+    Y, mask = _binomial_missing_postfit(Y, mask, "Laplace binomial getLV")
     _require_integer_responses(Y, "Laplace binomial getLV")
     p, n = size(Y)
+    _check_postfit_yn(p, n; N = N, caller = "getLV")
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
@@ -426,8 +446,9 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 `PoissonFit` method).
 
 `mask` and `offset` follow the rules in [`getLV`](@ref): `mask` marks the observed
-cells, and an `offset` is required for new units from an offset fit (`ArgumentError`
-otherwise). `modes` other than `:refit` or `:training` throws an `ArgumentError`, and
+cells (a `missing` cell of `Y` is unobserved whether or not `mask` is given), and an
+`offset` is required for new units from an offset fit (`ArgumentError` otherwise).
+`modes` other than `:refit` or `:training` throws an `ArgumentError`, and
 `modes = :training` is refused on AGHQ fits.
 """
 function predict(fit::BinomialFit, Y::AbstractMatrix;
@@ -445,6 +466,7 @@ function predict(fit::BinomialFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : _binomial_aghq_probability.(eta,Ref(fit.link))
     end
+    Y, mask = _binomial_missing_postfit(Y, mask, "Laplace binomial getLV")
     _check_predict_response_support(fit, Y, mask, N)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
@@ -720,6 +742,7 @@ function residuals(fit::BinomialFit, Y::AbstractMatrix;
         end
         return result
     end
+    _require_integer_responses(Y, "Laplace binomial getLV")   # residuals take no `missing`
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     μ = predict(fit, Y; type = :response, N = N, X_lv = X_lv,mask=mask,offset=offset)
@@ -1145,7 +1168,7 @@ function _gaussian_legacy_vcov(fit::GllvmFit, y::AbstractMatrix;
                                Σ_phy::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     isempty(kwargs) || throw(ArgumentError("extra inference controls require retained Gaussian integration data"))
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
-    _, terms, _, V, _, _ = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
+    _, terms, _, V, _, _ = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy, "vcov")
     sel = _confint_select_indices(parm, terms)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return V[sel, sel]
@@ -1211,7 +1234,7 @@ Return a concise string summary of a fitted GLLVM model.
 """
 Base.summary(fit::GllvmFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "exact Gaussian/Laplace ($(fit.integration.reason)) ") * "Gaussian GLLVM fit (p=$(fit.model.p), K=$(fit.model.K), logLik=$(round(fit.logLik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::BinomialFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Binomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
-Base.summary(fit::PoissonFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Poisson GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::PoissonFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Poisson GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), " * (fit.weights === nothing ? "logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" : "weighted objective=$(round(fit.loglik; sigdigits=5)); logLik and AIC undefined with observation weights)") * _summary_not_converged_suffix(fit)
 Base.summary(fit::NBFit) = "NegativeBinomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::NB1Fit) = "NB1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::GP1Fit) = "GP1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
@@ -1323,7 +1346,7 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         "getLV: this Poisson fit was weighted; its latent modes are defined on the training " *
         "data ($(size(Wt, 1))×$(size(Wt, 2))) only, got Y of size $(size(Y, 1))×$(size(Y, 2))"))
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = fill(1, p, n)                  # Poisson has no trial counts: `N` is ignored
     K = size(fit.Λ, 2)
     Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
     if component === :mean
@@ -1451,8 +1474,15 @@ function Base.show(io::IO, ::MIME"text/plain", fit::PoissonFit)
     end
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", link = ", nameof(typeof(fit.link)))
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    if fit.weights === nothing
+        println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
+                ", AIC = ", round(aic(fit); sigdigits = 7))
+    else
+        # A weighted fit has no log-likelihood (`aic(fit)` throws, see `_loglik`): print the
+        # weighted objective it maximised instead of failing to display the fit.
+        println(io, "  weighted objective = ", round(fit.loglik; sigdigits = 7),
+                " (observation weights: logLik and AIC are undefined)")
+    end
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 
@@ -2136,6 +2166,21 @@ function _check_trait_rows(fit, Y::AbstractMatrix, who::AbstractString)
     return nothing
 end
 
+# The post-fit loops below read `mask`, `N` and `X` under `@inbounds`: a small array was read
+# past its end and a large one was used in part, so check the shapes first (#1219).
+function _check_postfit_yn(p::Int, n::Int; mask = nothing, N = nothing,
+                           X = nothing, caller::AbstractString)
+    mask !== nothing && size(mask) != (p, n) && throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $(p)×$n"))
+    N !== nothing && size(N) != (p, n) && throw(DimensionMismatch(
+        "$caller: N is $(size(N)); Y is $(p)×$n"))
+    if X !== nothing
+        (size(X, 1) == p && size(X, 2) == n) || throw(DimensionMismatch(
+            "$caller: X is $(size(X)); Y is $(p)×$n"))
+    end
+    return nothing
+end
+
 """
     getLV(fit::OrdinalFit, Y; X_lv=nothing, component=:total, rotate=true, mask=nothing) -> n×K matrix
 
@@ -2196,6 +2241,7 @@ function getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix,
     Y, mask = _ordinal_prepare_postfit_y(Y, mask, "getLV")
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
+    _check_postfit_yn(p, n; X = X, caller = "getLV")
     K = size(fit.Λ, 2)
     O = _build_offset(X, fit.γ)
     Z = Matrix{Float64}(undef, K, n)
@@ -2380,11 +2426,13 @@ function _nparams(fit::GammaFit)
 end
 
 """
-    getLV(fit::GammaFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::GammaFit, Y; X_lv=nothing, component=:total, rotate=true, mask=nothing, offset=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a Gamma fit: the per-site Laplace mode `ẑₛ`
 (computed at the fitted shape `α`). `Y` is the p×n matrix of positive reals;
 `rotate=true` applies the canonical [`rotation`](@ref).
+`mask` marks the observed cells; a `missing` cell of `Y` is left out of the mode
+search whether or not `mask` is given. `offset` is the same as in [`predict`](@ref).
 
 On a fit made with an `offset` the mode search uses it (η = β + offset + Λz): the
 stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
@@ -2392,12 +2440,13 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::GammaFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::GammaFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    Y, mask = _gamma_missing_postfit(Y, mask)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     K = size(fit.Λ, 2)
@@ -2421,10 +2470,12 @@ function getLV(fit::GammaFit, Y::AbstractMatrix{<:Real};
 end
 
 """
-    predict(fit::GammaFit, Y; type=:response) -> p×n matrix
+    predict(fit::GammaFit, Y; type=:response, X_lv=nothing, mask=nothing, offset=nothing, modes=:refit) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)` (positive reals).
+`mask` marks the observed cells; a `missing` cell of `Y` is unobserved whether or
+not `mask` is given.
 
 On a fit made with an `offset`, `η` includes it: the stored training offset
 (`fit.offset`) when `Y` has the training size, otherwise the `offset` you pass.
@@ -2434,14 +2485,16 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::GammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
-                 X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
-                 modes::Symbol = :refit)
+function predict(fit::GammaFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+                 type::Symbol = :response,
+                 X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
+                 offset = nothing, modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Y, mask = _gamma_missing_postfit(Y, mask)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false, mask = mask, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -4237,6 +4290,7 @@ keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` 
 function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
+    _check_postfit_yn(p, n; N = N, X = X, caller = "getLV")
     Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)

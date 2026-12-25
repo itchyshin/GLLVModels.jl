@@ -1340,7 +1340,7 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
     _check_unpinned_refit(fit, "profile_ci_derived")
     y === nothing && throw(ArgumentError(
         "profile_ci_derived requires the data matrix `y`"))
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "profile_ci_derived")
 
     θ̂ = fit.pars.θ_packed
     g_hat = Float64(derived_fn(θ̂))
