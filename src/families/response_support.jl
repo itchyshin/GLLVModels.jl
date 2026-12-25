@@ -28,6 +28,8 @@ end
 # convert counts with `Int(y)`, which would stop with an `InexactError` that does not name the
 # cell. `mask` marks the observed cells (`nothing` = all); `missing` cells are skipped.
 function _require_int_range(Y::AbstractMatrix, caller::AbstractString; mask = nothing)
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $(size(Y))"))
     @inbounds for i in axes(Y, 2), t in axes(Y, 1)
         (mask === nothing || mask[t, i]) || continue
         v = Y[t, i]

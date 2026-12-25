@@ -69,6 +69,7 @@ end
 function _laplace_prediction_offset(stored, Y::AbstractMatrix, offset, mask,
                                     caller::AbstractString; maskable::Bool = true)
     p, n = size(Y)
+    _check_postfit_yn(p, n; mask = mask, caller = caller)     # every caller indexes `mask` next
     if offset !== nothing
         offset === stored && return stored     # already resolved by the calling predict
         return Matrix{Float64}(_normalize_offset(offset, p, n; Y = Y, mask = mask,
@@ -352,7 +353,7 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
     Y, mask = _binomial_missing_postfit(Y, mask, "Laplace binomial getLV")
     _require_integer_responses(Y, "Laplace binomial getLV")
     p, n = size(Y)
-    _check_postfit_yn(p, n; mask = mask, N = N, caller = "getLV")
+    _check_postfit_yn(p, n; N = N, caller = "getLV")
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
@@ -1293,7 +1294,6 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
     Y, mask = _laplace_count_postfit(Y; mask = mask)
     _require_integer_responses(Y, "Laplace Poisson getLV")
     p, n = size(Y)
-    _check_postfit_yn(p, n; mask = mask, N = N, caller = "getLV")
     # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
     # defined for the training cells only.
     Wt = fit.weights
@@ -1301,7 +1301,7 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         "getLV: this Poisson fit was weighted; its latent modes are defined on the training " *
         "data ($(size(Wt, 1))×$(size(Wt, 2))) only, got Y of size $(size(Y, 1))×$(size(Y, 2))"))
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = fill(1, p, n)                  # Poisson has no trial counts: `N` is ignored
     K = size(fit.Λ, 2)
     Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
     if component === :mean
@@ -2113,6 +2113,8 @@ function _check_trait_rows(fit, Y::AbstractMatrix, who::AbstractString)
     return nothing
 end
 
+# The post-fit loops below read `mask`, `N` and `X` under `@inbounds`: a small array was read
+# past its end and a large one was used in part, so check the shapes first (#1219).
 function _check_postfit_yn(p::Int, n::Int; mask = nothing, N = nothing,
                            X = nothing, caller::AbstractString)
     mask !== nothing && size(mask) != (p, n) && throw(DimensionMismatch(
@@ -2186,6 +2188,7 @@ function getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix,
     Y, mask = _ordinal_prepare_postfit_y(Y, mask, "getLV")
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
+    _check_postfit_yn(p, n; X = X, caller = "getLV")
     K = size(fit.Λ, 2)
     O = _build_offset(X, fit.γ)
     Z = Matrix{Float64}(undef, K, n)
@@ -4234,6 +4237,7 @@ keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` 
 function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
+    _check_postfit_yn(p, n; N = N, X = X, caller = "getLV")
     Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
