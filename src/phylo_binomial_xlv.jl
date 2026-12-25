@@ -361,29 +361,121 @@ function _phylo_xlv_roundoff_step(logpost, score, z::AbstractMatrix, u::Abstract
     return z1, u1
 end
 
-# Verdict shared by the phylogenetic xlv point fitters (binomial, NB2, Gamma). #505 class:
-# `Optim.converged(res)` also fires on a zero-length line-search step or an f/x stop, so the
-# `_fit_verdict(res)` pass-through reported `converged = true` at finite-difference gradients
-# of order 1-100. This adds the same stall test `fit_phylo_gaussian` uses (`_phylo_g_met`:
-# a loose relative bound, not the optimiser's own `g_tol`). A gradient at or near the 1e12
-# failure value (a finite-difference step landing on the objective sentinel) is its own
-# reason, not a generic "gradient not small".
-function _phylo_xlv_verdict(res, g_tol::Real)
-    loglik, optim_converged, iterations = _fit_verdict(res)
-    gres = Optim.g_residual(res)
-    reason = if !isfinite(loglik)
-        :objective_failure
-    elseif !isfinite(gres) || gres >= _NLL_FAIL_THRESHOLD
-        :gradient_at_failure_value
-    elseif !_phylo_g_met(res, g_tol)
-        :gradient_not_small
-    elseif !optim_converged
-        :not_converged
-    else
-        :converged
+# Search shared by the six phylogenetic xlv point fitters (#1218; D-388, item 22). One L-BFGS
+# search could stop short, or at a lower maximum, and still pass the loose gradient bound of
+# `_phylo_g_met` (1e-2 of the objective). Two changes:
+#
+# Several starts. The caller's start, then two starts with the default loadings, no predictor
+# effect and `sigma2_phy = 0.5`: one with the caller's other values, one with the other values
+# the first search ended at. The highest log-likelihood is returned. Within
+# `_PHYLO_XLV_GAIN_TOL` of it a converged result is preferred, then the earlier start.
+#
+# A rule in log-likelihood units. A stop counts as converged only if the slope and curvature
+# there predict that at most `_PHYLO_XLV_GAIN_TOL` is still to be gained (`_phylo_xlv_stop_gain`,
+# the Newton decrement, as `_gaussian_stop_gain` does for the Gaussian fitter). A stop that does
+# not pass, or that used up `iterations`, is continued from where it is, at most
+# `_PHYLO_XLV_CONTINUE` times and with `iterations` steps each time.
+#
+# Before this, `converged` could be true at finite-difference gradients of order 1-100: Optim
+# also reports convergence after a zero-length line-search step (#505).
+#
+# `lv` is `(first index of alpha_lv, length of alpha_lv, default packed loadings)`; the loadings
+# follow alpha_lv and `log(sigma2_phy)` is the last entry in all six layouts.
+#
+# `reason` is one of
+#   :converged                  the rule above is met
+#   :iteration_limit            still searching when the steps ran out
+#   :gradient_not_small         stopped, but the slope predicts a further gain
+#   :gradient_at_failure_value  the slope could not be computed next to a point that failed
+#   :objective_failure          no finite log-likelihood was found
+const _PHYLO_XLV_GAIN_TOL = 1e-6
+const _PHYLO_XLV_CONTINUE = 3
+
+function _phylo_xlv_stop_gain(nll, x::AbstractVector)
+    g = similar(x, Float64)
+    for i in eachindex(x)
+        h = cbrt(eps(Float64)) * max(1.0, abs(x[i]))
+        up = collect(Float64, x); up[i] += h
+        dn = collect(Float64, x); dn[i] -= h
+        a, b = nll(up), nll(dn)
+        g[i] = _nll_failed(a) || _nll_failed(b) ? NaN : (a - b) / (2h)
     end
-    return (loglik = loglik, converged = reason === :converged,
-            iterations = iterations, reason = reason)
+    all(isfinite, g) || return Inf
+    H = _fd_hessian(nll, x)
+    all(isfinite, H) || return Inf
+    # Each coordinate is scaled by its own curvature, so the result does not depend on units. A
+    # curvature below the floor cannot be told from rounding in the finite differences.
+    d = diag(H)
+    s = [inv(sqrt(max(abs(v), 1e-6))) for v in d]
+    E = eigen(Symmetric(s .* H .* s'))
+    c = E.vectors' * (s .* g)
+    lam = max.(abs.(E.values), 1e-6)
+    return sum(abs2.(c) ./ lam) / 2
+end
+
+function _phylo_xlv_one_search(nll, theta0::AbstractVector, g_tol::Real, iterations::Integer)
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+    opts = Optim.Options(g_tol = g_tol, iterations = iterations)
+    res = Optim.optimize(nll, theta0, ls, opts; autodiff = :finite)
+    steps = Optim.iterations(res)
+    gain = Inf
+    for k in 0:_PHYLO_XLV_CONTINUE
+        _nll_failed(Optim.minimum(res)) && break
+        gain = _phylo_xlv_stop_gain(nll, Optim.minimizer(res))
+        gain <= _PHYLO_XLV_GAIN_TOL && break
+        k == _PHYLO_XLV_CONTINUE && break
+        nxt = Optim.optimize(nll, Optim.minimizer(res), ls, opts; autodiff = :finite)
+        steps += Optim.iterations(nxt)
+        Optim.minimum(nxt) < Optim.minimum(res) || break
+        res = nxt
+    end
+    loglik = _nll_failed(Optim.minimum(res)) ? -Inf : -Optim.minimum(res)
+    reason = if loglik == -Inf
+        :objective_failure
+    elseif gain <= _PHYLO_XLV_GAIN_TOL
+        :converged
+    elseif !isfinite(gain)
+        :gradient_at_failure_value
+    elseif Optim.iteration_limit_reached(res)
+        :iteration_limit
+    else
+        :gradient_not_small
+    end
+    return (theta = collect(Float64, Optim.minimizer(res)), loglik = loglik,
+            converged = reason === :converged, iterations = steps, reason = reason)
+end
+
+function _phylo_xlv_search(nll, theta0::AbstractVector, lv; g_tol::Real, iterations::Integer)
+    alpha_first, n_alpha, lambda0 = lv
+    nll(theta0)      # an error at the caller's own start is the caller's to see
+    safe = function (theta)
+        v = try
+            nll(theta)
+        catch e
+            e isa InterruptException && rethrow()
+            return _NLL_SENTINEL
+        end
+        return isfinite(v) ? v : _NLL_SENTINEL
+    end
+    default_lv = function (theta)
+        t = collect(Float64, theta)
+        t[alpha_first:(alpha_first + n_alpha - 1)] .= 0.0
+        t[(alpha_first + n_alpha):(alpha_first + n_alpha + length(lambda0) - 1)] .= lambda0
+        t[end] = log(0.5)
+        return t
+    end
+    best = _phylo_xlv_one_search(safe, theta0, g_tol, iterations)
+    tried = Vector{Float64}[collect(Float64, theta0)]
+    for start in (default_lv(theta0), default_lv(best.theta))
+        start in tried && continue
+        push!(tried, start)
+        new = _phylo_xlv_one_search(safe, start, g_tol, iterations)
+        if new.loglik > best.loglik + _PHYLO_XLV_GAIN_TOL ||
+           (new.converged && !best.converged && new.loglik >= best.loglik - _PHYLO_XLV_GAIN_TOL)
+            best = new
+        end
+    end
+    return merge(best, (starts = length(tried),))
 end
 
 """
@@ -417,19 +509,16 @@ function _fit_phylo_binomial_xlv(Y::AbstractMatrix, N::AbstractMatrix,
                                                    q_lv = q_lv,
                                                    maxiter = newton_maxiter,
                                                    tol = newton_tol)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (p + 1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     beta_hat, Lambda_hat, alpha_hat, sigma2_hat =
         _phylo_binomial_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    verdict = _phylo_xlv_verdict(res, g_tol)
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), sigma2_phy = sigma2_hat,
-            loglik = verdict.loglik, converged = verdict.converged,
-            iterations = Optim.iterations(res), theta_packed = collect(theta_hat),
-            stop_reason = verdict.reason)
+            loglik = fit.loglik, converged = fit.converged,
+            iterations = fit.iterations, theta_packed = theta_hat,
+            stop_reason = fit.reason, starts = fit.starts)
 end
 
 function _phylo_binomial_xlv_profile_indices(indices, nb::Integer)
