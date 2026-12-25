@@ -16,6 +16,14 @@
 using LinearAlgebra
 using SpecialFunctions: besselk
 
+# Euclidean distance between rows `i` and `j` of `coords`, taken after converting each
+# coordinate to (at least) Float64. Subtracting in the element type of `coords` wrapped
+# around for unsigned integers (`0x01 - 0x05 == 0xfc`) and for narrow signed integers once
+# a difference left their range, so the covariance was wrong with no error.
+_coord_float(x) = convert(promote_type(typeof(x), Float64), x)
+_coord_distance(coords, i, j) =
+    norm(_coord_float.(view(coords, i, :)) .- _coord_float.(view(coords, j, :)))
+
 """
     spatial_cov(coords::AbstractMatrix;
                 kernel   = :exponential,
@@ -62,19 +70,19 @@ function spatial_cov(coords::AbstractMatrix;
 
     if kernel === :exponential
         @inbounds for j in 1:p, i in 1:p
-            d = norm(coords[i, :] - coords[j, :])
+            d = _coord_distance(coords, i, j)
             C[i, j] = sill * exp(-d / range)
         end
     elseif kernel === :gaussian
         @inbounds for j in 1:p, i in 1:p
-            d = norm(coords[i, :] - coords[j, :])
+            d = _coord_distance(coords, i, j)
             C[i, j] = sill * exp(-(d / range)^2)
         end
     elseif kernel === :matern
         ν = smoothness
         ν > 0 || throw(ArgumentError("Matérn smoothness ν must be positive; got $ν"))
         @inbounds for j in 1:p, i in 1:p
-            d = norm(coords[i, :] - coords[j, :])
+            d = _coord_distance(coords, i, j)
             if d == 0.0
                 C[i, j] = sill
             else
@@ -130,8 +138,11 @@ function relatedness_cov(A::AbstractMatrix; jitter::Real = 1e-6)
         "Relatedness matrix must be square; got $(m) × $(n)"))
     jitter ≥ 0 || throw(ArgumentError("jitter must be non-negative; got $jitter"))
 
-    # Symmetrize to neutralise floating-point asymmetry from pedigree tools.
-    A_sym = (A + A') ./ 2
+    # Symmetrize to neutralise floating-point asymmetry from pedigree tools. Work in (at least)
+    # Float64, as documented: in the element type of a Float32 matrix the jitter was rounded,
+    # and lost entirely beside a diagonal of 64 or more.
+    T = promote_type(eltype(A), typeof(jitter), Float64)
+    A_sym = convert(AbstractMatrix{T}, (A + A') ./ 2)
 
     # Add jitter for strict PD.
     @inbounds for i in 1:m
