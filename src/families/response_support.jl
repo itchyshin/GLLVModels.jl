@@ -126,10 +126,13 @@ end
 # A species with its own dispersion is a group of one.
 #
 # `offset` is the caller's offset. It moves the mean, so a constant response with an offset
-# that varies over the observed cells is not fitted exactly by an intercept, its dispersion
-# can be estimated, and it is not refused. A constant offset is absorbed by the intercept and
-# changes nothing. Covariates do not lift the refusal: with a zero coefficient the mean is
-# constant again, and that coefficient is allowed.
+# that varies over the observed cells is not fitted exactly by an intercept, and it is not
+# refused. A latent variable may still explain such a species and give it a very large
+# dispersion, as for any species, but the log-likelihood then levels off. (Not checked: two
+# constant species whose offsets are proportional can be fitted exactly by one shared latent
+# variable.) A constant offset is absorbed by the intercept and changes nothing. Covariates do
+# not lift the refusal: with a zero coefficient the mean is constant again, and that
+# coefficient is allowed.
 #
 # Not refused: a constant species that shares its group with one that varies (a varying member
 # does not guarantee a finite dispersion, but that case is outside the ruling), and a species

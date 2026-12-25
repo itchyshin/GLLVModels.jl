@@ -92,7 +92,7 @@ end
 end
 
 # An offset that varies over the observed cells moves the mean of a constant species, so an
-# intercept no longer fits every cell and the dispersion has a finite maximum: not refused.
+# intercept no longer fits every cell and the likelihood is bounded: not refused.
 @testset "a constant species is refused only when its offset is constant too" begin
     thrown(f) = try; f(); nothing; catch e; e; end
     rng = MersenneTwister(3)
@@ -106,12 +106,25 @@ end
     Yg[2, :] .= 2.5; Yb[2, :] .= 0.5
     refused(e) = e isa ArgumentError && occursin("species 2 (row 2 of Y) is constant at", e.msg)
 
-    @testset "$name" for (name, fit, Y, disp) in (
-            ("Gamma", fit_gamma_gllvm_grouped, Yg, f -> f.α[2]),
-            ("Beta", fit_beta_gllvm_grouped, Yb, f -> f.φ[2]))
-        f = fit(Y; K = 1, offset = O)
-        @test isfinite(f.loglik) && f.converged
-        @test 0.5 < disp(f) < 100                       # an ordinary value, not a runaway
+    @testset "$name" for (name, fit, Y, disp, marginal) in (
+            ("Gamma", fit_gamma_gllvm_grouped, Yg, :α, gamma_grouped_marginal_loglik_laplace),
+            ("Beta", fit_beta_gllvm_grouped, Yb, :φ, beta_grouped_marginal_loglik_laplace))
+        # Log-likelihood with the dispersion of species 2 set to `d`.
+        ll(f, d, β, Λ, o) = marginal(Y, Λ, β, [t == 2 ? d : getproperty(f, disp)[t] for t in 1:p];
+                                     link = f.link, offset = o, hessian = f.hessian)
+        # Without latent variables the dispersion of the constant species is an ordinary value.
+        f0 = fit(Y; K = 0, offset = O)
+        @test isfinite(f0.loglik) && f0.converged
+        @test 0.5 < getproperty(f0, disp)[2] < 100
+        # With one, the latent variable may explain the species, as it may for any species, but
+        # the log-likelihood does not grow with the dispersion.
+        f1 = fit(Y; K = 1, offset = O)
+        @test isfinite(f1.loglik) && f1.converged
+        @test ll(f1, 1e10, f1.β, f1.Λ, O) < ll(f1, 1e6, f1.β, f1.Λ, O) + 0.1
+        # It does grow without the offset: an intercept fits every cell.
+        β = copy(f1.β); β[2] = GLLVModels.linkfun(f1.link, Y[2, 1])
+        Λ = copy(f1.Λ); Λ[2, :] .= 0.0
+        @test ll(f1, 1e8, β, Λ, nothing) > ll(f1, 1e4, β, Λ, nothing) + 100
         # No offset, a scalar, one value per species, and a full matrix of equal values.
         for o in (nothing, 0.3, fill(0.3, p), fill(0.3, p, n))
             @test refused(thrown(() -> fit(Y; K = 1, offset = o)))
