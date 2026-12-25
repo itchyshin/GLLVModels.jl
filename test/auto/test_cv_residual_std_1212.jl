@@ -69,3 +69,30 @@ end
     # A `:random` Gaussian fold is fitted to the observed cells only; nothing is filled in.
     @test !occursin("fills in the held-out cells", string(Base.Docs.doc(CVResult)))
 end
+
+# A held-out species has no loadings: its cells are scored at the mean intercept of the training
+# species (or at the mean from `X`), with no latent term, whatever the latent scores of the sites are.
+@testset "cv loglik of a held-out species has no latent term (#1212)" begin
+    rng = MersenneTwister(8)
+    p, n = 6, 60
+    Y = randn(rng, p) .+ 0.8 .* randn(rng, p, 1) * randn(rng, 1, n) .+ 0.6 .* randn(rng, p, n)
+    logpdf_n(y, μ, σ) = -0.5 * log(2π * σ^2) - (y - μ)^2 / (2σ^2)
+    X = reshape(randn(rng, p * n), p, n, 1)
+    for Xa in (nothing, X)
+        kw = Xa === nothing ? (;) : (; X = Xa)
+        cv = cv_gllvm(Y; K = 1, split = :species, k_folds = 3, rng = MersenneTwister(3), kw...)
+        plug = map(cv.fits) do fit
+            # The fold's held-out species are those predicted at its own mean.
+            μ(t, s) = Xa === nothing ? mean(fit.pars.β) : Xa[t, s, 1] * fit.pars.β[1]
+            out = filter(t -> all(s -> isapprox(cv.predictions[t, s], μ(t, s); atol = 1e-10), 1:n), 1:p)
+            @test length(out) == 2
+            sum(logpdf_n(Y[t, s], μ(t, s), fit.pars.σ_eps) for t in out, s in 1:n)
+        end
+        @test cv.fold_logliks ≈ plug rtol = 1e-10
+        @test cv.loglik ≈ sum(plug) rtol = 1e-10
+    end
+    for f in (CVResult, cv_gllvm)
+        @test occursin("held-out species", string(Base.Docs.doc(f)))
+        @test occursin("no latent term", replace(string(Base.Docs.doc(f)), r"\s+" => " "))
+    end
+end

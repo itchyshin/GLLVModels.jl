@@ -1,4 +1,4 @@
-using Test, GLLVModels, Random, LinearAlgebra
+using Test, GLLVModels, Random, LinearAlgebra, SparseArrays
 
 # #1147: NaN or Inf in `Y` on the fitters that take no `mask` is an ArgumentError naming the
 # fitter and the first cell. `em_fit_phylo`, `em_fit_phylo_squarem` and `fit_twolevel_gaussian`
@@ -41,9 +41,19 @@ using Test, GLLVModels, Random, LinearAlgebra
         ("fit_lognormal_gllvm", Ypos, y -> fit_lognormal_gllvm(y; K = 1)),
         ("fit_delta_lognormal_gllvm", Ydz, y -> fit_delta_lognormal_gllvm(y; K = 1)),
     )
-    for (name, data, call) in cases, (what, v) in (("NaN", NaN), ("Inf", Inf), ("Inf", -Inf))
-        @testset "$name $v" begin
+    # A `Matrix{Real}` can hold a NaN as well, so the check has to read the values, not the eltype.
+    # `fit_precision_multivariate` keeps its body in a frozen file; other matrix types reach it too.
+    forms = Any[(name, "Matrix{$T}", data, call, y -> convert(Matrix{T}, y))
+                for (name, data, call) in cases for T in (Float64, Real)]
+    for (form, wrap) in (("transpose", y -> transpose(permutedims(y))), ("adjoint", y -> permutedims(y)'),
+                         ("view", y -> view(y, :, :)), ("sparse", sparse))
+        _, data, call = only(filter(c -> c[1] == "fit_precision_multivariate", cases))
+        push!(forms, ("fit_precision_multivariate", form, data, call, wrap))
+    end
+    for (name, form, data, call, wrap) in forms, (what, v) in (("NaN", NaN), ("Inf", Inf), ("Inf", -Inf))
+        @testset "$name $form $v" begin
             Yb = copy(data); Yb[1, 2] = v
+            Yb = wrap(Yb)
             e = try; call(Yb); nothing; catch err; err; end
             @test e isa ArgumentError
             msg = e isa ArgumentError ? e.msg : ""
@@ -52,4 +62,8 @@ using Test, GLLVModels, Random, LinearAlgebra
             @test occursin(r"\(1, 2\)|\[1, 2\]", msg)
         end
     end
+    # The same matrix types with finite data are fitted, to the same value as a plain matrix.
+    fits = [GLLVModels.fit_precision_multivariate(w(Y), pp; species_id = sid).loglik
+            for w in (identity, transpose ∘ permutedims, sparse, y -> convert(Matrix{Real}, y))]
+    @test all(==(fits[1]), fits)
 end
