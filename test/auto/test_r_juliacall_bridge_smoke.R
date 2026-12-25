@@ -17,7 +17,10 @@ if (!exists("gllvm_julia_fit", envir = asNamespace("gllvmTMB"), inherits = FALSE
 suppressMessages(library(gllvmTMB))
 jl_path <- Sys.getenv("JULIA_PROJECT")
 stopifnot(nzchar(jl_path))
-options(gllvmTMB.GLLVModels.jl.path = jl_path)
+# JULIA_PROJECT is the resolved environment, not a GLLVModels checkout. A gllvmTMB that knows
+# option gllvmTMB.julia_project (0.9.3 does) starts Julia in it as it is; without that option it
+# would try to build its own environment from jl.path and fail. An older gllvmTMB activates jl.path.
+options(gllvmTMB.GLLVModels.jl.path = jl_path, gllvmTMB.julia_project = jl_path)
 
 set.seed(20261221)
 p <- 5L; n <- 150L

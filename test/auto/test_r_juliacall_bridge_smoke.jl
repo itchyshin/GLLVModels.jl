@@ -20,8 +20,8 @@
 # when Rscript, JuliaCall or a gllvmTMB with gllvm_julia_fit() is missing.
 # GLLVM_PARITY_R_LIBS, when set, is put first on R_LIBS.
 #
-# Two things JuliaCall needs that a plain `gllvm_julia_setup()` does not give
-# (both measured on Totoro, 2026-12-21, R 4.6.1, JuliaCall 0.17.6, Julia 1.12.6):
+# Two things JuliaCall needs (both measured on Totoro, 2026-12-21, R 4.6.1, JuliaCall
+# 0.17.6, Julia 1.12.6, gllvmTMB 0.8.0, whose `gllvm_julia_setup()` gave neither):
 #   * one resolved environment. JuliaCall loads RCall and Suppressor from the default
 #     environment at start-up; activating a GLLVModels checkout afterwards mixes two
 #     dependency sets and `using GLLVModels` fails to precompile. The test builds a
@@ -29,6 +29,9 @@
 #     Julia in it (JULIA_PROJECT), so the later Pkg.activate changes nothing.
 #   * on Linux, Julia's own libunwind preloaded into the R process (LD_PRELOAD);
 #     without it R exits with a segmentation fault inside julia_setup().
+# gllvmTMB 0.9.3 builds such an environment itself and stops with a message when the preload is
+# missing. The test still makes its own, so that the bridge loads this checkout and nothing is
+# written to the user's cache, and hands it over through option gllvmTMB.julia_project.
 using Test
 using GLLVModels
 
