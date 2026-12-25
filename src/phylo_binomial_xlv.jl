@@ -390,6 +390,12 @@ end
 #   :objective_failure          no finite log-likelihood was found
 const _PHYLO_XLV_GAIN_TOL = 1e-6
 const _PHYLO_XLV_CONTINUE = 3
+# Longest step, in any one parameter, that the predicted gain may assume. When `sigma2_phy` runs
+# to zero the likelihood is flat in `log(sigma2_phy)`: the slope there is rounding (about 1e-8)
+# and the curvature is nil, so a full Newton step would be thousands of units long. All
+# parameters are intercepts, effects, loadings, cutpoints or logs, where 10 units is a long way;
+# on such a flat tail the true gain left equals the slope, so the bound is still on the safe side.
+const _PHYLO_XLV_MAX_STEP = 10.0
 
 function _phylo_xlv_stop_gain(nll, x::AbstractVector)
     g = similar(x, Float64)
@@ -408,9 +414,15 @@ function _phylo_xlv_stop_gain(nll, x::AbstractVector)
     d = diag(H)
     s = [inv(sqrt(max(abs(v), 1e-6))) for v in d]
     E = eigen(Symmetric(s .* H .* s'))
-    c = E.vectors' * (s .* g)
-    lam = max.(abs.(E.values), 1e-6)
-    return sum(abs2.(c) ./ lam) / 2
+    gain = 0.0
+    for i in eachindex(E.values)
+        v = s .* view(E.vectors, :, i)
+        c = abs(dot(v, g))
+        lam = max(abs(E.values[i]), 1e-6)
+        t = min(c / lam, _PHYLO_XLV_MAX_STEP / maximum(abs, v))
+        gain += t * c - lam * t^2 / 2
+    end
+    return gain
 end
 
 function _phylo_xlv_one_search(nll, theta0::AbstractVector, g_tol::Real, iterations::Integer)

@@ -218,3 +218,16 @@ end
     @test_throws DomainError GLLVModels._phylo_xlv_search(x -> x[1] > 0 ? throw(DomainError(x[1])) : 0.0,
         [1.0, 0.0, 0.0], (1, 1, [0.0]); g_tol = 1e-8, iterations = 5)
 end
+
+@testset "phylo xlv fitters: a flat tail counts as converged, a slope does not (refs #1218)" begin
+    # `sigma2_phy` running to zero: the objective levels off in the last coordinate.
+    gain(f, x) = GLLVModels._phylo_xlv_stop_gain(f, x)
+    tol = GLLVModels._PHYLO_XLV_GAIN_TOL
+    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.0, -40.0]) <= tol
+    # The same with a slope of rounding size and no curvature to divide it by.
+    @test gain(x -> (x[1] - 1)^2 + 1e-8 * x[2], [1.0, -40.0]) <= tol
+    # A slope that still brings something is not called converged, nor is a point off the minimum.
+    @test gain(x -> (x[1] - 1)^2 + 1e-6 * x[2], [1.0, -40.0]) > tol
+    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.0, -10.0]) > tol
+    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.01, -40.0]) ≈ 1e-4 rtol = 1e-3
+end
