@@ -245,8 +245,9 @@ end
 
 Result of [`fit_spde_latent_gllvm`](@ref): intercepts `β` (length p), loadings `Λ`
 (p×K), the Matérn inverse-range `κ` and precision-scale `τ`, the estimated
-`dispersion` (σ² for Gaussian, `r` for negative binomial; `NaN` for the
-no-dispersion families), the `link` and `family`, the maximised joint-Laplace
+`dispersion` (σ² for Gaussian, `r` for negative binomial, Gamma shape `α`,
+Beta precision `φ`; `NaN` for the no-dispersion families), the `link` and
+`family`, the maximised joint-Laplace
 `loglik`, the optimiser `converged` flag and `iterations`, the mesh (`nodes`,
 `tris`) the model was fit on, the trial-count matrix `N` used at fit time
 (ones for families without trials), and the SPDE order `α` (1 or 2) the
@@ -307,13 +308,15 @@ rebuilds the sparse precision `Q = spde_precision(Cdiag, G, exp(logκ), exp(log�
 
 The parameter vector is `θ = [β; pack_lambda(Λ); log κ; log τ; <log-dispersion>]`.
 The trailing dispersion block has length 0 for families with no free nuisance
-(Poisson, Bernoulli/Binomial, Gamma, Beta, and the other Laplace families
-admitted here): the shape or precision carried by the `family` argument is
-**fixed for the fit** (unlike `fit_gllvm`, which estimates Gamma shape and Beta
-precision). Only `Normal` (one shared `log σ²`) and `NegativeBinomial` (one
-shared `log r`) append a jointly estimated dispersion scalar. Supply trial
-counts `N` (p×M) for Binomial. Warm start: empirical link-scale intercepts + an
-SVD loadings init;
+(Poisson, Bernoulli/Binomial, and the other Laplace families admitted here
+without a shared dispersion). `Normal` appends one shared `log σ²`,
+`NegativeBinomial` one shared `log r`, `Gamma` one shared log-shape `log α`,
+and `Beta` one shared log-precision `log φ`. Those scalars are jointly
+estimated; the shape or precision on the `family` marker is a tag and is not
+held fixed. One shared Gamma shape or Beta precision is used here, whereas
+gllvmTMB estimates one per trait, so spatial log-likelihoods need not match R
+exactly. Supply trial counts `N` (p×M) for Binomial. Warm start: empirical
+link-scale intercepts + an SVD loadings init;
 `κ`, `τ` from `κ_init`, `τ_init`; a family-appropriate dispersion init.
 """
 function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
@@ -424,19 +427,29 @@ _ws_mean(f, y, n) = float(y)
 
 # Dispersion plumbing: how many log-scale dispersion params a family carries, how
 # to rebuild the family marker from them, an init, and the reported value (σ² for
-# Gaussian, r for NB). No-dispersion families fall through to the zero-param case.
+# Gaussian, r for NB, shape α for Gamma, precision φ for Beta). No-dispersion
+# families fall through to the zero-param case. Gamma/Beta ignore the marker
+# payload, matching Normal/NB and the non-spatial `fit_gllvm` routes.
 _spde_disp_len(::Normal) = 1
 _spde_disp_len(::NegativeBinomial) = 1
+_spde_disp_len(::Gamma) = 1
+_spde_disp_len(::Beta) = 1
 _spde_disp_len(f) = 0
 
 _spde_make_family(::Normal, θd) = Normal(0.0, exp(0.5 * θd[1]))         # θd = log σ²
 _spde_make_family(::NegativeBinomial, θd) = NegativeBinomial(exp(θd[1]), 0.5)  # θd = log r
+_spde_make_family(::Gamma, θd) = Gamma(exp(θd[1]), 1.0)                 # θd = log α; only α is read
+_spde_make_family(::Beta, θd) = Beta(exp(θd[1]), 1.0)                   # θd = log φ; only α (= φ) is read
 _spde_make_family(f, θd) = f
 
 _spde_disp_init(::Normal, Y) = [log(max(0.5 * var(vec(float.(Y))), 1e-4))]
 _spde_disp_init(::NegativeBinomial, Y) = [log(10.0)]
+_spde_disp_init(::Gamma, Y) = [log(2.0)]                                 # matches fit_gamma_gllvm
+_spde_disp_init(::Beta, Y) = [log(10.0)]                                 # matches fit_beta_gllvm
 _spde_disp_init(f, Y) = Float64[]
 
 _spde_disp_value(::Normal, θd) = exp(θd[1])                              # σ²
 _spde_disp_value(::NegativeBinomial, θd) = exp(θd[1])                    # r
+_spde_disp_value(::Gamma, θd) = exp(θd[1])                               # shape α
+_spde_disp_value(::Beta, θd) = exp(θd[1])                                # precision φ
 _spde_disp_value(f, θd) = NaN

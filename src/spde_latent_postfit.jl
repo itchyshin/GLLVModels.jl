@@ -156,7 +156,8 @@ end
 # Information criteria: parameter count and log-likelihood accessors so the
 # generic `aic` / `bic` (src/postfit.jl) work for the SPDE-latent model.
 # Free parameters: β (p) + reduced lower-triangular loadings Λ + κ +
-# a dispersion parameter for the dispersion families (Gaussian σ², NB r).
+# a dispersion parameter for the dispersion families (Gaussian σ², NB r,
+# Gamma shape α, Beta precision φ).
 # τ is not counted: the likelihood is invariant under (Λ, τ) → (cΛ, cτ), so τ is
 # not separately identified from Λ (gllvmTMB maps log_tau_spde off the same way).
 # ---------------------------------------------------------------------------
