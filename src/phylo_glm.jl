@@ -58,7 +58,7 @@ function _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
     u = zeros(n_block)
     # Log-posterior of u up to a constant, with the clamps the caller applies.
     function logpost(v)
-        ηv = _clamp_eta.(β .+ view(v, leaf_pos))
+        ηv = _clamp_eta.(Ref(link), β .+ view(v, leaf_pos))
         μv = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηv))
         acc = 0.0
         for t in 1:p, s in 1:n

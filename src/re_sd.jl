@@ -145,7 +145,7 @@ function _laplace_re_precision_site(family, y::AbstractVector, n::AbstractVector
     K = size(Λ, 2)
     off = offset === nothing ? false : offset
     Λz = Λ * z
-    η  = _clamp_eta.(β .+ off .+ Λz)
+    η  = _clamp_eta.(Ref(link), β .+ off .+ Λz)
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     W  = if hessian === :fisher || _glm_weight_matches_observed(family, link)
