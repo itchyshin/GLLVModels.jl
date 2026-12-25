@@ -389,6 +389,7 @@ meta_V
 meta_known_V
 MetaVTerm
 GLLVModels._fit_gaussian_known_v
+GLLVModels._fit_gaussian_known_v_latent
 GLLVModels._fit_poisson_known_v
 GLLVModels._exact_pair_marginal_nll
 GLLVModels._fit_gaussian_exact_pair
