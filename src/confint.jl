@@ -441,6 +441,9 @@ available for the fit and `parm`. It never returns a Wald interval for a profile
 or bootstrap request, and a keyword the route does not use is refused by name
 rather than ignored.
 
+`r_defaults = true` makes `:profile` the default, as in gllvmTMB's `confint()`; a
+`method` that is given still decides.
+
 | `method`     | route                                           | extra fields |
 |--------------|-------------------------------------------------|--------------|
 | `:wald`      | observed-information Wald (above)               | `se`, `pd_hessian` |
@@ -513,9 +516,11 @@ function confint(fit::GllvmFit;
                  y::Union{Nothing, AbstractMatrix} = nothing,
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                 method = :wald,
+                 method = nothing,
+                 r_defaults::Bool = false,
                  kwargs...)
-    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, method, kwargs)
+    eff_method = method === nothing ? (r_defaults ? :profile : :wald) : method
+    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, eff_method, kwargs)
 end
 
 function confint(fit::GllvmFit, y::AbstractMatrix;
@@ -523,9 +528,11 @@ function confint(fit::GllvmFit, y::AbstractMatrix;
                  parm::Union{Nothing, AbstractString, Symbol, AbstractVector} = nothing,
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                 method = :wald,
+                 method = nothing,
+                 r_defaults::Bool = false,
                  kwargs...)
-    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, method, kwargs)
+    eff_method = method === nothing ? (r_defaults ? :profile : :wald) : method
+    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, eff_method, kwargs)
 end
 
 # ---------------------------------------------------------------------------
