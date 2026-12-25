@@ -281,6 +281,7 @@ ordiplot
 plot_Sigma_table
 plot_Sigma_heatmap
 plot_correlations
+plot_loadings_confidence_eye
 ordination_uncertainty
 extract_latent_scores
 select_lv
