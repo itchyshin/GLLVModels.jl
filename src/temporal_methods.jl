@@ -692,7 +692,7 @@ one row per unit level, with the raw unit loadings and `row_id`; otherwise,
 for a rank-one `temporal_latent` fit, the temporal state scores of
 [`getLV`](@ref) with `row_id`, `row_index` (the pair index) and
 `temporal_sign`; otherwise `nothing`. At `level = :unit_obs` (alias `:W`):
-the conditional unit_obs scores of an ordinary unit_obs term with loadings,
+the conditional `unit_obs` scores of an ordinary `unit_obs` term with loadings,
 else `nothing`. Returns a `NamedTuple` `(scores, loadings, row_id, ...)`.
 """
 function extract_ordination(fit::TemporalGaussianFit; level=:unit)

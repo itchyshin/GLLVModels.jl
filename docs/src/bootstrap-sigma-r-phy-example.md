@@ -7,7 +7,7 @@ lost replicates, and the refusals. A short second example uses a joint
 phylogenetic plus grouped fit. Every code block is executed when the
 documentation is built, so the printed output is the real output of that build.
 The companion page for an ordinary `GllvmFit` is
-[Worked example: bootstrap_Sigma_r](bootstrap-sigma-r-example.md).
+[Worked example: `bootstrap_Sigma_r`](bootstrap-sigma-r-example.md).
 
 !!! warning "What this page does and does not show"
     The evidence behind the `:phy` tier is structural plus Julia descriptive:
@@ -359,7 +359,7 @@ point has been fixed. Both are recorded in the check-log note cited at the top o
 
 ## Where next
 
-[Worked example: bootstrap_Sigma_r](bootstrap-sigma-r-example.md) shows the same
+[Worked example: `bootstrap_Sigma_r`](bootstrap-sigma-r-example.md) shows the same
 function on an ordinary `GllvmFit`. [SE and profile machinery](se-profile-machinery.md)
 states what `bootstrap_Sigma_r` is and is not, and
 [Confidence intervals](confidence-intervals.md) covers the other interval routes.
