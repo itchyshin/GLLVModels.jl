@@ -1635,6 +1635,11 @@ end
 # Poisson law to every digit long before that, while r^2 and r * μ overflow (NaN curvature,
 # every SE lost), so the kernel reads a larger size as this one.
 const _ZINB_R_CAP = 1e100
+# The other end: a size of exactly 0 (exp of a log size below about -745) made log P(0) = -r log1p(μ/r)
+# a 0 * Inf = NaN, and below about 1e-150 the square of μ/r overflows in the second derivative.
+# At 1e-100 log P(0) is already 0 to every digit, so the kernel reads a smaller size as this one.
+const _ZINB_R_FLOOR = 1e-100
+_zinb_kernel_size(r) = clamp(r, _ZINB_R_FLOOR, _ZINB_R_CAP)
 
 # Mean-size NB2 log P(Y = 0) = -r log1p(μ/r). Writing that as -μ log1p(x)/x
 # with x = μ/r tends to -μ as r → ∞ (the Poisson atom). Forming r/(r+μ) rounds
@@ -2093,7 +2098,7 @@ end
 
 function _tp_pieces(f::ZINB, y, ηz, ηc)
     π = inv(one(ηz) + exp(-ηz))
-    μ = exp(ηc); r = min(f.r, _ZINB_R_CAP)
+    μ = exp(ηc); r = _zinb_kernel_size(f.r)
     Wz = π * (one(π) - π)
     Wcc = _zi_Icc_nb(π, μ, r)
     if y > 0
@@ -2115,8 +2120,7 @@ end
 # share of count-process zeros, ∂g/∂η^c = -g(1-g)u, so the curvature is g(u' - (1-g)u²): negative
 # for moderate μ, hence the eigenvalue floor. As r → ∞ it is the ZIP weight gμ(1 - μ(1-g)).
 function _tp_observed_Wc_z(f::ZINB, y, ηz, ηc, Wc)
-    μ = exp(ηc); r = f.r
-    r = min(r, _ZINB_R_CAP)
+    μ = exp(ηc); r = _zinb_kernel_size(f.r)
     y > 0 && return r * μ * (r + y) / (r + μ)^2
     π = inv(one(ηz) + exp(-ηz))
     p0 = exp(_nb2_mean_log_p0(μ, r))

@@ -757,7 +757,7 @@ function simulate(fit::ZINBFit, n::Integer; rng::AbstractRNG = default_rng())
             π = inv(1 + exp(-fit.βz[t]))
             μ = exp(ηc[t])
             Y[t, s] = rand(rng) < π ? 0 :
-                      rand(rng, _nb2_draw_dist(r, μ))
+                      rand(rng, _nb2_sampler(μ, r))
         end
     end
     return Y
