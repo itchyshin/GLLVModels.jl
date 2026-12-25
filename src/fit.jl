@@ -214,11 +214,24 @@ _gaussian_judging_coords(x::AbstractVector, blocks) =
 _gaussian_fit_coords(z::AbstractVector, blocks) =
     (x = collect(z); for (r, _, Rinv) in blocks; x[r] = Rinv * z[r]; end; x)
 
+# One continuation solve of `_gaussian_judge_stop!`: `nothing` when a trial point has a
+# covariance that cannot be factorised.
+function _gaussian_continue(solve)
+    try
+        return solve()
+    catch e
+        e isa PosDefException || rethrow()
+        return nothing
+    end
+end
+
 # Verdict on the stop `res` of the objective `nll`, and continuation of a stop that does not
 # pass (#1632); see the call in `_fit_gaussian_gllvm_exact` for the sequence. `blocks` are
 # the coefficient blocks of `_gaussian_judging_coords`, or `nothing` when a design is
 # rank-deficient at working precision: such a stop cannot be judged and is not converged.
 # With `continue_stop = false` a stop that does not pass is left where it is.
+# The continuation must not lose the fit in hand: when a solve reaches a covariance that
+# cannot be factorised, the fit before that solve is returned, not converged.
 # Returns the accepted result, its minimizer, the verdict and the iterations of all solves.
 function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
                                g_tol, iterations, continue_stop::Bool = true)
@@ -238,8 +251,10 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     polished = false
     for _ in 1:_MASKED_GAUSSIAN_POLISH_RESTARTS
         _masked_gaussian_g_met(res, g_tol) && break
-        nxt = Optim.optimize(nll, Optim.minimizer(res), outer_optimizer, polish_opts;
-                             autodiff = :forward)
+        start = Optim.minimizer(res)
+        nxt = _gaussian_continue(() -> Optim.optimize(nll, start, outer_optimizer,
+                                                      polish_opts; autodiff = :forward))
+        nxt === nothing && break
         better = Optim.minimum(nxt) <= Optim.minimum(res)
         _optimizer_stage!(stages, :gradient_polish, outer_optimizer, :forwarddiff,
                           polish_controls, nxt; accepted = better)
@@ -263,20 +278,48 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
     for _ in 1:_GAUSSIAN_SCALED_POLISH_RESTARTS
         stop_ok && break
         unit = scale
-        nxt = Optim.optimize(z -> nll_z(unit .* z),
-                             _gaussian_judging_coords(params_hat, blocks) ./ unit,
-                             outer_optimizer, scaled_opts; autodiff = :forward)
-        better = Optim.minimum(nxt) < Optim.minimum(res)
+        start = _gaussian_judging_coords(params_hat, blocks) ./ unit
+        nxt = _gaussian_continue(() -> Optim.optimize(z -> nll_z(unit .* z), start,
+                                                      outer_optimizer, scaled_opts;
+                                                      autodiff = :forward))
+        nxt === nothing && break
+        x = _gaussian_fit_coords(unit .* Optim.minimizer(nxt), blocks)
+        point = Optim.minimum(nxt) < Optim.minimum(res) ?
+            _gaussian_continue(() -> Optim.optimize(nll, x, outer_optimizer, point_opts;
+                                                    autodiff = :forward)) : nothing
+        better = point !== nothing
         _optimizer_stage!(stages, :scaled_polish, outer_optimizer, :forwarddiff,
                           scaled_controls, nxt; accepted = better)
         n_iter_total += Optim.iterations(nxt)
         better || break
-        params_hat = _gaussian_fit_coords(unit .* Optim.minimizer(nxt), blocks)
-        res = Optim.optimize(nll, params_hat, outer_optimizer, point_opts;
-                             autodiff = :forward)
+        params_hat, res = x, point
         stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
     end
     return res, params_hat, stop_ok, n_iter_total
+end
+
+# Scale of one phylogenetic draw, for the restart start of a `has_phy_unique`
+# fit. With u = σ_phy .* φ and φ ~ N(0, Σ_phy) observed once, and no negative
+# entry in Σ_phy, the likelihood of u is maximised at σ_phy = u ./ v, where v > 0
+# solves v .* (Σ_phy \ v) = 1 (v = sqrt.(diag(Σ_phy)) when Σ_phy is diagonal,
+# larger when the rows are positively correlated). With negative entries v still
+# gives the best σ_phy among those with the signs of u. Written for w = 1 ./ v the
+# equation is w .* (Σ_phy * w) = 1, the minimum of the convex
+# w'Σ_phy w / 2 - sum(log, w). Coordinate descent has a closed-form positive root
+# in each coordinate, needs no inverse, and converges fast at high positive
+# correlation. It is slow when Σ_phy is nearly singular with negative entries; v
+# is then approximate, which is enough for a start that is tested before use.
+# A row with zero variance gets v = 0.
+function _phy_unique_mean_scale(Σ_phy::AbstractMatrix)
+    p = size(Σ_phy, 1)
+    S = Matrix{Float64}(Σ_phy)
+    w = [S[t, t] > 0 ? 1 / sqrt(S[t, t]) : 0.0 for t in 1:p]
+    for _ in 1:100, t in 1:p
+        S[t, t] > 0 || continue
+        c = dot(view(S, :, t), w) - S[t, t] * w[t]
+        w[t] = (sqrt(c^2 + 4 * S[t, t]) - c) / (2 * S[t, t])
+    end
+    return [w[t] > 0 ? 1 / w[t] : 0.0 for t in 1:p]
 end
 
 """
@@ -950,35 +993,135 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 params_hat = Optim.minimizer(res)
             end
         end
-        max_flip_iters = p + 2  # safety cap
-        for _ in 1:max_flip_iters
-            nll_current = nll(params_hat)
-            best_drop = 0.0
-            best_idx  = 0
-            for t in 1:p
-                trial = copy(params_hat)
-                trial[ρ_range[t]] = -trial[ρ_range[t]]
-                drop = nll_current - nll(trial)
-                if drop > best_drop + 1e-8
-                    best_drop = drop
-                    best_idx  = t
+        # The restart above needs every ρ_phy at ~0 and starts from the raw trait
+        # means. It passes by a partial collapse (the PPCA start on the uncentred
+        # y - Xβ₀ puts the trait means into Λ_B, and ρ_phy ends small but not
+        # zero), and a sign pattern that the single flips below cannot reach.
+        # So after the flips build one more start in closed form, once: take
+        # the trait means of y - Xβ₀ out, fit Λ_B and σ_eps to what is left
+        # (PPCA), and give the means to ρ_phy, scaled for one draw with
+        # covariance Σ_phy. Restart from it only when its NLL is already below
+        # the optimum in hand. A fit that needs no restart pays one NLL
+        # evaluation and is returned unchanged; an accepted restart is followed
+        # by the flips again.
+        # The last stage is the mode search (src/phy_unique_modes.jl). With the
+        # site covariance held at the fit, the best ρ_phy and β are searched for
+        # in closed-form sign patterns by exact coordinate moves, on p × p
+        # matrices. A point found below the optimum in hand starts one more run,
+        # which is kept only when it ends lower, and the flips and the search
+        # are then repeated, at most 5 times. When the search finds nothing at
+        # the fitted site covariance it is run once more with the loadings taken
+        # from the within-site scatter alone, which the fitted mode does not
+        # bend. A fit for which the search finds nothing is returned unchanged.
+        phy_patterns = _phy_unique_sign_patterns(Σ_phy)
+        closed_form_tried = false
+        within_tried = false
+        mode_restarts = 0
+        # The search is optional and must not lose the fit in hand. When a covariance
+        # cannot be factorised from there on (data with almost no noise, a Σ_phy that
+        # is not positive definite after rounding), the fit in hand is returned.
+        searching = false
+        try
+            while true
+                max_flip_iters = p + 2  # safety cap
+                for _ in 1:max_flip_iters
+                    nll_current = nll(params_hat)
+                    best_drop = 0.0
+                    best_idx  = 0
+                    for t in 1:p
+                        trial = copy(params_hat)
+                        trial[ρ_range[t]] = -trial[ρ_range[t]]
+                        drop = nll_current - nll(trial)
+                        if drop > best_drop + 1e-8
+                            best_drop = drop
+                            best_idx  = t
+                        end
+                    end
+                    best_idx == 0 && break
+                    # Restart LBFGS from the best single-flipped point.
+                    params_seed = copy(params_hat)
+                    params_seed[ρ_range[best_idx]] = -params_seed[ρ_range[best_idx]]
+                    res_flip = Optim.optimize(nll, params_seed, outer_optimizer, opts;
+                                               autodiff = :forward)
+                    accepted_flip = Optim.minimum(res_flip) < Optim.minimum(res) - 1e-8
+                    _optimizer_stage!(stages, :sign_flip, outer_optimizer, :forwarddiff, controls,
+                                      res_flip; accepted = accepted_flip)
+                    if accepted_flip
+                        res = res_flip
+                        params_hat = Optim.minimizer(res)
+                    else
+                        break
+                    end
                 end
-            end
-            best_idx == 0 && break
-            # Restart LBFGS from the best single-flipped point.
-            params_seed = copy(params_hat)
-            params_seed[ρ_range[best_idx]] = -params_seed[ρ_range[best_idx]]
-            res_flip = Optim.optimize(nll, params_seed, outer_optimizer, opts;
-                                       autodiff = :forward)
-            accepted_flip = Optim.minimum(res_flip) < Optim.minimum(res) - 1e-8
-            _optimizer_stage!(stages, :sign_flip, outer_optimizer, :forwarddiff, controls,
-                              res_flip; accepted = accepted_flip)
-            if accepted_flip
-                res = res_flip
+                if !closed_form_tried
+                    closed_form_tried = true
+                    searching = true
+                    # Means of y - Xβ₀, not of y, so that this start does not move with
+                    # a constant added to y when X carries an intercept.
+                    resid = Matrix{Float64}(y)
+                    if q > 0
+                        @inbounds for k in 1:q, s in 1:n, t in 1:p
+                            resid[t, s] -= X_fit[t, s, k] * β₀[k]
+                        end
+                    end
+                    resid_means = vec(mean(resid, dims = 2))
+                    params_cf = copy(params₀)
+                    σ_cf = max(σ_e₀, 1e-3)
+                    if rr_B > 0
+                        b_range = (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B)
+                        if K < p
+                            Λ_cf, σ_ppca_cf = ppca_init(resid .- resid_means, K)
+                            σ_cf = max(σ_ppca_cf, 1e-3)
+                            params_cf[b_range] .= pack_lambda(Λ_cf ./ σ_cf)
+                        else
+                            params_cf[b_range] .*= 0.1
+                        end
+                    end
+                    v_cf = phy_patterns[1][2]
+                    for t in 1:p
+                        params_cf[ρ_range[t]] = v_cf[t] > 0 ? resid_means[t] / (σ_cf * v_cf[t]) : 0.0
+                    end
+                    if nll(params_cf) < Optim.minimum(res) - 1e-8
+                        res_cf = Optim.optimize(nll, params_cf, outer_optimizer, opts;
+                                                autodiff = :forward)
+                        accepted_cf = Optim.minimum(res_cf) < Optim.minimum(res) - 1e-8
+                        _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
+                                          controls, res_cf; accepted = accepted_cf)
+                        if accepted_cf
+                            res = res_cf
+                            params_hat = Optim.minimizer(res)
+                            continue
+                        end
+                    end
+                end
+                mode_restarts < 5 || break
+                params_ms = _phy_unique_mode_candidate(params_hat, y, X_fit, spec, Σ_phy,
+                                                       1:q_in_params, ρ_range, phy_patterns)
+                if (params_ms === nothing || !(nll(params_ms) < Optim.minimum(res) - 1e-8)) &&
+                   !within_tried && rr_B > 0 && K < p
+                    within_tried = true
+                    params_w = _phy_unique_within_params(
+                        params_hat, y, X_fit, K, 1:q_in_params,
+                        (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B))
+                    params_ms = _phy_unique_mode_candidate(params_w, y, X_fit, spec, Σ_phy,
+                                                           1:q_in_params, ρ_range, phy_patterns)
+                end
+                (params_ms !== nothing && nll(params_ms) < Optim.minimum(res) - 1e-8) || break
+                res_ms = Optim.optimize(nll, params_ms, outer_optimizer, opts;
+                                        autodiff = :forward)
+                # The optimiser works with dual numbers. Keep a point only when the plain
+                # likelihood can be computed there too.
+                accepted_ms = Optim.minimum(res_ms) < Optim.minimum(res) - 1e-8 &&
+                              isfinite(nll(Optim.minimizer(res_ms)))
+                _optimizer_stage!(stages, :phy_mode_search, outer_optimizer, :forwarddiff,
+                                  controls, res_ms; accepted = accepted_ms)
+                accepted_ms || break
+                res = res_ms
                 params_hat = Optim.minimizer(res)
-            else
-                break
+                mode_restarts += 1
             end
+        catch e
+            (searching && e isa PosDefException) || rethrow()
         end
         t1 = time()  # account for sign-exploration time in cputime
     end

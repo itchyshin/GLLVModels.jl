@@ -2004,13 +2004,13 @@ objective; set `hessian=:fisher` to retain the expected-information approximatio
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
 converged fits, with the same seeding and selection as `n_init` in
-[`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
+[`fit_nb_gllvm`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 """
 function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs)
+    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs; reports_stall = true)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).
@@ -2020,7 +2020,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         hessian::Symbol = :observed,
         Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, stalled = Ref(false))
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gamma_gllvm_grouped")
@@ -2082,8 +2082,11 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     any(boundary) && @warn "Gamma grouped-dispersion fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && @warn "Gamma grouped-dispersion fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
-    loglik, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
+    stalled[] = !conv && !any(boundary) &&
+        _eta_cap_verdict(_fit_verdict(res)[2], link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
     return GammaGroupedFit(β̂, Λ̂, α̂g, gidx, link, loglik, conv && !any(boundary), iters, hessian,
                            boundary, _stored_offset(offset), upper)
 end
@@ -2259,7 +2262,8 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     any(boundary) && @warn "Gamma grouped-cov fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
-    loglik, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
     return GammaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, α̂g, gidx, link,

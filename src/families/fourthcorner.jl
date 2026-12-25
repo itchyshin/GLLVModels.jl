@@ -240,5 +240,6 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     β̂ = θ̂[1:p] .- TR * (Ĉ' * x_centre)
     Λ̂ = unpack_lambda(θ̂[(p + q * r + 1):(p + q * r + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + q * r + rr + 1]) : NaN
-    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, _fit_verdict(res, negll)...)
 end

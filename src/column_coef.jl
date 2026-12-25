@@ -484,7 +484,7 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         θ0 = Vector{Float64}(undef, k + 1 + qchol)
         θ0[1:k] = β0
         θ0[k + 1] = log(σ0)
-        chol = θ0[(k + 2):end]
+        chol = view(θ0, (k + 2):lastindex(θ0))   # a view: a slice is a copy, which left θ0 uninitialised
         fill!(chol, 0)
         if term.correlated
             idx = 1
@@ -495,9 +495,18 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         else
             chol .= log(sd0)
         end
-        res = optimize(nll, θ0, LBFGS(),
-                       Optim.Options(; g_tol=Float64(g_tol), iterations=Int(iterations));
-                       autodiff=:forward)
+        res = try
+            optimize(nll, θ0, LBFGS(),
+                     Optim.Options(; g_tol=Float64(g_tol), iterations=Int(iterations));
+                     autodiff=:forward)
+        catch err
+            # With almost no residual variation the likelihood is not finite at some trial
+            # points, and the line search asserts there. Drop this start and keep the others.
+            # Not repeated with BackTracking: on such tables it could end at a rounding
+            # artefact with a higher reported likelihood and replace a correct fit.
+            err isa AssertionError || rethrow()
+            continue
+        end
         val = Optim.minimum(res)
         if isfinite(val) && val < best_val
             best_val = val
@@ -507,7 +516,9 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         end
     end
     best_θ === nothing && throw(ArgumentError(
-        "fit_gaussian_column_coef did not find a finite optimum."))
+        "fit_gaussian_column_coef did not find a finite optimum: the search failed from every " *
+        "starting value. Check for traits with almost no variation left around their " *
+        "regression on the predictors, and for a response or predictor on an extreme scale."))
     grad = ForwardDiff.gradient(nll, best_θ)
     gnorm = maximum(abs, grad)
     converged = best_conv && isfinite(gnorm) && gnorm <= g_tol

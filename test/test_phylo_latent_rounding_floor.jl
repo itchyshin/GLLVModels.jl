@@ -107,3 +107,85 @@ end
     @test st.gmax <= 1e-4
     @test abs(fit.loglik - Float64(fx["dep"]["loglik"])) <= 1e-6
 end
+
+# The Newton polish compares the objective at the stalled point and at the Newton point. When the
+# step is worth less than the objective can resolve, that comparison ranks rounding noise: on the
+# 50-species fit of test_phylo_latent_twin.jl (Julia 1.13, AVX-512 OpenBLAS kernel, one BLAS thread)
+# the Newton point read 4.0e-13 higher (28 rounding units) for a step worth 1.5e-13, the step was
+# refused, and a fit at its optimum reported `converged = false`. The rounding is made
+# deterministic here: a quadratic with value 100 (rounding unit 1.4e-14) that reads 4e-13 too high
+# within 5e-9 of its minimum. The start has gradient 1.2e-5 and Newton decrement 7.2e-14.
+@testset "Newton polish judges a step inside the rounding band by the gradient" begin
+    A = [1000.0 0.0; 0.0 10.0]
+    quad = x -> 100.0 + dot(x, A * x) / 2
+    x0 = [1.2e-8, 0.0]
+    gmax = (f, x) -> maximum(abs, GLLVModels._pmv_fd_gradient!(similar(x), f, x))
+    band = GLLVModels._phylo_latent_rounding_band(100.0)
+    @test band == 1000 * eps() * 100
+
+    noisy = x -> quad(x) + (norm(x) < 5e-9 ? 4e-13 : 0.0)
+    @test gmax(noisy, x0) > 1e-5
+    theta, moved = GLLVModels._phylo_latent_polish_steps(noisy, x0, 1e-5)
+    @test moved
+    @test norm(theta) < 5e-9
+    @test 0 < noisy(theta) - noisy(x0) <= band          # higher, but only inside the band
+    @test gmax(noisy, theta) <= 1e-5 < gmax(noisy, x0)   # and the gradient gate is now met
+
+    # A rise above the band is refused, as before.
+    high = x -> quad(x) + (norm(x) < 5e-9 ? 1e-9 : 0.0)
+    @test 1e-9 > band
+    theta, moved = GLLVModels._phylo_latent_polish_steps(high, x0, 1e-5)
+    @test !moved && theta == x0
+
+    # Inside the band, a step that does not lower the largest gradient entry is refused.
+    tilted = x -> abs(x[1]) < 5e-9 ? quad(x) + 4e-13 + 2e-5 * x[2] : quad(x)
+    @test gmax(tilted, [0.0, 0.0]) > gmax(tilted, x0)
+    theta, moved = GLLVModels._phylo_latent_polish_steps(tilted, x0, 1e-5)
+    @test !moved && theta == x0
+
+    # An ordinary descent step is taken as before.
+    far = [1e-4, 1e-3]
+    theta, moved = GLLVModels._phylo_latent_polish_steps(quad, far, 1e-5)
+    @test moved && quad(theta) < quad(far) && gmax(quad, theta) <= 1e-5
+end
+
+# The second half of the same repair: the rule at the end of `_phylo_latent_newton_polish` for
+# keeping the refit. Its log-likelihood can read lower by rounding noise. It is then kept only if it
+# converged with a smaller gradient. `run` is stubbed, so the refit is chosen by the test and does
+# not depend on the processor. The starting fit is a real one, evaluated just off the optimum with
+# no iterations, then labelled as the stall that the polish acts on.
+@testset "Newton polish keeps a refit inside the rounding band only if converged and flatter" begin
+    Y, sp = _plrf_data()
+    best = fit_phylo_latent_gllvm(Y, sp; d = 2, tree = _PLRF_NEWICK)
+    off = GLLVModels.fit_precision_multivariate(Y, best.phy; rank = 2, mode = :barelowrank,
+        residual_mode = :shared, species_id = best.species_id,
+        start = best.parameters .+ 1e-3, iterations = 0)
+    with(f; kwargs...) = GLLVModels.PrecisionMultivariateFit(
+        (get(kwargs, name, getfield(f, name)) for name in fieldnames(typeof(f)))...)
+    fit = with(off; converged = false, stopping_reason = :gradient_not_converged)
+    @test fit.gradient_norm > 1e-5
+    band = GLLVModels._phylo_latent_rounding_band(fit.loglik)
+    @test fit.loglik - band / 2 < fit.loglik < fit.loglik + band / 2
+
+    # Returns (the refit the stub offered, what the polish returned).
+    function polish(; loglik, converged, gradient_norm)
+        calls = Ref(0)
+        refit = with(fit; loglik, converged, gradient_norm)
+        out = GLLVModels._phylo_latent_newton_polish(fit,
+            theta -> (calls[] += 1; @test theta != fit.parameters; refit), 1e-5)
+        @test calls[] == 1
+        return refit, out
+    end
+    flatter, steeper = fit.gradient_norm / 2, fit.gradient_norm * 2
+
+    refit, out = polish(loglik = fit.loglik - band / 2, converged = true, gradient_norm = flatter)
+    @test out === refit
+    refit, out = polish(loglik = fit.loglik - 2band, converged = true, gradient_norm = flatter)
+    @test out === fit
+    refit, out = polish(loglik = fit.loglik - band / 2, converged = false, gradient_norm = flatter)
+    @test out === fit
+    refit, out = polish(loglik = fit.loglik - band / 2, converged = true, gradient_norm = steeper)
+    @test out === fit
+    refit, out = polish(loglik = fit.loglik + band, converged = false, gradient_norm = steeper)
+    @test out === refit
+end

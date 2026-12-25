@@ -301,7 +301,9 @@ requires it. L-BFGS can stall a hair short of the optimum with the gradient
 just above `g_tol` (where it stalls depends on the platform's BLAS); from such
 a stall the fitter takes at most three Newton steps on the finite-difference
 Hessian, accepting only positive-definite descent steps, and refits from the
-polished point under the same `g_tol`. On the A15 receipt (100 species, 5
+polished point under the same `g_tol`. A step that changes the objective by
+less than it can resolve (a rise of at most `1000 * eps() * max(1, |nll|)`)
+is accepted when it lowers the largest gradient entry. On the A15 receipt (100 species, 5
 replicates, 20 traits, `d = 2`, objective about 7372) L-BFGS alone stops at
 gradient `2e-4`; after the polish the fit reports `converged = true` with
 gradient `6e-6` and matches R's logLik to `3e-13`. A fit that is genuinely not
@@ -410,13 +412,25 @@ const _PHYLO_LATENT_POLISH_STEPS = 3
 # recomputes every diagnostic and applies the unchanged `g_tol` gate. The
 # convergence criterion is not relaxed; a fit that is genuinely away from a
 # stationary point stays `converged = false`.
-function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::Real)
-    (fit.converged || fit.stopping_reason !== :gradient_not_converged ||
-        !isfinite(fit.loglik)) && return fit
-    objective = theta -> _precision_multivariate_nll(fit.response, fit.phy, theta;
-        rank = fit.rank, mode = fit.mode, residual_mode = fit.residual_mode,
-        species_id = fit.species_id, mean_design = fit.mean_design)
-    theta = copy(fit.parameters)
+#
+# At such a stall the step can be worth less than the objective can resolve:
+# on the 50-species tree fit (Julia 1.13, AVX-512 OpenBLAS kernel, one BLAS
+# thread) the Newton decrement is 1.5e-13 while the computed objective at the
+# Newton point is 4.0e-13 (28 rounding units) HIGHER, although the largest
+# gradient entry falls from 1.15e-5 to 1.7e-7. Comparing the two objective
+# values there ranks rounding noise, and the step was refused. So a candidate
+# whose objective is higher by no more than the rounding band
+# `_PHYLO_LATENT_FLOOR_ULPS * eps() * max(1, |nll|)` is accepted when it
+# strictly lowers the largest finite-difference gradient entry. A rise above
+# the band is refused as before, and so is a step inside the band that does
+# not lower the gradient.
+_phylo_latent_rounding_band(value::Real) =
+    _PHYLO_LATENT_FLOOR_ULPS * eps(Float64) * max(1.0, abs(value))
+
+# The Newton steps of the polish on a plain objective. Returns the polished
+# point and whether any step was accepted.
+function _phylo_latent_polish_steps(objective, theta0::AbstractVector, g_tol::Real)
+    theta = copy(theta0)
     value = objective(theta)
     gradient = similar(theta)
     _pmv_fd_gradient!(gradient, objective, theta)
@@ -429,13 +443,37 @@ function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::
         issuccess(F) || break
         candidate = theta .- (F \ gradient)
         candidate_value = objective(candidate)
-        (_pmv_valid_objective(candidate_value) && candidate_value <= value) || break
-        theta, value, moved = candidate, candidate_value, true
-        _pmv_fd_gradient!(gradient, objective, theta)
+        _pmv_valid_objective(candidate_value) || break
+        if candidate_value <= value
+            theta, value, moved = candidate, candidate_value, true
+            _pmv_fd_gradient!(gradient, objective, theta)
+        else
+            candidate_value - value <= _phylo_latent_rounding_band(value) || break
+            candidate_gradient = similar(theta)
+            _pmv_fd_gradient!(candidate_gradient, objective, candidate)
+            (all(isfinite, candidate_gradient) &&
+                maximum(abs, candidate_gradient) < maximum(abs, gradient)) || break
+            theta, value, gradient, moved = candidate, candidate_value, candidate_gradient, true
+        end
     end
+    return theta, moved
+end
+
+function _phylo_latent_newton_polish(fit::PrecisionMultivariateFit, run, g_tol::Real)
+    (fit.converged || fit.stopping_reason !== :gradient_not_converged ||
+        !isfinite(fit.loglik)) && return fit
+    objective = theta -> _precision_multivariate_nll(fit.response, fit.phy, theta;
+        rank = fit.rank, mode = fit.mode, residual_mode = fit.residual_mode,
+        species_id = fit.species_id, mean_design = fit.mean_design)
+    theta, moved = _phylo_latent_polish_steps(objective, fit.parameters, g_tol)
     moved || return fit
     polished = run(theta)
-    return isfinite(polished.loglik) && polished.loglik >= fit.loglik ? polished : fit
+    isfinite(polished.loglik) || return fit
+    polished.loglik >= fit.loglik && return polished
+    # Lower only inside the rounding band: keep the refit when it converged
+    # with a smaller gradient, since the two log-likelihoods cannot be ranked.
+    return polished.converged && polished.gradient_norm < fit.gradient_norm &&
+        fit.loglik - polished.loglik <= _phylo_latent_rounding_band(fit.loglik) ? polished : fit
 end
 
 # Rounding-floor acceptance (#822). On some fits (DEP, d = 4, 120 tips; the
