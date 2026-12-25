@@ -1,0 +1,1 @@
+- **Infrastructure: the P1 `gllvmTMB` commit guard now also covers `test/parity/fixtures` and `tools/**/*_p1*.R` scripts that load `gllvmTMB` (refs #1652, #825).** Six P1 scripts outside `test/fixtures` now source `test/fixtures/p1_gllvmtmb_guard.R` and call `p1_assert_gllvmtmb()`, and `test/auto/test_p1_gllvmtmb_guard_825.jl` discovers and checks them alongside `test/fixtures`.

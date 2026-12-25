@@ -14,7 +14,18 @@
 # 0.7.1 is installed locally before running.
 .libPaths(c("/Users/z3437171/local-scratch/gllvmTMB-p1-scratch/Rlib", .libPaths()))
 suppressPackageStartupMessages(library(gllvmTMB))
-cat("gllvmTMB version:", as.character(packageVersion("gllvmTMB")), "\n")
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "..", "p1_gllvmtmb_guard.R")
+  } else if (file.exists(file.path("..", "p1_gllvmtmb_guard.R"))) {
+    file.path("..", "p1_gllvmtmb_guard.R")
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
+cat("gllvmTMB version:", as.character(packageVersion("gllvmTMB")), "commit:", p1_commit, "\n")
 
 set.seed(20260927)
 
