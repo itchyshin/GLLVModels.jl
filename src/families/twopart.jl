@@ -621,10 +621,15 @@ end
 # `y > 0`, so an observed NaN or negative value would take the zero branch and be
 # scored as an observed zero (and Beta-hurdle clamps values >= 1 into (0,1)). NaN is
 # not a missing-value marker in this package, so such a value is refused here.
-# `ok` is deliberately loose for counts: a non-integer or huge value (0.5, 1e300,
-# ZIB's N + 1) already ends on the fitter's failure verdict, and the #504 bootstrap
-# verdict tests rely on that soft failure, so only NaN and negatives are refused.
+# `ok` is deliberately loose in `_tp_count_ok` for the zero-inflated fitters: a
+# non-integer or huge value (0.5, 1e300, ZIB's N + 1) already ends on the fitter's
+# failure verdict, and the #504 bootstrap verdict tests for ZIP/ZINB/ZIB rely on
+# that soft failure, so only NaN and negatives are refused there. Hurdle-Poisson
+# and Hurdle-NB use `_tp_hurdle_count_ok` (#1512) to reject non-integer and
+# non-finite values up front with `ArgumentError` (while still letting integer-
+# valued floats like 0.0, 1.0, 2.0 pass, and 1e300 fail softly as #504 expects).
 _tp_count_ok(y) = y >= 0                        # false for NaN
+_tp_hurdle_count_ok(y) = y isa Real && isfinite(y) && y >= 0 && isinteger(y)
 _tp_positive_ok(y) = y == 0 || (y > 0 && isfinite(y))
 _tp_unit_ok(y) = y == 0 || 0 < y < 1
 
@@ -1059,7 +1064,7 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
                                caller = "fit_hurdle_poisson_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_hurdle_poisson_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_hurdle_poisson_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_support("fit_hurdle_poisson_gllvm", Y, _tp_hurdle_count_ok, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     βz0 = Vector{Float64}(undef, p); βc0 = Vector{Float64}(undef, p)
     @inbounds for t in 1:p
@@ -1226,7 +1231,7 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
                                caller = "fit_hurdle_nb_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_hurdle_nb_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_hurdle_nb_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_support("fit_hurdle_nb_gllvm", Y, _tp_hurdle_count_ok, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     βz0 = Vector{Float64}(undef, p); βc0 = Vector{Float64}(undef, p)
     @inbounds for t in 1:p
