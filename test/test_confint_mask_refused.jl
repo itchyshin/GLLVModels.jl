@@ -10,6 +10,9 @@ using Distributions: Poisson
     rng = MersenneTwister(775)
     p, n, K = 4, 40, 1
     mk = trues(p, n); mk[:, 1:10] .= false
+    # fit_roweffect_gllvm refuses a site with no observed cell, so its case gets a mask
+    # that leaves every site at least one observed cell (what is tested is unchanged)
+    mkr = trues(p, n); mkr[1:2, 1:10] .= false
 
     Yc = Float64.(rand(rng, 0:6, p, n)); Yc[rand(rng, p, n) .< 0.2] .= 0.0
     Yc[.!mk] .= 1e-3
@@ -25,7 +28,7 @@ using Distributions: Poisson
         ("TweedieFit", fit_tweedie_gllvm(Yc; K = K, mask = mk, iterations = 20), Yc, (;)),
         ("BetaBinomialFit", fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = mk, iterations = 20), Yb, (N = Nb,)),
         ("OrderedBetaFit", fit_ordered_beta_gllvm(Yu; K = K, mask = mk, iterations = 20), Yu, (;)),
-        ("RowEffectFit", fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = mk, iterations = 20), Yp, (;)),
+        ("RowEffectFit", fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = mkr, iterations = 20), Yp, (;)),
         ("GllvmCovFit", fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = mk, iterations = 20), Yp, (X = X,)),
         ("OrdinalPerTraitCovFit", fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = mk, iterations = 20), Yo, (X = X,)),
     ]

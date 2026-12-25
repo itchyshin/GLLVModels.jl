@@ -927,6 +927,16 @@ function _source_term_covariance(spec::SourceTermSpec, data; kernel_env=NamedTup
     cols = Tables.columntable(data)
     haskey(cols, spec.group) || throw(ArgumentError("group column `$(spec.group)` not found in data"))
     gcol = getproperty(cols, spec.group)
+    # A missing or NaN label is not a level. `unique` keeps one `missing` (and one `NaN`), so
+    # the unlabelled rows used to form one extra group node; with a kernel that node was
+    # aligned to the last row of `K`. The fit returned `converged = true` either way.
+    let unlabelled = x -> x === missing || x === nothing || (x isa AbstractFloat && isnan(x))
+        k = findfirst(unlabelled, gcol)
+        k === nothing || throw(ArgumentError(
+            "group column `$(spec.group)` has $(count(unlabelled, gcol)) missing or NaN label(s), " *
+            "first at row $k. A row without a label belongs to no group; drop those rows or " *
+            "give them a label."))
+    end
     levels = sort(unique(gcol))
     level_index = Dict(v => i for (i, v) in enumerate(levels))
     ids = [level_index[v] for v in gcol]

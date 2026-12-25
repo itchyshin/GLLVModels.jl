@@ -154,6 +154,17 @@ _isdm_r_name(s::AbstractString) = replace(replace(s, r"([A-Za-z0-9_.]+): " => s"
 # literals, and a small set of arithmetic and log/exp functions, broadcast.
 const _ISDM_OFFSET_FUNS = (:log, :exp, :log1p, :log10, :log2, :sqrt, :abs, :+, :-, :*, :/, :^)
 
+# `log`, `sqrt` and `^` throw a `DomainError` on a value outside their domain (`log(-1)`), which
+# names neither the offset nor the row. R evaluates the same entry to `NaN` and then reports it as
+# a non-finite offset. An out-of-domain entry is `NaN` here too, so the table reports it through
+# its non-finite check (with the row number) and `predict(newdata)` returns `NaN` on that row, as
+# it does for a `NaN` in the column.
+_isdm_nan_outside_domain(fn) = (a...) -> try
+    fn(a...)
+catch e
+    e isa DomainError ? NaN : rethrow()
+end
+
 function _isdm_eval_expr(ex, cols, n::Int)
     if ex isa Symbol
         haskey(cols, ex) || throw(ArgumentError(
@@ -165,7 +176,7 @@ function _isdm_eval_expr(ex, cols, n::Int)
     elseif ex isa Real
         return fill(Float64(ex), n)
     elseif ex isa Expr && ex.head === :call && ex.args[1] in _ISDM_OFFSET_FUNS
-        fn = getfield(Base, ex.args[1])
+        fn = _isdm_nan_outside_domain(getfield(Base, ex.args[1]))
         args = (_isdm_eval_expr(a, cols, n) for a in ex.args[2:end])
         return Float64.(broadcast(fn, args...))
     end
