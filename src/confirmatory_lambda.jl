@@ -47,6 +47,7 @@ EXPERIMENTAL: confirmatory loading constraints are experimental.
 
     confirmatory_lambda(species, group, d; loads_on, anchors = missing,
                         axis_labels = nothing) -> Matrix{Float64}
+    confirmatory_lambda(species, group, d, loads_on[, anchors[, axis_labels]])
 
 Build the `length(species)` by `d` confirmatory loading-constraint matrix from
 a discrete group hypothesis, the Julia counterpart of gllvmTMB's
@@ -56,6 +57,10 @@ Each named group in `loads_on` is pinned to load only on the listed latent
 axes: every other axis is `0`. Groups that appear in `group` but not in
 `loads_on` stay free on every axis. Free cells are `NaN` (R's `NA`). Pass the
 matrix to [`fit_gaussian_gllvm`](@ref) as `lambda_constraint = M`.
+
+`loads_on`, `anchors` and `axis_labels` can also be given by position, in R's
+argument order. `species` and anchor names are strings or symbols. A species
+whose `group` is `missing` belongs to no group and stays free on every axis.
 
 `loads_on` is a named collection mapping a group code to an axis index, or to
 several axis indices. A `NamedTuple` or a vector of pairs keeps the group
@@ -67,7 +72,7 @@ accepted; its iteration order is not the list order.
 - `missing` (the default, R's `anchors = NA`) applies no `+1` anchor. A `+1`
   is a restriction, not a scale choice: the latent axes already have unit
   variance, so the pin removes a free parameter.
-- `nothing` (R's `anchors = NULL`) auto-picks, for each axis that a group
+- `nothing` or `:auto` (R's `anchors = NULL`) auto-picks, for each axis that a group
   loads on, the first species of the first such group whose row is on or
   below the diagonal (`row >= axis`). The engine can pin only the lower
   triangle of `Λ`, so an anchor in the strict upper triangle is an error.
@@ -83,13 +88,15 @@ A group named in `loads_on` with no member in `group` warns and is skipped.
 Duplicate species names, a non-positive `d`, an axis outside `1:d`, or an
 anchor that is not in `species` raise `ArgumentError`.
 """
-function confirmatory_lambda(species::AbstractVector{<:AbstractString},
+function confirmatory_lambda(species::AbstractVector,
                              group::AbstractVector,
                              d::Real;
                              loads_on,
                              anchors = missing,
                              axis_labels = nothing)
-    species_s = String.(species)
+    all(s -> s isa Union{AbstractString, Symbol}, species) || throw(ArgumentError(
+        "species must be a vector of strings or symbols"))
+    species_s = String[String(s) for s in species]
     n = length(species_s)
     n == 0 && throw(ArgumentError("species must have at least one element"))
     any(isempty, species_s) && throw(ArgumentError("species must not contain empty names"))
@@ -97,7 +104,8 @@ function confirmatory_lambda(species::AbstractVector{<:AbstractString},
         throw(ArgumentError("species must not contain duplicates"))
     length(group) == n || throw(ArgumentError(
         "species and group must have the same length (got $n and $(length(group)))"))
-    group_s = String.(group)
+    # A missing entry matches no group, as R's `which(group == grp)`; other codes as `as.character`.
+    group_s = Union{Missing, String}[ismissing(g) ? missing : string(g) for g in group]
     d_int = _confirmatory_positive_int(d, "d")
     if axis_labels !== nothing
         axis_labels isa AbstractVector || throw(ArgumentError(
@@ -111,7 +119,7 @@ function confirmatory_lambda(species::AbstractVector{<:AbstractString},
 
     M = fill(NaN, n, d_int)
     for (grp, axes) in load_pairs
-        members = findall(==(grp), group_s)
+        members = findall(isequal(grp), group_s)
         if isempty(members)
             @warn "Group \"$grp\" has no matching species in group; skipping."
             continue
@@ -140,6 +148,17 @@ function confirmatory_lambda(species::AbstractVector{<:AbstractString},
     end
     return M
 end
+
+# R's argument order: loads_on, anchors and axis_labels by position.
+confirmatory_lambda(species::AbstractVector, group::AbstractVector, d::Real, loads_on;
+                    anchors = missing, axis_labels = nothing) =
+    confirmatory_lambda(species, group, d; loads_on, anchors, axis_labels)
+confirmatory_lambda(species::AbstractVector, group::AbstractVector, d::Real, loads_on, anchors;
+                    axis_labels = nothing) =
+    confirmatory_lambda(species, group, d; loads_on, anchors, axis_labels)
+confirmatory_lambda(species::AbstractVector, group::AbstractVector, d::Real, loads_on, anchors,
+                    axis_labels) =
+    confirmatory_lambda(species, group, d; loads_on, anchors, axis_labels)
 
 function _confirmatory_positive_int(d, name::AbstractString)
     (d isa Real && isfinite(d) && isinteger(d) && d >= 1) || throw(ArgumentError(
@@ -211,7 +230,7 @@ function _confirmatory_resolve_anchors(anchors, species, group, d, load_pairs)
         anchors = [anchors]
     end
     names_out = Vector{Union{Nothing, String}}(undef, d)
-    if anchors === nothing
+    if anchors === nothing || anchors === :auto
         for j in 1:d
             groups_on = String[]
             for (grp, axes) in load_pairs
@@ -221,7 +240,7 @@ function _confirmatory_resolve_anchors(anchors, species, group, d, load_pairs)
                 names_out[j] = nothing
                 continue
             end
-            members = findall(==(groups_on[1]), group)
+            members = findall(isequal(groups_on[1]), group)
             eligible = [i for i in members if i >= j]
             if isempty(eligible)
                 g = groups_on[1]
@@ -243,7 +262,7 @@ function _confirmatory_resolve_anchors(anchors, species, group, d, load_pairs)
         if _anchor_is_blank(sp)
             names_out[j] = nothing
         else
-            sp isa AbstractString || throw(ArgumentError(
+            sp isa Union{AbstractString, Symbol} || throw(ArgumentError(
                 "anchors must name species (got $(typeof(sp)) at axis $j)"))
             names_out[j] = String(sp)
         end
