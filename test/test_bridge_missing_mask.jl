@@ -182,10 +182,10 @@ using Random
         br = bridge_fit(; y = Yg, family = "gaussian", d = Kg, mask = Mg)
         @test br.family == "gaussian"
         @test br.nobs == count(Mg)
-        @test isapprox(br.alpha, direct.pars.β; atol = 1e-4, rtol = 0)
+        @test isapprox(br.alpha, direct.pars.β; atol = 1e-10, rtol = 0)
         @test isapprox(br.loglik, direct.logLik; atol = 1e-6, rtol = 0)
         @test br.converged == direct.converged
-        @test isapprox(br.loadings, getLoadings(direct; rotate = true); atol = 1e-4, rtol = 0)
+        @test isapprox(br.loadings, getLoadings(direct; rotate = true); atol = 1e-6, rtol = 0)
 
         br_garbage = bridge_fit(; y = Ygarbage_g, family = "gaussian", d = Kg, mask = Mg)
         @test isapprox(br_garbage.loglik, br.loglik; atol = 1e-8, rtol = 0)

@@ -70,7 +70,7 @@ using Statistics
         direct = fit_gaussian_gllvm(Y0; K = K, X = Xi, mask = M, offset = O)
         br = bridge_fit(; y = Y, family = "gaussian", d = K, mask = M, offset = O)
         @test br.nobs == count(M)
-        @test isapprox(br.alpha, direct.pars.β; atol = 1e-4, rtol = 0)
+        @test isapprox(br.alpha, direct.pars.β; atol = 1e-10, rtol = 0)
         @test isapprox(br.loglik, direct.logLik; atol = 1e-6, rtol = 0)
         @test br.converged == direct.converged
     end
