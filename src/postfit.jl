@@ -533,7 +533,8 @@ end
 function _nb2_tails(d::_NB2Mean, k::Real)          # (P(Y ≤ k), P(Y > k))
     k < 0 && return (0.0, 1.0)
     μ, r = d.μ, d.r
-    isfinite(r) || return (cdf(Poisson(μ), k), ccdf(Poisson(μ), k))
+    # The incomplete beta below does not return at a size near floatmax (seen at r = 3e307).
+    r < 1e100 || return (cdf(Poisson(μ), k), ccdf(Poisson(μ), k))
     x = μ / (r + μ)
     if x <= 0.5
         b = Beta(floor(k) + 1, r)

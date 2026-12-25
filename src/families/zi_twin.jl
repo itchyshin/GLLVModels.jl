@@ -550,6 +550,7 @@ function fit_zi_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}; mask = nothing,
         at_guard(r2) || (r = r2)
     end
     β, lz, Λ, phi = r.β, r.lz, r.Λ, r.phi
+    phi === nothing || (phi = min.(phi, _ZINB_R_CAP))   # see `_ZINB_R_CAP`
     zi = @. inv(1 + exp(-lz))
     loglik, converged, iters, mineig = r.loglik, r.converged, r.iters, r.mineig
     if converged && at_guard(r)
