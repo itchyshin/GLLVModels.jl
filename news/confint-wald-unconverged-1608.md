@@ -12,5 +12,7 @@
   (`parm = "communality"`, `"icc"`, `"rho"`, `loading_ci`) are refused only on a Gaussian fit that
   keeps its data record (mask, offset or `aghq`). Profile and bootstrap intervals are not refused
   for this reason, also through `bridge_fit(...; options = Dict("ci_method" => "profile"))`.
+  A zero-inflated fit from `fit_zi_gllvm` that stops at the limit where its Laplace value is no
+  longer usable is reported as not converged, so it is refused too. This is common in small data sets.
   Results for a converged fit do not change. A Student-t fit with an estimated `ν` above 1e6
   (`fit.nu_boundary`) is not refused, although its `converged` flag is `false`.
