@@ -230,6 +230,12 @@ function forecast_temporal(fit, newdata; se_fit=false)
     if spec.structure === :ar1 && any(t -> abs(t - round(t)) > sqrt(eps(Float64)), times)
         _temporal_fit_abort(fit, "AR1 temporal forecasts require integer occasions.")
     end
+    # Beyond 2^53 the lag to the fitted occasions is no longer an exact integer,
+    # and beyond the Int64 range it stopped with a raw InexactError.
+    if spec.structure === :ar1 && any(t -> abs(t) > _TEMPORAL_MAX_AR1_TIME, times)
+        _temporal_fit_abort(fit, "AR1 temporal forecasts require integer occasions.";
+            info="Found an occasion beyond 2^53 in absolute value, where integer occasions are no longer exact.")
+    end
     series = string.(raw_series); traits = string.(raw_trait)
     unknown = setdiff(unique(series), unique(spec.row_series))
     isempty(unknown) || _temporal_abort("`forecast_temporal()` supports existing series only.";
@@ -620,6 +626,15 @@ function profile_temporal(fit; level::Real=0.95, ystep::Real=0.5, ytol=nothing,
     isempty(_temporal_other_tiers(fit)) ||
         _temporal_fit_abort(fit, "`profile_temporal()` currently requires the temporal source by itself.")
     0 < level < 1 || throw(ArgumentError("`level` must be a single value in (0, 1); got $level."))
+    # The walk takes `ceil(5 ytol / ystep)` steps of first size `h`. `ystep = 0` or
+    # NaN stopped with a raw InexactError; a negative `ystep` or `ytol`, or `h = 0`,
+    # took no step and returned `missing` bounds as if the profile had failed.
+    isfinite(ystep) && ystep > 0 ||
+        throw(ArgumentError("`ystep` must be finite and positive; got $ystep."))
+    ytol === nothing || (ytol isa Real && isfinite(ytol) && ytol > 0) ||
+        throw(ArgumentError("`ytol` must be finite and positive, or `nothing`; got $ytol."))
+    isfinite(h) && h != 0 ||
+        throw(ArgumentError("`h` must be finite and non-zero; got $h."))
     crit = quantile(Chisq(1), level) / 2
     tol = ytol === nothing ? crit + 1 : Float64(ytol)
     transform(x) = fit.spec.structure === :ar1 ? _temporal_phi(x) : exp(x)
