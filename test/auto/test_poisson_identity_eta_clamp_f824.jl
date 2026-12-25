@@ -7,7 +7,7 @@ using Test, GLLVModels, Random, Statistics, Distributions, LinearAlgebra
 
 @testset "Poisson identity link: means above 30 are not capped (f8-24)" begin
     rng = MersenneTwister(20261214)
-    p, n = 4, 300
+    p, n = 4, 1500     # at n = 300 the sampling error of a loading alone can pass 1
     β = [80.0, 60.0, 12.0, 45.0]
     Λ = reshape([3.0, -2.0, 2.5, 1.5], p, 1)
     Y = rand.(rng, Poisson.(max.(β .+ Λ * randn(rng, 1, n), 0.5)))

@@ -156,10 +156,12 @@ end
         iterations = 250, g_tol = 1e-5,
         newton_maxiter = 120, newton_tol = 1e-10)
     # The point fit stalls at σ²_phy ≈ 0 (this canary is an LR-routing check,
-    # not a variance-recovery check). #1645 reports that stall as a boundary.
+    # not a variance-recovery check). σ²_phy underflows (about 1e-308), where the objective
+    # can no longer be differenced, so the gradient test (#1215) may speak before the zero
+    # check (#1645). Either way the fit is not converged.
     @test !fit.converged
-    @test fit.convergence.status === :boundary
-    @test fit.convergence.boundary_params == ["σ²_phy"]
+    @test fit.convergence.status in (:boundary, :not_converged)
+    @test GLLVModels._phylo_variance_at_zero(fit.sigma2_phy, phy)
     @test isfinite(fit.loglik)
     @test fit.sigma2_phy > 0
 
