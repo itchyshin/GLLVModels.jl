@@ -372,7 +372,7 @@ by a higher run. So a converged fit is never traded for an unconverged one, and
 set below 1000. `converged` and `iterations` describe the run that is returned. This
 costs up to four runs instead of one and does not prove a global maximum.
 
-If no individual is observed more than once, Σ_B and Σ_W are not separately
+If no individual is observed more than once, `Σ_B` and `Σ_W` are not separately
 identified (only their sum is): the fit keeps its numbers, returns
 `converged = false` and warns once.
 
