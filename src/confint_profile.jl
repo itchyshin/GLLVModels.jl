@@ -838,7 +838,7 @@ function tmbprofile_wrapper(fit::GllvmFit, param_index::Integer;
     # family = Normal(), K)`) needs that design in every refit of the trace, as
     # `profile_ci` supplies it for the bounds. Without it each refit threw and was
     # swallowed, and the trace came back as the single point θ̂.
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "tmbprofile_wrapper")
     return _tmbprofile_curve(fit, param_index;
                              level = level, grid_extent = grid_extent,
                              max_expand = max_expand, max_bisect = max_bisect,
