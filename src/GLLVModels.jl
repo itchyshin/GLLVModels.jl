@@ -126,6 +126,7 @@ include("families/ordered_beta.jl")       # ordered-beta (must precede fit_gllvm
 include("families/fit_gllvm.jl")         # unified fit_gllvm(Y; family) dispatcher
 include("families/zi_twin.jl")           # gllvmTMB zi_poisson/zi_nbinom2/zi_binomial twins (R semantics)
 include("none_dep.jl")                    # none × dep matrix fitter (K = p; no formula sugar)
+include("unit_tier_gaussian.jl")         # replicated unit-tier dep / indep Gaussian
 include("phylo_dep.jl")                   # phylo × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_dep.jl")                  # animal × dep matrix fitter (K_phy = p; no formula sugar)
 include("animal_latent.jl")               # animal × latent matrix fitter (K_phy = d; no formula sugar)
@@ -413,6 +414,9 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fixed_effect_priors, FixedEffectPriorTable,
        gllvmTMBcontrol, GllvmTMBControl,
        fit_dep_gllvm,
+       fit_indep_gllvm,
+       unit_tier_gaussian_loglik,
+       UnitTierGaussianFit,
        fit_phylo_dep_gllvm,
        fit_phylo_latent_gllvm,
        fit_phylo_latent_poisson_gllvm, PhyloLatentPoissonFit,
