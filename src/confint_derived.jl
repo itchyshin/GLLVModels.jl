@@ -1611,16 +1611,18 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
     if bounds !== nothing
         # The expansion passed the edge of the support, where no refit can reach its
         # target, and ended without a crossing. The crossing, if there is one, lies
-        # between the estimate and the edge: search there, from θ̂.
+        # between the estimate and the edge: search there. Every refit starts from θ̂: the
+        # refit at the edge ends at extreme parameters, and a start there kept later
+        # refits at a deviance far above the profile.
         if isnan(lower) && isfinite(lo_b) && tried_lo < lo_b
-            θ_warm_lower = θ̂
-            lower = _derived_bisect_side(deviance_lower, g_hat, lo_b - g_hat, cutoff;
+            from_fit = c -> (θ_warm_lower = θ̂; deviance_lower(c))
+            lower = _derived_bisect_side(from_fit, g_hat, lo_b - g_hat, cutoff;
                                          max_expand = 1, max_bisect = max_bisect,
                                          bound = lo_b)
         end
         if isnan(upper) && isfinite(hi_b) && tried_hi > hi_b
-            θ_warm_upper = θ̂
-            upper = _derived_bisect_side(deviance_upper, g_hat, hi_b - g_hat, cutoff;
+            from_fit = c -> (θ_warm_upper = θ̂; deviance_upper(c))
+            upper = _derived_bisect_side(from_fit, g_hat, hi_b - g_hat, cutoff;
                                          max_expand = 1, max_bisect = max_bisect,
                                          bound = hi_b)
         end
