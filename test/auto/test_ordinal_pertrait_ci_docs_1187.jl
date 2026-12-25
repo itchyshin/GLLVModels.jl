@@ -34,3 +34,22 @@ using GLLVModels, Random, Test
     @test all(isfinite, ci.upper)
     @test "tau[1,2]" in ci.term
 end
+
+# The pages that say what is available must not deny intervals that the code has.
+@testset "docs do not deny grouped Tweedie or per-trait ordinal intervals (#1187)" begin
+    for page in ("gllvmtmb-parity.md", "roadmap.md", "confidence-intervals.md")
+        txt = replace(read(joinpath(@__DIR__, "..", "..", "docs", "src", page), String), r"\s+" => " ")
+        @test !occursin(r"grouped Tweedie[^.;|]{0,80}(unavailable|follow-up)"i, txt)
+        @test !occursin(r"per-trait ordinal[- ]cutpoint CI endpoints are follow-ups"i, txt)
+    end
+    Random.seed!(1187)
+    p, n = 4, 80
+    z = randn(n)
+    mu = exp.(0.3 .+ [0.6, 0.4, -0.5, 0.3] .* z')
+    Y = [mu[t, s] * rand() * 2 * (rand() < 0.85) for t in 1:p, s in 1:n]
+    fit = fit_tweedie_gllvm_grouped(Y; K = 1, group = [1, 1, 2, 2], power = 1.5)
+    ci = confint(fit, Y; method = :wald)
+    @test all(in(ci.term), ("beta[1]", "phi[1]", "phi[2]"))
+    i = findfirst(==("beta[1]"), ci.term)
+    @test ci.lower[i] < ci.estimate[i] < ci.upper[i]
+end

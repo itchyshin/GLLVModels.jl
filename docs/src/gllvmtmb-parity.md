@@ -215,7 +215,7 @@ not establish agreement for its uncertainty or for other family combinations.
 | `simulate` (parametric draw from a fit) | ✅ selected non-Gaussian | `simulate(fit, n)` for scalar-mean GLM-style fits and Tweedie; `simulate(fit, X)` for covariate fits. Two-part bootstrap CIs use internal samplers, but public `simulate` methods are not universal. |
 | `aic` / `bic` / `show` | ✅ | all families |
 | Σ_y / communality / correlation / phylo signal H² | ✅ Gaussian | report-ready extractors |
-| Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped · ✅ per-trait ordinal (native only) | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma, the two-part families, shared-cutpoint ordinal, and per-trait ordinal (`OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`) via native `confint(fit, Y; method=…)`; the R bridge still refuses per-trait ordinal CIs; grouped Tweedie cutpoint endpoints remain follow-ups; bootstrap is thread-parallel |
+| Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped · ✅ per-trait ordinal (native only) | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma/Tweedie (grouped Tweedie holds the power at its fitted value), the two-part families, shared-cutpoint ordinal, and per-trait ordinal (`OrdinalPerTraitFit`, `OrdinalPerTraitCovFit`) via native `confint(fit, Y; method=…)`; the R bridge still refuses per-trait ordinal CIs; bootstrap is thread-parallel |
 | Ordination biplot | ✅ | |
 
 ## Interface
@@ -415,10 +415,10 @@ Check these restrictions when translating an R analysis:
   With `K = 0`, integer weights act like stacked replicates on the marginal
   objective; with `K ≥ 1` they are not frequency weights — scaling every weight
   by a constant does not scale `loglik` by that constant.
-- **Per-trait nuisance-parameter intervals** — grouped NB2/NB1/Beta/Gamma CIs
-  are supported on the native route; per-trait ordinal Wald/bootstrap CIs are
-  supported via `confint` on `OrdinalPerTraitFit` but not through the R bridge.
-  Grouped Tweedie CI endpoints remain unavailable.
+- **Per-trait nuisance-parameter intervals** — grouped NB2/NB1/Beta/Gamma/Tweedie
+  CIs are supported on the native route (grouped Tweedie holds the power at its
+  fitted value); per-trait ordinal Wald/bootstrap CIs are supported via `confint`
+  on `OrdinalPerTraitFit` and `OrdinalPerTraitCovFit` but not through the R bridge.
 - **`σ_phy` from `fit_gaussian_gllvm` is not gllvmTMB's `phylo_unique` scale
   (#136).** In the Julia row model, `σ_phy` is a signed parameter that enters
   the likelihood only as the last column of the augmented phylogenetic
