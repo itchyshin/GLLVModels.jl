@@ -342,6 +342,39 @@ function _fit_verdict(nll::Real, converged::Bool, iterations::Integer)
     return (-Float64(nll), converged, Int(iterations))
 end
 
+# Finished at a limit, or not finished? Both give `converged = false`, and most result types
+# do not say which it was. `select_lv` has to know: a finished fit at a limit of the model has a
+# log-likelihood that can be compared, a failed search has not. The rules that judge a limit
+# call `_note_fit_at_limit` when they turn a good verdict into `false`; `_with_limit_note` runs
+# a fit and returns it with that note. A limit at which the likelihood itself has no upper bound
+# (constant responses) leaves no note.
+const _LIMIT_NOTE_KEY = :GLLVModels_fit_at_limit
+
+function _note_fit_at_limit()
+    note = get(task_local_storage(), _LIMIT_NOTE_KEY, nothing)
+    note === nothing || (note[] = true)
+    return nothing
+end
+
+function _with_limit_note(run_fit)
+    note = Ref(false)
+    fit = task_local_storage(run_fit, _LIMIT_NOTE_KEY, note)
+    return fit, note[]
+end
+
+# Whether a likelihood with no residual variance left for the traits in the rows of `R` still has
+# an upper bound. `R` holds their responses minus the fitted mean, on the scale of the linear
+# predictor. It has one when no row is constant and no row is a combination of the others: the
+# latent variables then carry all the variance of these traits. Otherwise the fitted covariance
+# is singular and the likelihood grows without limit. Unobserved cells are zero in `R`.
+# `size_y` is the size of each trait's own values, against which a constant row is judged.
+function _zero_residual_bounded(R::AbstractMatrix, size_y::AbstractVector)
+    all(isfinite, R) || return false
+    len = vec(sqrt.(sum(abs2, R; dims = 2)))
+    any(len .<= 1e-10 .* max.(size_y, floatmin(Float64))) && return false
+    return rank(R ./ len; rtol = 1e-8) == size(R, 1)
+end
+
 # Dispersion-bound honesty. Responses with no or almost no spread (constant, or one site) leave a
 # dispersion parameter nothing to describe: the likelihood rises without bound as a Gamma
 # shape, a Beta precision or a lognormal log-scale sigma runs to its edge, and the

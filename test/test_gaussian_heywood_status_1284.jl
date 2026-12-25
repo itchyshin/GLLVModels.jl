@@ -37,6 +37,25 @@ using GLLVModels, Test, Random, StableRNGs, Distributions
     @test convergence_status(fitm) === :boundary
     @test heywood_traits(fitm) == [8]
 
+    # A loading ridge does not exempt a fit from the rule.
+    Y0 = Y .- vec(sum(Y; dims = 2) ./ n)
+    for ridge in (1e6, 2.0)
+        fitr = @test_logs (:warn, r"Heywood.*trait 8") match_mode = :any fit_gaussian_gllvm(
+            Y0; K = 1, loading_ridge = ridge)
+        plain = fit_gaussian_gllvm(Y0; K = 1, loading_ridge = ridge, _flag_limits = false)
+        @test !fitr.converged
+        @test plain.converged
+        @test fitr.logLik == plain.logLik && fitr.pars.Λ == plain.pars.Λ
+        @test convergence_status(fitr) === :boundary
+        @test boundary_params(fitr) == [(name = "trait 8", kind = :heywood)]
+        @test heywood_traits(fitr) == [8]
+        @test fitr.convergence.penalized
+        @test fitr.convergence.objective < fitr.convergence.logLik
+    end
+    # the code in the `ridge_path` table is the optimiser's own
+    path = @test_logs min_level = Base.CoreLogging.Warn ridge_path(Y0; K = 1, tau = [2.0, Inf])
+    @test all(==(0), path.convergence)
+
     # A bootstrap refit at the limit is a draw like any other: kept, and no warning.
     refit = @test_logs min_level = Base.CoreLogging.Warn GLLVModels._gaussian_bootstrap_refit(
         Y .- vec(sum(Y; dims = 2) ./ n); K = 1)

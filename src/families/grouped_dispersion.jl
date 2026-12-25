@@ -454,6 +454,27 @@ function _grouped_runaway_verdict(conv::Bool, caller::AbstractString, name::Abst
     return false
 end
 
+# Do the traits of the groups that ran away have a likelihood with an upper bound? Yes when the
+# latent variables fit them exactly, no when they have no spread (`_zero_residual_bounded`, on
+# the link scale). `values` holds the fitted shape or precision of each group.
+function _note_grouped_runaway(fit, values, Y; mask = nothing)
+    traits = findall(t -> values[fit.group[t]] > _GROUPED_SHAPE_RUNAWAY, axes(Y, 1))
+    msk = _resolve_obs_mask(mask, Y)
+    seen(t, s) = msk === nothing || msk[t, s]
+    R = [seen(t, s) ? linkfun(fit.link, float(Y[t, s])) -
+             (fit.offset === nothing ? 0.0 : fit.offset[t, s]) - fit.β[t] : 0.0
+         for t in traits, s in axes(Y, 2)]
+    # On the link scale the size to compare with is 1, or the intercept when that is larger.
+    size_y = sqrt(size(Y, 2)) .* max.(1.0, abs.(fit.β[traits]))
+    # `β` is not the mean of an exactly fitted trait, so take out what is left of it.
+    for i in axes(R, 1)
+        cells = findall(s -> seen(traits[i], s), axes(Y, 2))
+        isempty(cells) || (R[i, cells] .-= mean(R[i, cells]))
+    end
+    _zero_residual_bounded(R, size_y) && _note_fit_at_limit()
+    return nothing
+end
+
 # The same fit with another `converged`.
 _with_converged(fit::T, conv::Bool) where {T} =
     T((f === :converged ? conv : getfield(fit, f) for f in fieldnames(T))...)
@@ -1532,7 +1553,9 @@ function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer =
     # Judged on the kept fit only, so that this check does not change which start is kept.
     _flag_runaway || return fit
     conv = _grouped_runaway_verdict(fit.converged, "fit_beta_gllvm_grouped", "the precision φ", fit.φ)
-    return conv == fit.converged ? fit : _with_converged(fit, conv)
+    conv == fit.converged && return fit
+    _note_grouped_runaway(fit, fit.φ, Y; mask = get(kwargs, :mask, nothing))
+    return _with_converged(fit, conv)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_beta_gllvm_grouped` body).
@@ -2045,7 +2068,9 @@ function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer 
     # Judged on the kept fit only, so that this check does not change which start is kept.
     _flag_runaway || return fit
     conv = _grouped_runaway_verdict(fit.converged, "fit_gamma_gllvm_grouped", "the shape α", fit.α)
-    return conv == fit.converged ? fit : _with_converged(fit, conv)
+    conv == fit.converged && return fit
+    _note_grouped_runaway(fit, fit.α, Y; mask = get(kwargs, :mask, nothing))
+    return _with_converged(fit, conv)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).

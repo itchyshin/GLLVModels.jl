@@ -339,8 +339,8 @@ of others either stops the fit with a `SingularException` at the starting values
 rounding hides the exact singularity, gives `converged = false`. More columns in `X` than
 observations give `converged = false`.
 
-Not covered by the verdict: a fit with a finite `loading_ridge` keeps the optimizer's
-own flag; a fit resting on a saddle or another local optimum, where the gradient is near
+Not covered by the verdict: the stop of a fit with a finite `loading_ridge` is judged by the
+optimizer's own flag (such a fit is still checked for a Heywood case); a fit resting on a saddle or another local optimum, where the gradient is near
 zero, predicts no gain and passes; and with `X_lv`, an offset in a latent covariate
 acts on the trait means only through the loadings, so its near-collinearity with trait
 intercepts in `X` is not removed by the change of coordinates.
@@ -855,7 +855,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         logLik = gaussian_marginal_loglik(y, Λ_hat, σ_eps_hat)
         θ_packed = collect(Float64, params_hat)
         _, converged, n_iter = _fit_verdict(res)
-        return GllvmFit(
+        fit_ridge = GllvmFit(
             GllvmModel(Int(p), Int(K), 0, false, 0, false),
             (σ_eps = σ_eps_hat, Λ = Λ_hat, β = Float64[], β_fixed = Bool[],
              alpha_lv = nothing, Λ_W = nothing, σ²_B = nothing, σ²_W = nothing,
@@ -864,6 +864,8 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             _optimizer_record(optimizer, stages; controls = controls,
                 derivative = :forwarddiff, actual = outer_optimizer),
         )
+        return _flag_limits ? _gaussian_heywood_screen(fit_ridge;
+            log_prior = -0.5 * sum(abs2, Λ_hat) / τ_ridge^2) : fit_ridge
     end
 
     # τ_B, τ_W on log-SD scale: log_τ = 0.5 * log(σ²_init / σ²_eps_init)

@@ -13,6 +13,10 @@
 # refits that K once from the previous solution plus a small new column (a warm
 # start), where the family fitter accepts `β_init`/`Λ_init`. Every attempted K is
 # recorded in `attempts` with its status, so nothing is dropped silently.
+# A finished fit at a limit of the model (a Heywood case, a species with only zeros) says
+# `converged = false` too, but its log-likelihood is a maximum like any other. It stays in the
+# comparison (`_with_limit_note`); only a failed search, or a limit at which the likelihood has no
+# upper bound, cannot be chosen.
 # Measured on origin/main 2847b5dbf (NB2, n = 300, p = 20, true K = 3): K = 3 and
 # K = 4 converged below K = 2, which made every criterion choose K = 2.
 
@@ -41,7 +45,10 @@ Fields:
   only: it is not a selection criterion here.
 - `converged::Vector{Bool}` — whether the optimiser reported convergence for each
   accepted fit (R's `conv`). A fit that did not converge is still accepted and
-  stays in the table, but cannot win `best_k` (#759).
+  stays in the table, but cannot win `best_k` (#759). The exception is a finished fit at a
+  limit of the model, for example a trait without residual variance or a species with only
+  zeros: it also says `false`, with a warning that names the limit, but it can win `best_k`,
+  and `best.converged` is then `false`. Its `message` in `attempts` says so.
 - `pd_hessian::Vector{Union{Missing,Bool}}` — R's `pdHess`: `true` when the Wald
   observed information at the optimum is usable (finite, factorisable, positive
   variances; the flag [`confint`](@ref) reports as `pd_hessian`), `false` when it
@@ -66,9 +73,9 @@ the `log(p·n)` BIC (`bic`), R's BIC, whatever criterion chose the row.
 
 Where Julia differs from R: R also leaves a rank whose Hessian is confirmed not
 positive definite out of the selection (the row stays in the table); `select_lv`
-still keeps such a rank selectable and only reports `pdHess`. A rank that did
+still keeps such a rank selectable and only reports `pdHess`. A rank whose search did
 not converge, or whose criterion is non-finite, stays in the table but cannot
-win `best_k`.
+win `best_k`; a finished fit at a limit of the model can (see `converged`).
 """
 struct LVSelection
     K::Vector{Int}
@@ -106,6 +113,9 @@ function _lv_warm_start(prev, K::Integer)
 end
 
 _lv_converged(fit) = hasproperty(fit, :converged) ? Bool(fit.converged) : true
+
+const _LV_AT_LIMIT = "finished at a limit of the model, so converged = false (see the warning of the fit); " *
+                     "its log-likelihood is comparable and it can be chosen"
 
 # n behind AICc: the same observed-cell count the BIC penalty uses, `nobs(fit, Y; mask)`
 # (R's p·n). Stand-in fits that are not `AnyGllvmFit` get the same count from (Y, mask).
@@ -264,7 +274,8 @@ non-runaway fit at any smaller `K` (a `K` model nests every smaller one, so its
 maximum cannot be lower; runaway fits are excluded from this bar because
 separation inflates their log-likelihood). A fit whose optimiser did not report
 convergence is kept, with a message in `attempts`, unless it is also runaway or
-non-monotone; `require_converged = true` rejects it instead (on the auto-d recovery
+non-monotone; `require_converged = true` rejects it instead, except a finished fit at a limit
+of the model (on the auto-d recovery
 grid the strict rule lost recovery for Poisson data, and every
 broken unconverged fit was already caught by the other checks). It also rejects a runaway fit:
 because the latent variables are standardised, a trait's loading row norm is its
@@ -303,8 +314,13 @@ about 9 to 10 times the fitting time (+3.5 s at `p = 10`, `n = 100`; +36 s at `p
 `n = 150`).
 
 `aicc` and `pd_hessian` do not change which `K` is chosen, and `criterion` has no `:aicc`.
-A rank that did not converge, or whose criterion is non-finite, stays in the table
-but cannot win `best_k`. Unlike R, a rank whose Hessian is not positive definite
+A rank whose search did not converge, or whose criterion is non-finite, stays in the table
+but cannot win `best_k`. A finished fit at a limit of the model can win: a trait that keeps no
+residual variance (a Heywood case), a species with only zeros in a ZIP, ZINB or hurdle Poisson
+fit, a Beta-binomial precision when every trial count is one. Such a fit has `converged = false`
+and a warning says why; its log-likelihood is still comparable, so leaving it out would change
+the choice of `K`. A fit whose log-likelihood has no upper bound, as with a trait that has the
+same value at every site and its own variance, cannot win. Unlike R, a rank whose Hessian is not positive definite
 remains eligible; read `pd_hessian` before trusting the choice.
 
 The chosen `K` is itself an estimate: intervals and tests computed on
@@ -367,6 +383,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
     bicns    = Float64[]
     aiccs    = Float64[]
     convs    = Bool[]
+    finishes = Bool[]
     pds      = Union{Missing,Bool}[]
     fits     = Any[]
     attempts = NamedTuple{(:K, :status, :loglik, :message),Tuple{Int,Symbol,Float64,String}}[]
@@ -392,13 +409,17 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
     withridge(msg) = isempty(ridge_note) ? msg :
                      (isempty(msg) ? ridge_note : msg * "; " * ridge_note)
 
+    # Returns (fit, message, finished). `finished` is `converged`, or a finished fit at a limit.
     tryfit(k; init...) = try
-        (_fitter(Y; family = family, K = k, kwargs..., ridge_kwarg..., init...), "")
+        fit, at_limit = _with_limit_note() do
+            _fitter(Y; family = family, K = k, kwargs..., ridge_kwarg..., init...)
+        end
+        (fit, "", _lv_converged(fit) || at_limit)
     catch e
         e isa InterruptException && rethrow()
         # An ArgumentError at K = 1 is a misconfiguration, not a hard K: surface it.
         (k == 1 && e isa ArgumentError && isempty(init)) && rethrow()
-        (nothing, sprint(showerror, e))
+        (nothing, sprint(showerror, e), false)
     end
 
     # Bar: best logLik of any converged, non-runaway fit at a smaller K. Accepted fits
@@ -406,25 +427,26 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
     # (non-monotone) or excluded (runaway), so this equals the last accepted fit.
     llbar = -Inf
     for k in 1:Kmax
-        fit, msg = tryfit(k)
+        fit, msg, finished = tryfit(k)
         prev = isempty(fits) ? nothing : fits[end]
         llprev = llbar
         tolk(ll) = max(tol, 1e-6 * abs(ll))
         runaway(f) = _lv_runaway(f, family; max_latent_sd = max_latent_sd, ratio_max = ratio_max)
-        acceptable(f) = f !== nothing && (_lv_converged(f) || !require_converged) && isempty(runaway(f)) &&
+        acceptable(f, fin) = f !== nothing && (fin || !require_converged) && isempty(runaway(f)) &&
                         _lv_bar_value(f) >= llprev - tolk(llprev)
         status = :ok
-        if !acceptable(fit) && fit !== nothing && warm_start && prev !== nothing
+        if !acceptable(fit, finished) && fit !== nothing && warm_start && prev !== nothing
             init = _lv_warm_start(prev, k)
             if init !== nothing
-                refit, _ = tryfit(k; init...)
-                acceptable(refit) && ((fit, status) = (refit, :warm_start))
+                refit, _, refinished = tryfit(k; init...)
+                acceptable(refit, refinished) &&
+                    ((fit, finished, status) = (refit, refinished, :warm_start))
             end
         end
         if fit === nothing
             push!(attempts, (K = k, status = :failed, loglik = NaN, message = withridge(msg)))
             continue
-        elseif require_converged && !_lv_converged(fit)
+        elseif require_converged && !finished
             push!(attempts, (K = k, status = :unconverged, loglik = _loglik(fit), message = withridge("")))
             continue
         elseif !isempty(runaway(fit))
@@ -442,7 +464,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         # false, which switched the non-monotone check off for the rest of the sweep.
         bar_k = _lv_bar_value(fit)
         isfinite(bar_k) && (llbar = max(llbar, bar_k))
-        kept = _lv_converged(fit) ? "" : "optimiser did not report convergence; kept (not runaway, logLik non-decreasing)"
+        kept = _lv_converged(fit) ? "" : finished ? _LV_AT_LIMIT : "optimiser did not report convergence; kept (not runaway, logLik non-decreasing)"
         if !isfinite(bar_k)
             nonfinite = "log-likelihood is not finite; kept in the table, cannot be chosen, and is not the bar for larger K"
             kept = isempty(kept) ? nonfinite : kept * "; " * nonfinite
@@ -456,6 +478,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         push!(bicns, bic(fit, nsites))
         push!(aiccs, _lv_aicc(aics[end], nps[end], _lv_nobs(fit, Y, mask)))
         push!(convs, _lv_converged(fit))
+        push!(finishes, finished)
         push!(pds, pd_hessian ? _lv_pd_hessian(fit, Y, kwargs) : missing)
         push!(fits, fit)
     end
@@ -468,7 +491,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
                          join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
 
     crit = criterion === :aic ? aics : criterion === :bic ? bics : bicns
-    eligible = findall(i -> convs[i] && isfinite(crit[i]), eachindex(crit))
+    eligible = findall(i -> finishes[i] && isfinite(crit[i]), eachindex(crit))
     isempty(eligible) && error("select_lv: no accepted K in 1:$Kmax has a finite $criterion " *
                                "among converged fits; attempts: " *
                                join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))

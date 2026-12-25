@@ -75,11 +75,17 @@ function _gaussian_limit_verdict(model::GllvmModel, pars, loglik::Real, res, sto
     status === :converged && model.K_phy == 0 &&
         return true, _fit_unavailable_convergence(loglik)
     _warn_gaussian_limit(status, boundary, phylo)
+    status in (:boundary, :degenerate) && _gaussian_residual_left(pars) && _note_fit_at_limit()
     gres = Optim.g_residual(res)
     rel = isfinite(gres) ? gres / max(1.0, abs(loglik)) : Inf
     return status === :converged, FitConvergence(status, stop_ok, rel, rel, pd, false,
         Float64(loglik), Float64(loglik), 0.0, pd, String[], :ml, true, boundary)
 end
+
+# Is there a residual variance left at all? Responses that `K` latent variables reproduce exactly
+# drive the shared σ_eps to zero (up to rounding), and the log-likelihood has no upper bound.
+_gaussian_residual_left(pars) =
+    pars.σ_eps > 1e-7 * maximum(t -> norm(view(pars.Λ, t, :)), axes(pars.Λ, 1); init = 0.0)
 
 # The refit used by the Gaussian bootstrap routes: a refit at a limit is kept.
 _gaussian_bootstrap_refit(y; kwargs...) = fit_gaussian_gllvm(y; kwargs..., _flag_limits = false)
@@ -111,15 +117,18 @@ function _warn_gaussian_limit(status::Symbol, boundary, phylo::Bool)
 end
 
 # The Heywood screen for a Gaussian fit that was not finished by `_fit_gaussian_gllvm_exact`
-# (masked, offset, AGHQ and `lambda_constraint` fits). Same rule, same warning.
-function _gaussian_heywood_screen(fit::GllvmFit)
+# (masked, offset, AGHQ, `loading_ridge` and `lambda_constraint` fits). Same rule, same warning.
+# `log_prior` is the penalty of a fit with a loading ridge.
+function _gaussian_heywood_screen(fit::GllvmFit; log_prior::Real = 0.0)
     fit.converged || return fit
     traits = _heywood_traits_from(fit.pars, fit.model)
     isempty(traits) && return fit
     boundary = [string("trait ", t) for t in traits]
     _warn_gaussian_limit(:boundary, boundary, false)
-    record = FitConvergence(:boundary, true, NaN, NaN, false, false, fit.logLik, fit.logLik,
-        0.0, false, String[], :ml, true, boundary)
+    _gaussian_residual_left(fit.pars) && _note_fit_at_limit()
+    penalized = !iszero(log_prior)
+    record = FitConvergence(:boundary, true, NaN, NaN, false, penalized, fit.logLik + log_prior,
+        fit.logLik, log_prior, false, String[], penalized ? :penalised : :ml, true, boundary)
     return GllvmFit(fit.model, fit.pars, fit.logLik, fit.n_iter, false, fit.optim_result,
         fit.cputime, fit.integration, fit.optimizer_info, record)
 end
@@ -150,7 +159,7 @@ function boundary_params(fit::GllvmFit)
 end
 
 """
-    convergence_status(fit::GllvmFit; y = nothing) -> Symbol
+    convergence_status(fit::GllvmFit; y = nothing, X = nothing, Σ_phy = nothing) -> Symbol
 
 Why a Gaussian fit is, or is not, reported as converged. The first that applies:
 
@@ -159,13 +168,21 @@ Why a Gaussian fit is, or is not, reported as converged. The first that applies:
 3. `:degenerate`: the curvature is not positive definite, so some parameters are not
    identified. Fits with phylogenetic loadings (`K_phy > 0`) and at most 100 parameters are
    checked when they are made.
-   For other fits it is checked here if the responses `y` are given, or are stored in the
-   fit, and `confint` accepts the fit; otherwise this check is skipped.
+   Any other fit is checked here when you give the responses `y` that it was made from, or
+   when the fit stores them. Give `X` too if the fit was made with covariates, and `Σ_phy` if
+   it has a phylogenetic block. Without `y` this check is skipped, and it is always skipped for
+   fits with `X_lv`. For a fit with a `loading_ridge` it looks at the likelihood without the ridge.
 4. `:converged`.
 
 `fit.converged` is `false` for 1 and 2, and for 3 in a fit that was checked when it was made.
+
+An `ArgumentError` says so when `y`, `X` or `Σ_phy` does not have the size of the data in the
+fit, or when `y` is given without the `X` or `Σ_phy` that the fit needs.
 """
-function convergence_status(fit::GllvmFit; y::Union{Nothing, AbstractMatrix} = nothing)
+function convergence_status(fit::GllvmFit; y::Union{Nothing, AbstractMatrix} = nothing,
+        X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+        Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+    y === nothing || _check_status_data(fit, y, X, Σ_phy)
     if !fit.converged
         c = fit.convergence
         return c.optimizer_finished && c.status in (:boundary, :degenerate) ? c.status :
@@ -173,12 +190,26 @@ function convergence_status(fit::GllvmFit; y::Union{Nothing, AbstractMatrix} = n
     end
     data = y !== nothing ? y :
            _has_gaussian_record(fit) ? fit.integration.data.responses : nothing
-    data === nothing && return :converged
-    ci = try
-        confint(fit, data)
-    catch e
-        e isa ArgumentError || rethrow()
-        return :converged
-    end
+    (data === nothing || _has_lv_predictor(fit)) && return :converged
+    ci = confint(fit, data; X = X, Σ_phy = Σ_phy)
     return ci.pd_hessian && all(isfinite, ci.se) ? :converged : :degenerate
+end
+
+# The Hessian in `convergence_status` is that of the fitted model only when it gets the data and
+# the covariates of the fit.
+function _check_status_data(fit::GllvmFit, y, X, Σ_phy)
+    p, n = fit.model.p, get(fit.pars, :n_sites, size(y, 2))
+    size(y) == (p, n) || throw(ArgumentError(
+        "convergence_status: `y` has size $(size(y)), but the fit was made from $p traits " *
+        "(rows) and $n sites (columns). Pass the matrix given to the fitter"))
+    # The fit stores its own design, or the check is skipped.
+    (_has_gaussian_record(fit) || _has_lv_predictor(fit)) && return nothing
+    q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    X === nothing && q > 0 && !_has_intercept_design(fit) && throw(ArgumentError(
+        "convergence_status: this fit has covariates, so `y` alone does not give its " *
+        "curvature. Pass `X` too, the design array given to the fitter"))
+    Σ_phy === nothing && (fit.model.K_phy > 0 || fit.model.has_phy_unique) && throw(ArgumentError(
+        "convergence_status: this fit has a phylogenetic block. Pass `Σ_phy` too, the matrix " *
+        "given to the fitter"))
+    return nothing
 end

@@ -649,6 +649,7 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     # the objective is flat in φ and the reported φ is the start value, not an estimate.
     # Keep the numbers, report the fit as not converged, and say which parameter is unidentified.
     if all(<=(1), msk === nothing ? Nm : view(Nm, msk))
+        conv && _note_fit_at_limit()
         conv = false
         @warn string("fit_beta_binomial_gllvm: every observed cell has N <= 1, so the beta-binomial ",
             "is a Bernoulli model and the precision φ is not identified; the reported φ = ",
@@ -845,6 +846,7 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     flat = [labels[g] for g in 1:G if all(Nm[t, i] <= 1 for t in 1:p, i in 1:n
                                           if gidx[t] == g && (msk === nothing || msk[t, i]))]
     if !isempty(flat)
+        conv && _note_fit_at_limit()
         conv = false
         @warn string("fit_beta_binomial_gllvm_grouped: every observed cell in dispersion group(s) ",
             join(flat, ", "), " has N <= 1, so those traits are Bernoulli and their precision φ ",

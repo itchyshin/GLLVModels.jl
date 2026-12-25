@@ -199,6 +199,7 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     heywood = conv && _flag_limits ? heywood_traits(gfit) : Int[]
     if !isempty(heywood)
         conv = false
+        _gaussian_residual_left(gfit.pars) && _note_fit_at_limit()
         @warn string("fit_lognormal_gllvm: Heywood boundary: ",
             join((string("trait ", t) for t in heywood), ", "), " has communality above ",
             _HEYWOOD_COMMUNALITY, " on the log scale, so almost no variance is left for the ",

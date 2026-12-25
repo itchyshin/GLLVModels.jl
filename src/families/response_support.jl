@@ -270,6 +270,10 @@ function _all_species_all_zero_counts(Y::AbstractMatrix, mask)
     return seen
 end
 
+# The fitters whose all-zero species also leave the zero-inflation term without an estimate.
+const _ZI_ZERO_COLUMN_CALLERS =
+    ("fit_zip_gllvm", "fit_zinb_gllvm", "fit_zip_gllvm_cov", "fit_zinb_gllvm_cov")
+
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
 # large negative value and the optimiser still reports convergence. The Poisson, ZIP, ZINB
@@ -287,12 +291,12 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
     isempty(cols) && return nothing
     # ZIP and ZINB: the zero-inflation logit can also absorb the column, so it runs off too (observed on
     # 24 ZIP fits: logit +13 to +1600 and intercept -12 to -1500).
-    zinote = caller in ("fit_zip_gllvm", "fit_zinb_gllvm") ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
+    zinote = caller in _ZI_ZERO_COLUMN_CALLERS ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
     # Hurdle: only the presence intercept runs off. The count part sees positive cells only, so the count
     # intercept of such a species does not enter the likelihood and stays at its start value.
     fate = caller == "fit_hurdle_poisson_gllvm" ?
         "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so the fit is reported as not converged." :
-        caller in ("fit_zip_gllvm", "fit_zinb_gllvm") ?
+        caller in _ZI_ZERO_COLUMN_CALLERS ?
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so the fit is reported as not converged." :
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified."
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but $fate$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
@@ -302,8 +306,11 @@ end
 # Verdict half of the rule above. `user_fit` is the fitter's `_warn_zero_columns`: bootstrap refits and
 # restarts pass `false`, because a simulated data set that loses its only non-zero count must stay in
 # the bootstrap sample as before.
-_converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask, user_fit::Bool) =
-    conv && !(user_fit && !isempty(_all_zero_count_column_indices(Y, mask)))
+function _converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask, user_fit::Bool)
+    conv && user_fit && !isempty(_all_zero_count_column_indices(Y, mask)) || return conv
+    _note_fit_at_limit()
+    return false
+end
 
 # _check_dispersion_init(x, name, caller; lo = 0.0, hi = Inf, scalar = false)
 #

@@ -67,3 +67,41 @@ end
     @test all(isfinite, g)
     @test maximum(abs, g) / max(1.0, abs(nll(θ̂))) <= 1e-3
 end
+
+@testset "convergence_status(fit; y) uses the model of the fit" begin
+    rng = StableRNG(31)
+    p, n = 6, 80
+    Λ = [0.8 0.5 0.3 0.6 0.4 0.7]'
+    E = Λ * randn(rng, 1, n) .+ 0.6 .* randn(rng, p, n)
+    X = randn(rng, p, n, 2)
+    Y = E .+ 0.8 .* X[:, :, 1]
+    fit = fit_gaussian_gllvm(Y; K = 1, X = X)
+    @test fit.converged
+    @test confint(fit, Y; X = X).pd_hessian
+    @test convergence_status(fit) === :converged
+    @test convergence_status(fit; y = Y, X = X) === :converged
+    # without X the Hessian would be that of another model
+    @test_throws r"this fit has covariates.*Pass `X` too" convergence_status(fit; y = Y)
+    @test_throws ArgumentError convergence_status(fit; y = Y, X = X[:, 1:70, :])
+    # a mask or an offset is stored in the fit together with the covariates
+    mask = trues(p, n); mask[2, 1:3] .= false
+    fitm = fit_gaussian_gllvm(Y; K = 1, X = X, mask = mask)
+    @test convergence_status(fitm; y = Y) === :converged
+
+    # a phylogenetic block needs its matrix
+    S = [i == j ? 1.0 : 0.5 for i in 1:p, j in 1:p]
+    Yp = E .+ [0.9, -0.7, 0.4, 1.1, -0.5, 0.8]
+    fitp = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+        fit_gaussian_gllvm(Yp; K = 1, has_phy_unique = true, Σ_phy = S)
+    end
+    if fitp.converged
+        @test convergence_status(fitp; y = Yp, Σ_phy = S) in (:converged, :degenerate)
+    end
+    @test_throws r"phylogenetic block.*Pass `Σ_phy` too" convergence_status(fitp; y = Yp)
+
+    # y of the wrong size is an error, not "converged"
+    fit0 = fit_gaussian_gllvm(E; K = 1)
+    @test convergence_status(fit0; y = E) === :converged
+    @test_throws r"`y` has size \(6, 70\)" convergence_status(fit0; y = E[:, 1:70])
+    @test_throws r"`y` has size \(80, 6\)" convergence_status(fit0; y = permutedims(E))
+end
