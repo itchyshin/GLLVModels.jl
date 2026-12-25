@@ -4933,23 +4933,35 @@ function _lv_bootstrap(fit, Y, X_lv, N, q_lv::Integer, level::Real,
 end
 
 # ---------------------------------------------------------------------------
-# bootstrap_ci twin for Laplace zero-inflated fits (#1549 / #1494 pattern).
+# bootstrap_ci twin for Laplace / family fits (#1494 / #1549).
+# Excludes `CensoredPoissonFit`, whose censoring limits prevent simulation.
 # ---------------------------------------------------------------------------
 
-"""
-    bootstrap_ci(fit::Union{ZIPFit, ZINBFit}, Y; parm = nothing, method::Symbol = :bootstrap, kwargs...) -> NamedTuple
+const _BootstrapCIFamilyFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaFit,
+                                    GammaFit, ExponentialFit, TweedieFit, BetaBinomialFit,
+                                    RowRandomFit, LognormalFit, TruncatedPoissonFit,
+                                    TruncatedNegBin2Fit, StudentTFit, ZIPFit, ZINBFit}
 
-Parametric bootstrap confidence intervals for [`ZIPFit`](@ref) and
-[`ZINBFit`](@ref): a thin wrapper around
+"""
+    bootstrap_ci(fit, Y; parm = nothing, method::Symbol = :bootstrap, kwargs...) -> NamedTuple
+
+Parametric bootstrap confidence intervals for non-Gaussian family fits that
+support `confint(fit, Y; method = :bootstrap)`: [`PoissonFit`](@ref),
+[`BinomialFit`](@ref), [`NBFit`](@ref), [`NB1Fit`](@ref), [`GP1Fit`](@ref),
+[`BetaFit`](@ref), [`GammaFit`](@ref), [`ExponentialFit`](@ref),
+[`TweedieFit`](@ref), [`BetaBinomialFit`](@ref), [`RowRandomFit`](@ref),
+[`LognormalFit`](@ref), [`TruncatedPoissonFit`](@ref),
+[`TruncatedNegBin2Fit`](@ref), [`StudentTFit`](@ref), [`ZIPFit`](@ref), and
+[`ZINBFit`](@ref). This is a thin wrapper around
 [`confint`](@ref)(`fit`, `Y`; `method = :bootstrap`, …) with the same keywords
-(`n_boot`, `seed`, `level`, `parallel`, `offset`, …). `method` must be
-`:bootstrap`; any other value raises `ArgumentError`.
+(`n_boot`, `seed`, `level`, `parallel`, `offset`, `mask`, `N`, …). `method`
+must be `:bootstrap`; any other value raises `ArgumentError`.
 
 ```julia
-ci = bootstrap_ci(fit, Y; parm = "betac[1]", n_boot = 200, seed = 1)
+ci = bootstrap_ci(fit, Y; parm = "beta[1]", n_boot = 200, seed = 1)
 ```
 """
-function bootstrap_ci(fit::Union{ZIPFit, ZINBFit}, Y::AbstractMatrix;
+function bootstrap_ci(fit::_BootstrapCIFamilyFit, Y::AbstractMatrix;
                       parm = nothing, method::Symbol = :bootstrap, kwargs...)
     # `method` is an explicit keyword so it cannot ride in `kwargs` and
     # override the bootstrap route (Julia keeps the rightmost keyword).
