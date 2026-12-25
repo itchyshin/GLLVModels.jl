@@ -36,7 +36,7 @@
   "gllvmtmb_version": "0.7.1",
   "gllvmtmb_remote_sha": "absent",
   "r_version": "4.6.1",
-  "glvmodels_commit": "dae1229a42be22a9a480e12052e1d006755802ff",
+  "glvmodels_commit": "8fc27f754798ee7bff8f777b05ad3f2a095315cf",
   "glvmodels_worktree_dirty": [],
   "julia_version": "1.10.12",
   "threads": {
@@ -44,7 +44,7 @@
     "openblas": "1",
     "omp": "1"
   },
-  "r_elapsed_s": 0.61040186882019,
+  "r_elapsed_s": 1.20068311691284,
   "comparison": {
     "pin": "P1",
     "cases": [
