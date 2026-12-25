@@ -288,6 +288,36 @@ function _ci_offset(offset, Y::AbstractMatrix, mask)
     return O
 end
 
+# The adapter's objective must be computable at the fitted values. Every adapter wraps its
+# marginal in a `try` and returns the barrier 1e12 when the marginal throws or is not finite,
+# which is right inside an optimiser or a profile search but wrong at the estimates themselves:
+# the finite-difference Hessian of a constant is all NaN, so `confint`, `stderror` and `vcov`
+# returned NaN for every term with `pd_hessian = false` and no message. The case that reaches
+# this most often is a fit made from a `Y` with `missing` cells on a fit type whose adapter
+# has no route for unobserved cells (`GllvmCovFit`, `RowEffectFit`, `OrdinalPerTraitCovFit`,
+# `BetaBinomialFit`, `TweedieFit`, `OrderedBetaFit`): the marginal throws on the first
+# `missing`. It is refused here, with the count of `missing` cells when there are any.
+function _ci_require_objective(fit, ad::_FamilyCI, Y::AbstractMatrix)
+    v = try
+        ad.nll(ad.θ)
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    (isfinite(v) && v != 1e12) && return nothing
+    T = nameof(typeof(fit))
+    nmiss = Missing <: eltype(Y) ? count(ismissing, Y) : 0
+    nmiss > 0 && throw(ArgumentError(
+        "confint: Y has $nmiss `missing` cell(s), and the interval code for $T has no route for " *
+        "unobserved cells, so the log-likelihood of the fit cannot be evaluated and every standard " *
+        "error would be NaN. Intervals for a fit made from a Y with missing cells are not " *
+        "available for this fit type."))
+    throw(ArgumentError(
+        "confint: the log-likelihood of this $T cannot be evaluated at the fitted values on the " *
+        "data given (the marginal threw or was not finite), so every standard error would be NaN. " *
+        "Pass the Y (and N, X, offset, mask) the fit was made from."))
+end
+
 # The objective `ad` rebuilds must be the fit's own. At the fitted values it reproduces the
 # fit's log-likelihood only if the same data and the same offset went in; a fit made with
 # an offset, checked without it (or with another), is off by tens of log-likelihood units
@@ -4000,6 +4030,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         end
         _check_ci_objective(fit, ad, O, objective, alt)
     end
+    _ci_require_objective(fit, ad, Y)
     return ad, is_aghq
 end
 
