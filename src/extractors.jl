@@ -219,6 +219,50 @@ function extract_Sigma(fit::TwoLevelFit; level::Symbol = :unit, part::Symbol = :
 end
 
 """
+    extract_Sigma_B(fit) -> Union{Nothing, NamedTuple}
+
+Between-unit (`:unit`) covariance matrix and correlation matrix, mirroring
+`gllvmTMB::extract_Sigma_B()`. Calls `extract_Sigma(fit; level = :unit,
+part = :total)` and returns `(Sigma_B = out.Sigma, R_B = out.R)`, or `nothing`
+if `extract_Sigma` returns `nothing`.
+
+For new code, prefer the canonical unified API [`extract_Sigma`](@ref) with
+`level = :unit`, which also supports `part = :shared` and `part = :unique` as
+well as additional tiers. This wrapper emits no deprecation warning in Julia
+and mirrors R's soft-deprecated compatibility wrapper.
+"""
+function extract_Sigma_B(fit)
+    out = extract_Sigma(fit; level = :unit, part = :total)
+    out === nothing && return nothing
+    return (Sigma_B = out.Sigma, R_B = out.R)
+end
+
+"""
+    extract_Sigma_W(fit) -> Union{Nothing, NamedTuple}
+
+Within-unit (`:unit_obs`) covariance matrix and correlation matrix, mirroring
+`gllvmTMB::extract_Sigma_W()`. Calls `extract_Sigma(fit; level = :unit_obs,
+part = :total)` and returns `(Sigma_W = out.Sigma, R_W = out.R)`, or `nothing`
+if `extract_Sigma` returns `nothing`.
+
+On a [`TwoLevelFit`](@ref), `Sigma_W` is the fitted within-individual
+covariance `fit.Σ_W`. On a [`GllvmFit`](@ref), `extract_Sigma` at
+`level = :unit_obs` always includes `σ_eps^2 * I` (collapsing to `σ_eps^2 * I`
+when no within-unit loading or diagonal block is present) and therefore
+returns a matrix rather than `nothing`.
+
+For new code, prefer the canonical unified API [`extract_Sigma`](@ref) with
+`level = :unit_obs`, which also supports `part = :shared` and `part = :unique`
+as well as additional tiers. This wrapper emits no deprecation warning in Julia
+and mirrors R's soft-deprecated compatibility wrapper.
+"""
+function extract_Sigma_W(fit)
+    out = extract_Sigma(fit; level = :unit_obs, part = :total)
+    out === nothing && return nothing
+    return (Sigma_W = out.Sigma, R_W = out.R)
+end
+
+"""
     extract_Sigma_table(fit; level::Symbol = :unit, part::Symbol = :total)
         -> Vector{<:NamedTuple}
 
