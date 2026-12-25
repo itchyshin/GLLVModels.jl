@@ -1609,22 +1609,26 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
 
     boundary = false
     if bounds !== nothing
-        # The expansion passed the edge of the support, where no refit can reach its
-        # target, and ended without a crossing. The crossing, if there is one, lies
-        # between the estimate and the edge: search there. Every refit starts from θ̂: the
-        # refit at the edge ends at extreme parameters, and a start there kept later
-        # refits at a deviance far above the profile.
-        if isnan(lower) && isfinite(lo_b) && tried_lo < lo_b
+        # When the expansion passes the edge of the support, no refit there can reach its
+        # target, so neither a bound beyond the edge nor "no crossing" says where the
+        # crossing is. If there is one it lies between the estimate and the edge: search
+        # there. Every refit starts from θ̂: the refit at the edge ends at extreme
+        # parameters, and a start there kept later refits at a deviance far above the
+        # profile. A deviance below the cutoff at the edge gives NaN here, and
+        # `_derived_bound_side` then returns the edge.
+        if isfinite(lo_b) && tried_lo < lo_b && !(lower ≥ lo_b)
             from_fit = c -> (θ_warm_lower = θ̂; deviance_lower(c))
-            lower = _derived_bisect_side(from_fit, g_hat, lo_b - g_hat, cutoff;
+            inner = _derived_bisect_side(from_fit, g_hat, lo_b - g_hat, cutoff;
                                          max_expand = 1, max_bisect = max_bisect,
                                          bound = lo_b)
+            isnan(inner) || (lower = inner)
         end
-        if isnan(upper) && isfinite(hi_b) && tried_hi > hi_b
+        if isfinite(hi_b) && tried_hi > hi_b && !(upper ≤ hi_b)
             from_fit = c -> (θ_warm_upper = θ̂; deviance_upper(c))
-            upper = _derived_bisect_side(from_fit, g_hat, hi_b - g_hat, cutoff;
+            inner = _derived_bisect_side(from_fit, g_hat, hi_b - g_hat, cutoff;
                                          max_expand = 1, max_bisect = max_bisect,
                                          bound = hi_b)
+            isnan(inner) || (upper = inner)
         end
         lower, at_lo = _derived_bound_side(deviance_lower, lower, lo_b, cutoff, true)
         upper, at_hi = _derived_bound_side(deviance_upper, upper, hi_b, cutoff, false)
