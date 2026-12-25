@@ -108,6 +108,8 @@ end
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                  Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};

@@ -545,6 +545,8 @@ returns the linear predictor `η = β + Λ ẑ`; `type=:mean` returns the succes
 probability `μ = linkinv(link, η)` (η clamped). Note `:mean` is the per-trial
 success probability, not the count mean `E[y] = N·μ`. `mask` is passed to `getLV`; a
 masked cell still gets its fitted value.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean, mask = nothing)
@@ -739,6 +741,8 @@ In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` = unobserved) and
 `missing` cells of `Y` are read as unobserved when the site scores are found, so
 a fit made with masked cells is predicted without the placeholder values there.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean,
@@ -923,6 +927,8 @@ In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 success probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` =
 unobserved) and `missing` cells of `Y` are read as unobserved when the site
 scores are found.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix,
         X::AbstractArray{<:Real, 3};
