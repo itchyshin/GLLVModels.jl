@@ -153,6 +153,20 @@ No live RCall. See after-task `2026-12-12-g18-f1-gaussian-cv-mask.md`.
 2026-12-06: miss_fixed_effect_priors follow-up on PR #1679. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl"); include("test/auto/test_prior_table.jl")'`: fixed_effect_priors 80 passed, 0 failed (constructor 27, Gaussian wrap 20, Gaussian fixture 12, binomial K=0 12, shared slope 9); neighbor prior table 85 passed, 0 failed (45 + 40). R extension fixtures from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, TMB 1.9.10, `TMB::openmp(1)`. Comparator holds for binomial logit and probit `K=0` coefficients, unpenalised logLik, and local posterior SEs, and for the shared logit slope. Gaussian latent rank and species-specific `trait:x` slopes are not pinned. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. See after-task `2026-12-06-miss-fixed-effect-priors-ext.md`.
 
 2026-12-06: miss_fixed_effect_priors Gaussian slice. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl")'`: 54 passed, 0 failed (constructor 27, Gaussian wrap 17, R fixture 10). Neighbor `test/auto/test_prior_table.jl`: 85 passed, 0 failed (45 + 40). No `API_STABLE` test exists. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. R fixture from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, `TMB::openmp(1)`. Comparator holds: constructor SD max abs 4.44e-15; coef max abs 4.94e-8; logLik abs 2.21e-7; sigma abs 1.27e-8. See after-task `2026-12-06-miss-fixed-effect-priors.md`.
+2026-12-06: fam_categorical_latent, experimental d=1 Laplace categorical response
+with one shared site factor (`fit_multinomial_gllvm_latent`). This is not
+miss_categorical / #1681 (`fit_mi_discrete_gllvm`). Julia 1.10.14,
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`,
+`julia --project=. --startup-file=no -e 'include("test/test_fam_categorical_latent.jl"); include("test/test_multinomial.jl"); include("test/test_multinomial_separation.jl"); include("test/test_k_argument_check.jl")'`:
+fam_categorical_latent 18 passed; multinomial family 41 passed; multinomial
+separation 51 passed; K argument check 37 passed; 147 passed, 0 failed,
+0 errored. R fixture: gllvmTMB 0.9.1 (`79f276a56ed3c2c48fadc38c96e6e0feb514a668`),
+R 4.3.3, seed 1206, 80 sites × 8 replicates, K=3. At R's (β, λ), Julia Laplace
+logLik abs diff 3.070e-12. Independent Julia fit: logLik abs 6.276e-11;
+β abs 1.144e-6 and 5.202e-8; sign-aligned λ abs 4.190e-7 and 7.287e-7.
+Scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)` holds on all five
+quantities. JET, Aqua, Allocs, Documenter, and `Pkg.test()` were not run.
+See after-task `2026-12-06-fam-categorical-latent.md`.
 
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
