@@ -854,15 +854,21 @@ StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelih
 """
     bic(fit, n) -> Float64
     bic(fit, Y; mask = nothing) -> Float64
+    bic(fit::PoissonFit, Y; mask = nothing, weights = nothing) -> Float64
 
 Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
-cell-count convention, not the number of sites.
+cell-count convention, not the number of sites. For [`PoissonFit`](@ref),
+`weights` is forwarded to [`nobs`](@ref) for validation and positive-weight
+cell counting (weighted fits still refuse `bic` because their log-likelihood
+is undefined).
 """
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+StatsAPI.bic(fit::PoissonFit, Y::AbstractMatrix; mask = nothing, weights = nothing) =
+    StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask, weights = weights))
 
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
 # `nothing`). Only the size is compared, as for the stored offset in `predict`.
@@ -875,6 +881,7 @@ end
 
 """
     nobs(fit, [Y]; mask = nothing) -> Integer
+    nobs(fit::PoissonFit, Y; mask = nothing, weights = nothing) -> Integer
 
 Number of observed response cells: R's `p·n` cell-count convention, i.e.
 `length(Y)` minus any missing/masked cells — matching `nobs.gllvmTMB_multi`,
@@ -888,6 +895,14 @@ do not retain the mask they were fitted with, so pass it explicitly here for a
 masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
 the training size whose eltype does not allow `missing` (for example with imputed
 values in the unobserved cells), its training mask is counted.
+
+For a [`PoissonFit`](@ref), `weights` accepts the same shapes and validation
+rules as [`fit_poisson_gllvm`](@ref) (a real scalar, a length-`n` unit vector,
+or a `p×n`, `1×n`, or `p×1` matrix; finite and non-negative at observed cells).
+Unobserved cells (`mask == false` or `missing` in `Y`) are ignored and given
+weight `0`; when `weights` is given, `nobs` returns the count of observed cells
+with strictly positive weight (matching the Poisson convention that a zero
+weight drops the cell like `mask`, and weights are not frequency weights).
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -907,6 +922,17 @@ function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
         m = _training_gaussian_mask(fit, Y)
         m !== nothing && return count(m)
     end
+    return length(Y)
+end
+
+function StatsAPI.nobs(fit::PoissonFit, Y::AbstractMatrix; mask = nothing, weights = nothing)
+    if weights !== nothing
+        p, n = size(Y)
+        W = _normalize_weights(weights, p, n; Y = Y, mask = mask, caller = "nobs")
+        return count(>(0), W)
+    end
+    mask !== nothing && return count(mask)
+    Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
 
