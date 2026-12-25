@@ -135,7 +135,7 @@ _register_shard_table!(4, (
         "test_zib_x_identity.jl", "test_ordinal_fit.jl", "test_ordinal_logit_twin.jl",
         "test_issue_749_fit_gllvm_doc.jl", "test_issue_1421_binomial_n_scalar.jl", "test_gaussian_pervar_design.jl", "test_gaussian_fixed_residual.jl",
         "test_issue_1461_derived_wald_ci_doc.jl",
-        "test_formula_pervar.jl", "test_formula_default_x_guard.jl", "test_statsapi.jl",
+        "test_formula_pervar.jl", "test_formula_default_x_guard.jl", "test_formula_x_minus_one_1248.jl", "test_statsapi.jl",
         "test_cursor_1127fx_1569.jl",
         "test_cursor_1127fx_1566.jl",
         "test_postfit_zib_tweedie.jl", "test_extract_latent_scores.jl", "test_select_lv_759.jl",
@@ -896,6 +896,7 @@ println(_SHARD === nothing ?
     _shard_include("test_gaussian_pervar_heywood_736.jl")   # #736
     _shard_include("test_formula_pervar.jl")
     _shard_include("test_formula_default_x_guard.jl")
+    _shard_include("test_formula_x_minus_one_1248.jl")
     _shard_include("test_aicbic_newfits.jl")
     _shard_include("test_postfit.jl")
     _shard_include("test_issue_1420_predict_float01.jl")
