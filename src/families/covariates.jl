@@ -252,8 +252,11 @@ end
 # negligible next to the per-site mode searches at the θ sizes these fitters meet.
 _COV_BFGS() = Optim.BFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
 
-# Families whose marker can carry a ForwardDiff dual dispersion (NB1's field is
-# Float64-typed, so NB1 keeps the finite-difference gradient).
+# Families whose marker can carry a ForwardDiff dual dispersion. NB1's marker
+# is now parametric in `φ` (#935) so the grouped Wald gradient can differentiate
+# it; the shared covariate fitter still keeps the finite-difference gradient
+# (`_cov_ad_ok(::NB1) = false`) so that route's estimates stay on their current
+# path.
 _cov_ad_ok(::NB1) = false
 _cov_ad_ok(f)     = true
 

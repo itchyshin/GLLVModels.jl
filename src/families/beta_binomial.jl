@@ -49,11 +49,16 @@ named fitter to set its starting value ([`fit_beta_binomial_gllvm`](@ref),
 [`select_lv`](@ref) route uses the marker's `φ` to initialize its
 trait-specific precision estimates.
 """
-struct BetaBinom <: Distribution{Univariate, Discrete}
-    φ::Float64
+# `φ` is `Real` so a ForwardDiff dual can sit on the marker during the grouped
+# Laplace gradient (#935). Public constructors still store `Float64`.
+struct BetaBinom{T<:Real} <: Distribution{Univariate, Discrete}
+    φ::T
 end
 
-BetaBinom() = BetaBinom(1.0)
+# Integer φ still stores Float64, matching the old field type. Dual φ uses the
+# default parametric constructor.
+BetaBinom(φ::Integer) = BetaBinom{Float64}(Float64(φ))
+BetaBinom() = BetaBinom{Float64}(1.0)
 
 # logistic σ(x), numerically safe at large |x| (mirrors ordered_beta.jl).
 _bb_logistic(x) = x ≥ 0 ? inv(one(x) + exp(-x)) : (e = exp(x); e / (one(x) + e))
@@ -119,9 +124,61 @@ function betabinomial_logp(y, η, N, φ; link::Link = LogitLink())
            _bb_shift(a, y) + _bb_shift(b, N - y) - _bb_shift(φ, N)
 end
 
+# Derivatives of `_bb_shift` matching the coded branches (loggamma for x ≤ 50,
+# Stirling otherwise). Used only by the Dual score/weight path (#935).
+function _bb_shift_d1(x, n)
+    n == 0 && return zero(x)
+    if x <= 50
+        return digamma(x + n) - digamma(x) - n / x
+    end
+    Sp(z) = (w = inv(z * z);
+             -inv(12z * z) + 3w * inv(360z * z) - 5w * w * inv(1260z * z) +
+             7w * w * w * inv(1680z * z))
+    return log1p(n / x) + (x + n - 1 // 2) * (-n / (x * (x + n))) + Sp(x + n) - Sp(x)
+end
+
+function _bb_shift_d2(x, n)
+    n == 0 && return zero(x)
+    if x <= 50
+        return trigamma(x + n) - trigamma(x) + n / (x * x)
+    end
+    Spp(z) = (w = inv(z * z);
+              2inv(12z^3) - 12w * inv(360z^3) + 30w * w * inv(1260z^3) -
+              56w * w * w * inv(1680z^3))
+    u = x + n - 1 // 2
+    v = -n / (x * (x + n))
+    vp = n * (2x + n) / (x * (x + n))^2
+    return v + (v + u * vp) + Spp(x + n) - Spp(x)
+end
+
+# Analytic score/weight for Dual η or φ. Matches `_bb_score_weight` on the
+# Float64 nested-ForwardDiff path to ~1e-13 (logit). Other links keep nested AD
+# only on the Float64 path; the grouped Wald gradient is logit-only.
+function _bb_score_weight_logit_ad(y, η, N, φ)
+    μ_raw = linkinv(LogitLink(), η)
+    μv = ForwardDiff.value(μ_raw)
+    bound = !(_BB_MU_LO < μv < _BB_MU_HI)
+    μ = bound ? clamp(μ_raw, _BB_MU_LO, _BB_MU_HI) : μ_raw
+    me = bound ? zero(μ) : μ * (one(μ) - μ)
+    a = μ * φ
+    b = (one(μ) - μ) * φ
+    dldμ = y / μ - (N - y) / (one(μ) - μ) + φ * _bb_shift_d1(a, y) - φ * _bb_shift_d1(b, N - y)
+    s = dldμ * me
+    d2ldμ2 = -y / μ^2 - (N - y) / (one(μ) - μ)^2 +
+             φ^2 * _bb_shift_d2(a, y) + φ^2 * _bb_shift_d2(b, N - y)
+    dme = bound ? zero(μ) : me * (one(μ) - 2μ)
+    W = max(-(d2ldμ2 * me^2 + dldμ * dme), oftype(μ, 1e-8))
+    return s, W
+end
+
 # Per-trait score s_t = ∂log p/∂η and weight W_t = −∂²log p/∂η², via ForwardDiff
 # on the scalar map η → log p. W clamped to ≥ 1e-8 to keep Λ'WΛ + I SPD.
+# Float64 keeps that nested derivative. Dual η or φ (the grouped Wald gradient)
+# uses the analytic logit derivatives, which match the nested values.
 function _bb_score_weight(y, η, N, φ; link::Link = LogitLink())
+    if !(η isa Float64 && φ isa Float64) && link isa LogitLink
+        return _bb_score_weight_logit_ad(y, η, N, φ)
+    end
     f = ηv -> betabinomial_logp(y, ηv, N, φ; link = link)
     g = ηv -> ForwardDiff.derivative(f, ηv)
     s = g(η)
@@ -353,6 +410,96 @@ function betabinomial_grouped_marginal_loglik_laplace(Y::AbstractMatrix, N::Abst
                                           maxiter = maxiter, tol = tol)
     end
     return acc
+end
+
+# Differentiable per-site BB Laplace at the implicit-step point. Matches
+# `_beta_binomial_loglik_site`: no η clamp, observed W from `_bb_score_weight`.
+function _bb_grouped_site_diffable(y::AbstractVector, N::AbstractVector, Λ::AbstractMatrix,
+        η0::AbstractVector, link::Link, ẑ::AbstractVector, φvec::AbstractVector;
+        mask = nothing)
+    p = size(Λ, 1)
+    obs(t) = mask === nothing || mask[t]
+    η = η0 .+ Λ * ẑ
+    T = eltype(η)
+    s = zeros(T, p)
+    Wo = zeros(T, p)
+    @inbounds for t in 1:p
+        obs(t) || continue
+        st, Wt = _bb_score_weight(y[t], η[t], N[t], φvec[t]; link = link)
+        s[t] = st
+        Wo[t] = Wt
+    end
+    H = Λ' * (Wo .* Λ) + I
+    z = ẑ .+ (Matrix(H) \ (Λ' * s .- ẑ))
+    ηz = η0 .+ Λ * z
+    Tz = eltype(ηz)
+    W = zeros(Tz, p)
+    ℓ = zero(Tz)
+    @inbounds for t in 1:p
+        obs(t) || continue
+        ℓ += betabinomial_logp(y[t], ηz[t], N[t], φvec[t]; link = link)
+        _, Wt = _bb_score_weight(y[t], ηz[t], N[t], φvec[t]; link = link)
+        W[t] = Wt
+    end
+    A = Matrix(Λ' * (W .* Λ) + I)
+    return ℓ - 0.5 * dot(z, z) - 0.5 * _laplace_logdet(A)
+end
+
+# −∇θ of the grouped BB Laplace objective, θ = [β; γ_free; pack(Λ); log φ_1..φ_G].
+# Mode: the objective's own search (`_beta_binomial_mode_search` + 20× retry).
+function _bb_grouped_cov_negll_grad(Yc, Nm, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                    maxiter, tol; offset = nothing)
+    try
+        n = size(Yc, 2)
+        β = θ[1:p]; γ = θ[(p + 1):(p + q)]
+        Λ = unpack_lambda(θ[(p + q + 1):(p + q + rr)], p, K)
+        φg = exp.(θ[(p + q + rr + 1):(p + q + rr + G)])
+        φvec = [φg[gidx[t]] for t in 1:p]
+        if offset !== nothing && msk !== nothing
+            offset = ifelse.(msk, offset, 0.0)
+        end
+        O = q == 0 ? offset : _build_offset(X_fit, γ)
+        if q > 0 && offset !== nothing
+            O = O .+ offset
+        end
+        ẑs = Vector{Vector{Float64}}(undef, n)
+        for s in 1:n
+            mi = msk === nothing ? nothing : view(msk, :, s)
+            oi = O === nothing ? nothing : view(O, :, s)
+            z, ok = _beta_binomial_mode_search(view(Yc, :, s), view(Nm, :, s), Λ, β, φvec;
+                                               link = link, mask = mi, offset = oi,
+                                               maxiter = maxiter, tol = tol)
+            ok || ((z, ok) = _beta_binomial_mode_search(view(Yc, :, s), view(Nm, :, s), Λ, β, φvec;
+                                                        link = link, mask = mi, offset = oi,
+                                                        maxiter = 20 * maxiter, tol = tol))
+            ok || return nothing
+            ẑs[s] = z
+        end
+        function marg(θd)
+            βd = θd[1:p]; γd = θd[(p + 1):(p + q)]
+            Λd = unpack_lambda(θd[(p + q + 1):(p + q + rr)], p, K)
+            φgd = exp.(θd[(p + q + rr + 1):(p + q + rr + G)])
+            φvecd = [φgd[gidx[t]] for t in 1:p]
+            Od = q == 0 ? offset : _build_offset(X_fit, γd)
+            if q > 0 && offset !== nothing
+                Od = Od .+ offset
+            end
+            acc = zero(eltype(θd))
+            for s in 1:n
+                mi = msk === nothing ? nothing : view(msk, :, s)
+                η0 = Od === nothing ? βd : βd .+ view(Od, :, s)
+                acc += _bb_grouped_site_diffable(view(Yc, :, s), view(Nm, :, s), Λd, η0,
+                                                 link, ẑs[s], φvecd; mask = mi)
+            end
+            return acc
+        end
+        cfg = ForwardDiff.GradientConfig(marg, θ)
+        g = ForwardDiff.gradient(marg, θ, cfg)
+        return all(isfinite, g) ? -g : nothing
+    catch e
+        e isa InterruptException && rethrow()
+        return nothing
+    end
 end
 
 # `β_init` and `Λ_init` are packed into the start vector by position, so a wrong shape

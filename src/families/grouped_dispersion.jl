@@ -941,11 +941,142 @@ function _nb_grouped_cov_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, m
             end
             return acc
         end
-        g = ForwardDiff.gradient(marg, θ)
+        cfg = ForwardDiff.GradientConfig(marg, θ)
+        g = ForwardDiff.gradient(marg, θ, cfg)
         return all(isfinite, g) ? -g : nothing
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return nothing
     end
+end
+
+# Shared exact-gradient skeleton for the grouped Laplace objectives whose
+# per-site kernel is `_glm_*` (NB1, Beta, Gamma, Tweedie). Mode: the objective's
+# own site-mode chain at the primal θ. Log-det weight: the objective's own
+# grouped weight. `X_fit` may be `p×n×0` for the no-covariate adapters.
+function _grouped_disp_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                  hessian, maxiter, tol;
+                                  offset = nothing,
+                                  make_fams, site_mode, laplace_weight)
+    try
+        n = size(Yc, 2)
+        N1 = ones(Int, p)
+        β = θ[1:p]; γ = θ[(p + 1):(p + q)]
+        Λ = unpack_lambda(θ[(p + q + 1):(p + q + rr)], p, K)
+        disp = exp.(θ[(p + q + rr + 1):(p + q + rr + G)])
+        fams = make_fams(disp)
+        if offset !== nothing && msk !== nothing
+            offset = ifelse.(msk, offset, 0.0)
+        end
+        O = q == 0 ? offset : _build_offset(X_fit, γ)
+        if q > 0 && offset !== nothing
+            O = O .+ offset
+        end
+        ẑs = Vector{Vector{Float64}}(undef, n)
+        for s in 1:n
+            mi = msk === nothing ? nothing : view(msk, :, s)
+            oi = O === nothing ? nothing : view(O, :, s)
+            z, ok = site_mode(fams, view(Yc, :, s), N1, Λ, β, link;
+                              mask = mi, offset = oi,
+                              maxiter = maxiter, tol = tol)
+            ok || return nothing
+            ẑs[s] = z
+        end
+        function marg(θd)
+            βd = θd[1:p]; γd = θd[(p + 1):(p + q)]
+            Λd = unpack_lambda(θd[(p + q + 1):(p + q + rr)], p, K)
+            dispd = exp.(θd[(p + q + rr + 1):(p + q + rr + G)])
+            famsd = make_fams(dispd)
+            Od = q == 0 ? offset : _build_offset(X_fit, γd)
+            if q > 0 && offset !== nothing
+                Od = Od .+ offset
+            end
+            acc = zero(eltype(θd))
+            for s in 1:n
+                y = view(Yc, :, s)
+                mi = msk === nothing ? nothing : view(msk, :, s)
+                η0 = Od === nothing ? βd : βd .+ view(Od, :, s)
+                ldw = (t, μ, me, η) -> laplace_weight(hessian, famsd[t], μ, me,
+                                                      y[t], link, η)
+                acc += _cov_site_diffable(famsd, y, N1, Λd, η0, link,
+                                          ẑs[s], ldw; mask = mi)
+            end
+            return acc
+        end
+        cfg = ForwardDiff.GradientConfig(marg, θ)
+        g = ForwardDiff.gradient(marg, θ, cfg)
+        return all(isfinite, g) ? -g : nothing
+    catch e
+        e isa InterruptException && rethrow()
+        return nothing
+    end
+end
+
+function _nb1_grouped_cov_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                     hessian, maxiter, tol; offset = nothing)
+    make_fams = disp -> [NB1(disp[gidx[t]]) for t in 1:p]
+    site_mode = (fams, y, n, Λ, β, link; mask, offset, maxiter, tol) ->
+        _nb1_grouped_site_mode(fams, y, n, Λ, β, link;
+                               mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    laplace_weight = (hessian, f, μ, me, y, link, η) ->
+        _nb1_grouped_laplace_weight(hessian, f, μ, me, y, link)
+    return _grouped_disp_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                    hessian, maxiter, tol; offset, make_fams,
+                                    site_mode, laplace_weight)
+end
+
+function _beta_grouped_cov_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                      hessian, maxiter, tol; offset = nothing)
+    make_fams = disp -> [Beta(disp[gidx[t]], one(disp[gidx[1]])) for t in 1:p]
+    site_mode = (fams, y, n, Λ, β, link; mask, offset, maxiter, tol) ->
+        _beta_grouped_site_mode(fams, y, n, Λ, β, link;
+                                mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    laplace_weight = (hessian, f, μ, me, y, link, η) ->
+        _beta_grouped_laplace_weight(hessian, f, μ, me, y, link, η)
+    return _grouped_disp_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                    hessian, maxiter, tol; offset, make_fams,
+                                    site_mode, laplace_weight)
+end
+
+function _gamma_grouped_cov_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                       hessian, maxiter, tol; offset = nothing)
+    make_fams = disp -> [Gamma(disp[gidx[t]], one(disp[gidx[1]])) for t in 1:p]
+    site_mode = (fams, y, n, Λ, β, link; mask, offset, maxiter, tol) ->
+        _gamma_grouped_site_mode(fams, y, n, Λ, β, link;
+                                 mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    laplace_weight = (hessian, f, μ, me, y, link, η) ->
+        _gamma_grouped_laplace_weight(hessian, f, μ, me, y, link)
+    return _grouped_disp_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, msk,
+                                    hessian, maxiter, tol; offset, make_fams,
+                                    site_mode, laplace_weight)
+end
+
+# Tweedie site-mode chain of `_tweedie_grouped_loglik_site`: default budget, then
+# a 20× retry from z = 0. Power is held at the fit (CI contract).
+function _tweedie_grouped_site_mode(fams::AbstractVector, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, β::AbstractVector, link::Link;
+        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+    z, ok = _tweedie_grouped_mode(fams, y, n, Λ, β, link;
+                                  mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    ok || ((z, ok) = _tweedie_grouped_mode(fams, y, n, Λ, β, link;
+                                           mask = mask, offset = offset,
+                                           maxiter = 20 * maxiter, tol = tol))
+    return z, ok
+end
+
+function _tweedie_grouped_negll_grad(Yc, θ, p, K, rr, G, gidx, link, msk,
+                                     hessian, maxiter, tol, power; offset = nothing)
+    X0 = zeros(p, size(Yc, 2), 0)
+    pw = float(power)
+    make_fams = disp -> [TweedieED(disp[gidx[t]], pw) for t in 1:p]
+    site_mode = (fams, y, n, Λ, β, link; mask, offset, maxiter, tol) ->
+        _tweedie_grouped_site_mode(fams, y, n, Λ, β, link;
+                                   mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    laplace_weight = (hessian, f, μ, me, y, link, η) ->
+        _tweedie_grouped_laplace_weight(hessian, f, μ, me, y, link, η)
+    return _grouped_disp_negll_grad(Yc, X0, θ, p, 0, K, rr, G, gidx, link, msk,
+                                    hessian, maxiter, tol; offset, make_fams,
+                                    site_mode, laplace_weight)
 end
 
 # Shared-slope least squares start: Z[t,i] ≈ β_t + Σ_k γ_k X[t,i,k]. Per-trait centring removes

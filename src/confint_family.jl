@@ -81,6 +81,13 @@ _FamilyCI(θ, nll, names, kinds, simulate, refit) =
 _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary) =
     _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, nothing)
 
+# Grouped Wald gradient is defined for the family's default link and for an
+# offset that is absent or already `p×n` (what `confint` stores after
+# `_ci_offset`). Other links and offset shapes keep `_fd_hessian`.
+_grouped_ci_grad_ok(link, offset, p, n, ::Type{L}) where {L<:Link} =
+    link isa L && (offset === nothing ||
+                   (offset isa AbstractMatrix && size(offset) == (p, n)))
+
 # Bare `catch` swallows InterruptException (Ctrl-C) and turns a deliberate
 # "not supported" error into a silent NaN interval (#774 leftover).
 @inline function _family_catch_or(f, barrier)
@@ -1118,7 +1125,12 @@ function _family_ci(fit::NB1GroupedFit, Y::AbstractMatrix;
     names = _grouped_dispersion_names(p, K, "phi", G)
     kinds = vcat(fill(:linear, p + rr), fill(:log, G))
     boundary = vcat(falses(p + rr), fit.dispersion_boundary)   # T14 F1: trailing G entries are phi[1..G]
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+    X0 = zeros(p, n, 0)
+    grad = _grouped_ci_grad_ok(link, offset, p, n, LogLink) ?
+        (θv -> _nb1_grouped_cov_negll_grad(Yi, X0, θv, p, 0, K, rr, G, group, link, M,
+                                           fit.hessian, newton_maxiter, newton_tol;
+                                           offset = offset)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad)
 end
 
 function _family_ci(fit::BetaGroupedFit, Y::AbstractMatrix;
@@ -1167,7 +1179,12 @@ function _family_ci(fit::BetaGroupedFit, Y::AbstractMatrix;
     names = _grouped_dispersion_names(p, K, "phi", G)
     kinds = vcat(fill(:linear, p + rr), fill(:log, G))
     boundary = vcat(falses(p + rr), fit.dispersion_boundary)   # T14 F1: trailing G entries are phi[1..G]
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+    X0 = zeros(p, n, 0)
+    grad = _grouped_ci_grad_ok(link, offset, p, n, LogitLink) ?
+        (θv -> _beta_grouped_cov_negll_grad(Yf, X0, θv, p, 0, K, rr, G, group, link, M,
+                                            fit.hessian, newton_maxiter, newton_tol;
+                                            offset = offset)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad)
 end
 
 # --- Grouped dispersion + shared site-X (NB2 / Beta API B under X) ---------
@@ -1295,7 +1312,10 @@ function _family_ci(fit::NB1GroupedCovFit, Y::AbstractMatrix;
                  ["phi[$g]" for g in 1:G])
     kinds = vcat(fill(:linear, p + q + rr), fill(:log, G))
     boundary = vcat(falses(p + q + rr), fit.dispersion_boundary)   # T14 F1
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+    grad = link isa LogLink ?
+        (θv -> _nb1_grouped_cov_negll_grad(Yi, Xfit, θv, p, q, K, rr, G, group, link, M,
+                                           fit.hessian, newton_maxiter, newton_tol)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad)
 end
 
 function _family_ci(fit::BetaGroupedCovFit, Y::AbstractMatrix;
@@ -1358,7 +1378,10 @@ function _family_ci(fit::BetaGroupedCovFit, Y::AbstractMatrix;
                  ["phi[$g]" for g in 1:G])
     kinds = vcat(fill(:linear, p + q + rr), fill(:log, G))
     boundary = vcat(falses(p + q + rr), fit.dispersion_boundary)   # T14 F1
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+    grad = link isa LogitLink ?
+        (θv -> _beta_grouped_cov_negll_grad(Yf, Xfit, θv, p, q, K, rr, G, group, link, M,
+                                            fit.hessian, newton_maxiter, newton_tol)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad)
 end
 
 # `upper_boundary` flags for a beta-binomial refit (#542, option 3): the last `nφ` entries of
@@ -1418,7 +1441,11 @@ function _family_ci(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
     end
     names = _grouped_dispersion_names(p, K, "phi", G)
     kinds = vcat(fill(:linear, p + rr), fill(:log, G))
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    X0 = zeros(p, n, 0)
+    grad = link isa LogitLink ?
+        (θv -> _bb_grouped_cov_negll_grad(Yi, Nm, X0, θv, p, 0, K, rr, G, group, link, M,
+                                          newton_maxiter, newton_tol)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, falses(length(θ)), grad)
 end
 
 function _family_ci(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix;
@@ -1482,7 +1509,10 @@ function _family_ci(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix;
                  _confint_lambda_term_names("Lambda", p, K),
                  ["phi[$g]" for g in 1:G])
     kinds = vcat(fill(:linear, p + q + rr), fill(:log, G))
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    grad = link isa LogitLink ?
+        (θv -> _bb_grouped_cov_negll_grad(Yi, Nm, Xfit, θv, p, q, K, rr, G, group, link, M,
+                                          newton_maxiter, newton_tol)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, falses(length(θ)), grad)
 end
 
 function _family_ci(fit::GammaGroupedFit, Y::AbstractMatrix;
@@ -1531,7 +1561,12 @@ function _family_ci(fit::GammaGroupedFit, Y::AbstractMatrix;
     names = _grouped_dispersion_names(p, K, "alpha", G)
     kinds = vcat(fill(:linear, p + rr), fill(:log, G))
     boundary = vcat(falses(p + rr), fit.dispersion_boundary)   # T14 F1
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+    X0 = zeros(p, n, 0)
+    grad = _grouped_ci_grad_ok(link, offset, p, n, LogLink) ?
+        (θv -> _gamma_grouped_cov_negll_grad(Yf, X0, θv, p, 0, K, rr, G, group, link, M,
+                                             fit.hessian, newton_maxiter, newton_tol;
+                                             offset = offset)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad)
 end
 
 function _family_ci(fit::GammaGroupedCovFit, Y::AbstractMatrix;
@@ -1594,7 +1629,10 @@ function _family_ci(fit::GammaGroupedCovFit, Y::AbstractMatrix;
                  ["alpha[$g]" for g in 1:G])
     kinds = vcat(fill(:linear, p + q + rr), fill(:log, G))
     boundary = vcat(falses(p + q + rr), fit.dispersion_boundary)   # T14 F1
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+    grad = link isa LogLink ?
+        (θv -> _gamma_grouped_cov_negll_grad(Yf, Xfit, θv, p, q, K, rr, G, group, link, M,
+                                             fit.hessian, newton_maxiter, newton_tol)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad)
 end
 
 # Compound Poisson–Gamma draw from a Tweedie (1 < p < 2) with mean μ, dispersion
@@ -1719,7 +1757,11 @@ function _family_ci(fit::TweedieGroupedFit, Y::AbstractMatrix;
     kinds = vcat(fill(:linear, p + rr), fill(:log, G))
     # No T14 `dispersion_boundary` field on TweedieGroupedFit yet — treat all φ free.
     boundary = falses(p + rr + G)
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
+    grad = _grouped_ci_grad_ok(link, offset, p, n, LogLink) ?
+        (θv -> _tweedie_grouped_negll_grad(Yf, θv, p, K, rr, G, group, link, M,
+                                           fit.hessian, newton_maxiter, newton_tol, pw;
+                                           offset = offset)) : nothing
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad)
 end
 
 # --- Tweedie per-trait estimated power (φ per group; power plug-in) --------

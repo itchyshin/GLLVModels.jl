@@ -13,22 +13,121 @@
 # truncated sum whose value `tweedie_logpdf` reports (terms beyond the window are
 # >= 37 nats below the maximum).
 function _tweedie_logA_ad(y::Float64, φ::Real, p::Real)
-    φv = Float64(ForwardDiff.value(φ)); pv = Float64(ForwardDiff.value(p))
-    αv = (2.0 - pv) / (1.0 - pv)
-    av = -αv * log(y) + αv * log(pv - 1.0) - (1.0 - αv) * log(φv) - log(2.0 - pv)
-    logWv(j) = j * av - loggamma(j + 1.0) - loggamma(-j * αv)
-    jstar = max(1, round(Int, y^(2.0 - pv) / (φv * (2.0 - pv))))
-    W = 1; lo = 1; hi = 1
-    while true
-        lo = max(1, jstar - W); hi = jstar + W
-        terms = Float64[logWv(float(j)) for j in lo:hi]
-        (maximum(terms) - max(terms[1], terms[end])) >= 37.0 || W >= 5000 ? break : (W *= 2)
+    φv = ForwardDiff.value(φ); pv = ForwardDiff.value(p)
+    # Nested duals keep the generic series. One-level duals (the grouped Wald
+    # gradient) use the same Float64 window and truncated sum, with the series
+    # derivative assembled from digamma so the Dual path stays close to the
+    # 0-alloc Float64 kernel.
+    if φv isa Float64 && pv isa Float64
+        return _tweedie_logA_ad_series(y, φ, p, φv, pv)
     end
+    return _tweedie_logA_ad_generic(y, φ, p)
+end
+
+# Same climb-and-expand support as the Float64 `_tweedie_logA` kernel, returned
+# as the inclusive `[lo, hi]` range that kernel actually sums. Allocation-free
+# apart from the caller's later series pass.
+function _tweedie_logA_window(y::Float64, φv::Float64, pv::Float64)
+    α = (2.0 - pv) / (1.0 - pv)
+    a = -α * log(y) + α * log(pv - 1.0) - (1.0 - α) * log(φv) - log(2.0 - pv)
+    nα = -α
+    @inline logW(j) = j * a - loggamma(j + 1.0) - loggamma(j * nα)
+    jstar = max(1, round(Int, y^(2.0 - pv) / (φv * (2.0 - pv))))
+    j0 = jstar
+    w0 = logW(float(j0))
+    while true
+        wu = logW(float(j0 + 1))
+        if wu > w0
+            j0 += 1; w0 = wu
+        elseif j0 > 1
+            wd = logW(float(j0 - 1))
+            if wd > w0
+                j0 -= 1; w0 = wd
+            else
+                break
+            end
+        else
+            break
+        end
+    end
+    drop = 37.0
+    cap = 5000
+    hi = j0
+    j = j0 + 1
+    while j <= j0 + cap
+        d = logW(float(j)) - w0
+        hi = j
+        d < -drop && break
+        j += 1
+    end
+    lo = j0
+    j = j0 - 1
+    while j >= 1 && j >= j0 - cap
+        d = logW(float(j)) - w0
+        lo = j
+        d < -drop && break
+        j -= 1
+    end
+    return lo, hi
+end
+
+function _tweedie_logA_ad_generic(y::Float64, φ::Real, p::Real)
+    φv = Float64(ForwardDiff.value(φ)); pv = Float64(ForwardDiff.value(p))
+    lo, hi = _tweedie_logA_window(y, φv, pv)
     α = (2.0 - p) / (1.0 - p)
     a = -α * log(y) + α * log(p - 1.0) - (1.0 - α) * log(φ) - log(2.0 - p)
     terms = [j * a - loggamma(j + 1.0) - loggamma(-j * α) for j in float.(lo:hi)]
     m = maximum(terms)
     return -log(y) + m + log(sum(exp(t - m) for t in terms))
+end
+
+function _tweedie_logA_ad_series(y::Float64, φ, p, φv::Float64, pv::Float64)
+    lo, hi = _tweedie_logA_window(y, φv, pv)
+    α = (2.0 - pv) / (1.0 - pv)
+    a = -α * log(y) + α * log(pv - 1.0) - (1.0 - α) * log(φv) - log(2.0 - pv)
+    nα = -α
+    @inline logWj(j) = j * a - loggamma(j + 1.0) - loggamma(j * nα)
+    m = -Inf
+    @inbounds for j in lo:hi
+        m = max(m, logWj(j))
+    end
+    s = 0.0
+    @inbounds for j in lo:hi
+        s += exp(logWj(j) - m)
+    end
+    val = -log(y) + m + log(s)
+    (φ isa Float64 && p isa Float64) && return val
+
+    dα_dp = inv((1.0 - pv)^2)
+    da_dφ = -(1.0 - α) / φv
+    da_dp = -dα_dp * log(y) + dα_dp * log(pv - 1.0) + α / (pv - 1.0) +
+            dα_dp * log(φv) + inv(2.0 - pv)
+    dφ = 0.0
+    dp = 0.0
+    @inbounds for j in lo:hi
+        w = exp(logWj(j) - m) / s
+        dφ += w * (j * da_dφ)
+        dp += w * (j * da_dp + j * dα_dp * digamma(j * nα))
+    end
+    if φ isa ForwardDiff.Dual && p isa ForwardDiff.Dual &&
+       ForwardDiff.tagtype(φ) !== ForwardDiff.tagtype(p)
+        return _tweedie_logA_ad_generic(y, φ, p)
+    end
+    return _tweedie_seed_dual(val, dφ, dp, φ, p)
+end
+
+function _tweedie_seed_dual(val::Float64, dφ::Float64, dp::Float64, φ, p)
+    if φ isa ForwardDiff.Dual
+        parts = ForwardDiff.partials(φ) * dφ
+        if p isa ForwardDiff.Dual
+            parts = parts + ForwardDiff.partials(p) * dp
+        end
+        return typeof(φ)(val, parts)
+    elseif p isa ForwardDiff.Dual
+        return typeof(p)(val, ForwardDiff.partials(p) * dp)
+    else
+        return val
+    end
 end
 
 # Tweedie log-density with the z-independent series term supplied (`logA`, 0 at y = 0).

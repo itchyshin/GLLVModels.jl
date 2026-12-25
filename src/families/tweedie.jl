@@ -14,10 +14,18 @@
 
 # A plain marker — NOT a Distributions type — carrying the dispersion φ and the
 # power p. Used only by the dedicated Tweedie pieces below.
-struct TweedieED
-    φ::Float64
-    p::Float64
+# Fields are `Real` so a ForwardDiff dual dispersion can sit on the marker
+# during the grouped Laplace gradient (#935). Public constructors still store
+# `Float64`.
+struct TweedieED{Tφ<:Real, Tp<:Real}
+    φ::Tφ
+    p::Tp
 end
+
+# Mixed integer / float arguments still store Float64, matching the old fields.
+TweedieED(φ::Integer, p::Real) = TweedieED{Float64, typeof(float(p))}(Float64(φ), float(p))
+TweedieED(φ::Real, p::Integer) = TweedieED{typeof(float(φ)), Float64}(float(φ), Float64(p))
+TweedieED(φ::Integer, p::Integer) = TweedieED{Float64, Float64}(Float64(φ), Float64(p))
 
 _clamp_mu(::TweedieED, μ) = max(μ, 1e-12)
 
@@ -96,6 +104,11 @@ function _tweedie_logA(y::Float64, φ::Float64, p::Float64)
     end
     return -log(y) + w0 + log(s)
 end
+
+# Non-Float64 dispersion or power (a dual in the grouped gradient). Same
+# truncated series as the Float64 kernel; `_tweedie_logA_ad` is defined with
+# the AGHQ Tweedie pieces. The Float64 method above stays the 0-alloc path.
+_tweedie_logA(y::Float64, φ::Real, p::Real) = _tweedie_logA_ad(y, φ, p)
 
 # The normalising series `_tweedie_logA` is written for Float64. `float(y)` keeps a
 # Float32 or BigFloat as it is, so a Float32 response reached that helper and raised a

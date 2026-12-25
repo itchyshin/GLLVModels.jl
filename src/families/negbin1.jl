@@ -36,11 +36,16 @@ estimated — per trait by default, matching gllvmTMB's length-`p`
 [`fit_nb1_gllvm_grouped`](@ref)). Internally the Laplace kernels construct their
 own per-iteration `NB1(φ)` markers, which is what the field is for.
 """
-struct NB1
-    φ::Float64
+# `φ` is `Real` so a ForwardDiff dual can sit on the marker during the grouped
+# Laplace gradient (#935). Public constructors still store `Float64`.
+struct NB1{T<:Real}
+    φ::T
 end
 
-NB1() = NB1(1.0)
+# Integer φ still stores Float64, matching the old field type. Dual φ uses the
+# default parametric constructor.
+NB1(φ::Integer) = NB1{Float64}(Float64(φ))
+NB1() = NB1{Float64}(1.0)
 
 # Σ_{k<y} 1/(r+k)² = ψ'(r) − ψ'(r+y), without subtracting nearly equal trigammas when r is
 # large: Stirling series for the difference, every term a positive sum (u^m − v^m with
