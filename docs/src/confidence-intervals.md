@@ -28,9 +28,13 @@ marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 
 If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
-intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
-types that do not take a `mask` are listed in [`confint`](@ref); for those, Wald and
-profile intervals on a `Y` with `missing` cells are refused with an `ArgumentError`.
+intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. Six
+fit types take no `mask` here but do read the `missing` cells of `Y` in the same way:
+`TweedieFit`, `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit` and
+`OrdinalPerTraitCovFit`. If you gave their fitter a `mask`, put `missing` in the cells it left
+out and pass that `Y`. For these six, Wald and profile intervals are refused when `Y` does not
+reproduce the fit's log-likelihood, for example a complete `Y` with a fit made with `mask`.
+The other fit types without a `mask` are listed in [`confint`](@ref).
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,

@@ -1,8 +1,10 @@
 # confint / stderror / vcov when the fit's log-likelihood cannot be evaluated on the data
 # given. The adapters return the barrier 1e12 when their marginal throws, so at the fitted
 # values the finite-difference Hessian was that of a constant: NaN for every term,
-# `pd_hessian = false`, no message. The usual way there is a fit made from a `Y` with
-# `missing` cells on a fit type whose interval code has no route for unobserved cells.
+# `pd_hessian = false`, no message. The usual way there was a fit made from a `Y` with
+# `missing` cells. The six fit types of the first loop now read those cells as unobserved and
+# get intervals (test_confint_missing_cells_no_mask_types_1223.jl checks the numbers), so the
+# refusal and its count of `missing` cells are checked on hand-made adapters below.
 using Test, GLLVModels, Random, Distributions, Logging
 
 @testset "confint refuses an objective it cannot evaluate" begin
@@ -38,14 +40,15 @@ using Test, GLLVModels, Random, Distributions, Logging
                 Ym = wm(Y0)
                 fit = fitter(Ym)                      # the fitter reads `missing` as unobserved
                 @test fit isa T && isfinite(fit.loglik)
-                e = try confint(fit, Ym; kw...); nothing catch err; err end
-                @test e isa ArgumentError             # main: every se NaN, pd_hessian = false
+                ci = confint(fit, Ym; kw...)          # was: every se NaN, pd_hessian = false
+                @test all(isfinite, ci.se[startswith.(ci.term, "beta")])
+                @test size(vcov(fit, Ym; kw...)) == (length(ci.term), length(ci.term))
+                # an adapter that cannot read the `missing` cells: refused, with their number
+                bad = GLLVModels._FamilyCI(zeros(2), x -> 1e12, ["a", "b"], fill(:linear, 2),
+                                           r -> zeros(1, 1), y -> zeros(2))
+                e = try GLLVModels._ci_require_objective(fit, bad, Ym); nothing catch err; err end
                 @test e isa ArgumentError && occursin("5 `missing` cell(s)", e.msg) &&
                       occursin(string(nameof(T)), e.msg)
-                # `stderror` has no method for every one of these fit types
-                applicable(stderror, fit, Ym) && @test_throws ArgumentError stderror(fit, Ym; kw...)
-                @test_throws ArgumentError vcov(fit, Ym; kw...)
-                @test_throws ArgumentError confint(fit, Ym; method = :profile, parm = "beta[1]", kw...)
                 # the message offers the bootstrap only where there is one
                 @test e isa ArgumentError && occursin("method = :bootstrap still works", e.msg) == (T !== RowEffectFit)
             end

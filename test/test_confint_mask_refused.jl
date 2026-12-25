@@ -4,7 +4,8 @@ using Distributions: Poisson
 # `confint(fit, Y; mask = M)` for fit types whose `_family_ci` adapter cannot use a mask
 # must throw an ArgumentError that names the fit type. Before this, the adapters absorbed
 # `mask` in `kwargs...` and returned intervals from the full-`Y` objective, which is not
-# the objective that produced the masked fit (#775). Unmasked calls are unchanged.
+# the objective that produced the masked fit (#775). The complete `Y` without the mask is that
+# same wrong objective, so it is refused for a masked fit too; for an unmasked fit those calls work.
 
 @testset "confint refuses a mask the adapter cannot use (#775)" begin
     rng = MersenneTwister(775)
@@ -25,19 +26,20 @@ using Distributions: Poisson
     Yo = rand(rng, 1:3, p, n); Yo[1, :] .= rand(rng, 1:3, n)
 
     cases = [
-        ("TweedieFit", fit_tweedie_gllvm(Yc; K = K, mask = mk, iterations = 20), Yc, (;)),
-        ("BetaBinomialFit", fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = mk, iterations = 20), Yb, (N = Nb,)),
-        ("OrderedBetaFit", fit_ordered_beta_gllvm(Yu; K = K, mask = mk, iterations = 20), Yu, (;)),
-        ("RowEffectFit", fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = mkr, iterations = 20), Yp, (;)),
-        ("GllvmCovFit", fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = mk, iterations = 20), Yp, (X = X,)),
-        ("OrdinalPerTraitCovFit", fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = mk, iterations = 20), Yo, (X = X,)),
+        ("TweedieFit", mk, m -> fit_tweedie_gllvm(Yc; K = K, mask = m, iterations = 20), Yc, (;)),
+        ("BetaBinomialFit", mk, m -> fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = m, iterations = 20), Yb, (N = Nb,)),
+        ("OrderedBetaFit", mk, m -> fit_ordered_beta_gllvm(Yu; K = K, mask = m, iterations = 20), Yu, (;)),
+        ("RowEffectFit", mkr, m -> fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = m, iterations = 20), Yp, (;)),
+        ("GllvmCovFit", mk, m -> fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = m, iterations = 20), Yp, (X = X,)),
+        ("OrdinalPerTraitCovFit", mk, m -> fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = m, iterations = 20), Yo, (X = X,)),
     ]
 
-    for (name, fit, Y, kw) in cases
+    for (name, mfit, fitter, Y, kw) in cases
         @testset "$name" begin
+            fit = fitter(mfit)
             @test string(nameof(typeof(fit))) == name
             msg = try
-                confint(fit, Y; method = :wald, mask = mk, kw...)
+                confint(fit, Y; method = :wald, mask = mfit, kw...)
                 nothing
             catch e
                 e isa ArgumentError ? sprint(showerror, e) : rethrow()
@@ -46,7 +48,11 @@ using Distributions: Poisson
             @test msg !== nothing && occursin(name, msg) && occursin("mask", msg)
             # a mask of the wrong shape is still refused with the shape message
             @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p + 1, n), kw...)
+            # the complete Y does not reproduce the masked fit's log-likelihood
+            @test_throws ArgumentError confint(fit, Y; method = :wald, kw...)
+            @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p, n), kw...)
             # an all-observed mask is the unmasked call
+            fit = fitter(nothing)
             @test isequal(confint(fit, Y; method = :wald, mask = trues(p, n), kw...).se,
                           confint(fit, Y; method = :wald, kw...).se)
             # unmasked calls keep working and are deterministic
