@@ -14,6 +14,9 @@ and issues #736 #1451 #1464 #1645 #1750.
 - `fit_gaussian_pervar_gllvm` (#736): a unique variance at zero is not converged.
 - Per-group Gamma shapes and Beta precisions (#1451): above 1e12 the fit is not converged. The check is made on the kept fit, so it does not change which start is kept.
 - Ordinal fits with cutpoints for each trait (#1750): a failed search for the latent scores keeps the last good point and is reported.
+- After an independent review: `select_lv` keeps a finished fit at a limit as a candidate. The first version of this branch compared `converged = true` fits only, so data with an all-zero species (ZIP, ZINB, hurdle Poisson) or a Heywood trait stopped with an error, and some `pervar = true` sweeps chose another `K`. The rules that judge a limit now leave a note that the sweep reads (`_with_limit_note`). A limit at which the likelihood has no upper bound (a constant trait with its own variance) leaves no note, and such a fit cannot be chosen.
+- After the review too: ZIP and ZINB fits with covariates are flagged for an all-zero species; Gaussian fits with a finite `loading_ridge` are checked for a Heywood case; `convergence_status(fit; y)` takes `X` and `Σ_phy`, and a missing one or a `y` of the wrong size is an error.
+- Quadratic fits with an identity link run again; only Exponential responses are refused there. The refusal came with the identity-link pull requests and was older than the repair on `main`.
 - Bootstrap refits at a limit are kept, so no replicate is lost by these rules.
 
 ## Left out
@@ -37,6 +40,9 @@ Linux x86_64, Julia 1.13.1 and 1.10.12, `--check-bounds=yes`, one thread, one pr
 - The curvature check from #1634 took a full Hessian in every fit with phylogenetic loadings. It now stops at 100 parameters, the limit the stop check already has because of that cost. How much time the check took above 100 parameters was not measured. On 1.13.1, one timing each, check off and on: 80 species (240 parameters) 618 and 603 s; 32 species (96 parameters) 12 and 15 s.
 - #1623, not part of this branch, was measured on it: seeds 1 to 500 at `sigma2_init = 1e8`. No fit is reported as converged with a large gradient on either version. Seeds 145 and 235 end at zero variance (`:boundary`) with gradients of at most 0.016.
 
+- `select_lv` with `pervar = true` on the same four designs, K chosen 1, 2, 3 (Julia 1.13.1): 40, 0, 0; 8, 32, 0; 5, 35, 0; 0, 40, 0, with no error. These are the counts that the reviewer measured on the base commit. The first version of this branch gave 37, 0, 1; 16, 20, 3; 7, 32, 0; 1, 38, 1 and four errors.
+- Tests after the review, one process per file on both versions, 418 different files: 185 files on a working copy that differs from commit `7487d4922` only in the place of one constant and one comment, 194 on `519034f8c`, and 65 on `8c558503c` (some files more than once). Two files failed and were put right: `test_formula_pervar.jl` expected a converged fit where one unique variance is zero, and `auto/test_quadratic_identity_eta_clamp_f8_12.jl` found that this branch refused quadratic fits with an identity link, which `main` can fit since #1154. Both pass at `8c558503c`. One file does not finish: `test_destination_b_a4_s4_tree_julia_own_optimum.jl` stops at the 25-minute limit on both versions while it waits for `git status`, because the copy on the server is not a git repository. It stopped at the same limit on the server copy of the base commit that another task used. Its later checks were therefore not run.
+
 ## Limits
 
 - `fit_phylo_glm` will nearly always end at zero. Each species has its own intercept, which takes up the shared species effect. In 90 simulated Poisson data sets (10 species, 40 sites, an effect of SD 0, 0.1 or 0.5) it happened 90 times. The docstring says so. The model needs a different design to estimate this variance.
@@ -45,7 +51,7 @@ Linux x86_64, Julia 1.13.1 and 1.10.12, `--check-bounds=yes`, one thread, one pr
 - The cuts 1e-4 (Gaussian phylogenetic SD), 1e-6 (variances) and 1e12 (shape, precision) are choices of this branch, not of the ruling. Only 0.999 was ruled.
 - A Gamma shape between 1e5 and 1e12 still gives only the earlier warning.
 - A fit with phylogenetic loadings and more than 100 parameters is not checked for parameters that the data do not identify.
-- Per-trait Gaussian fits (`pervar = true`) to data without a common factor can end with one unique variance at zero (three of the older tests did), and now say so.
-- Not screened for a Heywood case: REML fits, fits with per-trait variances, fits with a phylogenetic block, and fits with as many latent variables as traits. ZIP and ZINB with covariates and hurdle NB are not flagged for an all-zero species.
+- Per-trait Gaussian fits (`pervar = true`) often end with a unique variance at zero, and now say so. Not converged at K = 1, 2, 3, out of 40 simulated data sets each: 6 traits, 60 sites, one true factor: 3, 30, 31; 6 traits, 100 sites, two factors: 4, 16, 31; 8 traits, 60 sites, two factors: 8, 4, 30; 10 traits, 100 sites, two factors: 3, 2, 22.
+- Not screened for a Heywood case: REML fits, fits with per-trait variances, fits with a phylogenetic block, and fits with as many latent variables as traits. Hurdle NB is not flagged for an all-zero species.
 - The ordinal functions report a cutpoint at its limit through `convergence_status`; `fit.converged` of those fits is unchanged.
 - The full suite, the documentation build and the parity scorecard were not run on this branch.
