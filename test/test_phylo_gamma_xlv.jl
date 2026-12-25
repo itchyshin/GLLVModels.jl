@@ -210,10 +210,12 @@ end
     eta_target = vec(GLLVModels._eta_realized_lv_effects(X_lv, Z_truth, Lambda))
     # The profile interval depends on the optimiser path (its refits stop at a step limit), so it
     # runs only with GLLVM_XLV_CANARY=1, as in the NB2 and binomial files.
+    # 4000 steps: since #1218 the fit ends at a maximum 1.6 log-likelihood units higher, with an
+    # active latent axis, and from there 1500 steps are too few for the upper endpoint.
     if get(ENV, "GLLVM_XLV_CANARY", "0") == "1"
         prof = GLLVModels._phylo_gamma_xlv_profile_eta_realized(
             fit, Y, phy, X_lv, [5], eta_target;
-            level = 0.95, profile_iterations = 1500,
+            level = 0.95, profile_iterations = 4000,
             newton_maxiter = 120, newton_tol = 1e-10)
         @test prof.method == :profile_eta_realized
         @test prof.term == ["B_eta_realized[5,1]"]
