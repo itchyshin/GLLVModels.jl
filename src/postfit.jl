@@ -1073,7 +1073,7 @@ StatsAPI.bic(fit::_IcAghqFit, n::Integer) =
 StatsAPI.bic(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 function StatsAPI.nobs(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    mask !== nothing && return _count_mask(mask, Y)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
