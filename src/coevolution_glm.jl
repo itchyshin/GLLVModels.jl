@@ -289,8 +289,8 @@ ridge against the overall scale of `Λ` (the same scale-fold the Gaussian Kronec
 oracle `fit_coevolution_gaussian` uses, which has no `σ²_phy`). The reported
 `σ²_phy` is therefore `1.0`.
 
-`K_star` must be finite, symmetric and positive definite (an `ArgumentError` otherwise, as
-in `fit_coevolution_gaussian`): its inverse is the latent prior precision.
+`K_star` must be finite, symmetric and positive definite (an `ArgumentError` otherwise),
+because its inverse is the latent prior precision.
 """
 function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         family = Poisson(), link::Link = default_link(family),
@@ -305,19 +305,15 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         throw(ArgumentError("K_star must be n × n = $n × $n; got $(size(K_star))."))
     d ≥ 1 || throw(ArgumentError("d must be ≥ 1."))
     d ≤ T || throw(ArgumentError("d must be ≤ T = $T."))
-    # The latent prior precision is (K*)⁻¹. With a kernel that is not positive definite the
-    # marginal is -Inf at every parameter value, and the fit used to come back with
-    # loglik = -Inf, converged = false, iterations = 0 and the random starting Λ, with no
-    # message; NaN in the kernel raised an unrelated `Symmetric` error.
-    (eltype(K_star) <: Real && all(isfinite, K_star)) || throw(ArgumentError(
-        "fit_coevolution_glm: K_star must be a finite real matrix."))
-    maximum(abs, K_star .- transpose(K_star)) <= 1e-8 * max(maximum(abs, K_star), 1.0) ||
-        throw(ArgumentError("fit_coevolution_glm: K_star must be symmetric."))
-    ev = eigvals(Symmetric(Matrix{Float64}(K_star)))
-    # relative floor: below it the inverse is rounding noise (condition number above 1e12)
-    ev[1] > 1e-12 * ev[end] || throw(ArgumentError(
-        "fit_coevolution_glm: K_star must be positive definite (min eigenvalue $(ev[1]), " *
-        "max $(ev[end])). `make_cross_kernel` at |rho| = 1 is singular; use |rho| < 1."))
+    # The latent prior precision is (K*)⁻¹. When K* has no Cholesky factor the marginal is -Inf
+    # at every parameter value, and the fit came back with `loglik = -Inf`, `converged = false`
+    # and the random starting Λ, with no message. The test here is the one the marginal makes,
+    # so no kernel that could be fitted is refused.
+    _coevolution_check_kernel_entries(K_star, "K_star", "fit_coevolution_glm")
+    issuccess(cholesky(Symmetric(Matrix{Float64}(K_star)); check = false)) || throw(ArgumentError(
+        "fit_coevolution_glm: `K_star` must be positive definite. `make_cross_kernel` with " *
+        "|rho| = 1 gives a singular kernel; use |rho| < 1. Two identical species also make " *
+        "it singular."))
 
     mask = _resolve_obs_mask(nothing, Y)                     # nothing if fully observed
     Yc = _sanitize_missing(Y, zero(eltype(skipmissing(Y))))  # placeholder for masked cells
