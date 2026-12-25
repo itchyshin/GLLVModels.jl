@@ -28,13 +28,20 @@ Totoro (Linux x86_64), Julia 1.10.12 and 1.13.1, `--check-bounds=yes`, one proce
 - `isdm/ISDM-HEADLINE-RSZ` does not bind: all numbers are inside their tolerances, but Julia stops at gradient 1.034e-5 and the limit is 1e-5.
 - Scorecard: 249 rows on Julia 1.13.1 and gllvmTMB 72c6844db. PASS 201, FAIL 7 (198 and 11 on 22 December). `ext_slope_sd_ci` and its second dataset are not scored: they need the fitter of open PR 2065. Details in `docs/dev-log/parity-scorecard/DECISIONS.md`.
 
+After an independent review, on 44674e0a90 (docs, one test and one record text; no change to `src`):
+
+- `precision-bridge-development.md` still said that the joint route has trait-specific residuals only. It now shows `:shared`, and the code on the page was run on Julia 1.10.12.
+- No test needed a finite interval from a `:shared` joint fit. `test_joint_residual_mode_public_1279.jl` now does, and compares the fixed-effect standard errors of the two routes. With `residual_mode` dropped from the interval objective, the post-fit objective or the interval targets, it fails (Julia 1.10.12).
+- Both Julia versions, all exit 0: that file, `test_joint_phylo_grouped_fit`, `test_extract_phylo_signal_joint`, `test_docs_snippets_734_738`, the news, file-assignment, guard and pin tests, the C6 check and its tests.
+- Documenter build on Julia 1.10.12: exit 0.
+
 ## Limits
 
 - This branch needs a merge commit. A squash would drop 8fc27f7547, which the receipts name and which must stay an ancestor.
 - C6 is not met. `spde_gaussian_marginal_loglik` has no decision, because the tutorial shows it to users while its class says internal. That is for the maintainer (#831).
 - Each later export needs the C6 files refreshed, which needs a local gllvmTMB clone.
 - A change in a docstring or a docs page alone can change a C6 decision, and does not start the workflow.
-- The seed and limits of the `extract_phylo_signal` contract cite an approval of 13 November 2026. No record of it was found.
+- The seed and limits of the `extract_phylo_signal` contract cite an approval of 13 November 2026. No record of it was found. The case map now says that the approval is relayed and unconfirmed.
 - `test/parity/test_current_oracle_registry.py` has one failing test, the same one as on the base commit a53f035646.
 - #829 stays open: `source_ids` is not mandatory on context receipts, and the admission-only kind has no case-id rule.
 - The scorecard covers `src/` at 8fc27f7547. Changes landed after that are not covered.
