@@ -106,7 +106,9 @@ end
         @test raw.converged == fb.converged
         @test raw.loglik == fb.loglik
         @test raw.θ == pack(fb)
-        @test !haskey(raw, :upper_boundary)   # deliberately not flagged (see header)
+        # only the ZINB routes have the flag (see header), and this ordinary `r` is not marked
+        @test haskey(raw, :upper_boundary) == (route in (:zinb, :zinb_cov))
+        @test !any(get(raw, :upper_boundary, false))
     end
 
     @testset "a failed refit is rejected ($route)" for (route, fit, Y, ad, direct, pack) in routes
