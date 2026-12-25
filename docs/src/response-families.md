@@ -610,7 +610,8 @@ For positive-continuous data with Var = μ²/α (constant coefficient of variati
 `fit_gllvm(...; family = Gamma())` and [`fit_gamma_gllvm`](@ref) fit one shared shape.
 The formula call `gllvm(@formula(y ~ 1), ...; family = Gamma())` fits one shape per trait,
 as gllvmTMB does, so that it can be compared with `y ~ 1 + x`; add `disp_group = nothing`
-for one shared shape. With shared site covariates, the public /
+for one shared shape. With the identity or inverse link `y ~ 1` keeps one shared shape.
+With shared site covariates, the public /
 bridge default is [`fit_gamma_gllvm_grouped_cov`](@ref) (per-trait shape `α` +
 shared `γ`; twin API B) — including the [`gllvm`](@ref) `@formula` route with
 covariates. Shared-α + X remains the opt-in
