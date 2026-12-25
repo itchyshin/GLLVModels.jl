@@ -159,14 +159,17 @@ _mi_isposdef(H) = all(isfinite, H) && issuccess(cholesky(Symmetric(H); check = f
 # Only a point with a positive definite Hessian ends the search:
 # near a stationary point that is no maximum, the step follows the direction of negative
 # curvature instead. The mode found is a local one, as in the first search.
+# `u0` is the rescue start. The default path leaves it unset and starts at the prior mean
+# `m`, as before. A Beta extra start passes that start through, so the rescue explores the
+# same basin as the Newton search that just failed.
 function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
                          m::AbstractVector, P::AbstractMatrix;
-                         maxiter::Integer = 200, tol::Real = 1e-9)
+                         maxiter::Integer = 200, tol::Real = 1e-9, u0 = nothing)
     logpost(u) = begin
         μ = first(_xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y))
         _xs_logker_sum(family, μ, n, y) - 0.5 * dot(u .- m, P * (u .- m))
     end
-    u = m
+    u = u0 === nothing ? collect(float.(m)) : collect(float.(u0))
     q0 = logpost(u)
     isfinite(q0) || return u
     for _ in 1:maxiter
@@ -201,12 +204,90 @@ function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, l
     return u
 end
 
-# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values).
-function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
-                  maxiter::Integer = 100, tol::Real = 1e-9)
+# Joint log-posterior of u = (z, x_missing) at a candidate mode. Used to compare
+# Beta extra starts; the Laplace value itself is assembled later at the chosen mode.
+function _mi_joint_logpost(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
+                           u::AbstractVector, m::AbstractVector, P::AbstractMatrix)
+    μ = first(_xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y))
+    return _xs_logker_sum(family, μ, n, y) - 0.5 * dot(u .- m, P * (u .- m))
+end
+
+# Observed joint Hessian of the missing-predictor log-posterior, same blocks as the
+# Laplace determinant. A candidate is kept only when this matrix is positive definite.
+function _mi_obs_hess_xs(family, y, n, Λ, β, link, z, x, b_x, μ_x, σ_x2)
+    η = _clamp_eta.(β .+ b_x * x .+ Λ * z)
+    _, _, Wobs, _ = _xs_glm(family, link, η, n, y)
+    A = Λ' * (Wobs .* Λ) + I
+    c = b_x .* (Λ' * Wobs)
+    dd = b_x^2 * sum(Wobs) + 1 / σ_x2
+    return [A c; c' dd], Wobs
+end
+
+function _mi_obs_hess_mi(family, y, n, Λ, β, link, z, x, b_m, off_pred, m_cond, Pm)
+    η = _clamp_eta.(β .+ (off_pred + dot(b_m, x)) .+ Λ * z)
+    _, _, Wobs, _ = _xs_glm(family, link, η, n, y)
+    A = Λ' * (Wobs .* Λ) + I
+    C = (Λ' * Wobs) * b_m'
+    Dblk = (b_m * b_m') .* sum(Wobs) .+ Pm
+    return [A C; C' Dblk], Wobs
+end
+
+# Extra starts for a Beta missing-predictor site, in prior standard deviations of
+# u = (z, x_missing). Axis starts at ±2 SD catch a mode that differs from the prior
+# mean mainly in one coordinate; the two opposite corners catch a mode that needs
+# every coordinate to flip together. The default search still starts at the prior
+# mean and is not repeated here.
+function _mi_beta_starts(m::AbstractVector, P::AbstractMatrix; scale::Real = 2.0)
+    d = length(m)
+    d == 0 && return Vector{Float64}[]
+    Σ = try
+        inv(Symmetric(Matrix{Float64}(P)))
+    catch
+        return Vector{Float64}[]
+    end
+    all(isfinite, Σ) || return Vector{Float64}[]
+    σ = [sqrt(max(Σ[i, i], 0.0)) for i in 1:d]
+    starts = Vector{Float64}[]
+    for i in 1:d, s in (-scale, scale)
+        u = collect(float.(m))
+        u[i] += s * σ[i]
+        push!(starts, u)
+    end
+    push!(starts, collect(float.(m)) .+ scale .* σ)
+    push!(starts, collect(float.(m)) .- scale .* σ)
+    return starts
+end
+
+# Extra starts are cheap to skip on a well-behaved site. They run for Beta when a
+# response sits near 0 or 1, when the default mode has a negative observed weight,
+# or when that Hessian is not positive definite. Sites drawn from the model rarely
+# meet those gates; extreme responses are where a second mode shows up.
+function _mi_beta_needs_starts(y, Wobs, H)
+    any(yi -> yi <= 0.05 || yi >= 0.95, y) && return true
+    any(w -> w < 0, Wobs) && return true
+    return !_mi_isposdef(H)
+end
+
+# Keep a restart only when it is a positive-definite mode whose log-posterior beats
+# the current one by more than rounding. A unimodal site therefore keeps the default
+# mode to the last bit.
+function _mi_beta_keep_restart(q_new, q_old, H_new)
+    isfinite(q_new) || return false
+    _mi_isposdef(H_new) || return false
+    isfinite(q_old) || return true
+    return q_new > q_old + 1e-10 * (1 + abs(q_old))
+end
+
+# Local Newton (then rescue) from one start of the scalar missing-predictor mode.
+# `rescue_from_prior` keeps the #1717 default: a failed search from the prior mean
+# is rescued from that same prior mean. An extra start is rescued from itself.
+function _mode_xs_local(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real,
+                        z0::AbstractVector, x0::Real;
+                        maxiter::Integer = 100, tol::Real = 1e-9,
+                        rescue_from_prior::Bool = true)
     K = size(Λ, 2)
-    z = zeros(K)
-    x = float(μ_x)
+    z = collect(float.(z0))
+    x = float(x0)
     negative = false      # a negative observed weight was met
     for _ in 1:maxiter
         η = _clamp_eta.(β .+ b_x * x .+ Λ * z)
@@ -236,9 +317,47 @@ function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real
         end
     end
     negative || return z, x
-    u = _mi_mode_rescue(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
-                        vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))))
+    D = hcat(Λ, fill(b_x, length(β)))
+    m = vcat(zeros(K), μ_x)
+    P = Matrix(Diagonal(vcat(ones(K), 1 / σ_x2)))
+    u = if rescue_from_prior
+        _mi_mode_rescue(family, y, n, D, β, link, m, P)
+    else
+        _mi_mode_rescue(family, y, n, D, β, link, m, P; u0 = vcat(z0, x0))
+    end
     return u[1:K], u[K + 1]
+end
+
+# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values).
+# Beta sites then try a small set of extra starts and keep a strictly higher
+# log-posterior mode when one is found. Other families keep the single-start search.
+function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
+                  maxiter::Integer = 100, tol::Real = 1e-9)
+    K = size(Λ, 2)
+    z, x = _mode_xs_local(family, y, n, Λ, β, link, b_x, μ_x, σ_x2,
+                          zeros(K), μ_x; maxiter = maxiter, tol = tol,
+                          rescue_from_prior = true)
+    family isa Beta || return z, x
+    D = hcat(Λ, fill(b_x, length(β)))
+    m = vcat(zeros(K), μ_x)
+    P = Matrix(Diagonal(vcat(ones(K), 1 / σ_x2)))
+    q = _mi_joint_logpost(family, y, n, D, β, link, vcat(z, x), m, P)
+    H, Wobs = _mi_obs_hess_xs(family, y, n, Λ, β, link, z, x, b_x, μ_x, σ_x2)
+    _mi_beta_needs_starts(y, Wobs, H) || return z, x
+    for u0 in _mi_beta_starts(m, P)
+        zt, xt = _mode_xs_local(family, y, n, Λ, β, link, b_x, μ_x, σ_x2,
+                                u0[1:K], u0[K + 1]; maxiter = maxiter, tol = tol,
+                                rescue_from_prior = false)
+        qt = _mi_joint_logpost(family, y, n, D, β, link, vcat(zt, xt), m, P)
+        Ht, _ = _mi_obs_hess_xs(family, y, n, Λ, β, link, zt, xt, b_x, μ_x, σ_x2)
+        if !_mi_isposdef(H)
+            (isfinite(qt) && _mi_isposdef(Ht)) || continue
+            z, x, q, H = zt, xt, qt, Ht
+        elseif _mi_beta_keep_restart(qt, q, Ht)
+            z, x, q, H = zt, xt, qt, Ht
+        end
+    end
+    return z, x
 end
 
 # Safe linear solve for the differentiable (possibly Dual) augmented system: returns a
