@@ -1217,7 +1217,7 @@ function _family_ci(fit::BetaGroupedFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_beta_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_beta_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian, _flag_runaway = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log.(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -1403,7 +1403,8 @@ function _family_ci(fit::BetaGroupedCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_beta_gllvm_grouped_cov(Yb; X = X, K = K, group = group, link = link,
-                                       mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian)
+                                       mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian,
+                                       _flag_runaway = false)
         catch
             return nothing
         end
@@ -1581,7 +1582,7 @@ function _family_ci(fit::GammaGroupedFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_gamma_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_gamma_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian, _flag_runaway = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log.(fb.α)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -1639,7 +1640,8 @@ function _family_ci(fit::GammaGroupedCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_gamma_gllvm_grouped_cov(Yb; X = X, K = K, group = group, link = link,
-                                        mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian)
+                                        mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian,
+                                        _flag_runaway = false)
         catch
             return nothing
         end

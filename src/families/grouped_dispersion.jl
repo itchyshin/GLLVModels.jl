@@ -431,10 +431,32 @@ _dispersion_group_lower_boundary(dvec::AbstractVector{<:Real}) =
 # likelihood is flat in that direction and the large shape is a boundary the user should
 # be told about. This stays separate from `dispersion_boundary` (which is lower-end only
 # for Gamma since 2026-09-29, because a large α is identified when the data really are
-# near-deterministic) and never changes `converged`. The 1e5 cut sits below the 3.7e5
+# near-deterministic) and does not change `converged` (above 1e12 see below). The 1e5 cut sits below the 3.7e5
 # case and well above the shapes of ordinary fits (a CV under 0.4%).
 const _GAMMA_SHAPE_UPPER_WARN = 1e5
 _gamma_shape_upper(α::AbstractVector{<:Real}) = Bool[a > _GAMMA_SHAPE_UPPER_WARN for a in α]
+
+# A Gamma shape or Beta precision that ran away (#1451): above the bound of the shared-shape
+# fitters (`_disp_bound_verdict`), far above the 1e8 that real data can identify. It happens when
+# the responses of a group have no spread, or when the latent variables fit them exactly; the
+# likelihood then has no maximum in that direction. The numbers are kept and `converged` is false.
+const _GROUPED_SHAPE_RUNAWAY = 1e12
+
+function _grouped_runaway_verdict(conv::Bool, caller::AbstractString, name::AbstractString,
+                                  values::AbstractVector{<:Real})
+    groups = findall(>(_GROUPED_SHAPE_RUNAWAY), values)
+    conv && !isempty(groups) || return conv
+    @warn string(caller, ": ", name, " ran past ", _GROUPED_SHAPE_RUNAWAY, " for group(s) ",
+        groups, " (largest ", round(maximum(values); sigdigits = 3), "), so the likelihood has ",
+        "no maximum there: these responses have almost no spread, or the latent variables fit ",
+        "them exactly. The estimates are kept and the fit is reported as not converged. A ",
+        "smaller K or one ", name, " for several traits (`group`) may help.")
+    return false
+end
+
+# The same fit with another `converged`.
+_with_converged(fit::T, conv::Bool) where {T} =
+    T((f === :converged ? conv : getfield(fit, f) for f in fieldnames(T))...)
 
 # `_clamp_eta` caps η at ±_ETA_CLAMP, so once β_t (plus offset) is above the cap the
 # objective is exactly flat in β_t: its gradient is zero and the optimiser's gradient test
@@ -1289,7 +1311,7 @@ Result of [`fit_beta_gllvm_grouped`](@ref): intercepts `β` (length p), loadings
 `1e-6` (see `_dispersion_group_lower_boundary`), the near-Bernoulli
 maximal-variance limit. A large `φ` (the near-deterministic end) is identified by
 the data and is not flagged (2026-09-29); `converged` is forced `false` whenever
-any group is flagged, and is
+any group is flagged or its `φ` ran past `1e12` (#1451), and is
 `true` only when the optimizer's gradient criterion was met (#480).
 `offset` is the p×n training offset the fit was made with (`nothing` when the fit had
 none); [`getLV`](@ref) uses it by default.
@@ -1503,9 +1525,14 @@ converged fits, with the same seeding and selection as `n_init` in
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 """
-function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+function fit_beta_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1,
+        _flag_runaway::Bool = true, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_beta_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_beta_gllvm_grouped_start, Y, K, n_init, kwargs)
+    fit = _best_of_starts(_fit_beta_gllvm_grouped_start, Y, K, n_init, kwargs)
+    # Judged on the kept fit only, so that this check does not change which start is kept.
+    _flag_runaway || return fit
+    conv = _grouped_runaway_verdict(fit.converged, "fit_beta_gllvm_grouped", "the precision φ", fit.φ)
+    return conv == fit.converged ? fit : _with_converged(fit, conv)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_beta_gllvm_grouped` body).
@@ -1576,7 +1603,7 @@ precision `φ[group[t]]`. `dispersion_boundary` (length G, T14 F1, 2026-09-02)
 flags groups whose fitted `φ[g]` fell below `1e-6` (see
 `_dispersion_group_lower_boundary`; a large `φ` is identified and not flagged,
 2026-09-29); `converged` is forced `false` whenever any group
-is flagged, and is `true` only when the optimizer's gradient criterion was met (#480).
+is flagged or its `φ` ran past `1e12` (#1451), and is `true` only when the optimizer's gradient criterion was met (#480).
 """
 struct BetaGroupedCovFit
     β::Vector{Float64}
@@ -1655,7 +1682,8 @@ function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 
         link::Link = LogitLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_runaway::Bool = true)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -1715,6 +1743,7 @@ function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 
     φ̂g = exp.(θ̂[(p + q + rr + 1):(p + q + rr + G)])
     boundary = _dispersion_group_lower_boundary(φ̂g)
     any(boundary) && @warn "Beta grouped-cov fit reached the per-group lower boundary (φ below 1e-6) for group(s) $(findall(boundary)); those groups' precision is at the near-Bernoulli limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
+    conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_beta_gllvm_grouped_cov", "the precision φ", φ̂g) : conv
     return BetaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, φ̂g, gidx, link,
                              loglik, conv && !any(boundary), iters, hessian, boundary)
 end
@@ -1906,7 +1935,8 @@ flagged.
 `dispersion_upper` (length G, #864) is informational only: it marks groups whose fitted
 `α[g]` is above `1e5`, where the likelihood can be flat in the shape (on per-trait
 USairpollution `manu` stopped at 3.7e5 with the cancelling density, near 1e10 with the stable one, while gllvmTMB reaches 2.8e8). It comes with a
-warning, does not change `dispersion_boundary`, and never changes `converged`.
+warning and does not change `dispersion_boundary` or `converged`. Above `1e12` the shape ran
+away and `converged` is `false` (#1451).
 `offset` is the p×n training offset the fit was made with (`nothing` when the fit had
 none); [`getLV`](@ref) uses it by default.
 """
@@ -2008,9 +2038,14 @@ converged fits, with the same seeding and selection as `n_init` in
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 """
-function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
+function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1,
+        _flag_runaway::Bool = true, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs)
+    fit = _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs)
+    # Judged on the kept fit only, so that this check does not change which start is kept.
+    _flag_runaway || return fit
+    conv = _grouped_runaway_verdict(fit.converged, "fit_gamma_gllvm_grouped", "the shape α", fit.α)
+    return conv == fit.converged ? fit : _with_converged(fit, conv)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).
@@ -2081,7 +2116,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     boundary = _dispersion_group_lower_boundary(α̂g)
     any(boundary) && @warn "Gamma grouped-dispersion fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
-    any(upper) && @warn "Gamma grouped-dispersion fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
+    any(upper) && maximum(α̂g) <= _GROUPED_SHAPE_RUNAWAY && @warn "Gamma grouped-dispersion fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
     loglik, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
     return GammaGroupedFit(β̂, Λ̂, α̂g, gidx, link, loglik, conv && !any(boundary), iters, hessian,
@@ -2101,7 +2136,8 @@ shape `α[group[t]]` (`Var = μ²/α`). `dispersion_boundary` (length G, T14 F1,
 2026-09-29); `converged` is forced `false` whenever any group is flagged.
 `dispersion_upper` (length G, #864) is informational only: it marks groups whose fitted
 `α[g]` is above `1e5`, where the likelihood can be flat in the shape. It comes with a
-warning, does not change `dispersion_boundary`, and never changes `converged`.
+warning and does not change `dispersion_boundary` or `converged`. Above `1e12` the shape ran
+away and `converged` is `false` (#1451).
 """
 struct GammaGroupedCovFit
     β::Vector{Float64}
@@ -2198,7 +2234,8 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
         link::Link = LogLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_runaway::Bool = true)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -2258,10 +2295,11 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     boundary = _dispersion_group_lower_boundary(α̂g)
     any(boundary) && @warn "Gamma grouped-cov fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
-    any(upper) && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
+    any(upper) && maximum(α̂g) <= _GROUPED_SHAPE_RUNAWAY && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
     loglik, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
+    conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_gamma_gllvm_grouped_cov", "the shape α", α̂g) : conv
     return GammaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, α̂g, gidx, link,
                               loglik, conv && !any(boundary), iters, hessian, boundary, upper)
 end
