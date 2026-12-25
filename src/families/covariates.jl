@@ -386,11 +386,23 @@ _cov_dispname(f)                  = "disp"
 # the Binomial trial count (ignored otherwise). Used by predict-side simulation
 # and the bootstrap CI.
 _cov_sample(::Poisson, μ, nt, rng)          = rand(rng, Poisson(max(μ, 1e-12)))
-_cov_sample(f::NegativeBinomial, μ, nt, rng) = (m = max(μ, 1e-12); rand(rng, NegativeBinomial(f.r, f.r / (f.r + m))))
-_cov_sample(f::NB1, μ, nt, rng) = begin
-    m = max(μ, 1e-12)
-    rand(rng, NegativeBinomial(m / f.φ, 1 / (1 + f.φ)))
-end
+# Sampling distribution of an NB2 count with mean `μ` and size `r` (Var = μ + μ²/r), and of
+# an NB1 count with mean `μ` and `φ` (Var = μ(1 + φ)). Both are drawn through
+# `NegativeBinomial(size, p)`, whose sampler uses (1 - p) / p. For NB2, p = r / (r + μ)
+# loses the mean as r grows: 1 - p has relative error eps·r / μ, the drawn mean is 10% off
+# near r = 1e16·μ, and above that p rounds to 1 and every draw is 0. Fits on counts with no
+# overdispersion do stop there (per-species r up to 1e38 has been seen), so a simulated or
+# bootstrap data set from such a fit was all zeros. NB1 does the same as φ falls below 1e-16.
+# Past the Poisson limit the draw is Poisson(μ): at μ / r < 1e-9 (φ < 1e-9) the two
+# distributions differ by about 1e-9 in total variation, below what any sample can show.
+# Inside the limit the call is unchanged, so seeded draws are the same as before.
+_nb2_draw_dist(r::Real, μ::Real) =
+    r >= 1e9 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
+_nb1_draw_dist(φ::Real, μ::Real) =
+    φ <= 1e-9 ? Poisson(μ) : NegativeBinomial(μ / φ, 1 / (1 + φ))
+
+_cov_sample(f::NegativeBinomial, μ, nt, rng) = rand(rng, _nb2_draw_dist(f.r, max(μ, 1e-12)))
+_cov_sample(f::NB1, μ, nt, rng) = rand(rng, _nb1_draw_dist(f.φ, max(μ, 1e-12)))
 _cov_sample(::Binomial, μ, nt, rng)         = rand(rng, Binomial(nt, clamp(μ, 1e-12, 1 - 1e-12)))
 function _cov_sample(f::Beta, μ, nt, rng)
     m = clamp(μ, 1e-6, 1 - 1e-6)
