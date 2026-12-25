@@ -2782,7 +2782,7 @@ function _family_ci(fit::ZIPCovFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_zip_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed)
+            fit_zip_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed, _warn_zero_columns = false)
         catch
             return nothing
         end
@@ -2883,7 +2883,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_zinb_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed)
+            fit_zinb_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed, _warn_zero_columns = false)
         catch
             return nothing
         end

@@ -2024,11 +2024,15 @@ that does not end converged and clear of the floor is restarted from the `:fishe
 optimum, and an optimum still within 10% of the floor is reported `converged = false`
 with a warning.
 `:fisher` is unguarded.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
 """
 function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
     _refuse_mask_route("fit_zip_gllvm_cov", mask)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zip_gllvm_cov: hessian must be :observed or :fisher; got :$hessian"))
@@ -2041,6 +2045,7 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
     _check_twopart_support("fit_zip_gllvm_cov", Y, _tp_count_ok, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zip_gllvm_cov")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K)
     θ0 = vcat(βz0, zeros(q), βc0, zeros(q), pack_lambda(Λc0))
@@ -2074,7 +2079,8 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
         fisher_start = () -> begin
             ff = fit_zip_gllvm_cov(Y; X = X, K = K, γ_fixed = γ_fixed, hessian = :fisher,
                 g_tol = g_tol, iterations = iterations,
-                newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                _warn_zero_columns = false)
             vcat(ff.βz, ff.γz[.!γ_fixed_mask], ff.βc, ff.γc[.!γ_fixed_mask], pack_lambda(ff.Λc))
         end
         res = _zi_cov_fisher_restart(negll, res, clear, fisher_start, ls, opts)
@@ -2093,6 +2099,7 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     conv = _zi_cov_guard_verdict(conv, ZIPoisson(), Y, Λĉ, βẑ, βĉ,
                                  _build_offset(X_fit, γz_free), _build_offset(X_fit, γc_free),
                                  hessian, newton_maxiter, newton_tol; caller = "fit_zip_gllvm_cov")
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
     return ZIPCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ,
                      ll, conv, iters)
 end
@@ -2344,11 +2351,15 @@ that does not end converged and clear of the floor is restarted from the `:fishe
 optimum, and an optimum still within 10% of the floor is reported `converged = false`
 with a warning.
 `:fisher` is unguarded.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
 """
 function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, θ_init = nothing, hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
     _refuse_mask_route("fit_zinb_gllvm_cov", mask)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zinb_gllvm_cov: hessian must be :observed or :fisher; got :$hessian"))
@@ -2361,6 +2372,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
     _check_twopart_support("fit_zinb_gllvm_cov", Y, _tp_count_ok, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zinb_gllvm_cov")
     rr = rr_theta_len(p, K)
     nθ = 2p + 2q + rr + 1
     θ0 = if θ_init === nothing
@@ -2425,7 +2437,8 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
         fisher_start = () -> begin
             ff = fit_zinb_gllvm_cov(Y; X = X, K = K, γ_fixed = γ_fixed, θ_init = θ_init,
                 hessian = :fisher, g_tol = g_tol, iterations = iterations,
-                newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                _warn_zero_columns = false)
             vcat(ff.βz, ff.γz[.!γ_fixed_mask], ff.βc, ff.γc[.!γ_fixed_mask],
                  pack_lambda(ff.Λc), log(ff.r))
         end
@@ -2446,6 +2459,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
     conv = _zi_cov_guard_verdict(conv, ZINB(r̂), Y, Λĉ, βẑ, βĉ,
                                  _build_offset(X_fit, γz_free), _build_offset(X_fit, γc_free),
                                  hessian, newton_maxiter, newton_tol; caller = "fit_zinb_gllvm_cov")
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
     return ZINBCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ, r̂,
                       ll, conv, iters)
 end
