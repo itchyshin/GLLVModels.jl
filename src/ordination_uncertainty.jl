@@ -135,8 +135,10 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
 
     # The replicates are resampled as a complete `Y`, which would understate the spread of a site
-    # with unobserved cells. `getLV` takes `missing` for these two fits, so refuse it here.
-    fit isa Union{BinomialFit, GammaFit} && any(ismissing, Y) && throw(ArgumentError(
+    # with unobserved cells. `getLV` takes `missing` for these two Laplace fits, so refuse it here.
+    # An AGHQ fit keeps its training mask and applies it to every replicate of the training size.
+    (fit isa GammaFit || (fit isa BinomialFit && !_is_binomial_aghq(fit))) &&
+        any(ismissing, Y) && throw(ArgumentError(
         "ordination_uncertainty: `Y` has `missing` cells, which the bootstrap for " *
         "$(nameof(typeof(fit))) does not take"))
 
