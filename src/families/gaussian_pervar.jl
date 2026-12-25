@@ -641,26 +641,48 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         end
     end
     opts = Optim.Options(g_tol = g_tol, iterations = Int(iterations), show_trace = false)
-    # The optimiser sees a large finite value, not `Inf`, where `nll` cannot be
-    # evaluated (a unique variance that has underflowed to zero, or a covariance that
-    # does not factor). Optim's default Hager-Zhang line search asserts that every
-    # trial value is finite, so an `Inf` here ended the fit in a raw `AssertionError`
-    # (`isfinite(phi_d) && isfinite(gphi)`) whenever a step reached that region, which
-    # a trait with only one to three observed cells does. With the finite barrier the
-    # line search backs off instead. `_fit_verdict` knows this sentinel, and the
-    # reported log-likelihood below still comes from `nll` itself.
+    # Optim's default Hager-Zhang line search asserts that every trial value is finite,
+    # and `nll` is `Inf` where a unique variance has underflowed to zero or the covariance
+    # does not factor, so a trait with one to three observed cells ended the fit in a raw
+    # `AssertionError`. Fits that run keep their numbers: the plain search goes first, and
+    # only after that error is it run again with a finite barrier, which the line search
+    # can back off from. `_fit_verdict` knows the sentinel, and the reported
+    # log-likelihood below still comes from `nll` itself.
     nll_barrier(params) = (v = nll(params); isfinite(v) ? v : oftype(v, _NLL_SENTINEL))
-    res = Optim.optimize(nll_barrier, params0, Optim.LBFGS(), opts; autodiff = :forward)
+    rescued = false
+    res = try
+        Optim.optimize(nll, params0, Optim.LBFGS(), opts; autodiff = :forward)
+    catch err
+        err isa AssertionError || rethrow()
+        rescued = true
+        Optim.optimize(nll_barrier, params0, Optim.LBFGS(), opts; autodiff = :forward)
+    end
     params_hat = Optim.minimizer(res)
     θ_Λ_hat = params_hat[1:rrlen]
     logφ²_hat = params_hat[(rrlen + 1):(rrlen + p)]
     Λ_hat = unpack_lambda(θ_Λ_hat, p, K)
     ψ²_hat = exp.(logφ²_hat)
     φ²_hat = ψ²_hat .+ c²
-    β_hat = _pervar_profile_beta(Λ_hat, φ²_hat, Yf, design, obs_by_site)
+    β_hat = try
+        _pervar_profile_beta(Λ_hat, φ²_hat, Yf, design, obs_by_site)
+    catch err
+        err isa PosDefException || rethrow()
+        ncell = [count(@view msk[t, :]) for t in 1:p]
+        throw(ArgumentError(
+            "fit_gaussian_pervar_gllvm: the search ended at a covariance that cannot be " *
+            "factorised. Trait $(argmin(ncell)) is observed at only $(minimum(ncell)) site(s); " *
+            "drop such a trait, use a smaller K, or pass `fixed_residual_sd`"))
+    end
     _, conv, iters = _fit_verdict(res)
     ll = -nll(params_hat)
     conv = conv && isfinite(ll)
+    # A rescued search has been where a unique variance underflows. If it ended with one that is
+    # zero to working precision, it is at a boundary, not at a maximum it can vouch for. With a
+    # fixed residual ψ² = 0 is an ordinary value.
+    if rescued && c² == 0 && any(ψ²_hat .< 1e-8 .* (vec(sum(abs2, Λ_hat; dims = 2)) .+ ψ²_hat))
+        conv = false
+        @warn "fit_gaussian_pervar_gllvm: a unique variance ψ² ran to zero (smallest ψ² = $(minimum(ψ²_hat))). A trait seen at very few sites may leave no residual for its variance to describe. The fit is reported as not converged."
+    end
     if rejected_covariances[] > 0
         @warn "Rejected numerically unfactorizable covariance evaluations; no ridge was added" count=rejected_covariances[]
     end

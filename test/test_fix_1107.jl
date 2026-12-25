@@ -1,4 +1,4 @@
-using GLLVModels, Distributions, Test, Random, Logging
+using GLLVModels, Distributions, Test, Random, Logging, StableRNGs
 
 # #1107: Gaussian fitters must derive an observation mask from `missing` in Y
 # (as Poisson does) and say so once, instead of throwing MethodError.
@@ -119,15 +119,17 @@ end
 
 # A trait with only two or three observed cells. The masked route minimises with
 # Optim's default Hager-Zhang line search, which asserts that every trial value is
-# finite, while the objective returned `Inf` wherever a unique variance had underflowed
-# to zero or the covariance did not factor. A step into that region ended the fit in a
+# finite, while the objective is `Inf` wherever a unique variance has underflowed
+# to zero or the covariance does not factor. A step into that region ended the fit in a
 # raw `AssertionError: isfinite(phi_d) && isfinite(gphi)` from inside LineSearches. The
-# optimiser now sees a finite barrier there and the fit returns.
+# search is now run again with a finite barrier there and the fit returns.
 @testset "masked pervar fit survives a sparse trait (no line-search AssertionError)" begin
-    Y = randn(MersenneTwister(4), 6, 30)
-    for (q, K) in ((2, 1), (3, 2))          # both raised AssertionError before the fix
+    # Each layout raised AssertionError before the fix. Trait 1 is observed at q sites only.
+    @testset "q = $q, K = $K, seed = $seed" for (q, K, seed) in
+                                                ((2, 1, 1), (2, 1, 3), (3, 2, 1), (3, 2, 3))
+        Y = randn(StableRNG(seed), 6, 30)
         mask = trues(6, 30)
-        mask[1, (q + 1):end] .= false       # trait 1 observed at its first q sites only
+        mask[1, (q + 1):end] .= false
         fit = fit_gaussian_pervar_gllvm(Y; K = K, mask = mask)
         @test fit isa GaussianPerVarFit
         @test isfinite(fit.loglik)
@@ -136,12 +138,42 @@ end
         # The reported value is the observed-cell likelihood at the returned estimates.
         @test fit.loglik ≈ gaussian_pervar_marginal_loglik(Y .- fit.β, fit.Λ, fit.φ²;
                                                              mask = mask) rtol = 1e-8
+        # A unique variance at zero is a boundary, never a converged answer.
+        vanished = any(fit.ψ² .< 1e-8 .* (vec(sum(abs2, fit.Λ; dims = 2)) .+ fit.ψ²))
+        @test !(fit.converged && vanished)
     end
-    # A well-observed mask never reaches the barrier: same optimum as before.
+    # A well-observed mask never reaches the barrier: same optimum as before the fix.
+    Y = randn(StableRNG(1), 6, 30)
     mask = trues(6, 30)
     mask[1, 7:end] .= false
     fit = fit_gaussian_pervar_gllvm(Y; K = 1, mask = mask)
     @test fit.converged
-    @test fit.loglik ≈ -209.40 atol = 0.01
-    @test fit.φ²[1] ≈ 1.06 atol = 0.01
+    @test fit.loglik ≈ -215.8523 atol = 0.01
+    @test fit.φ²[1] ≈ 0.4006 atol = 0.01
+end
+
+# A search that had to be rescued has been where a unique variance underflows, so its result
+# is not called converged when one of them ended at zero, even if the optimiser reports success.
+@testset "masked pervar fit: a rescued fit with a vanished unique variance is not converged" begin
+    for (q, K, seed) in ((2, 1, 28), (3, 2, 40))
+        Y = randn(StableRNG(seed), 6, 30)
+        mask = trues(6, 30)
+        mask[1, (q + 1):end] .= false
+        fit = @test_logs (:warn, r"ran to zero") match_mode = :any fit_gaussian_pervar_gllvm(
+            Y; K = K, mask = mask)
+        @test minimum(fit.ψ²) < 1e-40
+        @test !fit.converged
+        @test isfinite(fit.loglik)
+    end
+end
+
+# The rescued search can also end where the covariance itself does not factor. That is a
+# named error, not a raw PosDefException.
+@testset "masked pervar fit: a covariance that cannot be factorised is a named error" begin
+    for (q, K, seed) in ((2, 1, 48), (3, 2, 31))
+        Y = randn(StableRNG(seed), 6, 30)
+        mask = trues(6, 30)
+        mask[1, (q + 1):end] .= false
+        @test_throws r"Trait 1 is observed at only" fit_gaussian_pervar_gllvm(Y; K = K, mask = mask)
+    end
 end
