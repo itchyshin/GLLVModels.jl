@@ -23,7 +23,8 @@ function _grouped_nongaussian_prediction_design(fit::GroupedNonGaussianFit, desi
         throw(ArgumentError("design must be finite and real"))
     converted = try
         Matrix{Float64}(D)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError("design must be representable as Float64"))
     end
     all(isfinite, converted) || throw(ArgumentError("design exceeds the Float64 range"))
@@ -49,7 +50,8 @@ function _grouped_nongaussian_prediction_trials(fit::GroupedNonGaussianFit, N,
         "N must have shape ($p, $n) for this prediction design"))
     trials = try
         Matrix{Float64}(N)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         throw(ArgumentError("N must be representable as Float64"))
     end
     all(isfinite, trials) || throw(ArgumentError("N must be finite"))
