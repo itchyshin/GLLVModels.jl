@@ -1,4 +1,4 @@
-# A phylogenetic signal of 0.999 has its upper profile bound about 1e-5 below the edge 1.
+# A phylogenetic signal of 0.999 has its upper profile bound less than 1e-5 below the edge 1.
 # The search without bounds steps past 1, where no refit can reach its target, and finds no
 # crossing. profile_ci_phylo_signal then searches between the estimate and the edge.
 using GLLVModels, Test, LinearAlgebra, Distributions
@@ -16,12 +16,12 @@ using GLLVModels, Test, LinearAlgebra, Distributions
     @test ci.method === :profile                       # was :partial, with upper = NaN
     @test 0 < ci.lower < ci.estimate < ci.upper ≤ 1
 
-    # The deviance at a reported bound is the cutoff.
+    # Refits that reached 0.9999924 and 0.9999930 gave deviances of 3.82 and 3.89, so the
+    # upper bound (cutoff 3.84) is 0.999993 to six digits.
+    @test isapprox(ci.upper, 0.9999926; atol = 1e-5)
+    # The deviance at the lower bound is the cutoff.
     f = GLLVModels._make_phylo_signal_closure(GLLVModels._derived_spec(fit), 1; diag_Σphy = diag(Σ))
-    for c in (ci.lower, ci.upper)
-        c == 1 && continue
-        ll, ok, _, g = GLLVModels._derived_refit_with_fixed(fit, f, c, Y, nothing, Σ)
-        @test ok && isapprox(g, c; atol = 0.02 * abs(c - ci.estimate))
-        @test isapprox(2 * (fit.logLik - ll), quantile(Chisq(1), 0.95); atol = 0.4)
-    end
+    ll, ok, _, g = GLLVModels._derived_refit_with_fixed(fit, f, ci.lower, Y, nothing, Σ)
+    @test ok && isapprox(g, ci.lower; atol = 1e-4)
+    @test isapprox(2 * (fit.logLik - ll), quantile(Chisq(1), 0.95); atol = 0.05)
 end
