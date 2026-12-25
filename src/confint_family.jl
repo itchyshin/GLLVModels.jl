@@ -220,8 +220,9 @@ end
 # `confint` / `vcov` returned NaN for every term with no message. The `missing` cells are
 # resolved here as the fitter resolves them: they are unobserved, and hold `placeholder` (a
 # value inside the family's support, which the masked marginal never reads). The mask goes to
-# the marginal, so to the Wald Hessian and the profile. The bootstrap is left as it was: it
-# draws complete data sets and refits them without a mask. A `Y` with no `missing` cell
+# the marginal, so to the Wald Hessian and the profile, and to the bootstrap refits, which
+# ignore the simulated values in those cells (`RowEffectFit` has no bootstrap). A refit on
+# complete simulated data would give intervals that are too narrow. A `Y` with no `missing` cell
 # returns `(Y, nothing)`, the arguments of the call as it was, so that call is unchanged. An
 # explicit `mask` is still refused by `_ci_refuse_mask`.
 function _ci_missing_cells(Y::AbstractMatrix, placeholder)
@@ -236,8 +237,8 @@ end
 # objective with `fit.loglik`. A `Y` whose `missing` cells are not the cells the fit left out
 # (a fit made with `mask` on top of `missing` cells, or a `Y` with more cells blanked than the
 # fit saw) would get finite intervals that belong to another model. The same holds for a fit
-# made with `mask` and a complete `Y`, so the comparison runs for every `Y`; the bootstrap does
-# not read the objective.
+# made with `mask` and a complete `Y`, so the comparison runs for every `Y`. It runs for the
+# bootstrap too, whose refits leave out the `missing` cells of `Y`.
 const _MissingCellsCIFit = Union{TweedieFit, BetaBinomialFit, OrderedBetaFit, RowEffectFit,
                                  GllvmCovFit, OrdinalPerTraitCovFit}
 
@@ -1788,7 +1789,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, mask = M, hessian = fit.hessian) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -2001,7 +2002,7 @@ function _family_ci(fit::BetaBinomialFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm) catch; return nothing end
+        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm, mask = M) catch; return nothing end
         θb = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ))
         return (θ = θb, converged = fb.converged, loglik = fb.loglik,
                 upper_boundary = _bb_phi_upper_boundary(θb, 1))
@@ -2432,7 +2433,7 @@ function _family_ci(fit::OrderedBetaFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordered_beta_gllvm(Yb; K = K) catch; return nothing end
+        fb = try fit_ordered_beta_gllvm(Yb; K = K, mask = M) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), fb.c0, fb.c1, log(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -3312,7 +3313,7 @@ function _family_ci(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_ordinal_gllvm_pertrait_cov(Yb; X = X, K = K, link = fit.link,
-                                           γ_fixed = fit.γ_fixed, C = C)
+                                           mask = M, γ_fixed = fit.γ_fixed, C = C)
         catch
             return nothing
         end
@@ -3473,7 +3474,7 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
         fb = try
             fit_gllvm_cov(Yb; family = fit.family, X = X, K = K, link = lk,
                           N = fit.family isa Binomial ? Nm : nothing,
-                          γ_fixed = fit.γ_fixed)
+                          mask = M, γ_fixed = fit.γ_fixed)
         catch
             return nothing
         end
@@ -4156,7 +4157,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         _check_ci_objective(fit, ad, O, objective, alt)
     end
     method === :bootstrap || _ci_require_objective(fit, ad, Y)
-    method === :bootstrap || _ci_check_missing_cells(fit, ad, Y)
+    _ci_check_missing_cells(fit, ad, Y)
     return ad, is_aghq
 end
 
@@ -4201,8 +4202,9 @@ rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
 it, combine it with any `missing` cells of `Y`, and pass it to bootstrap refits; an all-`true` mask
 is the unmasked call. The first six types of that list (`TweedieFit` to
 `OrdinalPerTraitCovFit`) do read the `missing` cells of `Y` as unobserved, as their fitters
-do, in the Wald Hessian and the profile; their bootstrap draws complete data sets and refits
-them without a mask.
+do, in the Wald Hessian, the profile and the bootstrap refits. For these six, a `Y` that does
+not reproduce `fit.loglik` is refused with an `ArgumentError`, for example the complete `Y` of
+a fit made with `mask`.
 `StudentTFit` with `ν` pinned at fit time reports Wald intervals for `β`, `Λ`
 and `σ`. When `ν` was estimated, the same intervals are returned and `ν` itself
 is excluded: a component with `ν > 1e6` is conditioned out of the Hessian (flat
