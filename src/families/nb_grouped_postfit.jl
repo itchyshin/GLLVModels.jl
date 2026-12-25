@@ -305,7 +305,7 @@ covariate).
 `Y` may hold `missing`, as given to the fitter; the mask is derived from it (combined with
 an explicit `mask`), as in [`getLV`](@ref).
 """
-function predict(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Integer}},
+function predict(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                  X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, mask = nothing)
     _nb_grouped_check_type(type)
@@ -338,7 +338,7 @@ A group whose fitted `r` is at the Poisson limit uses the Poisson CDF. Cells wit
 `Y` may hold `missing`, as given to the fitter: those cells are unobserved, so the
 residual there is `NaN` (as R returns `NA`).
 """
-function residuals(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Integer}},
+function residuals(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                    X::AbstractArray{<:Real, 3};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),

@@ -124,6 +124,14 @@ using Test, GLLVModels, Random
             @test_throws ArgumentError getLV(f, Yfrac)
             fc = fitter_cov(Ym; X = X, K = K, group = g)
             @test getLV(fc, Ym, X) == getLV(fc, Yi, X)
+            fitter_cov === fit_nb_gllvm_grouped_cov || continue   # the NB1 fit has only `getLV`
+            @test predict(fc, Ym, X) == predict(fc, Yi, X)
+            @test fitted(fc, Ym, X) == fitted(fc, Yi, X)
+            @test isequal(residuals(fc, Ym, X; rng = MersenneTwister(7)),
+                          residuals(fc, Yi, X; rng = MersenneTwister(7)))
+            @test fitted(fc, Float64.(Ycount), X) == fitted(fc, Ycount, X)
+            @test_throws ArgumentError predict(fc, Yfrac, X)
+            @test_throws ArgumentError residuals(fc, Yfrac, X)
         end
     end
 
