@@ -277,6 +277,37 @@ end
 # off-diagonals are symmetrised (`inv` is symmetric only up to rounding), and
 # the diagonal is set to se_all.^2 so that diag(vcov) is bit-identical to the
 # squared Wald SEs that `confint` reports.
+# The Wald route rebuilds the likelihood from `y`, `X` and `Σ_phy`. A mis-shaped argument
+# made `gaussian_nll_packed` throw inside the Hessian `try` below (or index out of bounds),
+# and the caller got all-NaN bounds with `pd_hessian = false`: that reads as "the model is
+# badly identified", not "an argument has the wrong shape". An `X` with more columns than
+# the fit has coefficients was read by its leading columns. A missing `X` or `Σ_phy` is
+# outside this check.
+function _check_wald_data_shapes(fit::GllvmFit, y::AbstractMatrix, X, Σ_phy)
+    p = fit.model.p
+    n = size(y, 2)
+    size(y, 1) == p || throw(ArgumentError(
+        "confint: `y` has $(size(y, 1)) rows, but the fit has p = $p traits. Pass the matrix " *
+        "given to the fitter (traits in rows, sites in columns)"))
+    q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    if X !== nothing && q > 0
+        size(X) == (p, n, q) || throw(ArgumentError(
+            "confint: `X` has size $(size(X)), but the fit and `y` need (p, n_sites, q) = " *
+            "($p, $n, $q). Pass the design array given to the fitter"))
+        all(isfinite, X) || throw(ArgumentError(
+            "confint: `X` holds a non-finite value; pass the design array given to the fitter"))
+    end
+    if Σ_phy !== nothing
+        size(Σ_phy) == (p, p) || throw(ArgumentError(
+            "confint: `Σ_phy` has size $(size(Σ_phy)), but the fit has p = $p traits and needs " *
+            "a $p × $p matrix. Pass the matrix given to the fitter"))
+        (fit.model.K_phy > 0 || fit.model.has_phy_unique) && !all(isfinite, Σ_phy) &&
+            throw(ArgumentError(
+                "confint: `Σ_phy` holds a non-finite value; pass the matrix given to the fitter"))
+    end
+    return nothing
+end
+
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
                                            Σ_phy::Union{Nothing, AbstractMatrix})
@@ -299,6 +330,7 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
         "Internal: term-name vector length ($(length(terms))) does not match θ_packed length ($n_par). " *
         "This is a packing layout bug.")
 
+    _has_gaussian_record(fit) || _check_wald_data_shapes(fit, y, X, Σ_phy)
     nll = _confint_reconstruct_nll(fit, y, X, Σ_phy)
 
     H = nothing
