@@ -454,7 +454,7 @@ function cv_gllvm(Y::AbstractMatrix;
     # A Gaussian fixed-effect design X (p×n×q) is subset alongside each fold's data.
     X = get(kwargs, :X, nothing)
     # `fit_kw` goes to the Gaussian fold fits, which are not routed through `fit_gllvm`; the
-    # dispatcher's keywords are checked below and only their neutral values reach this point.
+    # dispatcher's keywords are checked above and only their neutral values reach this point.
     fit_kw = Base.structdiff(values(kwargs), NamedTuple{(:X, :X_lv, :row_eff, :pervar, :disp_group)})
     if X !== nothing
         family isa Normal || throw(ArgumentError(

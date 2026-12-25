@@ -128,11 +128,17 @@ end
 # `offset` is the caller's offset. It moves the mean, so a constant response with an offset
 # that varies over the observed cells is not fitted exactly by an intercept, and it is not
 # refused. A latent variable may still explain such a species and give it a very large
-# dispersion, as for any species, but the log-likelihood then levels off. (Not checked: two
-# constant species whose offsets are proportional can be fitted exactly by one shared latent
-# variable.) A constant offset is absorbed by the intercept and changes nothing. Covariates do
-# not lift the refusal: with a zero coefficient the mean is constant again, and that
-# coefficient is allowed.
+# dispersion, as for any species, but the log-likelihood then levels off.
+#
+# That holds for ONE constant species. Two whose offsets are equal or proportional (one effort
+# value per site, say) are fitted exactly by one shared latent variable, and are NOT caught
+# here. Measured with K = 1 and 40 sites, Gamma and Beta: the log-likelihood rises by 92 for
+# each factor of 100 in their dispersions, without end, and a fit can stop at 1e11 or more
+# with `converged = true`. With unrelated offsets it is bounded for K = 1.
+#
+# A constant offset is absorbed by the intercept and changes nothing. Covariates do not lift
+# the refusal: with a zero coefficient the mean is constant again, and that coefficient is
+# allowed.
 #
 # Not refused: a constant species that shares its group with one that varies (a varying member
 # does not guarantee a finite dispersion, but that case is outside the ruling), and a species

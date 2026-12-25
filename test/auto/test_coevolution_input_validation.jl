@@ -97,6 +97,13 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         Ka = Matrix(K); Ka[1, 2] += 0.2
         @test occursin("`K_star` must be symmetric",
                        msg(() -> fit_coevolution_glm(Yc, Ka; family = Poisson(), d = 1)))
+        # a kernel stored as one triangle is not symmetric either
+        for tri in (UpperTriangular, LowerTriangular)
+            @test occursin("`K_star` must be symmetric",
+                           msg(() -> fit_coevolution_glm(Yc, Matrix(tri(Matrix(K))); family = Poisson(), d = 1)))
+            @test occursin("`A_H` must be symmetric",
+                           msg(() -> fit_coevolution_blockna(YHH, YPP, Matrix(tri(AHb)), APb, KHP; d = 1)))
+        end
         # a valid kernel still fits
         Random.seed!(3)
         f = fit_coevolution_glm(Yc, K; family = Poisson(), d = 1)

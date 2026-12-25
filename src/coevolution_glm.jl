@@ -307,8 +307,10 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
     d ≤ T || throw(ArgumentError("d must be ≤ T = $T."))
     # The latent prior precision is (K*)⁻¹. When K* has no Cholesky factor the marginal is -Inf
     # at every parameter value, and the fit came back with `loglik = -Inf`, `converged = false`
-    # and the random starting Λ, with no message. The test here is the one the marginal makes,
-    # so no kernel that could be fitted is refused.
+    # and the random starting Λ, with no message. The positive-definite test here is the one the
+    # marginal makes, so it refuses no kernel that could be fitted. The symmetry test does: the
+    # marginal reads only the upper triangle, so a kernel stored as that triangle alone used to
+    # fit, while the lower triangle alone was silently read as a diagonal kernel.
     _coevolution_check_kernel_entries(K_star, "K_star", "fit_coevolution_glm")
     issuccess(cholesky(Symmetric(Matrix{Float64}(K_star)); check = false)) || throw(ArgumentError(
         "fit_coevolution_glm: `K_star` must be positive definite. `make_cross_kernel` with " *

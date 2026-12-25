@@ -92,7 +92,9 @@ end
 end
 
 # An offset that varies over the observed cells moves the mean of a constant species, so an
-# intercept no longer fits every cell and the likelihood is bounded: not refused.
+# intercept no longer fits every cell: not refused. With one such species, as here, the
+# likelihood is bounded. With two whose offsets are equal or proportional it is not (one
+# latent variable fits both exactly); that case is not refused and not tested here.
 @testset "a constant species is refused only when its offset is constant too" begin
     thrown(f) = try; f(); nothing; catch e; e; end
     rng = MersenneTwister(3)
