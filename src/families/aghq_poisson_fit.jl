@@ -114,7 +114,7 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
     # Keep the training offset on the fit, as the Laplace fit does: post-fit code with no AGHQ
     # branch (link_residual) reads `fit.offset`, and `nothing` there means "fitted without an offset".
     return PoissonFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
-        selected.converged,selected.passes,nothing,copy(t),:observed,info,
+        _poisson_degenerate_converged(selected.converged,problem.data.responses,problem.data.mask),selected.passes,nothing,copy(t),:observed,info,
         raw_offset===nothing ? nothing : copy(prediction_offset),nothing)
 end
 # Best of `n_init` Laplace fits (#915). Start 1 is the unchanged default call; the extra
