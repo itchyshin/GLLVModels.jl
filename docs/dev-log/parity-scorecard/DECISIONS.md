@@ -234,3 +234,25 @@ Run: `scorecard-2026-12-22.csv`, 249 rows, gllvmTMB 72c6844db (`GLLVM_R_PIN=72c6
 - str_latent_unique_unit_gaussian and other rows with a refused `vcov`: the note used to say that the driver does not request standard errors. The driver asks and Julia refuses; the note now says so. This also corrects the 5 Dec sentence "Julia SEs are not requested".
 
 No tolerance was loosened and no package default was changed.
+
+### 25 Dec (item 9 of the 25 December decisions): one folder, and a fresh run
+The records of #1649 (3, 4, 15 and 16 December, the export check, the labels of 17 December) and those of the 22 December branch (5, 6, 7 and 22 December, five-row script, `test_compare.py`) are joined here. The code of open PR 2065 that the 22 December branch carried is not taken.
+- Two runs were made on 4 December. The first is `scorecard-2026-12-04.csv`; the later one is `scorecard-2026-12-04-1253.csv`.
+- `str_twolevel_gaussian` is KNOWN_GAP and `fam_delta_beta` is REFUSED_IN_R, as decided on 17 December. The 22 December record did not have these two labels yet.
+- `ext_rotate_loadings` moves from `known_gaps_pending.tsv` to `known_gaps.tsv`, as ruled on 7 December, because #1692 is merged. It comes out at 2.05e-4, the size named in that ruling.
+
+Run: `scorecard-2026-12-25.csv`, 249 rows, gllvmTMB 72c6844db (the build of 22 December), GLLVModels.jl 8fc27f7547 (six merged pull requests, batch L, #1607, #1968, #1653 and #1279), Julia 1.13.1, data identical to 22 December. PASS 201, FAIL 7, KNOWN_GAP 4, REFUSED_IN_R 1, HARNESS_ERROR 2, NOT_RUN 2, REFUSED_BOTH 1, MISSING_IN_JULIA 8, MISSING_IN_R 10, EXISTS_ONLY 13.
+
+Two Julia calls in `rows_jl.jl` were out of date. They were corrected and those three rows were run again in Julia:
+- `ext_profile_targets_tmbprofile` and `_e2`: since commit b42a6cf0b4 (merged after the 22 December run) the estimate for `sigma_eps` is on the SD scale; R reports its log. The driver now takes the log. Without that the rows read FAIL at 1.6 and 1.7.
+- `miss_fixed_effect_priors`: the priors now go through the formula call `gllvm(...; fixed_effect_priors = ...)`. The old call was refused.
+
+Changes from 22 December:
+- FAIL to PASS: `ext_extract_repeatability_seed2`, `str_repeatability_twolevel_seed2`, `fam_delta_gamma_seed2`.
+- MISSING_IN_JULIA to PASS: `miss_fixed_effect_priors`, `miss_plot_Sigma`.
+- MISSING_IN_JULIA to FAIL: `miss_categorical`. Every number agrees (worst 7.3e-6); R's optimiser reports no convergence and Julia's does.
+- MISSING_IN_JULIA to EXISTS_ONLY: `miss_ridge_path`, `miss_miss_control`, `miss_make_mesh`, `miss_pedigree`, `miss_meta_V`, `miss_spatial`. The names are now exported; no value is compared.
+- PASS to HARNESS_ERROR: `ext_slope_sd_ci` and `ext_slope_sd_ci_seed2`. They call `fit_per_trait_random_slope_gaussian`, which exists only in open PR 2065. This is not a change in the package.
+- Still FAIL: `ext_profile_ci_total_variance` and its second dataset, now at 3.8e-3 and 7.3e-3 (8.6e-2 and 9.1e-2 before). The Julia bounds were repaired on 22 December; the rest is R's approximation, as described above.
+
+No tolerance was loosened and no package default was changed. Later changes to `src/` are not covered by this run.

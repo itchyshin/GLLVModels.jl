@@ -1,19 +1,20 @@
 # gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard
 
-Pair `gllvm`; 249 rows; PASS = 198 (79.5% of all rows; 94.7% among the 209 PASS+FAIL rows). EXISTS_ONLY rows (7) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (2) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
+Pair `gllvm`; 249 rows; PASS = 201 (80.7% of all rows; 96.6% among the 208 PASS+FAIL rows). EXISTS_ONLY rows (13) only check that the feature runs, compare no values and are not counted as PASS. KNOWN_GAP rows (4) are FAIL rows with a documented cause (see below); they are reported separately and are in neither the PASS nor the FAIL count.
 
 ## Status counts
 
 | status | rows |
 |---|---|
-| PASS | 198 |
-| MISSING_IN_JULIA | 17 |
-| FAIL | 11 |
+| PASS | 201 |
+| EXISTS_ONLY | 13 |
 | MISSING_IN_R | 10 |
-| EXISTS_ONLY | 7 |
-| KNOWN_GAP | 2 |
+| MISSING_IN_JULIA | 8 |
+| FAIL | 7 |
+| KNOWN_GAP | 4 |
 | NOT_RUN | 2 |
-| ERROR_R | 1 |
+| HARNESS_ERROR | 2 |
+| REFUSED_IN_R | 1 |
 | REFUSED_BOTH | 1 |
 
 ## Method
@@ -33,16 +34,16 @@ A FAIL whose `quantity` starts with `keyset(...)` means one side reported a coef
 
 | # | row | status | quantity | max_rel_diff | note |
 |---|---|---|---|---|---|
-| 1 | `ext_profile_ci_total_variance` (profile_ci_total_variance) | FAIL | other:lo.95.4 | 0.0864 | numeric: total variance and its 95% profile bounds for 4 traits, with logLik and intercepts; 200 units, one ro |
-| 2 | `ext_profile_ci_total_variance_seed2` (profile_ci_total_variance) | FAIL | other:lo.95.4 | 0.0908 | second fixture of ext_profile_ci_total_variance: same code on a second dataset (seed 902, DATADIR/seed2) |
-| 3 | `ext_rotate_loadings` (rotate_loadings (varimax, promax)) | FAIL | other:pro.L.2.1 | 0.0463 | numeric: Gaussian K=2 fit (gauss_k2); compares logLik and the rotated unit-level loadings for varimax and prom |
-| 4 | `fam_delta_beta` (hurdle Bernoulli x Beta) | ERROR_R |  |  | R refuses delta_beta in this version if error shown; Unsupported delta family: "binomial/Beta". → Use `delta_l |
-| 5 | `fam_nbinom2_k2` (per-trait phi, latent d=2 (seed 257, p=6, n=250)) | FAIL | conv(R=0;Julia=1) | 1.61e-06 | second fixture of fam_nbinom2 with two latent axes; convergence flags disagree: R=0, Julia=1 |
-| 6 | `cov_binomial_x_s2` (shared covariate x1, second dataset (seed 252, gamma 0.7)) | FAIL | conv(R=0;Julia=1) | 0.00409 | second fixture of cov_binomial_x; convergence flags disagree: R=0, Julia=1; Julia note:  GllvmCovFit |
-| 7 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
-| 8 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
-| 9 | `str_twolevel_gaussian` (between + within tiers (unique at both)) | FAIL | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; n |
-| 10 | `fam_ordinal_logit_s2` (per-trait cutpoints, second dataset (seed 241, p=6)) | FAIL | conv(R=0;Julia=1) | 4.8e-06 | second fixture of fam_ordinal_logit; convergence flags disagree: R=0, Julia=1 |
+| 1 | `fam_nbinom2_k2` (per-trait phi, latent d=2 (seed 257, p=6, n=250)) | FAIL | conv(R=0;Julia=1) | 1.61e-06 | second fixture of fam_nbinom2 with two latent axes; convergence flags disagree: R=0, Julia=1 |
+| 2 | `cov_binomial_x_s2` (shared covariate x1, second dataset (seed 252, gamma 0.7)) | FAIL | conv(R=0;Julia=1) | 0.00409 | second fixture of cov_binomial_x; convergence flags disagree: R=0, Julia=1; Julia note:  GllvmCovFit |
+| 3 | `cov_gaussian_weights` (likelihood weights) | REFUSED_BOTH |  |  | R refuses logLik for non-unit weights; R: `logLik()` is undefined for this non-unit weighted objective. ℹ The  |
+| 4 | `fam_truncated_nbinom1` (zero-truncated NB1) | MISSING_IN_JULIA |  |  | no Julia family; R call refused/unsupported in this version; no Julia equivalent found; R call also failed: Un |
+| 5 | `fam_ordinal_logit_s2` (per-trait cutpoints, second dataset (seed 241, p=6)) | FAIL | conv(R=0;Julia=1) | 4.8e-06 | second fixture of fam_ordinal_logit; convergence flags disagree: R=0, Julia=1 |
+| 6 | `ext_slope_sd_ci` (slope_sd_ci) | HARNESS_ERROR |  |  | numeric: slope SD, log-scale SE and Wald bounds at 95% and 80% for 3 traits, with logLik, fixed effects, inter |
+| 7 | `ext_slope_sd_ci_seed2` (slope_sd_ci) | HARNESS_ERROR |  |  | second fixture of ext_slope_sd_ci: same code on the seed+1000 datasets (DATADIR/seed2); Julia call raised an e |
+| 8 | `ext_update` (update) | MISSING_IN_JULIA |  |  | no Julia update() for GllvmFit: GLLVModels.jl defines update only for TemporalGaussianFit (no Julia row define |
+| 9 | `miss_VP_gr` (VP / gr / phylo_rr / spde deprecated aliases) | MISSING_IN_JULIA |  |  | export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names; R  |
+| 10 | `miss_column_coef` (column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef; slope/phylo_slope/...) | MISSING_IN_JULIA |  |  | no Julia export found |
 
 ## REFUSED_IN_R rows
 
@@ -50,6 +51,7 @@ R refuses the model by design and no valid R comparator exists (Shinichi, 17 Dec
 
 | row | reason |
 |---|---|
+| `fam_delta_beta` | gllvmTMB has no Beta delta family (only binomial/Gamma and binomial/lognormal), so R refuses with 'Unsupported delta family: binomial/Beta'; Julia fit_beta_hurdle_gllvm has no R comparator (Shinichi 17 Dec 2026 6:49 AM MT) |
 
 ## KNOWN_GAP rows
 
@@ -58,6 +60,8 @@ Known, accepted gaps (Shinichi, 3 Dec 4:58 PM): not chased further, not red, not
 | row | quantity | max_rel_diff | reason |
 |---|---|---|---|
 | `fam_zi_nbinom2` | dispersion:d.phi.1 | 0.854 | phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree |
+| `str_twolevel_gaussian` | keyset(R-only=['d.sigma_eps'];J-only=[]) | 6.41e-06 | model difference: R also estimates an observation-level sigma_eps (d.sigma_eps, on the boundary at 8.4e-4, not identified apart from the within-tier unique variance) that Julia fit_twolevel_gaussian fixes at 0; logLik and every shared quantity agree (Shinichi 17 Dec 2026 6:49 AM MT) |
+| `ext_rotate_loadings` | other:var.L.2.2 | 0.000205 | varimax eps 1e-5 start sensitivity, loadings within 1.7e-5 absolute |
 | `fam_truncated_nbinom2_seed2` | dispersion:d.phi.3 | 0.98 | phi to infinity: NB2 dispersion d.phi.3 runs off to infinity in both fits (R 4.2e7, Julia 2.1e9), so it is not identified; logLik, intercepts, SEs and Sigma agree |
 
 ## How to re-run

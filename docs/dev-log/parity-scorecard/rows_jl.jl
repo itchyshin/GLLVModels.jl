@@ -501,7 +501,7 @@ end
 JROW["ext_profile_targets_tmbprofile"] = function (DATADIR)
     f, Y = gbase_j(DATADIR); pt = profile_targets(f; y = Y)
     o = Dict{String, Any}("n.targets" => Float64(length(pt)),
-                          "ls.sigma_eps" => pt["sigma_eps"].estimate, ".rule" => "exact")
+                          "ls.sigma_eps" => log(pt["sigma_eps"].estimate), ".rule" => "exact")   # the estimate is on the SD scale; R reports log(sigma_eps)
     for i in 1:5; o["b.t$i"] = pt["beta[$i]"].estimate; end
     o
 end
@@ -760,11 +760,10 @@ JROW["jonly_aghq"] = fitrow("pois"; fam = Poisson(), K = 1, rule = "AGHQ9", kw =
 if isdefined(GLLVModels, :fixed_effect_priors)
     JROW["miss_fixed_effect_priors"] = function (DATADIR)
         W = rdata(DATADIR, "bin_x"); Y = Ymat(W); p, n = size(Y); tn = ["t$j" for j in 1:p]
-        X = zeros(p, n, 1); for j in 1:p, i in 1:n; X[j, i, 1] = W["x1"][i]; end
-        pri = fixed_effect_priors("logit"; intercepts = tn .* "::(Intercept)", slopes = ["x1"],
+        pri = fixed_effect_priors("logit"; intercepts = tn, slopes = ["x1"],
             standardized = true, intercept_scale = 2, slope_scale = 0.5, additional_variance = 0.7)
-        f = fit_gllvm_cov(Y; family = Binomial(), X = X, K = 1, priors = pri,
-            coefficient_names = ["x1"], response_names = tn)
+        f = gllvm(@formula(y ~ 1 + x1), Y, (x1 = W["x1"],); family = Binomial(), K = 1,
+            response_names = tn, fixed_effect_priors = pri)
         md = f.prior_metadata
         o = Dict{String, Any}("ll" => md.penalized_loglik)    # penalised (MAP) log-likelihood
         for j in 1:p; o["b.t$j"] = f.β[j]; end
