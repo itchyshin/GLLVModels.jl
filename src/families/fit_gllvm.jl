@@ -371,6 +371,27 @@ function _check_nonempty_Y(Y::AbstractMatrix, caller::AbstractString)
         "$caller: Y has $empty; Y is $p x $n and a fit needs at least one species and one site"))
 end
 
+# `fit_gllvm(Y; ...)` takes a fixed-effect design `X` only where the routed fitter has one:
+# the Gaussian route (including `pervar = true`), the Multinomial route and explicit
+# `grouping` terms (handled before this check). The remaining Laplace routes (Poisson,
+# Binomial, NB2, Beta, Gamma, Ordinal, ...) have no `X` keyword, so forwarding it ended in
+# an internal `MethodError` (#1570). Refuse it up front with a pointer to the covariate
+# entry points; `X = nothing` means "no design" and is dropped on those routes.
+function _check_fit_gllvm_x_kwarg(kwargs, family, pervar::Bool, row_eff::Symbol)
+    haskey(kwargs, :X) || return kwargs
+    (pervar || family isa Normal || family isa Multinomial) && return kwargs
+    X = kwargs[:X]
+    X === nothing && return Base.structdiff(NamedTuple(kwargs), NamedTuple{(:X,)})
+    fam = nameof(typeof(family))
+    throw(ArgumentError(
+        "fit_gllvm: the X keyword is not accepted by the $(fam) route " *
+        "(got X of type $(typeof(X))); fit_gllvm forwards it only to the Gaussian " *
+        "(Normal / pervar) and Multinomial routes. For fixed-effect covariates with " *
+        "this family use fit_gllvm_cov(Y; family = $(fam)(), X = X3, K = K), where X3 " *
+        "is a p×n×q array, or the formula interface " *
+        "gllvm(@formula(y ~ 1 + x), Y, data; family = $(fam)(), K = K)."))
+end
+
 """
     fit_gllvm(Y; family = Normal(), K = nothing, num_lv = nothing, Kmax = nothing,
               row_eff = :none, disp_group = nothing, pervar = false,
@@ -580,6 +601,13 @@ the plain-call behaviour when they are at their defaults (regression safe):
 
 - `pervar::Bool = false` — heteroscedastic (per-species variance) Gaussian. Only valid
   for `family = Normal()`; `true` routes to [`fit_gaussian_pervar_gllvm`](@ref).
+
+- `X` — fixed-effect design. Accepted only by the Gaussian route (`Normal()`, including
+  `pervar = true`), the Multinomial route (an n×q matrix) and explicit `grouping` terms.
+  Every other family throws an `ArgumentError` naming the route instead of forwarding
+  `X` to a fitter without that keyword; use [`fit_gllvm_cov`](@ref) (a p×n×q array) or
+  the formula interface `gllvm(@formula(...), ...)` for covariates with those families.
+  `X = nothing` is dropped.
 
 ## Precedence and unsupported combinations
 
@@ -801,6 +829,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
         K = num_lv
     end
     _check_K_argument(K, "fit_gllvm"; family = family)
+    kwargs = _check_fit_gllvm_x_kwarg(kwargs, family, pervar, row_eff)
 
     # --- K omitted: estimate it (lane auto-d-20260926; docs/design/74). -------
     # Sweep K = 1:Kmax through `select_lv` (guarded: failed, unconverged,
