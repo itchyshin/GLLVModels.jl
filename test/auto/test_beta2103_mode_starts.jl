@@ -1,7 +1,7 @@
 # refs #2103: Beta missing-predictor sites can have two modes. The default search
-# starts at the prior mean and can return the lower one. Extra starts now keep the
-# higher log-posterior mode. Helpers and constants are prefixed so an unsharded
-# Pkg.test() cannot collide with names from other files.
+# starts at the prior mean and can return the lower one. When that search meets a negative
+# observed weight, extra starts now keep the higher log-posterior mode. Helpers and constants
+# are prefixed so an unsharded Pkg.test() cannot collide with names from other files.
 using GLLVModels, Test, LinearAlgebra, Distributions
 
 const _BETA2103_Y = [0.013, 0.98]
@@ -76,10 +76,30 @@ end
         x_obs = nothing, b_x = 0.5, μ_x = 0.0, σ_x2 = 1.0) ≈ 1.6808367775389733 atol = 1e-10
 end
 
-@testset "refs #2103 extra-start gate and Poisson path stay unchanged" begin
-    @test GLLVModels._mi_beta_needs_starts(_BETA2103_Y, [1.0, 1.0], Matrix{Float64}(I, 2, 2))
-    @test !GLLVModels._mi_beta_needs_starts([0.62, 0.35, 0.48], [1.0, 1.0, 1.0],
-                                           Matrix{Float64}(I, 2, 2))
+# The extra starts run only when the search from the prior mean met a negative observed weight.
+# A response near 0 or 1 is not a reason: such a site, with weights that stay positive, costs one
+# search and keeps its mode to the last bit.
+@testset "refs #2103 extra starts only after a negative weight" begin
+    first_search(y, Λ, β; b_x) = GLLVModels._mode_xs_first(_BETA2103_FAM, y, ones(Int, length(y)), Λ,
+        β, _BETA2103_LINK, b_x, 0.0, 1.0)
+    _, _, negative = first_search(_BETA2103_Y, _BETA2103_LAMBDA, _BETA2103_BETA; b_x = _BETA2103_BX)
+    @test negative                                  # the issue site
+    for (y, β) in (([0.97, 0.98], [3.0, 3.5]), ([0.03, 0.02, 0.04], [-3.2, -3.6, -3.0]))
+        p = length(y); Λ = fill(0.4, p, 1)
+        z1, x1, negative = first_search(y, Λ, β; b_x = 0.3)
+        @test !negative
+        z, x = GLLVModels._mode_xs(_BETA2103_FAM, y, ones(Int, p), Λ, β, _BETA2103_LINK, 0.3, 0.0, 1.0)
+        @test z == z1 && x == x1
+        zm1, xm1, negative = GLLVModels._mode_mi_first(_BETA2103_FAM, y, ones(Int, p), Λ, β,
+            _BETA2103_LINK, [0.3], 0.0, [0.0], ones(1, 1))
+        @test !negative
+        zm, xm = GLLVModels._mode_mi(_BETA2103_FAM, y, ones(Int, p), Λ, β, _BETA2103_LINK, [0.3], 0.0,
+                                     [0.0], ones(1, 1))
+        @test zm == zm1 && xm == xm1
+    end
+end
+
+@testset "refs #2103 the Poisson path keeps one search" begin
     yp = [2.0, 1.0, 3.0, 2.0, 4.0]
     np = ones(Int, 5)
     βp = [0.2, -0.1, 0.3, 0.0, 0.15]

@@ -338,8 +338,9 @@ end
     # at a saddle (smallest Hessian eigenvalue -8.26), which used to give the site value. The
     # search must go on to a proper mode. This posterior has two modes. The lower one is
     # z = 2.5116, x = 1.2558 (Laplace value -46.4248). The higher one is
-    # z = -2.8306, x = -1.4153 (Laplace value -43.7693; the integral is -43.6830). Extra
-    # starts now keep the higher mode (refs #2103).
+    # z = -2.8306, x = -1.4153 (Laplace value -43.7693; the integral is -43.6830). The first
+    # search meets a negative weight here, so extra starts run and keep the higher mode
+    # (refs #2103).
     y = [0.013, 0.98]; n = ones(Int, 2)
     β = [2.1, -1.8]; Λ = ones(2, 1)
     v_xs = GLLVModels.laplace_loglik_site_xs(Beta(10.0, 1.0), y, n, Λ, β, LogitLink();
