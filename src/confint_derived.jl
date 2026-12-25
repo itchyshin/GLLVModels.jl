@@ -935,6 +935,105 @@ end
 # Absolute tolerance on |g(θ_refit) − c| (R: `.fix_and_refit_constraint_tol`).
 const _DERIVED_CONSTRAINT_TOL = 0.05
 
+# Scale-free constraint enforcement.
+#
+# The penalty schedule above ends at a FIXED weight (`penalty_weight`, 1e6). At its
+# minimiser the constraint is missed by about `NLL'(c) / w`, which is an absolute
+# amount: relative to the distance |c − g(θ̂)| of the target from the estimate it is
+# about `D(c) / (w · (c − g(θ̂))²)`. That is negligible for an O(1) quantity with an
+# O(0.1) standard error, but not when the standard error is small in absolute terms
+# (data in small units, or many sites): the refit then stays near θ̂, its deviance is
+# booked against a target c it never reached, and the interval comes out far too wide.
+# With data in large units the fixed weight is instead far too stiff, LBFGS stops
+# short of the constrained optimum, and the interval comes out too narrow.
+#
+# Two measures make the refit independent of the units of g:
+#   - for a target more than 1 away from the estimate the schedule is divided by
+#     (c − g(θ̂))², so the penalty at the starting point never exceeds the value it has
+#     for a target 1 away (large units);
+#   - after the schedule, a miss larger than `_DERIVED_CONSTRAINT_RELTOL` of
+#     |c − g(θ̂)| is removed by the method of multipliers: NLL + λ(g − c) + (w/2)(g − c)²
+#     with λ ← λ + w(g − c) and w raised to at least `_DERIVED_ENFORCE_WEIGHT` /
+#     (c − g(θ̂))² (small units, small standard errors).
+# A refit that already meets the relative tolerance is returned untouched, so ordinary
+# O(1) refits are bit-identical. If the multipliers stall (the target is outside the
+# range of g, e.g. a probe past the edge of the support), the schedule's own minimiser
+# is returned and the caller's absolute gate applies as before.
+const _DERIVED_CONSTRAINT_RELTOL = 0.01
+const _DERIVED_ENFORCE_WEIGHT = 1e4
+const _DERIVED_ENFORCE_MAXITER = 12
+
+# Minimise `obj(θ)` in the whitened coordinates z, θ = center + L z, where L L' is the
+# covariance of θ̂ (inverse observed information). There the NLL has a Hessian close to
+# the identity whatever the units of the data, so LBFGS and its absolute tolerances see
+# the same problem for data in millimetres and in kilometres.
+function _derived_minimize_whitened(obj, θ_start::AbstractVector, method, opts,
+                                    center::AbstractVector, L::AbstractMatrix)
+    z0 = L \ (θ_start .- center)
+    z = Optim.minimizer(Optim.optimize(z -> obj(center .+ L * z), z0, method, opts;
+                                       autodiff = :forward))
+    return center .+ L * z
+end
+
+function _derived_enforce_constraint(target_nll, derived_fn_packed::Function,
+                                     θ_start::AbstractVector, c::Float64, offset::Float64,
+                                     w0::Float64, method, opts_std,
+                                     center::AbstractVector,
+                                     whiten::Union{Nothing, AbstractMatrix};
+                                     f_tol::Real, g_tol::Real, iterations::Integer)
+    tol = _DERIVED_CONSTRAINT_RELTOL * offset
+    resid = θ -> try
+        Float64(derived_fn_packed(θ)) - c
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    r = resid(θ_start)
+    (isfinite(r) && abs(r) > tol) || return θ_start
+    # Whitened coordinates are in standard-error units, so the caller's tolerances apply.
+    # Without them there is no absolute step tolerance: in small units a
+    # converged-looking step of 1e-6 can be many standard errors.
+    opts = whiten !== nothing ? opts_std :
+        Optim.Options(x_abstol = 0.0, f_reltol = f_tol, g_tol = g_tol,
+                      iterations = iterations, show_trace = false)
+    θ = θ_start
+    λ = 0.0
+    w_prev = w0
+    w = max(10 * w0, _DERIVED_ENFORCE_WEIGHT / offset^2)
+    stalled = 0
+    for _ in 1:_DERIVED_ENFORCE_MAXITER
+        λ += w_prev * r
+        obj = let λ = λ, w = w
+            ϑ -> begin
+                d = derived_fn_packed(ϑ) - c
+                target_nll(ϑ) + λ * d + 0.5 * w * d^2
+            end
+        end
+        θ_new = try
+            whiten !== nothing ?
+                _derived_minimize_whitened(obj, θ, method, opts, center, whiten) :
+                Optim.minimizer(Optim.optimize(obj, θ, method, opts; autodiff = :forward))
+        catch e
+            e isa InterruptException && rethrow()
+            return θ_start
+        end
+        r_new = resid(θ_new)
+        isfinite(r_new) || return θ_start
+        abs(r_new) ≤ tol && return θ_new
+        if abs(r_new) > 0.9 * abs(r)
+            stalled += 1
+            stalled ≥ 2 && return θ_start
+        else
+            stalled = 0
+        end
+        θ = θ_new
+        r = r_new
+        w_prev = w
+        w *= 10
+    end
+    return θ
+end
+
 # Constrained refit returning (ll_profile, success, θ_warm_new, g_at_min).
 # Uses an increasing-w (augmented-Lagrangian-flavoured) schedule, a
 # PosDef-safe NLL, and BackTracking line search — see the block comment
@@ -951,15 +1050,31 @@ function _derived_refit_with_fixed(fit::GllvmFit,
                                    x_tol::Real = 1e-6,
                                    f_tol::Real = 1e-8,
                                    g_tol::Real = 1e-4,
-                                   iterations::Integer = 300)
+                                   iterations::Integer = 300,
+                                   # Internal: lower Cholesky factor of the covariance of θ̂
+                                   # (see `_derived_minimize_whitened`); `nothing` = unwhitened.
+                                   whiten::Union{Nothing, AbstractMatrix} = nothing)
     spec = _derived_spec(fit)
     target_nll=_has_gaussian_record(fit) ? _gaussian_record_ci(fit,y;X=X,Σ_phy=Σ_phy).nll :
         (theta->_derived_safe_nll(theta,y,spec,_profile_free_X(fit,X),Σ_phy))
     θ̂ = fit.pars.θ_packed
     θ0 = θ_warm === nothing ? collect(Float64, θ̂) : collect(Float64, θ_warm)
+    θ_center = collect(Float64, θ̂)
 
     c_float = float(c)
     w_final = float(penalty_weight)
+
+    # Distance of the target from the estimate: the natural length scale of this refit
+    # (see `_derived_enforce_constraint`). A caller-supplied schedule is run verbatim.
+    g_hat = try
+        Float64(derived_fn_packed(θ̂))
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    offset = abs(c_float - g_hat)
+    scale_free = penalty_schedule === nothing && isfinite(offset) && offset > 0
+    κ = (scale_free && offset > 1) ? 1 / offset^2 : 1.0
 
     # Build the escalating-w schedule. We climb in roughly decade steps
     # from 1e2 up to w_final, capping at 6 stages so a single refit costs
@@ -974,10 +1089,10 @@ function _derived_refit_with_fixed(fit::GllvmFit,
         s = Float64[]
         w = 1e2
         while w < w_final
-            push!(s, w)
+            push!(s, w * κ)
             w *= 10.0
         end
-        push!(s, w_final)
+        push!(s, w_final * κ)
         s
     end
 
@@ -993,6 +1108,12 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     # halving the step (cf. HagerZhang's assertion-based termination).
     method = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking())
 
+    # A target more than 1 away (κ < 1) is the large-units regime: solve it whitened
+    # when the factor is available. Otherwise the original solve, untouched.
+    solve_stage = (obj, θ_start) -> (κ < 1 && whiten !== nothing) ?
+        _derived_minimize_whitened(obj, θ_start, method, opts, θ_center, whiten) :
+        Optim.minimizer(Optim.optimize(obj, θ_start, method, opts; autodiff = :forward))
+
     # Sweep penalty weight w through the schedule; warm-start each stage
     # from the previous minimiser.
     for w in schedule
@@ -1001,12 +1122,11 @@ function _derived_refit_with_fixed(fit::GllvmFit,
             g = derived_fn_packed(θ)
             return nll + 0.5 * w * (g - c_float)^2
         end
-        res = try
-            Optim.optimize(nll_pen, θ0, method, opts; autodiff = :forward)
+        θ0 = try
+            solve_stage(nll_pen, θ0)
         catch
             return (NaN, false, θ0, NaN)
         end
-        θ0 = Optim.minimizer(res)
     end
 
     # Floor release (see `_derived_rebalance_unique`). When two or more traits
@@ -1028,15 +1148,24 @@ function _derived_refit_with_fixed(fit::GllvmFit,
         f_free  = try nll_pen(θ_free) catch; NaN end
         if isfinite(f_floor) && isfinite(f_free) &&
            abs(f_free - f_floor) ≤ 1e-8 * max(1.0, abs(f_floor))
-            res = try
-                Optim.optimize(nll_pen, θ_free, method, opts; autodiff = :forward)
+            θ_rel = try
+                solve_stage(nll_pen, θ_free)
             catch
                 nothing
             end
-            if res !== nothing && Optim.minimum(res) < f_floor
-                θ0 = Optim.minimizer(res)
+            f_rel = θ_rel === nothing ? NaN : (try nll_pen(θ_rel) catch; NaN end)
+            if f_rel < f_floor
+                θ0 = θ_rel
             end
         end
+    end
+
+    # After the floor release, which minimises the penalised objective and so may move
+    # the refit off its target again.
+    if scale_free && !isempty(schedule)
+        θ0 = _derived_enforce_constraint(target_nll, derived_fn_packed, θ0, c_float, offset,
+                                         last(schedule), method, opts, θ_center, whiten;
+                                         f_tol = f_tol, g_tol = g_tol, iterations = iterations)
     end
 
     θ_min = θ0
@@ -1060,7 +1189,13 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     # (R/profile-derived.R `.fix_and_refit_constraint_tol` = 0.05): a refit whose
     # achieved g(θ) misses the target c by more than the tolerance did not
     # enforce the constraint, so its deviance is not a profile deviance.
-    if !isfinite(g_at_min) || abs(g_at_min - c_float) > _DERIVED_CONSTRAINT_TOL
+    # The 0.05 is an absolute length, sized for a quantity of order 1. For a target more
+    # than 5 away from the estimate (a variance in large units) it would reject refits
+    # that meet the constraint to 1e-7 of its value, so the gate there is the relative
+    # tolerance of `_derived_enforce_constraint`.
+    gate = scale_free ? max(_DERIVED_CONSTRAINT_TOL, _DERIVED_CONSTRAINT_RELTOL * offset) :
+                        _DERIVED_CONSTRAINT_TOL
+    if !isfinite(g_at_min) || abs(g_at_min - c_float) > gate
         return (NaN, false, θ_min, g_at_min)
     end
     return (-nll_unpen, true, θ_min, g_at_min)
@@ -1149,7 +1284,12 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
             lo = mid
             D_lo = D_mid
         end
-        if abs(hi - lo) < tol_x
+        # `tol_x` is an absolute width. Relative to the distance of the bound from the
+        # estimate it is kept between 1e-5 and 2e-3, so a bound 1e-3 from the estimate
+        # is not accepted with a 1e-4 bracket, and one 1e5 away is not bisected to 1e-4.
+        # For a bound between 0.05 and 10 from the estimate this is `tol_x` itself.
+        off = abs(hi - float(x0))
+        if abs(hi - lo) < clamp(float(tol_x), 1e-5 * off, 2e-3 * off)
             break
         end
     end
@@ -1211,6 +1351,36 @@ function _derived_bound_side(D::Function, bound::Real, edge::Real,
     return (bound, false)
 end
 
+# Length scales of the profile search, from the observed information at θ̂: the
+# delta-method (Wald) standard error of g, used to size the first step, and the lower
+# Cholesky factor L of the covariance of θ̂ (Σ = L L'), used to whiten the constrained
+# refits. Returns `(se, L)`; `L` is `nothing` when the observed information is
+# unavailable or not positive definite, and `se` is NaN when it cannot be formed. The
+# search then runs as it does without them.
+function _derived_wald_scale(fit::GllvmFit, derived_fn::Function, y::AbstractMatrix,
+                             X::Union{Nothing, AbstractArray{<:Real, 3}},
+                             Σ_phy::Union{Nothing, AbstractMatrix})
+    L = try
+        Σ, pd = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            _tw_sigma_from_hessian(fit, y, X, Σ_phy)
+        end
+        (Σ === nothing || !pd) ? nothing : cholesky(Symmetric(Σ)).L
+    catch e
+        e isa InterruptException && rethrow()
+        nothing
+    end
+    L === nothing && return (NaN, nothing)
+    se = try
+        grad = ForwardDiff.gradient(derived_fn, collect(Float64, fit.pars.θ_packed))
+        v = sum(abs2, L' * grad)
+        (isfinite(v) && v > 0) ? sqrt(v) : NaN
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    return (se, L)
+end
+
 """
     profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                        level = 0.95, y = nothing,
@@ -1264,8 +1434,19 @@ CIs. The schedule lets the optimiser move smoothly to the {g ≈ c}
 manifold first, then tightens. The internal NLL is also wrapped to
 return a finite barrier on `PosDefException`.
 
-`initial_step` (default `nothing` → `max(0.05 · |g(θ̂)|, 0.01)`) seeds
-the bracket expansion. Smaller is better here — the geometric expansion
+The weights above are absolute, so on their own they suit a quantity of order 1
+with a standard error of order 0.1. Two measures keep the interval independent of
+the units of `g` (a variance or a raw loading of data in millimetres or in
+kilometres) and of the sample size: for a target more than 1 from `g(θ̂)` the
+schedule is divided by the squared distance, and a refit that misses its target by
+more than 1% of the distance from `g(θ̂)` is tightened by multiplier updates until
+it meets it. When the observed information at `θ̂` is positive definite those
+refits are solved in coordinates whitened by it. A refit that already meets the 1%
+tolerance is not changed.
+
+`initial_step` (default `nothing` → `max(0.05 · |g(θ̂)|, 0.01)`, or four Wald
+standard errors of `g` when that is smaller and the observed information is
+positive definite) seeds the bracket expansion. Smaller is better here — the geometric expansion
 inside the bisection grows the step rapidly, while a small first step
 keeps the very first constrained refit close to θ̂ (where the safe-NLL
 barrier is rarely triggered).
@@ -1293,14 +1474,15 @@ a failed refit is not counted as a deviance above the cutoff. With `bounds`
 given, such a side is then tested at the edge of the support as above.
 
 Accuracy of a reported bound: the search stops at a bracket `1e-4` wide (in the
-units of the quantity), and each refit meets its target only to about
-`|dNLL/dc| / penalty_weight`, which widens the interval by that much on each
-side. On 1,780 simulated total-variance bounds from 153 fits at the likelihood
-maximum (3 to 8 traits, 50 to 1000 units, `K` = 1 and 2, unique variances down
+units of the quantity; the width is kept between 1e-5 and 2e-3 of the distance from
+the estimate), and each refit meets its target only to about
+`|dNLL/dc| / penalty_weight`, at most 1% of that distance, which widens the interval
+by that much on each side. The figures below were measured before these two relative
+limits were added and have not been measured again. On 1,780 simulated total-variance
+bounds from 153 fits at the likelihood maximum (3 to 8 traits, 50 to 1000 units, `K` = 1 and 2, unique variances down
 to 0.002) the median relative difference from the exact profile bound was 3e-5,
 99% were within 8e-4 and the largest was 2.3e-3 (a variance near 0.15 with 1000
-units, where the second term is largest). Both terms are absolute, so the
-relative error grows as the quantity gets smaller: on 100 bounds between 0.013
+units, where the second term is largest). On 100 bounds between 0.013
 and 0.3 the median was 1.1e-2 and the largest 0.18.
 
 The interval is measured from the reported fit. If that fit is not the
@@ -1352,8 +1534,14 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
     ll_full = fit.logLik
     warned_better = Ref(false)
 
+    se_g, whiten = _derived_wald_scale(fit, derived_fn, y, X, Σ_phy)
     step_init = if initial_step === nothing
-        max(0.05 * abs(g_hat), 0.01)
+        # The 0.01 floor is an absolute length. When the Wald standard error of g is
+        # available and the default step is more than four of them, start at four
+        # standard errors instead, so the first constrained refit is not hundreds of
+        # standard errors from θ̂ for a quantity in small units.
+        s0 = max(0.05 * abs(g_hat), 0.01)
+        (isfinite(se_g) && 0 < 4 * se_g < s0) ? 4 * se_g : s0
     else
         float(initial_step)
     end
@@ -1365,12 +1553,12 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
         ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_lower,
-            penalty_weight = penalty_weight)
+            penalty_weight = penalty_weight, whiten = whiten)
         if !ok
             ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
                 fit, derived_fn, c, y, X, Σ_phy;
                 θ_warm = θ̂,
-                penalty_weight = penalty_weight)
+                penalty_weight = penalty_weight, whiten = whiten)
         end
         if ok
             θ_warm_lower = θ_new
@@ -1383,12 +1571,12 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
         ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_upper,
-            penalty_weight = penalty_weight)
+            penalty_weight = penalty_weight, whiten = whiten)
         if !ok
             ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
                 fit, derived_fn, c, y, X, Σ_phy;
                 θ_warm = θ̂,
-                penalty_weight = penalty_weight)
+                penalty_weight = penalty_weight, whiten = whiten)
         end
         if ok
             θ_warm_upper = θ_new
