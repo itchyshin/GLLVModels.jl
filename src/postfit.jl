@@ -3072,6 +3072,9 @@ When the fit used a design `X`, pass the same `(p, n, q)` array.
 Cells that are `missing` in `Y`, or `false` in `mask` (p×n, `true` = observed), are
 left out: the score of a site then uses its observed species only. Pass the `mask`
 the fit was made with; the fit does not keep it.
+
+For a fit with observation weights `w`, `Y` must be the training matrix, and each cell uses
+`ψ² + fixed_residual_sd² / w` in place of `φ²`; a cell with weight zero is left out.
 """
 function getLV(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}};
                X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
@@ -3082,7 +3085,18 @@ function getLV(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}}
     μ = _gaussian_pervar_fitted_mean(fit, y, X)
     msk = _resolve_obs_mask_cells(mask, y)
     ΨiΛ = Ψ \ Λ
-    if msk === nothing
+    if fit.weights !== nothing
+        W = fit.weights
+        size(y) == size(W) || throw(DimensionMismatch(
+            "getLV: this fit has observation weights, so Y must be the training matrix " *
+            "(size $(size(W))); got size $(size(y))"))
+        Z = zeros(Float64, K, size(y, 2))
+        for s in axes(y, 2)
+            o = findall(t -> W[t, s] > 0 && (msk === nothing || msk[t, s]), axes(y, 1))
+            PΛ = Λ[o, :] ./ (fit.ψ²[o] .+ fit.fixed_residual_sd^2 ./ W[o, s])
+            Z[:, s] = Symmetric(I + Λ[o, :]' * PΛ) \ (PΛ' * Float64.(y[o, s] .- μ[o, s]))
+        end
+    elseif msk === nothing
         R = y .- μ
         M = Symmetric(I + Λ' * ΨiΛ)
         Z = M \ (ΨiΛ' * R)              # K×n
