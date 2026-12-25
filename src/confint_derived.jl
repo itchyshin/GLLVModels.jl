@@ -1163,9 +1163,16 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     # After the floor release, which minimises the penalised objective and so may move
     # the refit off its target again.
     if scale_free && !isempty(schedule)
-        θ0 = _derived_enforce_constraint(target_nll, derived_fn_packed, θ0, c_float, offset,
-                                         last(schedule), method, opts, θ_center, whiten;
-                                         f_tol = f_tol, g_tol = g_tol, iterations = iterations)
+        enforce = W -> _derived_enforce_constraint(target_nll, derived_fn_packed, θ0, c_float,
+                                                   offset, last(schedule), method, opts,
+                                                   θ_center, W; f_tol = f_tol, g_tol = g_tol,
+                                                   iterations = iterations)
+        θ_enf = enforce(whiten)
+        # The same vector back means "already on target" (the second call then returns at
+        # once) or "stalled". Near the edge of the support the whitened solve can stall
+        # where the unwhitened one succeeds, and a refit that stays near θ̂ would be
+        # booked as a deviance close to 0.
+        θ0 = (θ_enf === θ0 && whiten !== nothing) ? enforce(nothing) : θ_enf
     end
 
     θ_min = θ0
@@ -1548,8 +1555,10 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
 
     θ_warm_lower = collect(Float64, θ̂)
     θ_warm_upper = collect(Float64, θ̂)
+    tried_lo, tried_hi = g_hat, g_hat          # the furthest targets tried on each side
 
     deviance_lower = function(c)
+        tried_lo = min(tried_lo, c)
         ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_lower,
@@ -1568,6 +1577,7 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
         end
     end
     deviance_upper = function(c)
+        tried_hi = max(tried_hi, c)
         ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
             fit, derived_fn, c, y, X, Σ_phy;
             θ_warm = θ_warm_upper,
@@ -1599,6 +1609,21 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
 
     boundary = false
     if bounds !== nothing
+        # The expansion passed the edge of the support, where no refit can reach its
+        # target, and ended without a crossing. The crossing, if there is one, lies
+        # between the estimate and the edge: search there, from θ̂.
+        if isnan(lower) && isfinite(lo_b) && tried_lo < lo_b
+            θ_warm_lower = θ̂
+            lower = _derived_bisect_side(deviance_lower, g_hat, lo_b - g_hat, cutoff;
+                                         max_expand = 1, max_bisect = max_bisect,
+                                         bound = lo_b)
+        end
+        if isnan(upper) && isfinite(hi_b) && tried_hi > hi_b
+            θ_warm_upper = θ̂
+            upper = _derived_bisect_side(deviance_upper, g_hat, hi_b - g_hat, cutoff;
+                                         max_expand = 1, max_bisect = max_bisect,
+                                         bound = hi_b)
+        end
         lower, at_lo = _derived_bound_side(deviance_lower, lower, lo_b, cutoff, true)
         upper, at_hi = _derived_bound_side(deviance_upper, upper, hi_b, cutoff, false)
         boundary = at_lo || at_hi

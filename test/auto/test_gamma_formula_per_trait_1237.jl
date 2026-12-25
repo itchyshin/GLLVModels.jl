@@ -1,6 +1,6 @@
 # Issue #1237: a Gamma formula fit had one shared shape without covariates and one shape per
 # trait with them. Both now have one shape per trait.
-using GLLVModels, Test, Random, Distributions, StatsModels, StatsAPI
+using GLLVModels, Test, Random, Distributions, StatsModels
 
 @testset "Gamma formula without covariates: one shape per trait (#1237)" begin
     rng = MersenneTwister(1237); p, n = 4, 60
@@ -15,10 +15,10 @@ using GLLVModels, Test, Random, Distributions, StatsModels, StatsAPI
     @test length(f1.α) == p
     direct = GLLVModels.fit_gamma_gllvm_grouped(Y; K = 1)
     @test f1.loglik == direct.loglik
-    @test StatsAPI.dof(f1) == 3p
+    @test GLLVModels.StatsAPI.dof(f1) == 3p
     fx = gllvm(@formula(y ~ 1 + x), Y, data; family = Gamma(), K = 1)
     @test length(fx.α) == p
-    @test StatsAPI.dof(fx) - StatsAPI.dof(f1) == 1       # the slope only
+    @test GLLVModels.StatsAPI.dof(fx) - GLLVModels.StatsAPI.dof(f1) == 1       # the slope only
 
     # The shared shape stays available, and `fit_gllvm` is unchanged.
     shared = gllvm(@formula(y ~ 1), Y, data; family = Gamma(), K = 1, disp_group = nothing)
