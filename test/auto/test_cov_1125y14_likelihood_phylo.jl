@@ -29,6 +29,7 @@ const G = GLLVModels
         ll_c = G.gaussian_marginal_loglik_contrasts(Y, Λ, σ; tree = tree_aug, σ²_phy = 0.0)
         @test isfinite(ll_d)
         @test isfinite(ll_c)
+        @test ll_c ≈ ll_d rtol = 1e-10
     end
 
     @testset "gaussian_marginal_loglik_edge_phy" begin

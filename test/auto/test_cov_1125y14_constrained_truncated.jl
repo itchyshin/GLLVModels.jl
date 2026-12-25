@@ -41,7 +41,7 @@ const G = GLLVModels
 
     @testset "truncated Poisson helpers" begin
         μ = 2.5
-        μtr, vartr = G._truncpois_mean_var(μ)
+        μtr, vartr = G._zt_pois_meanvar(μ)
         @test μtr > μ
         @test vartr > 0
         s = G._glm_score(G.TruncatedPoisson(), μ, 1, μ, 3)
