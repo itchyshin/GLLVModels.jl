@@ -37,8 +37,11 @@ end
 
 # The pages that say what is available must not deny intervals that the code has.
 @testset "docs do not deny grouped Tweedie or per-trait ordinal intervals (#1187)" begin
-    for page in ("gllvmtmb-parity.md", "roadmap.md", "confidence-intervals.md")
-        txt = replace(read(joinpath(@__DIR__, "..", "..", "docs", "src", page), String), r"\s+" => " ")
+    root = joinpath(@__DIR__, "..", "..")
+    for page in ("README.md", "docs/src/gllvmtmb-parity.md", "docs/src/roadmap.md",
+                 "docs/src/confidence-intervals.md")
+        txt = replace(read(joinpath(root, page), String), r"\s+" => " ")
+        @test !occursin(r"(grouped Tweedie|per-trait ordinal)[^.;|]{0,80}status-gated"i, txt)
         @test !occursin(r"grouped Tweedie[^.;|]{0,80}(unavailable|follow-up)"i, txt)
         @test !occursin(r"per-trait ordinal[- ]cutpoint CI endpoints are follow-ups"i, txt)
     end
