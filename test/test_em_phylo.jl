@@ -243,3 +243,31 @@ end
         end
     end
 end
+
+# σ_phy = 0 is an exact fixed point of the EM map: a zero start stopped at
+# iteration 2 with converged = true, 33 log-likelihood units below the fit from
+# the default start. A NaN start reached a raw SingularException.
+@testset "em_fit_phylo refuses an all-zero or non-finite σ_phy_init" begin
+    tree = augmented_phy("(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);")
+    p = tree.n_leaves
+    Random.seed!(5)
+    Σ = GLLVModels.sigma_phy_dense(tree)
+    Λ = reshape([0.8, 0.6, 0.4, -0.3, 0.5, -0.2], p, 1)
+    φ = cholesky(Symmetric(Σ)).L * randn(p)
+    y = Λ * randn(1, 30) .+ 0.9 .* φ .+ 0.5 .* randn(p, 30)
+    good = em_fit_phylo(y, 1, Σ)
+    @test good.converged
+    for fd in (false, true)
+        @test_throws r"σ_phy_init must not be all zeros" em_fit_phylo(y, 1, Σ;
+            σ_phy_init = zeros(p), force_dense_estep = fd)
+        @test_throws r"σ_phy_init must be finite" em_fit_phylo(y, 1, Σ;
+            σ_phy_init = fill(NaN, p), force_dense_estep = fd)
+        @test_throws r"σ_phy_init must be finite" em_fit_phylo(y, 1, Σ;
+            σ_phy_init = [0.3, Inf, 0.3, 0.3, 0.3, 0.3], force_dense_estep = fd)
+    end
+    # A start with some zero entries is not a fixed point and is still admitted:
+    # it reaches the same optimum as the default start.
+    part = em_fit_phylo(y, 1, Σ; σ_phy_init = [0.3, 0.0, 0.3, 0.0, 0.3, 0.3])
+    @test part.converged
+    @test isapprox(part.logLik, good.logLik; atol = 1e-6)
+end

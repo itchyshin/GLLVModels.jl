@@ -996,6 +996,18 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     else
         Vector{Float64}(σ_phy_init)
     end
+    if σ_phy_init !== nothing
+        all(isfinite, σ_phy) || throw(ArgumentError(
+            "em_fit_phylo: σ_phy_init must be finite; got $(σ_phy_init)"))
+        # σ_phy = 0 is an exact fixed point of the EM map (the phylogenetic
+        # E-step moments and the M-step right-hand side are all zero there), so
+        # the fit stopped at iteration 2 with converged = true on the model
+        # without a phylogenetic term.
+        all(iszero, σ_phy) && throw(ArgumentError(
+            "em_fit_phylo: σ_phy_init must not be all zeros: σ_phy = 0 is a fixed point " *
+            "of the EM map, so the phylogenetic term could never enter the fit. " *
+            "Leave σ_phy_init unset for the data-scaled default."))
+    end
 
     loglik_trace = Float64[]
     loglik_prev  = -Inf
