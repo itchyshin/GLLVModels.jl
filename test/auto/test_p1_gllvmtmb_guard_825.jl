@@ -1,5 +1,6 @@
 using Test
 using TOML
+using SHA
 
 @testset "P1 R fixture generator commit guard (#825)" begin
     fixtures_dir = normpath(joinpath(@__DIR__, "..", "fixtures"))
@@ -80,15 +81,29 @@ using TOML
         @test discover_p1_generators(tmp) == ["gen_new_p1.R", "sub/export_other.R"]
     end
 
-    # Across test/fixtures, only gen_bridge_readback_p1.R (which checks build$reference_commit
-    # and is sha256-pinned in bridge_readback.json) is exempt from p1_gllvmtmb_guard.R.
-    exceptions = ["gen_bridge_readback_p1.R"]
+    # Across test/fixtures, three generators are exempt from p1_gllvmtmb_guard.R:
+    # gen_bridge_readback_p1.R checks build$reference_commit and is sha256-pinned in
+    # bridge_readback.json. The other two are left as they were because a fingerprint of the
+    # file is stored in recorded evidence (checked just below); guard them when that evidence
+    # is next regenerated.
+    exceptions = ["extract_latent_scores_p1/generate_fixture.R", "gen_bridge_readback_p1.R",
+                  "gen_mc_simulate_p1.R"]
     discovered = discover_p1_generators(fixtures_dir)
-    @test exceptions == ["gen_bridge_readback_p1.R"]
     @test issubset(exceptions, discovered)
 
+    filesha(path) = bytes2hex(sha256(read(path)))
+    receipts = normpath(joinpath(fixtures_dir, "..", "..", "docs", "dev-log", "core070",
+                                 "true-parity-latest", "receipts", "julia-twins", "postfit-twins"))
+    mc_sha = filesha(joinpath(fixtures_dir, "gen_mc_simulate_p1.R"))
+    for receipt in ("simulate_default.json", "simulate_unit_trait.json")
+        @test occursin(mc_sha, read(joinpath(receipts, receipt), String))
+    end
+    scores = joinpath(fixtures_dir, "extract_latent_scores_p1")
+    @test occursin(filesha(joinpath(scores, "generate_fixture.R")) * "  generate_fixture.R",
+                   read(joinpath(scores, "SHA256SUMS.txt"), String))
+
     guarded_generators = [rel for rel in discovered if !(rel in exceptions)]
-    @test length(guarded_generators) >= 31
+    @test length(guarded_generators) >= 29
 
     old_guard_line = "stopifnot(as.character(packageVersion(\"gllvmTMB\")) == \"0.7.1\")"
 
@@ -118,7 +133,7 @@ using TOML
             end
         end
     end
-    @test remaining_bare == exceptions
+    @test remaining_bare == ["gen_bridge_readback_p1.R", "gen_mc_simulate_p1.R"]
 
     rscript = Sys.which("Rscript")
     if rscript !== nothing && success(`$rscript --vanilla -e "1+1"`)
