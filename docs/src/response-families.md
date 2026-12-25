@@ -835,8 +835,11 @@ named fitter instead.
 
 The identity link is the only one; any other `link` is an `ArgumentError`. With
 one site, or with many exactly equal responses in a trait, the likelihood can
-rise without limit as `σ` goes to zero. Such a fit gives a warning and
-`converged = false`.
+rise without limit as `σ` goes to zero. A check after the search looks for this,
+and a fit that it finds gives a warning and `converged = false`. It does not find
+a run-away fit without equal responses, as can happen with `K + 1` sites or fewer
+or data of exact low rank, so do not trust a very small `σ` there even with
+`converged = true`.
 
 Student-t is a **no-X** surface: `fit_gllvm` and `gllvm(@formula(y ~ 1), …)` are
 admitted. Shared and per-species dispersion are supported; this does not

@@ -502,7 +502,10 @@ If an identity-link fit with the default scale start fails to converge, the
 optimizer retries in response-scaled coordinates and returns the fit in the
 original response units.
 With one site, or with many exactly equal responses in a trait, the likelihood can rise
-without limit as `σ` goes to zero. Such a fit gives a warning and `converged = false`.
+without limit as `σ` goes to zero. A check after the search looks for this, and a fit that
+it finds gives a warning and `converged = false`. It does not find a run-away fit without
+equal responses, as can happen with `K + 1` sites or fewer or data of exact low rank, so do
+not trust a very small `σ` there even with `converged = true`.
 `link` must be `IdentityLink()`; any other link is an `ArgumentError`.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
@@ -682,7 +685,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # Scale-collapse honesty: with no residual left for a σ to describe, the likelihood
     # rises without bound as σ → 0. The line search then ends on a zero-length step,
     # which Optim reports as converged, at whatever σ it stopped on.
-    collapse = conv ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu) : nothing
+    collapse = conv ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu, K) : nothing
     if collapse !== nothing
         @warn "fit_studentt_gllvm: the fit is not at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum. Otherwise the search stopped too early, and another σ_init may help. The fit is reported as not converged."
         conv = false
@@ -702,29 +705,59 @@ end
 # It also reports a search that stopped at a σ far too large, as happens with gross outliers
 # or nearly noise-free data.
 #
-# Ties: put the intercepts at a value that many responses share and the loadings at zero.
+# Ties: put the intercepts at the most common response of each trait and the loadings at zero.
 # As σ → 0 the log-likelihood then gains one unit per unit of −log σ for each response equal
-# to that value and loses ν for each other one, so it is unbounded when the sum is positive
-# (ν > 1 if it is estimated). A proper local maximum can exist beside that ray, so the fit is
-# reported only if no response differs from its trait's value (one site is such a case) or
-# if σ has fallen below 1e-4 of the typical distance of the others. The rise does not see
-# these: σ/e² may not be computable, or β̂ may be off the shared value by about σ̂.
-function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractMatrix, nu)
+# to that value and loses ν for each other one (ν > 1 if it is estimated). With one σ for all
+# traits, each latent variable can also carry one trait by itself, whose responses then cost
+# nothing; it is given to the traits that lose most. The likelihood is unbounded when the sum
+# is positive. A proper local maximum can exist beside that path, so the fit is reported only
+# if no response differs from its trait's value (one site is such a case), if σ has fallen
+# below 1e-4 of the typical distance of the others, or if the path is higher than the fit by
+# more than 0.5 at σ/e². The last comparison is needed because a search can stop at any σ on
+# its way, with β̂ or Λ̂ off the path.
+function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractMatrix, nu, K::Integer)
     f0 = negll(θ̂)
-    d = abs.(Y .- median(Y; dims = 2))
-    ν = nu === nothing ? 1.0 : nu
-    gain = ifelse.(iszero.(d), 1.0, .-ν)
+    p, n = size(Y)
+    common = map(_most_common, eachrow(Y))
+    d = abs.(Y .- common)
+    gain = vec(sum(ifelse.(iszero.(d), 1.0, .-(nu === nothing ? 1.0 : nu)); dims = 2))
+    shared = length(iσ) == 1
+    carried = shared ? sort(filter(r -> gain[r] < 0, sortperm(gain)[1:K])) : Int[]
     for (t, i) in enumerate(iσ)
-        rows = length(iσ) == 1 ? axes(Y, 1) : (t:t)
+        rows = shared ? axes(Y, 1) : (t:t)
         θs = copy(θ̂); θs[i] -= 2
         rise = f0 - negll(θs)
         rise > 0.5 && return (trait = t,
             reason = "the log-likelihood is higher by $(round(rise; sigdigits = 3)) when σ is divided by e²")
-        sum(view(gain, rows, :)) > 0 || continue
+        sum(gain[setdiff(rows, carried)]) > 0 || continue
         others = filter(>(0), vec(view(d, rows, :)))
         isempty(others) && return (trait = t, reason = "the responses it describes do not vary within a trait")
         exp(θ̂[i]) < 1e-4 * median(others) && return (trait = t,
-            reason = "σ has shrunk onto the $(length(rows) * size(Y, 2) - length(others)) of $(length(rows) * size(Y, 2)) responses that are equal within a trait")
+            reason = "σ has shrunk onto the $(length(rows) * n - length(others)) of $(length(rows) * n) responses that are equal within a trait")
+        iΛ = (p + 1):(first(iσ) - 1)
+        Λ = unpack_lambda(θs[iΛ], p, K)
+        Λ[rows, :] .= 0
+        θs[rows] = common[rows]
+        for (k, r) in enumerate(carried)                  # r ≥ k, so Λ stays lower triangular
+            θs[r] = mean(view(Y, r, :))
+            Λ[r, k] = std(view(Y, r, :); corrected = false)
+        end
+        θs[iΛ] = pack_lambda(Λ)
+        nu === nothing && (θs[last(iσ) + t] = log(1e-4))  # ν near 1, where the path rises fastest
+        rise = f0 - negll(θs)
+        rise > 0.5 && return (trait = t,
+            reason = "the log-likelihood is higher by $(round(rise; sigdigits = 3)) at a point with σ divided by e² that fits the equal responses exactly")
     end
     return nothing
+end
+
+# The value that occurs most often (the smallest of them if several do).
+function _most_common(y::AbstractVector)
+    s = sort(y)
+    best, nbest, run = first(s), 1, 1
+    for i in 2:length(s)
+        run = s[i] == s[i - 1] ? run + 1 : 1
+        run > nbest && ((best, nbest) = (s[i], run))
+    end
+    return best
 end

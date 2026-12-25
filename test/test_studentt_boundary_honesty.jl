@@ -1,4 +1,4 @@
-using Test, GLLVModels, Random, LinearAlgebra, TOML
+using Test, GLLVModels, Random, LinearAlgebra, Statistics, TOML
 using StableRNGs: StableRNG
 
 # Panel finding 4 (docs/dev-log/core070/parity-panel-2026-09-01.md): a
@@ -90,6 +90,39 @@ const _STT_COLLAPSE = r"not at a maximum of the likelihood in the scale"
     end
 end
 
+# Many zeros, one σ for all traits and ν estimated (the fitter's default call). The search
+# stops at any σ on its way to zero, 1e-3 to 0.3 of the spread here, where σ/e² with all else
+# held is no better. The likelihood has no maximum all the same: on a path that fits the zeros
+# exactly it passes the fit and keeps rising.
+@testset "Student-t with many zeros and a shared scale" begin
+    function censored(seed, p, n, cutoff)
+        r = StableRNG(seed)
+        β = randn(r, p); Λ = 0.8 .* randn(r, p, 1); σ = exp.(0.5 .* randn(r, p))
+        t4 = randn(r, p, n) ./ sqrt.(dropdims(sum(abs2, randn(r, 4, p, n); dims = 1); dims = 1) ./ 4)
+        Y = β .+ Λ * randn(r, 1, n) .+ σ .* t4
+        return max.(0.0, Y .- cutoff(Y))
+    end
+    share(q) = Y -> [quantile(y, q) for y in eachrow(Y)]
+    Y60 = censored(9, 3, 20, share(0.6))
+    Y75 = censored(9, 3, 20, share(0.75))
+    Yu = 1e-6 .* censored(2, 3, 20, share(0.75))         # the start σ = 1 is far too large
+    Ymix = censored(5, 4, 40, Y -> 0.3)                   # unevenly over the traits
+    @test mean(iszero, Ymix) < 0.5
+    w = argmin(vec(sum(iszero, Ymix; dims = 2)))          # the latent variable carries this trait
+    βw = zeros(4); βw[w] = mean(Ymix[w, :])
+    Λw = zeros(4, 1); Λw[w, 1] = std(Ymix[w, :])
+    for (Y, K, β, Λ) in ((Y60, 1, zeros(3), zeros(3, 1)), (Y75, 1, zeros(3), zeros(3, 1)),
+                         (Yu, 0, zeros(3), zeros(3, 1)), (Ymix, 1, βw, Λw))
+        f = @test_logs (:warn, _STT_COLLAPSE) match_mode = :any fit_studentt_gllvm(Y; K = K)
+        @test !f.converged
+        path(σ) = GLLVModels.studentt_marginal_loglik_laplace(Y, Λ, β, σ * maximum(Y); ν = 1.0001)
+        @test f.loglik < path(1e-9) < path(1e-12) - 10
+    end
+    # The same data with a bounded likelihood: 60% zeros and ν = 4.
+    g = @test_logs fit_studentt_gllvm(Y60; K = 1, nu = 4.0)
+    @test g.converged
+end
+
 @testset "Student-t ordinary fits are not called collapsed" begin
     # Default call (shared σ, ν estimated) on ordinary data. These fits stop beside a small
     # jump of the :observed objective, where the slope in log σ is large. The t noise is built
@@ -120,9 +153,11 @@ end
 end
 
 @testset "Student-t scale collapse rule" begin
-    rule(f, lσ, Y, nu) = GLLVModels._studentt_scale_collapse(f, [lσ], 1:1, Y, nu)
+    # K = 0: θ holds four intercepts, log σ and, if it is estimated, log(ν - 1).
+    rule(f, lσ, Y, nu) = GLLVModels._studentt_scale_collapse(
+        f, [fill(0.1, 4); lσ; (nu === nothing ? [log(2.0)] : Float64[])], 5:5, Y, nu, 0)
     flat(θ) = 5.0                                         # σ/e² is no better
-    wall(θ) = θ[1] < -20 ? 1e12 : 5.0                     # σ/e² cannot be computed
+    wall(θ) = θ[5] < -20 ? 1e12 : 5.0                     # σ/e² cannot be computed
     Yo = randn(MersenneTwister(2), 4, 40)
     Yt = copy(Yo); Yt[:, 1:24] .= 0.0                     # 60% equal
     Yout = copy(Yo); Yout[3, 5] = 1e6                     # a gross outlier
@@ -138,6 +173,27 @@ end
         @test rule(f, 0.0, Yo[:, 1:1], 4.0) !== nothing   # one site
     end
     # Size of the rise that counts, whatever the data.
-    @test rule(θ -> θ[1] < 0 ? 4.6 : 5.0, 0.0, Yo, nothing) === nothing
-    @test rule(θ -> θ[1] < 0 ? 4.4 : 5.0, 0.0, Yo, nothing).trait == 1
+    @test rule(θ -> θ[5] < 0 ? 4.6 : 5.0, 0.0, Yo, nothing) === nothing
+    @test rule(θ -> θ[5] < 0 ? 4.4 : 5.0, 0.0, Yo, nothing).trait == 1
+    # The path: intercepts at the most common response, ν near 1 and σ/e² beat the fit.
+    path(gain) = θ -> θ[1:4] == zeros(4) && θ[5] == -2 && 1 + exp(θ[6]) < 1.001 ? 5.0 - gain : 5.0
+    @test rule(path(0.6), 0.0, Yt, nothing).trait == 1
+    @test rule(path(0.4), 0.0, Yt, nothing) === nothing
+    @test rule(path(0.6), 0.0, Yo, nothing) === nothing   # no equal responses
+    # Zeros are 60% of all responses but not the median of the first two traits.
+    Ym = copy(Yo); Ym[1:2, 1:16] .= 0.0; Ym[1:2, 17:40] .= 1 .+ abs.(Ym[1:2, 17:40]); Ym[3:4, 1:32] .= 0.0
+    @test rule(path(0.6), 0.0, Ym, nothing).trait == 1
+    # One σ per trait and K = 1: only trait 2 is moved. θ = [β; Λ; log σ].
+    Y2 = copy(Yo); Y2[2, 1:36] .= 0.7
+    own(θ) = θ == [0.1, 0.7, 0.1, 0.1, 0.5, 0.0, 0.5, 0.5, 0.0, -2.0, 0.0, 0.0] ? 4.0 : 5.0
+    at = [fill(0.1, 4); fill(0.5, 4); zeros(4)]
+    @test GLLVModels._studentt_scale_collapse(own, at, 9:12, Y2, 4.0, 1).trait == 2
+    # One σ and K = 1: the latent variable can carry trait 1, which has no zeros, so 45% zeros
+    # are enough. With K = 0 they are not.
+    Y1 = copy(Yo); Y1[2:4, 1:24] .= 0.0
+    carry(θ) = θ[2:4] == zeros(3) && θ[6:8] == zeros(3) && θ[9] == -2 &&
+               θ[1] ≈ mean(Y1[1, :]) && θ[5] ≈ std(Y1[1, :]; corrected = false) ? 4.0 : 5.0
+    @test GLLVModels._studentt_scale_collapse(carry, [fill(0.1, 4); fill(0.5, 4); 0.0], 9:9, Y1, 1.4, 1).trait == 1
+    @test rule(θ -> θ[2:4] == zeros(3) && θ[5] == -2 ? 4.0 : 5.0, 0.0, Y1, 1.4) === nothing
+    @test GLLVModels._most_common([3.0, 1.0, 0.0, 3.0, -0.0]) == 0.0
 end
