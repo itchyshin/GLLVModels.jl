@@ -367,14 +367,17 @@ end
 #
 # Several starts. The caller's start, then two starts with the default loadings, no predictor
 # effect and `sigma2_phy = 0.5`: one with the caller's other values, one with the other values
-# the first search ended at. The highest log-likelihood is returned. Within
-# `_PHYLO_XLV_GAIN_TOL` of it a converged result is preferred, then the earlier start.
+# the first search ended at. The highest log-likelihood is returned; within
+# `_PHYLO_XLV_GAIN_TOL` of it a converged result is preferred.
 #
 # A rule in log-likelihood units. A stop counts as converged only if the slope and curvature
 # there predict that at most `_PHYLO_XLV_GAIN_TOL` is still to be gained (`_phylo_xlv_stop_gain`,
-# the Newton decrement, as `_gaussian_stop_gain` does for the Gaussian fitter). A stop that does
-# not pass, or that used up `iterations`, is continued from where it is, at most
-# `_PHYLO_XLV_CONTINUE` times and with `iterations` steps each time.
+# the Newton decrement, as `_gaussian_stop_gain` does for the Gaussian fitter). A stop with more
+# than `_PHYLO_XLV_GAIN_AIM` to gain is continued from where it is, at most
+# `_PHYLO_XLV_CONTINUE` times and with `iterations` steps each time. The aim is often out of
+# reach when `sigma2_phy` or the loadings run to zero (the likelihood is then nearly flat, and
+# the finite-difference slopes are not exact enough), so the limit is wider than the aim. It is
+# still far below anything that matters in a likelihood-ratio test (cutoff 1.92).
 #
 # Before this, `converged` could be true at finite-difference gradients of order 1-100: Optim
 # also reports convergence after a zero-length line-search step (#505).
@@ -388,7 +391,8 @@ end
 #   :gradient_not_small         stopped, but the slope predicts a further gain
 #   :gradient_at_failure_value  the slope could not be computed next to a point that failed
 #   :objective_failure          no finite log-likelihood was found
-const _PHYLO_XLV_GAIN_TOL = 1e-6
+const _PHYLO_XLV_GAIN_TOL = 1e-4
+const _PHYLO_XLV_GAIN_AIM = 1e-6
 const _PHYLO_XLV_CONTINUE = 3
 # Longest step, in any one parameter, that the predicted gain may assume. When `sigma2_phy` runs
 # to zero the likelihood is flat in `log(sigma2_phy)`: the slope there is rounding (about 1e-8)
@@ -434,7 +438,7 @@ function _phylo_xlv_one_search(nll, theta0::AbstractVector, g_tol::Real, iterati
     for k in 0:_PHYLO_XLV_CONTINUE
         _nll_failed(Optim.minimum(res)) && break
         gain = _phylo_xlv_stop_gain(nll, Optim.minimizer(res))
-        gain <= _PHYLO_XLV_GAIN_TOL && break
+        gain <= _PHYLO_XLV_GAIN_AIM && break
         k == _PHYLO_XLV_CONTINUE && break
         nxt = Optim.optimize(nll, Optim.minimizer(res), ls, opts; autodiff = :finite)
         steps += Optim.iterations(nxt)
@@ -482,10 +486,10 @@ function _phylo_xlv_search(nll, theta0::AbstractVector, lv; g_tol::Real, iterati
         start in tried && continue
         push!(tried, start)
         new = _phylo_xlv_one_search(safe, start, g_tol, iterations)
-        if new.loglik > best.loglik + _PHYLO_XLV_GAIN_TOL ||
-           (new.converged && !best.converged && new.loglik >= best.loglik - _PHYLO_XLV_GAIN_TOL)
-            best = new
-        end
+        # How much higher the new result must be to replace the best one so far.
+        margin = new.converged == best.converged ? _PHYLO_XLV_GAIN_AIM :
+                 new.converged ? -_PHYLO_XLV_GAIN_TOL : _PHYLO_XLV_GAIN_TOL
+        new.loglik > best.loglik + margin && (best = new)
     end
     return merge(best, (starts = length(tried),))
 end

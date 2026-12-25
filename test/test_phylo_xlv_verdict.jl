@@ -227,7 +227,7 @@ end
     # The same with a slope of rounding size and no curvature to divide it by.
     @test gain(x -> (x[1] - 1)^2 + 1e-8 * x[2], [1.0, -40.0]) <= tol
     # A slope that still brings something is not called converged, nor is a point off the minimum.
-    @test gain(x -> (x[1] - 1)^2 + 1e-6 * x[2], [1.0, -40.0]) > tol
-    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.0, -10.0]) > tol
+    @test gain(x -> (x[1] - 1)^2 + 1e-4 * x[2], [1.0, -40.0]) > tol
+    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.0, -5.0]) > tol
     @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.01, -40.0]) ≈ 1e-4 rtol = 1e-3
 end
