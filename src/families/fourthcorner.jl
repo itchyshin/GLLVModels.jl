@@ -84,6 +84,7 @@ function getLV(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
+    _check_postfit_response(fit.family, Y, N, "getLV(::FourthCornerFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)

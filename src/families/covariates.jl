@@ -859,3 +859,30 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         lk, loglik, conv, iters, prior_metadata, diagnostics,
         family isa Binomial ? _cov_stored_trials(Nm) : nothing)
 end
+
+# Post-fit response check for the getLV / predict methods of the fit types built on the
+# offset-aware Laplace kernel (row-effect, random-row, species-covariate, fourth-corner,
+# constrained-ordination, quadratic). The latent scores are conditional modes GIVEN `Y`,
+# and the mode search has no error path: a NaN cell makes the first step non-finite and
+# the whole site is returned at z = 0, and a Binomial count above the trial count (what
+# an omitted `N` gives after an `N > 1` fit) yields a finite, wrong mode. Both are
+# refused here, with the fitters' own support table (`_family_support_kind`).
+function _check_postfit_response(family, Y::AbstractMatrix, N, caller::AbstractString)
+    N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
+        "$caller: N must have the shape of Y, $(size(Y)); got $(size(N))"))
+    kind = _family_support_kind(family)
+    kind === nothing && return nothing
+    p, n = size(Y)
+    for s in 1:n, t in 1:p
+        nt = N === nothing ? 1 : N[t, s]
+        _in_support(kind, Y[t, s], nt) && continue
+        trials = kind === :binomial ? " with N[$t, $s] = $nt" : ""
+        hint = kind === :binomial && N === nothing ?
+            " `N` was not given, so one trial per cell is assumed: pass the trial counts " *
+            "the model was fitted with." : ""
+        throw(ArgumentError("$caller: Y[$t, $s] = $(Y[t, s]) is outside the " *
+            _support_text(kind) * trials * ". The latent scores are conditional modes " *
+            "given Y, so every cell must hold a valid response; NaN and Inf are not." * hint))
+    end
+    return nothing
+end
