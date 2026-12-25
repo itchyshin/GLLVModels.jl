@@ -107,8 +107,9 @@ bootstrap method above is unchanged.
 For the Gaussian family the link is the identity, so `:link` and `:response`
 coincide. For a binary fit `:response` returns fitted probabilities in `[0, 1]`.
 
-**In-sample (conditional) predictions** use `predict(fit, Y; …)` or, when the
-fit includes fixed covariates, `predict(fit, Y, X; …)`. The latent score is
+**In-sample (conditional) predictions** use `predict(fit, Y; …)` or, for most
+fits with fixed covariates, `predict(fit, Y, X; …)`. A Gaussian `GllvmFit` takes
+its design as a keyword, `predict(fit, Y; X = X)`. The latent score is
 solved at each site from `Y` (Laplace mode), so these values are not defined for
 unseen sites without the response matrix.
 
@@ -127,8 +128,9 @@ Other covariate-capable fit types (grouped dispersion with `X`, ZIP/ZINB/ZIB wit
 covariates, ordinal per-trait covariates, species-specific `XB`, constrained
 ordination, Gaussian `GllvmFit` with a retained design, and similar) do **not**
 implement `predict(fit, design)`; they raise an `ArgumentError` naming the
-supported types. Use `predict(fit, Y, X)` on those fits for conditional
-in-sample predictions.
+supported types. For conditional in-sample predictions use `predict(fit, Y, X)`,
+or `predict(fit, Y; X = X)` on a Gaussian `GllvmFit`. The ZIP, ZINB and ZIB
+covariate fits and the NB1 grouped covariate fit have no `predict` method.
 
 Spatial latent fits use `predict_spatial` for new locations.
 
