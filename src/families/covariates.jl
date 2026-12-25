@@ -623,6 +623,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_fit_gllvm_cov_family(family)
     p, n = size(Y)
+    family isa Binomial && _validate_binomial_family_trials(family, Y; N = N, caller = "fit_gllvm_cov")
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     q_full = size(X, 3)

@@ -296,6 +296,8 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9,
         rng::AbstractRNG = Random.default_rng())
     T, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_coevolution_glm")
     (size(K_star, 1) == n && size(K_star, 2) == n) ||
         throw(ArgumentError("K_star must be n × n = $n × $n; got $(size(K_star))."))
     d ≥ 1 || throw(ArgumentError("d must be ≥ 1."))

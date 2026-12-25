@@ -131,6 +131,8 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_row_random_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_row_random_gllvm")
     n >= 1 || throw(ArgumentError("Y must have at least one site (column)"))
     σ_row_init > 0 || throw(ArgumentError("σ_row_init must be positive (it is fit on the log scale)"))
     rr = rr_theta_len(p, K)

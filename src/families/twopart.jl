@@ -621,9 +621,11 @@ end
 # `y > 0`, so an observed NaN or negative value would take the zero branch and be
 # scored as an observed zero (and Beta-hurdle clamps values >= 1 into (0,1)). NaN is
 # not a missing-value marker in this package, so such a value is refused here.
-# `ok` is deliberately loose for counts: a non-integer or huge value (0.5, 1e300,
-# ZIB's N + 1) already ends on the fitter's failure verdict, and the #504 bootstrap
-# verdict tests rely on that soft failure, so only NaN and negatives are refused.
+# `_tp_count_ok` only refuses NaN and negative values. The count fitters also call
+# `_check_twopart_counts`, which refuses a value that is not a whole number (0.5, Inf):
+# such a fit used to end on the failure verdict (`loglik = -Inf`, `converged = false`).
+# A whole number the family cannot evaluate (1e300, ZIB's N + 1) still ends on that
+# verdict, and the #504 bootstrap verdict tests rely on it.
 _tp_count_ok(y) = y >= 0                        # false for NaN
 _tp_positive_ok(y) = y == 0 || (y > 0 && isfinite(y))
 _tp_unit_ok(y) = y == 0 || 0 < y < 1
@@ -635,6 +637,19 @@ function _check_twopart_support(fname::AbstractString, Y::AbstractMatrix, ok,
         ok(y) || throw(ArgumentError(
             "$fname: observed Y[$(I[1]), $(I[2])] = $y is outside the family's support " *
             "($support). NaN is not a missing-value marker."))
+    end
+    return nothing
+end
+
+# Support check of the count fitters: non-negative, then whole numbers. The second message
+# gives no advice on missing cells or `mask`, which these fitters refuse.
+function _check_twopart_counts(fname::AbstractString, Y::AbstractMatrix,
+                               support::AbstractString)
+    _check_twopart_support(fname, Y, _tp_count_ok, support)
+    for I in CartesianIndices(Y)
+        y = Y[I]
+        isinteger(y) || throw(ArgumentError(
+            "$fname: Y[$(I[1]), $(I[2])] = $y; counts must be whole numbers."))
     end
     return nothing
 end
@@ -1063,7 +1078,7 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
                                caller = "fit_hurdle_poisson_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_hurdle_poisson_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_hurdle_poisson_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_hurdle_poisson_gllvm", Y, "non-negative integer counts")
     _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_hurdle_poisson_gllvm")
     rr = rr_theta_len(p, K)
     βz0 = Vector{Float64}(undef, p); βc0 = Vector{Float64}(undef, p)
@@ -1235,7 +1250,7 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
                                caller = "fit_hurdle_nb_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_hurdle_nb_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_hurdle_nb_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_hurdle_nb_gllvm", Y, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     βz0 = Vector{Float64}(undef, p); βc0 = Vector{Float64}(undef, p)
     @inbounds for t in 1:p
@@ -1842,7 +1857,7 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                                caller = "fit_zip_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zip_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_zip_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zip_gllvm", Y, "non-negative integer counts")
     _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zip_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
@@ -1994,7 +2009,7 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
-    _check_twopart_support("fit_zip_gllvm_cov", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zip_gllvm_cov", Y, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K)
     θ0 = vcat(βz0, zeros(q), βc0, zeros(q), pack_lambda(Λc0))
@@ -2152,7 +2167,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                                caller = "fit_zinb_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zinb_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_zinb_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zinb_gllvm", Y, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0), log(10.0))
@@ -2288,7 +2303,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
-    _check_twopart_support("fit_zinb_gllvm_cov", Y, _tp_count_ok, "non-negative integer counts")
+    _check_twopart_counts("fit_zinb_gllvm_cov", Y, "non-negative integer counts")
     rr = rr_theta_len(p, K)
     nθ = 2p + 2q + rr + 1
     θ0 = if θ_init === nothing
@@ -2511,7 +2526,7 @@ function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N:
                                caller = "fit_zib_gllvm", maskable = false)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zib_gllvm: hessian must be :observed or :fisher; got :$hessian"))
-    _check_twopart_support("fit_zib_gllvm", Y, _tp_count_ok, "integer counts 0..N")
+    _check_twopart_counts("fit_zib_gllvm", Y, "integer counts 0..N")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K; offset = offset)
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0))
@@ -2605,7 +2620,7 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
     q = size(X_fit, 3)
-    _check_twopart_support("fit_zib_gllvm_cov", Y, _tp_count_ok, "integer counts 0..N")
+    _check_twopart_counts("fit_zib_gllvm_cov", Y, "integer counts 0..N")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zib_warmstart(Y, N, K)
     # Search on a centred and scaled copy of the design (an exact reparametrisation of

@@ -231,6 +231,8 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
         g_tol::Real = 1e-5, iterations::Integer = 500)
     _refuse_mask_route("fit_rrr_gllvm", mask)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_rrr_gllvm")
     size(X, 1) == n ||
         throw(DimensionMismatch("X must be (n, q) = ($n, q) with one row per site; got $(size(X))"))
     q = size(X, 2)

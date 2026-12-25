@@ -179,6 +179,8 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_fourthcorner_gllvm")
     size(Xenv, 1) == n ||
         throw(DimensionMismatch("Xenv must have n = $n rows (sites); got $(size(Xenv, 1))"))
     size(TR, 1) == p ||
