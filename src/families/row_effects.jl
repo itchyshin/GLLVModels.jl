@@ -65,19 +65,34 @@ function _nparams(fit::RowEffectFit)
     return p + nfree + (p * K - div(K * (K - 1), 2)) + (isnan(fit.dispersion) ? 0 : 1)
 end
 
+# Validate that Y has one column per fitted fixed site row effect (length(fit.ρ)).
+# Fixed site intercepts belong to the training sites, so passing fewer or more sites
+# cannot be matched to `fit.ρ` (and would otherwise mis-index `O` or throw a raw
+# DimensionMismatch when broadcasting `O` against `Λ * Z'`).
+function _check_row_effect_sites(fit::RowEffectFit, Y::AbstractMatrix, caller::AbstractString)
+    n = size(Y, 2)
+    nfit = length(fit.ρ)
+    n == nfit || throw(ArgumentError(
+        "$caller: RowEffectFit has $nfit fitted site row effects (length(fit.ρ) == $nfit), " *
+        "so Y must have $nfit sites (columns); got $n."))
+    return nothing
+end
+
 """
     getLV(fit::RowEffectFit, Y; rotate=true, N=nothing, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a row-effect fit: the per-site offset-aware
 Laplace mode `ẑₛ` (`_laplace_mode_off`) at `η = β + ρ_s + Λz`, with the row-effect
-offset `O[t,s] = ρ_s`. `Y` is the `p×n` response matrix; `rotate=true` applies the
-canonical [`rotation`](@ref).
+offset `O[t,s] = ρ_s`. `Y` is the `p×n` training response matrix whose column count
+must match `length(fit.ρ)` (otherwise an `ArgumentError` is thrown); `rotate=true`
+applies the canonical [`rotation`](@ref).
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
 """
 function getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
+    _check_row_effect_sites(fit, Y, "getLV")
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
@@ -98,7 +113,9 @@ end
 
 In-sample fitted values at the Laplace mode `ẑ` (see [`getLV`](@ref)): `type=:link`
 returns the linear predictor `η = β + ρ_s + Λ ẑ`; `type=:response` applies the
-inverse link to the (clamped) `η`.
+inverse link to the (clamped) `η`. Because fixed row effects `fit.ρ` belong to the
+training sites, `Y` must have `length(fit.ρ)` columns (sites); passing a different
+site count throws an `ArgumentError`.
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
@@ -107,6 +124,7 @@ function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
+    _check_row_effect_sites(fit, Y, "predict")
     Z = getLV(fit, Y; rotate = false, N = N, mask = mask)          # n×K
     O = _build_offset_row(fit.ρ, size(Y, 1))
     η = fit.β .+ O .+ fit.Λ * Z'                       # p×n
