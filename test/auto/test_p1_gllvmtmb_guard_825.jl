@@ -1,3 +1,4 @@
+using SHA
 using Test
 using TOML
 
@@ -132,13 +133,31 @@ using TOML
         ]
     end
 
-    # Across all three roots, only test/fixtures/gen_bridge_readback_p1.R (which checks
-    # build$reference_commit and is sha256-pinned in bridge_readback.json) is exempt from
-    # p1_gllvmtmb_guard.R.
-    exceptions = ["test/fixtures/gen_bridge_readback_p1.R"]
+    # Scripts that stay as they were when their results were recorded: a tracked record stores
+    # the script's sha256, so editing the script would break the link from result to script.
+    # They keep their own version or commit checks and are exempt from p1_gllvmtmb_guard.R.
+    # To guard one of them, regenerate its record first.
+    receipts = "docs/dev-log/core070/true-parity-latest/receipts"
+    recorded_scripts = Dict(
+        "test/fixtures/extract_latent_scores_p1/generate_fixture.R" =>
+            "test/fixtures/extract_latent_scores_p1/SHA256SUMS.txt",
+        "test/fixtures/gen_bridge_readback_p1.R" =>
+            "$receipts/julia-twins/namespace-numeric/bridge_readback.json",
+        "test/fixtures/gen_mc_simulate_p1.R" =>
+            "$receipts/julia-twins/postfit-twins/simulate_unit_trait.json",
+        "tools/core070_family_bridge_p1.R" =>
+            "$receipts/family/cases/CORE070-FAMILY-02-LOG-PUBLIC-R-BRIDGE.json",
+        "tools/phylo_latent/r_reference_p1.R" =>
+            "docs/dev-log/core070/phylo-latent-p1/README.md",
+    )
+    exceptions = sort!(collect(keys(recorded_scripts)))
     discovered, discovered_extra = discover_repo_p1_generators(repo_root)
-    @test exceptions == ["test/fixtures/gen_bridge_readback_p1.R"]
     @test issubset(exceptions, discovered)
+    @testset "recorded script unchanged: $rel" for rel in exceptions
+        script_sha = bytes2hex(sha256(read(joinpath(repo_root, split(rel, '/')...))))
+        record = read(joinpath(repo_root, split(recorded_scripts[rel], '/')...), String)
+        @test occursin(script_sha, record)
+    end
 
     expected_extra = [
         "test/parity/fixtures/generate_chibar2_p1_fixture.R",
@@ -151,7 +170,7 @@ using TOML
     @test Set(discovered_extra) == Set(expected_extra)
 
     guarded_generators = [rel for rel in discovered if !(rel in exceptions)]
-    @test length(guarded_generators) >= 37
+    @test length(guarded_generators) >= 33
 
     old_guard_line = "stopifnot(as.character(packageVersion(\"gllvmTMB\")) == \"0.7.1\")"
 
@@ -184,7 +203,10 @@ using TOML
         end
     end
     sort!(remaining_bare)
-    @test remaining_bare == exceptions
+    @test remaining_bare == [
+        "test/fixtures/gen_bridge_readback_p1.R",
+        "test/fixtures/gen_mc_simulate_p1.R",
+    ]
 
     rscript = Sys.which("Rscript")
     if rscript !== nothing && success(`$rscript --vanilla -e "1+1"`)
