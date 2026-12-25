@@ -1507,6 +1507,22 @@ test('N9 convergence parity: a receipt that declares a polished compared point m
     assert.match(c1.stdout, /declares compared_point newton_polished but has no convergence_parity block/);
   }
 });
+for (const sid of ['family/ORDINAL-LOGIT-RSZ', 'isdm/ISDM-HEADLINE-RSZ', 'isdm/OTHER-ROW']) {
+  const needed = sid !== 'isdm/OTHER-ROW';
+  test(`N9 convergence parity: ${sid} ${needed ? 'never binds' : 'still binds'} without the block (issue 829)`, () => {
+    const as = (extra) => ({ dir, readJ, writeJ }) => {
+      for (const f of ['case-map.json', 'case-map-assembled.json']) {
+        writeJ(f, JSON.parse(JSON.stringify(readJ(f)).replaceAll('isdm/CAP-ISDM-1FO-PREDICT-EXPORT', sid)));
+      }
+      extra({ dir, readJ, writeJ });
+    };
+    const bare = runTree(as(() => {}), 'C1');
+    assert.match(bare.stdout, needed ? /C1_NOT_MET$/m : /C1_MET$/m, bare.stdout);
+    if (needed) assert.ok(bare.stdout.includes(`${sid} needs a convergence_parity block, and there is none in `), bare.stdout);
+    const block = runTree(as(cpTree(cpBlock(4.709e-7, 2.365e-6))), 'C1');
+    assert.match(block.stdout, /C1_MET$/m, block.stdout);
+  });
+}
 test('N9 convergence parity: both engines at or below 1e-5 bind (the ordinal pre-run numbers, and exactly 1e-5)', () => {
   for (const cp of [cpBlock(4.709e-7, 2.365e-6), cpBlock(1e-5, 1e-5), cpBlock(0, 0, { compared_point: 'returned' })]) {
     const c1 = runTree(cpTree(cp), 'C1');
