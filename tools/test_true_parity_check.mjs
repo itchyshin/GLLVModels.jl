@@ -1226,7 +1226,9 @@ const scopedTwin = (over = {}) => helper({
   ...over,
 });
 test('C6: exact approved scopes pass and unsigned names or contract changes fail', () => {
-  const gap = JSON.parse(readFileSync(join(REPO_ROOT, L, 'reverse-gap.json'), 'utf8'));
+  // This control is about the approved scopes. A name that still waits for the maintainer (decision null) fails C6 on
+  // the real tree, which the C6 undecided-item control covers, so it is left out here.
+  const gap = JSON.parse(readFileSync(join(REPO_ROOT, L, 'reverse-gap.json'), 'utf8')).filter(item => item.decision !== null);
   const scoped = gap.filter(item => item.decision === 'SCOPED_R_TWIN');
   assert.equal(scoped.length, 11);
   const tmp = mkdtempSync(join(tmpdir(), 'c6-exact-approval-'));

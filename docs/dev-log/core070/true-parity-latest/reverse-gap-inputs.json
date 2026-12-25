@@ -1,7 +1,7 @@
 {
  "schema": "true-parity-reverse-gap-inputs/v1",
  "note": "Inputs for reverse-gap.json. julia_exports is names(GLLVModels) at glvmodels_commit (module name dropped); r_names are the export() names and S3 generic names in gllvmTMB's NAMESPACE at P1, read with git show and checked against the namespace contract's sha256.",
- "glvmodels_commit": "c62b877f06b22e30f2c16df38becca34d746f5c7",
+ "glvmodels_commit": "b8a473c1362793337dcce6a19943fa5e2935903c",
  "reference_commit": "9539352f66f2db2cc26b1c393e67212a359b60c9",
  "r_namespace_sha256": "c1e91cd75bf29966932bcaec4a2b15234b23c7f60e1e39b3ce0917c6537f0f0c",
  "r_names": [
@@ -262,6 +262,10 @@
    "kind": "Type"
   },
   {
+   "name": "BootstrapSigmaR",
+   "kind": "Type"
+  },
+  {
    "name": "BranchRECache",
    "kind": "Type"
   },
@@ -295,6 +299,14 @@
   },
   {
    "name": "CoevolutionGLMFit",
+   "kind": "Type"
+  },
+  {
+   "name": "ColumnCoefTable",
+   "kind": "Type"
+  },
+  {
+   "name": "ColumnCoefTerm",
    "kind": "Type"
   },
   {
@@ -338,6 +350,10 @@
    "kind": "Type"
   },
   {
+   "name": "FixedEffectPriorTable",
+   "kind": "Type"
+  },
+  {
    "name": "FourthCornerFit",
    "kind": "Type"
   },
@@ -358,6 +374,10 @@
    "kind": "Type"
   },
   {
+   "name": "GaussianColumnCoefFit",
+   "kind": "Type"
+  },
+  {
    "name": "GaussianPerVarFit",
    "kind": "Type"
   },
@@ -371,6 +391,14 @@
   },
   {
    "name": "GaussianSourcesFit",
+   "kind": "Type"
+  },
+  {
+   "name": "GenGamma",
+   "kind": "Type"
+  },
+  {
+   "name": "GenGammaFit",
    "kind": "Type"
   },
   {
@@ -398,11 +426,27 @@
    "kind": "Type"
   },
   {
+   "name": "GllvmRidgePath",
+   "kind": "Type"
+  },
+  {
    "name": "GllvmSpeciesCovFit",
    "kind": "Type"
   },
   {
    "name": "GllvmSummary",
+   "kind": "Type"
+  },
+  {
+   "name": "GllvmTMBControl",
+   "kind": "Type"
+  },
+  {
+   "name": "GllvmTMBMesh",
+   "kind": "Type"
+  },
+  {
+   "name": "GrKeyword",
    "kind": "Type"
   },
   {
@@ -435,6 +479,10 @@
   },
   {
    "name": "IdentityLink",
+   "kind": "Type"
+  },
+  {
+   "name": "InverseLink",
    "kind": "Type"
   },
   {
@@ -475,6 +523,14 @@
   },
   {
    "name": "LognormalFit",
+   "kind": "Type"
+  },
+  {
+   "name": "MetaVTerm",
+   "kind": "Type"
+  },
+  {
+   "name": "MiDiscreteFit",
    "kind": "Type"
   },
   {
@@ -566,6 +622,14 @@
    "kind": "Type"
   },
   {
+   "name": "PhyloLatentKeyword",
+   "kind": "Type"
+  },
+  {
+   "name": "PhyloLatentPoissonFit",
+   "kind": "Type"
+  },
+  {
    "name": "PoissonFit",
    "kind": "Type"
   },
@@ -615,6 +679,10 @@
   },
   {
    "name": "SPDEGaussianFit",
+   "kind": "Type"
+  },
+  {
+   "name": "SPDEIndepFit",
    "kind": "Type"
   },
   {
@@ -694,6 +762,10 @@
    "kind": "Type"
   },
   {
+   "name": "UnitLatentUniqueGaussianFit",
+   "kind": "Type"
+  },
+  {
    "name": "ZIB",
    "kind": "Type"
   },
@@ -750,6 +822,10 @@
    "kind": "Type"
   },
   {
+   "name": "add_utm_columns",
+   "kind": "Function"
+  },
+  {
    "name": "admit_phylo_precision_payload",
    "kind": "Function"
   },
@@ -758,7 +834,15 @@
    "kind": "Function"
   },
   {
+   "name": "animal_coef",
+   "kind": "Function"
+  },
+  {
    "name": "augmented_phy",
+   "kind": "Function"
+  },
+  {
+   "name": "auto_rank",
    "kind": "Function"
   },
   {
@@ -798,11 +882,19 @@
    "kind": "Function"
   },
   {
+   "name": "block_V",
+   "kind": "Function"
+  },
+  {
    "name": "blup_phylo_sparse",
    "kind": "Function"
   },
   {
    "name": "bootstrap_Sigma",
+   "kind": "Function"
+  },
+  {
+   "name": "bootstrap_Sigma_r",
    "kind": "Function"
   },
   {
@@ -879,6 +971,10 @@
   },
   {
    "name": "coevolution_glm_marginal_loglik",
+   "kind": "Function"
+  },
+  {
+   "name": "column_coef",
    "kind": "Function"
   },
   {
@@ -971,6 +1067,10 @@
   },
   {
    "name": "confint_speciescov",
+   "kind": "Function"
+  },
+  {
+   "name": "confirmatory_lambda",
    "kind": "Function"
   },
   {
@@ -1310,6 +1410,10 @@
    "kind": "Function"
   },
   {
+   "name": "fit_gaussian_column_coef",
+   "kind": "Function"
+  },
+  {
    "name": "fit_gaussian_gllvm",
    "kind": "Function"
   },
@@ -1342,6 +1446,10 @@
    "kind": "Function"
   },
   {
+   "name": "fit_gengamma_independent",
+   "kind": "Function"
+  },
+  {
    "name": "fit_gllvm",
    "kind": "Function"
   },
@@ -1363,6 +1471,10 @@
   },
   {
    "name": "fit_gp1_gllvm",
+   "kind": "Function"
+  },
+  {
+   "name": "fit_gr_keyword",
    "kind": "Function"
   },
   {
@@ -1390,7 +1502,15 @@
    "kind": "Function"
   },
   {
+   "name": "fit_latent_unique_unit_gaussian",
+   "kind": "Function"
+  },
+  {
    "name": "fit_lognormal_gllvm",
+   "kind": "Function"
+  },
+  {
+   "name": "fit_mi_discrete_gllvm",
    "kind": "Function"
   },
   {
@@ -1459,6 +1579,14 @@
   },
   {
    "name": "fit_phylo_latent_gllvm",
+   "kind": "Function"
+  },
+  {
+   "name": "fit_phylo_latent_keyword",
+   "kind": "Function"
+  },
+  {
+   "name": "fit_phylo_latent_poisson_gllvm",
    "kind": "Function"
   },
   {
@@ -1574,6 +1702,10 @@
    "kind": "Function"
   },
   {
+   "name": "fixed_effect_priors",
+   "kind": "Function"
+  },
+  {
    "name": "flag_unreliable_loadings",
    "kind": "Function"
   },
@@ -1618,6 +1750,18 @@
    "kind": "Function"
   },
   {
+   "name": "gengamma",
+   "kind": "Function"
+  },
+  {
+   "name": "gengamma_independent_loglik",
+   "kind": "Function"
+  },
+  {
+   "name": "gengamma_logpdf",
+   "kind": "Function"
+  },
+  {
    "name": "getLV",
    "kind": "Function"
   },
@@ -1638,6 +1782,10 @@
    "kind": "Function"
   },
   {
+   "name": "get_crs",
+   "kind": "Function"
+  },
+  {
    "name": "gllvm",
    "kind": "Function"
   },
@@ -1647,6 +1795,10 @@
   },
   {
    "name": "gllvmTMB_diagnose",
+   "kind": "Function"
+  },
+  {
+   "name": "gllvmTMBcontrol",
    "kind": "Function"
   },
   {
@@ -1686,6 +1838,10 @@
    "kind": "Function"
   },
   {
+   "name": "impute_model",
+   "kind": "Function"
+  },
+  {
    "name": "imputed",
    "kind": "Function"
   },
@@ -1707,6 +1863,10 @@
   },
   {
    "name": "joint_phylo_grouped_intervals",
+   "kind": "Function"
+  },
+  {
+   "name": "kernel_coef",
    "kind": "Function"
   },
   {
@@ -1754,11 +1914,27 @@
    "kind": "Function"
   },
   {
+   "name": "make_mesh",
+   "kind": "Function"
+  },
+  {
    "name": "make_phy",
    "kind": "Function"
   },
   {
    "name": "matern_correlation",
+   "kind": "Function"
+  },
+  {
+   "name": "meta_V",
+   "kind": "Function"
+  },
+  {
+   "name": "meta_known_V",
+   "kind": "Function"
+  },
+  {
+   "name": "miss_control",
    "kind": "Function"
   },
   {
@@ -1834,7 +2010,27 @@
    "kind": "Function"
   },
   {
+   "name": "pedigree_to_A",
+   "kind": "Function"
+  },
+  {
+   "name": "pedigree_to_Ainv_sparse",
+   "kind": "Function"
+  },
+  {
+   "name": "phylo_coef",
+   "kind": "Function"
+  },
+  {
    "name": "phylo_glm_marginal_loglik",
+   "kind": "Function"
+  },
+  {
+   "name": "phylo_indep",
+   "kind": "Function"
+  },
+  {
+   "name": "phylo_latent",
    "kind": "Function"
   },
   {
@@ -1842,11 +2038,31 @@
    "kind": "Function"
   },
   {
+   "name": "phylo_rr",
+   "kind": "Function"
+  },
+  {
    "name": "phylo_signal",
    "kind": "Function"
   },
   {
+   "name": "phylo_signal_mi",
+   "kind": "Function"
+  },
+  {
    "name": "phylo_signal_wald_ci",
+   "kind": "Function"
+  },
+  {
+   "name": "plot_Sigma_heatmap",
+   "kind": "Function"
+  },
+  {
+   "name": "plot_Sigma_table",
+   "kind": "Function"
+  },
+  {
+   "name": "plot_correlations",
    "kind": "Function"
   },
   {
@@ -1978,6 +2194,10 @@
    "kind": "Function"
   },
   {
+   "name": "ridge_path",
+   "kind": "Function"
+  },
+  {
    "name": "rotate_loadings",
    "kind": "Function"
   },
@@ -1999,6 +2219,22 @@
   },
   {
    "name": "sanity_multi",
+   "kind": "Function"
+  },
+  {
+   "name": "screen_control",
+   "kind": "Function"
+  },
+  {
+   "name": "screen_gllvmTMB",
+   "kind": "Function"
+  },
+  {
+   "name": "screen_gllvmtmb",
+   "kind": "Function"
+  },
+  {
+   "name": "screen_table",
    "kind": "Function"
   },
   {
@@ -2038,6 +2274,10 @@
    "kind": "Function"
   },
   {
+   "name": "simulate_site_trait",
+   "kind": "Function"
+  },
+  {
    "name": "simulate_unit_trait",
    "kind": "Function"
   },
@@ -2054,7 +2294,27 @@
    "kind": "Function"
   },
   {
+   "name": "spatial_coef",
+   "kind": "Function"
+  },
+  {
    "name": "spatial_cov",
+   "kind": "Function"
+  },
+  {
+   "name": "spatial_dep",
+   "kind": "Function"
+  },
+  {
+   "name": "spatial_indep",
+   "kind": "Function"
+  },
+  {
+   "name": "spatial_latent",
+   "kind": "Function"
+  },
+  {
+   "name": "spatial_scalar",
    "kind": "Function"
   },
   {
@@ -2103,6 +2363,14 @@
   },
   {
    "name": "studentt_marginal_loglik_laplace",
+   "kind": "Function"
+  },
+  {
+   "name": "suggest_lambda_constraint",
+   "kind": "Function"
+  },
+  {
+   "name": "suggest_lambda_constraints",
    "kind": "Function"
   },
   {
@@ -2159,6 +2427,10 @@
   },
   {
    "name": "twolevel_marginal_loglik",
+   "kind": "Function"
+  },
+  {
+   "name": "unit_latent_unique_marginal_loglik",
    "kind": "Function"
   },
   {

@@ -1124,7 +1124,7 @@ modes on `origin/main`, which is the honest state, not a false pass.
   EXPECT: C5_MET
   EVIDENCE: pending
 
-- [x] C6: the reverse-gap list is tool-produced and every item (including the Julia-only
+- [ ] C6: the reverse-gap list is tool-produced and every item (including the Julia-only
       extras: `SourceCovariance`, two-part ZI) has a written decision from a fixed vocabulary
       (`KEPT_AS_JULIA_EXTRA`, `PORT_TO_MATCH_R`, `DEPRECATE_AND_REMOVE`,
       `RENAME_TO_AVOID_COLLISION`, `EXCLUDED_INTERNAL_HELPER`, `HOLD_PENDING_EVIDENCE`) — a placeholder like `"TBD"` or
@@ -1134,7 +1134,10 @@ modes on `origin/main`, which is the honest state, not a false pass.
       ruling 3)
   CHECK: node tools/true_parity_check.mjs C6
   EXPECT: C6_MET
-  EVIDENCE: pending
+  EVIDENCE: not met on 2026-12-25. The export list was refreshed (567 names, 499 before). 409 of the
+      410 Julia-only names have a decision. `spde_gaussian_marginal_loglik` has none: its ledger class
+      says internal, but `docs/src/tutorial.md` presents it to users, so the signed rule leaves it to
+      the maintainer (itchyshin/GLLVModels.jl#831).
 
 - [x] C7: `docs/src/gllvmtmb-parity.md` states in one place what parity does not mean, under
       the exact heading `What parity does not mean` (any heading level) — a heading that merely
