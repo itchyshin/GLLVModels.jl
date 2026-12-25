@@ -153,6 +153,7 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     # observed, so a non-finite offset anywhere is refused.
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
                                caller = "fit_lognormal_gllvm", maskable = false)
+    _refuse_na_response("fit_lognormal_gllvm", Y; nan = true)   # Inf passes `> 0` below (#1147)
     all(>(0), Y) || throw(ArgumentError(
         "lognormal requires y > 0; found non-positive response"))
     Z = log.(Y)
