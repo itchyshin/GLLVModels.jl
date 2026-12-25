@@ -1,0 +1,2 @@
+row_id	condition	reason
+ext_rotate_loadings	move to known_gaps.tsv once GLLVModels.jl #1692 is on main (on main this row fails at 4.6e-2, which is not this gap)	varimax eps 1e-5 start sensitivity, loadings within 1.7e-5 absolute
