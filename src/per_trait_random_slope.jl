@@ -13,12 +13,19 @@
 #
 #   V_{t,g} = σ_eps^2 I + Z_g Diagonal(σ_t.^2) Z_g'
 #
-# and the Gaussian log-likelihood is the sum of those G·p blocks. The
-# matrix-determinant lemma reduces each block to a q×q factor
+# and the Gaussian log-likelihood is the sum of those G·p blocks. A group with
+# m_g <= q rows factors V_{t,g} itself. A larger group uses, with W = Z_g Diagonal(σ_t),
+# the q×q factor
 #
-#   M = Diagonal(1 ./ σ_t.^2) + Z_g' Z_g / σ_eps^2
-#   logdet(V) = logdet(M) + Σ_k log(σ_{t,k}^2) + m_g log(σ_eps^2)
-#   r' V^{-1} r = ||r||^2 / σ_eps^2 - (Z_g' r)' M^{-1} (Z_g' r) / σ_eps^4
+#   C = σ_eps^2 I + W' W,   u = C^{-1} W' r
+#   logdet(V) = logdet(C) + (m_g - q) log(σ_eps^2)
+#   r' V^{-1} r = ||r - W u||^2 / σ_eps^2 + ||u||^2
+#
+# Both are sums of positive terms. The usual Woodbury form of the last line,
+# ||r||^2 / σ_eps^2 - (Z_g' r)' M^{-1} (Z_g' r) / σ_eps^4, is a difference of two terms that
+# grow without limit as σ_eps -> 0 while the result stays finite when m_g <= q. It lost every
+# digit there, and the optimiser then found a maximum that does not exist (logLik 1.4e15
+# where the exact value was -1.5e6).
 #
 # This is a different estimand from `GaussianRandomSlopeFit`, whose single
 # `b_g ~ N(0, Σ_b)` is shared by every trait.
@@ -133,6 +140,30 @@ function _per_trait_rs_groups(Z::AbstractMatrix, codes::AbstractVector{Int}, nle
     return groups
 end
 
+# logdet(V) and r'V^{-1}r of one trait in one group (formulas at the top of the file).
+# `s` holds the q random-effect SDs and `σe2` the residual variance.
+function _per_trait_rs_block(g::_PerTraitRSGroup, rvec::AbstractVector{T},
+        s::AbstractVector{T}, σe2::T) where {T}
+    q, m = size(g.Zt)
+    Wt = s .* g.Zt                      # q × m, W'
+    if m <= q
+        V = Wt' * Wt
+        for i in 1:m
+            V[i, i] += σe2
+        end
+        chol = cholesky(Symmetric(V))
+        return logdet(chol), dot(rvec, chol \ rvec)
+    end
+    C = s .* g.A .* s'
+    for k in 1:q
+        C[k, k] += σe2
+    end
+    chol = cholesky(Symmetric(C))
+    u = chol \ (Wt * rvec)
+    e = rvec - Wt' * u
+    return logdet(chol) + (m - q) * log(σe2), sum(abs2, e) / σe2 + sum(abs2, u)
+end
+
 # Marginal log-likelihood. `sigma` is p×q of SDs (not variances). Generic in the
 # parameter eltype so ForwardDiff can differentiate through the q×q factors.
 function _per_trait_rs_loglik(obj::_PerTraitRSObjective, intercepts::AbstractVector,
@@ -145,11 +176,7 @@ function _per_trait_rs_loglik(obj::_PerTraitRSObjective, intercepts::AbstractVec
     twopi = convert(T, 2π)
     half = convert(T, 0.5)
     @inbounds for t in 1:p
-        σ2 = Vector{T}(undef, q)
-        for k in 1:q
-            s = convert(T, sigma[t, k])
-            σ2[k] = s * s
-        end
+        s = T[sigma[t, k] for k in 1:q]
         for g in obj.groups
             m = length(g.idx)
             rvec = Vector{T}(undef, m)
@@ -160,17 +187,7 @@ function _per_trait_rs_loglik(obj::_PerTraitRSObjective, intercepts::AbstractVec
                 end
                 rvec[j] = obj.Y[t, i] - μ
             end
-            svec = g.Zt * rvec
-            M = Matrix{T}(undef, q, q)
-            for c in 1:q, a in 1:q
-                M[a, c] = g.A[a, c] / σe2
-            end
-            for k in 1:q
-                M[k, k] += inv(σ2[k])
-            end
-            chol = cholesky(Symmetric(M))
-            logdetV = logdet(chol) + sum(log, σ2) + m * log(σe2)
-            quad = dot(rvec, rvec) / σe2 - dot(svec, chol \ svec) / (σe2 * σe2)
+            logdetV, quad = _per_trait_rs_block(g, rvec, s, σe2)
             ll -= half * (m * log(twopi) + logdetV + quad)
         end
     end
@@ -192,7 +209,8 @@ end
 function (obj::_PerTraitRSObjective)(θ::AbstractVector)
     v = try
         _per_trait_rs_nll(θ, obj)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return 1e12
     end
     return isfinite(v) ? v : 1e12
@@ -200,6 +218,27 @@ end
 
 function _per_trait_rs_sigma_index(p::Integer, r::Integer, t::Integer, k::Integer)
     return p + p * r + (k - 1) * p + t
+end
+
+# Whether the design separates σ_eps from the random-effect SDs. For every trait the block
+# covariances are V_g = σ_eps^2 I + Σ_k σ_k^2 z_{g,k} z_{g,k}', linear in the variances, so
+# σ_eps^2 is identified exactly when the identity, stacked over groups, is not a linear
+# combination of the q stacked matrices z_k z_k'. Examples where it is one: a random
+# intercept with one row in every group (I = z z'), and intercept plus slope with x = -1, 1
+# in every group (2 I = 11' + xx'). `1 - c' G^+ c / n` is the share of the identity left
+# after projection on those matrices, with G and c their inner products.
+function _per_trait_rs_residual_identified(groups::Vector{_PerTraitRSGroup}, n::Integer, q::Integer)
+    G = zeros(q, q)
+    c = zeros(q)
+    for g in groups
+        G .+= abs2.(g.A)
+        c .+= diag(g.A)
+    end
+    d = [G[k, k] > 0 ? 1 / sqrt(G[k, k]) : 0.0 for k in 1:q]
+    E = eigen(Symmetric(d .* G .* d'))
+    b = E.vectors' * (d .* c)
+    explained = sum((b[k]^2 / E.values[k] for k in 1:q if E.values[k] > 1e-10); init = 0.0)
+    return 1 - explained / n > 1e-9
 end
 
 # Moment start: OLS fixed effects, then the covariance of within-group
@@ -347,9 +386,13 @@ Random effects are independent across traits, groups, and columns of `Z`,
 with standard deviations `σ_{t,k} = exp(θ_{t,k})`. The residual standard
 deviation `σ_eps` is shared by traits. The marginal log-likelihood is the
 exact Gaussian likelihood of the `G · p` blocks
-`V_{t,g} = σ_eps^2 I + Z_g Diagonal(σ_t.^2) Z_g'`, evaluated with a `q × q`
-Woodbury factor. The optimiser is LBFGS on
-`[intercepts; vec(beta); vec(log σ); log σ_eps]`.
+`V_{t,g} = σ_eps^2 I + Z_g Diagonal(σ_t.^2) Z_g'`, evaluated with a factor of size
+`min(m_g, q)` for a group of `m_g` observations. The optimiser is LBFGS on
+`[intercepts; vec(beta); vec(log σ); log σ_eps]`, run from three starts; the best is kept.
+
+A design in which `σ_eps` cannot be separated from the random effects, such as a random
+intercept with one observation in every group, throws an `ArgumentError`. When the residual
+SD runs to zero on the data given, the fit reports `converged = false` with a warning.
 """
 function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         grouping::AbstractVector, Z::AbstractMatrix;
@@ -363,24 +406,57 @@ function fit_per_trait_random_slope_gaussian(Y::AbstractMatrix,
         "fit_per_trait_random_slope_gaussian: iterations must be ≥ 1; got $iterations"))
     g_tol > 0 || throw(ArgumentError(
         "fit_per_trait_random_slope_gaussian: g_tol must be positive; got $g_tol"))
+    _per_trait_rs_residual_identified(obj.groups, size(obj.Y, 2), obj.q) || throw(ArgumentError(
+        "fit_per_trait_random_slope_gaussian: the residual SD cannot be separated from the " *
+        "random-effect SDs with this `grouping` and `Z`, because the random effects alone can give " *
+        "the same covariance. This happens, for example, with a random intercept and one " *
+        "observation in every group. Provide groups with more observations, or drop a column of `Z`."))
     intercepts0, beta0, sigma0, σe0 = _per_trait_rs_start(obj)
     θ0 = Vector{Float64}(undef, obj.p + obj.p * obj.r + obj.p * obj.q + 1)
     θ0[1:obj.p] = intercepts0
     θ0[(obj.p + 1):(obj.p + obj.p * obj.r)] = vec(beta0)
     θ0[(obj.p + obj.p * obj.r + 1):(length(θ0) - 1)] = vec(log.(sigma0))
     θ0[end] = log(σe0)
+    # The likelihood can have more than one maximum in small data sets (one with σ_eps = 0
+    # beside one with σ_eps > 0, for example), and the moment start is poor when a group has
+    # nearly equal rows of `Z`. So the fit also runs from each trait's SD, spread evenly over
+    # the columns of `Z`, with a larger and a smaller σ_eps, and keeps the best.
+    pos(x) = x > 0 ? x : 1.0            # a constant trait or an all-zero column
+    sdY = [pos(std(@view obj.Y[t, :]; corrected = false)) for t in 1:obj.p]
+    sdZ = [pos(sqrt(mean(abs2, @view Z[:, k]))) for k in 1:obj.q]
+    logσ1 = vec(log.(sdY ./ (sqrt(obj.q) .* sdZ')))
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(obj, θ0, ls,
-        Optim.Options(g_tol = float(g_tol), iterations = Int(iterations)); autodiff = :forward)
+    opts = Optim.Options(g_tol = float(g_tol), iterations = Int(iterations))
+    res = Optim.optimize(obj, θ0, ls, opts; autodiff = :forward)
+    for share in (0.3, 0.03)
+        θ1 = copy(θ0)
+        θ1[(obj.p + obj.p * obj.r + 1):end] = [logσ1; log(share * mean(sdY))]
+        res1 = Optim.optimize(obj, θ1, ls, opts; autodiff = :forward)
+        gain = Optim.minimum(res) - Optim.minimum(res1)
+        (gain > 1e-7 || (gain >= 0 && !Optim.converged(res) && Optim.converged(res1))) && (res = res1)
+    end
     θhat = Optim.minimizer(res)
     nll_hat = try
         _per_trait_rs_nll(θhat, obj)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         Inf
     end
     ok = isfinite(nll_hat) && !_nll_failed(nll_hat)
     loglik, converged, iters = _fit_verdict(ok ? nll_hat : Inf,
         Optim.converged(res) && ok, Optim.iterations(res))
+    # A residual SD that ran to zero: it is below 1e-8 of the SD of the data, or the
+    # log-likelihood does not fall when σ_eps is made a thousand times smaller still.
+    if ok
+        θlow = copy(θhat)
+        θlow[end] -= log(1e3)
+        if exp(θhat[end]) <= 1e-8 * minimum(sdY) || obj(θlow) <= nll_hat + 1e-6
+            converged = false
+            @warn "fit_per_trait_random_slope_gaussian: the residual SD ran to zero " *
+                  "(sigma_eps = $(exp(θhat[end]))), so these data give no usable estimate of it; " *
+                  "the fit is flagged as not converged. More observations per group would help."
+        end
+    end
     p, r, q = obj.p, obj.r, obj.q
     intercepts = Vector{Float64}(θhat[1:p])
     beta = reshape(Vector{Float64}(θhat[(p + 1):(p + p * r)]), p, r)
@@ -506,7 +582,8 @@ function slope_sd_ci(fit::PerTraitRandomSlopeFit, Y::AbstractMatrix,
     θhat[end] = log(fit.sigma_eps)
     H = try
         ForwardDiff.hessian(θ -> _per_trait_rs_nll(θ, obj), θhat)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return _per_trait_rs_failed_rows(fit, scale)
     end
     Σ, pd = _tw_sigma_from_hessian_matrix(H)

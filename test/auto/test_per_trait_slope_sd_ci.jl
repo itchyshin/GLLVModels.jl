@@ -1,4 +1,4 @@
-using Test, Random, LinearAlgebra, Statistics, Distributions, ForwardDiff, StableRNGs
+using Test, Random, LinearAlgebra, Statistics, Distributions, ForwardDiff, StableRNGs, Logging
 using GLLVModels
 
 # Per-trait diagonal Gaussian random slopes (diag_B_slope) and slope_sd_ci.
@@ -79,6 +79,88 @@ end
             dense = _dense_block_loglik(Y, grouping, Z, intercepts, beta, sigma, sigma_eps, X)
             @test fast ≈ dense atol = 1e-11 rtol = 0
         end
+    end
+
+    @testset "groups with no more rows than random terms (q = 2, $m rows, residual SD $se)" for
+            (m, se) in ((2, 0.5), (2, 0.2), (2, 0.05), (1, 0.05))
+        # The likelihood used to lose every digit as sigma_eps -> 0 in such groups, and the
+        # fitter returned that false maximum, often with converged = true.
+        rng = StableRNG(21)
+        intercepts = [0.2, -0.4, 1.1]
+        sigma = [0.8 0.5; 0.4 0.9; 1.0 0.3]
+        for rep in 1:10
+            # one group in three has 3 rows when the others have one: sigma_eps needs them
+            # and at a residual SD of 0.05 the estimate can be zero with only 30 groups
+            sizes = m == 1 ? repeat([1, 1, 3], 12) : fill(m, se < 0.1 ? 100 : 30)
+            Y, grouping, Z, _ = _simulate_ptr(rng, sizes, intercepts, zeros(3, 0), sigma, se)
+            fit = fit_per_trait_random_slope_gaussian(Y, grouping, Z)
+            @test fit.converged
+            @test se / 3 < fit.sigma_eps < 3 * se
+            @test fit.loglik ≈ _dense_block_loglik(Y, grouping, Z, fit.intercepts, fit.beta,
+                fit.sigma, fit.sigma_eps, nothing) rtol = 1e-8
+            @test fit.loglik >= _dense_block_loglik(Y, grouping, Z, intercepts, zeros(3, 0),
+                sigma, se, nothing) - 1e-6
+        end
+        # exact in the limit too: sigma_eps far below the random-effect SDs
+        Y, grouping, Z, _ = _simulate_ptr(rng, fill(2, 6), intercepts, zeros(3, 0), sigma, se)
+        @test GLLVModels.per_trait_random_slope_marginal_loglik(Y, grouping, Z, intercepts, sigma, 1e-10) ≈
+              _dense_block_loglik(Y, grouping, Z, intercepts, zeros(3, 0), sigma, 1e-10, nothing) rtol = 1e-8
+    end
+
+    @testset "small samples: the best maximum, and no converged fit without a residual SD" begin
+        intercepts = [0.2, -0.4, 1.1]
+        sigma = [0.8 0.5; 0.4 0.9; 1.0 0.3]
+        nzero = 0
+        for (L, se) in ((15, 0.2), (30, 0.02)), seed in 1:60
+            Y, grouping, Z, _ = _simulate_ptr(StableRNG(seed), fill(2, L), intercepts, zeros(3, 0), sigma, se)
+            fit = with_logger(() -> fit_per_trait_random_slope_gaussian(Y, grouping, Z), NullLogger())
+            # with the moment start alone, some of these stopped far below the truth
+            @test fit.loglik >= _dense_block_loglik(Y, grouping, Z, intercepts, zeros(3, 0), sigma, se, nothing) - 1e-6
+            @test fit.converged == (fit.sigma_eps > 1e-3)
+            nzero += fit.sigma_eps <= 1e-3
+        end
+        @test 0 < nzero < 60          # both outcomes occur in this set
+    end
+
+    @testset "designs that cannot separate the residual SD are refused" begin
+        rng = StableRNG(22)
+        L = 20
+        Y1 = randn(rng, 2, L); x1 = randn(rng, L)
+        Y2 = randn(rng, 2, 2L); g2 = repeat(1:L, inner = 2)
+        pm = repeat([-1.0, 1.0], L); d01 = repeat([0.0, 1.0], L)
+        refused(Y, g, Z) = try
+            fit_per_trait_random_slope_gaussian(Y, g, Z); false
+        catch e
+            e isa ArgumentError && occursin("cannot be separated", e.msg)
+        end
+        @test refused(Y1, 1:L, ones(L, 1))                    # intercept, one row per group
+        @test refused(Y1, 1:L, [ones(L) x1])                  # intercept and slope, one row
+        @test refused(Y2, g2, [ones(2L) pm])                  # x = -1, 1: 11' + xx' = 2 I
+        @test !refused(Y2, g2, [ones(2L) d01])                # x = 0, 1 is enough
+        @test !refused(Y2, g2, ones(2L, 1))                   # replicated intercept
+        @test !refused(Y1, 1:L, reshape(x1, :, 1))            # slope alone, |x| varies
+        g3 = [1; 1; 2:(L - 1)]                                # one group with two rows
+        @test !refused(Y1, g3, ones(L, 1))
+    end
+
+    @testset "a residual SD that runs to zero is not reported as converged" begin
+        # Rows at x = 0 and x = 1, with a within-group covariance above the variance at x = 0:
+        # no positive residual variance fits better than zero.
+        rng = StableRNG(23)
+        L = 40
+        b = randn(rng, L)
+        Y = reshape(collect(Iterators.flatten(zip(b, 2 .* b .+ 0.5 .* randn(rng, L)))), 1, :)
+        grouping = repeat(1:L, inner = 2)
+        Z = [ones(2L) repeat([0.0, 1.0], L)]
+        fit = @test_logs (:warn, r"residual SD ran to zero") fit_per_trait_random_slope_gaussian(Y, grouping, Z)
+        @test !fit.converged
+        @test fit.sigma_eps < 1e-2
+        @test isfinite(fit.loglik)
+        # No residual variation at all: the likelihood has no maximum.
+        Yexact = reshape(repeat(b, inner = 3), 1, :)
+        fex = @test_logs (:warn, r"residual SD ran to zero") match_mode = :any fit_per_trait_random_slope_gaussian(
+            Yexact, repeat(1:L, inner = 3), ones(3L, 1))
+        @test !fex.converged
     end
 
     @testset "ForwardDiff gradient matches a central difference" begin
