@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # Regenerate R-side numeric pins for scorecard row ext_diagnose_kernel_separability.
-# Writes r_oracle.toml (merged into fixture.toml by the Julia generator or by hand).
+# Writes fixture.toml.
 
 gllvm_src <- Sys.getenv("GLLVMTMB_SRC", unset = normalizePath("../../../../gllvmTMB", mustWork = FALSE))
 helpers <- file.path(gllvm_src, "R", "kernel-helpers.R")
@@ -26,7 +26,7 @@ K_phy <- make_cross_kernel(A_H, A_P, W_phy, rho = 0.5)
 K_tip <- make_cross_kernel(A_H, A_P, W_tip, rho = 0.5)
 out_a <- diagnose_kernel_separability(phy = K_phy, tip = K_tip)
 
-# Case B — near-orthogonal off-diagonal blocks (swap W for identity-scale bridge)
+# Case B — a weak constant bridge against the tip bridge (high overlap)
 W_id <- matrix(1, 2, 2, dimnames = list(rownames(A_H), rownames(A_P)))
 K_a <- make_cross_kernel(A_H, A_P, W_id, rho = 0.05)
 K_b <- make_cross_kernel(A_H, A_P, W_tip, rho = 0.5)
@@ -39,7 +39,7 @@ this_dir <- if (length(file_arg)) {
 } else {
   normalizePath(".")
 }
-out_path <- file.path(this_dir, "r_oracle.toml")
+out_path <- file.path(this_dir, "fixture.toml")
 
 fmt <- function(x) format(x, digits = 17, scientific = FALSE)
 pair_row <- function(pairs, i) pairs[i, , drop = FALSE]
