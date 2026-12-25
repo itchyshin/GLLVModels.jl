@@ -271,25 +271,30 @@ def probe_summary(probe, surfaces):
     return out
 
 
+# True of the package now, not of the probe's commit: f12111ab31 is later than the probe.
+WEIGHTS_SINCE = ("Since f12111ab31, which is later than that probe, GLLVModels takes observation weights= on the "
+                 "Poisson Laplace route")
+
+
 def surface_sentence(summary, surfaces):
-    """Plain statement of what the probe found, for why_not_numeric."""
+    """What the probe found, for why_not_numeric. Past tense: the caller names the commit it ran at."""
     parts = []
     for surface in surfaces:
         s = summary[surface]
         yes = s.get("accepted_changes_loglik", [])
         other = {k: v for k, v in s.items() if k != "accepted_changes_loglik"}
-        label, verb = {"missing_in_Y": ("missing cells in Y", "are"), "mask": ("mask=", "is"),
-                       "offset": ("offset=", "is"), "weights": ("weights=", "is")}[surface]
+        label, verb = {"missing_in_Y": ("missing cells in Y", "were"), "mask": ("mask=", "was"),
+                       "offset": ("offset=", "was"), "weights": ("weights=", "was")}[surface]
         if not yes:
             parts.append(f"{label} {verb} refused on every probed path ({len(s.get('refused', []))} of "
-                         f"{sum(len(v) for v in s.values())}), so GLLVModels has no such surface")
+                         f"{sum(len(v) for v in s.values())})" + (f". {WEIGHTS_SINCE}" if surface == "weights" else ""))
         else:
-            txt = f"{label} {verb} accepted and move{'' if verb == 'are' else 's'} the maximised logLik on {'; '.join(yes)}"
+            txt = f"{label} {verb} accepted and moved the maximised logLik on {'; '.join(yes)}"
             if other:
                 txt += " (" + "; ".join(f"{k} on {', '.join(v)}" for k, v in other.items()) + ")"
             parts.append(txt)
     if "mask" in surfaces and summary.get("mask_loglik_equals_missing_loglik"):
-        parts.append("where both are accepted, the mask fit and the missing-cell fit give the same logLik")
+        parts.append("where both were accepted, the mask fit and the missing-cell fit gave the same logLik")
     return "; ".join(parts)
 
 
@@ -300,6 +305,7 @@ def data_cases():
     intro = load(ROOT / d / "data-batch-julia-introspection.json")
     probe = load(ROOT / d / "data-batch-julia-surface-probe.json")
     contract = load(ROOT / CONTRACT["data-p1"])
+    ran_at = load(ROOT / d / "run-commit.json")["glvmodels_commit"][:10]
     if receipt["reference_commit"] != P1_SHA or intro["reference_commit"] != P1_SHA \
             or probe["reference_commit"] != P1_SHA:
         raise SystemExit("data batch receipt, Julia introspection or surface probe is not pinned at P1")
@@ -349,11 +355,11 @@ def data_cases():
             body["why_not_numeric"] = (
                 "The R side replays a pinned P1 helper to an exact identical() expectation. That is a helper replay, "
                 "not a fit: it produces no fit number, so this case has nothing numeric to compare. "
-                "Julia side, from the behavioural surface probe: " + surface_sentence(summary, probed) + ". "
-                + ("What GLLVModels lacks is the helper this case replays (" + cc["julia_surface"].rstrip(".") + "); the "
+                f"Julia side, from the behavioural surface probe at commit {ran_at}: " + surface_sentence(summary, probed) + ". "
+                + ("What GLLVModels lacked at that commit is the helper this case replays (" + cc["julia_surface"].rstrip(".") + "); the "
                    "name-level introspection's surface_absent refers to that helper layer only."
                    if has_fit_surface else
-                   "The name-level introspection also finds no helper-equivalent symbol (" + cc["julia_surface"].rstrip(".")
+                   "The name-level introspection at the same commit also found no helper-equivalent symbol (" + cc["julia_surface"].rstrip(".")
                    + ").")
                 + (f" The row's numeric comparison is its fit-level twin, {TWIN_REL}/{twin}.json." if twin else
                    " The row has no fit-level twin."))
@@ -995,7 +1001,10 @@ NOTE = {
              "of a data row's batch case is a helper replay with no fit number, so by itself it binds nothing. Rows with "
              "a fit-level Julia twin (receipts/julia-twins/data-twins/, test/test_data_twins_p1.jl) cite it under "
              "evidence.receipt with evidence_tier numeric; every other row cites evidence.non_binding_receipts and "
-             "is free."),
+             "is free. The batch, its introspection and its surface probe ran at commit a875103063. The batch "
+             "contract (data-batch-contract-p1.json) describes the package of that date; its words 'no weights "
+             "surface' are out of date: " + WEIGHTS_SINCE[0].lower() + WEIGHTS_SINCE[1:] + ". The contract is not "
+             "edited, because the run's receipt names its sha256."),
     "fit-input": ("Separate from case-map.json so none of its rows are touched; read by tools/true_parity_check.mjs "
                   "with PARITY_CASEMAP pointing at this file. Classification and disposition are carried from "
                   "docs/dev-log/core070/required-source-case-map.json unchanged; nothing is signed by an agent. Only "
