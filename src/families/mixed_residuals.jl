@@ -8,31 +8,39 @@
 # One cell: `μ` the fitted mean (success probability for Binomial), `N` the trial count,
 # `d` the trait's dispersion. A discrete family draws one uniform from `rng` for
 # `:dunnsmyth`; a continuous family draws none.
-_mixed_residual_cell(::Normal, y, μ, N, d, type::Symbol, rng) = (y - μ) / d
-
-function _mixed_residual_cell(::Poisson, y, μ, N, d, type::Symbol, rng)
-    type === :pearson && return (y - μ) / sqrt(μ)
-    return _ds_z_discrete(Poisson(μ), y, rand(rng))
+function _mixed_residual_cell(family::Normal, y, μ, N, d, type::Symbol, rng)
+    _row_check_residual_dispersion(family, d)
+    isfinite(μ) || throw(ArgumentError("residuals: Normal fitted mean must be finite; got $μ"))
+    return (y - μ) / d
 end
 
-function _mixed_residual_cell(::Binomial, y, μ, N, d, type::Symbol, rng)
-    type === :pearson && return (y - N * μ) / sqrt(N * μ * (1 - μ))
-    return _ds_z_discrete(Binomial(Int(N), μ), y, rand(rng))
+# These families have exactly the same conditional distributions as the row fits.
+# Keep the fitted-parameter guards, tail calculations and RNG consumption identical.
+function _mixed_residual_cell(family::Union{Poisson, Binomial, NegativeBinomial, Gamma, Beta},
+                              y, μ, N, d, type::Symbol, rng)
+    return _row_residual_cell(family, y, μ, N, d, type, rng)
 end
 
-function _mixed_residual_cell(::NegativeBinomial, y, μ, N, d, type::Symbol, rng)
-    type === :pearson && return (y - μ) / sqrt(μ + μ^2 / d)
-    return _ds_z_discrete(_NB2Mean(μ, d), y, rand(rng))   # exact at a large size, as for NBFit
-end
-
-function _mixed_residual_cell(::Gamma, y, μ, N, d, type::Symbol, rng)
-    type === :pearson && return (y - μ) / sqrt(μ^2 / d)
-    return _ds_z_continuous(Gamma(d, μ / d), max(float(y), 1e-300))
-end
-
-function _mixed_residual_cell(::Beta, y, μ, N, d, type::Symbol, rng)
-    type === :pearson && return (y - μ) / sqrt(μ * (1 - μ) / (1 + d))
-    return _ds_z_continuous(Beta(μ * d, (1 - μ) * d), clamp(float(y), 1e-12, 1 - 1e-12))
+function _mixed_check_residual_inputs(families, dispersion, Y, N)
+    p, n = size(Y)
+    length(families) == p || throw(ArgumentError(
+        "residuals: Y has $p traits but the fit has $(length(families)) families"))
+    length(dispersion) == p || throw(ArgumentError(
+        "residuals: expected one dispersion per trait; got $(length(dispersion)) for $p traits"))
+    size(N) == size(Y) || throw(ArgumentError(
+        "residuals: N must have the same dimensions as Y; got $(size(N)) and $(size(Y))"))
+    for t in 1:p
+        family = families[t]
+        _row_check_residual_dispersion(family, dispersion[t])
+        for s in 1:n
+            y = Y[t, s]
+            ismissing(y) && continue
+            y isa Real && isfinite(y) || throw(ArgumentError(
+                "residuals: observed Y[$t, $s] must be a finite real response; got $y"))
+            family isa Binomial && _row_check_residual_trials(N[t, s])
+        end
+    end
+    return nothing
 end
 
 """
@@ -60,9 +68,11 @@ function residuals(fit::MixedFamilyFit, Y::AbstractMatrix;
     # One trial-count matrix for the support check, the fitted mean and the residual: the
     # given `N`, else the fit's own, by the same rule as `predict`.
     N = _mixed_resolve_N(fit, N, Y, "residuals")
+    _mixed_check_residual_inputs(fit.families, fit.dispersion, Y, N)
     _check_mixed_response_support(fit.families, Y, N; caller = "residuals")
     p, n = size(Y)
     μ = predict(fit, Y; type = :response, N = N, offset = offset)
+    size(μ) == size(Y) || throw(ArgumentError("residuals: fitted means must have the same dimensions as Y"))
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
         y = Y[t, s]
