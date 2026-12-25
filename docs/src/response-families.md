@@ -834,9 +834,13 @@ and `StudentTFamily(4.0, 9.0)` give the same fit; seed it with `σ_init` on the
 named fitter instead.
 
 The identity link is the only one; any other `link` is an `ArgumentError`. With
-one site, or with many exactly equal responses in a trait, the likelihood can
-rise without limit as `σ` goes to zero. A check after the search looks for this,
-and a fit that it finds gives a warning and `converged = false`. It does not find
+one site, or with many exactly equal responses in a trait (zeros, ratings,
+rounded data), the likelihood can rise without limit as `σ` goes to zero. A check
+after the search looks for this. If `σ` has not settled at a maximum, the fit
+gives a warning and `converged = false`, also when that `σ` looks ordinary. With
+many equal responses, a larger fixed `ν`, such as `StudentTFamily(4.0)`, can give
+the likelihood a maximum. A fit at a proper local maximum stays converged,
+although the likelihood can be higher at a `σ` near zero. The check does not find
 a run-away fit without equal responses, as can happen with `K + 1` sites or fewer
 or data of exact low rank, so do not trust a very small `σ` there even with
 `converged = true`.

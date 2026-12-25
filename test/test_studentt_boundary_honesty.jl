@@ -55,7 +55,7 @@ end
 # exactly equal, the likelihood rises without bound as σ → 0. The optimiser's line search
 # then ends on a zero-length step, which Optim reports as converged, and the fit used to
 # come back with `converged = true`, σ of 1e-6 to 1e-162 and a meaningless log-likelihood.
-const _STT_COLLAPSE = r"not at a maximum of the likelihood in the scale"
+const _STT_COLLAPSE = r"did not settle at a maximum of the likelihood in the scale"
 
 @testset "Student-t scale collapse is not reported as converged" begin
     collapsed(fit) = @test_logs (:warn, _STT_COLLAPSE) match_mode = :any fit()
@@ -150,12 +150,28 @@ end
     end
     g = @test_logs fit_studentt_gllvm(Yn; K = 0, nu = 4.0, disp_group = :species)
     @test g.converged && g.σ[2] < 1e-5
+    # Ratings and rounded data (default call). So many responses are equal that the likelihood
+    # is unbounded, but the fit is a proper maximum at an ordinary σ and must stay converged.
+    rating(seed) = clamp.(round.(ordinary(seed, 5, 80) .+ 3), 1.0, 5.0)
+    for (Y, σ, ll) in ((rating(906), 0.770, -530.211), (rating(919), 0.711, -520.810),
+                       (round.(ordinary(906, 5, 60)), 0.654, -495.854))
+        g = @test_logs fit_studentt_gllvm(Y; K = 1)
+        @test g.converged
+        @test g.σ ≈ σ atol = 0.001
+        @test g.loglik ≈ ll atol = 0.001
+        # A point on the unbounded path is higher all the same.
+        c = map(GLLVModels._most_common, eachrow(Y))
+        w = argmin(vec(sum(Y .== c; dims = 2)))
+        Λ = zeros(5, 1); Λ[w, 1] = std(Y[w, :]); c[w] = mean(Y[w, :])
+        @test GLLVModels.studentt_marginal_loglik_laplace(Y, Λ, c, 1e-9; ν = 1.0001) > ll + 10
+    end
 end
 
 @testset "Student-t scale collapse rule" begin
     # K = 0: θ holds four intercepts, log σ and, if it is estimated, log(ν - 1).
-    rule(f, lσ, Y, nu) = GLLVModels._studentt_scale_collapse(
-        f, [fill(0.1, 4); lσ; (nu === nothing ? [log(2.0)] : Float64[])], 5:5, Y, nu, 0)
+    stay(θ) = θ                                           # a search that finds no way back
+    rule(f, lσ, Y, nu; search = stay) = GLLVModels._studentt_scale_collapse(
+        f, [fill(0.1, 4); lσ; (nu === nothing ? [log(2.0)] : Float64[])], 5:5, Y, nu, 0, search)
     flat(θ) = 5.0                                         # σ/e² is no better
     wall(θ) = θ[5] < -20 ? 1e12 : 5.0                     # σ/e² cannot be computed
     Yo = randn(MersenneTwister(2), 4, 40)
@@ -180,6 +196,16 @@ end
     @test rule(path(0.6), 0.0, Yt, nothing).trait == 1
     @test rule(path(0.4), 0.0, Yt, nothing) === nothing
     @test rule(path(0.6), 0.0, Yo, nothing) === nothing   # no equal responses
+    # Every rule but "no variation" starts one more search at σ/√e. A fit to whose σ it returns
+    # is a proper maximum; one that ends more than 10% lower is not.
+    back(δ) = θ -> (@test θ[5] in (-0.5, -20.5); [θ[1:4]; θ[5] + 0.5 - δ; θ[6:end]])
+    for (f, lσ) in ((flat, -20.0), (θ -> θ[5] < -1 ? 4.4 : 5.0, 0.0), (path(0.6), 0.0))
+        @test rule(f, lσ, Yt, nothing; search = back(0.05)) === nothing
+        @test rule(f, lσ, Yt, nothing; search = back(0.15)).trait == 1
+    end
+    @test rule(flat, 0.0, fill(0.7, 4, 30), 4.0; search = back(0.0)) !== nothing
+    # No search from a point at which the likelihood cannot be computed.
+    @test rule(wall, -20.0, Yt, nothing; search = θ -> error("not called")).trait == 1
     # Zeros are 60% of all responses but not the median of the first two traits.
     Ym = copy(Yo); Ym[1:2, 1:16] .= 0.0; Ym[1:2, 17:40] .= 1 .+ abs.(Ym[1:2, 17:40]); Ym[3:4, 1:32] .= 0.0
     @test rule(path(0.6), 0.0, Ym, nothing).trait == 1
@@ -187,13 +213,13 @@ end
     Y2 = copy(Yo); Y2[2, 1:36] .= 0.7
     own(θ) = θ == [0.1, 0.7, 0.1, 0.1, 0.5, 0.0, 0.5, 0.5, 0.0, -2.0, 0.0, 0.0] ? 4.0 : 5.0
     at = [fill(0.1, 4); fill(0.5, 4); zeros(4)]
-    @test GLLVModels._studentt_scale_collapse(own, at, 9:12, Y2, 4.0, 1).trait == 2
+    @test GLLVModels._studentt_scale_collapse(own, at, 9:12, Y2, 4.0, 1, stay).trait == 2
     # One σ and K = 1: the latent variable can carry trait 1, which has no zeros, so 45% zeros
     # are enough. With K = 0 they are not.
     Y1 = copy(Yo); Y1[2:4, 1:24] .= 0.0
     carry(θ) = θ[2:4] == zeros(3) && θ[6:8] == zeros(3) && θ[9] == -2 &&
                θ[1] ≈ mean(Y1[1, :]) && θ[5] ≈ std(Y1[1, :]; corrected = false) ? 4.0 : 5.0
-    @test GLLVModels._studentt_scale_collapse(carry, [fill(0.1, 4); fill(0.5, 4); 0.0], 9:9, Y1, 1.4, 1).trait == 1
+    @test GLLVModels._studentt_scale_collapse(carry, [fill(0.1, 4); fill(0.5, 4); 0.0], 9:9, Y1, 1.4, 1, stay).trait == 1
     @test rule(θ -> θ[2:4] == zeros(3) && θ[5] == -2 ? 4.0 : 5.0, 0.0, Y1, 1.4) === nothing
     @test GLLVModels._most_common([3.0, 1.0, 0.0, 3.0, -0.0]) == 0.0
 end
