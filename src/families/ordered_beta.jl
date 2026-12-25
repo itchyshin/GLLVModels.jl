@@ -534,7 +534,8 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
         v = try
             -ordered_beta_marginal_loglik_laplace(Yc, Λ, β, c0, c1, φ;
                                                   mask = msk, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

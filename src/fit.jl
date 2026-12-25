@@ -154,7 +154,8 @@ function _gaussian_stop_curvature(nll, x::AbstractVector)
         e[i] = 1.0
         h = try
             ForwardDiff.derivative(t -> ForwardDiff.derivative(u -> nll(x0 .+ u .* e), t), 0.0)
-        catch
+        catch err
+            err isa InterruptException && rethrow()
             NaN
         end
         e[i] = 0.0

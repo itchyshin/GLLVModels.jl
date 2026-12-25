@@ -104,10 +104,7 @@ end
 # fails, so the inner Newton can stop gracefully. A = Λ'WΛ + I is SPD by
 # construction but can be numerically singular when the Fisher weights blow up
 # (huge μ at the η clamp — e.g. a Poisson rate driven to exp(30)).
-# `InterruptException` (Ctrl-C) is rethrown, not turned into `nothing`. That covers this
-# solve only: the objectives of most family fits (Poisson, NB2, NB1, binomial, Gamma, Beta
-# and others) have their own `catch`, which can still swallow it, so such a fit may keep
-# running.
+# `InterruptException` (Ctrl-C) is rethrown, not turned into a graceful stop.
 _safe_solve(A, b) = try
     A \ b
 catch e
@@ -689,6 +686,41 @@ function _resolve_obs_mask_cells(mask, Y)
                         "first at (row, column) = ($(bad[1][1]), $(bad[1][2])). A `missing` cell " *
                         "cannot be observed: set `mask` to false there, or pass `mask = observed_mask(Y)` " *
                         "(or omit `mask`) to derive it from `missing`."))
+end
+
+# Trial counts `N` given as a real matrix (R sends doubles unless the user wrote `6L`), or with
+# `missing` / `NaN` at unobserved cells, as data read from a table usually are. Returns a fresh
+# Int matrix: an observed cell must pass `_check_binomial_trials` (a finite whole number >= 0);
+# an unobserved cell (`mask` false, or `missing` in `Y`) is ignored whatever it holds and filled
+# with 1. `nothing` and an Integer matrix come back untouched, so existing fits are
+# bit-identical. Shared by the Binomial fitters and post-fit methods.
+function _whole_trials(N, Y::AbstractMatrix, mask; caller::AbstractString = "fit")
+    (N === nothing || N isa AbstractMatrix{<:Integer}) && return N
+    size(N) == size(Y) || throw(DimensionMismatch("N must be $(size(Y, 1))×$(size(Y, 2))"))
+    obs = _resolve_obs_mask_cells(mask, Y)
+    _check_binomial_trials(N, Y, obs; caller = caller)
+    out = ones(Int, size(N))
+    for I in CartesianIndices(N)
+        (obs === nothing || obs[I]) || continue
+        N[I] < 2.0^62 || throw(ArgumentError(
+            "$caller: N[$(I[1]), $(I[2])] = $(N[I]) is too large for a trial count."))
+        out[I] = Int(N[I])
+    end
+    return out
+end
+
+# Group ids given as whole-valued reals (`[1.0, 1.0, 2.0]`): returns an Int vector. A fractional or
+# non-finite id is an `ArgumentError` naming the argument, the position and the value. An Integer
+# vector comes back untouched.
+function _whole_ids(g::AbstractVector, name::AbstractString)
+    g isa AbstractVector{<:Integer} && return g
+    out = Vector{Int}(undef, length(g))
+    for (j, v) in pairs(g)
+        (v isa Real && isfinite(v) && v == round(v) && abs(v) < 2.0^62) ||
+            throw(ArgumentError("`$name` must hold whole-number ids; $name[$j] = $v"))
+        out[j] = Int(v)
+    end
+    return out
 end
 
 # Mask-respecting warm start: overwrite the masked cells of a link-scale empirical

@@ -368,7 +368,8 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
                                          hessian = hessian,
                                          mask = msk, offset = offset,
                                          maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12

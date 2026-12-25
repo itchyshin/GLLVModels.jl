@@ -630,7 +630,7 @@ offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that l
 the offset variable.
 """
 function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
-               N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+               N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
@@ -688,7 +688,8 @@ end
 Fit a negative-binomial GLLVM with grouped / species-specific dispersion (gllvm's
 `disp.group`): species `t` shares dispersion `r_group[group[t]]`. `group` is a
 length-p vector of group ids (relabelled to `1..G` internally); the default `1:p`
-gives one dispersion per species, as in the other grouped fitters. L-BFGS over
+gives one dispersion per species, as in the other grouped fitters. Whole-valued reals such as
+`[1.0, 1.0, 2.0]` are accepted; a fractional or non-finite id is an `ArgumentError`. L-BFGS over
 `[β; vec(Λ); log r_1 … log r_G]`; finite-difference gradient; warm start from
 empirical log-means + SVD loadings + a moderate per-group `r₀`. If a group's `r`
 ends at the Poisson boundary (outside `[1e-6, 1e6]`), the fit restarts from that
@@ -729,7 +730,7 @@ end
 
 # One Laplace grouped-NB2 fit from a single start (the historical `fit_nb_gllvm_grouped` body).
 function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
-        group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed, β_init = nothing, Λ_init = nothing,
         optimizer = nothing, g_tol::Real = 1e-5, iterations::Integer = 500,
@@ -739,6 +740,7 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                caller = "fit_nb_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_nb_gllvm_grouped")
+    group = _whole_ids(group, "group")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -766,7 +768,8 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                                 offset = offset, hessian = hessian,
                                                 maxiter = newton_maxiter,
                                                 tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -943,7 +946,8 @@ function _nb_grouped_cov_negll_grad(Yc, X_fit, θ, p, q, K, rr, G, gidx, link, m
         end
         g = ForwardDiff.gradient(marg, θ)
         return all(isfinite, g) ? -g : nothing
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return nothing
     end
 end
@@ -1005,7 +1009,7 @@ Public / bridge default under X for NB2 (twin API B). Keep `fit_gllvm_cov` for
 the shared-`r` + X opt-in.
 """
 function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
-        K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        K::Integer, group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed, starts::Symbol = :both,
         g_tol::Real = 1e-5, iterations::Integer = 500,
@@ -1017,6 +1021,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_nb_gllvm_grouped_cov")
+    group = _whole_ids(group, "group")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -1054,7 +1059,8 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
                                                 offset = O, hessian = hessian,
                                                 maxiter = newton_maxiter,
                                                 tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1481,7 +1487,8 @@ end
 
 Fit a Beta GLLVM with grouped / species-specific precision (gllvm's `disp.group`):
 species `t` shares precision `φ[group[t]]`. `group` is a length-p vector of group
-ids (relabelled to `1..G` internally; default `1:p` = per-species). L-BFGS over
+ids (relabelled to `1..G` internally; default `1:p` = per-species). Whole-valued
+reals such as `[1.0, 1.0, 2.0]` are accepted; a fractional or non-finite id is an `ArgumentError`. L-BFGS over
 `[β; vec(Λ); log φ_1 … log φ_G]`; finite-difference gradient; warm start from
 empirical logit-mean intercepts + SVD loadings + a moderate per-group `φ₀`.
 `converged` is `true` only when the optimizer's gradient criterion (`g_tol`) is met.
@@ -1510,7 +1517,7 @@ end
 
 # One Laplace grouped fit from a single start (the historical `fit_beta_gllvm_grouped` body).
 function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
-        group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogitLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed, β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
@@ -1520,6 +1527,7 @@ function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                caller = "fit_beta_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_beta_gllvm_grouped")
+    group = _whole_ids(group, "group")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -1546,7 +1554,8 @@ function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                                   offset = offset, hessian = hessian,
                                                   maxiter = newton_maxiter,
                                                   tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1651,7 +1660,7 @@ restart as [`fit_beta_gllvm_grouped`](@ref) (warm start with `γ = 0` and every
 under X for Beta (twin API B). Keep `fit_gllvm_cov` for the shared-`φ` + X opt-in.
 """
 function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
-        K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        K::Integer, group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogitLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
@@ -1661,6 +1670,7 @@ function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_beta_gllvm_grouped_cov")
+    group = _whole_ids(group, "group")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -1698,7 +1708,8 @@ function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 
                                                   offset = O, hessian = hessian,
                                                   maxiter = newton_maxiter,
                                                   tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1992,7 +2003,8 @@ end
 
 Fit a Gamma GLLVM with grouped / species-specific shape (gllvm's `disp.group`):
 species `t` shares shape `α[group[t]]`. `group` is a length-p vector of group ids
-(relabelled to `1..G` internally; default `1:p` = per-species). L-BFGS over
+(relabelled to `1..G` internally; default `1:p` = per-species). Whole-valued
+reals such as `[1.0, 1.0, 2.0]` are accepted; a fractional or non-finite id is an `ArgumentError`. L-BFGS over
 `[β; vec(Λ); log α_1 … log α_G]`; finite-difference gradient; warm start from log
 row-means as intercepts + SVD of row-centred log-Y as loadings + a moderate per-group
 `α₀`. With one group and `hessian=:fisher` this matches [`fit_gamma_gllvm`](@ref).
@@ -2015,7 +2027,7 @@ end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).
 function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
-        group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed,
         Λ_init = nothing,
@@ -2026,6 +2038,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                caller = "fit_gamma_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_gamma_gllvm_grouped")
+    group = _whole_ids(group, "group")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -2066,7 +2079,8 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                                    offset = offset, hessian = hessian,
                                                    maxiter = newton_maxiter,
                                                    tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2194,7 +2208,7 @@ for the shared-`α` + X opt-in. Identity checks against shared cov should use
 `group = ones(Int, p)` (G=1).
 """
 function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
-        K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        K::Integer, group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
@@ -2204,6 +2218,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_gamma_gllvm_grouped_cov")
+    group = _whole_ids(group, "group")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -2241,7 +2256,8 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
                                                    offset = O, hessian = hessian,
                                                    maxiter = newton_maxiter,
                                                    tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2527,7 +2543,7 @@ offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that l
 the offset variable.
 """
 function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
-               N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+               N::Union{Nothing, AbstractMatrix} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
@@ -2555,7 +2571,8 @@ _nb1_grouped_g_met(res, g_tol) = (gres = Optim.g_residual(res);
 Fit a negative-binomial type-1 (NB1) GLLVM with grouped / species-specific
 dispersion (gllvm's `disp.group`): species `t` shares dispersion `φ[group[t]]`
 (linear variance `Var_t = μ_t(1+φ[group[t]])`). `group` is a length-p vector of
-group ids (relabelled to `1..G` internally; default `1:p` = per-species). L-BFGS over
+group ids (relabelled to `1..G` internally; default `1:p` = per-species). Whole-valued
+reals such as `[1.0, 1.0, 2.0]` are accepted; a fractional or non-finite id is an `ArgumentError`. L-BFGS over
 `[β; vec(Λ); log φ_1 … log φ_G]`; finite-difference gradient; warm start from
 empirical log-mean intercepts + SVD loadings + a moderate per-group `φ₀`. With one
 group this matches [`fit_nb1_gllvm`](@ref) when `hessian=:fisher`.
@@ -2590,7 +2607,7 @@ end
 
 # One Laplace grouped fit from a single start (the historical `fit_nb1_gllvm_grouped` body).
 function _fit_nb1_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
-        group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed, β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
@@ -2600,6 +2617,7 @@ function _fit_nb1_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                caller = "fit_nb1_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_nb1_gllvm_grouped")
+    group = _whole_ids(group, "group")
     rr = rr_theta_len(p, K)
     # relabel groups to 1..G, build species→group index
     labels = sort(unique(group))
@@ -2628,7 +2646,8 @@ function _fit_nb1_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                                  offset = offset, hessian = hessian,
                                                  maxiter = newton_maxiter,
                                                  tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2742,7 +2761,7 @@ decision 2026-08-05). Keep [`fit_gllvm_cov`](@ref) for the shared-`φ` + X
 opt-in. Identity checks against shared cov should use `group = ones(Int, p)`.
 """
 function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
-        K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        K::Integer, group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, γ_fixed = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
@@ -2752,6 +2771,7 @@ function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_nb1_gllvm_grouped_cov")
+    group = _whole_ids(group, "group")
     q_full = size(X, 3)
     γ_fixed_mask = _fixed_zero_mask(γ_fixed, q_full, "γ_fixed")
     X_fit, _ = _slice_fixed_X(X, γ_fixed_mask)
@@ -2789,7 +2809,8 @@ function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3
                                                  offset = O, hessian = hessian,
                                                  maxiter = newton_maxiter,
                                                  tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -3183,7 +3204,8 @@ _tweedie_power(ξ::Real) = 1.0 + 1.0 / (1.0 + exp(-ξ))
 
 Fit a Tweedie GLLVM with grouped / species-specific dispersion (gllvm's `disp.group`):
 species `t` shares dispersion `φ[group[t]]`. `group` is a length-p vector of group
-ids (relabelled to `1..G` internally; default `1:p` = per-species). The three power
+ids (relabelled to `1..G` internally; default `1:p` = per-species). Whole-valued
+reals such as `[1.0, 1.0, 2.0]` are accepted; a fractional or non-finite id is an `ArgumentError`. The three power
 contracts are explicit: `power=p0` fixes a common `p0 ∈ (1,2)`; with
 `power=nothing`, `power_group=:shared` estimates one power (the historical Julia
 grouped model), while `power_group=:species` estimates a vector `p_t` and matches
@@ -3226,7 +3248,7 @@ end
 
 # One Laplace grouped fit from a single start (the historical `fit_tweedie_gllvm_grouped` body).
 function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
-        group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
+        group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         power::Union{Nothing,Real} = nothing, power_group::Symbol = :shared,
         power_init::Union{Real,AbstractVector} = 1.5,
         link::Link = LogLink(), mask = nothing, offset = nothing,
@@ -3239,6 +3261,7 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                caller = "fit_tweedie_gllvm_grouped")
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_tweedie_gllvm_grouped")
+    group = _whole_ids(group, "group")
     spec = _tweedie_power_spec(power, power_group, p)
     power0 = spec.fixed ? spec.values : _tweedie_power_init(power_init, p, spec.mode)
     rr = rr_theta_len(p, K)
@@ -3295,7 +3318,8 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
                                                      hessian = hessian,
                                                      maxiter = newton_maxiter,
                                                      tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return _TWEEDIE_FAIL_PENALTY
         end
         return isfinite(v) ? v : _TWEEDIE_FAIL_PENALTY

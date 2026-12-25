@@ -590,7 +590,9 @@ the plain-call behaviour when they are at their defaults (regression safe):
   - `:fixed`  → [`fit_roweffect_gllvm`](@ref) — per-site fixed intercept `ρ_s`.
   - `:random` → [`fit_row_random_gllvm`](@ref) — per-site random intercept `ρ_s ~ N(0, σ_row²)`.
 
-- `disp_group` — grouped / species-specific dispersion (gllvm's `disp.group`).
+- `disp_group` — grouped / species-specific dispersion (gllvm's `disp.group`). A vector
+  of group ids may be integers or whole-valued reals (`Float64[1, 1, 2]`); a fractional or
+  non-finite id is an `ArgumentError`.
   For `Beta`, `NB1`, and `BetaBinom`, `disp_group = nothing` is coerced to `:species`
   (per-trait φ, matching gllvmTMB). For `NegativeBinomial`, `disp_group = nothing` fits
   one shared `r` ([`fit_nb_gllvm`](@ref); maintainer decision 2026-10-01, #615); pass
@@ -680,6 +682,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    phylo=nothing, phylo_rank=nothing, phylo_mode=nothing,
                    species_id=nothing, Kmax=nothing, weights=nothing,
                    priors=nothing, response_names=nothing, kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_gllvm")
     _check_nonempty_Y(Y, "fit_gllvm")
     priors, response_names, kwargs = _apply_gllvm_tmb_control(
         priors, response_names, kwargs; p=size(Y, 1), family=family)
@@ -964,11 +967,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
         p = size(Y, 1)
         group = if disp_group === :species
             collect(1:p)
-        elseif disp_group isa AbstractVector{<:Integer}
-            collect(disp_group)
+        elseif disp_group isa AbstractVector{<:Real}
+            collect(_whole_ids(disp_group, "disp_group"))
         else
             throw(ArgumentError(
-                "fit_gllvm: disp_group must be :species or a length-p Int vector " *
+                "fit_gllvm: disp_group must be :species or a length-p vector of whole-number ids " *
                 "(got $(typeof(disp_group)))"))
         end
         return _fit_gllvm_grouped(family, Y; K = K, group = group, kwargs...)

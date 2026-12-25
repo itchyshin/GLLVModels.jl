@@ -340,25 +340,24 @@ function make_mesh(
         span > 0 || throw(ArgumentError("cutoff_search needs coordinates spanning two dimensions"))
         # Coarse-to-fine so a feasible lattice is found before any oversized candidate.
         for c in reverse(exp.(range(log(span * 1e-6), log(span * 2); length = 40)))
-            feasible = try
+            # Compare candidates by their dimensions; only the chosen lattice is built.
+            dims = try
                 _cutoff_lattice_dims(loc_xy, c)
-                true
             catch err
                 err isa ArgumentError || rethrow()
-                false
+                continue
             end
-            feasible || continue
-            nodes, tris = _grid_mesh_for_cutoff(loc_xy, c)
-            n = size(nodes, 1)
+            n = prod(dims)
             dist = abs(n - target)
             if dist < best_dist
                 best_dist = dist
-                best = (nodes, tris)
+                best = dims
             end
             dist == 0 && break
         end
         best === nothing && throw(ArgumentError("could not construct a valid mesh during cutoff_search"))
-        nodes, tris = best
+        nx, ny = best
+        nodes, tris = spde_mesh_grid(loc_xy; nx, ny, pad = 0.1)
         return _wrap_mesh(loc_xy, xy_vec, nodes, tris)
     else
         throw(ArgumentError("type must be :cutoff, :kmeans, or :cutoff_search"))

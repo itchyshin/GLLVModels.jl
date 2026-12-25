@@ -383,7 +383,9 @@ end
 Fit a Binomial GLLVM by L-BFGS on the Laplace marginal log-likelihood
 (`binomial_marginal_loglik_laplace`). `Y` is a p×n integer response
 matrix (responses × sites); `N` the matching trial counts (default all-ones,
-i.e. Bernoulli / binary). `K` is the latent dimension. Optimises the intercepts
+i.e. Bernoulli / binary).
+`N` may hold whole-valued reals, and anything at unobserved cells, as in
+[`fit_binomial_gllvm`](@ref). `K` is the latent dimension. Optimises the intercepts
 `β` and loadings `Λ`.
 
 `X_lv` (n×`q_lv`) activates the predictor-informed latent-score mean
@@ -425,7 +427,7 @@ requested).
 """
 function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         link::Link = LogitLink(),
-        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing,
+        N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
         offset = nothing, gradient::Symbol = :analytic,
         hessian::Symbol = _default_hessian(Binomial(), link),
         β_init = nothing, Λ_init = nothing,
@@ -446,7 +448,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         throw(ArgumentError("fit_binomial_gllvm: a non-default hessian is not yet supported " *
                             "together with X_lv"))
     end
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? fill(1, p, n) : _whole_trials(N, Y, mask; caller = "fit_binomial_gllvm")
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
 
@@ -519,7 +521,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             -binomial_marginal_loglik_laplace(Yc, Nm, Λ, β, link; mask = msk, offset = offset,
                                               hessian = hessian,
                                               maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         isfinite(v) || return 1e12
@@ -537,7 +540,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                        mask = msk, offset = offset,
                                        loading_ridge = loading_ridge,
                                        maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -564,7 +568,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                     g[(p + 1):(p + rr)] .+= pack_lambda(Λ) ./ ridge_τ2
                 end
                 g
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 nothing
             end
         end
@@ -591,7 +596,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                         X_lv = X_lv_fit, q_lv = q_lv,
                                         mask = msk, offset = offset, loading_ridge = Inf,
                                         maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 -Inf
             end
         end
@@ -616,7 +622,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                 binomial_marginal_loglik_laplace(Yc, Nm, Λ̂, β̂, link; mask = msk, offset = offset,
                                                  hessian = hessian,
                                                  maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 -Inf
             end
         end

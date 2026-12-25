@@ -512,6 +512,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         β_init = nothing, Λ_init = nothing, σ_init = nothing, nu_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_studentt_gllvm")
     _refuse_mask_route("fit_studentt_gllvm", mask)
     p, n = size(Y)
     if nu !== nothing
@@ -592,7 +593,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
             -studentt_marginal_loglik_laplace(response, Λ, β, σ; ν = ν, link = link,
                                               hessian = hessian,
                                               maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

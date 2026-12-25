@@ -782,6 +782,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         _warn_empty_categories::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_ordinal_gllvm")
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)

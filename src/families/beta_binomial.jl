@@ -630,7 +630,8 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
         v = try
             -betabinomial_marginal_loglik_laplace(Yc, Nm, Λ, β, φ; mask = msk, link = link,
                                                   maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -812,7 +813,8 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
             -betabinomial_grouped_marginal_loglik_laplace(Yc, Nm, Λ, β, φvec; link = link,
                                                            mask = msk, maxiter = newton_maxiter,
                                                            tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1007,7 +1009,8 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
                                                            mask = msk, offset = O,
                                                            maxiter = newton_maxiter,
                                                            tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
