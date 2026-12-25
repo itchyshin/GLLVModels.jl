@@ -1,0 +1,3 @@
+row_id	reason
+fam_zi_nbinom2	phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree
+str_twolevel_gaussian	model difference: R also estimates an observation-level sigma_eps (d.sigma_eps, on the boundary at 8.4e-4, not identified apart from the within-tier unique variance) that Julia fit_twolevel_gaussian fixes at 0; logLik and every shared quantity agree (Shinichi 17 Dec 2026 6:49 AM MT)
