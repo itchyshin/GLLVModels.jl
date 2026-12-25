@@ -16,7 +16,7 @@ The check is after conversion as well as before it: checking only the original i
 
 - `src/cross_kernel.jl`: converted-value check.
 - `test/auto/test_cross_kernel_missing_input.jl`: overflow and valid BigFloat cases.
-- `docs/dev-log/check-log.md`, `AGENTS.md`: receipts.
+- `docs/dev-log/check-log.md`, `AGENTS.md`: receipts. (Added when PR #1728 was combined with others on 2026-12-25: these two edits were not taken.)
 - This report.
 
 ## 5. Checks Run

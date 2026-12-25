@@ -332,8 +332,9 @@ New units from an offset fit without an `offset` are refused, as gllvmTMB refuse
 `newdata` that lacks the offset variable (`ArgumentError`).
 
 `mask` is the p×n Bool matrix of observed cells (`true` = observed); unobserved
-cells are left out of the mode search. A supplied `offset` must be finite at every
-observed cell (`ArgumentError` otherwise).
+cells are left out of the mode search. A `missing` cell of `Y` is unobserved whether
+or not `mask` is given. A supplied `offset` must be finite at every observed cell
+(`ArgumentError` otherwise).
 """
 function getLV(fit::BinomialFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
@@ -422,8 +423,9 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 `PoissonFit` method).
 
 `mask` and `offset` follow the rules in [`getLV`](@ref): `mask` marks the observed
-cells, and an `offset` is required for new units from an offset fit (`ArgumentError`
-otherwise). `modes` other than `:refit` or `:training` throws an `ArgumentError`, and
+cells (a `missing` cell of `Y` is unobserved whether or not `mask` is given), and an
+`offset` is required for new units from an offset fit (`ArgumentError` otherwise).
+`modes` other than `:refit` or `:training` throws an `ArgumentError`, and
 `modes = :training` is refused on AGHQ fits.
 """
 function predict(fit::BinomialFit, Y::AbstractMatrix;
@@ -1123,7 +1125,7 @@ function _gaussian_legacy_vcov(fit::GllvmFit, y::AbstractMatrix;
                                Σ_phy::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     isempty(kwargs) || throw(ArgumentError("extra inference controls require retained Gaussian integration data"))
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
-    _, terms, _, V, _, _ = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
+    _, terms, _, V, _, _ = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy, "vcov")
     sel = _confint_select_indices(parm, terms)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return V[sel, sel]

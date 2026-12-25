@@ -279,7 +279,8 @@ end
 # squared Wald SEs that `confint` reports.
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
-                                           Σ_phy::Union{Nothing, AbstractMatrix})
+                                           Σ_phy::Union{Nothing, AbstractMatrix},
+                                           caller::AbstractString = "confint")
     model = fit.model
     if (model.K_phy > 0 || model.has_phy_unique) && Σ_phy === nothing
         throw(ArgumentError(
@@ -289,7 +290,7 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
         "confint for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path; use extract_lv_effects for point estimates"))
     y === nothing && throw(ArgumentError(
         "confint requires the data matrix `y` (the same matrix passed to fit_gaussian_gllvm)"))
-    X = _confint_mean_X(fit, X, size(y, 2), "confint")
+    X = _confint_mean_X(fit, X, size(y, 2), caller)
 
     θ̂ = fit.pars.θ_packed
     n_par = length(θ̂)

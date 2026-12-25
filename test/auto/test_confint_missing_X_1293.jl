@@ -23,7 +23,7 @@ using Test, GLLVModels, Random
             e
         end
         @test err isa ArgumentError
-        @test occursin("requires the design matrix `X`", err.msg)
+        @test startswith(err.msg, "$name requires the design matrix `X`")
         @test call(; X = X) !== nothing
     end
     ci = confint(fit, Y; X = X)
