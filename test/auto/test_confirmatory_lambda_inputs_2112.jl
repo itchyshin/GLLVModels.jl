@@ -25,9 +25,21 @@ using GLLVModels, Test
     @test all(isnan, Mm2[1, :])
     @test Mm2[2, 1] == 1
 
-    # Group codes that are not strings match by their printed form, as R's as.character().
-    @test isequal(confirmatory_lambda(species, [1, 1, 2, 2, 3], 2;
-                                      loads_on = ["1" => 1, "2" => 2]), M)
+    # Group codes can be numbers in `group`, in `loads_on` or in both; 1, 1.0 and "1" are one group.
+    for g in ([1, 1, 2, 2, 3], [1.0, 1.0, 2.0, 2.0, 3.0], [1.0, 1.0, 2.0, 2.0, missing],
+              ["1", "1", "2", "2", "3"], Any[1, 1.0, "2", Symbol("2"), 3]),
+        l in (["1" => 1, "2" => 2], [1 => 1, 2 => 2], [1.0 => 1, 2.0 => 2], Dict(1 => 1, 2 => 2))
+        @test isequal(confirmatory_lambda(species, g, 2; loads_on = l), M)
+    end
+    @test isequal(confirmatory_lambda(species, [1.5, 1.5, 2.5, 2.5, 3.0], 2;
+                                      loads_on = [1.5 => 1, "2.5" => 2]), M)
+    # The same group written in two ways is a duplicate.
+    @test_throws ArgumentError confirmatory_lambda(species, [1, 1, 2, 2, 3], 2;
+                                                   loads_on = [1 => 1, "1" => 2])
+    # Codes that are not names or numbers are refused, not left without a constraint.
+    @test_throws ArgumentError confirmatory_lambda(["a", "b"], [true, false], 1; loads_on = ["TRUE" => 1])
+    @test_throws ArgumentError confirmatory_lambda(["a", "b"], ["A", nothing], 1; loads_on = ["A" => 1])
+    @test_throws ArgumentError confirmatory_lambda(["a", "b"], ["A", "A"], 1; loads_on = [missing => 1])
 
     # R's argument order.
     Ma = confirmatory_lambda(species, group, 2; loads_on = lo, anchors = ["a2", "b1"])
@@ -42,7 +54,13 @@ using GLLVModels, Test
     @test_throws ArgumentError confirmatory_lambda([:a, "a"], ["A", "A"], 1, (A = 1,))
     @test_throws ArgumentError confirmatory_lambda([1, 2], ["A", "A"], 1, (A = 1,))
 
-    # `:auto` is `nothing`; no other symbol is accepted.
+    # With one axis a single symbol names the anchor, as a single string does.
+    M1 = confirmatory_lambda([:a, :b], ["A", "A"], 1, (A = 1,), :b)
+    @test isequal(M1, confirmatory_lambda(["a", "b"], ["A", "A"], 1, (A = 1,), "b"))
+    @test isnan(M1[1, 1]) && M1[2, 1] == 1
+    @test_throws ArgumentError confirmatory_lambda([:a, :b], ["A", "A"], 1, (A = 1,), :none)
+
+    # `:auto` is `nothing`.
     @test isequal(confirmatory_lambda(species, group, 2, lo, :auto),
                   confirmatory_lambda(species, group, 2; loads_on = lo, anchors = nothing))
     @test_throws ArgumentError confirmatory_lambda(species, group, 2, lo, :none)

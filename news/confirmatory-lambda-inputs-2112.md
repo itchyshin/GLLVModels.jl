@@ -1,2 +1,2 @@
 - **`confirmatory_lambda`: a species may have no group, and more ways to write the call (refs #1649).** A `missing` entry in `group` used to stop with an error; that species is now free on every axis, as in gllvmTMB.
-  `loads_on`, `anchors` and `axis_labels` can also be given by position in R's order, species and anchors can be symbols, group codes can be numbers, and `anchors = :auto` does the same as `anchors = nothing`.
+  `loads_on`, `anchors` and `axis_labels` can also be given by position in R's order, species and anchors can be symbols, group codes can be numbers (`1`, `1.0` and `"1"` are the same group), and `anchors = :auto` does the same as `anchors = nothing`.

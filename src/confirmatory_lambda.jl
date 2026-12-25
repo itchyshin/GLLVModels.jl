@@ -61,6 +61,8 @@ matrix to [`fit_gaussian_gllvm`](@ref) as `lambda_constraint = M`.
 `loads_on`, `anchors` and `axis_labels` can also be given by position, in R's
 argument order. `species` and anchor names are strings or symbols. A species
 whose `group` is `missing` belongs to no group and stays free on every axis.
+Group codes, in `group` and in `loads_on`, are strings, symbols or numbers;
+`1`, `1.0` and `"1"` are the same group.
 
 `loads_on` is a named collection mapping a group code to an axis index, or to
 several axis indices. A `NamedTuple` or a vector of pairs keeps the group
@@ -78,7 +80,7 @@ accepted; its iteration order is not the list order.
   triangle of `Λ`, so an anchor in the strict upper triangle is an error.
 - a length-`d` vector names one anchor species per axis, pinned at `+1`.
   `missing`, `nothing` or `""` skips that axis. A length-1 `missing` means
-  no anchors, as in R.
+  no anchors, as in R. With `d = 1` the name can be given without a vector.
 
 Rows follow `species` in order. `axis_labels` is checked for length `d` and
 is not stored on the matrix (a Julia `Matrix` has no dimnames); the columns
@@ -104,8 +106,8 @@ function confirmatory_lambda(species::AbstractVector,
         throw(ArgumentError("species must not contain duplicates"))
     length(group) == n || throw(ArgumentError(
         "species and group must have the same length (got $n and $(length(group)))"))
-    # A missing entry matches no group, as R's `which(group == grp)`; other codes as `as.character`.
-    group_s = Union{Missing, String}[ismissing(g) ? missing : string(g) for g in group]
+    # A missing entry matches no group, as R's `which(group == grp)`.
+    group_s = Union{Missing, String}[ismissing(g) ? missing : _confirmatory_code(g) for g in group]
     d_int = _confirmatory_positive_int(d, "d")
     if axis_labels !== nothing
         axis_labels isa AbstractVector || throw(ArgumentError(
@@ -166,6 +168,14 @@ function _confirmatory_positive_int(d, name::AbstractString)
     return Int(d)
 end
 
+# A group code as text, the same for `group` and `loads_on`. Whole numbers print without a decimal
+# point, so 1, 1.0 and "1" are one group, as in R (`as.character(1)` is "1").
+function _confirmatory_code(x)
+    x isa Union{Bool, Nothing} && throw(ArgumentError(
+        "group codes must be strings, symbols or numbers (got $x); use missing in group for a species without a group"))
+    return x isa Real && isinteger(x) ? string(BigInt(x)) : string(x)
+end
+
 function _confirmatory_load_pairs(loads_on, d::Int)
     raw = if loads_on isa NamedTuple || loads_on isa AbstractDict
         collect(pairs(loads_on))
@@ -180,7 +190,8 @@ function _confirmatory_load_pairs(loads_on, d::Int)
     out = Pair{String, Vector{Int}}[]
     seen = Set{String}()
     for (k, v) in raw
-        name = String(k)
+        ismissing(k) && throw(ArgumentError("a group named in loads_on must not be missing"))
+        name = _confirmatory_code(k)
         isempty(name) && throw(ArgumentError(
             "loads_on must be fully named (group codes as names)"))
         name in seen && throw(ArgumentError(
@@ -226,7 +237,7 @@ function _confirmatory_resolve_anchors(anchors, species, group, d, load_pairs)
              length(anchors) == 1 && _anchor_is_blank(anchors[1]))
         return fill(nothing, d)
     end
-    if anchors isa AbstractString
+    if anchors isa AbstractString || (anchors isa Symbol && anchors !== :auto)
         anchors = [anchors]
     end
     names_out = Vector{Union{Nothing, String}}(undef, d)
