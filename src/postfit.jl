@@ -1158,6 +1158,12 @@ Return a tidy coefficient table for `fit` at response matrix `Y`.
 """
 StatsAPI.coeftable(fit::AnyGllvmFit, Y::AbstractMatrix; kwargs...) = coef_table(fit, Y; kwargs...)
 
+function StatsAPI.coeftable(fit::AnyGllvmFit; kwargs...)
+    throw(ArgumentError(
+        "response matrix `Y` must be supplied to compute coeftable for $(typeof(fit)): " *
+        "coeftable(fit, Y) (or coef_table(fit, Y))"))
+end
+
 _summary_not_converged_suffix(fit) =
     hasproperty(fit, :converged) && !fit.converged ? ", NOT CONVERGED" : ""
 
