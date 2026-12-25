@@ -30,7 +30,7 @@ Current KNOWN_GAP rows:
 - `fam_zi_nbinom2`: phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree
 - `fam_truncated_nbinom2_seed2`: phi to infinity: NB2 dispersion d.phi.3 runs off to infinity in both fits (R 4.2e7, Julia 2.1e9), so it is not identified; logLik, intercepts, SEs and Sigma agree
 - `str_twolevel_gaussian`: model difference: R also estimates an observation-level sigma_eps (d.sigma_eps, on the boundary at 8.4e-4, not identified apart from the within-tier unique variance) that Julia fit_twolevel_gaussian fixes at 0; logLik and every shared quantity agree (Shinichi 17 Dec 2026 6:49 AM MT)
-- `ext_rotate_loadings`: varimax eps 1e-5 start sensitivity, loadings within 1.7e-5 absolute
+- `ext_rotate_loadings`: varimax eps 1e-5 start sensitivity, loadings within 1.7e-5 absolute (Shinichi 7 Dec, Q-EV1)
 
 ## REFUSED_IN_R rule
 
@@ -39,4 +39,4 @@ Current KNOWN_GAP rows:
 Current REFUSED_IN_R rows:
 
 - `fam_delta_beta`: gllvmTMB has no Beta delta family (only binomial/Gamma and binomial/lognormal), so R refuses with 'Unsupported delta family: binomial/Beta'; Julia fit_beta_hurdle_gllvm has no R comparator (Shinichi 17 Dec 2026 6:49 AM MT)
-- `ext_confint_bootstrap`: gllvmTMB has no parametric bootstrap for fixed effects: confint(method = "bootstrap") stops with class gllvmTMB_fixef_bootstrap_not_implemented (gllvmTMB PR 2176, 23 Dec); Julia confint(method = :bootstrap) has no R comparator
+- `ext_confint_bootstrap`: gllvmTMB has no parametric bootstrap for fixed effects: confint(method = "bootstrap") stops with class gllvmTMB_fixef_bootstrap_not_implemented (gllvmTMB PR 2176, 23 Dec); Julia confint(method = :bootstrap) has no R comparator (label applied 25 Dec 2026 by an agent from the definition of the status, not decided by Shinichi)

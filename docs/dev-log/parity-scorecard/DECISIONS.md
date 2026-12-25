@@ -234,3 +234,21 @@ Applied by Antigravity (lane antigravity-scorecard-labels-1217) on the committed
 - `ft_make_mesh` is a DRModels.jl scorecard row (#1689), not a row here, so it was applied there. This scorecard's `miss_make_mesh` (EXISTS_ONLY) is unchanged.
 
 Totals (136 rows): before PASS 72, FAIL 3, KNOWN_GAP 1, ERROR_R 1; after PASS 72, FAIL 2, KNOWN_GAP 2, REFUSED_IN_R 1, ERROR_R 0. PASS share among PASS+FAIL rows 96.0% (72/75) -> 97.3% (72/74). Other statuses unchanged (NOT_RUN 16, MISSING_IN_R 16, MISSING_IN_JULIA 13, EXISTS_ONLY 13, REFUSED_BOTH 1).
+
+## 25 Dec 2026: PRs 1649, 1657 and 1659 joined, full rescore
+
+Run: `scorecard-2026-12-25.csv`, 249 rows, Totoro, Julia 1.10.12, R 4.6.1, gllvmTMB 77fe55fa5 (its main on 24 Dec), GLLVModels.jl main 97ad4f575 plus the docs and tests branch this entry is part of (0cfe6b47d; its source changes no estimate). PASS 206, FAIL 7, KNOWN_GAP 4, REFUSED_IN_R 2, NOT_RUN 2, REFUSED_BOTH 1, MISSING_IN_JULIA 7, MISSING_IN_R 10, EXISTS_ONLY 10. `miss_screen` alone was run again on the Julia side after its driver was given the unit labels that pairwise screening needs. Row notes were edited after the run and `compare.py` applied to the same outputs.
+
+Why rows changed since 22 Dec:
+
+- New numeric drivers from PR 1659: ext_bootstrap_Sigma, ext_predictive_check, ext_simulate_unit_trait and ext_ordiplot, EXISTS_ONLY to PASS. The band of 4 Monte Carlo standard errors is still provisional and awaits Shinichi.
+- ext_confint_bootstrap: REFUSED_IN_R. PR 1659 held it as a KNOWN_GAP candidate because gllvmTMB returned the Wald interval. Since gllvmTMB PR 2176 that call stops with a named error, so there is no R value. This label was applied by an agent from the definition of the status, not decided by Shinichi.
+- ext_rotate_loadings: KNOWN_GAP, as ruled on 7 Dec (Q-EV1) for the day #1692 reached main. The difference is 2.05e-4, the one the ruling names. `known_gaps_pending.tsv` is empty and was removed.
+- Repaired on main since: fam_delta_gamma_seed2 (#1686), str_repeatability_twolevel_seed2 and ext_extract_repeatability_seed2 (#1685), FAIL to PASS.
+- On main now: miss_plot_Sigma (#1680), miss_screen and miss_fixed_effect_priors, MISSING_IN_JULIA to PASS; miss_categorical (#1681), MISSING_IN_JULIA to FAIL, because R reports non-convergence and Julia convergence while every number agrees.
+- Export checks (from PR 1649, extended to confirmatory_lambda and column_coef): eight rows EXISTS_ONLY; miss_VP_gr stays MISSING_IN_JULIA because VP, gr and spde are not exported. No model is fitted for these.
+- ext_slope_sd_ci and its second dataset: PASS to MISSING_IN_JULIA. The 22 Dec tree had open PR 2065 merged and this one does not.
+
+Driver changes: R `fitted()` returns a vector now; `sigma_eps` of `profile_targets` is compared on the natural scale, because Julia reports it there since #1693. No tolerance was changed.
+
+The seven FAIL rows: five where only the converged flags disagree (fam_student_est_df, fam_ordinal_logit_s2, cov_binomial_x_s2, fam_nbinom2_k2, miss_categorical) and ext_profile_ci_total_variance on two datasets, where R's bounds are a penalty approximation.
