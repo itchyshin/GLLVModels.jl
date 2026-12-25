@@ -94,6 +94,12 @@ diagonal-companion ratio, while the other three await an exact constraint solver
 Julia refusal matches R's outcome, not its mechanism. `:wald` and `:bootstrap`
 remain available for all four.
 
+**Tweedie intervals.** gllvmTMB's Tweedie standard errors include the uncertainty of
+the estimated power. Wald and profile intervals here hold the power at its estimate, so
+they are narrower for `beta`, `Lambda` and above all `phi`, and there is no interval for
+the power. The fits themselves agree. For sizes and for the bootstrap alternative see
+[Confidence intervals](confidence-intervals.md).
+
 ### A separate frozen-reference check
 
 Apart from the comparisons above, a fixed set of harder example datasets is
@@ -431,7 +437,7 @@ Check these restrictions when translating an R analysis:
   by a constant does not scale `loglik` by that constant.
 - **Per-trait nuisance-parameter intervals** — grouped NB2/NB1/Beta/Gamma CIs
   are supported; grouped Tweedie and per-trait ordinal-cutpoint CI endpoints
-  remain unavailable.
+  remain unavailable through the bridge (in Julia, `confint` has both).
 - **`σ_phy` from `fit_gaussian_gllvm` is not gllvmTMB's `phylo_unique` scale
   (#136).** In the Julia row model, `σ_phy` is a signed parameter that enters
   the likelihood only as the last column of the augmented phylogenetic

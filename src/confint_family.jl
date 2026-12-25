@@ -1675,8 +1675,8 @@ end
 # --- Tweedie (compound Poisson–Gamma, power p ∈ (1,2) fixed at the fit) ------
 # The fitter jointly estimates φ and the power p, but the CI layer profiles only
 # the dispersion φ here (one log-scale term, like NB's r / Gamma's α); the power
-# is held fixed at its fitted value `fit.p` throughout the Hessian / profile /
-# bootstrap, so the working vector is [β; pack_lambda(Λ); log φ].
+# is held fixed at its fitted value `fit.p` throughout the Hessian / profile, so
+# the working vector is [β; pack_lambda(Λ); log φ]. Bootstrap refits estimate it again.
 function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
@@ -1717,7 +1717,8 @@ end
 
 # --- Tweedie grouped dispersion (shared power held at fit; φ per group) -----
 # Mirrors `TweedieFit`: the CI layer profiles only the group φ's on the log
-# scale; `fit.power` is fixed for Hessian / profile / bootstrap. Estimated
+# scale; `fit.power` is fixed for Hessian / profile (bootstrap refits estimate it again
+# unless `fit.power_fixed`). Estimated
 # shared power on the fitter is therefore treated as a plug-in (same contract
 # as shared-φ Tweedie). `TweediePerTraitPowerFit` stays out of `_CIFit`.
 function _family_ci(fit::TweedieGroupedFit, Y::AbstractMatrix;
@@ -1781,7 +1782,7 @@ end
 
 # --- Tweedie per-trait estimated power (φ per group; power plug-in) --------
 # Same contract as `TweedieGroupedFit`: profile only group φ on the log scale;
-# each `fit.power[t]` is held fixed for Wald / profile / bootstrap.
+# each `fit.power[t]` is held fixed for Wald / profile; bootstrap refits estimate it again.
 function _family_ci(fit::TweediePerTraitPowerFit, Y::AbstractMatrix;
                     offset = nothing,
                     mask = nothing,
@@ -4141,6 +4142,8 @@ two-part families. `ZIPCovFit` / `ZINBCovFit` add free dual slopes `gammaz[k]` /
 between the intercept blocks (`ZINBCovFit` also reports shared scalar `r` on the
 `:log` scale). For `TweedieFit` the dispersion term is `phi`; the
 power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled.
+Wald and profile intervals of the Tweedie fits (this one and the grouped ones) therefore
+leave out the uncertainty of an estimated power; bootstrap refits estimate it again.
 
 `method` selects the inference:
 

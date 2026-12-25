@@ -147,6 +147,24 @@ extra `n_converged::Int` (replicates whose refit failed or changed dimension are
 dropped). Inspect it before interpreting the percentile bounds. Start Julia
 with `julia -t auto` to use multiple threads.
 
+### Tweedie: Wald and profile intervals hold the power fixed
+
+The Tweedie fitters estimate the power `p` unless you fix it, but the Hessian and
+the profile treat it as known. The interval terms are `beta`, `Lambda` and `phi`;
+there is no interval for the power. When the power was estimated, Wald intervals
+are therefore narrower than those of gllvmTMB, which includes the power in its
+standard errors. Every fitted value and the log-likelihood are the same.
+
+`phi` is affected most. In small simulated data sets (60 or 150 sites, one power per
+trait) the standard error of `log(phi)` was between 0 and 59 % smaller than in
+gllvmTMB, with large differences between data sets; those of the intercepts and the
+loadings were mostly within 3 %, and at most about 20 % smaller. Taking the power out of
+gllvmTMB's own information matrix gave the Julia values. How often the narrower
+intervals miss the true value has not been studied.
+
+`method = :bootstrap` estimates the power again in every replicate (unless you fixed
+it in the fit), so its intervals do include that uncertainty.
+
 ## Gaussian engine
 
 The Gaussian fit keeps its own dedicated functions (it has the richest parameter
