@@ -833,6 +833,11 @@ payload** — it is always estimated (returned as `fit.σ`), so `StudentTFamily(
 and `StudentTFamily(4.0, 9.0)` give the same fit; seed it with `σ_init` on the
 named fitter instead.
 
+The identity link is the only one; any other `link` is an `ArgumentError`. With
+one site, or with many exactly equal responses in a trait, the likelihood can
+rise without limit as `σ` goes to zero. Such a fit gives a warning and
+`converged = false`.
+
 Student-t is a **no-X** surface: `fit_gllvm` and `gllvm(@formula(y ~ 1), …)` are
 admitted. Shared and per-species dispersion are supported; this does not
 establish arbitrary dispersion-group, covariate or row-effect support. The fit

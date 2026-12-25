@@ -501,6 +501,9 @@ Initial values: `σ₀ = 1.0`, `ν₀ = 3.0` (`log(ν₀ - 1) = log(2.0)`), matc
 If an identity-link fit with the default scale start fails to converge, the
 optimizer retries in response-scaled coordinates and returns the fit in the
 original response units.
+With one site, or with many exactly equal responses in a trait, the likelihood can rise
+without limit as `σ` goes to zero. Such a fit gives a warning and `converged = false`.
+`link` must be `IdentityLink()`; any other link is an `ArgumentError`.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
 """
@@ -676,6 +679,52 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # (diagnostics.jl), which reads `fit.converged` and nothing family-specific: no
     # diagnostics.jl edit needed, and no existing gate is weakened, only tightened.
     conv = conv && !boundary
+    # Scale-collapse honesty: with no residual left for a σ to describe, the likelihood
+    # rises without bound as σ → 0. The line search then ends on a zero-length step,
+    # which Optim reports as converged, at whatever σ it stopped on.
+    collapse = conv ? _studentt_scale_collapse(negll, θ̂, (p + rr + 1):(p + rr + ndisp), Y, nu) : nothing
+    if collapse !== nothing
+        @warn "fit_studentt_gllvm: the fit is not at a maximum of the likelihood in the scale $(disp_group === :shared ? "σ = $(σ̂)" : "σ = $(σ̂[collapse.trait]) of trait $(collapse.trait)"): $(collapse.reason). With one site, or with many exactly equal responses in a trait, the likelihood can rise without limit as σ goes to zero, and then it has no maximum. Otherwise the search stopped too early, and another σ_init may help. The fit is reported as not converged."
+        conv = false
+    end
     return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
                        disp_group, estimated, boundary)
+end
+
+# Is the fit below a higher point at smaller σ, or on its way to σ = 0? Returns `nothing`, or the
+# index of the first such σ and the reason in words.
+#
+# Rise: the log-likelihood is higher by more than 0.5 at σ/e², all else held. The rule takes
+# a step of this size and not the slope at σ̂, because the `:observed` objective has small
+# jumps in log σ and a fit can stop beside one, where the slope is large and says nothing (a
+# rule on the slope flagged 21 of 182 ordinary converged fits with a shared σ and ν estimated;
+# in all 182 the log-likelihood at σ/e² was lower by 45 or more).
+# It also reports a search that stopped at a σ far too large, as happens with gross outliers
+# or nearly noise-free data.
+#
+# Ties: put the intercepts at a value that many responses share and the loadings at zero.
+# As σ → 0 the log-likelihood then gains one unit per unit of −log σ for each response equal
+# to that value and loses ν for each other one, so it is unbounded when the sum is positive
+# (ν > 1 if it is estimated). A proper local maximum can exist beside that ray, so the fit is
+# reported only if no response differs from its trait's value (one site is such a case) or
+# if σ has fallen below 1e-4 of the typical distance of the others. The rise does not see
+# these: σ/e² may not be computable, or β̂ may be off the shared value by about σ̂.
+function _studentt_scale_collapse(negll, θ̂::AbstractVector, iσ, Y::AbstractMatrix, nu)
+    f0 = negll(θ̂)
+    d = abs.(Y .- median(Y; dims = 2))
+    ν = nu === nothing ? 1.0 : nu
+    gain = ifelse.(iszero.(d), 1.0, .-ν)
+    for (t, i) in enumerate(iσ)
+        rows = length(iσ) == 1 ? axes(Y, 1) : (t:t)
+        θs = copy(θ̂); θs[i] -= 2
+        rise = f0 - negll(θs)
+        rise > 0.5 && return (trait = t,
+            reason = "the log-likelihood is higher by $(round(rise; sigdigits = 3)) when σ is divided by e²")
+        sum(view(gain, rows, :)) > 0 || continue
+        others = filter(>(0), vec(view(d, rows, :)))
+        isempty(others) && return (trait = t, reason = "the responses it describes do not vary within a trait")
+        exp(θ̂[i]) < 1e-4 * median(others) && return (trait = t,
+            reason = "σ has shrunk onto the $(length(rows) * size(Y, 2) - length(others)) of $(length(rows) * size(Y, 2)) responses that are equal within a trait")
+    end
+    return nothing
 end
