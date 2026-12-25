@@ -155,7 +155,11 @@ end
         sigma2_phy_init = sigma2,
         iterations = 250, g_tol = 1e-5,
         newton_maxiter = 120, newton_tol = 1e-10)
-    @test fit.converged
+    # The point fit stalls at σ²_phy ≈ 0 (this canary is an LR-routing check,
+    # not a variance-recovery check). #1645 reports that stall as a boundary.
+    @test !fit.converged
+    @test fit.convergence.status === :boundary
+    @test fit.convergence.boundary_params == ["σ²_phy"]
     @test isfinite(fit.loglik)
     @test fit.sigma2_phy > 0
 

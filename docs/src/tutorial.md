@@ -775,7 +775,10 @@ fph.σ²_phy                                            # estimated phylogenetic
 
 `family` accepts the usual markers (`Poisson()`, `NegativeBinomial()`,
 `Binomial()`, …); supply `N` for Binomial. As `σ²_phy → 0` the fit reduces to the
-independent-family marginal.
+independent-family marginal. When the variance ends at zero, the
+estimates are kept, but `fph.converged` is `false` and `fph.convergence.status`
+is `:boundary`. That is common in this model, because each species also has its
+own intercept.
 
 #### R-convention precision (`PrecisionPhy`) and the `correlation` estimand
 

@@ -354,3 +354,32 @@ function _disp_bound_verdict(conv::Bool, caller::AbstractString, name::AbstractS
     @warn "$caller: the dispersion estimate $name = $(value) ran past the bound $(bound) (the responses show no or almost no spread for it to describe, for example constant responses), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
     return false
 end
+
+# A phylogenetic variance that ended at zero (#1645). The species effects of a non-Gaussian fit
+# are on the link scale, so their standard deviation at the tips, sqrt(σ² × tree height), is
+# read as it is; below 1e-3 the effect counts as zero. For a Normal response it is compared
+# with the residual standard deviation instead (`reference` is the residual variance).
+const _PHYLO_ZERO_VARIANCE = 1e-6
+
+function _phylo_variance_at_zero(σ²_phy::Real, phy; reference::Real = 1.0)
+    isfinite(σ²_phy) && σ²_phy >= 0 || return false
+    height = mean(_phylo_root_to_tip_heights(phy)[phy.leaf_indices])
+    return σ²_phy * height < _PHYLO_ZERO_VARIANCE * reference
+end
+
+# Verdict of a phylogenetic fit with one variance `σ²_phy`. `converged` is the fitter's own
+# verdict on the stop. When that is good but the variance ended at zero, the numbers are kept,
+# `converged` becomes false and one warning says so. Curvature is not measured here.
+function _phylo_zero_variance_verdict(caller::AbstractString, σ²_phy::Real, phy, loglik::Real,
+        converged::Bool, gres::Real; reference::Real = 1.0)
+    at_zero = converged && _phylo_variance_at_zero(σ²_phy, phy; reference = reference)
+    at_zero && @warn string(caller, ": the phylogenetic variance ended at zero (σ²_phy = ",
+        round(σ²_phy; sigdigits = 3), "), so this is the model without the phylogenetic ",
+        "effect. The estimates are kept and the fit is reported as not converged ",
+        "(convergence.status = :boundary).")
+    status = at_zero ? :boundary : converged ? :converged : :not_converged
+    rel = isfinite(gres) && isfinite(loglik) ? abs(gres) / max(1.0, abs(loglik)) : Inf
+    record = FitConvergence(status, converged, rel, rel, false, false, Float64(loglik),
+        Float64(loglik), 0.0, false, String[], :ml, true, at_zero ? ["σ²_phy"] : String[])
+    return (converged = status === :converged, convergence = record)
+end

@@ -206,7 +206,10 @@ end
 Result of [`fit_phylo_glm`](@ref): per-species intercepts `β` (length p), the
 phylogenetic variance `σ²_phy`, the estimated `dispersion` (σ² / r for the
 dispersion families, `NaN` otherwise), the `link` and `family`, the maximised
-Laplace `loglik`, the optimiser `converged` flag and `iterations`.
+Laplace `loglik`, the `converged` flag, the `iterations`, and a `convergence`
+record. When `σ²_phy` ended at zero, `converged` is `false`,
+`convergence.status` is `:boundary` and `convergence.boundary_params` is
+`["σ²_phy"]`; the estimates are kept.
 """
 struct PhyloGLMFit
     β::Vector{Float64}
@@ -217,6 +220,15 @@ struct PhyloGLMFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    convergence::FitConvergence
+end
+
+# Without a `convergence` record: the flag is kept and the record says it is not available.
+function PhyloGLMFit(β::AbstractVector, σ²_phy::Real, dispersion::Real,
+        link::Link, family, loglik::Real, converged::Bool, iterations::Integer)
+    return PhyloGLMFit(Vector{Float64}(β), Float64(σ²_phy), Float64(dispersion),
+        link, family, Float64(loglik), converged, Int(iterations),
+        _fit_unavailable_convergence(loglik))
 end
 
 function Base.show(io::IO, f::PhyloGLMFit)
@@ -224,7 +236,9 @@ function Base.show(io::IO, f::PhyloGLMFit)
           ", σ²_phy=", round(f.σ²_phy; sigdigits = 4),
           isnan(f.dispersion) ? "" : ", dispersion=$(round(f.dispersion; sigdigits = 4))",
           ", loglik=", round(f.loglik; sigdigits = 7),
-          f.converged ? "" : ", NOT CONVERGED", ")")
+          f.converged ? "" :
+              (f.convergence.status === :boundary ? ", NOT CONVERGED (boundary σ²_phy)" :
+                                                    ", NOT CONVERGED"), ")")
 end
 
 """
@@ -238,6 +252,11 @@ augmented-state Laplace marginal ([`phylo_glm_marginal_loglik`](@ref)). `Y` is p
 `σ²_phy` (on the log scale), and a dispersion parameter for the dispersion families.
 Finite-difference outer gradient (the sparse-Cholesky marginal is not AD-friendly);
 warm start from per-species link-scale means.
+
+When the phylogenetic variance ends at zero (a species effect with a standard
+deviation below 0.001 at the tips), the estimates are kept, a warning says so, and
+`converged` is `false` with `convergence.status = :boundary`. This is common here:
+each species has its own intercept, which can take up the whole species effect.
 """
 function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         family = Poisson(), link::Link = default_link(family),
@@ -276,6 +295,10 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
     β̂ = θ̂[1:p]
     σ²_phŷ = exp(θ̂[p + 1])
     disp = _spde_disp_value(family, θ̂[(pbase + 1):(pbase + nd)])
-    return PhyloGLMFit(β̂, σ²_phŷ, disp, link, family, _fit_verdict(res)...)
+    loglik, conv0, iters = _fit_verdict(res)
+    gate = _phylo_zero_variance_verdict("fit_phylo_glm", σ²_phŷ, phy, loglik, conv0,
+        Optim.g_residual(res); reference = family isa Normal ? disp : 1.0)
+    return PhyloGLMFit(β̂, σ²_phŷ, disp, link, family, loglik, gate.converged,
+        iters, gate.convergence)
 end
 
