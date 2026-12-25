@@ -354,20 +354,28 @@ _tp_eigmin_floor(fams::AbstractVector) = isempty(fams) ? 0.0 : maximum(_tp_eigmi
 # (r = 212 to 802 on zero-inflated Poisson counts) with `converged = true`: the value rule
 # (`r > 1e6`) does not see it, but the Wald standard error of `log r` there is 5 to 18, i.e. the
 # 95% interval for r spans many orders of magnitude. This flags the size by its curvature,
-# whatever its value. The fit keeps its numbers; only `converged` and one warning change.
+# whatever its value; above 1e6 (the Poisson limit) the value alone decides, as in the covariate
+# fitters (`_cov_disp_upper_verdict`). The fit keeps its numbers; only `converged` and one
+# warning change. `confint` applies the same rule and gives `r` no standard error.
 #
 # Two functions, because the fitters' `negll` closures ASSIGN `βz`, `βc`, `Λc` and `r`, which the
 # fitters also assign after the closure is defined, so they are one captured variable: calling
 # `negll` after those lines overwrites the fit's own `βz`, `βc`, `Λc` and `r` with the last point
 # evaluated. `_nb2_size_logse` must therefore run BEFORE the fitter unpacks `θ̂`; the verdict
 # itself evaluates nothing.
+#
+# The fitters' internal keyword `_flag_flat_size = false` turns the check off. The bootstrap refits
+# use it: a refit with a flat size is still a valid draw for every other parameter, so the interval
+# code tests the size itself and leaves out `r` only (`upper_boundary`, `confint_family.jl`).
 const NB2_SIZE_LOGSE_FLAT = 5.0
 
 # Wald standard error of `log r` (the LAST entry of the packed `θ̂`) from a finite-difference
-# Hessian of the fit's objective `negll`. `NaN` when the Hessian cannot be computed (non-finite or
-# not positive definite): that is no evidence either way.
+# Hessian of the fit's objective `negll`. `Inf` above `r = 1e6`, where the size is at the Poisson
+# limit whatever the Hessian says (it is rounding error there). `NaN` when the Hessian cannot be
+# computed (non-finite or not positive definite): that is no evidence either way.
 function _nb2_size_logse(negll, θ̂::AbstractVector)
     θ = collect(Float64, θ̂)
+    exp(θ[end]) > 1e6 && return Inf
     H = _fd_hessian(negll, θ)
     all(isfinite, H) || return NaN
     F = cholesky(Symmetric((H .+ H') ./ 2); check = false)
@@ -379,11 +387,13 @@ end
 
 function _nb2_size_flat_verdict(conv::Bool, se_logr::Real, r::Real; caller::AbstractString)
     conv || return conv
-    (isfinite(se_logr) && se_logr > NB2_SIZE_LOGSE_FLAT) || return conv
-    @warn "$caller: the NB2 size r = $(round(r; sigdigits = 4)) is not identified " *
-          "(Wald standard error of log r = $(round(se_logr; sigdigits = 3)), above " *
-          "$(NB2_SIZE_LOGSE_FLAT)); the likelihood is flat in r there. Reported as not " *
-          "converged; the estimates are kept."
+    se_logr > NB2_SIZE_LOGSE_FLAT || return conv          # `NaN` compares false
+    why = isfinite(se_logr) ?
+        "Wald standard error of log r = $(round(se_logr; sigdigits = 3)), above $(NB2_SIZE_LOGSE_FLAT)" :
+        "above 1e6, the Poisson limit"
+    @warn "$caller: the NB2 size r = $(round(r; sigdigits = 4)) is not identified ($why); " *
+          "the likelihood is flat in r there. Reported as not converged; the estimates are " *
+          "kept, and `confint` gives no standard error for r."
     return false
 end
 
@@ -1261,15 +1271,18 @@ currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
 DeltaGamma is the only two-part family whose observed weight is implemented).
 Exposing the kwarg is the measurement prerequisite for closing that gap.
 
-The shared NB2 size `r` is checked by its curvature after the fit: when the Wald standard error of
-`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the likelihood is flat in `r`,
-the fit is reported with `converged = false` and one warning, and every number is kept.
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only.
 """
 function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_hurdle_nb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -1315,7 +1328,7 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
-    se_logr = Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
@@ -2184,15 +2197,18 @@ smallest eigenvalue is below `ZI_LAPLACE_EIGMIN_FLOOR` is a failed evaluation (a
 `zi_nbinom2()` route), and an optimum within 10% of the floor is reported
 `converged = false`. `:fisher` is unchanged and unguarded.
 
-The shared NB2 size `r` is checked by its curvature after the fit: when the Wald standard error of
-`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the likelihood is flat in `r`,
-the fit is reported with `converged = false` and one warning, and every number is kept.
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only.
 """
 function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_zinb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -2225,7 +2241,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         θn = vcat(fill(_ZI_NESTED_BETAZ, p), nb.β, pack_lambda(nb.Λ), log(nb.r))
         res = _zi_nested_guard(negll, res, nb.loglik, θn, g_tol, iterations)
     end
-    se_logr = Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
@@ -2322,14 +2338,17 @@ runs and no gradient is tested.
 fitter, `:observed` is the exact ZINB curvature with the eigenvalue floor (#932); unlike
 `fit_zinb_gllvm`, this fitter does not flag an optimum at the floor as not converged.
 
-The shared NB2 size `r` is checked by its curvature after the fit: when the Wald standard error of
-`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the likelihood is flat in `r`,
-the fit is reported with `converged = false` and one warning, and every number is kept.
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only.
 """
 function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, θ_init = nothing, hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_zinb_gllvm_cov", mask)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zinb_gllvm_cov: hessian must be :observed or :fisher; got :$hessian"))
@@ -2397,7 +2416,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
-    se_logr = Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βẑ = θ̂[1:p]
     γz_free = θ̂[(p + 1):(p + q)]

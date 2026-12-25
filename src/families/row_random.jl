@@ -118,6 +118,10 @@ means for `β`, an SVD (PPCA-style) loadings init, and `σ_row = σ_row_init`.
 This fitter takes no `mask` and no `missing` responses: either one throws an `ArgumentError`
 (every cell enters the likelihood).
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 fit = fit_row_random_gllvm(Y; family = Poisson(), K = 2)
 fit.σ_row                # estimated row-effect SD
@@ -128,7 +132,8 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
         K::Integer, N::Union{Nothing, AbstractMatrix} = nothing,
         link::Union{Nothing, Link} = nothing, σ_row_init::Real = 1.0,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_row_random_gllvm", mask)
     p, n = size(Y)
     n >= 1 || throw(ArgumentError("Y must have at least one site (column)"))
@@ -188,7 +193,9 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
     σ̂_row = exp(θ̂[p + rr + 1])
     disp̂ = has_disp ? exp(θ̂[p + rr + 2]) : NaN
     ll, conv, iters = _fit_verdict(res)
-    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_row_random_gllvm")
+    # `_flag_flat_size = false`: a bootstrap refit, where `confint` leaves out only `r` itself.
+    _flag_flat_size &&
+        (conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_row_random_gllvm"))
     return RowRandomFit(family, β̂, Λ̂, σ̂_row, disp̂, lk, ll, conv, iters)
 end
 

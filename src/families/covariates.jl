@@ -381,10 +381,13 @@ _cov_family(::Exponential, d)      = Exponential(1.0)
 # species-covariate, fourth-corner, row-effect, row-random) report `converged = false` and
 # warn once, naming r, as `fit_gllvm_cov` flags the lower end (`r:boundary`). The numbers
 # are kept. NB2 only: the Gamma shape and Beta precision upper ends are identified, and for
-# NB1 the Poisson limit is the lower end.
+# NB1 the Poisson limit is the lower end. The interval code uses the same test and gives such an
+# `r` no standard error.
+_cov_nb2_at_poisson_limit(family, disp::Real) = family isa NegativeBinomial && disp > 1e6
+
 function _cov_disp_upper_verdict(conv::Bool, family, disp::Real;
                                  caller::AbstractString = "fit")
-    (conv && family isa NegativeBinomial && disp > 1e6) || return conv
+    (conv && _cov_nb2_at_poisson_limit(family, disp)) || return conv
     @warn "$caller: the NB2 size r ended at $(disp), above 1e6 (the Poisson limit), where the likelihood is flat in r and r is not identified; converged is false. A Poisson fit describes these data."
     return false
 end

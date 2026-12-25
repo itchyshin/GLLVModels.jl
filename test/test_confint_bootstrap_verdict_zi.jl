@@ -5,9 +5,8 @@
 # on the fitter's failure sentinel (θ is the finite warm start) was counted as a
 # good replicate. They now report `(θ = ..., converged = ..., loglik = ...)`.
 #
-# No `upper_boundary` flag (the #542 option-3 field) is set: this slice only
-# reports the refit's verdict. Whether the ZINB size `r` needs such a flag (as
-# NB2 `r` does) is left open and is not tested here.
+# The ZINB refits also carry the `upper_boundary` flag (the #542 option-3 field) for
+# the size `r`; `test/auto/test_zinbr_1215.jl` tests it, not this file.
 #
 # Assertions are relations (adapter against a direct refit, new contract against
 # the old bare-vector one, counts), so the seeded draw differing across Julia

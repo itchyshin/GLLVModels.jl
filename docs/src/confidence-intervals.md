@@ -104,7 +104,10 @@ positive-definiteness check) are conditioned out; the rest of the parameters
 Hessian's inverse. The extra `boundary_terms::Vector{String}` names exactly
 which terms were conditioned out (empty when `pd_hessian == true`). This
 mirrors R's `sdreport()`, which NaNs only the degenerate block rather than the
-whole covariance matrix. Note this boundary conditioning applies to the
+whole covariance matrix. The same holds for an NB2 size `r` that the data cannot
+estimate, which these fits also report as `converged = false`: the zero-inflated and
+hurdle NB2 fits, and the constrained, species-covariate, fourth-corner and row-effect
+fits. Note this boundary conditioning applies to the
 family/grouped-dispersion route (`confint(fit::_CIFit, Y; ...)`,
 `src/confint_family.jl`). The Gaussian path (`confint(fit::GllvmFit; ...)`,
 `src/confint.jl`) does not condition out boundary terms. It reports every

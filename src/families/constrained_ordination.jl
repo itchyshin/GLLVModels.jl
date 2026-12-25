@@ -190,6 +190,10 @@ dispersion, where present, is jointly estimated). `X` is the `n×q` site-covaria
 matrix (row `s` is `x_s'`); `Y` is `p × n`; `N` supplies Binomial trial counts
 (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson community constrained by two site covariates onto K = 2 axes:
 fit = fit_constrained_gllvm(Y; family = Poisson(), X = X, K = 2)

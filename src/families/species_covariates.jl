@@ -153,6 +153,10 @@ where present, is jointly estimated). `X` is the `(p, n, q)` covariate array (sa
 contract as the Gaussian engine); `Y` is `p × n`; `N` supplies Binomial trial counts
 (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson abundance with one site covariate, species-specific responses:
 X = reshape(repeat(temp', p), p, n, 1)            # X[t,s,1] = temp[s]

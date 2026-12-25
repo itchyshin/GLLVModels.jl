@@ -162,6 +162,10 @@ costs only `q·r` interaction parameters, in contrast to the `p·q` free slopes 
 where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial
 counts (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson abundance, fourth-corner trait–environment interaction:
 fit = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = Xenv, TR = TR, K = 2)

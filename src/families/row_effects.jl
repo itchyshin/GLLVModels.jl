@@ -165,6 +165,10 @@ counts (default all-ones). Finite-difference gradient. Warm start: per-species
 empirical link-scale means for `β`, zeros for the free row effects, and an SVD
 (PPCA-style) loadings init.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 fit = fit_roweffect_gllvm(Y; family = Poisson(), K = 2)
 fit.ρ            # estimated per-site intercepts (ρ[1] == 0 reference)
