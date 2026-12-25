@@ -22,7 +22,22 @@ const _AR_FAIL = (:adaptation_failed, :optimizer_failed)
     @test fa.loglik == fl.loglik
 end
 
-@testset "aghqretain 1215: Poisson moved-then-failed run retains Laplace" begin
+@testset "aghqretain 1215: which runs the rule discards" begin
+    stop = _AR_G._aghq_failure_stop
+    for reason in _AR_FAIL
+        @test stop((converged = false, stop_reason = reason, parameter_shift = 0.1))
+        @test !stop((converged = true, stop_reason = reason, parameter_shift = 0.1))
+    end
+    for reason in (:warm_start_stagnation, :objective_stagnation, :no_merit_descent)
+        @test !stop((converged = false, stop_reason = reason, parameter_shift = 0.1))
+    end
+end
+
+# With a log-exposure offset of 15 the AGHQ run used to move and then fail, and the fit
+# returned was -4.78e6 against -2715 for Laplace. The present AGHQ driver no longer moves on
+# these data, and no other Poisson case that moves and then fails was found (36 data sets,
+# offsets 12 to 17), so this checks what the user gets: the Laplace fit.
+@testset "aghqretain 1215: Poisson fit with a large offset keeps the Laplace fit" begin
     rng = MersenneTwister(31); p, n = 4, 60
     z = randn(rng, n); lam = [0.8, -0.5, 0.6, 0.4]; b = [1.0, 0.5, 1.5, 0.2]
     eta = b .+ lam * transpose(z)
@@ -32,10 +47,8 @@ end
     fl = with_logger(NullLogger()) do
         fit_poisson_gllvm(Y; K = 1, offset = off)
     end
-    fa = @test_logs (:warn, r"stopped on a failure before converging") match_mode = :any fit_poisson_gllvm(Y; K = 1, aghq = 5, offset = off)
+    fa = @test_logs (:warn, r"retained Laplace") match_mode = :any fit_poisson_gllvm(Y; K = 1, aghq = 5, offset = off)
     @test fa.integration.actual === :laplace
-    @test fa.integration.reason in _AR_FAIL
-    @test fa.integration.result.selected.parameter_shift > 0
     @test fa.converged == fl.converged
     @test fa.loglik == fl.loglik
 end
