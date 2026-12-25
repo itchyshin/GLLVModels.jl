@@ -3239,11 +3239,15 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
                     X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                     N::Union{Nothing, AbstractMatrix} = nothing,
                     mask = nothing,
-                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+                    caller::AbstractString = "confint", kwargs...)
     fit.prior_metadata === nothing || throw(ArgumentError(
-        "confint is not calibrated for prior-penalized GllvmCovFit estimates; refit without priors for ordinary ML intervals"))
+        "$caller is not calibrated for prior-penalized GllvmCovFit estimates; refit without priors for ordinary ML intervals"))
     _ci_refuse_mask(fit, mask, Y)
-    X === nothing && throw(ArgumentError("confint on a GllvmCovFit needs the design `X` (the same array passed to fit_gllvm_cov): confint(fit, Y; method=…, X=X)"))
+    if X === nothing
+        usage = caller == "confint" ? "confint(fit, Y; method=…, X=X)" : "$caller(fit, Y; X = X)"
+        throw(ArgumentError("$caller on a GllvmCovFit needs the design `X` (the same array passed to fit_gllvm_cov): $usage"))
+    end
     p, K = size(fit.Λ); n = size(Y, 2); q_full = length(fit.γ); rr = rr_theta_len(p, K)
     length(fit.γ_fixed) == q_full || throw(ArgumentError(
         "fit.γ_fixed length ($(length(fit.γ_fixed))) must equal length(fit.γ) = $q_full"))
@@ -3906,7 +3910,7 @@ end
 # Argument validation and `_FamilyCI` adapter construction shared by
 # `confint(fit::_CIFit, Y)` and `vcov(fit::_CIFit, Y)`.
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
-                               offset = nothing)
+                               offset = nothing, caller::AbstractString = "confint")
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     Y, mask = _ci_missing_as_mask(fit, Y, mask)   # `missing` cells are unobserved, as in the fitter
     is_aghq=_is_aghq_fit(fit)
@@ -3937,14 +3941,16 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
     end
     ad = _family_ci(fit, Y; N = N, X = X, objective = objective,
                     mask = mask, offset = O,
-                    newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                    newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                    caller = caller)
     if !is_aghq
         # Log-likelihood of the variational objective at the fitted values, for the fits that
         # legitimately differ from the adapter's default (see `_check_ci_objective`).
         alt = function (kind::Symbol)
             try
                 a = _family_ci(fit, Y; N = N, X = X, objective = :va, mask = nothing, offset = nothing,
-                               newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                               newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                               caller = caller)
                 return -a.nll(a.θ)
             catch e
                 e isa InterruptException && rethrow()
@@ -4129,16 +4135,48 @@ function confint(fit::_CIFit, Y::AbstractMatrix;
                  profile_g_tol::Real = 1e-4,
                  profile_max_expand::Integer = 20,
                  profile_max_bisect::Integer = 30)
+    return _family_confint(fit, Y;
+                           method = method, level = level, parm = parm, N = N, X = X,
+                           mask = mask, offset = offset, n_boot = n_boot, seed = seed,
+                           parallel = parallel, objective = objective,
+                           newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                           profile_iterations = profile_iterations,
+                           profile_g_tol = profile_g_tol,
+                           profile_max_expand = profile_max_expand,
+                           profile_max_bisect = profile_max_bisect,
+                           caller = "confint")
+end
+
+function _family_confint(fit::_CIFit, Y::AbstractMatrix;
+                         method::Symbol = :wald,
+                         level::Real = 0.95,
+                         parm = nothing,
+                         N::Union{Nothing, AbstractMatrix} = nothing,
+                         X::Union{Nothing, AbstractMatrix{<:Real}, AbstractArray{<:Real, 3}} = nothing,
+                         mask = nothing,
+                         offset = nothing,
+                         n_boot::Integer = 200,
+                         seed::Integer = 0,
+                         parallel::Bool = false,
+                         objective::Symbol = :fit,
+                         newton_maxiter::Integer = 100,
+                         newton_tol::Real = 1e-9,
+                         profile_iterations::Integer = 200,
+                         profile_g_tol::Real = 1e-4,
+                         profile_max_expand::Integer = 20,
+                         profile_max_bisect::Integer = 30,
+                         caller::AbstractString = "confint")
     if fit isa StudentTFit && fit.estimated_nu && method !== :wald
         throw(ArgumentError(
             "StudentTFit: profile and bootstrap intervals are not available when ν was estimated. " *
             "Wald intervals cover the fixed effects, loadings and scales; ν is excluded."))
     end
     method in (:profile, :bootstrap) &&
-        _check_optimizer_refit(fit, "confint(method=:$method)")
+        _check_optimizer_refit(fit, "$caller(method=:$method)")
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
-                                        newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                                        newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                                        caller = caller)
     sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     if method === :wald
@@ -4182,7 +4220,8 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
     method === :wald || throw(ArgumentError("vcov is the Wald (observed-information) covariance; method must be :wald"))
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
-                                        newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                                        newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                                        caller = "vcov")
     sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return _family_wald(ad, sel, level; hessian = is_aghq ? ForwardDiff.hessian(ad.nll, ad.θ) : nothing,

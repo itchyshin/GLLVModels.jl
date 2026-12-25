@@ -1139,10 +1139,10 @@ end
 # standard error of 0 here (`vcov` does the same for pinned loadings).
 function StatsAPI.stderror(fit::GllvmCovFit, Y::AbstractMatrix; kwargs...)
     _stderror_wald_only(kwargs)
-    haskey(kwargs, :parm) && return copy(confint(fit, Y; kwargs..., method = :wald).se)
+    haskey(kwargs, :parm) && return copy(_family_confint(fit, Y; kwargs..., method = :wald, caller = "stderror").se)
     se = zeros(Float64, length(fit.γ))
     free = findall(!, fit.γ_fixed)
-    isempty(free) || (se[free] = confint(fit, Y; kwargs..., method = :wald, parm = "gamma").se)
+    isempty(free) || (se[free] = _family_confint(fit, Y; kwargs..., method = :wald, parm = "gamma", caller = "stderror").se)
     return se
 end
 
