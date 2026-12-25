@@ -310,6 +310,12 @@ uncovered level has no observations). One Julia scope fence is labelled as
 such: `rho != 1` (`GJL-GATE-PHYLO-LATENT-RHO`; R accepts `rho`, the twin does
 not yet).
 
+The fit is equivariant to a common rescaling of `Y`: when the within-trait
+standard deviation of `Y` is outside `0.1` to `10` and no `start` is given, the
+standardised response is fitted as well and the fit with the higher
+log-likelihood is returned, so a response in units of 1e4 does not stop at the
+default start with the phylogenetic loadings near zero.
+
 `unique = true` adds a per-trait phylogenetic unique variance (positive log
 link); it corresponds to the folded diagonal of gllvmTMB's
 `phylo_latent(species, d = K, unique = TRUE)`.
@@ -415,13 +421,64 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
     end
     tip_position = Dict(l => i for (i, l) in enumerate(tip_names))
     species_id = [tip_position[l] for l in obs_labels]
-    run = s -> fit_precision_multivariate(Y, phy; rank = d,
+    run_on = (data, s) -> fit_precision_multivariate(data, phy; rank = d,
         mode = unique ? :explicitunique : :barelowrank, residual_mode = :shared,
         species_id = species_id, X = X, start = s, g_tol = g_tol,
         iterations = iterations)
+    run = s -> run_on(Y, s)
     fit = _phylo_latent_newton_polish(run(start), run, g_tol)
     fit = _phylo_latent_accept_rounding_floor(fit, g_tol)
+    start === nothing && (fit = _phylo_latent_scale_rescue(fit, Y, run_on, g_tol))
     return _pmv_with_labels(fit, obs_labels, tip_names)
+end
+
+# Data-scale rescue. The model is equivariant to a common rescaling of `Y`
+# (`Y -> c Y` maps every mean coefficient and loading to `c` times itself, adds
+# `log(c)` to every log standard deviation and subtracts `length(Y) * log(c)`
+# from the log-likelihood), but the default start is not: the loadings start at
+# a fixed size whatever the units of `Y`. With `Y` on a scale of 1e4 the
+# objective is flat in the loadings there, every finite-difference gradient
+# entry is below the absolute `g_tol`, and the fit stopped after a handful of
+# iterations with `converged = true` and the phylogenetic term near zero.
+#
+# When the within-trait standard deviation of `Y` is outside
+# `_PHYLO_LATENT_SCALE_BAND`, also fit `Y / scale` from its own default start,
+# map that optimum back to the units of `Y`, refit from it so the unchanged
+# fitter recomputes every diagnostic, and keep whichever fit has the higher
+# log-likelihood. Inside the band the fit above is returned untouched.
+const _PHYLO_LATENT_SCALE_BAND = (0.1, 10.0)
+
+function _phylo_latent_data_scale(Y::AbstractMatrix{<:Real})
+    size(Y, 2) >= 2 || return NaN
+    return sqrt(sum(var(Float64.(Y); dims = 2)) / size(Y, 1))
+end
+
+function _phylo_latent_scale_rescue(fit::PrecisionMultivariateFit, Y::AbstractMatrix{<:Real},
+        run_on, g_tol::Real)
+    scale = _phylo_latent_data_scale(Y)
+    (isfinite(scale) && scale > 0) || return fit
+    _PHYLO_LATENT_SCALE_BAND[1] <= scale <= _PHYLO_LATENT_SCALE_BAND[2] && return fit
+    labels = fit.parameter_labels
+    is_log = [startswith(l, "log_sd") for l in labels]
+    is_linear = [startswith(l, "beta") || startswith(l, "phylo.loading") for l in labels]
+    all(is_log .| is_linear) || return fit
+    rescued = try
+        Ys = Float64.(Y) ./ scale
+        run_std = s -> run_on(Ys, s)
+        standardised = _phylo_latent_newton_polish(run_std(nothing), run_std, g_tol)
+        isfinite(standardised.loglik) || return fit
+        theta = copy(standardised.parameters)
+        theta[is_log] .+= log(scale)
+        theta[is_linear] .*= scale
+        run = s -> run_on(Y, s)
+        _phylo_latent_accept_rounding_floor(
+            _phylo_latent_newton_polish(run(theta), run, g_tol), g_tol)
+    catch err
+        err isa InterruptException && rethrow()
+        return fit
+    end
+    isfinite(rescued.loglik) || return fit
+    return (!isfinite(fit.loglik) || rescued.loglik >= fit.loglik) ? rescued : fit
 end
 
 const _PHYLO_LATENT_POLISH_STEPS = 3
