@@ -45,7 +45,7 @@ function _laplace_mode_off_pass(family, y::AbstractVector, n::AbstractVector,
     p, K = size(Λ)
     z = zeros(K)
     for _ in 1:maxiter
-        η  = _clamp_eta.(η0 .+ Λ * z)
+        η  = _clamp_eta.(Ref(link), η0 .+ Λ * z)
         μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(Ref(family), μ, n, me, y)
@@ -137,7 +137,7 @@ function _laplace_site_off(family, y::AbstractVector, n::AbstractVector,
     # returns its 1e12 sentinel instead of a garbage surface.
     z, ok = _laplace_mode_off_conv(family, y, n, Λ, η0, link; mask = mask, maxiter = maxiter, tol = tol)
     ok || return -Inf
-    η  = _clamp_eta.(η0 .+ Λ * z)
+    η  = _clamp_eta.(Ref(link), η0 .+ Λ * z)
     μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # This kernel builds its OWN Λ'WΛ + I and its own logdet, so the generic
@@ -219,7 +219,7 @@ function _cov_site_diffable(fams, y::AbstractVector, n::AbstractVector, Λ::Abst
         η0::AbstractVector, link::Link, ẑ::AbstractVector, logdet_w; mask = nothing)
     p = size(Λ, 1)
     obs(t) = mask === nothing || mask[t]
-    η  = _clamp_eta.(η0 .+ Λ * ẑ)
+    η  = _clamp_eta.(Ref(link), η0 .+ Λ * ẑ)
     μ  = [_clamp_mu(fams[t], linkinv(link, η[t])) for t in 1:p]
     me = mu_eta.(Ref(link), η)
     T  = eltype(μ)
@@ -229,7 +229,7 @@ function _cov_site_diffable(fams, y::AbstractVector, n::AbstractVector, Λ::Abst
     H  = Λ' * (Wo .* Λ) + I
     z  = ẑ .+ (Matrix(H) \ (Λ' * s .- ẑ))
 
-    ηz  = _clamp_eta.(η0 .+ Λ * z)
+    ηz  = _clamp_eta.(Ref(link), η0 .+ Λ * z)
     μz  = [_clamp_mu(fams[t], linkinv(link, ηz[t])) for t in 1:p]
     mez = mu_eta.(Ref(link), ηz)
     Tz  = eltype(μz)
