@@ -37,21 +37,32 @@ end
 
 @testset "SPDE latent Gamma/Beta joint dispersion (refs #1227)" begin
     @testset "dispersion plumbing" begin
-        @test GLLVModels._spde_disp_len(Gamma()) == 1
-        @test GLLVModels._spde_disp_len(Beta()) == 1
+        # Shared helpers stay at origin/main: phylo/coevolution GLM keep Gamma/Beta
+        # marker payloads fixed. SPDE-latent helpers estimate one shared dispersion.
+        @test GLLVModels._spde_disp_len(Gamma()) == 0
+        @test GLLVModels._spde_disp_len(Beta()) == 0
         @test GLLVModels._spde_disp_len(Poisson()) == 0
-        @test GLLVModels._spde_make_family(Gamma(1.0, 1.0), [log(4.0)]).α ≈ 4.0
-        @test GLLVModels._spde_make_family(Gamma(8.0, 1.0), [log(4.0)]).α ≈ 4.0
-        @test GLLVModels._spde_make_family(Beta(1.0, 1.0), [log(8.0)]).α ≈ 8.0
-        @test GLLVModels._spde_make_family(Beta(16.0, 1.0), [log(8.0)]).α ≈ 8.0
+        @test GLLVModels._spde_make_family(Gamma(1.0, 1.0), [log(4.0)]).α ≈ 1.0
+        @test GLLVModels._spde_make_family(Beta(1.0, 1.0), [log(8.0)]).α ≈ 1.0
+        @test GLLVModels._spde_disp_init(Gamma(1.0, 1.0), ones(2, 3)) == Float64[]
+        @test GLLVModels._spde_disp_init(Beta(1.0, 1.0), ones(2, 3)) == Float64[]
+        @test isnan(GLLVModels._spde_disp_value(Gamma(), Float64[]))
+        @test isnan(GLLVModels._spde_disp_value(Beta(), Float64[]))
+        @test GLLVModels._spde_latent_disp_len(Gamma()) == 1
+        @test GLLVModels._spde_latent_disp_len(Beta()) == 1
+        @test GLLVModels._spde_latent_disp_len(Poisson()) == 0
+        @test GLLVModels._spde_latent_make_family(Gamma(1.0, 1.0), [log(4.0)]).α ≈ 4.0
+        @test GLLVModels._spde_latent_make_family(Gamma(8.0, 1.0), [log(4.0)]).α ≈ 4.0
+        @test GLLVModels._spde_latent_make_family(Beta(1.0, 1.0), [log(8.0)]).α ≈ 8.0
+        @test GLLVModels._spde_latent_make_family(Beta(16.0, 1.0), [log(8.0)]).α ≈ 8.0
         Ydummy = ones(2, 3)
-        @test GLLVModels._spde_disp_init(Gamma(1.0, 1.0), Ydummy) == [log(2.0)]
-        @test GLLVModels._spde_disp_init(Gamma(8.0, 1.0), Ydummy) == [log(2.0)]
-        @test GLLVModels._spde_disp_init(Beta(1.0, 1.0), Ydummy) == [log(10.0)]
-        @test GLLVModels._spde_disp_init(Beta(16.0, 1.0), Ydummy) == [log(10.0)]
-        @test GLLVModels._spde_disp_value(Gamma(), [log(3.5)]) ≈ 3.5
-        @test GLLVModels._spde_disp_value(Beta(), [log(7.0)]) ≈ 7.0
-        @test isnan(GLLVModels._spde_disp_value(Poisson(), Float64[]))
+        @test GLLVModels._spde_latent_disp_init(Gamma(1.0, 1.0), Ydummy) == [log(2.0)]
+        @test GLLVModels._spde_latent_disp_init(Gamma(8.0, 1.0), Ydummy) == [log(2.0)]
+        @test GLLVModels._spde_latent_disp_init(Beta(1.0, 1.0), Ydummy) == [log(10.0)]
+        @test GLLVModels._spde_latent_disp_init(Beta(16.0, 1.0), Ydummy) == [log(10.0)]
+        @test GLLVModels._spde_latent_disp_value(Gamma(), [log(3.5)]) ≈ 3.5
+        @test GLLVModels._spde_latent_disp_value(Beta(), [log(7.0)]) ≈ 7.0
+        @test isnan(GLLVModels._spde_latent_disp_value(Poisson(), Float64[]))
     end
 
     rng = Xoshiro(1227)

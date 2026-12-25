@@ -51,7 +51,7 @@ function _spde_latent_rebuild(fit::SPDELatentFit,
     A        = spde_projector(fit.nodes, fit.tris, locs)
 
     # Reconstruct the family marker (re-attach dispersion where relevant).
-    fam = _spde_make_family(fit.family,
+    fam = _spde_latent_make_family(fit.family,
                             isnan(fit.dispersion) ? Float64[] :
                             [log(fit.dispersion)])
 

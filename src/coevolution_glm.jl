@@ -196,7 +196,7 @@ end
 
 Result of [`fit_coevolution_glm`](@ref): trait intercepts `β` (length T), trait
 loadings `Λ` (T×d), the phylogenetic variance `σ²_phy`, the estimated `dispersion`
-(σ² / r / Gamma shape / Beta precision for the dispersion families, `NaN` otherwise), `n_host_traits` (the host
+(σ² / r for the dispersion families, `NaN` otherwise), `n_host_traits` (the host
 block size for slicing Γ; `nothing` if not supplied), the `link`, `family`, the
 maximised Laplace `loglik`, the optimiser `converged` flag and `iterations`. Slice
 the coevolution estimand with [`coevolution_gamma`](@ref).
