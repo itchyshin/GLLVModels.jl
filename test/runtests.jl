@@ -1371,6 +1371,8 @@ println(_SHARD === nothing ?
     _shard_include("test_mask_size_check.jl")
     # bootstrap_Sigma_r driver (pinned-R behaviour target; no R-output comparison).
     _shard_include("test_bootstrap_sigma_r.jl")
+    _shard_include("test_nb_grouped_second_route_784.jl")
+    _shard_include("test_nb_grouped_mollusc_default_784.jl")
     # Core070 oracle-pin resolver (plain unit test, no R / RCall; spawns small Julia
     # subprocesses). Lives under test/parity/ but needs none of the R runner, so it
     # was orphaned: runparity.jl never included it. 69/69 on Julia 1.13.3, 35 s.
