@@ -14,7 +14,8 @@ using Test, GLLVModels, Random
             ("vcov", (; kw...) -> vcov(fit, Y; kw...)),
             ("profile_ci", (; kw...) -> profile_ci(fit, 1; y = Y, kw...)),
             ("tmbprofile_wrapper", (; kw...) -> tmbprofile_wrapper(fit, 1; y = Y, kw...)),
-            ("profile_ci_derived", (; kw...) -> profile_ci_derived(fit, first_param; y = Y, kw...)))
+            ("profile_ci_derived", (; kw...) ->
+                GLLVModels.profile_ci_derived(fit, first_param; y = Y, kw...)))
         err = try
             call()
             nothing
