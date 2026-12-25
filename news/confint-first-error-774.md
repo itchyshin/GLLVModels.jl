@@ -4,8 +4,11 @@
   call, also when it lands inside a refit or an inner mode search. The family fitters stop in the same
   way (refs #1718), and so do the Gaussian profile intervals, the derived-quantity intervals and the
   repeatability intervals. Not covered: the phylogenetic, co-evolution and missing-predictor fitters,
-  fits with `grouping` terms, the Gaussian random-slope and unit-level unique-variance fitters, and the
-  score-uncertainty bootstrap (`ordination_uncertainty`), where Ctrl-C can still be taken for a failed evaluation. With `parallel = true` on Julia 1.10,
+  fits with `grouping` terms, the Gaussian random-slope and unit-level unique-variance fitters, the
+  score-uncertainty bootstrap (`ordination_uncertainty`), refits with a confirmatory loading held fixed
+  (`loading_profile`, and some fits in `suggest_lambda_constraint`), the standard-error status in
+  `summary(fit, Y)`, `sanity_multi`, `profile_cross_rho` and `bootstrap_temporal`, where Ctrl-C can still
+  be taken for a failed evaluation. With `parallel = true` on Julia 1.10,
   a bootstrap ends only when the other threads have finished their replicates. Any other
   error still counts as a failed evaluation, so no interval changes. The result of `confint(fit, Y)`,
   `confint_speciescov`, `confint_fourthcorner`, `confint_rrr`, `confint_constrained`,
