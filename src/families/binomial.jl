@@ -154,6 +154,8 @@ training offset a Laplace fit was made with (`nothing` when the fit had none);
 [`predict`](@ref) and [`getLV`](@ref) use it by default. An AGHQ fit leaves
 `offset === nothing`: its offset is kept in `integration.data.offset`, which the AGHQ
 post-fit route uses.
+`variational` is `true` for a fit from [`fit_binomial_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct BinomialFit
     β::Vector{Float64}
@@ -169,7 +171,11 @@ struct BinomialFit
     integration::Union{Nothing,AGHQFitInfo}
     loading_ridge::Float64   # the fit's `loading_ridge` kwarg; `Inf` = ridge off
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (13 positional args): not a variational fit.
+BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation, integration, loading_ridge, offset) =
+    BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation, integration, loading_ridge, offset, false)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
@@ -199,7 +205,7 @@ function Base.show(io::IO, f::BinomialFit)
     p, K = size(f.Λ)
     print(io, "BinomialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED",
           (f.saturation !== nothing && (f.saturation.n_clamp > 0 || f.saturation.n_wcollapse > 0)) ?
               ", SATURATED ($(max(f.saturation.n_clamp, f.saturation.n_wcollapse)) cells)" : "", ")")

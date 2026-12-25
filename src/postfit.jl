@@ -747,6 +747,23 @@ function _warn_ic_not_converged!(fit)
     return
 end
 
+# Fits made by a variational fitter (`fit_*_gllvm_va`): `loglik` holds the maximised ELBO, a
+# lower bound on the marginal log-likelihood (refs #1193). The display labels it, and the
+# public `aic` / `bic` warn once per fit; internal callers use `_aic_value`, which does not.
+_is_variational(fit) = hasfield(typeof(fit), :variational) && fit.variational
+_ll_label(fit) = _is_variational(fit) ? "ELBO (lower bound on logLik)" : "logLik"
+_aic_label(fit) = _is_variational(fit) ? "AIC from the ELBO" : "AIC"
+function _warn_ic_variational!(fit)
+    _is_variational(fit) || return
+    @warn "aic and bic of a variational fit are computed from its maximised lower bound (ELBO), " *
+        "not from the log-likelihood. The distance between the two differs between models and " *
+        "data sets, so these values are not a safe basis for choosing between models. Refit with " *
+        "the Laplace fitter (the same name without `_va`) to compare models." maxlog = 1 _id =
+        Symbol("ic_variational:", objectid(fit))
+    return
+end
+_aic_value(fit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
+
 _loglik(fit::GllvmFit)         = fit.logLik
 _loglik(fit::GaussianREMLFit)  = fit.reml_loglik
 _loglik(fit::PhyloGaussianFit) = -fit.negll
@@ -846,6 +863,11 @@ StatsAPI.dof(fit::AnyGllvmFit) = _nparams(fit)
     loglikelihood(fit) -> Float64
 
 Return the maximized marginal log-likelihood of `fit`.
+
+For a variational fit (`fit_poisson_gllvm_va` and the other `fit_*_gllvm_va`) the value is
+the maximised ELBO: a lower bound on the marginal log-likelihood, not the log-likelihood.
+Differences between two such values are not likelihood-ratio statistics. gllvmTMB stops with
+an error instead for its variational fits.
 """
 function StatsAPI.loglikelihood(fit::AnyGllvmFit)
     ll = _loglik(fit)
@@ -872,8 +894,16 @@ end
 
 Akaike information criterion `2k − 2ℓ`: `k` the free-parameter count (`dof(fit)`),
 `ℓ` the maximised marginal log-likelihood (`loglikelihood(fit)`).
+
+For a variational fit (`fit_*_gllvm_va`) `ℓ` is the maximised ELBO, a lower bound on the
+log-likelihood. How far below it lies differs between models and data sets, so `aic` and
+[`bic`](@ref) then warn (once per fit) that the value is not a safe basis for choosing
+between models. Compare Laplace fits instead.
 """
-StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
+function StatsAPI.aic(fit::AnyGllvmFit)
+    _warn_ic_variational!(fit)
+    return _aic_value(fit)
+end
 
 """
     bic(fit, n) -> Float64
@@ -882,23 +912,31 @@ StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelih
 Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
-cell-count convention, not the number of sites.
+cell-count convention, not the number of sites. The exception is a `PoissonFit` whose
+observation `weights` are all 0 or 1: there `bic(fit, Y)` counts the weight-1 cells only.
+
+For a variational fit `ℓ` is a lower bound on the log-likelihood and `bic` warns, as
+[`aic`](@ref) does.
 
 A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
 `ArgumentError` that asks for `Y` or `n`.
 """
-StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
+function StatsAPI.bic(fit::AnyGllvmFit, n::Integer)
+    _warn_ic_variational!(fit)
+    return StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
+end
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
 """
     bic(fit::PoissonFit)
 
-Always an `ArgumentError`: a weighted fit gives the same refusal as [`aic`](@ref), and any
-other fit asks for the observation count, as `bic(fit, n)` or `bic(fit, Y)`.
+Always an `ArgumentError`: a fit with weights other than 0 and 1 gives the same refusal as
+[`aic`](@ref), and any other fit asks for the observation count, as `bic(fit, n)` or
+`bic(fit, Y)`.
 """
 function StatsAPI.bic(fit::PoissonFit)
-    _loglik(fit)                       # weighted fit: same refusal as aic(fit)
+    _loglik(fit)                       # weights other than 0 and 1: same refusal as aic(fit)
     throw(ArgumentError("bic for PoissonFit needs the number of observations: supply n or Y, " *
         "as bic(fit, n) or bic(fit, Y)."))
 end
@@ -931,6 +969,10 @@ do not retain the mask they were fitted with, so pass it explicitly here for a
 masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
 the training size whose eltype does not allow `missing` (for example with imputed
 values in the unobserved cells), its training mask is counted.
+
+Binomial trial numbers do not change the count: a cell with `N = 10` trials is one
+observation, as in gllvmTMB. `nobs` therefore has no `N` keyword. Observation weights do not
+change it either: a cell with weight 0 is still counted.
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -1210,13 +1252,13 @@ _summary_not_converged_suffix(fit) =
 Return a concise string summary of a fitted GLLVM model.
 """
 Base.summary(fit::GllvmFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "exact Gaussian/Laplace ($(fit.integration.reason)) ") * "Gaussian GLLVM fit (p=$(fit.model.p), K=$(fit.model.K), logLik=$(round(fit.logLik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
-Base.summary(fit::BinomialFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Binomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
-Base.summary(fit::PoissonFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Poisson GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
-Base.summary(fit::NBFit) = "NegativeBinomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::BinomialFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Binomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), $(_ll_label(fit))=$(round(fit.loglik; sigdigits=5)), $(_aic_label(fit))=$(round(_aic_value(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::PoissonFit) = (fit.integration===nothing ? "" : fit.integration.actual===:aghq ? "AGHQ(k=$(fit.integration.k)) " : "Laplace ($(fit.integration.reason)) ") * "Poisson GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), $(_ll_label(fit))=$(round(fit.loglik; sigdigits=5)), $(_aic_label(fit))=$(round(_aic_value(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::NBFit) = "NegativeBinomial GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), $(_ll_label(fit))=$(round(fit.loglik; sigdigits=5)), $(_aic_label(fit))=$(round(_aic_value(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::NB1Fit) = "NB1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::GP1Fit) = "GP1 GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
-Base.summary(fit::BetaFit) = "Beta GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
-Base.summary(fit::GammaFit) = "Gamma GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::BetaFit) = "Beta GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), $(_ll_label(fit))=$(round(fit.loglik; sigdigits=5)), $(_aic_label(fit))=$(round(_aic_value(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
+Base.summary(fit::GammaFit) = "Gamma GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), $(_ll_label(fit))=$(round(fit.loglik; sigdigits=5)), $(_aic_label(fit))=$(round(_aic_value(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::OrdinalFit) = "Ordinal GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::TweedieFit) = "Tweedie GLLVM fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), logLik=$(round(fit.loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
 Base.summary(fit::GaussianREMLFit) = "Gaussian REML fit (p=$(size(fit.Λ, 1)), K=$(size(fit.Λ, 2)), reml_loglik=$(round(fit.reml_loglik; sigdigits=5)), AIC=$(round(aic(fit); sigdigits=5)))" * _summary_not_converged_suffix(fit)
@@ -1243,8 +1285,8 @@ function Base.show(io::IO, ::MIME"text/plain", fit::BinomialFit)
     println(io, summary(fit))
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", link = ", nameof(typeof(fit.link)))
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    println(io, "  ", _ll_label(fit), " = ", round(fit.loglik; sigdigits = 7),
+            ", ", _aic_label(fit), " = ", round(_aic_value(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 
@@ -1260,13 +1302,33 @@ Base.show(io::IO, fit::GllvmFit) =
 _loadings(fit::PoissonFit) = fit.Λ
 # A weighted fit maximises a weighted objective, not a likelihood: as gllvmTMB's logLik()
 # (which aborts for non-unit weights), loglikelihood / aic / bic refuse it. The objective
-# itself stays in `fit.loglik`.
+# itself stays in `fit.loglik`. Weights that are all exactly 0 or 1 only choose which cells
+# enter, so the objective is then the ordinary log-likelihood of the weight-1 cells (the same
+# fit as with the weight-0 cells masked), and it is returned (refs #1598; gllvmTMB issue 1905).
+_zero_one_weights(W::AbstractMatrix) = all(w -> w == 0 || w == 1, W)
 function _loglik(fit::PoissonFit)
-    fit.weights === nothing || throw(ArgumentError(
-        "the log-likelihood is undefined for a fit with observation weights: it maximised a " *
-        "weighted objective, not an ordinary likelihood (fit.loglik holds that objective). " *
-        "Refit without weights for likelihood-based comparison (loglikelihood, aic, bic)."))
+    fit.weights === nothing || _zero_one_weights(fit.weights) || throw(ArgumentError(
+        "the log-likelihood is undefined for a fit with observation weights other than 0 and 1: " *
+        "it maximised a weighted objective, not an ordinary likelihood (fit.loglik holds that " *
+        "objective). Refit without weights, or with weights that are all 0 or 1, for " *
+        "likelihood-based comparison (loglikelihood, aic, bic)."))
     return fit.loglik
+end
+
+# BIC's n for a fit with 0/1 weights: only the weight-1 cells entered the likelihood. `nobs`
+# keeps its own rule (every observed cell, whatever its weight), as in gllvmTMB. The stored
+# weights are 0 at unobserved cells too.
+function StatsAPI.bic(fit::PoissonFit, Y::AbstractMatrix; mask = nothing)
+    fit.weights === nothing && return StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+    _loglik(fit)                       # weights other than 0 and 1: same refusal as aic(fit)
+    for (what, A) in (("Y", Y), ("mask", mask))
+        A === nothing || size(A) == size(fit.weights) || throw(DimensionMismatch(
+            "bic: $what is $(size(A)); this weighted fit was made with a $(size(fit.weights)) " *
+            "response. Pass the training $what, or bic(fit, n) with your own count."))
+    end
+    n = count(i -> fit.weights[i] == 1 && !ismissing(Y[i]) && (mask === nothing || mask[i]),
+              CartesianIndices(fit.weights))
+    return StatsAPI.bic(fit, n)
 end
 
 function _nparams(fit::PoissonFit)
@@ -1451,8 +1513,8 @@ function Base.show(io::IO, ::MIME"text/plain", fit::PoissonFit)
     end
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", link = ", nameof(typeof(fit.link)))
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    println(io, "  ", _ll_label(fit), " = ", round(fit.loglik; sigdigits = 7),
+            ", ", _aic_label(fit), " = ", round(_aic_value(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 
@@ -1583,8 +1645,8 @@ function Base.show(io::IO, ::MIME"text/plain", fit::NBFit)
     println(io, "Negative-binomial GLLVM fit")
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", link = ", nameof(typeof(fit.link)), ", dispersion r = ", round(fit.r; sigdigits = 4))
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    println(io, "  ", _ll_label(fit), " = ", round(fit.loglik; sigdigits = 7),
+            ", ", _aic_label(fit), " = ", round(_aic_value(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 
@@ -1936,8 +1998,8 @@ function Base.show(io::IO, ::MIME"text/plain", fit::BetaFit)
     println(io, "Beta GLLVM fit")
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", link = ", nameof(typeof(fit.link)), ", precision φ = ", round(fit.φ; sigdigits = 4))
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    println(io, "  ", _ll_label(fit), " = ", round(fit.loglik; sigdigits = 7),
+            ", ", _aic_label(fit), " = ", round(_aic_value(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 
@@ -2840,8 +2902,8 @@ function Base.show(io::IO, ::MIME"text/plain", fit::ExponentialFit)
     println(io, "Exponential GLLVM fit")
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", link = ", nameof(typeof(fit.link)))
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    println(io, "  ", _ll_label(fit), " = ", round(fit.loglik; sigdigits = 7),
+            ", ", _aic_label(fit), " = ", round(_aic_value(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 
@@ -2850,8 +2912,8 @@ function Base.show(io::IO, ::MIME"text/plain", fit::GammaFit)
     println(io, "Gamma GLLVM fit")
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", link = ", nameof(typeof(fit.link)), ", shape α = ", round(fit.α; sigdigits = 4))
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    println(io, "  ", _ll_label(fit), " = ", round(fit.loglik; sigdigits = 7),
+            ", ", _aic_label(fit), " = ", round(_aic_value(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 
@@ -3418,8 +3480,8 @@ function Base.show(io::IO, ::MIME"text/plain", fit::DeltaGammaFit)
     println(io, "Delta-Gamma GLLVM fit (two-part)")
     println(io, "  responses p = ", p, ", latent factors K = ", K,
             ", shape α = ", αstr)
-    println(io, "  logLik = ", round(fit.loglik; sigdigits = 7),
-            ", AIC = ", round(aic(fit); sigdigits = 7))
+    println(io, "  ", _ll_label(fit), " = ", round(fit.loglik; sigdigits = 7),
+            ", ", _aic_label(fit), " = ", round(_aic_value(fit); sigdigits = 7))
     print(io,   "  converged = ", fit.converged, " (", fit.iterations, " iterations)")
 end
 

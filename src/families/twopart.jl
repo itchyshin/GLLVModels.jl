@@ -804,11 +804,8 @@ log-responses + `σ₀ = sd(log y_{>0})`.
   explicit opt-in): one scalar sdlog `σ` for every species.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap. This
+`:fisher`); the mode search does not depend on it. For this family the two
+curvatures are the same, so both selectors give the identical objective. This
 holds under both `predictor` modes.
 
 Data with no finite maximum. If a species has its own sdlog (`disp_group = :species`)
@@ -1045,11 +1042,8 @@ Fit a Hurdle-Poisson two-part GLLVM by L-BFGS over `[βz; βc; vec(Λc)]` (Λz=0
 `logit(empirical P(y>0))` + `log` mean positive count + SVD loadings.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family the two
+curvatures are the same, so both selectors give the identical objective.
 """
 function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -1218,11 +1212,9 @@ end
 Fit a Hurdle-NB two-part GLLVM by L-BFGS over `[βz; βc; vec(Λc); log r]` (Λz=0).
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family no observed
+count-part weight is implemented yet, so both selectors give the identical
+Fisher-weight objective, which differs from TMB's.
 """
 function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -1402,6 +1394,8 @@ independent estimate.)
 the fit had none); [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
 `hessian` is the Laplace log-det curvature the fit was made with (`:observed` or `:fisher`);
 `confint` rebuilds the same objective from it.
+`variational` is `true` for a fit from [`fit_delta_gamma_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct DeltaGammaFit
     βz::Vector{Float64}
@@ -1415,7 +1409,11 @@ struct DeltaGammaFit
     disp_group::Symbol
     offset::Union{Nothing,Matrix{Float64}}   # training count offset (p×n); `nothing` = none
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (11 positional args): not a variational fit.
+DeltaGammaFit(βz, βc, Λc, α, loglik, converged, iterations, predictor, disp_group, offset, hessian) =
+    DeltaGammaFit(βz, βc, Λc, α, loglik, converged, iterations, predictor, disp_group, offset, hessian, false)
 
 # Positional-compat constructors (hessian::Symbol precedent, e.g. binomial.jl):
 # old 7-/8-arg call sites default the newly-appended trailing field(s).
@@ -1434,7 +1432,7 @@ function Base.show(io::IO, f::DeltaGammaFit)
     p, K = size(f.Λc)
     αstr = f.α isa Real ? string(round(f.α; sigdigits = 4)) : "per-trait"
     print(io, "DeltaGammaFit(p=", p, ", K=", K, ", α=", αstr,
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
@@ -1477,9 +1475,8 @@ standardised positives.
   explicit opt-in): one scalar shape `α` for every species.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. DeltaGamma is the one
-two-part family whose observed count-part weight is implemented, so the two
-selectors genuinely differ here. This holds under both `predictor` modes.
+`:fisher`); the mode search does not depend on it. The Gamma part has its own
+observed weight, so the two selectors genuinely differ here. This holds under both `predictor` modes.
 """
 function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing, hessian::Symbol = :observed,
@@ -1975,9 +1972,7 @@ is out of scope (twin ZIP cut).
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. As for the no-covariate
-fitter, the observed count-part weight is not yet specialised for this family,
-so both selectors currently produce the identical objective (the
-`TWOPART_KNOWN_OPEN` census gap).
+fitter, `:observed` is the exact ZIP curvature (#739).
 """
 function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, hessian::Symbol = :observed,
@@ -2494,11 +2489,9 @@ gradient; warm start from the excess-zero share + positive-part success logits +
 SVD loadings.
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
-`:fisher`); the mode search does not depend on it. NOTE (2026-08-28): for this
-family the observed count-part weight is not yet specialised, so both selectors
-currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
-DeltaGamma is the only two-part family whose observed weight is implemented).
-Exposing the kwarg is the measurement prerequisite for closing that gap.
+`:fisher`); the mode search does not depend on it. For this family no observed
+count-part weight is implemented yet, so both selectors give the identical
+Fisher-weight objective, which differs from TMB's.
 """
 function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N::Integer,
         offset = nothing,
@@ -2586,9 +2579,8 @@ RCall Δ is out of scope (twin ZIP/ZINB cut; no live twin ZIB).
 
 `hessian` selects the two-part Laplace log-det curvature (`:observed` default /
 `:fisher`); the mode search does not depend on it. As for the no-covariate
-fitter, the observed count-part weight is not yet specialised for this family,
-so both selectors currently produce the identical objective (the
-`TWOPART_KNOWN_OPEN` census gap).
+fitter, no observed count-part weight is implemented yet, so both selectors
+give the identical Fisher-weight objective.
 """
 function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, N::Integer, γ_fixed = nothing, hessian::Symbol = :observed,

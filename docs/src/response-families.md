@@ -655,6 +655,14 @@ gllvm(@formula(y ~ 1 + temp), Yp, (temp = temp,); family = Gamma(), K = 2)  # sa
     Student-t's observed curvature can be genuinely negative; the
     positive-definiteness guard at the Laplace assembly handles that case.
 
+    This holds for Beta with the **logit** link only. With the probit or cloglog link
+    [`fit_beta_gllvm`](@ref) uses the expected (Fisher) curvature, because no observed
+    weight is available for those links. In 8 simulated probit data sets that value was
+    0.7 to 3.6 log-likelihood units above the one R `gllvm` reports at the same
+    estimates, and the difference carries into AIC, BIC and likelihood-ratio values. So
+    do not compare such values with those of another package, or of a Beta fit with the
+    logit link.
+
 !!! note "Laplace curvature: NB2 uses the observed Hessian (changed 2026-08-27)"
     The shared-dispersion NB2 route (`fit_nb_gllvm`, and `fit_gllvm` when it
     does not coerce to the grouped route) now uses the **observed** conditional
@@ -960,9 +968,9 @@ Delta-Gamma is a **no-X** surface: same fence as Delta-lognormal (no +X,
 
 **`predictor` mode (2026-08-28):** same kwarg as Delta-lognormal above —
 [`fit_delta_gamma_gllvm`](@ref)'s `predictor::Symbol`, `:separate` (default)
-or `:shared` (twin-identity mode, `gllvmTMB.cpp:2831-2844`). DeltaGamma is
-the one two-part family whose observed count-part weight is implemented, so
-`hessian = :observed` vs `:fisher` genuinely differ under `:shared` too.
+or `:shared` (twin-identity mode, `gllvmTMB.cpp:2831-2844`). DeltaGamma has
+its own observed count-part weight, so `hessian = :observed` vs `:fisher`
+genuinely differ under `:shared` too.
 
 ### Beta-binomial — `BetaBinom()`
 
@@ -1221,11 +1229,10 @@ fit = fit_gllvm(Y; family = OrderedBeta(0.0, 2.0, 3.0), K = 2)  # same — marke
 
 All two-part fitters (including the `_cov` variants) accept the
 `hessian = :observed | :fisher` curvature selector introduced for the one-part
-families. Honest scope: the observed count-part weight is currently implemented
-only for DeltaGamma, so for every other two-part family the two selectors
-produce the identical objective until their observed weights land (the recorded
-two-part curvature gap); the kwarg is exposed now as the measurement
-prerequisite for closing that gap.
+families. The two choices differ for DeltaGamma, ZIP and ZINB, which have an observed
+count-part weight. For DeltaLogNormal and HurdlePoisson the two curvatures are the same.
+For HurdleNB, BetaHurdle and ZIB they are not, but no observed weight is implemented yet,
+so both choices give the Fisher value.
 
 **Hurdle vs zero-inflated.** A *hurdle* model treats every zero as a
 non-occurrence and the positive part as a **zero-truncated** count. A

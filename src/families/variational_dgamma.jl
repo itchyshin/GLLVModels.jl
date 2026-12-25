@@ -143,7 +143,8 @@ from `log` mean positives, `Λc` from the SVD of positive-part log-residuals, a
 method-of-moments `α₀`) and finite-difference gradient, with the same `log α` clamp
 to `[log(1e-3), log(1e3)]` used by [`fit_gamma_gllvm_va`](@ref) to avoid the
 catastrophic-cancellation runaway in `α log α − logΓ(α)`. The returned `DeltaGammaFit`'s
-`loglik` field holds the maximised ELBO (a lower bound on the true log-marginal).
+`loglik` field holds the maximised ELBO (a lower bound on the true log-marginal);
+[`aic`](@ref) and [`bic`](@ref) warn on such a fit.
 The ELBO is derived for the log link only: any other `link` throws `ArgumentError`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
@@ -230,7 +231,7 @@ function fit_delta_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     α = exp(clamp(θ̂[2p + rr + 1], logαlo, logαhi))
-    return DeltaGammaFit(βz, βc, Λc, α, _fit_verdict(res)...)
+    return _mark_variational(DeltaGammaFit(βz, βc, Λc, α, _fit_verdict(res)...))
 end
 
 function fit_delta_gamma_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

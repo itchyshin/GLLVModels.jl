@@ -336,7 +336,7 @@ summary is `ordination`, which returns site and species coordinates rotated
 together for biplots:
 
 ```julia
-o = ordination(fp, Y)        # Y must match the matrix passed to the fitter
+o = ordination(fp, Y)        # the matrix passed to the fitter
 o.sites                       # n×K site scores (principal rotation of scores)
 o.species                     # p×K species loadings rotated with the same R
 o.rotation                    # K×K rotation (SVD of centred site scores)
@@ -865,7 +865,9 @@ When a Laplace fit looks unstable (a degenerate Hessian, implausible dispersion)
 the variational (`fit_*_gllvm_va`) drivers optimise an ELBO instead — slower but
 steadier; see [Response families](response-families.md). A `missing` cell is
 handled as on the Laplace fitters: the observation mask is derived, the cell is
-dropped from the ELBO, and the fitter reports that once.
+dropped from the ELBO, and the fitter reports that once. The value these fits report is
+the ELBO, a lower bound on the log-likelihood: the display labels it, and `aic` and `bic`
+warn on it. Use Laplace fits to compare models.
 
 The variational drivers use a Gaussian posterior with a **diagonal** covariance for
 each site, `q(z_s) = N(m_s, diag(v_s))`. R `gllvm`'s default is a full covariance per

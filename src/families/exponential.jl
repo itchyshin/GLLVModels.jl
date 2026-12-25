@@ -106,6 +106,8 @@ Result of [`fit_exponential_gllvm`](@ref): intercepts `β` (length p), loadings 
 and `iterations`. (No dispersion — the Exponential has `Var = μ²` fixed.)
 `offset` is the p×n training offset the fit was made with (`nothing` when it had none);
 [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
+`variational` is `true` for a fit from [`fit_exponential_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct ExponentialFit
     β::Vector{Float64}
@@ -116,7 +118,11 @@ struct ExponentialFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (8 positional args): not a variational fit.
+ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset) =
+    ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian, offset, false)
 
 # Pre-offset compat tier (7 positional args): no stored training offset.
 ExponentialFit(β, Λ, link, loglik, converged, iterations, hessian) =
@@ -132,7 +138,7 @@ ExponentialFit(β, Λ, link, loglik, converged, iterations) =
 function Base.show(io::IO, f::ExponentialFit)
     p, K = size(f.Λ)
     print(io, "ExponentialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 

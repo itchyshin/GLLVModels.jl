@@ -213,7 +213,7 @@ not establish agreement for its uncertainty or for other family combinations.
 | `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`) |
 | `residuals` (Dunn–Smyth + Pearson) | ✅ | all families |
 | `simulate` (parametric draw from a fit) | ✅ selected non-Gaussian | `simulate(fit, n)` for scalar-mean GLM-style fits and Tweedie; `simulate(fit, X)` for covariate fits. Two-part bootstrap CIs use internal samplers, but public `simulate` methods are not universal. |
-| `aic` / `bic` / `show` | ✅ | all families; direct [`fit_gaussian_gllvm`](@ref) without `X` and without a phylogenetic or animal block omits `p` trait intercepts from `dof` (ΔAIC = `2p` vs gllvmTMB at matched logLik — [#1434](https://github.com/itchyshin/GLLVModels.jl/issues/1434), the [`fit_gllvm`](@ref) route with `family = Normal()` counts them) |
+| `aic` / `bic` / `show` | ✅ | all families; direct [`fit_gaussian_gllvm`](@ref) without `X` and without a phylogenetic or animal block omits `p` trait intercepts from `dof` (ΔAIC = `2p` vs gllvmTMB at matched logLik — [#1434](https://github.com/itchyshin/GLLVModels.jl/issues/1434), the [`fit_gllvm`](@ref) route with `family = Normal()` counts them). Variational fits (`fit_*_gllvm_va`) show the ELBO, a lower bound on the logLik; `aic` / `bic` warn on them, where gllvmTMB stops with an error |
 | Σ_y / communality / correlation / phylo signal H² | ✅ Gaussian | report-ready extractors |
 | Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped dispersion · 🔨 per-trait ordinal | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma, the two-part families, and shared-cutpoint ordinal via `confint(fit, Y; method=…)`; per-trait ordinal-cutpoint CI endpoints are follow-ups; bootstrap is thread-parallel |
 | Ordination biplot | ✅ | |
@@ -428,7 +428,10 @@ Check these restrictions when translating an R analysis:
   route, `weights` multiply each cell's conditional log-density (as in gllvmTMB).
   With `K = 0`, integer weights act like stacked replicates on the marginal
   objective; with `K ≥ 1` they are not frequency weights — scaling every weight
-  by a constant does not scale `loglik` by that constant.
+  by a constant does not scale `loglik` by that constant. `loglikelihood`, `aic` and
+  `bic` refuse such a fit, except when every weight is exactly 0 or 1: the values are
+  then those of the weight-1 cells, and `bic(fit, Y)` counts those cells only, while
+  `nobs` counts every observed cell.
 - **Per-trait nuisance-parameter intervals** — grouped NB2/NB1/Beta/Gamma CIs
   are supported; grouped Tweedie and per-trait ordinal-cutpoint CI endpoints
   remain unavailable.
@@ -518,15 +521,25 @@ curvature is free of `y`. For other families and links, the two can differ.
 
 The documented choices and comparisons are:
 
-- **Using observed curvature:** NB1 (grouped route), `truncated_nbinom2`,
-  `Exponential`, `DeltaGamma`, **`Gamma`** through
+- **Using observed curvature:** NB1, NB2, Beta with the logit link, Student-t,
+  `truncated_nbinom2`, `Exponential`, `DeltaGamma`, ZIP, ZINB, **`Gamma`** through
   `fit_gllvm(Y; family = Gamma())` — and, as of 2026-08-28, the
   shared **Tweedie** route (`fit_tweedie_gllvm`) and **`Binomial`/probit**.
   TMB obtains observed curvature by differentiating the joint negative
   log-likelihood for each family.
-- **Still using the Fisher weight:** only **GP-1**. A minority of tested examples
-  fail badly under observed curvature, so GP-1 retains Fisher curvature. A
-  log-likelihood from GP-1 will not match `gllvmTMB` to machine precision.
+- **Still using the Fisher weight.** The log-likelihood of these fits, and so their AIC,
+  BIC and likelihood-ratio values, will not match TMB's to machine precision:
+  - **GP-1**, by decision: a minority of tested examples fail badly under observed
+    curvature.
+  - **Beta with the probit or cloglog link** ([`fit_beta_gllvm`](@ref) with `link`). Only
+    the logit link has an observed weight there. In 8 simulated probit data sets the
+    Fisher value was 0.7 to 3.6 log-likelihood units above the one R `gllvm` reports at
+    the same estimates ([#1229](https://github.com/itchyshin/GLLVModels.jl/issues/1229)).
+    `gllvmTMB` itself has only the logit link for Beta.
+  - **Other one-part family and link pairs without an observed default of their own**, for
+    example Gamma or NB2 with a link other than log.
+  - **Three two-part families:** Hurdle-NB, Beta-hurdle and ZIB. Their fitters accept
+    `hessian = :observed`, but it gives the same value as `:fisher`.
 - `Binomial` at the **cloglog** link and the grouped **Tweedie** route both
   default to `:observed`. For cloglog, numerical quadrature agrees with R to
   7.4e-12; the prior `:fisher` default was a Julia-side error. Grouped

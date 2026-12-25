@@ -173,7 +173,8 @@ Fit a Gamma GLLVM by maximising the **variational** lower bound
 estimating the shape `α` — the VA counterpart of [`fit_gamma_gllvm`](@ref) (which
 maximises the Laplace marginal). Same warm start (log row-mean intercepts + SVD
 loadings + `α₀=2`) and finite-difference gradient. The returned `GammaFit`'s
-`loglik` field holds the maximised ELBO (a lower bound on the true log-marginal).
+`loglik` field holds the maximised ELBO (a lower bound on the true log-marginal);
+[`aic`](@ref) and [`bic`](@ref) warn on such a fit.
 The ELBO is derived for the log link only: any other `link` throws `ArgumentError`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
@@ -226,7 +227,7 @@ function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     α̂ = exp(clamp(θ̂[p + rr + 1], logαlo, logαhi))
-    return GammaFit(β̂, Λ̂, α̂, link, _fit_verdict(res)...)
+    return _mark_variational(GammaFit(β̂, Λ̂, α̂, link, _fit_verdict(res)...))
 end
 
 function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

@@ -136,8 +136,14 @@ you need masked post-fit behaviour on integration routes.
 
 ```julia
 aic(fit)            # 2k − 2·logLik
-bic(fit, n)         # k·log(n_sites) − 2·logLik   (n_sites passed explicitly)
+bic(fit, Y)         # k·log(n) − 2·logLik, n = nobs(fit, Y): observed response cells
+bic(fit, n)         # the same with your own count n, for example the number of sites
 ```
+
+[`nobs`](@ref) counts the observed cells of `Y`, so `p × sites` for complete data, as
+gllvmTMB does. A binomial cell is one observation however many trials it has: the number
+of trials `N` does not enter `nobs` or `bic`, and neither function takes `N`. The two
+forms of `bic` have different penalties, so use the same one for every fit you compare.
 
 `k` is the free-parameter count (loadings counted modulo the `K(K−1)/2` rotational
 identifiability). Lower is better — compare fits with different `K` (or different
@@ -162,7 +168,18 @@ no warning, and `fit_gllvm(Normal())` estimates one common intercept, not one pe
 
 For non-Gaussian fits with `K ≥ 2`, make sure each candidate is the best of several
 starts first; a fit stuck at a local optimum (still `converged = true`) distorts the
-comparison. Displaying the fit shows family, dimensions, the log-likelihood, AIC, and
+comparison.
+
+A fit from a variational fitter (`fit_poisson_gllvm_va` and the other `fit_*_gllvm_va`)
+reports the maximised ELBO, a lower bound on the log-likelihood. The display labels it, and
+`aic` and `bic` warn, because the distance to the log-likelihood differs between models and
+data sets. Use Laplace fits to compare models.
+
+A Poisson fit with observation `weights` has no log-likelihood, so `aic` and `bic` stop with
+an error. Weights that are all 0 or 1 are the exception: they only choose the cells that
+enter, and `bic(fit, Y)` then counts the weight-1 cells.
+
+Displaying the fit shows family, dimensions, the log-likelihood, AIC, and
 convergence:
 
 ```julia
