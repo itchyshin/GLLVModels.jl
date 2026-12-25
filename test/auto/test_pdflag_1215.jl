@@ -1,4 +1,4 @@
-using GLLVModels, Test, Random, LinearAlgebra
+using GLLVModels, Test, Random, LinearAlgebra, StableRNGs
 const G = GLLVModels
 
 # Q-F16B-3: `hessian_positive_definite` was `min_eigenvalue > 0` with no tolerance, so a flat
@@ -6,13 +6,20 @@ const G = GLLVModels
 # needs the smallest eigenvalue to exceed 1e-8 times the largest.
 @testset "grouped fits: positive-definite flag uses a relative tolerance (Q-F16B-3)" begin
     unit = repeat(["g$k" for k in 1:8], 5)
-    boundary_fit(seed) = G.fit_grouped_gaussian(randn(MersenneTwister(seed), 1, 40);
-        terms = [GroupingTerm(:unit; mode = :indep)], unit = unit, iterations = 500, g_tol = 1e-6)
-
-    # seeds where the unit variance sits on the boundary and main reported PD = true with a
-    # smallest eigenvalue of 1e-9 to 1e-15 (noise on a flat direction)
-    for seed in (4, 10, 16, 21, 29, 32, 38)
-        f = boundary_fit(seed)
+    group = parse.(Int, chop.(unit; head = 1, tail = 0))
+    # The unit variance is on its boundary when the group means vary less than the noise implies:
+    # its maximum-likelihood estimate is 0 if SSB / 8 <= SSW / 32. Data sets well inside that
+    # region, whatever the random stream gives; the flag was `true` or `false` there on noise.
+    function on_boundary(y)
+        m = [sum(y[group .== g]) / 5 for g in 1:8]
+        5 * sum(abs2, m .- sum(m) / 8) / 8 < 0.7 * sum(abs2, y .- m[group]) / 32
+    end
+    draws = [randn(StableRNG(seed), 40) for seed in 1:60]
+    flat = filter(on_boundary, draws)
+    @test length(flat) >= 7
+    for y in flat
+        f = G.fit_grouped_gaussian(reshape(y, 1, 40); terms = [GroupingTerm(:unit; mode = :indep)],
+                                   unit = unit, iterations = 500, g_tol = 1e-6)
         @test f.term_covariances[1][1, 1] < 1e-6
         @test !f.hessian_positive_definite
     end

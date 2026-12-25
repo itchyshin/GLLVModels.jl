@@ -312,7 +312,7 @@ end
         end
 
         # 8. the two examples of issue #1260: whole sites masked, so the right answer is the fit
-        # without them; the complete Y gave standard errors 20 to 30% too small with no message
+        # without them; the complete Y gave other standard errors with no message
         @testset "a masked covariate fit and the complete Y (#1260)" begin
             for kind in (:cov, :ordinal_cov)
                 Y0, X = _data1223(kind, p, 60)
