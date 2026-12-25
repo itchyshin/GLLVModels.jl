@@ -49,3 +49,29 @@ end
     @test f.convergence.status in (:not_converged, :degenerate)
 end
 
+
+# The curvature check takes a full Hessian, about as costly as the fit. Above
+# `_GAUSSIAN_STOP_GAIN_DENSE_MAX` parameters it is skipped, and the stop alone decides.
+@testset "phylogenetic loadings: no full Hessian above the parameter limit" begin
+    model = GLLVModels.GllvmModel(60, 1, 0, false, 1, false)
+    pars = (Λ = ones(60, 1), Λ_W = nothing, σ_eps = 1.0, Λ_phy = ones(60, 1), σ_phy = nothing)
+    Σ = Matrix(1.0I, 60, 60)
+    res = GLLVModels.Optim.optimize(x -> sum(abs2, x), [1.0], GLLVModels.Optim.LBFGS())
+    calls = Ref(0)
+    nll(x) = (calls[] += 1; sum(abs2, x))
+    flat(x) = (calls[] += 1; 0.0 * sum(x))
+    conv, record = GLLVModels._gaussian_limit_verdict(model, pars, -1.0, res, true, Σ, flat,
+                                                      zeros(121), ())
+    @test conv
+    @test record.status === :converged
+    @test !record.pd_hessian        # not measured, so not claimed
+    @test calls[] == 0
+    conv, record = @test_logs (:warn, r"not positive") GLLVModels._gaussian_limit_verdict(
+        model, pars, -1.0, res, true, Σ, flat, zeros(3), ())
+    @test !conv
+    @test record.status === :degenerate
+    conv, record = GLLVModels._gaussian_limit_verdict(model, pars, -1.0, res, true, Σ, nll,
+                                                      zeros(3), ())
+    @test conv
+    @test record.pd_hessian
+end

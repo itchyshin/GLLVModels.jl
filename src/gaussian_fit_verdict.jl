@@ -48,8 +48,10 @@ end
 
 # Verdict of `_fit_gaussian_gllvm_exact` for a fit whose stop was judged by
 # `_gaussian_judge_stop!`. The first reason that applies wins: the stop itself, a limit, then
-# (with `Λ_phy` only) a curvature that is not positive definite. `nll` and `x` are the
-# objective and the stop, `blocks` the judging coordinates. Returns `(converged, FitConvergence)`.
+# (with `Λ_phy` only) a curvature that is not positive definite. That Hessian costs about as
+# much as the fit, so it is taken for at most `_GAUSSIAN_STOP_GAIN_DENSE_MAX` parameters, as in
+# `_gaussian_stop_gain`. `nll` and `x` are the objective and the stop, `blocks` the judging
+# coordinates. Returns `(converged, FitConvergence)`.
 # `flag_limits = false` is for bootstrap refits: a simulated data set at a limit is a draw like
 # any other, so it stays in the bootstrap sample as before.
 function _gaussian_limit_verdict(model::GllvmModel, pars, loglik::Real, res, stop_ok::Bool,
@@ -62,12 +64,14 @@ function _gaussian_limit_verdict(model::GllvmModel, pars, loglik::Real, res, sto
             vcat(model.K_phy > 0 ? ["Λ_phy"] : String[],
                  model.has_phy_unique ? ["σ_phy"] : String[]) :
             [string("trait ", t) for t in _heywood_traits_from(pars, model)]
-    pd = stop_ok && isempty(boundary) && model.K_phy > 0 &&
+    check_pd = stop_ok && isempty(boundary) && model.K_phy > 0 &&
+        length(x) <= _GAUSSIAN_STOP_GAIN_DENSE_MAX
+    pd = check_pd &&
         _gaussian_curvature_pd(z -> nll(_gaussian_fit_coords(z, blocks)),
                                _gaussian_judging_coords(x, blocks))
     status = !stop_ok ? :not_converged :
              !isempty(boundary) ? :boundary :
-             model.K_phy > 0 && !pd ? :degenerate : :converged
+             check_pd && !pd ? :degenerate : :converged
     status === :converged && model.K_phy == 0 &&
         return true, _fit_unavailable_convergence(loglik)
     _warn_gaussian_limit(status, boundary, phylo)
@@ -153,12 +157,13 @@ Why a Gaussian fit is, or is not, reported as converged. The first that applies:
 1. `:not_converged`: the search did not finish at an optimum.
 2. `:boundary`: a parameter is at a limit; [`boundary_params`](@ref) names it.
 3. `:degenerate`: the curvature is not positive definite, so some parameters are not
-   identified. Fits with phylogenetic loadings (`K_phy > 0`) are checked when they are made.
+   identified. Fits with phylogenetic loadings (`K_phy > 0`) and at most 100 parameters are
+   checked when they are made.
    For other fits it is checked here if the responses `y` are given, or are stored in the
    fit, and `confint` accepts the fit; otherwise this check is skipped.
 4. `:converged`.
 
-`fit.converged` is `false` for 1 and 2, and for 3 in a fit with phylogenetic loadings.
+`fit.converged` is `false` for 1 and 2, and for 3 in a fit that was checked when it was made.
 """
 function convergence_status(fit::GllvmFit; y::Union{Nothing, AbstractMatrix} = nothing)
     if !fit.converged
