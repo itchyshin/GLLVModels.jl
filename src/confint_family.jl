@@ -2823,7 +2823,7 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_zinb_gllvm(Yb; K = K, offset = offset) catch; return nothing end
+        fb = try fit_zinb_gllvm(Yb; K = K, offset = offset, _warn_zero_columns = false) catch; return nothing end
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc), log(fb.r)), converged = fb.converged,
                 loglik = fb.loglik)
     end

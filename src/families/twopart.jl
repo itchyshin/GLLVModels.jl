@@ -1829,6 +1829,9 @@ On such data the observed surface keeps rising as the site precision approaches
 singularity, so there is no interior maximum to report (gllvmTMB's `zi_poisson()`
 also fails there; #1006). `hessian = :fisher` gives a converged Fisher-weight Laplace
 fit, whose `loglik` is on that different surface.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
 """
 function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -1903,6 +1906,7 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                   "`hessian = :fisher` fits the Fisher-weight Laplace, which has no such wall."
         end
     end
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
     return ZIPFit(βz, βc, Λc, ll, conv, iters, _stored_offset(offset))
 end
 
@@ -2195,12 +2199,16 @@ observed curvature goes negative the site precision can approach singularity, so
 smallest eigenvalue is below `ZI_LAPLACE_EIGMIN_FLOOR` is a failed evaluation (as on the
 `zi_nbinom2()` route), and an optimum within 10% of the floor is reported
 `converged = false`. `:fisher` is unchanged and unguarded.
+
+A species with no non-zero count has no finite intercept estimate: the fit keeps its
+numbers, warns, and is reported `converged = false` (#1464).
 """
 function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_zero_columns::Bool = true)
     _refuse_mask_route("fit_zinb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -2208,6 +2216,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zinb_gllvm: hessian must be :observed or :fisher; got :$hessian"))
     _check_twopart_support("fit_zinb_gllvm", Y, _tp_count_ok, "non-negative integer counts")
+    _warn_zero_columns && _warn_all_zero_count_columns(Y, nothing; caller = "fit_zinb_gllvm")
     rr = rr_theta_len(p, K)
     βz0, βc0, Λc0 = _zi_warmstart(Y, K; offset = offset)
     θ0 = vcat(βz0, βc0, pack_lambda(Λc0), log(10.0))
@@ -2254,6 +2263,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                   "Laplace, which has no such wall."
         end
     end
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
     return ZINBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset))
 end
 

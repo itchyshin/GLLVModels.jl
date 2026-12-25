@@ -272,10 +272,11 @@ end
 
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
-# large negative value and still reports `converged = true` (except a Poisson fit in which every
-# species is all zero, which reports `false`: `_poisson_degenerate_converged`). The Poisson, ZIP and
-# hurdle-Poisson fitters call this once per public call; it only warns (no number changes). A column with even one non-zero
-# observed cell, a column with no observed cell at all, and sparse inputs are left alone.
+# large negative value and the optimiser still reports convergence. The Poisson, ZIP and ZINB
+# fitters call this once per public call; no number changes. ZIP and ZINB fits are then reported as not
+# converged (`_converged_veto_all_zero_columns`, #1464). A Poisson fit is only warned about, except one
+# in which every species is all zero, which reports `false` (`_poisson_degenerate_converged`). A column
+# with even one non-zero observed cell, a column with no observed cell at all, and sparse inputs are left alone.
 # `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
 # `_id`, which here is the fitter name and the exact column list written out (a Symbol made
 # from that text: equal only when the text is equal, so two different column sets can never
@@ -284,17 +285,25 @@ end
 function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractString)
     cols = _all_zero_count_column_indices(Y, mask)
     isempty(cols) && return nothing
-    # ZIP only: the zero-inflation logit can also absorb the column, so it runs off too (observed on 24 fits:
-    # logit +13 to +1600 and intercept -12 to -1500, with `converged = true`).
-    zinote = caller == "fit_zip_gllvm" ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
+    # ZIP and ZINB: the zero-inflation logit can also absorb the column, so it runs off too (observed on
+    # 24 ZIP fits: logit +13 to +1600 and intercept -12 to -1500).
+    zinote = caller in ("fit_zip_gllvm", "fit_zinb_gllvm") ? " The zero-inflation term of such a species also runs off to a large value, so it is not identified either." : ""
     # Hurdle: only the presence intercept runs off. The count part sees positive cells only, so the count
     # intercept of such a species does not enter the likelihood and stays at its start value.
     fate = caller == "fit_hurdle_poisson_gllvm" ?
         "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so `converged = true` does not mean either is identified." :
+        caller in ("fit_zip_gllvm", "fit_zinb_gllvm") ?
+        "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so the fit is reported as not converged." :
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified."
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but $fate$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
     return nothing
 end
+
+# Verdict half of the rule above. `user_fit` is the fitter's `_warn_zero_columns`: bootstrap refits and
+# restarts pass `false`, because a simulated data set that loses its only non-zero count must stay in
+# the bootstrap sample as before.
+_converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask, user_fit::Bool) =
+    conv && !(user_fit && !isempty(_all_zero_count_column_indices(Y, mask)))
 
 # _check_dispersion_init(x, name, caller; lo = 0.0, hi = Inf, scalar = false)
 #
