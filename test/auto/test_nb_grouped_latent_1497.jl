@@ -39,7 +39,7 @@ end
     rtrue = [2.0, 6.0, 2.0, 6.0]
     Y = [rand(rng, NegativeBinomial(rtrue[t], rtrue[t] / (rtrue[t] + exp(η[t, s])))) for t in 1:p, s in 1:n]
 
-    # The public default for NB2 is one dispersion per trait.
+    # `disp_group = :species` gives one dispersion per trait (the default is one shared dispersion).
     fit = fit_gllvm(Y; family = NegativeBinomial(), K = 1, disp_group = :species)
     @test fit isa NBGroupedFit
     @test link_residual(fit, Y) ≈ trigamma.(fit.r_group[fit.group]) rtol = 1e-12
