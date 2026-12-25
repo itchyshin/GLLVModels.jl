@@ -194,7 +194,8 @@ For **NB1, Beta, and the beta-binomial**, `fit_gllvm` defaults to
 **per-species** dispersion (matching gllvmTMB). Shared dispersion remains available
 via the named fitters `fit_nb1_gllvm` / `fit_beta_gllvm` /
 `fit_beta_binomial_gllvm`. **NB2** defaults to one shared `r` (`NBFit`); pass
-`disp_group = :species` for per-species `r`. Other dispersion families
+`disp_group = :species` for per-species `r`. The formula call `gllvm(@formula(y ~ 1), ...)`
+fits one dispersion per species for **NB2 and Gamma** too, as gllvmTMB does. Other dispersion families
 still default to one shared parameter; to vary by species (or by groups —
 gllvm's `disp.group`), use
 `disp_group = :species` on `fit_gllvm`, or the matching `_grouped` driver with a

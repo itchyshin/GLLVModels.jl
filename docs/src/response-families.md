@@ -607,8 +607,10 @@ rather than a general latent-variable analysis.
 ### Gamma — `Gamma()`
 
 For positive-continuous data with Var = μ²/α (constant coefficient of variation),
-the no-X public default remains shared-shape [`fit_gamma_gllvm`](@ref) /
-`fit_gllvm(...; family = Gamma())`. With shared site covariates, the public /
+`fit_gllvm(...; family = Gamma())` and [`fit_gamma_gllvm`](@ref) fit one shared shape.
+The formula call `gllvm(@formula(y ~ 1), ...; family = Gamma())` fits one shape per trait,
+as gllvmTMB does, so that it can be compared with `y ~ 1 + x`; add `disp_group = nothing`
+for one shared shape. With shared site covariates, the public /
 bridge default is [`fit_gamma_gllvm_grouped_cov`](@ref) (per-trait shape `α` +
 shared `γ`; twin API B) — including the [`gllvm`](@ref) `@formula` route with
 covariates. Shared-α + X remains the opt-in
@@ -620,6 +622,7 @@ report different `loglik`. Per-species shape without X is available via
 
 ```julia
 fit = fit_gllvm(Yp; family = Gamma(), K = 2)   # Yp > 0; shared α (no-X)
+fit1 = gllvm(@formula(y ~ 1), Yp, (temp = temp,); family = Gamma(), K = 2)   # one α per trait
 
 # +X: per-trait α (default) vs shared φ (opt-in)
 fit_trait  = fit_gamma_gllvm_grouped_cov(Yp; X = X, K = 2)   # length(fit_trait.α) == p
