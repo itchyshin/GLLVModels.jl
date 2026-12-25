@@ -577,10 +577,11 @@ end
 
 Non-Gaussian twin: forwards to `communality(fit, Y; kwargs...)`
 (src/link_residual.jl) for `PoissonFit`, `NBFit`, `BetaFit`, `GammaFit`,
-`BinomialFit`, `OrdinalFit`, `OrdinalPerTraitFit`.
+`BinomialFit`, `OrdinalFit`, `OrdinalPerTraitFit`, `StudentTFit` and the
+grouped-dispersion fits `NBGroupedFit`, `GammaGroupedFit` and `BetaGroupedFit`.
 """
 extract_communality(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
-                                OrdinalPerTraitFit},
+                                OrdinalPerTraitFit, _GroupedLatentFit},
                     Y::AbstractMatrix; kwargs...) = communality(fit, Y; kwargs...)
 
 """
@@ -631,7 +632,7 @@ end
 Non-Gaussian twin, forwards to `correlation(fit, Y; kwargs...)`.
 """
 extract_correlations(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
-                                 OrdinalPerTraitFit},
+                                 OrdinalPerTraitFit, _GroupedLatentFit},
                      Y::AbstractMatrix; kwargs...) = correlation(fit, Y; kwargs...)
 
 """
