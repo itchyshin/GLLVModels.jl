@@ -29,9 +29,14 @@ hashes to the contract's design_sha256, whose R fit did not converge, whose orac
 whose run commit is not an ancestor of HEAD or whose Julia sources or harness changed since it, or whose
 matched point is outside a bar.
 
+--allow-later-source (with --check only) accepts Julia sources that changed after the run. The receipt is then
+checked as a dated record of its run commit, as the sibling receipt tools do: the run must carry the hash of the
+source it loaded (results schema v2), that hash must be the run commit's own, and the harness files must be
+unchanged. A NOTE line says when HEAD's source differs. Writing a receipt never accepts later sources.
+
 Usage:
   python3 tools/core070_namespace_3_p1_receipts.py --run <retained-run-dir>
-  python3 tools/core070_namespace_3_p1_receipts.py --check [--root DIR]
+  python3 tools/core070_namespace_3_p1_receipts.py --check [--allow-later-source] [--root DIR]
 
 --check re-verifies the tracked copy and re-derives the case receipt and the case-map row; it exits
 nonzero on any difference.
@@ -61,8 +66,9 @@ GLLVMTMB_VERSION = "0.7.1"
 FILES = ["frozen_A.csv", "tree.nwk", "R_params_A.csv", "R_signal_A.csv", "R_summary_A.csv", "R_session.csv",
          "julia-results.json", "run-commit.json"]
 # Files whose bytes must be the same at the run commit and at HEAD (what the run executed).
-RUN_BOUND = ["src", "Project.toml", "tools/core070_namespace_3_d5_batch.R", "tools/core070_namespace_3_d5_batch.jl",
-             "tools/core070_namespace_3_d5_run.sh"]
+SOURCE_BOUND = ["src", "Project.toml"]
+HARNESS_BOUND = ["tools/core070_namespace_3_d5_batch.R", "tools/core070_namespace_3_d5_batch.jl",
+                 "tools/core070_namespace_3_d5_run.sh"]
 VERIFY_MARKER = "CORE070_NAMESPACE_3_D5_RUN_VERIFIED"
 SIGNAL_KEYS = [("H2", "H2"), ("Psi", "Psi"), ("V_eta", "V_eta")]
 
@@ -156,7 +162,7 @@ def check_contract(root):
     return c
 
 
-def verify_run(root, state):
+def verify_run(root, state, allow_later_source=False):
     """Verify one run directory against the contract; return the facts the receipt needs."""
     P = paths(root)
     c = check_contract(root)
@@ -181,10 +187,13 @@ def verify_run(root, state):
     rc = run["glvmodels_commit"]
     if git(root, "merge-base", "--is-ancestor", rc, "HEAD").returncode != 0:
         raise Refuse("run commit is not an ancestor of HEAD")
-    if git(root, "diff", "--quiet", rc, "HEAD", "--", *RUN_BOUND).returncode != 0:
-        raise Refuse("Julia sources or the harness changed between the run commit and HEAD")
     jr = load(state / "julia-results.json")
-    if jr.get("schema", "").endswith("/v2"):
+    v2 = jr.get("schema", "").endswith("/v2")
+    later_source = git(root, "diff", "--quiet", rc, "HEAD", "--", *SOURCE_BOUND).returncode != 0
+    if git(root, "diff", "--quiet", rc, "HEAD", "--", *HARNESS_BOUND).returncode != 0 or (
+            later_source and not (allow_later_source and v2)):
+        raise Refuse("Julia sources or the harness changed between the run commit and HEAD")
+    if v2:
         # v2 results record the hash of the Julia source the run loaded; it must be the run commit's own tree.
         if jr.get("source_sha256") != commit_source_sha256(root, rc):
             raise Refuse("Julia source hash in julia-results.json differs from the run commit's src and Project.toml")
@@ -202,7 +211,7 @@ def verify_run(root, state):
     ind = jr["independent"]
     ind_diffs = {"logLik": max_abs([r_ll], [ind["logLik"]]), "H2": max_abs(rsig["H2"], ind["H2"])}
     return {"c": c, "summ": summ, "sess": sess, "run": run, "jr": jr, "rsig": rsig, "r_ll": r_ll,
-            "diffs": diffs, "ind_diffs": ind_diffs, "state": state}
+            "diffs": diffs, "ind_diffs": ind_diffs, "state": state, "later_source": later_source}
 
 
 def case_receipt(root, v, verify_text):
@@ -342,9 +351,9 @@ def write(root, state):
     print("wrote", rel(root, P["casemap"]), f"({SOURCE_ID})")
 
 
-def check(root):
+def check(root, allow_later_source=False):
     P = paths(root)
-    v = verify_run(root, P["batch"])
+    v = verify_run(root, P["batch"], allow_later_source)
     verify_text = f"{VERIFY_MARKER} seed={APPROVED_SEED} matched_diffs={json.dumps(v['diffs'])}\n"
     if (P["batch"] / "verify.txt").read_text() != verify_text:
         raise Refuse("verify.txt differs from a fresh verification")
@@ -354,6 +363,9 @@ def check(root):
     text, derived = casemap_derived(root, rec)
     if text != derived:
         raise Refuse(f"{rel(root, P['casemap'])} row {SOURCE_ID} differs from its re-derivation")
+    if v["later_source"]:
+        print(f"NOTE: src or Project.toml changed after run commit {v['run']['glvmodels_commit']}; "
+              "this is a dated record of that commit, not a run of HEAD")
     print("CORE070_NAMESPACE_3_P1_RECEIPTS_CURRENT")
 
 
@@ -362,11 +374,14 @@ if __name__ == "__main__":
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--run", type=Path)
     g.add_argument("--check", action="store_true")
+    ap.add_argument("--allow-later-source", action="store_true", help="with --check: accept src changes after the run")
     ap.add_argument("--root", type=Path, default=ROOT)
     a = ap.parse_args()
+    if a.allow_later_source and not a.check:
+        ap.error("--allow-later-source goes with --check only")
     try:
         if a.check:
-            check(a.root.resolve())
+            check(a.root.resolve(), a.allow_later_source)
         else:
             write(a.root.resolve(), a.run.resolve())
     except Refuse as e:

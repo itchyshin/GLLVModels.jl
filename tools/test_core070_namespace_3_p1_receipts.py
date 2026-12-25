@@ -69,12 +69,21 @@ def state_copy(root, commit, tmp, name):
     run = json.loads((st / "run-commit.json").read_text())
     run["glvmodels_commit"] = commit
     (st / "run-commit.json").write_text(json.dumps(run))
+    bind_source(root, st, commit)
     return st
 
 
-def refuses(root, st, fragment):
+def bind_source(root, st, commit):
+    """Give the copied Julia results the source hash of the fixture's own commit (the tracked run has the real one)."""
+    jr = json.loads((st / "julia-results.json").read_text())
+    if jr["schema"].endswith("/v2") and commit != "0" * 40:
+        jr["source_sha256"] = R.commit_source_sha256(root, commit)
+        (st / "julia-results.json").write_text(json.dumps(jr))
+
+
+def refuses(root, st, fragment, **kw):
     try:
-        R.verify_run(root, st)
+        R.verify_run(root, st, **kw)
     except R.Refuse as e:
         return fragment in str(e), str(e)
     return False, "no refusal"
@@ -206,6 +215,22 @@ def main():
         (root / "src" / "m.jl").write_text("module M x = 1 end\n")
         git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "src changed")
         ok, msg = refuses(root, s, "changed between the run commit and HEAD"); expect("refuse_julia_source_changed_since_run", ok, msg)
+        # --allow-later-source: the same run is accepted as a dated record, and only with a bound source hash
+        late = v2_state("late", good)
+        expect("later_source_accepted_as_a_dated_record", R.verify_run(root, late, allow_later_source=True)["later_source"] is True)
+        ok, msg = refuses(root, late, "changed between the run commit and HEAD"); expect("refuse_later_source_without_the_option", ok, msg)
+        ok, msg = refuses(root, v2_state("latebad", "0" * 64), "Julia source hash", allow_later_source=True)
+        expect("refuse_later_source_with_a_wrong_hash", ok, msg)
+        s1 = v2_state("latev1", good)
+        jr = json.loads((s1 / "julia-results.json").read_text()); jr["schema"] = "core070-namespace-3-d5-julia-results/v1"
+        (s1 / "julia-results.json").write_text(json.dumps(jr))
+        ok, msg = refuses(root, s1, "changed between the run commit and HEAD", allow_later_source=True)
+        expect("refuse_later_source_without_a_bound_hash", ok, msg)
+        harness = root / "tools/core070_namespace_3_d5_batch.jl"
+        harness.write_text(harness.read_text() + "# edited\n")
+        git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "harness changed")
+        ok, msg = refuses(root, late, "changed between the run commit and HEAD", allow_later_source=True)
+        expect("refuse_changed_harness_with_the_option", ok, msg)
         s = state_copy(root, "0" * 40, tmp, "unrelated")
         ok, msg = refuses(root, s, "not an ancestor"); expect("refuse_run_commit_not_ancestor", ok, msg)
 
@@ -215,6 +240,7 @@ def main():
         st = root / R.LEDGER / "receipts/namespace/namespace-3-d5-p1"
         run = json.loads((st / "run-commit.json").read_text()); run["glvmodels_commit"] = commit
         (st / "run-commit.json").write_text(json.dumps(run))
+        bind_source(root, st, commit)
         # rebuild the receipt and row from the retargeted run so the fixture is self-consistent
         v = R.verify_run(root, st)
         vt = f"{R.VERIFY_MARKER} seed={R.APPROVED_SEED} matched_diffs={json.dumps(v['diffs'])}\n"

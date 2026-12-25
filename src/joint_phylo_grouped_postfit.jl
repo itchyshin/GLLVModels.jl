@@ -190,7 +190,7 @@ Returns the column table `(trait, H2, C2_non, Psi, V_eta)`. This method makes no
 claim of numerical agreement with R. With the default `residual_mode = :trait`
 the fit differs from R's Gaussian route (per-trait residual variance here, one
 shared residual SD in R). With `residual_mode = :shared` the residual layout
-matches R's model, but agreement with R has not been measured.
+matches R's model; the two were compared on one simulated data set only.
 """
 function extract_phylo_signal(fit::JointPhyloGroupedGaussianFit;
         species_level = nothing, ci::Bool = false)

@@ -179,8 +179,9 @@ Use `fit_gllvm(...; phylo=precision, grouping=terms)` for the public route.
 trait. `residual_mode=:shared` estimates one common residual variance (a single
 log-SD coordinate, `p - 1` fewer parameters), which is the residual layout of
 R's Gaussian route; `start` must then have the shorter length. The fit records
-its mode and every post-fit path rebuilds the objective with it. Agreement with
-R under `:shared` has not been measured. This optimizer does not establish
+its mode and every post-fit path rebuilds the objective with it. Under `:shared`
+the likelihood was compared with gllvmTMB 0.7.1 on one simulated data set (8 species,
+3 traits); no other design was compared. This optimizer does not establish
 qualification or R parity.
 """
 function fit_joint_phylo_grouped_gaussian(Y::AbstractMatrix{<:Real}, phy::PrecisionPhy; mask = nothing,

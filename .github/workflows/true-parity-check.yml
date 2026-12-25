@@ -72,7 +72,6 @@ jobs:
             tools/core070_inference_p1_receipts.py \
             tools/core070_isdm_p1_receipts.py \
             tools/core070_namespace_2_p1_receipts.py \
-            tools/core070_namespace_3_p1_receipts.py \
             tools/core070_postfit_p1_receipts.py \
             tools/core070_behaviour_receipts.py \
             tools/true_parity_fixture_receipts.py \
@@ -82,4 +81,7 @@ jobs:
             python3 "$tool" --check || { echo "::error::$tool --check failed"; fail=1; }
             echo "::endgroup::"
           done
+          echo "::group::tools/core070_namespace_3_p1_receipts.py --check --allow-later-source"
+          python3 tools/core070_namespace_3_p1_receipts.py --check --allow-later-source || { echo "::error::namespace-3 receipt check failed"; fail=1; }
+          echo "::endgroup::"
           exit $fail
