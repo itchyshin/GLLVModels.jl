@@ -1,7 +1,7 @@
-# Q-F4-2 (G5, 15 Dec 2026): `predict` and `residuals` of the Laplace NB, NB1, GP-1, Beta, Gamma and
-# ordinal fits take `mask` (as their `getLV` does) and read `missing` cells of `Y` as unobserved.
-# `residuals` returns NaN at unobserved cells. Before, `predict(fit, Y; mask = M)` was a MethodError
-# and `predict(fit, Y)` read the placeholder stored in a masked cell as data.
+# `predict` and `residuals` of the Laplace NB2, NB1, GP-1, Beta and Gamma fits take `mask` (as their
+# `getLV` does) and read `missing` cells of `Y` as unobserved; `residuals` returns NaN there (#1971).
+# Before, `predict(fit, Y; mask = M)` was a MethodError and `predict(fit, Y)` read the placeholder
+# stored in a masked cell as data. The ordinal methods already did this; their case guards it.
 using Test, GLLVModels, Random, Distributions
 
 const _PFM_P, _PFM_N = 5, 60
@@ -45,7 +45,7 @@ const _PFM_CASES = (
     (:ordinal, "OrdinalFit", Y -> fit_ordinal_gllvm(Y; K = 1, mask = _pfm_mask()), 1,   4),
 )
 
-@testset "post-fit mask (Q-F4-2)" begin
+@testset "post-fit mask" begin
     M = _pfm_mask()
     for (kind, label, fitter, ph0, ph1) in _PFM_CASES
         @testset "$label" begin
@@ -86,6 +86,32 @@ const _PFM_CASES = (
 
             # fitted values exist at every cell, masked or not
             kind === :ordinal || @test all(isfinite, P0)
+
+            if kind !== :ordinal
+                # Pearson residuals follow the same rule
+                Rp = residuals(fit, Ym; type = :pearson)
+                @test all(isnan, Rp[.!M]) && all(isfinite, Rp[M])
+                @test isequal(residuals(fit, Y1; type = :pearson, mask = M), Rp)
+
+                # predict uses the scores getLV gives for the same mask
+                Z = getLV(fit, Y0; mask = M, rotate = false)
+                @test predict(fit, Ym; type = :link) ≈ fit.β .+ fit.Λ * Z'
+
+                # a `missing` cell cannot be marked observed; a wrong shape is refused
+                @test_throws ArgumentError predict(fit, Ym; mask = trues(size(M)))
+                @test_throws ArgumentError residuals(fit, Ym; mask = trues(size(M)))
+                @test_throws DimensionMismatch predict(fit, Y0; mask = M[:, 1:end-1])
+
+                # a type that allows `missing` but holds none is the complete matrix
+                Yu = Matrix{Union{Missing, T}}(Y0)
+                @test predict(fit, Yu) == predict(fit, Y0)
+            end
+            # a NaN stored at a masked cell moves nothing (NB2 takes whole-number floats)
+            if kind in (:nb, :beta, :gamma)
+                Yn = Matrix{Float64}(Y0); Yn[.!M] .= NaN
+                @test predict(fit, Yn; mask = M) ≈ P0
+                @test isequal(isnan.(residuals(fit, Yn; mask = M, _pfm_rkw(kind, 1)...)), .!M)
+            end
         end
     end
 end

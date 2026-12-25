@@ -78,15 +78,18 @@ function _laplace_prediction_offset(stored, Y::AbstractMatrix, offset, mask,
         "matrix (or a scalar, or a length-$(p) vector)."))
 end
 
-# Post-fit `Y` / `mask` for the Laplace NB, NB1, GP-1, Beta, Gamma and ordinal fits (#Q-F4-2). A
-# `Y` with `missing` cells is accepted: the mask is derived from it and combined with an explicit
-# `mask` as the fitters do (`_resolve_obs_mask_cells`), and the `missing` cells are replaced by
-# `placeholder` so the typed `getLV` can run (the mask keeps those cells out of every contribution).
+# Post-fit `Y` / `mask` for the Laplace NB, NB1, GP-1, Beta and Gamma fits (#1971; the ordinal
+# fits have `_ordinal_prepare_postfit_y`). The mask is derived from `missing` cells of `Y` and
+# combined with an explicit `mask` as the fitters do (`_resolve_obs_mask_cells`). Every unobserved
+# cell is then overwritten with `placeholder`, so neither `missing` nor a NaN or fractional value
+# stored there reaches the typed `getLV`; the mask keeps those cells out of every contribution.
 # Complete `Y` with `mask = nothing` returns `(Y, nothing)` untouched.
 function _postfit_Y_mask(Y::AbstractMatrix, mask, placeholder)
     msk = _resolve_obs_mask_cells(mask, Y)
-    Missing <: eltype(Y) && (Y = map(y -> ismissing(y) ? placeholder : y, Y))
-    return Y, msk
+    msk === nothing || return _sanitize_unobserved(Y, msk, placeholder), msk
+    # No `missing` cell, but the element type may still allow one.
+    Missing <: eltype(Y) && (Y = convert(AbstractMatrix{nonmissingtype(eltype(Y))}, Y))
+    return Y, nothing
 end
 
 # `NaN` at the unobserved cells of a residual matrix (the R `NA` rule).
