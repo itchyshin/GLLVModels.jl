@@ -402,9 +402,10 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     # mask (or none) stays on the complete-data path below.
     msk = _derive_obs_mask(mask, Y; caller = "fit_gaussian_pervar_gllvm")
     _warn_constant_traits!(:pervar_constant_trait, Y, msk, nothing; caller = "fit_gaussian_pervar_gllvm",
-        consequence = "They hold no information on their loadings." * (c > 0 ? "" :
-            " Their own residual variance can go to zero, where the log-likelihood has no upper limit, so do " *
-            "not use loglik, aic or bic of this fit even when converged = true."))
+        consequence = "They show nothing about how the traits vary together." * (c > 0 ? "" :
+            " When the value is 0, or each trait has an intercept (the default), their own residual variance " *
+            "can go to zero, where the log-likelihood has no upper limit. Do not use loglik, aic or bic of " *
+            "such a fit even when converged = true; the estimates for the other traits can be wrong too."))
     if msk !== nothing && any(iszero, msk)
         return _fit_gaussian_pervar_masked(Y, msk; K = K, X = X, c = c, c² = c²,
             request = request, integration_controls = integration_controls,

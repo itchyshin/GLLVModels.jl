@@ -150,9 +150,11 @@ function _warn_zero_mean_large_trait_means!(y::AbstractMatrix, mask = nothing, o
     return nothing
 end
 
-# A trait whose observed cells are all equal (all zero, for example) says nothing about its loadings, and it
-# pulls a residual variance towards zero (#1568). The fit still runs, so this is a warning; `consequence` says
-# what the calling fitter does with such a trait. An offset is subtracted first, as it is part of the mean.
+# A trait whose observed cells are all equal (all zero, for example) shows nothing about how the traits vary
+# together (#1568). If the model can fit the value (it is 0, or the trait has an intercept), the trait pulls a
+# residual variance towards zero; if not, the value goes into the loadings and the residual SD. The fit still
+# runs, so this is a warning; `consequence` says what the calling fitter does with such a trait. An offset is
+# subtracted first, as it is part of the mean.
 function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
                                 consequence::AbstractString)
     p, n = size(y)
@@ -177,7 +179,8 @@ function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; ca
     isempty(constant) && return nothing
     shown = join(first(constant, 5), ", ") * (length(constant) > 5 ? ", ..." : "")
     _warn_unidentified_once(key,
-        "$caller: $(length(constant)) trait(s) have the same value in every observed cell (row(s) $shown of Y). " *
+        "$caller: $(length(constant)) trait(s) have the same value in every observed cell (row(s) $shown of Y" *
+        (offset === nothing ? "" : ", after the offset is taken off") * "). " *
         consequence * " Check these rows, or leave them out of Y. The fit is not changed by this warning. " *
         "Issued once per Julia session.")
     return nothing

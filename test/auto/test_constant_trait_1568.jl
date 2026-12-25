@@ -42,6 +42,37 @@ end
     end
 end
 
+# What the warning says about such a trait is true of the fits. In the ordinary data row 3 varies.
+@testset "constant trait: the wording matches the fit" begin
+    n = 60
+    X = GLLVModels._trait_intercept_design(5, n)
+    ordinary = fit_gaussian_gllvm(_ct_data(; n); K = 1)
+    for (c, design, absorbed) in ((0.0, nothing, true), (2.0, X, true), (2.0, nothing, false),
+                                  (-5.0, nothing, false))
+        Y = _ct_data(; n)
+        Y[3, :] .= c
+        logs = _ct_logs(() -> fit_gaussian_gllvm(Y; K = 1, X = design))
+        @test _ct_has(logs, "When the value is 0, or each trait has an intercept")
+        @test _ct_has(logs, "a value other than 0 goes into the loadings and the residual SD")
+        @test !_ct_has(logs, "no information on their loadings")
+        fit = fit_gaussian_gllvm(Y; K = 1, X = design)
+        if absorbed
+            @test abs(fit.pars.Λ[3, 1]) < 1e-3
+            @test fit.pars.σ_eps < ordinary.pars.σ_eps
+        else
+            @test abs(fit.pars.Λ[3, 1]) > 0.5 * abs(c)
+            @test fit.pars.σ_eps > ordinary.pars.σ_eps
+        end
+    end
+    # Per-trait variances: with a value other than 0 and no intercept there is no such limit problem.
+    Y = _ct_data(; n)
+    Y[3, :] .= 2.0
+    logs = _ct_logs(() -> fit_gaussian_pervar_gllvm(Y; K = 1, X = zeros(5, n, 0)))
+    @test _ct_has(logs, "When the value is 0, or each trait has an intercept (the default)")
+    @test fit_gaussian_pervar_gllvm(Y; K = 1, X = zeros(5, n, 0)).φ²[3] > 1
+    @test fit_gaussian_pervar_gllvm(Y; K = 1).φ²[3] < 1e-6
+end
+
 @testset "constant trait: masked cells and offsets" begin
     Y = _ct_data()
     M = trues(size(Y))
@@ -56,6 +87,11 @@ end
     O = zeros(size(Y))
     O[3, :] .= randn(MersenneTwister(3), size(Y, 2))
     @test !_ct_has(_ct_logs(() -> fit_gaussian_gllvm(Yo; K = 1, offset = O, iterations = 30)), _CT)
+    # Responses that vary only through the offset are constant once it is taken off, and the message says so.
+    Yo[3, :] .= O[3, :]
+    logs = _ct_logs(() -> fit_gaussian_gllvm(Yo; K = 1, offset = O, iterations = 30))
+    @test _ct_has(logs, _CT)
+    @test _ct_has(logs, "row(s) 3 of Y, after the offset is taken off")
 end
 
 @testset "ordinary data stays silent" begin
