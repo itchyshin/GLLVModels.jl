@@ -1,0 +1,1 @@
+- **`fit_gllvm` accepts `N` as another name for `trials` with `zi_binomial()` (refs #1520).** The other binomial routes already take `N`. Passing both is an `ArgumentError`. `fit_zi_gllvm` itself still takes `trials` only.

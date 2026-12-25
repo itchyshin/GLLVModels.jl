@@ -1372,7 +1372,7 @@ Return a tidy coefficient table for `fit` at response matrix `Y`. For
 function StatsAPI.coeftable(fit::GllvmFit; y = nothing, kwargs...)
     y_mat = y !== nothing ? y : (hasproperty(fit, :y) ? fit.y : nothing)
     y_mat === nothing && throw(ArgumentError(
-        "`y` matrix must be supplied to compute coeftable for GllvmFit: coeftable(fit, y)"))
+        "response matrix `Y` must be supplied to compute coeftable for GllvmFit: coeftable(fit, Y)"))
     return StatsAPI.coeftable(fit, y_mat; kwargs...)
 end
 
