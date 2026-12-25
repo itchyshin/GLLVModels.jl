@@ -231,7 +231,7 @@ JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
 JROW["str_phylo_latent_unique"] = phy_jrow("phylo"; unique = true)
 # str_phylo_latent_poisson: Julia main has no exported multi-trait non-Gaussian phylo_latent fitter
 # (phylo_poisson_xlv.jl is an internal S1 proof; fit_phylo_glm is a per-species intercept, a different model).
-# Draft PR #1658 adds fit_phylo_latent_poisson_gllvm (Poisson, log link, d, tree, unique = FALSE). The JROW is
+# PR #1658 added fit_phylo_latent_poisson_gllvm (Poisson, log link, d, tree, unique = FALSE). The JROW is
 # defined only when that function exists, so on main jl_driver still raises NO_JULIA_ROW_DEFINED and compare.py
 # keeps the row MISSING_IN_JULIA; with #1658 installed the row is scored (gllvm-build-1206, 6 Dec).
 if isdefined(GLLVModels, :fit_phylo_latent_poisson_gllvm)
@@ -584,7 +584,7 @@ end
 JROW["ext_profile_targets_tmbprofile"] = function (DATADIR)
     f, Y = gbase_j(DATADIR); pt = profile_targets(f; y = Y)
     o = Dict{String, Any}("n.targets" => Float64(length(pt)),
-                          "ls.sigma_eps" => pt["sigma_eps"].estimate, ".rule" => "exact")
+                          "sigma_eps" => pt["sigma_eps"].estimate, ".rule" => "exact")
     for i in 1:5; o["b.t$i"] = pt["beta[$i]"].estimate; end
     o
 end
@@ -839,14 +839,16 @@ JROW["jonly_aghq"] = fitrow("pois"; fam = Poisson(), K = 1, rule = "AGHQ9", kw =
 
 # ---- miss rows with a Julia twin on a draft GLLVModels.jl PR (gllvm-build-1206, 6 Dec) ----
 # Defined only when the Julia function exists: on main jl_driver raises NO_JULIA_ROW_DEFINED -> MISSING_IN_JULIA.
-# miss_fixed_effect_priors: draft #1677; miss_screen: draft #1678.
+# miss_fixed_effect_priors and miss_screen: written for #1677 and #1678, which were closed; adapted 25 Dec to the functions that are on main.
 if isdefined(GLLVModels, :fixed_effect_priors)
     JROW["miss_fixed_effect_priors"] = function (DATADIR)
         W = rdata(DATADIR, "bin_x"); Y = Ymat(W); p, n = size(Y); tn = ["t$j" for j in 1:p]
         X = zeros(p, n, 1); for j in 1:p, i in 1:n; X[j, i, 1] = W["x1"][i]; end
         pri = fixed_effect_priors("logit"; intercepts = tn .* "::(Intercept)", slopes = ["x1"],
             standardized = true, intercept_scale = 2, slope_scale = 0.5, additional_variance = 0.7)
-        f = fit_gllvm_cov(Y; family = Binomial(), X = X, K = 1, priors = pri,
+        tab = (prior = ["normal($m, $sd)" for (m, sd) in zip(pri.mean, pri.sd)], class = fill("fixef", length(pri.sd)), coef = pri.coefficient,
+            dpar = fill("mu", length(pri.sd)), scale = fill("link", length(pri.sd)))
+        f = fit_gllvm_cov(Y; family = Binomial(), X = X, K = 1, priors = tab,
             coefficient_names = ["x1"], response_names = tn)
         md = f.prior_metadata
         o = Dict{String, Any}("ll" => md.penalized_loglik)    # penalised (MAP) log-likelihood
@@ -857,7 +859,7 @@ if isdefined(GLLVModels, :fixed_effect_priors)
         o[".rule"] = "Laplace"; o
     end
 end
-if isdefined(GLLVModels, :screen_gllvm)
+if isdefined(GLLVModels, :screen_gllvmtmb)
     JROW["miss_screen"] = function (DATADIR)
         W = rdata(DATADIR, "bin_logit"); Y0 = Ymat(W); n = size(Y0, 2)       # p x n, 0/1
         Y = Matrix{Union{Missing,Float64}}(vcat(Y0, Y0[1:1, :], 1 .- Y0[2:2, :], reshape(Float64.((1:n) .<= 3), 1, :)))
@@ -865,23 +867,24 @@ if isdefined(GLLVModels, :screen_gllvm)
         for j in 1:p, i in 1:n
             (i * 7 + j * 13) % 23 == 0 && (Y[j, i] = missing)
         end
-        s = screen_gllvm(Y; family = Binomial(), trait_names = ["y$j" for j in 1:p])
+        nm = ["y$j" for j in 1:p]
+        s = screen_gllvmtmb(Y; family = Binomial(), trait_names = nm, latent_rank = 1)
         tr = screen_table(s, :traits); pr = screen_table(s, :pairs)
         sev = Dict("none" => 0, "imbalance" => 1, "extreme_imbalance" => 2, "moderate" => 3, "strong" => 4, "constant" => 5,
                    "invalid" => 6, "association" => 7, "strong_association" => 8, "duplicate" => 9, "complement" => 10, "no_overlap" => 11)
         o = Dict{String,Any}()
         put(k, v) = (!ismissing(v) && isfinite(v)) && (o[k] = Float64(v))
         for j in 1:p
-            r = tr[j]
-            put("q.prev.t$j", r.prevalence); put("q.nsucc.t$j", r.n_success)
-            put("q.minority.t$j", r.minority_count); put("q.nobs.t$j", r.n_obs)
-            put("q.sev.t$j", sev[r.severity])
+            r = findfirst(==(nm[j]), tr.trait)
+            put("q.prev.t$j", tr.prevalence[r]); put("q.nsucc.t$j", tr.n_success[r])
+            put("q.minority.t$j", tr.minority_count[r]); put("q.nobs.t$j", tr.n_obs[r])
+            put("q.sev.t$j", sev[tr.severity[r]])
         end
-        for r in pr
-            i = parse(Int, r.trait_i[2:end]); j = parse(Int, r.trait_j[2:end]); k = "$i.$j"
-            put("q.phi.$k", r.phi); put("q.disc.$k", r.discordant_n)
-            put("q.ham.$k", r.hamming_rate); put("q.npair.$k", r.n_pair)
-            put("q.psev.$k", sev[r.severity])
+        for r in eachindex(pr.trait_i)
+            i = parse(Int, pr.trait_i[r][2:end]); j = parse(Int, pr.trait_j[r][2:end]); k = "$i.$j"
+            put("q.phi.$k", pr.phi[r]); put("q.disc.$k", pr.discordant_n[r])
+            put("q.ham.$k", pr.hamming_rate[r]); put("q.npair.$k", pr.n_pair[r])
+            put("q.psev.$k", sev[pr.severity[r]])
         end
         o[".rule"] = "exact"
         o
