@@ -1,4 +1,5 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-05: #1649 scorecard row `ext_diagnose_kernel_separability`. Julia 1.10.14, `JULIA_NUM_THREADS=4`, `OPENBLAS_NUM_THREADS=1`. `julia --project=. test/test_parity_ext_diagnose_kernel_separability_1205.jl`: 20/20; `julia --project=. test/test_diagnostics.jl`: 117/117. R oracle regenerated with `generate_gllvmtmb_kernel_separability_fixture.R` against gllvmTMB `c6a2bce` (sources `R/kernel-helpers.R`). Cross-estimand left `NOT_COMPARABLE`; per-engine fixture pins only.
 2026-11-27: Coverage lane w7 (`cursor/1127cov-GLLVModels.jl-w7`). Tests only:
 `test/test_coverage_1127cov_w7.jl` (landed as `test/auto/test_coverage_w7_cv_grouped_lowrank_1127.jl`) targets `grouped_nongaussian_fit.jl`, `cv.jl`,
 `lowrank_cholesky.jl` (ranks 16/18/19 on main baseline). Standalone 25/25 pass,
