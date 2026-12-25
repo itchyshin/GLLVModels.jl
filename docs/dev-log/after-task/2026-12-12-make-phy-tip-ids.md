@@ -32,7 +32,7 @@ tips `1` and `3`, and `0` between tip `4` and either of the other tips.
 - `test/test_sparse_phy.jl`: regression for the ultrametric edge list
 - `docs/dev-log/check-log.md`: this run's tallies
 - `docs/dev-log/after-task/2026-12-12-make-phy-tip-ids.md`: this report
-- `AGENTS.md`: phase-snapshot bullet
+- `AGENTS.md`: phase-snapshot bullet (left out when this landed with batch L)
 
 ## Tests Added
 

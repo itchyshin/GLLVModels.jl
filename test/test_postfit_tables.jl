@@ -540,7 +540,9 @@ using Distributions: Normal, quantile
         # A trait index outside the matrix was a raw BoundsError, an empty index set an
         # "empty collection" error from the eigenvalue reduction, and a matrix that is not
         # symmetric was accepted (its blocks are symmetrised, Γ is not).
-        L = randn(Random.MersenneTwister(31), 6, 2)
+        # Fixed loadings, not random draws: those differ between Julia versions, and the rounding
+        # check below moves R by up to 2e-6 times the largest entry of Σ_shared.
+        L = [sin(3.0t + 5.0k) for t in 1:6, k in 1:2]
         Σ_shared = L * L' + 0.5I
         out = extract_coevolution_modules(Σ_shared; row_traits = [1, 2, 3], col_traits = [4, 5, 6])
         @test all(s -> s <= 1 + 1e-10, out.modules.singular_value)

@@ -236,8 +236,10 @@ end
     large = fit_phylo_latent_gllvm(1e4 .* Y, species; d = 2, tree = newick)
     @test large.converged
     @test large.iterations > 5
-    # A healthy fit keeps its verdict in small units: these data converge from the
-    # default start at 0.01, and the second fit reaches the same log-likelihood.
+    # Small units: the fit reaches the same maximum. Its `converged` flag is not compared.
+    # The gradient with respect to the loadings is 100 times larger in these units and `g_tol`
+    # is absolute, so on data like these the flag comes out either way (false in 7 of 12 seeds
+    # on Julia 1.10 and 5 of 12 on 1.13) at log-likelihoods equal to within 1e-11.
     rng = MersenneTwister(2)
     Lam1 = randn(rng, 4, 1)
     g = randn(rng, 8)
@@ -245,7 +247,7 @@ end
     Y1 = [t + Lam1[t, 1] * g[idx[o]] + e[t, o] for t in 1:n_t, o in 1:m]
     unit = fit_phylo_latent_gllvm(Y1, species; d = 1, tree = newick)
     small = fit_phylo_latent_gllvm(0.01 .* Y1, species; d = 1, tree = newick)
-    @test unit.converged && small.converged
+    @test unit.converged
     @test isapprox(small.loglik, unit.loglik - n_t * m * log(0.01); atol = 1e-6)
     # Which fit is returned: the first, unless the second is higher by more than
     # 1e-6, or converged at the same value when the first did not.

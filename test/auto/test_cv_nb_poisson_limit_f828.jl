@@ -49,11 +49,14 @@ _f828_pois(y, μ) =
             ll, _ = _f828_cell(_F828Shared(r), y, μ)
             @test ll ≈ logpdf(NegativeBinomial(r, r / (r + μ)), y)
         end
-        # The lower clamp changed the mean too (μ / r above 1e12).
-        r, μ = 1e-4, 1e9
-        ll, res = _f828_cell(_F828Shared(r), 3, μ)
-        @test ll ≈ logpdf(NegativeBinomial(r, r / (r + μ)), 3)
-        @test isfinite(res)
+        # A mean far above the size is capped at 1e12·r, so that a predicted mean that
+        # overflows still has a finite score. Just below the cap the mean is used as it is.
+        r = 1e-4
+        for (μ, used) in ((0.9e8, 0.9e8), (1e9, 1e8), (Inf, 1e8))
+            ll, res = _f828_cell(_F828Shared(r), 3, μ)
+            @test ll ≈ logpdf(NegativeBinomial(r, r / (r + used)), 3)
+            @test isfinite(res)
+        end
     end
 
     @testset "cv NB2 cell: a tiny mean" begin
