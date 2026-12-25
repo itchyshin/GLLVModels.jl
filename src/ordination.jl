@@ -41,10 +41,16 @@ This principal site-score rotation differs from the loading SVD used by
 `rotate=true`. For biplots, pair `sites` with `species` from this call—not with
 [`getLoadings`](@ref).
 
-`Y` (the `p×n` response matrix) must match what was passed to the fitting call — the
-fit does not store the data. Any other keyword (`X`, `N`, `X_lv`, `mask`, ...) is
-forwarded to `getLV`, so pass the same design the fit used: a `GllvmFit` with fixed
-effects needs `X = X`, a binomial fit with trials needs `N = N`. A `GllvmFit` that
+`Y` is the `p×n` response matrix; the fit does not store the data. Its traits (rows) must be
+those of the fit, in the same order; another number of traits is an error. Another number of
+sites (columns) is accepted: the scores are then those of the sites in `Y`, computed at the
+fitted parameters, and the rotation is taken from those sites. Pass the training `Y` for the
+ordination of the training sites. Fits that keep a value for every training site, for example
+observation weights or a row effect, can refuse other sites.
+
+Any other keyword (`X`, `N`, `X_lv`, `mask`, ...) is forwarded to `getLV`, so pass the same
+design the fit used: a `GllvmFit` with fixed effects needs `X = X`, a binomial fit with
+trials needs `N = N`. An argument that varies by site must have the sites of `Y`. A `GllvmFit` that
 estimated `β` but does not retain its design throws when `X` is omitted, rather
 than returning scores computed at a zero mean.
 """
@@ -85,8 +91,10 @@ like. Returns a `NamedTuple` with fields:
                      `axis_prop = s.^2 ./ sum(s.^2)`). These are the "% variance per
                      axis" figures conventionally printed on ordination-axis labels.
 
-`Y` (the `p×n` response matrix) must match what was passed to the fitting call — the
-fit does not store the data. With `rotate=true` (default) the canonical PRINCIPAL
+`Y` is the `p×n` response matrix; the fit does not store the data. Its traits (rows) must be
+those of the fit; another number of sites (columns) is accepted and gives the coordinates of
+the sites in `Y`, as described for [`ordination`](@ref). An argument that varies by site must
+have the sites of `Y`. With `rotate=true` (default) the canonical PRINCIPAL
 rotation is applied (see [`ordination`](@ref)); other keywords (`X`, `N`, ...) are
 forwarded to `ordination`.
 
