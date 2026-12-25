@@ -277,6 +277,29 @@ function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, contro
         stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
     end
     return res, params_hat, stop_ok, n_iter_total
+
+# Scale of one phylogenetic draw, for the restart start of a `has_phy_unique`
+# fit. With u = σ_phy .* φ and φ ~ N(0, Σ_phy) observed once, and no negative
+# entry in Σ_phy, the likelihood of u is maximised at σ_phy = u ./ v, where v > 0
+# solves v .* (Σ_phy \ v) = 1 (v = sqrt.(diag(Σ_phy)) when Σ_phy is diagonal,
+# larger when the rows are positively correlated). With negative entries v still
+# gives the best σ_phy among those with the signs of u. Written for w = 1 ./ v the
+# equation is w .* (Σ_phy * w) = 1, the minimum of the convex
+# w'Σ_phy w / 2 - sum(log, w). Coordinate descent has a closed-form positive root
+# in each coordinate, needs no inverse, and converges fast at high positive
+# correlation. It is slow when Σ_phy is nearly singular with negative entries; v
+# is then approximate, which is enough for a start: its result is kept only if better.
+# A row with zero variance gets v = 0.
+function _phy_unique_mean_scale(Σ_phy::AbstractMatrix)
+    p = size(Σ_phy, 1)
+    S = Matrix{Float64}(Σ_phy)
+    w = [S[t, t] > 0 ? 1 / sqrt(S[t, t]) : 0.0 for t in 1:p]
+    for _ in 1:100, t in 1:p
+        S[t, t] > 0 || continue
+        c = dot(view(S, :, t), w) - S[t, t] * w[t]
+        w[t] = (sqrt(c^2 + 4 * S[t, t]) - c) / (2 * S[t, t])
+    end
+    return [w[t] > 0 ? 1 / w[t] : 0.0 for t in 1:p]
 end
 
 """
@@ -951,35 +974,84 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 params_hat = Optim.minimizer(res)
             end
         end
-        max_flip_iters = p + 2  # safety cap
-        for _ in 1:max_flip_iters
-            nll_current = nll(params_hat)
-            best_drop = 0.0
-            best_idx  = 0
-            for t in 1:p
-                trial = copy(params_hat)
-                trial[ρ_range[t]] = -trial[ρ_range[t]]
-                drop = nll_current - nll(trial)
-                if drop > best_drop + 1e-8
-                    best_drop = drop
-                    best_idx  = t
+        # The restart above needs every ρ_phy at ~0 and starts from the raw trait
+        # means. It passes by a partial collapse (the PPCA start on the uncentred
+        # y - Xβ₀ puts the trait means into Λ_B, and ρ_phy ends small but not
+        # zero), and a sign pattern that the single flips below cannot reach.
+        # So after the flips (pass 1) build one more start in closed form: take
+        # the trait means of y - Xβ₀ out, fit Λ_B and σ_eps to what is left
+        # (PPCA), and give the means to ρ_phy, scaled for one draw with
+        # covariance Σ_phy. Always restart from it, and keep the result only when
+        # its NLL is lower than that of the optimum in hand: this start often
+        # leads to a better optimum although its own NLL is higher (owner ruling,
+        # 23 December 2026). An accepted restart is followed by the flips again
+        # (pass 2); a rejected one leaves the fit as it was.
+        for pass in 1:2
+            max_flip_iters = p + 2  # safety cap
+            for _ in 1:max_flip_iters
+                nll_current = nll(params_hat)
+                best_drop = 0.0
+                best_idx  = 0
+                for t in 1:p
+                    trial = copy(params_hat)
+                    trial[ρ_range[t]] = -trial[ρ_range[t]]
+                    drop = nll_current - nll(trial)
+                    if drop > best_drop + 1e-8
+                        best_drop = drop
+                        best_idx  = t
+                    end
+                end
+                best_idx == 0 && break
+                # Restart LBFGS from the best single-flipped point.
+                params_seed = copy(params_hat)
+                params_seed[ρ_range[best_idx]] = -params_seed[ρ_range[best_idx]]
+                res_flip = Optim.optimize(nll, params_seed, outer_optimizer, opts;
+                                           autodiff = :forward)
+                accepted_flip = Optim.minimum(res_flip) < Optim.minimum(res) - 1e-8
+                _optimizer_stage!(stages, :sign_flip, outer_optimizer, :forwarddiff, controls,
+                                  res_flip; accepted = accepted_flip)
+                if accepted_flip
+                    res = res_flip
+                    params_hat = Optim.minimizer(res)
+                else
+                    break
                 end
             end
-            best_idx == 0 && break
-            # Restart LBFGS from the best single-flipped point.
-            params_seed = copy(params_hat)
-            params_seed[ρ_range[best_idx]] = -params_seed[ρ_range[best_idx]]
-            res_flip = Optim.optimize(nll, params_seed, outer_optimizer, opts;
-                                       autodiff = :forward)
-            accepted_flip = Optim.minimum(res_flip) < Optim.minimum(res) - 1e-8
-            _optimizer_stage!(stages, :sign_flip, outer_optimizer, :forwarddiff, controls,
-                              res_flip; accepted = accepted_flip)
-            if accepted_flip
-                res = res_flip
-                params_hat = Optim.minimizer(res)
-            else
-                break
+            pass == 2 && break
+            # Means of y - Xβ₀, not of y, so that this start does not move with
+            # a constant added to y when X carries an intercept.
+            resid = Matrix{Float64}(y)
+            if q > 0
+                @inbounds for k in 1:q, s in 1:n, t in 1:p
+                    resid[t, s] -= X_fit[t, s, k] * β₀[k]
+                end
             end
+            resid_means = vec(mean(resid, dims = 2))
+            params_cf = copy(params₀)
+            σ_cf = max(σ_e₀, 1e-3)
+            if rr_B > 0
+                b_range = (q_in_params + diag_count + 1):(q_in_params + diag_count + rr_B)
+                if K < p
+                    Λ_cf, σ_ppca_cf = ppca_init(resid .- resid_means, K)
+                    σ_cf = max(σ_ppca_cf, 1e-3)
+                    params_cf[b_range] .= pack_lambda(Λ_cf ./ σ_cf)
+                else
+                    params_cf[b_range] .*= 0.1
+                end
+            end
+            v_cf = _phy_unique_mean_scale(Σ_phy)
+            for t in 1:p
+                params_cf[ρ_range[t]] = v_cf[t] > 0 ? resid_means[t] / (σ_cf * v_cf[t]) : 0.0
+            end
+            isfinite(nll(params_cf)) || break
+            res_cf = Optim.optimize(nll, params_cf, outer_optimizer, opts;
+                                    autodiff = :forward)
+            accepted_cf = Optim.minimum(res_cf) < Optim.minimum(res) - 1e-8
+            _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
+                              controls, res_cf; accepted = accepted_cf)
+            accepted_cf || break
+            res = res_cf
+            params_hat = Optim.minimizer(res)
         end
         t1 = time()  # account for sign-exploration time in cputime
     end

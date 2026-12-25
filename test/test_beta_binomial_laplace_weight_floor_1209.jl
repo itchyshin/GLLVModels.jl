@@ -53,7 +53,7 @@ using GLLVModels, Test, Random, Distributions, ForwardDiff, LinearAlgebra
         @test GLLVModels._bb_negative_weight_cells(Y, Nt, fit.Λ, fit.β, fit.φ) == (nfloor, p * n)
         # The grouped fitter uses the same kernel and gives the same warning.
         grouped = @test_logs (:warn, r"fit_beta_binomial_gllvm_grouped: .*curves upwards") match_mode = :any begin
-            GLLVModels.fit_beta_binomial_gllvm_grouped(Y; K = 1, N = Nt, disp_group = ones(Int, p))
+            GLLVModels.fit_beta_binomial_gllvm_grouped(Y; K = 1, N = Nt, group = ones(Int, p))
         end
         @test grouped.loglik ≈ fit.loglik atol = 1e-3
     end
