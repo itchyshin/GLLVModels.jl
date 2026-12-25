@@ -764,11 +764,23 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
     catch
         nothing
     end
+    # `pd` is the positive-definiteness of the observed information, as in
+    # `_tw_sigma_from_hessian_matrix` (src/confint_derived_wald.jl). An
+    # indefinite Hessian is still invertible, so "inv did not throw" is not
+    # that test: its inverse is not a covariance and can give a positive
+    # delta-method variance, i.e. a finite interval with no meaning.
     Σcov, pd = if H !== nothing && all(isfinite, H)
-        try
-            # pinned loadings are not parameters: invert the free block only
-            (_inv_free_block((H .+ H') ./ 2, _twolevel_pinned_indices(fit)), true)
-        catch
+        # Pinned loadings are not parameters: test and invert the free block only.
+        pinned = _twolevel_pinned_indices(fit)
+        free = setdiff(axes(H, 1), pinned)
+        Hs = (H .+ H') ./ 2
+        if isposdef(Symmetric(Hs[free, free]))
+            try
+                (_inv_free_block(Hs, pinned), true)
+            catch
+                (nothing, false)
+            end
+        else
             (nothing, false)
         end
     else
