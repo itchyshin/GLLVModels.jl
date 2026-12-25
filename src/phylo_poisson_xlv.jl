@@ -321,13 +321,13 @@ function _fit_phylo_poisson_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = Optim.minimizer(res)
     beta_hat, Lambda_hat, alpha_hat, sigma2_hat =
         _phylo_poisson_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    loglik, conv0, iters = _fit_verdict(res)
+    verdict = _phylo_xlv_verdict(res, g_tol)   # gradient test, as the other phylo xlv fitters (#505)
     gate = _phylo_zero_variance_verdict("_fit_phylo_poisson_xlv", sigma2_hat, phy,
-        loglik, conv0, Optim.g_residual(res))
+        verdict.loglik, verdict.converged, Optim.g_residual(res))
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), sigma2_phy = sigma2_hat,
-            loglik = loglik, converged = gate.converged,
-            iterations = iters, theta_packed = collect(theta_hat),
+            loglik = verdict.loglik, converged = gate.converged,
+            iterations = verdict.iterations, theta_packed = collect(theta_hat),
             convergence = gate.convergence)
 end
 
