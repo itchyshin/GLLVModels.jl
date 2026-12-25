@@ -6,9 +6,9 @@
 - **`em_fit_phylo` and `em_fit_phylo_squarem`: an all-zero or non-finite `σ_phy_init` is refused
   (refs #1936).** From an all-zero start the phylogenetic effect stays at zero, and the fit came
   back with `converged = true`. A start with some zeros gives a warning.
-- **`fit_phylo_latent_gllvm`: a `phylo_vcv` or `Ainv` that is not symmetric or not finite is
-  refused (refs #1937).** Only the upper triangle was read, so a matrix that was not symmetric
-  was fitted as if it were. A difference up to 1e-5 of the largest entry counts as rounding.
+- **`fit_phylo_latent_gllvm`: a `vcv` (or `A`) or `Ainv` that is not symmetric or not finite is
+  refused (refs #1937).** Only the upper triangle of `vcv` was read, so a matrix that was not
+  symmetric was fitted as if it were. A difference up to 1e-5 of the largest entry counts as rounding.
 - **`fit_relaxed_clock`: variance settings that are not positive are refused (refs #1858).** A zero
   or `NaN` variance ran all iterations and returned a fit full of `NaN`. `τ²_floor = 0` and
   `fix_τ² = Inf` are still allowed.
