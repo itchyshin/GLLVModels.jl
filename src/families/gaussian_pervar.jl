@@ -229,7 +229,8 @@ Fields:
 - `ψ²::Vector`   — estimated unique variances; `φ² = ψ² + fixed_residual_sd²`.
 - `fixed_residual_sd` — supplied independent residual SD, zero by default.
 - `loglik`       — converged marginal log-likelihood.
-- `converged`    — Optim convergence flag.
+- `converged`    — whether the search finished at an optimum inside the model; `false`
+  when a unique variance ended at zero.
 - `iterations`   — Optim iteration count.
 - `integration` — requested/actual AGHQ fallback information, or `nothing` by default.
 - `has_X` — whether the fit used a design `X`, so `β` holds its coefficients and not
@@ -271,6 +272,31 @@ function Base.show(io::IO, fit::GaussianPerVarFit)
     print(io, ")")
 end
 Base.summary(fit::GaussianPerVarFit) = sprint(show, fit)
+
+# Unique variances that ended at zero (#736): below 1e-6 of the total variance of the trait, or
+# at the floor `eps()` of the EM steps, where a constant trait ends (its total is zero too).
+const _PERVAR_ZERO_TOL = 1e-6
+
+function _pervar_zero_variance_traits(fit::GaussianPerVarFit)
+    total = vec(sum(abs2, fit.Λ; dims = 2)) .+ fit.φ²
+    return findall(@. fit.ψ² < _PERVAR_ZERO_TOL * total || fit.ψ² <= 2 * eps())
+end
+
+# Every route of `fit_gaussian_pervar_gllvm` ends here: at a limit the numbers are kept and
+# `converged` is false.
+function _pervar_finish(fit::GaussianPerVarFit, request, controls)
+    traits = fit.converged ? _pervar_zero_variance_traits(fit) : Int[]
+    if !isempty(traits)
+        @warn string("fit_gaussian_pervar_gllvm: the unique variance ended at zero for ",
+            join((string("trait ", t) for t in traits), ", "), ". The estimates are kept and ",
+            "the fit is reported as not converged. A trait with the same value everywhere ",
+            "does this, and its log-likelihood then has no upper limit; so does a trait that ",
+            "the latent variables explain completely (a Heywood case; try a smaller K).")
+        fit = GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, false, fit.iterations,
+            fit.ψ², fit.fixed_residual_sd, fit.integration, fit.has_X)
+    end
+    return _pervar_with_fallback(fit, request, controls)
+end
 
 function _pervar_with_fallback(fit, request, controls)
     request === :off && return fit
@@ -354,10 +380,15 @@ model includes unique effects and is outside Stage 1a's loadings-only domain.
 The plain `c=0` heteroscedastic AGHQ adapter is still unimplemented and reports
 that distinct reason. No requested quadrature changes the model, adds a ridge,
 or runs an adaptation loop. `fit.integration` records requested/actual method,
-node counts and reason; the existing `fit.converged` reports optimizer status.
+node counts and reason; `fit.converged` does not depend on it.
 By default `aghq=false` keeps `integration=nothing`. Invalid integration controls
 are rejected before optimization. The formula `pervar=true` route forwards these
 options; this does not establish R bridge or interval parity.
+
+When a unique variance `ψ²` ends at zero (below 1e-6 of the variance of its trait),
+the estimates are kept, a warning names the trait, and `converged` is `false`. A
+trait that the latent variables explain completely (a Heywood case) does this, and
+so does a trait with the same value at every site.
 
 Warm start: PPCA closed form (Tipping & Bishop 1999) for `Λ` and per-species
 residual variances initialised from the per-trait sample variances of `Y`.
@@ -468,7 +499,7 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
             conv_em,
             nit_em,
         )
-        conv_em && return _pervar_with_fallback(fit, request, integration_controls)
+        conv_em && return _pervar_finish(fit, request, integration_controls)
         # EM converges only linearly as a unique variance tends to 0 (a Heywood
         # case), so it can exhaust its budget short of the optimum (#736). Polish
         # from the EM point with L-BFGS on the log-variance scale, where the
@@ -519,7 +550,7 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     end
 
     if em_polish !== nothing && !isfinite(nll(params0))
-        return _pervar_with_fallback(em_polish.fit, request, integration_controls)
+        return _pervar_finish(em_polish.fit, request, integration_controls)
     end
     opts = Optim.Options(g_tol = g_tol, iterations = Int(iterations),
                          show_trace = false)
@@ -539,7 +570,7 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     if em_polish !== nothing
         iters += em_polish.iterations
         if !(ll >= em_polish.ll)   # the polish must not lose ground (also catches NaN)
-            return _pervar_with_fallback(em_polish.fit, request, integration_controls)
+            return _pervar_finish(em_polish.fit, request, integration_controls)
         end
     end
     conv = conv && isfinite(ll)
@@ -559,7 +590,7 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         nothing,
         X !== nothing,
     )
-    return _pervar_with_fallback(fit, request, integration_controls)
+    return _pervar_finish(fit, request, integration_controls)
 end
 
 # Incomplete responses: L-BFGS on the observed-subvector marginal. EM (`em_fa`)
@@ -667,5 +698,5 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         nothing,
         X !== nothing,
     )
-    return _pervar_with_fallback(fit, request, integration_controls)
+    return _pervar_finish(fit, request, integration_controls)
 end

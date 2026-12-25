@@ -126,11 +126,14 @@ loadings as free parameters. Fit the confirmatory model on the log scale with
 if any) and `β` its trait means, which gives the same `Λ` and `σ`, with Wald intervals
 for `Λ` and `σ` from the free-parameter information.
 
+A fit in which a trait keeps almost no residual variance on the log scale (communality above
+0.999, a Heywood case) keeps its estimates but has `converged = false`, with a warning.
+
 The training offset is stored in the fit (`fit.offset`, `nothing` without one), so
 [`simulate`](@ref) draws with it at the training site count.
 """
 function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
-        link::Link = LogLink(), offset = nothing, kwargs...)
+        link::Link = LogLink(), offset = nothing, _flag_limits::Bool = true, kwargs...)
     link isa LogLink || throw(ArgumentError(
         "fit_lognormal_gllvm: only LogLink is supported (twin lognormal)"))
     # `mask` would reach the Gaussian fit of the centred log-responses but not the trait means
@@ -182,7 +185,7 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     Zo = offset === nothing ? Z : Z .- offset
     β̂ = vec(sum(Zo; dims = 2)) ./ n
     R = Zo .- β̂
-    gfit = fit_gaussian_gllvm(R; K = K, kwargs...)
+    gfit = fit_gaussian_gllvm(R; K = K, _flag_limits = false, kwargs...)
     Λ̂ = Matrix{Float64}(gfit.pars.Λ)
     σ̂ = Float64(gfit.pars.σ_eps)
     ll = Float64(gfit.logLik - sum(Z))
@@ -192,6 +195,15 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     σ_floor = 1e-12 * max(sqrt(sum(abs2, R) / length(R)), 1.0)
     conv = _disp_bound_verdict(gfit.converged, "fit_lognormal_gllvm", "log-scale σ", σ̂, σ_floor,
                                σ̂ < σ_floor)
+    # A Heywood case, by the rule of `fit_gaussian_gllvm`.
+    heywood = conv && _flag_limits ? heywood_traits(gfit) : Int[]
+    if !isempty(heywood)
+        conv = false
+        @warn string("fit_lognormal_gllvm: Heywood boundary: ",
+            join((string("trait ", t) for t in heywood), ", "), " has communality above ",
+            _HEYWOOD_COMMUNALITY, " on the log scale, so almost no variance is left for the ",
+            "residual. The estimates are kept and the fit is reported as not converged.")
+    end
     return LognormalFit(collect(float.(β̂)), Λ̂, σ̂, LogLink(), ll,
                         conv, gfit.n_iter, θ,
                         offset === nothing ? nothing : Matrix{Float64}(offset))

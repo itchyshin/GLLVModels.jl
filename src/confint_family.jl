@@ -766,7 +766,7 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; offset = nothing, kwar
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_lognormal_gllvm(Yb; K = K, offset = offset) catch; return nothing end
+        fb = try fit_lognormal_gllvm(Yb; K = K, offset = offset, _flag_limits = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.σ)), converged = fb.converged,
                 loglik = fb.loglik)
     end

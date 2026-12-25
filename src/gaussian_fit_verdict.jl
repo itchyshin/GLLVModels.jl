@@ -11,9 +11,11 @@ const _HEYWOOD_COMMUNALITY = 0.999
 const _GAUSSIAN_PHY_ZERO_TOL = 1e-4
 
 # Traits whose communality exceeds the cut. Only the shared-σ_eps model is screened (no
-# per-trait B/W variances, no phylogenetic block), where the unique variance is σ_eps^2.
+# per-trait B/W variances, no phylogenetic block), where the unique variance is σ_eps^2. With
+# K = p (`fit_dep_gllvm`) the data fix only ΛΛ' + σ_eps^2 I, so the split means nothing.
 function _heywood_traits_from(pars, model::GllvmModel)
     (model.has_diag || model.K_phy > 0 || model.has_phy_unique) && return Int[]
+    model.K >= model.p && return Int[]
     shared = vec(sum(abs2, pars.Λ; dims = 2))
     pars.Λ_W === nothing || (shared .+= vec(sum(abs2, pars.Λ_W; dims = 2)))
     σ² = pars.σ_eps^2
@@ -123,7 +125,8 @@ end
 
 Indices of the traits at a Heywood boundary: communality above $(_HEYWOOD_COMMUNALITY) in a
 Gaussian fit with one residual variance shared by all traits. Empty when there is none, and
-for fits with per-trait variances or a phylogenetic block, which are not screened.
+for fits that are not screened: those with per-trait variances, a phylogenetic block, or as
+many latent variables as traits.
 """
 heywood_traits(fit::GllvmFit) = _heywood_traits_from(fit.pars, fit.model)
 
