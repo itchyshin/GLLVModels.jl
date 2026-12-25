@@ -1136,6 +1136,59 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
                                  _fit_verdict(res)...)
 end
 
+# ---- Coinciding cutpoints: a limit of the ordinal models (#1120) ----
+# The cutpoints are τ₁ and then τ_c = τ_{c-1} + exp(ψ_c). When exp(ψ_c) is almost zero, two
+# neighbouring cutpoints coincide, as they do when the category between them was never observed.
+# The Hessian can still look positive definite there, with a very large standard error. The
+# cut-off is gllvmTMB's: a gap below 1e-4, the same as for its standard deviations.
+const _ORDINAL_LOG_INCREMENT_FLOOR = log(1e-4)
+
+# True when any finite adjacent cutpoint gap has log below the floor. A zero or negative gap
+# (log -Inf or NaN) counts as collapsed; NaN padding in per-trait matrices is skipped.
+function _ordinal_collapsed_rows(τ::AbstractMatrix)
+    rows = Int[]
+    for t in axes(τ, 1)
+        r = filter(isfinite, τ[t, :])
+        any(c -> !(r[c] > r[c-1]) || log(r[c] - r[c-1]) < _ORDINAL_LOG_INCREMENT_FLOOR,
+            2:length(r)) && push!(rows, t)
+    end
+    return rows
+end
+
+_ordinal_boundary_params(τ::AbstractVector) =
+    isempty(_ordinal_collapsed_rows(reshape(τ, 1, :))) ? NamedTuple{(:name, :kind),Tuple{String,Symbol}}[] :
+    [(name = "ordinal cutpoints", kind = :ordinal_cutpoint)]
+_ordinal_boundary_params(τ::AbstractMatrix) =
+    [(name = string("trait ", t, " ordinal cutpoints"), kind = :ordinal_cutpoint)
+     for t in _ordinal_collapsed_rows(τ)]
+
+const _OrdinalAnyFit = Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit}
+
+"""
+    boundary_params(fit::Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit})
+
+Cutpoints of an ordinal fit that coincide (neighbours less than 1e-4 apart, or out of order):
+one `(name, kind = :ordinal_cutpoint)` for a fit with shared cutpoints, or one for each trait
+that has them. Empty when there is none.
+"""
+boundary_params(fit::_OrdinalAnyFit) = _ordinal_boundary_params(fit.τ)
+
+"""
+    convergence_status(fit::Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit}) -> Symbol
+
+`:not_converged` when `fit.converged` is `false` or the log-likelihood is not finite, then
+`:boundary` when two cutpoints coincide ([`boundary_params`](@ref) names them), else
+`:converged`. The curvature is not checked for these fits.
+
+`fit.converged` itself does not look at the cutpoints, so it can be `true` in a fit whose
+status is `:boundary`. The fitters warn about an empty category, the usual cause.
+"""
+function convergence_status(fit::_OrdinalAnyFit)
+    (fit.converged && isfinite(fit.loglik)) || return :not_converged
+    isempty(boundary_params(fit)) || return :boundary
+    return :converged
+end
+
 # `Union{Missing,Integer}` matrices (e.g. from CSV reads) and `missing` in Y: derive a mask and
 # sanitize to `Matrix{Int}` before the integer-typed fitters, as on the Poisson Laplace route (#1191).
 function _ordinal_resolve_integer_y(Y::AbstractMatrix, mask, caller::AbstractString;
