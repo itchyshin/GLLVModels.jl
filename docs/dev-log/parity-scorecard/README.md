@@ -13,6 +13,7 @@ The rows of `rows5.tsv` have their own data and driver files (`rows5_data.R`, `r
 | `KNOWN_GAP` | a `FAIL` that Shinichi has accepted as a known gap (3 Dec 4:58 PM): not chased further, not red, counted in neither PASS nor FAIL. The one-line reason is the first part of the row note and is listed in `known_gaps.tsv` |
 | `EXISTS_ONLY` | the row only checks that the feature runs; no value is compared, so it is not a PASS |
 | `MISSING_IN_JULIA` / `MISSING_IN_R` | one side refuses by name or has no counterpart |
+| `REFUSED_IN_R` | R refuses the call by design, so there is no R value to compare with. Listed with a reason in `refused_in_r.tsv`; counted in neither PASS nor FAIL |
 | `REFUSED_BOTH` | both sides refuse the call |
 | `ERROR_R`, `ERROR_JULIA`, `TIMEOUT` | a crash that is not a refusal, or the 10-minute cap |
 | `HARNESS_ERROR` | the Julia call is a wrong call shape (MethodError/UndefVarError or audited by hand): a scorecard driver defect to triage, not a refusal |
@@ -27,4 +28,15 @@ The rows of `rows5.tsv` have their own data and driver files (`rows5_data.R`, `r
 Current KNOWN_GAP rows:
 
 - `fam_zi_nbinom2`: phi to infinity: NB2 dispersion d.phi.1 runs off to infinity in both fits (R 9.4e6, Julia 8.5e5), so it is not identified; the other four dispersions and logLik agree
-- `fam_truncated_nbinom2_seed2`: phi to infinity: NB2 dispersion d.phi.3 runs off to infinity in both fits (R 4.2e7, Julia 2.1e9), so it is not identified; logLik, intercepts, SEs and Sigma agree (card Q-N4, 7 Dec)
+- `fam_truncated_nbinom2_seed2`: phi to infinity: NB2 dispersion d.phi.3 runs off to infinity in both fits (R 4.2e7, Julia 2.1e9), so it is not identified; logLik, intercepts, SEs and Sigma agree
+- `str_twolevel_gaussian`: model difference: R also estimates an observation-level sigma_eps (d.sigma_eps, on the boundary at 8.4e-4, not identified apart from the within-tier unique variance) that Julia fit_twolevel_gaussian fixes at 0; logLik and every shared quantity agree (Shinichi 17 Dec 2026 6:49 AM MT)
+- `ext_rotate_loadings`: varimax eps 1e-5 start sensitivity, loadings within 1.7e-5 absolute
+
+## REFUSED_IN_R rule
+
+`refused_in_r.tsv` lists `row_id` and a one-line reason. `compare.py` relabels a listed row `REFUSED_IN_R` only when it comes out `ERROR_R`, so a model that R starts to fit gets its own status.
+
+Current REFUSED_IN_R rows:
+
+- `fam_delta_beta`: gllvmTMB has no Beta delta family (only binomial/Gamma and binomial/lognormal), so R refuses with 'Unsupported delta family: binomial/Beta'; Julia fit_beta_hurdle_gllvm has no R comparator (Shinichi 17 Dec 2026 6:49 AM MT)
+- `ext_confint_bootstrap`: gllvmTMB has no parametric bootstrap for fixed effects: confint(method = "bootstrap") stops with class gllvmTMB_fixef_bootstrap_not_implemented (gllvmTMB PR 2176, 23 Dec); Julia confint(method = :bootstrap) has no R comparator

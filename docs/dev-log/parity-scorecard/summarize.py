@@ -35,6 +35,9 @@ L = ["# gllvmTMB (R) vs GLLVModels.jl (Julia) parity scorecard", "",
      "## Top red rows by user impact", "", "| # | row | status | quantity | max_rel_diff | note |", "|---|---|---|---|---|---|"]
 for i, r in enumerate(red[:10], 1):
     L.append(f"| {i} | `{r['row_id']}` ({r['feature']}) | {r['status']} | {r['quantity']} | {r['max_rel_diff']} | {r['notes'][:110].replace('|', '/')} |")
+L += ["", "## REFUSED_IN_R rows", "", "R refuses the model by design and no valid R comparator exists (Shinichi, 17 Dec 2026 6:49 AM MT). Listed in `refused_in_r.tsv`; `compare.py` relabels an `ERROR_R` row, nothing else changes. Not red, and in neither the PASS nor the FAIL count. If R starts fitting the row it reverts to its own status.", "", "| row | reason |", "|---|---|"]
+for r in rows:
+    if r["status"] == "REFUSED_IN_R": L.append(f"| `{r['row_id']}` | {r['notes'].split(' ; ')[0][len('REFUSED_IN_R: '):].replace('|', '/')} |")
 L += ["", "## KNOWN_GAP rows", "", "Known, accepted gaps (Shinichi, 3 Dec 4:58 PM): not chased further, not red, not counted as FAIL. The row, its worst quantity and its numbers stay in the CSV. If a listed row stops failing it reverts to its own status.", "", "| row | quantity | max_rel_diff | reason |", "|---|---|---|---|"]
 for r in rows:
     if r["status"] == "KNOWN_GAP": L.append(f"| `{r['row_id']}` | {r['quantity']} | {r['max_rel_diff']} | {r['notes'].split(' ; ')[0][len('KNOWN_GAP: '):].replace('|', '/')} |")

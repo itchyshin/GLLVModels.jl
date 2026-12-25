@@ -6,12 +6,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HEAD = "row_id\tfamily\tfeature\tkind\tr_call\tjulia_call\tnotes".split("\t")
 
 
-def score(r_lines, j_lines, rid="demo", notes=""):
+def score(r_lines, j_lines, rid="demo", notes="", kind="fit", jcall="j"):
     """Run compare.py on one row and return its scorecard line."""
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "out"); os.mkdir(out)
         with open(os.path.join(d, "rows.tsv"), "w") as f:
-            f.write("\t".join(HEAD) + "\n" + "\t".join([rid, "fam", "feat", "fit", "r", "j", notes]) + "\n")
+            f.write("\t".join(HEAD) + "\n" + "\t".join([rid, "fam", "feat", kind, "r", jcall, notes]) + "\n")
         for side, lines in (("R", r_lines), ("J", j_lines)):
             with open(os.path.join(out, f"{rid}.{side}.tsv"), "w") as f:
                 f.write("\n".join(["#rule\texact"] + lines) + "\n")
@@ -52,6 +52,30 @@ class Convergence(unittest.TestCase):
     def test_known_gap_row_still_shows_the_disagreement(self):
         r = score(["ll\t-10", "conv\t1"], ["ll\t-10.0", "conv\t0.0"], rid="fam_zi_nbinom2")
         self.assertEqual(r["status"], "FAIL")   # the listed reason is about phi, not about convergence
+
+
+class RefusedInR(unittest.TestCase):
+    def test_listed_row_is_relabelled(self):
+        r = score(["#error\tnot implemented"], ["real_bootstrap\t1.0"], rid="ext_confint_bootstrap")
+        self.assertEqual(r["status"], "REFUSED_IN_R"); self.assertTrue(r["notes"].startswith("REFUSED_IN_R: "))
+
+    def test_other_rows_stay_error_r(self):
+        self.assertEqual(score(["#error\tnot implemented"], ["b.t1\t1.0"])["status"], "ERROR_R")
+
+    def test_listed_row_that_runs_keeps_its_status(self):
+        self.assertEqual(score(["b.t1\t1"], ["b.t1\t1.0"], rid="fam_delta_beta")["status"], "PASS")
+
+
+class ExportCheck(unittest.TestCase):
+    def check(self, *labels):
+        return score([], [f"#txt.jl.{n}\t{lab}" for n, lab in zip("ab", labels)], kind="export_check_jl", jcall="a / b")
+
+    def test_all_exported_is_exists_only(self):
+        self.assertEqual(self.check("exported", "exported")["status"], "EXISTS_ONLY")
+
+    def test_partial_is_missing_and_names_the_gap(self):
+        r = self.check("exported", "absent")
+        self.assertEqual(r["status"], "MISSING_IN_JULIA"); self.assertIn("partial: b not exported", r["notes"])
 
 
 class LogLik(unittest.TestCase):

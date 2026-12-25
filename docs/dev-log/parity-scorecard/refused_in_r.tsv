@@ -1,0 +1,3 @@
+row_id	reason
+fam_delta_beta	gllvmTMB has no Beta delta family (only binomial/Gamma and binomial/lognormal), so R refuses with 'Unsupported delta family: binomial/Beta'; Julia fit_beta_hurdle_gllvm has no R comparator (Shinichi 17 Dec 2026 6:49 AM MT)
+ext_confint_bootstrap	gllvmTMB has no parametric bootstrap for fixed effects: confint(method = "bootstrap") stops with class gllvmTMB_fixef_bootstrap_not_implemented (gllvmTMB PR 2176, 23 Dec); Julia confint(method = :bootstrap) has no R comparator
