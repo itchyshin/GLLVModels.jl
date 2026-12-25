@@ -202,16 +202,16 @@ end
 end
 
 @testset "phylo xlv fitters: several starts leave a lower maximum behind (refs #1218)" begin
-    # Two maxima in the direction of alpha_lv; the search from the caller's start ends at the
-    # lower one. Layout: (alpha_lv, loadings, log sigma2_phy).
-    f = x -> 0.05 * (x[1]^2 - 4)^2 - 0.3 * x[1] + (x[2] - 0.5)^2 + 0.01 * (x[3] + 1)^2
-    lower = GLLVModels._phylo_xlv_one_search(f, [-3.0, 0.0, 0.0], 1e-8, 200)
+    # Two maxima in the direction of alpha_lv; the caller's start is next to the lower one.
+    # Layout: (intercept, alpha_lv, loading, log sigma2_phy).
+    f = x -> (x[1] - 1)^2 + 0.05 * (x[2]^2 - 4)^2 - 0.3 * x[2] + (x[3] - 0.5)^2 + 0.01 * (x[4] + 1)^2
+    start = [0.9, -1.9, 0.5, -1.0]
+    lower = GLLVModels._phylo_xlv_one_search(f, start, 1e-8, 200)
     @test lower.converged
-    @test lower.theta[1] < 0
-    best = GLLVModels._phylo_xlv_search(f, [-3.0, 0.0, 0.0], (1, 1, [0.0]);
-                                        g_tol = 1e-8, iterations = 200)
+    @test lower.theta[2] < 0
+    best = GLLVModels._phylo_xlv_search(f, start, (2, 1, [0.0]); g_tol = 1e-8, iterations = 200)
     @test best.converged
-    @test best.theta[1] > 0
+    @test best.theta[2] > 0
     @test best.loglik > lower.loglik + 0.5
     @test best.starts == 3
     # An error at the caller's own start is not hidden; an error elsewhere is a failed point.
