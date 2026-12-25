@@ -134,6 +134,12 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
 
+    # The replicates are resampled as a complete `Y`, which would understate the spread of a site
+    # with unobserved cells. `getLV` takes `missing` for these two fits, so refuse it here.
+    fit isa Union{BinomialFit, GammaFit} && any(ismissing, Y) && throw(ArgumentError(
+        "ordination_uncertainty: `Y` has `missing` cells, which the bootstrap for " *
+        "$(nameof(typeof(fit))) does not take"))
+
     isbin = fit isa BinomialFit
     Nm = isbin ? (N === nothing ? fill(1, size(Y)...) : N) : nothing
 
