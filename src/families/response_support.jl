@@ -272,9 +272,9 @@ end
 
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
-# large negative value and the optimiser still reports convergence. The Poisson, ZIP and ZINB
-# fitters call this once per public call; no number changes. ZIP and ZINB fits are then reported as not
-# converged (`_converged_veto_all_zero_columns`, #1464). A Poisson fit is only warned about, except one
+# large negative value and the optimiser still reports convergence. The Poisson, ZIP, ZINB
+# and hurdle-Poisson fitters call this once per public call; no number changes. All but Poisson are then
+# reported as not converged (`_converged_veto_all_zero_columns`, #1464). A Poisson fit is only warned about, except one
 # in which every species is all zero, which reports `false` (`_poisson_degenerate_converged`). A column
 # with even one non-zero observed cell, a column with no observed cell at all, and sparse inputs are left alone.
 # `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
@@ -291,7 +291,7 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
     # Hurdle: only the presence intercept runs off. The count part sees positive cells only, so the count
     # intercept of such a species does not enter the likelihood and stays at its start value.
     fate = caller == "fit_hurdle_poisson_gllvm" ?
-        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so `converged = true` does not mean either is identified." :
+        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so the fit is reported as not converged." :
         caller in ("fit_zip_gllvm", "fit_zinb_gllvm") ?
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so the fit is reported as not converged." :
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified."
