@@ -3130,6 +3130,142 @@ function predict(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real
 end
 
 # ---------------------------------------------------------------------------
+# Right-censored Poisson post-fit. The fit keeps its (Y, N) slots, so the censoring limits
+# (`fit.Nc`, 0 = exact count) are known for the training data.
+# ---------------------------------------------------------------------------
+
+# The (Y, N) slots and the observation mask for a post-fit call. `censored`, or `lower` and
+# `upper`, given by the caller win. Otherwise a Y of the training size takes the fit's own
+# limits, and a Y of another size is read as exact counts.
+function _censored_postfit_slots(fit::CensoredPoissonFit, Y::AbstractMatrix, mask, censored,
+                                 lower, upper, caller::AbstractString)
+    p, n = size(Y)
+    size(fit.Λ, 1) == p || throw(ArgumentError(
+        "$caller: Y has $p rows but the fit has $(size(fit.Λ, 1)) traits"))
+    msk = _resolve_obs_mask_cells(mask, Y)
+    seen(t, s) = msk === nothing || msk[t, s]
+    if lower !== nothing || upper !== nothing
+        (lower === nothing || upper === nothing) && throw(ArgumentError(
+            "$caller: pass both lower and upper, or neither"))
+        censored === nothing || throw(ArgumentError(
+            "$caller: pass either (lower, upper) or censored, not both"))
+        size(lower) == (p, n) && size(upper) == (p, n) || throw(ArgumentError(
+            "$caller: lower and upper must be $(p)×$(n), the size of Y"))
+        L = [seen(t, s) ? Int(lower[t, s]) : 0 for t in 1:p, s in 1:n]
+        U = [seen(t, s) ? Int(upper[t, s]) : 0 for t in 1:p, s in 1:n]
+        return (censored_bounds_to_YN(L, U)..., msk)
+    end
+    Yraw = _sanitize_unobserved(Y, msk, 0)
+    if censored === nothing && size(fit.Nc) == (p, n)
+        N = [seen(t, s) ? fit.Nc[t, s] : 0 for t in 1:p, s in 1:n]
+        Yraw = ifelse.(N .> 0, N, Yraw)            # a censored cell is its limit; Y is not read
+        _check_response_support(:count, Yraw, msk; caller = caller)
+        return Int.(Yraw), N, msk
+    end
+    _check_response_support(:count, Yraw, msk; caller = caller)
+    L = Int.(Yraw)
+    censored === nothing && return L, zeros(Int, p, n), msk
+    size(censored) == (p, n) || throw(ArgumentError(
+        "$caller: censored must be $(p)×$(n), the size of Y"))
+    U = [seen(t, s) && censored[t, s] ? typemax(Int) : L[t, s] for t in 1:p, s in 1:n]
+    return (censored_bounds_to_YN(L, U)..., msk)
+end
+
+"""
+    getLV(fit::CensoredPoissonFit, Y; censored=nothing, lower=nothing, upper=nothing,
+          rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+
+Conditional latent-variable scores for a right-censored Poisson fit: the per-site Laplace
+mode under the censored likelihood.
+
+For the training data, pass the same `Y`: a `Y` of the training size takes the censoring
+limits the fit was made with, and its values in the censored cells are not read. For other
+data give the limits as in [`fit_censored_poisson_gllvm`](@ref), with `censored` (then `Y`
+holds the limit where `true`) or with `lower` and `upper`. Without them, a `Y` of another
+size is read as exact counts.
+
+On a fit made with an `offset`, the stored one is used when `Y` has the training size, or
+the `offset` you pass (a p×n matrix, a scalar or a length-p vector); other data from such a
+fit need an `offset`. Cells that are `missing` in `Y`, or `false` in `mask`, are left out.
+"""
+function getLV(fit::CensoredPoissonFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+               censored = nothing, lower = nothing, upper = nothing,
+               rotate::Bool = true, mask = nothing, offset = nothing)
+    Yc, Nc, msk = _censored_postfit_slots(fit, Y, mask, censored, lower, upper, "getLV")
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "getLV")
+    n = size(Y, 2); K = size(fit.Λ, 2)
+    Z = Matrix{Float64}(undef, K, n)
+    @inbounds for s in 1:n
+        mi = msk === nothing ? nothing : view(msk, :, s)
+        oi = O === nothing ? nothing : view(O, :, s)
+        Z[:, s] = _laplace_mode(CensoredPoisson(), view(Yc, :, s), view(Nc, :, s), fit.Λ,
+                                fit.β, fit.link; mask = mi, offset = oi)
+    end
+    Zt = permutedims(Z)
+    return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
+end
+
+"""
+    predict(fit::CensoredPoissonFit, Y; type=:response, censored=nothing, lower=nothing,
+            upper=nothing, mask=nothing, offset=nothing, modes=:refit) -> p×n matrix
+
+In-sample fitted values of a right-censored Poisson fit at the Laplace mode. `type=:link`
+returns `η = β + offset + Λẑ`. `type=:response` returns `exp(η)`, the mean count before
+censoring, also in a censored cell. The censoring limits and the offset are found as in
+`getLV(::CensoredPoissonFit, Y)`; `modes = :training` keeps the training units' modes and
+swaps in the new `offset`.
+"""
+function predict(fit::CensoredPoissonFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+                 type::Symbol = :response, censored = nothing, lower = nothing, upper = nothing,
+                 mask = nothing, offset = nothing, modes::Symbol = :refit)
+    type in (:link, :response) ||
+        throw(ArgumentError("type must be :link or :response; got :$type"))
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
+    Omode = _prediction_mode_offset(fit, Y, O, modes)
+    Z = getLV(fit, Y; censored = censored, lower = lower, upper = upper, rotate = false,
+              mask = msk, offset = Omode)
+    η = fit.β .+ fit.Λ * Z'
+    O === nothing || (η = η .+ O)
+    type === :link && return η
+    return linkinv.(Ref(fit.link), η)
+end
+
+"""
+    residuals(fit::CensoredPoissonFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
+              censored=nothing, lower=nothing, upper=nothing, mask=nothing,
+              offset=nothing) -> p×n matrix
+
+Dunn-Smyth randomized quantile residuals `Φ⁻¹(u)` of a right-censored Poisson fit, with `F`
+the Poisson CDF at the fitted mean. A count `y` has `u` uniform on `[F(y−1), F(y)]`; a cell
+censored at `C` has `u` uniform on `[F(C−1), 1]`. They are approximately N(0, 1) under a
+correct model (pass a fixed `rng` to reproduce). The censoring limits and the offset are
+found as in `getLV(::CensoredPoissonFit, Y)`; unobserved cells are `NaN`. There is no
+Pearson residual, because the count in a censored cell is not known.
+"""
+function residuals(fit::CensoredPoissonFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+                   type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
+                   censored = nothing, lower = nothing, upper = nothing,
+                   mask = nothing, offset = nothing)
+    type === :dunnsmyth || throw(ArgumentError(
+        "type must be :dunnsmyth for a censored Poisson fit; got :$type (a Pearson residual " *
+        "needs the count, which is not known in a censored cell)"))
+    Yc, Nc, msk = _censored_postfit_slots(fit, Y, mask, censored, lower, upper, "residuals")
+    μ = predict(fit, Y; censored = censored, lower = lower, upper = upper, mask = msk,
+                offset = offset)
+    R = fill(NaN, size(Y))
+    @inbounds for s in axes(Y, 2), t in axes(Y, 1)
+        (msk === nothing || msk[t, s]) || continue
+        d = Poisson(μ[t, s])
+        C = Nc[t, s]
+        R[t, s] = C == 0 ? _ds_z_discrete(d, Yc[t, s], rand(rng)) :
+                  _ds_z(cdf(d, C - 1), 1.0, ccdf(d, C - 1), 0.0, rand(rng);
+                        lmass = Distributions.logccdf(d, C - 1))
+    end
+    return R
+end
+
+# ---------------------------------------------------------------------------
 # Delta-lognormal post-fit methods (two-part: occurrence Bernoulli × positive
 # lognormal; shared latent z drives the positive part, Λ_z = 0).
 # ---------------------------------------------------------------------------
@@ -4360,29 +4496,34 @@ function residuals(fit::TweedieFit, Y::AbstractMatrix{<:Real};
     return R
 end
 
-function _tweedie_grouped_phivec(fit::TweedieGroupedFit, p::Integer)
+function _tweedie_grouped_phivec(fit::Union{TweedieGroupedFit, TweediePerTraitPowerFit}, p::Integer)
     return [fit.φ[fit.group[t]] for t in 1:p]
 end
+_tweedie_grouped_powervec(fit::TweedieGroupedFit, p::Integer) = fill(fit.power, p)
+_tweedie_grouped_powervec(fit::TweediePerTraitPowerFit, ::Integer) = fit.power
 
 """
     residuals(fit::TweedieGroupedFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
               mask=nothing, offset=nothing) -> p×n matrix
+    residuals(fit::TweediePerTraitPowerFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
+              mask=nothing, offset=nothing) -> p×n matrix
 
 Conditional residuals for a grouped-dispersion Tweedie fit. Species `t` uses dispersion
-`φ[group[t]]` at the shared `power`. The `:dunnsmyth` and `:pearson` definitions match
+`φ[group[t]]` at the shared `power`, or at its own `power[t]` for a
+[`TweediePerTraitPowerFit`](@ref). The `:dunnsmyth` and `:pearson` definitions match
 [`residuals(::TweedieFit, Y)`](@ref); cells with `mask[t, s] == false` are `NaN`.
 """
-function residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+function residuals(fit::Union{TweedieGroupedFit, TweediePerTraitPowerFit}, Y::AbstractMatrix{<:Real};
                    type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
                    mask = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     p, n = size(Y)
-    pw = fit.power
+    pw = _tweedie_grouped_powervec(fit, p)
     φvec = _tweedie_grouped_phivec(fit, p)
     μ = predict(fit, Y; type = :response, mask = mask, offset = offset)
     if type === :pearson
-        R = (Y .- μ) ./ [sqrt(φvec[t] * μ[t, s]^pw) for t in 1:p, s in 1:n]
+        R = (Y .- μ) ./ [sqrt(φvec[t] * μ[t, s]^pw[t]) for t in 1:p, s in 1:n]
         if mask !== nothing
             @inbounds for s in 1:n, t in 1:p
                 mask[t, s] || (R[t, s] = NaN)
@@ -4396,12 +4537,12 @@ function residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
             R[t, s] = NaN
         elseif Y[t, s] <= 0
             φ = φvec[t]
-            F0 = exp(tweedie_logpdf(0.0, μ[t, s], φ, pw))
+            F0 = exp(tweedie_logpdf(0.0, μ[t, s], φ, pw[t]))
             u = F0 * rand(rng)
             R[t, s] = quantile(Normal(), clamp(u, 1e-12, 1 - 1e-12))
         else
             φ = φvec[t]
-            u = tweedie_cdf(float(Y[t, s]), μ[t, s], φ, pw)
+            u = tweedie_cdf(float(Y[t, s]), μ[t, s], φ, pw[t])
             R[t, s] = quantile(Normal(), clamp(u, 1e-12, 1 - 1e-12))
         end
     end

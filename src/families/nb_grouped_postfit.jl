@@ -154,6 +154,16 @@ predict(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respo
     _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
 
 """
+    predict(fit::TweediePerTraitPowerFit, Y; type=:response, mask=nothing, offset=nothing,
+            modes=:refit) -> p×n matrix
+
+As `predict(::TweedieGroupedFit, Y)`, for a Tweedie fit with one power per species.
+"""
+predict(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+        mask = nothing, offset = nothing, modes::Symbol = :refit) =
+    _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
+
+"""
     residuals(fit::NBGroupedFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
               N=nothing, mask=nothing, offset=nothing) -> p×n matrix
 

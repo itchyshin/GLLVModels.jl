@@ -3114,7 +3114,8 @@ end
 
 Result of `fit_tweedie_gllvm_grouped(...; power_group=:species)`.  The grouped
 dispersion vector `φ` is indexed by `group`; `power[t]` is the separately
-estimated Tweedie power for species `t`.
+estimated Tweedie power for species `t`. `offset` is the training offset (p×n), or
+`nothing` for a fit made without one.
 """
 struct TweediePerTraitPowerFit
     β::Vector{Float64}
@@ -3127,7 +3128,12 @@ struct TweediePerTraitPowerFit
     converged::Bool
     iterations::Int
     hessian::Symbol
+    offset::Union{Nothing,Matrix{Float64}}
 end
+# Pre-offset compat tier (10 positional args): no stored training offset.
+TweediePerTraitPowerFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian) =
+    TweediePerTraitPowerFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian,
+                            nothing)
 
 _loadings(fit::TweediePerTraitPowerFit) = fit.Λ
 _loglik(fit::TweediePerTraitPowerFit) = fit.loglik
@@ -3136,6 +3142,21 @@ function _nparams(fit::TweediePerTraitPowerFit)
     return p + rr_theta_len(p, K) + length(fit.φ) + length(fit.power)
 end
 StatsAPI.dof(fit::TweediePerTraitPowerFit) = _nparams(fit)
+
+"""
+    getLV(fit::TweediePerTraitPowerFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+
+Conditional latent-variable scores for a Tweedie fit with one power per species: the Laplace
+mode with species `t` at dispersion `φ[group[t]]` and power `power[t]`. The offset rules are
+those of `getLV(::TweedieGroupedFit, Y)`.
+"""
+function getLV(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Real};
+               rotate::Bool = true, mask = nothing, offset = nothing)
+    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
+    fams = [TweedieED(fit.φ[fit.group[t]], fit.power[t]) for t in eachindex(fit.power)]
+    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = mask, offset = offset)
+end
 
 struct _TweediePowerSpec
     values::Vector{Float64}
@@ -3340,7 +3361,8 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_tweedie_gllvm_grouped")
     if spec.mode === :species && !spec.fixed
         return TweediePerTraitPowerFit(β̂, Λ̂, φ̂g, collect(p̂), gidx, link, loglik, conv,
-                                       Optim.iterations(res), hessian)
+                                       Optim.iterations(res), hessian,
+                                       offset === nothing ? nothing : Matrix{Float64}(offset))
     end
     return TweedieGroupedFit(β̂, Λ̂, φ̂g, p̂[1], gidx, link, loglik, conv,
                              Optim.iterations(res), hessian, spec.fixed,
