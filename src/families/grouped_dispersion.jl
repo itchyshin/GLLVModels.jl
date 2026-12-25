@@ -1552,6 +1552,10 @@ set `hessian=:fisher` to retain the expected-information approximation.
 `β_init` (length p) and `Λ_init` (p×K) replace the default warm start when given,
 as in [`fit_nb_gllvm`](@ref); the per-group `φ` still starts at `φ₀ = 10`.
 
+A species that has its own precision and one response value in all its observed cells has no
+finite maximum-likelihood precision, so it is refused with an `ArgumentError`, unless its
+`offset` varies over those cells. A group in which every species is constant is refused too.
+
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
 converged fits, with the same seeding and selection as `n_init` in
@@ -1585,7 +1589,7 @@ function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:beta, Y, msk; caller = "fit_beta_gllvm_grouped")
     _check_beta_grouped_link(link, "fit_beta_gllvm_grouped")
-    _check_constant_species(Y, msk, gidx; caller = "fit_beta_gllvm_grouped")
+    _check_constant_species(Y, msk, gidx; caller = "fit_beta_gllvm_grouped", offset = offset)
     Yc  = _sanitize_unobserved(Y, msk, 0.5)
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
@@ -1707,6 +1711,8 @@ optimizer's gradient criterion, and a run that stops without it gets the same
 restart as [`fit_beta_gllvm_grouped`](@ref) (warm start with `γ = 0` and every
 `φ = 1`, and the returned point; kept only if better by more than `1e-6`). Public / bridge default
 under X for Beta (twin API B). Keep `fit_gllvm_cov` for the shared-`φ` + X opt-in.
+A dispersion group in which every species is constant over its observed cells is refused, as
+in [`fit_beta_gllvm_grouped`](@ref).
 """
 function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -2060,6 +2066,10 @@ row-means as intercepts + SVD of row-centred log-Y as loadings + a moderate per-
 `hessian=:observed` (the default) is the TMB Laplace curvature — a different
 objective; set `hessian=:fisher` to retain the expected-information approximation.
 
+A species that has its own shape and one response value in all its observed cells has no
+finite maximum-likelihood shape, so it is refused with an `ArgumentError`, unless its
+`offset` varies over those cells. A group in which every species is constant is refused too.
+
 `Λ_init` (p×K) replaces the default warm-start loadings when given, as in
 [`fit_nb_gllvm_grouped`](@ref).
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
@@ -2095,7 +2105,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:positive, Y, msk; caller = "fit_gamma_gllvm_grouped")
-    _check_constant_species(Y, msk, gidx; caller = "fit_gamma_gllvm_grouped")
+    _check_constant_species(Y, msk, gidx; caller = "fit_gamma_gllvm_grouped", offset = offset)
     Yc  = _sanitize_unobserved(Y, msk, 1.0)
     Zemp = log.(max.(Yc, 1e-6))
     offset === nothing || (Zemp .-= offset)
@@ -2254,7 +2264,8 @@ offset `O = Xγ` is passed into the grouped Laplace marginal. Default
 [`fit_gllvm_cov`](@ref) should force `hessian=:fisher`. Public / bridge default
 under X for Gamma (twin API B; decision 2026-08-03). Keep [`fit_gllvm_cov`](@ref)
 for the shared-`α` + X opt-in. Identity checks against shared cov should use
-`group = ones(Int, p)` (G=1).
+`group = ones(Int, p)` (G=1). A dispersion group in which every species is constant over its
+observed cells is refused, as in [`fit_gamma_gllvm_grouped`](@ref).
 """
 function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
