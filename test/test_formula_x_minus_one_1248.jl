@@ -10,6 +10,7 @@ using Test, GLLVModels, StatsModels, Distributions, Random
     err = try; gllvm(f, Y, D; family = Normal(), K = 1); nothing; catch e; e; end
     @test err isa ArgumentError
     @test occursin("0 + x", err.msg)
+    @test occursin("formula term `x - 1` is", err.msg)
     g0 = gllvm(@formula(y ~ 0 + x), Y, D; family = Normal(), K = 1)
     @test dof(g0) == 7
 

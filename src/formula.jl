@@ -167,7 +167,7 @@ function _refuse_formula_covariate_minus_one(rhs, family, can_drop::Bool)
             args = term.args
             length(args) == 2 && args[2] == ConstantTerm(1) &&
                 throw(ArgumentError(
-                    "formula term `$term` is a covariate shifted by one, not a no-intercept " *
+                    "formula term `$(term.exorig)` is a covariate shifted by one, not a no-intercept " *
                     "formula; write `1 + x` to keep species intercepts" *
                     (can_drop ? ", or `0 + x` or `-1 + x` to drop them" :
                      " ($(typeof(family)) always keeps them on this route)")))
