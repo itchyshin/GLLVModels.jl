@@ -62,16 +62,53 @@ using LinearAlgebra
     fz = fit_gllvm(Y; family = fam, K = 1, offset = zeros(p, n))
     @test isapprox(fz.loglik, fn.loglik; atol = 1e-8) && isapprox(fz.β, fn.β; atol = 1e-6)
 
-    # confint rebuilds the objective with the stored offset (no offset keyword needed)
+    # confint rebuilds the objective with the stored offset (no offset keyword needed).
+    # Reference: a central-difference Hessian of the marginal with the offset, at the fit.
+    θ = vcat(f0.β, G.pack_lambda(f0.Λ), log(f0.φ))
+    nll(v, off) = -G.tweedie_marginal_loglik_laplace(Y, G.unpack_lambda(v[(p + 1):(end - 1)], p, 1),
+        v[1:p], exp(v[end]), f0.p; link = f0.link, hessian = f0.hessian, offset = off)
+    function fd_se(off)
+        m = length(θ); h = 1e-3; e(i) = [j == i ? h : 0.0 for j in 1:m]
+        H = [(nll(θ + e(i) + e(j), off) - nll(θ + e(i) - e(j), off) -
+              nll(θ - e(i) + e(j), off) + nll(θ - e(i) - e(j), off)) / (4h^2) for i in 1:m, j in 1:m]
+        return sqrt.(max.(diag(inv(Symmetric(H))), 0.0))
+    end
+    se_ref = fd_se(O)
     ci = confint(f0, Y; method = :wald)
-    @test all(isfinite, ci.se[1:p])
+    @test ci.pd_hessian
     @test isapprox(ci.estimate[1:p], f0.β; atol = 1e-8)
+    se_lin = sqrt.(diag(vcov(f0, Y)))                # working scale: log(phi)
+    @test isapprox(se_lin, se_ref; rtol = 5e-3)
+    @test !isapprox(se_ref, fd_se(nothing); rtol = 0.02)   # the offset matters on these data
+    # the same offset may be passed, as for the other families
+    @test confint(f0, Y; offset = O) == ci
+    @test vcov(f0, Y; offset = O) == vcov(f0, Y)
+    # another offset or other data is refused; a fit that lost its offset needs the keyword
+    lost = G.TweedieFit(f0.β, f0.Λ, f0.φ, f0.p, f0.link, f0.loglik, f0.converged, f0.iterations, f0.hessian)
+    @test_throws ArgumentError confint(f0, Y; offset = O .+ 0.3)
+    @test_throws ArgumentError confint(f0, 3 .* Y)
+    @test confint(lost, Y; offset = O) == ci
+    @test_throws ArgumentError confint(fn, Y; offset = O)          # made without one
+    # `missing` cells: Wald is refused by name, the bootstrap still works
+    Ym = Matrix{Union{Missing, Float64}}(Y); Ym[2, 3] = missing
+    fm = fit_gllvm(Ym; family = fam, K = 1, offset = O)
+    @test_throws "`missing` cell(s)" confint(fm, Ym)
+    @test confint(fm, Ym; method = :bootstrap, n_boot = 4, parm = "beta").n_converged >= 1
+    # profile and bootstrap use the offset as well: shifting the offset by c and the intercepts by
+    # -c is the same model, so the draws and the refits agree.
+    g = G.TweedieFit(f0.β .- c, f0.Λ, f0.φ, f0.p, f0.link, f0.loglik, f0.converged, f0.iterations,
+                     f0.hessian, f0.offset .+ c)
+    a0, ag = G._family_ci(f0, Y), G._family_ci(g, Y)
+    @test a0.nll(a0.θ) ≈ ag.nll(ag.θ) rtol = 1e-8
+    Yb = a0.simulate(Xoshiro(3))
+    @test isapprox(ag.simulate(Xoshiro(3)), Yb; rtol = 1e-8)
+    r0, rg = a0.refit(Yb), ag.refit(Yb)
+    @test isapprox(rg.θ[1:p], r0.θ[1:p] .- c; atol = 1e-4)
 
     # a non-finite offset at an observed cell is refused with a named error
     Obad = copy(O); Obad[2, 3] = Inf
     @test_throws ArgumentError fit_gllvm(Y; family = fam, K = 1, offset = Obad)
     # offset = nothing is the fit without an offset, and the 9-arg constructor still works
     @test fit_gllvm(Y; family = fam, K = 1, offset = nothing).loglik == fn.loglik
-    old = G.TweedieFit(f0.β, f0.Λ, f0.φ, f0.p, f0.link, f0.loglik, f0.converged, f0.iterations, f0.hessian)
-    @test old.offset === nothing
+    @test lost.offset === nothing
 end
