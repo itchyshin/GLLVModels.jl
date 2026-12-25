@@ -14,3 +14,4 @@ pois_k2 getREsd(fit): gllvmTMB_getREsd_block_absent
 pois_k2 max|grad| 2.43e-05, nlminb iterations 126, code 0 (relative convergence (4))
 bin_logit getREsd(fit): gllvmTMB_getREsd_block_absent
 bin_logit max|grad| 6.88e-06, nlminb iterations 64, code 0 (relative convergence (4))
+Added by hand: *_ou_scores.csv were written by the generator of draft PR 1700 with gllvmTMB 0.9.0 (source commit c6a2bced7), same data and control. Every other file that draft wrote is byte-identical to the one here.
