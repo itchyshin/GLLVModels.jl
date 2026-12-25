@@ -145,6 +145,7 @@ to `[log(1e-3), log(1e3)]` used by [`fit_gamma_gllvm_va`](@ref) to avoid the
 catastrophic-cancellation runaway in `α log α − logΓ(α)`. The returned `DeltaGammaFit`'s
 `loglik` field holds the maximised ELBO (a lower bound on the true log-marginal).
 The ELBO is derived for the log link only: any other `link` throws `ArgumentError`.
+A fit whose shape ends at either bound is returned with `converged = false` and a warning.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
@@ -230,7 +231,11 @@ function fit_delta_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     α = exp(clamp(θ̂[2p + rr + 1], logαlo, logαhi))
-    return DeltaGammaFit(βz, βc, Λc, α, _fit_verdict(res)...)
+    # A shape at the bound is not an optimum: `_va_shape_bound_verdict` (variational_gamma.jl).
+    loglik, conv, its = _fit_verdict(res)
+    conv = _va_shape_bound_verdict(conv, θ̂[2p + rr + 1], logαlo, logαhi;
+                                   caller = "fit_delta_gamma_gllvm_va")
+    return DeltaGammaFit(βz, βc, Λc, α, loglik, conv, its)
 end
 
 function fit_delta_gamma_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

@@ -104,6 +104,8 @@ inverse link to the (clamped) `η`.
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
@@ -118,7 +120,7 @@ function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
     O = _build_offset_row(fit.ρ, size(Y, 1))
     η = fit.β .+ O .+ fit.Λ * Z'                       # p×n
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -189,6 +191,7 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
 
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
+    _refuse_identity_link("fit_roweffect_gllvm", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_roweffect_gllvm", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 

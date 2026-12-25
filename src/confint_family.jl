@@ -439,7 +439,7 @@ function _family_ci(fit::PoissonFit, Y::AbstractMatrix;
         # Refits are silent about all-zero columns: the user's own fit already warned, and simulated
         # data can grow new all-zero columns, which would each print a message per replicate.
         fb = try fit_poisson_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian,
-                                   _warn_zero_columns = false) catch; return nothing end
+                                   _warn_zero_columns = false, _laplace_audit = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
@@ -515,7 +515,7 @@ function _family_ci(fit::BinomialFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_binomial_gllvm(Yb; K = K, link = link, N = Nm, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_binomial_gllvm(Yb; K = K, link = link, N = Nm, mask = M, offset = offset, hessian = fit.hessian, _laplace_audit = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
@@ -910,7 +910,7 @@ function _family_ci(fit::TruncatedPoissonFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_truncpois(rng, μ)
             end
         end
@@ -987,7 +987,7 @@ function _family_ci(fit::TruncatedNegBin2Fit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_ztnb(rng, fit.r, μ)
             end
         end
@@ -1041,7 +1041,7 @@ function _family_ci(fit::TruncatedNegBin2PerTraitFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_ztnb(rng, fit.r[t], μ)
             end
         end
@@ -1101,7 +1101,7 @@ function _family_ci(fit::NBGroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 r = fit.r_group[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(r, r / (r + μ)))
             end
@@ -1160,7 +1160,7 @@ function _family_ci(fit::NB1GroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 φ = fit.φ[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(μ / φ, 1 / (1 + φ)))
             end
@@ -1264,7 +1264,7 @@ function _family_ci(fit::NBGroupedCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 r = fit.r_group[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(r, r / (r + μ)))
             end
@@ -1330,7 +1330,7 @@ function _family_ci(fit::NB1GroupedCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 φ = fit.φ[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(μ / φ, 1 / (1 + φ)))
             end
@@ -1573,7 +1573,7 @@ function _family_ci(fit::GammaGroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 α = fit.α[group[t]]
                 Yb[t, s] = rand(rng, Gamma(α, μ / α))
             end
@@ -1629,7 +1629,7 @@ function _family_ci(fit::GammaGroupedCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 α = fit.α[group[t]]
                 Yb[t, s] = rand(rng, Gamma(α, μ / α))
             end
@@ -1750,7 +1750,7 @@ function _family_ci(fit::TweedieGroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_tweedie(rng, μ, fit.φ[group[t]], pw)
             end
         end
@@ -1812,7 +1812,7 @@ function _family_ci(fit::TweediePerTraitPowerFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_tweedie(rng, μ, fit.φ[group[t]], pw[t])
             end
         end
@@ -1996,7 +1996,7 @@ function _glm_simulate_counts(rng::AbstractRNG, β::AbstractVector, Λ::Abstract
     @inbounds for s in 1:n
         η = β .+ Λ * randn(rng, K) .+ _ci_offcol(offset, s)
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Yb[t, s] = rand(rng, make(rng, μ))
         end
     end
@@ -3314,7 +3314,8 @@ function _family_ci(fit::MultinomialFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_multinomial_gllvm(Yb; X = X, n_categories = K, link = fit.link)
+            fit_multinomial_gllvm(Yb; X = X, n_categories = K, link = fit.link,
+                                  _flag_empty = false)
         catch
             return nothing
         end
@@ -3370,7 +3371,7 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = linkinv(lk, _clamp_eta(η[t]))
+                μ = linkinv(lk, _clamp_eta(lk, η[t]))
                 Yb[t, s] = _cov_sample(fam, μ, Nm[t, s], rng)
             end
         end

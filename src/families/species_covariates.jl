@@ -102,6 +102,8 @@ end
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
@@ -111,7 +113,7 @@ function predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Rea
     O = _build_offset_species(X, fit.B)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
@@ -181,6 +183,7 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     # NA handling: derive the observation mask and a sanitized response matrix.
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_gllvm_speciescov"; obs = msk)
+    _refuse_identity_link("fit_gllvm_speciescov", family, link)
     _check_family_response_support(family, Y, msk; caller = "fit_gllvm_speciescov", N = N)
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
 

@@ -137,6 +137,7 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _refuse_identity_link("fit_row_random_gllvm", family, link; every_family = true)
     _check_family_response_support(family, Y, nothing; caller = "fit_row_random_gllvm", N = N)
 
     # warm start: per-species link-scale row means for β, SVD for Λ, σ_row_init for σ_row.
@@ -246,6 +247,8 @@ In-sample prediction at the augmented Laplace mode. `type=:roweffect` returns th
 n-vector of row-effect BLUPs `ρ̂_s` (see [`row_effects`](@ref)); `type=:link` returns
 the `p×n` linear predictor `η = β + ρ̂_s + Λ ẑ`; `type=:response` applies the inverse
 link to the (clamped) `η`.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RowRandomFit, Y::AbstractMatrix{<:Real};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
@@ -257,5 +260,5 @@ function predict(fit::RowRandomFit, Y::AbstractMatrix{<:Real};
     Λ̃ = _augment_lambda(fit.Λ, fit.σ_row)
     η = fit.β .+ Λ̃ * W                             # p×n, includes the row-effect column
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end

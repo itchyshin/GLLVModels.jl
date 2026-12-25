@@ -2598,6 +2598,8 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 (`η = β + O_new + Λ ẑ_train`, gllvmTMB's `predict(newdata)` on the training units); `Y` must
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  offset = nothing, modes::Symbol = :refit)
@@ -2612,7 +2614,7 @@ function predict(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; type::Symbol = 
     # clamp η before the (exp) inverse link, matching the inner mode solver
     # (_clamp_eta) and the other predict methods: an extreme conditional mode
     # must not over/underflow μ (Exponential(0) is invalid; Inf corrupts residuals).
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -2799,7 +2801,7 @@ function predict(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :re
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
-    μ = linkinv.(Ref(fit.link), _clamp_eta.(η))
+    μ = linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
     type === :response && return μ
     return [_zt_mean(fit, μ[t, s], t) for t in axes(μ, 1), s in axes(μ, 2)]
 end
@@ -4097,6 +4099,8 @@ end
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)`
 (non-negative reals).
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
     type in (:link, :response) ||
@@ -4104,7 +4108,7 @@ function predict(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :res
     Z = getLV(fit, Y; rotate = false)
     η = fit.β .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -4271,6 +4275,8 @@ count/positive families).
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
@@ -4280,7 +4286,7 @@ function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X:
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -4300,6 +4306,8 @@ the latent at its prior mean `z = 0` — the latent is not estimable at unseen s
 `:link` returns the fixed-effect linear predictor `η = β + Xγ`; `:response`
 (= `:mean`) the mean `μ = linkinv(link, η)`. (For in-sample *conditional*
 predictions at the fitted sites, use the three-argument `predict(fit, Y, X)`.)
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :response)
     type in (:response, :mean, :link) ||
@@ -4307,7 +4315,7 @@ function predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing,

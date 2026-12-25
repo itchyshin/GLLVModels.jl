@@ -545,6 +545,8 @@ returns the linear predictor `η = β + Λ ẑ`; `type=:mean` returns the succes
 probability `μ = linkinv(link, η)` (η clamped). Note `:mean` is the per-trial
 success probability, not the count mean `E[y] = N·μ`. `mask` is passed to `getLV`; a
 masked cell still gets its fitted value.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean, mask = nothing)
@@ -643,6 +645,16 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     φ̂ = exp(θ̂[p + rr + 1])
     conv, loglik, _reason = _beta_binomial_verdict(Optim.converged(res), Optim.minimum(res), φ̂)
+    # With one trial per observed cell the beta-binomial pmf is Bernoulli(μ) for every φ, so
+    # the objective is flat in φ and the reported φ is the start value, not an estimate.
+    # Keep the numbers, report the fit as not converged, and say which parameter is unidentified.
+    if all(<=(1), msk === nothing ? Nm : view(Nm, msk))
+        conv = false
+        @warn string("fit_beta_binomial_gllvm: every observed cell has N <= 1, so the beta-binomial ",
+            "is a Bernoulli model and the precision φ is not identified; the reported φ = ",
+            round(φ̂; sigdigits = 4), " is the start value, not an estimate. Returning ",
+            "converged = false. Supply trial counts N > 1, or use fit_binomial_gllvm.")
+    end
     return BetaBinomialFit(β̂, Λ̂, link, φ̂, loglik, conv, Optim.iterations(res))
 end
 
@@ -739,6 +751,8 @@ In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` = unobserved) and
 `missing` cells of `Y` are read as unobserved when the site scores are found, so
 a fit made with masked cells is predicted without the placeholder values there.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
         N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean,
@@ -824,9 +838,20 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     φ̂g = exp.(θ̂[(p + rr + 1):(p + rr + G)])
-    return BetaBinomialGroupedFit(β̂, Λ̂, φ̂g, gidx, link,
-                                  _beta_binomial_grouped_verdict(Optim.minimum(res), Optim.converged(res),
-                                                                 Optim.iterations(res), φ̂g)...)
+    ll, conv, its = _beta_binomial_grouped_verdict(Optim.minimum(res), Optim.converged(res),
+                                                   Optim.iterations(res), φ̂g)
+    # As in `fit_beta_binomial_gllvm`: a dispersion group whose observed cells all have
+    # N <= 1 is Bernoulli for every φ, so its φ is the start value, not an estimate.
+    flat = [labels[g] for g in 1:G if all(Nm[t, i] <= 1 for t in 1:p, i in 1:n
+                                          if gidx[t] == g && (msk === nothing || msk[t, i]))]
+    if !isempty(flat)
+        conv = false
+        @warn string("fit_beta_binomial_gllvm_grouped: every observed cell in dispersion group(s) ",
+            join(flat, ", "), " has N <= 1, so those traits are Bernoulli and their precision φ ",
+            "is not identified; the reported value is not an estimate. Returning converged = ",
+            "false. Supply trial counts N > 1, or use fit_binomial_gllvm.")
+    end
+    return BetaBinomialGroupedFit(β̂, Λ̂, φ̂g, gidx, link, ll, conv, its)
 end
 
 # ===========================================================================
@@ -923,6 +948,8 @@ In-sample fitted values at the Laplace mode `ẑ` (see `getLV`):
 success probability `μ = linkinv(link, η)`. `mask` (p×n Bool, `false` =
 unobserved) and `missing` cells of `Y` are read as unobserved when the site
 scores are found.
+
+The response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix,
         X::AbstractArray{<:Real, 3};

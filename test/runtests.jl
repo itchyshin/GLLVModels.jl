@@ -182,6 +182,7 @@ _register_shard_table!(4, (
         "test_profile_rootfind.jl", "test_em_louis.jl", "test_em_sparse_estep_default.jl",
         "test_node_gradient.jl", "test_families.jl", "test_binomial_laplace.jl",
         "test_aghq_adapt.jl", "test_aghq_poisson.jl", "test_aghq_binomial.jl", "test_aghq_simulate_n_size.jl",
+        "test_laplace_audit_warn.jl",
         "test_censored_poisson.jl", "test_truncnb2_laplace_breakdown.jl", "test_gamma_laplace.jl",
         "test_gamma_curvature_cross_kernel.jl", "test_phylo_beta_xlv.jl", "test_phylo_binomial_xlv.jl",
         "test_boundary_inference.jl", "test_grouped_laplace_identity.jl", "test_grouped_identification_diagnostics.jl",
@@ -711,6 +712,7 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_failure_bounds.jl")
     _shard_include("test_aghq_binomial.jl")
     _shard_include("test_aghq_simulate_n_size.jl")
+    _shard_include("test_laplace_audit_warn.jl")
     # P1 numeric twins of the aghq policy rows vs gllvmTMB (Poisson / binomial / Gaussian fits).
     _shard_include("test_aghq_p1_twin.jl")
     _shard_include("test_aghq_public_binomial.jl")
@@ -1299,6 +1301,7 @@ println(_SHARD === nothing ?
     _shard_include("test_zip_observed_laplace.jl")
     # #926: ZIP betaz-hat matches the exact-likelihood betaz (Wald centre), not the Fisher-Laplace one.
     _shard_include("test_zip_betaz_wald_926.jl")
+    _shard_include("test_zip_observed_wall_1006.jl")
     _shard_include("test_zinb_observed_laplace.jl")
     _shard_include("test_zerostep_verdict_sweep.jl")
     # w2-structured: spde_fem refuses a vertex that belongs to no triangle (duplicate input point).

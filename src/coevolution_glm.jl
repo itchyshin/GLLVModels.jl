@@ -61,7 +61,7 @@ function _coevolution_glm_mode(family, Y, N, β, Λ, link, Pspec, mask, T, n, d;
             Hj = zeros(d, d)
             for t in 1:T
                 (mask === nothing || mask[t, j]) || continue
-                ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Z, j, :)))
+                ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Z, j, :)))
                 μtj = _clamp_mu(family, linkinv(link, ηtj))
                 metj = mu_eta(link, ηtj)
                 stj = _glm_score(family, μtj, N[t, j], metj, Y[t, j])
@@ -142,7 +142,7 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
     ℓ = 0.0
     @inbounds for j in 1:n, t in 1:T
         (mask === nothing || mask[t, j]) || continue
-        ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
+        ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
         μtj = _clamp_mu(family, linkinv(link, ηtj))
         ℓ += _glm_logpdf(family, μtj, N[t, j], Y[t, j])
     end
@@ -167,7 +167,7 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
         Hobs = copy(P)
         @inbounds for j in 1:n, t in 1:T
             (mask === nothing || mask[t, j]) || continue
-            ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
+            ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
             μtj = _clamp_mu(family, linkinv(link, ηtj))
             metj = mu_eta(link, ηtj)
             wtj = _glm_obs_weight(family, μtj, N[t, j], metj, Y[t, j], link, ηtj)
