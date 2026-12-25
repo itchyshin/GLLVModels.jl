@@ -165,3 +165,54 @@ end
         @test emf.logLik ≥ fit.logLik - 1e-6
     end
 end
+
+# `em_fit_phylo(...; phy = phy)` reads the covariance from the tree, so a Σ_phy
+# that is not the tree's tip covariance used to be ignored without a word
+# (4Σ, or the identity, returned the tree fit), and a `λ_init` with the wrong
+# number of columns replaced K_B silently.
+@testset "em_fit_phylo: inputs that used to be ignored are refused" begin
+    tree = GLLVModels.augmented_phy(
+        "(((A:1,B:1):1,(C:1,D:1):1):1,((E:1,F:1):1,(G:1,H:1):1):1);")
+    p = tree.n_leaves
+    Σ = GLLVModels.sigma_phy_dense(tree; σ²_phy = 1.0)
+    Random.seed!(31)
+    y = 0.6 .* (cholesky(Symmetric(Σ)).L * randn(p)) .+ 0.5 .* randn(p) * randn(25)' .+
+        0.4 .* randn(p, 25)
+
+    @testset "Σ_phy must be the tree's covariance on the sparse path" begin
+        ok = em_fit_phylo(y, 1, Σ; phy = tree, max_iter = 50)
+        @test isfinite(ok.logLik)
+        @test_throws ArgumentError em_fit_phylo(y, 1, 4.0 .* Σ; phy = tree, max_iter = 50)
+        @test_throws ArgumentError em_fit_phylo(y, 1, Matrix(1.0I, p, p); phy = tree,
+                                                max_iter = 50)
+        err = try
+            em_fit_phylo(y, 1, 4.0 .* Σ; phy = tree, max_iter = 50)
+        catch e
+            e
+        end
+        @test occursin("Σ_phy is not the tip covariance of `phy`", sprint(showerror, err))
+        # The dense paths use Σ_phy as given: scaling it by 4 is a reparameterisation
+        # (σ_phy halves), so the two fits agree in log-likelihood.
+        d1 = em_fit_phylo(y, 1, Σ; max_iter = 50)
+        d4 = em_fit_phylo(y, 1, 4.0 .* Σ; phy = tree, force_dense_estep = true,
+                          σ_phy_init = fill(0.05 * sqrt(mean(abs2, y)), p), max_iter = 50)
+        @test isapprox(d4.logLik, d1.logLik; atol = 1e-8)
+        # Rounding-level differences in Σ_phy are not a mismatch.
+        @test isfinite(em_fit_phylo(y, 1, Σ .* (1 + 1e-10); phy = tree, max_iter = 5).logLik)
+    end
+
+    @testset "λ_init must be p × K_B" begin
+        @test_throws ArgumentError em_fit_phylo(y, 1, Σ; λ_init = ones(p, 2),
+                                                σ_eps_init = 1.0, max_iter = 5)
+        @test_throws ArgumentError em_fit_phylo(y, 1, Σ; λ_init = ones(p - 1, 1),
+                                                σ_eps_init = 1.0, max_iter = 5)
+        fit = em_fit_phylo(y, 1, Σ; λ_init = fill(0.3, p, 1), σ_eps_init = 1.0, max_iter = 5)
+        @test size(fit.Λ_B) == (p, 1)
+    end
+
+    @testset "σ_eps_init must be finite and non-zero" begin
+        for bad in (0.0, NaN, Inf)
+            @test_throws ArgumentError em_fit_phylo(y, 1, Σ; σ_eps_init = bad, max_iter = 5)
+        end
+    end
+end
