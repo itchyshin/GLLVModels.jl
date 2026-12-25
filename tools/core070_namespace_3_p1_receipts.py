@@ -296,7 +296,8 @@ def casemap_row(root, base, rec):
         "batch": "namespace-3 (D5) at P1",
         "verifier": ("python3 tools/core070_namespace_3_p1_receipts.py --check (" + VERIFY_MARKER + ")"),
         "ruling": ("seed 4401, bars 1e-6 at the matched point (1e-4 logLik and 1e-3 H2 for the independent fit) and the rule "
-                   "'matched point decides' approved by the maintainer on 13 Nov 2026; the numeric case lives in "
+                   "'matched point decides' recorded as approved by the maintainer on 13 Nov 2026 (relayed answer; no record of "
+                   "it was found on 25 Dec 2026, confirmation pending); the numeric case lives in "
                    "namespace-3-d5-batch-contract-p1.json, the frozen namespace-1 contract is unchanged."),
         "tier": ("numeric: R gllvmTMB phylo_latent + indep species term against Julia fit_joint_phylo_grouped_gaussian "
                  "(residual_mode = :shared) on one frozen draw (8 species x 3 sites x 3 traits), compared at R's estimates: "

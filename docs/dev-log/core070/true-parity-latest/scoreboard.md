@@ -22,7 +22,7 @@ Inputs:
 - `docs/dev-log/core070/true-parity-latest/case-map-fit-input.json` (10 rows, sha256 `1d6641b34304cfec7a1755ecb904fea2dd267d73a39aacd5f9db701165844a6b`)
 - `docs/dev-log/core070/true-parity-latest/case-map-inference.json` (63 rows, sha256 `9c58f51d0a3c78c0af58fc963c92a6afb8d3bc460a43d969a4b2c2017c88d857`)
 - `docs/dev-log/core070/true-parity-latest/case-map-isdm.json` (21 rows, sha256 `4041a0ec43037ecafb6d0c29c0dde9bc5120176c11d18a5a17d9ab4c760ed410`)
-- `docs/dev-log/core070/true-parity-latest/case-map-namespace.json` (69 rows, sha256 `6e4db11afec1c390e8d8001d4b3b64359ff940be10cd288e2f2e87fe48bdc476`)
+- `docs/dev-log/core070/true-parity-latest/case-map-namespace.json` (69 rows, sha256 `0357717e161c4ec1347cbff34a3a6ec60e3827163360db39618c8d3acc1a4ee7`)
 - `docs/dev-log/core070/true-parity-latest/case-map-postfit.json` (52 rows, sha256 `f347bf35b7fc59068b3c43cad241996e73bbcefe01d95bf5c36207388af749ce`)
 
 ## Totals by family
