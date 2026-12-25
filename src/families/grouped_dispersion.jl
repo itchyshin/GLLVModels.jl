@@ -734,6 +734,7 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         hessian::Symbol = :observed, β_init = nothing, Λ_init = nothing,
         optimizer = nothing, g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_nb_gllvm_grouped", "NB2 grouped-dispersion")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_nb_gllvm_grouped")
@@ -1010,6 +1011,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
         hessian::Symbol = :observed, starts::Symbol = :both,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_nb_gllvm_grouped_cov", "NB2 grouped-dispersion")
     starts in (:both, :default) ||
         throw(ArgumentError("starts must be :both or :default; got :$starts"))
     p, n = size(Y)
@@ -2021,6 +2023,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_gamma_gllvm_grouped", "Gamma grouped-dispersion")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gamma_gllvm_grouped")
@@ -2199,6 +2202,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_gamma_gllvm_grouped_cov", "Gamma grouped-dispersion")
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -2608,6 +2612,7 @@ function _fit_nb1_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:count, Y, msk; caller = "fit_nb1_gllvm_grouped")
+    _check_laplace_log_link_only(link, "fit_nb1_gllvm_grouped", "NB1 grouped-dispersion")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
     Zemp = [linkfun(link, max(Yc[t, i] + 0.5, 1e-4)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
@@ -2764,6 +2769,7 @@ function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_nb1_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:count, Y, msk; caller = "fit_nb1_gllvm_grouped_cov")
+    _check_laplace_log_link_only(link, "fit_nb1_gllvm_grouped_cov", "NB1 grouped-dispersion")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
     Zemp = [linkfun(link, max(Yc[t, i] + 0.5, 1e-4)) for t in 1:p, i in 1:n]
     _mask_warmstart!(Zemp, msk)
@@ -3249,6 +3255,7 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:nonneg_real, Y, msk; caller = "fit_tweedie_gllvm_grouped")
+    _check_laplace_log_link_only(link, "fit_tweedie_gllvm_grouped", "Tweedie grouped-dispersion")
     # Unobserved cells get the placeholder too, as in the NB2, NB1, Beta and Gamma grouped
     # fitters: a negative code at a `mask = false` cell passed the support check (masked
     # cells are skipped) and then reached `log` in the warm start below as a DomainError.
