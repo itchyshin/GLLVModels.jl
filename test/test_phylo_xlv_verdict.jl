@@ -219,6 +219,25 @@ end
         [1.0, 0.0, 0.0], (1, 1, [0.0]); g_tol = 1e-8, iterations = 5)
 end
 
+@testset "phylo NB2 xlv: a far start no longer ends at a lower maximum (refs #1218)" begin
+    # Fixed counts, so the data do not depend on the Julia version. From sigma2_phy = 1e8 the fitter
+    # used to stop at -256.949 with `converged = true`; from 0.5 it reached -255.473.
+    Y = [
+        0 4 2 0 3 1 0 0 1 3 1 9 3 1 1 1 2 14 3 6 1 2 0 0 0 1 0 8 1 1;
+        1 0 4 2 0 0 0 2 2 1 1 1 3 1 1 1 6 8 2 0 0 2 2 1 0 5 1 3 1 1;
+        0 0 2 0 1 0 1 1 0 0 0 0 0 2 0 0 1 1 3 0 1 2 1 0 3 3 4 1 0 3;
+        1 0 0 0 0 2 1 2 3 2 0 0 0 0 0 2 0 0 0 0 0 2 1 1 0 0 0 0 0 0;
+        0 2 1 0 0 1 2 0 0 2 1 3 1 0 0 1 1 2 0 0 1 0 0 0 1 1 0 1 1 1;
+        0 0 0 1 2 1 2 0 0 3 2 0 0 0 2 0 0 1 0 0 0 0 2 3 1 1 5 2 1 0]
+    X = reshape(collect(range(-1.0, 1.0; length = 30)), 30, 1)
+    d = (; Y, N = nothing, X, beta = [0.45, 0.21, -0.13, -0.19, 0.02, 0.14])
+    phy = GLLVModels.augmented_phy(_XLV_V_TREE)
+    for s2 in (0.5, 1e8)
+        fit, _ = _xlv_v_fit(:nb, d, phy; sigma2_init = s2)
+        @test fit.loglik > -255.48
+    end
+end
+
 @testset "phylo xlv fitters: a flat tail counts as converged, a slope does not (refs #1218)" begin
     # `sigma2_phy` running to zero: the objective levels off in the last coordinate.
     gain(f, x) = GLLVModels._phylo_xlv_stop_gain(f, x)
