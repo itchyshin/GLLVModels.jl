@@ -182,10 +182,16 @@ end
 # all-observed mask is the unmasked fit (`_ci_mask` returns `nothing`) and passes.
 function _ci_refuse_mask(fit, mask, Y::AbstractMatrix)
     _ci_mask(mask, Y) === nothing && return nothing
-    throw(ArgumentError(
+    # Only `_MissingCellsCIFit` reads `missing` cells of `Y`; for the other types that advice
+    # would end in another error.
+    fit isa _MissingCellsCIFit && throw(ArgumentError(
         "confint: mask is not supported for $(nameof(typeof(fit))): its confidence-interval " *
         "adapter uses every cell of Y that is not `missing`, so the intervals would not be those of " *
         "the masked fit. Pass a Y with `missing` in the cells the mask leaves out, without the mask keyword."))
+    throw(ArgumentError(
+        "confint: mask is not supported for $(nameof(typeof(fit))): its confidence-interval " *
+        "adapter uses every cell of Y, so the intervals would not be those of the masked fit. " *
+        "Drop the mask keyword; intervals for a fit made with a mask are not available for this fit type."))
 end
 
 # Ordinal fits made from a `Y` with `missing` cells. The ordinal fitters read `missing` as
@@ -367,7 +373,8 @@ _ci_has_bootstrap(fit) = !(fit isa Union{QuadraticFit, RowEffectFit, CensoredPoi
 # `OrdinalPerTraitCovFit`, `BetaBinomialFit`, `TweedieFit` and `OrderedBetaFit` have had that
 # route since `_ci_missing_cells`.) It is refused here, with the count of `missing` cells when
 # there are any.
-# Wald and profile only: the bootstrap never evaluates the objective on `Y`.
+# Wald and profile only: the bootstrap does not need the objective on `Y`. (For the six
+# `_MissingCellsCIFit` types `_ci_check_missing_cells` evaluates it for every method.)
 function _ci_require_objective(fit, ad::_FamilyCI, Y::AbstractMatrix)
     v = try
         ad.nll(ad.θ)

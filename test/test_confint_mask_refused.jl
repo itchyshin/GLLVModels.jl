@@ -52,6 +52,8 @@ using Distributions: Poisson
             end
             @test msg !== nothing
             @test msg !== nothing && occursin(name, msg) && occursin("mask", msg)
+            # these six types do read `missing` cells, so the message says what to do instead
+            @test msg !== nothing && occursin("Pass a Y with `missing`", msg)
             # a mask of the wrong shape is still refused with the shape message
             @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p + 1, n), kw...)
             # the complete Y does not reproduce the masked fit's log-likelihood
