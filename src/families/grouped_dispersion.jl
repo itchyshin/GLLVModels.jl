@@ -848,7 +848,14 @@ struct NBGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group Poisson-limit / degenerate flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+NBGroupedCovFit(β, γ, γ_fixed, Λ, r_group, group, link, loglik, converged, iterations, hessian,
+                dispersion_boundary) =
+    NBGroupedCovFit(β, γ, γ_fixed, Λ, r_group, group, link, loglik, converged, iterations,
+                    hessian, dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -1591,7 +1598,14 @@ struct BetaGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group near-Bernoulli (lower-end) flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+BetaGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                  dispersion_boundary) =
+    BetaGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                      dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -2117,7 +2131,14 @@ struct GammaGroupedCovFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group extreme-overdispersion (lower-end) flag (T14 F1)
     dispersion_upper::Vector{Bool}   # per-group α > 1e5, informational only (#864)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+GammaGroupedCovFit(β, γ, γ_fixed, Λ, α, group, link, loglik, converged, iterations, hessian,
+                   dispersion_boundary, dispersion_upper) =
+    GammaGroupedCovFit(β, γ, γ_fixed, Λ, α, group, link, loglik, converged, iterations,
+                       hessian, dispersion_boundary, dispersion_upper, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -2683,7 +2704,14 @@ struct NB1GroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group Poisson-limit / flat-overdispersion flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+NB1GroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                 dispersion_boundary) =
+    NB1GroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                     dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.

@@ -1023,7 +1023,13 @@ struct OrdinalPerTraitCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations) =
+    OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations,
+                          String[], String[])
 
 function Base.show(io::IO, f::OrdinalPerTraitCovFit)
     p, K = size(f.Λ); q = length(f.γ)

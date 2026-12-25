@@ -1397,7 +1397,8 @@ Tidy inference table over one or more parameter TIERS, mirroring
 :ran_pars, :cutpoint)`.
 
 - `:fixed` — the fixed-effect coefficients (`coef_table(fit, Y; parm =
-  "beta")`); empty when the fit has no `X`/no free coefficients.
+  "beta")`); empty when the fit has no `X`/no free coefficients. `term` is
+  `beta[1]` and so on, or the coefficient name for a fit made with `gllvm(@formula...)`.
 - `:ran_pars` — per-trait diagonal random-effect SDs (`sigma_B[t]`,
   `sigma_W[t]`, `coef_table(fit, Y; parm = "sigma_B"/"sigma_W")`); empty
   when the fit has no diagonal-RE tier (`has_diag = false`).

@@ -478,7 +478,14 @@ struct GllvmCovFit
     prior_metadata::Any
     convergence::FitConvergence
     N::Union{Nothing, Matrix{Int}}   # Binomial training trials (p×n); `nothing` = none
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+            prior_metadata, convergence, N) =
+    GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+                prior_metadata, convergence, N, String[], String[])
 # Pre-N compat tier (12 positional args): no stored trials.
 GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
             prior_metadata, convergence) =

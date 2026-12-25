@@ -291,6 +291,11 @@ precision-only or precision-plus-grouping fits; `species_id=:tip_column`
 resolves the observation-to-tip map from `data`. Use `phylo_rank` for the
 phylogenetic rank, not `K`; ordinary joint terms currently require independent,
 non-common trait variances. This does not open public R bridge admission.
+The default Gaussian fit and the fits with covariates keep the names of their
+coefficients in `coefficient_names`: `trait_1`, `trait_2`, … for the intercepts of a
+Gaussian fit, and the formula names (`x1`, `g3: b`) for slopes. [`coef_table`](@ref)
+uses them as row names. A fit without covariates of a family other than `Normal()`, and
+a `pervar=true` fit, keeps no names.
 `ZIB` through `@formula` is **no-X only** for now (bridge still OWED; ZIB+X formula
 is fenced).
 
@@ -436,10 +441,10 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             unsupported = filter(k -> !(k in (:priors, :response_names, :g_tol, :iterations, :optimizer)), keys(kwargs))
             isempty(unsupported) || throw(ArgumentError(
                 "gllvm: the Gaussian intercept-only prior route does not accept: $(join(string.(unsupported), ", "))"))
-            return _fit_gaussian_intercept_prior_table(Y, prior_controls;
+            return _with_formula_names(_fit_gaussian_intercept_prior_table(Y, prior_controls;
                 g_tol=get(kwargs, :g_tol, 1e-6),
                 iterations=get(kwargs, :iterations, 500),
-                optimizer=get(kwargs, :optimizer, nothing))
+                optimizer=get(kwargs, :optimizer, nothing)), ["trait_$t" for t in 1:p])
         end
         weights === nothing || family isa Poisson ||
             _refuse_weights("gllvm", "family $(nameof(typeof(family)))")
@@ -457,7 +462,11 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         # `y ~ 1` estimates trait intercepts; `y ~ 0` is the documented zero mean.
         gaussian_fit = StatsModels.omitsintercept(formula.rhs) ?
             fit_gaussian_gllvm : _fit_gaussian_trait_intercepts
-        return family isa Normal ? gaussian_fit(Y; K = K, kwargs...) :
+        gaussian_names = StatsModels.omitsintercept(formula.rhs) ? String[] :
+            get(kwargs, :Σ_phy, nothing) !== nothing ? ["(Intercept)"] :
+                                                       ["trait_$t" for t in 1:p]
+        return family isa Normal ?
+                   _with_formula_names(gaussian_fit(Y; K = K, kwargs...), gaussian_names) :
                family isa ZIPoisson ? fit_zip_gllvm(Y; K = K, kwargs...) :
                family isa ZINegBin ? fit_zinb_gllvm(Y; K = K, kwargs...) :
                family isa ZIB ? fit_gllvm(Y; family = family, K = K, kwargs...) :
@@ -492,38 +501,40 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         # fit_gaussian_gllvm treats X as the complete mean, so build the same
         # trait-intercept + shared-slope design as the other Gaussian routes.
         # A phylogenetic fit keeps one common intercept (see _fit_gaussian_trait_intercepts).
-        Xg = _pervar_formula_design(formula.rhs, cols, p, n; contrasts = contrasts,
+        Xg, gaussian_names = _pervar_formula_design(formula.rhs, cols, p, n;
+            contrasts = contrasts, names = true,
             common_intercept = get(kwargs, :Σ_phy, nothing) !== nothing)
-        return fit_gaussian_gllvm(Y; X = Xg, K = K, kwargs...)
+        return _with_formula_names(fit_gaussian_gllvm(Y; X = Xg, K = K, kwargs...),
+                                   gaussian_names)
     elseif family isa NegativeBinomial
-        return fit_nb_gllvm_grouped_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_nb_gllvm_grouped_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa Beta
-        return fit_beta_gllvm_grouped_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_beta_gllvm_grouped_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa Gamma
-        return fit_gamma_gllvm_grouped_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_gamma_gllvm_grouped_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa NB1
-        return fit_nb1_gllvm_grouped_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_nb1_gllvm_grouped_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa BetaBinom
-        return fit_beta_binomial_gllvm_grouped_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_beta_binomial_gllvm_grouped_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa Ordinal
-        return fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa OrdinalLogit
         # Same fitter as Ordinal(), but the marker pins the link (see
         # ordinal_logit()'s docstring): refuse an explicit non-logit `link`.
         _check_ordinal_logit_link(kwargs)
-        return fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_ordinal_gllvm_pertrait_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa ZIPoisson
-        return fit_zip_gllvm_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_zip_gllvm_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa ZINegBin
-        return fit_zinb_gllvm_cov(Y; X = X, K = K, kwargs...)
+        return _with_formula_names(fit_zinb_gllvm_cov(Y; X = X, K = K, kwargs...), cnames)
     elseif family isa ZIB
         throw(ArgumentError(
             "ZIB through @formula is no-X only for now (pass `@formula(y ~ 1)`); " *
             "ZIB+X formula / bridge admission is still OWED"))
     else
         _check_cov_route_family_and_keywords(family, kwargs)
-        return fit_gllvm_cov(Y; family = family, X = X, K = K,
-                             coefficient_names = cnames, kwargs...)
+        return _with_formula_names(fit_gllvm_cov(Y; family = family, X = X, K = K,
+                                                 coefficient_names = cnames, kwargs...), cnames)
     end
 end
 
@@ -572,6 +583,8 @@ keys (default `:species`/`:site`). `Y` is built in sorted species×site order, s
 round-trip identity). Requires a **complete** species×site grid (no missing
 cells) and site covariates that are **constant within site** (both validated with
 a clear error), matching the wide-mode contract.
+A fit that keeps `coefficient_names` also keeps the sorted species labels in
+`species_names`, so `species_names[t]` is the species of intercept `t`.
 For explicit Gaussian `sources`, source projection rows must correspond to this
 same sorted site order; the long route passes that order through to the wide
 source fitter unchanged.
@@ -651,13 +664,15 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
         if prior_names && !haskey(kwargs, :response_names)
             kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
         end
-        return gllvm(formula, Y, site_data; family=family, contrasts=contrasts, kwargs...)
+        return _with_formula_names(
+            gllvm(formula, Y, site_data; family=family, contrasts=contrasts, kwargs...),
+            nothing, splevels)
     end
     if prior_names && !haskey(kwargs, :response_names)
         kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
     end
-    return gllvm(formula, Y, site_data; family=family, K=K,
-        contrasts=contrasts, kwargs...)
+    return _with_formula_names(gllvm(formula, Y, site_data; family=family, K=K,
+        contrasts=contrasts, kwargs...), nothing, splevels)
 end
 
 # ===========================================================================

@@ -1951,7 +1951,12 @@ struct ZIPCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+ZIPCovFit(βz, γz, βc, γc, γ_fixed, Λc, loglik, converged, iterations) =
+    ZIPCovFit(βz, γz, βc, γc, γ_fixed, Λc, loglik, converged, iterations, String[], String[])
 
 function Base.show(io::IO, f::ZIPCovFit)
     p, K = size(f.Λc); q = length(f.γc)
@@ -2238,7 +2243,13 @@ struct ZINBCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations) =
+    ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, String[],
+               String[])
 
 function Base.show(io::IO, f::ZINBCovFit)
     p, K = size(f.Λc); q = length(f.γc)

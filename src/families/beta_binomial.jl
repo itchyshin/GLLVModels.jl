@@ -860,7 +860,14 @@ struct BetaBinomialGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used —
                        # ALWAYS :fisher (see BetaBinomialGroupedFit above; G0 lock).
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+BetaBinomialGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations,
+                          hessian) =
+    BetaBinomialGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations,
+                              hessian, String[], String[])
 
 # Positional compatibility constructor (2026-08-28): fixed at `:fisher` — this
 # route has no `hessian` kwarg to record.
