@@ -336,8 +336,8 @@ function _check_dispersion_init(x, name::AbstractString, caller::AbstractString;
 end
 
 # Identity-link routes that are still wrong for large means: Exponential responses in any
-# fitter, and the random-row and quadratic fitters for every family (`every_family`). Stop,
-# rather than return a bad fit that reports convergence.
+# fitter, and the random-row fitter for every family (`every_family`). Stop, rather than
+# return a bad fit that reports convergence.
 function _refuse_identity_link(caller::AbstractString, family, link; every_family::Bool = false)
     link isa IdentityLink && (every_family || family isa Exponential) || return nothing
     what = every_family ? "IdentityLink() is" : "IdentityLink() with an Exponential response is"

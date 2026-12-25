@@ -1,5 +1,5 @@
 # Identity link: the routes that are still wrong for large means stop with an error
-# (Exponential responses; random row effects; quadratic terms). Other routes still fit.
+# (Exponential responses in every fitter; random row effects). Other routes still fit.
 using Test, Random
 using GLLVModels
 using Distributions: Poisson, Exponential
@@ -34,7 +34,7 @@ using Distributions: Poisson, Exponential
             ("fit_gllvm_speciescov", () -> fit_gllvm_speciescov(E; ex..., X = X3)),
             ("fit_fourthcorner_gllvm", () -> fit_fourthcorner_gllvm(E; ex..., Xenv = X, TR = TR)),
             ("fit_row_random_gllvm", () -> fit_row_random_gllvm(Y; family = Poisson(), K = 1, link = idl)),
-            ("fit_quadratic_gllvm", () -> fit_quadratic_gllvm(Y; family = Poisson(), K = 1, link = idl)),
+            ("fit_quadratic_gllvm", () -> fit_quadratic_gllvm(E; ex...)),
         )
         m = msg(f)
         @test occursin(name, m) && occursin("IdentityLink", m)
@@ -43,4 +43,5 @@ using Distributions: Poisson, Exponential
     @test fit_roweffect_gllvm(Y; family = Poisson(), K = 1, link = idl, iterations = 5).link isa G.IdentityLink
     @test isfinite(fit_exponential_gllvm(E; K = 1, iterations = 5).loglik)
     @test isfinite(fit_quadratic_gllvm(Y; family = Poisson(), K = 1, iterations = 5).loglik)
+    @test fit_quadratic_gllvm(Y; family = Poisson(), K = 1, link = idl, iterations = 5).link isa G.IdentityLink
 end

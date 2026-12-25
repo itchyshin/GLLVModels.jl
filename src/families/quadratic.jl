@@ -410,7 +410,7 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
-    _refuse_identity_link("fit_quadratic_gllvm", family, link; every_family = true)
+    _refuse_identity_link("fit_quadratic_gllvm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_quadratic_gllvm", N = N)
     pK = p * K
 
