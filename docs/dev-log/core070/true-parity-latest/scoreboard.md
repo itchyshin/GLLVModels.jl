@@ -19,7 +19,7 @@ Inputs:
 - `docs/dev-log/core070/true-parity-latest/case-map-covariance.json` (19 rows, sha256 `dab8c29bdd6d6285d8fbe8a928609db6a4a405fbc8c5d07be507593fbb0c0b20`)
 - `docs/dev-log/core070/true-parity-latest/case-map-data.json` (36 rows, sha256 `611906beb2d513aa8f055a00cf7658460f35fe45b4f31f29cc676b75b73a9c9f`)
 - `docs/dev-log/core070/true-parity-latest/case-map-family.json` (26 rows, sha256 `9f888b84ee57f42fb21a67477c3b4126d0dba9315e180a00d0609ae3eae8732c`)
-- `docs/dev-log/core070/true-parity-latest/case-map-fit-input.json` (10 rows, sha256 `568c054ed5f3786b96c9acb796e28d98e4523c4edc5fe5ad9f69ab150cee3639`)
+- `docs/dev-log/core070/true-parity-latest/case-map-fit-input.json` (10 rows, sha256 `1d6641b34304cfec7a1755ecb904fea2dd267d73a39aacd5f9db701165844a6b`)
 - `docs/dev-log/core070/true-parity-latest/case-map-inference.json` (63 rows, sha256 `9c58f51d0a3c78c0af58fc963c92a6afb8d3bc460a43d969a4b2c2017c88d857`)
 - `docs/dev-log/core070/true-parity-latest/case-map-isdm.json` (21 rows, sha256 `4041a0ec43037ecafb6d0c29c0dde9bc5120176c11d18a5a17d9ab4c760ed410`)
 - `docs/dev-log/core070/true-parity-latest/case-map-namespace.json` (69 rows, sha256 `6e4db11afec1c390e8d8001d4b3b64359ff940be10cd288e2f2e87fe48bdc476`)

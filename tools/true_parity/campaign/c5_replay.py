@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the four merged PR #593 grouping receipts (C5) at the current commit.
+"""Replay the four PR #593 grouping receipts (C5; run again for #824) at the current commit.
 
 Signed itchyshin/GLLVModels.jl#684 item 4. Plan section 1.4: the receipts for unit, unit_obs, cluster
 and cluster2 already exist; the work is to turn them into rows, after re-verifying their hashes and
