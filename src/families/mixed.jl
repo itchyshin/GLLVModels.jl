@@ -932,7 +932,11 @@ StatsAPI.bic(fit::_IcExtraFit, n::Integer) =
 StatsAPI.bic(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 function StatsAPI.nobs(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    if mask !== nothing
+        size(mask) == size(Y) || throw(DimensionMismatch(
+            "mask must have the same size as Y, $(size(Y)); got $(size(mask))"))
+        return count(mask)
+    end
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
