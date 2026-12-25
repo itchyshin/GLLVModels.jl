@@ -104,12 +104,32 @@ function _widen_narrow_integer_column(c::AbstractVector)
 end
 _widen_narrow_integer_columns(cols::NamedTuple) = map(_widen_narrow_integer_column, cols)
 
-# Function terms on the RHS, including those inside an interaction (`scale(x1) & x2`).
-_formula_function_terms(term::FunctionTerm) = FunctionTerm[term]
+# Function terms on the RHS, including those inside an interaction (`scale(x1) & x2`) or
+# inside another function term (`log(scale(x1))`).
+_formula_function_terms(term::FunctionTerm) =
+    append!(FunctionTerm[term], _formula_function_terms(term.args))
 _formula_function_terms(term::InteractionTerm) = _formula_function_terms(term.terms)
 _formula_function_terms(terms::Union{Tuple, AbstractVector}) =
     FunctionTerm[f for t in terms for f in _formula_function_terms(t)]
 _formula_function_terms(term) = FunctionTerm[]
+
+# Evaluate a formula design. A function term whose function cannot take the column (e.g.
+# `scale(x)`, which StatsModels does not define for a scalar) stopped with a raw
+# `MethodError` (#1190); name the term instead.
+function _with_function_term_error(design, rhs)
+    try
+        return design()
+    catch e
+        e isa MethodError || rethrow()
+        fterms = _formula_function_terms(rhs)
+        i = findfirst(t -> e.f === t.f, fterms)
+        i === nothing && rethrow()
+        throw(ArgumentError(
+            "function term `$(fterms[i])` in the formula cannot be " *
+            "evaluated on a column of `data` (no method `$(e.f)` for $(typeof.(e.args))); " *
+            "compute the transformed column first and use its name in the formula"))
+    end
+end
 
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
 function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbol, Any}())
@@ -132,20 +152,10 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
 
     rhs_term = length(non_const) == 1 ? non_const[1] : Tuple(non_const)
     f_cov = FormulaTerm(ConstantTerm(0), rhs_term)
-    # A function term whose function cannot take the column (e.g. `scale(x)`, which StatsModels
-    # does not define for a scalar) stopped with a raw `MethodError` (#1190).
-    fterms = _formula_function_terms(non_const)
-    local applied, mm
-    try
+    applied, mm = _with_function_term_error(non_const) do
         sch = StatsModels.schema(f_cov, cols, contrasts)
-        applied = StatsModels.apply_schema(f_cov, sch)
-        mm = StatsModels.modelmatrix(applied.rhs, cols)
-    catch e
-        e isa MethodError && any(t -> e.f === t.f, fterms) && throw(ArgumentError(
-            "function term `$(first(t for t in fterms if e.f === t.f))` in the formula cannot be " *
-            "evaluated on a column of `data` (no method `$(e.f)` for $(typeof.(e.args))); " *
-            "compute the transformed column first and use its name in the formula"))
-        rethrow()
+        a = StatsModels.apply_schema(f_cov, sch)
+        a, StatsModels.modelmatrix(a.rhs, cols)
     end
     cnames = StatsModels.coefnames(applied.rhs)
     cnames_vec = cnames isa AbstractVector ? string.(cnames) : [string(cnames)]
@@ -179,9 +189,11 @@ function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
         # before schema makes DummyCoding drop the base level and re-add an
         # intercept, so `0 + habitat` collapsed to one column.
         f = FormulaTerm(ConstantTerm(0), rhs)
-        sch = StatsModels.schema(f, cols, contrasts)
-        applied = StatsModels.apply_schema(f, sch, StatsModels.StatisticalModel)
-        mm = Matrix{Float64}(StatsModels.modelmatrix(applied.rhs, cols))
+        applied, mm = _with_function_term_error(non_const) do
+            sch = StatsModels.schema(f, cols, contrasts)
+            a = StatsModels.apply_schema(f, sch, StatsModels.StatisticalModel)
+            a, Matrix{Float64}(StatsModels.modelmatrix(a.rhs, cols))
+        end
         model_names = StatsModels.coefnames(applied.rhs)
         model_names = model_names isa AbstractVector ? string.(model_names) : [string(model_names)]
         site_idx = findall(!=("(Intercept)"), model_names)
