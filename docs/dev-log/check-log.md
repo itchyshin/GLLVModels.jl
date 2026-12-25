@@ -1,4 +1,5 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
+2026-12-25: this branch, `claude/join-gl-repairs-without-1726-2085`, is the join described below without pull requests 1726 and 2085: their code, tests, news and log entries are left out. The entries below that name them, and the test runs at `7053ed32d` and `3f93ad951`, are about the branches that hold them.
 2026-12-25: the four repair branches joined on batch L (`c6aed4928`), branch `claude/join-gl-repairs-20261225`, order rep-errors, rep-methods, rep-docs-tests, rep-numerics. Conflicts settled in `src/postfit.jl` (Binomial predict: missing cells first, then the support check; Gamma, NB1 and GP-1 predict: mask and real `N`), `src/confint_family.jl` (batch L's offset, warning and data-check code with the Ctrl-C handling), `src/confirmatory_lambda.jl`, `src/families/laplace.jl` (comment), `src/families/ordinal.jl`, `src/families/twopart.jl`, `test/runtests.jl` and this file. New test `test/auto/test_postfit_joined_inputs_20261225.jl` (39 checks). Two after-task files named `2026-11-27-coverage-1127cov-w7.md` met; the one of #1591 is now `2026-11-27-coverage-w7-cv-grouped-lowrank-1127.md`.
 Totoro, Linux x86_64, Julia 1.10.12 and 1.13.1, one thread per process, `--check-bounds=yes`. At `7053ed32d`: 136 test files (every file changed by the four branches or by batch L, and 8 more). At `3f93ad951`, which changes one docstring: 57 files. Two files failed in the first run and pass in the second: `test_docstring_bare_underscore_emphasis` (one bare name in the `fit_relaxed_clock` help, corrected) and `test_destination_b_a4_s4_fixed_coordinate_evaluator` (the copy had no `Manifest.toml`). `test_phylo_latent_twin.jl:93` fails on 1.13 only, as it does on batch L alone. The receipt `--check` tools and `true_parity_assemble.py --check` pass on the Mac. Not run: the whole suite, the documentation build, `test/parity/`, R, macOS and Windows test runs.
 
@@ -23248,16 +23249,12 @@ companion admission passed on Julia 1.10.14 and 1.13.5. See the
 
 On `76ce931b2`, the six new checks gave five failures and one error. Julia 1.12.6 with bounds checks passed all 251 affected assertions on the candidate. The new scale check covers ten covariance matrices from the R fixture at two assertions each. See [the after-task report](after-task/2026-12-12-meta-v-numerics-1665.md) for the commands and evidence scope.
 
-## 2026-12-12 column coefficient checks for #1667
-
-At base head `0f8d55598`, the new covariance-start and likelihood checks were 0 pass and 3 fail. The base overlap routine passed 3 guard checks and failed the allocation ceiling at 9,840,464 bytes. Julia 1.12.6 with `--check-bounds=yes` passed 149 of 149 on the candidate, including all 138 existing R fixture assertions and 4 new comparisons at the recorded R parameters. Commands and scope are in [the after-task report](after-task/2026-12-12-column-coef-numerics-1667.md).
 ## 2026-12-12 pedigree row tables against the existing R matrices
 
 Two additional checks compare the row-table adapter directly with the frozen dense and sparse R matrices. Julia 1.12.6 with bounds checks passed 9 validation and 153 fixture checks on the candidate.
 ## 2026-12-12: cutoff-search lattice allocation
 
 At PR #1672 head 9eda42da3, a count-only interception showed the first candidate requested 1,439,990,400,016 vertices (1 pass, 1 fail), without allocating it. Selecting dimensions before constructing the winner requested 25 vertices; the count and safe old-enumeration tests passed 8/8. The complete mesh scorecard passed 20 with one pre-existing broken comparison on Julia 1.12.6, bounds checked and single-threaded. Full package checks and independent Rose review remain open.
-2026-12-20: #2057 fit_gaussian_mi_phylo on an ill-conditioned phylogenetic correlation matrix (cond 8.4e4, 30 species, 5 missing x). The conditional covariance Amm - Amo*inv(Aoo)*Aom is clipped to PSD, and an indefinite line-search step returns Inf instead of a raw PosDefException. Julia 1.10.10, base c685fef. test_missing_predictor_phylo.jl passed 9/9 existing and 4/4 new assertions; the repro now reports converged = true. Full suite not run in this session.
 
 
 ## 2026-12-12 confirmatory loading checks for #1675
