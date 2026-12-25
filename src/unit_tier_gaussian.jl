@@ -426,13 +426,15 @@ function _unit_tier_observed_information(nll, θ::Vector{Float64})
     k = length(θ)
     grad = try
         ForwardDiff.gradient(nll, θ)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         fill(NaN, k)
     end
     gnorm = all(isfinite, grad) ? maximum(abs, grad) : Inf
     H = try
         ForwardDiff.hessian(nll, θ)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         nothing
     end
     V = fill(NaN, k, k)
@@ -442,7 +444,8 @@ function _unit_tier_observed_information(nll, θ::Vector{Float64})
         Hs = Symmetric((H .+ H') ./ 2)
         min_eig = try
             eigmin(Hs)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             NaN
         end
         pd = isfinite(min_eig) && min_eig > 0
@@ -479,7 +482,8 @@ function _fit_unit_tier_gaussian(Y::AbstractMatrix, unit::AbstractVector, kind::
     nll = θ -> _unit_tier_packed_nll(θ, Yf, ind_idx, kind, Xf)
     θ_mom = try
         _unit_tier_mom_start(Yf, ind_idx, Xf, kind)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         θ = zeros(npar)
         θ[1:p] .= vec(mean(Yf; dims = 2))
         θ[p + p * q + 1] = log(0.5)
@@ -504,14 +508,16 @@ function _fit_unit_tier_gaussian(Y::AbstractMatrix, unit::AbstractVector, kind::
         isfinite(nll(θ0)) || continue
         res = try
             Optim.optimize(nll, θ0, Optim.LBFGS(), options; autodiff = :forward)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             nothing
         end
         res === nothing && continue
         θhat = collect(Float64, Optim.minimizer(res))
         val = try
             Float64(nll(θhat))
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             Inf
         end
         if isfinite(val) && val < best_val
