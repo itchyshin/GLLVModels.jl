@@ -218,6 +218,75 @@ function extract_Sigma(fit::TwoLevelFit; level::Symbol = :unit, part::Symbol = :
     end
 end
 
+# `residual()` returns the link residual variances; `part = :shared` does not need them.
+function _nongaussian_latent_sigma_parts(residual, Λ::AbstractMatrix, level::Symbol, part::Symbol)
+    lvl = _canonical_level(level)
+    lvl === :unit || throw(ArgumentError(
+        "single-tier non-Gaussian fits only support level = :unit (got :$lvl)"))
+    if part === :shared
+        return (Sigma = Matrix(Λ * Λ'), level = lvl, part = part)
+    elseif part === :unique
+        return (s = collect(Float64, residual()), level = lvl, part = part)
+    elseif part === :total
+        Σ = _latent_sigma(Λ, residual())
+        return (Sigma = Σ, R = _latent_correlation(Σ), level = lvl, part = part)
+    else
+        throw(ArgumentError("part must be one of :total, :shared, :unique; got $(part)"))
+    end
+end
+
+"""
+    extract_Sigma(fit::Union{NBFit,BetaFit,GammaFit}, Y; level=:unit, part=:total, mask=nothing) -> NamedTuple
+
+Latent-scale trait covariance of a one-part non-Gaussian fit, as gllvmTMB's
+`extract_Sigma(..., link_residual = "auto")`: `ΛΛᵀ` plus the link residual variances on the
+diagonal. `Y` must be the matrix the fit was made on, because these fits do not keep it.
+`part` is `:total` (returns `Sigma` and `R`), `:shared` (`ΛΛᵀ`) or `:unique` (the residual
+variances `s`). See [`sigma_y_site`](@ref) and [`link_residual`](@ref).
+"""
+function extract_Sigma(fit::_NonGaussianLatentFit, Y::AbstractMatrix;
+        level::Symbol = :unit, part::Symbol = :total, mask = nothing)
+    return _nongaussian_latent_sigma_parts(fit.Λ, level, part) do
+        link_residual(fit, Y; mask = mask)
+    end
+end
+
+"""
+    extract_Sigma(fit::PoissonFit, [Y]; level=:unit, part=:total, mask=nothing) -> NamedTuple
+
+The Poisson form of the method above. `Y` may be left out: the fit then uses the mean fitted
+count of each trait that was stored when it was made (`fit.trait_mean_response`). AGHQ,
+variational and hand-built fits do not store it and need `Y`.
+"""
+function extract_Sigma(fit::PoissonFit; level::Symbol = :unit, part::Symbol = :total,
+        Y::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
+    return _nongaussian_latent_sigma_parts(fit.Λ, level, part) do
+        Y === nothing || return link_residual(fit, Y; mask = mask)
+        mask === nothing || throw(ArgumentError(
+            "extract_Sigma: mask is used only together with Y"))
+        fit.trait_mean_response === nothing && throw(ArgumentError(
+            "extract_Sigma: this Poisson fit does not store its mean fitted counts; " *
+            "pass the response matrix: extract_Sigma(fit, Y)"))
+        return [Float64(_link_residual_one(Poisson(), fit.link, m, nothing))
+                for m in fit.trait_mean_response]
+    end
+end
+
+extract_Sigma(fit::PoissonFit, Y::AbstractMatrix; kwargs...) = extract_Sigma(fit; Y = Y, kwargs...)
+
+"""
+    extract_Sigma(fit::BinomialFit, Y; N=nothing, level=:unit, part=:total, mask=nothing) -> NamedTuple
+
+The Binomial form of the method above. The link residual variance depends on the link only.
+"""
+function extract_Sigma(fit::BinomialFit, Y::AbstractMatrix;
+        N::Union{Nothing, AbstractMatrix} = nothing,
+        level::Symbol = :unit, part::Symbol = :total, mask = nothing)
+    return _nongaussian_latent_sigma_parts(fit.Λ, level, part) do
+        link_residual(fit, Y; N = N, mask = mask)
+    end
+end
+
 """
     extract_Sigma_table(fit; level::Symbol = :unit, part::Symbol = :total)
         -> Vector{<:NamedTuple}
