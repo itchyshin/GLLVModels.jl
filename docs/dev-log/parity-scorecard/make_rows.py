@@ -47,7 +47,7 @@ fits = [
  ("str_phylo_latent_unique","gaussian","phylo_latent d=1 unique=TRUE","phylo_latent(...,unique=TRUE)","fit_phylo_latent_gllvm(...;unique=true)",""),
  ("str_phylo_indep","gaussian","phylo_indep","phylo_indep(0+trait|species,tree=tree)","fit_kernel_indep_gllvm(Y,vcv,groups)","Julia kernel_indep on the phylogenetic vcv"),
  ("str_phylo_dep","gaussian","phylo_dep","phylo_dep(0+trait|species,tree=tree)","fit_kernel_dep_gllvm(Y,vcv,groups)","Julia kernel_dep on the phylogenetic vcv; fit_phylo_dep_gllvm is a row-relatedness model"),
- ("str_phylo_latent_poisson","poisson","phylo_latent non-Gaussian","phylo_latent(...),family=poisson()","fit_phylo_latent_poisson_gllvm(Y,sp;d=1,tree) (draft #1658; not on main)","numeric when draft #1658 is installed (JROW defined only if the function exists; on main MISSING_IN_JULIA): logLik, intercepts and Sigma_phy = Lambda Lambda' (R part=shared; R driver uses tightened nlminb control)"),
+ ("str_phylo_latent_poisson","poisson","phylo_latent non-Gaussian","phylo_latent(...),family=poisson()","fit_phylo_latent_poisson_gllvm(Y,sp;d=1,tree) (GLLVModels.jl#1658)","numeric: logLik, intercepts and Sigma_phy = Lambda Lambda' (R part=shared; R driver uses tightened nlminb control)"),
  ("str_animal_latent","gaussian","animal_latent (pedigree A)","animal_latent(individual,d=1,pedigree=ped)","fit_kernel_latent_gllvm(Y,A,groups,1)","Julia fit_animal_latent_gllvm is a different (row-relatedness) model"),
  ("str_kernel_latent","gaussian","kernel_latent","kernel_latent(individual,K=A,d=1)","fit_kernel_latent_gllvm(Y,K,groups,1)",""),
  ("str_twolevel_gaussian","gaussian","between + within tiers (unique at both)","latent(unitf,d=1,unique=TRUE)+latent(obsf,d=1,unique=TRUE)","fit_twolevel_gaussian(Y,ind;K_B=1,K_W=1)","model difference (kept FAIL): R also estimates an observation-level sigma_eps (d.sigma_eps, boundary 8.4e-4; not identified apart from the within-tier unique variance) while Julia fit_twolevel_gaussian fixes it at 0; everything else agrees"),
@@ -148,7 +148,7 @@ NUM_NOTES = {
  "ext_extract_loadings": "numeric: compares rotation-invariant LL.i.j (Lambda Lambda', i<=j) from extract_loadings()",
  "ext_extract_latent_scores": "numeric: compares rotation-invariant ZL.u.j (u=1..3, j=1..5) from extract_latent_scores() and extract_loadings()",
  "ext_extract_rotated_loadings_table": "numeric: compares abs_loading AL.1..5, axis_variance axvar, and axis_share axshare from extract_rotated_loadings_table()",
- "ext_profile_targets_tmbprofile": "numeric: compares fixed-effect estimates b.t1..5, log sigma_eps ls.sigma_eps, and target count n.targets from profile_targets()",
+ "ext_profile_targets_tmbprofile": "numeric: compares fixed-effect estimates b.t1..5, sigma_eps on the natural scale, and target count n.targets from profile_targets()",
  "ext_diagnostics": "numeric: compares pass.conv, pd.hessian, and rr_B_min_loading from gllvmTMB_diagnose()/sanity_multi()",
  "ext_select_lv": "numeric: compares logLik ll.K1..K2 and selected rank nsel under BIC (Julia passes criterion=:bic to match R log(p*n); default :bic_sites also selects K=1 here)",
  "ext_extract_cutpoints": "numeric: compares free ordinal-probit cutpoints cp.t.k (t=1..5, k=2..3) from extract_cutpoints()",
@@ -208,11 +208,11 @@ mj = [
  ("miss_VP_gr","VP / gr / phylo_rr / spde deprecated aliases","aliases"),
 ]
 add("fam_truncated_nbinom1","truncated_nbinom1","zero-truncated NB1","fit","truncated_nbinom1()","(none)","no Julia family; R call refused/unsupported in this version")
-# miss rows with a Julia twin on a GLLVModels.jl PR (6 Dec, gllvm-build-1206; 1680 and 1681 are merged, 1677 and 1678 were closed). The JROW is defined only when the
+# miss rows with a Julia twin on a GLLVModels.jl PR (6 Dec, gllvm-build-1206; 1680 and 1681 are merged; 1677 and 1678 were closed, 1679 and the screen functions on main replace them). The JROW is defined only when the
 # Julia function exists, so on main the row stays MISSING_IN_JULIA (NO_JULIA_ROW_DEFINED); with the draft PR it is scored.
 MJ_NUM = {
  "miss_fixed_effect_priors": ("fixed_effect_priors('logit',...); gllvmTMBcontrol(fixed_effect_priors=pri), binomial()",
-   "fixed_effect_priors(\"logit\";...); fit_gllvm_cov(Y;family=Binomial(),X,K=1,priors=pri) (closed #1677)",
+   "fixed_effect_priors(\"logit\";...); fit_gllvm_cov(Y;family=Binomial(),X,K=1,priors=table from pri) (GLLVModels.jl#1679)",
    "numeric (Binomial logit only; Julia priors= route is fit_gllvm_cov): MAP fit of 0+trait+x1+latent(d=1) on bin_x with intercept_scale=2, slope_scale=0.5, additional_variance=0.7; compares penalised logLik, intercepts, x1 slope, prior nll and the two prior SDs. No probit/Gaussian fit, no loading-ridge or interval parity"),
  "miss_plot_Sigma": ("attr(plot_Sigma_table/plot_Sigma_heatmap/plot_correlations(fit), 'gllvmTMB_data')",
    "plot_Sigma_table/plot_Sigma_heatmap/plot_correlations(fit).data (#1680)",
@@ -221,7 +221,7 @@ MJ_NUM = {
    "fit_mi_discrete_gllvm(Y,x,Z,Xx;predictor=:categorical/:cumulative_logit) (#1681)",
    "numeric (one missing 3-level predictor, Gaussian response, no latent): hab = cut(x1) on gauss_x, missing at 15 sites; categorical() and cumulative_logit() fits (ordered keys *.ord_*); compares logLik, intercepts, x2 slopes, level effects (treatment form), sigma_eps, predictor-model coefficients and cutpoints. Latent axes, non-Gaussian responses, grouped/phylo predictor models, several mi() and SEs not covered"),
  "miss_screen": ("screen_gllvmTMB(traits(...)~1+latent(1|unit,d=1),family=binomial()); screen_table(traits/pairs)",
-   "screen_gllvm(Y;family=Binomial()); screen_table(s,:traits/:pairs) (closed #1678)",
+   "screen_gllvmtmb(Y;family=Binomial(),latent_rank=1); screen_table(s,:traits/:pairs)",
    "numeric (binomial trait/pair core only): bin_logit plus a duplicate, a complement and a rare trait with scattered NAs; compares per-trait prevalence, counts and severity, and per-pair phi, discordant count, Hamming rate, n and severity. separation, known_groups/affine certificates, weights, missing, design/units tables are not covered"),
 }
 # Antigravity 16 Dec (refs #1649): seven rows whose Julia side landed on main after the catalogue was written.
@@ -234,6 +234,8 @@ EXPORT_CHECK = {
  "miss_pedigree": ("pedigree_to_A / pedigree_to_Ainv_sparse", "export check: pedigree_to_A / pedigree_to_Ainv_sparse (GLLVModels.jl#1663)"),
  "miss_meta_V": ("meta_V / block_V / meta_known_V", "export check: meta_V / block_V / meta_known_V (GLLVModels.jl#1665; #1665 notes the known-V fit itself is still absent)"),
  "miss_spatial": ("spatial_latent / spatial_indep / spatial_dep / spatial_scalar", "export check: spatial_latent / spatial_indep / spatial_dep / spatial_scalar (GLLVModels.jl#1674 added spatial_latent). MATCH for spatial_latent only (Shinichi, 7 Dec): Gaussian, d=1, unique=false, pinned against R by the Julia tests of #1674"),
+ "miss_confirmatory_lambda": ("confirmatory_lambda / suggest_lambda_constraint / suggest_lambda_constraints", "export check: confirmatory_lambda / suggest_lambda_constraint / suggest_lambda_constraints"),
+ "miss_column_coef": ("column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef", "export check: column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef. Only column_coef has a fitter (fit_gaussian_column_coef, Gaussian, IID); the other four are formula markers without one"),
  "miss_VP_gr": ("VP / gr / phylo_rr / spde", "export check: VP / gr / phylo_rr / spde (GLLVModels.jl#1673; gr/spde/VP deliberately unexported bare names). MATCH (Shinichi, 7 Dec): pinned against an R fixture by the Julia tests of #1673"),
 }
 for rid, ft, n in mj:

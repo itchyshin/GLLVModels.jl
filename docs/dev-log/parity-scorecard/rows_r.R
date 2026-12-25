@@ -3,6 +3,7 @@
 # se.<key> standard errors ; S.<i>.<j> (i<=j) implied covariance Lambda Lambda' (rotation-invariant; factor loadings are NOT compared directly) ;
 # d.<name> dispersion-type parameters ; .rule  integration rule string.
 ROW <- list()
+fit_vals <- function(f) { v <- fitted(f); if (is.data.frame(v)) v$est else v }   # a data frame in older gllvmTMB builds, a numeric vector since gllvmTMB issue 1919
 `%||%` <- function(a, b) if (is.null(a)) b else a
 rd <- function(DATADIR, id) read.csv(file.path(DATADIR, paste0(id, ".csv")))
 ycols <- function(W) grep("^y[0-9]+$", names(W), value = TRUE)
@@ -49,7 +50,7 @@ fitrow <- function(id, fam, K = 1, rhs = "", xcols = c("x1", "x2", "N", "g"), we
     o <- std_out(fit, p)
     if (!is.null(disp)) o <- c(o, disp(fit))
     o$npar <- attr(logLik(fit), "df")   # kept only for NPAR_ROWS (end of file)
-    fv <- tryCatch(as.numeric(fitted(fit)$est)[1:6], error = function(e) NULL); if (!is.null(fv)) for (i in 1:6) o[[paste0("fv.", i)]] <- fv[i]   # kept only for FV_ROWS
+    fv <- tryCatch(as.numeric(fit_vals(fit))[1:6], error = function(e) NULL); if (!is.null(fv)) for (i in 1:6) o[[paste0("fv.", i)]] <- fv[i]   # kept only for FV_ROWS
     o$.rule <- rule
     o
   }
@@ -194,7 +195,7 @@ ci_tab <- function(ci) {
 ROW[["ext_logLik_AIC_BIC"]] <- function(DATADIR) { f <- base_fit(DATADIR); list(ll = as.numeric(logLik(f)), aic = AIC(f), bic = BIC(f), nobs = nobs(f), df = attr(logLik(f), "df"), .rule = "Laplace") }
 ROW[["ext_vcov"]] <- function(DATADIR) { f <- base_fit(DATADIR); V <- vcov(f); o <- list(); for (i in 1:5) o[[paste0("V.", i, ".", i)]] <- V[i, i]; o$V.1.2 <- V[1, 2]; o }
 ROW[["ext_standard_errors"]] <- function(DATADIR) { f <- base_fit(DATADIR); td <- tidy(f); o <- list(x.n_rows = nrow(td), n.fixed = sum(grepl("^traitt", td$term))); c(o, tidy_b(f)[grepl("^se\\.", names(tidy_b(f)))]) }
-ROW[["ext_fitted"]] <- function(DATADIR) { f <- base_fit(DATADIR); v <- as.numeric(fitted(f)$est); o <- list(n.cells = length(v)); for (i in 1:10) o[[paste0("f.", i)]] <- v[i]; o }
+ROW[["ext_fitted"]] <- function(DATADIR) { f <- base_fit(DATADIR); v <- as.numeric(fit_vals(f)); o <- list(n.cells = length(v)); for (i in 1:10) o[[paste0("f.", i)]] <- v[i]; o }
 ROW[["ext_predict"]] <- function(DATADIR) { f <- base_fit(DATADIR); pr <- predict(f, type = "response"); v <- as.numeric(pr$est); o <- list(n.cells = length(v)); for (i in 1:10) o[[paste0("p.", i)]] <- v[i]; o }
 ROW[["ext_residuals"]] <- function(DATADIR) { f <- base_fit(DATADIR); v <- residuals(f)$residual; list(n.cells = length(v), x.mean = mean(v)) }
 ROW[["ext_simulate"]] <- function(DATADIR) { f <- base_fit(DATADIR); s <- simulate(f, nsim = 2, seed = 1); s <- as.matrix(as.data.frame(s)); list(n.cells = nrow(s), x.n_sims = ncol(s), x.mean = mean(s)) }
@@ -390,7 +391,7 @@ ROW[["ext_extract_rotated_loadings_table"]] <- function(DATADIR) {
 ROW[["ext_profile_targets_tmbprofile"]] <- function(DATADIR) {
   f <- gbase(DATADIR); pt <- profile_targets(f)
   o <- list(n.targets = as.numeric(nrow(pt)),
-            ls.sigma_eps = pt$link_estimate[pt$parm == "sigma_eps"][1])
+            sigma_eps = pt$estimate[pt$parm == "sigma_eps"][1])   # natural scale on both sides since GLLVModels.jl#1693
   for (i in 1:5) o[[paste0("b.t", i)]] <- pt$estimate[pt$parm == sprintf("b_fix[%d]", i)][1]
   o$.rule <- "exact"; o
 }
