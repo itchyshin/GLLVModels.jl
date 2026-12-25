@@ -1,6 +1,15 @@
-# Coverage lane w7 (27 Nov): ranks 16–18 on main baseline (skipped open-PR phylo xLV #17).
-# Targets: grouped_nongaussian_fit.jl, cv.jl, lowrank_cholesky.jl — validation and contract branches.
+# Coverage lane w7 (27 November 2026): refusal and helper branches of
+# grouped_nongaussian_fit.jl, cv.jl and lowrank_cholesky.jl.
 using GLLVModels, Test, Random, LinearAlgebra, Distributions
+
+# Stand-ins for the field layouts `_cv_extract_params` and `_cv_cell_eval` accept.
+struct _CvW7BetaOnly
+    Λ::Matrix{Float64}
+    β::Vector{Float64}
+end
+struct _CvW7NestedPars
+    pars::NamedTuple
+end
 
 @testset "coverage 1127cov w7" begin
 
@@ -13,20 +22,21 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         y2 = similar(y)
         mul!(y2, F, x)
         @test y ≈ y2
-        X = randn(3, 4)
+        X = randn(MersenneTwister(1127030), 3, 4)
         Z = F * X
         Z2 = similar(X)
         mul!(Z2, F, X)
         @test Z ≈ Z2
         @test_throws DimensionMismatch mul!(y2, F, [1.0, 2.0])
         @test_throws DimensionMismatch mul!(zeros(2, 2), F, X)
-        @test_throws DimensionMismatch mul!(zeros(3, 2), F, randn(2, 4))
-        @test isfinite(logdet(F))
+        @test_throws DimensionMismatch mul!(zeros(3, 2), F, zeros(2, 4))
+        @test logdet(F) ≈ logdet(Λ * Λ' + Diagonal(d))
     end
 
     @testset "grouped non-Gaussian validation and init branches" begin
         @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(Gamma())
-        @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(Beta(NaN, 1.0))
+        @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(Beta(2.0, 2.0))
+        @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(Beta(Inf, 1.0))
         @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(
             NegativeBinomial(1.0, 0.3))
         @test_throws ArgumentError GLLVModels._grouped_nongaussian_dispersion_mode(:poisson, :bad)
@@ -64,27 +74,18 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         @test link isa GLLVModels.LogLink
         @test Λ ≈ fit_po.Λ
 
-        struct _CvBetaOnly
-            Λ::Matrix{Float64}
-            β::Vector{Float64}
-        end
-        Λb, βb, linkb = GLLVModels._cv_extract_params(_CvBetaOnly(ones(2, 1), [0.1, 0.2]))
+        Λb, βb, linkb = GLLVModels._cv_extract_params(_CvW7BetaOnly(ones(2, 1), [0.1, 0.2]))
         @test linkb isa GLLVModels.IdentityLink
 
-        struct _CvNestedPars
-            pars::NamedTuple
-        end
-        Λn, βn, _ = GLLVModels._cv_extract_params(_CvNestedPars((
+        Λn, βn, _ = GLLVModels._cv_extract_params(_CvW7NestedPars((
             Λ = ones(2, 1), β = [0.0, 0.0])))
         @test size(Λn) == (2, 1)
 
-        struct _CvParsOnly
-            pars::NamedTuple
-        end
         σ = 0.42
-        mock = _CvParsOnly((σ_eps = σ,))
+        mock = _CvW7NestedPars((σ_eps = σ,))
         ll, r = GLLVModels._cv_cell_eval(mock, Normal(), 0.1, 0.0, 1, 1, nothing, Random.MersenneTwister(1))
-        @test isfinite(ll) && isfinite(r)
+        @test ll ≈ logpdf(Normal(0.0, σ), 0.1)
+        @test r ≈ 0.1 / σ
 
         kwargs = (weights = ones(p, n), disp_group = ones(Int, p))
         ts = [1]
@@ -92,13 +93,15 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         @test size(sub.weights, 1) == 1
         @test sub.disp_group == [1]
 
-        Y = [1.0 2.0 missing; 0.5 1.5 3.0]
-        mask = BitMatrix([true true false; true true true])
-        rng = Random.MersenneTwister(1127)
+        # Data of full rank, so the fold fits have a finite optimum.
+        Y = Matrix{Union{Missing,Float64}}(randn(Random.MersenneTwister(1127), 3, 12))
+        Y[1, 3] = missing
+        mask = .!ismissing.(Y)
+        mask[2, 5] = false
         res = cv_gllvm(Y; family = Normal(), K = 1, k_folds = 2, split = :random,
-                       mask = mask, rng = rng, iterations = 20)
+                       mask = mask, rng = Random.MersenneTwister(1127), iterations = 20)
         @test res isa GLLVModels.CVResult
-        @test isfinite(res.loglik) || res.loglik == -Inf
+        @test isfinite(res.loglik)
 
         Yint = [0 1 0 1; 1 0 1 0]
         res_p = cv_gllvm(Yint; family = Poisson(), K = 1, k_folds = 2, split = :species,

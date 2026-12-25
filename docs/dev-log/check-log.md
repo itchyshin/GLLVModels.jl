@@ -1,6 +1,6 @@
 <!-- slop-ok: append-only chronological engineering ledger. Historical entries are retained verbatim; new entries report commands, sources, and check outcomes. -->
 2026-11-27: Coverage lane w7 (`cursor/1127cov-GLLVModels.jl-w7`). Tests only:
-`test/test_coverage_1127cov_w7.jl` targets `grouped_nongaussian_fit.jl`, `cv.jl`,
+`test/test_coverage_1127cov_w7.jl` (landed as `test/auto/test_coverage_w7_cv_grouped_lowrank_1127.jl`) targets `grouped_nongaussian_fit.jl`, `cv.jl`,
 `lowrank_cholesky.jl` (ranks 16/18/19 on main baseline). Standalone 25/25 pass,
 ~46 s. See `docs/dev-log/after-task/2026-11-27-coverage-1127cov-w7.md`.
 2026-11-22: #1192 population predict docs + ArgumentError gate (no new estimators).
