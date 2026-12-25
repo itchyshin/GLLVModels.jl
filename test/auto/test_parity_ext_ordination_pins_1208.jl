@@ -1,5 +1,5 @@
-# Numeric R-vs-Julia parity for three scorecard rows that were "both sides run" only:
-# ext_ordiplot, ext_getREsd and ext_flag_unreliable_loadings.
+# Numeric R-vs-Julia parity for four scorecard rows that were "both sides run" only:
+# ext_ordiplot, ext_getREsd, ext_flag_unreliable_loadings and ext_ordination_uncertainty (scores only).
 #
 # The R side is gllvmTMB 0.8.0 (test/fixtures/parity_ext_ordination_pins_1208/generate.R, PROVENANCE.txt).
 # Data: the scorecard datasets gauss, gauss_k2, pois, pois_k2 and bin_logit. Comparator: the scorecard
@@ -22,7 +22,12 @@
 #                           is block diagonal between the means and the loadings, so the loading SEs agree.
 #                           An axis whose only pins are zeros has a free sign, so the Julia axis is aligned to
 #                           R's by the sign of the estimates (a flipped axis swaps lower and upper).
+#   ext_ordination_uncertainty
+#                           The scores field, for the Poisson and binomial fits (from draft PR 1700).
 # Not pinned, because the two packages compute different things:
+#   ordination_uncertainty se
+#                           R: joint-precision delta-method SD, parameter uncertainty included. Julia: SD of
+#                           a conditional parametric bootstrap.
 #   R getREsd(fit, block = )  SEs of other random-effect blocks; it refuses these fits (no such block) and
 #                           Julia has no function for it. Pinned as a gap, not as agreement.
 # The R fits use nlminb with rel.tol = 1e-14. At the nlminb default the R loadings stop about 1e-5 short,
@@ -31,6 +36,7 @@
 using Test
 using DelimitedFiles
 using LinearAlgebra
+using Random: MersenneTwister
 using GLLVModels
 using Distributions: Normal, Poisson, Binomial
 
@@ -58,7 +64,7 @@ const _PIN1208_CASES = (
     (id = "bin_logit", family = Binomial(), K = 1),
 )
 
-@testset "parity: ordiplot, getREsd, flag_unreliable_loadings vs gllvmTMB 0.8.0" begin
+@testset "parity: ordiplot, getREsd, flag_unreliable_loadings, ordination_uncertainty scores vs gllvmTMB" begin
     for c in _PIN1208_CASES
         @testset "$(c.id)" begin
             Y = _pin_Y(c.id)
@@ -115,6 +121,24 @@ const _PIN1208_CASES = (
                 if gaussian                                     # one conditional covariance for every unit
                     @test all(s .== s[1:1, :])
                     @test maximum(abs.(Rsd .- Rsd[1:1, :])) < 1e-8
+                end
+            end
+
+            if !gaussian
+                @testset "ext_ordination_uncertainty" begin
+                    Rsc = _pin_mat(c.id * "_ou_scores.csv")
+                    @test Rsc == RS                             # R returns the ordiplot scores here
+                    u = ordination_uncertainty(fit, Yd; n_boot = 20, rotate = false, rng = MersenneTwister(1208))
+                    @test size(u.scores) == (n, c.K)
+                    @test _pin_close(u.scores .* _pin_signs(u.scores, Rsc), Rsc)
+                    @test u.scores == getLV(fit, Yd; rotate = false)
+                    # The bootstrap part: shape, sanity and a fixed stream. Not compared with R.
+                    @test size(u.se) == size(u.lower) == size(u.upper) == (n, c.K)
+                    @test all(isfinite, u.se) && all(>(0), u.se)
+                    @test all(u.lower .<= u.upper)
+                    @test u.n_boot == 20 && u.level == 0.95
+                    u2 = ordination_uncertainty(fit, Yd; n_boot = 20, rotate = false, rng = MersenneTwister(1208))
+                    @test u2.se == u.se && u2.lower == u.lower && u2.upper == u.upper
                 end
             end
         end

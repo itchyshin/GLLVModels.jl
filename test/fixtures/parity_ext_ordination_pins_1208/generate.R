@@ -1,5 +1,6 @@
-# Data and R oracle for three GLLVModels.jl parity pins: ext_ordiplot, ext_getREsd and
-# ext_flag_unreliable_loadings (numeric values, gllvmTMB 0.8.0).
+# Data and R oracle for four GLLVModels.jl parity pins: ext_ordiplot, ext_getREsd,
+# ext_flag_unreliable_loadings and the scores of ext_ordination_uncertainty (numeric values,
+# gllvmTMB 0.8.0; the *_ou_scores.csv files gllvmTMB 0.9.0).
 #
 # Usage: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript generate.R <outdir>
 #
@@ -79,6 +80,10 @@ for (id in names(SPEC)) {
   sv <- svd(scale(S, center = TRUE, scale = FALSE))$d
   wmat(S, paste0(id, "_ordiplot_scores.csv")); wmat(L, paste0(id, "_ordiplot_loadings.csv"))
   wmat(matrix(sv^2 / sum(sv^2), nrow = 1), paste0(id, "_axis_prop.csv"))   # Julia's axis_prop formula, on the R scores
+
+  # ext_ordination_uncertainty: the scores are deterministic on both sides; the R se is a joint-precision
+  # delta-method SD (parameter uncertainty included), the Julia se a conditional bootstrap SD.
+  if (sp$fam != "gaussian") wmat(unname(ordination_uncertainty(fit, level = "unit")$scores), paste0(id, "_ou_scores.csv"))
 
   # ext_getREsd: Julia's getREsd is the deprecated name of latent_score_sd, the SD of z | y at theta-hat.
   # The TMB quantity with that definition is sdreport(ignore.parm.uncertainty = TRUE).
