@@ -2327,7 +2327,6 @@ const PHYLO_PRECISION_PAYLOAD_KEYS = (
     :i, :j, :x, :n_aug, :n_leaves, :species_aug_id,
     :node_labels, :scale, :log_det,
 )
-const PHYLO_PRECISION_LOGDET_TOL = 1e-8
 
 """
     phylo_precision_payload(pp::PrecisionPhy)
@@ -2442,7 +2441,8 @@ function admit_phylo_precision_payload(payload)
     tip1 = tip0 .+ 1
     pp = PrecisionPhy(I, J, V, n_aug, n_leaves, labels, log_det, scale, tip1)
     recomputed, shipped, abs_diff = precision_logdet_check(pp)
-    abs_diff <= PHYLO_PRECISION_LOGDET_TOL ||
+    # The same limit as the native fitting boundary (`src/precision_fit_admission.jl`).
+    _precision_logdet_agrees(pp.Q, abs_diff) ||
         _phylo_payload_gate("GJL-GATE-PHYLO-PAYLOAD-LOGDET",
             "shipped log_det ($(shipped)) disagrees with recomputed ($(recomputed)) by $(abs_diff)")
     return pp
