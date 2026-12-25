@@ -136,17 +136,32 @@ _refuse_offset(caller::AbstractString, what::AbstractString) = throw(ArgumentErr
     "Offsets are accepted by the Normal, count, positive-continuous, two-part and " *
     "zero-inflated (ZIPoisson, ZINegBin, ZIB) routes listed in ?fit_gllvm."))
 
-# Families whose plain `fit_gllvm` route takes no site-design `X`; covariate models use
-# `fit_gllvm_cov`, `gllvm(@formula(...))`, or `fit_gllvm_speciescov`. Called only once the
-# prior-table, phylogenetic, grouping, Multinomial, `pervar` and row-effect routes have been
-# taken, so `X` is refused only where it would reach a fitter without an `X` keyword and end
-# in an internal `MethodError` (#1570). The `Normal` and `Lognormal` fitters handle `X` themselves.
+# Which calls fit site covariates for a family whose plain `fit_gllvm` route takes no `X`. Only
+# routes that exist for that family are named; the last method covers the families that have
+# none. If a family gains a covariate fitter, add it here: test/auto/test_cursor_1127fx_1570.jl
+# checks this list against the fitters.
+_site_covariate_advice(::Union{Poisson,Binomial,NegativeBinomial,NB1,Beta,Gamma,Exponential}) =
+    "use fit_gllvm_cov or gllvm(@formula(...)) for slopes shared by all traits, or " *
+    "fit_gllvm_speciescov for a slope per trait"
+_site_covariate_advice(::BetaBinom) =
+    "use fit_beta_binomial_gllvm_grouped_cov or gllvm(@formula(...)), with the trial counts N"
+_site_covariate_advice(::Union{Ordinal,OrdinalLogit}) =
+    "use fit_ordinal_gllvm_pertrait_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZIPoisson) = "use fit_zip_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZINegBin) = "use fit_zinb_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZIB) = "use fit_zib_gllvm_cov"
+_site_covariate_advice(family) =
+    "the covariate fitters do not take this family yet, so leave X out"
+
+# Refuse a site design `X` on a plain route. Called only once the prior-table, phylogenetic,
+# grouping, Multinomial, `pervar` and row-effect routes have been taken, so `X` is refused only
+# where it would reach a fitter without an `X` keyword and end in an internal `MethodError`
+# (#1570). The `Normal` and `Lognormal` fitters handle `X` themselves.
 function _refuse_site_covariates(caller::AbstractString, family, X)
     (X === nothing || family isa Union{Normal,Lognormal}) && return nothing
     throw(ArgumentError(
         "$caller: site covariates (X) are not supported on the default " *
-        "$(nameof(typeof(family))) route; use fit_gllvm_cov, gllvm(@formula(...)), " *
-        "or fit_gllvm_speciescov (see ?$caller)"))
+        "$(nameof(typeof(family))) route; " * _site_covariate_advice(family)))
 end
 
 # Fitters that take neither `mask` nor `missing` responses: every cell enters the likelihood.

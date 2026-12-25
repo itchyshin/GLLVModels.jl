@@ -24,6 +24,80 @@ using Test, GLLVModels, Distributions, Random
         @test occursin("fit_gllvm_cov", msg)
     end
 
+    # The message named fit_gllvm_cov, the formula and fit_gllvm_speciescov for every family;
+    # for many of them all three stop with an error. Each family now names its own routes, and
+    # the routes named are run here, so the advice cannot point at a call that fails.
+    @testset "the advice fits the family" begin
+        q, m = 3, 40
+        x = randn(rng, m); site = (; x = x)
+        Xs = zeros(q, m, 1); for t in 1:q; Xs[t, :, 1] .= x; end
+        cnt = rand(rng, 0:4, q, m); cnt[:, 1:3] .= [0 1 2; 1 2 0; 2 0 1]
+        ord = rand(rng, 1:3, q, m); ord[:, 1:3] .= [1 2 3; 2 3 1; 3 1 2]
+        N = fill(6, q, m)
+        pos = cnt .+ 0.5; unit = clamp.(rand(rng, q, m), 0.05, 0.95)
+        one = (; K = 1, iterations = 3)
+        F(fam, Yf; kw...) = gllvm(@formula(y ~ 1 + x), Yf, site; family = fam, one..., kw...)
+        cov(fam, Yf; kw...) = fit_gllvm_cov(Yf; family = fam, X = Xs, one..., kw...)
+        spp(fam, Yf; kw...) = fit_gllvm_speciescov(Yf; family = fam, X = Xs, one..., kw...)
+        allnames = ("fit_gllvm_cov", "gllvm(@formula(...))", "fit_gllvm_speciescov",
+            "fit_beta_binomial_gllvm_grouped_cov", "fit_ordinal_gllvm_pertrait_cov",
+            "fit_zip_gllvm_cov", "fit_zinb_gllvm_cov", "fit_zib_gllvm_cov")
+        three = allnames[1:3]
+        form = "gllvm(@formula(...))"
+        generic(fam, Yf; kw...) = (() -> cov(fam, Yf; kw...), () -> F(fam, Yf; kw...),
+                                   () -> spp(fam, Yf; kw...))
+        # family, response, keywords of the refused call, routes named, the same routes as calls
+        table = (
+            (Poisson(), cnt, (;), three, generic(Poisson(), cnt)),
+            (NegativeBinomial(), cnt, (;), three, generic(NegativeBinomial(), cnt)),
+            (NB1(), cnt, (;), three, generic(NB1(), cnt)),
+            (Binomial(), cnt, (; N = N), three, generic(Binomial(), cnt; N = N)),
+            (Beta(), unit, (;), three, generic(Beta(), unit)),
+            (Gamma(), pos, (;), three, generic(Gamma(), pos)),
+            (Exponential(), pos, (;), three, generic(Exponential(), pos)),
+            (G.BetaBinom(), cnt, (; N = N), ("fit_beta_binomial_gllvm_grouped_cov", form),
+                (() -> fit_beta_binomial_gllvm_grouped_cov(cnt; X = Xs, N = N, one...),
+                 () -> F(G.BetaBinom(), cnt; N = N))),
+            (Ordinal(), ord, (;), ("fit_ordinal_gllvm_pertrait_cov", form),
+                (() -> fit_ordinal_gllvm_pertrait_cov(ord; X = Xs, one...), () -> F(Ordinal(), ord))),
+            (ordinal_logit(), ord, (;), ("fit_ordinal_gllvm_pertrait_cov", form),
+                (() -> F(ordinal_logit(), ord),)),
+            (G.ZIPoisson(), cnt, (;), ("fit_zip_gllvm_cov", form),
+                (() -> fit_zip_gllvm_cov(cnt; X = Xs, one...), () -> F(G.ZIPoisson(), cnt))),
+            (G.ZINegBin(), cnt, (;), ("fit_zinb_gllvm_cov", form),
+                (() -> fit_zinb_gllvm_cov(cnt; X = Xs, one...), () -> F(G.ZINegBin(), cnt))),
+            (G.ZIB(6), cnt, (;), ("fit_zib_gllvm_cov",),
+                (() -> fit_zib_gllvm_cov(cnt; X = Xs, N = 6, one...),)))
+        for (fam, Yf, kw, named, routes) in table
+            e = err(() -> fit_gllvm(Yf; family = fam, X = Xs, one..., kw...))
+            msg = e isa ArgumentError ? e.msg : ""
+            @testset "$(nameof(typeof(fam)))" begin
+                @test e isa ArgumentError
+                @test [r for r in allnames if occursin(r, msg)] == [r for r in allnames if r in named]
+                for route in routes
+                    @test err(route) === nothing
+                end
+            end
+        end
+
+        none = (G.StudentTFamily(4.0), G.TweedieED(1.0, 1.5), G.DeltaLogNormal(), G.DeltaGamma(),
+            G.HurdlePoisson(), G.HurdleNB(), G.BetaHurdle(), G.COMPoisson(), G.OrderedBeta(),
+            G.TruncatedPoisson(), G.TruncatedNegBin2(), G.CensoredPoisson(),
+            G.GeneralizedPoisson1(0.1), G.ZiPoisson(), G.ZiNbinom2(), G.ZiBinomial())
+        for fam in none
+            e = err(() -> fit_gllvm(pos; family = fam, X = Xs, one...))
+            msg = e isa ArgumentError ? e.msg : ""
+            @testset "$(nameof(typeof(fam)))" begin
+                @test occursin("the covariate fitters do not take this family yet", msg)
+                @test !any(occursin(r, msg) for r in allnames)
+                # Still true: if one of these starts to fit, name it in `_site_covariate_advice`.
+                for route in generic(fam, pos)
+                    @test err(route) !== nothing
+                end
+            end
+        end
+    end
+
     @testset "X = nothing is the same as no X" begin
         a = fit_gllvm(Y; family = Poisson(), K = 1, iterations = 20)
         b = err(() -> fit_gllvm(Y; family = Poisson(), K = 1, X = nothing, iterations = 20))
