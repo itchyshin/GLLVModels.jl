@@ -148,6 +148,25 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
         "parameters). Fit the confirmatory model on the log scale instead: " *
         "fit_gaussian_gllvm(Z .- β; K, lambda_constraint = M) with Z = log.(Y) (minus " *
         "the offset, if any) and β the trait means of Z, which gives the same Λ and σ"))
+    # Keywords that add model terms to the Gaussian fit of the centred log-responses (fixed
+    # effects, predictor-informed scores, a within-unit tier, unique variances, phylogenetic
+    # terms). The Gaussian fitter would estimate them, but a `LognormalFit` holds only
+    # (β, Λ, σ), so the fit came back with the log-likelihood of the larger model next to
+    # parameters that do not reproduce it: with `X_lv` the reported value was −167.7 where
+    # `lognormal_marginal_loglik` at the returned (β, Λ, σ) is −828.2, and AIC counted the
+    # parameters of the plain model.
+    for (kw, active) in ((:X, v -> v !== nothing), (:X_lv, v -> v !== nothing),
+                         (:alpha_lv_init, v -> v !== nothing),
+                         (:K_W, v -> v != 0), (:has_diag, v -> v != false),
+                         (:K_phy, v -> v != 0), (:has_phy_unique, v -> v != false),
+                         (:Σ_phy, v -> v !== nothing))
+        haskey(kwargs, kw) && active(kwargs[kw]) && throw(ArgumentError(
+            "fit_lognormal_gllvm: $kw is not supported (a LognormalFit holds only β, Λ and σ, " *
+            "so the extra term would be estimated and then dropped, leaving a logLik that " *
+            "does not belong to the returned parameters). Fit the larger model on the log " *
+            "scale with fit_gaussian_gllvm(log.(Y) .- β; K, $kw = …), β the trait means of " *
+            "log.(Y), and subtract sum(log, Y) from its logLik for the y-scale value"))
+    end
     p, n = size(Y)
     # `offset` is made a p×n matrix here (see `_normalize_offset`); with no mask every cell is
     # observed, so a non-finite offset anywhere is refused.
