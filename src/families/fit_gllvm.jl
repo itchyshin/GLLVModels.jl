@@ -182,9 +182,10 @@ end
 # `fit_precision_multivariate` takes no `mask` keyword. Its source file is byte-pinned by frozen
 # receipts (`test_destination_b_phylo_uncertainty.jl`), so the refusal for a mask, and the one that
 # names the first NaN or Inf cell (#1147), is a method here and the fitter's own file is untouched.
-# It covers a dense real `Y`; any other matrix type with a `mask` still ends in the fitter's own
-# `MethodError`, and with a NaN or Inf in the fitter's own message, which names no cell.
-function fit_precision_multivariate(Y::Matrix{<:Real}, phy::PrecisionPhy; mask = nothing, kwargs...)
+# `PrecisionPhy{Float64}` is what the `PrecisionPhy` builders return; it makes this method more
+# specific than the fitter's own for every real matrix type (transposed, view and sparse included).
+function fit_precision_multivariate(Y::AbstractMatrix{<:Real}, phy::PrecisionPhy{Float64};
+                                    mask = nothing, kwargs...)
     _refuse_mask_route("fit_precision_multivariate", mask)
     _refuse_na_response("fit_precision_multivariate", Y; nan = true)
     return invoke(fit_precision_multivariate, Tuple{AbstractMatrix{<:Real}, PrecisionPhy},
