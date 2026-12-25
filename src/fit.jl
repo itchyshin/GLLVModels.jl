@@ -111,7 +111,8 @@ _reset_unidentified_warnings!() = (lock(() -> empty!(_UNIDENTIFIED_WARNED), _UNI
 # means are large relative to within-trait SD so users know to use `fit_gllvm(Normal())` or an intercept design.
 const _ZERO_MEAN_MEAN_SD_RATIO = 3.0
 
-function _warn_zero_mean_large_trait_means!(y::AbstractMatrix{<:Real})
+# Only observed cells count, and a supplied offset is part of the mean, so it is subtracted first.
+function _warn_zero_mean_large_trait_means!(y::AbstractMatrix, mask = nothing, offset = nothing)
     p, n = size(y)
     max_ratio = 0.0
     worst = 0
@@ -120,7 +121,8 @@ function _warn_zero_mean_large_trait_means!(y::AbstractMatrix{<:Real})
         m2 = 0.0
         cnt = 0
         for s in 1:n
-            v = y[t, s]
+            (mask === nothing || mask[t, s]) || continue
+            v = offset === nothing ? y[t, s] : y[t, s] - offset[t, s]
             cnt += 1
             δ = v - μ
             μ += δ / cnt
@@ -145,6 +147,39 @@ function _warn_zero_mean_large_trait_means!(y::AbstractMatrix{<:Real})
         "spurious optimum while converged = true; the fitter does not centre Y. For per-trait " *
         "intercepts and comparable model comparison to gllvmTMB, use fit_gllvm(Y; family = " *
         "Normal(), K) or pass an explicit trait-intercept X design. Issued once per Julia session.")
+    return nothing
+end
+
+# A trait whose observed cells are all equal (all zero, for example) says nothing about its loadings, and it
+# pulls a residual variance towards zero (#1568). The fit still runs, so this is a warning; `consequence` says
+# what the calling fitter does with such a trait. An offset is subtracted first, as it is part of the mean.
+function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
+                                consequence::AbstractString)
+    p, n = size(y)
+    constant = Int[]
+    for t in 1:p
+        first_value = nothing
+        cnt = 0
+        varies = false
+        for s in 1:n
+            (mask === nothing || mask[t, s]) || continue
+            v = offset === nothing ? y[t, s] : y[t, s] - offset[t, s]
+            cnt += 1
+            if first_value === nothing
+                first_value = v
+            elseif v != first_value
+                varies = true
+                break
+            end
+        end
+        cnt > 1 && !varies && push!(constant, t)
+    end
+    isempty(constant) && return nothing
+    shown = join(first(constant, 5), ", ") * (length(constant) > 5 ? ", ..." : "")
+    _warn_unidentified_once(key,
+        "$caller: $(length(constant)) trait(s) have the same value in every observed cell (row(s) $shown of Y). " *
+        consequence * " Check these rows, or leave them out of Y. The fit is not changed by this warning. " *
+        "Issued once per Julia session.")
     return nothing
 end
 
@@ -584,10 +619,6 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         if !(β_fixed === nothing || (β_fixed isa AbstractVector && isempty(β_fixed)))
             throw(ArgumentError("β_fixed requires X"))
         end
-        # With a phylogenetic or animal block a species effect is constant across sites, so
-        # large trait means are the signal being fitted, and an intercept per trait would
-        # absorb it: no warning.
-        (K_phy > 0 || has_phy_unique) || _warn_zero_mean_large_trait_means!(y)
     end
 
     q_lv = 0

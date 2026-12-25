@@ -29,7 +29,9 @@ per trait (stored in `pars.β`, and applied by post-fit helpers without `X`).
 On the zero-mean path of a fit with no phylogenetic or animal block, `dof`/`aic`/`bic` omit those `p` intercepts; do not
 compare them to `fit_gllvm(Normal())` or gllvmTMB without that gap. When
 `|mean|/sd` exceeds 3 for any trait, the fitter warns once per session (Y is
-never centred automatically).
+never centred automatically). It also warns once per session when a trait has the
+same value in every observed cell (all zero, for example), because such a trait holds
+no information on its loadings; the fit itself is unchanged.
 
 **W tier (`K_W`, `has_diag`; #135):** `K_W > 0` adds a second loading block
 `Λ_W` whose scores are shared by all traits of a unit, so it contributes the
@@ -154,6 +156,13 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     # `missing` are not checked.
     _check_response_support(:finite, Y, mask; caller = "fit_gaussian_gllvm")
     offset=_normalize_offset(offset,size(Y,1),size(Y,2);Y=Y,mask=mask,caller="fit_gaussian_gllvm")
+    _warn_constant_traits!(:gaussian_constant_trait,Y,mask,offset;caller="fit_gaussian_gllvm",
+        consequence="They hold no information on their loadings, and they lower the residual SD that all " *
+            "traits share, so `converged = true` says only that the optimiser stopped cleanly.")
+    # With a phylogenetic or animal block a species effect is constant across sites, so large trait means
+    # are the signal being fitted, and an intercept per trait would absorb it: no warning.
+    (get(kwargs,:X,nothing)!==nothing || get(kwargs,:K_phy,0)>0 || get(kwargs,:has_phy_unique,false)) ||
+        _warn_zero_mean_large_trait_means!(Y,mask,offset)
     if lambda_constraint!==nothing
         aghq===false || throw(ArgumentError(
             "lambda_constraint does not yet support aghq in Stage 1; use the default aghq=false"))

@@ -325,6 +325,10 @@ full-column-rank design `X` of shape `(p, n_sites, q)` defines the complete mean
 `X_s * β`; no intercept is added. Its `q` coefficients are profiled by GLS at
 each covariance evaluation. A zero-column design specifies a zero mean.
 
+A trait with the same value in every observed cell gives a warning, once per session.
+Its residual variance can go to zero, where the log-likelihood has no upper limit, so
+`loglik`, `aic` and `bic` of such a fit mean nothing unless `fixed_residual_sd > 0`.
+
 `missing` entries in `Y` derive an observation mask (`false` where `Y` is
 `missing`) and emit one `@info` (`maxlog=1`) that the mask was derived. An
 explicit `mask` is also accepted and does not emit that notice. Masked cells are
@@ -397,6 +401,10 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     # #1107: derive a mask from `missing` before the Float64 copy. An all-true
     # mask (or none) stays on the complete-data path below.
     msk = _derive_obs_mask(mask, Y; caller = "fit_gaussian_pervar_gllvm")
+    _warn_constant_traits!(:pervar_constant_trait, Y, msk, nothing; caller = "fit_gaussian_pervar_gllvm",
+        consequence = "They hold no information on their loadings." * (c > 0 ? "" :
+            " Their own residual variance can go to zero, where the log-likelihood has no upper limit, so do " *
+            "not use loglik, aic or bic of this fit even when converged = true."))
     if msk !== nothing && any(iszero, msk)
         return _fit_gaussian_pervar_masked(Y, msk; K = K, X = X, c = c, c² = c²,
             request = request, integration_controls = integration_controls,
