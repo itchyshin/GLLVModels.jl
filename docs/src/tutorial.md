@@ -730,6 +730,10 @@ fs = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Poisson(), K = 1)
 fs.κ, fs.τ                                       # fitted Matérn range / precision params
 ```
 
+The default start follows the size of the domain, so the coordinates can be in any unit.
+`κ` and `τ` are reported in that unit: with coordinates multiplied by `s`, the same fit has
+`κ / s` and `τ * s`.
+
 `spatial_latent` is the R `spatial_latent(0 + trait | coords, d = K)` name for that
 fit. It calls `fit_spde_latent_gllvm` with `K = d`. Pass the mesh as `nodes`
 and `tris` (the same arguments as the fitter). `unique = true` and `rho != 1`

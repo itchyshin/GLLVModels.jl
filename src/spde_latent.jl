@@ -319,7 +319,7 @@ end
 """
     fit_spde_latent_gllvm(Y, nodes, tris, locs; family=Poisson(), K=1,
                           link=default_link(family), α=2, N=nothing,
-                          κ_init=1.0, τ_init=1.0,
+                          κ_init=nothing, τ_init=nothing,
                           g_tol=1e-5, iterations=300,
                           newton_maxiter=50, newton_tol=1e-9) -> SPDELatentFit
 
@@ -338,13 +338,17 @@ precision). Only `Normal` (one shared `log σ²`) and `NegativeBinomial` (one
 shared `log r`) append a jointly estimated dispersion scalar. Supply trial
 counts `N` (p×M) for Binomial. Warm start: empirical link-scale intercepts + an
 SVD loadings init;
-`κ`, `τ` from `κ_init`, `τ_init`; a family-appropriate dispersion init.
+`κ`, `τ` from `κ_init`, `τ_init`; a family-appropriate dispersion init. When not
+given, `κ` starts at `1 / extent` and `τ` at `extent^(α - 1)`, where `extent` is the
+largest side of the box around the mesh nodes and `locs`, so the fit does not depend on
+the unit of the coordinates.
 """
 function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; mask = nothing,
         family = Poisson(), K::Integer = 1,
         link::Link = default_link(family), α::Integer = 2,
-        N = nothing, κ_init::Real = 1.0, τ_init::Real = 1.0,
+        N = nothing, κ_init::Union{Nothing,Real} = nothing,
+        τ_init::Union{Nothing,Real} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 300,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_spde_latent_gllvm", mask, Y)
@@ -360,6 +364,7 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
     _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "fit_spde_latent_gllvm")
+    κ0, τ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)
     # `N` is indexed as `N[t, s]` below: a scalar, a vector or a `p × 1` matrix stopped with a
     # raw BoundsError from the warm start (and was read out of bounds by the kernel).
     (N === nothing || N isa AbstractMatrix) || throw(ArgumentError(
@@ -388,7 +393,7 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
 
     nd = _spde_disp_len(family)
     dbase = p + rr + 2                                # index of the last (logτ) slot
-    θ0 = vcat(β0, pack_lambda(Λ0), log(float(κ_init)), log(float(τ_init)),
+    θ0 = vcat(β0, pack_lambda(Λ0), log(κ0), log(τ0),
               _spde_disp_init(family, Y))
 
     function negll(θ)

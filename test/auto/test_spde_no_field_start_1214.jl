@@ -1,5 +1,5 @@
-# fit_spde_gaussian and spatial_indep / spatial_scalar start the Matérn scales at the
-# absolute values κ_init = τ_init = 1 (field variance about 0.08). A response whose
+# fit_spde_gaussian and spatial_indep / spatial_scalar start the Matérn scales at a field
+# variance of about 0.08 (κ = 1/extent, τ = extent, see #1220). A response whose
 # variance is far above that puts the start on the "no field" plateau: the likelihood is
 # flat in (κ, τ), so the optimiser fits the mean and the nugget, leaves (κ, τ) at the
 # start and stops. On main that fit carried converged = true, tens of log-likelihood
@@ -19,14 +19,15 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
     u = cholesky(Symmetric(Matrix(Q))).U \ randn(rng, size(nodes, 1))
     y = 1.0 .+ A * u .+ 0.2 .* randn(rng, M)
 
+    κ0, τ0 = GLLVModels._spde_default_start(nodes, locs, 2, nothing, nothing)   # the start
     base = fit_spde_gaussian(y, nodes, tris, locs)
     @test base.converged
-    @test abs(log(base.κ)) > 1e-2 || abs(log(base.τ)) > 1e-2      # the fit moved
+    @test abs(log(base.κ / κ0)) > 1e-2 || abs(log(base.τ / τ0)) > 1e-2      # the fit moved
 
     @testset "fit_spde_gaussian, response scale $s" for s in (1e4, 1e6)
         f = fit_spde_gaussian(s .* y, nodes, tris, locs)
         # (κ, τ) stay at the start and the field is absent from the fitted law ...
-        @test isapprox(f.κ, 1.0; rtol = 1e-4) && isapprox(f.τ, 1.0; rtol = 1e-4)
+        @test isapprox(f.κ, κ0; rtol = 1e-4) && isapprox(f.τ, τ0; rtol = 1e-4)
         @test f.loglik + M * log(s) < base.loglik - 10       # far below the optimum
         # ... so the fit must not be reported as converged (true on main).
         @test !f.converged
@@ -49,7 +50,7 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
         @test b.converged
         for fit in (spatial_indep, spatial_scalar)
             f = fit(1e4 .* Y, nodes, tris, locs)
-            @test isapprox(f.κ, 1.0; rtol = 1e-4) && all(t -> isapprox(t, 1.0; rtol = 1e-4), f.τ)
+            @test isapprox(f.κ, κ0; rtol = 1e-4) && all(t -> isapprox(t, τ0; rtol = 1e-4), f.τ)
             @test !f.converged                                   # true on main
             @test isfinite(f.loglik)
         end
