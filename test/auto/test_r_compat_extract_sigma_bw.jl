@@ -73,6 +73,23 @@ end
         @test all(isapprox.(diag(sw.R_W), 1.0; atol = 1e-12))
     end
 
+    # has_diag with K_W == 0: `Sigma_B` is the identified total and contains `Sigma_W` (#1307).
+    @testset "GllvmFit (has_diag, K_W = 0): Sigma_B is the identified total" begin
+        rng = MersenneTwister(164905)
+        p, n = 4, 200
+        Λ_B = 0.6 .* randn(rng, p, 1)
+        Y = Λ_B * randn(rng, 1, n) .+ (0.3 .+ 0.2 .* rand(rng, p)) .* randn(rng, p, n)
+        fit = fit_gaussian_gllvm(Y; K = 1, has_diag = true)
+        @test fit.model.K_W == 0
+        sb = extract_Sigma_B(fit)
+        sw = extract_Sigma_W(fit)
+        @test sb.Sigma_B == extract_Sigma(fit; level = :unit).Sigma
+        @test sb.Sigma_B ≈ sigma_y_site(fit) rtol = 1e-12
+        @test all(diag(sw.Sigma_W) .> 0)
+        # The sum counts Sigma_W twice.
+        @test diag(sb.Sigma_B .+ sw.Sigma_W) .- diag(sigma_y_site(fit)) ≈ diag(sw.Sigma_W) rtol = 1e-8
+    end
+
     @testset "TwoLevelFit" begin
         rng = MersenneTwister(164903)
         p, K_B, K_W, nindiv, nobs = 3, 1, 1, 40, 4

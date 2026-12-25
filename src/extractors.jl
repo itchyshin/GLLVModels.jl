@@ -226,6 +226,11 @@ Between-unit (`:unit`) covariance matrix and correlation matrix, mirroring
 part = :total)` and returns `(Sigma_B = out.Sigma, R_B = out.R)`, or `nothing`
 if `extract_Sigma` returns `nothing`.
 
+On a [`GllvmFit`](@ref) with `has_diag = true` and `K_W == 0`, `Sigma_B` is the
+whole identified total, `sigma_y_site(fit)`, and already contains all of
+`Sigma_W` from [`extract_Sigma_W`](@ref). Do not add the two on such a fit; that
+counts the within-unit and residual variance twice.
+
 For new code, prefer the canonical unified API [`extract_Sigma`](@ref) with
 `level = :unit`, which also supports `part = :shared` and `part = :unique` as
 well as additional tiers. This wrapper emits no deprecation warning in Julia
@@ -249,7 +254,9 @@ On a [`TwoLevelFit`](@ref), `Sigma_W` is the fitted within-individual
 covariance `fit.Σ_W`. On a [`GllvmFit`](@ref), `extract_Sigma` at
 `level = :unit_obs` always includes `σ_eps^2 * I` (collapsing to `σ_eps^2 * I`
 when no within-unit loading or diagonal block is present) and therefore
-returns a matrix rather than `nothing`.
+returns a matrix rather than `nothing`. With `has_diag = true` and `K_W == 0`
+that variance is also inside `Sigma_B` from [`extract_Sigma_B`](@ref), so do not
+add the two.
 
 For new code, prefer the canonical unified API [`extract_Sigma`](@ref) with
 `level = :unit_obs`, which also supports `part = :shared` and `part = :unique`
