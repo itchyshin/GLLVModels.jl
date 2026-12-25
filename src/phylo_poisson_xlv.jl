@@ -442,10 +442,10 @@ function _phylo_poisson_xlv_profile_eta_realized(fit, Y::AbstractMatrix,
     length(eta_realized_truth) == nb || throw(ArgumentError(
         "eta_realized_truth length ($(length(eta_realized_truth))) must equal p*q_lv=$nb"))
     theta0 = collect(Float64, fit.theta_packed)
-    nll = theta -> _phylo_poisson_xlv_nll_guarded(theta, Y, p, K, phy, X_lv;
-                                                  q_lv = q_lv,
-                                                  maxiter = newton_maxiter,
-                                                  tol = newton_tol)
+    nll = theta -> _phylo_poisson_xlv_nll_packed(theta, Y, p, K, phy, X_lv;
+                                                 q_lv = q_lv,
+                                                 maxiter = newton_maxiter,
+                                                 tol = newton_tol)
     nll0 = nll(theta0)
     cutoff = quantile(Chisq(1), level)
     b_hat = _phylo_poisson_xlv_effects_from_packed(theta0, p, K, q_lv)
