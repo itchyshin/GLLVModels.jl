@@ -316,6 +316,7 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
         α_bound::Real = 2.0,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_gp1_gllvm", "GP-1")
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_gp1_gllvm")
     # A bound of 0 or below (or NaN / Inf) left the profile grid empty and the fit died on
     # a FieldError (`best` was still `nothing`).

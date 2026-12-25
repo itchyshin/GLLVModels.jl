@@ -477,6 +477,7 @@ _register_shard_table!(8, (
         "test_cov_1125y_lognormal_misc.jl", "test_cov_1125y_link_residual_misc.jl",
         "test_cov_1125y_re_sd_guards.jl", "test_cov_1125y_relaxed_grouped_show.jl",
         "test_cov_1125y_reml_misc.jl", "test_cov_1125y_zi_fit_show.jl",
+        "test_fix_1161_links_rest.jl",
     ),
     (
         "test_W_and_diag.jl", "test_signed_sigma_phy.jl", "test_precision_multivariate.jl",
@@ -1511,6 +1512,7 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y15_phylo_node.jl")
     _shard_include("test_cov_1125y15_misc_guards.jl")
     _shard_include("test_issue_1473_ordered_beta_postfit.jl")
+    _shard_include("test_fix_1161_links_rest.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
