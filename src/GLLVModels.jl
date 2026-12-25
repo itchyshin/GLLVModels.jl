@@ -37,6 +37,7 @@ include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficie
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
 include("fixed_effect_priors.jl")        # fixed_effect_priors + gllvmTMBcontrol prior fields
 include("fit.jl")
+include("gaussian_fit_verdict.jl")       # Gaussian fits at a limit: verdict and accessors (#1163, #1284)
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("random_effects.jl")             # RE foundation — grouping-factor coding

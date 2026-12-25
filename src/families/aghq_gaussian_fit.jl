@@ -69,6 +69,19 @@ vectors, controls, convergence, observed caches and input identity. AGHQ converg
 and inference refer to the **frozen-node surrogate**, not its moving-node derivative.
 This route does not establish full R↔Julia parity.
 
+**Limits of the model.** `converged = true` is kept for an interior optimum. A finished
+fit at a limit keeps its estimates and log-likelihood, gives one warning, and has
+`converged = false`; [`convergence_status`](@ref) says why and [`boundary_params`](@ref)
+names the parameter:
+- a trait with communality above $(_HEYWOOD_COMMUNALITY) in a fit without per-trait variances or a
+  phylogenetic block (a Heywood case, see [`heywood_traits`](@ref)): `:boundary`;
+- a phylogenetic block (`Λ_phy`, `σ_phy`) that ended at zero, with a standard deviation below
+  $(_GAUSSIAN_PHY_ZERO_TOL) of the other scales: `:boundary`;
+- with `K_phy > 0`, a curvature that is not positive definite, so that some parameters are not
+  identified: `:degenerate`. `has_phy_unique = true` together with `K_phy > 0` is always such a
+  fit. The check costs one Hessian.
+Refits inside the bootstrap functions are not flagged, so no replicate is lost to this rule.
+
 **Number of sites.** The Gaussian fitter requires `n_sites ≥ p` and throws an
 `ArgumentError` otherwise; the masked / offset / `aghq` route above inherits this
 because its warm start is the closed-form fit. So do `fit_gllvm` with `Normal()`
@@ -132,8 +145,11 @@ and `fit_phylo_latent_gllvm(...; unique = true)` for the paired form (the
 latter a documented extra, not yet a verified twin).
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
-        mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,kwargs...)
+        mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,
+        _flag_limits::Bool=true,kwargs...)
     kwargs = _peel_gaussian_link(kwargs)
+    # The fits made below from `warm` or as an unpinned base are only starts: no verdict there.
+    finish(fit) = _flag_limits ? _gaussian_heywood_screen(fit) : fit
     requested_optimizer = get(kwargs, :optimizer, nothing)
     _optimizer_method(requested_optimizer, Optim.LBFGS(); route = "fit_gaussian_gllvm")
     lambda_constraint === nothing || _refuse_optimizer(requested_optimizer,
@@ -160,14 +176,14 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         get(kwargs,:X_lv,nothing)===nothing || throw(ArgumentError(
             "lambda_constraint does not yet support X_lv (predictor-informed latent " *
             "scores) in Stage 1"))
-        base=fit_gaussian_gllvm(Y;K=K,hessian=hessian,kwargs...)
+        base=fit_gaussian_gllvm(Y;K=K,hessian=hessian,_flag_limits=false,kwargs...)
         # The refit takes the same optimiser controls as the base fit (#794).
         controls=(;(k=>v for (k,v) in pairs(kwargs) if k in (:x_tol,:f_tol,:g_tol,:iterations))...)
-        return _fit_confirmatory_lambda_constraint(base,Y,lambda_constraint;controls...)
+        return finish(_fit_confirmatory_lambda_constraint(base,Y,lambda_constraint;controls...))
     end
     c=_aghq_controls(aghq_control)
     if request===:off && mask===nothing && offset===nothing
-        return _fit_gaussian_gllvm_exact(Y;K=K,kwargs...)
+        return _fit_gaussian_gllvm_exact(Y;K=K,_flag_limits=_flag_limits,kwargs...)
     end
     p,n=size(Y);1<=K<=p || throw(ArgumentError("K must lie in 1:p"))
     structured=get(kwargs,:K_W,0)>0 || get(kwargs,:has_diag,false) ||
@@ -180,7 +196,7 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     base_controls=deepcopy((;kwargs...));t0=time()
     if structured || predictor
         (mask===nothing && offset===nothing) || throw(ArgumentError("structured Gaussian masks/offsets require a separate model route"))
-        base=_fit_gaussian_gllvm_exact(Y;K=K,kwargs...)
+        base=_fit_gaussian_gllvm_exact(Y;K=K,_flag_limits=_flag_limits,kwargs...)
         reason===:laplace_rule || request===:off || @warn "AGHQ request retained exact Gaussian/Laplace" reason=reason requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,reason,false,Inf,c,base_controls,nothing,AGHQAdaptation[],nothing,"",NaN)
         return _gaussian_with_integration(base,info)
@@ -220,7 +236,7 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     end
     _fixed_init_free(get(kwargs,:β_init,nothing),fixed,"β_init")
     warm_kwargs=isempty(free) ? merge((;kwargs...),(X=nothing,β_fixed=nothing,β_init=nothing)) : (;kwargs...)
-    base=_fit_gaussian_gllvm_exact(warm;K=K,warm_kwargs...)
+    base=_fit_gaussian_gllvm_exact(warm;K=K,_flag_limits=false,warm_kwargs...)
     base=_gaussian_update(base,base.pars.θ_packed,base.logLik,base.n_iter,base.converged,base.optim_result,base.cputime,fixed)
     if any(!,data.mask) || offset!==nothing
         nll=_gaussian_data_nll(data,K,fixed)
@@ -292,7 +308,7 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         cache=problem.adapt(base.pars.θ_packed)
         info=AGHQFitInfo(request,:laplace,1,k,1,reason,false,Inf,c,base_controls,nothing,cache,data,_aghq_data_digest(data),
             maximum(d.gradient_max for d in problem.mode_diagnostics(base.pars.θ_packed)))
-        return _gaussian_with_integration(base,info)
+        return finish(_gaussian_with_integration(base,info))
     end
     start=copy(base.pars.θ_packed);starts=[start]
     if c.multistart
@@ -305,7 +321,7 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         lap=aghq_gaussian_problem(Y,K;k=1,X=Xfree,mask=data.mask,offset=data.offset)
         info=AGHQFitInfo(request,:laplace,1,k,1,:adaptation_failed,false,Inf,c,base_controls,result,
             lap.adapt(base.pars.θ_packed),data,_aghq_data_digest(data),NaN)
-        return _gaussian_with_integration(base,info)
+        return finish(_gaussian_with_integration(base,info))
     end
     sel=result.selected;t=sel.parameters
     # Unmoved and unconverged: no AGHQ estimate exists; retain Laplace and record the
@@ -315,14 +331,14 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         lap=aghq_gaussian_problem(Y,K;k=1,X=Xfree,mask=data.mask,offset=data.offset)
         info=AGHQFitInfo(request,:laplace,1,k,1,sel.stop_reason,false,Inf,c,base_controls,result,
             lap.adapt(base.pars.θ_packed),data,_aghq_data_digest(data),NaN)
-        return _gaussian_with_integration(base,info)
+        return finish(_gaussian_with_integration(base,info))
     end
     info=AGHQFitInfo(request,:aghq,k,k,length(problem.grid.logw),sel.stop_reason,false,Inf,c,base_controls,result,
         deepcopy(sel.adaptation),data,_aghq_data_digest(data),maximum(d.gradient_max for d in problem.mode_diagnostics(t)))
-    return _gaussian_with_integration(_gaussian_update(base,t,-sel.objective,sel.passes,sel.converged,result,time()-t0,fixed),info)
+    return finish(_gaussian_with_integration(_gaussian_update(base,t,-sel.objective,sel.passes,sel.converged,result,time()-t0,fixed),info))
 end
 _gaussian_with_integration(f,i)=GllvmFit(f.model,f.pars,f.logLik,f.n_iter,f.converged,
-    f.optim_result,f.cputime,i,f.optimizer_info)
+    f.optim_result,f.cputime,i,f.optimizer_info,f.convergence)
 function _gaussian_update(base,t,ll,it,conv,res,elapsed,fixed;optimizer_info=base.optimizer_info)
     q=count(!,fixed);p,K=base.model.p,base.model.K
     pars=merge(base.pars,(β=_expand_fixed_zero(t[1:q],fixed),β_fixed=copy(fixed),σ_eps=exp(t[q+1]),
@@ -455,7 +471,7 @@ function _gaussian_record_refit(f,Yb)
     controls=merge(deepcopy(i.base_controls),(K=f.model.K,aghq=i.requested===:off ? false : i.requested,aghq_control=i.controls,
         X=copy(i.data.design),β_fixed=copy(f.pars.β_fixed),mask=copy(i.data.mask),offset=copy(i.data.offset)))
     fb=try
-        fit_gaussian_gllvm(Yb;controls...)
+        fit_gaussian_gllvm(Yb;_flag_limits=false,controls...)
     catch e
         e isa InterruptException && rethrow()
         return nothing

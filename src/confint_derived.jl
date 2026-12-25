@@ -590,7 +590,7 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
                               Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                               verbose::Bool = false,
                               # Internal test seam, not API (see `bootstrap_ci`, #140).
-                              _refit::Function = fit_gaussian_gllvm)
+                              _refit::Function = _gaussian_bootstrap_refit)
 
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 1   || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))

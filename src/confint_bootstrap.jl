@@ -304,7 +304,7 @@ function bootstrap_ci(fit::GllvmFit;
                       verbose::Bool = false,
                       # Internal test seam, not API: the function that refits each
                       # replicate (lets tests inject a non-converged refit, #140).
-                      _refit::Function = fit_gaussian_gllvm)
+                      _refit::Function = _gaussian_bootstrap_refit)
 
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     n_boot ≥ 1   || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot"))

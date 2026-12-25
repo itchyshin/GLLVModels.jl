@@ -5011,7 +5011,7 @@ function _lv_boot_fns(fit::GllvmFit, Y, X_lv, N,
         φ = L_phy === nothing ? zeros(p) : L_phy * randn(rng, p)
         Λ * (Zmean .+ randn(rng, n, K))' .+ φ .+ σ .* randn(rng, p, n)
     end
-    refitfn = Yb -> (try fit_gaussian_gllvm(Yb; K = K, X_lv = X_lv, K_phy = K_phy,
+    refitfn = Yb -> (try _gaussian_bootstrap_refit(Yb; K = K, X_lv = X_lv, K_phy = K_phy,
                                             has_phy_unique = has_phy_unique, Σ_phy = Σ_phy,
                                             boot_kwargs...)
                      catch; nothing end)
