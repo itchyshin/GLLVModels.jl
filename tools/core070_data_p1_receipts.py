@@ -67,10 +67,10 @@ evidence fields such a receipt supports: the twin receipt under evidence.receipt
 set to the twin's case ids (the helper-replay case ids move to evidence.batch_case_ids and their
 receipts stay under evidence.non_binding_receipts), evidence_tier numeric. Classification,
 disposition and every other field are untouched; a row's `note` still describes the superseded
-helper-replay case. `--apply-twins` re-derives rows and counts of the tracked case-map-data.json
+helper-replay case. `--apply-twins` re-derives the derived text of the data case receipts and then rows and counts of the tracked case-map-data.json
 from the tracked receipts and twin receipts (no run directory needed); `--check` verifies the
-result. Rows with no twin (legacy-fit and newdata predict-time offset rows: no Julia surface to
-fit) keep their batch tier. The 13 weights rows (DATA-W-*) have fit-level twins (Poisson fits with
+result. Rows with no twin (DATA-OFF-TRAIN-LEGACY and DATA-OFF-PREDICT-NONFINITE-HELPER, both signed
+dispositions) keep their batch tier. The 13 weights rows (DATA-W-*) have fit-level twins (Poisson fits with
 observation weights, test/test_weights_twins_p1.jl, fixture test/fixtures/weights_twins_p1.toml); all
 13 bind. The six whose batch case is a helper-internal vector shape (the five mask rows and W-ZERO) bind
 on their fit-level twins under the maintainer ruling of 2026-10-06 (D-319 follow-up); the shape itself
@@ -345,16 +345,18 @@ def data_cases():
             body["julia_verdict"] = rc["julia_verdict"]
             verdict = "PASS" if rc["ok"] and rc["actual"] is True and surf["surface_absent"] else "FAIL"
             has_fit_surface = any(summary[x].get("accepted_changes_loglik") for x in probed)
+            twin = TWIN_FILES.get(cc["source_id"])
             body["why_not_numeric"] = (
                 "The R side replays a pinned P1 helper to an exact identical() expectation. That is a helper replay, "
-                "not a fit: it produces no fit number, so there is nothing numeric to compare yet. "
+                "not a fit: it produces no fit number, so this case has nothing numeric to compare. "
                 "Julia side, from the behavioural surface probe: " + surface_sentence(summary, probed) + ". "
                 + ("What GLLVModels lacks is the helper this case replays (" + cc["julia_surface"].rstrip(".") + "); the "
-                   "name-level introspection's surface_absent refers to that helper layer only. A numeric twin "
-                   "would need an R fit that uses this input at P1 and the matching GLLVModels fit."
+                   "name-level introspection's surface_absent refers to that helper layer only."
                    if has_fit_surface else
                    "The name-level introspection also finds no helper-equivalent symbol (" + cc["julia_surface"].rstrip(".")
-                   + ")."))
+                   + ").")
+                + (f" The row's numeric comparison is its fit-level twin, {TWIN_REL}/{twin}.json." if twin else
+                   " The row has no fit-level twin."))
             if not surf["surface_absent"]:
                 body["note"] = ("A planned Julia surface now exists (see julia_surface_introspection); the "
                                 "contract's SPEC_DEFECT verdict is stale at this commit.")
@@ -1070,11 +1072,17 @@ def main():
 
 
 def apply_twins():
-    """Re-derive rows and counts of the tracked case-map-data.json from the tracked case receipts and
-    Julia twin receipts. Nothing else in the file changes except `note`."""
+    """Re-derive the body of each tracked data case receipt from the tracked run (its provenance fields stay), then
+    rows and counts of the tracked case-map-data.json from those receipts and the Julia twin receipts. Nothing else
+    in the case map changes except `note`."""
     tracked = {}
+    fresh = data_cases()
     for p in sorted((ROOT / rec_rel("data") / "cases").glob("*.json")):
-        tracked[p.stem] = (str(p.relative_to(ROOT)), load(p))
+        old = load(p)
+        rec = {k: fresh[p.stem][2].get(k, v) for k, v in old.items()}
+        if rec != old:
+            write_json(p, rec)
+        tracked[p.stem] = (str(p.relative_to(ROOT)), rec)
     receipts = {cid: receipt_info(path, rec) for cid, (path, rec) in tracked.items()}
     cm = load(ROOT / casemap_rel("data"))
     rows, counts = rebuild_with_foreign(cm["rows"], receipts)
