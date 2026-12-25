@@ -241,7 +241,26 @@ function _ord_score_weight(c::Integer, η, τ::AbstractVector, link::Link = Logi
     return score, W
 end
 
-# Per-site Laplace mode ẑ (Fisher-scoring Newton); η = Λ z (no intercept).
+# Penalised site log-posterior ℓ(z) − ‖z‖²/2 of the shared-cutpoint model, used by the
+# damped mode search below (the per-trait twin is `_ordinal_site_logpost_pertrait`).
+function _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
+    η = offset === nothing ? _clamp_eta.(Λ * z) : _clamp_eta.(Λ * z .+ offset)
+    ℓ = 0.0
+    @inbounds for t in eachindex(η)
+        (mask !== nothing && !mask[t]) && continue
+        ℓ += log(max(_ord_prob(Int(y[t]), η[t], τ, link), 1e-12))
+    end
+    return ℓ - 0.5 * dot(z, z)
+end
+
+# Per-site Laplace mode ẑ (Newton on the observed curvature); η = Λ z (no intercept).
+# The step is halved until the penalised site log-posterior does not decrease, as in
+# `_ordinal_laplace_mode_pertrait` (#574): the undamped loop overshot at moderate
+# loadings, oscillated to `maxiter` and returned a point that is not a mode (7 of 400
+# random logit sites at loading scale 3, |∂q/∂z| up to 15.6), which the marginal then
+# used as the Laplace centre. A full step that already improves is taken unchanged, so
+# sites the old loop solved are bit-identical. If no halved step improves, the last
+# accepted z is kept.
 function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::AbstractVector,
         link::Link = LogitLink(); mask = nothing, offset = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
@@ -262,8 +281,22 @@ function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::Abstra
         A = Symmetric(Λ' * (W .* Λ) + I)
         Δ = _safe_solve(A, Λ' * s .- z)
         (Δ === nothing || !all(isfinite, Δ)) && break
-        z = z .+ Δ
-        maximum(abs, Δ) < tol && break
+        q0 = _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
+        α = 1.0
+        znew = z .+ Δ
+        accepted = false
+        for _ in 1:30
+            q1 = _ordinal_site_logpost(y, Λ, τ, link, znew, mask, offset)
+            if isfinite(q1) && q1 >= q0 - 1e-12
+                accepted = true
+                break
+            end
+            α /= 2
+            znew = z .+ α .* Δ
+        end
+        accepted || break
+        z = znew
+        maximum(abs, α .* Δ) < tol && break
     end
     return z
 end
