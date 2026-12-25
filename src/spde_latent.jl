@@ -370,6 +370,7 @@ function fit_spde_latent_gllvm(Y::AbstractMatrix, nodes::AbstractMatrix,
     size(locs, 1) == M || throw(DimensionMismatch(
         "fit_spde_latent_gllvm: locs must have one row per column of Y ($M sites); got $(size(locs, 1))"))
     Ntr = N === nothing ? ones(eltype(Y), p, M) : N
+    _refuse_identity_link("fit_spde_latent_gllvm", family, link)
     _check_family_response_support_normal(family, Y, nothing;
         caller = "fit_spde_latent_gllvm", N = Ntr)
 
