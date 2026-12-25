@@ -4752,6 +4752,21 @@ function confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit,
     return _lv_effect_wald(nll, fit.theta_packed, p, K, q_lv, level)
 end
 
+# The Gaussian and ordinal `confint_lv_effects` methods rebuilt their objective from `Y` and
+# `X_lv` with no check that these are the fit's data (the GLM method above has had the
+# check since offsets were added). A response or an `X_lv` that is not the fit's gave a
+# Hessian at a point that is not that objective's optimum: finite intervals,
+# `pd_hessian = true`, no message. `rebuilt` is `NaN` when the objective cannot be evaluated
+# at all (a `Y` of another shape), which is refused the same way.
+function _lv_check_fit_data(rebuilt::Real, ll::Real)
+    _ci_reproduces(rebuilt, ll) && return nothing
+    throw(ArgumentError(
+        "confint_lv_effects: the objective rebuilt from Y and X_lv gives log-likelihood " *
+        "$(round(rebuilt; digits = 4)) at the fitted values, but the fit reports " *
+        "$(round(ll; digits = 4)), so intervals computed on it would belong to a different model. " *
+        "Y and X_lv must be the data the fit was made with."))
+end
+
 function confint_lv_effects(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractMatrix;
                             N::Union{Nothing, AbstractMatrix} = nothing, level::Real = 0.95,
                             method::Symbol = :wald, n_boot::Integer = 200,
@@ -4776,10 +4791,13 @@ function confint_lv_effects(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractMa
         throw(ArgumentError("method must be :wald, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
+    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N)
+    # Runs for every method: the bootstrap simulates from the fit but its percentiles are
+    # reported as intervals for this (Y, X_lv), so the same data rule applies there.
+    _lv_check_fit_data(_family_catch_or(() -> -float(nll(fit.theta_packed)), NaN), fit.loglik)
     method === :bootstrap &&
         return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
                              bootstrap_iterations = bootstrap_iterations)
-    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N)
     x = collect(Float64, fit.theta_packed)
     safenll = function (v)
         val = try nll(v) catch; return 1e12 end
@@ -4854,9 +4872,6 @@ function confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatr
         throw(ArgumentError("method must be :wald, :wald_t_unit, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
-    method === :bootstrap &&
-        return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
-                             bootstrap_iterations = bootstrap_iterations)
     x = collect(Float64, fit.pars.θ_packed)
     # Model A: carry any phylo block so the observed-information Hessian is built
     # on the SAME augmented objective the fit used. The B_lv extractor is unchanged
@@ -4868,6 +4883,11 @@ function confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatr
     nll = θv -> gaussian_lv_nll_packed(θv, Y, p, K; X_lv = X_lv, q_lv = q_lv,
                                        K_phy = K_phy, has_phy_unique = has_phy_unique,
                                        Σ_phy = Σ_phy)
+    # Runs for every method, the bootstrap included (see the ordinal method).
+    _lv_check_fit_data(_family_catch_or(() -> -float(nll(x)), NaN), fit.logLik)
+    method === :bootstrap &&
+        return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
+                             bootstrap_iterations = bootstrap_iterations)
     H = try
         ForwardDiff.hessian(nll, x)
     catch
