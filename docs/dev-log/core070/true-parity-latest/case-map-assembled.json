@@ -41,7 +41,7 @@
   },
   {
    "path": "docs/dev-log/core070/true-parity-latest/case-map-namespace.json",
-   "sha256": "6e4db11afec1c390e8d8001d4b3b64359ff940be10cd288e2f2e87fe48bdc476",
+   "sha256": "0357717e161c4ec1347cbff34a3a6ec60e3827163360db39618c8d3acc1a4ee7",
    "rows": 69
   },
   {
@@ -9599,7 +9599,7 @@
     "registration_tier": "registration: R export registered+defined at P1 and a same-named exported Julia Function; a name match, semantics and numeric output not compared (D-295 row 5)",
     "batch": "namespace-3 (D5) at P1",
     "verifier": "python3 tools/core070_namespace_3_p1_receipts.py --check (CORE070_NAMESPACE_3_D5_RUN_VERIFIED)",
-    "ruling": "seed 4401, bars 1e-6 at the matched point (1e-4 logLik and 1e-3 H2 for the independent fit) and the rule 'matched point decides' approved by the maintainer on 13 Nov 2026; the numeric case lives in namespace-3-d5-batch-contract-p1.json, the frozen namespace-1 contract is unchanged.",
+    "ruling": "seed 4401, bars 1e-6 at the matched point (1e-4 logLik and 1e-3 H2 for the independent fit) and the rule 'matched point decides' recorded as approved by the maintainer on 13 Nov 2026 (relayed answer; no record of it was found on 25 Dec 2026, confirmation pending); the numeric case lives in namespace-3-d5-batch-contract-p1.json, the frozen namespace-1 contract is unchanged.",
     "tier": "numeric: R gllvmTMB phylo_latent + indep species term against Julia fit_joint_phylo_grouped_gaussian (residual_mode = :shared) on one frozen draw (8 species x 3 sites x 3 traits), compared at R's estimates: logLik, H2, Psi, V_eta all within 1e-6. The old name-match registration receipts are kept under registration_receipts."
    },
    "executable_case_ids": [
