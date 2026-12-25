@@ -34,7 +34,7 @@ Linux x86_64, Julia 1.13.1 and 1.10.12, `--check-bounds=yes`, one thread, one pr
 - The new tests hold the issue data for #1451 as numbers. With the check switched off that fit gives the same estimates and says `converged = true`.
 - Older tests changed because their data end at a limit: `test_gaussian_pervar.jl`, `test_gaussian_pervar_design.jl`, `test_gaussian_pervar_heywood_736.jl`, `test_phylo_beta_xlv.jl`, `test_phylo_poisson_xlv.jl`, `test_phylo_gamma_xlv.jl`, `test_phylo_ordinal_xlv.jl`, `test_phylo_glm_families.jl`, `test/auto/test_bootstrap_ci_inputs_1214.jl`. No tolerance was widened.
 - `test/auto/test_poisson_identity_eta_clamp_f824.jl` is the file of the item 4 branch: 1500 sites in place of 300, so that the loadings are identified.
-- The curvature check from #1634 took a full Hessian in every fit with phylogenetic loadings. With 80 species and 240 parameters one test did not finish in 11 minutes. The check now stops at 100 parameters, the limit the stop check already has. The same test then passes in 17 minutes; the fit itself takes about 10 minutes with the check off.
+- The curvature check from #1634 took a full Hessian in every fit with phylogenetic loadings. It now stops at 100 parameters, the limit the stop check already has because of that cost. How much time the check took above 100 parameters was not measured. On 1.13.1, one timing each, check off and on: 80 species (240 parameters) 618 and 603 s; 32 species (96 parameters) 12 and 15 s.
 - #1623, not part of this branch, was measured on it: seeds 1 to 500 at `sigma2_init = 1e8`. No fit is reported as converged with a large gradient on either version. Seeds 145 and 235 end at zero variance (`:boundary`) with gradients of at most 0.016.
 
 ## Limits
