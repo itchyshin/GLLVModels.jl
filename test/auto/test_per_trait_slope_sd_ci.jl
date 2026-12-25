@@ -111,10 +111,11 @@ end
         intercepts = [0.2, -0.4, 1.1]
         sigma = [0.8 0.5; 0.4 0.9; 1.0 0.3]
         nzero = 0
-        for (L, se) in ((15, 0.2), (30, 0.02)), seed in 1:60
+        # seed 453: the moment start alone converges to logLik -87.76, below the -85.14 of the
+        # true parameters; the maximum is -79.26.
+        for (L, se, seeds) in ((15, 0.2, [1:59; 453]), (30, 0.02, 1:60)), seed in seeds
             Y, grouping, Z, _ = _simulate_ptr(StableRNG(seed), fill(2, L), intercepts, zeros(3, 0), sigma, se)
             fit = with_logger(() -> fit_per_trait_random_slope_gaussian(Y, grouping, Z), NullLogger())
-            # with the moment start alone, some of these stopped far below the truth
             @test fit.loglik >= _dense_block_loglik(Y, grouping, Z, intercepts, zeros(3, 0), sigma, se, nothing) - 1e-6
             @test fit.converged == (fit.sigma_eps > 1e-3)
             nzero += fit.sigma_eps <= 1e-3
