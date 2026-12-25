@@ -45,8 +45,10 @@ Fields:
 - `pd_hessian::Vector{Union{Missing,Bool}}` — R's `pdHess`: `true` when the Wald
   observed information at the optimum is usable (finite, factorisable, positive
   variances; the flag [`confint`](@ref) reports as `pd_hessian`), `false` when it
-  is not, `missing` (R's `NA`, "not determined") when it was not computed or the
-  fit type has no Wald route. Computed only with `select_lv(...; pd_hessian = true)`.
+  is not, `missing` (R's `NA`, "not determined") when it was not computed, the
+  fit did not converge, or the fit type has no Wald route. A Student-t fit with an
+  estimated `ν` above 1e6 (`nu_boundary`) gets `false`, although its `converged` is `false`.
+  Computed only with `select_lv(...; pd_hessian = true)`.
   A rank with `false` is still accepted and can still be chosen.
 - `best_k::Int` — the accepted `K` minimising the chosen criterion.
 - `best::Any` — the chosen fitted model (the one at `best_k`).
@@ -118,8 +120,9 @@ _lv_aicc(aic, k, n) = n - k - 1 > 0 ? aic + 2 * k * (k + 1) / (n - k - 1) : NaN
 
 # pdHess: the Wald flag `confint(fit, Y; method = :wald).pd_hessian` (observed information at
 # the optimum finite, factorisable, positive variances). `missing` (R's NA, "not determined")
-# when the fit type has no Wald route or the Hessian cannot be evaluated; never `false` for
-# that. One finite-difference/AD Hessian per call.
+# when the fit did not converge, the fit type has no Wald route, or the Hessian cannot be
+# evaluated; never `false` for that, except at the Gaussian limit of a Student-t `ν`, where
+# `confint` is not refused. One finite-difference/AD Hessian per call.
 # `confint` rebuilds the marginal from (fit, Y, X, mask, N, Σ_phy) only. A fit made with an
 # `offset` would get the Hessian of a different, offset-free objective (a spurious FALSE on a
 # regular fit), so pdHess is `missing` there until `confint` honours the offset.
@@ -292,8 +295,9 @@ Each accepted `K` also gets the extra columns gllvmTMB's `select_lv` prints: `ai
 `converged` (the optimiser's flag) and `pd_hessian`. `pd_hessian` is `missing`
 (printed `NA`, "not determined") unless you pass `pd_hessian = true`, which evaluates
 the Wald observed information once per accepted `K` through
-`confint(fit, Y; method = :wald)` and records whether it is usable. A fit type without a
-Wald route gets `missing`, never `false`.
+`confint(fit, Y; method = :wald)` and records whether it is usable. A fit that did not
+converge, or a fit type without a Wald route, gets `missing`, never `false`. The exception
+is a Student-t fit with an estimated `ν` above 1e6, which gets `false`.
 
 The Hessian is not free, and its cost grows roughly with the square of the parameter
 count, which is why it is off by default. Measured on one Mac, sweeping `K = 1:3`:
@@ -524,7 +528,7 @@ function Base.show(io::IO, ::MIME"text/plain", sel::LVSelection)
         println(io, "  K = ", a.K, " not used: ", a.status, isempty(a.message) ? "" : " — " * a.message)
     end
     any(ismissing, sel.pd_hessian) &&
-        println(io, "  pdHess = NA: not determined. Pass select_lv(...; pd_hessian = true) to compute it (one Hessian per K); it stays NA when the fit has no Wald route, uses a loading ridge, or carries an offset.")
+        println(io, "  pdHess = NA: not determined. Pass select_lv(...; pd_hessian = true) to compute it (one Hessian per K); it stays NA when the fit did not converge, has no Wald route, uses a loading ridge, or carries an offset.")
 end
 
 Base.show(io::IO, sel::LVSelection) =

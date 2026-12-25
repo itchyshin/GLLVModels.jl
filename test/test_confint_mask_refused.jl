@@ -25,19 +25,21 @@ using Distributions: Poisson
     X = randn(rng, p, n, 1)
     Yo = rand(rng, 1:3, p, n); Yo[1, :] .= rand(rng, 1:3, n)
 
+    iters = 120
     cases = [
-        ("TweedieFit", mk, m -> fit_tweedie_gllvm(Yc; K = K, mask = m, iterations = 20), Yc, (;)),
-        ("BetaBinomialFit", mk, m -> fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = m, iterations = 20), Yb, (N = Nb,)),
-        ("OrderedBetaFit", mk, m -> fit_ordered_beta_gllvm(Yu; K = K, mask = m, iterations = 20), Yu, (;)),
-        ("RowEffectFit", mkr, m -> fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = m, iterations = 20), Yp, (;)),
-        ("GllvmCovFit", mk, m -> fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = m, iterations = 20), Yp, (X = X,)),
-        ("OrdinalPerTraitCovFit", mk, m -> fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = m, iterations = 20), Yo, (X = X,)),
+        ("TweedieFit", mk, m -> fit_tweedie_gllvm(Yc; K = K, mask = m, iterations = iters), Yc, (;)),
+        ("BetaBinomialFit", mk, m -> fit_beta_binomial_gllvm(Yb; K = K, N = Nb, mask = m, iterations = iters), Yb, (N = Nb,)),
+        ("OrderedBetaFit", mk, m -> fit_ordered_beta_gllvm(Yu; K = K, mask = m, iterations = iters), Yu, (;)),
+        ("RowEffectFit", mkr, m -> fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = m, iterations = iters), Yp, (;)),
+        ("GllvmCovFit", mk, m -> fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = m, iterations = iters), Yp, (X = X,)),
+        ("OrdinalPerTraitCovFit", mk, m -> fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = m, iterations = iters), Yo, (X = X,)),
     ]
 
     for (name, mfit, fitter, Y, kw) in cases
         @testset "$name" begin
             fit = fitter(mfit)
             @test string(nameof(typeof(fit))) == name
+            @test fit.converged
             msg = try
                 confint(fit, Y; method = :wald, mask = mfit, kw...)
                 nothing
@@ -53,6 +55,7 @@ using Distributions: Poisson
             @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p, n), kw...)
             # an all-observed mask is the unmasked call
             fit = fitter(nothing)
+            @test fit.converged
             @test isequal(confint(fit, Y; method = :wald, mask = trues(p, n), kw...).se,
                           confint(fit, Y; method = :wald, kw...).se)
             # unmasked calls keep working and are deterministic
@@ -66,11 +69,13 @@ using Distributions: Poisson
     # fit types that do use the mask are unaffected
     # (the exponential family needs a strictly positive response, #730, so it gets its own Y)
     Ye = max.(Yc, 0.1)
-    fe = fit_exponential_gllvm(Ye; K = K, mask = mk, iterations = 20)
+    fe = fit_exponential_gllvm(Ye; K = K, mask = mk, iterations = iters)
+    @test fe.converged
     @test length(confint(fe, Ye; method = :wald, mask = mk).term) > 0
     # ordinal fits now accept the mask (refs the ordinal-ci-mask decision, 15 Dec)
-    for fo in (fit_ordinal_gllvm(Yo; K = K, mask = mk, iterations = 20),
-               fit_ordinal_gllvm_pertrait(Yo; K = K, mask = mk, iterations = 20))
+    for fo in (fit_ordinal_gllvm(Yo; K = K, mask = mk, iterations = iters),
+               fit_ordinal_gllvm_pertrait(Yo; K = K, mask = mk, iterations = iters))
+        @test fo.converged
         ci = confint(fo, Yo; method = :wald, mask = mk)
         @test all(isfinite, ci.se)
     end

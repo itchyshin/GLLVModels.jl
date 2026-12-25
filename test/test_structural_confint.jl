@@ -27,7 +27,8 @@ using GLLVModels, Test, Random, Distributions
     end
 
     @testset "row-effects Wald CIs + coef_table" begin
-        fit = fit_roweffect_gllvm(Y; family = Poisson(), K = K, iterations = 60)
+        fit = fit_roweffect_gllvm(Y; family = Poisson(), K = K, iterations = 200)
+        @test fit.converged
         ci = confint(fit, Y; method = :wald)
         nterm = p + (n - 1) + rr                     # β + ρ_2..ρ_n + Λ
         @test length(ci.term) == nterm

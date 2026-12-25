@@ -439,7 +439,9 @@ stable.
 either runs that method or throws an `ArgumentError` that names the methods
 available for the fit and `parm`. It never returns a Wald interval for a profile
 or bootstrap request, and a keyword the route does not use is refused by name
-rather than ignored.
+rather than ignored. For the model parameters, `method = :wald` is also refused, with
+an `ArgumentError` that says the fit did not converge, when `fit.converged` is
+`false`; `:profile` and `:bootstrap` are not refused for that reason.
 
 | `method`     | route                                           | extra fields |
 |--------------|-------------------------------------------------|--------------|
@@ -640,6 +642,7 @@ end
 
 # Wald on the packed θ: the observed-information interval, unchanged.
 function _confint_plain_wald(fit::GllvmFit, y, level::Real, parm, X, Σ_phy)
+    _require_converged_for_wald!(fit, "confint")
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     θ̂, terms, kinds, _, se_all, pd = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
 

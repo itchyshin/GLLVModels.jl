@@ -1244,9 +1244,23 @@ function _tidy_rows_from_coef_table(ct::GllvmCoefTable, effect::Symbol, link;
             conf_high = conf_int ? ct.upper[i] : NaN) for i in 1:n]
 end
 
+# `coef_table` refuses a fit that did not converge (refs #1608). The estimates do not need
+# the Wald covariance, so their rows stay, with `NaN` standard errors and bounds. An `X_lv`
+# fit gets no rows, as on a converged fit.
+function _tidy_rows_unconverged(fit::GllvmFit, parm::AbstractString, effect::Symbol, link)
+    _has_lv_predictor(fit) && return NamedTuple[]
+    terms, kinds = _confint_all_term_names(fit)
+    θ̂ = fit.pars.θ_packed
+    return [(effect = effect, term = terms[i],
+            estimate = Float64(kinds[i] === :log_sd ? exp(θ̂[i]) : θ̂[i]),
+            std_error = NaN, link = link, conf_low = NaN, conf_high = NaN)
+            for i in _confint_select_indices(parm, terms)]
+end
+
 function _tidy_fixed_rows(fit::GllvmFit, Y::AbstractMatrix;
                           conf_int::Bool, conf_level::Real,
                           X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)
+    fit.converged || return _tidy_rows_unconverged(fit, "beta", :fixed, :identity)
     try
         ct = coef_table(fit, Y; parm = "beta", level = conf_level, X = X)
         return _tidy_rows_from_coef_table(ct, :fixed, :identity; conf_int = conf_int)
@@ -1262,6 +1276,10 @@ function _tidy_ran_pars_rows(fit::GllvmFit, Y::AbstractMatrix;
     fit.model.has_diag || return NamedTuple[]
     rows = NamedTuple[]
     for parm in ("sigma_B", "sigma_W")
+        if !fit.converged
+            append!(rows, _tidy_rows_unconverged(fit, parm, :ran_pars, missing))
+            continue
+        end
         try
             ct = coef_table(fit, Y; parm = parm, level = conf_level, X = X)
             append!(rows, _tidy_rows_from_coef_table(ct, :ran_pars, missing; conf_int = conf_int))
@@ -1300,6 +1318,9 @@ passed to `fit_gaussian_gllvm`) whenever the fit has fixed effects, since
 `GllvmFit` does not store its own design (as everywhere else in
 `GLLVModels.jl`); omitting it silently mismatches the Hessian reconstruction and
 returns `NaN` standard errors for the `:fixed` tier.
+
+When `fit.converged` is `false`, the rows carry the estimates with `NaN` standard
+errors and bounds, because [`confint`](@ref) refuses Wald intervals on such a fit.
 
 Returns a `Vector{NamedTuple}`, ROW-UNIFIED across tiers: `(effect, term,
 estimate, std_error, link, conf_low, conf_high)`.
@@ -1419,7 +1440,7 @@ see [`tidy`](@ref)'s equivalent note; omitting it silently degrades
 
 `se_status` is the three-way classification R's `.gllvmTMB_se_status`
 computes: `:sdreport_error` when the Wald machinery itself fails (the
-analogue of R's `sd_report` being `NULL`); `:sdreport_nonfinite` when EVERY
+analogue of R's `sd_report` being `NULL`) or the fit did not converge; `:sdreport_nonfinite` when EVERY
 standard error is non-finite (R's non-PD-Hessian signature — one `NaN`
 among otherwise-finite SEs does NOT trip this); `:ok` otherwise.
 """

@@ -94,7 +94,11 @@ friendly, matching how the fitters themselves are optimised), then inverted for
 the asymptotic covariance; `lower/upper = θ̂ ± z·SE`. Returns an extra
 `pd_hessian::Bool` flagging whether the FULL joint observed information was
 positive definite. Cheapest method; assumes approximate normality on the
-working scale.
+working scale. For the model parameters, `confint(fit, Y; method = :wald)` and
+`vcov(fit, Y)` throw an `ArgumentError` when `fit.converged` is `false`. The exception is a
+Student-t fit with an estimated `ν` above 1e6 (`fit.nu_boundary` is `true`). That limit
+always sets `converged = false`, and the Wald route conditions such a `ν` out. The flag then
+does not show whether the optimiser also failed for another reason.
 
 **Per-parameter degradation at a boundary (T14 F1, 2026-09-02).** If the fit flags a
 grouped NB2/NB1/Beta/Gamma dispersion parameter at its `dispersion_boundary` (the
@@ -108,7 +112,9 @@ positive-definiteness check) are conditioned out; the rest of the parameters
 Hessian's inverse. The extra `boundary_terms::Vector{String}` names exactly
 which terms were conditioned out (empty when `pd_hessian == true`). This
 mirrors R's `sdreport()`, which NaNs only the degenerate block rather than the
-whole covariance matrix. Note this boundary conditioning applies to the
+whole covariance matrix. At a limit that also sets `fit.converged = false` (NB2
+`r`, Beta `phi` or Gamma `alpha` below 1e-6, NB1 `phi` above 1e6) the Wald call is
+refused instead. Note this boundary conditioning applies to the
 family/grouped-dispersion route (`confint(fit::_CIFit, Y; ...)`,
 `src/confint_family.jl`). The Gaussian path (`confint(fit::GllvmFit; ...)`,
 `src/confint.jl`) does not condition out boundary terms. It reports every

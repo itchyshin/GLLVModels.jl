@@ -4057,6 +4057,17 @@ end
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+# Refuse Wald intervals and `vcov` on a fit whose `converged` flag is false (refs #780).
+function _require_converged_for_wald!(fit, context::AbstractString)
+    # The Student-t fitter sets `converged = false` when an estimated ν reaches its Gaussian
+    # limit. The Wald route conditions such a ν out, so that alone is not a reason to refuse.
+    fit isa StudentTFit && fit.nu_boundary && return nothing
+    hasproperty(fit, :converged) && !fit.converged &&
+        throw(ArgumentError(
+            "$context: the supplied fit did not converge (fit.converged = false); " *
+            "Wald intervals and vcov need a converged maximum"))
+end
+
 # Argument validation and `_FamilyCI` adapter construction shared by
 # `confint(fit::_CIFit, Y)` and `vcov(fit::_CIFit, Y)`.
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
@@ -4209,7 +4220,9 @@ power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled
   - `:wald`      — observed-information Wald intervals. The Hessian of the
                    negative Laplace log-likelihood is formed by central finite
                    differences at the MLE, inverted for the asymptotic
-                   covariance. Returns an extra `pd_hessian::Bool`.
+                   covariance. Returns an extra `pd_hessian::Bool`. Refused
+                   with an `ArgumentError` when `fit.converged` is `false`,
+                   except for a `StudentTFit` with `fit.nu_boundary`.
   - `:profile`   — profile-likelihood intervals: invert `D(c)=2(ℓ̂−ℓ_p(c)) ~ χ²₁`
                    by bracket-then-bisection on each side (a constrained refit
                    per candidate). Returns an extra per-term `status` vector
@@ -4305,6 +4318,7 @@ function confint(fit::_CIFit, Y::AbstractMatrix;
     sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     if method === :wald
+        _require_converged_for_wald!(fit, "confint")
         result=_family_wald(ad,sel,level;hessian=is_aghq ? ForwardDiff.hessian(ad.nll,ad.θ) : nothing)
         return is_aghq ? merge(result,(objective=:aghq,gradient_kind=:frozen_surrogate,)) : result
     elseif method === :profile
@@ -4348,6 +4362,7 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
     sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
+    _require_converged_for_wald!(fit, "vcov")
     return _family_wald(ad, sel, level; hessian = is_aghq ? ForwardDiff.hessian(ad.nll, ad.θ) : nothing,
                         covariance = true).covariance
 end
