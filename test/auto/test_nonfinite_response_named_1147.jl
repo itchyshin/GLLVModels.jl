@@ -68,9 +68,11 @@ using Test, GLLVModels, Random, LinearAlgebra, SparseArrays
     @test all(==(fits[1]), fits)
 
     # A `PrecisionPhy` filled by hand can hold another number type; the fitter converts it. The
-    # same entry checks apply, and the fit equals the one with the same values in Float64.
+    # same entry checks apply, and the fit equals the one with the same values in Float64. Julia
+    # 1.13 factors a Float32 `Q` in Float32 (1.10 does not), so its log-determinant carries that
+    # rounding (7e-7 here) into the log-likelihood; 1e-6 allows for it.
     Q32 = SparseMatrixCSC{Float32, Int}(pp.Q)
-    hand(Q) = PrecisionPhy{eltype(Q)}(pp.n_leaves, pp.n_aug, Q, logdet(cholesky(Symmetric(Float64.(Q32)))),
+    hand(Q) = PrecisionPhy{eltype(Q)}(pp.n_leaves, pp.n_aug, Q, logdet(cholesky(Symmetric(Q))),
                                       pp.scale, pp.species_aug_id, pp.node_labels)
     pp32, pp64 = hand(Q32), hand(Float64.(Q32))
     fitp(y, phy; kw...) = GLLVModels.fit_precision_multivariate(y, phy; species_id = sid, kw...)
@@ -79,7 +81,7 @@ using Test, GLLVModels, Random, LinearAlgebra, SparseArrays
                          ("transpose", y -> transpose(permutedims(y))), ("sparse", sparse),
                          ("Union{Missing, Float64}", y -> convert(Matrix{Union{Missing, Float64}}, y)))
         @testset "PrecisionPhy{Float32}, $form" begin
-            @test fitp(wrap(Y), pp32; mask = nothing).loglik == fitp(Y, pp64).loglik
+            @test fitp(wrap(Y), pp32; mask = nothing).loglik ≈ fitp(Y, pp64).loglik atol = 1e-6
             Yb = copy(Y); Yb[1, 2] = NaN
             for (kw, words) in (((;), ("NaN", "(1, 2)")), ((mask = trues(p, n),), ("mask",)))
                 e = refusal(() -> fitp(wrap(isempty(kw) ? Yb : Y), pp32; kw...))
