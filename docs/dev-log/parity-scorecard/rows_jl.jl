@@ -229,11 +229,9 @@ function phy_jrow(id; unique = false, mode = :latent)
 end
 JROW["str_phylo_latent_d1"] = phy_jrow("phylo")
 JROW["str_phylo_latent_unique"] = phy_jrow("phylo"; unique = true)
-# str_phylo_latent_poisson: Julia main has no exported multi-trait non-Gaussian phylo_latent fitter
-# (phylo_poisson_xlv.jl is an internal S1 proof; fit_phylo_glm is a per-species intercept, a different model).
+# str_phylo_latent_poisson: phylo_poisson_xlv.jl is an internal proof and fit_phylo_glm is a per-species intercept, a different model.
 # PR #1658 added fit_phylo_latent_poisson_gllvm (Poisson, log link, d, tree, unique = FALSE). The JROW is
-# defined only when that function exists, so on main jl_driver still raises NO_JULIA_ROW_DEFINED and compare.py
-# keeps the row MISSING_IN_JULIA; with #1658 installed the row is scored (gllvm-build-1206, 6 Dec).
+# defined only when that function exists, so an older GLLVModels.jl gives MISSING_IN_JULIA.
 if isdefined(GLLVModels, :fit_phylo_latent_poisson_gllvm)
     JROW["str_phylo_latent_poisson"] = function (DATADIR)
         W = rdata(DATADIR, "phylo_pois"); Y = Ymat(W)
@@ -868,7 +866,7 @@ if isdefined(GLLVModels, :screen_gllvmtmb)
             (i * 7 + j * 13) % 23 == 0 && (Y[j, i] = missing)
         end
         nm = ["y$j" for j in 1:p]
-        s = screen_gllvmtmb(Y; family = Binomial(), trait_names = nm, latent_rank = 1)
+        s = screen_gllvmtmb(Y; family = Binomial(), trait_names = nm, unit = 1:n, latent_rank = 1)
         tr = screen_table(s, :traits); pr = screen_table(s, :pairs)
         sev = Dict("none" => 0, "imbalance" => 1, "extreme_imbalance" => 2, "moderate" => 3, "strong" => 4, "constant" => 5,
                    "invalid" => 6, "association" => 7, "strong_association" => 8, "duplicate" => 9, "complement" => 10, "no_overlap" => 11)

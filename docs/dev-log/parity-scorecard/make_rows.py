@@ -221,7 +221,7 @@ MJ_NUM = {
    "fit_mi_discrete_gllvm(Y,x,Z,Xx;predictor=:categorical/:cumulative_logit) (#1681)",
    "numeric (one missing 3-level predictor, Gaussian response, no latent): hab = cut(x1) on gauss_x, missing at 15 sites; categorical() and cumulative_logit() fits (ordered keys *.ord_*); compares logLik, intercepts, x2 slopes, level effects (treatment form), sigma_eps, predictor-model coefficients and cutpoints. Latent axes, non-Gaussian responses, grouped/phylo predictor models, several mi() and SEs not covered"),
  "miss_screen": ("screen_gllvmTMB(traits(...)~1+latent(1|unit,d=1),family=binomial()); screen_table(traits/pairs)",
-   "screen_gllvmtmb(Y;family=Binomial(),latent_rank=1); screen_table(s,:traits/:pairs)",
+   "screen_gllvmtmb(Y;family=Binomial(),unit=1:n,latent_rank=1); screen_table(s,:traits/:pairs)",
    "numeric (binomial trait/pair core only): bin_logit plus a duplicate, a complement and a rare trait with scattered NAs; compares per-trait prevalence, counts and severity, and per-pair phi, discordant count, Hamming rate, n and severity. separation, known_groups/affine certificates, weights, missing, design/units tables are not covered"),
 }
 # Antigravity 16 Dec (refs #1649): seven rows whose Julia side landed on main after the catalogue was written.
