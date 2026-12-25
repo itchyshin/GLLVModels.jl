@@ -4104,11 +4104,13 @@ confint(fit, Y; method = :profile, parm = "beta[1]")
 confint(fit, Y; method = :bootstrap, n_boot = 500, parallel = true)
 ```
 """
-function confint(fit::_CIFit; y, kwargs...)
+function confint(fit::_CIFit; y = nothing, kwargs...)
+    # `y` is optional so a bare `confint(fit)` reaches this guidance (#1628) instead of
+    # raising `UndefKeywordError`.
     throw(ArgumentError(
         "confint for Laplace and family GLLVM fits takes the response matrix as the second " *
-        "positional argument (confint(fit, Y)), not the keyword y used on Gaussian GllvmFit " *
-        "(confint(fit; y = y))."))
+        "positional argument: call confint(fit, Y; ...), not confint(fit) or the keyword y " *
+        "used on Gaussian GllvmFit (confint(fit; y = y))."))
 end
 
 function confint(fit::_CIFit, Y::AbstractMatrix;
