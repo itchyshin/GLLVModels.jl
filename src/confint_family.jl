@@ -47,6 +47,10 @@ const _CIFit = Union{_FamilyFit, _TwoPartFit, _GroupedDispersionFit, _GroupedDis
                      GllvmCovFit, ZIPCovFit, ZINBCovFit, OrderedBetaFit, QuadraticFit, RowEffectFit,
                      TruncatedNegBin2PerTraitFit, ZiFit}
 
+# The `_CIFit` types whose likelihood always needs the design `X` again.
+const _DesignCIFit = Union{_GroupedDispersionCovFit, OrdinalPerTraitCovFit, GllvmCovFit, ZIPCovFit,
+                           ZINBCovFit}
+
 # ---------------------------------------------------------------------------
 # Per-family adapter. Bundles everything the generic routines need:
 #   θ        — MLE working vector (matches the fitter's negll layout)
@@ -4214,6 +4218,9 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
                        profile_max_expand::Integer = 20,
                        profile_max_bisect::Integer = 30)
     method === :wald || throw(ArgumentError("vcov is the Wald (observed-information) covariance; method must be :wald"))
+    # Without this the shared adapter refuses the call with a message that names `confint`.
+    X === nothing && fit isa _DesignCIFit && throw(ArgumentError(
+        "vcov: a $(nameof(typeof(fit))) needs the design `X` it was fitted with: vcov(fit, Y; X=X)"))
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
