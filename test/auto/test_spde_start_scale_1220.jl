@@ -2,7 +2,7 @@
 # coordinates. On a domain of size 1e-3 the SPDE latent fit then stopped 152 log-likelihood
 # units below the optimum with converged = true. The default start now follows the domain
 # extent, so the same data fit the same way in every coordinate unit.
-using GLLVModels, Test, Random
+using GLLVModels, Test, Random, LinearAlgebra
 
 @testset "SPDE default start follows the coordinate units (#1220)" begin
     start(nodes, locs, α, κ, τ) = GLLVModels._spde_default_start(nodes, locs, α, κ, τ)
@@ -48,7 +48,8 @@ using GLLVModels, Test, Random
             f = fit(s)
             @test isapprox(f.loglik, base.loglik; atol = 1e-3)         # was -109.0 at 1e-3
             @test isapprox(f.κ * s, base.κ; rtol = 1e-2)
-            @test isapprox(f.τ / s, base.τ; rtol = 1e-2)
+            # Λ and τ enter through Λ/τ only, so that ratio is what the data fix.
+            @test isapprox(norm(f.Λ) / (f.τ / s), norm(base.Λ) / base.τ; rtol = 1e-2)
             @test f.converged
         end
     end
