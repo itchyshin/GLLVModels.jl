@@ -22,12 +22,20 @@ and issues #736 #1451 #1464 #1645 #1750.
 - #1470: everything except the hurdle Poisson part, by the ruling.
 - #2026 for Beta: the same change sits in #1816, which is held.
 - #2138 (restart for #1451): it keeps a fit with a lower log-likelihood.
-- #1623: it has to be measured first.
+- #1623: no code change; see the measurement below.
 - The label of the R kernel example: it is not in this repository.
 
 ## Evidence
 
-@@EVIDENCE@@
+Linux x86_64, Julia 1.13.1 and 1.10.12, `--check-bounds=yes`, one thread, one process per file.
+
+- 209 test files on each version: every changed or new test, `test_diagnostics.jl`, `test_postfit_tables.jl`, and the files that name a changed function and check a verdict or a warning. The files were run in three rounds as the branch grew (`e6aa084e0`, `b676f3f33`, `35521a2d8`); each file that failed was run again after its repair.
+- On 1.10.12 the last run of every file passes. On 1.13.1 one fails: `test_phylo_latent_twin.jl:93` (`fh.converged`). It fails at the same line on the base commit `a53f03564`.
+- The new tests hold the issue data for #1451 as numbers. With the check switched off that fit gives the same estimates and says `converged = true`.
+- Older tests changed because their data end at a limit: `test_gaussian_pervar.jl`, `test_gaussian_pervar_design.jl`, `test_gaussian_pervar_heywood_736.jl`, `test_phylo_beta_xlv.jl`, `test_phylo_poisson_xlv.jl`, `test_phylo_gamma_xlv.jl`, `test_phylo_ordinal_xlv.jl`, `test_phylo_glm_families.jl`, `test/auto/test_bootstrap_ci_inputs_1214.jl`. No tolerance was widened.
+- `test/auto/test_poisson_identity_eta_clamp_f824.jl` is the file of the item 4 branch: 1500 sites in place of 300, so that the loadings are identified.
+- The curvature check from #1634 took a full Hessian in every fit with phylogenetic loadings. With 80 species and 240 parameters one test did not finish in 11 minutes. The check now stops at 100 parameters, the limit the stop check already has. The same test then passes in 17 minutes; the fit itself takes about 10 minutes with the check off.
+- #1623, not part of this branch, was measured on it: seeds 1 to 500 at `sigma2_init = 1e8`. No fit is reported as converged with a large gradient on either version. Seeds 145 and 235 end at zero variance (`:boundary`) with gradients of at most 0.016.
 
 ## Limits
 
@@ -36,6 +44,8 @@ and issues #736 #1451 #1464 #1645 #1750.
 - The 12 cells of #1179: the gradient route is converged and away from zero in all 12. EM is converged in 8, up to 5.7 log-likelihood units below the gradient route (it can stop at a worse optimum, as its docstring says); in the other 4 it is 54 to 57 units lower and reports `converged = false`. The random numbers differ from those in the issue (another Julia version).
 - The cuts 1e-4 (Gaussian phylogenetic SD), 1e-6 (variances) and 1e12 (shape, precision) are choices of this branch, not of the ruling. Only 0.999 was ruled.
 - A Gamma shape between 1e5 and 1e12 still gives only the earlier warning.
+- A fit with phylogenetic loadings and more than 100 parameters is not checked for parameters that the data do not identify.
+- Per-trait Gaussian fits (`pervar = true`) to data without a common factor can end with one unique variance at zero (three of the older tests did), and now say so.
 - Not screened for a Heywood case: REML fits, fits with per-trait variances, fits with a phylogenetic block, and fits with as many latent variables as traits. ZIP and ZINB with covariates and hurdle NB are not flagged for an all-zero species.
 - The ordinal functions report a cutpoint at its limit through `convergence_status`; `fit.converged` of those fits is unchanged.
 - The full suite, the documentation build and the parity scorecard were not run on this branch.
