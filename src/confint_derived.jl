@@ -1559,6 +1559,9 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
     θ_warm_upper = collect(Float64, θ̂)
     tried_lo, tried_hi = g_hat, g_hat          # the furthest targets tried on each side
 
+    # A refit whose target is beyond the edge of the support ends at extreme parameters.
+    # It is not used as the start of the next refit: from there a target inside the
+    # support can end at a deviance above its profile.
     deviance_lower = function(c)
         tried_lo = min(tried_lo, c)
         ll_c, ok, θ_new, _ = _derived_refit_with_fixed(
@@ -1572,7 +1575,7 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                 penalty_weight = penalty_weight, whiten = whiten)
         end
         if ok
-            θ_warm_lower = θ_new
+            c ≥ lo_b && (θ_warm_lower = θ_new)
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
         else
             return NaN
@@ -1591,7 +1594,7 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                 penalty_weight = penalty_weight, whiten = whiten)
         end
         if ok
-            θ_warm_upper = θ_new
+            c ≤ hi_b && (θ_warm_upper = θ_new)
             return _profile_deviance(ll_full, ll_c, "profile_ci_derived", warned_better)
         else
             return NaN
