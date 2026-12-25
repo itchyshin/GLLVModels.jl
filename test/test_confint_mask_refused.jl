@@ -5,7 +5,8 @@ using Distributions: Poisson
 # must throw an ArgumentError that names the fit type. Before this, the adapters absorbed
 # `mask` in `kwargs...` and returned intervals from the full-`Y` objective, which is not
 # the objective that produced the masked fit (#775). The complete `Y` without the mask is that
-# same wrong objective, so it is refused for a masked fit too; for an unmasked fit those calls work.
+# same wrong objective, so it is refused for a masked fit too (a warning for a continuous
+# response); for an unmasked fit those calls work.
 
 @testset "confint refuses a mask the adapter cannot use (#775)" begin
     rng = MersenneTwister(775)
@@ -51,8 +52,14 @@ using Distributions: Poisson
             # a mask of the wrong shape is still refused with the shape message
             @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p + 1, n), kw...)
             # the complete Y does not reproduce the masked fit's log-likelihood
-            @test_throws ArgumentError confint(fit, Y; method = :wald, kw...)
-            @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p, n), kw...)
+            # (a continuous response could also have been rounded after the fit: a warning)
+            if name in ("TweedieFit", "OrderedBetaFit")
+                @test_logs (:warn, r"does not reproduce") confint(fit, Y; method = :wald, kw...)
+                @test_logs (:warn, r"does not reproduce") confint(fit, Y; method = :wald, mask = trues(p, n), kw...)
+            else
+                @test_throws ArgumentError confint(fit, Y; method = :wald, kw...)
+                @test_throws ArgumentError confint(fit, Y; method = :wald, mask = trues(p, n), kw...)
+            end
             # an all-observed mask is the unmasked call
             fit = fitter(nothing)
             @test fit.converged

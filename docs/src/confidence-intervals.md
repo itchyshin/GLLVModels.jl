@@ -34,7 +34,8 @@ fit types take no `mask` here but do read the `missing` cells of `Y` in the same
 `OrdinalPerTraitCovFit`. If you gave their fitter a `mask`, put `missing` in the cells it left
 out and pass that `Y`. The bootstrap refits leave the same cells out. For these six, `confint`
 and `vcov` refuse a `Y` that does not reproduce the fit's log-likelihood, for example a complete
-`Y` with a fit made with `mask`.
+`Y` with a fit made with `mask`. When `Y` is complete and the response is continuous you get a
+warning instead, because a `Y` that was rounded after the fit also differs a little.
 The other fit types without a `mask` are listed in [`confint`](@ref).
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such

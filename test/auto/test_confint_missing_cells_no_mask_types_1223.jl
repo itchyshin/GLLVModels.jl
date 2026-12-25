@@ -279,8 +279,13 @@ end
                     kw = cikw(X, fill(8, p, n))
                     fit = fitter(Y0, X; mask = Matrix{Bool}(observed_mask(Ym)))
                     @test all(isfinite, confint(fit, Ym; kw...).se)
-                    @test_throws ArgumentError confint(fit, Y0; kw...)
-                    @test_throws ArgumentError _SA1223.vcov(fit, Y0; kw...)
+                    if kind in (:tweedie, :orderedbeta)      # continuous: a warning, see the next testset
+                        @test_logs (:warn, r"`missing` in those cells") confint(fit, Y0; kw...)
+                        @test_logs (:warn, r"`missing` in those cells") _SA1223.vcov(fit, Y0; kw...)
+                    else
+                        @test_throws ArgumentError confint(fit, Y0; kw...)
+                        @test_throws ArgumentError _SA1223.vcov(fit, Y0; kw...)
+                    end
                     msg = try
                         confint(fit, Y0; mask = Matrix{Bool}(observed_mask(Ym)), kw...); ""
                     catch e
@@ -291,12 +296,47 @@ end
             end
         end
 
+        # 7. a continuous Y rounded after the fit keeps its intervals; the strict limit of the
+        # comparison would refuse it
+        @testset "a rounded continuous Y is not refused" begin
+            Yr, Xr = _data1223(:tweedie, p, 60)
+            Xc = randn(StableRNG(5), p, 60, 1)
+            Yg = Yr .+ 0.137
+            for (Y, fit, kw) in ((Yr, fit_tweedie_gllvm(Yr; opt...), (;)),
+                                 (Yg, fit_gllvm_cov(Yg; family = Gamma(), X = Xc, opt...), (; X = Xc)))
+                a = confint(fit, Y; kw...)
+                b = @test_logs (:warn, r"rounded") confint(fit, round.(Y; sigdigits = 3); kw...)
+                @test b.se ≈ a.se rtol = 0.02
+                @test_logs min_level = Logging.Warn confint(fit, Y; kw...)
+            end
+        end
+
+        # 8. the two examples of issue #1260: whole sites masked, so the right answer is the fit
+        # without them; the complete Y gave standard errors 20 to 30% too small with no message
+        @testset "a masked covariate fit and the complete Y (#1260)" begin
+            for kind in (:cov, :ordinal_cov)
+                Y0, X = _data1223(kind, p, 60)
+                mk = trues(p, 60); mk[:, 1:20] .= false
+                f(Y, X; kw...) = kind === :cov ? fit_gllvm_cov(Y; family = Poisson(), X = X, opt..., kw...) :
+                                 fit_ordinal_gllvm_pertrait_cov(Y; X = X, opt..., kw...)
+                masked = f(Y0, X; mask = mk)
+                @test_throws ArgumentError confint(masked, Y0; X = X)
+                @test_throws ArgumentError _SA1223.vcov(masked, Y0; X = X)
+                Ym = Matrix{Union{Missing, Int}}(Y0); Ym[.!mk] .= missing
+                ref = f(Y0[:, 21:60], X[:, 21:60, :])
+                @test confint(masked, Ym; X = X).se ≈ confint(ref, Y0[:, 21:60]; X = X[:, 21:60, :]).se rtol = 1e-3
+            end
+        end
+
+        # `fit_roweffect_gllvm` refuses a site with no observed cell (#1910), so only a Y that is
+        # not the fit's can leave the reference column empty.
         @testset "row effects: an unobserved reference column is refused" begin
             Y0, _ = _data1223(:roweffect, p, 30)
             Ym = Matrix{Union{Missing, Int}}(Y0); Ym[:, 1] .= missing
-            fit = fit_roweffect_gllvm(Ym; family = Poisson(), K = K, g_tol = 1e-8, iterations = 2000)
-            @test_throws ArgumentError confint(fit, Ym)
-            @test_throws ArgumentError _SA1223.vcov(fit, Ym)
+            @test_throws ArgumentError fit_roweffect_gllvm(Ym; family = Poisson(), K = K)
+            fit = fit_roweffect_gllvm(Y0; family = Poisson(), K = K, g_tol = 1e-8, iterations = 2000)
+            @test_throws "the reference of the row effects" confint(fit, Ym)
+            @test_throws "the reference of the row effects" _SA1223.vcov(fit, Ym)
         end
 
         @testset "every cell missing is refused by name" begin

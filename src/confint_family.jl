@@ -239,8 +239,19 @@ end
 # fit saw) would get finite intervals that belong to another model. The same holds for a fit
 # made with `mask` and a complete `Y`, so the comparison runs for every `Y`. It runs for the
 # bootstrap too, whose refits leave out the `missing` cells of `Y`.
+#
+# A complete `Y` of a continuous response is the exception: a mismatch there warns and does not
+# stop. A `Y` rounded after the fit (read back from a file, say) misses `_CI_OBJECTIVE_RTOL` as
+# well, and its intervals are fine. Measured on 20 data sets each of Tweedie, ordered-beta and
+# Beta and Gamma covariate fits (5 x 100), the limit passed 7 of 80 rounded to 3 significant
+# digits and 78 of 80 rounded to 6. Counts, trials and categories have no rounding, so there a
+# mismatch is always other data.
 const _MissingCellsCIFit = Union{TweedieFit, BetaBinomialFit, OrderedBetaFit, RowEffectFit,
                                  GllvmCovFit, OrdinalPerTraitCovFit}
+
+_ci_whole_response(fit) = true
+_ci_whole_response(::Union{TweedieFit, OrderedBetaFit}) = false
+_ci_whole_response(fit::Union{RowEffectFit, GllvmCovFit}) = !(fit.family isa Union{Beta, Gamma, Exponential})
 
 function _ci_check_missing_cells(fit, ad, Y::AbstractMatrix)
     fit isa _MissingCellsCIFit || return nothing
@@ -248,6 +259,13 @@ function _ci_check_missing_cells(fit, ad, Y::AbstractMatrix)
     isfinite(ll) || return nothing
     rebuilt = -ad.nll(ad.θ)
     _ci_reproduces(rebuilt, ll) && return nothing
+    if !_ci_whole_response(fit) && !any(ismissing, Y)
+        @warn "confint: Y does not reproduce the fit's log-likelihood ($(round(rebuilt; digits = 4)) " *
+              "against $(round(ll; digits = 4))). A small difference is expected if Y was rounded after " *
+              "the fit. If the fit left cells out with the `mask` keyword, the intervals are wrong: pass " *
+              "a Y with `missing` in those cells."
+        return nothing
+    end
     throw(ArgumentError(
         "confint: the objective rebuilt from Y (any `missing` cell read as unobserved) at the fitted " *
         "values gives log-likelihood $(round(rebuilt; digits = 4)), but the fit reports " *
@@ -4204,7 +4222,9 @@ is the unmasked call. The first six types of that list (`TweedieFit` to
 `OrdinalPerTraitCovFit`) do read the `missing` cells of `Y` as unobserved, as their fitters
 do, in the Wald Hessian, the profile and the bootstrap refits. For these six, a `Y` that does
 not reproduce `fit.loglik` is refused with an `ArgumentError`, for example the complete `Y` of
-a fit made with `mask`.
+a fit made with `mask`. A complete `Y` of a continuous response (Tweedie, ordered beta, and Beta,
+Gamma or Exponential row-effect and covariate fits) gets a warning instead, because rounding `Y`
+after the fit has the same effect on a smaller scale.
 `StudentTFit` with `ν` pinned at fit time reports Wald intervals for `β`, `Λ`
 and `σ`. When `ν` was estimated, the same intervals are returned and `ν` itself
 is excluded: a component with `ν > 1e6` is conditioned out of the Hessian (flat

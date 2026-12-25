@@ -51,8 +51,14 @@ using Test, GLLVModels, StableRNGs, Logging, Distributions
                 b = confint(fit, Ym; method = :bootstrap, n_boot = 14, seed = 3, parm = "beta", kw...)
                 @test b.n_converged >= 10
                 @test all(isfinite, b.lower) && all(b.lower .< b.upper)
-                # a complete Y does not say which cells the fit left out: refused here too
-                @test_throws ArgumentError confint(fit, Y; method = :bootstrap, n_boot = 14, kw...)
+                # a complete Y does not say which cells the fit left out: refused here too, and a
+                # warning for a continuous response, which may have been rounded
+                boot(Z) = confint(fit, Z; method = :bootstrap, n_boot = 1, kw...)
+                if label in ("Tweedie", "ordered beta")
+                    @test_logs (:warn, r"does not reproduce") match_mode = :any boot(Y)
+                else
+                    @test_throws ArgumentError boot(Y)
+                end
 
                 # nothing missing: every cell is used, as before
                 full = fitter(Y)

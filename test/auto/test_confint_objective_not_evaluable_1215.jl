@@ -16,6 +16,10 @@ using Test, GLLVModels, Random, Distributions, Logging
     Yc = [rand(rng, Poisson(exp(e))) for e in eta]
     Ypos = exp.(Yg)
     Yb = [rand(rng, Binomial(5, 1 / (1 + exp(-e)))) for e in eta]
+    # Overdispersed counts for the beta-binomial fit: on the binomial `Yb` its phi runs off to the
+    # binomial limit, that fit is not converged, and Wald is refused (#1608).
+    rbb = MersenneTwister(1608)
+    Ybb = [(m = 1 / (1 + exp(-e)); rand(rbb, Binomial(5, rand(rbb, Beta(2m, 2 * (1 - m)))))) for e in eta]
     Yu = clamp.(1 ./ (1 .+ exp.(-Yg)), 0.01, 0.99)
     Ypz = Ypos .* (rand(rng, p, n) .> 0.3)
     X = randn(rng, p, n, 1)
@@ -30,7 +34,7 @@ using Test, GLLVModels, Random, Distributions, Logging
          (; X = X, N = Ni), GllvmCovFit),
         ("covariate fit, NB2", Yc, Y -> fit_gllvm_cov(Y; X = X, family = NegativeBinomial(), K = 1), (; X = X), GllvmCovFit),
         ("row effect", Yc, Y -> fit_roweffect_gllvm(Y; family = Poisson(), K = 1), (;), RowEffectFit),
-        ("beta-binomial", Yb, Y -> GLLVModels.fit_beta_binomial_gllvm(Y; K = 1, N = Nf), (; N = Nf), BetaBinomialFit),
+        ("beta-binomial", Ybb, Y -> GLLVModels.fit_beta_binomial_gllvm(Y; K = 1, N = Nf), (; N = Nf), BetaBinomialFit),
         ("Tweedie", Ypz, Y -> fit_tweedie_gllvm(Y; K = 1), (;), TweedieFit),
         ("ordered beta", Yu, Y -> fit_ordered_beta_gllvm(Y; K = 1), (;), OrderedBetaFit),
     ]
