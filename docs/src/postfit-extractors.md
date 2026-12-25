@@ -72,9 +72,16 @@ Do not add its `:unit_obs` result to it: that variance is already inside.
 `loading_scale = :standardized`, and `extract_Sigma` at `level = :unit_obs` still
 report the fitted split of the diagonal, which is not identified on such a fit.
 `extract_Sigma(fit; level = :site)` returns `sigma_y_site(fit)`.
+For R compatibility, `extract_Sigma_B` and `extract_Sigma_W` wrap
+`extract_Sigma` at `level = :unit` and `level = :unit_obs` with
+`(Sigma_B, R_B)` and `(Sigma_W, R_W)` field names. The warning above holds for
+them too: with `has_diag = true` and `K_W == 0`, `Sigma_B` already contains
+`Sigma_W`.
 
 ```@docs
 extract_Sigma
+extract_Sigma_B
+extract_Sigma_W
 extract_Sigma_table
 extract_loadings
 extract_rotated_loadings

@@ -29,8 +29,8 @@ historical default fit for those interval methods.
 ### Unified & General Fitters
 
 The explicit Gaussian `phylo=PrecisionPhy` route supports precision-only
-`residual_mode=:trait` (default) or `:shared`. Joint ordinary grouping retains
-trait-specific residuals. See the [developer guide](precision-bridge-development.md)
+`residual_mode=:trait` (default) or `:shared`, and so does the joint route with
+ordinary grouping terms. See the [developer guide](precision-bridge-development.md)
 for the Julia-side interface, interval diagnostics, and the fact that this model
 is not currently available through the public R bridge.
 
