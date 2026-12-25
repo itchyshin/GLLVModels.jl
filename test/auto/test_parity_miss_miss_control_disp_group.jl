@@ -151,6 +151,25 @@ end
         _pin_species("beta", Beta(), GLLVModels.LogitLink())
     end
 
+    # The Hessian behind the standard errors, against central differences of the marginal.
+    # The Beta weight once lost one derivative level here (standard errors up to 2% off).
+    @testset "Beta second derivatives, shared and per trait" begin
+        y = [0.3, 0.6, 0.8]
+        θs = [0.08, -0.28, 0.35, 0.33, -0.47, 0.2, log(10.0)]
+        θt = [θs[1:6]; log(6.5); log(19.5); log(15.8)]
+        shared(θ) = Beta(exp(θ[7]), 1.0)
+        trait(θ) = GLLVModels._MiTraitDisp(Beta(), exp.(θ[7:9]))
+        for (θ0, fam) in ((θs, shared), (θt, trait)), x_obs in (0.4, nothing)
+            f(θ) = GLLVModels._site_xs_diffable(fam(θ), y, ones(Int, 3), reshape(θ[4:6], 3, 1),
+                                                θ[1:3], GLLVModels.LogitLink(), x_obs, 0.5, 0.1, 0.6)
+            h = 1e-4
+            e(i) = [l == i ? h : 0.0 for l in eachindex(θ0)]
+            H = [(f(θ0 + e(i) + e(j)) - f(θ0 + e(i) - e(j)) - f(θ0 - e(i) + e(j)) +
+                  f(θ0 - e(i) - e(j))) / (4h^2) for i in eachindex(θ0), j in eachindex(θ0)]
+            @test maximum(abs, ForwardDiff.hessian(f, θ0) - H) < 1e-5
+        end
+    end
+
     # phi.t1 and its log-scale SE sit on the Poisson boundary. Julia reports
     # r ≈ 7.9e13 and R reports φ ≈ 1.11e8. The mean parameters, the other two
     # dispersions, and the Laplace logLik meet the comparator. Not asserted.

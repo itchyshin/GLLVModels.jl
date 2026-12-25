@@ -79,7 +79,11 @@ function _xs_glm(f::Beta, ::LogitLink, η, n, y)
     μstar = digamma.(μ .* φ) .- digamma.((1 .- μ) .* φ)
     s = φ .* (ystar .- μstar) .* me
     ηv = ForwardDiff.value.(η); φv = ForwardDiff.value(φ)
-    Wobs = [-ForwardDiff.derivative(η_ -> _beta_xs_score_scalar(η_, φv, y[t]), ηv[t]) for t in eachindex(y)]
+    # A Hessian brings nested duals. There a weight with one level stripped gives wrong second
+    # derivatives, so it keeps both. Values and gradients use the primal weight, as before.
+    Wobs = promote_type(eltype(ηv), typeof(φv)) <: ForwardDiff.Dual ?
+        _xs_observed_logdet_weight(f, LogitLink(), η, n, y, nothing) :
+        [-ForwardDiff.derivative(η_ -> _beta_xs_score_scalar(η_, φv, y[t]), ηv[t]) for t in eachindex(y)]
     νF = trigamma.(μ .* φ) .+ trigamma.((1 .- μ) .* φ)
     WF = φ .^ 2 .* νF .* me .^ 2
     return (μ, s, Wobs, WF)
