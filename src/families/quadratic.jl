@@ -371,6 +371,23 @@ function Base.show(io::IO, f::QuadraticFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
+# Decision #1244 A: nested linear GLLVM (D = 0) has the same or higher maximum likelihood;
+# a quadratic fit that ends below it is not convergence (detection only — no refit).
+function _quadratic_veto_converged_below_nested(loglik::Real, nested_loglik::Real, converged::Bool)
+    converged && isfinite(nested_loglik) && isfinite(loglik) && loglik < nested_loglik &&
+        return false
+    return converged
+end
+
+function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, link::Link,
+        N; g_tol::Real, iterations::Integer, newton_maxiter::Integer, newton_tol::Real)
+    kwargs = (; family = family, K = K, link = link, g_tol = g_tol, iterations = iterations,
+              newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+              _warn_zero_columns = false)
+    nf = N === nothing ? fit_gllvm(Y; kwargs...) : fit_gllvm(Y; N = N, kwargs...)
+    return nf.loglik
+end
+
 """
     fit_quadratic_gllvm(Y; family=Poisson(), K, link=nothing, N=nothing, …) -> QuadraticFit
 
@@ -391,6 +408,11 @@ starts at the linear model and lets the optimiser bend in the quadratic surface.
 A parameter value at which the mode search fails at any site has no likelihood value
 (see `GLLVModels.quadratic_loglik_site`) and the optimiser steps back from it. With strong curvature a site can have several modes and the Laplace
 value can be far from the integral, so a higher `loglik` is not proof of a better fit.
+
+A reported `converged = true` also requires the quadratic log-likelihood to be at
+least the nested linear fit (`D = 0`, the same family and `K`). A quadratic fit
+that ends below that reference is reported as not converged. The check is
+detection only: the quadratic parameters are not replaced by the linear fit.
 
 ```julia
 fit = fit_quadratic_gllvm(Y; family = Poisson(), K = 2)
@@ -447,8 +469,18 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
+    loglik, conv, iters = _fit_verdict(res)
+    nested_ll = try
+        _quadratic_nested_linear_loglik(Y, family, K, lk, N; g_tol = g_tol,
+                                        iterations = iterations,
+                                        newton_maxiter = newton_maxiter,
+                                        newton_tol = newton_tol)
+    catch
+        NaN
+    end
+    conv = _quadratic_veto_converged_below_nested(loglik, nested_ll, conv)
     # Binomial trial counts are kept so `getLV` / `predict` can default to them.
     Nstore = (N !== nothing && family isa Binomial &&
               all(x -> x isa Real && isfinite(x) && x == round(x), N)) ? Matrix{Int}(N) : nothing
-    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res)..., Nstore)
+    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, loglik, conv, iters, Nstore)
 end
