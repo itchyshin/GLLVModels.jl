@@ -71,3 +71,7 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 ## Rose Verdict
 
 Not reviewed by Rose. Draft pull request.
+
+## Correction, 25 December 2026
+
+Two statements above do not hold for the code as it landed (decision D-388, item 5). The covariate fitters now have the restart: a run that does not end converged and clear of the floor is run again from the `hessian = :fisher` optimum, and the end with the higher log-likelihood is kept. So the estimates and `loglik` of such a fit can change ("Mathematical Contract"), and the sentence on a missing restart ("Known Limitations") is out of date.
