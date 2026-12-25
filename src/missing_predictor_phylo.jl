@@ -136,6 +136,15 @@ function fit_gaussian_mi_phylo(y::AbstractMatrix, x::AbstractVector,
     obs = findall(isobs)
     mis = findall(!, isobs)
     length(obs) ≥ 1 || throw(ArgumentError("x has no observed values."))
+    _check_mi_x_values("fit_gaussian_mi_phylo", x, t -> "x[$t]")
+    bady = findfirst(v -> !(v isa Real && isfinite(v)), y)
+    bady === nothing || throw(ArgumentError(
+        "fit_gaussian_mi_phylo: y[$(bady[1]), $(bady[2])] = $(y[bady]) is missing or not finite; " *
+        "this fitter has no response mask, so pass a complete y."))
+    Af = Float64.(A)
+    # an asymmetry up to 1e-5 of the largest entry is accepted as rounding
+    maximum(abs, Af .- Af') <= 1e-5 * maximum(abs, Af) || throw(ArgumentError(
+        "fit_gaussian_mi_phylo: A must be symmetric (a phylogenetic correlation matrix)."))
     xo = Float64[Float64(x[i]) for i in obs]
     pc = _mi_phylo_precompute(Float64.(A), obs, mis)
 

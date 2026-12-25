@@ -136,6 +136,35 @@ _refuse_offset(caller::AbstractString, what::AbstractString) = throw(ArgumentErr
     "Offsets are accepted by the Normal, count, positive-continuous, two-part and " *
     "zero-inflated (ZIPoisson, ZINegBin, ZIB) routes listed in ?fit_gllvm."))
 
+# Which calls fit site covariates for a family whose plain `fit_gllvm` route takes no `X`. Only
+# routes that exist for that family are named; the last method covers the families that have
+# none. If a family gains a covariate fitter, add it here: test/auto/test_cursor_1127fx_1570.jl
+# checks this list against the fitters.
+_site_covariate_advice(::Union{Poisson,Binomial,NegativeBinomial,Beta,Gamma,Exponential}) =
+    "use fit_gllvm_cov or gllvm(@formula(...)) for slopes shared by all traits, or " *
+    "fit_gllvm_speciescov for a slope per trait"
+_site_covariate_advice(::NB1) = "use fit_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::BetaBinom) =
+    "use fit_beta_binomial_gllvm_grouped_cov or gllvm(@formula(...)), with the trial counts N"
+_site_covariate_advice(::Union{Ordinal,OrdinalLogit}) =
+    "use fit_ordinal_gllvm_pertrait_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZIPoisson) = "use fit_zip_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZINegBin) = "use fit_zinb_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZIB) = "use fit_zib_gllvm_cov"
+_site_covariate_advice(family) =
+    "the covariate fitters do not take this family yet, so leave X out"
+
+# Refuse a site design `X` on a plain route. Called only once the prior-table, phylogenetic,
+# grouping, Multinomial, `pervar` and row-effect routes have been taken, so `X` is refused only
+# where it would reach a fitter without an `X` keyword and end in an internal `MethodError`
+# (#1570). The `Normal` and `Lognormal` fitters handle `X` themselves.
+function _refuse_site_covariates(caller::AbstractString, family, X)
+    (X === nothing || family isa Union{Normal,Lognormal}) && return nothing
+    throw(ArgumentError(
+        "$caller: site covariates (X) are not supported on the default " *
+        "$(nameof(typeof(family))) route; " * _site_covariate_advice(family)))
+end
+
 # Fitters that take neither `mask` nor `missing` responses: every cell enters the likelihood.
 # A mask, or a `missing` cell in `Y`, is refused here, before any work, with the same
 # `ArgumentError` on every such route; without this the call ended in a raw `MethodError`
@@ -261,6 +290,7 @@ function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothi
                             "vector or a $(p)×$(n) matrix; got a value of type $(typeof(w))"))
     end
     W = Matrix{Float64}(undef, p, n)
+    any_observed = any_positive = false
     @inbounds for s in 1:n, t in 1:p
         observed = (mask === nothing || mask[t, s]) && (Y === nothing || !ismissing(Y[t, s]))
         v = shape === :scalar ? w : shape === :unit ? w[s] :
@@ -273,7 +303,15 @@ function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothi
             "$caller: weights must be finite and non-negative at every observed cell; got " *
             "$(repr(v)) at trait $t, unit $s"))
         W[t, s] = Float64(v)
+        any_observed = true
+        any_positive |= v > 0
     end
+    # All-zero weights leave nothing to fit: the start values came back with loglik 0 and
+    # `converged = true` (#1571). With no observed cell at all, the fitter's own message
+    # (a trait has no observed cell) is the right one, so say nothing here.
+    any_observed && !any_positive && throw(ArgumentError(
+        "$caller: observation weights are zero at every observed cell; at least one " *
+        "positive weight is required to fit."))
     return W
 end
 
@@ -728,6 +766,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     if haskey(kwargs, :offset) && kwargs[:offset] === nothing
         kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:offset,)})
     end
+    # `X = nothing` means no site design; drop it so a route without an `X` keyword does
+    # not reject it. Any other `X` goes on, and is refused below on the plain routes.
+    if haskey(kwargs, :X) && kwargs[:X] === nothing
+        kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:X,)})
+    end
     # Observation weights: `nothing` never reaches a fitter (every route sees the kwargs it
     # saw before weights existed). Any other value is admitted on the Poisson Laplace route
     # only, normalised here once, and refused with an ArgumentError everywhere else.
@@ -900,6 +943,10 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                 "fit_gllvm: row_eff must be :none, :fixed, or :random (got :$(row_eff))"))
         end
     end
+
+    # --- Site covariates: every route below ends in a fitter without an `X` keyword,
+    # except Normal and Lognormal. ----------------------------------------------
+    _refuse_site_covariates("fit_gllvm", family, get(kwargs, :X, nothing))
 
     # --- Delta two-part: disp_group is shared vs per-trait σ/α (not NB grouped routing). ---
     if disp_group !== nothing && (family isa DeltaLogNormal || family isa DeltaGamma)

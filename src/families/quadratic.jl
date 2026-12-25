@@ -334,6 +334,9 @@ function getLV(fit::QuadraticFit, Y::AbstractMatrix{<:Real};
     K = size(fit.Λ, 2)
     fam = _cov_family(fit.family, fit.dispersion)
     Nm = _quadratic_post_N(fit, Y, N)
+    # With neither `N` nor stored counts, `nothing` keeps the advice to pass `N`.
+    _check_postfit_response(fit.family, Y, N === nothing && fit.N === nothing ? nothing : Nm,
+                            "getLV(::QuadraticFit)")
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         Z[:, s] = _quadratic_mode(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, fit.D, fit.β, fit.link)

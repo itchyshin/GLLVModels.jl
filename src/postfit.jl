@@ -89,6 +89,29 @@ end
 _check_prediction_modes(modes::Symbol) = modes in (:refit, :training) ||
     throw(ArgumentError("predict: modes must be :refit or :training; got :$modes"))
 
+# Response support for the Laplace `predict` (hence `fitted` and `residuals`): the observed
+# cells must satisfy the fitter's own rule (#730). The mode search has no such check, so a
+# negative count or more successes than trials gave finite, meaningless fitted values. AGHQ
+# fits do not come here: they validate the response, with their stored mask and trials.
+function _check_predict_response_support(fit::PoissonFit, Y::AbstractMatrix, mask)
+    observed = _resolve_obs_mask_cells(mask, Y)
+    W = fit.weights
+    if W !== nothing && size(W) == size(Y)       # zero weight drops the cell, as in the fitter
+        observed = observed === nothing ? W .> 0 : observed .& (W .> 0)
+    end
+    return _check_response_support(:count, Y, observed; caller = "predict")
+end
+
+function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, mask, N)
+    N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
+        "predict: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
+        "cell of Y."))
+    hint = N === nothing ? " `N` was not given, so one trial per cell is assumed: if the fit " *
+        "was made with trial counts, pass them to `predict` as `N`." : ""
+    return _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y);
+                                   caller = "predict", N = N, hint = hint)
+end
+
 function _prediction_mode_offset(fit, Y::AbstractMatrix, O, modes::Symbol)
     _check_prediction_modes(modes)
     modes === :refit && return O
@@ -422,6 +445,7 @@ function predict(fit::BinomialFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : _binomial_aghq_probability.(eta,Ref(fit.link))
     end
+    _check_predict_response_support(fit, Y, mask, N)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total,
@@ -859,10 +883,29 @@ Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
 cell-count convention, not the number of sites.
+
+A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
+`ArgumentError` that asks for `Y` or `n`.
 """
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+
+"""
+    bic(fit::PoissonFit)
+
+Always an `ArgumentError`: a weighted fit gives the same refusal as [`aic`](@ref), and any
+other fit asks for the observation count, as `bic(fit, n)` or `bic(fit, Y)`.
+"""
+function StatsAPI.bic(fit::PoissonFit)
+    _loglik(fit)                       # weighted fit: same refusal as aic(fit)
+    throw(ArgumentError("bic for PoissonFit needs the number of observations: supply n or Y, " *
+        "as bic(fit, n) or bic(fit, Y)."))
+end
+
+StatsAPI.bic(fit::GllvmCovFit) = throw(ArgumentError(
+    "bic for GllvmCovFit needs the number of observations: use bic(fit, Y), or bic(fit, n) " *
+    "for another observation count."))
 
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
 # `nothing`). Only the size is compared, as for the stored offset in `predict`.
@@ -1341,6 +1384,7 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : exp.(eta)
     end
+    _check_predict_response_support(fit, Y, mask)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=mask,offset=Omode)

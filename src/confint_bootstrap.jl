@@ -378,7 +378,8 @@ function bootstrap_ci(fit::GllvmFit;
         # A non-finite X makes every simulated data set non-finite: all refits fail and the
         # call returned all-NaN bounds after running them.
         all(isfinite, X) || throw(ArgumentError(
-            "bootstrap_ci: X holds a non-finite value; pass the design array given to the fitter"))
+            "bootstrap_ci: X holds a non-finite value, so the bootstrap cannot simulate from it, " *
+            "even if the fitter accepted it"))
     end
     if has_phy_block && Σ_phy === nothing
         throw(ArgumentError(
@@ -413,8 +414,8 @@ function bootstrap_ci(fit::GllvmFit;
         # positive definite raised a bare PosDefException here.
         chol_phy = cholesky(Σ_phy_sym; check = false)
         issuccess(chol_phy) || throw(ArgumentError(
-            "bootstrap_ci: Σ_phy is not positive definite, so the phylogenetic effect cannot " *
-            "be simulated. Pass the matrix given to the fitter"))
+            "bootstrap_ci: Σ_phy is singular or not positive definite, so the bootstrap cannot " *
+            "simulate from it, even if the fitter accepted it"))
         L_phy = chol_phy.L
         # Λ_phy_aug = hcat(Λ_phy, σ_phy) (each present only if its flag is on)
         pieces = AbstractMatrix{Float64}[]

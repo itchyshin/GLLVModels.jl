@@ -29,8 +29,8 @@ marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
 intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
-types that do not take a `mask` are listed in [`confint`](@ref); for those, a `Y` with
-`missing` cells gives `NaN` standard errors, so intervals are not available.
+types that do not take a `mask` are listed in [`confint`](@ref); for those, Wald and
+profile intervals on a `Y` with `missing` cells are refused with an `ArgumentError`.
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
@@ -40,8 +40,8 @@ offset, so `confint` checks that the objective it rebuilds reproduces the fit's 
 log-likelihood and refuses (with an `ArgumentError`) when it does not, for example
 when the offset is left out, instead of returning the intervals of an offset-free
 model. The check compares like with like, so offset-free fits from the variational
-fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma and
-truncated NB2 families are not refused. It cannot see a wrong offset at cells that
+fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma,
+truncated NB2 and ZIP (without covariates) families are not refused. It cannot see a wrong offset at cells that
 do not enter the likelihood (masked cells; the `y = 0` cells of hurdle and
 separate-predictor delta fits, where the offset sits on the positive part only), and
 the bootstrap draws do use the offset there. AGHQ Poisson and binomial fits keep

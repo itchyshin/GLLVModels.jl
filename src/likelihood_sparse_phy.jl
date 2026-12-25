@@ -107,7 +107,7 @@ end
 # CHOLMOD is Float64-only, so the sparse path converts its inputs with `Float64(...)`.
 # An AD number (`ForwardDiff.Dual`) has no such conversion, and a call under ForwardDiff
 # used to fail with a raw `MethodError: no method matching Float64(::ForwardDiff.Dual…)`
-# from inside the body. Name the limitation and the alternatives instead.
+# from inside the body. Name the limitation and the analytic gradient instead.
 _sparse_phy_is_dual(x) =
     x !== nothing && (x isa Number ? typeof(x) : eltype(x)) <: ForwardDiff.Dual
 function _sparse_phy_reject_dual(fname::AbstractString, args...)
@@ -115,9 +115,9 @@ function _sparse_phy_reject_dual(fname::AbstractString, args...)
         throw(ArgumentError(
             "$fname is evaluation-only: its sparse Cholesky (CHOLMOD) is Float64-only, " *
             "so it cannot be differentiated with ForwardDiff (got ForwardDiff.Dual input). " *
-            "For automatic differentiation use the dense `gaussian_marginal_loglik` or " *
-            "`gaussian_marginal_loglik_edge_phy`; for the gradient of this sparse path use " *
-            "the analytic `sparse_phy_grad`."))
+            "For the gradient use the analytic `GLLVModels.sparse_phy_grad(" *
+            "GLLVModels.build_sparse_phy_state(y, Λ_B, σ_eps; ...))`, which gives the derivatives " *
+            "in Λ_B, σ_eps^2, Λ_phy, σ_phy and σ²_phy."))
     return nothing
 end
 

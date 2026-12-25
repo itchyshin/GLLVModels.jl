@@ -243,7 +243,7 @@ function _mixed_logpost(families::AbstractVector, links::AbstractVector,
     q = -0.5 * dot(z, z)
     @inbounds for t in 1:p
         ismissing(y[t]) && continue
-        ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+        ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
         μt = _clamp_mu(families[t], linkinv(links[t], ηt))
         q += _glm_logpdf(families[t], μt, n[t], y[t])
     end
@@ -308,7 +308,7 @@ function _mixed_laplace_mode(families::AbstractVector, links::AbstractVector,
             if ismissing(y[t])                  # NA-aware FIML: drop the missing cell
                 s[t] = zero(T); W[t] = zero(T)  # 0 score/weight ⇒ leaves A SPD, off the mode
             else
-                ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+                ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
                 μt = _clamp_mu(families[t], linkinv(links[t], ηt))
                 met = mu_eta(links[t], ηt)
                 s[t] = _glm_score(families[t], μt, n[t], met, y[t])
@@ -404,7 +404,7 @@ function _mixed_loglik_site(families::AbstractVector, links::AbstractVector,
         if ismissing(y[t])                      # NA-aware FIML: drop the missing cell
             W[t] = zero(T)                      # 0 weight (off A); skipped in the ℓ sum
         else
-            ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+            ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
             μt = _clamp_mu(families[t], linkinv(links[t], ηt))
             met = mu_eta(links[t], ηt)
             # Per-trait log-det curvature. Each trait takes ITS OWN family's

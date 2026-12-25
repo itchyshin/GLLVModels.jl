@@ -21,6 +21,16 @@ using GLLVModels, Test, Random, LinearAlgebra
             @test m isa String && occursin("Σ_phy", m) && occursin(word, m)
         end
     end
+    # the fitter accepts a singular Σ_phy (rank 1), so the message must not send the user back
+    # to the matrix given to the fitter
+    S1 = ones(p, p)
+    f1 = fit_gaussian_gllvm(y; K = 1, has_phy_unique = true, Σ_phy = S1)
+    @test f1.converged
+    m1 = argerr(() -> bootstrap_ci(f1; y = y, Σ_phy = S1, n_boot = 12))
+    @test m1 isa String
+    @test m1 isa String && occursin("singular or not positive definite", m1) &&
+          occursin("even if the fitter accepted it", m1) && !occursin("Pass the matrix", m1)
+
     ok = bootstrap_ci(fp; y = yp, Σ_phy = Σ, n_boot = 12, seed = 1)
     @test ok.n_used == 12 && all(isfinite, ok.lower) && all(isfinite, ok.upper)
 
@@ -34,6 +44,13 @@ using GLLVModels, Test, Random, LinearAlgebra
         @test m isa String
         @test m isa String && occursin("X", m) && occursin("non-finite", m)
     end
+    # the fitter accepts a NaN in the column of a coefficient fixed at zero, so the message must
+    # not send the user back to the array given to the fitter
+    fz = fit_gaussian_gllvm(yx; K = 1, X = Xnan, β_fixed = [false, true])
+    @test fz.converged
+    mz = argerr(() -> bootstrap_ci(fz; y = yx, X = Xnan, n_boot = 12))
+    @test mz isa String && occursin("even if the fitter accepted it", mz)
+
     okx = bootstrap_ci(fx; y = yx, X = X, n_boot = 12, seed = 1)
     @test okx.n_used == 12 && all(isfinite, okx.lower)
 
