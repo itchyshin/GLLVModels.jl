@@ -2621,8 +2621,8 @@ function _check_zerotrunc_Y(Y::AbstractMatrix, mask, caller::AbstractString)
 end
 
 # Zero-truncated Poisson mean and variance at the untruncated mean μ, safe for tiny μ.
-# `_truncpois_mean_var` forms 1 - exp(-μ) and 1 + μ - μ_tr by subtraction; at μ = exp(-30) that
-# gave a mean below 1 and a variance 1e9 times too large. Here 1 - P(0) uses `expm1` and the
+# Forming 1 - exp(-μ) and 1 + μ - μ_tr by subtraction gives, at μ = exp(-30), a mean below 1 and
+# a variance 1e9 times too large. Here 1 - P(0) uses `expm1` and the
 # variance factor 1 - P(0) - μ P(0) uses its series below μ = 0.01 (truncation error < 1e-13 relative).
 function _zt_pois_meanvar(μ)
     s0 = -expm1(-μ)                                   # 1 - P(0)
