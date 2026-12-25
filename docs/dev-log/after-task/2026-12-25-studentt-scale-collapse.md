@@ -18,6 +18,7 @@ Finish the two parts of PR 1864 that the owner released: refuse a link other tha
 - "`σ` is small beside the spread" alone was rejected, because nearly noise-free data have a small and proper `σ`.
 - Data for which the likelihood is unbounded are not enough for a report: a proper local maximum can exist beside the ray. The exception is a scale with no varying response, where no residual exists at all.
 - The first version compared `σ` with 1e-4 of the spread only, and looked for ties at the median. Review found that it missed most fits with zeros in every trait and a shared scale. A looser cut-off of 1e-2 was considered, but it would still miss fits that stop at a larger `σ`; the comparison with a point on the path needs no such number.
+- The warning has no `maxlog`, unlike the one for the `ν` boundary, because its text names the scale and the reason for that fit. A bootstrap on such data therefore prints it for each fit.
 
 ## 4. Files Touched
 
@@ -33,7 +34,7 @@ See `docs/dev-log/check-log.d/2026-12-25-studentt-scale-collapse.md`. The full s
 
 ## 6. Tests of the Tests
 
-On the source without the check, `test_studentt_boundary_honesty.jl` gave 37 passed, 18 failed and 20 errors of 75 when the first version was written. The 20 errors are the direct tests of the new function. On the first version of the check, all four fits with many zeros and a shared scale fail (8 failed tests on Julia 1.13.1). The testset for ordinary fits passes there, as it should. Its three default-call data sets have slopes of 0.5, 3.1 and 5.3 per cell at the estimate on Julia 1.13.1, so the dropped rule would fail it.
+On the source without the check, `test_studentt_boundary_honesty.jl` gave 37 passed, 18 failed and 20 errors of 75 when the first version was written. The 20 errors are the direct tests of the new function. The testset for ordinary fits passes there, as it should. Its three default-call data sets have slopes of 0.5, 3.1 and 5.3 per cell at the estimate on Julia 1.13.1, so the dropped rule would fail it. On the first version of the check, all four fits with many zeros and a shared scale fail (8 failed tests on Julia 1.13.1), and the 28 direct tests error because the function has a new argument.
 
 ## 7a. Issue Ledger
 
@@ -41,7 +42,7 @@ refs #1864. Nothing was pushed, and no issue or pull request was changed.
 
 ## 8. Rose Audit
 
-- The first case of the rule also reports fits that stopped at a `σ` far too large. With outliers of 1e4 or 1e6 in ordinary data and a scale per trait, 19 of 20 fits that the optimiser called converged are reported, each with a log-likelihood at least 4.5 higher at `σ`/e². The warning says this in words that also fit that case.
+- The first case of the rule also reports fits that stopped at a `σ` far too large. With outliers of 1e4 or 1e6 in ordinary data and a scale per trait, 21 of 22 fits that the optimiser called converged are reported, each with a log-likelihood at least 4.5 higher at `σ`/e². The warning says this in words that also fit that case.
 - The new comparison also reports fits that stopped at an ordinary-looking `σ` when the likelihood is unbounded: with 45% zeros in 4 traits and `K = 1`, a fit at `σ` = 0.3 is reported, because the log-likelihood is 49 higher at `σ` = 0.04. Such a fit can be a local maximum; the likelihood has no global one.
 - Link: with a shared scale, a `LogLink()` call could work, and it is refused now. The news says so.
 - The same collapse is known for delta-lognormal, per-species Gaussian and REML fits (draft PR 2014) and is not touched here. That PR uses the slope rule that was dropped here.
