@@ -373,6 +373,7 @@ function _fit_gllvm_per_column(Y, family::AbstractVector; K, num_lv, row_eff, di
         K = num_lv
     end
     K === nothing && throw(ArgumentError("fit_gllvm: K (or num_lv) is required"))
+    _check_K_argument(K, "fit_gllvm")
     kw = NamedTuple(kwargs)
     # `offset = nothing` means no offset, as on the single-family routes.
     haskey(kw, :offset) && kw.offset === nothing &&
@@ -385,10 +386,11 @@ end
 # keyword. `K = 0` is a valid GLM fit and is not touched here; `K > p` keeps the
 # range message of the fitter (`_check_lambda_rank`). A negative Gaussian `K` is left to
 # the Gaussian fitter, whose message already states its own range (`1:p`). Multinomial
-# refuses any `K` other than 0 with its own message, which says why, so it is skipped too.
+# refuses any `K` other than 0 with its own message, which says why, so it is skipped too,
+# except for a `Bool`: `false == 0`, so `K = false` would pass that gate.
 function _check_K_argument(K, caller::AbstractString; family = nothing)
     K === nothing && return nothing
-    family isa Multinomial && return nothing
+    family isa Multinomial && !(K isa Bool) && return nothing
     K isa Integer && !(K isa Bool) || throw(ArgumentError(
         "$caller: K must be a non-negative integer (got K = $K of type $(typeof(K)))"))
     (K >= 0 || family isa Normal) || throw(ArgumentError(

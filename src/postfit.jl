@@ -2829,8 +2829,8 @@ function _check_zerotrunc_Y(Y::AbstractMatrix, mask, caller::AbstractString)
 end
 
 # Zero-truncated Poisson mean and variance at the untruncated mean μ, safe for tiny μ.
-# `_truncpois_mean_var` forms 1 - exp(-μ) and 1 + μ - μ_tr by subtraction; at μ = exp(-30) that
-# gave a mean below 1 and a variance 1e9 times too large. Here 1 - P(0) uses `expm1` and the
+# Forming 1 - exp(-μ) and 1 + μ - μ_tr by subtraction gives, at μ = exp(-30), a mean below 1 and
+# a variance 1e9 times too large. Here 1 - P(0) uses `expm1` and the
 # variance factor 1 - P(0) - μ P(0) uses its series below μ = 0.01 (truncation error < 1e-13 relative).
 function _zt_pois_meanvar(μ)
     s0 = -expm1(-μ)                                   # 1 - P(0)
@@ -4464,8 +4464,29 @@ fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractA
 Population-level (new-site) prediction at a covariate design `X` (`(p, n, q)`) with
 the latent at its prior mean `z = 0` — the latent is not estimable at unseen sites.
 `:link` returns the fixed-effect linear predictor `η = β + Xγ`; `:response`
-(= `:mean`) the mean `μ = linkinv(link, η)`. (For in-sample *conditional*
-predictions at the fitted sites, use the three-argument `predict(fit, Y, X)`.)
+(= `:mean`) the mean `μ = linkinv(link, η)`.
+
+This two-argument `predict(fit, design)` route is distinct from
+[`predict(fit, Y, X)`](@ref) above, which conditions on the response matrix and
+returns in-sample predictions at the Laplace latent mode.
+
+**New-site `predict(fit, design)` without `Y`** is implemented only for a small
+set of fit types. Besides `GllvmCovFit`, see [`predict(::RRRFit, ::AbstractMatrix)`](@ref)
+(`n×q` site matrix; latent axes deterministic in `X`), Destination-B grouped
+records (`GroupedGaussianFit`, `PrecisionMultivariateFit`, `GroupedNonGaussianFit`,
+`JointPhyloGroupedGaussianFit`; design-only population mean with random effects at
+zero), and [`predict_spatial`](@ref) for spatial latent fits.
+
+These types refuse the call with an `ArgumentError` that names the call to use for
+conditional predictions, where one exists:
+
+- `NBGroupedCovFit`, `BetaGroupedCovFit`, `GammaGroupedCovFit`,
+  `BetaBinomialGroupedCovFit`, `OrdinalPerTraitCovFit`, `GllvmSpeciesCovFit` and
+  `ConstrainedOrdinationFit`: `predict(fit, Y, design)`;
+- `GllvmFit` and `GaussianPerVarFit`: `predict(fit, Y; X = design)`;
+- `FourthCornerFit`: `predict(fit, Y, Xenv, TR)`;
+- `ZIPCovFit`, `ZINBCovFit`, `ZIBCovFit` and `NB1GroupedCovFit`: no `predict` method
+  for conditional predictions either.
 """
 function predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :response)
     type in (:response, :mean, :link) ||
