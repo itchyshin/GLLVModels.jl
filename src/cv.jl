@@ -6,7 +6,8 @@
 #   - Species-level block split (leave out entire species rows)
 #
 # Evaluates out-of-sample:
-#   - Log-likelihood (plug-in: cell log-densities at an estimated latent score, not integrated over it)
+#   - Log-likelihood (plug-in: cell log-densities at an estimated latent score, not integrated over it;
+#     a held-out species has no latent term)
 #   - Mean Squared Error (MSE)
 #   - Dunn–Smyth randomized quantile residuals (their spread is usually above 1, also for a correct model; see `CVResult`)
 #
@@ -29,10 +30,12 @@ Fields:
 - `k_folds::Int`: number of folds ($K$)
 - `split::Symbol`: split strategy (`:random`, `:site`, or `:species`)
 - `loglik::Float64`: total out-of-sample plug-in log-density, summed across all test cells. Each cell is
-  scored at the fold's estimates and at one value of the site's latent score: its posterior mode given
-  the site's training cells, or 0 when the site has none (every cell under `split = :site`). The latent
-  score is not integrated out, so this is a conditional log-density and not the marginal (predictive)
-  log-density of the held-out cells.
+  scored at the fold's estimates. Under `:random` and `:site` the site's latent score is set to one
+  value: its posterior mode given the site's training cells, or 0 when the site has none (every cell
+  under `:site`). Under `:species` a held-out species has no loadings, so its cells are scored at the
+  mean intercept of the training species (with `X`, at the mean from `X`), with no latent term. The
+  latent score is not integrated out, so this is not the marginal (predictive) log-density of the
+  held-out cells.
 - `mse::Float64`: overall out-of-sample Mean Squared Error
 - `residual_mean::Float64`: sample mean of out-of-sample Dunn–Smyth randomized quantile residuals (target ≈ 0)
 - `residual_std::Float64`: sample standard deviation of out-of-sample randomized quantile residuals.
@@ -42,10 +45,12 @@ Fields:
     - `:random`: the latent score of a site is estimated from that site's other observed cells (and set
       to 0 if it has none), and the parameters from the fold's training cells only. A held-out cell
       therefore differs from its prediction by its own noise plus the error of those estimates.
-      Five-fold runs on data simulated from the fitted model (`K` = 1 and 2, `n` = 80 and 200) gave
-      1.03 to 1.29 for the Gaussian family (`p` = 8 to 40, closer to 1 for larger `p`), and for
-      Poisson 1.07 to 1.98 at `p` = 8 and 1.01 to 1.16 at `p` = 20. Poisson data with stronger
-      loadings can give much larger values.
+      The value depends on the loadings, on `p` and on `n`, so there is no fixed upper limit for a
+      correct model. Examples from five-fold runs on data simulated from the fitted model, `n` = 80
+      and 200: Gaussian with `σ` = 0.6, `K` = 2 and normal loadings of SD 0.8 gave 1.18 to 1.61 at
+      `p` = 8 and 1.09 to 1.16 at `p` = 20. Poisson with `K` = 1 and 2 and loadings of absolute size 0.2 to
+      1.3 gave 1.07 to 1.98 at `p` = 8 and 1.01 to 1.16 at `p` = 20. Stronger loadings, fewer traits
+      or fewer sites can give larger values.
     - `:site`: a held-out site is scored at latent score 0. For the Gaussian family with all traits
       observed equally often, `residual_std` is about `sqrt(1 + sum(abs2, Λ) / (p * σ²))`, that is,
       the squared loadings summed over the `K` latent variables for each trait, then averaged over traits.
@@ -380,7 +385,8 @@ Only `Normal`, `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `Gamma` and
 `Exponential` can be scored; any other `family` throws an `ArgumentError`.
 
 Returns a [`CVResult`](@ref) containing the out-of-sample plug-in log-density
-(at an estimated latent score, not integrated over it), MSE,
+(at an estimated latent score, not integrated over it; for a held-out species at
+the mean intercept, with no latent term), MSE,
 Dunn–Smyth randomized quantile residuals, predictions, and per-fold metrics.
 
 # Examples
