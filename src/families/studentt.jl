@@ -513,6 +513,8 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_studentt_gllvm", mask)
+    link isa IdentityLink || throw(ArgumentError(
+        "fit_studentt_gllvm: link must be IdentityLink() (the Student-t location is unconstrained and the start values are on the identity scale); got link = $(link)"))
     p, n = size(Y)
     if nu !== nothing
         if nu isa Real
