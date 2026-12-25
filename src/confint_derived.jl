@@ -1461,7 +1461,9 @@ barrier is rarely triggered).
 `bounds` (default `nothing`) gives the natural support `(lo, hi)` of the
 quantity: `(0, 1)` for a communality, ICC or phylogenetic signal, `(-1, 1)`
 for a correlation, `(0, Inf)` for a variance. The search itself does not
-change; each side of its result is then checked against the support:
+change, except that a side whose search passed the edge without a bound inside
+the support is searched again between the estimate and the edge. Each side is
+then checked against the support:
   - a bound outside `[lo, hi]` (a constrained refit just past the edge can
     still meet the constraint tolerance) is set to the edge;
   - a `NaN` bound is checked at the edge: if the deviance at the edge is at

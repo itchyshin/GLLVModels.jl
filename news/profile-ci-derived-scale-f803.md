@@ -8,5 +8,5 @@
   distance is tightened by multiplier updates (in coordinates whitened by the observed information when it is positive definite),
   the first step is at most four Wald standard errors, and the bisection width is relative to the distance of the bound from the
   estimate. Refits that already met the 1% tolerance, and bounds between 0.05 and 10 from the estimate, are computed as before.
-  A quantity with a natural edge (a phylogenetic signal close to 1) whose search ran past the edge without finding a bound is now
-  searched again between the estimate and the edge.
+  When the search of a quantity with a natural edge (a phylogenetic signal close to 1) runs past the edge without a bound inside
+  it, the range between the estimate and the edge is now searched too, so a bound just below 1 is reported instead of 1 or `NaN`.
