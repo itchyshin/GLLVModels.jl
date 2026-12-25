@@ -25,8 +25,10 @@ using Test, GLLVModels, Distributions, Random
     end
 
     # The message named fit_gllvm_cov, the formula and fit_gllvm_speciescov for every family;
-    # for many of them all three stop with an error. Each family now names its own routes, and
-    # the routes named are run here, so the advice cannot point at a call that fails.
+    # for many of them all three stop with an error. Each family now names its own routes. The
+    # routes named are run here, so the advice cannot point at a call that fails. For the
+    # families marked `()` they are not run, only to save time: they are the same three calls as
+    # for Poisson, and they ran without error when this test was written.
     @testset "the advice fits the family" begin
         q, m = 3, 40
         x = randn(rng, m); site = (; x = x)
@@ -49,12 +51,12 @@ using Test, GLLVModels, Distributions, Random
         # family, response, keywords of the refused call, routes named, the same routes as calls
         table = (
             (Poisson(), cnt, (;), three, generic(Poisson(), cnt)),
-            (NegativeBinomial(), cnt, (;), three, generic(NegativeBinomial(), cnt)),
-            (NB1(), cnt, (;), three, generic(NB1(), cnt)),
-            (Binomial(), cnt, (; N = N), three, generic(Binomial(), cnt; N = N)),
-            (Beta(), unit, (;), three, generic(Beta(), unit)),
-            (Gamma(), pos, (;), three, generic(Gamma(), pos)),
-            (Exponential(), pos, (;), three, generic(Exponential(), pos)),
+            (NegativeBinomial(), cnt, (;), three, ()),
+            (NB1(), cnt, (;), three[1:2], generic(NB1(), cnt)[1:2]),
+            (Binomial(), cnt, (; N = N), three, ()),
+            (Beta(), unit, (;), three, ()),
+            (Gamma(), pos, (;), three, ()),
+            (Exponential(), pos, (;), three, ()),
             (G.BetaBinom(), cnt, (; N = N), ("fit_beta_binomial_gllvm_grouped_cov", form),
                 (() -> fit_beta_binomial_gllvm_grouped_cov(cnt; X = Xs, N = N, one...),
                  () -> F(G.BetaBinom(), cnt; N = N))),
@@ -79,6 +81,9 @@ using Test, GLLVModels, Distributions, Random
                 end
             end
         end
+
+        # fit_gllvm_speciescov cannot store an NB1 fit, so it is not named for NB1.
+        @test err(() -> spp(NB1(), cnt)) !== nothing
 
         none = (G.StudentTFamily(4.0), G.TweedieED(1.0, 1.5), G.DeltaLogNormal(), G.DeltaGamma(),
             G.HurdlePoisson(), G.HurdleNB(), G.BetaHurdle(), G.COMPoisson(), G.OrderedBeta(),

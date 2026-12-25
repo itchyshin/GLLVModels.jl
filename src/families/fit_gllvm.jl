@@ -140,9 +140,10 @@ _refuse_offset(caller::AbstractString, what::AbstractString) = throw(ArgumentErr
 # routes that exist for that family are named; the last method covers the families that have
 # none. If a family gains a covariate fitter, add it here: test/auto/test_cursor_1127fx_1570.jl
 # checks this list against the fitters.
-_site_covariate_advice(::Union{Poisson,Binomial,NegativeBinomial,NB1,Beta,Gamma,Exponential}) =
+_site_covariate_advice(::Union{Poisson,Binomial,NegativeBinomial,Beta,Gamma,Exponential}) =
     "use fit_gllvm_cov or gllvm(@formula(...)) for slopes shared by all traits, or " *
     "fit_gllvm_speciescov for a slope per trait"
+_site_covariate_advice(::NB1) = "use fit_gllvm_cov or gllvm(@formula(...))"
 _site_covariate_advice(::BetaBinom) =
     "use fit_beta_binomial_gllvm_grouped_cov or gllvm(@formula(...)), with the trial counts N"
 _site_covariate_advice(::Union{Ordinal,OrdinalLogit}) =
