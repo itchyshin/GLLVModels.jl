@@ -76,7 +76,8 @@ end
 
 Tidy Wald inference table for the SPDE-latent model. It needs the observation `locs`
 (to rebuild the projector), so it routes through [`confint_spde_latent`](@ref); β and Λ
-are on the natural scale, κ/τ/dispersion on the positive scale.
+are on the natural scale, κ/τ/dispersion on the positive scale. Λ and τ are identified only
+as a ratio, so their rows have an estimate and `NaN` standard errors.
 """
 function coef_table(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                     level::Real = 0.95, kwargs...)

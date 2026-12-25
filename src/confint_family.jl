@@ -4425,17 +4425,19 @@ or `locs` that differ from the fit. The check is skipped when an explicit `α` o
 on the positive scale. SEs come from the observed information (finite-difference
 Hessian of the θ-marginal, which rebuilds the Matérn precision each evaluation).
 
-The field enters only through `Lambda * u` with precision scaling `tau`; `Lambda`
-and `tau` are scale-identified as a ratio (`Lambda/tau` is identified). Wald
-intervals for individual `Lambda` entries and for `tau` can therefore be
-numerically misleading even when `kappa` intervals are sensible.
+The field enters only through `Lambda * u` with precision scaling `tau`, so
+`(Lambda, tau)` and `(c * Lambda, c * tau)` have the same likelihood: only the ratio
+`Lambda / tau` is identified. The `Lambda` rows and the `tau` row therefore keep their
+estimates with `NaN` for the standard error and both bounds, and a warning says so. The
+rows for `beta`, `kappa` and the dispersion come from the observed information with `tau`
+held at its estimate; their standard errors do not depend on where `tau` is held.
+`pd_hessian` is the positive-definiteness of that information, without `tau`.
 """
 function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                              level::Real = 0.95, parm = nothing,
                              α::Union{Nothing, Integer} = nothing,
                              N::Union{Nothing, AbstractMatrix} = nothing,
                              newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
-    @warn "confint_spde_latent: Lambda and tau are scale-identified as a ratio; Wald intervals for Lambda rows and tau are not separately interpretable (beta, kappa, and dispersion rows are the usual parameters)." maxlog = 1
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     p, K = size(fit.Λ); rr = rr_theta_len(p, K)
     Cdiag, G = spde_fem(fit.nodes, fit.tris)
@@ -4488,10 +4490,26 @@ function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::Abstra
     end
     sim   = _ -> error("bootstrap is not supported for SPDE-latent CIs")
     refit = _ -> nothing
-    ad = _FamilyCI(θ, nll, names, kinds, sim, refit)
-    sel = _family_select(parm, ad.names)
+    sel = _family_select(parm, names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
-    return _family_wald(ad, sel, level)
+    # The likelihood is the same at (Λ, τ) and (cΛ, cτ), so the full Hessian is singular in
+    # that direction and rounding alone decided whether it factored (#1228). τ is held at its
+    # estimate and the information is taken in the other parameters. That is a choice of
+    # scale only: the standard errors of β, κ and the dispersion are the same for every τ.
+    iτ = p + rr + 2
+    keep = setdiff(1:length(θ), iτ)
+    full(θr) = vcat(θr[1:(iτ - 1)], θ[iτ], θr[iτ:end])
+    ad = _FamilyCI(θ[keep], θr -> nll(full(θr)), names[keep], kinds[keep], sim, refit)
+    ci = _family_wald(ad, collect(1:length(keep)), level)
+    unidentified = vcat((p + 1):(p + rr), iτ)
+    any(in(unidentified), sel) &&
+        @warn "confint_spde_latent: Lambda and tau are scale-identified as a ratio only, so their rows have NaN standard errors and bounds. The beta, kappa and dispersion rows are not affected." maxlog = 1
+    row(col, i) = i in unidentified ? NaN : col[i < iτ ? i : i - 1]
+    return (term = names[sel],
+            estimate = [kinds[i] === :log ? exp(θ[i]) : θ[i] for i in sel],
+            lower = [row(ci.lower, i) for i in sel], upper = [row(ci.upper, i) for i in sel],
+            se = [row(ci.se, i) for i in sel], method = :wald, pd_hessian = ci.pd_hessian,
+            boundary_terms = ci.boundary_terms)
 end
 
 # ---------------------------------------------------------------------------
