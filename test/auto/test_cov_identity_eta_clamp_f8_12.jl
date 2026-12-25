@@ -5,8 +5,7 @@
 #
 # These are kernel checks with a zero loading, where the site marginal has a closed
 # form (the latent integrates to 1, so the marginal is the plain log-density at the
-# mean). A full identity-link fit also needs the same change in the line-search helper
-# `_laplace_mode_logpost` of src/families/laplace.jl (draft PR #1881).
+# mean).
 using Test
 using GLLVModels
 using Distributions: Gamma, Poisson, logpdf
