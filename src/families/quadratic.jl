@@ -371,8 +371,9 @@ function Base.show(io::IO, f::QuadraticFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
-# Decision #1244 A: nested linear GLLVM (D = 0) has the same or higher maximum likelihood;
-# a quadratic fit that ends below it is not convergence (detection only — no refit).
+# Decision #1244 A: the quadratic model contains the linear GLLVM (D = 0), so its maximum
+# likelihood is at least that of the linear fit. A quadratic fit that ends below the linear
+# fit has not converged (detection only, no refit).
 function _quadratic_veto_converged_below_nested(loglik::Real, nested_loglik::Real, converged::Bool)
     converged && isfinite(nested_loglik) && isfinite(loglik) && loglik < nested_loglik &&
         return false
@@ -383,12 +384,15 @@ function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, 
         N; g_tol::Real, iterations::Integer, newton_maxiter::Integer, newton_tol::Real)
     kwargs = (; K = K, link = link, g_tol = g_tol, iterations = iterations,
               newton_maxiter = newton_maxiter, newton_tol = newton_tol)
-    # `_warn_zero_columns` is a Poisson-only keyword. Beta must use its shared-dispersion
-    # fitter: `fit_gllvm` gives Beta one dispersion per trait, which is not nested here.
-    nf = family isa Poisson ? fit_poisson_gllvm(Y; kwargs..., _warn_zero_columns = false) :
-         family isa Beta ? fit_beta_gllvm(Y; kwargs...) :
-         N === nothing ? fit_gllvm(Y; family = family, kwargs...) :
-         fit_gllvm(Y; family = family, N = N, kwargs...)
+    # Beta must use its shared-dispersion fitter: `fit_gllvm` gives Beta one dispersion per
+    # trait, which is not nested here.
+    # The linear fit is silent: its warnings name a model the user did not ask for and advise on
+    # estimates that are never returned. Errors still reach the caller.
+    nf = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+        family isa Beta ? fit_beta_gllvm(Y; kwargs...) :
+        N === nothing ? fit_gllvm(Y; family = family, kwargs...) :
+        fit_gllvm(Y; family = family, N = N, kwargs...)
+    end
     return nf.loglik
 end
 

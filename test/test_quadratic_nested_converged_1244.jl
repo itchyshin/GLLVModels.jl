@@ -66,4 +66,15 @@ using GLLVModels, Test, Random, Distributions
                fit_quadratic_gllvm(Y; family = family, K = K, N = N)
         @test quad.loglik >= lin.loglik || !quad.converged
     end
+
+    # Two-valued data where two responses are the same 0/1 column, so the linear fit warns
+    # about runaway loadings. Its advice is about estimates that the caller never sees.
+    @testset "warnings of the linear reference fit are not shown" begin
+        rng = MersenneTwister(3)
+        n, p = 40, 4
+        z = randn(rng, n)
+        Y = [t >= p - 1 ? Int(z[s] > 0) : Int(rand(rng) < lg(0.2 + 0.8 * z[s])) for t in 1:p, s in 1:n]
+        @test_logs (:warn,) match_mode = :any fit_binomial_gllvm(Y; K = 1)
+        @test_logs min_level = Base.CoreLogging.Warn fit_quadratic_gllvm(Y; family = Binomial(), K = 1)
+    end
 end
