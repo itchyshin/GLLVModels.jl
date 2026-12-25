@@ -109,7 +109,6 @@ Full responsibility detail lives in §2 of the reference plan.
   landing plus rendered checks passed. `Project.toml` stays **`0.3.0`**.
   After-task: `docs/dev-log/after-task/2026-12-13-documenter-miss-meta-v.md`.
 - **column_coef Documenter repair (2026-12-13).** The API reference lists `ColumnCoefTerm`, `ColumnCoefTable`, and `GaussianColumnCoefFit`. `extract_Sigma` stays on the post-fit extractors page only. Local `docs/make.jl` exited 0. Reader surface passed the landing contract (23 source files) and the rendered site (37 pages). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-13-miss-column-coef-documenter.md`.
-- **CCE-18 G05 phylo-F2 tip ids (2026-12-12).** `make_phy` now takes tips from nodes with no children, sorted by node id, and checks that count against `n_leaves` and `leaf_names`. Leaves-first edge lists still get `leaf_indices == 1:n_leaves`. `sigma_phy_dense` follows those indices. `PrecisionPhy(phy::AugmentedPhy)` takes its tips from `leaf_indices` too (2026-12-22). `Project.toml` stays **`0.3.0`**. After-task: `docs/dev-log/after-task/2026-12-12-make-phy-tip-ids.md`.
 - **Parity miss_screen slice (2026-12-06, draft).** `screen_gllvmtmb` /
   `screen_gllvmTMB`, `screen_control`, and `screen_table` pin the binomial
   pre-fit tables against gllvmTMB `79f276a` (max abs diff 0 on 4676 numeric
