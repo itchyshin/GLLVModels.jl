@@ -61,7 +61,7 @@ function _coevolution_glm_mode(family, Y, N, β, Λ, link, Pspec, mask, T, n, d;
             Hj = zeros(d, d)
             for t in 1:T
                 (mask === nothing || mask[t, j]) || continue
-                ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Z, j, :)))
+                ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Z, j, :)))
                 μtj = _clamp_mu(family, linkinv(link, ηtj))
                 metj = mu_eta(link, ηtj)
                 stj = _glm_score(family, μtj, N[t, j], metj, Y[t, j])
@@ -142,7 +142,7 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
     ℓ = 0.0
     @inbounds for j in 1:n, t in 1:T
         (mask === nothing || mask[t, j]) || continue
-        ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
+        ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
         μtj = _clamp_mu(family, linkinv(link, ηtj))
         ℓ += _glm_logpdf(family, μtj, N[t, j], Y[t, j])
     end
@@ -167,7 +167,7 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
         Hobs = copy(P)
         @inbounds for j in 1:n, t in 1:T
             (mask === nothing || mask[t, j]) || continue
-            ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
+            ηtj = _clamp_eta(link, β[t] + dot(view(Λ, t, :), view(Ẑ, j, :)))
             μtj = _clamp_mu(family, linkinv(link, ηtj))
             metj = mu_eta(link, ηtj)
             wtj = _glm_obs_weight(family, μtj, N[t, j], metj, Y[t, j], link, ηtj)
@@ -312,13 +312,28 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         caller = "fit_coevolution_glm", N = Ntr)
     nd = _spde_disp_len(family)
 
+    # Normal family, identity link: fit in units of the pooled response SD. The start
+    # (`Λ0 = 0.1 .* randn`, a variance floor of 1e-4) and `g_tol` are absolute, so on the raw
+    # scale the fit depended on the units of `Y`: at 1e4 × Y the start sat on the Λ = 0
+    # saddle with a gradient below `g_tol` and the fit came back `converged` with the
+    # loadings at zero, and at 1e-4 × Y it did not converge. The model is exactly
+    # equivariant (Y → cY gives β → cβ, Λ → cΛ, σ² → c²σ², logLik → logLik − N log c with
+    # N the number of observed cells), so the estimates are mapped back below.
+    yscale = 1.0
+    if family isa Normal && link isa IdentityLink
+        ysd = Statistics.std(mask === nothing ? vec(Yc) : Yc[mask])
+        (isfinite(ysd) && ysd > 0) && (yscale = float(ysd))
+    end
+    Yw = yscale == 1.0 ? Yc : Yc ./ yscale
+    n_obs = mask === nothing ? length(Yc) : count(mask)
+
     # warm start: per-trait link-scale mean over observed cells; small random Λ.
     β0 = Vector{Float64}(undef, T)
     for t in 1:T
         cnt = 0; acc = 0.0
         for j in 1:n
             (mask === nothing || mask[t, j]) || continue
-            acc += linkfun(link, _ws_mean(family, Yc[t, j], Ntr[t, j]))
+            acc += linkfun(link, _ws_mean(family, Yw[t, j], Ntr[t, j]))
             cnt += 1
         end
         β0[t] = cnt > 0 ? acc / cnt : 0.0
@@ -326,14 +341,14 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
     # σ²_phy ≡ 1 (folded into Λ — see the docstring); params = [β; vec(Λ); disp].
     Λ0 = 0.1 .* randn(rng, T, d)
     dbase = T + T * d                                         # first dispersion-param index − 0
-    θ0 = vcat(β0, vec(Λ0), _spde_disp_init(family, Yc))
+    θ0 = vcat(β0, vec(Λ0), _spde_disp_init(family, Yw))
 
     function negll(θ)
         β = θ[1:T]
         Λ = reshape(view(θ, (T + 1):(T + T * d)), T, d)
         fam = _spde_make_family(family, view(θ, (dbase + 1):(dbase + nd)))
         v = try
-            -coevolution_glm_marginal_loglik(fam, Yc, Ntr, β, Λ, 1.0, K_star;
+            -coevolution_glm_marginal_loglik(fam, Yw, Ntr, β, Λ, 1.0, K_star;
                                              link = link, mask = mask,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
@@ -351,6 +366,8 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
     Λ̂ = reshape(θ̂[(T + 1):(T + T * d)], T, d)
     disp = _spde_disp_value(family, θ̂[(dbase + 1):(dbase + nd)])
     nh = n_host_traits === nothing ? nothing : Int(n_host_traits)
-    return CoevolutionGLMFit(β̂, Matrix(Λ̂), 1.0, disp, nh, link, family,
-                             _fit_verdict(res)...)
+    ll, cv, it = _fit_verdict(res)
+    # back to the units of Y (yscale is 1 unless the family is Normal with the identity link)
+    return CoevolutionGLMFit(yscale .* β̂, yscale .* Matrix(Λ̂), 1.0, disp * yscale^2, nh,
+                             link, family, ll - n_obs * log(yscale), cv, it)
 end
