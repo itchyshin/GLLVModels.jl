@@ -103,7 +103,7 @@ store the data. `rotate=true` (default) reports the scores and intervals in the
 canonical principal orientation (the same orientation as `getLV(fit, Y)` /
 `ordination(fit, Y).sites`): the one rotation fixed by the fitted loadings is
 applied to every replicate. `rotate=false` keeps the native loading frame.
-`N` supplies Binomial trial counts (default all-ones). Returns a `NamedTuple`:
+`N` supplies Binomial trial counts (default: those of the fit, see [`getLV`](@ref)). Returns a `NamedTuple`:
 
 - `scores` — `n×K` reference site scores (`getLV(fit, Y; rotate)`).
 - `se`     — `n×K` bootstrap standard error per site/axis.
@@ -135,7 +135,7 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
 
     isbin = fit isa BinomialFit
-    Nm = isbin ? (N === nothing ? fill(1, size(Y)...) : N) : nothing
+    Nm = isbin ? _binomial_trials(fit, size(Y, 2), N, "ordination_uncertainty") : nothing
 
     # Reference scores (the point cloud) and fitted means (the resampling targets).
     S0 = isbin ? getLV(fit, Y; N = Nm, rotate = rotate) : getLV(fit, Y; rotate = rotate)

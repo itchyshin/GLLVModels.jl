@@ -60,7 +60,14 @@ using GLLVModels, Test, Random, Distributions, Statistics
         end
         μbar = acc / (nrep * p)
         @test mean(Ys) ≈ μbar atol = 0.5
-        @test_throws ArgumentError simulate(fit, n + 3)
+        # The count is 10 at every site, so it also holds at another number of sites.
+        Yn = simulate(fit, n + 3; rng = MersenneTwister(7))
+        @test size(Yn) == (p, n + 3) && maximum(Yn) > 1
+        @test Yn == simulate(fit, n + 3; N = fill(Ntr, p, n + 3), rng = MersenneTwister(7))
+        # Counts that differ between sites cannot be carried to other sites.
+        Nv = copy(N); Nv[1, 1] = 12
+        fitv = fit_binomial_gllvm(Y; K = 1, N = Nv, iterations = 5)
+        @test_throws ArgumentError simulate(fitv, n + 3)
         Ynew = simulate(fit, n + 3; N = fill(Ntr, p, n + 3), rng = MersenneTwister(7))
         @test size(Ynew) == (p, n + 3) && maximum(Ynew) > 1
         Y1 = simulate(fit, n; N = fill(1, p, n), rng = MersenneTwister(8))

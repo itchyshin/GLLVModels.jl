@@ -217,7 +217,7 @@ function _trait_mean_fitted(fit::BetaFit, Y::AbstractMatrix; mask = nothing)
     return _masked_trait_mean(μ, mask)
 end
 function _trait_mean_fitted(fit::BinomialFit, Y::AbstractMatrix; N = nothing, mask = nothing)
-    Nm = N === nothing ? fill(1, size(Y)...) : N
+    Nm = _binomial_trials(fit, size(Y, 2), N, "link_residual")
     Z = getLV(fit, Y; N = Nm, rotate = false, mask = mask)
     η = fit.β .+ fit.Λ * Z'
     O = _laplace_prediction_offset(fit.offset, Y, nothing, mask, "link_residual")

@@ -298,8 +298,8 @@ Fit a Binomial GLLVM by maximising the **variational** lower bound
 counterpart of [`fit_binomial_gllvm`](@ref) (which maximises the Laplace
 marginal). `Y` is a p×n integer response matrix; `N` the matching trial counts
 (default all-ones, i.e. Bernoulli / binary). The trial matrix actually used
-is stored on the returned fit and reused by [`simulate`](@ref) when `N` is
-omitted. Same warm start as the Laplace
+is stored on the returned fit, and post-fit calls use it when they are given no
+`N`. Same warm start as the Laplace
 driver (empirical link-scale intercepts + SVD loadings); the outer optimiser is
 driven by an exact envelope-theorem analytic gradient (one inner-solve pass per
 evaluation). The returned `BinomialFit`'s `loglik` field holds the maximised ELBO (a

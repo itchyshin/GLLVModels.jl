@@ -106,10 +106,14 @@ function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, ma
     N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
         "predict: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
         "cell of Y."))
-    hint = N === nothing ? " `N` was not given, so one trial per cell is assumed: if the fit " *
-        "was made with trial counts, pass them to `predict` as `N`." : ""
+    Nm = size(Y, 1) == size(fit.Λ, 1) ? _binomial_trials(fit, size(Y, 2), N, "predict") : N
+    hint = N !== nothing ? "" : fit.trials === nothing ?
+        " `N` was not given, so one trial per cell is assumed: if the fit " *
+        "was made with trial counts, pass them to `predict` as `N`." :
+        " `N` was not given, so the trial counts of the fit are used: if Y has other trial " *
+        "counts, pass them to `predict` as `N`."
     return _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y);
-                                   caller = "predict", N = N, hint = hint)
+                                   caller = "predict", N = Nm, hint = hint)
 end
 
 function _prediction_mode_offset(fit, Y::AbstractMatrix, O, modes::Symbol)
@@ -323,7 +327,14 @@ end
 
 Conditional latent-variable scores: the per-site Laplace mode `ẑₛ` (the inner
 Fisher-scoring solve of the marginal). `Y` is the p×n integer response matrix;
-`N` the trial counts (default all-ones, i.e. Bernoulli).
+`N` the trial counts.
+
+Without `N`, the trial counts of the fit (`fit.trials`) are used: the training matrix
+when `Y` has the training number of sites, and for another number of sites each trait's
+own count when it is the same at every training site (one trial per cell is such a
+case). When the counts differ between sites and `Y` has another number of sites, `N` is
+needed (`ArgumentError`). [`predict`](@ref), [`residuals`](@ref), [`simulate`](@ref),
+[`confint`](@ref) and [`ordination`](@ref) follow the same rule.
 
 For fits with `X_lv`, `component` chooses which latent-score layer to return:
 `:mean` is `X_lv * alpha_lv`, `:innovation` is the zero-mean Laplace mode, and
@@ -359,7 +370,7 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
     _require_integer_responses(Y, "Laplace binomial getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = _binomial_trials(fit, n, N, "getLV")
     K = size(fit.Λ, 2)
     Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
     if component === :mean
@@ -742,7 +753,7 @@ function residuals(fit::BinomialFit, Y::AbstractMatrix;
         return result
     end
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = _binomial_trials(fit, n, N, "residuals")
     μ = predict(fit, Y; type = :response, N = N, X_lv = X_lv,mask=mask,offset=offset)
     if type === :pearson
         return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))

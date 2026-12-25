@@ -488,7 +488,7 @@ function _family_ci(fit::BinomialFit, Y::AbstractMatrix;
         "use confint_lv_effects(fit, Y, X_lv) for Wald intervals on B_lv, " *
         "or extract_lv_effects(fit) for point estimates"))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
-    Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
+    Nm = Matrix{Int}(_binomial_trials(fit, n, N, "confint"))
     M = _ci_mask(mask, Y)
     θ = vcat(fit.β, pack_lambda(fit.Λ))
     nll = function (θv)
@@ -4074,8 +4074,9 @@ which adds a `sigma_row` term plus the underlying family's dispersion), and the
 two-part families (`DeltaLogNormalFit`, `DeltaGammaFit`, `HurdlePoissonFit`,
 `HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`). `Y` is the same
 response matrix passed to the fitter; it is needed to reconstruct the marginal
-likelihood. For `BinomialFit` / `BetaBinomialFit` (and a `Binomial`-family
-`RowRandomFit`) supply the trial counts via `N` (default all-ones). For
+likelihood. For `BetaBinomialFit` (and a `Binomial`-family `RowRandomFit`) supply the
+trial counts via `N` (default all-ones); a `BinomialFit` uses the trial counts it was
+made with when `N` is not given. For
 `ZIPCovFit` / `ZINBCovFit` (and other covariate fits) supply the design via `X`. For
 `MultinomialFit` with covariates, `X` is the same n×p matrix passed to the fitter
 (not the 3-array `GllvmCovFit` layout). For
@@ -4181,7 +4182,7 @@ natural (positive) scale.
 
 `parm` subsets the terms by name: an exact name (`"beta[1]"`, `"Lambda[2,1]"`,
 `"r"`), a group (`"beta"`, `"Lambda"`), or a vector of these. `N` supplies the
-Binomial trial counts (default all-ones / Bernoulli).
+Binomial trial counts (default: those a `BinomialFit` was made with, otherwise all-ones).
 
 `objective` selects which marginal the Hessian is taken from. The default
 `:fit` uses the fitted AGHQ frozen-node objective for public Poisson AGHQ fits,
@@ -4494,7 +4495,7 @@ _lv_packed_nll(fit::PoissonFit, Y, X_lv, q_lv, N, offset = nothing) =
     θ -> poisson_lv_nll_packed(θ, Y, size(fit.Λ, 1), size(fit.Λ, 2), fit.link; X_lv = X_lv, q_lv = q_lv,
                                offset = offset)
 function _lv_packed_nll(fit::BinomialFit, Y, X_lv, q_lv, N, offset = nothing)
-    Nm = N === nothing ? fill(1, size(Y, 1), size(Y, 2)) : Matrix{Int}(N)
+    Nm = Matrix{Int}(_binomial_trials(fit, size(Y, 2), N, "confint_lv_effects"))
     return θ -> binomial_lv_nll_packed(θ, Y, Nm, size(fit.Λ, 1), size(fit.Λ, 2), fit.link;
                                        X_lv = X_lv, q_lv = q_lv, offset = offset)
 end
@@ -4949,7 +4950,7 @@ end
 function _lv_boot_fns(fit::BinomialFit, Y, X_lv, N,
                       bootstrap_iterations::Union{Nothing, Integer})
     K = size(fit.Λ, 2); n = size(Y, 2); link = fit.link
-    Nm = N === nothing ? fill(1, size(Y, 1), n) : Matrix{Int}(N)
+    Nm = Matrix{Int}(_binomial_trials(fit, n, N, "confint_lv_effects"))
     boot_kwargs = _lv_boot_kwargs(bootstrap_iterations)
     return (rng -> simulate(fit, n; N = Nm, X_lv = X_lv, rng = rng),
             Yb -> (try fit_binomial_gllvm(Yb; K = K, N = Nm, link = link, X_lv = X_lv,

@@ -256,7 +256,7 @@ function latent_score_sd(fit::BinomialFit, Y::AbstractMatrix;
         "Λ·(X_lv·α_lv)' threaded through, which this method does not do"))
     eltype(Y) <: Integer || throw(ArgumentError("latent_score_sd requires integer responses"))
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = _binomial_trials(fit, n, N, "latent_score_sd")
     return _laplace_re_sd(Binomial(), Y, Nm, fit.Λ, fit.β, fit.link;
                           mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
                           hessian = fit.hessian, rotate = rotate)

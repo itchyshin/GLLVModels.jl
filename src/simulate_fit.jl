@@ -84,33 +84,17 @@ function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(
     return Y
 end
 
-# Trial counts for a Laplace binomial draw. Explicit `N` wins. Otherwise reuse
-# the training matrix when it has `n` columns. All-ones trials (and a fit that
-# did not retain any) expand to Bernoulli draws at a new site count. A non-unit
-# training matrix cannot be reused at a new `n`.
-function _binomial_sim_trials(fit::BinomialFit, n::Integer, N)
-    p = size(fit.Λ, 1)
-    N !== nothing && return N
-    stored = fit.trials
-    if stored !== nothing && size(stored) == (p, n)
-        return stored
-    end
-    if stored === nothing || all(==(1), stored)
-        return fill(1, p, n)
-    end
-    throw(ArgumentError("new-site binomial simulation requires trials N"))
-end
-
 """
     simulate(fit::BinomialFit, n; N=nothing, X_lv=nothing,
              rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
-Binomial simulation. Pass trial counts as `N` (p×n) to override the fit. When
-`N` is omitted, a Laplace fit reuses its stored training trials if `n` equals
-the training number of sites. All-ones training trials, and a fit that did not
-retain trials, simulate as Bernoulli draws, including at a new `n`. A
-multi-trial fit simulated at a different `n` without `N` throws `ArgumentError`.
-An AGHQ fit reuses the trials in its integration data under the same rule.
+Binomial simulation. Pass trial counts as `N` (p×n) to override the fit. Without
+`N`, the draws use the trial counts of the fit: the training matrix when `n` is the
+training number of sites, and at another `n` each trait's own count when that count is
+the same at every training site (so a fit with one trial per cell draws 0s and 1s at
+any `n`). When the counts differ between sites and `n` is not the training number, `N`
+is needed (`ArgumentError`). An AGHQ fit reuses the trials in its integration data at
+the training `n`; at another `n` it needs `N` unless every count is one.
 For fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the
 simulator draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 
@@ -131,8 +115,7 @@ function simulate(fit::BinomialFit, n::Integer;
         return _binomial_aghq_simulate(fit,n;N=N,rng=rng,offset=offset)
     end
     p, K = size(fit.Λ)
-    Nm = _binomial_sim_trials(fit, n, N)
-    size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    Nm = _binomial_trials(fit, n, N, "simulate")
     Zmean = if fit.alpha_lv === nothing
         zeros(Float64, n, K)
     else
