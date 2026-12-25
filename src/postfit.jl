@@ -854,15 +854,21 @@ StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelih
 """
     bic(fit, n) -> Float64
     bic(fit, Y; mask = nothing) -> Float64
+    bic(fit::BinomialFit, Y; mask = nothing, N = nothing) -> Float64
 
 Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
-cell-count convention, not the number of sites.
+cell-count convention, not the number of sites. For [`BinomialFit`](@ref), the
+binomial trials matrix `N` may also be passed and is validated against `Y`
+(respecting `mask` and `missing` cells); the observation count remains the
+number of observed response cells.
 """
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+StatsAPI.bic(fit::BinomialFit, Y::AbstractMatrix; mask = nothing, N = nothing) =
+    StatsAPI.bic(fit, _binomial_nobs(Y; mask = mask, N = N, caller = "bic"))
 
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
 # `nothing`). Only the size is compared, as for the stored offset in `predict`.
@@ -873,8 +879,26 @@ function _training_gaussian_mask(fit::GllvmFit, Y::AbstractMatrix)
     return d.mask
 end
 
+# Validate optional Binomial trials matrix `N` (matching Binomial fitter conventions)
+# and return the observed response cell count for `Y` (respecting `mask` and `missing`).
+function _binomial_nobs(Y::AbstractMatrix; mask = nothing, N = nothing,
+                        caller::AbstractString = "nobs")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    if N !== nothing
+        N isa AbstractMatrix || throw(ArgumentError(
+            "$caller: N must be an AbstractMatrix matching size(Y) = $(size(Y)); got $(typeof(N))."))
+        size(N) == size(Y) || throw(DimensionMismatch(
+            "$caller: N is $(size(N)); must match size(Y) = $(size(Y))."))
+        _check_binomial_trials(N, Y, msk; caller = caller)
+        _check_response_support(:binomial, Y, msk; caller = caller, N = N)
+    end
+    msk !== nothing && return count(msk)
+    return length(Y)
+end
+
 """
     nobs(fit, [Y]; mask = nothing) -> Integer
+    nobs(fit::BinomialFit, Y; mask = nothing, N = nothing) -> Integer
 
 Number of observed response cells: R's `p·n` cell-count convention, i.e.
 `length(Y)` minus any missing/masked cells — matching `nobs.gllvmTMB_multi`,
@@ -888,6 +912,13 @@ do not retain the mask they were fitted with, so pass it explicitly here for a
 masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
 the training size whose eltype does not allow `missing` (for example with imputed
 values in the unobserved cells), its training mask is counted.
+
+For [`BinomialFit`](@ref), the binomial trials matrix `N` may also be passed
+(matching [`getLV`](@ref), [`predict`](@ref), and [`residuals`](@ref)). When
+supplied, `N` must be a `p×n` matrix of finite whole-number trial counts
+satisfying `0 ≤ Y ≤ N` at every observed cell (cells excluded by `mask` or
+`missing` in `Y` are skipped); the returned count is still the number of
+observed response cells.
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -909,6 +940,9 @@ function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     end
     return length(Y)
 end
+
+StatsAPI.nobs(fit::BinomialFit, Y::AbstractMatrix; mask = nothing, N = nothing) =
+    _binomial_nobs(Y; mask = mask, N = N, caller = "nobs")
 
 # Number of traits (rows of the training `Y`) a fit was made with, or `nothing` when the fit does
 # not record it: a fit to a response vector, a categorical response, or an edge-rate vector only.
