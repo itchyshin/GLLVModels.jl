@@ -383,7 +383,107 @@ function _gaussian_mi_conditional(fit, y::AbstractMatrix, x::AbstractVector,
             "conditional variance of x at site $s is $v; the site covariance of y is not positive definite."))
         variance[s] = max(v, 0.0)
     end
+    # The fit stores no data. Another x, or another y or Z at a site with a missing
+    # x, gives other conditional means, so the supplied ones must give back the
+    # fit's own (fit.eblup_x). The tolerance is in units of σ_x, so it does not
+    # depend on the units of x.
+    for s in 1:n
+        e = Float64(fit.eblup_x[s])
+        abs(estimate[s] - e) <= 1e-6 * sqrt(σx2) + 1e-12 * abs(e) || throw(ArgumentError(
+            "x, y and Z do not reproduce this fit: they give $(estimate[s]) at site $s " *
+            "and the fit stores eblup_x[$s] = $e. Pass the x, y and Z the fit was run " *
+            "on (the retained sites, in the same order)."))
+    end
     return estimate, variance, observed
+end
+
+# E[x_s | y_s; θ] as a function of fit_gaussian_mi_fiml's parameter vector
+# θ = [a, b_x, μ_x, γ, log σ_x, log σ_eps, vec(Λ)], for the derivative below.
+# `ys` are the site's observed responses, `o` their trait indices, `zs` its Z row.
+function _mi_conditional_mean(θ::AbstractVector, ys::AbstractVector, o::Vector{Int},
+                              zs, p::Int, q::Int, K::Int)
+    b = θ[p + 1]
+    m = q == 0 ? θ[p + 2] : θ[p + 2] + dot(zs, view(θ, (p + 3):(p + 2 + q)))
+    isempty(o) && return m
+    base = p + 2 + q
+    σx2 = exp(2 * θ[base + 1])
+    σe2 = exp(2 * θ[base + 2])
+    Λo = reshape(view(θ, (base + 3):(base + 2 + p * K)), p, K)[o, :]
+    S = Λo * Λo' + σe2 * I + (b^2 * σx2) * ones(length(o), length(o))
+    return m + b * σx2 * sum(S \ (ys .- view(θ, o) .- b * m))
+end
+
+# Parameter part of the standard error of an imputed predictor value: g_sᵀ V g_s
+# at each site with a missing x (0 where x is observed), with
+# g_s = ∂E[x_s | y_s; θ]/∂θ at θ̂ and V the inverse observed information of the
+# FIML log-likelihood. gllvmTMB reads the total, Var(x_s | y_s; θ̂) + g_sᵀ V g_s,
+# from sdreport's diag.cov.random; the derivation is in
+# docs/dev-log/after-task/2026-12-22-imputed-se-parameter-part.md.
+# For K ≥ 2 the likelihood and E[x_s | y_s; θ] depend on Λ only through Λ Λᵀ, so
+# the information is zero along the K(K−1)/2 rotation directions of Λ and the
+# quadratic form is taken on their orthogonal complement. All entries at missing
+# sites are NaN when the information there is not positive definite.
+function _gaussian_mi_parameter_variance(fit, y::AbstractMatrix, x::AbstractVector,
+                                         Z::Union{Nothing, AbstractMatrix})
+    p, n = size(y)
+    q = length(fit.γ)
+    K = size(fit.Λ, 2)
+    yobs = [!_mi_entry_missing(v) for v in y]
+    y0 = [yobs[t, s] ? Float64(y[t, s]) : 0.0 for t in 1:p, s in 1:n]
+    oidx = [findall(view(yobs, :, s)) for s in 1:n]
+    isobs = [!_mi_entry_missing(xi) for xi in x]
+    xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
+    Zf = q == 0 ? nothing : Matrix{Float64}(Z)
+    Λ = Matrix{Float64}(fit.Λ)
+    θ = vcat(Vector{Float64}(fit.a), Float64(fit.b_x), Float64(fit.μ_x),
+             Vector{Float64}(fit.γ), log(Float64(fit.σ_x)), log(Float64(fit.σ_eps)), vec(Λ))
+    nll(t) = _mi_fiml_nll(t, y0, xobs, isobs, Zf, p, n, K, q, oidx)
+
+    # The information is that of the supplied data, so they must be the fitted
+    # data at every site: the log-likelihood at θ̂ has to be the fit's.
+    hasproperty(fit, :logLik) || throw(ArgumentError(
+        "the standard error of an imputed value needs the fit's logLik field."))
+    ll = -nll(θ)
+    (isfinite(ll) && abs(ll - fit.logLik) <= 1e-6 * max(1.0, abs(fit.logLik))) ||
+        throw(ArgumentError(
+            "x, y and Z do not reproduce this fit: they give log-likelihood $ll at the " *
+            "fitted parameters and the fit stores logLik = $(fit.logLik). Pass the x, y " *
+            "and Z the fit was run on (the retained sites, in the same order)."))
+
+    d = length(θ)
+    T = Matrix{Float64}(I, d, d)
+    if K > 1
+        # d/dt of Λ exp(tG) at t = 0 for each elementary skew G: Λ[:, k] into
+        # column j and −Λ[:, j] into column k.
+        base = p + 4 + q
+        N = zeros(d, (K * (K - 1)) ÷ 2)
+        c = 0
+        for j in 1:(K - 1), k in (j + 1):K
+            c += 1
+            N[(base + (j - 1) * p + 1):(base + j * p), c] .= view(Λ, :, k)
+            N[(base + (k - 1) * p + 1):(base + k * p), c] .= .-view(Λ, :, j)
+        end
+        T = nullspace(Matrix(N'))
+    end
+    H = ForwardDiff.hessian(nll, θ)
+    F = all(isfinite, H) ? cholesky(Symmetric(T' * H * T); check = false) : nothing
+    usable = F !== nothing && issuccess(F)
+
+    out = zeros(n)
+    for s in 1:n
+        isobs[s] && continue
+        if !usable
+            out[s] = NaN
+            continue
+        end
+        o = oidx[s]
+        zs = q == 0 ? nothing : Zf[s, :]
+        ys = y0[o, s]
+        g = ForwardDiff.gradient(t -> _mi_conditional_mean(t, ys, o, zs, p, q, K), θ)
+        w = T' * g
+        out[s] = dot(w, F \ w)
+    end
+    return out
 end
 
 """
@@ -403,7 +503,13 @@ predictor is data, not a latent draw). Where `x` is `missing` or `NaN`,
 with no observed response uses the covariate-model marginal `N(μ_x + Z_s·γ, σ_x²)`.
 `lower` and `upper` are the equal-tailed normal interval of that conditional
 law at `level` (a plug-in posterior interval, not a joint `sdreport` standard
-error and not `gllvmTMB`'s experimental `predict_missing(se=)` routes).
+error and not `gllvmTMB`'s experimental `predict_missing(se=)` routes). `se`
+leaves out the uncertainty in `θ̂`; [`imputed`](@ref) with `y` adds it.
+
+The fit stores no data, so `x`, `y` and `Z` must be the ones it was run on, at
+the retained sites (`fit.kept_sites`). An `ArgumentError` is raised when they do
+not give back `fit.eblup_x`. A changed `y` or `Z` at a site where `x` is observed
+is not detected here, because it changes none of the returned values.
 
 Returns `(index, estimate, se, lower, upper, variance, observed)` with one
 entry per site, in input order. `observed` is `true` where `x` was recorded.
@@ -1161,7 +1267,7 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    imputed(fitmi, x::AbstractVector) -> NamedTuple
+    imputed(fitmi, x::AbstractVector; y=nothing, Z=nothing, level=0.95) -> NamedTuple
 
 Table of imputed/observed values for the missing site-level predictor `x` of
 a [`fit_gaussian_mi_fiml`](@ref) result, mirroring `gllvmTMB::imputed`
@@ -1169,8 +1275,8 @@ a [`fit_gaussian_mi_fiml`](@ref) result, mirroring `gllvmTMB::imputed`
 
 `fitmi` is the `NamedTuple` returned by `fit_gaussian_mi_fiml` (must carry an
 `eblup_x` field — a `GllvmFit` or any other fit type throws `ArgumentError`).
-`x` is the SAME predictor vector passed to `fit_gaussian_mi_fiml` (the fit
-does not store it): `estimate` is `fitmi.eblup_x` (the observed value where
+`x` is the SAME predictor vector passed to `fit_gaussian_mi_fiml`, at the sites
+the fit retained (`fitmi.kept_sites`; the fit does not store it): `estimate` is `fitmi.eblup_x` (the observed value where
 `x` is observed, the Gaussian conditional mode `E[x_s | y_s]` given the site's
 observed responses where it is `missing`/`NaN`, or the covariate-model mean
 `μ_x + Z_s·γ` at a site with no observed response — free from the fit,
@@ -1178,13 +1284,24 @@ observed responses where it is `missing`/`NaN`, or the covariate-model mean
 non-missing entries of `x`.
 
 Omit `y` and conditional standard errors are not computed — every row reports
-`std_error = NaN`, `status = :se_not_computed` (there is no joint `sdreport`
-block to read; `gll_imputed_missing_predictor_se` is not ported). Pass `y`,
-the response matrix from the fit, to fill `estimate` / `std_error` from
-[`predict_missing`](@ref): the plug-in conditional mean and standard deviation
-of `x` given the observed responses. `std_error` is then 0 where `x` is
-observed and positive where the conditional variance is positive; `status` is
-`:observed` or `:conditional`. `Z` and `level` are forwarded. `fit_gllvm_mi`
+`std_error = NaN`, `status = :se_not_computed` (the fit stores neither the data
+nor an information matrix). Pass `y`, the response matrix from the fit, to fill
+`estimate` from [`predict_missing`](@ref) and `std_error` with gllvmTMB's
+`imputed()` standard error (`gll_imputed_missing_predictor_se`, the `x_mis`
+entries of `sdreport`'s `diag.cov.random`): the square root of
+`Var(x_s | y_s, θ̂) + gᵀ V g`, where the first term is the plug-in conditional
+variance `predict_missing` reports, `g` is the gradient of `E[x_s | y_s, θ]` at
+`θ̂`, and `V` is the inverse observed information of the fitted log-likelihood
+(for two or more latent axes, on the complement of the rotations of `Λ`).
+The second term is the uncertainty in `θ̂`, so `std_error` is larger than
+`predict_missing(...).se` at a missing entry. `std_error` is 0 where `x` is
+observed (gllvmTMB reports `NA` there); `status` is `:observed` or
+`:conditional`. If the observed information is not positive definite, missing
+entries get `std_error = NaN` and `status = :information_not_pd`. `Z` is
+forwarded; `level` is checked when `y` is given but changes nothing in this
+table. `x`, `y` and `Z` must be the ones the fit was run on, at the retained
+sites: an `ArgumentError` is raised when they do not give back
+`fitmi.eblup_x` and `fitmi.logLik`. `fit_gllvm_mi`
 (non-Gaussian response) returns no imputed values — out of scope here, and
 this method raises `ArgumentError` rather than a `MethodError`.
 
@@ -1210,10 +1327,12 @@ function imputed(fitmi, x::AbstractVector;
                 std_error = fill(NaN, n), status = fill(:se_not_computed, n))
     end
     pred = predict_missing(fitmi, x; y = y, Z = Z, level = level)
-    status = [pred.observed[i] ? :observed : :conditional for i in 1:n]
+    std_error = sqrt.(pred.variance .+ _gaussian_mi_parameter_variance(fitmi, y, x, Z))
+    status = [pred.observed[i] ? :observed :
+              isnan(std_error[i]) ? :information_not_pd : :conditional for i in 1:n]
     return (variable = fill(:x, n), level = pred.index,
             estimate = pred.estimate, observed = pred.observed,
-            std_error = pred.se, status = status)
+            std_error = std_error, status = status)
 end
 
 # ---------------------------------------------------------------------------

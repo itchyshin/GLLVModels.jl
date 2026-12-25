@@ -52,6 +52,7 @@ For a Gaussian full-information fit of a missing site-level predictor
 one row per site. Observed predictor values are left as recorded, with a
 standard error of zero. Missing sites get the plug-in conditional mean,
 standard error, and normal interval of `x` given the observed responses.
+That standard error treats the fitted parameters as known.
 
 `predict_cross_covariance(fit, K)` returns the pair-level cross-covariance
 `kernel_value * gamma_shape` implied by a supplied kernel matrix `K`. On a
@@ -65,7 +66,14 @@ inside `K`; retain that multiplier with your analysis.
 with full-information maximum likelihood. Without `y`, it does not compute
 conditional standard errors; every row reports `status = :se_not_computed`.
 Pass the response matrix as `y` to fill missing predictor entries with the same
-conditional means and standard errors as `predict_missing(fitmi, x; y)`.
+conditional means as `predict_missing(fitmi, x; y)`. The standard error is then
+the one gllvmTMB's `imputed()` reports: it adds the uncertainty in the fitted
+parameters, so it is larger than the plug-in value. Both calls need the `x`, `y`
+and `Z` the fit was run on, at the sites it retained (`fit.kept_sites`), and
+raise an `ArgumentError` when these do not give back the fitted conditional
+means. `imputed` also requires the fitted log-likelihood back, so it detects a
+changed response at a site where `x` is observed. `predict_missing` does not
+detect that change, because none of its values depend on it.
 
 ## Sensitivity: cross-trait correlation profiling
 
