@@ -33,4 +33,18 @@ using GLLVModels, Test, Random, Distributions, StatsModels
     Xlv = reshape(x, n, 1)
     @test gllvm(@formula(y ~ 1), Y, data; family = Gamma(), K = 1, X_lv = Xlv, iterations = 5).alpha_lv !== nothing
     @test_throws r"disp_group = nothing" gllvm(@formula(y ~ 1), Y, data; family = Gamma(), K = 1, α_init = 2.0)
+
+    # So do the identity and inverse links, which the per-trait fitter does not handle: it
+    # returned loglik = -Inf for both of these calls.
+    rng2 = MersenneTwister(45); z2 = randn(rng2, n)
+    μ = [45.0 + 15t + 3z2[s] for t in 1:p, s in 1:n]            # means of about 60 to 105
+    Yi = [rand(rng2, Gamma(20.0, μ[t, s] / 20)) for t in 1:p, s in 1:n]
+    μv = [1 / (1.0 + 0.2t + 0.1z2[s]) for t in 1:p, s in 1:n]
+    Yv = [rand(rng2, Gamma(20.0, μv[t, s] / 20)) for t in 1:p, s in 1:n]
+    for (YY, link) in ((Yi, IdentityLink()), (Yv, InverseLink()))
+        f = gllvm(@formula(y ~ 1), YY, data; family = Gamma(), K = 1, link = link)
+        @test f.α isa Real
+        @test f.converged && isfinite(f.loglik)
+        @test f.loglik == fit_gamma_gllvm(YY; K = 1, link = link).loglik
+    end
 end

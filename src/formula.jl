@@ -146,13 +146,14 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
 end
 
 # Does a Gamma formula without covariates get one shape per trait? Yes, unless the caller set
-# `disp_group` (`nothing` asks for one shared shape), or asks for row effects or `X_lv`, which
-# exist for a shared shape only. The start values and the gradient choice of the shared fitter
-# do not carry over, so they are refused with the way out.
+# `disp_group` (`nothing` asks for one shared shape), or asks for row effects, `X_lv` or a link
+# other than the log, which work for a shared shape only. The start values and the gradient
+# choice of the shared fitter do not carry over, so they are refused with the way out.
 function _gamma_formula_per_trait(kwargs)
     haskey(kwargs, :disp_group) && return false
     get(kwargs, :row_eff, :none) === :none || return false
     get(kwargs, :X_lv, nothing) === nothing || return false
+    get(kwargs, :link, LogLink()) isa LogLink || return false
     for k in (:gradient, :β_init, :α_init)
         haskey(kwargs, k) && throw(ArgumentError(
             "gllvm: `$k` belongs to the Gamma fit with one shared shape, and the formula call " *
@@ -281,8 +282,8 @@ that fitter's result.
 Without covariates, `Gamma()` and `NegativeBinomial()` formulas also fit one dispersion
 parameter per trait, so `y ~ 1` and `y ~ 1 + x` differ only in the covariate and can be
 compared; pass `disp_group = nothing` for one shared parameter (a Gamma fit with row
-effects or `X_lv` always has one shared shape). [`fit_gllvm`](@ref) itself keeps one
-shared parameter for these two families.
+effects, `X_lv`, or a link other than `LogLink()` always has one shared shape).
+[`fit_gllvm`](@ref) itself keeps one shared parameter for these two families.
 For `Normal()`, `pervar=true` instead selects
 [`fit_gaussian_pervar_gllvm`](@ref). This route constructs the complete mean:
 `y ~ 1 + x` (or `y ~ x`) has trait-specific intercepts and a shared slope;
