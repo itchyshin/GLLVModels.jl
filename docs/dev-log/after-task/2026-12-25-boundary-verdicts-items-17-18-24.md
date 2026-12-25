@@ -52,3 +52,5 @@ The full suite, JET and Aqua were not run.
 - `test_nbedge_1215.jl` uses sizes at which the base code gave `r` a standard error of thousands on the three design-matrix routes.
 - The `fit_zinb_gllvm` and `fit_zinb_gllvm_cov` docstrings say that `confint` uses the observed curvature after a `:fisher` fit too.
 - The news and docstring for item 24 no longer say that the fitter returns 0.
+
+Checks after these changes, Totoro, both Julia versions, `--check-bounds=yes`: 21 test files (the new tests, every missing-predictor file, `test_postfit_tables.jl`, `test_diagnostics.jl`, the news check) pass, except the two lines of `test_parity_predict_missing_imputed.jl` named above on 1.10.12. The new assertions fail on the source they guard against. Beta fits with three equal observed `x` values (likelihood without a maximum): 17 and 19 of 40 stopped with an error before the guard on 1.10.12 and 1.13.1, none after it or on the base. Their logLik often differs from the base, in both directions. With a predictor SD of 1000, 60 of 60 fits return (1.10.12). `docs/make.jl` without deploying: exit 0 on 1.10.12.
