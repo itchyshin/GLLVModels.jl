@@ -231,6 +231,22 @@ end
 # SE is NaN and pd = false. Rows and columns of those entries are NaN,
 # off-diagonals are symmetrised (`inv` is symmetric only up to rounding), and
 # the diagonal is `se_all.^2` so `diag(vcov)` matches the squared Wald SEs.
+#
+# The Cholesky can succeed on a singular H by rounding alone: `[2 1; 1 0.5]`
+# has determinant exactly 0 and still factors, because `sqrt(2)` is inexact.
+# Such an H is not positive definite, so two further cases return the all-NaN,
+# pd = false result: `inv` throws (its LU meets an exact zero pivot), or H is
+# singular to working precision once every parameter is measured in its own
+# unit. A Gaussian fit with one trait and one factor gives such an H:
+# `sigma_eps` and the loading enter the likelihood only through
+# `Lambda^2 + sigma_eps^2`.
+#
+# The own-unit form is `H[i, j] / sqrt(H[i, i] * H[j, j])`, with ones on the
+# diagonal, and the test is its 1-norm reciprocal condition number against
+# `n_par * eps(Float64)`, the size of the rounding in a matrix of that order.
+# The condition number of H itself follows the units of `y` and `X` (a
+# covariate in units of 1e9 is enough to pass any fixed limit), and healthy
+# standard errors would be lost with it.
 function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
     se_all = fill(NaN, n_par)
     V = fill(NaN, n_par, n_par)
@@ -244,7 +260,16 @@ function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
         nothing
     end
     factor === nothing && return V, se_all, false
-    Σ = inv(Hsym)
+    Σ = try
+        inv(Hsym)
+    catch e
+        e isa SingularException || rethrow()
+        nothing
+    end
+    Σ === nothing && return V, se_all, false
+    d = sqrt.(diag(Hsym))                       # positive: the Cholesky succeeded
+    rcond = 1 / (opnorm(Hsym ./ d ./ d', 1) * opnorm(Σ .* d .* d', 1))
+    rcond >= n_par * eps(Float64) || return V, se_all, false
     diagΣ = diag(Σ)
     pd = true
     for i in 1:n_par
