@@ -1,6 +1,6 @@
 # cv_gllvm residual_std is above 1 under the true model for every split (#1212).
 
-using GLLVModels, Random, Statistics, Test
+using GLLVModels, LinearAlgebra, Random, Statistics, Test
 
 @testset "cv residual_std has no target of 1 (#1212)" begin
     seed = 1
@@ -42,4 +42,30 @@ end
     spec = cv_gllvm(Y; K = 2, split = :species, k_folds = 5, rng = MersenneTwister(3))
     d = β .- spec.predictions[:, 1]      # intercept minus the mean intercept of the training species
     @test spec.residual_std ≈ sqrt(1 + (sum(abs2, Λ) + sum(abs2, d)) / (p * σ^2)) rtol = 0.06
+end
+
+# `loglik` is the density at one estimated latent score, not the marginal density of a held-out site.
+@testset "cv loglik is the plug-in log-density the docstring describes (#1212)" begin
+    rng = MersenneTwister(5)
+    p, n, σ = 6, 60, 0.6
+    Λ = 0.8 .* randn(rng, p, 1)
+    Y = 0.5 .* randn(rng, p) .+ Λ * randn(rng, 1, n) .+ σ .* randn(rng, p, n)
+    cv = cv_gllvm(Y; K = 1, split = :site, k_folds = 5, rng = MersenneTwister(3))
+    plug = marg = 0.0
+    for s in 1:n
+        μ = cv.predictions[:, s]          # latent score 0: the intercepts of the fold that held s out
+        fit = only(filter(f -> GLLVModels._cv_gaussian_mean(f, nothing, 1, 1) ≈ μ[1], cv.fits))
+        σ̂, Λ̂ = fit.pars.σ_eps, fit.pars.Λ
+        plug += sum(-0.5 * log(2π * σ̂^2) - (Y[t, s] - μ[t])^2 / (2σ̂^2) for t in 1:p)
+        V = Symmetric(Λ̂ * Λ̂' + σ̂^2 * I)
+        marg += -0.5 * (p * log(2π) + logdet(V) + dot(Y[:, s] - μ, V \ (Y[:, s] - μ)))
+    end
+    @test cv.loglik ≈ plug rtol = 1e-10
+    @test sum(cv.fold_logliks) ≈ plug rtol = 1e-10
+    @test marg - plug > 10                # the marginal density is a different, larger number here
+    for f in (CVResult, cv_gllvm)
+        @test occursin("plug-in", string(Base.Docs.doc(f)))
+    end
+    # A `:random` Gaussian fold is fitted to the observed cells only; nothing is filled in.
+    @test !occursin("fills in the held-out cells", string(Base.Docs.doc(CVResult)))
 end
