@@ -12,6 +12,19 @@ using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff
         y = Λ_true * (Z_mean' .+ Z_innov) .+ 0.15 .* randn(p, n)
 
         fit = fit_gaussian_gllvm(y; K = K, X_lv = X_lv, iterations = 300)
+        display = sprint(show, MIME"text/plain"(), fit)
+        @test occursin("X_lv[1]", display)
+        @test !occursin("trait_intercept", display)
+
+        # The public family wrapper supplies and labels the trait intercept design.
+        fit_intercepts = GLLVModels._fit_gaussian_trait_intercepts(
+            y; K = K, X_lv = X_lv, iterations = 300)
+        effects = extract_lv_effects(fit_intercepts)
+        @test GLLVModels._display_lv_intercept(fit_intercepts) == fit_intercepts.pars.β
+        display = sprint(show, MIME"text/plain"(), fit_intercepts)
+        @test occursin("trait_intercept  X_lv[1]", display)
+        @test extract_lv_effects(fit_intercepts) == effects
+
         @test fit.converged
         @test fit.pars.alpha_lv !== nothing
         @test size(fit.pars.alpha_lv) == (q_lv, K)
