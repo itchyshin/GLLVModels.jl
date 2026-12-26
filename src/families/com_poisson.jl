@@ -152,6 +152,80 @@ function compoisson_logpdf(y, η, ν)
     return y * logλ - ν * loggamma(oftype(logλ, y) + 1) - logZ
 end
 
+# One CMP count at rate `λ = exp(η)` and dispersion `ν`, by inversion on the
+# normalised pmf implied by [`compoisson_logpdf`](@ref) / [`compoisson_logz`](@ref).
+# Truncates the support with the same relative tolerance and hard cap as the
+# normalising series (`_CMP_LOGZ_TOL`, `_CMP_LOGZ_CAP`). At `ν = 1` delegates to
+# `Poisson(λ)` (the Poisson anchor). When the mass reaches past the cap, 0:cap-1 holds
+# little or none of it (every term can underflow, which returned 0 on every draw), so
+# the support is enumerated outward from the mode instead.
+function _compoisson_sample(rng::AbstractRNG, η::Real, ν::Real)
+    logλ = float(_clamp_eta(η))
+    ν = float(ν)
+    ν == 1.0 && return rand(rng, Poisson(exp(logλ)))
+    mode = exp(logλ / ν)                       # the CMP variance is about mode / ν
+    mode + 10 * sqrt(mode / ν) > _CMP_LOGZ_CAP && return _compoisson_sample_from_mode(rng, logλ, ν)
+    logZ = compoisson_logz(logλ, ν)
+    total = 0.0
+    masses = Float64[]
+    y = 0
+    @inbounds while y < _CMP_LOGZ_CAP
+        logp = y * logλ - ν * loggamma(y + 1) - logZ
+        mass = exp(logp)
+        push!(masses, mass)
+        total += mass
+        y += 1
+        mass < _CMP_LOGZ_TOL * total && break
+    end
+    u = rand(rng) * total
+    cdf = 0.0
+    @inbounds for (k, mass) in enumerate(masses)
+        cdf += mass
+        cdf >= u && return k - 1
+    end
+    return length(masses) - 1
+end
+
+const _CMP_SAMPLE_MAX_TERMS = 1_000_000
+
+# Inversion over the counts whose mass is at least 1e-16 of the modal mass, built from the
+# ratio p(y) / p(y - 1) = λ / y^ν, so neither `log Z` nor the term cap enters.
+function _compoisson_sample_from_mode(rng::AbstractRNG, logλ::Float64, ν::Float64)
+    toowide() = throw(ArgumentError(
+        "cannot simulate a Conway–Maxwell–Poisson count at log λ = $logλ, ν = $ν: the distribution " *
+        "(mode about $(exp(logλ / ν))) spreads over more than $(_CMP_SAMPLE_MAX_TERMS) counts"))
+    mode = exp(logλ / ν)
+    mode < 1e15 || toowide()
+    y0 = floor(Int, mode)
+    below = Float64[]                          # y0 - 1, y0 - 2, …
+    lp = 0.0
+    for y in y0:-1:1
+        lp -= logλ - ν * log(y)
+        lp < log(1e-16) && break
+        push!(below, exp(lp))
+        length(below) > _CMP_SAMPLE_MAX_TERMS && toowide()
+    end
+    above = Float64[]                          # y0 + 1, y0 + 2, …
+    lp = 0.0
+    y = y0
+    while true
+        y += 1
+        lp += logλ - ν * log(y)
+        lp < log(1e-16) && break
+        push!(above, exp(lp))
+        length(above) > _CMP_SAMPLE_MAX_TERMS && toowide()
+    end
+    masses = vcat(reverse!(below), 1.0, above)
+    ymin = y0 - length(below)
+    u = rand(rng) * sum(masses)
+    cdf = 0.0
+    for (k, mass) in enumerate(masses)
+        cdf += mass
+        cdf >= u && return ymin + k - 1
+    end
+    return ymin + length(masses) - 1
+end
+
 # Per-trait score s_t = ∂log p/∂η and weight W_t = −∂²log p/∂η², via ForwardDiff
 # on the scalar map η → log p. W clamped to ≥ 1e-8 to keep Λ'WΛ + I SPD.
 function _cmp_score_weight(y, η, ν)
@@ -310,6 +384,18 @@ not meaningful in the rate form.
 function compoisson_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatrix,
         β::AbstractVector, ν::Real; mask = nothing, link::Link = LogLink(),
         maxiter::Integer = 100, tol::Real = 1e-9)
+    link isa LogLink || throw(ArgumentError(
+        "compoisson_marginal_loglik_laplace: only LogLink is supported (λ = exp(η)); got $(typeof(link))"))
+    # The site loop below is `@inbounds`: with the shapes unchecked, a `Y` with extra rows was
+    # read as if the extra traits were absent, and a mask with too few columns was read past
+    # its end, both returning a finite value for a different model.
+    p = size(Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: Y has $(size(Y, 1)) rows but Λ has $p (traits)"))
+    length(β) == p || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: β length ($(length(β))) must equal p ($p)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "compoisson_marginal_loglik_laplace: mask size $(size(mask)) must equal size(Y) $(size(Y))"))
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)
@@ -357,26 +443,40 @@ function _nparams(fit::COMPoissonFit)
 end
 
 """
-    getLV(fit::COMPoissonFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::COMPoissonFit, Y; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a CMP fit: the per-site Laplace mode `ẑₛ`
 (`_compoisson_mode`) at the fitted `(Λ, β)` and dispersion `ν`. `Y` is the `p×n`
 integer count matrix; `rotate=true` applies the canonical [`rotation`](@ref).
+
+Missing cells: `mask` (p×n, `true` = observed) or `missing` entries in `Y` mark
+unobserved cells, as in [`fit_compoisson_gllvm`](@ref); both may be given and a cell
+is unobserved if either says so. Unobserved cells are dropped from each site's mode
+search, so the scores do not depend on whatever sits in them (a `NaN` placeholder
+used to make the search fail and the score came back as 0). With a complete `Y` and
+no `mask` the result is unchanged.
 
 A site whose mode search does not certify a stationary point at the default
 budget is retried at 20x the iterations (mirrors `_compoisson_loglik_site`);
 unlike that function there is no `-Inf` sentinel here (a latent score, not a
 log-likelihood), so the best `z` the retried search found is still returned.
 """
-function getLV(fit::COMPoissonFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+function getLV(fit::COMPoissonFit, Y::AbstractMatrix; rotate::Bool = true, mask = nothing)
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
+    # Observation mask from `missing` and/or an explicit `mask`; unobserved cells get a
+    # safe placeholder (0) so a NaN there cannot reach the mode search.
+    msk = _resolve_obs_mask_cells(mask, Y)
+    if msk !== nothing
+        Y = _sanitize_unobserved(Y, msk, 0)
+    end
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         y = view(Y, :, s)
-        z, ok = _compoisson_mode(y, fit.Λ, fit.β, fit.ν)
-        ok || ((z, ok) = _compoisson_mode(y, fit.Λ, fit.β, fit.ν; maxiter = 2000))
+        mi = msk === nothing ? nothing : view(msk, :, s)
+        z, ok = _compoisson_mode(y, fit.Λ, fit.β, fit.ν; mask = mi)
+        ok || ((z, ok) = _compoisson_mode(y, fit.Λ, fit.β, fit.ν; mask = mi, maxiter = 2000))
         Z[:, s] = z
     end
     Zt = permutedims(Z)
@@ -384,18 +484,21 @@ function getLV(fit::COMPoissonFit, Y::AbstractMatrix{<:Real}; rotate::Bool = tru
 end
 
 """
-    predict(fit::COMPoissonFit, Y; type=:rate) -> p×n matrix
+    predict(fit::COMPoissonFit, Y; type=:rate, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see [`getLV`](@ref)): `type=:link`
 returns the linear predictor `η = β + Λ ẑ`; `type=:rate` returns the CMP **rate**
 `λ = exp(η)` (η clamped). NOTE: in the rate parameterisation `λ` is NOT the mean
 `E[y]` (they coincide only at `ν=1`); there is no closed-form mean, so `predict`
 returns the rate, not the expectation.
+
+`mask` (p×n, `true` = observed) and `missing` entries in `Y` mark unobserved cells,
+exactly as in [`getLV`](@ref); predictions are still returned at every cell.
 """
-function predict(fit::COMPoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol = :rate)
+function predict(fit::COMPoissonFit, Y::AbstractMatrix; type::Symbol = :rate, mask = nothing)
     type in (:link, :rate) ||
         throw(ArgumentError("type must be :link or :rate; got :$type"))
-    Z = getLV(fit, Y; rotate = false)                 # n×K
+    Z = getLV(fit, Y; rotate = false, mask = mask)               # n×K
     η = fit.β .+ fit.Λ * Z'                            # p×n
     type === :link && return η
     return exp.(_clamp_eta.(η))
@@ -432,6 +535,8 @@ function fit_compoisson_gllvm(Y::AbstractMatrix; K::Integer,
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    link isa LogLink || throw(ArgumentError(
+        "fit_compoisson_gllvm: only LogLink is supported (λ = exp(η)); got $(typeof(link))"))
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_compoisson_gllvm")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
@@ -461,6 +566,7 @@ function fit_compoisson_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(ν_init, "ν_init", "fit_compoisson_gllvm")
     logν0 = log(float(ν_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logν0)

@@ -263,6 +263,39 @@ function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
     return V, se_all, pd
 end
 
+# The Wald route rebuilds the likelihood from `y`, `X` and `Σ_phy`. A mis-shaped argument
+# made `gaussian_nll_packed` throw inside the Hessian `try` below (or index out of bounds),
+# and the caller got all-NaN bounds with `pd_hessian = false`: that reads as "the model is
+# badly identified", not "an argument has the wrong shape". Only what the likelihood reads is
+# checked: trailing columns of `X` beyond the fit's coefficients are ignored, as are the
+# values in the column of a coefficient fixed at zero. A missing `X` or `Σ_phy` is outside
+# this check.
+function _check_wald_data_shapes(fit::GllvmFit, y::AbstractMatrix, X, Σ_phy)
+    p = fit.model.p
+    n = size(y, 2)
+    size(y, 1) == p || throw(ArgumentError(
+        "confint: `y` has $(size(y, 1)) rows, but the fit has p = $p traits. Pass the matrix " *
+        "given to the fitter (traits in rows, sites in columns)"))
+    q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    if X !== nothing && q > 0
+        (size(X, 1) == p && size(X, 2) == n && size(X, 3) >= q) || throw(ArgumentError(
+            "confint: `X` has size $(size(X)), but the fit and `y` need (p, n_sites, q) = " *
+            "($p, $n, $q). Pass the design array given to the fitter"))
+        β_free = _free_coeff_indices(_pars_fixed_mask(fit.pars, :β_fixed, q))
+        all(isfinite, view(X, :, :, β_free)) || throw(ArgumentError(
+            "confint: `X` holds a non-finite value; pass the design array given to the fitter"))
+    end
+    if Σ_phy !== nothing
+        size(Σ_phy) == (p, p) || throw(ArgumentError(
+            "confint: `Σ_phy` has size $(size(Σ_phy)), but the fit has p = $p traits and needs " *
+            "a $p × $p matrix. Pass the matrix given to the fitter"))
+        (fit.model.K_phy > 0 || fit.model.has_phy_unique) && !all(isfinite, Σ_phy) &&
+            throw(ArgumentError(
+                "confint: `Σ_phy` holds a non-finite value; pass the matrix given to the fitter"))
+    end
+    return nothing
+end
+
 # Observed-information covariance for the legacy (no retained integration
 # record) Gaussian GllvmFit path, shared by `confint(fit::GllvmFit; ...)` and
 # `vcov(fit::GllvmFit, Y)`. Returns (θ̂, terms, kinds, Σ, se_all, pd) over the
@@ -280,6 +313,11 @@ end
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
                                            Σ_phy::Union{Nothing, AbstractMatrix})
+    model = fit.model
+    if (model.K_phy > 0 || model.has_phy_unique) && Σ_phy === nothing
+        throw(ArgumentError(
+            "Σ_phy is required when spec.K_phy > 0 or spec.has_phy_unique"))
+    end
     _has_lv_predictor(fit) && throw(ArgumentError(
         "confint for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path; use extract_lv_effects for point estimates"))
     y === nothing && throw(ArgumentError(
@@ -294,6 +332,7 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
         "Internal: term-name vector length ($(length(terms))) does not match θ_packed length ($n_par). " *
         "This is a packing layout bug.")
 
+    _has_gaussian_record(fit) || _check_wald_data_shapes(fit, y, X, Σ_phy)
     nll = _confint_reconstruct_nll(fit, y, X, Σ_phy)
 
     H = nothing
@@ -427,7 +466,7 @@ bootstrap refits would drop the pins.
 
 | `parm`                        | quantity                                      | `:wald` (transform)                    | `:profile`               | `:bootstrap` |
 |-------------------------------|-----------------------------------------------|----------------------------------------|--------------------------|--------------|
-| `"communality[t]"`            | `communality(fit)[t]`                         | [`communality_wald_ci`](@ref) (logit)  | withdrawn (refused)      | `bootstrap_ci_derived` |
+| `"communality[t]"`            | `communality(fit; denominator = :site)[t]`    | [`communality_wald_ci`](@ref) (logit)  | withdrawn (refused)      | `bootstrap_ci_derived` |
 | `"icc[t]"` or `"repeatability[t]"` | [`extract_ICC_site`](@ref)`(fit)[t]`  | [`icc_wald_ci`](@ref) (logit)          | withdrawn (refused)      | `bootstrap_ci_derived` |
 | `"rho[i,j]"` or `"correlation[i,j]"` | `correlation(fit)[i,j]`                | [`correlation_wald_ci`](@ref) (Fisher-z; `:fisher_z` is the same interval) | withdrawn (refused) | same |
 | `"proportion:<component>[t]"` | `proportions(fit; component)[t]`              | [`icc_wald_ci`](@ref) (logit)          | withdrawn (refused)      | same |
@@ -793,8 +832,8 @@ function _confint_expand_derived(fit::GllvmFit, pr)
     kind, word, raw = pr.kind, pr.word, pr.raw
     # gllvmTMB's tier spellings (communality:unit:t, rho:unit:i,j) select its aligned
     # estimands (extract_communality, extract_correlations), which differ from the
-    # communality(fit) / correlation(fit) quantities this route computes; refuse them
-    # rather than let one name mean two numbers.
+    # communality(fit; denominator = :site) / correlation(fit) quantities this route
+    # computes; refuse them rather than let one name mean two numbers.
     tier_msg(q, form) = "confint: gllvmTMB's tier spelling \"$raw\" names its aligned $q estimand, " *
         "which differs from the $q this route computes; write $form instead (see the " *
         "confint docstring for which quantity that is)"
@@ -882,7 +921,7 @@ end
 # The public accessor of the quantity, as a function of a fit: what the bootstrap
 # evaluates on every refit (so the interval is for exactly that accessor).
 function _confint_derived_accessor(tg, Σ_phy)
-    tg.kind === :communality && return f -> communality(f)[tg.t]
+    tg.kind === :communality && return f -> communality(f; denominator = :site)[tg.t]
     tg.kind === :icc && return f -> extract_ICC_site(f)[tg.t]
     tg.kind === :rho && return f -> correlation(f)[tg.i, tg.j]
     tg.kind === :proportion && return f -> proportions(f; component = tg.comp)[tg.t]

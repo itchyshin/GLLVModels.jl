@@ -375,6 +375,11 @@ function bootstrap_ci(fit::GllvmFit;
             "X second dim ($(size(X, 2))) must equal n_sites ($n)"))
         size(X, 3) == q || throw(ArgumentError(
             "X third dim ($(size(X, 3))) must equal fitted q ($q)"))
+        # A non-finite X makes every simulated data set non-finite: all refits fail and the
+        # call returned all-NaN bounds after running them.
+        all(isfinite, X) || throw(ArgumentError(
+            "bootstrap_ci: X holds a non-finite value, so the bootstrap cannot simulate from it, " *
+            "even if the fitter accepted it"))
     end
     if has_phy_block && Σ_phy === nothing
         throw(ArgumentError(
@@ -384,6 +389,8 @@ function bootstrap_ci(fit::GllvmFit;
     if Σ_phy !== nothing
         size(Σ_phy, 1) == p && size(Σ_phy, 2) == p || throw(ArgumentError(
             "Σ_phy must be p × p; got $(size(Σ_phy)) for p = $p"))
+        has_phy_block && !all(isfinite, Σ_phy) && throw(ArgumentError(
+            "bootstrap_ci: Σ_phy holds a non-finite value; pass the matrix given to the fitter"))
     end
 
     θ̂ = fit.pars.θ_packed
@@ -403,7 +410,13 @@ function bootstrap_ci(fit::GllvmFit;
     Λ_phy_aug = nothing
     if has_phy_block
         Σ_phy_sym = Symmetric((Σ_phy + Σ_phy') ./ 2)
-        L_phy = cholesky(Σ_phy_sym).L
+        # The phylogenetic effect is simulated through this factor. A Σ_phy that is not
+        # positive definite raised a bare PosDefException here.
+        chol_phy = cholesky(Σ_phy_sym; check = false)
+        issuccess(chol_phy) || throw(ArgumentError(
+            "bootstrap_ci: Σ_phy is singular or not positive definite, so the bootstrap cannot " *
+            "simulate from it, even if the fitter accepted it"))
+        L_phy = chol_phy.L
         # Λ_phy_aug = hcat(Λ_phy, σ_phy) (each present only if its flag is on)
         pieces = AbstractMatrix{Float64}[]
         if K_phy > 0 && fit.pars.Λ_phy !== nothing
@@ -413,6 +426,36 @@ function bootstrap_ci(fit::GllvmFit;
             push!(pieces, reshape(collect(Float64, fit.pars.σ_phy), p, 1))
         end
         Λ_phy_aug = isempty(pieces) ? nothing : reduce(hcat, pieces)
+    end
+
+    # ----- Term names, and the subset `parms` selects. Resolved before any refit:
+    # a name that matches no term is an error. It used to be found only after all
+    # `n_boot` refits, and a vector holding one known and one unknown name returned
+    # the known term alone, with no message.
+    terms = _bootstrap_term_names(fit)
+    length(terms) == n_params || error(
+        "Internal: term-name vector length ($(length(terms))) does not match " *
+        "θ_packed length ($n_params). This is a packing layout bug.")
+    sel = if parms === nothing
+        1:n_params
+    elseif parms isa AbstractString
+        idx = findall(==(String(parms)), terms)
+        isempty(idx) ? throw(ArgumentError("parms selector \"$parms\" matched no terms")) : idx
+    else
+        idxs = Int[]
+        unmatched = String[]
+        for p_ in parms
+            p_ isa Union{AbstractString, Symbol} || throw(ArgumentError(
+                "parms entries must be term names (String or Symbol); got $(repr(p_)) " *
+                "($(typeof(p_)))"))
+            idx = findall(==(String(p_)), terms)
+            isempty(idx) ? push!(unmatched, String(p_)) : append!(idxs, idx)
+        end
+        isempty(unmatched) || throw(ArgumentError(
+            "parms selector matched no terms for: " * join(repr.(unmatched), ", ") *
+            ". Use the names returned by bootstrap_ci(fit; ...).term."))
+        isempty(idxs) && throw(ArgumentError("parms selector $(parms) matched no terms"))
+        idxs
     end
 
     rng = MersenneTwister(seed)
@@ -445,16 +488,13 @@ function bootstrap_ci(fit::GllvmFit;
                 verbose && @info "Bootstrap rep $b: θ_packed length mismatch ($(length(θ_b)) vs $n_params)"
             end
         catch e
+            e isa InterruptException && rethrow()   # Ctrl-C stops the bootstrap
             verbose && @info "Bootstrap rep $b failed: $e"
             # replicates[b, :] stays NaN
         end
     end
 
-    # ----- Build canonical term names and parameter kinds
-    terms = _bootstrap_term_names(fit)
-    length(terms) == n_params || error(
-        "Internal: term-name vector length ($(length(terms))) does not match " *
-        "θ_packed length ($n_params). This is a packing layout bug.")
+    # ----- Parameter kinds (term names and `sel` were resolved before the refits)
     # `:log_sd` entries (sigma_eps, sigma_B, sigma_W) are log(σ) in θ_packed; the
     # kinds come from the same layout `confint` and `profile_ci` use (#156).
     terms_ci, kinds = _confint_all_term_names(fit)
@@ -480,21 +520,6 @@ function bootstrap_ci(fit::GllvmFit;
         end
     end
     estimate = [to_raw(j, θ̂[j]) for j in 1:n_params]
-
-    # ----- Optionally subset by `parms`
-    sel = if parms === nothing
-        1:n_params
-    elseif parms isa AbstractString
-        idx = findall(==(String(parms)), terms)
-        isempty(idx) ? throw(ArgumentError("parms selector \"$parms\" matched no terms")) : idx
-    else
-        idxs = Int[]
-        for p_ in parms
-            append!(idxs, findall(==(String(p_)), terms))
-        end
-        isempty(idxs) && throw(ArgumentError("parms selector $(parms) matched no terms"))
-        idxs
-    end
 
     return (term       = terms[sel],
             estimate   = estimate[sel],

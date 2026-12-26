@@ -67,9 +67,10 @@ end
         @test !("zib" in GLLVModels._BRIDGE_MASK_CI_FAMILIES)
         # No-X CI is real, so zib must NOT be fenced out of the CI columns.
         @test !("zib" in GLLVModels._BRIDGE_NO_CI_FAMILIES)
-        # No simulate(::ZIBFit) method exists — shared with zip/zinb.
+        # simulate(::ZIBFit) exists (#1543) but the bridge does not route it yet —
+        # shared with zip/zinb.
         @test "zib" in GLLVModels._BRIDGE_NO_SIMULATE_FAMILIES
-        @test !hasmethod(GLLVModels.simulate, Tuple{GLLVModels.ZIBFit, Int})
+        @test hasmethod(GLLVModels.simulate, Tuple{GLLVModels.ZIBFit, Int})
     end
 
     # -- B2: trials normalisation, without running a fit ------------------------

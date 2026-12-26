@@ -97,6 +97,49 @@ GLLVModels.profile_ci(fit_shared, "sigma_eps"; y = y)                 # profile 
 GLLVModels.bootstrap_ci(fit_shared; y = y, n_boot = 20, seed = 42)    # parametric bootstrap; use 1000 or more for real work
 ```
 
+## Prior-table adapter
+
+The Binomial covariate Laplace route accepts named Normal or Student-t priors
+on shared covariate coefficients and response-specific intercepts, optionally
+together with one blanket loading ridge. Formula fits supply covariate names
+from the model matrix; direct `fit_gllvm_cov` calls can supply
+`coefficient_names` (otherwise names are `x1`, `x2`, …) and `response_names`
+(otherwise names are `trait_1`, …). For wide matrices, response names follow
+the rows of `Y`. The coefficient priors use normalized link-scale densities.
+`ridge(lambda)` remains the unnormalized penalty
+`0.5 * lambda * sum(abs2, Lambda)`. For the separate Gaussian prior-table
+routes, including residual SD and named-source unique SD priors, see the
+[prior guide](docs/src/priors.md).
+
+```julia
+using GLLVModels, Distributions, Random
+using StatsModels: @formula
+Random.seed!(42)
+Y_binomial = Int.(rand(4, 40) .< 0.35)
+x = randn(40)
+priors = (;
+    prior = ["normal(0,2.5)", "normal(0,1.5)", "ridge(4)"],
+    class = ["fixef", "fixef", "loading"],
+    coef = ["temperature", "species_a", "all"],
+    dpar = ["mu", "mu", "mu"],
+    scale = ["link", "link", "loading_coef"])
+response_names = ["species_a", "species_b", "species_c", "species_d"]
+fit = gllvm(@formula(y ~ 1 + temperature), Y_binomial, (temperature = x,);
+            family = Binomial(), K = 1, priors = priors,
+            response_names = response_names)
+fit.loglik                                  # data-only marginal log likelihood
+fit.prior_metadata.fixed_effect_penalty     # normalized Normal penalty
+fit.prior_metadata.loading_penalty           # blanket loading ridge penalty
+fit.prior_metadata.total_objective           # negative log likelihood + penalties
+```
+
+The `student_t(location, scale, df)` row uses a normalized Student-t density.
+Prior-penalized `GllvmCovFit` objects retain resolved targets and penalty
+components, and `confint` refuses to treat their curvature as calibrated
+uncertainty. Refit without priors for ordinary likelihood intervals. The older
+no-covariate `fit_gllvm(...; priors=loading_table)` adapter still accepts the
+single loading-ridge row for compatibility.
+
 ## Choosing the outer optimizer
 
 The ordinary Gaussian, Poisson Laplace, and shared-r NB2 fitters accept
@@ -246,6 +289,10 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   Gaussian and non-Gaussian covariates; species-specific covariates, fourth-corner
   trait–environment interactions, fixed and random community row effects,
   quadratic response
+- A Tables.jl prior-table adapter for named Normal/Student-t response
+  coefficients plus an optional blanket Binomial loading ridge on the
+  covariate Laplace route; legacy no-covariate loading-ridge tables remain
+  supported.
 - Phylogenetic random effects (with user-supplied Σ_phy) — and a phylogenetic
   GLM fit (`fit_phylo_glm`) for non-Gaussian families via an augmented-state
   joint Laplace
@@ -264,6 +311,18 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   "Choosing the number of latent dimensions" section — the chosen `K` is
   an estimate, not ground truth, and downstream intervals are conditional
   on it.
+- Structured latent-rank selection: use `select_lv(Y, sources; ranks, criterion)`
+  to compare named covariance-source ranks and inspect candidate fits and scores.
+  The [rank selection tutorial](docs/src/rank-selection.md) walks through Gaussian
+  and grouped binomial examples, response masks, and blocked selection
+  for Poisson, right-censored Poisson, zero-inflated Poisson, hurdle Poisson,
+  hurdle Beta, grouped binomial counts, and replicated Lognormal,
+  Exponential, and Student-t responses with missing measurements.
+  It also describes blocked selection for complete NB2 counts and rank
+  selection for mixtures of Gaussian, Poisson, Exponential, and
+  Bernoulli logit traits. Further examples cover mixtures of Gaussian
+  measurements, Poisson counts and Gamma amounts, and Gaussian or Poisson
+  paired with NB2 count traits.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
   NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
   ordinal, and bridge-only edge rows remain status-gated before promotion
@@ -322,6 +381,34 @@ P1; promotion pending).
 `fit_gaussian_sources(...; sigma_eps_fixed=s)` also supports a specified positive
 residual SD; omitted means it is estimated. Fixed coordinates are excluded from
 `dof`, gradients and Hessians. This does not establish full source-model parity.
+
+Use `gllvm(:(y ~ 1 + phylo_latent(group, vcv=K, d=1) + latent(group, d=0)),
+Y, data; kernel_env=(K=K,), kernel_labels=labels, sigma_eps_fixed=known_sd)`
+for trait intercepts and two sources on the same grouping column. Here `labels`
+follow the matrix row order. With one measurement per group, use a known
+positive observation SD for this rank-zero ordinary term. A phylogenetic pair
+also accepts `d = "auto"`.
+For a supplied animal relationship matrix, use
+`animal_latent(group, A=K, d=1)` with numeric ranks, or use `d = "auto"` in
+`0 + trait | group` terms for complete Gaussian responses with BIC. Supply a
+positive fixed observation SD for one measurement per group, or omit it
+to estimate a common observation SD with repeated measurements.
+Gaussian–NB2 and Gaussian–Gamma–NB2 mixtures support BIC and
+whole-group blocked CV with repeated measured Gaussian responses and an
+estimated Gaussian observation SD. Use `missing` for unmeasured cells.
+With complete Gaussian responses, quoted `animal_indep`, `animal_dep`,
+`phylo_indep`, and `phylo_dep` also accept fixed labelled matrices. Use them
+alone or pair them with ordinary `latent` to choose that term's rank.
+Quoted Gaussian formulas also accept two named `kernel_latent` terms
+on a common grouping with fixed positive `sigma_eps_fixed`. Use numeric
+`d` for fixed ranks or `d = "auto"` with named candidates, `criterion`
+and `folds`. For supported Gaussian blocked CV, `gaussian_restarts=true`
+opts into training-only restarts, including a fixed positive companion rank. In the explicit source API,
+`count_restarts=true` enables bounded restarts for the supported NB1 and
+zero-inflated NB2 layouts. `nb1_restarts=true` remains available for NB1.
+`delta_restarts=true` enables one bounded restart for masked `DeltaGamma` blocked CV
+(the `(phy = 1, tip = 0)` candidate only); it cannot be combined with the other restart options.
+See the [paired R and Julia examples](docs/src/rank-selection.md).
 
 Local development candidate: `SourceCovariance` and `fit_gaussian_sources`
 represent fixed covariance among source nodes with explicit observation-to-node

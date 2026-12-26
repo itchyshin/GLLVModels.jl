@@ -74,8 +74,10 @@ _clamp_mu_prop(μ) = clamp(μ, 1e-6, 1 - 1e-6)
 _link_residual_one(::Normal, ::IdentityLink, μ̂::Real, dispersion) = 0.0
 
 # Poisson-log: lognormal-Poisson approximation log(1 + 1/μ̂). extract-sigma.R 171.
+# A mean that is not finite and positive has no such residual: NaN, as R's NA. (It
+# was 0, the μ̂ → ∞ limit, which reads as "no residual" and gives a communality of 1.)
 function _link_residual_one(::Poisson, ::LogLink, μ̂::Real, dispersion)
-    return (isfinite(μ̂) && μ̂ > 0) ? log1p(1 / μ̂) : 0.0
+    return (isfinite(μ̂) && μ̂ > 0) ? log1p(1 / μ̂) : NaN
 end
 
 # Binomial: constant per link (μ̂ / dispersion unused).
@@ -156,12 +158,17 @@ function _masked_trait_mean(μ::AbstractMatrix, mask)
 end
 
 function _trait_mean_fitted(fit::PoissonFit, Y::AbstractMatrix; mask = nothing)
+    # `getLV` reads a `missing` cell of `Y` as unobserved when no mask is given. The
+    # per-trait mean must skip the same cells, or `link_residual(fit, Y)` on a `Y` with
+    # `missing` differs from `link_residual(fit, Y; mask = observed_mask(Y))`. A mask that
+    # marks a `missing` cell as observed is an error, as in the fitters.
+    mask = _resolve_obs_mask_cells(mask, Y)
     if _has_lv_predictor(fit)
         # An X_lv fit cannot reconstruct per-site latent scores without X_lv (which
         # this latent-scale Σ extractor does not carry). The marginal per-trait mean
         # count is a consistent estimate of the Poisson rate for the link-implicit
         # residual scaling; the X_lv-route Σ is a point-estimate report only.
-        return _masked_trait_mean(Float64.(Y), mask)
+        return _masked_trait_mean(Float64.(_sanitize_missing(Y, 0)), mask)
     end
     Z = getLV(fit, Y; rotate = false, mask = mask)
     η = fit.β .+ fit.Λ * Z'
@@ -468,9 +475,54 @@ end
 # Student-t: σ²_d = σ²·ν/(ν−2) is μ̂-free (identity link), so no per-site mode solve
 # is needed. Documented at `_link_residual_one(::StudentTFamily, …)` above (Inf when
 # ν ≤ 2, where the t has no finite variance).
-function link_residual(fit::StudentTFit, Y::AbstractMatrix)
+function link_residual(fit::StudentTFit, Y::AbstractMatrix; mask = nothing)
     p = size(fit.Λ, 1)
     σ_vec = fit.σ isa Real ? fill(fit.σ, p) : fit.σ
     ν_vec = fit.ν isa Real ? fill(fit.ν, p) : fit.ν
     return [_link_residual_one(StudentTFamily(ν_vec[t], σ_vec[t]), fit.link, 0.0, σ_vec[t]) for t in 1:p]
 end
+
+# ---------------------------------------------------------------------------
+# Grouped-dispersion Gamma / Beta fits and Student-t: latent-scale extractors (#1690).
+#
+# `GammaGroupedFit` / `BetaGroupedFit` carry one shape / precision per dispersion group;
+# trait t uses `α[group[t]]` / `φ[group[t]]`. They keep their training offset in
+# `fit.offset` and have no X_lv predictor, so the per-trait fitted mean is the same
+# construction as the ungrouped `_trait_mean_fitted` with that offset. `StudentTFit`'s
+# σ²_d = σ²ν/(ν-2) is μ̂-free (link_residual above), so only the Σ / communality /
+# correlation wrappers are missing; `mask` is accepted for signature parity and unused.
+# ---------------------------------------------------------------------------
+
+const _GroupedGammaBetaFit = Union{GammaGroupedFit, BetaGroupedFit}
+
+function _trait_mean_fitted(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = nothing)
+    Z = getLV(fit, Y; rotate = false, mask = mask)
+    η = fit.β .+ fit.Λ * Z'
+    O = _laplace_prediction_offset(fit.offset, Y, nothing, mask, "link_residual")
+    O === nothing || (η .+= O)        # the fitted means at the data include its offset
+    μ = linkinv.(Ref(fit.link), η)
+    return _masked_trait_mean(μ, mask)
+end
+_trait_dispersion(fit::GammaGroupedFit) = [fit.α[g] for g in fit.group]
+_trait_dispersion(fit::BetaGroupedFit)  = [fit.φ[g] for g in fit.group]
+_fit_family(::GammaGroupedFit) = Gamma(1.0, 1.0)   # marker only; dispatch is on the type
+_fit_family(::BetaGroupedFit)  = Beta(1.0, 1.0)
+
+function link_residual(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = nothing)
+    fam  = _fit_family(fit)
+    disp = _trait_dispersion(fit)
+    μ̂    = _trait_mean_fitted(fit, Y; mask = mask)
+    return [Float64(_link_residual_one(fam, fit.link, μ̂[t], disp[t])) for t in eachindex(μ̂)]
+end
+
+const _GroupedLatentFit = Union{GammaGroupedFit, BetaGroupedFit, StudentTFit}
+
+sigma_y_site(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
+    _latent_sigma(fit.Λ, link_residual(fit, Y; mask = mask))
+function communality(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing)
+    ΛΛt = fit.Λ * fit.Λ'
+    Σ = sigma_y_site(fit, Y; mask = mask)
+    return [_safe_ratio(ΛΛt[t, t], Σ[t, t]) for t in 1:size(fit.Λ, 1)]
+end
+correlation(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
+    _latent_correlation(sigma_y_site(fit, Y; mask = mask))

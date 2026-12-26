@@ -62,6 +62,7 @@ using StableRNGs: StableRNG
         res = fit_gaussian_mi_fiml(y, xm; K = K)
         @test res.converged
         @test length(res.eblup_x) == n
+        @test res.kept_sites == 1:n
         @test all(!ismissing, res.eblup_x)
         # EBLUPs at missing sites track the held-out truth
         @test cor(res.eblup_x[miss], xtrue) > 0.5
@@ -232,4 +233,26 @@ end
         @test isapprox(fr.logLik, dense_ll(θr, yrm, xrm, Zr, pr, nr, Kr); rtol = 1e-10)
         @test maximum(abs, ForwardDiff.gradient(t -> dense_ll(t, yrm, xrm, Zr, pr, nr, Kr), θr)) < 1e-3
     end
+end
+
+# K above the number of traits: the warm start indexes K eigenvectors of a p × p matrix,
+# so this used to end in a raw `BoundsError`. K = p is the largest admissible rank.
+@testset "fit_gaussian_mi_fiml: K > p is an ArgumentError" begin
+    # At K = p the residual variance is not identified, and on 5 to 10% of draws the line search
+    # of the fit below meets a non-finite value and stops with an error, on any Julia version.
+    # This draw does not, also not when the data are changed in the 13th digit.
+    rng = StableRNG(53)
+    pk, nk = 4, 40
+    xk = randn(rng, nk)
+    yk = 0.5 .* randn(rng, pk) * xk' .+ randn(rng, pk, nk)
+    xkm = Vector{Union{Missing,Float64}}(xk)
+    xkm[[3, 9, 20]] .= missing
+    for K in (pk + 1, pk + 2)
+        err = try fit_gaussian_mi_fiml(yk, xkm; K = K); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("K must be at most the number of traits", err.msg)
+    end
+    @test_throws ArgumentError fit_gaussian_mi_fiml(yk, xkm; K = 0)
+    fk = fit_gaussian_mi_fiml(yk, xkm; K = pk)
+    @test isfinite(fk.logLik) && size(fk.Λ) == (pk, pk)
 end
