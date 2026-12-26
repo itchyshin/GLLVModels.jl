@@ -488,7 +488,7 @@ function _family_ci(fit::BinomialFit, Y::AbstractMatrix;
         "use confint_lv_effects(fit, Y, X_lv) for Wald intervals on B_lv, " *
         "or extract_lv_effects(fit) for point estimates"))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
-    Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
+    Nm = Matrix{Int}(_binomial_trials(fit, n, N, "confint"))
     M = _ci_mask(mask, Y)
     θ = vcat(fit.β, pack_lambda(fit.Λ))
     nll = function (θv)
@@ -910,7 +910,7 @@ function _family_ci(fit::TruncatedPoissonFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_truncpois(rng, μ)
             end
         end
@@ -987,7 +987,7 @@ function _family_ci(fit::TruncatedNegBin2Fit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_ztnb(rng, fit.r, μ)
             end
         end
@@ -1041,7 +1041,7 @@ function _family_ci(fit::TruncatedNegBin2PerTraitFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_ztnb(rng, fit.r[t], μ)
             end
         end
@@ -1101,7 +1101,7 @@ function _family_ci(fit::NBGroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 r = fit.r_group[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(r, r / (r + μ)))
             end
@@ -1160,7 +1160,7 @@ function _family_ci(fit::NB1GroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 φ = fit.φ[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(μ / φ, 1 / (1 + φ)))
             end
@@ -1264,7 +1264,7 @@ function _family_ci(fit::NBGroupedCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 r = fit.r_group[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(r, r / (r + μ)))
             end
@@ -1330,7 +1330,7 @@ function _family_ci(fit::NB1GroupedCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 φ = fit.φ[group[t]]
                 Yb[t, s] = rand(rng, NegativeBinomial(μ / φ, 1 / (1 + φ)))
             end
@@ -1465,7 +1465,7 @@ function _family_ci(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_beta_binomial_gllvm_grouped(Yb; K = K, N = Nm, group = group,
-                                            link = link, mask = M)
+                                            link = link, mask = M, _warn_negative_weights = false)
         catch
             return nothing
         end
@@ -1527,7 +1527,8 @@ function _family_ci(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_beta_binomial_gllvm_grouped_cov(Yb; X = X, K = K, N = Nm, group = group,
-                                                link = link, mask = M, γ_fixed = fit.γ_fixed)
+                                                link = link, mask = M, γ_fixed = fit.γ_fixed,
+                                                _warn_negative_weights = false)
         catch
             return nothing
         end
@@ -1573,7 +1574,7 @@ function _family_ci(fit::GammaGroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 α = fit.α[group[t]]
                 Yb[t, s] = rand(rng, Gamma(α, μ / α))
             end
@@ -1629,7 +1630,7 @@ function _family_ci(fit::GammaGroupedCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 α = fit.α[group[t]]
                 Yb[t, s] = rand(rng, Gamma(α, μ / α))
             end
@@ -1750,7 +1751,7 @@ function _family_ci(fit::TweedieGroupedFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_tweedie(rng, μ, fit.φ[group[t]], pw)
             end
         end
@@ -1812,7 +1813,7 @@ function _family_ci(fit::TweediePerTraitPowerFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
-                μ = max(linkinv(link, _clamp_eta(η[t])), 1e-12)
+                μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_tweedie(rng, μ, fit.φ[group[t]], pw[t])
             end
         end
@@ -1918,7 +1919,8 @@ function _family_ci(fit::BetaBinomialFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm) catch; return nothing end
+        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm,
+                                         _warn_negative_weights = false) catch; return nothing end
         θb = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ))
         return (θ = θb, converged = fb.converged, loglik = fb.loglik,
                 upper_boundary = _bb_phi_upper_boundary(θb, 1))
@@ -1996,7 +1998,7 @@ function _glm_simulate_counts(rng::AbstractRNG, β::AbstractVector, Λ::Abstract
     @inbounds for s in 1:n
         η = β .+ Λ * randn(rng, K) .+ _ci_offcol(offset, s)
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Yb[t, s] = rand(rng, make(rng, μ))
         end
     end
@@ -3370,7 +3372,7 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
         @inbounds for s in 1:n
             η = fit.β .+ view(O, :, s) .+ fit.Λ * randn(rng, K)
             for t in 1:p
-                μ = linkinv(lk, _clamp_eta(η[t]))
+                μ = linkinv(lk, _clamp_eta(lk, η[t]))
                 Yb[t, s] = _cov_sample(fam, μ, Nm[t, s], rng)
             end
         end
@@ -4074,8 +4076,9 @@ which adds a `sigma_row` term plus the underlying family's dispersion), and the
 two-part families (`DeltaLogNormalFit`, `DeltaGammaFit`, `HurdlePoissonFit`,
 `HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`). `Y` is the same
 response matrix passed to the fitter; it is needed to reconstruct the marginal
-likelihood. For `BinomialFit` / `BetaBinomialFit` (and a `Binomial`-family
-`RowRandomFit`) supply the trial counts via `N` (default all-ones). For
+likelihood. For `BetaBinomialFit` (and a `Binomial`-family `RowRandomFit`) supply the
+trial counts via `N` (default all-ones); a `BinomialFit` uses the trial counts it was
+made with when `N` is not given. For
 `ZIPCovFit` / `ZINBCovFit` (and other covariate fits) supply the design via `X`. For
 `MultinomialFit` with covariates, `X` is the same n×p matrix passed to the fitter
 (not the 3-array `GllvmCovFit` layout). For
@@ -4181,7 +4184,7 @@ natural (positive) scale.
 
 `parm` subsets the terms by name: an exact name (`"beta[1]"`, `"Lambda[2,1]"`,
 `"r"`), a group (`"beta"`, `"Lambda"`), or a vector of these. `N` supplies the
-Binomial trial counts (default all-ones / Bernoulli).
+Binomial trial counts (default: those a `BinomialFit` was made with, otherwise all-ones).
 
 `objective` selects which marginal the Hessian is taken from. The default
 `:fit` uses the fitted AGHQ frozen-node objective for public Poisson AGHQ fits,
@@ -4494,7 +4497,7 @@ _lv_packed_nll(fit::PoissonFit, Y, X_lv, q_lv, N, offset = nothing) =
     θ -> poisson_lv_nll_packed(θ, Y, size(fit.Λ, 1), size(fit.Λ, 2), fit.link; X_lv = X_lv, q_lv = q_lv,
                                offset = offset)
 function _lv_packed_nll(fit::BinomialFit, Y, X_lv, q_lv, N, offset = nothing)
-    Nm = N === nothing ? fill(1, size(Y, 1), size(Y, 2)) : Matrix{Int}(N)
+    Nm = Matrix{Int}(_binomial_trials(fit, size(Y, 2), N, "confint_lv_effects"))
     return θ -> binomial_lv_nll_packed(θ, Y, Nm, size(fit.Λ, 1), size(fit.Λ, 2), fit.link;
                                        X_lv = X_lv, q_lv = q_lv, offset = offset)
 end
@@ -4949,7 +4952,7 @@ end
 function _lv_boot_fns(fit::BinomialFit, Y, X_lv, N,
                       bootstrap_iterations::Union{Nothing, Integer})
     K = size(fit.Λ, 2); n = size(Y, 2); link = fit.link
-    Nm = N === nothing ? fill(1, size(Y, 1), n) : Matrix{Int}(N)
+    Nm = Matrix{Int}(_binomial_trials(fit, n, N, "confint_lv_effects"))
     boot_kwargs = _lv_boot_kwargs(bootstrap_iterations)
     return (rng -> simulate(fit, n; N = Nm, X_lv = X_lv, rng = rng),
             Yb -> (try fit_binomial_gllvm(Yb; K = K, N = Nm, link = link, X_lv = X_lv,

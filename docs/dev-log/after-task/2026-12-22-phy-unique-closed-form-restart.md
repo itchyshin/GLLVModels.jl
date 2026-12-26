@@ -123,3 +123,7 @@ Memory receipt: read the lane evidence in `p2.md` and the repository's `AGENTS.m
 ## 12. Cross-Product Coverage
 
 Covered: Gaussian exact fits with `has_phy_unique`, one or two latent factors, with and without `X`, with and without `has_diag`, equal-correlation and tree covariances, p from 3 to 20. The review sweep adds `K_phy = 1` and `K_W = 1` (log-likelihood against the base only). The slice does NOT cover missing responses, the EM and SQUAREM routes, the formula front end, non-Gaussian families, or interval methods on restarted fits, beyond the existing test files.
+
+## 13. Addition, 25 December 2026
+
+Shinichi chose the other rule of section 5 (item 4 of the 23 December sheet): the new start is always run and kept only when it is better. `src/fit.jl`, the test and the news now say so. The table in section 5 was measured before the stop rule of #1632 and without the per-site mode search of #2133; it should be measured again if #2133 lands.

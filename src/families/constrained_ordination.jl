@@ -136,6 +136,8 @@ end
 `:link` = the linear predictor `η = β + (Λ B' x_s) + Λ û_s`, reconstructed from the
 unrotated residual modes `û` (so `η = β + O + Λ U`); `:response` (= `:mean`) = the
 mean `μ = linkinv(link, η)`.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
@@ -147,7 +149,7 @@ function predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::Ab
     U, O = _constrained_residual_modes(fit, Y, X, Nm)
     η = fit.β .+ O .+ fit.Λ * U
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
@@ -212,6 +214,7 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    _refuse_identity_link("fit_constrained_gllvm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_constrained_gllvm", N = N)
 
     # Warm start: link-scale row means for β, SVD loadings, zero RRR coefficients —

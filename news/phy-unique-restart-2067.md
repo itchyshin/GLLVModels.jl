@@ -1,2 +1,8 @@
-- **`fit_gaussian_gllvm` with `has_phy_unique`: a second restart repairs partly collapsed fits (refs #2067, #1649).**
-  The restart added in #2067 runs only when every `abs(σ_phy)` is below 1e-3 times `σ_eps`. A fit whose `σ_phy` collapsed in part was still returned as converged, in one case 19.29 log-likelihood units below the optimum that gllvmTMB reports. After the sign flips the fitter now builds one more start in closed form: the trait means of `y - Xβ₀` go to `σ_phy`, scaled for one draw with covariance `Σ_phy`, and a PPCA of what is left gives `Λ` and `σ_eps`. It restarts from that start only when its negative log-likelihood is already below the fitted optimum, and then repeats the sign flips. A fit that needs no restart pays one likelihood evaluation and is returned unchanged. The restart is kept only when it ends at a higher log-likelihood, and the estimates of such a fit change. With 10 or more traits this happened in 16 of 40 benchmark fits and in 27 of 240 fits of a second set; the share depends on `Σ_phy`. A better mode can still be missed when the closed-form start is not already below the fitted optimum. The optimiser record lists the restart as a `:phy_saddle_escape` stage, the same label as the first restart. Fits with `X_lv` take another path and are not restarted. No argument, export or default changes.
+- **`fit_gaussian_gllvm` with `has_phy_unique` always tries a second start.** Some fits ended
+  at a worse solution and still reported convergence, in one case 19.29 log-likelihood units
+  below the one gllvmTMB finds. The fitter now always runs once more from a start built from
+  the trait means, and keeps that result only when its log-likelihood is higher. The
+  log-likelihood never goes down; the estimates change where a better solution is found.
+  Small models take about 40% longer (a few milliseconds with 4 traits). `optimizer_info`
+  lists the extra run as a `:phy_saddle_escape` stage. Fits with `X_lv` take another path and
+  are not affected (#2067).

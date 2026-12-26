@@ -145,6 +145,24 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
     return Matrix{Float64}(mm), cnames_vec
 end
 
+# Does a Gamma formula without covariates get one shape per trait? Yes, unless the caller set
+# `disp_group` (`nothing` asks for one shared shape), or asks for row effects, `X_lv` or a link
+# other than the log, which work for a shared shape only. The start values and the gradient
+# choice of the shared fitter do not carry over, so they are refused with the way out.
+function _gamma_formula_per_trait(kwargs)
+    haskey(kwargs, :disp_group) && return false
+    get(kwargs, :row_eff, :none) === :none || return false
+    get(kwargs, :X_lv, nothing) === nothing || return false
+    get(kwargs, :link, LogLink()) isa LogLink || return false
+    for k in (:gradient, :β_init, :α_init)
+        haskey(kwargs, k) && throw(ArgumentError(
+            "gllvm: `$k` belongs to the Gamma fit with one shared shape, and the formula call " *
+            "now fits one shape per trait. Add `disp_group = nothing` for the shared shape, or " *
+            "leave `$k` out."))
+    end
+    return true
+end
+
 # The per-variance Gaussian fitter treats X as the complete mean design. Use
 # StatsModels' intercept/rank rules before expanding a site intercept to one
 # coefficient per trait. The shared-variance route with covariates uses it too.
@@ -261,6 +279,11 @@ fitters above (per-trait φ/α/`r` + shared `γ`). A direct matrix call
 `fit_gllvm_cov(Y; family = Gamma(), X = X, …)` keeps one shared Gamma shape and
 is a different estimand — compare `loglik` only within the same route. Returns
 that fitter's result.
+Without covariates, `Gamma()` and `NegativeBinomial()` formulas also fit one dispersion
+parameter per trait, so `y ~ 1` and `y ~ 1 + x` differ only in the covariate and can be
+compared; pass `disp_group = nothing` for one shared parameter (a Gamma fit with row
+effects, `X_lv`, or a link other than `LogLink()` always has one shared shape).
+[`fit_gllvm`](@ref) itself keeps one shared parameter for these two families.
 For `Normal()`, `pervar=true` instead selects
 [`fit_gaussian_pervar_gllvm`](@ref). This route constructs the complete mean:
 `y ~ 1 + x` (or `y ~ x`) has trait-specific intercepts and a shared slope;
@@ -465,6 +488,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                                 fit_gllvm(Y; family = family, K = K, weights = weights, kwargs...) :
                # NB keeps gllvmTMB's per-trait r here; bare fit_gllvm defaults to shared r (#615).
                family isa NegativeBinomial && !haskey(kwargs, :disp_group) ?
+                                fit_gllvm(Y; family = family, K = K, disp_group = :species, kwargs...) :
+               # Gamma too: one shape per trait, as in `y ~ 1 + x` and in gllvmTMB (#1237).
+               family isa Gamma && _gamma_formula_per_trait(kwargs) ?
                                 fit_gllvm(Y; family = family, K = K, disp_group = :species, kwargs...) :
                                 fit_gllvm(Y; family = family, K = K, kwargs...)
     end

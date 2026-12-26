@@ -210,7 +210,7 @@ not establish agreement for its uncertainty or for other family combinations.
 | Capability | GLLVModels.jl | Notes |
 |-----------|:---:|-------|
 | `getLV` / `getLoadings` / `rotation` | ✅ | all families |
-| `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`) |
+| `predict` / `fitted` | ✅ | all families (ordinal adds `:prob` / `:class`). Some `predict` methods (for example Exponential, Tweedie, the covariate fits) compute the response from `η` clamped to [-30, 30] (with the identity link the covariate, ordination, quadratic, fourth-corner, row-effect, Tweedie and Exponential methods do not clamp); gllvmTMB returns the unclamped inverse link, so the two differ only when `abs(η) > 30`. The docstring of each method that clamps says so |
 | `residuals` (Dunn–Smyth + Pearson) | ✅ | all families |
 | `simulate` (parametric draw from a fit) | ✅ selected non-Gaussian | `simulate(fit, n)` for scalar-mean GLM-style fits and Tweedie; `simulate(fit, X)` for covariate fits. Two-part bootstrap CIs use internal samplers, but public `simulate` methods are not universal. |
 | `aic` / `bic` / `show` | ✅ | all families |
@@ -285,7 +285,7 @@ not bugs on either side.
 | Beta precision | `φ`, `Var = μ(1-μ)/(1+φ)` | `φ` (same) | identity |
 | Tweedie | power `ν`, `Var = φ·μ^ν`; the default `Power = 1.1` is **fixed**, not estimated (`Power = NULL` estimates it) | power `p`, `Var = φ·μ^p`, estimated; start `p_init = 1.5` | pass `Power = NULL` to `gllvm` to compare like with like. `p_init` only moves Julia's start and does not reproduce gllvm's fixed power (see the defaults table below) |
 | Gaussian dispersion | per-species SD `φ_j` | single shared `σ` (profiled) | needs a per-species-variance Gaussian fit for exact parity |
-| Dispersion **structure** | per-species by default (`disp.formula = NULL`) | shared scalar by default; per-species via the grouped fitters | route Julia through `fit_*_gllvm_grouped(Y; K, group = 1:p)`, **or** set gllvm `disp.formula = ~1` |
+| Dispersion **structure** | per-species by default (`disp.formula = NULL`) | NB2, Gamma and Tweedie: shared scalar by default in `fit_gllvm`, per-species via `disp_group = :species` or the grouped fitters (`gllvm(@formula(...))` is per-species for NB2 and Gamma); NB1, Beta and beta-binomial: per-species | route Julia through `fit_*_gllvm_grouped(Y; K, group = 1:p)`, **or** set gllvm `disp.formula = ~1` |
 | Estimation method | default `method = "VA"` | default Laplace; VA available via `fit_*_gllvm_va` | pin matching methods; VA and LA differ in finite samples. The Julia VA posterior covariance is diagonal and gllvm's default is `Lambda.struc = "unstructured"`, so for `K ≥ 2` match it with `control.va = list(Lambda.struc = "diagonal")` |
 | `confint` default method | `method = "profile"`, except `"wald"` for `parm = "Lambda…"`, ICC, communality and proportion, and Fisher-z for `rho` | `method = :wald` for every `parm` | pass `method` explicitly on both sides; a call with no `method` gives profile intervals in R and Wald intervals in Julia |
 | `select_lv` default criterion | `criterion = "bic"`: penalty `log` of the number of observed cells (`p·n` with no missing values) | `criterion = :bic_sites`: penalty `log(n)`, `n` the number of sites | keep the default; pass `criterion = :bic` to reproduce R's choice. The two rules can pick different `K` on the same data |
@@ -353,13 +353,13 @@ covariates, through an explicit `mask` (`true = observed`). Complete
 R-to-Julia calls have been tested for Poisson, Bernoulli Binomial, NB2, NB1,
 Beta, Gamma, and Ordinal-probit. Gaussian response masks are also accepted on
 the plain no-X route (#912; `bridge_capabilities()` reports
-`missing_response = true` for Gaussian): trait means are taken over observed
-cells and masked cells are excluded from the likelihood. A masked Gaussian
+`missing_response = true` for Gaussian): the trait means are estimated together with
+the loadings, as in gllvmTMB, and masked cells are excluded from the likelihood. A masked Gaussian
 bridge fit still refuses confidence intervals (`ci_method` other than
 `"none"`), `reml = true`, `X`, and `X_lv` with an `ArgumentError`.
 From R, `gllvmTMB(..., engine = "julia")` refuses a Gaussian fit with masked
-responses (gllvmTMB #1840 was closed with that refusal kept until alpha is
-estimated jointly). The default `engine = "tmb"` does fit Gaussian data with
+responses (gllvmTMB #1840 kept that refusal until alpha is estimated jointly,
+which this package now does; the refusal itself is in gllvmTMB). The default `engine = "tmb"` does fit Gaussian data with
 missing responses.
 
 Ordinal-probit comparisons check fitting, observation counts, masks, and links.

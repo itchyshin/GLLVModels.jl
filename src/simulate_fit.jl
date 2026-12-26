@@ -88,9 +88,15 @@ end
     simulate(fit::BinomialFit, n; N=nothing, X_lv=nothing,
              rng=Random.default_rng(), offset=nothing) -> p×n matrix
 
-Binomial simulation with trial counts `N` (default all-ones / Bernoulli). For
-fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the simulator
-draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
+Binomial simulation. Pass trial counts as `N` (p×n) to override the fit. Without
+`N`, the draws use the trial counts of the fit: the training matrix when `n` is the
+training number of sites, and at another `n` each trait's own count when that count is
+the same at every training site (so a fit with one trial per cell draws 0s and 1s at
+any `n`). When the counts differ between sites and `n` is not the training number, `N`
+is needed (`ArgumentError`). An AGHQ fit reuses the trials in its integration data at
+the training `n`; at another `n` it needs `N` unless every count is one.
+For fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the
+simulator draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 
 `offset` is a known additive term in `η` (p×n). On a Laplace fit it replaces the stored
 training offset (wrong shape: `DimensionMismatch`; non-finite: `ArgumentError`); with no
@@ -109,8 +115,7 @@ function simulate(fit::BinomialFit, n::Integer;
         return _binomial_aghq_simulate(fit,n;N=N,rng=rng,offset=offset)
     end
     p, K = size(fit.Λ)
-    Nm = N === nothing ? fill(1, p, n) : N
-    size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    Nm = _binomial_trials(fit, n, N, "simulate")
     Zmean = if fit.alpha_lv === nothing
         zeros(Float64, n, K)
     else

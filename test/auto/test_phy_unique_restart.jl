@@ -153,7 +153,7 @@ _restart_cs(r) = [1.0 r r; r 1.0 r; r r 1.0]
                     optimizer_info(fit).stages) == 1
     end
 
-    @testset "a fit that needs no restart is left alone" begin
+    @testset "a restart that is not better leaves the fit alone" begin
         Y6 = permutedims([
             3.752980366209939  -1.2989672936320658  1.1827245672867808
             4.140607453649071  2.703117554896113  0.8504132365566772
@@ -201,10 +201,12 @@ _restart_cs(r) = [1.0 r r; r 1.0 r; r r 1.0]
         fit = fit_gaussian_gllvm(Y6; K = 1, has_phy_unique = true, Σ_phy = A6)
         @test fit.converged
         @test abs(fit.logLik - ll_R6) ≤ _restart_ll_tol(fit.logLik, ll_R6)
-        # The closed-form start does not beat this optimum, so only its NLL was
-        # evaluated: one optimiser stage, as before the restart existed.
+        # The restart is run and recorded, but its result is not better, so the
+        # primary result is the one returned.
         stages = optimizer_info(fit).stages
-        @test length(stages) == 1 && stages[1].name === :primary
+        @test [st.name for st in stages] == [:primary, :phy_saddle_escape]
+        @test [st.accepted for st in stages] == [true, false]
+        @test fit.optim_result === stages[1].result
     end
 
     @testset "scale of one phylogenetic draw" begin

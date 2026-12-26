@@ -440,7 +440,7 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
             os === nothing || (η = η .+ os)
             for t in 1:p
                 (ms === nothing || ms[t]) || continue
-                push!(μs, _clamp_mu(GeneralizedPoisson1(best.α), linkinv(link, _clamp_eta(η[t]))))
+                push!(μs, _clamp_mu(GeneralizedPoisson1(best.α), linkinv(link, _clamp_eta(link, η[t]))))
             end
         end
         push!(ends, _gp1_lower_edge(μs, grid[1], lo_edge))

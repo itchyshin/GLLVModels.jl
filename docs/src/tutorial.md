@@ -194,7 +194,8 @@ For **NB1, Beta, and the beta-binomial**, `fit_gllvm` defaults to
 **per-species** dispersion (matching gllvmTMB). Shared dispersion remains available
 via the named fitters `fit_nb1_gllvm` / `fit_beta_gllvm` /
 `fit_beta_binomial_gllvm`. **NB2** defaults to one shared `r` (`NBFit`); pass
-`disp_group = :species` for per-species `r`. Other dispersion families
+`disp_group = :species` for per-species `r`. The formula call `gllvm(@formula(y ~ 1), ...)`
+fits one dispersion per species for **NB2 and Gamma** too, as gllvmTMB does. Other dispersion families
 still default to one shared parameter; to vary by species (or by groups —
 gllvm's `disp.group`), use
 `disp_group = :species` on `fit_gllvm`, or the matching `_grouped` driver with a
@@ -535,7 +536,7 @@ Tweedie, and covariate fits (useful for posterior-predictive checks):
 
 ```julia
 Ysim = simulate(fp, size(Y, 2))                 # p×n new draw
-Ysim = simulate(fb, size(Y, 2); N = N)          # Binomial needs N
+Ysim = simulate(fb, size(Y, 2))                 # Binomial reuses stored trials
 ```
 
 ## 4. Inference
@@ -728,6 +729,10 @@ nodes, tris = spde_mesh_delaunay(locs)          # mesh from site coordinates
 fs = fit_spde_latent_gllvm(Y, nodes, tris, locs; family = Poisson(), K = 1)
 fs.κ, fs.τ                                       # fitted Matérn range / precision params
 ```
+
+The default start follows the size of the domain, so the coordinates can be in any unit.
+`κ` and `τ` are reported in that unit: with coordinates multiplied by `s`, the same fit has
+`κ / s` and `τ * s`.
 
 `spatial_latent` is the R `spatial_latent(0 + trait | coords, d = K)` name for that
 fit. It calls `fit_spde_latent_gllvm` with `K = d`. Pass the mesh as `nodes`

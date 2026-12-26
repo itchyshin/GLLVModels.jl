@@ -214,8 +214,8 @@ _gaussian_judging_coords(x::AbstractVector, blocks) =
 _gaussian_fit_coords(z::AbstractVector, blocks) =
     (x = collect(z); for (r, _, Rinv) in blocks; x[r] = Rinv * z[r]; end; x)
 
-# One continuation solve of `_gaussian_judge_stop!`: `nothing` when a trial point has a
-# covariance that cannot be factorised.
+# One extra solve (a continuation of `_gaussian_judge_stop!`, or the closed-form restart of a
+# `has_phy_unique` fit): `nothing` when a trial point has a covariance that cannot be factorised.
 function _gaussian_continue(solve)
     try
         return solve()
@@ -308,7 +308,7 @@ end
 # w'Σ_phy w / 2 - sum(log, w). Coordinate descent has a closed-form positive root
 # in each coordinate, needs no inverse, and converges fast at high positive
 # correlation. It is slow when Σ_phy is nearly singular with negative entries; v
-# is then approximate, which is enough for a start that is tested before use.
+# is then approximate, which is enough for a start: its result is kept only if better.
 # A row with zero variance gets v = 0.
 function _phy_unique_mean_scale(Σ_phy::AbstractMatrix)
     p = size(Σ_phy, 1)
@@ -1001,10 +1001,12 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         # So after the flips build one more start in closed form, once: take
         # the trait means of y - Xβ₀ out, fit Λ_B and σ_eps to what is left
         # (PPCA), and give the means to ρ_phy, scaled for one draw with
-        # covariance Σ_phy. Restart from it only when its NLL is already below
-        # the optimum in hand. A fit that needs no restart pays one NLL
-        # evaluation and is returned unchanged; an accepted restart is followed
-        # by the flips again.
+        # covariance Σ_phy. Always restart from it, and keep the result only when
+        # its NLL is lower than that of the optimum in hand: this start often
+        # leads to a better optimum although its own NLL is higher (owner ruling,
+        # 23 December 2026). An accepted restart is followed by the flips again; a
+        # rejected one, or one that meets a covariance that cannot be factorised,
+        # leaves the fit as it was.
         # The last stage is the mode search (src/phy_unique_modes.jl). With the
         # site covariance held at the fit, the best ρ_phy and β are searched for
         # in closed-form sign patterns by exact coordinate moves, on p × p
@@ -1013,7 +1015,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         # are then repeated, at most 5 times. When the search finds nothing at
         # the fitted site covariance it is run once more with the loadings taken
         # from the within-site scatter alone, which the fitted mode does not
-        # bend. A fit for which the search finds nothing is returned unchanged.
+        # bend. A fit for which the search finds nothing is left unchanged.
         phy_patterns = _phy_unique_sign_patterns(Σ_phy)
         closed_form_tried = false
         within_tried = false
@@ -1082,9 +1084,15 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                     for t in 1:p
                         params_cf[ρ_range[t]] = v_cf[t] > 0 ? resid_means[t] / (σ_cf * v_cf[t]) : 0.0
                     end
-                    if nll(params_cf) < Optim.minimum(res) - 1e-8
-                        res_cf = Optim.optimize(nll, params_cf, outer_optimizer, opts;
-                                                autodiff = :forward)
+                    # `_gaussian_continue`: a failed restart must not skip the mode search.
+                    res_cf = _gaussian_continue() do
+                        isfinite(nll(params_cf)) || return nothing
+                        r = Optim.optimize(nll, params_cf, outer_optimizer, opts;
+                                           autodiff = :forward)
+                        # as for the mode search below: the plain likelihood must exist there
+                        isfinite(nll(Optim.minimizer(r))) ? r : nothing
+                    end
+                    if res_cf !== nothing
                         accepted_cf = Optim.minimum(res_cf) < Optim.minimum(res) - 1e-8
                         _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
                                           controls, res_cf; accepted = accepted_cf)
