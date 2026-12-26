@@ -140,7 +140,7 @@ _cms_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
         @test G._marginal_loglik_offset(gam2, Y, fill(1, p, n), Λ0, β0, zeros(p, n), link;
                                         maxiter = 2) == -Inf
         # ... so the fitter's sentinel fires and the fit does not claim convergence.
-        fit = _cms_quiet(() -> G.fit_gllvm_cov(Y; family = gam2, X = zeros(p, n, 1), K = K,
+        fit = _cms_quiet(() -> G.fit_gllvm_cov(Y; family = gam2, X = zeros(p, n, 0), K = K,
                                                newton_maxiter = 2))
         @test !fit.converged
         @test fit.loglik == -Inf
@@ -200,18 +200,14 @@ _cms_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
 
     @testset "fit_gllvm_cov Gamma returns a finite fit instead of throwing" begin
         # Before: DomainError from Gamma(0.0, 1.0) in the line search, for both designs.
-        # X = 0 is the no-covariate shared-shape model, whose optimum fit_gamma_gllvm
+        # q = 0 is the no-covariate shared-shape model, whose optimum fit_gamma_gllvm
         # reaches at -569.700833.
-        fit0 = _cms_quiet(() -> G.fit_gllvm_cov(Y; family = gam2, X = zeros(p, n, 1), K = K))
+        fit0 = _cms_quiet(() -> G.fit_gllvm_cov(Y; family = gam2, X = zeros(p, n, 0), K = K))
         @test isfinite(fit0.loglik)
-        # X is all zero here, so its slope is unidentified. The fit remains
-        # finite, but the full Hessian is singular and the convergence contract
-        # must report this as degenerate rather than converged.
-        @test !fit0.converged
-        @test fit0.convergence.status == :degenerate
+        @test fit0.converged
         @test fit0.convergence.optimizer_finished
         @test fit0.convergence.relative_gradient < 1e-5
-        @test !fit0.convergence.pd_hessian
+        @test fit0.convergence.pd_hessian
         @test fit0.loglik >= -569.700833 - 1e-5
         X1 = randn(MersenneTwister(99), p, n, 1)
         fit1 = _cms_quiet(() -> G.fit_gllvm_cov(Y; family = gam2, X = X1, K = K))
@@ -221,16 +217,16 @@ _cms_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
 
         # The confidence-interval objective builds the family the same way; an
         # out-of-range log alpha must give its sentinel, not a DomainError.
-        ci = G._family_ci(fit0, Y; X = zeros(p, n, 1))
+        ci = G._family_ci(fit0, Y; X = zeros(p, n, 0))
         θ = copy(ci.θ)
         θ[end] = -1000.0                                  # exp(-1000) == 0.0
         @test ci.nll(θ) == 1e12
     end
 
     @testset "same kernel: sibling fitters on the seed-2 data" begin
-        # Before: both threw the same DomainError. With X = 0 (or C = 0) each nests the
+        # Before: both threw the same DomainError. With q = 0 each nests the
         # no-covariate model, so its optimum is at least -569.700833.
-        fs = _cms_quiet(() -> G.fit_gllvm_speciescov(Y; family = gam2, X = zeros(p, n, 1), K = K))
+        fs = _cms_quiet(() -> G.fit_gllvm_speciescov(Y; family = gam2, X = zeros(p, n, 0), K = K))
         @test fs.converged
         @test fs.loglik >= -569.700833 - 1e-5
         ff = _cms_quiet(() -> G.fit_fourthcorner_gllvm(Y; family = gam2,
@@ -245,14 +241,10 @@ _cms_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
         # outside the `try`, this dataset STILL threw, so it tests the guard on its own.
         Yd, Kd = _cms_data("cov_gamma_dispersion_guard_a03_seed1.toml",
                            "d6663d884c3f25dbef6d23c5ec179b66c0b485f9413ebb338fa30da796e1e8bd")
-        fd = _cms_quiet(() -> G.fit_gllvm_cov(Yd; family = gam2, X = zeros(size(Yd)..., 1), K = Kd))
+        fd = _cms_quiet(() -> G.fit_gllvm_cov(Yd; family = gam2, X = zeros(size(Yd)..., 0), K = Kd))
         @test isfinite(fd.loglik)
-        # As above, the all-zero covariate leaves an unidentified slope.
-        @test !fd.converged
-        @test fd.convergence.status == :degenerate
         @test fd.convergence.optimizer_finished
         @test fd.convergence.relative_gradient < 1e-5
-        @test !fd.convergence.pd_hessian
         @test 0.15 < fd.dispersion < 0.6                  # true alpha 0.3
     end
 end

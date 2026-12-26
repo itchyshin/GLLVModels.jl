@@ -235,6 +235,241 @@ function _check_finite_covariates(X::AbstractArray, caller::AbstractString;
         "Covariates must be finite; NaN, `missing` and Inf are not accepted. " * hint))
 end
 
+# Overflow- and underflow-safe BLAS-style scaled sum-of-squares accumulator.
+@inline function _norm_update(scale::Float64, ssq::Float64, v::Float64)
+    av = abs(v)
+    av == 0.0 && return scale, ssq
+    if av > scale
+        r = scale / av
+        return av, 1.0 + ssq * (r * r)
+    else
+        r = av / scale
+        return scale, ssq + r * r
+    end
+end
+
+# Check that a demeaned covariate design matrix `M` (m × q) has full column rank q.
+# Per-column constancy is checked relative to each column's raw L2 norm `raw_norms[k]`
+# so that floating-point rounding in the mean of a constant column (e.g. 0.1 or 2.3) is
+# not mistaken for non-zero variation. For q > 1, columns are scaled to unit norm before
+# SVD so rank detection is invariant to covariate units while accounting for shift-induced
+# cancellation noise.
+function _check_demeaned_cov_rank(M::Matrix{Float64}, raw_norms::Vector{Float64},
+        caller::AbstractString; trait::Union{Nothing, Int} = nothing)
+    m, q = size(M)
+    q == 0 && return nothing
+    const_tol = max(1e-10, 100.0 * sqrt(float(m)) * eps(Float64))
+    col_norms = Vector{Float64}(undef, q)
+    const_cols = Int[]
+    @inbounds for k in 1:q
+        sk = norm(view(M, :, k))
+        col_norms[k] = sk
+        rk = raw_norms[k]
+        if !isfinite(sk) || !isfinite(rk) || sk <= const_tol * rk
+            push!(const_cols, k)
+        end
+    end
+    if !isempty(const_cols)
+        cols_str = join(const_cols, ", ")
+        if trait === nothing
+            throw(ArgumentError(
+                "$caller: covariate design X is rank-deficient (column(s) $cols_str are " *
+                "constant within every trait and collinear with the per-trait intercepts); " *
+                "drop the constant or collinear column(s)."))
+        else
+            throw(ArgumentError(
+                "$caller: covariate design X is rank-deficient for trait $trait (column(s) " *
+                "$cols_str are constant across observed sites and collinear with the trait " *
+                "intercept); drop the constant or collinear column(s)."))
+        end
+    end
+    q == 1 && return nothing
+
+    max_ratio = 1.0
+    @inbounds for k in 1:q
+        sk = col_norms[k]
+        for i in 1:m
+            M[i, k] /= sk
+        end
+        ratio = raw_norms[k] / sk
+        ratio > max_ratio && (max_ratio = ratio)
+    end
+    rank_tol = max(1e-10, 100.0 * q * sqrt(float(m)) * eps(Float64) * max_ratio)
+    sv = svdvals(M)
+    design_rank = count(>(rank_tol), sv)
+    if design_rank < q
+        if trait === nothing
+            throw(ArgumentError(
+                "$caller: covariate design X is rank-deficient after removing per-trait " *
+                "intercepts (its $q columns have rank $design_rank); drop constant, " *
+                "duplicated, or collinear covariate column(s)."))
+        else
+            throw(ArgumentError(
+                "$caller: covariate design X is rank-deficient for trait $trait after " *
+                "removing the trait intercept (its $q columns have rank $design_rank); " *
+                "drop constant, duplicated, or collinear covariate column(s)."))
+        end
+    end
+    return nothing
+end
+
+# Validate that a covariate design array has full column rank after projecting out the
+# per-trait intercepts (respecting `obs`, where `nothing` means all cells are observed):
+# - `mode = :shared` (`fit_gllvm_cov`): demean each trait's observed slice X[t, :, k] and
+#   check the rank of the stacked (n_obs, q) demeaned design.
+# - `mode = :per_trait` (`fit_gllvm_speciescov`): demean each trait t over its observed
+#   sites and check the rank of each trait's (n_obs_t, q) demeaned design.
+function _check_covariate_design_rank(X::AbstractArray{<:Real, 3}, caller::AbstractString;
+        obs = nothing, mode::Symbol = :shared)
+    p, n, q = size(X)
+    if obs !== nothing
+        ndims(obs) == 2 && size(obs) == (p, n) || throw(DimensionMismatch(
+            "$caller: mask is $(size(obs)) but X is $(size(X)); `mask` must have the shape " *
+            "of Y (traits × units, true = observed) and match X in its first two dimensions."))
+    end
+    q == 0 && return nothing
+    mode === :shared || mode === :per_trait ||
+        throw(ArgumentError("$caller: unknown covariate rank check mode :$mode"))
+
+    if mode === :shared
+        n_obs = 0
+        p_obs = 0
+        @inbounds for t in 1:p
+            nt = 0
+            for s in 1:n
+                (obs === nothing || obs[t, s]) && (nt += 1)
+            end
+            if nt > 0
+                n_obs += nt
+                p_obs += 1
+            end
+        end
+        dof = n_obs - p_obs
+        dof >= q || throw(ArgumentError(
+            "$caller: covariate design X is rank-deficient after removing per-trait " *
+            "intercepts (need at least $q residual observed cells beyond the $p_obs " *
+            "trait intercept(s), got $dof)."))
+
+        M = Matrix{Float64}(undef, n_obs, q)
+        raw_scale = zeros(Float64, q)
+        raw_ssq = zeros(Float64, q)
+        row = 0
+        @inbounds for t in 1:p
+            nt = 0
+            for s in 1:n
+                (obs === nothing || obs[t, s]) && (nt += 1)
+            end
+            nt == 0 && continue
+            for k in 1:q
+                acc = 0.0
+                sc = raw_scale[k]
+                ssq = raw_ssq[k]
+                for s in 1:n
+                    (obs === nothing || obs[t, s]) || continue
+                    v = Float64(X[t, s, k])
+                    isfinite(v) || throw(ArgumentError(
+                        "$caller: X[$t, $s, $k] = $(X[t, s, k]) is not a finite number; " *
+                        "covariates must be finite."))
+                    acc += v
+                    sc, ssq = _norm_update(sc, ssq, v)
+                end
+                raw_scale[k] = sc
+                raw_ssq[k] = ssq
+                μ = acc / nt
+                r = row
+                for s in 1:n
+                    (obs === nothing || obs[t, s]) || continue
+                    r += 1
+                    M[r, k] = Float64(X[t, s, k]) - μ
+                end
+            end
+            row += nt
+        end
+        raw_norms = [raw_scale[k] * sqrt(raw_ssq[k]) for k in 1:q]
+        _check_demeaned_cov_rank(M, raw_norms, caller)
+    else
+        @inbounds for t in 1:p
+            nt = 0
+            for s in 1:n
+                (obs === nothing || obs[t, s]) && (nt += 1)
+            end
+            nt > q || throw(ArgumentError(
+                "$caller: covariate design X is rank-deficient for trait $t (need at " *
+                "least $(q + 1) observed sites for an intercept plus $q covariate(s), got $nt)."))
+
+            Mt = Matrix{Float64}(undef, nt, q)
+            raw_norms = Vector{Float64}(undef, q)
+            for k in 1:q
+                acc = 0.0
+                sc = 0.0
+                ssq = 0.0
+                for s in 1:n
+                    (obs === nothing || obs[t, s]) || continue
+                    v = Float64(X[t, s, k])
+                    isfinite(v) || throw(ArgumentError(
+                        "$caller: X[$t, $s, $k] = $(X[t, s, k]) is not a finite number; " *
+                        "covariates must be finite."))
+                    acc += v
+                    sc, ssq = _norm_update(sc, ssq, v)
+                end
+                raw_norms[k] = sc * sqrt(ssq)
+                μ = acc / nt
+                r = 0
+                for s in 1:n
+                    (obs === nothing || obs[t, s]) || continue
+                    r += 1
+                    Mt[r, k] = Float64(X[t, s, k]) - μ
+                end
+            end
+            _check_demeaned_cov_rank(Mt, raw_norms, caller; trait = t)
+        end
+    end
+    return nothing
+end
+
+# 2D site-level covariate design (n × q): demean over observed sites and check full column rank.
+function _check_covariate_design_rank(X::AbstractMatrix{<:Real}, caller::AbstractString;
+        obs = nothing)
+    n, q = size(X)
+    if obs !== nothing
+        ndims(obs) == 2 && size(obs, 2) == n || throw(DimensionMismatch(
+            "$caller: mask is $(size(obs)) but X is $(size(X)); `mask` must have $n columns (units)."))
+    end
+    q == 0 && return nothing
+    obs_sites = Int[]
+    @inbounds for s in 1:n
+        if obs === nothing || any(view(obs, :, s))
+            push!(obs_sites, s)
+        end
+    end
+    m = length(obs_sites)
+    m > q || throw(ArgumentError(
+        "$caller: covariate design X is rank-deficient (need at least $(q + 1) observed " *
+        "sites for an intercept plus $q covariate(s), got $m)."))
+    M = Matrix{Float64}(undef, m, q)
+    raw_norms = Vector{Float64}(undef, q)
+    @inbounds for k in 1:q
+        acc = 0.0
+        sc = 0.0
+        ssq = 0.0
+        for s in obs_sites
+            v = Float64(X[s, k])
+            isfinite(v) || throw(ArgumentError(
+                "$caller: X[$s, $k] = $(X[s, k]) is not a finite number; " *
+                "covariates must be finite."))
+            acc += v
+            sc, ssq = _norm_update(sc, ssq, v)
+        end
+        raw_norms[k] = sc * sqrt(ssq)
+        μ = acc / m
+        for (i, s) in enumerate(obs_sites)
+            M[i, k] = Float64(X[s, k]) - μ
+        end
+    end
+    _check_demeaned_cov_rank(M, raw_norms, caller)
+    return nothing
+end
+
 # Species (row) indices whose observed cells are all zero counts.
 function _all_zero_count_column_indices(Y::AbstractMatrix, mask)
     p, n = size(Y)
