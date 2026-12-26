@@ -97,6 +97,11 @@ GLLVModels.profile_ci(fit_shared, "sigma_eps"; y = y)                 # profile 
 GLLVModels.bootstrap_ci(fit_shared; y = y, n_boot = 20, seed = 42)    # parametric bootstrap; use 1000 or more for real work
 ```
 
+For an unweighted Poisson Laplace fit, pass the original response matrix to
+`vcov(fit, Y)` and `stderror(fit, Y)`. For a weighted Poisson fit,
+`nobs(fit, Y; weights = fit.weights)` counts observed cells with positive
+weight. Use the same keyword with `bic` to score the weighted objective.
+
 ## Prior-table adapter
 
 The Binomial covariate Laplace route accepts named Normal or Student-t priors
