@@ -9,8 +9,8 @@
 #   spatial_dep    -> spde(form, .spatial_latent = TRUE, d = n_traits)
 #                     the full-rank spatial_latent engine
 #
-# `spatial_dep` calls `fit_spde_latent_gllvm` with `K = p`. It does not change
-# `fit_spatial_dep_gllvm`, which stays the Arc 0 fail-loud stub.
+# `spatial_dep` calls `fit_spde_latent_gllvm` with `K = p`. It does not call
+# `fit_spatial_dep_gllvm`, which is the Gaussian separable SPDE fit.
 #
 # `spatial_indep` / `spatial_scalar` are Gaussian only. The trait fields are
 # independent, so the joint marginal is the sum of `spde_gaussian_marginal_loglik`
@@ -196,8 +196,10 @@ estimates one `τ` for all factors, so the identified loadings
 are `Λ / τ`, up to a sign on each column.
 
 `rho` other than 1, `unique`, and an augmented LHS are refused. This wrapper
-does not call [`fit_spatial_dep_gllvm`](@ref); that function remains the
-unimplemented Arc 0 entry point.
+does not call [`fit_spatial_dep_gllvm`](@ref). That function is the Gaussian
+separable SPDE fit (shared `κ`, unstructured `Σ`, per-trait residual
+variances). `spatial_dep` stays the full-rank [`fit_spde_latent_gllvm`](@ref)
+route.
 """
 function spatial_dep end
 

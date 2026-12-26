@@ -751,6 +751,16 @@ spatial_indep(:(spatial_indep(0 + trait | coords)), Y, nodes, tris, locs)
 spatial_dep(:(spatial_dep(0 + trait | coords)), Y, nodes, tris, locs; family = Normal())
 ```
 
+`fit_spatial_dep_gllvm` is a separate Gaussian fit: one shared Matérn range,
+an unstructured cross-trait covariance, and a per-trait residual variance.
+Pass a `GllvmTMBMesh`, or site coordinates with `mesh = (nodes, tris)`.
+A call with no mesh is an error. `spatial_dep` does not call this fitter.
+
+```julia
+fit = fit_spatial_dep_gllvm(Y, locs; mesh = (nodes, tris), family = Normal())
+fit.κ, fit.Σ
+```
+
 The headline capability is **kriging** to new, unobserved locations:
 `predict_spatial` finds the field mode from the training data, then interpolates
 the fitted Matérn field to `new_locs`:
