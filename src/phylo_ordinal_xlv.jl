@@ -56,7 +56,7 @@ function _phylo_ordinal_xlv_logpost(Y, Lambda, alpha_lv, tau,
         for k in 1:K
             eta_ts += Lambda[t, k] * eps[s, k]
         end
-        q += log(max(_ord_prob(Int(Y[t, s]), _clamp_eta(eta_ts), tau, link), 1e-12))
+        q += _ord_logprob(Int(Y[t, s]), _clamp_eta(eta_ts), tau, link)
     end
     return q
 end
