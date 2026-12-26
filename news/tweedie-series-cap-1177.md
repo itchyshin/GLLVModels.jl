@@ -1,0 +1,2 @@
+- **`tweedie_logpdf` and the Tweedie fitters: the density is no longer too low at very small dispersion `φ` (refs #1177).** The normalising series was cut after 5000 terms on either side of its largest term. The cap is now `clamp(10√j + 100, 5000, 400000)` with `j` the index of the largest term, in both the Laplace and the AGHQ (`_tweedie_logA_ad`) routine. Values are unchanged wherever the old cap was not reached, which includes ordinary fits.
+  Below `φ` of about 1e-9 the series is still cut short. Fits whose dispersion runs to zero take longer.

@@ -204,6 +204,7 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
     else
         Vector{Float64}(σ_phy_init)
     end
+    σ_phy_init === nothing || _em_phylo_check_sigma_phy_init("em_fit_phylo_squarem", σ_phy)
 
     # Stash the warm start so the inferior-basin safety check below can re-run
     # PLAIN EM from the IDENTICAL starting point (its escape hatch).
@@ -351,7 +352,7 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
         if safety_warmstart && !needs_fallback
             fb = em_fit_phylo(yf, K_B, Σ_phy;
                               λ_init = Λ_B_warm, σ_eps_init = σ_eps_warm,
-                              σ_phy_init = σ_phy_warm,
+                              σ_phy_init = σ_phy_init === nothing ? nothing : σ_phy_warm,
                               tol = tol, max_iter = max_iter,
                               assert_monotone = assert_monotone)
             if isfinite(fb.logLik) && fb.logLik > ll_sq + safety_tol
@@ -363,7 +364,7 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
         elseif needs_fallback
             fb = em_fit_phylo(yf, K_B, Σ_phy;
                               λ_init = Λ_B_warm, σ_eps_init = σ_eps_warm,
-                              σ_phy_init = σ_phy_warm,
+                              σ_phy_init = σ_phy_init === nothing ? nothing : σ_phy_warm,
                               tol = tol, max_iter = max_iter,
                               assert_monotone = assert_monotone)
             # The polish proved θ_sq is not a maximum; return the best of
