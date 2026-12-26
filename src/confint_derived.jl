@@ -1211,6 +1211,62 @@ function _derived_bound_side(D::Function, bound::Real, edge::Real,
     return (bound, false)
 end
 
+# The data a derived-quantity profile is taken on must be the data the fit was
+# made on. Every deviance is 2(fit.logLik − ℓ_p(c)) with ℓ_p evaluated on the
+# supplied `y`, `X` and `Σ_phy`, and the constrained refits turn their errors
+# into a barrier value. Data of the wrong shape, or a phylogenetic fit without
+# `Σ_phy`, therefore gave (NaN, NaN, :failed) with no message, and a different
+# `y` of the right shape (shifted, rescaled, another sample) gave an interval a
+# few 1e-5 wide around the estimate, labelled `:profile`: every deviance then
+# starts far above the cutoff, so the search closes in on the estimate itself.
+# This checks the shapes and evaluates the objective once at θ̂, outside any
+# `try`. If the supplied data give a log-likelihood at θ̂ below the one the fit
+# reports, the call stops. Data that give a higher value are the case
+# `_profile_deviance` already warns about (#1185) and are left to it. A fit
+# with a retained data record checks its own data in `_gaussian_record_ci`.
+# The same rule as `profile_ci` (confint_profile.jl), kept local to this file.
+const _DERIVED_DATA_RTOL = 1e-6
+function _derived_check_data(fit::GllvmFit, y::AbstractMatrix,
+                             X::Union{Nothing, AbstractArray{<:Real, 3}},
+                             Σ_phy::Union{Nothing, AbstractMatrix},
+                             caller::AbstractString)
+    _has_gaussian_record(fit) && return nothing
+    p = fit.model.p
+    size(y, 1) == p || throw(ArgumentError(
+        "$caller: `y` has $(size(y, 1)) rows but the fit has p = $p traits; pass the " *
+        "data matrix the fit was made on (traits in rows, sites in columns)"))
+    q_full = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+    if X === nothing
+        q_full == 0 || throw(ArgumentError(
+            "$caller: the fit has q = $q_full fixed effects; pass the `X` it was made with"))
+    else
+        (size(X, 1), size(X, 2)) == size(y) || throw(ArgumentError(
+            "$caller: `X` is $(size(X, 1)) × $(size(X, 2)) × $(size(X, 3)) but `y` is " *
+            "$(size(y, 1)) × $(size(y, 2)); pass the `X` the fit was made with"))
+        size(X, 3) == q_full || throw(ArgumentError(
+            "$caller: `X` has $(size(X, 3)) covariate slices but the fit has q = $q_full " *
+            "fixed effects; pass the `X` the fit was made with"))
+    end
+    if fit.model.K_phy > 0 || fit.model.has_phy_unique
+        Σ_phy === nothing && throw(ArgumentError(
+            "$caller: the fit has a phylogenetic block; pass the `Σ_phy` it was fitted with"))
+        size(Σ_phy) == (p, p) || throw(ArgumentError(
+            "$caller: `Σ_phy` must be $p × $p; got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+    end
+    ll = fit.logLik
+    isfinite(ll) || return nothing
+    nll_hat = gaussian_nll_packed(fit.pars.θ_packed, y; spec = _derived_spec(fit),
+                                  X = _profile_free_X(fit, X), Σ_phy = Σ_phy)
+    if !(isfinite(nll_hat) && -nll_hat ≥ ll - _DERIVED_DATA_RTOL * max(1.0, abs(ll)))
+        throw(ArgumentError(
+            "$caller: the supplied `y`, `X` and `Σ_phy` give log-likelihood $(-nll_hat) at " *
+            "the fitted parameters, below the $(ll) the fit reports. They are not the data " *
+            "the fit was made on, so the profile deviance would be measured from the wrong " *
+            "maximum. Pass the same `y` (and `X`, `Σ_phy`) as in the fit call."))
+    end
+    return nothing
+end
+
 """
     profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                        level = 0.95, y = nothing,
@@ -1316,6 +1372,11 @@ Returns a NamedTuple with fields:
                           (one side NaN), or `:failed` (both NaN)
   - `boundary::Bool`    — only when `bounds` is given: `true` when a bound
                           was set to an edge of the support
+
+`y`, `X` and `Σ_phy` must be the data the fit was made on: every deviance is
+measured from `fit.logLik`. Data of the wrong shape, a phylogenetic fit without
+`Σ_phy`, and data whose log-likelihood at the fitted parameters is below
+`fit.logLik` are refused with an `ArgumentError`.
 """
 function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
                             level::Real = 0.95,
@@ -1341,6 +1402,7 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
     y === nothing && throw(ArgumentError(
         "profile_ci_derived requires the data matrix `y`"))
     X = _mean_X(fit, X, size(y, 2))
+    _derived_check_data(fit, y, X, Σ_phy, "profile_ci_derived")
 
     θ̂ = fit.pars.θ_packed
     g_hat = Float64(derived_fn(θ̂))
