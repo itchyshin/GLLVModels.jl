@@ -28,8 +28,6 @@ using Distributions: Poisson
         ("OrderedBetaFit", fit_ordered_beta_gllvm(Yu; K = K, mask = mk, iterations = iters), Yu, (;)),
         ("RowEffectFit", fit_roweffect_gllvm(Yp; family = Poisson(), K = K, mask = mk, iterations = iters), Yp, (;)),
         ("GllvmCovFit", fit_gllvm_cov(Yp; family = Poisson(), X = X, K = K, mask = mk, iterations = iters), Yp, (X = X,)),
-        ("OrdinalFit", fit_ordinal_gllvm(Yo; K = K, mask = mk, iterations = iters), Yo, (;)),
-        ("OrdinalPerTraitFit", fit_ordinal_gllvm_pertrait(Yo; K = K, mask = mk, iterations = iters), Yo, (;)),
         ("OrdinalPerTraitCovFit", fit_ordinal_gllvm_pertrait_cov(Yo; X = X, K = K, mask = mk, iterations = iters), Yo, (X = X,)),
     ]
 
@@ -61,6 +59,14 @@ using Distributions: Poisson
     # fit types that do use the mask are unaffected
     # (the exponential family needs a strictly positive response, #730, so it gets its own Y)
     Ye = max.(Yc, 0.1)
-    fe = fit_exponential_gllvm(Ye; K = K, mask = mk, iterations = 20)
+    fe = fit_exponential_gllvm(Ye; K = K, mask = mk, iterations = iters)
+    @test fe.converged
     @test length(confint(fe, Ye; method = :wald, mask = mk).term) > 0
+    # ordinal fits now accept the mask (refs the ordinal-ci-mask decision, 15 Dec)
+    for fo in (fit_ordinal_gllvm(Yo; K = K, mask = mk, iterations = iters),
+               fit_ordinal_gllvm_pertrait(Yo; K = K, mask = mk, iterations = iters))
+        @test fo.converged
+        ci = confint(fo, Yo; method = :wald, mask = mk)
+        @test all(isfinite, ci.se)
+    end
 end

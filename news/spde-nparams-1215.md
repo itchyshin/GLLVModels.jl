@@ -1,0 +1,1 @@
+- **aic / bic of an SPDELatentFit no longer count tau as a free parameter (refs #1228).** The likelihood is invariant under (Lambda, tau) to (c Lambda, c tau), so the count is now p + rr_theta_len(p, K) + 1 (kappa) plus dispersion, matching gllvmTMB, which maps log_tau_spde off. aic is 2 lower and bic log(n) lower than before. confint_spde_latent is not changed.

@@ -459,4 +459,23 @@ using Distributions
                                               family = ["gaussian", "poisson"],
                                               d = 1, X_lv = X_lv)
     end
+
+    # #1638: the bridge passes X_lv on to the fitter, whose refusal names the fitter.
+    @testset "non-finite X_lv through the bridge names the fitter (#1638)" begin
+        rng = MersenneTwister(7305)
+        p, n = 4, 30
+        yc = Float64.(rand(rng, 0:5, p, n)); yu = clamp.(rand(rng, p, n), 0.05, 0.95)
+        cases = [("gaussian", "fit_gaussian_gllvm", randn(rng, p, n)),
+                 ("poisson", "fit_poisson_gllvm", yc),
+                 ("negbinomial", "fit_nb_gllvm", yc),
+                 ("binomial", "fit_binomial_gllvm", Float64.(rand(rng, 0:1, p, n))),
+                 ("beta", "fit_beta_gllvm", yu),
+                 ("gamma", "fit_gamma_gllvm", 0.5 .+ yu)]
+        for (family, fitter, y) in cases, bad in (NaN, Inf)
+            X = randn(rng, n, 2); X[3, 2] = bad
+            err = try; bridge_fit(; y = y, family = family, d = 1, X_lv = X); nothing; catch e; e; end
+            @test err isa ArgumentError
+            @test err isa ArgumentError && startswith(err.msg, "$fitter: X_lv[3, 2] = $bad is not a finite number")
+        end
+    end
 end

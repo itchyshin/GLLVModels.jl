@@ -145,6 +145,29 @@ end
 # Upper support: α<0 gives finite support y < 1/|α| (h = 1+αy > 0); α≥0 is unbounded.
 _gp1_ymax(α) = α < 0 ? floor(Int, -1 / α - 1e-9) : typemax(Int)
 
+# Total mass of the pmf over its support at α < 0. It is 1 only while |α|μ is small: near
+# the truncation wall it falls below 1 or, worse for a likelihood, rises above it.
+function _gp1_mass(α, μ)
+    1 + α * μ > 0 || return NaN
+    return sum(exp(_glm_logpdf(GeneralizedPoisson1(α), μ, 1, k)) for k in 0:_gp1_ymax(α))
+end
+
+# How far below `from` (< 0) α may be searched: down in steps of 0.01, not past `lo`, while
+# the pmf still sums to 1 within 1e-3 at every mean in `μs`. Beyond that point the
+# likelihood is not that of a probability model: on 0/1 counts with 30% ones it keeps
+# rising to α → −1, above the saturated Bernoulli value, where the pmf sums to 1.08.
+function _gp1_lower_edge(μs, from, lo)
+    proper(α) = all(μ -> abs(_gp1_mass(α, μ) - 1) <= 1e-3, μs)
+    edge = from
+    (from < 0 && proper(from)) || return edge
+    while edge > lo
+        next = max(edge - 0.01, lo)
+        proper(next) || break
+        edge = next
+    end
+    return edge
+end
+
 # CDF F(y)=P(Y≤y) summed from the log-pmf (GP-1 has no Distributions object). Used by
 # Dunn–Smyth residuals; caps at the α<0 truncation support.
 function _gp1_cdf(f::GeneralizedPoisson1, μ, y::Integer)
@@ -294,6 +317,10 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_gp1_gllvm")
+    # A bound of 0 or below (or NaN / Inf) left the profile grid empty and the fit died on
+    # a FieldError (`best` was still `nothing`).
+    (isfinite(α_bound) && α_bound > 0) || throw(ArgumentError(
+        "fit_gp1_gllvm: α_bound must be finite and positive; got $α_bound"))
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gp1_gllvm")
@@ -383,10 +410,63 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
 
     # Brent-refine α on the profile in the bracket around the best grid point, then
     # re-fit (β,Λ) at the refined α from the best warm start. Never accept a worse point.
+    i = findfirst(==(best.α), grid)
+    # When the best grid point is the last (or first) one, the search runs on to the
+    # bound ±0.99·α_bound, not back to that grid point. Bracketing [grid[end-1], grid[end]]
+    # there meant α̂ could never pass the top grid value 1.5 (or go below −0.1) whatever
+    # `α_bound` was, and the fit still reported converged: on counts with a variance/mean
+    # ratio near 40 it returned α̂ = 1.5 exactly for α_bound = 2 and for α_bound = 10,
+    # 0.4 log-likelihood units below the optimum at α = 1.59.
+    # Below zero the support y < 1/|α| is finite, so the lower end stops just above
+    # −1/max(y); beyond it every observed maximum has probability zero. It also stops where
+    # the pmf no longer sums to 1 at the means of the best grid fit (`_gp1_lower_edge`).
+    ymax_obs = 0
+    @inbounds for t in 1:p, s in 1:n
+        (msk === nothing || msk[t, s]) && (ymax_obs = max(ymax_obs, Int(Yc[t, s])))
+    end
+    lo_edge = max(-cap, -(1 - 1e-6) / max(ymax_obs, 1))
+    ends = Float64[]
+    if i == 1
+        μs = Float64[]
+        for s in 1:n
+            ms = msk === nothing ? nothing : view(msk, :, s)
+            os = offset === nothing ? nothing : view(offset, :, s)
+            z = _laplace_mode(GeneralizedPoisson1(best.α), view(Yc, :, s), view(N1, :, s),
+                              best.Λ, best.β, link; mask = ms, offset = os,
+                              maxiter = newton_maxiter, tol = newton_tol)
+            η = best.β .+ best.Λ * z
+            os === nothing || (η = η .+ os)
+            for t in 1:p
+                (ms === nothing || ms[t]) || continue
+                push!(μs, _clamp_mu(GeneralizedPoisson1(best.α), linkinv(link, _clamp_eta(η[t]))))
+            end
+        end
+        push!(ends, _gp1_lower_edge(μs, grid[1], lo_edge))
+    end
+    i == length(grid) && push!(ends, cap)
+    # That stretch is first scanned in 6 steps, each warm-started from the one before, and
+    # Brent then works between the neighbours of the best point. Brent assumes one peak, and
+    # over the whole stretch the profile can have two: at fixed α the (β, Λ) problem can have
+    # one optimum with large loadings and one with small, and which is higher changes with α.
+    # Brent alone could then settle on the lower peak, well short of the bound.
+    from = best
+    for edge in ends
+        edge == from.α && continue
+        βs, Λs = from.β, from.Λ
+        for α in range(from.α, edge; length = 7)[2:end]
+            r = fit_bL(α, βs, Λs)
+            if r.nll < 1e11                            # chain only from feasible fits
+                βs, Λs = r.β, r.Λ
+            end
+            push!(grid, α)
+            r.nll < best.nll && (best = (α = α, β = r.β, Λ = r.Λ, nll = r.nll,
+                                         converged = r.converged, iters = r.iters))
+        end
+    end
+    sort!(grid)
     fit_star = best
     i = findfirst(==(best.α), grid)
-    lo = i == 1 ? grid[1] : grid[i - 1]
-    hi = i == length(grid) ? grid[end] : grid[i + 1]
+    lo, hi = grid[max(i - 1, 1)], grid[min(i + 1, length(grid))]
     if hi > lo
         rb = Optim.optimize(α -> fit_bL(α, best.β, best.Λ).nll, lo, hi, Optim.Brent();
                             abs_tol = 1e-3)

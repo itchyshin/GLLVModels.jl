@@ -11,7 +11,8 @@
 # anything.
 #
 # R conventions this struct follows (differ from `AugmentedPhy`,
-# `src/sparse_phy.jl`, which is leaves-first with the root INCLUDED):
+# `src/sparse_phy.jl`, which has the root INCLUDED and its tips at `leaf_indices`,
+# leaves first when it comes from `augmented_phy`):
 #   * tree: root already dropped        -> n_aug = 2p − 2, full rank
 #   * animal / sparse Ainv: tip-only    -> n_aug = p, identity tip map
 #     or ancestors kept                 -> n_aug > p, tips mapped in
@@ -142,7 +143,7 @@ function PrecisionPhy(phy::AugmentedPhy{T}; correlation::Bool = false) where {T}
     p = phy.n_leaves
     n_total = phy.n_total
     keep = filter(i -> i != phy.root_index, 1:n_total)
-    Q_cond = phy.Q_topology[keep, keep]     # Julia order here: leaves 1:p, internals p+1:n_aug
+    Q_cond = phy.Q_topology[keep, keep]     # still in the caller's node order
     n_aug = n_total - 1
     n_aug == 2p - 2 ||
         error("internal indexing error: expected n_aug = 2p - 2 = $(2p - 2), got $n_aug")
@@ -162,8 +163,11 @@ function PrecisionPhy(phy::AugmentedPhy{T}; correlation::Bool = false) where {T}
         # phy.Q_topology already has phy.scale baked in — nothing to do.
     end
 
-    # Reorder Julia's leaves-first Q_cond to R's internal-first/tips-last.
-    perm = vcat(collect((p + 1):n_aug), collect(1:p))
+    # Reorder Q_cond to R's internal-first/tips-last. The tips are `phy.leaf_indices`:
+    # `augmented_phy` numbers them 1:p, but a `make_phy` tree can have an internal node
+    # numbered below a tip.
+    leaf_pos = Int[phy.root_index < l ? l - 1 : l for l in phy.leaf_indices]
+    perm = vcat(setdiff(1:n_aug, leaf_pos), leaf_pos)
     Q_R = SparseMatrixCSC{Float64,Int}(Q_cond[perm, perm])
 
     species_aug_id = collect((n_aug - p + 1):n_aug)

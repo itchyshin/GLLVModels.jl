@@ -56,6 +56,26 @@ function _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
                          maxiter::Integer = 50, tol::Real = 1e-9)
     p, n = size(Y)
     u = zeros(n_block)
+    # Log-posterior of u up to a constant, with the clamps the caller applies.
+    function logpost(v)
+        ηv = _clamp_eta.(β .+ view(v, leaf_pos))
+        μv = _clamp_mu.(Ref(family), linkinv.(Ref(link), ηv))
+        acc = 0.0
+        for t in 1:p, s in 1:n
+            acc += _glm_logpdf(family, μv[t], N[t, s], Y[t, s])
+        end
+        return acc - 0.5 * dot(v, Q * v)
+    end
+    f = logpost(u)
+    # A full Fisher step from `β` far below the data overshoots into the η clamp,
+    # where the clamped score pulls `u` back by about one unit per iteration: the
+    # loop then ends at `maxiter` thousands of units from the mode and the caller
+    # returned that point's value (about -5e14) as the Laplace marginal. Halve the
+    # step until the log-posterior does not decrease. Full steps are still taken
+    # wherever they take the search uphill. A search that already converged gives the
+    # same result, but not always by the same steps: a step that went downhill on the
+    # way to the mode is now halved.
+    damp = isfinite(f)
     local cholH
     for _ in 1:maxiter
         a = u[leaf_pos]                              # length p species effects
@@ -77,8 +97,21 @@ function _phylo_glm_mode(family, Y, N, β, link, Q, leaf_pos, n_block;
         end
         Δ = cholH \ grad
         all(isfinite, Δ) || return nothing, nothing
-        u .+= Δ
-        maximum(abs, Δ) < tol && break
+        step = 1.0
+        if damp
+            slack = 1e-10 * (1 + abs(f))
+            f_new = logpost(u .+ Δ)
+            halvings = 0
+            while !(isfinite(f_new) && f_new >= f - slack) && halvings < 60
+                step /= 2
+                halvings += 1
+                f_new = logpost(u .+ step .* Δ)
+            end
+            (isfinite(f_new) && f_new >= f - slack) || break
+            f = f_new
+        end
+        u .+= step .* Δ
+        step * maximum(abs, Δ) < tol && break
     end
     return u, cholH
 end
