@@ -2117,6 +2117,24 @@ function residuals(fit::MultinomialFit, Y::AbstractVecOrMat;
     return R
 end
 
+"""
+    getLV(fit::MultinomialFit, Y; rotate=true) -> n×0 matrix
+
+Site latent scores for a multinomial fit. v1 is fixed-effects softmax with no
+latent variables (`K = 0`), so this returns an `n×0` `Matrix{Float64}`: one row
+per site and no score columns. `Y` uses the same encoding as [`predict`](@ref)
+(`1×n` integer categories, length-`n` vector, or `K×n` one-hot). `rotate` is
+accepted for signature symmetry with the Laplace families and is ignored,
+because there are no loadings to rotate. Covariate fits do not need `X`: the
+empty score matrix does not depend on the linear predictor.
+"""
+function getLV(fit::MultinomialFit, Y::AbstractVecOrMat; rotate::Bool = true)
+    y, K = _multinomial_response(Y; n_categories = fit.n_categories)
+    K == fit.n_categories || throw(DimensionMismatch(
+        "getLV: Y implies K=$K but fit has n_categories=$(fit.n_categories)"))
+    return zeros(Float64, length(y), 0)
+end
+
 # ---------------------------------------------------------------------------
 # Ordinal post-fit methods (ordered categories 1:C; cumulative logit, common
 # ordered cutpoints τ; latent η = (Λz)_t, no intercept). The "fitted value" is
