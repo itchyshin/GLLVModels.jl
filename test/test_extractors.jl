@@ -48,6 +48,24 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test_throws ArgumentError extract_Sigma(fit; part = :bogus)
     end
 
+    @testset "extract_Sigma(::PoissonFit) — latent scale (Y arg and stored μ̂)" begin
+        Random.seed!(109)
+        p, K, n = 4, 1, 120
+        Y = round.(Int, [max(0, round(exp(0.3 * randn() + 1.2))) for _ in 1:p, _ in 1:n])
+        fit = fit_poisson_gllvm(Y; K = K)
+        ref = sigma_y_site(fit, Y)
+        out_y = extract_Sigma(fit, Y)
+        @test out_y.Sigma ≈ ref atol = 1e-10
+        @test out_y.R ≈ correlation(fit, Y) atol = 1e-10
+        out_stored = extract_Sigma(fit)
+        @test out_stored.Sigma ≈ ref atol = 1e-10
+        shared = extract_Sigma(fit, Y; part = :shared)
+        @test shared.Sigma ≈ fit.Λ * fit.Λ' atol = 1e-10
+        uniq = extract_Sigma(fit, Y; part = :unique)
+        @test extract_Sigma(fit, Y; part = :total).Sigma ≈ shared.Sigma + Diagonal(uniq.s) atol = 1e-10
+        @test_throws ArgumentError extract_Sigma(fit, Y; level = :unit_obs)
+    end
+
     @testset "extract_Sigma(::GllvmFit) — J2 (W tier + diag)" begin
         Random.seed!(102)
         p, K_B, K_W, n = 4, 1, 1, 400
