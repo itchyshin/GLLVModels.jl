@@ -1,0 +1,16 @@
+PROVENANCE
+tool: Rscript test/parity/fixtures/miss_spatial/generate_miss_spatial.R
+R: 4.3.3
+gllvmTMB: 0.9.1
+gllvmTMB_sha: 79f276a56ed3c2c48fadc38c96e6e0feb514a668
+TMB: 1.9.25
+fmesher: 0.8.0
+seed: 1205
+family: gaussian()
+formula: value ~ 0 + trait + spatial_latent(0 + trait | coords, d = 1)
+mesh: observation sites are a 4x4 lattice on [0,1]^2. The fitted mesh is fmesher::fm_rcdt_2d_inla(loc=lattice, cutoff=0, extend=list(), refine=list()). nodes.csv and tris.csv are that mesh (1-based triangles). locs.csv are the lattice sites.
+threads: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TMB::openmp(1)
+convergence: 0
+loglik: -42.012242688503676
+Generated values are numeric outputs and the simulated response only.
+No gllvmTMB source is copied into this fixture.

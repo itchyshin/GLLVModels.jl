@@ -29,7 +29,7 @@
   },
   {
    "path": "test/fixtures/gen_bridge_readback_p1.R",
-   "sha256": "2cc96a38d7bb175390de5d53e74dd27ef96cfb33bbd6ba901ebc2e3cd67f7f0e"
+   "sha256": "a23e009f7a24d8b4895c6cd656fd72dd554cf1ad26f0e195764f61fe00ca7f2b"
   }
  ],
  "source_tests": [

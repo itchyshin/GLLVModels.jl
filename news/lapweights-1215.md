@@ -1,0 +1,1 @@
+- **`marginal_loglik_laplace`: a negative or non-finite weight at an observed cell is an `ArgumentError` (row Q-F09-4).** `weights = -ones(p, n)` on binary data returned a positive "log-likelihood" and NaN weights returned `NaN`, with no message. The wording is the fitters' rule for their `weights` keyword. Weights at masked cells are still ignored, and zero weights are allowed.

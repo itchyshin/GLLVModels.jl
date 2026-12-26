@@ -111,8 +111,11 @@ function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=f
     info=AGHQFitInfo(request,:aghq,k,k,length(problem.grid.logw),selected.stop_reason,false,Inf,c,base_controls,
         result,deepcopy(selected.adaptation),data,_aghq_data_digest(data),mode_gradient)
     selected.parameter_shift==0 && @warn "AGHQ returned its warm start without parameter movement" reason=selected.stop_reason
+    # Keep the training offset on the fit, as the Laplace fit does: post-fit code with no AGHQ
+    # branch (link_residual) reads `fit.offset`, and `nothing` there means "fitted without an offset".
     return PoissonFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
-        selected.converged,selected.passes,nothing,copy(t),:observed,info)
+        selected.converged,selected.passes,nothing,copy(t),:observed,info,
+        raw_offset===nothing ? nothing : copy(prediction_offset),nothing)
 end
 # Best of `n_init` Laplace fits (#915). Start 1 is the unchanged default call; the extra
 # starts replace `Λ_init` with a seeded lower-triangular draw. Converged fits rank before
@@ -138,7 +141,8 @@ function _poisson_best_of_starts(Y,K,n_init,kwargs)
     return best
 end
 _poisson_with_integration(f::PoissonFit,i)=PoissonFit(f.β,f.Λ,f.link,f.loglik,f.converged,
-    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights)
+    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights,f.optimizer_info,
+    f.trait_mean_response)
 _is_poisson_aghq(f)=f isa PoissonFit && f.integration!==nothing && f.integration.actual===:aghq
 
 function _poisson_aghq_problem(fit::PoissonFit,Y;mask=nothing,offset=nothing,require_identity=false)
