@@ -10,6 +10,10 @@ import Tables
 
 const _TEMPORAL_ACTION = "See `temporal_latent()` for the admitted temporal workflow."
 
+# AR1 gaps and lags are Int64 powers of the persistence: a difference of 2^63 or more
+# between two occasions of one series does not fit. The occasions themselves have no limit.
+const _TEMPORAL_AR1_GAP_LIMIT = 2.0^63
+
 """
     TemporalContractError(message, kind)
 
@@ -294,6 +298,13 @@ function _parse_temporal_term(term::TemporalTerm, cols::NamedTuple; trait::Symbo
         occ = sort(unique(times[row_series .== s]))
         if length(occ) < 3 || any(diff(occ) .<= 0)
             abort("Each temporal series needs at least three strictly ordered occasions.")
+        end
+        # The likelihood takes the lag between any two occasions of a series, so the
+        # largest one must fit; it stopped with a raw InexactError.
+        if term.structure === :ar1 && occ[end] - occ[1] >= _TEMPORAL_AR1_GAP_LIMIT
+            abort("AR1 `time` has a gap that is too large: two occasions of one series must differ by less than 2^63.";
+                info="Series `$(s)` runs from $(occ[1]) to $(occ[end]).",
+                action="Use a coarser time unit, or `structure = :ou` for elapsed time.")
         end
     end
     pairs = sort(unique(collect(zip(row_series, times))); by=x -> (x[1], x[2]))

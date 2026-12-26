@@ -116,6 +116,32 @@ function _grouped_warn_identification(terms, p::Integer)
     return nothing
 end
 
+# Binomial with one trial per cell: the unique (trait-specific) variance next to
+# a latent term is not identified from binary data. R gllvmTMB drops it with a
+# message; do the same here (the latent term is kept, `unique` is cleared).
+# Where R does it: always at `:unit`, and at the other levels only when every column has
+# its own label (R's `per_row_diag_W`). With repeated columns per label the 0/1 rows do
+# identify the variance, and there the caller's `unique = true` is kept. `labels` holds
+# one label vector per term; `nothing` means one column per label.
+function _grouped_drop_binary_unique(terms, trials::AbstractMatrix, kind::Symbol, labels = nothing)
+    kind === :binomial && all(==(1.0), trials) || return terms
+    any(term -> term.mode === :latent && term.unique, terms) || return terms
+    out = GroupingTerm[]
+    for (i, term) in enumerate(terms)
+        per_column = labels === nothing || allunique(labels[i])
+        if term.mode === :latent && term.unique && (per_column || term.name === :unit)
+            if per_column
+                @info "Binomial with one trial per cell: dropping the unique variances (unique=true) next to the latent term; they are not identified from binary data. The fit is the latent-only model, as in R gllvmTMB." source=term.name
+            else
+                @info "Binomial with one trial per cell: dropping the unique variances (unique=true) next to the latent term at the unit level, as R gllvmTMB does for its default Psi. The fit is the latent-only model. The repeated columns per unit could identify these variances: to estimate them, sum the repeats to one column per unit and pass the counts as N." source=term.name
+            end
+            term = GroupingTerm(term.name, term.mode, term.rank, false, false)
+        end
+        push!(out, term)
+    end
+    return out
+end
+
 function _warn_covariance_redundancy(source, parameter_count, covariance_dimension)
     parameter_count > covariance_dimension || return nothing
     @warn "Covariance is structurally non-identifiable in its current coordinates; loadings and unique variances cannot be separated. Total covariance may still be identifiable. Use a non-redundant supported covariance representation; full-coordinate Wald intervals may be unavailable." source parameter_count covariance_dimension
@@ -280,18 +306,26 @@ function _grouped_initial_parameters(data::Matrix{Float64}, D::Matrix{Float64},
         terms::Vector{GroupingTerm})
     p = size(data, 1)
     theta = collect(D \ vec(data))
+    # Scale-aware start (Q-F16B-2): group SDs and loadings start at a fraction of the
+    # residual SD of the mean-only fit (when that is above 1), not at the fixed 0.25 / O(1).
+    # On a response of size 1e4 or more the fixed start sits where the likelihood is flat in the group
+    # variance and LBFGS stops at once.
+    residual = vec(data) - D * view(theta, 1:size(D, 2))
+    residual_sd = std(residual)
+    # one-sided: a response below unit scale keeps the fixed start, which already works there
+    scale = isfinite(residual_sd) ? max(residual_sd, 1.0) : 1.0
+    group_log_sd = log(0.25 * scale)
     for term in terms
         if term.mode === :latent
-            append!(theta, init_theta_rr(p, term.rank))
-            term.unique && append!(theta, fill(log(0.25), term.common ? 1 : p))
+            append!(theta, scale .* init_theta_rr(p, term.rank))
+            term.unique && append!(theta, fill(group_log_sd, term.common ? 1 : p))
         elseif term.mode === :indep
-            append!(theta, fill(log(0.25), term.common ? 1 : p))
+            append!(theta, fill(group_log_sd, term.common ? 1 : p))
         else
-            append!(theta, init_theta_rr(p, p))
+            append!(theta, scale .* init_theta_rr(p, p))
         end
     end
-    residual = vec(data) - D * view(theta, 1:size(D, 2))
-    push!(theta, log(max(std(residual) / 2, 0.1)))
+    push!(theta, log(max(residual_sd / 2, 0.1)))
     return theta
 end
 

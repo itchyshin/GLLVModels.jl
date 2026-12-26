@@ -74,8 +74,10 @@ _clamp_mu_prop(μ) = clamp(μ, 1e-6, 1 - 1e-6)
 _link_residual_one(::Normal, ::IdentityLink, μ̂::Real, dispersion) = 0.0
 
 # Poisson-log: lognormal-Poisson approximation log(1 + 1/μ̂). extract-sigma.R 171.
+# A mean that is not finite and positive has no such residual: NaN, as R's NA. (It
+# was 0, the μ̂ → ∞ limit, which reads as "no residual" and gives a communality of 1.)
 function _link_residual_one(::Poisson, ::LogLink, μ̂::Real, dispersion)
-    return (isfinite(μ̂) && μ̂ > 0) ? log1p(1 / μ̂) : 0.0
+    return (isfinite(μ̂) && μ̂ > 0) ? log1p(1 / μ̂) : NaN
 end
 
 # Binomial: constant per link (μ̂ / dispersion unused).
@@ -156,12 +158,17 @@ function _masked_trait_mean(μ::AbstractMatrix, mask)
 end
 
 function _trait_mean_fitted(fit::PoissonFit, Y::AbstractMatrix; mask = nothing)
+    # `getLV` reads a `missing` cell of `Y` as unobserved when no mask is given. The
+    # per-trait mean must skip the same cells, or `link_residual(fit, Y)` on a `Y` with
+    # `missing` differs from `link_residual(fit, Y; mask = observed_mask(Y))`. A mask that
+    # marks a `missing` cell as observed is an error, as in the fitters.
+    mask = _resolve_obs_mask_cells(mask, Y)
     if _has_lv_predictor(fit)
         # An X_lv fit cannot reconstruct per-site latent scores without X_lv (which
         # this latent-scale Σ extractor does not carry). The marginal per-trait mean
         # count is a consistent estimate of the Poisson rate for the link-implicit
         # residual scaling; the X_lv-route Σ is a point-estimate report only.
-        return _masked_trait_mean(Float64.(Y), mask)
+        return _masked_trait_mean(Float64.(_sanitize_missing(Y, 0)), mask)
     end
     Z = getLV(fit, Y; rotate = false, mask = mask)
     η = fit.β .+ fit.Λ * Z'

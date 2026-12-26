@@ -64,3 +64,28 @@ end
                                         sigma_eps_fixed=0.2)
     @test_throws ArgumentError select_lv(fill(0.5, 3, 4), [source]; options..., criterion=:bic)
 end
+
+@testset "Poisson information scores with a singular covariance" begin
+    # Two measurements per group and no measurement-level source, so the
+    # covariance of the 24 counts has many eigenvalues that are zero up to rounding.
+    Y = [1 2 4 5 2 1 3 4; 2 3 3 2 1 1 4 5; 1 1 0 2 2 3 3 2]
+    p, n = size(Y)
+    groups = repeat(1:4; inner=2)
+    K = [0.6^abs(i-j) for i in 1:4, j in 1:4]
+    sources = [SourceCovariance(K; groups, name=:phy, mode=:indep),
+               SourceCovariance(Matrix{Float64}(I, 4, 4); groups, name=:tip, rank=1, unique=true)]
+    for criterion in (:aic, :bic, :bic_sites)
+        result = select_lv(Y, sources; ranks=(tip=0:1,), family=GLLVModels.Poisson(),
+                           criterion, site_groups=groups)
+        @test result.complete
+        @test all(a -> a.status === :ok && isfinite(getproperty(a, criterion)), result.attempts)
+    end
+    design = GLLVModels._trait_mean_design(p, n)
+    beta = GLLVModels._laplace_rank_start(Y, design, sources)[1:p]
+    covariance = sum(kron(s.projection * s.covariance * s.projection', Matrix(0.2I, p, p))
+                     for s in sources)
+    value(V) = GLLVModels._laplace_rank_point(vec(Float64.(Y)), ones(length(Y)), design, V, beta;
+                                              allow_roundoff_psd=true)
+    @test isfinite(value(covariance))
+    @test value(covariance - 0.01I) == -Inf
+end

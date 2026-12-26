@@ -31,6 +31,10 @@ Result of [`spatial_indep`](@ref) and [`spatial_scalar`](@ref).
 (length `p`); when `common` is true every entry is the single tied scale.
 `κ` is the shared inverse range, `σ2` the shared Gaussian nugget, `loglik`
 the joint marginal log-likelihood, and `nodes` / `tris` the mesh.
+
+`converged` is `false` when the optimiser reported success but every `τ` and `κ`
+stayed at its start and the fitted field did not change the log-likelihood.
+Rescale `Y` to a standard deviation near 1 and refit before reading `κ` or `τ`.
 """
 struct SPDEIndepFit
     β::Vector{Float64}
@@ -88,6 +92,11 @@ The bar LHS must be `0 + trait`. `common` and `rho` may be written in the
 term. A keyword passed as well must agree with the term. `rho` other than 1,
 an augmented LHS, and the pre-0.1.4 orientation `coords | trait` are refused.
 `d` is not an argument of this term.
+
+Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `Y` to a
+standard deviation near 1 and refit. If the rescaled fit still reports no field, the
+data may contain no detectable spatial field.
 """
 function spatial_indep end
 
@@ -137,6 +146,11 @@ calls fit that same model.
 
 `common` is not an argument here. `family` must be `Normal()`, as for
 `spatial_indep`. `rho` other than 1 is refused.
+
+Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `Y` to a
+standard deviation near 1 and refit. If the rescaled fit still reports no field, the
+data may contain no detectable spatial field.
 """
 function spatial_scalar end
 
@@ -225,6 +239,8 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
         "spatial_indep: locs must have one row per site (M = $M); got $(size(locs, 1))"))
     κ_init > 0 || throw(ArgumentError("spatial_indep κ_init must be positive; got $κ_init"))
     τ_init > 0 || throw(ArgumentError("spatial_indep τ_init must be positive; got $τ_init"))
+    _spde_check_start_scale("spatial_indep", "κ_init", κ_init)      # Inf passes `> 0`
+    _spde_check_start_scale("spatial_indep", "τ_init", τ_init)
     Yv = Matrix{Float64}(Y)
     if !all(isfinite, Yv)
         throw(ArgumentError(
@@ -276,6 +292,10 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
     κ̂ = exp(θ̂[p + nτ + 1])
     σ2̂ = exp(θ̂[p + nτ + 2])
     ll, conv, it = _spde_fit_verdict(res, θ0)
+    if conv && _spde_no_field_at_start(θ̂, θ0, (p + 1):(p + nτ + 1), ll,
+                                       _spde_iid_loglik(Yv .- β̂, σ2̂))
+        conv = false                       # no τ and no κ left the no-field plateau
+    end
     return SPDEIndepFit(β̂, τ̂, κ̂, σ2̂, common, ll, conv, it, nodes, tris, Int(α))
 end
 

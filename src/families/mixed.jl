@@ -243,7 +243,7 @@ function _mixed_logpost(families::AbstractVector, links::AbstractVector,
     q = -0.5 * dot(z, z)
     @inbounds for t in 1:p
         ismissing(y[t]) && continue
-        ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+        ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
         μt = _clamp_mu(families[t], linkinv(links[t], ηt))
         q += _glm_logpdf(families[t], μt, n[t], y[t])
     end
@@ -308,7 +308,7 @@ function _mixed_laplace_mode(families::AbstractVector, links::AbstractVector,
             if ismissing(y[t])                  # NA-aware FIML: drop the missing cell
                 s[t] = zero(T); W[t] = zero(T)  # 0 score/weight ⇒ leaves A SPD, off the mode
             else
-                ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+                ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
                 μt = _clamp_mu(families[t], linkinv(links[t], ηt))
                 met = mu_eta(links[t], ηt)
                 s[t] = _glm_score(families[t], μt, n[t], met, y[t])
@@ -404,7 +404,7 @@ function _mixed_loglik_site(families::AbstractVector, links::AbstractVector,
         if ismissing(y[t])                      # NA-aware FIML: drop the missing cell
             W[t] = zero(T)                      # 0 weight (off A); skipped in the ℓ sum
         else
-            ηt = _clamp_eta(_mixed_eta(β, η, offset, t))
+            ηt = _clamp_eta(links[t], _mixed_eta(β, η, offset, t))
             μt = _clamp_mu(families[t], linkinv(links[t], ηt))
             met = mu_eta(links[t], ηt)
             # Per-trait log-det curvature. Each trait takes ITS OWN family's
@@ -487,6 +487,12 @@ Fields:
 - `loglik::Float64`, `converged::Bool`, `iterations::Int` — universal fit fields.
 - `offset` — the p×n training offset the fit was made with (`nothing` when it had
   none); [`predict`](@ref) and [`getLV`](@ref) use it by default.
+- `N` — the p×n Binomial trial counts the fit was given (`nothing` when none were
+  given, i.e. one trial per cell). [`predict`](@ref), [`getLV`](@ref),
+  [`link_residual`](@ref), [`sigma_y_site`](@ref), [`correlation`](@ref) and
+  [`communality`](@ref) use it by default when the call passes no `N`; an explicit `N`
+  wins. If `Y` has a different number of sites than the stored `N` and no `N` is
+  passed, they throw an `ArgumentError` asking for `N`.
 """
 struct MixedFamilyFit
     β::Vector{Float64}
@@ -501,13 +507,38 @@ struct MixedFamilyFit
     converged::Bool
     iterations::Int
     offset::Union{Nothing, Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    N::Union{Nothing, Matrix{Int}}            # training Binomial trial counts (p×n); `nothing` = none given
 end
 
 # Pre-offset compat tier (11 positional args): no stored training offset.
 MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
                loglik, converged, iterations) =
     MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
-                   loglik, converged, iterations, nothing)
+                   loglik, converged, iterations, nothing, nothing)
+
+# Pre-N compat tier (12 positional args): no stored trial counts.
+MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
+               loglik, converged, iterations, offset) =
+    MixedFamilyFit(β, Λ, families, links, dispersion, disp_index, n_disp, link,
+                   loglik, converged, iterations, offset, nothing)
+
+# Trials to keep on the fit: an Int copy when every count is a finite whole number, else
+# `nothing` (a fit given fractional or non-finite counts keeps its old outcome and stores no N).
+_mixed_stored_trials(::Nothing) = nothing
+_mixed_stored_trials(N::AbstractMatrix) =
+    all(x -> x isa Real && isfinite(x) && x == round(x), N) ? Matrix{Int}(N) : nothing
+
+# Trial counts for a post-fit call: an explicit `N` wins; otherwise the stored `N`
+# (when `Y` has its number of sites); otherwise one trial per cell if the fit was given
+# none. A site-count mismatch with the stored `N` is an error, never a silent N = 1.
+function _mixed_resolve_N(fit::MixedFamilyFit, N, Y::AbstractMatrix, caller::AbstractString)
+    N === nothing || return N
+    p, n = size(Y)
+    fit.N === nothing && return ones(Int, p, n)
+    size(fit.N) == (p, n) && return fit.N
+    throw(ArgumentError("$caller: Y has $n sites but the fit stored Binomial trial counts " *
+        "N for $(size(fit.N, 2)) sites; pass `N` (a $(p)×$(n) matrix of trial counts) for this Y"))
+end
 
 function Base.show(io::IO, f::MixedFamilyFit)
     p, K = size(f.Λ)
@@ -601,7 +632,9 @@ Arguments:
   `Beta()` (Ordinal is not yet available for mixed-family fits).
 - `links` — length-`p` links; defaults to each family's canonical link.
 - `K::Integer` — latent dimension.
-- `N` — Binomial trial counts (`p×n`); defaults to all-ones.
+- `N` — Binomial trial counts (`p×n`); defaults to all-ones. The fit keeps it in
+  `fit.N`, and the post-fit methods ([`predict`](@ref), [`getLV`](@ref),
+  [`link_residual`](@ref), [`correlation`](@ref), ...) use it when called without `N`.
 - `offset` — a known addition to the linear predictor, η = β + offset + Λz: a `p×n`
   matrix (the layout of `Y`), a scalar, or a length-`p` vector (one per trait),
   normalised as in [`fit_gllvm`](@ref). A zero offset on a non-count trait next to
@@ -615,9 +648,10 @@ Arguments:
   two-source contract) is not admitted here.
 
 Each `Normal()` trait carries its own residual SD (as in CRAN `gllvm`). gllvmTMB
-instead estimates one shared `sigma_eps` for all Gaussian traits in a mixed-family fit,
-so with two or more Gaussian traits `logLik` and `aic` are not comparable across the
-two programs (Julia's is higher, with more parameters); see the gllvmTMB parity page.
+instead estimates one shared `sigma_eps` for all Gaussian traits in a mixed-family fit.
+With two or more Gaussian traits the per-trait SD adds parameters, so the two programs'
+`logLik`, `df`, `aic` and `bic` are not expected to match; the sign of the `aic`
+difference is not fixed. See the gllvmTMB parity page.
 
 The L-BFGS gradient is a DIRECT ForwardDiff gradient of the pure-value mixed
 marginal (correctness-first v1; analytic per-trait kernels are future performance
@@ -649,6 +683,11 @@ function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVe
 
     _check_mixed_offset_admission(offset, families)
     _check_mixed_response_support(families, Y, N; caller = "fit_mixed_gllvm")
+    # A trait whose cells are all `missing` has no data for its intercept, loading or
+    # dispersion: the NA-aware objective drops every one of its cells, so the fit kept them at
+    # their start values, reported convergence and counted them in `dof`. Same rule and
+    # message as the Laplace and VA fitters (`_check_every_trait_observed`, #1134).
+    any(ismissing, Y) && _check_every_trait_observed(observed_mask(Y), Y)
 
     # Family-aware PPCA warm start: per-trait link-scale pseudodata, one SVD.
     Zemp = Matrix{Float64}(undef, p, n)
@@ -707,7 +746,8 @@ function fit_mixed_gllvm(Y::AbstractMatrix; mask = nothing, families::AbstractVe
         disp_index[t] > 0 && (dispersion[t] = _positive_from_log(θ̂[p + rr + disp_index[t]]))
     end
     return MixedFamilyFit(β̂, Λ̂, families_bare, links_v, dispersion, disp_index,
-                          n_disp, links_v[1], _fit_verdict(res)..., _stored_offset(offset))
+                          n_disp, links_v[1], _fit_verdict(res)..., _stored_offset(offset),
+                          _mixed_stored_trials(N))
 end
 
 # ===========================================================================
@@ -727,13 +767,17 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`N` (Binomial trial counts, p×n) defaults to the fit's stored `fit.N`; an explicit `N`
+wins. If `Y` has a different number of sites than the stored `N` and no `N` is passed,
+an `ArgumentError` asks for `N`.
 """
 function getLV(fit::MixedFamilyFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix} = nothing, rotate::Bool = true,
                offset = nothing)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV")
-    Nm = N === nothing ? ones(Int, p, n) : N
+    Nm = _mixed_resolve_N(fit, N, Y, "getLV")
     K = size(fit.Λ, 2)
     # dispersion[t] is NaN for non-dispersion traits; a unit sentinel keeps the
     # marker well-formed (Poisson/Binomial markers ignore the value anyway).
@@ -763,6 +807,7 @@ In-sample fitted values at the Laplace mode. `type=:link` returns
 On a fit made with an `offset`, `η` includes it: the stored training offset
 (`fit.offset`) when `Y` has the training size, otherwise the `offset` you pass.
 New units from an offset fit without an `offset` are refused (see [`getLV`](@ref)).
+`N` defaults to the fit's stored trial counts, as in [`getLV`](@ref).
 """
 function predict(fit::MixedFamilyFit, Y::AbstractMatrix;
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing,
@@ -814,10 +859,12 @@ _mixed_trait_residual(::Normal, ::IdentityLink, μ̂, σ::Real) = Float64(σ)^2
 """
     link_residual(fit::MixedFamilyFit, Y; N=nothing) -> Vector{Float64}
 
-Per-trait link-implicit residual variance σ²_d (length `p`) for a mixed fit —
+Per-trait link-implicit residual variance `σ²_d` (length `p`) for a mixed fit —
 the diagonal added to `ΛΛᵀ` to put all traits on a common latent scale. Each
 GLM trait calls the scalar `link_residual(family_t, link_t, μ̂_t, disp_t)`;
-a Normal trait contributes its per-trait variance σ_t².
+a Normal trait contributes its per-trait variance `σ_t²`. `N` defaults to the fit's
+stored trial counts (see [`getLV`](@ref)); `sigma_y_site`, `correlation` and
+`communality` pass it through.
 """
 function link_residual(fit::MixedFamilyFit, Y::AbstractMatrix;
                        N::Union{Nothing, AbstractMatrix} = nothing)
@@ -861,11 +908,12 @@ function communality(fit::MixedFamilyFit, Y::AbstractMatrix;
 end
 
 # ---------------------------------------------------------------------------
-# Information criteria for the three fits that are not in `AnyGllvmFit` (refs #1149):
+# Information criteria for the two fits that are not in `AnyGllvmFit` (refs #1149):
 # `loglikelihood`, `dof`, `aic`, `bic`, `nobs`, with the same conventions as
 # `AnyGllvmFit` in src/postfit.jl (aic = 2k - 2ll; nobs = p*n observed cells; the
-# bic(fit, Y) form uses nobs). `_loglik` and `_nparams` already exist for
-# OrderedBetaFit and QuadraticFit; the mixed-family count is beta + reduced Lambda +
+# bic(fit, Y) form uses nobs). A type must be in only one of the two unions, or every
+# method below is ambiguous for it. `_loglik` and `_nparams` already exist for
+# QuadraticFit; the mixed-family count is beta + reduced Lambda +
 # one dispersion per dispersion-carrying trait (`n_disp`), as for the other fits.
 # ---------------------------------------------------------------------------
 _loglik(fit::MixedFamilyFit) = fit.loglik
@@ -874,7 +922,7 @@ function _nparams(fit::MixedFamilyFit)
     return length(fit.β) + (p * K - div(K * (K - 1), 2)) + fit.n_disp
 end
 
-const _IcExtraFit = Union{OrderedBetaFit, QuadraticFit, MixedFamilyFit}
+const _IcExtraFit = Union{QuadraticFit, MixedFamilyFit}
 
 StatsAPI.loglikelihood(fit::_IcExtraFit) = _loglik(fit)
 StatsAPI.dof(fit::_IcExtraFit) = _nparams(fit)
@@ -884,7 +932,7 @@ StatsAPI.bic(fit::_IcExtraFit, n::Integer) =
 StatsAPI.bic(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 function StatsAPI.nobs(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    mask !== nothing && return _count_mask(mask, Y)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end

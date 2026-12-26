@@ -166,12 +166,12 @@ function _make_icc_closure(spec::NamedTuple, t::Integer)
 end
 
 # `proportions(fit; component)[t]` from the packed θ. The `:shared` share is the
-# communality, so it reuses `_communality_packed` (identical value, bit for bit).
+# site-denominator communality, so it reuses `_communality_packed(; denominator = :site)`.
 # AD-friendly. Callers check that the component is defined for the fit (a block
 # the fit does not have makes the share identically zero).
 function _proportion_packed(θ::AbstractVector, spec::NamedTuple, t::Integer,
                             component::Symbol)
-    component === :shared && return _communality_packed(θ, spec, t)
+    component === :shared && return _communality_packed(θ, spec, t; denominator = :site)
     u = _derived_unpack(θ, spec)
     Σ = _sigma_y_site_from_unpacked(u, spec)
     num = if component === :unique_W
@@ -275,7 +275,7 @@ test of that block. Because `back` maps ℝ into the open natural range, the
 returned bounds are *guaranteed* to lie inside `(−1, 1)` (resp. `(0, 1)`).
 
 The point `estimate` is `g(θ̂)` — the raw derived quantity, identical to
-the public accessor (`correlation(fit)[i,j]`, `communality(fit)[t]`, …).
+the public accessor (`correlation(fit)[i,j]`, `communality(fit; denominator = :site)[t]`, …).
 
 `derived_fn_packed` must accept a packed-parameter vector and return a
 scalar; use the closure helpers in this file / confint_derived.jl:
@@ -434,9 +434,9 @@ Fisher-z transformed-Wald CI for the cross-trait correlation `ρ[i, j]`.
 Bounds are guaranteed to lie in `[−1, 1]`. See
 [`transformed_wald_ci_derived`](@ref).
 
-Also reached as `confint(fit, y; parm = "rho[i,j]", method = :wald)`, which also
-offers `method = :profile` and `method = :bootstrap` for the same quantity; see
-[`confint`](@ref).
+Also reached as `confint(fit, y; parm = "rho[i,j]", method = :wald)` (and
+`method = :bootstrap` for the same quantity). `method = :profile` is refused,
+matching gllvmTMB's withdrawn nonlinear profile route; see [`confint`](@ref).
 """
 function correlation_wald_ci(fit::GllvmFit, i::Integer, j::Integer;
                              level::Real = 0.95,
@@ -457,9 +457,9 @@ end
 Logit transformed-Wald CI for the per-trait communality `c²[t]`. Bounds
 are guaranteed to lie in `[0, 1]`. See [`transformed_wald_ci_derived`](@ref).
 
-Also reached as `confint(fit, y; parm = "communality[t]", method = :wald)`, which
-also offers `method = :profile` and `method = :bootstrap` for the same quantity;
-see [`confint`](@ref).
+Also reached as `confint(fit, y; parm = "communality[t]", method = :wald)` (and
+`method = :bootstrap` for the same quantity). `method = :profile` is refused,
+matching gllvmTMB's withdrawn nonlinear profile route; see [`confint`](@ref).
 """
 function communality_wald_ci(fit::GllvmFit, t::Integer;
                              level::Real = 0.95,
@@ -974,7 +974,7 @@ R's `bootstrap_Sigma()` also bootstraps `R` (correlation), `communality`, `ICC`,
 and `cross_corr` in the SAME call, over multiple covariance tiers. This
 driver covers only the `Sigma` entries at the single `:unit` tier GLLVModels.jl
 has. The other summaries are already independently reachable via
-`bootstrap_ci_derived(fit, fb -> communality(fb)[t]; ...)` /
+`bootstrap_ci_derived(fit, fb -> communality(fb; denominator = :site)[t]; ...)` /
 `bootstrap_ci_derived(fit, fb -> correlation(fb)[i,j]; ...)`; a unified
 multi-summary table matching R's return shape is not yet available.
 """

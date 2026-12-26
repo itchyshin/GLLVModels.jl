@@ -365,9 +365,10 @@ end
 # 6. Public driver: ML fit of {μ, σ², σ²_eps}.
 # ---------------------------------------------------------------------------
 
-# Fraction of the data's own variance `vy` (y² units). A fitted `σ²` or
-# `σ²_eps` at or below `tol * vy` is a boundary, not an interior optimum.
-# The comparison is relative so rescaling y cannot flip the flag.
+# Fraction of the data's own variance `vy` (y² units). A fitted phylogenetic
+# tip variance (`σ²` × mean root-to-tip length) or `σ²_eps` at or below
+# `tol * vy` is a boundary, not an interior optimum. The comparison is relative
+# so rescaling y, or the branch lengths, cannot flip the flag.
 const _BRANCH_RE_VARIANCE_BOUNDARY_TOL = 1e-8
 
 """
@@ -383,10 +384,12 @@ Result of `fit_branch_re`. Fields:
     when the Nelder–Mead simplex is small in both function value and
     parameter space *and* neither variance sits on the stated floor
     `_BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(y)`.
-  * `sigma2_boundary`  – `true` when `σ²` or `σ²_eps` is at or below that
-    fraction of the data variance (no phylogenetic signal, or a collapsed
-    residual). `converged` is then false. The test is relative to `y`, so
-    the flags do not depend on the units of the response.
+  * `sigma2_boundary`  – `true` when the phylogenetic tip variance (`σ²` times
+    the mean root-to-tip length) or `σ²_eps` is at or below that fraction of
+    the data variance (no phylogenetic signal, or a collapsed residual).
+    `converged` is then false. The test is relative to `y` and to the tree's
+    height, so the flags do not depend on the units of the response or of the
+    branch lengths.
 """
 struct BranchREFit
     μ::Float64
@@ -427,8 +430,9 @@ signal and noise as a warm start.
 Non-finite `y` and constant (zero-variance) `y` raise `ArgumentError` naming
 the response. `converged` requires a small simplex in both the objective and
 the log-variance coordinates; a variance at or below
-`_BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(y)` is reported via
-`sigma2_boundary` and forces `converged = false`.
+`_BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(y)` (for `σ²`, the tip variance
+`σ²` × mean root-to-tip length) is reported via `sigma2_boundary` and forces
+`converged = false`.
 """
 function fit_branch_re(phy::EdgePhy, y::AbstractVector;
                        σ²_init::Union{Nothing,Real} = nothing,
@@ -475,7 +479,11 @@ function fit_branch_re(phy::EdgePhy, y::AbstractVector;
     isfinite(negll) && isfinite(σ²) && σ² > 0 && isfinite(σ²_eps) && σ²_eps > 0 ||
         throw(ErrorException("branch-RE optimisation found no finite likelihood point"))
 
-    sigma2_boundary = _branch_re_variance_boundary(σ², σ²_eps, vy)
+    # σ² is a rate per unit branch length, so on its own it is not in y² units;
+    # σ² × (mean root-to-tip length) is the phylogenetic tip variance, which is.
+    # Comparing the raw rate with var(y) made the flag depend on the unit of the
+    # branch lengths (years against millions of years).
+    sigma2_boundary = _branch_re_variance_boundary(σ² * mean_depth, σ²_eps, vy)
     # Boundary is not an interior optimum; the optimiser flag alone is not enough.
     converged = conv && !sigma2_boundary
 
@@ -657,7 +665,9 @@ function fit_branch_re_dense(phy::EdgePhy, y::AbstractVector;
     D = σ² .* phy.branch_lengths
     ẑ = D .* (Z' * (cΣ \ (yv .- μ̂)))
     sqrtℓ = sqrt.(phy.branch_lengths)
-    sigma2_boundary = _branch_re_variance_boundary(σ², σ²_eps, vy)
+    # Same data-scale comparison as `fit_branch_re`: rate × mean root-to-tip length.
+    mean_depth = mean(Z * phy.branch_lengths)
+    sigma2_boundary = _branch_re_variance_boundary(σ² * mean_depth, σ²_eps, vy)
     return BranchREFit(μ̂, σ², σ²_eps, negll_dense(σ², σ²_eps)[1],
                        ẑ, ẑ ./ sqrtℓ, (ẑ .^ 2) ./ phy.branch_lengths,
                        iters, conv && !sigma2_boundary, sigma2_boundary)
@@ -748,9 +758,13 @@ function welch_t(a::AbstractVector, b::AbstractVector)
     ma, mb = mean(a), mean(b)
     va, vb = var(a), var(b)
     se = sqrt(va / na + vb / nb)
-    t = se > 0 ? (ma - mb) / se : (ma == mb ? 0.0 : Inf)
     pooled_sd = sqrt(((na - 1) * va + (nb - 1) * vb) / max(na + nb - 2, 1))
-    d = pooled_sd > 0 ? (ma - mb) / pooled_sd : Inf
+    # Zero spread in both samples: the statistic keeps the sign of the mean
+    # difference (it was +Inf for mean(a) < mean(b) too) and is 0 for equal
+    # means. A sample of one observation has no variance, so the result is NaN.
+    degenerate(scale) = isnan(scale) ? NaN : (ma == mb ? 0.0 : copysign(Inf, ma - mb))
+    t = se > 0 ? (ma - mb) / se : degenerate(se)
+    d = pooled_sd > 0 ? (ma - mb) / pooled_sd : degenerate(pooled_sd)
     return t, ma - mb, d
 end
 
@@ -758,7 +772,11 @@ end
     rank_sum_z(a, b) -> Float64
 
 Normal-approximation z-statistic of the Mann–Whitney / Wilcoxon rank-sum test
-for `a` vs `b` (a nonparametric companion to `welch_t`). Self-contained.
+for `a` vs `b` (a nonparametric companion to `welch_t`). Ties get midranks and
+the variance carries the tie correction,
+`na*nb/12 * ((N + 1) - sum(t^3 - t) / (N*(N - 1)))` with `t` the tie-group
+sizes and `N = na + nb`, as R's `wilcox.test(correct = FALSE)` does. Without ties
+this is the usual `na*nb*(N + 1)/12`. Self-contained.
 """
 function rank_sum_z(a::AbstractVector, b::AbstractVector)
     na, nb = length(a), length(b)
@@ -767,7 +785,19 @@ function rank_sum_z(a::AbstractVector, b::AbstractVector)
     Ra = sum(@view r[1:na])
     U = Ra - na * (na + 1) / 2
     μU = na * nb / 2
-    σU = sqrt(na * nb * (na + nb + 1) / 12)
+    N = na + nb
+    tiesum = 0.0
+    xs = sort(all)
+    i = 1
+    while i <= N
+        j = i
+        while j < N && xs[j+1] == xs[i]
+            j += 1
+        end
+        tiesum += float(j - i + 1)^3 - (j - i + 1)
+        i = j + 1
+    end
+    σU = sqrt(na * nb / 12 * ((N + 1) - (N > 1 ? tiesum / (N * (N - 1)) : 0.0)))
     return σU > 0 ? (U - μU) / σU : 0.0
 end
 
