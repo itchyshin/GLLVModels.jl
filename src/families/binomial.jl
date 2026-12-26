@@ -423,8 +423,9 @@ end
 # `Distributions.Binomial(n, p)` carries a trial count on the family instance, but every
 # binomial fitter reads trials from the `N` keyword (default all-ones). Refuse `n != 1`
 # up front rather than fitting Bernoulli and failing late at the support check (#1523).
+# A cell that is not observed (`missing` in `Y`, or `false` in `mask`) has no trial count to agree with.
 function _validate_binomial_family_trials(family::Binomial, Y::AbstractMatrix;
-        N = nothing, caller::AbstractString = "fit_gllvm")
+        N = nothing, mask = nothing, caller::AbstractString = "fit_gllvm")
     n_marker = family.n
     n_marker == 1 && return nothing
     p, n = size(Y)
@@ -442,7 +443,11 @@ function _validate_binomial_family_trials(family::Binomial, Y::AbstractMatrix;
     end
     N isa AbstractMatrix || throw(ArgumentError(
         "$caller: `N` must be a $(p)×$(n) matrix or a scalar; got $(typeof(N))"))
-    for v in N
+    same = size(N) == size(Y)        # a wrong shape is for the fitter to refuse
+    for I in CartesianIndices(N)
+        same && (ismissing(Y[I]) ||
+                 (mask isa AbstractMatrix && size(mask) == size(Y) && mask[I] == false)) && continue
+        v = N[I]
         (v isa Real && isfinite(v) && v >= 0 && isinteger(v)) ||
             throw(ArgumentError(
                 "$caller: `N` must contain non-negative integer trial counts; got $(repr(v))"))

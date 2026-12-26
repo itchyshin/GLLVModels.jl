@@ -81,3 +81,25 @@ end
     @test fit_row_random_gllvm(Y; family = bad, K = 1, N = fill(10, p, n),
         iterations = 20) !== nothing
 end
+
+# A cell that is not observed has no trial count to agree with (refs #1523).
+@testset "Binomial(n) marker does not check N at unobserved cells (refs #1523)" begin
+    Random.seed!(2704)
+    p, n = 3, 30
+    Y = rand(0:10, p, n)
+    N = fill(10, p, n)
+    mask = trues(p, n)
+    mask[1, 2] = false
+    N[1, 2] = 0
+    marked = fit_gllvm(Y; family = Binomial(10), K = 1, N = N, mask = mask, iterations = 50)
+    plain = fit_gllvm(Y; family = Binomial(), K = 1, N = N, mask = mask, iterations = 50)
+    @test marked.loglik == plain.loglik
+    # `missing` in `Y` marks an unobserved cell too; an observed cell is still checked.
+    check = GLLVModels._validate_binomial_family_trials
+    Ym = Matrix{Union{Missing,Int}}(Y)
+    Ym[1, 2] = missing
+    @test check(Binomial(10), Ym; N = N) === nothing
+    @test_throws ArgumentError check(Binomial(10), Y; N = N)
+    N[2, 3] = 5
+    @test_throws ArgumentError check(Binomial(10), Ym; N = N, mask = mask)
+end

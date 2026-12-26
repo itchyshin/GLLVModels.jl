@@ -702,7 +702,7 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     priors, response_names, kwargs = _apply_gllvm_tmb_control(
         priors, response_names, kwargs; p=size(Y, 1), family=family)
     family isa Binomial && _validate_binomial_family_trials(
-        family, Y; N = get(kwargs, :N, nothing), caller = "fit_gllvm")
+        family, Y; N = get(kwargs, :N, nothing), mask = get(kwargs, :mask, nothing), caller = "fit_gllvm")
     if priors !== nothing
         K !== nothing && num_lv !== nothing && K != num_lv && throw(ArgumentError(
             "fit_gllvm: K=$K and num_lv=$num_lv disagree; pass only one"))

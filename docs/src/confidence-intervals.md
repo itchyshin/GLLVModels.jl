@@ -119,10 +119,12 @@ mirrors R's `sdreport()`, which NaNs only the degenerate block rather than the
 whole covariance matrix. The same holds for an NB2 size `r` that the data cannot
 estimate, which these fits also report as `converged = false`: the zero-inflated and
 hurdle NB2 fits, and the constrained, species-covariate, fourth-corner and row-effect
-fits. When that flagged size is the only fault of the fit, the Wald call is still made;
-otherwise it is refused, as for any unconverged fit. At another limit that sets
-`fit.converged = false` (NB2 `r`, Beta `phi` or Gamma `alpha` below 1e-6, NB1 `phi` above
-1e6) it is refused too. Note this boundary conditioning applies to the
+fits. For the zero-inflated, hurdle and row-effect fits, the Wald call is still made when
+that flagged size is the only fault of the fit; otherwise it is refused, as for any
+unconverged fit. At another limit that sets `fit.converged = false` (NB2 `r`, Beta `phi` or
+Gamma `alpha` below 1e-6, NB1 `phi` above 1e6) it is refused too. `confint_constrained`,
+`confint_speciescov` and `confint_fourthcorner` do not check `converged`: they always make
+the call, and only leave a flagged size without a standard error. Note this boundary conditioning applies to the
 family/grouped-dispersion route (`confint(fit::_CIFit, Y; ...)`,
 `src/confint_family.jl`). The Gaussian path (`confint(fit::GllvmFit; ...)`,
 `src/confint.jl`) does not condition out boundary terms. It reports every

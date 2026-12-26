@@ -216,7 +216,7 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     p, n = size(Y)
     family isa Binomial &&
-        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_roweffect_gllvm")
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_roweffect_gllvm")
     n >= 1 || throw(ArgumentError("Y must have at least one site (column)"))
     rr = rr_theta_len(p, K)
     nfree = n - 1                       # ρ_2..ρ_n (ρ_1 ≡ 0 reference)
