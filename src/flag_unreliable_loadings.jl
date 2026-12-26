@@ -9,8 +9,10 @@
 
 """
     flag_unreliable_loadings(fit::GllvmFit, y; null_region = (-0.1, 0.1),
-                             level = :unit, conf_level = 0.95) -> Vector{NamedTuple}
-    flag_unreliable_loadings(rows::AbstractVector; null_region = (-0.1, 0.1))
+                             level = :unit, method = :wald, conf_level = 0.95,
+                             loading_scale = nothing) -> Vector{NamedTuple}
+    flag_unreliable_loadings(rows::AbstractVector; null_region = (-0.1, 0.1),
+                             loading_scale = nothing)
         -> Vector{NamedTuple}
 
 Flag loadings whose confidence interval overlaps a band of negligible values, the
@@ -33,7 +35,9 @@ information is not positive definite, `se`, `lower` and `upper` are `NaN` in eve
 row, the pinned rows included, `pd_hessian = false`, and every `unreliable` is
 `missing` (R's `loading_ci()` returns `NA` for every row). Only
 `level = :unit`, the shared tier, is available, because `lambda_constraint` fits
-have no other loading tier.
+have no other loading tier. The alias `:B` selects the same tier. Both symbols
+and strings work for `level`, `method` and `loading_scale`. Supply finite responses
+and a confidence level strictly between zero and one.
 
 `pinned` marks the user's numeric entries of `M` and the structural zeros above the
 diagonal of the first `K` rows (`k > i`). R marks only the user's entries, so a
@@ -44,6 +48,11 @@ gives the same rows on both sides.
 The second method takes rows that already carry `estimate`, `lower`, `upper` and
 `pinned` fields (for example the rows of [`loading_ci`](@ref)) and adds the flag
 columns to each, which is R's data-frame input. A `missing` or `NaN` bound gives `unreliable = missing`.
+
+When rows carry `loading_scale`, their non-missing labels must identify one scale
+(`:raw` or `:standardized`) and match any explicit request. Rows without this field
+remain valid. The function never rescales intervals. Choose two finite, increasing
+bounds for `null_region` on the scale of the intervals.
 
 Each returned row has `trait`, `axis`, `estimate`, `se`, `lower`, `upper`,
 `conf_level`, `pinned`, `pd_hessian`, `unreliable`, `null_region_lo` and
@@ -59,12 +68,19 @@ flag_unreliable_loadings(fit, y; null_region = (-0.5, 0.5))
 """
 function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
                                   null_region = (-0.1, 0.1),
-                                  level::Symbol = :unit,
+                                  level::Union{Symbol, AbstractString} = :unit,
+                                  method::Union{Symbol, AbstractString} = :wald,
+                                  loading_scale::Union{Nothing, Symbol, AbstractString} = nothing,
                                   conf_level::Real = 0.95)
     a, b = _flag_null_region(null_region)
-    level in (:unit, :B) || throw(ArgumentError(
-        "flag_unreliable_loadings: level = :unit is the only tier of a lambda_constraint fit; got :$level"))
-    0 < conf_level < 1 || throw(ArgumentError("conf_level must lie in (0, 1); got $conf_level"))
+    String(level) in ("unit", "B") || throw(ArgumentError(
+        "flag_unreliable_loadings: level must be :unit or :B; got $level"))
+    String(method) == "wald" || throw(ArgumentError(
+        "flag_unreliable_loadings: only method = :wald is supported; got $method"))
+    loading_scale === nothing || String(loading_scale) == "raw" || throw(ArgumentError(
+        "flag_unreliable_loadings: fits support only loading_scale = :raw; got $loading_scale"))
+    !(conf_level isa Bool) && isfinite(conf_level) && 0 < conf_level < 1 ||
+        throw(ArgumentError("conf_level must be finite and lie in (0, 1); got $conf_level"))
     M = hasproperty(fit.pars, :lambda_constraint) ? fit.pars.lambda_constraint : nothing
     (M === nothing || all(isnan, M)) && throw(ArgumentError(
         "flag_unreliable_loadings: per-entry Wald intervals on Λ are defined only for a " *
@@ -72,6 +88,7 @@ function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
         "Without pins Λ is identified only up to rotation."))
     p, K = fit.model.p, fit.model.K
     size(y, 1) == p || throw(DimensionMismatch("y must have p = $p rows; got $(size(y, 1))"))
+    all(isfinite, y) || throw(ArgumentError("flag_unreliable_loadings: y must be finite"))
     Λ = fit.pars.Λ
     pinned = _lambda_constraint_is_pinned(M, p, K)
 
@@ -119,23 +136,49 @@ function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
     return rows
 end
 
-function flag_unreliable_loadings(rows::AbstractVector; null_region = (-0.1, 0.1))
+function flag_unreliable_loadings(rows::AbstractVector;
+                                  null_region = (-0.1, 0.1),
+                                  loading_scale::Union{Nothing, Symbol, AbstractString} = nothing)
     a, b = _flag_null_region(null_region)
+    requested = loading_scale === nothing ? nothing : _flag_scale(loading_scale)
+    observed = nothing
+    has_scale = false
     out = Vector{NamedTuple}(undef, length(rows))
     for (j, row) in enumerate(rows)
         all(hasproperty(row, f) for f in (:estimate, :lower, :upper, :pinned)) ||
             throw(ArgumentError(
                 "flag_unreliable_loadings: each row needs the fields estimate, lower, upper " *
                 "and pinned (the rows of loading_ci)"))
+        if hasproperty(row, :loading_scale)
+            has_scale = true
+            if !ismissing(row.loading_scale)
+                scale = _flag_scale(row.loading_scale)
+                observed === nothing || observed == scale ||
+                    throw(ArgumentError("rows must have one consistent loading_scale"))
+                observed = scale
+            end
+        end
         flag = _flag_overlap(row.lower, row.upper, row.pinned, a, b)
         out[j] = merge(NamedTuple(row), (; unreliable = flag, null_region_lo = a, null_region_hi = b))
+    end
+    if has_scale
+        observed === nothing && throw(ArgumentError("all loading_scale values are missing"))
+        requested === nothing || requested == observed || throw(ArgumentError(
+            "requested loading_scale = $requested does not match the intervals ($observed)"))
     end
     return out
 end
 
+function _flag_scale(value)
+    value isa Union{Symbol, AbstractString} && String(value) in ("raw", "standardized") ||
+        throw(ArgumentError("loading_scale must be :raw or :standardized; got $value"))
+    return String(value)
+end
+
 function _flag_null_region(null_region)
-    length(null_region) == 2 || throw(ArgumentError(
-        "null_region must have two numbers with null_region[1] < null_region[2]"))
+    applicable(length, null_region) && length(null_region) == 2 &&
+        all(x -> x isa Real && !(x isa Bool), null_region) ||
+        throw(ArgumentError("null_region must contain two real, non-Boolean numbers"))
     a, b = Float64(null_region[1]), Float64(null_region[2])
     isfinite(a) && isfinite(b) && a < b || throw(ArgumentError(
         "null_region must have two numbers with null_region[1] < null_region[2]; got $null_region"))
