@@ -4341,14 +4341,14 @@ function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::Abstra
             throw(ArgumentError("Binomial SPDE-latent fit with Y > 1 needs the trial counts: pass N (p×M) to confint_spde_latent"))
         Ntr = ones(eltype(Y), size(Y))
     end
-    nd = _spde_disp_len(fit.family)
+    nd = _spde_latent_disp_len(fit.family)
     dbase = p + rr + 2
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.κ), log(fit.τ),
              nd == 0 ? Float64[] : [log(fit.dispersion)])
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         κ = exp(θv[p + rr + 1]); τ = exp(θv[p + rr + 2])
-        fam = _spde_make_family(fit.family, view(θv, (dbase + 1):(dbase + nd)))
+        fam = _spde_latent_make_family(fit.family, view(θv, (dbase + 1):(dbase + nd)))
         v = try
             Q = spde_precision(Cdiag, G, κ, τ; α = αv)
             -spde_latent_marginal_loglik(fam, Y, Ntr, Λ, β, fit.link, A, Q;

@@ -51,7 +51,7 @@ function _spde_latent_rebuild(fit::SPDELatentFit,
     A        = spde_projector(fit.nodes, fit.tris, locs)
 
     # Reconstruct the family marker (re-attach dispersion where relevant).
-    fam = _spde_make_family(fit.family,
+    fam = _spde_latent_make_family(fit.family,
                             isnan(fit.dispersion) ? Float64[] :
                             [log(fit.dispersion)])
 
@@ -156,7 +156,8 @@ end
 # Information criteria: parameter count and log-likelihood accessors so the
 # generic `aic` / `bic` (src/postfit.jl) work for the SPDE-latent model.
 # Free parameters: β (p) + reduced lower-triangular loadings Λ + κ +
-# a dispersion parameter for the dispersion families (Gaussian σ², NB r).
+# a dispersion parameter for the dispersion families (Gaussian σ², NB r,
+# Gamma shape α, Beta precision φ).
 # τ is not counted: the likelihood is invariant under (Λ, τ) → (cΛ, cτ), so τ is
 # not separately identified from Λ (gllvmTMB maps log_tau_spde off the same way).
 # ---------------------------------------------------------------------------
