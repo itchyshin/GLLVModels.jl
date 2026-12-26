@@ -34,6 +34,47 @@ import Tables
 struct _FormulaKUnset end
 const _FORMULA_K_UNSET = _FormulaKUnset()
 
+# R-style `offset()` / `scale()` / `poly()` are refused in `_check_unsupported_formula_terms`
+# before StatsModels evaluates the term (`offset` as a fit keyword is separate).
+
+function _walk_function_terms(term, acc = FunctionTerm[])
+    if term isa FunctionTerm
+        push!(acc, term)
+        for arg in term.args
+            _walk_function_terms(arg, acc)
+        end
+    elseif term isa InteractionTerm
+        for t in term.terms
+            _walk_function_terms(t, acc)
+        end
+    elseif term isa Tuple
+        for t in term
+            _walk_function_terms(t, acc)
+        end
+    end
+    return acc
+end
+
+# Refuse `offset()`, `scale()` and `poly()` by name before StatsModels applies them
+# (e.g. a caller-local `scale(x)` stub would otherwise return a tuple and fail with MethodError).
+function _check_unsupported_formula_terms(rhs)
+    for t in _walk_function_terms(rhs)
+        n = try
+            nameof(t.f)
+        catch e
+            e isa InterruptException && rethrow()
+            nothing
+        end
+        n === :offset && throw(ArgumentError(
+            "gllvm: `offset()` is not supported as a formula term; pass `offset = ...` as a keyword instead"))
+        n === :scale && throw(ArgumentError(
+            "gllvm: `scale()` is not supported as a formula term; compute the transformed column first and use its name in the formula"))
+        n === :poly && throw(ArgumentError(
+            "gllvm: `poly()` is not supported as a formula term; compute the polynomial columns first and use those names in the formula"))
+    end
+    return nothing
+end
+
 function _extract_formula_symbols(term)
     syms = Symbol[]
     if term isa Term
@@ -309,6 +350,8 @@ route refuses them with an `ArgumentError`.
 value at an observed cell throws an `ArgumentError`). With covariates in the formula only
 `family = Normal()` takes an offset; the other covariate routes, explicit `sources` and the
 families `fit_gllvm` lists as taking none refuse it with an `ArgumentError`.
+R-style formula terms `offset()`, `scale()` and `poly()` are not supported: they throw an
+`ArgumentError` naming the term (use the `offset` keyword, or compute the column first).
 
 `fixed_effect_priors` and `control = gllvmTMBcontrol(...)` use the same
 experimental prior fields as [`fit_gllvm`](@ref). They are translated into
@@ -321,6 +364,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
+    _check_unsupported_formula_terms(formula.rhs)
+    haskey(kwargs, :numlv) && throw(ArgumentError(
+        "gllvm: keyword `numlv` is not accepted; use `K` (or `num_lv` on `fit_gllvm`)"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "gllvm")
