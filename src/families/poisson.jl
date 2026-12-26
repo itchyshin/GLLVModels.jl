@@ -559,9 +559,11 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _poisson_degenerate_converged(
-                       _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
-                                        mask = msk, caller = "fit_poisson_gllvm"),
+                   _converged_veto_all_zero_columns(
+                       _poisson_degenerate_converged(
+                           _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
+                                            mask = msk, caller = "fit_poisson_gllvm"),
+                           Y, obs),
                        Y, obs),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
@@ -574,8 +576,10 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _poisson_degenerate_converged(
-                       _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
+                   _converged_veto_all_zero_columns(
+                       _poisson_degenerate_converged(
+                           _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
+                           Y, obs),
                        Y, obs),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
