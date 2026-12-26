@@ -552,9 +552,16 @@ only `Normal()` takes one.
 
 `weights` multiplies each observed cell's conditional log-density by its weight, as
 gllvmTMB's `weights` argument does (a weight of 0 drops the cell; fractional weights are
-allowed). The fit then maximises a weighted objective; the fit's `loglik` field holds it,
-and `loglikelihood` / `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's
-`logLik()` does for non-unit weights. Accepted:
+allowed). The weight enters inside the Laplace marginal over each site's latent scores, so
+its meaning depends on `K`. With `K = 0` there is no latent term: integer site weights on
+a column-stacked duplicate design match repeating each site that many times, and scaling
+every weight by a constant `c` scales the fit's `loglik` by `c`. With `K ≥ 1` the weight
+multiplies the conditional log-density inside the integral over `z`, so integer weights are
+**not** frequency weights (one weighted site is not the same as stacking that unit `w`
+times), and a constant weight does **not** scale `loglik` by that constant. The fit then
+maximises this weighted objective; the fit's `loglik` field holds it, and `loglikelihood`
+/ `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's `logLik()` does for
+non-unit weights. Accepted:
 
 - `nothing` (the default): unweighted, bit-identical to a call without the keyword;
 - a real scalar, applied to every cell;

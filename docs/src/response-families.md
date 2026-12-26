@@ -197,6 +197,13 @@ For count data (`Y` a `p × n` integer matrix). Uses a log link and a Laplace
 marginal. Poisson GLLVMs are a natural starting point for species-abundance
 matrices before considering overdispersion.
 
+On the Poisson Laplace route only, pass `weights` to multiply each observed cell's
+conditional log-density by its weight (see [`fit_gllvm`](@ref)). With `K = 0`, integer site
+weights match stacking duplicate sites, and a constant weight scales `loglik` by that
+constant. With `K ≥ 1` the weight is inside the latent integral, so integer weights are
+not frequency weights and a constant weight does not scale `loglik` by that constant (same
+convention as gllvmTMB).
+
 ### Zero-truncated Poisson — `TruncatedPoisson()`
 
 

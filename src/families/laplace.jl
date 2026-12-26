@@ -561,11 +561,15 @@ per-species offset is equivalent to shifting that species' intercept (the
 offset-absorption identity), which serves as the exact verification anchor.
 
 `weights` (p×n non-negative reals, or `nothing`) are observation weights: each
-observed cell's conditional log-density is multiplied by its weight (gllvmTMB's
-`weights`); a zero weight drops the cell like `mask`. Weights at masked cells are
-set to zero before use, so any value there (including `NaN`) leaves the marginal
-unchanged. A negative or non-finite weight at an observed cell is an `ArgumentError`.
-`nothing` is the unweighted marginal, bit for bit.
+observed cell's conditional log-density is multiplied by its weight inside the Laplace
+marginal over `z` (gllvmTMB's `weights`); a zero weight drops the cell like `mask`.
+With `K = 0` the marginal has no latent term, so integer weights act like frequency
+weights on a duplicated design and a constant weight scales the returned log-likelihood by
+that constant. With `K ≥ 1` they are not frequency weights, and a constant weight does not
+scale the marginal by that constant. Weights at masked cells are set to zero before use, so
+any value there (including `NaN`) leaves the marginal unchanged. A negative or non-finite
+weight at an observed cell is an `ArgumentError`. `nothing` is the unweighted marginal, bit
+for bit.
 
 `zs` (optional `Vector` of length-K per-site modes, R8 shared mode solve): when
 given, threads `zs[i]` into site `i` as `laplace_loglik_site`'s `z_precomputed`,
