@@ -268,6 +268,32 @@ function _isdm_observation_design(X::Matrix{Float64}, X_names::Vector{String}, c
     return hcat(X, S[:, keep]), vcat(X_names, bnames[keep]), basis
 end
 
+function _isdm_column_name(name, arg)
+    name isa Symbol && return name
+    name isa AbstractString && !isempty(strip(name)) || throw(ArgumentError(
+        "`$arg` must be a Symbol or a non-blank string naming a column."))
+    return Symbol(name)
+end
+
+# Columns have already been subset. Direct vectors may refer to the original
+# rows or, as in earlier versions, to just the retained rows.
+function _isdm_row_values(input, arg, cols, keep, n_original, n)
+    if input isa Symbol || input isa AbstractString
+        key = _isdm_column_name(input, arg)
+        haskey(cols, key) || throw(ArgumentError("column `$key` for `$arg` not found in `data`."))
+        input = getproperty(cols, key)
+    elseif arg === :n_trials && input isa Tuple
+        input = collect(input)
+    end
+    input isa AbstractVector || throw(ArgumentError(
+        "`$arg` must be a column name or a numeric vector."))
+    if keep !== nothing && length(input) == n_original
+        return input[keep]
+    end
+    length(input) == n || throw(ArgumentError("`$arg` must have one value per row."))
+    return input
+end
+
 """
     isdm_table(formula::Expr, data; family::IsdmSources, trait = :trait,
                unit = :cell_id, weights = nothing, n_trials = nothing) -> IsdmTable
@@ -276,9 +302,11 @@ Validate and assemble the long table of an integrated species-distribution
 model. `data` is any Tables.jl table with one row per (unit, trait, source[,
 visit]): the response, the `trait` and `unit` columns, an `isdm_source` column
 whose values are the declared source names, and the offset variable. `formula`
-is a quoted expression (see [`fit_isdm_gllvm`](@ref)). `weights` exists only to
-be refused; `n_trials` (per row, default all 1) exists only so a multi-trial
-detection row can be refused.
+is a quoted expression (see [`fit_isdm_gllvm`](@ref)). `trait` and `unit` accept
+symbols or non-blank string column names. `n_trials` accepts a column name or
+a vector of non-negative integers (default all 1). Detection rows require
+exactly one trial. The Julia model does not support `weights`, even when
+supplied as a valid column name or vector.
 
 The checks run in R's order and each throws an `ArgumentError` whose message
 starts with R's first line (gllvmTMB P1): selector alignment ("length(family)
@@ -305,8 +333,10 @@ consistently cased labels the two agree; a mixed-case categorical covariate
 in R, so its dummy columns get different names. Coefficients are paired with R
 by name, so such a case fails loudly rather than pairing the wrong columns.
 """
-function isdm_table(formula::Expr, data; family::IsdmSources, trait::Symbol = :trait,
-        unit::Symbol = :cell_id, weights = nothing, n_trials = nothing)
+function isdm_table(formula::Expr, data; family::IsdmSources, trait = :trait,
+        unit = :cell_id, weights = nothing, n_trials = nothing)
+    trait = _isdm_column_name(trait, :trait)
+    unit = _isdm_column_name(unit, :unit)
     pf = _isdm_parse_formula(formula; trait = trait, unit = unit)
     cols = Tables.columntable(data)
     for key in (pf.response, trait, unit)
@@ -318,6 +348,7 @@ function isdm_table(formula::Expr, data; family::IsdmSources, trait::Symbol = :t
     # "drop")): every later step (selector levels, offset, covariates, units,
     # the observed-arm check) sees only the kept rows. R informs; Julia warns.
     na_row = [ismissing(v) || (v isa AbstractFloat && isnan(v)) for v in ycol0]
+    keep = nothing
     if any(na_row)
         all(na_row) && throw(ArgumentError(
             "All response rows are missing. Check the response column `$(pf.response)` " *
@@ -333,8 +364,6 @@ function isdm_table(formula::Expr, data; family::IsdmSources, trait::Symbol = :t
               "least one observed response."
         keep = findall(!, na_row)
         cols = map(v -> v isa AbstractVector && length(v) == length(na_row) ? v[keep] : v, cols)
-        n_trials === nothing || length(n_trials) != length(na_row) || (n_trials = collect(n_trials)[keep])
-        weights === nothing || !(weights isa AbstractVector) || length(weights) != length(na_row) || (weights = weights[keep])
     end
     ycol = getproperty(cols, pf.response)
     n = length(ycol)
@@ -397,8 +426,21 @@ function isdm_table(formula::Expr, data; family::IsdmSources, trait::Symbol = :t
     _isdm_prepare_offset(off, fid, lid; allow_isdm_cloglog = admitted)
 
     # 6. weights and multi-trial detection rows.
-    nt = n_trials === nothing ? ones(Int, n) : Int.(collect(n_trials))
-    length(nt) == n || throw(ArgumentError("`n_trials` must have one value per row."))
+    if weights !== nothing
+        w = _isdm_row_values(weights, :weights, cols, keep, length(na_row), n)
+        all(x -> x isa Real && isfinite(x) && x >= 0, w) || throw(ArgumentError(
+            "`weights` must contain finite non-negative numbers."))
+    end
+    nt = ones(Int, n)
+    if n_trials !== nothing
+        trials = _isdm_row_values(n_trials, :n_trials, cols, keep, length(na_row), n)
+        for (i, x) in enumerate(trials)
+            x isa Real && isfinite(x) && isinteger(x) && 0 <= x <= typemax(Int) ||
+                throw(ArgumentError("`n_trials` must contain non-negative integers that fit in Int. " *
+                                    "Invalid value at retained row $i."))
+            nt[i] = Int(x)
+        end
+    end
     if admitted
         weights === nothing || throw(ArgumentError(
             "`weights` is not admitted for the integrated multi-source model. Across this " *
@@ -408,7 +450,7 @@ function isdm_table(formula::Expr, data; family::IsdmSources, trait::Symbol = :t
         nbad = count(i -> fid[i] == 1 && nt[i] != 1, 1:n)
         nbad == 0 || throw(ArgumentError(
             "The integrated multi-source model admits only single-trial detection rows. " *
-            "$nbad detection row(s) carry more than one trial; give each visit its own row " *
+            "$nbad detection row(s) do not have exactly one trial; give each visit its own row " *
             "with its own support."))
     elseif weights !== nothing
         throw(ArgumentError(
