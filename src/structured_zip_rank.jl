@@ -58,6 +58,16 @@ coef(fit::_ZIRankSourcesFit) = fit.beta
 loglikelihood(fit::_ZIRankSourcesFit) = fit.loglik
 nobs(fit::_ZIRankSourcesFit) = fit.observations
 dof(fit::_ZIRankSourcesFit) = length(fit.parameters)
+isconverged(fit::_ZIRankSourcesFit) = fit.converged
+
+function Base.show(io::IO, fit::_ZIRankSourcesFit)
+    print(io, nameof(typeof(fit)), "(traits=", length(coef(fit)),
+          ", sources=", length(fit.trait_covariances), ", nobs=", nobs(fit),
+          ", dof=", dof(fit), ", logLik=", loglikelihood(fit),
+          ", converged=", isconverged(fit), ")")
+end
+
+Base.show(io::IO, ::MIME"text/plain", fit::_ZIRankSourcesFit) = show(io, fit)
 
 const _ZIP_RANK_FIT_FLOOR = 0.11
 _zip_rank_name(::ZiPoisson) = "ZIP"
@@ -347,7 +357,16 @@ function _zip_rank_fg!(F, gradient, theta, y, design, projected, sources, p;
     return F === nothing ? nothing : -result.value
 end
 
+function _zip_rank_check_matrix(Y, label)
+    Y isa AbstractMatrix && !isempty(Y) ||
+        throw(ArgumentError("$label requires a nonempty trait-by-unit response matrix"))
+end
+
 function _zip_rank_validate(Y; family::_ZIRankFamily=ZiPoisson(), trials=nothing)
+    label = _zip_rank_name(family)
+    _zip_rank_check_matrix(Y, label)
+    all(y -> y isa Real, Y) ||
+        throw(ArgumentError("$label requires real counts with no missing values on observed cells"))
     N = if family isa ZiBinomial
         _zib_rank_trials(Y, trials)
     else
@@ -362,9 +381,12 @@ end
 function _zip_rank_observed(Y, mask; family::_ZIRankFamily=ZiPoisson(), trials=nothing,
                             require_both_outcomes=true)
     label = _zip_rank_name(family)
+    _zip_rank_check_matrix(Y, label)
+    mask isa AbstractMatrix{Bool} || throw(ArgumentError("$label mask must be a Boolean matrix"))
     size(mask) == size(Y) || throw(DimensionMismatch("$label mask must match Y"))
     p = size(Y, 1)
     cells = findall(vec(mask))
+    isempty(cells) && throw(ArgumentError("$label mask must include at least one observed count"))
     traits = mod1.(cells, p)
     units = cld.(cells, p)
     values = vec(Y)[cells]
@@ -375,10 +397,14 @@ function _zip_rank_observed(Y, mask; family::_ZIRankFamily=ZiPoisson(), trials=n
     y = Float64.(values)
     observed_trials = if family isa ZiBinomial
         _check_zib_rank_trials_shape(Y, trials)
-        counts = trials isa Integer ? (trials,) : vec(trials)[cells]
-        any(ismissing, counts) && throw(ArgumentError("ZIB mask marks a missing trial count as observed"))
-        _check_zib_rank_trials_values(counts)
-        denominators = trials isa Integer ? fill(Int(trials), length(cells)) : Int.(counts)
+        denominators = if trials isa Real
+            fill(Int(trials), length(cells))
+        else
+            counts = vec(trials)[cells]
+            any(ismissing, counts) && throw(ArgumentError("ZIB mask marks a missing trial count as observed"))
+            _check_zib_rank_trials_values(counts)
+            Int.(counts)
+        end
         all(y .<= denominators) ||
             throw(ArgumentError("ZIB successes must satisfy 0 <= y <= trials on measured cells"))
         denominators
@@ -403,7 +429,9 @@ end
 function _check_zib_rank_trials_shape(Y, trials)
     if trials isa AbstractMatrix
         size(trials) == size(Y) || throw(DimensionMismatch("ZIB trial counts N must have the same shape as Y"))
-    elseif !(trials isa Integer)
+    elseif trials isa Real
+        _check_zib_rank_trials_values((trials,))
+    else
         throw(ArgumentError("ZIB requires trial counts N as a positive integer or a matrix matching Y"))
     end
     return nothing
@@ -418,7 +446,7 @@ end
 
 function _zib_rank_trials(Y, trials)
     _check_zib_rank_trials_shape(Y, trials)
-    _check_zib_rank_trials_values(trials isa Integer ? (trials,) : trials)
+    trials isa AbstractMatrix && _check_zib_rank_trials_values(trials)
     # Admit each original trait row, before any column-major stacking.
     return _zi_admit(ZiBinomial(), Y, trials)
 end
@@ -528,18 +556,26 @@ function _zib_rank_block_diagnostic(logmasses)
     return nothing
 end
 
+function _zip_rank_iterations(g_tol, iterations, label)
+    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 ||
+        throw(ArgumentError("$label g_tol must be a finite positive number"))
+    iterations isa Integer && !(iterations isa Bool) && 0 <= iterations <= typemax(Int) ||
+        throw(ArgumentError("$label iterations must be a nonnegative integer in Int range"))
+    return Int(iterations)
+end
+
 function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family::_ZIRankFamily=ZiPoisson(),
                                trials=nothing, mask=nothing, loading=nothing, iteration_limit=nothing)
-    p, n = size(Y)
     label = _zip_rank_name(family)
+    _zip_rank_check_matrix(Y, label)
+    p, n = size(Y)
     zinb2 = family isa ZiNbinom2
     zib = family isa ZiBinomial
     isempty(sources) && throw(ArgumentError("supply at least one fitted covariance source"))
     all(s -> (s.mode === :indep || s.mode === :latent && s.unique) &&
              size(s.projection, 1) == n, sources) ||
         throw(ArgumentError("$label rank fitting requires source projections over Y and trait diagonals"))
-    g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
-        throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
+    iterations = _zip_rank_iterations(g_tol, iterations, label)
     observed = mask === nothing ? nothing : _zip_rank_observed(Y, mask; family, trials)
     N = observed === nothing ? _zip_rank_validate(Y; family, trials) : nothing
     flat_trials = observed === nothing ? (zib ? vec(N) : nothing) : observed.trials
@@ -666,8 +702,20 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
 end
 
 function _zip_rank_diagnostic(fit, _sources; label="ZIP")
+    isfinite(fit.loglik) || return "$label joint Laplace log mass must be finite"
+    isempty(fit.zi) && return "$label requires one structural-zero probability per trait"
+    if hasproperty(fit, :beta) && length(fit.zi) != length(fit.beta)
+        return "$label requires one structural-zero probability per trait"
+    end
     all(z -> isfinite(z) && 0 < z < 1, fit.zi) ||
         return "$label structural-zero probabilities must be finite and interior"
+    # Lightweight diagnostic points may omit logits. Fitted models always store them.
+    if hasproperty(fit, :logit_zi)
+        length(fit.logit_zi) == length(fit.zi) && all(isfinite, fit.logit_zi) &&
+            all(i -> isapprox(fit.zi[i], _zip_rank_probability(fit.logit_zi[i]);
+                              rtol=sqrt(eps(Float64))), eachindex(fit.zi)) ||
+            return "$label structural-zero probabilities must match the fitted logits"
+    end
     isfinite(fit.mode_gradient) && fit.mode_gradient <= 1e-10 ||
         return "$label conditional mode did not reach stationarity"
     isfinite(fit.minimum) && fit.minimum >= _ZIP_RANK_FIT_FLOOR ||
@@ -679,6 +727,13 @@ end
 function _zinb2_rank_diagnostic(fit, sources)
     length(fit.sizes) == length(fit.beta) && all(_zinb2_rank_size_ok, fit.sizes) ||
         return _ZINB2_RANK_SIZE_MESSAGE
+    # The final p coordinates are the per-trait log sizes.
+    if hasproperty(fit, :parameters)
+        offset = length(fit.parameters) - length(fit.sizes)
+        offset >= 0 && all(i -> isapprox(fit.sizes[i], exp(fit.parameters[offset+i]);
+                                        rtol=sqrt(eps(Float64))), eachindex(fit.sizes)) ||
+            return "ZINB2 sizes must match the fitted log sizes"
+    end
     return _zip_rank_diagnostic(fit, sources; label="ZINB2")
 end
 
