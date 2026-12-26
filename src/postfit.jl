@@ -1216,8 +1216,18 @@ end
     coeftable(fit, Y; kwargs...) -> GllvmCoefTable
 
 Return a tidy coefficient table for `fit` at response matrix `Y`.
+`coeftable(fit; y = Y, kwargs...)` is the same call. The table needs the
+response matrix, so `coeftable(fit)` without it throws an `ArgumentError`
+(as `vcov`, `stderror` and `confint` do) instead of a `MethodError`.
 """
 StatsAPI.coeftable(fit::AnyGllvmFit, Y::AbstractMatrix; kwargs...) = coef_table(fit, Y; kwargs...)
+
+function StatsAPI.coeftable(fit::AnyGllvmFit; y = nothing, kwargs...)
+    y === nothing && throw(ArgumentError(
+        "`y` matrix must be supplied to compute coeftable for $(nameof(typeof(fit))): " *
+        "coeftable(fit, y), coeftable(fit; y = y) or coef_table(fit, y)"))
+    return coef_table(fit, y; kwargs...)
+end
 
 _summary_not_converged_suffix(fit) =
     hasproperty(fit, :converged) && !fit.converged ? ", NOT CONVERGED" : ""
