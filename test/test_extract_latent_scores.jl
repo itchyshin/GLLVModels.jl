@@ -255,11 +255,11 @@ _els_read_scalar(path::AbstractString) = parse(Float64, only(readlines(path)))
         # _ComponentAwareGllvmFit / _PlainGllvmFit / _PositionalArgGllvmFit
         # turns this test red instead of silently defaulting (there is no
         # catch-all _extract_latent_scores_unit method any more). Types with
-        # no getLV method at all (e.g. MultinomialFit, the
-        # phylo/spatial-only fits) are correctly excluded from this
-        # accounting -- calling extract_latent_scores on them still fails
-        # loudly with a MethodError, exactly as calling getLV on them
-        # directly already does.
+        # no getLV method at all (the phylo/spatial-only fits) are correctly
+        # excluded from this accounting -- calling extract_latent_scores on
+        # them still fails loudly with a MethodError, exactly as calling
+        # getLV on them directly already does. MultinomialFit has getLV
+        # (n×0 scores; v1 has no LV) and is in `_PlainGllvmFit`.
         function has_getLV_method(::Type{T}) where {T}
             for m in methods(getLV)
                 params = m.sig.parameters
