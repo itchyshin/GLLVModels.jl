@@ -17,7 +17,7 @@ and issues #736 #1451 #1464 #1645 #1750.
 - After an independent review: `select_lv` keeps a finished fit at a limit as a candidate. The first version of this branch compared `converged = true` fits only, so data with an all-zero species (ZIP, ZINB, hurdle Poisson) or a Heywood trait stopped with an error, and some `pervar = true` sweeps chose another `K`. The rules that judge a limit now leave a note that the sweep reads (`_with_limit_note`). A limit at which the likelihood has no upper bound (a constant trait with its own variance) leaves no note, and such a fit cannot be chosen.
 - After the review too: ZIP and ZINB fits with covariates are flagged for an all-zero species; Gaussian fits with a finite `loading_ridge` are checked for a Heywood case; `convergence_status(fit; y)` takes `X` and `Σ_phy`, and a missing one or a `y` of the wrong size is an error.
 - Quadratic fits with an identity link run again; only Exponential responses are refused there. The refusal came with the identity-link pull requests and was older than the repair on `main`.
-- Bootstrap refits at a limit are kept, so no replicate is lost by these rules.
+- Bootstrap refits at a limit are kept, so no replicate is lost by these rules. The exception is a beta-binomial fit with one trial per cell: its refits are flagged too, so its bootstrap intervals are NaN (#2016).
 
 ## Left out
 

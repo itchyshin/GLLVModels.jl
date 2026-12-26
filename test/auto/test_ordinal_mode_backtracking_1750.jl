@@ -8,8 +8,10 @@ import ForwardDiff
 const _G1750 = GLLVModels
 
 @testset "per-trait ordinal mode search keeps the last accepted point (#1750)" begin
-    y = [1.0]; Λ = reshape([1e14], 1, 1); β = [8.0]; τ = reshape([0.0, 1.0], 1, 2); C = [3]
-    link = ProbitLink()
+    # The linear predictor is far above the limit of 30 at which the likelihood holds it, so
+    # the log-density is flat where its score is not, and no halved step is better.
+    y = [1.0]; Λ = reshape([1e4], 1, 1); β = [1e12]; τ = reshape([0.0, 1.0], 1, 2); C = [3]
+    link = LogitLink()
     q(z) = _G1750._ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, nothing, nothing)
     for maxiter in (1, 100)
         failed = Ref(false)
@@ -26,6 +28,19 @@ const _G1750 = GLLVModels
         @test !_G1750._ordinal_mode_verdict(true, "f", Y, Λ, β, τ, C, link)
     end
     @test_logs @test !_G1750._ordinal_mode_verdict(false, "f", Y, Λ, β, τ, C, link)
+end
+
+@testset "a very large loading and a very unlikely category: the search succeeds (#1719, #1750)" begin
+    # The category has probability 6e-16 at the start. While such a probability was held at
+    # 1e-12 (before #1719) no step looked better and the site was flagged; now the gain shows.
+    y = [1.0]; Λ = reshape([1e14], 1, 1); β = [8.0]; τ = reshape([0.0, 1.0], 1, 2); C = [3]
+    link = ProbitLink()
+    q(z) = _G1750._ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, nothing, nothing)
+    failed = Ref(false)
+    z = _G1750._ordinal_laplace_mode_pertrait(y, Λ, β, τ, C, link; failed = failed)
+    @test !failed[]
+    @test q(z) > q([0.0])
+    @test_logs @test _G1750._ordinal_mode_verdict(true, "f", reshape([1], 1, 1), Λ, β, τ, C, link)
 end
 
 @testset "ordinary sites: the point is a mode and nothing is flagged (#1750)" begin

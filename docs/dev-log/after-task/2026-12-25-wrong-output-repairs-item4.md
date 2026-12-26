@@ -2,7 +2,7 @@
 
 ## 1. Goal
 
-Land the repairs that change results users already get (decision D-388, item 4). Sixteen pull requests came in as merges and have their own records. This report covers what was written new on `claude/item4-20261225`: issues #1159, #1220 and #1237, the rule change of #2067, the search near an edge added to #1794, and the repairs after an independent review.
+Land the repairs that change results users already get (decision D-388, item 4). Fifteen pull requests came in as merges and have their own records. This report covers what was written new on `claude/item4-20261225`: issues #1159, #1220 and #1237, the rule change of #2067, the search near an edge added to #1794, and the repairs after an independent review.
 
 ## 2. Implemented
 

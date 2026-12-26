@@ -338,13 +338,17 @@ end
     # given with it.
     G = GLLVModels
 
-    # A fit that the search moved: it matches the reference, the restart is in
-    # the optimiser record, and the search finds nothing more at the result.
+    # The closed-form restart (refs #2067) always runs before the search, and on some
+    # of these data it reaches the better mode first. `moved_to` therefore accepts
+    # either stage in the fit, and then runs the search alone from the fit that was in
+    # hand before the closed-form restart: that must reach the reference as well, so
+    # every data set still tests the search. It returns the number of search restarts.
     function moved_to(fit, ll_R, Y, S, X, K)
         @test fit.converged
         @test abs(fit.logLik - ll_R) ≤ _modes_ll_tol(fit.logLik, ll_R)
         stages = collect(optimizer_info(fit).stages)
-        @test count(st -> st.name === :phy_mode_search && st.accepted, stages) ≥ 1
+        @test any(st -> st.name in (:phy_saddle_escape, :phy_mode_search) && st.accepted,
+                  stages)
         @test fit.optim_result === last(filter(st -> st.accepted, stages)).result
         p = size(Y, 1)
         q = X === nothing ? 0 : size(X, 3)
@@ -359,6 +363,36 @@ end
                                              (q + rr + 1):(q + rr + p),
                                              G._phy_unique_sign_patterns(S))
         @test again === nothing || nll(again) ≥ nll(θ) - 1e-8
+
+        # The search alone, from the fit before the closed-form restart.
+        i_cf = findlast(st -> st.name === :phy_saddle_escape, stages)
+        before = last(filter(st -> st.accepted, stages[1:(i_cf - 1)])).result
+        x = copy(G.Optim.minimizer(before))
+        @test -nll(x) < ll_R - 1e-3
+        restarts = 0
+        pats = G._phy_unique_sign_patterns(S)
+        while restarts < 5
+            found = nothing
+            for start in (x, G._phy_unique_within_params(x, Y, X, K, 1:q,
+                                                         (q + 1):(q + rr)))
+                c = G._phy_unique_mode_candidate(start, Y, X, spec, S, 1:q,
+                                                 (q + rr + 1):(q + rr + p), pats)
+                if c !== nothing && nll(c) < nll(x) - 1e-8
+                    found = c
+                    break
+                end
+            end
+            found === nothing && break
+            r = G.Optim.optimize(nll, found, G.Optim.LBFGS(),
+                                 G.Optim.Options(g_tol = 1e-8, iterations = 1000);
+                                 autodiff = :forward)
+            G.Optim.minimum(r) < nll(x) - 1e-8 || break
+            x = copy(G.Optim.minimizer(r))
+            restarts += 1
+        end
+        @test restarts ≥ 1
+        @test abs(-nll(x) - ll_R) ≤ _modes_ll_tol(nll(x), ll_R)
+        return restarts
     end
 
     @testset "no fixed effects: a tree with a root edge, 8 traits, 12 sites" begin
@@ -513,9 +547,7 @@ end
         X[:, :, 2] .= reshape(x1, 1, :)
         ll_R = -11.0178554099
         fit = fit_gaussian_gllvm(Y; K = 1, has_phy_unique = true, Σ_phy = S, X = X)
-        moved_to(fit, ll_R, Y, S, X, 1)
-        @test count(st -> st.name === :phy_mode_search && st.accepted,
-                    optimizer_info(fit).stages) ≥ 2
+        @test moved_to(fit, ll_R, Y, S, X, 1) ≥ 2
     end
 
     @testset "has_diag: the second site covariance is laid out correctly" begin

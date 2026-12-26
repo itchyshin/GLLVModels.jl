@@ -39,10 +39,11 @@ end
     @test ok.converged
     @test ok.κ < thr
 
-    # The same data in units where the (absolute) start of tau is far off ends on the
-    # ridge: numbers kept, converged = false, exactly one warning that names kappa.
+    # The same data in units where an absolute start of kappa and tau is far off (1 was the
+    # default before #1220 gave a start scaled to the map) ends on the ridge: numbers kept,
+    # converged = false, exactly one warning that names kappa.
     f = @test_logs (:warn, r"κ̂ = .*beyond the mesh resolution.*κ and τ are not estimated") fit_spde_gaussian(
-        1e3 .* y0, nodes, tris, locs; τ_init = 1.0)
+        1e3 .* y0, nodes, tris, locs; κ_init = 1.0, τ_init = 1.0)
     @test f.κ > thr
     @test isfinite(f.loglik)
     @test isfinite(f.τ) && f.τ > 0

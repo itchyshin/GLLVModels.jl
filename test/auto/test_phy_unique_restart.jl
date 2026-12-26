@@ -209,6 +209,26 @@ _restart_cs(r) = [1.0 r r; r 1.0 r; r r 1.0]
         @test fit.optim_result === stages[1].result
     end
 
+    @testset "no phylogenetic effect: every restart falls back to zero and the fit says so" begin
+        # Each trait mean is zero, so the best σ_phy is zero for every trait. The restart is
+        # still run, and the fit keeps its numbers but is not converged (#1163).
+        Y0 = [
+            0.9 -0.4 1.3 -1.1 0.2 -0.7 0.5 -0.6 0.1 -0.8 1.0 -0.2
+            0.4 -0.9 0.8 -0.6 -0.3 0.1 0.7 -0.5 0.6 -0.4 0.3 0.2
+            -0.5 0.3 -0.7 0.9 0.4 -0.2 -0.6 0.8 -0.1 0.5 -0.9 0.6
+        ]
+        Y0 = Y0 .- mean(Y0; dims = 2)
+        fit = @test_logs (:warn, r"the phylogenetic effect ended at zero") match_mode = :any begin
+            fit_gaussian_gllvm(Y0; K = 1, has_phy_unique = true, Σ_phy = _restart_cs(0.3))
+        end
+        @test !fit.converged
+        @test convergence_status(fit) === :boundary
+        @test maximum(abs, fit.pars.σ_phy) < 1e-3
+        @test fit.logLik ≈ fit_gaussian_gllvm(Y0; K = 1).logLik atol = 1e-5
+        stages = optimizer_info(fit).stages
+        @test count(st -> st.name === :phy_saddle_escape, stages) ≥ 1
+    end
+
     @testset "scale of one phylogenetic draw" begin
         # v .* (Σ \ v) = 1 at the solution.
         Σ = [1.3 0.5 0.2 0.1; 0.5 0.9 0.3 0.2; 0.2 0.3 1.1 0.6; 0.1 0.2 0.6 2.0]

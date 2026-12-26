@@ -490,7 +490,9 @@ Nested and other family routes reject explicit selection.
 `K` is the latent dimension; the gllvm-style alias `num_lv` is accepted as a synonym
 for `K` (gllvm uses `num.lv`). On the default family route you may omit `K`: the
 dispatcher then sweeps `K = 1:Kmax` through [`select_lv`](@ref) (failed, unconverged,
-and runaway fits are skipped) and returns the chosen fit. `Kmax` defaults to
+and runaway fits are skipped) and returns the chosen fit. A finished fit at a limit of the
+model, for example with a species that has only zeros, can be chosen; it then has
+`converged = false`. `Kmax` defaults to
 `min(5, p - 1)` when omitted; it cannot be combined with an explicit `K`. Estimating
 `K` is unavailable with `row_eff` or `pervar` (pass `K` or call `select_lv` directly).
 Family-specific keyword arguments (`link`, `N`, `Σ_phy`, …) pass through to the
@@ -849,7 +851,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
 
     # --- K omitted: estimate it (lane auto-d-20260926; docs/design/74). -------
     # Sweep K = 1:Kmax through `select_lv` (guarded: failed, unconverged,
-    # non-monotone and runaway fits are never chosen) and return the chosen fit.
+    # non-monotone and runaway fits are never chosen; a finished fit at a limit of the model
+    # can be, #1464) and return the chosen fit.
     # Multinomial v1 has no latent variables, so it keeps its own K-free route.
     Kmax === nothing || K === nothing || throw(ArgumentError(
         "fit_gllvm: Kmax is used only when K is omitted (K is estimated); got K=$K and Kmax=$Kmax"))

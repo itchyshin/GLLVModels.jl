@@ -46,5 +46,11 @@ using GLLVModels, Test, Random, Distributions, StatsModels
         @test f.α isa Real
         @test f.converged && isfinite(f.loglik)
         @test f.loglik == fit_gamma_gllvm(YY; K = 1, link = link).loglik
+        # One shape per trait with such a link, asked for or because of a covariate, is
+        # refused by the grouped fitters (#1390).
+        @test_throws r"only LogLink" gllvm(@formula(y ~ 1), YY, data; family = Gamma(), K = 1,
+                                           link = link, disp_group = :species)
+        @test_throws r"only LogLink" gllvm(@formula(y ~ 1 + x), YY, data; family = Gamma(), K = 1,
+                                           link = link)
     end
 end
