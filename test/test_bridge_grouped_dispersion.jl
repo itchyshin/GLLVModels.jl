@@ -92,15 +92,15 @@ using GLLVModels
     end
 
     @testset "betabinomial grouped Wald (no-X, N as data)" begin
-        Y = Float64.([1 2 0 3 1 4 2 0 1 3 2 1
-                      2 1 3 0 2 1 4 2 3 1 0 2])
+        # Overdispersed counts, so neither per-trait phi runs to its boundary.
+        Y = Float64.([6 4 3 1 0 3 1 3 4 6 4 2
+                      4 3 0 4 2 5 2 6 5 2 6 3])
         N = fill(6, size(Y))
         p = size(Y, 1)
         br = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N)
         @test br.dispersion_parameter == "phi"
         @test br.dispersion_group_id == collect(1:p)
         @test !(:ci_method in keys(br))
-        br = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N)
         @test br.converged
         br_ci = bridge_fit(; y = Y, family = "betabinomial", d = K, N = N,
                            options = Dict("ci_method" => "wald"))

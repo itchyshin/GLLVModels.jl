@@ -551,7 +551,7 @@ end
 
     @testset "Beta-binomial grouped_cov Wald (gamma + phi[g], N and X as data)" begin
         Random.seed!(48)
-        p, K, n, q, Ntr, φ_true = 3, 1, 55, 1, 8, 8.0
+        p, K, n, q, Ntr, φ_true = 3, 1, 80, 1, 8, 8.0
         β = 0.2 .* randn(p) .+ 0.1
         γ = [0.35]
         Λ = 0.3 .* randn(p, K)
@@ -568,7 +568,7 @@ end
         end
         N = fill(Ntr, p, n)
         fit = fit_beta_binomial_gllvm_grouped_cov(Y; X = X, K = K, N = N,
-                                                  group = collect(1:p), iterations = 200)
+                                                  group = collect(1:p), iterations = 80)
         @test fit isa BetaBinomialGroupedCovFit
         @test fit.converged
         @test_throws ArgumentError confint(fit, Y; method = :wald, N = N)

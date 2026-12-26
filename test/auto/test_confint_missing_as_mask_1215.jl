@@ -17,6 +17,9 @@ using Test, GLLVModels, Random, Distributions, Logging
     Ypos = exp.(Yg)
     Yb = [rand(rng, Binomial(5, 1 / (1 + exp(-e)))) for e in eta]
     Yu = clamp.(1 ./ (1 .+ exp.(-Yg)), 0.01, 0.99)
+    # overdispersed counts, so the beta-binomial phi stays off its boundary
+    bbrng = MersenneTwister(1)
+    Ybb = [rand(bbrng, BetaBinomial(5, 4 * (q = 1 / (1 + exp(-e))), 4 * (1 - q))) for e in eta]
     Ypz = Ypos .* (rand(rng, p, n) .> 0.3)
     X = randn(rng, p, n, 1)
     Ni = fill(5, p, n); Nf = Float64.(Ni)
@@ -45,12 +48,12 @@ using Test, GLLVModels, Random, Distributions, Logging
         ("NB1 grouped", Yc, Y -> fit_nb1_gllvm_grouped(Y; K = 1, group = g), (;), NB1GroupedFit),
         ("Beta grouped", Yu, Y -> fit_beta_gllvm_grouped(Y; K = 1, group = g), (;), BetaGroupedFit),
         ("Gamma grouped", Ypos, Y -> fit_gamma_gllvm_grouped(Y; K = 1, group = g), (;), GammaGroupedFit),
-        ("beta-binomial grouped", Yb, Y -> BB(Y; K = 1, N = Nf, group = g), (; N = Nf), BetaBinomialGroupedFit),
+        ("beta-binomial grouped", Ybb, Y -> BB(Y; K = 1, N = Nf, group = g), (; N = Nf), BetaBinomialGroupedFit),
         ("NB2 grouped, covariate", Yc, Y -> fit_nb_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), NBGroupedCovFit),
         ("NB1 grouped, covariate", Yc, Y -> fit_nb1_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), NB1GroupedCovFit),
         ("Beta grouped, covariate", Yu, Y -> fit_beta_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), BetaGroupedCovFit),
         ("Gamma grouped, covariate", Ypos, Y -> fit_gamma_gllvm_grouped_cov(Y; X = X, K = 1), (; X = X), GammaGroupedCovFit),
-        ("beta-binomial grouped, covariate", Yb, Y -> BBC(Y; X = X, K = 1, N = Nf), (; X = X, N = Nf),
+        ("beta-binomial grouped, covariate", Ybb, Y -> BBC(Y; X = X, K = 1, N = Nf), (; X = X, N = Nf),
          BetaBinomialGroupedCovFit),
     ]
 

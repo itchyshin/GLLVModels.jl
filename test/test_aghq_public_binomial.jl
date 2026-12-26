@@ -2,7 +2,7 @@ using GLLVModels,Test,Random,LinearAlgebra,Distributions
 @testset "BU public binomial AGHQ" begin
     @test hasfield(GLLVModels.BinomialFit,:integration)
     if hasfield(GLLVModels.BinomialFit,:integration)
-        Y=[0 1 2 3 1 2 0 1;1 2 3 1 0 2 1 3];N=fill(3,size(Y))
+        Y=[0 0 0 2 2 2 1 1;1 1 1 0 2 1 3 1];N=fill(3,size(Y))
         base=fit_binomial_gllvm(Y;K=1,N=N,iterations=2)
         @test base.integration===nothing
         one=fit_binomial_gllvm(Y;K=1,N=N,iterations=2,aghq=1)
@@ -20,7 +20,7 @@ using GLLVModels,Test,Random,LinearAlgebra,Distributions
         for link in (LogitLink(),ProbitLink(),CLogLogLink())
             off=fill(.2,size(Y));mask=trues(size(Y));mask[1,2]=false;trials=copy(N)
             fit=fit_binomial_gllvm(Y;K=1,N=trials,link=link,offset=off,mask=mask,aghq=3,
-                iterations=80,aghq_control=(n_adapt=12,multistart=false))
+                iterations=12,aghq_control=(n_adapt=12,multistart=false))
             @test fit.integration.actual===:aghq && fit.integration.k==3
             @test fit.converged
             @test !fit.integration.penalised && fit.saturation===nothing
