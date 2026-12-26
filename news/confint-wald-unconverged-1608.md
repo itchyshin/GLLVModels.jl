@@ -10,7 +10,8 @@
   do `slope_sd_ci`, `repeatability_wald_ci`, `confint_spde_latent`, `confint_speciescov`,
   `confint_fourthcorner`, `confint_rrr`, `confint_constrained`, `flag_unreliable_loadings`
   called on a fit, and `confint` and `vcov` on a
-  `fit_latent_unique_unit_gaussian` fit. Wald intervals for derived quantities and loadings
+  `fit_latent_unique_unit_gaussian` fit or on a unit-tier fit from `fit_dep_gllvm` or
+  `fit_indep_gllvm`. Wald intervals for derived quantities and loadings
   (`parm = "communality"`, `"icc"`, `"rho"`, `loading_ci`) are refused only on a Gaussian fit that
   keeps its data record (mask, offset or `aghq`). Profile and bootstrap intervals are not refused
   for this reason, also through `bridge_fit(...; options = Dict("ci_method" => "profile"))`.

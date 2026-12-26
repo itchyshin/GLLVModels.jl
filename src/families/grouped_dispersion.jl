@@ -3403,10 +3403,12 @@ StatsAPI.dof(fit::TweediePerTraitPowerFit) = _nparams(fit)
 
 Conditional latent-variable scores for a Tweedie fit with one power per species: the Laplace
 mode with species `t` at dispersion `φ[group[t]]` and power `power[t]`. The offset rules are
-those of `getLV(::TweedieGroupedFit, Y)`.
+those of `getLV(::TweedieGroupedFit, Y)`. As there, `Y` may hold `missing`.
 """
-function getLV(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, mask = nothing, offset = nothing)
+    _grouped_fit_rows(fit, Y, "getLV")
+    Y, mask = _postfit_observed(Y, mask, 1e-6)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     fams = [TweedieED(fit.φ[fit.group[t]], fit.power[t]) for t in eachindex(fit.power)]
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;

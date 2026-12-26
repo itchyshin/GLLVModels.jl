@@ -304,7 +304,7 @@ function _pervar_finish(fit::GaussianPerVarFit, request, controls, Y, X, msk)
         (fit.fixed_residual_sd > 0 || _pervar_zero_bounded(fit, traits, Y, X, msk)) &&
             _note_fit_at_limit()
         fit = GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, false, fit.iterations,
-            fit.ψ², fit.fixed_residual_sd, fit.integration, fit.has_X)
+            fit.ψ², fit.fixed_residual_sd, fit.integration, fit.has_X, fit.weights)
     end
     return _pervar_with_fallback(fit, request, controls)
 end
@@ -981,7 +981,7 @@ function _fit_gaussian_pervar_weighted(Y, W; K, X, mask, c, c², request,
         X !== nothing,
         Matrix{Float64}(W),
     )
-    return _pervar_with_fallback(fit, request, integration_controls)
+    return _pervar_finish(fit, request, integration_controls, Yf, Xf, W .> 0)
 end
 
 # Observed-information standard errors of a weighted per-variance Gaussian fit.

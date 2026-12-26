@@ -239,8 +239,9 @@ function _ci_missing_cells(Y::AbstractMatrix, placeholder)
 end
 
 # The only unobserved cells the six adapters can honour are the `missing` cells of `Y`, and
-# their fits are not in `_OffsetCIFit`, so `_check_ci_objective` never compares the rebuilt
-# objective with `fit.loglik`. A `Y` whose `missing` cells are not the cells the fit left out
+# apart from `TweedieFit` their fits are not in `_OffsetCIFit`, so `_check_ci_objective` never
+# compares the rebuilt objective with `fit.loglik` (it does for a `TweedieFit` with an offset,
+# and then refuses before this check). A `Y` whose `missing` cells are not the cells the fit left out
 # (a fit made with `mask` on top of `missing` cells, or a `Y` with more cells blanked than the
 # fit saw) would get finite intervals that belong to another model. The same holds for a fit
 # made with `mask` and a complete `Y`, so the comparison runs for every `Y`. It runs for the
@@ -463,11 +464,6 @@ function _check_ci_objective(fit, ad::_FamilyCI, Y::AbstractMatrix, offset, obje
     isfinite(ll) || return nothing
     rebuilt = -ad.nll(ad.θ)
     _ci_reproduces(rebuilt, ll) && return nothing
-    # `TweedieFit` has no route for `missing` cells, so its objective cannot be evaluated on
-    # such a `Y` (barrier value). `_ci_require_objective` refuses Wald and profile intervals
-    # by name; the bootstrap does not read `Y`.
-    fit isa TweedieFit && rebuilt == -1e12 && any(ismissing, Y) &&
-        (offset === nothing || offset == fit.offset) && return nothing
     # A variational fit: its `loglik` is the ELBO. It never had an offset, so only an
     # offset-free call can be one (a variational fit given an offset stays refused).
     offset === nothing && fit isa _VACIFit && _ci_reproduces(alt(:va), ll) && return nothing
@@ -4322,7 +4318,8 @@ profile refits and the bootstrap draws and refits all use it. For a `TweedieFit`
 keyword may be left out: `confint` then uses the offset stored in the fit. For the other
 types below it does not use a stored offset. `confint` checks that the objective it
 rebuilds reproduces `fit.loglik` at the fitted values and throws an `ArgumentError`
-otherwise (a `TweedieFit` is checked only when it has, or is given, an offset): a fit made with an offset and a call without it (or with a different one) is
+otherwise (a `TweedieFit` gets this refusal only when it has, or is given, an offset; without
+one it is compared as above, so a complete `Y` that does not fit gets a warning): a fit made with an offset and a call without it (or with a different one) is
 refused instead of returning the intervals of an offset-free model. On these fit types
 the same check also refuses a wrong `N` or a dropped `mask`. The check compares like with
 like: a variational fit (`fit_*_gllvm_va`, whose `loglik` is the ELBO) is compared with

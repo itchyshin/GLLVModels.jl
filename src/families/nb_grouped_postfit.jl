@@ -178,10 +178,11 @@ predict(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}}; type:
             modes=:refit) -> p×n matrix
 
 As `predict(::TweedieGroupedFit, Y)`, for a Tweedie fit with one power per species.
+`Y` may hold `missing`, as there.
 """
-predict(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
-        mask = nothing, offset = nothing, modes::Symbol = :refit) =
-    _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
+predict(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Union{Missing, Real}};
+        type::Symbol = :response, mask = nothing, offset = nothing, modes::Symbol = :refit) =
+    _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;), 1e-6)
 
 """
     residuals(fit::NBGroupedFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
