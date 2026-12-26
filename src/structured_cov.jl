@@ -32,6 +32,8 @@ function _coord_diff(a, b)
 end
 _coord_distance(coords, i, j) = norm(_coord_diff.(view(coords, i, :), view(coords, j, :)))
 
+_finite_cov_value(x) = x isa Real && !(x isa Bool) && isfinite(x)
+
 """
     spatial_cov(coords::AbstractMatrix;
                 kernel   = :exponential,
@@ -43,6 +45,10 @@ _coord_distance(coords, i, j) = norm(_coord_diff.(view(coords, i, :), view(coord
 Build a p × p positive-definite spatial covariance matrix from `coords`
 (p × d, each row is one location in d-dimensional space).
 
+Both dimensions must be nonempty. Coordinates and numeric parameters must be
+finite real numbers, excluding booleans. Only Matérn uses `smoothness`.
+Kernel names also accept strings, ignoring case and surrounding whitespace.
+
 Supported `kernel` values:
 
 - `:exponential` — `sill * exp(−d / range)`. Equivalent to Matérn with ν = 0.5.
@@ -52,7 +58,7 @@ Supported `kernel` values:
   Uses the standard form via `besselk` (SpecialFunctions.jl):
       C(d) = sill * 2^{1−ν} / Γ(ν) * (√2ν · d / range)^ν · K_ν(√2ν · d / range)
   For ν = 0.5 this reduces to the exponential kernel exactly (verified in tests).
-  Common practical choices: ν = 0.5 (exponential), 1.5, 2.5, ∞ (→ Gaussian).
+  Common practical choices: ν = 0.5 (exponential), 1.5 and 2.5. Use `:gaussian` for the infinite-smoothness limit.
 
 `nugget` is added to every diagonal entry to ensure strict positive-definiteness.
 
@@ -65,13 +71,26 @@ function spatial_cov(coords::AbstractMatrix;
                      smoothness::Real = 1.5,
                      sill::Real       = 1.0,
                      nugget::Real     = 1e-6)
-    p = size(coords, 1)
-    range > 0 || throw(ArgumentError("range must be positive; got $range"))
-    sill  > 0 || throw(ArgumentError("sill must be positive; got $sill"))
-    nugget ≥ 0 || throw(ArgumentError("nugget must be non-negative; got $nugget"))
-    isfinite(sill) || throw(ArgumentError("sill must be finite; got $sill"))
-    isfinite(nugget) || throw(ArgumentError("nugget must be finite; got $nugget"))
-    all(isfinite, coords) || throw(ArgumentError("coords must be finite (no NaN or Inf)"))
+    p, ndim = size(coords)
+    p > 0 && ndim > 0 || throw(ArgumentError("coords must have at least one row and one column"))
+    if kernel isa AbstractString
+        name = lowercase(strip(kernel))
+        kernel = name == "exponential" ? :exponential :
+                 name == "gaussian" ? :gaussian :
+                 name == "matern" ? :matern : kernel
+    end
+    _finite_cov_value(range) && range > 0 ||
+        throw(ArgumentError("range must be finite and positive; got $range"))
+    _finite_cov_value(sill) && sill > 0 ||
+        throw(ArgumentError("sill must be finite and positive; got $sill"))
+    _finite_cov_value(nugget) && nugget ≥ 0 ||
+        throw(ArgumentError("nugget must be finite and non-negative; got $nugget"))
+    if kernel === :matern
+        _finite_cov_value(smoothness) && smoothness > 0 ||
+            throw(ArgumentError("Matérn smoothness ν must be finite and positive; got $smoothness"))
+    end
+    all(_finite_cov_value, coords) ||
+        throw(ArgumentError("coords must be finite real numbers excluding booleans"))
 
     T = promote_type(eltype(coords), typeof(range), typeof(smoothness), typeof(sill), typeof(nugget), Float64)
     C = Matrix{T}(undef, p, p)
@@ -88,7 +107,6 @@ function spatial_cov(coords::AbstractMatrix;
         end
     elseif kernel === :matern
         ν = smoothness
-        ν > 0 || throw(ArgumentError("Matérn smoothness ν must be positive; got $ν"))
         @inbounds for j in 1:p, i in 1:p
             d = _coord_distance(coords, i, j)
             if d == 0.0
@@ -132,7 +150,8 @@ This function does NOT parse a pedigree or compute a GRM from raw markers —
 supply a precomputed matrix.
 
 Steps applied:
-1. Check square.
+1. Check that `A` is nonempty and square and `jitter` is non-negative.
+   Both must contain only finite real values, excluding booleans.
 2. Symmetrize: `A_sym = (A + A') / 2`.
 3. Add `jitter` to the diagonal for strict positive-definiteness (tolerates
    near-PSD GRMs that fail `cholesky` due to floating-point rounding).
@@ -144,7 +163,11 @@ function relatedness_cov(A::AbstractMatrix; jitter::Real = 1e-6)
     m, n = size(A)
     m == n || throw(ArgumentError(
         "Relatedness matrix must be square; got $(m) × $(n)"))
-    jitter ≥ 0 || throw(ArgumentError("jitter must be non-negative; got $jitter"))
+    m > 0 || throw(ArgumentError("Relatedness matrix must be nonempty"))
+    _finite_cov_value(jitter) && jitter ≥ 0 ||
+        throw(ArgumentError("jitter must be finite and non-negative; got $jitter"))
+    all(_finite_cov_value, A) ||
+        throw(ArgumentError("Relatedness matrix A must contain finite real numbers excluding booleans"))
 
     # Symmetrize to neutralise floating-point asymmetry from pedigree tools. Work in (at least)
     # Float64, as documented: in the element type of a Float32 matrix the jitter was rounded,
