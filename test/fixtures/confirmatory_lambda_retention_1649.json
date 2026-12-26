@@ -1,0 +1,540 @@
+{
+  "provenance": {
+    "generator": "test/fixtures/gen_confirmatory_lambda_retention_1649.R",
+    "responses": "test/fixtures/confirmatory_lambda_1649_Y.csv",
+    "seed_k1": 164901,
+    "gllvmtmb_commit": "79f276a56ed3c2c48fadc38c96e6e0feb514a668",
+    "gllvmtmb_version": "0.9.1",
+    "r_version": "R version 4.3.3 (2024-02-29)",
+    "tmb_version": "1.9.25",
+    "openmp": 1,
+    "formula_d2": "value ~ 0 + trait + latent(0 + trait | unit, d = 2, unique = FALSE)",
+    "formula_d1": "value ~ 0 + trait + latent(0 + trait | unit, d = 1, unique = FALSE)",
+    "family": "gaussian",
+    "REML": false,
+    "threshold": 0.29999999999999999,
+    "retention_prob": 0.90000000000000002,
+    "baseline": "nlminb rel.tol = x.tol = sing.tol = 1e-12, n_init = 1, init_jitter = 0",
+    "profile_refits": "gllvmTMB defaults (n_init = 3); set.seed(164902) before suggest and before the LR loop",
+    "command": "OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript test/fixtures/gen_confirmatory_lambda_retention_1649.R"
+  },
+  "d2": {
+    "label": "d2",
+    "species": ["A1", "B1", "A2", "B2", "A3", "B3"],
+    "n": 80,
+    "p": 6,
+    "d": 2,
+    "loglik": -483.01192368691363,
+    "sigma_eps": 0.46801589251947229,
+    "lambda": [
+      [
+        0.9914757625347711,
+        0
+      ],
+      [
+        -0.014569067235727975,
+        0.90837196275034982
+      ],
+      [
+        0.7417300916343974,
+        0.10927787734558411
+      ],
+      [
+        -0.040760129658404858,
+        0.65489726955739747
+      ],
+      [
+        0.38971115945789286,
+        -0.013069984304394254
+      ],
+      [
+        0.015216790244565157,
+        0.35618234056153109
+      ]
+    ],
+    "varimax_rho": [
+      [
+        0.9994731857886674,
+        -0.032455367652387442
+      ],
+      [
+        0.016423046873573571,
+        0.999865132671096
+      ],
+      [
+        0.99353006058032289,
+        0.11356944449657046
+      ],
+      [
+        -0.029693355318500887,
+        0.99955905510876608
+      ],
+      [
+        0.99782370572698109,
+        -0.065938246028194022
+      ],
+      [
+        0.075086281054420542,
+        0.99717704064895962
+      ]
+    ],
+    "wald_rho": [
+      [
+        0.9994731857886674,
+        -0.032455367652387442
+      ],
+      [
+        0.016423046873573571,
+        0.999865132671096
+      ],
+      [
+        0.99353006058032289,
+        0.11356944449657046
+      ],
+      [
+        -0.029693355318500887,
+        0.99955905510876608
+      ],
+      [
+        0.99782370572698109,
+        -0.065938246028194022
+      ],
+      [
+        0.075086281054420542,
+        0.99717704064895962
+      ]
+    ],
+    "wald_se": [
+      [
+        0,
+        0
+      ],
+      [
+        0.13866678988614639,
+        0.0022777146997883186
+      ],
+      [
+        0.01079940962769586,
+        0.094475040821999326
+      ],
+      [
+        0.15042765431087599,
+        0.0044685579881580395
+      ],
+      [
+        0.010511666545340302,
+        0.1590729926876934
+      ],
+      [
+        0.19713519103508462,
+        0.014844329836842616
+      ]
+    ],
+    "salience": [
+      [
+        1,
+        0
+      ],
+      [
+        0.026685000184337615,
+        0.97512554192557155
+      ],
+      [
+        0.99893960953812233,
+        0.020570590806588251
+      ],
+      [
+        0.043676214696001261,
+        0.9654955422699345
+      ],
+      [
+        0.9621438042810988,
+        0.0731255969369978
+      ],
+      [
+        0.14479406497003783,
+        0.9567915435100961
+      ]
+    ],
+    "profile_lr": [
+      [
+        181.51247181776057,
+        null
+      ],
+      [
+        0.013370127193411463,
+        154.69290429238367
+      ],
+      [
+        94.017349342724174,
+        2.4180847609086413
+      ],
+      [
+        0.17020625278973966,
+        102.16191082476917
+      ],
+      [
+        42.92673432707943,
+        0.044220544487870939
+      ],
+      [
+        0.046619072154271635,
+        38.085521712502668
+      ]
+    ],
+    "profile_n_tested": 11,
+    "profile_n_skipped": 0,
+    "varimax_threshold": {
+      "convention": "varimax_threshold",
+      "d": 2,
+      "n_pins": 6,
+      "note": "varimax_threshold: rotated Lambda to varimax, standardised each row by sqrt(Sigma_total[t,t]), and pinned 6 entries with |rho| < 0.30. Hard cutoff; no uncertainty. Use 'wald_retention' for the uncertainty-aware version.",
+      "constraint": [
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ]
+      ]
+    },
+    "wald_retention": {
+      "convention": "wald_retention",
+      "d": 2,
+      "n_pins": 6,
+      "note": "wald_retention: varimax-rotated loadings; pinned 6 entries where Pr(|rho| > 0.30) < 0.90 under the joint-delta Fisher-z approximation. Each rho uses sqrt(Sigma_total[t,t]); the fitted rotation matrix is treated as fixed. Use profile_retention when you want raw-Lambda likelihood-ratio refits for higher-order curvature checks.",
+      "constraint": [
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ]
+      ]
+    },
+    "profile_retention": {
+      "convention": "profile_retention",
+      "d": 2,
+      "n_pins": 5,
+      "note": "profile_retention: per-entry LRT against H0:Lambda = 0 (retention_prob = 0.90 => alpha = 0.10, chi^2_1 critical = 2.706). Tested 11 entries; 0 skipped (non-converged or non-PD test refit, kept free for safety); pinned 5 entries where the data did not reject the null. Lower-triangular parameterisation (not varimax-rotated). Robust to non-PD Hessians in baseline and test refits.",
+      "constraint": [
+        [
+          null,
+          null
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ],
+        [
+          null,
+          0
+        ],
+        [
+          0,
+          null
+        ]
+      ]
+    }
+  },
+  "d1": {
+    "label": "d1",
+    "species": ["t1", "t2", "t3"],
+    "n": 40,
+    "p": 3,
+    "d": 1,
+    "loglik": -117.0390148436899,
+    "sigma_eps": 0.4820281418791752,
+    "lambda": [
+      [
+        0.81188610523152005
+      ],
+      [
+        0.34505087569983034
+      ],
+      [
+        -0.53188579085927246
+      ]
+    ],
+    "varimax_rho": [
+      [
+        1
+      ],
+      [
+        1
+      ],
+      [
+        -1
+      ]
+    ],
+    "wald_rho": [
+      [
+        1
+      ],
+      [
+        1
+      ],
+      [
+        -1
+      ]
+    ],
+    "wald_se": [
+      [
+        0
+      ],
+      [
+        0
+      ],
+      [
+        0
+      ]
+    ],
+    "salience": [
+      [
+        1
+      ],
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "profile_lr": [
+      [
+        42.219665954884874
+      ],
+      [
+        14.400530011836793
+      ],
+      [
+        27.968309008345273
+      ]
+    ],
+    "profile_n_tested": 3,
+    "profile_n_skipped": 0,
+    "varimax_threshold": {
+      "convention": "varimax_threshold",
+      "d": 1,
+      "n_pins": 0,
+      "note": "K = 1: no rotational ambiguity exists for a single factor, so varimax_threshold returns an all-NA matrix.",
+      "constraint": [
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ]
+      ]
+    },
+    "wald_retention": {
+      "convention": "wald_retention",
+      "d": 1,
+      "n_pins": 0,
+      "note": "wald_retention: unrotated loadings (K=1); pinned 0 entries where Pr(|rho| > 0.30) < 0.90 under the joint-delta Fisher-z approximation. Each rho uses sqrt(Sigma_total[t,t]); the fitted rotation matrix is treated as fixed. Use profile_retention when you want raw-Lambda likelihood-ratio refits for higher-order curvature checks.",
+      "constraint": [
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ]
+      ]
+    },
+    "profile_retention": {
+      "convention": "profile_retention",
+      "d": 1,
+      "n_pins": 0,
+      "note": "profile_retention: per-entry LRT against H0:Lambda = 0 (retention_prob = 0.90 => alpha = 0.10, chi^2_1 critical = 2.706). Tested 3 entries; 0 skipped (non-converged or non-PD test refit, kept free for safety); pinned 0 entries where the data did not reject the null. Lower-triangular parameterisation (not varimax-rotated). Robust to non-PD Hessians in baseline and test refits.",
+      "constraint": [
+        [
+          null
+        ],
+        [
+          null
+        ],
+        [
+          null
+        ]
+      ]
+    },
+    "responses": [
+      [
+        -1.609908566319924,
+        0.82722769811477503,
+        -0.18876852088051804,
+        1.4391425741718025,
+        0.75331329062648178,
+        0.62087556711551073,
+        0.66666069455913113,
+        0.37464981599830671,
+        0.25741694565069223,
+        -0.031940601135380414,
+        0.32769149117027563,
+        -1.6496809930028318,
+        -0.26863781055908553,
+        -1.2186993248853013,
+        1.2639138349037811,
+        -0.26434742196244654,
+        1.211530659089044,
+        -1.704034316028225,
+        -0.7343518093987863,
+        1.4466751608725832,
+        0.36430066784308424,
+        -0.72026381921931493,
+        -0.54081303606275122,
+        1.3824130153692527,
+        0.30166162922818618,
+        -2.3638938512238736,
+        0.7312110697901294,
+        0.82315398578248455,
+        0.33029976138423944,
+        1.7193432635564143,
+        0.56598787838079079,
+        0.35771636508728921,
+        0.53408360036150504,
+        1.0431039231964672,
+        -0.18053316985591822,
+        0.76490599607748477,
+        0.27085954702281345,
+        -0.58768033628051963,
+        -0.20684309592216976,
+        0.95099156668964657
+      ],
+      [
+        -0.41298314539290426,
+        -0.038984444392926823,
+        0.030357065668944305,
+        0.78251075998645248,
+        0.39270081259783152,
+        -1.2237594781754537,
+        -0.34759124293662652,
+        -0.2266267648923809,
+        0.14175154019556979,
+        -0.59646767514611576,
+        -0.96541150525192698,
+        -0.14749976594519698,
+        -0.8954303078028667,
+        -0.99808780292628052,
+        1.47169341233233,
+        -0.65261923410897438,
+        -0.3320175744959073,
+        -0.67939332320154022,
+        -1.280151571062627,
+        0.27330344792506078,
+        -0.0699361503259638,
+        -0.66553907774451171,
+        -0.16061940354936888,
+        0.76389473001709374,
+        0.17668487533521118,
+        -0.91553275291167568,
+        0.36639554415933523,
+        0.089417623440007504,
+        -1.0894837213773503,
+        -0.29906456138986165,
+        -1.0809733474580598,
+        -0.49229355763224514,
+        -0.18236369804157662,
+        0.48336452785532524,
+        -0.64725942654599899,
+        -0.32344425844537972,
+        -0.53196369413409994,
+        -0.45495668646171206,
+        -0.80741676243211269,
+        0.037145337476729698
+      ],
+      [
+        0.59648349277061086,
+        -0.26807301708331244,
+        0.29939761149652355,
+        -0.81114802409257913,
+        -0.28646914899694975,
+        0.35129086355806505,
+        0.033877099218615883,
+        -0.79951043869305849,
+        -0.79521333427380636,
+        0.31167810603175145,
+        0.22334966958242461,
+        2.3984390395334039,
+        0.36455880376945876,
+        0.11609362286127123,
+        -0.68790519481768519,
+        0.21274569756396622,
+        -0.065542606064384251,
+        0.6177681468226407,
+        0.72745536943320832,
+        -1.152606199607618,
+        0.25061715242370203,
+        -0.5159666206861242,
+        1.9047436800611215,
+        -0.29737187687060851,
+        0.046680721123563515,
+        1.114744057833545,
+        -0.58064861734480644,
+        -1.0150713947247265,
+        0.65748696890140468,
+        -0.30871938821568867,
+        -0.42816496057360787,
+        -0.4135279436451556,
+        0.11064213648752337,
+        0.73835253021586278,
+        0.97499844437706051,
+        0.029197077774726021,
+        0.28387608028663025,
+        -0.011833602518965536,
+        0.84704025223279822,
+        -0.32379100611012862
+      ]
+    ]
+  }
+}

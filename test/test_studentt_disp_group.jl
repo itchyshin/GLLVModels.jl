@@ -133,4 +133,48 @@ using GLLVModels, Test, Random, Distributions, Statistics
                                                             ν = f.ν, hessian = f.hessian)
         @test ll_direct ≈ f.loglik atol = 1e-8
     end
+
+    # Regression: a fixed per-trait `nu` with the default shared σ. On main the kernel
+    # method for a scalar σ declared `ν::Real`, so a vector `ν` threw a TypeError inside
+    # the objective and the fit came back with loglik = -Inf after 0 iterations.
+    @testset "fixed per-trait nu with a shared σ" begin
+        Random.seed!(716)
+        p, K, n = 4, 1, 80
+        Y = 0.4 .* randn(p, K) * randn(K, n) .+ 0.5 .* rand(TDist(4.0), p, n)
+        Λ0 = 0.2 .* randn(p, K); β0 = 0.1 .* randn(p)
+
+        # kernel: scalar σ + vector ν equals vector σ + vector ν with equal entries
+        νv = [3.0, 4.0, 6.0, 9.0]
+        ll_sv = GLLVModels.studentt_marginal_loglik_laplace(Y, Λ0, β0, 0.7; ν = νv)
+        ll_vv = GLLVModels.studentt_marginal_loglik_laplace(Y, Λ0, β0, fill(0.7, p); ν = νv)
+        @test isfinite(ll_sv)
+        @test ll_sv == ll_vv
+        # equal ν entries reduce to the scalar-ν shared kernel
+        ll_eq = GLLVModels.studentt_marginal_loglik_laplace(Y, Λ0, β0, 0.7; ν = fill(4.0, p))
+        ll_sc = GLLVModels.studentt_marginal_loglik_laplace(Y, Λ0, β0, 0.7; ν = 4.0)
+        @test ll_eq ≈ ll_sc atol = 1e-8
+        @test_throws ArgumentError GLLVModels.studentt_marginal_loglik_laplace(
+            Y, Λ0, β0, 0.7; ν = [4.0, 4.0])
+
+        # fit: equal entries reproduce the scalar-nu fit
+        f_sc = fit_studentt_gllvm(Y; K = K, nu = 4.0)
+        f_eq = fit_studentt_gllvm(Y; K = K, nu = fill(4.0, p))
+        @test f_eq.converged
+        @test f_eq.iterations > 0
+        @test isfinite(f_eq.loglik)
+        @test f_eq.loglik ≈ f_sc.loglik atol = 1e-5
+        @test f_eq.σ isa Float64
+        @test f_eq.σ ≈ f_sc.σ rtol = 1e-4
+        @test f_eq.ν == fill(4.0, p)
+        @test f_eq.disp_group == :shared
+
+        # fit: genuinely different entries
+        f_v = fit_studentt_gllvm(Y; K = K, nu = νv)
+        @test f_v.converged
+        @test isfinite(f_v.loglik)
+        @test f_v.ν == νv
+        @test GLLVModels.studentt_marginal_loglik_laplace(Y, f_v.Λ, f_v.β, f_v.σ;
+                  ν = f_v.ν, hessian = f_v.hessian) ≈ f_v.loglik atol = 1e-8
+    end
+
 end
