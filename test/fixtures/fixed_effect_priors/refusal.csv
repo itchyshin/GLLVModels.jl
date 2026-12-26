@@ -1,0 +1,3 @@
+case,outcome
+gaussian_reml,gllvmTMB_fixed_prior_unsupported
+binomial_va,gllvmTMB_fixed_prior_unsupported
