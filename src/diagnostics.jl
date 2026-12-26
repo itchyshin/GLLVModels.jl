@@ -108,7 +108,8 @@ function gllvmTMB_check_consistency(fit::GllvmFit, y::AbstractMatrix;
         else
             push!(flags, "information_matrix_singular")
         end
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         push!(flags, "information_matrix_singular")
     end
 
@@ -273,7 +274,8 @@ function sanity_multi(fit; y = nothing, X = nothing, Σ_phy = nothing, grad_tol:
         gradient_ok || push!(messages, "gradient norm $(round(gradient_norm, digits = 6)) exceeds grad_tol")
         H = try
             ForwardDiff.hessian(nll, θ̂)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             nothing
         end
         H === nothing || isempty(pins) || (H = H[free, free])

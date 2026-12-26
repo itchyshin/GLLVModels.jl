@@ -312,7 +312,8 @@ function _profile_refit_with_multi_fixed(
 
     res = try
         Optim.optimize(nll_red, θ_red0, Optim.LBFGS(), opts; autodiff = :forward)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return (NaN, false, θ_red0, false)
     end
 

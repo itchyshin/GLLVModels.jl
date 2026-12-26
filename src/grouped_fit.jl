@@ -372,7 +372,8 @@ function _grouped_gaussian_objective(data::Matrix{Float64}, D::Matrix{Float64},
             answer = _grouped_gaussian_factor_nll(adjusted, zeros_mean, incidences,
                 loads, sigma_eps; uniques=uniques)
             return isfinite(answer) ? answer : _NLL_SENTINEL
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return _NLL_SENTINEL
         end
     end
@@ -409,7 +410,8 @@ function fit_grouped_gaussian(Y::AbstractMatrix{<:Real}; mask = nothing, terms,
     incidences = [_grouped_incidence(values, n) for values in label_vectors]
     data = try
         Matrix{Float64}(Y)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("responses must be representable as Float64"))
     end
     all(isfinite, data) || throw(ArgumentError("responses exceed Float64 range"))
@@ -507,7 +509,8 @@ function grouped_gaussian_intervals(Y::AbstractMatrix{<:Real}, fit::GroupedGauss
     size(Y) == (p, n) || throw(DimensionMismatch("Y shape must match the fitted response shape"))
     data = try
         Matrix{Float64}(Y)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         throw(ArgumentError("responses must be representable as Float64"))
     end
     all(isfinite, data) || throw(ArgumentError("responses must be finite"))

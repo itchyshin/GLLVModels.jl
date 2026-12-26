@@ -905,7 +905,7 @@ function bootstrap_Sigma_r(fit::Union{GllvmFit, TwoLevelFit, PrecisionMultivaria
             # Ctrl-C (or any error) on the calling task: tell the workers to stop taking new replicates and wait
             # for the in-flight refits, so no worker outlives the call.
             stop[] = true
-            foreach(t -> (try; wait(t); catch; end), tasks)
+            foreach(t -> (try; wait(t); catch caught_err; caught_err isa InterruptException && rethrow(); nothing end), tasks)
             throw(e)
         end
         any(e -> e isa InterruptException, errs) && throw(InterruptException())

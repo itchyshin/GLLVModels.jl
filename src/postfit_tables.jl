@@ -1396,7 +1396,8 @@ function _gllvm_se_status(fit::GllvmFit, Y::AbstractMatrix;
     try
         ci = confint(fit, Y; method = :wald, X = X)
         return _gllvm_se_status_from_se(collect(Float64, ci.se))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return :sdreport_error   # analogue of R's sd_report being NULL
     end
 end

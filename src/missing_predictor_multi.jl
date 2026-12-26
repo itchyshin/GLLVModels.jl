@@ -63,7 +63,8 @@ function _safe_chol(M)
     all(isfinite, M) || return nothing
     return try
         cholesky(Symmetric(M))
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         nothing
     end
 end

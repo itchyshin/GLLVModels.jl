@@ -82,7 +82,8 @@ function _coevolution_glm_mode(family, Y, N, β, Λ, link, Pspec, mask, T, n, d;
         end
         cholH = try
             cholesky(Symmetric(H))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return nothing, nothing, P
         end
         Δ = cholH \ g
@@ -130,7 +131,8 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
     Kf = Symmetric(Matrix(float(σ²_phy) .* K_star))
     cholKf = try
         cholesky(Kf)
-    catch
+    catch caught_err
+        caught_err isa InterruptException && rethrow()
         return -Inf
     end
     Pspec = inv(cholKf)                                       # (σ²_phy K*)⁻¹ (n×n, symmetric)
@@ -179,7 +181,8 @@ function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractM
         # construction. Fail to -Inf rather than returning a meaningless logdet.
         cholL = try
             cholesky(Symmetric(Hobs))
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return -Inf
         end
     end
@@ -336,7 +339,8 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
             -coevolution_glm_marginal_loglik(fam, Yc, Ntr, β, Λ, 1.0, K_star;
                                              link = link, mask = mask,
                                              maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch caught_err
+            caught_err isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
