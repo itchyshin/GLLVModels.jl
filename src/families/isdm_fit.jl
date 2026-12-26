@@ -60,7 +60,17 @@ Base.show(io::IO, f::IsdmFit) = print(io, "IsdmFit(loglik = ", round(f.loglik; d
 
 loglikelihood(f::IsdmFit) = f.loglik
 coef(f::IsdmFit) = f.b_fix
-nobs(f::IsdmFit) = length(f.eta)
+StatsAPI.coefnames(f::IsdmFit) = f.b_names
+StatsAPI.modelmatrix(f::IsdmFit) = f.table.X
+StatsAPI.response(f::IsdmFit) = f.table.y
+nobs(f::IsdmFit) = length(f.table.y)
+
+# R counts opt$par, excluding the integrated cell modes and structural zeros.
+dof(f::IsdmFit) = length(f.b_fix) + rr_theta_len(size(f.Λ)...) + length(f.theta_diag_B)
+StatsAPI.dof_residual(f::IsdmFit) = nobs(f) - dof(f)
+deviance(f::IsdmFit) = -2 * loglikelihood(f)
+aic(f::IsdmFit) = deviance(f) + 2 * dof(f)
+bic(f::IsdmFit) = deviance(f) + log(nobs(f)) * dof(f)
 
 const _ISDM_NOTICE_SHOWN = Ref(false)
 
@@ -119,11 +129,33 @@ function _isdm_start(table::IsdmTable, K::Int)
     return b0, L
 end
 
+function _isdm_integer(name, x, lo, hi)
+    x isa Integer && !(x isa Bool) && lo <= x <= hi ||
+        throw(ArgumentError("$name must be an integer between $lo and $hi"))
+    return Int(x)
+end
+
+function _isdm_tolerance(name, x)
+    x isa Real && !(x isa Bool) && 0 < Float64(x) < Inf ||
+        throw(ArgumentError("$name must be positive and finite"))
+    return Float64(x)
+end
+
+function _isdm_initial(name, x, dims)
+    x === nothing && return nothing
+    x isa AbstractArray || throw(ArgumentError("$name must be an array"))
+    size(x) == dims || throw(DimensionMismatch("$name must have size $dims, got $(size(x))"))
+    all(v -> v isa Real && !(v isa Bool) && isfinite(Float64(v)), x) ||
+        throw(ArgumentError("$name must contain only finite real values"))
+    return collect(Float64, x)
+end
+
 """
     fit_isdm_gllvm(formula::Expr, data; family::IsdmSources, trait = :trait,
                    unit = :cell_id, weights = nothing, n_trials = nothing, kwargs...) -> IsdmFit
     fit_isdm_gllvm(table::IsdmTable; K = table.K, b_init = nothing, Λ_init = nothing,
-                   theta_diag_B_init = nothing, g_tol = 1e-6, iterations = 1000,
+                   Lambda_init = nothing, theta_diag_B_init = nothing, log_diag_init = nothing,
+                   g_tol = 1e-6, iterations = 1000,
                    newton_maxiter = 100, newton_tol = 1e-9, gradient = :analytic) -> IsdmFit
 
 Fit an integrated species-distribution model, the Julia twin of gllvmTMB's
@@ -158,6 +190,12 @@ toward the boundary (a unique SD near zero) in R and in Julia alike, and only
 the log-likelihood is comparable. `K = 0` on a `unique = TRUE` table is refused,
 as R refuses `latent(d = 0)`; drop the `latent()` term to fit the GLM.
 
+Both forms accept an integer rank `0 <= K <= p` for `p` traits. Supply finite
+starts as a vector `b_init` matching the design columns, a `p × K` matrix
+`Λ_init` (alias `Lambda_init`), and, only with unique effects, a length-`p`
+log-SD vector `theta_diag_B_init` (alias `log_diag_init`). Iteration limits
+must be positive integers and tolerances must be positive and finite.
+
 The marginal is a per-cell Laplace approximation with the observed curvature of
 the summed density; the gradient is the one-step implicit gradient with a
 central finite-difference fallback wherever a cell's mode search fails
@@ -174,39 +212,57 @@ function fit_isdm_gllvm(formula::Expr, data; family::IsdmSources, trait::Symbol 
     return fit_isdm_gllvm(table; kwargs...)
 end
 
-function fit_isdm_gllvm(table::IsdmTable; K::Integer = table.K, b_init = nothing,
-        Λ_init = nothing, theta_diag_B_init = nothing, g_tol::Real = 1e-6,
-        iterations::Integer = 1000,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        gradient::Symbol = :analytic)
-    gradient in (:analytic, :finite) || throw(ArgumentError("gradient must be :analytic or :finite"))
-    table.unique && K == 0 && throw(ArgumentError(
+function fit_isdm_gllvm(table::IsdmTable; K = table.K, b_init = nothing,
+        Λ_init = nothing, Lambda_init = nothing, theta_diag_B_init = nothing,
+        log_diag_init = nothing, g_tol = 1e-6, iterations = 1000,
+        newton_maxiter = 100, newton_tol = 1e-9, gradient = :analytic)
+    pX = size(table.X, 2); p = length(table.trait_levels)
+    rank = _isdm_integer(:K, K, 0, p)
+    gradient === :analytic || gradient === :finite ||
+        throw(ArgumentError("gradient must be :analytic or :finite"))
+    iterations = _isdm_integer(:iterations, iterations, 1, typemax(Int))
+    maxiter = _isdm_integer(:newton_maxiter, newton_maxiter, 1, typemax(Int))
+    g_tol = _isdm_tolerance(:g_tol, g_tol)
+    tol = _isdm_tolerance(:newton_tol, newton_tol)
+    table.unique && rank == 0 && throw(ArgumentError(
         "K = 0 on a table built from latent(..., unique = TRUE): R refuses latent(d = 0) " *
         "(\"loading rank must be between 1 and the number of rows\") and fits no unique " *
         "variance without a latent() term. Drop the latent() term from the formula to fit " *
         "the GLM (K = 0)."))
+    Λ_init !== nothing && Lambda_init !== nothing &&
+        throw(ArgumentError("supply only one of Λ_init and Lambda_init"))
+    theta_diag_B_init !== nothing && log_diag_init !== nothing &&
+        throw(ArgumentError("supply only one of theta_diag_B_init and log_diag_init"))
+    uniq = table.unique
+    diag_start = isnothing(theta_diag_B_init) ? log_diag_init : theta_diag_B_init
+    !uniq && diag_start !== nothing &&
+        throw(ArgumentError("theta_diag_B_init or log_diag_init requires unique = TRUE"))
+    b0 = _isdm_initial(:b_init, b_init, (pX,))
+    L0 = _isdm_initial("Λ_init/Lambda_init", isnothing(Λ_init) ? Lambda_init : Λ_init, (p, rank))
+    θd0 = _isdm_initial("theta_diag_B_init/log_diag_init", diag_start, (p,))
+
     table.admitted && _isdm_experimental_notice()
-    pX = size(table.X, 2); p = length(table.trait_levels)
-    b0, L0 = _isdm_start(table, Int(K))
-    b_init === nothing || (b0 = collect(float.(b_init)))
-    Λ_init === nothing || (L0 = collect(float.(Λ_init)))
-    uniq = table.unique && K > 0
+    if b0 === nothing || L0 === nothing
+        b_default, L_default = _isdm_start(table, rank)
+        b0 === nothing && (b0 = b_default)
+        L0 === nothing && (L0 = L_default)
+    end
     # R starts theta_diag_B at log(1) on non-Gaussian fits (R/fit-multi.R:5765-5869).
-    θd0 = theta_diag_B_init === nothing ? zeros(p) : collect(float.(theta_diag_B_init))
+    uniq && θd0 === nothing && (θd0 = zeros(p))
     θ0 = uniq ? _isdm_pack(b0, L0, θd0) : _isdm_pack(b0, L0)
-    unpackθ(θ) = uniq ? _isdm_unpack_unique(θ, pX, p, K) :
-                      (_isdm_unpack(θ, pX, p, K)..., nothing, nothing)
+    unpackθ(θ) = uniq ? _isdm_unpack_unique(θ, pX, p, rank) :
+                      (_isdm_unpack(θ, pX, p, rank)..., nothing, nothing)
 
     function negll(θ)
         b, Λ, θd, _ = unpackθ(θ)
         v = isdm_marginal_loglik_laplace(table, Λ, b; theta_diag_B = θd,
-                                         maxiter = newton_maxiter, tol = newton_tol)
+                                         maxiter = maxiter, tol = tol)
         return isfinite(v) ? -v : _NLL_SENTINEL
     end
     function agrad(θ)
         gradient === :finite && return nothing
-        g = isdm_laplace_grad(table, θ; K = K, with_unique = uniq, maxiter = newton_maxiter,
-                              tol = newton_tol)
+        g = isdm_laplace_grad(table, θ; K = rank, with_unique = uniq, maxiter = maxiter,
+                              tol = tol)
         return g === nothing ? nothing : -g
     end
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
@@ -220,15 +276,15 @@ function fit_isdm_gllvm(table::IsdmTable; K::Integer = table.K, b_init = nothing
     # Modes, per-row eta and per-cell verdicts at the optimum.
     eta0 = table.X * b̂ .+ table.offset
     nU = length(table.rows_by_unit)
-    Ẑ = zeros(K, nU); S = zeros(p, nU); cell_ok = trues(nU)
+    Ẑ = zeros(rank, nU); S = zeros(p, nU); cell_ok = trues(nU)
     eta = copy(eta0)
-    if K > 0
+    if rank > 0
         for (u, rows) in enumerate(table.rows_by_unit)
             z, ok = _isdm_cell_mode_retry(view(table.y, rows), view(table.fid, rows),
                                           view(table.trait_id, rows), view(eta0, rows), Λk;
-                                          maxiter = newton_maxiter, tol = newton_tol)
-            Ẑ[:, u] = z[1:K]; cell_ok[u] = ok
-            uniq && (S[:, u] = exp.(θ̂d) .* z[(K + 1):end])
+                                          maxiter = maxiter, tol = tol)
+            Ẑ[:, u] = z[1:rank]; cell_ok[u] = ok
+            uniq && (S[:, u] = exp.(θ̂d) .* z[(rank + 1):end])
             for o in rows
                 eta[o] = _isdm_eta(eta0[o], Λk, table.trait_id[o], z)
             end
