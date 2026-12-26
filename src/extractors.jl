@@ -436,11 +436,16 @@ end
 
 Non-Gaussian twin: forwards to `communality(fit, Y; kwargs...)`
 (src/link_residual.jl) for `PoissonFit`, `NBFit`, `BetaFit`, `GammaFit`,
-`BinomialFit`, `OrdinalFit`, `OrdinalPerTraitFit`.
+`BinomialFit`, `OrdinalFit`, `OrdinalPerTraitFit`, `GammaGroupedFit`,
+`BetaGroupedFit`, `NBGroupedFit`, `NBGroupedCovFit`, `StudentTFit`.
 """
 extract_communality(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
-                                OrdinalPerTraitFit},
+                                OrdinalPerTraitFit, _GroupedLatentFit,
+                                NBGroupedCovFit},
                     Y::AbstractMatrix; kwargs...) = communality(fit, Y; kwargs...)
+extract_communality(fit::NBGroupedCovFit, Y::AbstractMatrix,
+                    X::AbstractArray{<:Real, 3}; kwargs...) =
+    communality(fit, Y, X; kwargs...)
 
 """
     extract_correlations(fit::GllvmFit; level::Symbol = :unit) -> Matrix
@@ -490,8 +495,12 @@ end
 Non-Gaussian twin, forwards to `correlation(fit, Y; kwargs...)`.
 """
 extract_correlations(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
-                                 OrdinalPerTraitFit},
+                                 OrdinalPerTraitFit, _GroupedLatentFit,
+                                 NBGroupedCovFit},
                      Y::AbstractMatrix; kwargs...) = correlation(fit, Y; kwargs...)
+extract_correlations(fit::NBGroupedCovFit, Y::AbstractMatrix,
+                     X::AbstractArray{<:Real, 3}; kwargs...) =
+    correlation(fit, Y, X; kwargs...)
 
 """
     extract_cross_correlations(fit; level::Symbol = :unit,

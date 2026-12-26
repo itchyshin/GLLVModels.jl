@@ -284,9 +284,11 @@ link_residual(family, link::Link, μ̂::Real, dispersion) =
     link_residual(fit, Y; N=nothing) -> Vector{Float64}
 
 Per-trait link-implicit residual variance σ²_d (length `p`) for a fitted
-non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `BetaFit`, `GammaFit`,
-or `OrdinalFit`). `Y` is the response matrix the fit was computed on (the fits do
-not store the data); `N` (Binomial only) the trial counts.
+non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `NBGroupedFit`,
+`NBGroupedCovFit`, `BetaFit`, `BetaGroupedFit`, `GammaFit`, `GammaGroupedFit`,
+`StudentTFit`, `OrdinalFit`, or `OrdinalPerTraitFit`). `Y` is the response matrix
+the fit was computed on (the fits do not store the data); `N` (Binomial only) the
+trial counts.
 
 Each entry uses the fit's own link, scalar dispersion, and per-trait mean fitted
 mean `μ̂_t = mean_s predict(fit, Y; type = :response)[t, s]` (response scale).
@@ -386,8 +388,10 @@ end
     sigma_y_site(fit, Y; N=nothing) -> Matrix
 
 Latent-scale trait covariance `Σ_latent = Λ Λᵀ + diag(σ²_d)` for a fitted
-non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `BetaFit`, `GammaFit`,
-`OrdinalFit`). The loadings `Λ Λᵀ` are on the LINK scale; the per-trait
+non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `NBGroupedFit`,
+`NBGroupedCovFit`, `BetaFit`, `BetaGroupedFit`, `GammaFit`, `GammaGroupedFit`,
+`StudentTFit`, `OrdinalFit`, `OrdinalPerTraitFit`). The loadings `Λ Λᵀ` are on
+the LINK scale; the per-trait
 link-implicit residual `σ²_d` (see [`link_residual`](@ref)) puts all traits on a
 common latent scale. `Y` is the response matrix the fit was computed on; `N`
 (Binomial only) the trial counts. The construction is rotation-invariant and
@@ -505,8 +509,10 @@ function _trait_mean_fitted(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask =
 end
 _trait_dispersion(fit::GammaGroupedFit) = [fit.α[g] for g in fit.group]
 _trait_dispersion(fit::BetaGroupedFit)  = [fit.φ[g] for g in fit.group]
+_trait_dispersion(fit::Union{NBGroupedFit, NBGroupedCovFit}) = [fit.r_group[g] for g in fit.group]
 _fit_family(::GammaGroupedFit) = Gamma(1.0, 1.0)   # marker only; dispatch is on the type
 _fit_family(::BetaGroupedFit)  = Beta(1.0, 1.0)
+_fit_family(::Union{NBGroupedFit, NBGroupedCovFit}) = NegativeBinomial(1.0, 0.5)
 
 function link_residual(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = nothing)
     fam  = _fit_family(fit)
@@ -515,7 +521,44 @@ function link_residual(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = noth
     return [Float64(_link_residual_one(fam, fit.link, μ̂[t], disp[t])) for t in eachindex(μ̂)]
 end
 
-const _GroupedLatentFit = Union{GammaGroupedFit, BetaGroupedFit, StudentTFit}
+# Grouped-dispersion NB2 (`NBGroupedFit` / `NBGroupedCovFit`, #1497):
+# NB2-log's link-implicit residual `trigamma(max(r_t, 1e-12))` is μ̂-free, so no
+# per-site Laplace mode solve is needed and integer, float, missing-carrying, and
+# covariate-fitted designs all work directly. `mask` (and `X` for `NBGroupedCovFit`)
+# are validated against `Y` for consistent error behaviour.
+function _nb_grouped_link_residual(fit::Union{NBGroupedFit, NBGroupedCovFit},
+                                   Y::AbstractMatrix; mask = nothing)
+    p = size(fit.Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "Y has $(size(Y, 1)) rows; fit has p = $p traits"))
+    _resolve_obs_mask_cells(mask, Y)
+    fam  = _fit_family(fit)
+    disp = _trait_dispersion(fit)
+    return [Float64(_link_residual_one(fam, fit.link, 0.0, disp[t])) for t in 1:p]
+end
+
+function _check_nb_grouped_cov_X(fit::NBGroupedCovFit, Y::AbstractMatrix, X)
+    X === nothing && return nothing
+    (ndims(X) == 3 && size(X, 1) == size(Y, 1) && size(X, 2) == size(Y, 2) &&
+     size(X, 3) == length(fit.γ)) ||
+        throw(DimensionMismatch(
+            "X must have size ($(size(Y, 1)), $(size(Y, 2)), $(length(fit.γ))); got $(size(X))"))
+    return nothing
+end
+
+function link_residual(fit::NBGroupedFit, Y::AbstractMatrix; mask = nothing)
+    return _nb_grouped_link_residual(fit, Y; mask = mask)
+end
+function link_residual(fit::NBGroupedCovFit, Y::AbstractMatrix;
+                       X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+                       mask = nothing)
+    _check_nb_grouped_cov_X(fit, Y, X)
+    return _nb_grouped_link_residual(fit, Y; mask = mask)
+end
+link_residual(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+              mask = nothing) = link_residual(fit, Y; X = X, mask = mask)
+
+const _GroupedLatentFit = Union{GammaGroupedFit, BetaGroupedFit, NBGroupedFit, StudentTFit}
 
 sigma_y_site(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
     _latent_sigma(fit.Λ, link_residual(fit, Y; mask = mask))
@@ -526,3 +569,29 @@ function communality(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing)
 end
 correlation(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
     _latent_correlation(sigma_y_site(fit, Y; mask = mask))
+
+function sigma_y_site(fit::NBGroupedCovFit, Y::AbstractMatrix;
+                      X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+                      mask = nothing)
+    return _latent_sigma(fit.Λ, link_residual(fit, Y; X = X, mask = mask))
+end
+sigma_y_site(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+             mask = nothing) = sigma_y_site(fit, Y; X = X, mask = mask)
+
+function communality(fit::NBGroupedCovFit, Y::AbstractMatrix;
+                     X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+                     mask = nothing)
+    ΛΛt = fit.Λ * fit.Λ'
+    Σ = sigma_y_site(fit, Y; X = X, mask = mask)
+    return [_safe_ratio(ΛΛt[t, t], Σ[t, t]) for t in 1:size(fit.Λ, 1)]
+end
+communality(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+            mask = nothing) = communality(fit, Y; X = X, mask = mask)
+
+function correlation(fit::NBGroupedCovFit, Y::AbstractMatrix;
+                     X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+                     mask = nothing)
+    return _latent_correlation(sigma_y_site(fit, Y; X = X, mask = mask))
+end
+correlation(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
+            mask = nothing) = correlation(fit, Y; X = X, mask = mask)
