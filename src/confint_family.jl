@@ -4210,6 +4210,13 @@ function _family_inference_requires_y(caller::AbstractString)
         "$caller requires the response matrix `Y` (the same matrix passed to the fitter): $caller(fit, Y)"))
 end
 
+function confint(fit::_CIFit; y, kwargs...)
+    throw(ArgumentError(
+        "confint for Laplace and family GLLVM fits takes the response matrix as the second " *
+        "positional argument (confint(fit, Y)), not the keyword y used on Gaussian GllvmFit " *
+        "(confint(fit; y = y))."))
+end
+
 function confint(fit::_CIFit; kwargs...)
     isempty(kwargs) || throw(ArgumentError(
         "confint requires the response matrix `Y`; pass confint(fit, Y) instead of keyword-only confint(fit; ...)"))
