@@ -50,6 +50,12 @@ struct PhyloLatentPoissonFit
     tip_labels::Vector{String}
 end
 
+StatsAPI.loglikelihood(fit::PhyloLatentPoissonFit) = fit.loglik
+StatsAPI.coef(fit::PhyloLatentPoissonFit) = copy(fit.parameters)
+StatsAPI.dof(fit::PhyloLatentPoissonFit) = length(fit.parameters)
+# Each trait contributes one count per observation, including repeated tips.
+StatsAPI.nobs(fit::PhyloLatentPoissonFit) = length(fit.beta) * length(fit.species)
+
 # Joint log posterior q(g) (up to the constant absorbed by the Laplace formula).
 function _plp_logpost(Y, beta, Lambda, QK, node_of_obs, g)
     T, n = size(Y)
@@ -172,8 +178,9 @@ function _plp_start_loadings(Y, node_of_obs, d)
 end
 
 """
-    fit_phylo_latent_poisson_gllvm(Y, species; d = 1, tree, start = nothing,
-                                   g_tol = 1e-5, iterations = 400) -> PhyloLatentPoissonFit
+    fit_phylo_latent_poisson_gllvm(Y, species; d = nothing, num_lv = nothing, tree,
+                                   start = nothing, g_tol = 1e-5, iterations = 400,
+                                   newton_maxiter = 100, newton_tol = 1e-10) -> PhyloLatentPoissonFit
 
 Fit the multi-trait Poisson phylogenetic latent-factor model of gllvmTMB's
 `phylo_latent(species, d = d, tree = tree, unique = FALSE)` with
@@ -192,8 +199,10 @@ is identified: for `d > 1` the lower-triangular form fixes the rotation, but the
 sign of each loading column stays arbitrary. Compare fits on `loglik`, `beta` and
 `Sigma_phy`.
 
-Keywords: `d` is the latent rank (`1 <= d <= T`); `tree` is required; `start` is an
-optional packed start `[beta; pack_lambda(Lambda)]` of length `T + rr_theta_len(T, d)`
+Set the latent rank with `d` or `num_lv` (default 1, maximum number of traits `T`).
+If supplied together, the two integers must agree. Both iteration limits must be
+positive integers and both tolerances must be finite and positive.
+`tree` is required. `start` is an optional finite packed vector `[beta; pack_lambda(Lambda)]` of length `T + rr_theta_len(T, d)`
 (default: two starts, both with `beta` at the log mean counts, one with `init_theta_rr`
 loadings and one with loadings from the log species means; the fit with the higher
 `loglik` is returned, which can still be a lower optimum, so on difficult data also try
@@ -209,22 +218,53 @@ function from the Gaussian [`fit_phylo_latent_gllvm`](@ref) (whose signature is
 unchanged). Optimisation uses L-BFGS with finite-difference gradients, because
 the sparse Cholesky does not accept automatic-differentiation numbers.
 """
-function fit_phylo_latent_poisson_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVector;
-        d::Integer = 1, tree = nothing, start = nothing, g_tol::Real = 1e-5,
-        iterations::Integer = 400, newton_maxiter::Integer = 100,
-        newton_tol::Real = 1e-10)
+function fit_phylo_latent_poisson_gllvm(Y::AbstractMatrix, species::AbstractVector;
+        d = nothing, num_lv = nothing, tree = nothing, start = nothing, g_tol = 1e-5,
+        iterations = 400, newton_maxiter = 100, newton_tol = 1e-10)
     tree === nothing && throw(ArgumentError(
         "fit_phylo_latent_poisson_gllvm needs tree = (Newick string or AugmentedPhy)."))
     T, n = size(Y)
-    d >= 1 || throw(ArgumentError("d must be a positive integer"))
-    d <= T || throw(ArgumentError(
-        "d = $d exceeds the number of traits ($T); the latent rank must satisfy d <= n_traits."))
+    T > 0 && n > 0 || throw(ArgumentError("Y must have at least one trait and observation"))
+    for (name, rank) in ((:d, d), (:num_lv, num_lv))
+        rank === nothing && continue
+        rank isa Integer && !(rank isa Bool) && rank >= 1 ||
+            throw(ArgumentError("$name must be a positive integer"))
+        rank <= T || throw(ArgumentError(
+            "$name = $rank exceeds the number of traits ($T); the latent rank must satisfy d <= n_traits."))
+    end
+    if d !== nothing && num_lv !== nothing && d != num_lv
+        throw(ArgumentError("d = $d and num_lv = $num_lv must agree"))
+    end
+    d = Int(something(d, num_lv, 1))
     length(species) == n || throw(DimensionMismatch(
         "species has length $(length(species)); Y has $n observations (columns)"))
-    isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("g_tol must be finite and positive"))
-    _check_response_support(:count, Y, nothing; caller = "fit_phylo_latent_poisson_gllvm")
-    Yc = Matrix{Float64}(Y)
+    for (name, limit) in ((:iterations, iterations), (:newton_maxiter, newton_maxiter))
+        limit isa Integer && !(limit isa Bool) && 1 <= limit <= typemax(Int) ||
+            throw(ArgumentError("$name must be a positive integer representable as Int"))
+    end
+    for (name, tol) in ((:g_tol, g_tol), (:newton_tol, newton_tol))
+        tol isa Real && !(tol isa Bool) && 0 < Float64(tol) < Inf ||
+            throw(ArgumentError("$name must be finite and positive"))
+    end
+    if start !== nothing
+        expected = T + rr_theta_len(T, d)
+        (start isa AbstractVector || start isa Tuple) && length(start) == expected ||
+            throw(ArgumentError("start must have length $expected = T + rr_theta_len(T, d) and be a vector or tuple"))
+        all(x -> x isa Real && isfinite(Float64(x)), start) ||
+            throw(ArgumentError("start must contain only finite real values"))
+    end
+    for (i, y) in pairs(Y)
+        _in_support(:count, y, nothing) && isfinite(Float64(y)) || throw(ArgumentError(
+            "Y must contain finite non-negative integer counts, got $y at $i"))
+    end
+    return _plp_fit(Matrix{Float64}(Y), species, tree, d,
+                    isnothing(start) ? nothing : collect(Float64, start),
+                    Float64(g_tol), Int(iterations), Int(newton_maxiter), Float64(newton_tol))
+end
 
+# Keep the optimiser specialised on normalised inputs only.
+function _plp_fit(Yc, species, tree, d, start, g_tol, iterations, newton_maxiter, newton_tol)
+    T, n = size(Yc)
     obs_labels = String[string(s) for s in species]
     observed = sort(Base.unique(obs_labels))
     phy, tip_names = _phylo_latent_tree_precision(tree)
@@ -242,10 +282,8 @@ function fit_phylo_latent_poisson_gllvm(Y::AbstractMatrix{<:Real}, species::Abst
         [vcat(beta0, init_theta_rr(T, d)),
          vcat(beta0, _plp_start_loadings(Yc, node_of_obs, d))]
     else
-        [collect(Float64, start)]
+        [start]
     end
-    length(starts[1]) == T + rr_theta_len(T, d) || throw(ArgumentError(
-        "start must have length $(T + rr_theta_len(T, d)) = T + rr_theta_len(T, d)"))
 
     nll = function (theta)
         beta, Lambda = _plp_unpack(theta, T, d)
