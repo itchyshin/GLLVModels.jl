@@ -112,6 +112,8 @@ function simulate(fit::BinomialFit, n::Integer;
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this BinomialFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -193,6 +195,8 @@ function simulate(fit::PoissonFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this PoissonFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -235,6 +239,8 @@ function simulate(fit::NBFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this NBFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -278,6 +284,8 @@ function simulate(fit::GammaFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this GammaFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -321,6 +329,8 @@ function simulate(fit::BetaFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this BetaFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -358,6 +368,8 @@ function simulate(fit::OrdinalFit, n::Integer;
                   rng::AbstractRNG = default_rng())
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this OrdinalFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
