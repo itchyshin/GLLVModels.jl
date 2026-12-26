@@ -1,5 +1,7 @@
 # Choose phylogenetic and nonphylogenetic latent ranks
 
+The [R rank-selection tutorial](https://itchyshin.github.io/gllvmTMB/articles/model-selection-latent-rank.html) shows the companion gllvmTMB workflow.
+
 Use `select_lv(Y, sources; ranks, criterion)` when more than one
 covariance source can carry shared trait axes. Rows of `Y` are traits
 and columns are measurement units. The examples use fixed phylogenetic
@@ -16,6 +18,12 @@ a free observation SD, use a justified finite positive `sigma_eps_fixed`.
 Distinct source names label the model components. Check whether the
 projected kernels and variance terms allow those components to be estimated
 separately.
+
+The names `phy` and `tip` in this grid come from the two
+`SourceCovariance` calls below. You can also pass an unnamed
+candidate tuple in source order and inspect `grid.source_terms` for
+the mapping. With a formula, put `d = "auto"` on each term whose
+rank you want to search. A numeric `d` fixes that term.
 
 ```@example structured_rank
 using DelimitedFiles, GLLVModels, LinearAlgebra
@@ -153,12 +161,112 @@ Both kernels contribute covariance between training and held groups.
 All 16 fold scores are available and the example selects (1,1).
 A failed required fold leaves the grid undecided.
 
+For this design, `gaussian_restarts=true` tries up to three
+starts per fit. Each start may use up to 500 iterations, the same cap as
+an ordinary fit. R's restart keeps smaller caps of 210, 145 and 145
+iterations for its three starts. The training fit
+for each fold is chosen by its training likelihood among starts
+that pass the fit checks. Inspect the attempt records alongside
+the fold scores.
+
+```julia
+kernel_restart_cv = select_lv(
+    kernel_y, kernel_sources; ranks=(left=1:2, right=1:2),
+    criterion=:blocked_cv, site_groups=kernel_groups, folds=kernel_folds,
+    sigma_eps_fixed=0.25, gaussian_restarts=true,
+)
+[(attempt.ranks, attempt.blocked_cv, attempt.status) for attempt in kernel_restart_cv.attempts]
+first(kernel_restart_cv.restart_attempts)
+kernel_restart_cv.best === nothing ? nothing : kernel_restart_cv.best.ranks
+```
+
+This option uses fixed positive observation SD, trait intercepts,
+one measurement per shared group and positive ranks for both kernels.
+Leave the optimizer and its iteration cap at their defaults. A value of
+`iterations` other than 500 is refused with `gaussian_restarts=true`.
+
+The restart is off by default (`gaussian_restarts=false`). With the
+default, each fold is fitted from one starting point. In Julia, a fold fit
+that does not converge is retried once with BFGS, a second optimizer, from the
+same starting point. A fold that still fails leaves the comparison without a
+winner. On this example both settings score all 16 folds in Julia and in R and select (1,1). The restart is
+what brings the held scores together. The largest paired held-score
+gap between R and Julia is 0.00041 with the restart and 4.0 without
+it. On the same data with the two omitted cells restored (100 cells),
+the gap is 0.030 with the restart and 4.1 without it. These
+comparisons come from one fixture.
+
+The default does fail on other data. To see how often, we simulated 30
+datasets with this design: 20 groups, five traits, the same two kernels and
+observation SD, the same two omitted cells, and one or two latent axes drawn
+at random for each kernel. We ran the default and `gaussian_restarts` in both
+packages, on Julia 1.10.14. With the default, R returned no winner on 11 of the 30
+datasets, each time because a training fit stopped with singular convergence in
+at least one fold, and Julia returned no winner on 1. On the 19 datasets where both returned a winner, they chose
+different ranks on 8. (Julia 1.13.5 gave the same no-winner counts. With the
+default it chose a different rank on 2 datasets, so the two packages differed
+on 7 of the 19 instead of 8.) With the restart, R returned a winner on all 30 and
+changed its choice on 1 of the 19 datasets where its default had returned one.
+Julia's restart returned a winner on 29 of the 30, on both Julia versions. The
+one without a winner is dataset 14: at ranks (2,2) all three attempts in one
+fold stopped at the 500-iteration cap. The two packages chose the same ranks on
+26 of the 29 datasets where both restarts returned a winner. An earlier version
+of the Julia restart gave its three attempts only 210, 145 and 145 iterations,
+the caps R's restart still uses. It
+returned no winner on 19 of the 30 because at least one fold ended with "No
+eligible Gaussian kernel fit after three starts". Read these counts as one
+simulation design, not as a rate for your data.
+
+The quoted Julia formula uses the same named kernels as the R formula.
+`kernel_labels` lists the group labels in matrix row order. Each name in
+`ranks` comes from that term's `name` argument. A numeric `d` fixes the
+rank for the term. This example searches both terms, giving
+`habitat` a single candidate. To hold `habitat` fixed in the formula,
+set its `d = 1` and use `ranks=(ancestry=1:2,)`. The returned ranks
+then list only the searched term. Restarts still require both terms
+to have positive ranks.
+
+```julia
+kernel_formula = :(y ~ 1 +
+    kernel_latent(unit, K=K_left, name="ancestry", d="auto", unique=true) +
+    kernel_latent(unit, K=K_right, name="habitat", d="auto", unique=true))
+kernel_label_order = String.(kernel_data[:, 1])
+kernel_auto = gllvm(
+    kernel_formula, kernel_y, (unit=kernel_label_order,);
+    kernel_env=(K_left=effective_kernel("left"), K_right=effective_kernel("right")),
+    kernel_labels=kernel_label_order, ranks=(ancestry=1:2, habitat=[1]),
+    criterion=:blocked_cv, folds=kernel_folds, sigma_eps_fixed=0.25,
+    gaussian_restarts=true, g_tol=1e-5, return_selection=true,
+)
+kernel_auto.selection.attempts
+```
+
+This quoted route covers two named Gaussian kernels on the same grouping
+with fixed positive observation SD. The restart option requires one
+measurement per group. Read each attempt's fold scores before using
+`kernel_auto.fit`; a required failed fold withholds the winner.
+
 To include diagonal-only trait covariances for either source, use
 `ranks=(left=0:1, right=0:1)`. This four-candidate grid selects (0,0) on the same
 measured fixture. Each source retains one trait variance per trait
 and has no shared latent loadings at rank zero.
 
 ## Compare Gaussian ranks for crossed groups
+
+Four terms recur in the crossed examples below.
+
+- *Measured-cell BIC* is BIC in which the sample size is the number of
+  measured response values, one per trait in each column. Missing values
+  are not counted.
+- *Blocked cross-validation (CV)* leaves out whole groups. Each fold refits
+  the model without one group and scores the held-out responses with the
+  refitted estimates. The rank pair with the highest total held score wins.
+- *Singular convergence* is the message that R's default optimizer, `nlminb`,
+  gives when it cannot find a direction that improves the fit. The fit may
+  sit on a flat region or a boundary instead of at the best point.
+- The *Poisson limit* is a fit whose extra spread has shrunk to zero, so the
+  counts vary no more than a Poisson count does. The likelihood then has no
+  finite best dispersion, and the selector marks that candidate ineligible.
 
 Download the [responses](assets/rank-crossed-gaussian.csv), the
 [left kernel](assets/rank-crossed-left.csv) and the
@@ -201,6 +309,15 @@ The fold table shows all 20 comparisons. A held left group contributes
 corresponding training data. A missing required fold score leaves the
 blocked comparison without a winner. Intervals from a selected fit are
 conditional on its chosen ranks.
+
+The left groups define the held folds in both calls. R supplies
+`folds = data$left` and keeps `unit = "measurement"` for the measurement IDs.
+Julia counts measurement columns in its group fields
+when `site_groups` is omitted. Here `site_groups = left` is unavailable
+because the other source projection varies within each left group.
+Use the measured-cell counts and fold labels to compare the same
+holdouts. Separate fitting can produce different means or covariances
+and therefore different held scores.
 
 ## Compare Poisson ranks for two named kernels
 
@@ -249,6 +366,46 @@ order of (0,0) and (0,1) under blocked CV.
 Read the fold messages when scores are missing. A missing required
 fold withholds the selection. Intervals from the selected model
 are conditional on its ranks.
+
+## Compare site BIC for three crossed Poisson groups
+
+Download the [counts](assets/rank-crossed-poisson.csv),
+[left kernel](assets/rank-crossed-left.csv) and
+[right kernel](assets/rank-crossed-right.csv) into one directory.
+The third grouping is derived from the two group columns.
+Keep the left and right ranks at zero and vary the third rank.
+
+With site-based BIC, supply the right-group labels for the penalty.
+The left-group labels still define the blocked-CV folds. On
+this fixture, site BIC selects `(0, 0, 0)` from the two candidates.
+
+```julia
+using GLLVModels, DelimitedFiles
+
+data, _ = readdlm("rank-crossed-poisson.csv", ','; header = true)
+left, right = Int.(data[:, 2]), Int.(data[:, 3])
+third = (left .+ right .- 2) .% 5 .+ 1
+Y = permutedims(Int.(data[:, 4:end]))
+K_left = readdlm("rank-crossed-left.csv", ',', Float64)
+K_right = readdlm("rank-crossed-right.csv", ',', Float64)
+K_third = [0.4^abs(i - j) for i in 1:5, j in 1:5]
+sources = [
+    SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
+    SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
+    SourceCovariance(K_third; groups = third, name = :third, rank = 1, unique = true),
+]
+candidates = ([0], [0], 0:1)
+family = GLLVModels.Poisson()
+
+site_options = (; ranks = candidates, criterion = :bic_sites,
+                family, site_groups = right)
+site_bic = select_lv(Y, sources; site_options...)
+site_fit = fit_gllvm(Y, auto_rank.(sources); site_options..., return_selection = true)
+site_rows(selection) = [(; row.ranks, row.status, row.bic_sites) for row in selection.attempts]
+@assert site_bic.complete && isequal(site_rows(site_bic), site_rows(site_fit.selection))
+site_rows(site_bic)
+@show site_rows(site_bic) site_bic.best.ranks
+```
 
 ## Compare COM-Poisson ranks across held clades
 
@@ -306,6 +463,235 @@ all 1,144 measured counts. If any required fold lacks a score,
 the comparison keeps its diagnostic and withholds selection.
 Use blocked CV for this COM-Poisson workflow.
 
+## Compare NB2 ranks for two crossed groups
+
+The five count responses follow a negative binomial model with a
+quadratic mean-variance relationship (NB2). The two kernels describe
+different groupings of the same twenty measurements. Keep the left
+rank at zero and compare zero and one for the right source. At rank
+zero a source adds no shared trait axis, but it still gives each trait
+its own variance, because both sources are built with `unique = true`.
+The counts have no missing cells, as in the NB1 example below.
+
+Download the [counts](assets/rank-crossed-nb2.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("rank-crossed-nb2.csv", ','; header = true)
+left, right = Int.(data[:, 2]), Int.(data[:, 3])
+Y = permutedims(Int.(data[:, 4:end]))
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
+sources = [
+    SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
+    SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
+]
+candidates = (left = [0], right = 0:1)
+family = GLLVModels.NegativeBinomial(1.4, 0.5)
+
+bic = select_lv(Y, sources; ranks = candidates, criterion = :bic, family)
+cv_options = (; ranks = candidates, criterion = :blocked_cv, family,
+              folds = left, site_groups = left)
+cv = select_lv(Y, sources; cv_options...)
+fit = fit_gllvm(Y, auto_rank.(sources); cv_options..., return_selection = true)
+@show bic.best.ranks cv.best.ranks
+foreach(row -> println(row.ranks, " ", row.status), bic.attempts)
+@assert cv.complete
+@assert bic.best.ranks == cv.best.ranks == fit.selection.best.ranks == (left = 0, right = 0)
+candidate_rows(selection) = [
+    (; row.ranks, row.status, score = row.blocked_cv, row.folds) for row in selection.attempts
+]
+@assert isequal(candidate_rows(cv), candidate_rows(fit.selection))
+```
+
+Both measured-cell BIC and blocked CV select `(0, 0)`, as R does. Each CV
+fold holds out one complete left group, and there are five folds per
+candidate. All ten folds are scored on this fixture. The BIC run differs from
+R in one respect: Julia marks the `(0, 1)` candidate as not converged (the
+optimizer stopped with a gradient norm of 2.1e-5), so `bic.complete` is
+`false` even though `(0, 0)` has the lower BIC of the two. Passing
+`optimizer = Optim.BFGS()` (after `using Optim`) did not change this on the
+same data. Julia 1.10.14 and 1.13.5 gave the same result. If a CV fold fails,
+read its `message` in `cv.attempts`, because the selector withholds a CV winner
+while any required fold has no score.
+
+Use measured-cell BIC (`criterion = :bic`) for crossed sources, as in the NB1
+example below.
+
+## Compare NB1 ranks for two crossed groups
+
+The five count responses follow a negative binomial model with a
+variance proportional to the mean (NB1). The two kernels describe
+different groupings of the same twenty measurements. Keep the left
+rank at zero and compare zero and one for the right source. At rank
+zero a source adds no shared trait axis, but it still gives each trait
+its own variance, because both sources are built with `unique = true`.
+
+The crossed NB1 and beta-binomial examples use complete count tables, with
+no missing cells. R stops with an error on an incomplete crossed NB1, NB2
+or beta-binomial response. Julia NB1 with missing cells uses its earlier
+route instead of the crossed route used here, so R and Julia cannot be
+compared on such data.
+
+Download the [counts](assets/rank-crossed-nb1.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("rank-crossed-nb1.csv", ','; header = true)
+left, right = Int.(data[:, 2]), Int.(data[:, 3])
+Y = permutedims(Int.(data[:, 4:end]))
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
+sources = [
+    SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
+    SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
+]
+candidates = (left = [0], right = 0:1)
+family = GLLVModels.NB1()
+
+bic = select_lv(Y, sources; ranks = candidates, criterion = :bic, family)
+cv_options = (; ranks = candidates, criterion = :blocked_cv, family,
+              folds = left, site_groups = left)
+cv = select_lv(Y, sources; cv_options...)
+fit = fit_gllvm(Y, auto_rank.(sources); cv_options..., return_selection = true)
+@show bic.best.ranks cv.best.ranks
+foreach(row -> println(row.folds), cv.attempts)
+@assert bic.complete && cv.complete
+@assert bic.best.ranks == (left = 0, right = 0)
+@assert cv.best.ranks == fit.selection.best.ranks == (left = 0, right = 1)
+candidate_rows(selection) = [
+    (; row.ranks, row.status, score = row.blocked_cv, row.folds) for row in selection.attempts
+]
+@assert isequal(candidate_rows(cv), candidate_rows(fit.selection))
+```
+
+The two candidate grids are complete on this fixture. Measured-cell BIC selects `(0, 0)`, and blocked CV selects `(0, 1)`. Each CV fold holds out one complete
+left group, and there are five folds per candidate. If a fold fails,
+read the `message` of each fold in `cv.attempts`. The selector withholds a CV winner while
+any required fold has no score. For example, a fit with lower dispersion
+can reach the Poisson limit. Rerun with `optimizer = Optim.BFGS()` (after
+`using Optim`, as in the beta-binomial example below) or with different
+folds, and report which folds failed.
+
+Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
+sources define different groups, so there is no single group count for
+`:bic_sites`.
+
+## Compare beta-binomial ranks for two crossed groups
+
+Each of the five traits records successes out of 24 trials at each
+measurement. The beta-binomial model allows extra variation in the
+success probability. Keep the left rank at zero and compare ranks zero
+and one for the right source. Rank zero retains the trait-specific
+variances specified by each source.
+
+Download the [counts](assets/rank-crossed-betabinomial.csv), [left kernel](assets/rank-crossed-left.csv) and [right kernel](assets/rank-crossed-right.csv) into one directory.
+The code adds `1e-8I` to each kernel, as in the Gaussian crossed example,
+to match the small diagonal term that R adds.
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+data, _ = readdlm("rank-crossed-betabinomial.csv", ','; header = true)
+left, right = Int.(data[:, 2]), Int.(data[:, 3])
+Y = permutedims(Int.(data[:, 4:end]))
+K_left = readdlm("rank-crossed-left.csv", ',', Float64) + 1e-8I
+K_right = readdlm("rank-crossed-right.csv", ',', Float64) + 1e-8I
+sources = [
+    SourceCovariance(K_left; groups = left, name = :left, rank = 1, unique = true),
+    SourceCovariance(K_right; groups = right, name = :right, rank = 1, unique = true),
+]
+candidates = (left = [0], right = 0:1)
+family = GLLVModels.BetaBinom(5.0)
+N = fill(24, size(Y))
+
+bic = select_lv(Y, sources; ranks = candidates, criterion = :bic, family, N)
+cv_options = (; ranks = candidates, criterion = :blocked_cv, family, N,
+              folds = left, site_groups = left)
+cv = select_lv(Y, sources; cv_options...)
+fit = fit_gllvm(Y, auto_rank.(sources); cv_options..., return_selection = true)
+@show bic.best.ranks cv.best.ranks
+foreach(row -> println(row.folds), cv.attempts)
+@assert bic.complete && cv.complete
+held = [fold.log_score for row in cv.attempts for fold in row.folds]
+@assert length(held) == 10 && all(isfinite, held)
+@assert bic.best.ranks == cv.best.ranks == fit.selection.best.ranks == (left = 0, right = 0)
+candidate_rows(selection) = [
+    (; row.ranks, row.status, score = row.blocked_cv, row.folds) for row in selection.attempts
+]
+@assert isequal(candidate_rows(cv), candidate_rows(fit.selection))
+```
+
+The two candidate grids are complete on this fixture. Both measured-cell
+BIC and blocked CV select `(0, 0)`. Each CV fold holds out one complete
+left group, and there are five folds per candidate. If a fold fails,
+read the `message` of each fold in `cv.attempts`. The selector withholds a CV winner while
+any required fold has no score. Rerun with `optimizer = Optim.BFGS()` (after
+`using Optim`, shown further down) or with different folds, and report which
+folds failed. With other trial counts or
+other data, a fit can fail a different check, so read the message instead of
+expecting this fixture's result.
+
+A cell with only one trial is not a failed fold. Both packages stop with an
+error before any fold is scored: R asks for at least two trials per observed
+cell, and Julia raises an `ArgumentError` with the same requirement. A
+missing response is different, as the limits after the table explain.
+
+Use measured-cell BIC (`criterion = :bic`) for crossed sources. The two
+sources define different groups, so there is no single group count for
+`:bic_sites`.
+
+Holding out right groups tests a different prediction task. Both
+packages score all eight right-group folds on this fixture and select
+`(0, 0)`. R recovers a singular default training fit by retrying with
+BFGS on the same training data. Explicit R optimizer settings take
+precedence. Inspect every fold when changing the grouping.
+
+```julia
+right_options = (; ranks=candidates, criterion=:blocked_cv, family, N,
+                 folds=right, site_groups=right)
+right_cv = select_lv(Y, sources; right_options...)
+right_fit = fit_gllvm(Y, auto_rank.(sources); right_options..., return_selection=true)
+@assert right_cv.complete && right_cv.best.ranks == (left=0, right=0)
+@assert sum(length(c.folds) for c in right_cv.attempts) == 8
+@assert isequal(candidate_rows(right_cv), candidate_rows(right_fit.selection))
+[(c.ranks, f.fold, f.log_score, f.message) for c in right_cv.attempts for f in c.folds]
+```
+
+R and Julia agree on seven of the eight held scores and on the selected
+ranks. They differ on the second fold for ranks `(0, 1)`: R scores
+-81.675 and the Julia default scores -82.352. On that training fold the
+Julia default stops at a log-likelihood of -224.9544, below the -224.9379
+that R reaches, and still reports convergence. Both reach a result that
+the optimizer calls successful, so the difference does not show up as a
+failed fold. The selected ranks `(0, 0)` do not change.
+
+To get the R score, pass an Optim BFGS optimizer. `select_lv` and
+`fit_gllvm` forward the `optimizer` argument to every candidate fit, so
+it applies to the training folds and to the final refit. GLLVModels loads
+Optim but does not re-export it, so add Optim to your environment with
+`import Pkg; Pkg.add("Optim")` and load it first. With BFGS all eight
+right-group folds match the R scores.
+
+```julia
+using Optim
+
+bfgs_options = (; right_options..., optimizer = Optim.BFGS())
+bfgs_cv = select_lv(Y, sources; bfgs_options...)
+@assert bfgs_cv.complete && bfgs_cv.best.ranks == (left=0, right=0)
+[(c.ranks, f.fold, f.log_score) for c in bfgs_cv.attempts for f in c.folds]
+```
+
+An explicit optimizer replaces the default one, so Julia does not retry.
+When a rank choice is close, refit with another optimizer and compare the
+results.
+
 ## Compare NB2 ranks with repeated counts
 
 Download the [counts](assets/structured-rank-named-nb2.csv),
@@ -349,7 +735,9 @@ display([(a.ranks, f.fold, f.groups_held, f.n_held, f.log_score, f.message)
 Cell BIC uses 396 measured counts and group BIC uses 40 groups.
 Both favor ranks (0,0) here. The AIC scores favor (0,1). In blocked
 CV each fold holds out ten groups, with 98 or 100 measured counts.
-It chooses (0,0). A failed required fold withholds the selection.
+It chooses (0,0). A failed required fold withholds the selection. To try
+another optimizer, pass `optimizer = Optim.BFGS()` after `using Optim`, as in the
+beta-binomial example above.
 The training and joint likelihoods use the same training estimates,
 including each trait's fitted size. Any intervals from the final fit
 are conditional on the selected ranks.
@@ -410,6 +798,59 @@ Julia. Blocked CV chooses (1,1) in R and (0,0) in Julia. The same
 training estimates produce the same held scores in both packages.
 The optimizers found different estimates for (1,1), especially in fold
 three. Inspect the fold scores and messages alongside the selected ranks.
+
+#### Try training-only restarts
+
+For these measured NB1 responses, you can try additional starts when
+both kernels have rank one. Each fit uses only training responses to
+form its starts and select an eligible training solution. Held counts
+enter only when the chosen training fit is scored. The other candidate
+ranks use the ordinary fit. Inspect the recorded attempts alongside the
+fold scores, especially when the leading losses are close. The
+source-based call fits one intercept per trait.
+
+`count_restarts` shares `iterations` among its starts, so this call passes
+`iterations = 1500`. With all four NB1 starts that is 375 each. The same value is
+the iteration cap for the other candidates' ordinary fits.
+
+```julia
+options = (; ranks, criterion = :blocked_cv, family = nb1_family,
+           folds, site_groups = groups, iterations = 1500, count_restarts = true)
+nb1_retry = select_lv(Y_nb1, sources; options...)
+display([(a.ranks, a.blocked_cv, a.status) for a in nb1_retry.attempts])
+display(nb1_retry.restart_attempts)
+
+nb1_fit = fit_gllvm(Y_nb1, auto_rank.(sources); options..., return_selection = true)
+@assert nb1_retry.complete && nb1_retry.best !== nothing &&
+        nb1_retry.best.fit !== nothing && nb1_fit.fit !== nothing
+@assert isequal([(a.ranks, a.blocked_cv, a.folds) for a in nb1_retry.attempts],
+                [(a.ranks, a.blocked_cv, a.folds) for a in nb1_fit.selection.attempts])
+```
+
+The restart is off by default (`count_restarts=false`). With the
+default, Julia and R choose different ranks from the same data: Julia
+chooses `(0, 0)` and R `(1, 1)`. A required fold that fails would
+leave either package without a winner. With the restart on, both
+choose `(1, 1)`. The largest paired held-score gap is 0.00018 on
+Julia 1.10.14 and 1.07 on Julia 1.13.5. On 1.13.5 the whole difference
+is one fold of the `(1, 1)` candidate, which scores 1.07 higher than in R
+and on 1.10.14. The default gap is 3.0.
+
+These figures come from runs with Julia's default settings. When Julia
+runs with bounds checking on (`--check-bounds=yes`, as in its test suite),
+the gaps are 0.00019 on 1.10.14 and 0.00018 on 1.13.5, and the one-fold
+jump on 1.13.5 does not appear.
+
+To check sensitivity to the observation mask, omit the third measured
+trait-two count in each fold. On that 392-count fixture, the default
+fits again choose `(0, 0)` in Julia and `(1, 1)` in R, with a largest
+paired held-score gap of 1.96. With the restart on, Julia (with its
+extra BFGS start) and R both select `(1, 1)` and return all 16 held
+scores. The largest paired held-score difference is 0.0594. This
+agreement is for these two masks of one fixture. It does not show that
+the restart should be the default, and it does not carry over to
+other data. Inspect the fold scores and the restart diagnostics when
+comparing the selected ranks across packages.
 
 ## Compare Gaussian ranks with repeated measurements
 
@@ -1079,6 +1520,63 @@ Julia blocked grid chose `(phy = 1, tip = 1)`. R chose
 fitted training parameters. One training fold reached a different
 optimizer solution and accounted for most of the held-score difference.
 
+#### Try training-only restarts for the masked comparison
+
+On this layout, `count_restarts` tries alternative starts when the
+relationship kernel has rank one and the independent group effect
+has rank zero. The fit chooses an eligible start by training
+likelihood, then scores its held counts. The other rank candidates
+use their ordinary fits. Inspect the attempt diagnostics alongside
+the fold scores.
+
+`count_restarts` shares `iterations` among its starts, so these calls pass
+`iterations=1500`. With all three zero-inflated NB2 starts that is 500 each. The
+same value is the iteration cap for the other candidates' ordinary fits.
+
+```julia
+zinb2_retry = select_lv(Y_zinb2, zinb2_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
+    folds=zinb2_folds, mask=zinb2_mask, iterations=1500, count_restarts=true)
+[(a.ranks, a.status, a.blocked_cv) for a in zinb2_retry.attempts]
+zinb2_retry.restart_attempts
+
+zinb2_fit = fit_gllvm(Y_zinb2, auto_rank.(zinb2_sources);
+    ranks=(phy=0:1, tip=0:1), criterion=:blocked_cv,
+    family=GLLVModels.zi_nbinom2(), site_groups=zinb2_groups,
+    folds=zinb2_folds, mask=zinb2_mask, iterations=1500,
+    count_restarts=true, return_selection=true)
+@assert zinb2_retry.complete && zinb2_retry.best !== nothing &&
+        zinb2_retry.best.fit !== nothing && zinb2_fit.fit !== nothing
+@assert isequal([a.folds for a in zinb2_retry.attempts],
+                [a.folds for a in zinb2_fit.selection.attempts])
+```
+
+The restart is off by default (`count_restarts=false`). With the default, R chooses
+`(phy = 1, tip = 0)` and Julia chooses `(phy = 1, tip = 1)` on this
+fixture. With the restart on, both choose `(phy = 1, tip = 0)`.
+A second mask omits the third row of trait 1 and the fourth row of
+trait 3 in each fold, which leaves 424 measured counts. The default
+fits again choose `(1, 0)` in R and `(1, 1)` in Julia. The restart fits
+both choose `(1, 0)`, and the largest paired held-score gap falls from
+2.515 to 1.603.
+
+These statements cover this one simulated fixture. Two separate checks
+use a second simulated data set with 24 groups.
+
+- Inner folds. Three inner folds use groups 1 to 18 (212 training and 106
+  held cells per fit). R and Julia both score all 12 fold scores and both
+  select `(phy = 0, tip = 1)`, with and without the restart. The largest
+  paired fold-score gap is 0.577 without the restart and 0.000023 with it.
+- Outer predictive score. The six reserved groups (106 cells) are scored once
+  from a single fit of `(phy = 0, tip = 1)` to the 318 training cells. The
+  score is -238.153 in R and -238.142 in Julia. Both policies select the same
+  ranks, so this score cannot tell the two policies apart. R reported an
+  unscaled curvature warning on that fit while the prior-scaled check passed.
+
+Agreement on the inner folds does not establish agreement on the outer
+score, and neither check changes the default.
+
+
 ## Compare ranks for zero-inflated binomial counts
 
 Use `zi_binomial()` when each cell counts successes from a known
@@ -1300,8 +1798,105 @@ masked_delta_gamma_cv = select_lv(Y_delta_gamma, delta_sources; ranks=(phy=0:1, 
 masked_delta_gamma_cv.best === nothing ? nothing : masked_delta_gamma_cv.best.ranks
 ```
 
-All 16 held comparisons scored in the Linux check. Julia selected
-`phy = 0` and `tip = 0` by blocked CV on this fixture.
+With the default optimizers, both packages scored all 16 folds (four
+candidate ranks in four folds each). Write a rank as (phy, tip): the
+number of phylogenetic factors first, then the number of ordinary
+factors. The code above leaves out the first and second observations in
+each fold; call this the first pattern of omitted cells. For it, Julia
+selected `(phy = 0, tip = 0)` and R selected (1,0). The second pattern
+leaves out the third and fourth observations in each fold; for it, both
+selected (1,0). When two candidates are nearly tied, inspect the scores
+and messages for the individual folds before comparing the packages.
+
+The Julia and R choices differ because of one fold. In fold 4 of the
+first pattern, the default R fit of (1,0) stopped at a training log
+likelihood of -403.91, while the Julia fit reached -402.81. A higher
+training log likelihood means a better fit to the training data, so the
+R optimizer did not reach the best fit found. The lower fit gives a
+better score on the held-out cells, so the default R choice of (1,0)
+depends on it.
+
+To compare the packages when both fits reach nearly the same training
+log likelihood, switch on the optional restart. It is off by default.
+
+```julia
+masked_delta_gamma_restart = select_lv(Y_delta_gamma, delta_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=DeltaGamma(), predictor=:shared,
+    site_groups=delta_groups, folds=delta_folds, mask=delta_mask, delta_restarts=true)
+[(a.ranks, a.status, a.blocked_cv) for a in masked_delta_gamma_restart.attempts]
+masked_delta_gamma_restart.best === nothing ? nothing : masked_delta_gamma_restart.best.ranks
+masked_delta_gamma_restart.restart_attempts
+filter(r -> r.fold == 3, masked_delta_gamma_restart.restart_attempts)
+```
+
+The restart applies to the `(phy = 1, tip = 0)` candidate in each training
+fold. In each fold the default fit competes with two fits that start from
+the `(0, 0)` and `(0, 1)` training fits, and the fit with the highest
+training log likelihood that passes the usual checks is kept. A restart
+must improve the likelihood by more than `1e-8` to replace the default
+fit. The other candidates and the full-data refit are fitted as before.
+`restart_attempts` has one row per fold and start (`:native`,
+`Symbol("transferred_0.7")` and `:transferred_1`) with the iteration
+budget, iterations used, log likelihood and status. The same option,
+`delta_restarts = TRUE`, is available in the R selector, with the same
+replacement rule. The two packages record different fields for each
+attempt and use different iteration budgets, so compare the log
+likelihoods and the kept start, not the layout. Both packages refuse a
+custom optimizer (R restarts always use `nlminb`), and Julia also refuses
+fewer than 500 iterations. It needs masked `DeltaGamma()` data, the relatedness
+source first and the identity source second, explicit folds and ranks
+zero or one. It cannot be combined with the other restart options.
+
+Now repeat the selection on the second pattern, which leaves out the
+third and fourth observations in each fold.
+
+```julia
+delta_mask_second = trues(size(Y_delta_gamma))
+for fold in unique(delta_folds)
+    columns = findall(==(fold), delta_folds)
+    delta_mask_second[1, columns[3]] = false
+    delta_mask_second[3, columns[4]] = false
+end
+masked_delta_gamma_second = select_lv(Y_delta_gamma, delta_sources; ranks=(phy=0:1, tip=0:1),
+    criterion=:blocked_cv, family=DeltaGamma(), predictor=:shared,
+    site_groups=delta_groups, folds=delta_folds, mask=delta_mask_second, delta_restarts=true)
+[(a.ranks, a.status, a.blocked_cv) for a in masked_delta_gamma_second.attempts]
+masked_delta_gamma_second.best === nothing ? nothing : masked_delta_gamma_second.best.ranks
+filter(r -> r.fold == 4, masked_delta_gamma_second.restart_attempts)
+```
+
+With the restart on, Julia and R both selected `(0, 0)` for both
+patterns. The comparisons of fold scores in the rest of this section
+come from running the same selection in both packages and comparing the
+two fold tables; the code above shows only the Julia side. The largest
+difference between the two packages' fold scores was 0.047 for the first
+pattern and 0.0002 for the second. The first-pattern gap is the (1,0)
+candidate in fold 3. There the training log likelihood of the fit Julia
+kept is -405.6138 and that of the fit R kept is -405.6140, a difference
+of 0.0002, but the held-out scores differ by 0.047. In that fold the
+training log likelihood changes very little between neighbouring fits,
+so two nearly equal fits can score the held-out cells differently.
+
+The restart changed the choice from (1,0) to (0,0) for R in the first
+pattern and for both packages in the second. In each case the restart
+reached a higher training log likelihood, and the held-out score at
+that better fit is worse than at the default fit. So the default choice
+of (1,0) came from a training fit that was not the best one found.
+Because only (1,0) is restarted, this does not show which rank predicts
+better. The restart is meant to bring both packages to nearly the
+same training fit so that their rank choices can be compared. It is not a way to
+favour any rank.
+
+On the second pattern, the default agreement on (1,0) came from fits
+that were both below the best one found: in fold 4 both default fits
+stopped at a training log likelihood of -400.08, and the restart reached
+-398.81. Only the (1,0) candidate is restarted, so the other candidates
+may also stop below their best fit.
+
+This agreement is for these two patterns of one fixture. It does not
+show that the restart should be the default, and it does not carry over
+to other data. Inspect the fold scores and the restart attempts when
+comparing the selected ranks across packages.
 
 ## Compare ranks for Tweedie measurements
 
@@ -1734,6 +2329,518 @@ cv = select_lv(Y_mixed, sources; family=family_mixed, ranks,
 [(r.ranks, f.fold, f.log_score, f.message) for r in cv.attempts for f in r.folds]
 ```
 
+## Write the phylogenetic and ordinary terms in the formula
+
+Pass a quoted Julia formula to `gllvm` to put each rank next to the
+covariance term it controls. The `:(...)` form preserves the keywords
+inside each term for `gllvm` to read. This example uses a supplied
+phylogenetic matrix.
+`kernel_labels` gives the group labels in the matrix row order, and
+`data.group` maps each observation to a label. Julia takes traits in rows
+and observations in columns.
+
+| | R | Julia |
+|---|---|---|
+| Fixed phylogenetic rank one | `phylo_latent(0 + trait \| group, vcv = K, d = 1)` | `phylo_latent(0 + trait \| group, vcv=K, d=1)` |
+| Select the phylogenetic rank | `phylo_latent(0 + trait \| group, vcv = K, d = "auto", unique = TRUE)` | `phylo_latent(0 + trait \| group, vcv=K, d="auto", unique=true)` |
+| Select the ordinary rank | `latent(0 + trait \| group, d = "auto")` | `latent(0 + trait \| group, d="auto")` |
+
+For the four-family fixture above, let `Y_mixed`, `groups`, `K` and
+`family_mixed` denote the response matrix, group vector, phylogenetic
+matrix and four family markers. Use the same response matrix that was
+passed to the source-based fitter.
+
+```julia
+formula = :(y ~ 1 +
+    phylo_latent(0 + trait | group, vcv=K, d="auto", unique=true) +
+    latent(0 + trait | group, d="auto"))
+result = gllvm(formula, Y_mixed, (; group=groups);
+    kernel_env=(K=K,), kernel_labels=1:size(K, 1),
+    family=family_mixed, return_selection=true)
+result.selection.best.ranks
+```
+
+The corresponding R model, using the same four-trait table and labelled
+kernel, is:
+
+```r
+library(gllvmTMB)
+asset <- function(name) system.file("extdata", name, package = "gllvmTMB")
+mixed <- read.csv(asset("structured-rank-mixed-gaussian-gamma-nb2-bernoulli.csv"))
+K <- as.matrix(read.csv(asset("structured-rank-mixed-gaussian-nb2-kernel.csv"),
+                        header = FALSE))
+groups <- seq_len(nrow(K))
+dimnames(K) <- list(groups, groups)
+mixed$group <- factor(mixed$group, levels = groups)
+family <- list(measurement = gaussian(), count_a = nbinom2(),
+               amount = Gamma(link = "log"), binary = binomial())
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+set.seed(5062)
+formula <- traits(measurement, count_a, amount, binary) ~ 1 +
+  phylo_latent(0 + trait | group, vcv = K, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto")
+fit <- gllvmTMB(formula, mixed, family = family, control = control,
+                 missing = missing)
+fit$select_lv$selected_ranks
+```
+
+Both routes chose phylogenetic rank zero and ordinary rank one on this
+fixture. To fix a rank in the comparison, specify an integer on that
+term and leave the other term automatic. With numeric ranks on both
+terms, Julia fits complete Gaussian responses directly and uses a
+single candidate for the other supported families. With an automatic term,
+the same structured rank engine compares candidate ranks. A rank of zero retains the diagonal variances and
+therefore requires `unique=true`.
+
+### Fixed-rank animal relationship matrix
+
+Use the same data and setup in each language. Here `A` is a supplied
+relationship matrix among groups, in `groups` order. The example reuses
+the fixture kernel for a controlled comparison. In an animal study,
+supply the relationship matrix for the sampled individuals.
+
+| R term | Julia term |
+|---|---|
+| `animal_latent(group, A = A, d = 1, unique = TRUE)` | `animal_latent(group, A=A, d=1, unique=true)` |
+
+In R, run this after the four-family formula example above.
+
+```r
+A <- K
+set.seed(5062)
+animal_formula <- traits(measurement, count_a, amount, binary) ~ 1 +
+  animal_latent(group, A = A, d = 1, unique = TRUE) +
+  latent(0 + trait | group, d = 1)
+animal_fit <- gllvmTMB(animal_formula, mixed, family = family,
+                       unit = "group", cluster = "group",
+                       control = control, missing = missing)
+logLik(animal_fit)
+```
+
+In Julia, run this after the matching four-family Julia example.
+
+```julia
+A = K
+animal_formula = :(y ~ 1 + animal_latent(group, A=A, d=1, unique=true) +
+                    latent(0 + trait | group, d=1))
+animal_fit = gllvm(animal_formula, Y_mixed, (; group=groups);
+                   kernel_env=(A=A,), kernel_labels=1:size(A, 1),
+                   family=family_mixed)
+animal_fit.loglik
+```
+
+Both examples fix two ranks at one. They estimate two trait covariance
+matrices, one for the supplied relationship matrix and one for ordinary
+group effects. This mixed-family example uses a supplied `A` and numeric
+ranks. R also supports constructing the
+relationship from a pedigree or supplying its inverse on other animal
+fitting routes.
+
+For Gaussian formulas, one measurement per group can make
+the ordinary trait diagonal and observation residual indistinguishable.
+Julia requires `sigma_eps_fixed` in that case. R may automatically fix
+a small residual SD. For a matched fit, specify the same positive SD
+with `sigma_eps_fixed` in Julia and `known_sigma_eps` in R.
+
+### Automatically choose animal and ordinary ranks
+
+Use a supplied positive-definite animal relationship matrix `A`, with
+one label for each row and column. The animal term and the ordinary
+latent term use the same grouping column, with one measurement per group.
+This example uses complete Gaussian responses and a known common
+observation SD of 0.38. BIC uses the number of measured trait cells.
+Among observed groups, the supplied relationship matrix needs enough
+structure to distinguish animal covariance from ordinary group covariance.
+The animal scale is fixed at one. On this dense fitting path, R adds
+`1e-8` to the relationship matrix diagonal. Julia uses the supplied matrix.
+The comparison uses the fixture at its recorded scale.
+
+Save the [responses](assets/animal-fixed-a-Y-sites.csv), the
+[relationship matrix](assets/animal-fixed-a-A-ordered.csv), and the
+[site labels](assets/animal-fixed-a-labels.txt) in the same directory.
+The response file has sites in rows and traits `a`, `b`, `c`, and `d`
+in columns. The label file gives the order of response rows and of
+the relationship matrix rows and columns.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+labels <- readLines("animal-fixed-a-labels.txt")
+A <- as.matrix(read.csv("animal-fixed-a-A-ordered.csv", header = FALSE))
+dimnames(A) <- list(labels, labels)
+wide <- read.csv("animal-fixed-a-Y-sites.csv", header = FALSE)
+names(wide) <- c("a", "b", "c", "d")
+wide$site <- labels
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+control <- gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L)
+fit <- gllvmTMB(formula, data = wide, known_sigma_eps = 0.38,
+                 control = control, silent = TRUE)
+fit$select_lv$selected_ranks
+
+explicit <- select_lv(formula, data = wide, ranks = list(animal = 0:1, tip = 0:1),
+                      criterion = "bic", known_sigma_eps = 0.38,
+                      control = control, silent = TRUE)
+explicit$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+labels = readlines("animal-fixed-a-labels.txt")
+A = readdlm("animal-fixed-a-A-ordered.csv", ',', Float64)
+Y = permutedims(readdlm("animal-fixed-a-Y-sites.csv", ',', Float64))
+formula = :(y ~ 1 + animal_latent(0 + trait | site, A=A, d="auto", unique=true) +
+             latent(0 + trait | site, d="auto", unique=true))
+result = gllvm(formula, Y, (; site=labels); kernel_env=(A=A,),
+               kernel_labels=labels, sigma_eps_fixed=0.38, return_selection=true)
+result.selection.best.ranks
+
+sources = [
+    SourceCovariance(A; groups=eachindex(labels), name=:animal, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(A)...);
+                     groups=eachindex(labels), name=:tip, rank=1, unique=true),
+]
+explicit = select_lv(Y, sources; ranks=(animal=0:1, tip=0:1),
+                     criterion=:bic, sigma_eps_fixed=0.38)
+explicit.best.ranks
+```
+
+The four candidates give the same BIC winner in each language,
+animal rank zero and ordinary rank zero. With `unique = true` in Julia
+and `unique = TRUE` in R, rank zero retains separate variances for each
+trait. Set a numeric `d` on either term to hold its rank fixed while
+selecting the other. With `d = 0` and `unique = true` in Julia or
+`unique = TRUE` in R, that term keeps its trait-specific variances
+throughout the search.
+
+All four Julia fits converged and received a BIC score. Check the
+fitted model's curvature diagnostics before reporting Hessian-based
+intervals.
+
+### Estimate observation variance from repeat measurements
+
+A difference between two measurements in the same group cancels both
+group effects. These contrasts let the Gaussian model estimate a common
+observation SD. Use the same grouping column in both terms and omit
+`sigma_eps_fixed` in Julia or `known_sigma_eps` in R.
+
+Download the [responses](assets/animal-replicated-Y-observations.csv),
+[relationship matrix](assets/animal-replicated-A-ordered.csv),
+[matrix labels](assets/animal-replicated-labels.txt), and
+[measurement group labels](assets/animal-replicated-observation-groups.txt)
+to the same directory. The response file contains 32 measurements of
+four traits. The group labels pair its rows with the 16 labelled
+relationship-matrix rows. Each group has two measurements.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+labels <- readLines("animal-replicated-labels.txt")
+A <- as.matrix(read.csv("animal-replicated-A-ordered.csv", header = FALSE))
+dimnames(A) <- list(labels, labels)
+wide <- read.csv("animal-replicated-Y-observations.csv", header = FALSE)
+names(wide) <- c("a", "b", "c", "d")
+wide$site <- readLines("animal-replicated-observation-groups.txt")
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_latent(0 + trait | site, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+fit <- gllvmTMB(formula, data = wide, silent = TRUE,
+                 control = gllvmTMBcontrol(se = FALSE, aghq = FALSE, n_init = 1L))
+fit$select_lv$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, DelimitedFiles, LinearAlgebra
+
+labels = readlines("animal-replicated-labels.txt")
+site = readlines("animal-replicated-observation-groups.txt")
+A = readdlm("animal-replicated-A-ordered.csv", ',', Float64)
+Y = permutedims(readdlm("animal-replicated-Y-observations.csv", ',', Float64))
+formula = :(y ~ 1 + animal_latent(0 + trait | site, A=A, d="auto", unique=true) +
+             latent(0 + trait | site, d="auto", unique=true))
+result = gllvm(formula, Y, (; site); kernel_env=(A=A,), kernel_labels=labels,
+               return_selection=true)
+result.selection.best.ranks
+result.fit.sigma_eps
+
+groups = Int.(indexin(site, labels))
+sources = [
+    SourceCovariance(A; groups, name=:animal, rank=1, unique=true),
+    SourceCovariance(Matrix{Float64}(I, size(A)...);
+                     groups, name=:tip, rank=1, unique=true),
+]
+explicit = select_lv(Y, sources; ranks=(animal=0:1, tip=0:1),
+                     site_groups=site, criterion=:bic)
+explicit.best.ranks
+```
+
+BIC counts 128 measured trait cells. Both fits select animal rank zero
+and ordinary rank zero and estimate an observation SD of about 0.289.
+The additional residual parameter brings the selected model to
+13 free parameters.
+
+### Hold a relatedness covariance fixed while choosing a latent rank
+
+Reuse the labelled matrix, group column, and responses from the Gaussian
+animal example above. To estimate a full cross-trait covariance for the
+animal effect while selecting the rank of the ordinary effect, use
+`animal_dep()` for the first term and `latent(..., d = "auto")` for the
+second. Both terms use the same group column in this example.
+
+**R**
+
+```r
+formula <- traits(a, b, c, d) ~ 1 +
+  animal_dep(0 + trait | site, A = A) +
+  latent(0 + trait | site, d = "auto", unique = TRUE)
+result <- select_lv(formula, data = wide, ranks = list(0:1),
+                    criterion = "bic", known_sigma_eps = 0.38,
+                    control = control, silent = TRUE)
+result$table[, c("tip", "status", "bic")]
+```
+
+**Julia**
+
+```julia
+formula = :(y ~ 1 + animal_dep(0 + trait | site, A=A) +
+             latent(0 + trait | site, d="auto", unique=true))
+result = gllvm(formula, Y, (; site=labels); kernel_env=(A=A,), kernel_labels=labels,
+               ranks=(tip=0:1,), criterion=:bic, sigma_eps_fixed=0.38,
+               return_selection=true)
+[(row.ranks.tip, row.status, row.bic) for row in result.selection.attempts]
+```
+
+These Gaussian fits both choose rank zero for the ordinary effect.
+With `unique = TRUE`, it still has a separate variance for each trait.
+Use `animal_indep()` for a diagonal animal covariance.
+For a fixed phylogenetic matrix, use `phylo_dep(..., vcv = K)` or
+`phylo_indep(..., vcv = K)`. Julia binds the matrix through
+`kernel_env=(K=K,)`. Its `kernel_labels` follow the matrix row order
+in both cases.
+
+These fixed relatedness formulas require complete Gaussian responses.
+Only the ordinary latent term participates in rank selection. Set its
+`d` to an integer to fit that rank directly.
+
+### Choose animal ranks for Gaussian and NB2 traits
+
+This example fits one Gaussian measurement and two negative-binomial
+(NB2) count traits. Both terms group observations by the same repeated
+site, and the animal term uses a supplied relationship matrix. The fit
+estimates the Gaussian observation SD and separate NB2 size parameters
+for the count traits. At least one Gaussian trait needs two measured
+responses in the same group. Set `unique = true` in Julia or
+`unique = TRUE` in R on both terms to retain trait-specific variances.
+
+Download the [response table](assets/structured-rank-mixed-gaussian-nb2.csv)
+and [relationship matrix](assets/structured-rank-mixed-gaussian-nb2-kernel.csv).
+The matrix rows and columns follow the integer group labels. Keep
+unmeasured cells as `NA` in R or `missing` in Julia. The example explicitly
+retains measured zero counts. BIC counts 468 measured cells from 160
+measurement rows. For a complete-case comparison, remove each row
+with any unmeasured trait. That gives 444 measured cells from 148 rows
+and keeps all 40 groups.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+data <- read.csv("structured-rank-mixed-gaussian-nb2.csv")
+A <- as.matrix(read.csv("structured-rank-mixed-gaussian-nb2-kernel.csv",
+                        header = FALSE))
+labels <- seq_len(nrow(A))
+dimnames(A) <- list(labels, labels)
+data$group <- factor(data$group, levels = labels)
+# To use complete cases, uncomment the next line.
+# data <- data[complete.cases(data[c("measurement", "count_a", "count_b")]), ]
+formula <- traits(measurement, count_a, count_b) ~ 1 +
+  animal_latent(0 + trait | group, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto", unique = TRUE)
+family <- list(measurement = gaussian(), count_a = nbinom2(), count_b = nbinom2())
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+set.seed(5062)
+fit <- gllvmTMB(formula, data, family = family, control = control,
+                 missing = missing, silent = TRUE)
+fit$select_lv$selected_ranks
+
+set.seed(5062)
+selection <- select_lv(formula, data, ranks = list(animal = 0:1, tip = 0:1),
+                       criterion = "bic", family = family, control = control,
+                       missing = missing, silent = TRUE)
+selection$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, LinearAlgebra, DelimitedFiles
+G = GLLVModels
+
+data, _ = readdlm("structured-rank-mixed-gaussian-nb2.csv", ','; header=true)
+A = readdlm("structured-rank-mixed-gaussian-nb2-kernel.csv", ',', Float64)
+# To use complete cases, uncomment the next two lines.
+# complete = vec(all(x -> x isa Real && isfinite(x), data[:, 3:end]; dims=2))
+# data = data[complete, :]
+groups = Int.(data[:, 1])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 3:end]))
+family = [G.Normal(), G.NegativeBinomial(2, 0.5), G.NegativeBinomial(4, 0.5)]
+formula = :(y ~ 1 + animal_latent(0 + trait | group, A=A, d="auto", unique=true) +
+             latent(0 + trait | group, d="auto", unique=true))
+fit = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+            kernel_labels=axes(A, 1), return_selection=true)
+fit.selection.best.ranks
+
+sources = [
+    SourceCovariance(A; groups, name=:animal, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, size(A)...); groups, name=:tip, mode=:indep),
+]
+selection = select_lv(Y, sources; family, site_groups=groups,
+                      ranks=(animal=0:1, tip=0:1), criterion=:bic)
+selection.best.ranks
+```
+
+Both languages select animal rank zero and ordinary rank one with
+either data treatment. Zero retains the trait-specific variances.
+Inspect the candidate table and fitted diagnostics before using the
+selected fit. The masked rank-one pair `(animal=1, tip=1)` showed the
+largest numerical difference across packages on this fixture. Its
+log likelihoods differed by about 0.000083, and the largest
+trait-covariance entry difference was about 0.0017. The BIC winner
+was the same.
+
+Use the original masked data and the supplied folds to predict held-out
+groups. Lower loss is better. If a required fold fails, the comparison
+has no winner.
+
+```julia
+folds = Int.(data[:, 2])
+cv = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+           kernel_labels=axes(A, 1), ranks=(animal=0:1, tip=0:1),
+           criterion=:blocked_cv, folds, return_selection=true)
+[(row.ranks, row.blocked_cv, row.status) for row in cv.selection.attempts]
+```
+
+Blocked CV chooses `(animal=1, tip=1)` here, with a loss about 0.020
+lower than the loss at the BIC-selected ranks. R also chooses `(1,1)`.
+
+### Compare animal ranks across Gaussian, Gamma and NB2 traits
+
+This example adds a positive Gamma trait to a Gaussian measurement
+and an NB2 count. Use the [response table](assets/structured-rank-mixed-gaussian-gamma-nb2.csv)
+and the same [labelled matrix](assets/structured-rank-mixed-gaussian-nb2-kernel.csv).
+Both terms use the same grouping and retain trait-specific variances.
+The fit estimates the Gaussian SD, the Gamma shape, and the NB2 size.
+At least one Gaussian trait needs repeated measured responses within a
+group to estimate the common Gaussian SD.
+
+The main example retains all 468 measured cells across 160 rows.
+The commented filter retains 444 cells across 148 complete rows.
+Both inputs have 40 groups.
+
+**R**
+
+```r
+library(gllvmTMB)
+
+data <- read.csv("structured-rank-mixed-gaussian-gamma-nb2.csv")
+A <- as.matrix(read.csv("structured-rank-mixed-gaussian-nb2-kernel.csv",
+                        header = FALSE))
+labels <- seq_len(nrow(A))
+dimnames(A) <- list(labels, labels)
+data$group <- factor(data$group, levels = labels)
+# To use complete cases, uncomment the next line.
+# data <- data[complete.cases(data[c("measurement", "count_a", "amount")]), ]
+formula <- traits(measurement, count_a, amount) ~ 1 +
+  animal_latent(0 + trait | group, A = A, d = "auto", unique = TRUE) +
+  latent(0 + trait | group, d = "auto", unique = TRUE)
+family <- list(measurement = gaussian(), count_a = nbinom2(), amount = Gamma(link = "log"))
+control <- gllvmTMBcontrol(se = FALSE)
+missing <- miss_control(response = "include")
+set.seed(5062)
+fit <- gllvmTMB(formula, data, family = family, control = control,
+                 missing = missing, silent = TRUE)
+fit$select_lv$selected_ranks
+
+set.seed(5062)
+selection <- select_lv(formula, data, ranks = list(animal = 0:1, tip = 0:1),
+                       criterion = "bic", family = family, control = control,
+                       missing = missing, silent = TRUE)
+selection$selected_ranks
+```
+
+**Julia**
+
+```julia
+using GLLVModels, LinearAlgebra, DelimitedFiles
+G = GLLVModels
+
+data, _ = readdlm("structured-rank-mixed-gaussian-gamma-nb2.csv", ','; header=true)
+A = readdlm("structured-rank-mixed-gaussian-nb2-kernel.csv", ',', Float64)
+# To use complete cases, uncomment the next two lines.
+# complete = vec(all(x -> x isa Real && isfinite(x), data[:, 3:end]; dims=2))
+# data = data[complete, :]
+groups = Int.(data[:, 1])
+Y = permutedims(map(x -> x == "NA" ? missing : Float64(x), data[:, 3:end]))
+family = [G.Normal(), G.NegativeBinomial(2, 0.5), G.Gamma(3, 1)]
+formula = :(y ~ 1 + animal_latent(0 + trait | group, A=A, d="auto", unique=true) +
+             latent(0 + trait | group, d="auto", unique=true))
+fit = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+            kernel_labels=axes(A, 1), return_selection=true)
+fit.selection.best.ranks
+
+sources = [
+    SourceCovariance(A; groups, name=:animal, mode=:indep),
+    SourceCovariance(Matrix{Float64}(I, size(A)...); groups, name=:tip, mode=:indep),
+]
+selection = select_lv(Y, sources; family, site_groups=groups,
+                      ranks=(animal=0:1, tip=0:1), criterion=:bic)
+selection.best.ranks
+```
+
+Both languages select animal rank zero and ordinary rank one by BIC
+with either input. Each shortcut agrees with the explicit selector
+in the same language. Some nonwinning candidates returned different
+fitted log likelihoods across languages on this fixture. With the
+original missing cells, the `(animal=1, tip=0)` log likelihoods differed by about
+0.00048. With complete cases, the `(animal=1, tip=1)` log likelihoods
+differed by about 0.0234. Inspect the candidate table and fitted
+diagnostics before using a selected covariance.
+
+Use the original masked data and the supplied whole-group folds to
+compare predictions. Lower blocked-CV loss is better.
+
+```julia
+folds = Int.(data[:, 2])
+cv = gllvm(formula, Y, (; group=groups); family, kernel_env=(A=A,),
+           kernel_labels=axes(A, 1), ranks=(animal=0:1, tip=0:1),
+           criterion=:blocked_cv, folds, return_selection=true)
+[(row.ranks, row.blocked_cv, row.status) for row in cv.selection.attempts]
+```
+
+Blocked CV selects `(1,1)` here, with a loss about 3.94 lower than the
+loss at the BIC-selected ranks. A required fold that fails leaves the
+comparison without a winner.
+
+### Spatial covariance
+
+For Gaussian data on a triangular mesh, use the dedicated `spatial_latent`
+fitter with a numeric rank. If you already have a spatial covariance matrix,
+use `kernel_latent` through the fixed-kernel structure interface, or use
+`SourceCovariance` to compare eligible ranks while holding that matrix fixed.
+
 ## Compare Poisson and NB2 counts
 
 For a response matrix containing both Poisson and overdispersed count
@@ -1880,6 +2987,125 @@ Any intervals computed from this model are conditional on the selected ranks.
 fit = fit_gllvm(Y, sources; options...)
 ```
 
+## Which combinations the named-source selector accepts
+
+This table lists what the named-source selector accepted and refused
+when R and Julia were run on the same small datasets. Each row is a
+group of response families. Each column is a way of supplying the
+covariance sources. Each cell gives two answers separated by a slash:
+first the information scores (`aic`, `bic`, `bic_sites`), then
+`blocked_cv`. The answer is `Both` (works in R and Julia), `R` (R
+only), `Julia` (Julia only) or `Neither`.
+
+For example, "Both / Julia" in the first row and first column means that for
+Gaussian responses with an estimated SD and one named source, the information
+scores work in R and in Julia, while blocked cross-validation works in Julia
+only.
+
+"Works" means the call scores the candidate ranks. It does not promise
+a winner: a particular dataset can still fail a fit check and leave the
+comparison without one. Where a combination is not available in R, R
+either stops with a message or returns no winner and says the design
+cannot be fitted. Julia stops with an `ArgumentError`.
+
+| Response family | One named source | Two or more named sources, one grouping | Crossed groupings | Phylogeny plus ordinary pair |
+|---|---|---|---|---|
+| Gaussian, estimated SD | Both / Julia | Both / Both | Julia / Neither | Both / Julia |
+| Gaussian, fixed SD (`known_sigma_eps` in R, `sigma_eps_fixed` in Julia) | Both / Julia | Both / Both | two groupings: Both / R; three: Julia / Neither | Both / Julia |
+| Poisson | Both / Julia | Both / Both | Both / Both | Both / Julia |
+| NB2 | Both / Julia | Both / Both | Both / Both | Both / Both |
+| NB1 | Both / Julia | Both / Both | two groupings: Both / Both; three: Julia / Julia | Both / Both |
+| Beta-binomial | Both / Julia | Julia / Julia | two groupings: Both / Both; three: Julia / Julia | Both / Both |
+| Beta, binomial (logit, probit, cloglog), Bernoulli, ordinal (logit, probit), Gamma, Exponential, lognormal, Student-t, censored Poisson, truncated Poisson, truncated NB2, zero-inflated Poisson, NB2 and binomial | Both / Julia | Julia / Julia | Julia / Julia | Both / Both |
+| Hurdle Poisson, NB2 and Beta; mixed Gaussian, Poisson, NB2, Gamma or binomial traits | Julia / Julia | Julia / Julia | Julia / Julia | Both / Both |
+| Delta lognormal, delta Gamma, Tweedie | Neither | Neither | Neither | Both / Both |
+| COM-Poisson | Neither | Neither / R | Neither | Neither / Julia |
+| Links other than the family default; Gaussian with NB1 traits; Beta with Gamma traits | Neither | Neither | Neither | Neither |
+
+Read the table with these limits.
+
+- Each cell comes from one small simulated dataset per family, run once
+  in each language. The route is what the table records. A different
+  dataset can change whether a winner is returned, not which route is
+  taken.
+- Part of the table is checked by a test in each package, and part is
+  not. Each test reruns the same 34 small datasets and checks one family
+  from each row (Gaussian with estimated SD, Gaussian with fixed SD,
+  Poisson, NB2, NB1, beta-binomial, Gamma, zero-inflated Poisson, hurdle
+  Poisson, a Gaussian and Poisson mixture, delta Gamma, Tweedie,
+  COM-Poisson, Gamma with an inverse link, Gaussian with NB1 traits, and
+  Beta with Gamma traits). It checks every column and one case for each
+  distinct refusal message. It checks only whether the call is refused or
+  takes the route, not whether a winner comes back. The other families
+  in a row come from the one-time comparison and are not tested.
+- The first answer in each cell covers `aic`, `bic` and `bic_sites`
+  together. The R test runs all three on every cell that uses an
+  information score. `aic` and `bic` take the same route on every cell.
+  `bic_sites` differs in two places, both described below: crossed
+  kernels in a family outside the crossed list, and the `animal_latent`
+  route, which takes complete Gaussian BIC only. The Julia test runs each
+  cell with `bic` and repeats `aic` and `bic_sites` on 60 of the 80 cells
+  that use an information score. The other 20 (mostly crossed-kernel
+  Gaussian, beta-binomial, NB1 and mixed cells) took more than about
+  three seconds in a timing run and are tested with `bic` only. A one-off
+  probe of all 80 cells took the same route with all three scores.
+- The Julia test also runs 16 accepted-route cells that took 3 to 30
+  seconds each (crossed-kernel Gaussian, beta-binomial, NB1 and mixed
+  cells, and a few blocked CV cells). One accepted-route cell is not
+  run: COM-Poisson with the phylogeny-plus-ordinary pair and blocked CV
+  (about 40 seconds). A very small COM-Poisson example is tested in its
+  place. The R test also covers the `animal_latent` route.
+- Families that are in neither column are refused by name. R refuses
+  `multinomial()` and `truncated_nbinom1()`; Julia refuses `Multinomial()`
+  and `OrderedBeta()`. Each message reads "Named rank selection cannot
+  score" followed by the family and the score, and appeared for every
+  layout and both kinds of score we tried (one source, crossed and the
+  phylogeny-plus-ordinary pair). R has no ordered Beta family and Julia has
+  no zero-truncated NB1 family, so there is nothing to compare there.
+  Any other family outside the table gets the same message, which we
+  checked only for these three. Both tests pin it.
+- Crossed NB1, NB2 and beta-binomial counts with a missing response are
+  handled differently. R refuses them with "requires complete
+  responses". Julia accepts them and scores them. Most of what Julia
+  reports on these small datasets is not caused by the missing cell. With
+  no missing response, blocked CV already recorded failed folds and
+  returned no winner for NB2 (6 of 8 folds, with the information scores
+  flagged incomplete) and for beta-binomial (2 of 8), each with a
+  message that the fit's extra-spread parameter had shrunk to zero, so the model could not be told apart from a plain Poisson or binomial model. NB1 scored all 8 folds on the
+  complete data. We tried two positions for the missing cell. With the first
+  trait missing in the third column of the response matrix, NB1 failed 3 of 8
+  folds and returned no winner, and the NB2 and beta-binomial counts matched
+  the complete data. With the second trait missing in the seventh column, NB1
+  scored all 8 folds and returned a winner, NB2 failed 4 of 8 and
+  beta-binomial 2 of 8. Julia 1.10.14 and 1.13.5 gave the same counts. A
+  beta-binomial cell with a single trial is different: both packages stop
+  with an error before any fold is scored.
+- COM-Poisson takes blocked CV only. R needs exactly two fixed kernels at
+  one grouping and the default fitting controls, and refuses the
+  `phylo_latent()` plus `latent()` spelling. Julia needs a kernel source
+  plus one identity (ordinary) group source, which is the last column.
+  Two ordinary kernels at one grouping therefore work in R only, and a
+  kernel plus an identity kernel works in both.
+- In R, the phylogeny-plus-ordinary column is the pair
+  `phylo_latent(vcv = ...)` plus `latent()` at one grouping. Julia takes
+  the same pair as two `SourceCovariance` sources. The R `animal_latent`
+  spelling is a further R-only route that accepts complete Gaussian
+  BIC, and Gaussian with NB2 or Gaussian with Gamma and NB2 BIC or
+  blocked CV; every other family is refused.
+- The sweep over unnamed ordinary latent terms (`d_max` in R, `Kmax` in
+  Julia) is outside this table. It is the only route that offers AICc.
+  Julia's sweep now refuses the R names `d_max`, `K_max` and `method`
+  with a message that names `Kmax` or `criterion`.
+- Fold labels work differently. Julia needs `site_groups` for blocked
+  CV on dispersed, binomial, ordinal, zero-inflated, hurdle and grouped
+  Poisson responses. R accepts `site_groups` only for crossed kernels
+  with `criterion = "bic_sites"` and refuses it elsewhere.
+- For crossed kernels with `bic_sites`, R refuses unless you supply
+  `site_groups`, because crossed kernels have no shared site count.
+- A refusal from R that says `site_groups` requires crossed kernels can
+  also appear when the kernels are crossed but the family is outside the
+  crossed list. Read the family row of this table first.
+
 ## Model and score limits
 
 For a complete response matrix with both continuous traits and counts,
@@ -1897,6 +3123,14 @@ cells or a Boolean `mask`. Masked Gaussian blocked selection requires one
 measurement column per unit. The result records `observation_mask`. Supply
 `sigma_eps_fixed` if the observed-cell diagonal check cannot rule out
 confounding between source and residual variances.
+
+For masked Gaussian information criteria with one measurement per group,
+the default selector allows up to 500 L-BFGS iterations. If that attempt
+reaches its limit, the selector can try up to another 500 BFGS iterations.
+It accepts the retry if it converges at the requested gradient tolerance
+and its log likelihood is no more than `1e-8` below the first attempt.
+The fit reports the selected solver's iteration count. Supply
+`iterations` or an explicit `optimizer` to disable this retry.
 
 The dense count-response route uses linearly independent projected kernels
 and requires latent sources to include diagonal trait variances. For

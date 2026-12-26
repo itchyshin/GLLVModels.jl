@@ -46,13 +46,13 @@
 # via `methods(getLV)`, so a newly added fit type with a `getLV` method that
 # nobody sorts into one of these three `Union`s turns that test red instead
 # of silently falling through to a wrong bucket). `AnyGllvmFit` members with
-# no `getLV` method at all (e.g. `MultinomialFit`, `StudentTFit`,
-# `TruncatedPoissonFit`, the phylo/spatial/temporal-only fits) are outside
+# no `getLV` method at all (e.g. `MultinomialFit`,
+# the phylo/spatial/temporal-only fits) are outside
 # this accounting on purpose: they already fail with Julia's plain
 # `MethodError` on `_extract_latent_scores_unit` (same failure mode as
 # calling `getLV` on them directly today), which is the correct behaviour —
 # there is nothing to twin for a fit type this package cannot ordinate at
-# all. Likewise, `QuadraticFit`, `OrderedBetaFit`, and `MixedFamilyFit` have
+# all. Likewise, `QuadraticFit` and `MixedFamilyFit` have
 # `getLV` methods but are not part of `AnyGllvmFit`, so `extract_latent_scores`
 # cannot reach them either (see the PR body's "not covered" list).
 
@@ -61,11 +61,14 @@ const _ComponentAwareGllvmFit = Union{
 }
 
 const _PlainGllvmFit = Union{
-    NB1Fit, GP1Fit, ExponentialFit, DeltaLogNormalFit, HurdlePoissonFit,
+    GaussianPerVarFit,
+    NB1Fit, GP1Fit, ExponentialFit, LognormalFit, DeltaLogNormalFit, HurdlePoissonFit,
     HurdleNBFit, DeltaGammaFit, ZIPFit, ZINBFit, ZIBFit, TweedieFit,
+    TweedieGroupedFit, StudentTFit, ZiFit, OrderedBetaFit,
     COMPoissonFit, BetaBinomialFit, BetaBinomialGroupedFit, BetaHurdleFit,
     GammaGroupedFit, NB1GroupedFit, NBGroupedFit, BetaGroupedFit,
     OrdinalPerTraitFit, RowEffectFit, RowRandomFit,
+    TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit,
 }
 
 const _PositionalArgGllvmFit = Union{

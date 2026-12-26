@@ -1,0 +1,1 @@
+- **`fit_nb_gllvm_grouped`: `group` now defaults to `1:p` (one dispersion per species).** The other grouped fitters already had this default; the NB2 fitter threw a raw `UndefKeywordError`. An explicit `group` is unchanged.

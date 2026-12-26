@@ -52,3 +52,37 @@ using GLLVModels, LinearAlgebra, DelimitedFiles, Logging, Test
     @test !failed.complete && failed.best === nothing
     @test occursin("both outcomes", first(only(failed.attempts).folds).message)
 end
+
+@testset "Masked mixed rank stationary correction" begin
+    propose = GLLVModels._mixed_rank_stationary_start
+    function quadratic(curvature, x)
+        function evaluate(_, g, theta)
+            g .= curvature .* (theta .- x)
+            return 1000.0 + dot(theta .- x, g) / 2
+        end
+        return evaluate
+    end
+    theta = [0.0, 0.0]
+    optimum = [1.5e-6, -2e-7]
+    convex = quadratic([1.0, 2.0], optimum)
+    corrected = propose(convex, theta, 1000.0, 1e-6)
+    @test corrected !== nothing
+    @test corrected.candidate ≈ optimum atol=1e-12 rtol=0
+    @test propose(convex, theta, 1000.0, 1e-8) === nothing
+    @test propose(convex, optimum, 1000.0, 1e-6) === nothing
+    @test propose(quadratic([1.0, -2.0], optimum), theta, 1000.0, 1e-6) === nothing
+    flat_coordinate = propose(quadratic([1.0, 0.0], optimum), theta, 1000.0, 1e-6)
+    @test flat_coordinate.candidate ≈ [optimum[1], 0.0] atol=1e-12 rtol=0
+    weak_coordinate = propose(quadratic([1.0, 1e-14], [optimum[1], 0.5]), theta, 1000.0, 1e-6)
+    @test weak_coordinate.candidate ≈ [optimum[1], 0.0] atol=1e-12 rtol=0
+    @test propose(quadratic([1.0, -1e-9], optimum), theta, 1000.0, 1e-6) === nothing
+    function affine_null(_, g, point)
+        g .= (point[1] - optimum[1], 1.2e-6)
+        return 1000.0 + (point[1] - optimum[1])^2 / 2 + 1.2e-6 * point[2]
+    end
+    @test propose(affine_null, theta, 1000.0, 1e-6) === nothing
+    @test propose(quadratic([0.01, 1.0], [1.5e-4, 0.0]), theta, 1000.0, 1e-6) === nothing
+    nonfinite(_, g, theta) = any(!iszero, theta) ? Inf : convex(true, g, theta)
+    @test propose(nonfinite, theta, 1000.0, 1e-6) === nothing
+    @test propose(convex, theta, 999.0, 1e-6) === nothing
+end

@@ -1,3 +1,4 @@
+using DelimitedFiles
 using GLLVModels
 using LinearAlgebra
 using Test
@@ -171,4 +172,103 @@ end
     @test occursin("Poisson-limit", row.message) && occursin("trait rows 2", row.message)
     @test isfinite(row.bic) && row.fit === flagged
     @test result.best === nothing
+end
+
+@testset "NB1 predictive point at a singular crossed covariance" begin
+    G = GLLVModels
+    Y = [1 3 0 2; 4 1 2 5]
+    K = [1.0 0.5; 0.5 1.0]
+    sources = [SourceCovariance(K; groups=[1,1,2,2], name=:left, rank=1),
+               SourceCovariance(K; groups=[1,2,1,2], name=:right, rank=1)]
+    family = G.NB1()
+    design = G._trait_mean_design(size(Y)...)
+    beta = [0.3, 0.1]
+    dispersion = [1.0, 2.0]
+    fit = (; beta, nb1_dispersion=dispersion, trait_covariances=[diagm([0.15, 0.0]), diagm([0.25, 0.0])])
+    joint = G._structured_dispersed_cv_point(Y, design, sources, fit, family)
+    active_fit = (; beta=beta[1:1], nb1_dispersion=dispersion[1:1],
+                  trait_covariances=[fill(0.15, 1, 1), fill(0.25, 1, 1)])
+    active = G._structured_dispersed_cv_point(Y[1:1,:], ones(4, 1), sources, active_fit, family)
+    fixed_ll = sum(G._glm_logpdf(G.NB1(dispersion[2]), exp(beta[2]), 1, y) for y in Y[2,:])
+    @test joint !== nothing
+    @test active !== nothing
+    @test joint.value ≈ active.value + fixed_ll atol=1e-9
+    invalid_fit = merge(fit, (; trait_covariances=[diagm([0.15, -0.02]), diagm([0.25, 0.0])]))
+    @test G._structured_dispersed_cv_point(Y, design, sources, invalid_fit, family) === nothing
+end
+
+@testset "Crossed NB1 training and held scores agree with the rank grid" begin
+    assets = joinpath(pkgdir(GLLVModels), "docs", "src", "assets")
+    data, _ = readdlm(joinpath(assets, "rank-crossed-nb1.csv"), ','; header=true)
+    left, right = Int.(data[:, 2]), Int.(data[:, 3])
+    Y = permutedims(Int.(data[:, 4:end]))
+    sources = [SourceCovariance(readdlm(joinpath(assets, "rank-crossed-$name.csv"), ',', Float64);
+                                groups, name, rank=1, unique=true)
+               for (groups, name) in ((left, :left), (right, :right))]
+    family = GLLVModels.NB1()
+    ranks = ([0], 0:1)
+    bic = select_lv(Y, sources; criterion=:bic, ranks, family)
+    cv = select_lv(Y, sources; criterion=:blocked_cv, ranks, family, folds=left, site_groups=left)
+    @test bic.complete && bic.best.ranks == (left=0, right=0)
+    @test [row.npar for row in bic.attempts] == [20, 25]
+    @test all(row -> row.nobs == length(Y), bic.attempts)
+    @test cv.complete && cv.best.ranks == (left=0, right=1)
+    held = [fold for row in cv.attempts for fold in row.folds]
+    @test length(held) == 10
+    @test all(fold -> fold.n_train == 80 && fold.n_held == 20, held)
+    @test all(fold -> isfinite(fold.log_score) && fold.log_score <= 0, held)
+    @test GLLVModels._check_nb1_held_score(-2.0) == -2.0
+    @test_throws r"finite and nonpositive" GLLVModels._check_nb1_held_score(eps())
+    @test_throws r"finite and nonpositive" GLLVModels._check_nb1_held_score(-Inf)
+end
+
+@testset "NB1 source loadings are used only for crossed groups" begin
+    G = GLLVModels
+    source(groups, name) = SourceCovariance(Matrix{Float64}(I, maximum(groups), maximum(groups));
+                                            groups, name, rank=1, unique=true)
+    crossed(groups...) = G._has_crossed_rank_sources([source(g, Symbol(:s, i)) for (i, g) in enumerate(groups)])
+    @test crossed([1,1,2,2], [1,2,1,2])
+    @test crossed([1,1,2,2], [1,1,2,2], [1,2,1,2])
+    @test !crossed([1,1,2,2])
+    @test !crossed([1,1,2,2], [1,1,2,2])
+    @test !crossed([1,1,2,2], [2,2,1,1])
+    @test !crossed([1,1,2,2], [1,2,3,4])
+
+    # Shared groups keep the strict factor for held scores.
+    Y = [1 3 0 2; 4 1 2 5]
+    fit = (; beta=[0.3, 0.1], nb1_dispersion=[1.0, 2.0],
+           trait_covariances=[diagm([0.15, 0.0]), diagm([0.25, 0.0])])
+    shared = [source([1,1,2,2], :phy), source([1,1,2,2], :tip)]
+    @test G._structured_dispersed_cv_point(Y, G._trait_mean_design(2, 4), shared, fit, G.NB1()) === nothing
+end
+
+@testset "optimized NB1 fits with shared groups keep the summed-covariance route" begin
+    G = GLLVModels
+    data, _ = readdlm(joinpath(pkgdir(G), "docs", "src", "assets", "rank-crossed-nb1.csv"), ','; header=true)
+    groups = Int.(data[:, 2])
+    Y = permutedims(Int.(data[:, 4:end]))
+    p, n = size(Y)
+    family = G.NB1()
+    sources = [SourceCovariance([0.6^abs(i-j) for i in 1:5, j in 1:5]; groups, name=:phy, rank=1, unique=true),
+               SourceCovariance(Matrix{Float64}(I, 5, 5); groups, name=:tip, rank=1, unique=true)]
+    # Values recorded at commit 865411723, before crossed NB1 fits used source loadings.
+    bic = select_lv(Y, sources; criterion=:bic, ranks=(phy=[0], tip=0:1), family)
+    @test bic.best.ranks == (phy=0, tip=0)
+    @test bic.best.loglik ≈ -343.99317196 atol=1e-5
+    cv = select_lv(Y, sources; criterion=:blocked_cv, ranks=(phy=[0], tip=[0]), family,
+                   folds=groups, site_groups=groups)
+    @test cv.complete
+    @test [fold.log_score for fold in only(cv.attempts).folds] ≈
+        [-67.96239982, -70.21664427, -74.74520474, -73.95490604, -71.80008125] atol=1e-4
+
+    # The reported value and gradient are exactly those of the summed-covariance
+    # objective. Rounding in the gradient differs when source loadings are used.
+    fit = bic.best.fit
+    candidate = [SourceCovariance(s.covariance, s.projection; s.name, mode=:indep) for s in sources]
+    projected, lift = G._rank_source_span(candidate, [s.projection * s.covariance * s.projection' for s in candidate], p)
+    gradient = similar(fit.parameters)
+    value = G._laplace_rank_fg!(true, gradient, fit.parameters, vec(Float64.(Y)), ones(length(Y)),
+        G._trait_mean_design(p, n), projected, candidate, p; family, lift)
+    @test fit.loglik == -value
+    @test fit.gradient_norm == norm(gradient, Inf)
 end

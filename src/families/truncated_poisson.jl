@@ -73,7 +73,8 @@ truncated_poisson_marginal_loglik_laplace(Y::AbstractMatrix,
 """
     TruncatedPoissonFit
 
-Result of [`fit_truncated_poisson_gllvm`](@ref).
+Result of [`fit_truncated_poisson_gllvm`](@ref). `offset` is the p×n training offset the fit was
+made with (`nothing` when none was given); `getLV`, `predict` and `residuals` use it by default.
 """
 struct TruncatedPoissonFit
     β::Vector{Float64}
@@ -83,7 +84,12 @@ struct TruncatedPoissonFit
     converged::Bool
     iterations::Int
     theta_packed::Vector{Float64}
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (7 positional args): no stored training offset.
+TruncatedPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed) =
+    TruncatedPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed, nothing)
 
 function Base.show(io::IO, f::TruncatedPoissonFit)
     p, K = size(f.Λ)
@@ -135,8 +141,10 @@ function fit_truncated_poisson_gllvm(Y::AbstractMatrix; K::Integer,
             end
         end
     end
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
-         _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = msk,
+         _rescue_beta_init(collect(Float64, β_init), Zemp, offset; mask = msk,
                            guarded = _eta_cap_guarded(link), caller = "fit_truncated_poisson_gllvm")   # #874
     Zc = Zemp .- β0
     Λ0 = if Λ_init === nothing
@@ -148,7 +156,7 @@ function fit_truncated_poisson_gllvm(Y::AbstractMatrix; K::Integer,
         end
         L
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))
@@ -176,5 +184,5 @@ function fit_truncated_poisson_gllvm(Y::AbstractMatrix; K::Integer,
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk,
                             caller = "fit_truncated_poisson_gllvm")
     return TruncatedPoissonFit(β̂, Λ̂, link, loglik, conv, iters,
-                               collect(Float64, θ̂))
+                               collect(Float64, θ̂), _stored_offset(offset))
 end

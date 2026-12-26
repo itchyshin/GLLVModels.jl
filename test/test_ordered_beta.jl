@@ -248,4 +248,51 @@ end
         @test ff isa OrderedBetaFit
         @test ff.loglik ≈ direct.loglik atol = 1e-8
     end
+
+    @testset "constant interior guard (#1583)" begin
+        Y_const = fill(0.5, 3, 12)
+        err = @test_throws ArgumentError fit_ordered_beta_gllvm(Y_const; K = 1, iterations = 80)
+        msg = sprint(showerror, err.value)
+        @test occursin("interior", lowercase(msg))
+        @test occursin("identical", msg)
+        @test_throws ArgumentError fit_gllvm(Y_const; family = OrderedBeta(), K = 1, iterations = 80)
+
+        Y_varied = [0.3 0.5; 0.4 0.6]
+        @test !GLLVModels._ordered_beta_constant_interior(Y_varied, nothing)
+        @test GLLVModels._ordered_beta_convergence_veto(Y_varied, nothing, true)
+
+        @test GLLVModels._ordered_beta_constant_interior(Y_const, nothing)
+        @test !GLLVModels._ordered_beta_convergence_veto(Y_const, nothing, true)
+        @test !GLLVModels._ordered_beta_convergence_veto(Y_const, nothing, false)
+
+        Y_mass = [0.0 1.0; 0.0 1.0]
+        @test !GLLVModels._ordered_beta_constant_interior(Y_mass, nothing)
+    end
+
+    @testset "nearly constant interior data: runaway precision is not 'converged' (#1583)" begin
+        # Not exactly constant, so the guard above lets it through; φ still runs off past
+        # what the Beta density can resolve. That must not be reported as a converged fit.
+        for seed in 1:3
+            Yn = 0.5 .+ 1e-9 .* randn(MersenneTwister(seed), 3, 12)
+            @test !GLLVModels._ordered_beta_constant_interior(Yn, nothing)
+            fit = fit_ordered_beta_gllvm(Yn; K = 1)
+            @test fit isa OrderedBetaFit
+            @test fit.φ > 1e12
+            @test fit.converged == false
+            @test fit.loglik == -Inf
+        end
+
+        # Precise but identified data (sd 1e-3, φ of order 1e5) keep their fit.
+        fp = fit_ordered_beta_gllvm(0.5 .+ 1e-3 .* randn(MersenneTwister(1), 3, 12); K = 1)
+        @test fp.converged && isfinite(fp.loglik) && fp.φ < 1e7
+
+        # Interior-only data WITH variation: a healthy fit (φ moderate) that leaves a
+        # cutpoint unidentified and huge. It must keep converged = true.
+        Random.seed!(1)
+        Yi = clamp.(0.5 .+ 0.15 .* randn(6, 40), 0.02, 0.98)
+        fi = fit_ordered_beta_gllvm(Yi; K = 1)
+        @test fi.converged
+        @test isfinite(fi.loglik)
+        @test fi.φ < 1e3
+    end
 end

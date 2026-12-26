@@ -218,6 +218,20 @@ not establish agreement for its uncertainty or for other family combinations.
 | Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped dispersion · 🔨 per-trait ordinal | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma, the two-part families, and shared-cutpoint ordinal via `confint(fit, Y; method=…)`; per-trait ordinal-cutpoint CI endpoints are follow-ups; bootstrap is thread-parallel |
 | Ordination biplot | ✅ | |
 
+!!! note "Structured dependence fits (pilot: `fit_phylo_dep_gllvm`)"
+    The rows above describe the standard trait × site GLLVM routes and scalar GLM
+    families. Fits that carry an explicit tree, kernel, or mesh use overlapping but
+    not identical post-fit surfaces. As a documented pilot, `fit_phylo_dep_gllvm`
+    (tips × sites Gaussian row-phylogeny) supports `predict`, `fitted`, `residuals`,
+    `getLV`, `loglikelihood`, `aic`, and `coef` on the same call patterns as
+    [`GllvmFit`](@ref). `predict`, `fitted`, `residuals`, and `getLV` leave out the
+    phylogenetic row effect, so the residuals of a tip need not be centred at zero.
+    `confint`, `vcov`, and `stderror` need the `Σ_phy` of the fit
+    again, as in `confint(fit, Y; Σ_phy = Σ_phy)`; without it they raise an
+    `ArgumentError`. Public `simulate` is refused while a phylogenetic loading
+    block is active. Kernel, SPDE, phylogenetic-GLM, and remaining tree fit types
+    are not yet catalogued here.
+
 ## Interface
 
 | Capability | GLLVModels.jl | Notes |
@@ -273,6 +287,7 @@ not bugs on either side.
 | Gaussian dispersion | per-species SD `φ_j` | single shared `σ` (profiled) | needs a per-species-variance Gaussian fit for exact parity |
 | Dispersion **structure** | per-species by default (`disp.formula = NULL`) | shared scalar by default; per-species via the grouped fitters | route Julia through `fit_*_gllvm_grouped(Y; K, group = 1:p)`, **or** set gllvm `disp.formula = ~1` |
 | Estimation method | default `method = "VA"` | default Laplace; VA available via `fit_*_gllvm_va` | pin matching methods; VA and LA differ in finite samples. The Julia VA posterior covariance is diagonal and gllvm's default is `Lambda.struc = "unstructured"`, so for `K ≥ 2` match it with `control.va = list(Lambda.struc = "diagonal")` |
+| `confint` default method | `method = "profile"`, except `"wald"` for `parm = "Lambda…"`, ICC, communality and proportion, and Fisher-z for `rho` | `method = :wald` for every `parm` | pass `method` explicitly on both sides; a call with no `method` gives profile intervals in R and Wald intervals in Julia |
 | `select_lv` default criterion | `criterion = "bic"`: penalty `log` of the number of observed cells (`p·n` with no missing values) | `criterion = :bic_sites`: penalty `log(n)`, `n` the number of sites | keep the default; pass `criterion = :bic` to reproduce R's choice. The two rules can pick different `K` on the same data |
 | Binomial and Beta link | `link = "probit"` (for `method = "LA"` and the Beta family) | default `LogitLink()` | pass `link = ProbitLink()` to compare with a default `gllvm` fit; otherwise the two fit different models |
 | Covariate scaling | `scale.X = TRUE` (covariates scaled when a fourth-corner model is fitted) | slopes are on the scale of the covariates you pass | standardise `X` yourself, or set `scale.X = FALSE` in `gllvm` |
@@ -333,11 +348,19 @@ available.
 
 ### Missing responses and predictions
 
-Missing responses are supported only for one-part non-Gaussian bridge fits
-without covariates, through an explicit `mask` (`true = observed`). Complete
+Missing responses are supported only for one-part bridge fits without
+covariates, through an explicit `mask` (`true = observed`). Complete
 R-to-Julia calls have been tested for Poisson, Bernoulli Binomial, NB2, NB1,
-Beta, Gamma, and Ordinal-probit. Gaussian response masks remain unsupported
-through the bridge.
+Beta, Gamma, and Ordinal-probit. Gaussian response masks are also accepted on
+the plain no-X route (#912; `bridge_capabilities()` reports
+`missing_response = true` for Gaussian): trait means are taken over observed
+cells and masked cells are excluded from the likelihood. A masked Gaussian
+bridge fit still refuses confidence intervals (`ci_method` other than
+`"none"`), `reml = true`, `X`, and `X_lv` with an `ArgumentError`.
+From R, `gllvmTMB(..., engine = "julia")` refuses a Gaussian fit with masked
+responses (gllvmTMB #1840 was closed with that refusal kept until alpha is
+estimated jointly). The default `engine = "tmb"` does fit Gaussian data with
+missing responses.
 
 Ordinal-probit comparisons check fitting, observation counts, masks, and links.
 Julia returns per-trait cutpoints and category counts, but the R implementation
@@ -374,9 +397,11 @@ remain unsupported.
 Gaussian traits differ from gllvmTMB here. `fit_mixed_gllvm` estimates
 one SD per Gaussian trait (as CRAN `gllvm` does), whereas gllvmTMB estimates a single
 `sigma_eps` shared by all Gaussian traits in a mixed-family fit. With two or more
-Gaussian traits Julia has (number of Gaussian traits minus 1) more parameters, its
-`logLik` is the higher, and `logLik` and `aic` are not comparable across the two.
-The likelihood function itself is the same (tying the Julia sigmas to one value
+Gaussian traits Julia has (number of Gaussian traits minus 1) more parameters, so the
+two packages' `logLik`, `df`, `aic` and `bic` are not expected to match. The Julia
+`logLik` is at least as high at the optimum, but the sign of the `aic` difference is
+not fixed: it is 2 times the extra parameters minus 2 times the `logLik` gain. The
+likelihood function itself is the same (tying the Julia sigmas to one value
 reproduces gllvmTMB's `logLik`). Mixes with no Gaussian trait are unaffected.
 
 REML is currently available only for Gaussian models. Non-Gaussian models use
@@ -399,6 +424,11 @@ Check these restrictions when translating an R analysis:
   OU on long data) is a different model; the temporal source alone and beside
   ordinary `unit` / `unit_obs` terms has a Julia counterpart, described on the
   [temporal page](temporal.md), and is not reached through this bridge.
+- **Poisson observation weights with latent factors** — on the Poisson Laplace
+  route, `weights` multiply each cell's conditional log-density (as in gllvmTMB).
+  With `K = 0`, integer weights act like stacked replicates on the marginal
+  objective; with `K ≥ 1` they are not frequency weights — scaling every weight
+  by a constant does not scale `loglik` by that constant.
 - **Per-trait nuisance-parameter intervals** — grouped NB2/NB1/Beta/Gamma CIs
   are supported; grouped Tweedie and per-trait ordinal-cutpoint CI endpoints
   remain unavailable.

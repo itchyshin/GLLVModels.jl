@@ -176,6 +176,10 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
     length(x) == n ||
         throw(ArgumentError("length(x) = $(length(x)) must equal n_sites = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    # The warm start takes the K leading eigenvectors of a p × p matrix, and a p × K
+    # loading matrix has rank at most p: K > p used to end in a raw `BoundsError`.
+    K ≤ p || throw(ArgumentError(
+        "fit_gaussian_mi_fiml: K must be at most the number of traits p (got K = $K, p = $p)."))
     q_z = Z === nothing ? 0 : size(Z, 2)
     if Z !== nothing
         size(Z, 1) == n ||
@@ -186,6 +190,12 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
 
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     any(isobs) || throw(ArgumentError("x has no observed values."))
+    _check_mi_x_values("fit_gaussian_mi_fiml", x, s -> "x[$(kept_sites[s])]")
+    if Z !== nothing
+        bad = findfirst(!isfinite, Zf)
+        bad === nothing || throw(ArgumentError(
+            "fit_gaussian_mi_fiml: Z[$(kept_sites[bad[1]]), $(bad[2])] = $(Zf[bad]) is not finite."))
+    end
     xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
     n_missing = count(!, isobs)
 

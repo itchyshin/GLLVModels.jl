@@ -91,9 +91,16 @@ function _phylo_gamma_xlv_grad_hessian(Y, beta, Lambda, alpha_lv, alpha_shape,
         # was — the mode search wants expected information (W ≥ 0, so the step
         # is always well-defined). Only the FINAL call, at the converged mode,
         # asks for `:observed`, which is what the log-det needs to match TMB.
-        weight_ts = hessian === :fisher ?
-            _glm_weight(fam, mu_ts, 1, me_ts) :
+        # `:step` (mode search only) is max(observed, Fisher), as in the NB2 route (#1125):
+        # Fisher alone under-states the curvature when y >> mu and the Newton loop crawls.
+        weight_ts = if hessian === :fisher
+            _glm_weight(fam, mu_ts, 1, me_ts)
+        elseif hessian === :step
+            max(_glm_obs_weight(fam, mu_ts, 1, me_ts, Y[t, s], LogLink(), eta_c),
+                _glm_weight(fam, mu_ts, 1, me_ts))
+        else
             _glm_obs_weight(fam, mu_ts, 1, me_ts, Y[t, s], LogLink(), eta_c)
+        end
         uidx = n_z + leaf_pos[t]
 
         grad[uidx] += score_ts
@@ -126,7 +133,8 @@ function _phylo_gamma_xlv_mode(Y, beta, Lambda, alpha_lv, alpha_shape,
 
     for _ in 1:maxiter
         grad, H = _phylo_gamma_xlv_grad_hessian(
-            Y, beta, Lambda, alpha_lv, alpha_shape, mean_eta, Q, leaf_pos, eps, u)
+            Y, beta, Lambda, alpha_lv, alpha_shape, mean_eta, Q, leaf_pos, eps, u;
+            hessian = :step)
         cholH = try
             cholesky(Symmetric(H))
         catch
@@ -212,6 +220,7 @@ function _phylo_gamma_xlv_marginal_loglik(Y::AbstractMatrix,
     beta_c = Vector{Float64}(beta)
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
+    _check_finite_covariates(X_lv, "_phylo_gamma_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -340,6 +349,7 @@ function _fit_phylo_gamma_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_gamma_xlv"; unit = :site, name = "X_lv")
     _check_response_support(:positive, Y, nothing; caller = "_fit_phylo_gamma_xlv")
     theta0 = _phylo_gamma_xlv_theta0(Y, K, X_lv;
                                      beta_init = beta_init,

@@ -228,7 +228,10 @@ function polish_cov(fit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3}; newton_
     rec["analytic_vs_fd_gradient_max_abs_diff_at_start"] = gcheck
     rec["objective_reproduces_fit_loglik_abs_diff"] = abs(-negll(θ0) - fit.loglik)
     β1 = θ1[1:p]; γ1 = θ1[(p + 1):(p + q)]; Λ1 = _GM.unpack_lambda(θ1[(p + q + 1):(p + q + rr)], p, K)
-    f1 = _GM.GllvmCovFit(fit.family, β1, γ1, fit.γ_fixed, Matrix{Float64}(Λ1), fit.dispersion, lk, -negll(θ1), fit.converged, fit.iterations)
+    # GllvmCovFit also carries prior_metadata and convergence (added after this tool was written); both are the
+    # returned fit's own records and are passed through unchanged. Only β, γ, Λ and loglik are the polished point's.
+    f1 = _GM.GllvmCovFit(fit.family, β1, γ1, fit.γ_fixed, Matrix{Float64}(Λ1), fit.dispersion, lk, -negll(θ1), fit.converged, fit.iterations,
+                         fit.prior_metadata, fit.convergence)
     rec["beta"] = vcat(collect(Float64, β1), collect(Float64, γ1)); rec["LLt"] = rowsof(Λ1 * Λ1')
     rec["eta"] = vec(predict(f1, Y, X; type = :link))
     rec["self_consistency_logLik_abs_diff"] = abs(f1.loglik - rec["logLik"])
