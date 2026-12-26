@@ -382,18 +382,18 @@ function _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
     ℓ = 0.0
     @inbounds for t in eachindex(η)
         (mask !== nothing && !mask[t]) && continue
-        ℓ += log(max(_ord_prob(Int(y[t]), η[t], τ, link), 1e-12))
+        ℓ += _ord_logprob(Int(y[t]), η[t], τ, link)
     end
     return ℓ - 0.5 * dot(z, z)
 end
 
-# Whether some observed cell has a probability at or below the 1e-12 floor used in
-# `_ordinal_site_logpost`. There the log-posterior is flat in that cell, so a step towards
+# Whether some observed cell sits at the log(1e-300) floor of `_ord_logprob`.
+# There the contribution is constant, so its η-derivative is 0 and a step towards
 # the mode can look like a loss.
 function _ordinal_site_floored(y, η, τ, link, mask)
     @inbounds for t in eachindex(η)
         (mask !== nothing && !mask[t]) && continue
-        _ord_prob(Int(y[t]), η[t], τ, link) <= 1e-12 && return true
+        _ord_logprob(Int(y[t]), η[t], τ, link) <= _ORD_LOG_TINY && return true
     end
     return false
 end
@@ -407,8 +407,8 @@ end
 # the old loop solved give the same z up to about 6e-7 with the logit link and 8e-6 with
 # the probit link (most are identical): a last tiny step can be refused when its gain is
 # below the rounding error of the log-posterior. If no halved step improves, the last
-# accepted z is kept. While a cell sits at the 1e-12 probability floor the full step is
-# taken, as the old loop did (a strong `X_lv` effect with the probit link can start there).
+# accepted z is kept. While a cell sits at the log(1e-300) floor the full step is
+# taken (a strong `X_lv` effect with the probit link can start in a far tail).
 function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::AbstractVector,
         link::Link = LogitLink(); mask = nothing, offset = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
