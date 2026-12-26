@@ -643,6 +643,16 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     φ̂ = exp(θ̂[p + rr + 1])
     conv, loglik, _reason = _beta_binomial_verdict(Optim.converged(res), Optim.minimum(res), φ̂)
+    # With one trial per observed cell the beta-binomial pmf is Bernoulli(μ) for every φ, so
+    # the objective is flat in φ and the reported φ is the start value, not an estimate.
+    # Keep the numbers, report the fit as not converged, and say which parameter is unidentified.
+    if all(<=(1), msk === nothing ? Nm : view(Nm, msk))
+        conv = false
+        @warn string("fit_beta_binomial_gllvm: every observed cell has N <= 1, so the beta-binomial ",
+            "is a Bernoulli model and the precision φ is not identified; the reported φ = ",
+            round(φ̂; sigdigits = 4), " is the start value, not an estimate. Returning ",
+            "converged = false. Supply trial counts N > 1, or use fit_binomial_gllvm.")
+    end
     return BetaBinomialFit(β̂, Λ̂, link, φ̂, loglik, conv, Optim.iterations(res))
 end
 
