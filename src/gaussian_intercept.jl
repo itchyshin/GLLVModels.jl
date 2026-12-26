@@ -61,6 +61,61 @@ _mean_X(fit::GllvmFit, X, n) =
 # passed through unchanged. `lambda_constraint` still requires a zero-mean fit
 # and is passed through unchanged. A phylogenetic fit (`Σ_phy` supplied) gets one
 # common intercept instead (`pars.mean_design = :common_intercept`, `β` length 1).
+# Reject complete-data intercept fits whose Gaussian profile likelihood is
+# unbounded above because the intercept(s) (and rank-K loadings) interpolate Y
+# with zero residual variance (e.g. n = 1, all rows constant, or partial
+# constant/collinear rows leaving rank(R) ≤ K for K < p or rank(R) < p for K = p).
+function _check_gaussian_intercept_variance(Y::AbstractMatrix, K::Integer, common::Bool)
+    p, n = size(Y)
+    (1 <= K <= p && n >= p) || return nothing
+    all(v -> v isa Real && isfinite(v), Y) || return nothing
+    if n < 2
+        throw(ArgumentError(
+            "fit_gllvm(family = Normal()): estimating an intercept requires at least " *
+            "2 sites (got n_sites = $n, p = $p); with n_sites = 1 the intercept fits Y " *
+            "exactly, leaving zero residual variance and an unbounded likelihood. " *
+            "Call fit_gaussian_gllvm(Y; K = $K) for a zero-mean fit."))
+    end
+    if common
+        all(==(Y[1, 1]), Y) || return nothing
+        throw(ArgumentError(
+            "fit_gllvm(family = Normal()): Y is constant across all traits and sites, " *
+            "so the common intercept fits Y exactly, leaving zero residual variance and " *
+            "an unbounded likelihood. Call fit_gaussian_gllvm(Y; K = $K) for a zero-mean fit."))
+    end
+    all_const = all(t -> all(==(Y[t, 1]), @view(Y[t, :])), 1:p)
+    if all_const
+        throw(ArgumentError(
+            "fit_gllvm(family = Normal()): every trait row of Y is constant across sites, " *
+            "so per-trait intercepts fit Y exactly, leaving zero residual variance and an " *
+            "unbounded likelihood. Drop constant traits or call fit_gaussian_gllvm(Y; K = $K) " *
+            "for a zero-mean fit."))
+    end
+    has_const_row = any(t -> all(==(Y[t, 1]), @view(Y[t, :])), 1:p)
+    if has_const_row || (K == p && n == p)
+        R = Matrix{Float64}(Y)
+        scale = norm(R)
+        @inbounds for t in 1:p
+            μ = mean(@view(R[t, :]))
+            for s in 1:n
+                R[t, s] -= μ
+            end
+        end
+        sv = svdvals(R)
+        tol = max(p, n) * eps(Float64) * max(sv[1], scale)
+        idx = K < p ? Int(K) + 1 : Int(p)
+        if sv[idx] <= tol
+            throw(ArgumentError(
+                "fit_gllvm(family = Normal()): after subtracting per-trait intercepts, " *
+                "the residual matrix has rank below $(min(Int(K) + 1, p)) " *
+                "(p = $p, n_sites = $n, K = $K), leaving zero residual variance and an " *
+                "unbounded Gaussian profile likelihood. Drop constant or collinear traits, " *
+                "reduce K, or call fit_gaussian_gllvm(Y; K = $K) for a zero-mean fit."))
+        end
+    end
+    return nothing
+end
+
 function _fit_gaussian_trait_intercepts(Y::AbstractMatrix; K::Integer, kwargs...)
     if get(kwargs, :X, nothing) !== nothing || get(kwargs, :lambda_constraint, nothing) !== nothing
         return fit_gaussian_gllvm(Y; K = K, kwargs...)
@@ -70,6 +125,11 @@ function _fit_gaussian_trait_intercepts(Y::AbstractMatrix; K::Integer, kwargs...
     # The phylogenetic effect J_n ⊗ B is constant across sites within a species,
     # so a free per-species intercept would absorb it and drive σ_phy to zero.
     common = get(kwargs, :Σ_phy, nothing) !== nothing
+    mask_kw = get(kwargs, :mask, nothing)
+    if (mask_kw === nothing || (mask_kw isa AbstractArray{Bool} && size(mask_kw) == (p, n) && all(mask_kw))) &&
+       get(kwargs, :offset, nothing) === nothing
+        _check_gaussian_intercept_variance(Y, K, common)
+    end
     X = common ? _common_intercept_design(p, n) : _trait_intercept_design(p, n)
     fit = fit_gaussian_gllvm(Y; K = K, X = X, rest...)
     pars = merge(fit.pars, (mean_design = common ? :common_intercept : :trait_intercepts,))
