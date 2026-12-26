@@ -15,28 +15,28 @@ fit = fit_gaussian_gllvm(Y; K = K)
 
 ## Ordination: latent scores and loadings
 
-`getLV` returns the conditional latent-variable scores (the site ordination);
-`getLoadings` the species loadings. Both come back in a canonical, reproducible
-rotation by default:
+[`ordination`](@ref) rotates centred site scores and loadings together for biplots.
+[`getLV`](@ref), [`getLoadings`](@ref), and [`rotation`](@ref) share the
+**loading SVD** rotation instead. Pair like with like:
 
 ```julia
-Z = getLV(fit, Y)         # n×K site scores
-L = getLoadings(fit)      # p×K species loadings
-R = rotation(fit)         # K×K canonical rotation (Z and L share it)
+o = ordination(fit, Y)      # o.sites with o.species (same R)
+Z = getLV(fit, Y)           # n×K site scores (loading rotation)
+L = getLoadings(fit)        # p×K species loadings (same R as Z)
+R = rotation(fit)           # K×K loading SVD rotation
 ```
 
-Latent factors are identified only up to rotation, so the canonical orientation
-(principal-axis SVD, signs fixed) makes the ordination reproducible — and `Λ Λᵀ`,
-hence every covariance summary, is unchanged by it. Pass `rotate = false` for the
-raw fitted loadings.
+With default `rotate = true`, `ordination(...).sites` is not generally equal to
+`getLV(fit, Y)`; do not mix `ordination(...).sites` with `getLoadings(fit)` in a
+biplot. Pass `rotate = false` on either path for the raw fitted orientation.
 
-Plotting the site scores against the (scaled) loadings gives the model-based
-ordination biplot — sites as points, species as labeled vectors:
+Plotting matched site scores and loadings gives the model-based ordination biplot
+— sites as points, species as labeled vectors:
 
 ![Model-based ordination biplot](assets/ordination_biplot.png)
 
-*Simulated two-block data, two-factor Gaussian GLLVM. Species loading on the same
-latent factor point the same way; the grey cloud is the site scores `getLV(fit, Y)`.*
+*Simulated two-block data, two-factor Gaussian GLLVM. The figure uses
+`getLV(fit, Y)` with `getLoadings(fit)` (loading rotation).*
 
 For supported one-part non-Gaussian fits, `ordination_uncertainty` gives per-site
 score intervals for that point cloud:
@@ -53,9 +53,48 @@ u.upper      # n×K upper score interval
 
 This is a conditional bootstrap of the scores with the fitted parameters held
 fixed; it quantifies uncertainty in each site's latent score, not full
-refit-level parameter uncertainty. It is currently routed for the single-`Y`
-ordination fits with scalar response means: Poisson, NB2, Beta, Gamma,
-Exponential, and Binomial (with `N` when trial counts are needed).
+refit-level parameter uncertainty. It is routed for the single-`Y` ordination
+fits with scalar response means: Poisson, NB2, Beta, Gamma, Exponential, and
+Binomial (with `N` when trial counts are needed).
+
+A Gaussian `GllvmFit` (`fit_gaussian_gllvm`, or `fit_gllvm` with
+`family = Normal()`) takes a different route. `ordination_uncertainty` returns
+the conditional posterior covariance of each site's latent score in the native
+`rotate = :none` orientation:
+
+```julia
+u = ordination_uncertainty(fit, Y)
+u.scores        # n×K posterior means, getLV(fit, Y; rotate = false)
+u.cov[:, :, s]  # K×K covariance of site s
+u.se            # n×K standard deviations, the square roots of those diagonals
+```
+
+With the fitted parameters held fixed, every site shares
+`(I + Λ' Σ_ε^{-1} Λ)^{-1}`, where `Σ_ε` is the diagonal residual covariance:
+`σ²_eps` on the diagonal, plus `σ²_B + σ²_W` when `has_diag = true`. The default
+`parm_uncertainty = true` adds a delta-method term for uncertainty in those
+parameters. gllvmTMB's `ordination_uncertainty` always includes that term, so
+the default is the setting that corresponds to R. One exception is a fit made
+with a finite `loading_ridge`: the fit does not record the ridge, so the
+information leaves it out and the standard errors do not match gllvmTMB's. If
+the Cholesky factorization of the information fails, `se` and `cov` are `NaN`
+and the call warns. That check is numerical: a model that is not identified,
+such as four traits with `K = 2` and `has_diag = true`, can pass it by rounding
+and return arbitrary, often very large standard errors without a warning. Check
+`fit.converged` too, because this function gives no message for a fit that did
+not converge.
+
+```julia
+u0 = ordination_uncertainty(fit, Y; parm_uncertainty = false)
+```
+
+`parm_uncertainty = false` returns the fixed-parameter covariance alone. It
+does not match R: its standard errors are smaller than the ones gllvmTMB
+reports.
+
+`K = 0`, a within-unit tier, a phylogenetic block, and post-hoc rotations
+(`rotate = true`, `:varimax`, `:promax`) throw an `ArgumentError`. The
+bootstrap method above is unchanged.
 
 ## Predictions and fitted values
 
@@ -120,4 +159,28 @@ predict(fitb, Yb)               # fitted probabilities
 residuals(fitb, Yb)             # Dunn–Smyth (set rng to reproduce)
 ```
 
-See also: [Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md).
+## Communality and correlation denominators
+
+This section is about Gaussian fits (`GllvmFit`).
+[`communality`](@ref)`(fit)` divides by the variance of the unit tier only: the
+loadings and that tier's unique variances. This is what R reports with
+`extract_communality(level = "unit")`, and it equals
+`extract_communality(fit; level = :unit)`. The default fit has `has_diag = false`;
+the value is then exactly 1.0 for every trait, because the unit tier holds nothing
+but the loadings.
+
+`communality(fit; denominator = :site)` divides by the per-trait, per-site variance
+[`sigma_y_site`](@ref)`(fit)[t, t]` instead: unit-tier loadings, the optional W-tier,
+the residual `σ_eps²`, and any diagonal terms the fit carries. This is the
+`level = :total` quantity of [`extract_communality`](@ref), and
+[`correlation`](@ref) uses the same variances. `sigma_y_site` leaves out the
+phylogenetic part, so on a phylogenetic fit it is not the full marginal variance of
+a trait. With `has_diag = true` and no W-tier the two denominators are the same.
+
+For a one-part non-Gaussian fit, such as `fitb` above, pass the data:
+`communality(fitb, Yb)`. Its denominator uses [`link_residual`](@ref) in place of
+`σ_eps²`, and `extract_communality` has no method for such a fit.
+
+## See also
+
+[Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md)

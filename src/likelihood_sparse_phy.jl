@@ -75,8 +75,9 @@
 # types are not supported. The sparse path therefore CASTS its inputs to
 # Float64 for the sparse solve; users who need AD through Σ_phy
 # parameters should fall back to the dense `gaussian_marginal_loglik`.
-# The result is still returned in the input promoted eltype so that
-# downstream code stays generic.
+# The result is always a Float64, whatever the eltype of the inputs:
+# `BigFloat` (or `Float32`) inputs are rounded to Float64 on entry and no
+# extra precision is carried through or returned.
 
 using SparseArrays
 using LinearAlgebra
@@ -101,6 +102,23 @@ function _phy_cond_and_leafpos(phy::AugmentedPhy)
         leaf_pos[t] = lp
     end
     return Q_cond, leaf_pos
+end
+
+# CHOLMOD is Float64-only, so the sparse path converts its inputs with `Float64(...)`.
+# An AD number (`ForwardDiff.Dual`) has no such conversion, and a call under ForwardDiff
+# used to fail with a raw `MethodError: no method matching Float64(::ForwardDiff.Dual…)`
+# from inside the body. Name the limitation and the analytic gradient instead.
+_sparse_phy_is_dual(x) =
+    x !== nothing && (x isa Number ? typeof(x) : eltype(x)) <: ForwardDiff.Dual
+function _sparse_phy_reject_dual(fname::AbstractString, args...)
+    any(_sparse_phy_is_dual, args) &&
+        throw(ArgumentError(
+            "$fname is evaluation-only: its sparse Cholesky (CHOLMOD) is Float64-only, " *
+            "so it cannot be differentiated with ForwardDiff (got ForwardDiff.Dual input). " *
+            "For the gradient use the analytic `GLLVModels.sparse_phy_grad(" *
+            "GLLVModels.build_sparse_phy_state(y, Λ_B, σ_eps; ...))`, which gives the derivatives " *
+            "in Λ_B, σ_eps^2, Λ_phy, σ_phy and σ²_phy."))
+    return nothing
 end
 
 """
@@ -128,6 +146,10 @@ not support `ForwardDiff.Dual` element types, so inputs are cast to
 must therefore use the dense `gaussian_marginal_loglik` path. The sparse
 path is intended for likelihood evaluation, simulation, and verification
 on large trees — not for the optimiser's inner loop.
+
+The returned log-likelihood is always a `Float64`. `BigFloat` inputs are
+rounded to `Float64` on entry, so they give no extra precision here; use
+the dense `gaussian_marginal_loglik` for extended precision.
 """
 function gaussian_marginal_loglik_sparse_phy(y::AbstractMatrix,
                                              Λ_B::AbstractMatrix,
@@ -141,12 +163,29 @@ function gaussian_marginal_loglik_sparse_phy(y::AbstractMatrix,
                                              σ_phy::Union{Nothing,AbstractVector} = nothing,
                                              phy::Union{AugmentedPhy,PrecisionPhy},
                                              σ²_phy::Real = 1.0)
+    _sparse_phy_reject_dual("gaussian_marginal_loglik_sparse_phy", y, Λ_B, σ_eps, X, β,
+                            Λ_W, σ²_B, σ²_W, Λ_phy, σ_phy, σ²_phy)
     p, n = size(y)
     σ²   = σ_eps^2
 
     p == phy.n_leaves ||
         throw(ArgumentError("y first dim ($p) must equal phy.n_leaves " *
                             "($(phy.n_leaves))"))
+    # Same dimension checks as the dense `gaussian_marginal_loglik`. The loops
+    # below index these inputs by `t in 1:p` under `@inbounds`, so a short
+    # input was read out of bounds and a long one was truncated without error.
+    size(Λ_B, 1) == p ||
+        throw(ArgumentError("Λ_B first dim ($(size(Λ_B, 1))) must equal p ($p)"))
+    Λ_W === nothing || size(Λ_W, 1) == p ||
+        throw(ArgumentError("Λ_W first dim ($(size(Λ_W, 1))) must equal p ($p)"))
+    σ²_B === nothing || length(σ²_B) == p ||
+        throw(ArgumentError("σ²_B length ($(length(σ²_B))) must equal p ($p)"))
+    σ²_W === nothing || length(σ²_W) == p ||
+        throw(ArgumentError("σ²_W length ($(length(σ²_W))) must equal p ($p)"))
+    Λ_phy === nothing || size(Λ_phy, 1) == p ||
+        throw(ArgumentError("Λ_phy first dim ($(size(Λ_phy, 1))) must equal p ($p)"))
+    σ_phy === nothing || length(σ_phy) == p ||
+        throw(ArgumentError("σ_phy length ($(length(σ_phy))) must equal p ($p)"))
 
     # ----- 1. Residual after fixed effects ---------------------------------
     if X === nothing && β === nothing

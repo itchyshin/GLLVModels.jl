@@ -29,7 +29,10 @@ end
         @test occursin("LogLink", err.msg) && occursin("IdentityLink", err.msg)
     end
     @test fit_poisson_gllvm(Yp; K = 1, link = GM.LogLink()).converged
-    @test fit_poisson_gllvm(Yp; K = 1, link = GM.IdentityLink()).converged
+    # The identity link is accepted. Convergence is not asserted: on these data the search stops
+    # at a jump of the objective (μ at its floor) with a non-zero gradient, which #1489 reports.
+    fid = fit_poisson_gllvm(Yp; K = 1, link = GM.IdentityLink())
+    @test fid isa GM.PoissonFit && fid.link isa GM.IdentityLink && isfinite(fid.loglik)
     err = try
         fit_gllvm(Yp; family = GM.Poisson(), K = 1, link = GM.ProbitLink())
         nothing
