@@ -1,17 +1,21 @@
 using GLLVModels, Test, Random, LinearAlgebra, Logging
 
 # #1185: a constrained refit that beats the reported logLik (negative deviance)
-# must warn, naming the routine. Forced by lowering the stored logLik.
+# must warn, naming the routine. Forced by displacing one fitted parameter and
+# reporting the logLik of the displaced parameters on `y`, so the data check
+# (the data must reproduce `fit.logLik`) passes and a constrained refit beats it.
 @testset "profile: better-optimum warning (#1185)" begin
     Random.seed!(9)
     p, K, n = 6, 1, 60
     y = reshape(randn(p) .* 0.6, p, K) * randn(K, n) + 0.5 * randn(p, n)
     fit = fit_gaussian_gllvm(y; K = K)
-    lowered = GLLVModels.GllvmFit(fit.model, fit.pars, fit.logLik - 6.0, fit.n_iter,
-                                  fit.converged, fit.optim_result, fit.cputime,
-                                  fit.integration, fit.optimizer_info)
+    θ_bad = copy(fit.pars.θ_packed); θ_bad[end] += 0.5
+    ll_bad = -GLLVModels.gaussian_nll_packed(θ_bad, y; spec = GLLVModels._profile_spec(fit))
+    displaced = GLLVModels.GllvmFit(fit.model, merge(fit.pars, (θ_packed = θ_bad,)), ll_bad,
+                                    fit.n_iter, fit.converged, fit.optim_result, fit.cputime,
+                                    fit.integration, fit.optimizer_info)
     @test_logs (:warn, r"profile_ci: .*not the maximum") match_mode = :any begin
-        GLLVModels.profile_ci(lowered, 1; y = y)
+        GLLVModels.profile_ci(displaced, 1; y = y)
     end
     @test_logs min_level = Logging.Warn GLLVModels.profile_ci(fit, 1; y = y)
 end
