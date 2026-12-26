@@ -843,7 +843,7 @@ from `y`, `grouping`, `Z` at `fit`'s converged
 `fit_gaussian_random_slope` (this struct does not retain them).
 
 Returns a `NamedTuple` per `k` with fields `estimate` (`sd_b[k]`),
-`lower`, `upper`, `se_transformed` (SE on `log(Σ_b[k,k])`), `transform =
+`lower`, `upper`, `se_transformed` (SE on `log(sd_b[k])`), `transform =
 :log`, `pd_hessian`, `method`.
 """
 function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
@@ -866,9 +866,9 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     L = maximum(codes)
     L == fit.nlevels || throw(ArgumentError(
         "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
-    # A singular / non-PD Σ_b (variance on its boundary) has no log-Cholesky
-    # packing: return failed rows rather than throwing from the packing step.
-    if !isposdef(Symmetric(Matrix{Float64}(fit.Σ_b)))
+    # A singular / non-PD Σ_b (variance on its boundary) or non-positive σ_eps has
+    # no log-Cholesky / log-SD packing: return failed rows rather than throwing.
+    if !(isfinite(fit.σ_eps) && fit.σ_eps > 0) || !isposdef(Symmetric(Matrix{Float64}(fit.Σ_b)))
         return NamedTuple[(; estimate = sqrt(max(Float64(fit.Σ_b[k, k]), 0.0)),
                            lower = NaN, upper = NaN, se_transformed = NaN,
                            transform = :log, pd_hessian = false,
@@ -905,6 +905,458 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
                                                   transform = :log, level = level)
     end
     return out
+end
+
+# ===========================================================================
+# Per-trait diagonal Gaussian random-slope fitter and `slope_sd_ci`
+#
+# Model: for trait t ∈ 1:p, group g ∈ 1:L, observation i in group g,
+#   y_{t,i} = α_t + x_i' β_t + z_i' b_{t,g(i)} + ε_{t,i},
+#   b_{t,g,k} ~ N(0, σ_{t,k}^2) independent across (t, g, k),
+#   ε_{t,i}   ~ N(0, σ_eps^2)   shared across all traits and observations.
+#
+# Exact block-Gaussian marginal over each (trait t, group g) block via the
+# symmetric square-root Woodbury identity on M_{t,g} = I_q + (S_t (Z_g'Z_g) S_t)/σ_eps^2
+# with S_t = diag(σ_{t,1}, ..., σ_{t,q}):
+#   logdet(V_{t,g}) = n_g log(σ_eps^2) + logdet(M_{t,g}),
+#   r' V_{t,g}^{-1} r = ||r||^2 / σ_eps^2 - u' M_{t,g}^{-1} u / σ_eps^4,
+#   u = S_t (Z_g' r).
+# M_{t,g} ⪰ I_q for all σ_{t,k} ≥ 0, avoiding inversion of singular D_t near
+# the variance boundary while staying ForwardDiff-clean.
+# ===========================================================================
+
+export PerTraitRandomSlopeFit, fit_per_trait_random_slope_gaussian
+
+"""
+    PerTraitRandomSlopeFit
+
+Result of [`fit_per_trait_random_slope_gaussian`](@ref): a Gaussian linear
+mixed model with per-trait fixed intercepts `intercepts` (length `p`),
+per-trait fixed slopes `beta` (`p × m`), per-trait independent (diagonal)
+random-effect standard deviations `sigma` (`p × q`, one SD per trait and
+column of `Z`), and a single shared residual SD `sigma_eps`.
+
+Fields:
+- `intercepts::Vector{Float64}` — per-trait fixed intercepts (`p`)
+- `beta::Matrix{Float64}` — per-trait fixed covariate slopes (`p × m`)
+- `sigma::Matrix{Float64}` — per-trait random-effect SDs (`p × q`)
+- `sigma_eps::Float64` — shared Gaussian residual SD
+- `trait_names::Vector{String}` — trait labels (`p`)
+- `term_names::Vector{String}` — random-effect term labels (`q`)
+- `nlevels::Int` — number of groups (`L`)
+- `q::Int` — number of random-effect columns in `Z`
+- `loglik::Float64` — maximised exact marginal log-likelihood
+- `converged::Bool` — optimiser convergence flag
+- `iterations::Int` — optimiser iteration count
+"""
+struct PerTraitRandomSlopeFit
+    intercepts::Vector{Float64}
+    beta::Matrix{Float64}
+    sigma::Matrix{Float64}
+    sigma_eps::Float64
+    trait_names::Vector{String}
+    term_names::Vector{String}
+    nlevels::Int
+    q::Int
+    loglik::Float64
+    converged::Bool
+    iterations::Int
+    _y::Matrix{Float64}
+    _X::Matrix{Float64}
+    _Z::Matrix{Float64}
+    _group_idx::Vector{Vector{Int}}
+end
+
+function Base.show(io::IO, f::PerTraitRandomSlopeFit)
+    p = length(f.intercepts)
+    m = size(f.beta, 2)
+    print(io, "PerTraitRandomSlopeFit(p=", p, ", m=", m, ", nlevels=", f.nlevels,
+          ", q=", f.q, ", sigma_eps=", round(f.sigma_eps; sigdigits = 4),
+          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.converged ? "" : ", NOT CONVERGED", ")")
+end
+
+StatsAPI.loglikelihood(f::PerTraitRandomSlopeFit) = f.loglik
+StatsAPI.nobs(f::PerTraitRandomSlopeFit) = length(f._y)
+function StatsAPI.dof(f::PerTraitRandomSlopeFit)
+    p = length(f.intercepts)
+    m = size(f.beta, 2)
+    return p * (1 + m + f.q) + 1
+end
+
+function _per_trait_default_term_names(Z::AbstractMatrix)
+    q = size(Z, 2)
+    has_intercept = q >= 1 && all(v -> v == 1.0, @view Z[:, 1])
+    if has_intercept
+        q == 1 && return ["intercept"]
+        q == 2 && return ["intercept", "slope"]
+        return vcat("intercept", ["slope$(k - 1)" for k in 2:q])
+    else
+        q == 1 && return ["slope"]
+        return ["slope$k" for k in 1:q]
+    end
+end
+
+function _per_trait_pack_theta(intercepts::AbstractVector, beta::AbstractMatrix,
+                               sigma_eps::Real, sigma::AbstractMatrix)
+    return vcat(Float64.(intercepts), vec(Float64.(beta)),
+                log(Float64(sigma_eps)), log.(vec(Float64.(sigma))))
+end
+
+function _per_trait_unpack_theta(θ::AbstractVector, p::Int, m::Int, q::Int)
+    T = eltype(θ)
+    idx = 0
+    α = @view θ[(idx + 1):(idx + p)]; idx += p
+    β = reshape(@view(θ[(idx + 1):(idx + p * m)]), p, m); idx += p * m
+    σe = exp(θ[idx + 1]); idx += 1
+    logσ = reshape(@view(θ[(idx + 1):(idx + p * q)]), p, q)
+    σ = exp.(logσ)
+    return α, β, σe, σ
+end
+
+# Precomputed per-group blocks for fast, AD-clean exact marginal evaluation.
+struct _PerTraitGroupCache
+    Y_g::Matrix{Float64}   # p × n_g
+    X_g::Matrix{Float64}   # n_g × m
+    Z_g::Matrix{Float64}   # n_g × q
+    ZtZ::Matrix{Float64}   # q × q
+    n_g::Int
+end
+
+function _build_per_trait_group_cache(yf::Matrix{Float64}, Xf::Matrix{Float64},
+                                      Zf::Matrix{Float64}, group_idx::Vector{Vector{Int}})
+    caches = Vector{_PerTraitGroupCache}(undef, length(group_idx))
+    @inbounds for (g, idx) in enumerate(group_idx)
+        Yg = yf[:, idx]
+        Xg = Xf[idx, :]
+        Zg = Zf[idx, :]
+        caches[g] = _PerTraitGroupCache(Yg, Xg, Zg, Zg' * Zg, length(idx))
+    end
+    return caches
+end
+
+function _per_trait_random_slope_loglik(θ::AbstractVector, caches::Vector{_PerTraitGroupCache},
+                                        p::Int, m::Int, q::Int)
+    T = float(eltype(θ))
+    α, β, σe, σ = _per_trait_unpack_theta(θ, p, m, q)
+    σ² = σe * σe
+    invσ² = inv(σ²)
+    invσ⁴ = invσ² * invσ²
+    logσ² = log(σ²)
+    log2π = log(convert(T, 2π))
+
+    ll = zero(T)
+    M = Matrix{T}(undef, q, q)
+    u = Vector{T}(undef, q)
+    @inbounds for gc in caches
+        ng = gc.n_g
+        ZtZ = gc.ZtZ
+        Zg = gc.Z_g
+        Xg = gc.X_g
+        Yg = gc.Y_g
+        for t in 1:p
+            # Residual r_{t,g} = y_{t,g} - α_t - X_g β_t
+            αt = α[t]
+            r_norm2 = zero(T)
+            fill!(u, zero(T))
+            for i in 1:ng
+                μ = αt
+                for c in 1:m
+                    μ += Xg[i, c] * β[t, c]
+                end
+                ri = Yg[t, i] - μ
+                r_norm2 += ri * ri
+                for k in 1:q
+                    u[k] += Zg[i, k] * ri
+                end
+            end
+            for k in 1:q
+                u[k] *= σ[t, k]
+            end
+            # M_{t,g} = I_q + invσ² * diag(σ[t,:]) * (Z_g'Z_g) * diag(σ[t,:])
+            for j in 1:q
+                σj = σ[t, j]
+                for i in 1:q
+                    M[i, j] = (i == j ? one(T) : zero(T)) + invσ² * σ[t, i] * ZtZ[i, j] * σj
+                end
+            end
+            cM = cholesky(Symmetric(M))
+            quad = invσ² * r_norm2 - invσ⁴ * dot(u, cM \ u)
+            logdetV = ng * logσ² + logdet(cM)
+            ll += -convert(T, 0.5) * (ng * log2π + logdetV + quad)
+        end
+    end
+    return ll
+end
+
+"""
+    fit_per_trait_random_slope_gaussian(Y, grouping, Z; X=nothing,
+        trait_names=nothing, term_names=nothing, σ_b_init=0.3,
+        g_tol=1e-8, iterations=500) -> PerTraitRandomSlopeFit
+
+Fit a Gaussian multivariate random-slope model in which each trait `t = 1..p`
+has its own fixed intercept, fixed covariate slopes on `X` (`n × m`, optional),
+and independent (diagonal) per-trait random-effect standard deviations
+`σ[t, k]` on the `q` columns of `Z` (`n × q`), with a single shared Gaussian
+residual standard deviation `sigma_eps`:
+
+    y_{t,i} = intercepts[t] + x_i' beta[t, :] + z_i' b_{t, grouping[i]} + ε_{t,i},
+    b_{t,g,k} ~ N(0, sigma[t, k]^2)   independent across (t, g, k),
+    ε_{t,i}   ~ N(0, sigma_eps^2).
+
+This matches the diagonal random-slope model
+`value ~ 0 + trait + (0 + trait):x + unique(0 + trait + (0 + trait):x | unit)`
+in `gllvmTMB` and pairs with [`slope_sd_ci`](@ref) for log-SD Wald confidence
+intervals on each trait's random-effect standard deviations.
+"""
+function fit_per_trait_random_slope_gaussian(
+        Y::AbstractMatrix, grouping::AbstractVector, Z::AbstractMatrix;
+        X::Union{Nothing, AbstractMatrix, AbstractVector} = nothing,
+        trait_names::Union{Nothing, AbstractVector{<:AbstractString}} = nothing,
+        term_names::Union{Nothing, AbstractVector{<:AbstractString}} = nothing,
+        σ_b_init::Real = 0.3,
+        g_tol::Real = 1e-8,
+        iterations::Integer = 500)
+    _refuse_na_response("fit_per_trait_random_slope_gaussian", Y; nan = true)
+    p, n = size(Y)
+    p >= 1 || throw(ArgumentError("fit_per_trait_random_slope_gaussian: Y must have at least 1 trait"))
+    n >= 1 || throw(ArgumentError("fit_per_trait_random_slope_gaussian: Y must have at least 1 observation"))
+    q = size(Z, 2)
+    q >= 1 || throw(ArgumentError("fit_per_trait_random_slope_gaussian: Z must have at least 1 column"))
+    (length(grouping) == n && size(Z, 1) == n) ||
+        throw(DimensionMismatch("fit_per_trait_random_slope_gaussian: grouping and Z rows must be n=$n"))
+    _check_finite_covariates(Z, "fit_per_trait_random_slope_gaussian"; name = "Z")
+
+    Xf = if X === nothing
+        zeros(Float64, n, 0)
+    elseif X isa AbstractVector
+        length(X) == n || throw(DimensionMismatch(
+            "fit_per_trait_random_slope_gaussian: length(X) = $(length(X)) must be n=$n"))
+        Xm = reshape(Float64.(X), n, 1)
+        _check_finite_covariates(Xm, "fit_per_trait_random_slope_gaussian"; name = "X")
+        Xm
+    else
+        size(X, 1) == n || throw(DimensionMismatch(
+            "fit_per_trait_random_slope_gaussian: size(X, 1) = $(size(X, 1)) must be n=$n"))
+        Xm = Matrix{Float64}(X)
+        _check_finite_covariates(Xm, "fit_per_trait_random_slope_gaussian"; name = "X")
+        Xm
+    end
+    m = size(Xf, 2)
+
+    (isfinite(σ_b_init) && σ_b_init > 0) || throw(ArgumentError(
+        "fit_per_trait_random_slope_gaussian: σ_b_init must be finite and > 0; got $σ_b_init"))
+    (isfinite(g_tol) && g_tol > 0) || throw(ArgumentError(
+        "fit_per_trait_random_slope_gaussian: g_tol must be finite and > 0; got $g_tol"))
+    iterations >= 1 || throw(ArgumentError(
+        "fit_per_trait_random_slope_gaussian: iterations must be ≥ 1; got $iterations"))
+
+    yf = Matrix{Float64}(Y)
+    Zf = Matrix{Float64}(Z)
+
+    tn = if trait_names === nothing
+        ["t$j" for j in 1:p]
+    else
+        length(trait_names) == p || throw(ArgumentError(
+            "fit_per_trait_random_slope_gaussian: length(trait_names) = $(length(trait_names)) must equal p = $p"))
+        String.(trait_names)
+    end
+
+    tm = if term_names === nothing
+        _per_trait_default_term_names(Zf)
+    else
+        length(term_names) == q || throw(ArgumentError(
+            "fit_per_trait_random_slope_gaussian: length(term_names) = $(length(term_names)) must equal q = $q"))
+        String.(term_names)
+    end
+
+    codes, _ = _code_grouping(grouping)
+    L = maximum(codes)
+    group_idx = [findall(==(g), codes) for g in 1:L]
+    caches = _build_per_trait_group_cache(yf, Xf, Zf, group_idx)
+
+    # OLS warm start for fixed effects and residual scale
+    W = hcat(ones(Float64, n), Xf)
+    α0 = Vector{Float64}(undef, p)
+    β0 = Matrix{Float64}(undef, p, m)
+    rss = 0.0
+    for t in 1:p
+        yt = vec(yf[t, :])
+        γt = try
+            W \ yt
+        catch
+            vcat(mean(yt), zeros(Float64, m))
+        end
+        if !all(isfinite, γt)
+            γt = vcat(mean(yt), zeros(Float64, m))
+        end
+        α0[t] = γt[1]
+        for c in 1:m
+            β0[t, c] = γt[1 + c]
+        end
+        r = yt .- W * γt
+        rss += dot(r, r)
+    end
+    pooled_sd = sqrt(max(rss / max(p * n, 1), 1e-6))
+    σe0 = max(0.5 * pooled_sd, 1e-2)
+    σ0 = fill(float(σ_b_init), p, q)
+    θ0 = _per_trait_pack_theta(α0, β0, σe0, σ0)
+
+    nll = θ -> begin
+        v = try
+            -_per_trait_random_slope_loglik(θ, caches, p, m, q)
+        catch
+            return convert(eltype(θ), 1e12)
+        end
+        return isfinite(v) ? v : convert(eltype(θ), 1e12)
+    end
+
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+    res = Optim.optimize(nll, θ0, ls,
+                         Optim.Options(g_tol = g_tol, iterations = iterations);
+                         autodiff = :forward)
+    th = Optim.minimizer(res)
+    α̂, β̂, σê, σ̂ = _per_trait_unpack_theta(th, p, m, q)
+    ll, conv, iters = _fit_verdict(res)
+    return PerTraitRandomSlopeFit(
+        Vector{Float64}(α̂), Matrix{Float64}(β̂), Matrix{Float64}(σ̂), Float64(σê),
+        tn, tm, L, q, ll, conv, iters, yf, Xf, Zf, group_idx)
+end
+
+function _per_trait_slope_sd_ci_core(fit::PerTraitRandomSlopeFit,
+                                     caches::Vector{_PerTraitGroupCache},
+                                     level::Real)
+    0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    p = length(fit.intercepts)
+    m = size(fit.beta, 2)
+    q = fit.q
+
+    # Boundary / non-positive SDs cannot be packed on the log scale: return failed rows.
+    if !(isfinite(fit.sigma_eps) && fit.sigma_eps > 0) ||
+            any(s -> !(isfinite(s) && s > 0), fit.sigma)
+        out_fail = Vector{NamedTuple}(undef, p * q)
+        row = 0
+        for t in 1:p, k in 1:q
+            row += 1
+            out_fail[row] = (; trait = fit.trait_names[t], term = fit.term_names[k],
+                             estimate = Float64(fit.sigma[t, k]),
+                             lower = NaN, upper = NaN, se_transformed = NaN,
+                             transform = :log, pd_hessian = false, method = :failed)
+        end
+        return out_fail
+    end
+
+    θ̂ = _per_trait_pack_theta(fit.intercepts, fit.beta, fit.sigma_eps, fit.sigma)
+    nll = θ -> -_per_trait_random_slope_loglik(θ, caches, p, m, q)
+    H = try
+        ForwardDiff.hessian(nll, θ̂)
+    catch
+        nothing
+    end
+    Σcov, pd = H === nothing ? (nothing, false) : _tw_sigma_from_hessian_matrix(H)
+
+    z = quantile(Normal(), 0.5 + level / 2)
+    logσ_offset = p * (1 + m) + 1
+    out = Vector{NamedTuple}(undef, p * q)
+    row = 0
+    for t in 1:p, k in 1:q
+        row += 1
+        est = Float64(fit.sigma[t, k])
+        idx = logσ_offset + (k - 1) * p + t
+        # A collapsed SD (est ≤ 1e-8) sits on the variance boundary where the
+        # log-SD Wald curvature degenerates; fail cleanly rather than returning
+        # an unidentifiable interval.
+        if !pd || Σcov === nothing || est <= 1e-8
+            out[row] = (; trait = fit.trait_names[t], term = fit.term_names[k],
+                        estimate = est, lower = NaN, upper = NaN,
+                        se_transformed = NaN, transform = :log,
+                        pd_hessian = pd, method = :failed)
+        else
+            v = Σcov[idx, idx]
+            if !isfinite(v) || v < 0
+                out[row] = (; trait = fit.trait_names[t], term = fit.term_names[k],
+                            estimate = est, lower = NaN, upper = NaN,
+                            se_transformed = NaN, transform = :log,
+                            pd_hessian = true, method = :failed)
+            else
+                se_log = sqrt(v)
+                log_est = log(est)
+                out[row] = (; trait = fit.trait_names[t], term = fit.term_names[k],
+                            estimate = est,
+                            lower = exp(log_est - z * se_log),
+                            upper = exp(log_est + z * se_log),
+                            se_transformed = se_log,
+                            transform = :log, pd_hessian = true,
+                            method = :transformed_wald)
+            end
+        end
+    end
+    return out
+end
+
+"""
+    slope_sd_ci(fit::PerTraitRandomSlopeFit; level=0.95) -> Vector{NamedTuple}
+    slope_sd_ci(fit::PerTraitRandomSlopeFit, Y, grouping, Z; X=nothing, level=0.95)
+        -> Vector{NamedTuple}
+
+Log-scale transformed-Wald confidence intervals on each per-trait random-effect
+standard deviation `fit.sigma[t, k]` of a [`PerTraitRandomSlopeFit`](@ref).
+
+Both the one-argument form `slope_sd_ci(fit; level=0.95)` (matching R's
+`slope_sd_ci(fit, level = 0.95)`) and the explicit-data form
+`slope_sd_ci(fit, Y, grouping, Z; X=..., level=0.95)` compute the joint
+observed information `H = ∇²(-ℓ)` via ForwardDiff at `fit`'s converged
+parameters and return one `NamedTuple` per `(trait, term)` with fields
+`trait`, `term`, `estimate`, `lower`, `upper`, `se_transformed` (SE of
+`log(sigma)`), `transform = :log`, `pd_hessian`, and `method`.
+"""
+function slope_sd_ci(fit::PerTraitRandomSlopeFit; level::Real = 0.95)
+    caches = _build_per_trait_group_cache(fit._y, fit._X, fit._Z, fit._group_idx)
+    return _per_trait_slope_sd_ci_core(fit, caches, level)
+end
+
+function slope_sd_ci(fit::PerTraitRandomSlopeFit, y::AbstractMatrix,
+                     grouping::AbstractVector, Z::AbstractMatrix;
+                     X::Union{Nothing, AbstractMatrix, AbstractVector} = nothing,
+                     level::Real = 0.95)
+    _refuse_na_response("slope_sd_ci", y; nan = true)
+    p = length(fit.intercepts)
+    m = size(fit.beta, 2)
+    q = fit.q
+    n = size(y, 2)
+    size(y, 1) == p || throw(ArgumentError(
+        "slope_sd_ci: size(y, 1) = $(size(y, 1)) must equal p = $p"))
+    length(grouping) == n || throw(ArgumentError(
+        "slope_sd_ci: length(grouping) = $(length(grouping)) must equal size(y, 2) = $n"))
+    size(Z, 1) == n || throw(ArgumentError(
+        "slope_sd_ci: size(Z, 1) = $(size(Z, 1)) must equal size(y, 2) = $n"))
+    size(Z, 2) == q || throw(ArgumentError(
+        "slope_sd_ci: size(Z, 2) = $(size(Z, 2)) must equal fit.q = $q"))
+    _check_finite_covariates(Z, "slope_sd_ci"; name = "Z")
+    Xf = if X === nothing
+        m == 0 || throw(ArgumentError(
+            "slope_sd_ci: fit has $m fixed covariate columns; pass X"))
+        zeros(Float64, n, 0)
+    elseif X isa AbstractVector
+        (length(X) == n && m == 1) || throw(ArgumentError(
+            "slope_sd_ci: X shape must be ($n, $m)"))
+        Xm = reshape(Float64.(X), n, 1)
+        _check_finite_covariates(Xm, "slope_sd_ci"; name = "X")
+        Xm
+    else
+        (size(X, 1) == n && size(X, 2) == m) || throw(ArgumentError(
+            "slope_sd_ci: size(X) = $(size(X)) must be ($n, $m)"))
+        Xm = Matrix{Float64}(X)
+        _check_finite_covariates(Xm, "slope_sd_ci"; name = "X")
+        Xm
+    end
+    codes, _ = _code_grouping(grouping)
+    L = maximum(codes)
+    L == fit.nlevels || throw(ArgumentError(
+        "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
+    group_idx = [findall(==(g), codes) for g in 1:L]
+    caches = _build_per_trait_group_cache(Matrix{Float64}(y), Xf, Matrix{Float64}(Z), group_idx)
+    return _per_trait_slope_sd_ci_core(fit, caches, level)
 end
 
 """
