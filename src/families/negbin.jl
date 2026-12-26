@@ -246,6 +246,8 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         optimizer = nothing)
+    _check_count_laplace_links(link, "fit_nb_gllvm", "NB2";
+        allow_identity = true, allow_inverse = true)
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_nb_gllvm")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
@@ -269,6 +271,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_nb_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -312,6 +315,7 @@ function _fit_nb_gllvm_start(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_nb_gllvm")
     logr0 = r_init === nothing ? log(10.0) : log(float(r_init))
 
     # alpha_lv warm start: least-squares regression of the initial PPCA scores on X_lv.

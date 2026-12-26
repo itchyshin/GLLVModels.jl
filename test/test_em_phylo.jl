@@ -165,3 +165,131 @@ end
         @test emf.logLik ≥ fit.logLik - 1e-6
     end
 end
+
+# `em_fit_phylo(...; phy = phy)` reads the covariance from the tree, so a Σ_phy
+# that is not the tree's tip covariance used to be ignored without a word
+# (4Σ, or the identity, returned the tree fit), and a `λ_init` with the wrong
+# number of columns replaced K_B silently.
+@testset "em_fit_phylo: inputs that used to be ignored are refused" begin
+    tree = GLLVModels.augmented_phy(
+        "(((A:1,B:1):1,(C:1,D:1):1):1,((E:1,F:1):1,(G:1,H:1):1):1);")
+    p = tree.n_leaves
+    Σ = GLLVModels.sigma_phy_dense(tree; σ²_phy = 1.0)
+    Random.seed!(31)
+    y = 0.6 .* (cholesky(Symmetric(Σ)).L * randn(p)) .+ 0.5 .* randn(p) * randn(25)' .+
+        0.4 .* randn(p, 25)
+
+    @testset "Σ_phy must be the tree's covariance on the sparse path" begin
+        ok = em_fit_phylo(y, 1, Σ; phy = tree, max_iter = 50)
+        @test isfinite(ok.logLik)
+        @test_throws ArgumentError em_fit_phylo(y, 1, 4.0 .* Σ; phy = tree, max_iter = 50)
+        @test_throws ArgumentError em_fit_phylo(y, 1, Matrix(1.0I, p, p); phy = tree,
+                                                max_iter = 50)
+        err = try
+            em_fit_phylo(y, 1, 4.0 .* Σ; phy = tree, max_iter = 50)
+        catch e
+            e
+        end
+        @test occursin("Σ_phy is not the tip covariance of `phy`", sprint(showerror, err))
+        # The dense paths use Σ_phy as given: scaling it by 4 is a reparameterisation
+        # (σ_phy halves), so the two fits agree in log-likelihood.
+        d1 = em_fit_phylo(y, 1, Σ; max_iter = 50)
+        d4 = em_fit_phylo(y, 1, 4.0 .* Σ; phy = tree, force_dense_estep = true,
+                          σ_phy_init = fill(0.05 * sqrt(mean(abs2, y)), p), max_iter = 50)
+        @test isapprox(d4.logLik, d1.logLik; atol = 1e-8)
+        # Rounding-level differences in Σ_phy are not a mismatch.
+        @test isfinite(em_fit_phylo(y, 1, Σ .* (1 + 1e-10); phy = tree, max_iter = 5).logLik)
+    end
+
+    # Near copies of the tree's covariance are accepted, and give the tree fit exactly,
+    # because the sparse path reads the covariance from the tree.
+    @testset "a rounded or jittered Σ_phy, and very short tips, are accepted" begin
+        t1 = GLLVModels.augmented_phy(
+            "(((A:0.3123457,B:0.3123457):0.2,(C:0.2345678,D:0.2345678):0.3):0.1777777," *
+            "((E:0.4111111,F:0.4111111):0.1,(G:0.3876543,H:0.3876543):0.1):0.2);")
+        Σ1 = GLLVModels.sigma_phy_dense(t1)
+        exact = em_fit_phylo(y, 1, Σ1; phy = t1, max_iter = 20)
+        for Σ_near in (round.(Σ1; digits = 4), round.(Σ1; digits = 5), Σ1 + 1e-6 * I)
+            @test Σ_near != Σ1
+            near = em_fit_phylo(y, 1, Σ_near; phy = t1, max_iter = 20)
+            @test near.logLik == exact.logLik
+        end
+
+        # Ladder tree with tip branches of 1e-9 and 5e-10. The dense inverse behind
+        # `sigma_phy_dense` loses digits there: the second one is 5e-6 away from the tree.
+        for b in ("1.0e-9", "0.5e-9")
+            nw = "(A:$b,B:$b)"
+            for x in "CDEFGH"
+                nw = "($nw:0.3,$x:$b)"
+            end
+            short = GLLVModels.augmented_phy(nw * ";")
+            fit = em_fit_phylo(y, 1, GLLVModels.sigma_phy_dense(short); phy = short, max_iter = 5)
+            @test isfinite(fit.logLik)
+        end
+    end
+
+    @testset "λ_init must be p × K_B" begin
+        @test_throws ArgumentError em_fit_phylo(y, 1, Σ; λ_init = ones(p, 2),
+                                                σ_eps_init = 1.0, max_iter = 5)
+        @test_throws ArgumentError em_fit_phylo(y, 1, Σ; λ_init = ones(p - 1, 1),
+                                                σ_eps_init = 1.0, max_iter = 5)
+        fit = em_fit_phylo(y, 1, Σ; λ_init = fill(0.3, p, 1), σ_eps_init = 1.0, max_iter = 5)
+        @test size(fit.Λ_B) == (p, 1)
+    end
+
+    @testset "σ_eps_init must be finite and non-zero" begin
+        for bad in (0.0, NaN, Inf)
+            @test_throws ArgumentError em_fit_phylo(y, 1, Σ; σ_eps_init = bad, max_iter = 5)
+        end
+    end
+end
+
+# σ_phy = 0 is an exact fixed point of the EM map: a zero start stopped at
+# iteration 2 with converged = true, 33 log-likelihood units below the fit from
+# the default start. A NaN start reached a raw SingularException.
+@testset "em_fit_phylo refuses an all-zero or non-finite σ_phy_init" begin
+    tree = augmented_phy("(((A:0.3,B:0.3):0.2,(C:0.3,D:0.3):0.2):0.2,(E:0.4,F:0.4):0.2);")
+    p = tree.n_leaves
+    Random.seed!(5)
+    Σ = GLLVModels.sigma_phy_dense(tree)
+    Λ = reshape([0.8, 0.6, 0.4, -0.3, 0.5, -0.2], p, 1)
+    φ = cholesky(Symmetric(Σ)).L * randn(p)
+    y = Λ * randn(1, 30) .+ 0.9 .* φ .+ 0.5 .* randn(p, 30)
+    good = em_fit_phylo(y, 1, Σ)
+    @test good.converged
+    for fd in (false, true)
+        @test_throws r"σ_phy_init must not be all zeros" em_fit_phylo(y, 1, Σ;
+            σ_phy_init = zeros(p), force_dense_estep = fd)
+        @test_throws r"σ_phy_init must be finite" em_fit_phylo(y, 1, Σ;
+            σ_phy_init = fill(NaN, p), force_dense_estep = fd)
+        @test_throws r"σ_phy_init must be finite" em_fit_phylo(y, 1, Σ;
+            σ_phy_init = [0.3, Inf, 0.3, 0.3, 0.3, 0.3], force_dense_estep = fd)
+    end
+    # The accelerated fitter refuses the same starts. Without its safety check it used to
+    # return the zero start as a converged fit.
+    for sc in (false, true)
+        @test_throws r"em_fit_phylo_squarem: σ_phy_init must not be all zeros" em_fit_phylo_squarem(
+            y, 1, Σ; σ_phy_init = zeros(p), safety_check = sc)
+        @test_throws r"em_fit_phylo_squarem: σ_phy_init must be finite" em_fit_phylo_squarem(
+            y, 1, Σ; σ_phy_init = fill(NaN, p), safety_check = sc)
+    end
+    # The default start is not checked: it is zero only for an all-zero y, which still ends
+    # as a boundary fit rather than in an error about a start the caller did not give.
+    @test !em_fit_phylo_squarem(zeros(p, 30), 1, Σ).converged
+    # A start with some zero entries is admitted, with a warning. Here each daughter clade
+    # of the root (A to D, and E with F) keeps a non-zero entry, and the fit reaches the
+    # same optimum as the default start.
+    part = @test_logs (:warn, r"σ_phy_init has zero entries") em_fit_phylo(y, 1, Σ;
+        σ_phy_init = [0.3, 0.0, 0.3, 0.0, 0.3, 0.3])
+    @test part.converged
+    @test isapprox(part.logLik, good.logLik; atol = 1e-6)
+    # Zeros for the whole clade (E, F) are a fixed point too: those entries stay at zero and
+    # the fit stops at a lower log-likelihood. The warning is the only sign of it.
+    for (name, fitter) in (("em_fit_phylo", em_fit_phylo),
+                           ("em_fit_phylo_squarem", (a...; k...) -> em_fit_phylo_squarem(a...; safety_check = false, k...)))
+        stuck = @test_logs (:warn, Regex(name * ": σ_phy_init has zero entries")) fitter(y, 1, Σ;
+            σ_phy_init = [0.3, 0.3, 0.3, 0.3, 0.0, 0.0])
+        @test stuck.σ_phy[5:6] == [0.0, 0.0]
+        @test stuck.logLik < good.logLik - 1
+    end
+end

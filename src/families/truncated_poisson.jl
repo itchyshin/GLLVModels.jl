@@ -17,19 +17,20 @@ struct TruncatedPoisson end
 
 _clamp_mu(::TruncatedPoisson, μ) = max(μ, 1e-12)
 
-# Truncated mean / variance helpers (untruncated μ > 0).
-function _truncpois_mean_var(μ)
-    p0 = exp(-μ)
-    denom = 1 - p0
-    μtr = μ / denom
-    var_tr = μtr * (1 + μ - μtr)
-    return μtr, var_tr
+# Subtract the lower endpoint before computing the score at y = 1.
+function _truncpois_excess_variance(μ)
+    if μ < 1e-3
+        μ2 = μ^2
+        return μ / 2 + μ2 * (1/12 - μ2/720), μ / 2 + μ2 * (1/6 - μ2/180)
+    end
+    μtr = μ / (-expm1(-μ))
+    return μtr - 1, μtr * (1 - μtr * exp(-μ))
 end
 
 # General-link score: ∂ℓ/∂η = [(y − μ_tr)/μ] · me. Log link ⇒ me = μ ⇒ y − μ_tr.
 function _glm_score(::TruncatedPoisson, μ, n, me, y)
-    μtr, _ = _truncpois_mean_var(μ)
-    return (y - μtr) / μ * me
+    excess, _ = _truncpois_excess_variance(μ)
+    return ((y - 1) - excess) * (me / μ)
 end
 
 # Observed ≡ Fisher here, verified by expansion: var_tr = μtr(1+μ−μtr) gives
@@ -39,15 +40,20 @@ end
 _glm_weight_matches_observed(::TruncatedPoisson, ::LogLink) = true
 
 function _glm_weight(::TruncatedPoisson, μ, n, me)
-    _, var_tr = _truncpois_mean_var(μ)
+    _, var_tr = _truncpois_excess_variance(μ)
     return (me / μ)^2 * var_tr
 end
 
 function _glm_logpdf(::TruncatedPoisson, μ, n, y)
     yi = Int(y)
     yi < 1 && return oftype(μ, -Inf)
-    # log(1 − e^{−μ}); stable for μ > 0 via log1p(-exp(-μ)) when μ is not tiny.
-    log_nz = μ < 1e-8 ? log(μ) : log1p(-exp(-μ))   # 1−e^{−μ} ∼ μ as μ→0
+    if μ < 1e-3
+        # log(μ / expm1(μ)) is the only rate-dependent term at y = 1.
+        μ2 = μ^2
+        return logpdf(Poisson(μ), yi - 1) + μ / 2 -
+            μ2 * (1/24 - μ2/2880) - log(yi)
+    end
+    log_nz = log(-expm1(-μ))
     return logpdf(Poisson(μ), yi) - log_nz
 end
 
@@ -67,7 +73,8 @@ truncated_poisson_marginal_loglik_laplace(Y::AbstractMatrix,
 """
     TruncatedPoissonFit
 
-Result of [`fit_truncated_poisson_gllvm`](@ref).
+Result of [`fit_truncated_poisson_gllvm`](@ref). `offset` is the p×n training offset the fit was
+made with (`nothing` when none was given); `getLV`, `predict` and `residuals` use it by default.
 """
 struct TruncatedPoissonFit
     β::Vector{Float64}
@@ -77,7 +84,12 @@ struct TruncatedPoissonFit
     converged::Bool
     iterations::Int
     theta_packed::Vector{Float64}
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (7 positional args): no stored training offset.
+TruncatedPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed) =
+    TruncatedPoissonFit(β, Λ, link, loglik, converged, iterations, theta_packed, nothing)
 
 function Base.show(io::IO, f::TruncatedPoissonFit)
     p, K = size(f.Λ)
@@ -129,8 +141,10 @@ function fit_truncated_poisson_gllvm(Y::AbstractMatrix; K::Integer,
             end
         end
     end
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
-         _rescue_beta_init(collect(float.(β_init)), Zemp, offset; mask = msk,
+         _rescue_beta_init(collect(Float64, β_init), Zemp, offset; mask = msk,
                            guarded = _eta_cap_guarded(link), caller = "fit_truncated_poisson_gllvm")   # #874
     Zc = Zemp .- β0
     Λ0 = if Λ_init === nothing
@@ -142,7 +156,7 @@ function fit_truncated_poisson_gllvm(Y::AbstractMatrix; K::Integer,
         end
         L
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))
@@ -170,5 +184,5 @@ function fit_truncated_poisson_gllvm(Y::AbstractMatrix; K::Integer,
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk,
                             caller = "fit_truncated_poisson_gllvm")
     return TruncatedPoissonFit(β̂, Λ̂, link, loglik, conv, iters,
-                               collect(Float64, θ̂))
+                               collect(Float64, θ̂), _stored_offset(offset))
 end

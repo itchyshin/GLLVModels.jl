@@ -328,3 +328,31 @@ using GLLVModels, Test, Random, Distributions, Statistics, LinearAlgebra
     end
 
 end  # @testset "beta-hurdle GLLVModels"
+
+# Post-fit methods refuse the Y the fitter refuses (2026-12-14). `getLV`, `predict` and
+# `residuals` re-find each site's mode from `Y`. Before the check a NaN or negative
+# entry was scored as an observed absence and a value >= 1 was clamped to 1 - 1e-6, so
+# all three returned finite numbers for data `fit_beta_hurdle_gllvm` rejects.
+@testset "beta-hurdle post-fit methods refuse out-of-support Y" begin
+    Random.seed!(20261214)
+    p, n, K = 3, 30, 1
+    Y = [rand() < 0.3 ? 0.0 : clamp(rand(Beta(2, 3)), 0.01, 0.99) for _ in 1:p, _ in 1:n]
+    fit = fit_beta_hurdle_gllvm(Y; K = K, iterations = 60)
+    @test all(isfinite, GLLVModels.predict(fit, Y))            # valid Y: unchanged
+    calls = (
+        ("getLV", B -> GLLVModels.getLV(fit, B)),
+        ("predict", B -> GLLVModels.predict(fit, B)),
+        ("predict link", B -> GLLVModels.predict(fit, B; type = :link)),
+        ("residuals", B -> GLLVModels.residuals(fit, B; rng = MersenneTwister(1))),
+    )
+    @testset "$label rejects $v" for (label, f) in calls, v in (NaN, -0.4, 1.0, 1.7, Inf)
+        B = copy(Y); B[2, 3] = v
+        err = try f(B); nothing catch e; e end
+        @test err isa ArgumentError
+        err isa ArgumentError && @test occursin("[2, 3]", err.msg) && occursin("BetaHurdleFit", err.msg)
+    end
+    @testset "$label rejects a wrong row count" for (label, f) in calls
+        @test_throws DimensionMismatch f(Y[1:(p - 1), :])
+        @test_throws DimensionMismatch f(vcat(Y, Y[1:1, :]))
+    end
+end
