@@ -321,6 +321,5 @@ function _check_dispersion_init(x, name::AbstractString, caller::AbstractString;
         cell = x isa Real ? "" : "[$k]"
         throw(ArgumentError("$caller: $name$cell must be $want; got $v"))
     end
->>>>>>> origin/main
     return nothing
 end
