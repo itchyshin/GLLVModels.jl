@@ -719,6 +719,8 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     q = size(X_fit, 3)
     rr = rr_theta_len(p, K)
     lk = link === nothing ? _cov_default_link(family) : link
+    N === nothing || size(N) == (p, n) || throw(DimensionMismatch(
+        "N must be (p, n) = ($p, $n), the shape of Y; got $(size(N))"))
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
 
