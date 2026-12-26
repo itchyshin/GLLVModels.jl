@@ -29,8 +29,8 @@ historical default fit for those interval methods.
 ### Unified & General Fitters
 
 The explicit Gaussian `phylo=PrecisionPhy` route supports precision-only
-`residual_mode=:trait` (default) or `:shared`. Joint ordinary grouping retains
-trait-specific residuals. See the [developer guide](precision-bridge-development.md)
+`residual_mode=:trait` (default) or `:shared`, and so does the joint route with
+ordinary grouping terms. See the [developer guide](precision-bridge-development.md)
 for the Julia-side interface, interval diagnostics, and the fact that this model
 is not currently available through the public R bridge.
 
@@ -823,7 +823,7 @@ distinguishes it from the fallback after a run with no usable result (reason
 `:adaptation_failed`). `fit.converged` then refers to the returned Laplace fit, and can
 be `true` while `fit.integration.result.selected.converged` is `false`. The ordinal fitter
 additionally keeps a converged Laplace fit when its run moved but stopped on
-:adaptation_failed or :optimizer_failed; the other fitters keep the moved point in that
+`:adaptation_failed` or `:optimizer_failed`; the other fitters keep the moved point in that
 case. The unmoved rule is exact: a move of exactly zero is discarded, a small nonzero
 move is kept. A request that only evaluates AGHQ at the Laplace estimate
 (`aghq_control=(n_adapt=1,)`) therefore returns the Laplace log-likelihood.

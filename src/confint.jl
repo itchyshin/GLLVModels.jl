@@ -210,7 +210,7 @@ function _confint_reconstruct_nll(fit::GllvmFit, y::AbstractMatrix,
                                   Σ_phy::Union{Nothing, AbstractMatrix})
     _has_gaussian_record(fit) && return _gaussian_record_ci(fit,y;X=X,Σ_phy=Σ_phy).nll
     _require_complete_y("confint", y)
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "confint")
     model = fit.model
     q_full = fit.pars.β === nothing ? 0 : length(fit.pars.β)
     β_fixed = _pars_fixed_mask(fit.pars, :β_fixed, q_full)
@@ -312,7 +312,8 @@ end
 # squared Wald SEs that `confint` reports.
 function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
                                            X::Union{Nothing, AbstractArray{<:Real, 3}},
-                                           Σ_phy::Union{Nothing, AbstractMatrix})
+                                           Σ_phy::Union{Nothing, AbstractMatrix},
+                                           caller::AbstractString = "confint")
     model = fit.model
     if (model.K_phy > 0 || model.has_phy_unique) && Σ_phy === nothing
         throw(ArgumentError(
@@ -322,7 +323,7 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
         "confint for fit_gaussian_gllvm(...; X_lv=...) is not admitted in the C1 predictor-informed latent-score path; use extract_lv_effects for point estimates"))
     y === nothing && throw(ArgumentError(
         "confint requires the data matrix `y` (the same matrix passed to fit_gaussian_gllvm)"))
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), caller)
 
     θ̂ = fit.pars.θ_packed
     n_par = length(θ̂)
@@ -399,7 +400,7 @@ With `method = :wald` (the default) the call returns a NamedTuple with fields:
   - `"Lambda:1,1"` — shorthand for `"Lambda_B[1,1]"`
   - `["sigma_eps", "Lambda:1,1"]` — mixed list
 
-Working-scale convention: σ_eps, σ_B, σ_W are parameterised on the log
+Working-scale convention: `σ_eps`, `σ_B`, `σ_W` are parameterised on the log
 scale internally. The CI bounds returned for those entries are on the
 *raw* (positive) scale via `exp(log_θ ± z * SE_log)`. σ_phy uses an
 identity (signed) link — its Wald CI is the plain `θ̂ ± z * SE`. β and

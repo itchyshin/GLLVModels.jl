@@ -70,9 +70,10 @@ public CI method.
 | Family group | Names |
 |--------------|-------|
 | GLM families | `beta[t]`, `Lambda[i,k]`, and a dispersion `r` / `phi` / `alpha` |
-| Grouped NB2/NB1/Beta/Gamma | `beta[t]`, `Lambda[i,k]`, and group-level dispersion `r[g]` / `phi[g]` / `alpha[g]` |
+| Grouped NB2/NB1/Beta/Gamma/Tweedie | `beta[t]`, `Lambda[i,k]`, and group-level dispersion `r[g]` / `phi[g]` / `alpha[g]` |
 | Two-part families | `betaz[t]` (occurrence / zero-inflation logits), `betac[t]` (value / count intercepts), `Lambda[i,k]`, and `sigma` / `alpha` / `r` |
 | Ordinal (`OrdinalFit`, shared cutpoints) | `Lambda[i,k]`, `tau[c]` (cutpoints) |
+| Ordinal (`OrdinalPerTraitFit` / `OrdinalPerTraitCovFit`, per-trait cutpoints) | `beta[t]`, `Lambda[i,k]`, `tau[t,c]` for `c ≥ 2` (`tau[t,1] = 0` fixed); with covariates also `gamma[k]` |
 
 Dispersion parameters are estimated on the log scale internally; their interval
 **bounds are reported on the natural (positive) scale**.
@@ -174,7 +175,7 @@ record (for example Gaussian fits with missing responses), non-converged refits 
 get `NaN` rows, so `NaN` there does not mean the refit errored. Only the percentile bounds, `n_used` and `n_dropped` apply
 the exclusion.
 
-and derived-quantity CIs (Σ_y entries, communality, correlation, phylogenetic
+and derived-quantity CIs (`Σ_y` entries, communality, correlation, phylogenetic
 signal H²) via [`confint_derived`-family helpers](covariance-correlation.md).
 
 ### One call for the Gaussian fit: `method` and derived `parm`

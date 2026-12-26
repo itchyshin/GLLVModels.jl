@@ -2,7 +2,10 @@
     fit_binomial_gllvm(Y; K, N=nothing, aghq=false, aghq_control=(;), kwargs...)
 
 Fit successes in a responses × sites matrix, with matching trials `N` (default
-one). Default off and `aghq=1` preserve the Laplace optimizer. Positive node
+one). `N` may be a matrix of integers or of whole-valued reals: an observed cell must hold a
+finite whole number >= 0 (`ArgumentError` naming the first bad cell otherwise); an unobserved
+cell (`mask` false or `missing` in `Y`) may hold anything, `missing` and `NaN` included.
+Default off and `aghq=1` preserve the Laplace optimizer. Positive node
 counts or `true`/`:auto` request ordinary loadings-only AGHQ with logit, probit
 or cloglog link. Automatic selection declines at 20 traits; dimensions above
 five or predictor-informed scores retain Laplace with warning and provenance.
@@ -20,6 +23,7 @@ The original seed43 five-node R/Julia comparison remains a known failed gate;
 this API is not a full parity or calibrated-inference claim.
 """
 function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_binomial_gllvm")
     kwargs=_entry_offset_kwargs(kwargs,Y,"fit_binomial_gllvm")
     request=_aghq_request(aghq);c=_aghq_controls(aghq_control)
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
@@ -105,10 +109,10 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     # Keep the training offset on the fit, as the Laplace fit does (see fit_poisson_gllvm).
     return BinomialFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
         selected.converged,selected.passes,nothing,copy(t),:observed,nothing,info,Inf,
-        raw_offset===nothing ? nothing : copy(prediction_offset))
+        raw_offset===nothing ? nothing : copy(prediction_offset),NaN)
 end
 _binomial_with_integration(f::BinomialFit,i)=BinomialFit(f.β,f.Λ,f.link,f.loglik,f.converged,
-    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,f.saturation,i,f.loading_ridge,f.offset)
+    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,f.saturation,i,f.loading_ridge,f.offset,f.gradient_norm)
 _is_binomial_aghq(f)=f isa BinomialFit && f.integration!==nothing && f.integration.actual===:aghq
 
 
