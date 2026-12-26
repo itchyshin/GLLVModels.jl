@@ -172,11 +172,14 @@ them to agree, even in absolute value. The Julia counterparts of those
 gllvmTMB terms are `fit_kernel_indep_gllvm` for a standalone `phylo_indep()`
 and `fit_phylo_latent_gllvm(...; unique = true)` for the paired form (the
 latter a documented extra, not yet a verified twin).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers (and `missing`) is narrowed to its concrete type; a cell that is not a number is an `ArgumentError` naming the cell.
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,
         _flag_limits::Bool=true,kwargs...)
     kwargs = _peel_gaussian_link(kwargs)
+    Y = _narrow_loose_response(Y, "fit_gaussian_gllvm"; allow_missing = true)
     # The fits made below from `warm` or as an unpinned base are only starts: no verdict there.
     finish(fit) = _flag_limits ? _gaussian_heywood_screen(fit) : fit
     requested_optimizer = get(kwargs, :optimizer, nothing)

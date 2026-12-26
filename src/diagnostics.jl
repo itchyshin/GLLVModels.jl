@@ -1284,7 +1284,11 @@ end
 
 """
     confint_inspect(fit::GllvmFit, y::AbstractMatrix; level=0.95, parm=nothing,
-                     X=nothing, Σ_phy=nothing, disagree_frac=0.25) -> NamedTuple
+                     X=nothing, Σ_phy=nothing, disagree_frac=0.25, grid_extent=5,
+                     max_expand=20, max_bisect=30, profile_iterations=200,
+                     profile_g_tol=1e-4) -> NamedTuple
+    confint_inspect(fit, y, parm; kwargs...)
+    confint_inspect(fit, parm, y; kwargs...)
 
 Port of R's `confint_inspect()` (`confint-inspect.R:128-388`): compares
 Wald ([`confint`](@ref)) and profile-likelihood
@@ -1298,12 +1302,33 @@ comparison to keep the check bounded) and renders a comparison plot
 (`.confint_inspect_plot()`, `confint-inspect.R:388-490`); neither is
 ported here.
 
+`grid_extent`, `max_expand`, `max_bisect`, `profile_iterations` and `profile_g_tol` go to
+[`profile_ci`](@ref). R's `ystep`, `ytol` and `parm_range` have no counterpart here and are
+an `ArgumentError`.
+
 Returns `(term::Vector{String}, wald_lower, wald_upper, profile_lower,
 profile_upper, disagree::Vector{Bool})`.
 """
 function confint_inspect(fit::GllvmFit, y::AbstractMatrix; level::Real = 0.95,
                           parm = nothing, X = nothing, Σ_phy = nothing,
-                          disagree_frac::Real = 0.25)
+                          disagree_frac::Real = 0.25,
+                          grid_extent::Real = 5,
+                          max_expand::Integer = 20,
+                          max_bisect::Integer = 30,
+                          profile_iterations::Integer = 200,
+                          profile_g_tol::Real = 1e-4,
+                          ystep = nothing,
+                          ytol = nothing,
+                          parm_range = nothing)
+    ystep === nothing || throw(ArgumentError(
+        "confint_inspect: R's tmbprofile() keyword ystep is not supported by Julia's " *
+        "bracket-and-bisect profile_ci; use grid_extent, max_expand, max_bisect, or profile_g_tol instead"))
+    ytol === nothing || throw(ArgumentError(
+        "confint_inspect: R's tmbprofile() keyword ytol is not supported by Julia's " *
+        "bracket-and-bisect profile_ci; use profile_g_tol, max_expand, or max_bisect instead"))
+    parm_range === nothing || throw(ArgumentError(
+        "confint_inspect: R's tmbprofile() keyword parm_range is not supported by Julia's " *
+        "bracket-and-bisect profile_ci; use grid_extent and max_expand instead"))
     wald = confint(fit; level = level, parm = parm, y = y, X = X, Σ_phy = Σ_phy)
     terms, _ = _confint_all_term_names(fit)
     idx = [findfirst(==(t), terms) for t in wald.term]
@@ -1312,7 +1337,10 @@ function confint_inspect(fit::GllvmFit, y::AbstractMatrix; level::Real = 0.95,
     prof_upper = Vector{Float64}(undef, length(idx))
     disagree = Vector{Bool}(undef, length(idx))
     for (k, i) in enumerate(idx)
-        r = profile_ci(fit, i; level = level, y = y, X = X, Σ_phy = Σ_phy)
+        r = profile_ci(fit, i; level = level, y = y, X = X, Σ_phy = Σ_phy,
+                       grid_extent = grid_extent, max_expand = max_expand,
+                       max_bisect = max_bisect, profile_iterations = profile_iterations,
+                       profile_g_tol = profile_g_tol)
         prof_lower[k] = r.lower
         prof_upper[k] = r.upper
         hw = wald.upper[k] - wald.estimate[k]
@@ -1326,6 +1354,17 @@ function confint_inspect(fit::GllvmFit, y::AbstractMatrix; level::Real = 0.95,
 
     return (term = wald.term, wald_lower = wald.lower, wald_upper = wald.upper,
             profile_lower = prof_lower, profile_upper = prof_upper, disagree = disagree)
+end
+
+function confint_inspect(fit::GllvmFit, y::AbstractMatrix,
+                          parm::Union{AbstractString, Symbol, AbstractVector}; kwargs...)
+    return confint_inspect(fit, y; parm = parm, kwargs...)
+end
+
+function confint_inspect(fit::GllvmFit,
+                          parm::Union{AbstractString, Symbol, AbstractVector},
+                          y::AbstractMatrix; kwargs...)
+    return confint_inspect(fit, y; parm = parm, kwargs...)
 end
 
 # ---------------------------------------------------------------------

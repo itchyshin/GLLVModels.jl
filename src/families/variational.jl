@@ -323,6 +323,11 @@ A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
 from the ELBO, the same NA rule as [`fit_poisson_gllvm`](@ref). Pass `mask` to
 drop additional cells. A `missing` cell cannot be marked observed.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds only real numbers is
+narrowed to its concrete type first. Such a matrix may not hold `missing`: the rule above needs the
+element type `Union{Missing,Int}` (or another integer type). Any other cell that is not a number (a
+`String`, `nothing`) is an `ArgumentError` naming the cell.
 """
 function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
         β_init = nothing, Λ_init = nothing,

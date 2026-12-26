@@ -21,7 +21,8 @@ Tidy coefficient table for a non-Gaussian family GLLVM fit, as produced by
 summary conventionally reports:
 
   - `term::Vector{String}`       — parameter name (`beta[t]`, `Lambda[i,k]`, a
-                                    dispersion `r`/`phi`/`alpha`, …)
+                                    dispersion `r`/`phi`/`alpha`, …; the formula's own
+                                    names for the fixed effects of a formula fit)
   - `estimate::Vector{Float64}`  — MLE on its natural (reported) scale
   - `std_error::Vector{Float64}` — Wald standard error (`NaN` if the
                                     observed-information Hessian was not
@@ -61,6 +62,12 @@ Any extra keyword arguments are forwarded verbatim to `confint`, so the usual
 selectors and designs apply, e.g. `parm = "beta"` to subset terms, `X = X` for a
 [`fit_gllvm_cov`](@ref) covariate fit, or `N = N` for Binomial trial counts.
 
+A Gaussian fit without extra structure, or a fit with covariates, that was made with
+`gllvm(@formula(...), ...)` keeps the names of its coefficients, and the fixed-effect rows
+use them: `trait_1` for the intercept of the first species (`trait_<label>` when the fit
+came from a long table with species labels) and the formula name, such as `x1` or `g3: b`,
+for a slope. `parm` still selects by the names `confint` uses (`"beta[1]"`, `"gamma"`).
+
 ```julia
 fit = fit_poisson_gllvm(Y; K = 2)
 coef_table(fit, Y)
@@ -68,7 +75,8 @@ coef_table(fit, Y; parm = "beta", level = 0.90)
 ```
 """
 function coef_table(fit, Y::AbstractMatrix; level::Real = 0.95, kwargs...)
-    return _coef_table_from_ci(confint(fit, Y; method = :wald, level = level, kwargs...))
+    ci = confint(fit, Y; method = :wald, level = level, kwargs...)
+    return _coef_table_from_ci(merge(ci, (term = _formula_terms(fit, ci.term),)))
 end
 
 """

@@ -63,11 +63,24 @@ only, no covariates, no unique term; the phylogenetic fields are integrated out 
 Laplace approximation over the augmented tree nodes. Compare with R on `loglik`, `beta`
 and the rotation-free `Sigma_phy = Lambda * Lambda'`.
 
+EXPERIMENTAL: `fit_dep_gllvm(Y, unit)` and [`fit_indep_gllvm`](@ref) are the replicated
+Gaussian unit tier: unstructured (`dep`) or diagonal (`indep`) trait
+covariance across units, plus one isotropic observation residual
+`sigma_eps`. `unit` has one entry per column of `Y`. At least two units are
+required, and at least one unit is observed more than once, so `sigma_eps`
+is separate from `Sigma_B`. The one-argument [`fit_dep_gllvm`](@ref)`(Y)`
+matrix fitter is unchanged. The exact marginal likelihood is
+[`unit_tier_gaussian_loglik`](@ref).
+
+
 ```@docs
 fit_gllvm
 gllvm
 fit_gllvm_cov
 fit_dep_gllvm
+fit_indep_gllvm
+unit_tier_gaussian_loglik
+UnitTierGaussianFit
 fit_phylo_dep_gllvm
 fit_phylo_latent_gllvm
 fit_phylo_latent_poisson_gllvm
@@ -220,6 +233,7 @@ fit_concurrent_gllvm
 fit_rrr_gllvm
 fit_quadratic_gllvm
 fit_gaussian_random_slope
+fit_per_trait_random_slope_gaussian
 fit_poisson_random_slope
 ```
 
@@ -258,8 +272,10 @@ It does not fit a model. [`gllvmTMBcontrol`](@ref) carries that table, or the
 existing `priors` table, into [`fit_gllvm`](@ref) and [`gllvm`](@ref). Finite-SD
 rows become that prior table. Gaussian fits remain intercept-only
 (`family = Normal()`, `K = 0`). Binomial Laplace fits accept the same rows,
-including a shared slope on `@formula(y ~ 1 + x)`. `loglik` stays the
-unpenalized likelihood at the penalized point. Ridge rows, Gaussian latent
+including a shared slope on `@formula(y ~ 1 + x)`. As an experimental
+route, an eligible loadings-only binomial AGHQ fit accepts the intercept rows; the penalty is added outside
+the quadrature and `loglik` is the unpenalized AGHQ marginal at the same node
+count. Ridge rows, Gaussian latent
 rank, Gaussian covariates, and the rest of `gllvmTMBcontrol` are outside this
 slice. `confint` on a penalized Binomial fit stays refused.
 
@@ -711,6 +727,7 @@ TwoLevelFit
 UnitLatentUniqueGaussianFit
 GaussianREMLFit
 GaussianRandomSlopeFit
+PerTraitRandomSlopeFit
 PoissonRandomSlopeFit
 GaussianPerVarFit
 FourthCornerFit

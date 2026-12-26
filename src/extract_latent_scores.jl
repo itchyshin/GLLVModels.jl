@@ -64,7 +64,7 @@ const _PlainGllvmFit = Union{
     GaussianPerVarFit,
     NB1Fit, GP1Fit, ExponentialFit, LognormalFit, DeltaLogNormalFit, HurdlePoissonFit,
     HurdleNBFit, DeltaGammaFit, ZIPFit, ZINBFit, ZIBFit, TweedieFit,
-    TweedieGroupedFit, StudentTFit, ZiFit, OrderedBetaFit,
+    TweedieGroupedFit, TweediePerTraitPowerFit, CensoredPoissonFit, StudentTFit, ZiFit, OrderedBetaFit,
     COMPoissonFit, BetaBinomialFit, BetaBinomialGroupedFit, BetaHurdleFit,
     GammaGroupedFit, NB1GroupedFit, NBGroupedFit, BetaGroupedFit,
     OrdinalPerTraitFit, RowEffectFit, RowRandomFit,

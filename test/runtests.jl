@@ -629,6 +629,7 @@ println(_SHARD === nothing ?
     _shard_include("test_likelihood.jl")
     _shard_include("test_packing.jl")
     _shard_include("test_none_dep.jl")
+    _shard_include("test_unit_tier_gaussian.jl")
     _shard_include("test_phylo_dep.jl")
     _shard_include("test_phylo_dep_verdict_1163.jl")
     _shard_include("test_animal_dep.jl")
@@ -1273,6 +1274,8 @@ println(_SHARD === nothing ?
     _shard_include("test_bridge_readback_p1.jl")
     # P1 numeric twins of the gllvmTMB namespace rows gllvmTMB_wide, ordiplot.gllvmTMB_multi and flag_unreliable_loadings (one shared Gaussian fixture).
     _shard_include("test_namespace_gaussian_w1_p1.jl")
+    # gllvm_tmb_wide: Gaussian default of R's gllvmTMB_wide, pinned on the same wide fixture.
+    _shard_include("test_gllvm_tmb_wide_parity.jl")
     # P1 numeric twin of the gllvmTMB namespace row confint_inspect (estimate, Wald and profile bounds on four direct targets, Gaussian rank 2).
     _shard_include("test_confint_inspect_p1.jl")
     # P1 numeric twin of the gllvmTMB postfit row predict_missing (masked-cell predictions of a masked Gaussian fit).

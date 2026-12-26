@@ -283,12 +283,12 @@ end
 # ---------------------------------------------------------------------------
 # Offsets (known additive term in η = β + offset + Λz, e.g. log-exposure).
 #
-# A fit object does not store the offset it was made with (the AGHQ Poisson / binomial
-# fits keep it in `fit.integration`, and the Gaussian record route in
-# `fit.integration.data`; no other fit type has a field for it, and adding one to the
-# ~25 fit structs would touch every constructor). `confint` rebuilds the objective from
-# the data, exactly as it does for `mask`, `N` and `X`, so the same `offset` the fitter
-# received must be passed again: `confint(fit, Y; offset = O)`.
+# `confint` rebuilds the objective from the data, exactly as it does for `mask`, `N` and
+# `X`, so the same `offset` the fitter received must be passed again:
+# `confint(fit, Y; offset = O)`. It does so even for fit types that keep their training
+# offset in `fit.offset` for `predict` and `getLV`. The exceptions, which need no keyword,
+# are `TweedieFit` (uses `fit.offset`), the AGHQ Poisson / binomial fits
+# (`fit.integration`) and the Gaussian record route (`fit.integration.data`).
 #
 # That would still leave one silent failure, a fit made with an offset and a `confint`
 # call that omits it (or passes another). `_check_ci_objective` closes it: the rebuilt
@@ -313,7 +313,8 @@ const _OffsetCIFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaF
                            NBGroupedFit, NB1GroupedFit,
                            BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit,
                            TweediePerTraitPowerFit, DeltaLogNormalFit, DeltaGammaFit,
-                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit, LognormalFit}
+                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit, LognormalFit,
+                           TweedieFit}
 
 # Offset column for unit `s` in a simulation (0 when there is no offset).
 _ci_offcol(::Nothing, s::Integer) = 0.0
@@ -451,14 +452,22 @@ _ci_nondefault_link(fit) = (fit isa BetaFit && !(fit.link isa LogitLink)) ||
 
 # `alt(kind)` returns the log-likelihood of another objective at the fitted values:
 # `:va` (the variational one).
-function _check_ci_objective(fit, ad::_FamilyCI, offset, objective::Symbol, alt)
+function _check_ci_objective(fit, ad::_FamilyCI, Y::AbstractMatrix, offset, objective::Symbol, alt)
     objective === :va && return nothing
     fit isa _OffsetCIFit || return nothing
+    # A `TweedieFit` is checked only when an offset is involved. Without one, its unmasked
+    # call on a fit made with a `mask` keeps working, as before the fitter took an offset.
+    fit isa TweedieFit && offset === nothing && fit.offset === nothing && return nothing
     hasproperty(fit, :loglik) || return nothing
     ll = fit.loglik
     isfinite(ll) || return nothing
     rebuilt = -ad.nll(ad.θ)
     _ci_reproduces(rebuilt, ll) && return nothing
+    # `TweedieFit` has no route for `missing` cells, so its objective cannot be evaluated on
+    # such a `Y` (barrier value). `_ci_require_objective` refuses Wald and profile intervals
+    # by name; the bootstrap does not read `Y`.
+    fit isa TweedieFit && rebuilt == -1e12 && any(ismissing, Y) &&
+        (offset === nothing || offset == fit.offset) && return nothing
     # A variational fit: its `loglik` is the ELBO. It never had an offset, so only an
     # offset-free call can be one (a variational fit given an offset stays refused).
     offset === nothing && fit isa _VACIFit && _ci_reproduces(alt(:va), ll) && return nothing
@@ -472,7 +481,8 @@ function _check_ci_objective(fit, ad::_FamilyCI, offset, objective::Symbol, alt)
             "none are returned. A fit with the default link ($(fit isa BetaFit ? "LogitLink" : "LogLink")) " *
             "is not affected."))
     end
-    given = offset === nothing ? "no offset" : "the offset you passed"
+    given = offset !== nothing ? "the offset you passed" :
+            fit isa TweedieFit && fit.offset !== nothing ? "the offset stored in the fit" : "no offset"
     throw(ArgumentError(
         "confint: the objective rebuilt from Y with $given gives log-likelihood $rr at the fitted " *
         "values, but the fit reports $lr, so intervals computed on it would belong to a different " *
@@ -594,6 +604,11 @@ function _binomial_ridge_ci_guard(fit::BinomialFit)
         "select_lv and fit_gllvm with K omitted add this ridge to single-trial binary data " *
         "(binary_ridge = 2). The point estimates and the chosen K stand; for intervals, refit " *
         "at that K with loading_ridge = Inf and check that the fit is not a runaway."))
+    # On this route `integration.penalised` is set only when a fixed-effect
+    # prior was added outside the quadrature. Loading ridge with AGHQ is refused
+    # before a fit exists, so the flag is not a ridge marker here.
+    fit.integration !== nothing && fit.integration.penalised && throw(ArgumentError(
+        "confint is not calibrated for a binomial AGHQ fit with fixed-effect priors; refit without priors for ordinary intervals"))
     return nothing
 end
 function _family_ci(fit::BinomialFit, Y::AbstractMatrix;
@@ -1826,10 +1841,14 @@ end
 # is held fixed at its fitted value `fit.p` throughout the Hessian / profile /
 # bootstrap, so the working vector is [β; pack_lambda(Λ); log φ].
 function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
+                    offset = nothing,
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
     Y, M = _ci_missing_cells(Y, 0)   # `missing` cells are unobserved, as in the fitter
+    # The fit stores the offset it was made with, so the keyword may be left out. An offset
+    # that is passed is used, and `_check_ci_objective` refuses it when it is not the fit's.
+    offset === nothing && (offset = fit.offset)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
     pw = fit.p
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.φ))
@@ -1837,7 +1856,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K); φ = exp(θv[p + rr + 1])
         v = try
             -tweedie_marginal_loglik_laplace(Y, Λ, β, φ, pw; link = link, hessian = fit.hessian,
-                                             mask = M,
+                                             mask = M, offset = offset,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -1847,7 +1866,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
     simulate = function (rng)
         Yb = Matrix{Float64}(undef, p, n); φ = fit.φ
         @inbounds for s in 1:n
-            η = fit.β .+ fit.Λ * randn(rng, K)
+            η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
                 μ = max(linkinv(link, _clamp_eta(link, η[t])), 1e-12)
                 Yb[t, s] = _rand_tweedie(rng, μ, φ, pw)
@@ -1856,7 +1875,8 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, mask = M, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, mask = M, offset = offset,
+                                   hessian = fit.hessian) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -4231,7 +4251,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
                 return NaN
             end
         end
-        _check_ci_objective(fit, ad, O, objective, alt)
+        _check_ci_objective(fit, ad, Y, O, objective, alt)
     end
     method === :bootstrap || _ci_require_objective(fit, ad, Y)
     _ci_check_missing_cells(fit, ad, Y)
@@ -4298,10 +4318,11 @@ still refused for an estimated `ν`.
 `mask`. It may be a real scalar, a `p×n` matrix (traits × units, the layout of `Y`), a
 `p×1` or `1×n` matrix, or a length-`p` vector (one per trait); a bare vector is refused
 when `p == n` because it cannot be told from a per-unit vector. The Wald Hessian, the
-profile refits and the bootstrap draws and refits all use it. Fit objects do not store
-the offset (Laplace fits have no field for it), so `confint` checks that the objective it
+profile refits and the bootstrap draws and refits all use it. For a `TweedieFit` the
+keyword may be left out: `confint` then uses the offset stored in the fit. For the other
+types below it does not use a stored offset. `confint` checks that the objective it
 rebuilds reproduces `fit.loglik` at the fitted values and throws an `ArgumentError`
-otherwise: a fit made with an offset and a call without it (or with a different one) is
+otherwise (a `TweedieFit` is checked only when it has, or is given, an offset): a fit made with an offset and a call without it (or with a different one) is
 refused instead of returning the intervals of an offset-free model. On these fit types
 the same check also refuses a wrong `N` or a dropped `mask`. The check compares like with
 like: a variational fit (`fit_*_gllvm_va`, whose `loglik` is the ELBO) is compared with
@@ -4317,7 +4338,7 @@ sits on the positive part only), and an offset error below about `3e-4` per cell
 the bootstrap draws do use the offset at those cells. AGHQ Poisson / binomial fits
 keep their offset and need no keyword. Offsets are accepted for the fit types whose
 fitters take one (`PoissonFit`, `BinomialFit`, `NBFit`, `NB1Fit`, `GP1Fit`, `BetaFit`,
-`GammaFit`, `ExponentialFit`, `LognormalFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
+`GammaFit`, `ExponentialFit`, `LognormalFit`, `TweedieFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
 fits without covariates, `TruncatedPoissonFit`, `TruncatedNegBin2Fit` and its per-trait
 form, `CensoredPoissonFit`, and the delta, hurdle and zero-inflated families `DeltaLogNormalFit`,
 `DeltaGammaFit`, `HurdlePoissonFit`, `HurdleNBFit`, `ZIPFit`, `ZINBFit`, `ZIBFit`). Any

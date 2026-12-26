@@ -61,7 +61,14 @@ struct GllvmFit
     integration::Union{Nothing,AbstractIntegrationInfo}
     optimizer_info::Union{Nothing,OptimizerRecord}
     convergence::FitConvergence
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime, integration,
+         optimizer_info, convergence) =
+    GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime, integration,
+             optimizer_info, convergence, String[], String[])
 GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,
         integration, optimizer_info) =
     GllvmFit(model, pars, logLik, n_iter, converged, optim_result, cputime,

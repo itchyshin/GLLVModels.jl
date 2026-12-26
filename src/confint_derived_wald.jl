@@ -947,7 +947,7 @@ end
 """
     bootstrap_Sigma(fit::GllvmFit; level=:unit, n_boot=500, conf=0.95,
                     seed=0, y=nothing, n_sites=nothing, X=nothing,
-                    Σ_phy=nothing, verbose=false)
+                    Σ_phy=nothing, verbose=false, what=nothing, r_compat=false)
         -> NamedTuple
 
 Parametric bootstrap percentile CIs for every entry of `sigma_y_site(fit)`
@@ -980,21 +980,53 @@ driver covers only the `Sigma` entries at the single `:unit` tier GLLVModels.jl
 has. The other summaries are already independently reachable via
 `bootstrap_ci_derived(fit, fb -> communality(fb; denominator = :site)[t]; ...)` /
 `bootstrap_ci_derived(fit, fb -> correlation(fb)[i,j]; ...)`; a unified
-multi-summary table matching R's return shape is not yet available.
+multi-summary table matching R's return shape comes from `r_compat = true`.
+
+`r_compat = true` hands the call to [`bootstrap_Sigma_r`](@ref): its return shape, and
+R's defaults for whatever is not given (`n_boot = 999`, every `level` and every `what`, no
+fixed `seed`). Its other options, such as `keep_draws` and `n_cores`, can then be passed too.
+`verbose` sets its `progress`. Without `r_compat`, `what` may only be `:Sigma`, which changes
+nothing; any other value is an `ArgumentError`.
 """
 function bootstrap_Sigma(fit::GllvmFit;
-                         level::Symbol = :unit,
-                         n_boot::Integer = 500,
+                         level::Union{Nothing, Symbol, AbstractString, AbstractVector, Tuple} = nothing,
+                         n_boot::Union{Nothing, Integer} = nothing,
                          conf::Real = 0.95,
-                         seed::Integer = 0,
+                         seed::Union{Nothing, Integer} = nothing,
                          y::Union{Nothing, AbstractMatrix} = nothing,
                          n_sites::Union{Nothing, Integer} = nothing,
                          X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                          Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                         verbose::Bool = false)
-    level === :unit || throw(ArgumentError(
+                         verbose::Bool = false,
+                         what = nothing,
+                         r_compat::Bool = false,
+                         r_kwargs...)
+    if r_compat
+        return bootstrap_Sigma_r(fit;
+                                 n_boot = n_boot === nothing ? 999 : n_boot,
+                                 level = level === nothing ? _BSIG_LEVELS_ALL : level,
+                                 what = what === nothing ? _BSIG_WHAT_ALL : what,
+                                 conf = conf, seed = seed, progress = verbose,
+                                 y = y, n_sites = n_sites, X = X, Σ_phy = Σ_phy,
+                                 r_kwargs...)
+    end
+    # Without `r_compat` this function bootstraps Sigma only, with its own defaults and
+    # return shape; `what` must not switch to the R form on its own.
+    what === nothing || (what isa Union{Symbol, AbstractString} && Symbol(what) === :Sigma) ||
+        throw(ArgumentError(
+            "bootstrap_Sigma: what = $(repr(what)) needs r_compat = true, which also uses R's " *
+            "defaults and return shape (see bootstrap_Sigma_r); without it only :Sigma is available"))
+    isempty(r_kwargs) || throw(ArgumentError(
+        "bootstrap_Sigma: unknown keyword(s) " * join(string.(keys(r_kwargs)), ", ") *
+        "; pass r_compat = true to use the options of bootstrap_Sigma_r"))
+    lvl_sym = level === nothing ? :unit : level isa Union{Symbol, AbstractString} ? Symbol(level) :
+              throw(ArgumentError(
+                  "bootstrap_Sigma without r_compat = true supports level = :unit only; got $(repr(level))"))
+    lvl_sym === :unit || throw(ArgumentError(
         "bootstrap_Sigma currently supports level = :unit only " *
-        "(GLLVModels.jl computes one site-level Σ_y tier); got :$level"))
+        "(GLLVModels.jl computes one site-level Σ_y tier); got :$lvl_sym"))
+    n_boot_eff = n_boot === nothing ? 500 : n_boot
+    seed_eff = seed === nothing ? 0 : seed
     p = fit.model.p
 
     ii = Int[]; jj = Int[]
@@ -1003,7 +1035,7 @@ function bootstrap_Sigma(fit::GllvmFit;
 
     for j in 1:p, i in 1:j
         r = bootstrap_ci_derived(fit, fb -> sigma_y_site(fb)[i, j];
-                                 n_boot = n_boot, level = conf, seed = seed,
+                                 n_boot = n_boot_eff, level = conf, seed = seed_eff,
                                  y = y, n_sites = n_sites, X = X, Σ_phy = Σ_phy,
                                  verbose = verbose)
         push!(ii, i); push!(jj, j)

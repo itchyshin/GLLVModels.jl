@@ -50,6 +50,9 @@ holds the maximised weighted objective (gllvmTMB's `-fit\$opt\$objective`); as g
 `logLik()` does for non-unit weights, `loglikelihood`, `aic`, `bic`, `confint` and
 `latent_score_sd` refuse a weighted fit, since a weighted objective is not an ordinary
 likelihood. [`getLV`](@ref) and [`predict`](@ref) use the weighted modes on the training data.
+`trait_mean_response` is the length-p vector of mean fitted counts at the training data (over
+the observed cells), which `extract_Sigma(fit)` uses when `Y` is not passed. It is `nothing`
+for AGHQ, variational and hand-built fits.
 """
 struct PoissonFit
     β::Vector{Float64}
@@ -65,17 +68,39 @@ struct PoissonFit
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     weights::Union{Nothing,Matrix{Float64}}  # observation weights (p×n); `nothing` = unweighted
     optimizer_info::Union{Nothing,OptimizerRecord}
+    trait_mean_response::Union{Nothing,Vector{Float64}}  # per-trait μ̂ for link_residual="auto" without Y
 end
 
-# Preserve the most recent full positional constructor (12 arguments).
+# Per-trait mean fitted response at the training data, kept on the fit so that
+# `extract_Sigma(fit)` works without `Y`. It is a report only: if it cannot be computed the
+# fit stores `nothing` and is otherwise unchanged.
+function _poisson_trait_mean_response(β, Λ, link, Y, offset, alpha_lv, hessian, weights, mask)
+    tmp = PoissonFit(β, Λ, link, 0.0, true, 0, alpha_lv, Float64[], hessian,
+                     nothing, offset, weights, nothing, nothing)
+    try
+        μ̄ = _trait_mean_fitted(tmp, Integer.(_sanitize_unobserved(Y, mask, 0)); mask = mask)
+        return all(isfinite, μ̄) ? μ̄ : nothing
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
+end
+
+# The full positional constructor before `trait_mean_response` (13 arguments).
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
+           integration, offset, weights, optimizer_info) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
+               hessian, integration, offset, weights, optimizer_info, nothing)
+
+# Preserve the earlier full positional constructor (12 arguments).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights) =
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
-               hessian, integration, offset, weights, nothing)
+               hessian, integration, offset, weights, nothing, nothing)
 
 # Pre-weights compat tier (11 positional args): an unweighted fit.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset) =
-    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing)
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing, nothing)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration) =
@@ -565,10 +590,12 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                        Y, obs),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
+        μ̂_trait = _poisson_trait_mean_response(β̂, Λ̂, link, Y, _stored_offset(offset), alpha_hat, hessian, nothing, msk)
         return PoissonFit(β̂, Λ̂, link, verdict...,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
-                              derivative = derivative_route, actual = actual_optimizer))
+                              derivative = derivative_route, actual = actual_optimizer),
+                          μ̂_trait)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -579,9 +606,11 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                        Y, obs),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
+        μ̂_trait = _poisson_trait_mean_response(β̂, Λ̂, link, Y, _stored_offset(offset), nothing, hessian, weights, msk)
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,
-                              derivative = derivative_route, actual = actual_optimizer))
+                              derivative = derivative_route, actual = actual_optimizer),
+                          μ̂_trait)
     end
 end

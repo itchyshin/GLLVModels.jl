@@ -191,6 +191,8 @@ fit), and this fitter, like the Poisson and NB2 AGHQ fitters, adds a second rule
 warning giving both log-likelihoods. The Binomial, Gaussian, Tweedie and Delta-Gamma AGHQ fitters
 keep a moved point in that case; they are unexamined. `_adapt_hook` is an internal test
 seam (default `identity`), not public API.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_ordinal_gllvm_pertrait_aghq(Y::AbstractMatrix{<:Integer};K::Integer,aghq=:auto,aghq_control=(;),_adapt_hook=identity,kwargs...)
     request=_aghq_request(aghq);request===:off && throw(ArgumentError("fit_ordinal_gllvm_pertrait_aghq needs aghq != false; call fit_ordinal_gllvm_pertrait"))

@@ -1068,6 +1068,8 @@ Exposing the kwarg is the measurement prerequisite for closing that gap.
 
 A species with no non-zero count has no finite presence intercept: the fit keeps its
 numbers, warns, and is reported `converged = false` (#1466).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -1242,6 +1244,8 @@ family the observed count-part weight is not yet specialised, so both selectors
 currently produce the identical objective (the `TWOPART_KNOWN_OPEN` census gap;
 DeltaGamma is the only two-part family whose observed weight is implemented).
 Exposing the kwarg is the measurement prerequisite for closing that gap.
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -1898,6 +1902,8 @@ fit, whose `loglik` is on that different surface.
 
 A species with no non-zero count has no finite intercept estimate: the fit keeps its
 numbers, warns, and is reported `converged = false` (#1464).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -2051,7 +2057,12 @@ struct ZIPCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+ZIPCovFit(βz, γz, βc, γc, γ_fixed, Λc, loglik, converged, iterations) =
+    ZIPCovFit(βz, γz, βc, γc, γ_fixed, Λc, loglik, converged, iterations, String[], String[])
 
 function Base.show(io::IO, f::ZIPCovFit)
     p, K = size(f.Λc); q = length(f.γc)
@@ -2278,6 +2289,8 @@ smallest eigenvalue is below `ZI_LAPLACE_EIGMIN_FLOOR` is a failed evaluation (a
 
 A species with no non-zero count has no finite intercept estimate: the fit keeps its
 numbers, warns, and is reported `converged = false` (#1464).
+
+A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
@@ -2371,7 +2384,13 @@ struct ZINBCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations) =
+    ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, String[],
+               String[])
 
 function Base.show(io::IO, f::ZINBCovFit)
     p, K = size(f.Λc); q = length(f.γc)

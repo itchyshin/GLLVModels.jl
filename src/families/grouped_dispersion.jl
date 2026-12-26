@@ -980,7 +980,14 @@ struct NBGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group Poisson-limit / degenerate flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+NBGroupedCovFit(β, γ, γ_fixed, Λ, r_group, group, link, loglik, converged, iterations, hessian,
+                dispersion_boundary) =
+    NBGroupedCovFit(β, γ, γ_fixed, Λ, r_group, group, link, loglik, converged, iterations,
+                    hessian, dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -1748,7 +1755,14 @@ struct BetaGroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group near-Bernoulli (lower-end) flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+BetaGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                  dispersion_boundary) =
+    BetaGroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                      dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -2309,7 +2323,14 @@ struct GammaGroupedCovFit
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group extreme-overdispersion (lower-end) flag (T14 F1)
     dispersion_upper::Vector{Bool}   # per-group α > 1e5, informational only (#864)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+GammaGroupedCovFit(β, γ, γ_fixed, Λ, α, group, link, loglik, converged, iterations, hessian,
+                   dispersion_boundary, dispersion_upper) =
+    GammaGroupedCovFit(β, γ, γ_fixed, Λ, α, group, link, loglik, converged, iterations,
+                       hessian, dispersion_boundary, dispersion_upper, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -2895,7 +2916,14 @@ struct NB1GroupedCovFit
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     dispersion_boundary::Vector{Bool}   # per-group Poisson-limit / flat-overdispersion flag (T14 F1)
+    coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
+    species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
 end
+# Compat tier without the formula names (#1189).
+NB1GroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                 dispersion_boundary) =
+    NB1GroupedCovFit(β, γ, γ_fixed, Λ, φ, group, link, loglik, converged, iterations, hessian,
+                     dispersion_boundary, String[], String[])
 
 # Positional compatibility constructors (2026-08-28 hessian; T14 F1 dispersion_boundary,
 # 2026-09-02): see NBGroupedFit above.
@@ -3341,7 +3369,8 @@ end
 
 Result of `fit_tweedie_gllvm_grouped(...; power_group=:species)`.  The grouped
 dispersion vector `φ` is indexed by `group`; `power[t]` is the separately
-estimated Tweedie power for species `t`.
+estimated Tweedie power for species `t`. `offset` is the training offset (p×n), or
+`nothing` for a fit made without one.
 """
 struct TweediePerTraitPowerFit
     β::Vector{Float64}
@@ -3354,7 +3383,12 @@ struct TweediePerTraitPowerFit
     converged::Bool
     iterations::Int
     hessian::Symbol
+    offset::Union{Nothing,Matrix{Float64}}
 end
+# Pre-offset compat tier (10 positional args): no stored training offset.
+TweediePerTraitPowerFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian) =
+    TweediePerTraitPowerFit(β, Λ, φ, power, group, link, loglik, converged, iterations, hessian,
+                            nothing)
 
 _loadings(fit::TweediePerTraitPowerFit) = fit.Λ
 _loglik(fit::TweediePerTraitPowerFit) = fit.loglik
@@ -3363,6 +3397,21 @@ function _nparams(fit::TweediePerTraitPowerFit)
     return p + rr_theta_len(p, K) + length(fit.φ) + length(fit.power)
 end
 StatsAPI.dof(fit::TweediePerTraitPowerFit) = _nparams(fit)
+
+"""
+    getLV(fit::TweediePerTraitPowerFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+
+Conditional latent-variable scores for a Tweedie fit with one power per species: the Laplace
+mode with species `t` at dispersion `φ[group[t]]` and power `power[t]`. The offset rules are
+those of `getLV(::TweedieGroupedFit, Y)`.
+"""
+function getLV(fit::TweediePerTraitPowerFit, Y::AbstractMatrix{<:Real};
+               rotate::Bool = true, mask = nothing, offset = nothing)
+    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
+    fams = [TweedieED(fit.φ[fit.group[t]], fit.power[t]) for t in eachindex(fit.power)]
+    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = mask, offset = offset)
+end
 
 struct _TweediePowerSpec
     values::Vector{Float64}
@@ -3569,7 +3618,8 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_tweedie_gllvm_grouped")
     if spec.mode === :species && !spec.fixed
         return TweediePerTraitPowerFit(β̂, Λ̂, φ̂g, collect(p̂), gidx, link, loglik, conv,
-                                       Optim.iterations(res), hessian)
+                                       Optim.iterations(res), hessian,
+                                       offset === nothing ? nothing : Matrix{Float64}(offset))
     end
     return TweedieGroupedFit(β̂, Λ̂, φ̂g, p̂[1], gidx, link, loglik, conv,
                              Optim.iterations(res), hessian, spec.fixed,
