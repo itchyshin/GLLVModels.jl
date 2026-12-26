@@ -87,6 +87,8 @@ function getLV(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
+    _check_postfit_response(fit.family, Y, N, "getLV(::FourthCornerFit)";
+                            mask = msk, takes_mask = true)
     O = _build_offset_fourthcorner(Xenv, TR, fit.C)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n

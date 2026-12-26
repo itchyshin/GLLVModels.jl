@@ -22,8 +22,9 @@ using Test, Random, Distributions, GLLVModels
     @test sum(abs, Pd .- Y ./ Nt) / length(Y) < 0.15
     println("max|getLV| = ", maximum(abs, Zd), "; mean|predict - y/N| = ", sum(abs, Pd .- Y ./ Nt) / length(Y))
 
-    # explicit N wins over the stored one
-    @test getLV(fit, Y; N = fill(1, p, n)) != Zd
+    # explicit N wins over the stored one; a count above it is refused
+    @test getLV(fit, Y; N = fill(2Nt, p, n)) != Zd
+    @test_throws ArgumentError getLV(fit, Y; N = fill(1, p, n))
     # shape mismatch without N asks for N
     @test_throws ArgumentError getLV(fit, Y[:, 1:10])
     @test_throws ArgumentError predict(fit, Y[:, 1:10])
@@ -33,5 +34,7 @@ using Test, Random, Distributions, GLLVModels
     fit0 = QuadraticFit(fit.family, fit.β, fit.Λ, fit.D, fit.dispersion, fit.link,
                         fit.loglik, fit.converged, fit.iterations)
     @test fit0.N === nothing
-    @test getLV(fit0, Y) == getLV(fit, Y; N = fill(1, p, n))
+    Y01 = min.(Y, 1)                      # valid with one trial per cell
+    @test getLV(fit0, Y01) == getLV(fit, Y01; N = fill(1, p, n))
+    @test_throws ArgumentError getLV(fit0, Y)
 end

@@ -43,6 +43,12 @@ _default_hessian(::TweedieED, ::LogLink) = :observed
 _glm_obs_weight(f::TweedieED, μ, n, me, y, link::LogLink, η) =
     μ^(1.0 - f.p) * ((2.0 - f.p) * μ + (f.p - 1.0) * y) / f.φ
 
+# Largest number of terms summed on either side of the mode term. The number needed grows
+# like sqrt(j) with j the index of the largest term, so a fixed 5000 cut the sum short at
+# small φ and the density came out too low (refs #1177). Below φ of about 1e-9 the upper
+# bound of 400000 still cuts it. Shared with the ForwardDiff copy in aghq_tweedie.jl.
+_tweedie_series_cap(j::Integer) = clamp(ceil(Int, 10 * sqrt(float(j)) + 100), 5000, 400_000)
+
 # log a(y, φ, p): the μ-free Dunn–Smyth normalising series (1 < p < 2, y > 0).
 #   α = (2-p)/(1-p)  (α < 0 here)
 #   logW_j = j·[ -α·log y + α·log(p-1) - (1-α)·log φ - log(2-p) ]
@@ -78,7 +84,7 @@ function _tweedie_logA(y::Float64, φ::Float64, p::Float64)
         end
     end
     drop = 37.0
-    cap = 5000
+    cap = _tweedie_series_cap(j0)
     s = 1.0                                # sum of exp(logW_j - w0), mode term = 1
     j = j0 + 1
     while j <= j0 + cap
@@ -388,6 +394,8 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_response_support(:nonneg_real, Y, _resolve_obs_mask(mask, Y); caller = "fit_tweedie_gllvm")
+    _check_count_laplace_links(link, "fit_tweedie_gllvm", "Tweedie";
+        allow_identity = true, allow_inverse = true)
     p_sp, n = size(Y)
     rr = rr_theta_len(p_sp, K)
     hessian in (:fisher, :observed) || throw(ArgumentError(

@@ -72,9 +72,10 @@ supports `LogitLink()` (default), `ProbitLink()`, and `CLogLogLink()`.
 | `NegativeBinomial()` | ✅ available | log | Laplace | dispersion `r` (Var = μ + μ²/r) | overdispersed counts; `r` jointly estimated |
 | `NB1()` | ✅ available | log | Laplace | dispersion `φ` (Var = μ(1+φ)) | linear-variance (quasi-Poisson-like) overdispersed counts; `fit_gllvm` default is per-species `φ`; shared `φ` via `fit_nb1_gllvm` |
 | `TruncatedNegBin2()` | ✅ available | log | Laplace | dispersion `r` (Var = μ + μ²/r) | zero-truncated NB2 (`y ≥ 1`); shared `r`, or per-trait `r_t` via `fit_truncated_nbinom2_gllvm_pertrait` (twin `log_phi_truncnb2`) |
+| `TruncatedNegBin1()` | 🧪 experimental | log | Laplace | dispersion `φ` (Var = μ(1+φ) before truncation) | zero-truncated NB1 (`y ≥ 1`); shared `φ` only (`fit_truncated_nbinom1_gllvm`); twin `truncated_nbinom1()` is constructor-only and refused by the gllvmTMB fitter, so density-level parity only |
 | `Beta()` | ✅ available | logit | Laplace | precision `φ` (Var = μ(1−μ)/(1+φ)) | proportions in (0,1); `φ` jointly estimated |
 | `Ordinal()` | ✅ available | cumulative logit / probit | Laplace | cutpoints `τ` | ordered categories `1:C`; `fit_ordinal_gllvm()` uses shared cutpoints, `fit_ordinal_gllvm_pertrait()` uses trait-specific cutpoints for R-bridge parity |
-| `GLLVModels.Multinomial()` | ✅ available | baseline-category softmax (`η₁ ≡ 0`) | fixed effects only — **no latent variables** | — | one *unordered* categorical trait per fit (`1×n` row, length-`n` vector, or `K×n` one-hot); categories `1:K` with `K ≥ 3`; qualify the marker — the bare name clashes with `Distributions.Multinomial` |
+| `GLLVModels.Multinomial()` | ✅ available | baseline-category softmax (`η₁ ≡ 0`) | fixed effects on this marker; experimental d=1 Laplace is [`fit_multinomial_gllvm_latent`](@ref) | — | one *unordered* categorical trait per fit (`1×n` row, length-`n` vector, or `K×n` one-hot); categories `1:K` with `K ≥ 3`; qualify the marker — the bare name clashes with `Distributions.Multinomial` |
 | `Gamma()` | ✅ available | log | Laplace | shape `α` (Var = μ²/α) | positive continuous; `α` jointly estimated |
 | `Lognormal()` | ✅ available | log | **closed form** (Gaussian on `log y`) | log-SD `σ` | one-part positive continuous, `log y ~ Normal(η, σ²)`; reuses the closed-form Gaussian fitter on `log(Y)`, not a Laplace approximation; `loglik` is reported on the *y* scale; distinct from the two-part `DeltaLogNormal()` |
 | `Exponential()` | ✅ available | log | Laplace | — | positive continuous, `Var = μ²` (Gamma with α=1) |
@@ -480,6 +481,24 @@ Wald interval was far narrower than a hand-computed profile of `r`, and
 intervals for `r` with caution until that is resolved. There is no R-bridge route
 for this family.
 
+### Zero-truncated Negative Binomial (NB1) — `TruncatedNegBin1()`
+
+```julia
+fit = fit_gllvm(Yc; family = TruncatedNegBin1(), K = 2)   # counts, y ≥ 1; shared φ
+fit = fit_truncated_nbinom1_gllvm(Yc; K = 2, φ_init = 1.0)
+```
+
+The zero-truncated counterpart of `NB1()` (R `truncated_nbinom1()`). Support is `{1, 2, …}`;
+the log link applies to the *untruncated* mean `μ = exp(η)` with `Var = μ(1+φ)` before
+truncation, and the per-cell density is `NB1(y; μ, φ) / (1 − p₀)` with
+`p₀ = (1+φ)^(−μ/φ)`. **Experimental, first slice:** one `φ` shared across species (the
+twin's NB1 route is per-trait) and no Laplace breakdown guard. `loglikelihood`, `dof`, `nobs`,
+`aic` and `bic` work; prediction, residuals, scores and intervals are not available. The
+gllvmTMB fitter currently rejects `truncated_nbinom1()`, so the R-side evidence is the
+density, `P(Y = 0)` and mean written as gllvmTMB writes them, plus an R maximum-likelihood
+fit of the independent model (`test/fixtures/truncated_nbinom1/`). Every observed cell must
+be `≥ 1`; only `LogLink()` is supported.
+
 ### Beta — `Beta()`
 
 ```julia
@@ -506,6 +525,20 @@ cutpoints `τ` shared across species. There is no species intercept — the
 cutpoints carry the category levels. The fitted cutpoints are available as
 `fit.τ`. The cumulative link is `LogitLink()` by default; pass
 `link = ProbitLink()` for a cumulative-probit (ordered-probit) model.
+
+By default the number of categories is **inferred from the data**: on the
+default per-trait routes each `C_t` is the largest observed code on trait `t`; on the
+shared-cutpoint [`fit_ordinal_gllvm`](@ref) comparator, `C` is the largest observed code
+among all observed cells. If the **top** category of the study scale never appears (e.g.
+a 1–5 item with no responses coded `5`), the fit uses a smaller `C` (one fewer cutpoint)
+and gives no warning. The lower cutpoints and the loadings keep their meaning; the fit
+only cannot give a probability for the unseen top category. The keyword `C` of
+`fit_ordinal_gllvm_pertrait`, `fit_ordinal_gllvm_pertrait_cov` and `fit_ordinal_gllvm`
+fixes the count instead (at least the largest observed code; one count per trait is
+allowed on the per-trait routes). An empty category **below**
+the largest observed code is different: the cutpoints around it are not identified, and
+the two fitters without covariates (`fit_ordinal_gllvm_pertrait` and
+`fit_ordinal_gllvm`) give a warning that names it.
 
 For native `gllvmTMB` bridge parity, use `fit_ordinal_gllvm_pertrait()` (no-X)
 or `fit_ordinal_gllvm_pertrait_cov()` / `@formula`+X / bridge X (shared site-X):
@@ -566,7 +599,7 @@ Only `LogitLink()` is supported, and that is an explicit guard, not just a
 default: any other link throws `"fit_multinomial_gllvm: only LogitLink is
 supported (twin multinomial)"`.
 
-**v1 is fixed-effects softmax only — no latent variables.** `fit_gllvm`
+**The `Multinomial()` / `fit_gllvm` route is fixed-effects softmax only — no latent variables.** `fit_gllvm`
 rejects any `K` / `num_lv` other than `nothing` or `0`, and rejects
 `row_eff`, `disp_group`, or `pervar`; `fit_multinomial_gllvm` carries the
 same `K` / `num_lv` rejection itself. There is no dispersion parameter. The
@@ -575,11 +608,21 @@ packed vector is contrast-major, `[β₂…β_K; γ₂; …; γ_K]`, of length
 directly on `fit_multinomial_gllvm` and passes through `fit_gllvm`. The
 returned `MultinomialFit` carries `β` (length `K−1`), `γ` (`(K−1)×p`),
 `n_categories`, `link`, `loglik`, `converged`, `iterations`, and
-`theta_packed`; there are no loadings in v1. After a fit, `predict`, `fitted`,
-`residuals`, and `simulate` work on the training data; `getLV(fit, Y)` returns
-an `n×0` score matrix because v1 has no latent variables. Covariate `predict`
-and `residuals` need the training `X`. Multinomial fits have no Wald
-confidence-interval dispatch and no R-bridge route.
+`theta_packed`; there are no loadings on that route. After a fit, `predict`,
+`fitted`, `residuals`, and `simulate` work on the training data; `getLV(fit, Y)`
+returns an `n×0` score matrix because that route has no latent variables.
+Covariate `predict` and `residuals` need the training `X`. Multinomial fits have
+no Wald confidence-interval dispatch and no R-bridge route.
+
+One shared site factor is a separate **EXPERIMENTAL** fitter,
+[`fit_multinomial_gllvm_latent`](@ref). It is not selected by
+`family = Multinomial()` and it does not accept covariates. Pass integer
+category codes and a `site` id; observations that share a site share one
+`u ~ N(0, 1)`. At least one site needs two or more observations. Free parameters are the `K−1` intercepts and `K−1` contrast
+loadings (`η₁ ≡ 0`, `η_k = β_k + λ_k u`). The marginal is one-dimensional
+Laplace. That route is the twin formula
+`latent(0 + trait | unit, d = 1, unique = FALSE)` with `family = multinomial()`.
+It is not the missing-predictor family `categorical()`.
 
 The marker is `GLLVModels.Multinomial`, not `Distributions.Multinomial` (the
 count-vector law). GLLVModels.jl deliberately excludes `Multinomial` from its
@@ -588,10 +631,9 @@ count-vector law). GLLVModels.jl deliberately excludes `Multinomial` from its
 that does `using GLLVModels, Distributions` the bare name `Multinomial` is
 undefined rather than resolving to either one. Always write
 `GLLVModels.Multinomial()` (and `Distributions.Multinomial(...)` for the count
-law). Because v1 has no latent variables, `Multinomial` is **not yet a general
-GLLVM workflow** in the same sense as the families above: it is a fixed-effects
-model for one unordered categorical response. Treat it as a narrow model form
-rather than a general latent-variable analysis.
+law). `family = Multinomial()` stays a fixed-effects model for one unordered
+categorical response, not a general latent-variable workflow. The experimental
+site-factor fitter above is one Laplace factor and no covariates.
 
 ### Gamma — `Gamma()`
 
@@ -882,9 +924,8 @@ marginal and the warm start); an `offset` keyword (`η = β + offset + Λz`) is
 accepted. GP-1 has no `X`-covariate keyword — it is a **no-X surface**.
 
 `link` defaults to `LogLink()` and the family pieces above are derived for
-`μ = exp(η)`. Note that — unlike `TruncatedPoisson()`, which throws on any
-other link — GP-1 has **no link guard**: another `link` is accepted without
-an error, so pass one only deliberately.
+`μ = exp(η)`. `IdentityLink()` and `InverseLink()` are also accepted; any other
+link throws an `ArgumentError`.
 
 Post-fit, a `GP1Fit` supports `getLV`, `predict(fit, Y; type = :link` or
 `:response)`, `residuals(fit, Y; type = :dunnsmyth` or `:pearson)`, and

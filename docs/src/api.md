@@ -148,6 +148,7 @@ fit_truncated_poisson_gllvm
 fit_censored_poisson_gllvm
 fit_truncated_nbinom2_gllvm
 fit_truncated_nbinom2_gllvm_pertrait
+fit_truncated_nbinom1_gllvm
 ```
 
 ### Continuous, Proportion & Ordinal Fitters
@@ -171,6 +172,9 @@ fit_ordinal_gllvm_pertrait
 fit_ordinal_gllvm_pertrait_cov
 fit_ordered_beta_gllvm
 fit_multinomial_gllvm
+fit_multinomial_gllvm_latent
+multinomial_latent_marginal_loglik
+MultinomialLatentFit
 ```
 
 ### Two-Part & Zero-Inflated Fitters
@@ -385,6 +389,7 @@ meta_V
 meta_known_V
 MetaVTerm
 GLLVModels._fit_gaussian_known_v
+GLLVModels._fit_gaussian_known_v_latent
 GLLVModels._fit_poisson_known_v
 GLLVModels._exact_pair_marginal_nll
 GLLVModels._fit_gaussian_exact_pair
@@ -530,6 +535,7 @@ truncated_poisson_marginal_loglik_laplace
 GLLVModels.censored_poisson_marginal_loglik_laplace
 GLLVModels.censored_bounds_to_YN
 truncated_nbinom2_marginal_loglik_laplace
+truncated_nbinom1_marginal_loglik_laplace
 truncated_nbinom2_pertrait_marginal_loglik_laplace
 gp1_marginal_loglik_laplace
 nb1_marginal_loglik_laplace
@@ -650,6 +656,7 @@ CensoredPoissonFit
 NBFit
 TruncatedNegBin2Fit
 TruncatedNegBin2PerTraitFit
+TruncatedNegBin1Fit
 NB1Fit
 NBGroupedFit
 NBGroupedCovFit
@@ -780,6 +787,7 @@ GeneralizedPoisson1
 TruncatedPoisson
 CensoredPoisson
 TruncatedNegBin2
+TruncatedNegBin1
 NB1
 gengamma
 GenGamma

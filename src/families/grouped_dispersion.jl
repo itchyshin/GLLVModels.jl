@@ -721,6 +721,7 @@ above, including the boundary restarts and polish. Fit time is roughly `n_init` 
 single-start time. A start that throws is skipped; if all of starts `2:n_init` fail, the first
 fit is returned. On small data with strong overdispersion use `n_init = 5`.
 `n_init > 1` is not available with `aghq` in `fit_gllvm`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_nb_gllvm_grouped: n_init must be at least 1; got $n_init"))
@@ -734,6 +735,7 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         hessian::Symbol = :observed, β_init = nothing, Λ_init = nothing,
         optimizer = nothing, g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_nb_gllvm_grouped", "NB2 grouped-dispersion")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_nb_gllvm_grouped")
@@ -1003,6 +1005,7 @@ Groups that end at the Poisson boundary get the same restart as
 [`fit_nb_gllvm_grouped`](@ref) (together and each on its own, kept only if better).
 Public / bridge default under X for NB2 (twin API B). Keep `fit_gllvm_cov` for
 the shared-`r` + X opt-in.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -1010,6 +1013,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
         hessian::Symbol = :observed, starts::Symbol = :both,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_nb_gllvm_grouped_cov", "NB2 grouped-dispersion")
     starts in (:both, :default) ||
         throw(ArgumentError("starts must be :both or :default; got :$starts"))
     p, n = size(Y)
@@ -1100,7 +1104,7 @@ function fit_nb_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3}
     boundary = _dispersion_group_boundary(r̂g)   # flags BOTH ends; feeds `dispersion_boundary` and the interval code
     lowb = _dispersion_group_lower_boundary(r̂g)   # only the lower end blocks `converged` (upper end: warn only)
     any(lowb) && @warn "NB2 grouped-cov fit reached the per-group lower boundary (r_group below 1e-6) for group(s) $(findall(lowb)); those groups' overdispersion is extreme and not identified from this data; converged is false for this fit." maxlog=1
-    any(>(1e6), r̂g) && @warn "NB2 grouped-cov fit has r_group above 1e6 for group(s) $(findall(>(1e6), r̂g)); the group's dispersion is at the Poisson limit (no overdispersion left to estimate). The fit's other estimates are unaffected, and converged is not affected by this." maxlog=1
+    any(>(1e6), r̂g) && @warn "NB2 grouped-cov fit has r_group above 1e6 for group(s) $(findall(>(1e6), r̂g)); the group's dispersion is at the Poisson limit (no overdispersion left to estimate). converged is not affected by this, but the other estimates are not guaranteed to be unaffected: the latent loadings can take up overdispersion that the boundary groups' r no longer carries, which can inflate Λ Λ' (see issue 1023; gllvmTMB shows the same). Inspect fit.r_group before interpreting the shared covariance." maxlog=1
     loglik, conv, iters = _fit_verdict(nll, conv0, iters0)
     return NBGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, r̂g, gidx, link,
                            loglik, conv && !any(lowb), iters, hessian, boundary)
@@ -2007,6 +2011,7 @@ converged fits, with the same seeding and selection as `n_init` in
 [`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm_grouped: n_init must be at least 1; got $n_init"))
@@ -2021,6 +2026,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_gamma_gllvm_grouped", "Gamma grouped-dispersion")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gamma_gllvm_grouped")
@@ -2192,6 +2198,7 @@ offset `O = Xγ` is passed into the grouped Laplace marginal. Default
 under X for Gamma (twin API B; decision 2026-08-03). Keep [`fit_gllvm_cov`](@ref)
 for the shared-`α` + X opt-in. Identity checks against shared cov should use
 `group = ones(Int, p)` (G=1).
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -2199,6 +2206,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_laplace_log_link_only(link, "fit_gamma_gllvm_grouped_cov", "Gamma grouped-dispersion")
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -2582,6 +2590,7 @@ converged fits, with the same seeding and selection as `n_init` in
 [`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb1_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_nb1_gllvm_grouped: n_init must be at least 1; got $n_init"))
@@ -2608,6 +2617,7 @@ function _fit_nb1_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:count, Y, msk; caller = "fit_nb1_gllvm_grouped")
+    _check_laplace_log_link_only(link, "fit_nb1_gllvm_grouped", "NB1 grouped-dispersion")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
     Zemp = [linkfun(link, max(Yc[t, i] + 0.5, 1e-4)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
@@ -2740,6 +2750,7 @@ checks against shared [`fit_gllvm_cov`](@ref) / G=1 should force
 `hessian=:fisher`. Public / bridge default under X for NB1 (twin API B;
 decision 2026-08-05). Keep [`fit_gllvm_cov`](@ref) for the shared-`φ` + X
 opt-in. Identity checks against shared cov should use `group = ones(Int, p)`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -2764,6 +2775,7 @@ function fit_nb1_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_nb1_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:count, Y, msk; caller = "fit_nb1_gllvm_grouped_cov")
+    _check_laplace_log_link_only(link, "fit_nb1_gllvm_grouped_cov", "NB1 grouped-dispersion")
     Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
     Zemp = [linkfun(link, max(Yc[t, i] + 0.5, 1e-4)) for t in 1:p, i in 1:n]
     _mask_warmstart!(Zemp, msk)
@@ -3218,6 +3230,7 @@ converged fits, with the same seeding and selection as `n_init` in
 [`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
+`link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_tweedie_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_tweedie_gllvm_grouped: n_init must be at least 1; got $n_init"))
@@ -3249,6 +3262,7 @@ function _fit_tweedie_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:nonneg_real, Y, msk; caller = "fit_tweedie_gllvm_grouped")
+    _check_laplace_log_link_only(link, "fit_tweedie_gllvm_grouped", "Tweedie grouped-dispersion")
     # Unobserved cells get the placeholder too, as in the NB2, NB1, Beta and Gamma grouped
     # fitters: a negative code at a `mask = false` cell passed the support check (masked
     # cells are skipped) and then reached `log` in the warm start below as a DomainError.

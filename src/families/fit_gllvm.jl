@@ -136,6 +136,35 @@ _refuse_offset(caller::AbstractString, what::AbstractString) = throw(ArgumentErr
     "Offsets are accepted by the Normal, count, positive-continuous, two-part and " *
     "zero-inflated (ZIPoisson, ZINegBin, ZIB) routes listed in ?fit_gllvm."))
 
+# Which calls fit site covariates for a family whose plain `fit_gllvm` route takes no `X`. Only
+# routes that exist for that family are named; the last method covers the families that have
+# none. If a family gains a covariate fitter, add it here: test/auto/test_cursor_1127fx_1570.jl
+# checks this list against the fitters.
+_site_covariate_advice(::Union{Poisson,Binomial,NegativeBinomial,Beta,Gamma,Exponential}) =
+    "use fit_gllvm_cov or gllvm(@formula(...)) for slopes shared by all traits, or " *
+    "fit_gllvm_speciescov for a slope per trait"
+_site_covariate_advice(::NB1) = "use fit_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::BetaBinom) =
+    "use fit_beta_binomial_gllvm_grouped_cov or gllvm(@formula(...)), with the trial counts N"
+_site_covariate_advice(::Union{Ordinal,OrdinalLogit}) =
+    "use fit_ordinal_gllvm_pertrait_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZIPoisson) = "use fit_zip_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZINegBin) = "use fit_zinb_gllvm_cov or gllvm(@formula(...))"
+_site_covariate_advice(::ZIB) = "use fit_zib_gllvm_cov"
+_site_covariate_advice(family) =
+    "the covariate fitters do not take this family yet, so leave X out"
+
+# Refuse a site design `X` on a plain route. Called only once the prior-table, phylogenetic,
+# grouping, Multinomial, `pervar` and row-effect routes have been taken, so `X` is refused only
+# where it would reach a fitter without an `X` keyword and end in an internal `MethodError`
+# (#1570). The `Normal` and `Lognormal` fitters handle `X` themselves.
+function _refuse_site_covariates(caller::AbstractString, family, X)
+    (X === nothing || family isa Union{Normal,Lognormal}) && return nothing
+    throw(ArgumentError(
+        "$caller: site covariates (X) are not supported on the default " *
+        "$(nameof(typeof(family))) route; " * _site_covariate_advice(family)))
+end
+
 # Fitters that take neither `mask` nor `missing` responses: every cell enters the likelihood.
 # A mask, or a `missing` cell in `Y`, is refused here, before any work, with the same
 # `ArgumentError` on every such route; without this the call ended in a raw `MethodError`
@@ -261,6 +290,7 @@ function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothi
                             "vector or a $(p)×$(n) matrix; got a value of type $(typeof(w))"))
     end
     W = Matrix{Float64}(undef, p, n)
+    any_observed = any_positive = false
     @inbounds for s in 1:n, t in 1:p
         observed = (mask === nothing || mask[t, s]) && (Y === nothing || !ismissing(Y[t, s]))
         v = shape === :scalar ? w : shape === :unit ? w[s] :
@@ -273,7 +303,15 @@ function _normalize_weights(w, p::Integer, n::Integer; Y = nothing, mask = nothi
             "$caller: weights must be finite and non-negative at every observed cell; got " *
             "$(repr(v)) at trait $t, unit $s"))
         W[t, s] = Float64(v)
+        any_observed = true
+        any_positive |= v > 0
     end
+    # All-zero weights leave nothing to fit: the start values came back with loglik 0 and
+    # `converged = true` (#1571). With no observed cell at all, the fitter's own message
+    # (a trait has no observed cell) is the right one, so say nothing here.
+    any_observed && !any_positive && throw(ArgumentError(
+        "$caller: observation weights are zero at every observed cell; at least one " *
+        "positive weight is required to fit."))
     return W
 end
 
@@ -396,6 +434,7 @@ Nested and other family routes reject explicit selection.
 - `CensoredPoisson()` → [`fit_censored_poisson_gllvm`](@ref) — right-censored Poisson
 - `Lognormal()` → [`fit_lognormal_gllvm`](@ref) — one-part lognormal (twin fid 3)
 - `TruncatedNegBin2()` → [`fit_truncated_nbinom2_gllvm`](@ref) — zero-truncated NB2 (shared `r`)
+- `TruncatedNegBin1()` → [`fit_truncated_nbinom1_gllvm`](@ref) — zero-truncated NB1 (shared `φ`)
 - `NegativeBinomial()` → [`fit_nb_gllvm`](@ref) with one shared `r` (default since
   #615); per-species `r` (gllvmTMB's estimand) via `disp_group = :species`
 - `Beta()`     → [`fit_beta_gllvm_grouped`](@ref) with per-species `φ`
@@ -440,8 +479,9 @@ Nested and other family routes reject explicit selection.
   This is the opposite of `StudentTFamily(ν)` (structural pin) and of Ordinal's
   `τ₁ = 0` pin.
 - `Multinomial()` → [`fit_multinomial_gllvm`](@ref) — fixed-effect softmax
-  (twin fid 16; v1, no LV). `K` / `num_lv` must be omitted or 0. Not a
-  capability-table admit; ledger stays `missing`.
+  (twin fid 16; v1, no LV). `K` / `num_lv` must be omitted or 0. A separate
+  EXPERIMENTAL d = 1 Laplace route is [`fit_multinomial_gllvm_latent`](@ref).
+  Not a capability-table admit; ledger stays `missing`.
 - `GeneralizedPoisson1(α)` → [`fit_gp1_gllvm`](@ref) — Laplace marginal (GP-1 counts, signed dispersion)
 - `ZIB(N)` → [`fit_zib_gllvm`](@ref) — zero-inflated binomial (Julia-forward). Unlike the
   other markers, `ZIB` carries the shared trials count, so `N` travels on the family
@@ -728,6 +768,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     if haskey(kwargs, :offset) && kwargs[:offset] === nothing
         kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:offset,)})
     end
+    # `X = nothing` means no site design; drop it so a route without an `X` keyword does
+    # not reject it. Any other `X` goes on, and is refused below on the plain routes.
+    if haskey(kwargs, :X) && kwargs[:X] === nothing
+        kwargs = Base.structdiff(NamedTuple(kwargs), NamedTuple{(:X,)})
+    end
     # Observation weights: `nothing` never reaches a fitter (every route sees the kwargs it
     # saw before weights existed). Any other value is admitted on the Poisson Laplace route
     # only, normalised here once, and refused with an ArgumentError everywhere else.
@@ -859,7 +904,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
             "fit_gllvm: Multinomial v1 is fixed-effects softmax only — pervar is not supported"))
         (K !== nothing && K != 0) && throw(ArgumentError(
             "fit_gllvm: Multinomial v1 is fixed-effects softmax only — no LV " *
-            "(got K=$K). Leave K / num_lv unset."))
+            "(got K=$K). Leave K / num_lv unset. " *
+            "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
         return fit_multinomial_gllvm(Y; kwargs...)
     end
 
@@ -900,6 +946,10 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                 "fit_gllvm: row_eff must be :none, :fixed, or :random (got :$(row_eff))"))
         end
     end
+
+    # --- Site covariates: every route below ends in a fitter without an `X` keyword,
+    # except Normal and Lognormal. ----------------------------------------------
+    _refuse_site_covariates("fit_gllvm", family, get(kwargs, :X, nothing))
 
     # --- Delta two-part: disp_group is shared vs per-trait σ/α (not NB grouped routing). ---
     if disp_group !== nothing && (family isa DeltaLogNormal || family isa DeltaGamma)
@@ -950,6 +1000,8 @@ _fit_gllvm(::Lognormal, Y::AbstractMatrix; kwargs...) =
     fit_lognormal_gllvm(Y; kwargs...)
 _fit_gllvm(::TruncatedNegBin2, Y::AbstractMatrix; kwargs...) =
     fit_truncated_nbinom2_gllvm(Y; kwargs...)
+_fit_gllvm(::TruncatedNegBin1, Y::AbstractMatrix; kwargs...) =
+    fit_truncated_nbinom1_gllvm(Y; kwargs...)
 _fit_gllvm(::NegativeBinomial, Y::AbstractMatrix; kwargs...) = fit_nb_gllvm(Y; kwargs...)
 _fit_gllvm(::Beta,     Y::AbstractMatrix; kwargs...) = fit_beta_gllvm(Y; kwargs...)
 # `aghq` / `aghq_control` are peeled here so the Laplace fitter's keyword set is
@@ -1042,7 +1094,7 @@ _fit_gllvm(::Multinomial, Y::AbstractMatrix; kwargs...) =
 # Clear error for families not yet implemented.
 _fit_gllvm(family, Y::AbstractMatrix; kwargs...) = throw(ArgumentError(
     "fit_gllvm: family $(nameof(typeof(family))) is not implemented yet " *
-    "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
+    "(available: Normal, Binomial, Poisson, TruncatedPoisson, CensoredPoisson, TruncatedNegBin2, TruncatedNegBin1, Lognormal, Multinomial, NegativeBinomial, NB1, Beta, BetaBinom, Ordinal, Gamma, Exponential, TweedieED, StudentTFamily, DeltaLogNormal, DeltaGamma, HurdlePoisson, HurdleNB, BetaHurdle, COMPoisson, OrderedBeta, GeneralizedPoisson1, ZIPoisson, ZINegBin, ZIB)"))
 
 # --- grouped-dispersion routing keyed on the family marker. ------------------
 function _fit_gllvm_grouped(::TruncatedNegBin2, Y::AbstractMatrix; group, kwargs...)
