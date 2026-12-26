@@ -14,6 +14,15 @@ struct DeltaRankSourcesFit{F<:_DeltaRankFamily} <: StatsAPI.StatisticalModel
     optimizer_diagnostics::Vector{NamedTuple}
 end
 
+coef(fit::DeltaRankSourcesFit) = fit.beta
+isconverged(fit::DeltaRankSourcesFit) = fit.converged
+
+function Base.show(io::IO, fit::DeltaRankSourcesFit)
+    print(io, "DeltaRankSourcesFit(", nameof(typeof(fit.family)), ", traits=", length(coef(fit)),
+          ", nobs=", nobs(fit), ", dof=", dof(fit), ", loglik=", loglikelihood(fit),
+          ", converged=", isconverged(fit), ")")
+end
+
 loglikelihood(fit::DeltaRankSourcesFit) = fit.loglik
 nobs(fit::DeltaRankSourcesFit) = fit.observations
 dof(fit::DeltaRankSourcesFit) = length(fit.parameters)
@@ -406,10 +415,21 @@ end
 function _delta_rank_fit_diagnostic(fit, candidate, p, g_tol)
     dof(fit) == 2p + sum(s -> _source_nparams(s, p), candidate) ||
         return "structured Delta fit returned the wrong parameter count"
+    isempty(fit.optimizer_diagnostics) && return "structured Delta fit has no optimizer diagnostics"
     last_attempt = last(fit.optimizer_diagnostics)
     last_attempt.stage === :variance_boundary && return last_attempt.message
-    if !fit.converged
+    if !isconverged(fit) || !isfinite(fit.gradient_norm) || fit.gradient_norm > g_tol
         return "structured Delta optimization did not converge (maximum outer gradient $(fit.gradient_norm), target $g_tol)"
+    end
+    isfinite(loglikelihood(fit)) && all(isfinite, fit.parameters) &&
+        length(coef(fit)) == p && all(isfinite, coef(fit)) ||
+        return "structured Delta fit requires finite parameters, trait intercepts and log likelihood"
+    # The final p coordinates are log shapes (Gamma) or log SDs (lognormal).
+    length(fit.dispersion) == p || return "structured Delta requires one dispersion per trait"
+    for j in 1:p
+        value = fit.dispersion[j]
+        isfinite(value) && value > 0 && isapprox(value, exp(fit.parameters[end-p+j])) ||
+            return "structured Delta dispersion must match the fitted value for every trait"
     end
     if fit.family isa DeltaGamma
         all(x -> 1e-6 < x < _GAMMA_SHAPE_UPPER_WARN, fit.dispersion) ||
@@ -439,11 +459,16 @@ function _delta_rank_held_point(theta, family, log_Y, candidate, geometry, log_t
              joint_mode_gradient=joint.mode_gradient)
 end
 
+_delta_rank_iterations_valid(n) = n isa Integer && !(n isa Bool) && 0 <= n <= typemax(Int)
+
 # Admission check for `delta_restarts=true`, raised before any fit.
 function _check_delta_gamma_restarts(sources, ranks, criterion, mask, Y, optimizer, iterations, folds, site_groups)
-    criterion === :blocked_cv && optimizer === nothing && iterations >= 500 &&
+    criterion === :blocked_cv && optimizer === nothing &&
+        _delta_rank_iterations_valid(iterations) && iterations >= 500 &&
         folds isa AbstractVector && !any(isnothing, folds) ||
         throw(ArgumentError("delta_restarts requires blocked CV, explicit folds, the default optimizer and at least 500 iterations"))
+    mask === nothing || mask isa AbstractMatrix{Bool} ||
+        throw(ArgumentError("structured Delta mask must be a Boolean matrix"))
     resolved = _derive_obs_mask(mask, Y; caller="structured Delta rank selection")
     resolved !== nothing && !all(resolved) ||
         throw(ArgumentError("delta_restarts requires at least one missing response cell"))
@@ -565,14 +590,13 @@ function _delta_rank_cv_point(family, log_Y, candidate, geometry, training;
     return (; point..., fit)
 end
 
-function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol, mask,
-                             X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer,
-                             link, predictor, folds, delta_restarts::Bool=false)
+function _delta_rank_options(; criterion, folds, predictor, link, mask, X, coefficient_names,
+                             N, sigma_eps_fixed, g_tol, iterations, site_groups, optimizer)
     criterion === :blocked_cv || folds === nothing ||
         throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
-    predictor in (nothing, :shared) ||
+    predictor === nothing || predictor === :shared || isequal(predictor, "shared") ||
         throw(ArgumentError("structured Delta rank selection requires predictor=:shared"))
-    link === nothing || link isa LogitLink ||
+    link === nothing || link isa LogitLink || link === :logit || isequal(link, "logit") ||
         throw(ArgumentError("structured Delta rank selection uses logit occurrence and the standard log amount link"))
     mask === nothing || mask isa AbstractMatrix{Bool} ||
         throw(ArgumentError("structured Delta mask must be a Boolean matrix"))
@@ -580,8 +604,30 @@ function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, 
         throw(ArgumentError("structured Delta rank selection uses one shared intercept per trait"))
     N === nothing && sigma_eps_fixed === nothing ||
         throw(ArgumentError("structured Delta rank selection estimates one positive-part dispersion per trait and uses no trial counts"))
-    g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
-        throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
+    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 ||
+        throw(ArgumentError("structured Delta g_tol must be finite and positive"))
+    _delta_rank_iterations_valid(iterations) ||
+        throw(ArgumentError("structured Delta iterations must be a nonnegative integer"))
+    if site_groups isa AbstractVector
+        for group in site_groups
+            if ismissing(group) || group === nothing || (group isa Real && !isfinite(group)) ||
+               (group isa Union{AbstractString,Symbol} && isempty(strip(string(group))))
+                throw(ArgumentError("structured Delta site_groups labels must be finite and nonblank"))
+            end
+        end
+    end
+    optimizer = isequal(optimizer, "lbfgs") ? :lbfgs : isequal(optimizer, "bfgs") ? :bfgs : optimizer
+    # Reject unknown methods before a candidate loop can record them as failed fits.
+    _optimizer_method(optimizer, nothing; route="structured Delta rank")
+    return optimizer
+end
+
+function _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol, mask,
+                             X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer,
+                             link, predictor, folds, delta_restarts::Bool=false)
+    optimizer = _delta_rank_options(; criterion, folds, predictor, link, mask, X, coefficient_names,
+                                    N, sigma_eps_fixed, g_tol, iterations, site_groups, optimizer)
+    iterations = Int(iterations)
     resolved_mask = _derive_obs_mask(mask, Y; caller="structured Delta rank selection")
     mask = resolved_mask === nothing || all(resolved_mask) ? nothing : resolved_mask
     values = Float64.(mask === nothing ? Y : Y[mask])
