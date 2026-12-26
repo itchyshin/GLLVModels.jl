@@ -68,33 +68,43 @@ function Base.show(io::IO, x::GllvmTMBScreen)
     end
 end
 
+# R's match.arg accepts an exact name or a unique, nonempty prefix.
+function _screen_choice(value, choices, arg)
+    if value isa Union{Symbol,AbstractString}
+        name = String(value)
+        for choice in choices
+            String(choice) == name && return choice
+        end
+        if !isempty(name)
+            matches = filter(choice -> startswith(String(choice), name), choices)
+            length(matches) == 1 && return only(matches)
+        end
+    end
+    throw(ArgumentError("$arg must be one of: $(join(choices, ", "))."))
+end
+
+_screen_number(x) = x isa Real && !(x isa Bool) && isfinite(x)
+
 function _assert_count(x, arg::AbstractString)
-    x isa Real || throw(ArgumentError("$arg must be a non-negative finite number."))
-    xf = Float64(x)
-    (isfinite(xf) && xf >= 0 && xf <= typemax(Int)) ||
-        throw(ArgumentError("$arg must be a non-negative finite number."))
-    return trunc(Int, xf)
+    (_screen_number(x) && 0 <= x <= typemax(Int)) ||
+        throw(ArgumentError("$arg must be a non-negative finite number representable as an Int."))
+    return trunc(Int, x)
 end
 
 function _assert_probability(x, arg::AbstractString)
-    x isa Real || throw(ArgumentError("$arg must be between 0 and 1."))
-    xf = Float64(x)
-    (isfinite(xf) && 0 <= xf <= 1) ||
+    (_screen_number(x) && 0 <= x <= 1) ||
         throw(ArgumentError("$arg must be between 0 and 1."))
-    return xf
+    return Float64(x)
 end
 
 function _assert_probability_pair(x, arg::AbstractString)
-    xv = collect(x)
-    if length(xv) != 2 || any(!isa(v, Real) for v in xv)
+    (x isa Union{Tuple,AbstractVector} && length(x) == 2) ||
         throw(ArgumentError("$arg must be a length-two increasing vector between 0 and 1."))
-    end
-    a = Float64(xv[1])
-    b = Float64(xv[2])
-    if !(isfinite(a) && isfinite(b) && 0 <= a <= 1 && 0 <= b <= 1 && a < b)
-        throw(ArgumentError("$arg must be a length-two increasing vector between 0 and 1."))
-    end
-    return (a, b)
+    a, b = x
+    lo = _assert_probability(a, arg)
+    hi = _assert_probability(b, arg)
+    lo < hi || throw(ArgumentError("$arg must be strictly increasing."))
+    return (lo, hi)
 end
 
 """
@@ -109,61 +119,67 @@ EXPERIMENTAL: thresholds for [`screen_gllvmtmb`](@ref). The defaults match gllvm
 `screen_control()`.
 
 The R argument `module` is `screening_module` here, because `module` is a
-Julia keyword. Only `"binomial"` is accepted. `separation = "fixed"` is
+Julia keyword. Names accept symbols or strings. Strong count thresholds must
+be at most their warning thresholds, strong phi at least its warning threshold,
+and the strong prevalence interval must contain the warning interval.
+Only `"binomial"` is accepted. `separation = "fixed"` is
 stored but [`screen_gllvmtmb`](@ref) does not yet run that certificate.
 """
 function screen_control(;
-    screening_module::AbstractString = "binomial",
-    rare_warn_n::Real = 10,
-    rare_strong_n::Real = 5,
+    screening_module = "binomial",
+    rare_warn_n = 10,
+    rare_strong_n = 5,
     prevalence_warn = (0.05, 0.95),
     prevalence_strong = (0.02, 0.98),
-    phi_warn::Real = 0.90,
-    phi_strong::Real = 0.95,
-    discordant_warn_n::Real = 10,
-    discordant_strong_n::Real = 5,
-    hamming_rate_warn::Real = 0.01,
-    separation::AbstractString = "none",
-    separation_tolerance::Real = 1e-4,
+    phi_warn = 0.90,
+    phi_strong = 0.95,
+    discordant_warn_n = 10,
+    discordant_strong_n = 5,
+    hamming_rate_warn = 0.01,
+    separation = "none",
+    separation_tolerance = 1e-4,
 )
-    screening_module == "binomial" ||
-        throw(ArgumentError("screening_module must be \"binomial\"."))
-    sep = String(separation)
-    sep in ("none", "fixed") ||
-        throw(ArgumentError("separation must be \"none\" or \"fixed\"."))
-    tol = Float64(separation_tolerance)
+    mod = _screen_choice(screening_module, ("binomial",), "screening_module")
+    sep = _screen_choice(separation, ("none", "fixed"), "separation")
+    rare_warn = _assert_count(rare_warn_n, "rare_warn_n")
+    rare_strong = _assert_count(rare_strong_n, "rare_strong_n")
+    disc_warn = _assert_count(discordant_warn_n, "discordant_warn_n")
+    disc_strong = _assert_count(discordant_strong_n, "discordant_strong_n")
+    warn = _assert_probability_pair(prevalence_warn, "prevalence_warn")
+    strong = _assert_probability_pair(prevalence_strong, "prevalence_strong")
+    pw = _assert_probability(phi_warn, "phi_warn")
+    ps = _assert_probability(phi_strong, "phi_strong")
+    hamming = _assert_probability(hamming_rate_warn, "hamming_rate_warn")
+    tol = _screen_number(separation_tolerance) ? Float64(separation_tolerance) : NaN
     (isfinite(tol) && tol > 0) ||
         throw(ArgumentError("separation_tolerance must be one positive finite number."))
-    return ScreenControl(
-        String(screening_module),
-        _assert_count(rare_warn_n, "rare_warn_n"),
-        _assert_count(rare_strong_n, "rare_strong_n"),
-        _assert_probability_pair(prevalence_warn, "prevalence_warn"),
-        _assert_probability_pair(prevalence_strong, "prevalence_strong"),
-        _assert_probability(phi_warn, "phi_warn"),
-        _assert_probability(phi_strong, "phi_strong"),
-        _assert_count(discordant_warn_n, "discordant_warn_n"),
-        _assert_count(discordant_strong_n, "discordant_strong_n"),
-        _assert_probability(hamming_rate_warn, "hamming_rate_warn"),
-        sep,
-        tol,
-    )
+
+    # Check the supplied counts before R-style integer truncation.
+    rare_strong_n <= rare_warn_n ||
+        throw(ArgumentError("rare_strong_n must be <= rare_warn_n."))
+    discordant_strong_n <= discordant_warn_n ||
+        throw(ArgumentError("discordant_strong_n must be <= discordant_warn_n."))
+    pw <= ps || throw(ArgumentError("phi_warn must be <= phi_strong."))
+    strong[1] <= warn[1] && warn[2] <= strong[2] ||
+        throw(ArgumentError("prevalence_strong must contain the prevalence_warn interval."))
+    return ScreenControl(mod, rare_warn, rare_strong, warn, strong, pw, ps,
+                         disc_warn, disc_strong, hamming, sep, tol)
 end
 
 _link_name(::LogitLink) = "logit"
 _link_name(::ProbitLink) = "probit"
 _link_name(::CLogLogLink) = "cloglog"
 _link_name(::IdentityLink) = "identity"
-_link_name(x::AbstractString) = lowercase(String(x))
+_link_name(x::Union{Symbol,AbstractString}) = lowercase(String(x))
 _link_name(::Any) = "unknown"
 
 _is_binomial_family(::Binomial) = true
 _is_binomial_family(::Bernoulli) = true
-_is_binomial_family(x::AbstractString) = lowercase(String(x)) == "binomial"
+_is_binomial_family(x::Union{Symbol,AbstractString}) = lowercase(String(x)) == "binomial"
 _is_binomial_family(::Any) = false
 
 function _family_info(family, link)
-    if family isa AbstractString
+    if family isa Union{Symbol,AbstractString}
         if lowercase(String(family)) == "binomial"
             return _binomial_family_info(link)
         end
@@ -197,7 +213,7 @@ _distribution_family(::Normal) = ("gaussian", "identity")
 function _distribution_family(x::Distribution)
     return (lowercase(string(nameof(typeof(x)))), missing)
 end
-_distribution_family(x::AbstractString) = (lowercase(String(x)), missing)
+_distribution_family(x::Union{Symbol,AbstractString}) = (lowercase(String(x)), missing)
 
 function _float_or_missing(x)
     if x === missing
@@ -262,7 +278,7 @@ function _qr_rank(A::AbstractMatrix{<:Real}, tol::Real)
     return count(i -> abs(R[i, i]) > thresh, 1:nd)
 end
 
-function _check_slice_limits(control::ScreenControl; known_groups, Xcoef_fixed)
+function _check_slice_limits(control; known_groups, Xcoef_fixed)
     control isa ScreenControl ||
         throw(ArgumentError("control must come from screen_control()."))
     control.separation == "fixed" &&
@@ -1271,7 +1287,8 @@ end
 
 EXPERIMENTAL: pre-fit binomial screen, the Julia twin of gllvmTMB's `screen_gllvmTMB()`
 for the Bernoulli and binomial tables. `screen_gllvmTMB` is an exported
-alias of `screen_gllvmtmb` (R spelling).
+alias of `screen_gllvmtmb` (R spelling). Family and link names accept symbols
+or strings, for example `family=:binomial, link=:probit`.
 
 `Y` is a trait × unit matrix, the same orientation as [`fit_gllvm`](@ref).
 That is the transpose of a gllvmTMB wide data frame, whose rows are units
@@ -1313,7 +1330,7 @@ function screen_gllvmtmb(Y::AbstractMatrix;
     trait_names = nothing,
     weights = nothing,
     failure = nothing,
-    control::ScreenControl = screen_control(),
+    control = screen_control(),
     latent_rank = nothing,
     intercept::Bool = true,
     X = nothing,
@@ -1394,7 +1411,7 @@ function screen_gllvmtmb(y::AbstractVector, trait::AbstractVector;
     unit = nothing,
     weights = nothing,
     failure = nothing,
-    control::ScreenControl = screen_control(),
+    control = screen_control(),
     latent_rank = nothing,
     intercept::Bool = true,
     X = nothing,
@@ -1466,18 +1483,17 @@ end
 """
     screen_table(x::GllvmTMBScreen, table="summary") -> NamedTuple
 
-EXPERIMENTAL: extract one table from a pre-fit screen. `table` is one of `"summary"`,
+EXPERIMENTAL: extract one table from a pre-fit screen. Pass `table` by position
+or keyword as a symbol or string. The choices are `"summary"`,
 `"traits"`, `"pairs"`, `"response_dependencies"`, `"units"`, `"design"`,
 `"separation"`, `"recommendations"`, or `"settings"`. Columns are vectors
 in the same order as gllvmTMB's `screen_table()`.
 """
-function screen_table(x::GllvmTMBScreen, table::Union{Symbol,AbstractString} = :summary)
+screen_table(x; table = :summary) = screen_table(x, table)
+
+function screen_table(x, table)
     x isa GllvmTMBScreen ||
         throw(ArgumentError("x must be a screen from screen_gllvmtmb()."))
-    key = Symbol(table)
-    if key ∉ _SCREEN_TABLES
-        names = join(_SCREEN_TABLES, ", ")
-        throw(ArgumentError("table must be one of: $names."))
-    end
+    key = _screen_choice(table, _SCREEN_TABLES, "table")
     return getfield(x, key)
 end
