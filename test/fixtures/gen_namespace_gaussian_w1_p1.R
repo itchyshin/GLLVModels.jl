@@ -26,7 +26,17 @@
 rlib <- Sys.getenv("GLLVM_P1_RLIB", "")
 if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
 suppressPackageStartupMessages(library(gllvmTMB))
-stopifnot(as.character(packageVersion("gllvmTMB")) == "0.7.1")
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "p1_gllvmtmb_guard.R")
+  } else if (file.exists("p1_gllvmtmb_guard.R")) {
+    "p1_gllvmtmb_guard.R"
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
 shaw <- function(f) strsplit(system2("shasum", c("-a", "256", f), stdout = TRUE), " ")[[1]][1]
 fmt <- function(x) sprintf("%.17g", x)
 vec <- function(x) paste0("[", paste(vapply(as.numeric(x), fmt, ""), collapse = ", "), "]")
@@ -106,7 +116,7 @@ w <- function(...) writeLines(sprintf(...), con)
 w("# Twin fixture for the namespace rows export/gllvmTMB_wide, S3method/ordiplot,gllvmTMB_multi and")
 w("# export/flag_unreliable_loadings (gllvmTMB P1). Generated once by gen_namespace_gaussian_w1_p1.R")
 w("# from ns_gauss_p1_data.csv (sha256 recorded). Do not hand-edit; regenerate from the script.")
-w("gllvmtmb_commit = \"9539352f66f2db2cc26b1c393e67212a359b60c9\"")
+w("gllvmtmb_commit = \"%s\"", p1_commit)
 w("gllvmtmb_version = \"%s\"", as.character(packageVersion("gllvmTMB")))
 w("r_version = \"%s\"", R.version.string)
 w("data_file = \"%s\"", data_file)

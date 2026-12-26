@@ -37,6 +37,8 @@ suppressPackageStartupMessages(library(jsonlite))
 stopifnot(normalizePath(find.package("gllvmTMB")) == normalizePath(file.path(frozen_library, "gllvmTMB")))
 
 root <- normalizePath(".")
+source(file.path(root, "test/fixtures/p1_gllvmtmb_guard.R"))
+p1_assert_gllvmtmb()
 parity_pin <- toupper(trimws(Sys.getenv("GLLVM_PARITY_PIN", "P1")))
 if (!identical(parity_pin, "P1")) stop("this observation is defined at P1 only, got '", parity_pin, "'")
 expected_reference <- "9539352f66f2db2cc26b1c393e67212a359b60c9"

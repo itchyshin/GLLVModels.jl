@@ -14,6 +14,17 @@ args <- commandArgs(trailingOnly = TRUE)
 out_path <- if (length(args) >= 1) args[[1]] else "chibar2_p1_fixture.toml"
 
 stopifnot(requireNamespace("gllvmTMB", quietly = TRUE))
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "..", "..", "fixtures", "p1_gllvmtmb_guard.R")
+  } else if (file.exists(file.path("..", "..", "fixtures", "p1_gllvmtmb_guard.R"))) {
+    file.path("..", "..", "fixtures", "p1_gllvmtmb_guard.R")
+  } else {
+    "test/fixtures/p1_gllvmtmb_guard.R"
+  }
+}))
+p1_assert_gllvmtmb()
 pkg_desc <- utils::packageDescription("gllvmTMB")
 cat("Loaded gllvmTMB", pkg_desc$Version, "from", find.package("gllvmTMB"), "\n")
 

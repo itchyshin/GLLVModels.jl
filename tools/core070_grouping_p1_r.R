@@ -30,6 +30,8 @@ loaded_path <- normalizePath(find.package("gllvmTMB"))
 if (!identical(loaded_path, normalizePath(file.path(lib, "gllvmTMB")))) {
   stop("gllvmTMB loaded from ", loaded_path, ", not the oracle library")
 }
+source("test/fixtures/p1_gllvmtmb_guard.R")
+p1_assert_gllvmtmb()
 
 fixture_dir <- "docs/dev-log/core070/true-parity-latest/receipts/grouping/fixtures"
 manifest <- jsonlite::fromJSON(file.path(fixture_dir, "manifest.json"))
