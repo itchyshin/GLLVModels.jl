@@ -114,13 +114,15 @@ function _mi_cond_block(Σx, μ, b, xvals, obs::Vector{Int}, mis::Vector{Int})
 end
 
 # --- Primal augmented (z, x_m) Newton mode (Float64) --------------------------
-function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Real,
-                  m_cond::AbstractVector, Pm::AbstractMatrix;
-                  maxiter::Integer = 100, tol::Real = 1e-9)
+function _mode_mi_local(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Real,
+                        m_cond::AbstractVector, Pm::AbstractMatrix,
+                        z0::AbstractVector, x0::AbstractVector;
+                        maxiter::Integer = 100, tol::Real = 1e-9,
+                        rescue_from_prior::Bool = true)
     K = size(Λ, 2)
     qm = length(b_m)
-    z = zeros(K)
-    x = copy(float.(m_cond))
+    z = collect(float.(z0))
+    x = collect(float.(x0))
     negative = false      # a negative observed weight was met
     for _ in 1:maxiter
         η = _clamp_eta.(β .+ (off_pred + dot(b_m, x)) .+ Λ * z)
@@ -154,9 +156,46 @@ function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Rea
     end
     negative || return z, x
     P = [Matrix(I, K, K) zeros(K, qm); zeros(qm, K) Pm]
-    u = _mi_mode_rescue(family, y, n, hcat(Λ, repeat(b_m', length(β))), β .+ off_pred, link,
-                        vcat(zeros(K), m_cond), P)
+    m = vcat(zeros(K), m_cond)
+    D = hcat(Λ, repeat(b_m', length(β)))
+    η0 = β .+ off_pred
+    u = if rescue_from_prior
+        _mi_mode_rescue(family, y, n, D, η0, link, m, P)
+    else
+        _mi_mode_rescue(family, y, n, D, η0, link, m, P; u0 = vcat(z0, x0))
+    end
     return u[1:K], u[(K + 1):(K + qm)]
+end
+
+function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Real,
+                  m_cond::AbstractVector, Pm::AbstractMatrix;
+                  maxiter::Integer = 100, tol::Real = 1e-9)
+    K = size(Λ, 2)
+    z, x = _mode_mi_local(family, y, n, Λ, β, link, b_m, off_pred, m_cond, Pm,
+                          zeros(K), m_cond; maxiter = maxiter, tol = tol,
+                          rescue_from_prior = true)
+    family isa Beta || return z, x
+    P = [Matrix(I, K, K) zeros(K, length(b_m)); zeros(length(b_m), K) Pm]
+    m = vcat(zeros(K), m_cond)
+    D = hcat(Λ, repeat(b_m', length(β)))
+    η0 = β .+ off_pred
+    q = _mi_joint_logpost(family, y, n, D, η0, link, vcat(z, x), m, P)
+    H, Wobs = _mi_obs_hess_mi(family, y, n, Λ, β, link, z, x, b_m, off_pred, m_cond, Pm)
+    _mi_beta_needs_starts(y, Wobs, H) || return z, x
+    for u0 in _mi_beta_starts(m, P)
+        zt, xt = _mode_mi_local(family, y, n, Λ, β, link, b_m, off_pred, m_cond, Pm,
+                                u0[1:K], u0[(K + 1):end]; maxiter = maxiter, tol = tol,
+                                rescue_from_prior = false)
+        qt = _mi_joint_logpost(family, y, n, D, η0, link, vcat(zt, xt), m, P)
+        Ht, _ = _mi_obs_hess_mi(family, y, n, Λ, β, link, zt, xt, b_m, off_pred, m_cond, Pm)
+        if !_mi_isposdef(H)
+            (isfinite(qt) && _mi_isposdef(Ht)) || continue
+            z, x, q, H = zt, xt, qt, Ht
+        elseif _mi_beta_keep_restart(qt, q, Ht)
+            z, x, q, H = zt, xt, qt, Ht
+        end
+    end
+    return z, x
 end
 
 # --- Differentiable per-site marginal -----------------------------------------
