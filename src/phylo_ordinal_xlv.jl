@@ -367,20 +367,19 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
         end
         return isfinite(v) ? v : 1e12
     end
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, theta0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :finite)
-    theta_hat = Optim.minimizer(res)
+    fit = _phylo_xlv_search(nll, theta0, (1, q_lv * K, init_theta_rr(p, K));
+                            g_tol = g_tol, iterations = iterations)
+    theta_hat = fit.theta
     Lambda_hat, alpha_hat, tau_hat, sigma2_hat =
         _phylo_ordinal_xlv_unpack_packed(theta_hat, p, K, q_lv, C)
-    verdict = _phylo_xlv_verdict(res, g_tol)   # gradient test, as the other phylo xlv fitters (#1290)
     gate = _phylo_zero_variance_verdict("_fit_phylo_ordinal_xlv", sigma2_hat, phy,
-        verdict.loglik, verdict.converged, Optim.g_residual(res))
+        fit.loglik, fit.converged, fit.g_residual)
+    reason = gate.convergence.status === :boundary ? :boundary : fit.reason
     return (Lambda = Matrix(Lambda_hat), alpha_lv = Matrix(alpha_hat),
             tau = Vector{Float64}(tau_hat), C = C, sigma2_phy = sigma2_hat,
-            loglik = verdict.loglik, converged = gate.converged,
-            iterations = verdict.iterations, theta_packed = collect(theta_hat),
+            loglik = fit.loglik,
+            converged = gate.converged, iterations = fit.iterations,
+            theta_packed = theta_hat, stop_reason = reason, starts = fit.starts,
             convergence = gate.convergence)
 end
 

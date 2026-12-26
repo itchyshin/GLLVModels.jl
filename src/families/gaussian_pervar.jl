@@ -378,6 +378,10 @@ full-column-rank design `X` of shape `(p, n_sites, q)` defines the complete mean
 `X_s * β`; no intercept is added. Its `q` coefficients are profiled by GLS at
 each covariance evaluation. A zero-column design specifies a zero mean.
 
+A trait with the same value in every observed cell gives a warning, once per session.
+Its residual variance can go to zero, where the log-likelihood has no upper limit, so
+`loglik`, `aic` and `bic` of such a fit mean nothing unless `fixed_residual_sd > 0`.
+
 `missing` entries in `Y` derive an observation mask (`false` where `Y` is
 `missing`) and emit one `@info` (`maxlog=1`) that the mask was derived. An
 explicit `mask` is also accepted and does not emit that notice. Masked cells are
@@ -484,6 +488,11 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     # #1107: derive a mask from `missing` before the Float64 copy. An all-true
     # mask (or none) stays on the complete-data path below.
     msk = _derive_obs_mask(mask, Y; caller = "fit_gaussian_pervar_gllvm")
+    _warn_constant_traits!(:pervar_constant_trait, Y, msk, nothing; caller = "fit_gaussian_pervar_gllvm",
+        consequence = "They show nothing about how the traits vary together." * (c > 0 ? "" :
+            " When the value is 0, or each trait has an intercept (the default), their own residual variance " *
+            "can go to zero, where the log-likelihood has no upper limit. Do not use loglik, aic or bic of " *
+            "such a fit even when converged = true; the estimates for the other traits can be wrong too."))
     if msk !== nothing && any(iszero, msk)
         return _fit_gaussian_pervar_masked(Y, msk; K = K, X = X, c = c, c² = c²,
             request = request, integration_controls = integration_controls,
@@ -902,6 +911,10 @@ function _fit_gaussian_pervar_weighted(Y, W; K, X, mask, c, c², request,
         sum(@view W[t, :]) > 0 || throw(ArgumentError(
             "fit_gaussian_pervar_gllvm: trait $t has no positive weight"))
     end
+    # Same warning as the unweighted fit (#1568); `c > 0` here, so only its first sentence applies.
+    _warn_constant_traits!(:pervar_constant_trait, Yf, W .> 0, nothing;
+        caller = "fit_gaussian_pervar_gllvm",
+        consequence = "They show nothing about how the traits vary together.")
     Xf = if X === nothing
         _trait_intercept_design(p, n)
     else

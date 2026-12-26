@@ -42,7 +42,8 @@ using GLLVModels: predict, fitted, residuals
         # The fit remembers its trials (#1475), so the training N need not be given again.
         @test predict(fit5, Y5) == predict(fit5, Y5; N = N)
         # A fit that holds no trials still asks for them.
-        bare = GLLVModels.BinomialFit((getfield(fit5, k) for k in fieldnames(typeof(fit5)) if k !== :trials)...)
+        bare = GLLVModels.BinomialFit(
+            (k === :trials ? nothing : getfield(fit5, k) for k in fieldnames(typeof(fit5)))...)
         err = errof(() -> predict(bare, Y5))
         @test err isa ArgumentError && occursin("pass them to `predict` as `N`", err.msg)
         @test !occursin("as `N`", errof(() -> predict(fit5, Y5 .+ 9; N = N)).msg)

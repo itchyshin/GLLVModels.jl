@@ -47,12 +47,17 @@ the AGHQ post-fit route uses.
 `weights` is the p×n observation-weight matrix a weighted Laplace fit was made with
 (`nothing` for an unweighted fit; unobserved cells hold 0). The `loglik` field then
 holds the maximised weighted objective (gllvmTMB's `-fit\$opt\$objective`); as gllvmTMB's
-`logLik()` does for non-unit weights, `loglikelihood`, `aic`, `bic`, `confint` and
-`latent_score_sd` refuse a weighted fit, since a weighted objective is not an ordinary
-likelihood. [`getLV`](@ref) and [`predict`](@ref) use the weighted modes on the training data.
+`logLik()` does for non-unit weights, `loglikelihood`, `aic` and `bic` refuse such a fit, since
+a weighted objective is not an ordinary likelihood. The exception is a fit whose weights are
+all exactly 0 or 1: they only choose which cells enter, so these three return values, and
+`bic(fit, Y)` counts the weight-1 cells only. [`nobs`](@ref) still counts every observed cell.
+`confint` and `latent_score_sd` refuse every weighted fit. [`getLV`](@ref) and
+[`predict`](@ref) use the weighted modes on the training data.
 `trait_mean_response` is the length-p vector of mean fitted counts at the training data (over
 the observed cells), which `extract_Sigma(fit)` uses when `Y` is not passed. It is `nothing`
 for AGHQ, variational and hand-built fits.
+`variational` is `true` for a fit from [`fit_poisson_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct PoissonFit
     β::Vector{Float64}
@@ -69,7 +74,11 @@ struct PoissonFit
     weights::Union{Nothing,Matrix{Float64}}  # observation weights (p×n); `nothing` = unweighted
     optimizer_info::Union{Nothing,OptimizerRecord}
     trait_mean_response::Union{Nothing,Vector{Float64}}  # per-trait μ̂ for link_residual="auto" without Y
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (14 positional args): not a variational fit.
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, trait_mean_response) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, weights, optimizer_info, trait_mean_response, false)
 
 # Per-trait mean fitted response at the training data, kept on the fit so that
 # `extract_Sigma(fit)` works without `Y`. It is a report only: if it cannot be computed the
@@ -124,7 +133,7 @@ function Base.show(io::IO, f::PoissonFit)
     p, K = size(f.Λ)
     print(io, "PoissonFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.integration===nothing ? "" : ", "*string(f.integration.actual)*"(k="*string(f.integration.k)*")",
           f.converged ? "" : ", NOT CONVERGED", ")")
 end

@@ -114,6 +114,85 @@ end
 
 _reset_unidentified_warnings!() = (lock(() -> empty!(_UNIDENTIFIED_WARNED), _UNIDENTIFIED_LOCK); nothing)
 
+# Zero-mean route (`X = nothing`, no phylogenetic or animal block): warn when per-trait
+# means are large relative to within-trait SD so users know to use `fit_gllvm(Normal())` or an intercept design.
+const _ZERO_MEAN_MEAN_SD_RATIO = 3.0
+
+# Only observed cells count, and a supplied offset is part of the mean, so it is subtracted first.
+function _warn_zero_mean_large_trait_means!(y::AbstractMatrix, mask = nothing, offset = nothing)
+    p, n = size(y)
+    max_ratio = 0.0
+    worst = 0
+    @inbounds for t in 1:p
+        μ = 0.0
+        m2 = 0.0
+        cnt = 0
+        for s in 1:n
+            (mask === nothing || mask[t, s]) || continue
+            v = offset === nothing ? y[t, s] : y[t, s] - offset[t, s]
+            cnt += 1
+            δ = v - μ
+            μ += δ / cnt
+            m2 += δ * (v - μ)
+        end
+        cnt < 2 && continue
+        σ = sqrt(m2 / (cnt - 1))
+        σ = max(σ, eps(Float64))
+        r = abs(μ) / σ
+        if r > max_ratio
+            max_ratio = r
+            worst = t
+        end
+    end
+    max_ratio > _ZERO_MEAN_MEAN_SD_RATIO || return nothing
+    _warn_unidentified_once(:zero_mean_large_trait_mean,
+        "fit_gaussian_gllvm with X = nothing fits a zero-mean Gaussian GLLVM: per-trait " *
+        "intercepts are not estimated, and dof/aic/bic omit those p parameters (unlike " *
+        "fit_gllvm(Y; family = Normal(), K), which matches gllvmTMB's 0 + trait latent block). " *
+        "Large trait means relative to within-trait SD (largest |mean|/sd ≈ " *
+        "$(round(max_ratio, sigdigits = 4)) on trait $worst) can make the optimiser stop at a " *
+        "spurious optimum while converged = true; the fitter does not centre Y. For per-trait " *
+        "intercepts and comparable model comparison to gllvmTMB, use fit_gllvm(Y; family = " *
+        "Normal(), K) or pass an explicit trait-intercept X design. Issued once per Julia session.")
+    return nothing
+end
+
+# A trait whose observed cells are all equal (all zero, for example) shows nothing about how the traits vary
+# together (#1568). If the model can fit the value (it is 0, or the trait has an intercept), the trait pulls a
+# residual variance towards zero; if not, the value goes into the loadings and the residual SD. The fit still
+# runs, so this is a warning; `consequence` says what the calling fitter does with such a trait. An offset is
+# subtracted first, as it is part of the mean.
+function _warn_constant_traits!(key::Symbol, y::AbstractMatrix, mask, offset; caller::AbstractString,
+                                consequence::AbstractString)
+    p, n = size(y)
+    constant = Int[]
+    for t in 1:p
+        first_value = nothing
+        cnt = 0
+        varies = false
+        for s in 1:n
+            (mask === nothing || mask[t, s]) || continue
+            v = offset === nothing ? y[t, s] : y[t, s] - offset[t, s]
+            cnt += 1
+            if first_value === nothing
+                first_value = v
+            elseif v != first_value
+                varies = true
+                break
+            end
+        end
+        cnt > 1 && !varies && push!(constant, t)
+    end
+    isempty(constant) && return nothing
+    shown = join(first(constant, 5), ", ") * (length(constant) > 5 ? ", ..." : "")
+    _warn_unidentified_once(key,
+        "$caller: $(length(constant)) trait(s) have the same value in every observed cell (row(s) $shown of Y" *
+        (offset === nothing ? "" : ", after the offset is taken off") * "). " *
+        consequence * " Check these rows, or leave them out of Y. The fit is not changed by this warning. " *
+        "Issued once per Julia session.")
+    return nothing
+end
+
 # Log-likelihood still to gain at a stopping point `x` of the objective `nll`, as the
 # local quadratic model predicts it: g' |H|^-1 g / 2 (the Newton decrement when H is
 # positive definite). Unlike a gradient norm it is in log-likelihood units whatever the
@@ -402,6 +481,21 @@ public API and parameter recovery semantics are unchanged.
 J1 behaviour (`K_W = 0`, `has_diag = false`, `X = nothing`,
 `K_phy = 0`, `has_phy_unique = false`, `Σ_phy = nothing`) is preserved
 unchanged.
+
+Zero-mean contract (`X = nothing`, no phylogenetic or animal block): this route
+estimates a **zero-mean** Gaussian GLLVM — per-trait intercepts are not in the likelihood and
+[`dof`](@ref) / [`aic`](@ref) / [`bic`](@ref) omit the `p` intercept
+parameters that [`fit_gllvm`](@ref) with `family = Normal()` includes
+(gllvmTMB's default `value ~ 0 + trait + latent(...)` unless you use
+`y ~ 0` or supply fixed effects). Do not compare AIC/BIC to that route or
+to gllvmTMB without accounting for the `p`-parameter gap. When any trait's
+`|mean|/sd` exceeds $(_ZERO_MEAN_MEAN_SD_RATIO) the fitter warns once per
+session (large means can hurt numerics on this path; Y is never centred
+automatically). For estimated intercepts use `fit_gllvm(Y; family = Normal(), K)`.
+With a phylogenetic or animal block (`K_phy > 0` or `has_phy_unique`) the mean is
+zero too, but the species effect is constant across sites, so large trait means
+are part of the signal: there is no warning, and one intercept per trait would
+absorb that effect. `fit_gllvm` with `Σ_phy` estimates one common intercept instead.
 
 Optional extensions:
 - J2-A-WD: `K_W::Integer = 0` (W-tier rank), `has_diag::Bool = false`

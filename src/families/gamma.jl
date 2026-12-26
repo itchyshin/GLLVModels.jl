@@ -105,6 +105,8 @@ the estimated shape `α` (Var = μ²/α), the `link`, the maximised Laplace
 `loglik`, the optimiser `converged` flag, and `iterations`.
 `offset` is the p×n training offset the fit was made with (`nothing` when it had none);
 [`predict`](@ref), [`getLV`](@ref) and `residuals` use it by default.
+`variational` is `true` for a fit from [`fit_gamma_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct GammaFit
     β::Vector{Float64}
@@ -118,7 +120,11 @@ struct GammaFit
     theta_packed::Vector{Float64}
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
+# Before the `variational` field (11 positional args): not a variational fit.
+GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
+    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, false)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
@@ -140,7 +146,7 @@ function Base.show(io::IO, f::GammaFit)
     print(io, "GammaFit(p=", p, ", K=", K, ", α=", round(f.α; sigdigits = 4),
           ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 

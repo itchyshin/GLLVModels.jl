@@ -22,6 +22,12 @@
 # which keeps v ∈ (0, 1] (posterior variance ≤ the unit prior). As Λ→0 the solver
 # returns m=0, v=1 and the ELBO reduces EXACTLY to the independent-Poisson loglik.
 
+# The seven VA fitters return the fit types of the Laplace fitters. The last field of those
+# types, `variational`, records that `loglik` holds the ELBO; the display labels it and
+# `aic` / `bic` warn on it (refs #1193).
+_mark_variational(fit::T) where {T} =
+    T((getfield(fit, i) for i in 1:(fieldcount(T) - 1))..., true)
+
 """
     _gauss_hermite(G) -> (x, w)
 
@@ -310,8 +316,10 @@ Fit a Poisson GLLVM by maximising the **variational** lower bound
 counterpart of [`fit_poisson_gllvm`](@ref) (which maximises the Laplace marginal).
 Same warm start (empirical log-mean intercepts + SVD loadings) and finite-difference
 gradient. The returned `PoissonFit`'s `loglik` field holds the maximised ELBO (a
-lower bound on the true log-marginal), so it is directly comparable across VA fits
-but sits slightly below the Laplace `loglik` for the same data.
+lower bound on the true log-marginal), not the log-likelihood. Use it to compare
+fits of the same model to the same data (for example from different starts); it is
+usually a little below the Laplace `loglik`. [`aic`](@ref) and [`bic`](@ref) warn on
+such a fit.
 
 The posterior is a Gaussian with a diagonal covariance per site. R `gllvm`'s default
 (`control.va = list(Lambda.struc = "unstructured")`) is a full covariance, so with
@@ -374,7 +382,7 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return PoissonFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    return _mark_variational(PoissonFit(β̂, Λ̂, link, _fit_verdict(res)...))
 end
 
 function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

@@ -303,8 +303,10 @@ is stored on the returned fit, and post-fit calls use it when they are given no
 driver (empirical link-scale intercepts + SVD loadings); the outer optimiser is
 driven by an exact envelope-theorem analytic gradient (one inner-solve pass per
 evaluation). The returned `BinomialFit`'s `loglik` field holds the maximised ELBO (a
-lower bound on the true log-marginal), so it is directly comparable across VA fits
-but sits slightly below the Laplace `loglik` for the same data. The ELBO is derived
+lower bound on the true log-marginal), not the log-likelihood. Use it to compare
+fits of the same model to the same data (for example from different starts); it is
+usually a little below the Laplace `loglik`. [`aic`](@ref) and [`bic`](@ref) warn on
+such a fit. The ELBO is derived
 for the logit link only: any other `link` throws `ArgumentError`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
@@ -363,10 +365,10 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     base = BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...)
-    return BinomialFit(base.β, base.Λ, base.link, base.loglik, base.converged,
+    return _mark_variational(BinomialFit(base.β, base.Λ, base.link, base.loglik, base.converged,
         base.iterations, base.alpha_lv, base.theta_packed, base.hessian,
         base.saturation, base.integration, base.loading_ridge, base.offset,
-        Matrix{Int}(Nm))
+        Matrix{Int}(Nm)))
 end
 
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

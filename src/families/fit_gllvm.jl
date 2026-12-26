@@ -565,9 +565,11 @@ only `Normal()` takes one.
 
 `weights` multiplies each observed cell's conditional log-density by its weight, as
 gllvmTMB's `weights` argument does (a weight of 0 drops the cell; fractional weights are
-allowed). The fit then maximises a weighted objective; the fit's `loglik` field holds it,
-and `loglikelihood` / `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's
-`logLik()` does for non-unit weights. Accepted:
+allowed). The fit then maximises a weighted objective; the fit's `loglik` field holds it.
+`loglikelihood`, `aic` and `bic` refuse a fit with weights other than 0 and 1, because that
+objective is not a log-likelihood. With weights that are all exactly 0 or 1 they return
+values, and `bic(fit, Y)` counts the weight-1 cells only. `confint` and `latent_score_sd`
+refuse every weighted fit. Accepted:
 
 - `nothing` (the default): unweighted, bit-identical to a call without the keyword;
 - a real scalar, applied to every cell;

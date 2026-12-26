@@ -378,8 +378,8 @@ end
 
 """
     ordination_uncertainty(fit::GllvmFit, y; X=nothing, rotate=:none,
-                           level=:unit, parm_uncertainty=true, n_boot=nothing)
-        -> NamedTuple
+                           level=:unit, parm_uncertainty=true, n_boot=nothing,
+                           rng=nothing) -> NamedTuple
 
 Conditional (posterior) uncertainty of the per-site latent scores of a
 Gaussian [`GllvmFit`](@ref), in the native `rotate = :none` orientation.
@@ -436,6 +436,10 @@ Throws `ArgumentError` for `K = 0`, `rotate` other than `:none` / `"none"` /
 block, a masked/offset/AGHQ Gaussian-record fit, a predictor-informed
 (`X_lv`) fit, or a supplied `n_boot` (this method is not a bootstrap).
 
+`rng` is accepted so that a call written for the bootstrap method of the other families
+also runs here. It is not used: the result is a formula and nothing is drawn, so it is the
+same for every `rng`.
+
 ```julia
 fit = fit_gaussian_gllvm(Y; K = 2)
 u = ordination_uncertainty(fit, Y)
@@ -447,7 +451,8 @@ function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
         rotate = :none,
         level = :unit,
         parm_uncertainty::Bool = true,
-        n_boot::Union{Nothing, Integer} = nothing)
+        n_boot::Union{Nothing, Integer} = nothing,
+        rng::Union{Nothing, AbstractRNG} = nothing)   # accepted, not used (refs #1490)
     _gaussian_ou_rotate(rotate)
     level_out = _gaussian_ou_level(level)
     n_boot === nothing || throw(ArgumentError(

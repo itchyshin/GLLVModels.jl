@@ -188,8 +188,9 @@ end
 
 # Trees whose very short branches make `height / edge_length` entries too large
 # to store in `Float64` without rounding in `Q`: the analytic `log_det` shipped
-# with the bundle is still the right target, but `precision_logdet_check` no
-# longer agrees with it within `_PRECISION_FIT_LOGDET_TOL` (issue #1218).
+# with the bundle is still the right target, but the recomputed value differs
+# from it by more than an admitted fit may carry, 1e-4 (issue #1218; the limit
+# below that grows with the tree, see `_precision_logdet_agrees`).
 # Called by the Gaussian fitter only: the Poisson fitter shares the builder
 # above but does not use `log_det` and fits such trees.
 @noinline function _phylo_latent_tree_precision_float64_gate(phy::PrecisionPhy, tree)
@@ -200,13 +201,13 @@ end
         _phylo_latent_refuse("could not verify the tree precision log-determinant.",
             "GJL-GATE-PRECISION-FIT-LOGDET")
     end
-    abs_diff <= _PRECISION_FIT_LOGDET_TOL && return
+    _precision_logdet_agrees(phy.Q, abs_diff) && return
     F = cholesky(Symmetric(phy.Q); check = false)
     issuccess(F) ||
         _phylo_latent_refuse("tree branch lengths do not yield a positive-definite " *
             "augmented precision.", "GJL-GATE-PRECISION-FIT-PD")
     min_branch = minimum(_phylo_latent_tree_edges(tree).edge_length)
-    tol = _PRECISION_FIT_LOGDET_TOL
+    tol = _PRECISION_FIT_LOGDET_MAX_TOL
     throw(ArgumentError("GJL-GATE-PHYLO-TREE-PRECISION-FLOAT64: shortest branch " *
         "length is $(min_branch); the augmented phylogenetic precision cannot be " *
         "stored in Float64 accurately enough for its log-determinant (recomputed " *

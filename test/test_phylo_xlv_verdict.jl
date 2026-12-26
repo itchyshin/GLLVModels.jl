@@ -21,8 +21,14 @@ function _xlv_v_gnorm(f, x; h = 1e-6)
     return g
 end
 
-# The reporting bound: GLLVModels' own stall rule, evaluated here at the returned optimum.
-_xlv_v_ok(g, nll) = isfinite(g) && g <= max(1e-6, GLLVModels._PHYLO_STALL_RTOL * max(1.0, abs(nll)))
+# The rule since D-388, item 22 (refs #1218): at a stop called converged almost nothing is left
+# to gain. Checked with a new search from the returned point (fresh memory, no stop on small steps).
+function _xlv_v_left(f, theta)
+    res = Optim.optimize(x -> (v = f(x); isfinite(v) ? v : 1e12), theta,
+        Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3)),
+        Optim.Options(g_tol = 1e-7, iterations = 200); autodiff = :finite)
+    return f(theta) - Optim.minimum(res)
+end
 
 function _xlv_v_data(family, rng, n)
     p = 6
@@ -73,12 +79,12 @@ end
         fit, nll = _xlv_v_fit(family, d, phy; sigma2_init = s2)
         g = _xlv_v_gnorm(nll, fit.theta_packed)
         n_checked += 1
-        # The relation under test: a fit reported converged has a small gradient.
-        fit.converged && @test _xlv_v_ok(g, -fit.loglik)
-        # The new field, kept separate from the relation so the relation is what fails on base.
-        if hasproperty(fit, :stop_reason)
-            @test fit.converged == (fit.stop_reason === :converged)
-        end
+        # The relations under test: a fit reported converged has a small gradient, and a new
+        # search from it finds nothing.
+        fit.converged && @test g <= 0.05
+        fit.converged && @test _xlv_v_left(nll, fit.theta_packed) <= 1e-4
+        @test fit.converged == (fit.stop_reason === :converged)
+        @test 1 <= fit.starts <= 3
         # #944: a trial step that overflows r = exp(log_r) gets the sentinel from the
         # objective the fitter hands to Optim, not an ArgumentError that aborts the fit.
         if family === :nb
@@ -118,27 +124,23 @@ end
     phy = GLLVModels.augmented_phy(_XLV_V_TREE)
     d = _xlv_v_data(:binomial, MersenneTwister(1000), 30)
     fit, _ = _xlv_v_fit(:binomial, d, phy; sigma2_init = 0.5)
-    @test fit.stop_reason in (:converged, :not_converged, :gradient_not_small,
+    @test fit.stop_reason in (:converged, :iteration_limit, :gradient_not_small,
                               :gradient_at_failure_value, :objective_failure, :boundary)
+    # Too few steps is said as such, and is not called converged.
+    short = GLLVModels._phylo_xlv_one_search(x -> sum(abs2, x .- 1) + sum(abs2, diff(x)) * 1e4,
+                                             collect(1.0:6.0), 1e-6, 1)
+    @test !short.converged
+    @test short.reason === :iteration_limit
 end
 
-@testset "_phylo_xlv_verdict: Optim stall on a nonsmooth objective" begin
+@testset "_phylo_xlv_one_search: Optim stall on a nonsmooth objective" begin
     # A kink Optim cannot descend: the line search takes a zero-length step with a
     # gradient of magnitude 50. The raw flag may say converged; the verdict must not.
     f = x -> 50.0 * abs(x[1] - 0.3) + 1.0
-    res = Optim.optimize(f, [5.0],
-        Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3)),
-        Optim.Options(g_tol = 1e-6, iterations = 200); autodiff = :finite)
-    v = GLLVModels._phylo_xlv_verdict(res, 1e-6)
-    gres = Optim.g_residual(res)
-    if gres > 1.0
-        @test !v.converged
-        @test v.reason === :gradient_not_small
-    end
+    v = GLLVModels._phylo_xlv_one_search(f, [5.0], 1e-6, 200)
+    @test v.converged ? -v.loglik - 1.0 <= 1e-4 : v.reason === :gradient_not_small
     # An objective sitting at the failure value is reported as its own reason.
-    plateau = Optim.optimize(x -> 1e12, [0.0], Optim.LBFGS(), Optim.Options(iterations = 5);
-                             autodiff = :finite)
-    vp = GLLVModels._phylo_xlv_verdict(plateau, 1e-6)
+    vp = GLLVModels._phylo_xlv_one_search(x -> 1e12, [0.0], 1e-6, 5)
     @test !vp.converged
     @test vp.loglik == -Inf
     @test vp.reason === :objective_failure
@@ -197,4 +199,54 @@ end
                                              iterations = 20)
     @test isfinite(fit.loglik)
     @test length(fit.beta) == phy.n_leaves
+end
+
+@testset "phylo xlv fitters: several starts leave a lower maximum behind (refs #1218)" begin
+    # Two maxima in the direction of alpha_lv; the caller's start is next to the lower one.
+    # Layout: (intercept, alpha_lv, loading, log sigma2_phy).
+    f = x -> (x[1] - 1)^2 + 0.05 * (x[2]^2 - 4)^2 - 0.3 * x[2] + (x[3] - 0.5)^2 + 0.01 * (x[4] + 1)^2
+    start = [0.9, -1.9, 0.5, -1.0]
+    lower = GLLVModels._phylo_xlv_one_search(f, start, 1e-8, 200)
+    @test lower.converged
+    @test lower.theta[2] < 0
+    best = GLLVModels._phylo_xlv_search(f, start, (2, 1, [0.0]); g_tol = 1e-8, iterations = 200)
+    @test best.converged
+    @test best.theta[2] > 0
+    @test best.loglik > lower.loglik + 0.5
+    @test best.starts == 3
+    # An error at the caller's own start is not hidden; an error elsewhere is a failed point.
+    @test_throws DomainError GLLVModels._phylo_xlv_search(x -> x[1] > 0 ? throw(DomainError(x[1])) : 0.0,
+        [1.0, 0.0, 0.0], (1, 1, [0.0]); g_tol = 1e-8, iterations = 5)
+end
+
+@testset "phylo NB2 xlv: a far start no longer ends at a lower maximum (refs #1218)" begin
+    # Fixed counts, so the data do not depend on the Julia version. From sigma2_phy = 1e8 the fitter
+    # used to stop at -256.949 with `converged = true`; from 0.5 it reached -255.473.
+    Y = [
+        0 4 2 0 3 1 0 0 1 3 1 9 3 1 1 1 2 14 3 6 1 2 0 0 0 1 0 8 1 1;
+        1 0 4 2 0 0 0 2 2 1 1 1 3 1 1 1 6 8 2 0 0 2 2 1 0 5 1 3 1 1;
+        0 0 2 0 1 0 1 1 0 0 0 0 0 2 0 0 1 1 3 0 1 2 1 0 3 3 4 1 0 3;
+        1 0 0 0 0 2 1 2 3 2 0 0 0 0 0 2 0 0 0 0 0 2 1 1 0 0 0 0 0 0;
+        0 2 1 0 0 1 2 0 0 2 1 3 1 0 0 1 1 2 0 0 1 0 0 0 1 1 0 1 1 1;
+        0 0 0 1 2 1 2 0 0 3 2 0 0 0 2 0 0 1 0 0 0 0 2 3 1 1 5 2 1 0]
+    X = reshape(collect(range(-1.0, 1.0; length = 30)), 30, 1)
+    d = (; Y, N = nothing, X, beta = [0.45, 0.21, -0.13, -0.19, 0.02, 0.14])
+    phy = GLLVModels.augmented_phy(_XLV_V_TREE)
+    for s2 in (0.5, 1e8)
+        fit, _ = _xlv_v_fit(:nb, d, phy; sigma2_init = s2)
+        @test fit.loglik > -255.48
+    end
+end
+
+@testset "phylo xlv fitters: a flat tail counts as converged, a slope does not (refs #1218)" begin
+    # `sigma2_phy` running to zero: the objective levels off in the last coordinate.
+    gain(f, x) = GLLVModels._phylo_xlv_stop_gain(f, x)
+    tol = GLLVModels._PHYLO_XLV_GAIN_TOL
+    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.0, -40.0]) <= tol
+    # The same with a slope of rounding size and no curvature to divide it by.
+    @test gain(x -> (x[1] - 1)^2 + 1e-8 * x[2], [1.0, -40.0]) <= tol
+    # A slope that still brings something is not called converged, nor is a point off the minimum.
+    @test gain(x -> (x[1] - 1)^2 + 1e-4 * x[2], [1.0, -40.0]) > tol
+    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.0, -5.0]) > tol
+    @test gain(x -> (x[1] - 1)^2 + exp(x[2]), [1.01, -40.0]) ≈ 1e-4 rtol = 1e-3
 end

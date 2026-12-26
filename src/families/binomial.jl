@@ -158,6 +158,9 @@ variational fit was made with, including the all-ones matrix used when `N` was
 omitted (`nothing` when a positional constructor did not retain trials). An AGHQ
 fit leaves `trials === nothing` and keeps trials in `integration.data.trials`.
 Post-fit calls that are given no `N` use it: see `N` in [`getLV`](@ref).
+post-fit route uses.
+`variational` is `true` for a fit from [`fit_binomial_gllvm_va`](@ref): its `loglik` is the maximised lower
+bound (ELBO) on the marginal log-likelihood, not the log-likelihood itself.
 """
 struct BinomialFit
     β::Vector{Float64}
@@ -174,6 +177,7 @@ struct BinomialFit
     loading_ridge::Float64   # the fit's `loading_ridge` kwarg; `Inf` = ridge off
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     trials::Union{Nothing,Matrix{Int}}   # training trials N (p×n); `nothing` = not retained
+    variational::Bool   # made by a variational fitter: `loglik` is then a lower bound (ELBO)
 end
 
 # Trial counts for a post-fit call on `n` sites. Every post-fit method of a Laplace or
@@ -208,6 +212,11 @@ function _binomial_trials(fit::BinomialFit, n::Integer, N, caller::AbstractStrin
         "known. Pass them as `N`, a $(p)×$(n) matrix."))
 end
 
+# Before the `variational` field (14 positional args): not a variational fit.
+BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation,
+            integration, loading_ridge, offset, trials) =
+    BinomialFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, saturation,
+            integration, loading_ridge, offset, trials, false)
 # Pre-trials compat tier (13 positional args): no stored training trials.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,nothing)
@@ -240,7 +249,7 @@ function Base.show(io::IO, f::BinomialFit)
     p, K = size(f.Λ)
     print(io, "BinomialFit(p=", p, ", K=", K, ", link=", nameof(typeof(f.link)),
           f.alpha_lv === nothing ? "" : ", X_lv=true",
-          ", loglik=", round(f.loglik; sigdigits = 7),
+          f.variational ? ", ELBO=" : ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED",
           (f.saturation !== nothing && (f.saturation.n_clamp > 0 || f.saturation.n_wcollapse > 0)) ?
               ", SATURATED ($(max(f.saturation.n_clamp, f.saturation.n_wcollapse)) cells)" : "", ")")

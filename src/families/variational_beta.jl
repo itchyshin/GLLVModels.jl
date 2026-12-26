@@ -297,7 +297,8 @@ logit-mean intercepts + SVD loadings + a moderate `φ₀`). The outer gradient i
 exact via the envelope theorem (∂ELBO/∂(m,v)=0 at the inner optimum), so each
 L-BFGS step costs ONE inner-solve pass rather than a finite-difference sweep. The
 returned `BetaFit`'s `loglik` field holds the maximised ELBO (a lower bound on the
-true log-marginal), so it sits slightly below the Laplace `loglik` for the same data.
+true log-marginal), so it is usually a little below the Laplace `loglik` for the same
+data, and [`aic`](@ref) and [`bic`](@ref) warn on such a fit.
 The ELBO is derived for the logit link only: any other `link` throws `ArgumentError`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
@@ -361,7 +362,7 @@ function fit_beta_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     φ̂ = exp(θ̂[p + rr + 1])
-    return BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)...)
+    return _mark_variational(BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)...))
 end
 
 function fit_beta_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};
