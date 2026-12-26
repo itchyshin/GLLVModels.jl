@@ -45,9 +45,116 @@ _glm_obs_weight(f::TweedieED, μ, n, me, y, link::LogLink, η) =
 
 # Largest number of terms summed on either side of the mode term. The number needed grows
 # like sqrt(j) with j the index of the largest term, so a fixed 5000 cut the sum short at
-# small φ and the density came out too low (refs #1177). Below φ of about 1e-9 the upper
-# bound of 400000 still cuts it. Shared with the ForwardDiff copy in aghq_tweedie.jl.
+# small φ and the density came out too low (refs #1177). Retained for the direct-series
+# regime and callers checking the cap directly; large-width cases (s0 = sqrt((p-1)*j*) ≥ 100)
+# now bypass the sum via `_tweedie_logA_quad_parts`.
 _tweedie_series_cap(j::Integer) = clamp(ceil(Int, 10 * sqrt(float(j)) + 100), 5000, 400_000)
+
+# Unwrap scalar ForwardDiff duals (including nested duals) to a Float64 primal.
+_tweedie_primal_f64(x::Real) = Float64(x)
+_tweedie_primal_f64(x::ForwardDiff.Dual) = _tweedie_primal_f64(ForwardDiff.value(x))
+
+# Switch from the direct Dunn–Smyth sum to the Stirling-factored quadrature when the
+# series width s0 = sqrt((p - 1) * j*) >= 100 (or j* >= 1e15, avoiding Int overflow).
+# At s0 >= 100 the Euler–Maclaurin discretization error is exp(-2π²·s0²) ≪ eps(Float64)
+# and x0 - 12·s0 > 88·s0 > 0 for every p ∈ (1, 2).
+@inline function _tweedie_use_quad(y::Float64, φ::Float64, p::Float64)
+    jstar = y^(2.0 - p) / (φ * (2.0 - p))
+    return isfinite(jstar) && ((p - 1.0) * jstar >= 10_000.0 || jstar >= 1e15)
+end
+
+# Stirling remainder R(z) = logΓ(z) - ((z - 0.5)·log(z) - z + 0.5·log(2π)).
+# Truncating after the z^-11 term gives error < 7e-16 for z >= 10.
+@inline function _tweedie_stirling_rem(z::Real)
+    if z >= 10.0
+        iz = inv(z)
+        iz2 = iz * iz
+        return iz * (1/12 + iz2 * (-1/360 + iz2 * (1/1260 + iz2 * (-1/1680 + iz2 * (1/1188 - (691/360360) * iz2)))))
+    else
+        return loggamma(z) - ((z - 0.5) * log(z) - z + 0.5 * log(2π))
+    end
+end
+
+# ψ(z) - log(z) = -1/(2z) + R'(z); asymptotic series for z >= 10 matches to < 1e-15.
+@inline function _tweedie_digamma_minus_log(z::Float64)
+    if z >= 10.0
+        iz = inv(z)
+        iz2 = iz * iz
+        return -0.5 * iz + iz2 * (-1/12 + iz2 * (1/120 + iz2 * (-1/252 + iz2 * (1/240 + iz2 * (-1/132 + (691/32760) * iz2)))))
+    else
+        return digamma(z) - log(z)
+    end
+end
+
+# g(t) = t - (1 + t)·log1p(t) = -t²/2 + t³/6 - t⁴/12 + ...; Taylor series avoids
+# cancellation near t = 0 (first omitted term t⁹/72 < 2e-20 at |t| = 1e-2).
+@inline function _tweedie_g(t::Real)
+    if abs(t) < 1e-2
+        return t * t * (-0.5 + t * (1/6 + t * (-1/12 + t * (1/20 + t * (-1/30 + t * (1/42 - t / 56))))))
+    else
+        return t - (1 + t) * log1p(t)
+    end
+end
+
+# Cancellation-free split of the Dunn–Smyth normaliser:
+#   log a(y, φ, p) = N + rem,   where N = j*·(1 + nα) = y^(2-p) / (φ·(p-1)·(2-p)) = -kernel(y, y).
+# Substituting Stirling's expansion into logW(x) cancels the O(N) leading term exactly:
+#   logW(x) - N = N·g((x - j*)/j*) + 0.5·log(nα) - log(2π) - R(x) - R(x·nα).
+# Evaluated by a fixed 97-point composite trapezoidal rule on u ∈ [-12, 12], h = 0.25,
+# centered at the Float64 primal (x0, s0) so it is O(1), zero-allocation for Float64,
+# and ForwardDiff-compatible for Dual (φ, p) without differentiating the grid itself.
+function _tweedie_logA_quad_parts(y::Float64, φ::Real, p::Real)
+    nα = (2.0 - p) / (p - 1.0)
+    one_plus_nα = inv(p - 1.0)
+    jstar = y^(2.0 - p) / (φ * (2.0 - p))
+    N = jstar * one_plus_nα
+    x0 = _tweedie_primal_f64(jstar)
+    pv = _tweedie_primal_f64(p)
+    nαv = (2.0 - pv) / (pv - 1.0)
+    Nv = x0 / (pv - 1.0)
+    s0 = sqrt((pv - 1.0) * x0)
+    Δj = jstar - x0 # primal is 0.0; preserves exact AD derivative wrt jstar
+    inv_j = inv(jstar)
+    h = 0.25
+    m = -Inf
+    for k in -48:48
+        dx = (h * k) * s0
+        x = x0 + dx
+        t = dx / x0
+        fk = Nv * _tweedie_g(t) - _tweedie_stirling_rem(x) - _tweedie_stirling_rem(x * nαv)
+        fk > m && (m = fk)
+    end
+    sum_exp = zero(N)
+    for k in -48:48
+        dx = (h * k) * s0
+        x = x0 + dx
+        t = (dx - Δj) * inv_j
+        fk = N * _tweedie_g(t) - _tweedie_stirling_rem(x) - _tweedie_stirling_rem(x * nα)
+        w = abs(k) == 48 ? 0.5 : 1.0
+        sum_exp += w * exp(fk - m)
+    end
+    rem = -log(y) + 0.5 * log(nα) - log(2π) + log(h * s0) + m + log(sum_exp)
+    return N, rem
+end
+
+# expm1(u) - u with a Taylor series for |u| < 1e-3 (first omitted term u⁷/5040 < 2e-25).
+@inline function _tweedie_expm1_minus_x(u::Real)
+    if abs(u) < 1e-3
+        return u * u * (0.5 + u * (1/6 + u * (1/24 + u * (1/120 + u / 720))))
+    else
+        return expm1(u) - u
+    end
+end
+
+# Cancellation-free kernel(y, μ) + N, where N = -kernel(y, y) = y^(2-p)/(φ(p-1)(2-p)).
+# Equals 0 exactly at μ = y and avoids catastrophic O(1/φ) - O(1/φ) subtraction.
+@inline function _tweedie_kernel_plus_N(y::Float64, μ::Float64, φ::Float64, p::Float64)
+    δ = log(μ / y)
+    u1 = (1.0 - p) * δ
+    u2 = (2.0 - p) * δ
+    return -(y^(2.0 - p) / φ) * (_tweedie_expm1_minus_x(u1) / (p - 1.0) +
+                                 _tweedie_expm1_minus_x(u2) / (2.0 - p))
+end
 
 # log a(y, φ, p): the μ-free Dunn–Smyth normalising series (1 < p < 2, y > 0).
 #   α = (2-p)/(1-p)  (α < 0 here)
@@ -58,7 +165,13 @@ _tweedie_series_cap(j::Integer) = clamp(ceil(Int, 10 * sqrt(float(j)) + 100), 50
 # allocation-free pass: climb from the j* guess to the true mode, then sum
 # outward in both directions until a term falls ≥ 37 below the mode (the old
 # implementation rebuilt a doubling window from scratch on every pass, #575).
+# When the peak width s0 = sqrt((p - 1)·j*) >= 100, use `_tweedie_logA_quad_parts`
+# to avoid series truncation and Float64/Int overflow at tiny φ (#1177).
 function _tweedie_logA(y::Float64, φ::Float64, p::Float64)
+    if _tweedie_use_quad(y, φ, p)
+        N, rem = _tweedie_logA_quad_parts(y, φ, p)
+        return N + rem
+    end
     α = (2.0 - p) / (1.0 - p)              # < 0 for 1 < p < 2
     a = -α * log(y) + α * log(p - 1.0) - (1.0 - α) * log(φ) - log(2.0 - p)
     nα = -α
@@ -124,6 +237,9 @@ function tweedie_logpdf(y::Real, μ::Real, φ::Real, p::Real)
     if y == 0.0
         # series term is 0, log a(0) = 0
         return -μ^(2.0 - p) / (φ * (2.0 - p))
+    elseif _tweedie_use_quad(y, φ, p)
+        _, rem = _tweedie_logA_quad_parts(y, φ, p)
+        return _tweedie_kernel_plus_N(y, μ, φ, p) + rem
     else
         kernel = (y * μ^(1.0 - p) / (1.0 - p) - μ^(2.0 - p) / (2.0 - p)) / φ
         return kernel + _tweedie_logA(y, φ, p)
