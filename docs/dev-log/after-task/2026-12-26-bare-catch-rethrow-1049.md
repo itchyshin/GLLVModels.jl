@@ -4,13 +4,13 @@ Date: 2026-12-26. Refs #1049.
 
 ## What changed
 
-80 bare `catch` blocks in 22 files of `src/` now read `catch caught_err` and rethrow
+81 bare `catch` blocks in 23 files of `src/` now read `catch caught_err` and rethrow
 `InterruptException` first: the phylogenetic fitters, grouped fits, missing-predictor
 fits, co-evolution and several post-fit helpers. Other errors are handled as before.
 
 ## Evidence
 
-`test/auto/test_bare_catch_interrupt_1049.jl` parses the 22 files and calls one guarded
+`test/auto/test_bare_catch_interrupt_1049.jl` parses the 23 files and calls one guarded
 solve with a matrix that raises the interrupt. It failed before the change. Runs on kohaku,
 Julia 1.13 and 1.10.
 

@@ -45,6 +45,7 @@ const FILES_1049 = [
     "phylo_ordinal_xlv.jl",
     "phylo_poisson_xlv.jl",
     "postfit_tables.jl",
+    "psi_sd_prior.jl",
     "re_sd.jl",
     "relaxed_clock.jl",
     "unit_latent_unique.jl",
