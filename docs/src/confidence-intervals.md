@@ -148,6 +148,36 @@ extra `n_converged::Int` (replicates whose refit failed or changed dimension are
 dropped). Inspect it before interpreting the percentile bounds. Start Julia
 with `julia -t auto` to use multiple threads.
 
+### Tweedie: Wald and profile intervals hold the power fixed
+
+The Tweedie fitters estimate the power `p` unless you fix it, but the Hessian and
+the profile treat it as known. The interval terms are `beta`, `Lambda` and `phi`;
+there is no interval for the power. This is so for `fit_tweedie_gllvm` and for every
+form of `fit_tweedie_gllvm_grouped`.
+
+gllvmTMB estimates one `phi` and one power per trait. Its model with trait intercepts and
+`latent(0 + trait | site, d = K, unique = FALSE)` is
+`fit_tweedie_gllvm_grouped(Y; K, power_group = :species)` here. For that pair the estimates
+and the log-likelihood agree, but the Wald intervals are narrower than gllvmTMB's, which
+includes the power in its standard errors. (Without `unique = FALSE`, gllvmTMB adds a
+variance per trait, so that is another model.)
+
+For that pair `phi` is affected most. In small simulated data sets (60 or 150 sites)
+the standard error of `log(phi)` was between 0 and 59 % smaller than in
+gllvmTMB, with large differences between data sets; those of the intercepts and the
+loadings were mostly within 3 %, and at most about 20 % smaller. Taking the power out of
+gllvmTMB's own information matrix gave the Julia values. How often the narrower
+intervals miss the true value has not been studied.
+
+`fit_tweedie_gllvm` and the default `fit_tweedie_gllvm_grouped` share one estimated power
+across traits. That is a different model, so do not compare its estimates or its interval
+widths with a gllvmTMB fit that has one power per trait: its intervals can be narrower or
+wider. See
+[Tweedie power contracts](tweedie-power.md).
+
+`method = :bootstrap` estimates the power again in every replicate (unless you fixed
+it in the fit), so its intervals do include that uncertainty.
+
 ## Gaussian engine
 
 The Gaussian fit keeps its own dedicated functions (it has the richest parameter

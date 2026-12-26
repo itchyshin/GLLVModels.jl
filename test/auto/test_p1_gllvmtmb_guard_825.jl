@@ -1,10 +1,11 @@
+using SHA
 using Test
 using TOML
-using SHA
 
 @testset "P1 R fixture generator commit guard (#825)" begin
-    fixtures_dir = normpath(joinpath(@__DIR__, "..", "fixtures"))
-    pins_file = normpath(joinpath(@__DIR__, "..", "..", "tools", "core070_oracle_pins.toml"))
+    repo_root = dirname(dirname(@__DIR__))
+    fixtures_dir = joinpath(repo_root, "test", "fixtures")
+    pins_file = joinpath(repo_root, "tools", "core070_oracle_pins.toml")
     guard_file = joinpath(fixtures_dir, "p1_gllvmtmb_guard.R")
 
     pins = TOML.parsefile(pins_file)
@@ -28,9 +29,10 @@ using SHA
     ver_pat = Regex("(?:gllvmTMB|packageVersion|version)[^\\n]{0,80}" * ver_esc, "i")
     load_pat = r"\b(?:library|require|requireNamespace)\s*\(\s*[\"']?gllvmTMB[\"']?\s*[,)]"
     p1_path_pat = r"(?:^|[/._-])p1(?:[/._-]|$)"i
+    tools_p1_name_pat = r"_p1(_|\.)"
 
     function is_p1_generator(rel::AbstractString, src::AbstractString)
-        rel == "p1_gllvmtmb_guard.R" && return false
+        basename(rel) == "p1_gllvmtmb_guard.R" && return false
         loads_gllvmtmb = occursin(load_pat, src) || occursin("gllvmTMB::", src)
         loads_gllvmtmb || return false
         is_p1_path = occursin(p1_path_pat, rel)
@@ -49,13 +51,18 @@ using SHA
         return is_p1_path || is_p1_src
     end
 
-    function discover_p1_generators(dir::AbstractString)
+    function discover_p1_generators(
+        dir::AbstractString;
+        base_dir::AbstractString = dir,
+        basename_pat::Union{Nothing, Regex} = nothing,
+    )
         found = String[]
         for (root, _, files) in walkdir(dir)
             for f in files
                 endswith(f, ".R") || continue
+                basename_pat === nothing || occursin(basename_pat, basename(f)) || continue
                 full = joinpath(root, f)
-                rel = replace(relpath(full, dir), '\\' => '/')
+                rel = replace(relpath(full, base_dir), '\\' => '/')
                 src = read(full, String)
                 if is_p1_generator(rel, src)
                     push!(found, rel)
@@ -64,6 +71,24 @@ using SHA
         end
         sort!(found)
         return found
+    end
+
+    function discover_repo_p1_generators(root_dir::AbstractString)
+        from_fixtures = discover_p1_generators(
+            joinpath(root_dir, "test", "fixtures");
+            base_dir = root_dir,
+        )
+        from_parity = discover_p1_generators(
+            joinpath(root_dir, "test", "parity", "fixtures");
+            base_dir = root_dir,
+        )
+        from_tools = discover_p1_generators(
+            joinpath(root_dir, "tools");
+            base_dir = root_dir,
+            basename_pat = tools_p1_name_pat,
+        )
+        return sort!(vcat(from_fixtures, from_parity, from_tools)),
+            sort!(vcat(from_parity, from_tools))
     end
 
     # Discovery unit check: selects P1 gllvmTMB generators by path or content,
@@ -81,45 +106,89 @@ using SHA
         @test discover_p1_generators(tmp) == ["gen_new_p1.R", "sub/export_other.R"]
     end
 
-    # Across test/fixtures, three generators are exempt from p1_gllvmtmb_guard.R:
-    # gen_bridge_readback_p1.R checks build$reference_commit and is sha256-pinned in
-    # bridge_readback.json. The other two are left as they were because a fingerprint of the
-    # file is stored in recorded evidence (checked just below); guard them when that evidence
-    # is next regenerated.
-    exceptions = ["extract_latent_scores_p1/generate_fixture.R", "gen_bridge_readback_p1.R",
-                  "gen_mc_simulate_p1.R"]
-    discovered = discover_p1_generators(fixtures_dir)
-    @test issubset(exceptions, discovered)
-
-    filesha(path) = bytes2hex(sha256(read(path)))
-    receipts = normpath(joinpath(fixtures_dir, "..", "..", "docs", "dev-log", "core070",
-                                 "true-parity-latest", "receipts", "julia-twins", "postfit-twins"))
-    mc_sha = filesha(joinpath(fixtures_dir, "gen_mc_simulate_p1.R"))
-    for receipt in ("simulate_default.json", "simulate_unit_trait.json")
-        @test occursin(mc_sha, read(joinpath(receipts, receipt), String))
+    mktempdir() do tmp
+        mkpath(joinpath(tmp, "test", "fixtures"))
+        mkpath(joinpath(tmp, "test", "parity", "fixtures"))
+        mkpath(joinpath(tmp, "tools", "sub"))
+        write(joinpath(tmp, "test", "fixtures", "p1_gllvmtmb_guard.R"),
+              "library(gllvmTMB)\n# $expected_sha\n")
+        write(joinpath(tmp, "test", "fixtures", "gen_a_p1.R"), "library(gllvmTMB)\n")
+        write(joinpath(tmp, "test", "parity", "fixtures", "gen_b_p1_fixture.R"),
+              "requireNamespace(\"gllvmTMB\", quietly = TRUE)\n")
+        write(joinpath(tmp, "tools", "group_p1_r.R"), "library(\"gllvmTMB\", lib.loc = lib)\n")
+        write(joinpath(tmp, "tools", "sub", "ref_p1.R"), "gllvmTMB::Beta()\n")
+        write(joinpath(tmp, "tools", "routes_p1.R"), "# $expected_sha\nx <- 1\n")
+        write(joinpath(tmp, "tools", "other_batch.R"), "library(gllvmTMB)\n# $expected_sha\n")
+        all_rel, extra_rel = discover_repo_p1_generators(tmp)
+        @test extra_rel == [
+            "test/parity/fixtures/gen_b_p1_fixture.R",
+            "tools/group_p1_r.R",
+            "tools/sub/ref_p1.R",
+        ]
+        @test all_rel == [
+            "test/fixtures/gen_a_p1.R",
+            "test/parity/fixtures/gen_b_p1_fixture.R",
+            "tools/group_p1_r.R",
+            "tools/sub/ref_p1.R",
+        ]
     end
-    scores = joinpath(fixtures_dir, "extract_latent_scores_p1")
-    @test occursin(filesha(joinpath(scores, "generate_fixture.R")) * "  generate_fixture.R",
-                   read(joinpath(scores, "SHA256SUMS.txt"), String))
+
+    # Scripts that stay as they were when their results were recorded: a tracked record stores
+    # the script's sha256, so editing the script would break the link from result to script.
+    # They keep their own version or commit checks and are exempt from p1_gllvmtmb_guard.R.
+    # To guard one of them, regenerate its record first.
+    receipts = "docs/dev-log/core070/true-parity-latest/receipts"
+    recorded_scripts = Dict(
+        "test/fixtures/extract_latent_scores_p1/generate_fixture.R" =>
+            "test/fixtures/extract_latent_scores_p1/SHA256SUMS.txt",
+        "test/fixtures/gen_bridge_readback_p1.R" =>
+            "$receipts/julia-twins/namespace-numeric/bridge_readback.json",
+        "test/fixtures/gen_mc_simulate_p1.R" =>
+            "$receipts/julia-twins/postfit-twins/simulate_unit_trait.json",
+        "tools/core070_family_bridge_p1.R" =>
+            "$receipts/family/cases/CORE070-FAMILY-02-LOG-PUBLIC-R-BRIDGE.json",
+        "tools/phylo_latent/r_reference_p1.R" =>
+            "docs/dev-log/core070/phylo-latent-p1/README.md",
+    )
+    exceptions = sort!(collect(keys(recorded_scripts)))
+    discovered, discovered_extra = discover_repo_p1_generators(repo_root)
+    @test issubset(exceptions, discovered)
+    @testset "recorded script unchanged: $rel" for rel in exceptions
+        script_sha = bytes2hex(sha256(read(joinpath(repo_root, split(rel, '/')...))))
+        record = read(joinpath(repo_root, split(recorded_scripts[rel], '/')...), String)
+        @test occursin(script_sha, record)
+    end
+
+    expected_extra = [
+        "test/parity/fixtures/generate_chibar2_p1_fixture.R",
+        "tools/core070_c1_behaviour_p1.R",
+        "tools/core070_family_bridge_p1.R",
+        "tools/core070_grouping_p1_r.R",
+        "tools/core070_inference_lambda_reject_p1.R",
+        "tools/phylo_latent/r_reference_p1.R",
+    ]
+    @test Set(discovered_extra) == Set(expected_extra)
 
     guarded_generators = [rel for rel in discovered if !(rel in exceptions)]
-    @test length(guarded_generators) >= 29
+    @test length(guarded_generators) >= 33
 
     old_guard_line = "stopifnot(as.character(packageVersion(\"gllvmTMB\")) == \"0.7.1\")"
 
     for rel in guarded_generators
         @testset "$rel" begin
-            path = joinpath(fixtures_dir, split(rel, '/')...)
+            path = joinpath(repo_root, split(rel, '/')...)
             @test isfile(path)
             src = read(path, String)
-            @test !occursin(old_guard_line, src)
             @test occursin("source(", src)
             @test occursin("p1_gllvmtmb_guard.R", src)
             @test occursin("p1_assert_gllvmtmb()", src)
-            @test !occursin("gllvmtmb_commit = \\\"$expected_sha\\\"", src)
-            @test !occursin("gllvmtmb_pin = \"$expected_sha\"", src)
-            @test !occursin("P1_SHA <- \"$expected_sha\"", src)
-            @test !occursin("tstr(\"$expected_sha\")", src)
+            if startswith(rel, "test/fixtures/")
+                @test !occursin(old_guard_line, src)
+                @test !occursin("gllvmtmb_commit = \\\"$expected_sha\\\"", src)
+                @test !occursin("gllvmtmb_pin = \"$expected_sha\"", src)
+                @test !occursin("P1_SHA <- \"$expected_sha\"", src)
+                @test !occursin("tstr(\"$expected_sha\")", src)
+            end
         end
     end
 
@@ -129,11 +198,15 @@ using SHA
             endswith(f, ".R") || continue
             full = joinpath(root, f)
             if occursin(old_guard_line, read(full, String))
-                push!(remaining_bare, replace(relpath(full, fixtures_dir), '\\' => '/'))
+                push!(remaining_bare, replace(relpath(full, repo_root), '\\' => '/'))
             end
         end
     end
-    @test remaining_bare == ["gen_bridge_readback_p1.R", "gen_mc_simulate_p1.R"]
+    sort!(remaining_bare)
+    @test remaining_bare == [
+        "test/fixtures/gen_bridge_readback_p1.R",
+        "test/fixtures/gen_mc_simulate_p1.R",
+    ]
 
     rscript = Sys.which("Rscript")
     if rscript !== nothing && success(`$rscript --vanilla -e "1+1"`)
@@ -141,13 +214,13 @@ using SHA
             check_r = joinpath(tmp, "check_p1_guard.R")
             write(check_r, raw"""
 args <- commandArgs(trailingOnly = TRUE)
-fixtures_dir <- args[[1L]]
+repo_root <- args[[1L]]
 guard_file <- args[[2L]]
 gen_files <- args[-c(1L, 2L)]
 
 parse(file = guard_file)
 for (gf in gen_files) {
-  parse(file = file.path(fixtures_dir, gf))
+  parse(file = file.path(repo_root, gf))
 }
 
 source(guard_file)
@@ -197,7 +270,7 @@ writeLines(P1_GLLVMTMB_COMMIT, marker)
 expect_err(p1_assert_gllvmtmb(pkg_dir = td, installed_version = "0.7.0"), "packageVersion")
 expect_err(p1_assert_gllvmtmb(pkg_dir = "", installed_version = "0.7.1"), "not installed")
 """)
-            cmd = `$rscript --vanilla $check_r $fixtures_dir $guard_file $guarded_generators`
+            cmd = `$rscript --vanilla $check_r $repo_root $guard_file $guarded_generators`
             @test (run(cmd); true)
         end
     end

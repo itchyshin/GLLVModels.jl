@@ -94,6 +94,18 @@ diagonal-companion ratio, while the other three await an exact constraint solver
 Julia refusal matches R's outcome, not its mechanism. `:wald` and `:bootstrap`
 remain available for all four.
 
+**Tweedie intervals.** gllvmTMB's Tweedie standard errors include the uncertainty of
+the estimated power. Wald and profile intervals here hold the power at its estimate, and
+there is no interval for the power. gllvmTMB estimates one power per trait. Its model with
+trait intercepts and `latent(..., unique = FALSE)` is
+`fit_tweedie_gllvm_grouped(Y; K, power_group = :species)` here: the estimates and the
+log-likelihood agree, and the Wald intervals here are narrower for `beta`, `Lambda` and
+above all `phi`. `fit_tweedie_gllvm` and the default `fit_tweedie_gllvm_grouped` share one
+estimated power across traits. That is a different model, so neither its fit nor its
+intervals should be compared with such a gllvmTMB fit (see
+[Tweedie power contracts](tweedie-power.md)). For sizes and for the bootstrap alternative
+see [Confidence intervals](confidence-intervals.md).
+
 ### A separate frozen-reference check
 
 Apart from the comparisons above, a fixed set of harder example datasets is
@@ -433,7 +445,8 @@ Check these restrictions when translating an R analysis:
   CIs are supported on the native route (for grouped Tweedie, Wald and profile hold
   the power at its fitted value, and the bootstrap estimates it again if the fit
   did); per-trait ordinal Wald/bootstrap CIs are supported via `confint`
-  on `OrdinalPerTraitFit` and `OrdinalPerTraitCovFit` but not through the R bridge.
+  on `OrdinalPerTraitFit` and `OrdinalPerTraitCovFit`. Through the R bridge, the
+  grouped Tweedie and ordinal-cutpoint CI endpoints are not available.
 - **`σ_phy` from `fit_gaussian_gllvm` is not gllvmTMB's `phylo_unique` scale
   (#136).** In the Julia row model, `σ_phy` is a signed parameter that enters
   the likelihood only as the last column of the augmented phylogenetic
