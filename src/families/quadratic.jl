@@ -27,28 +27,163 @@
 
 # --- per-site quadratic Laplace (mirrors families/laplace.jl, recomputing J) ---
 
-# Inner Fisher-scoring mode-finder. Returns the conditional mode ẑ (length K) for
-# one site under the quadratic predictor. Mirrors `_laplace_mode` but rebuilds the
-# Jacobian J = Λ + 2·D·diag(z) every iteration.
-function _quadratic_mode(family, y::AbstractVector, n::AbstractVector,
+# μ clamp of the quadratic kernels. The shared Beta clamp (1e-6) is reached at η = ±13.8.
+# A species with a narrow tolerance is beyond that at ordinary sites, and there the clamped
+# log density is flat in η while the score formula is not: the line search sees no gain
+# along the step and the site gets no value, even at the parameters that made the data.
+# For Beta only the η clamp (±30) is left to act; this one keeps μ inside (0, 1) for the
+# links that reach 0 or 1 before that. At D = 0 the value therefore equals the linear Beta
+# kernel's only while every |η| is below 13.8.
+_quadratic_clamp_mu(family, μ) = _clamp_mu(family, μ)
+_quadratic_clamp_mu(::Beta, μ) = clamp(μ, 1e-14, 1 - 1e-14)
+
+# Per-site log-posterior `ℓ(z) − ½z'z` under the quadratic predictor, with the same
+# η/μ clamps as the mode search. The line search in `_quadratic_mode_conv` compares it.
+function _quadratic_mode_logpost(family, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link,
+        z::AbstractVector)
+    q = -0.5 * dot(z, z)
+    @inbounds for t in eachindex(y)
+        η = β[t]
+        for k in eachindex(z)
+            η += Λ[t, k] * z[k] + D[t, k] * z[k]^2
+        end
+        μ = _quadratic_clamp_mu(family, linkinv(link, _clamp_eta(link, η)))
+        q += _glm_logpdf(family, μ, n[t], y[t])
+    end
+    return q
+end
+
+# Inner mode-finder with a convergence report. Returns `(ẑ, converged)` for one site
+# under the quadratic predictor, with the Jacobian J = Λ + 2·D·diag(z) rebuilt at
+# every iteration.
+#
+# Before 2026-12-14 this loop took full Gauss–Newton (Fisher-scoring) steps with no
+# damping and returned whatever `z` it held after `maxiter`, converged or not. With a
+# z-dependent Jacobian the Gauss–Newton matrix J'WJ + I is not the curvature of the
+# log-posterior (it drops the term −2·diag(D's)), so the undamped iteration is not a
+# contraction: it cycled, or ran away (z ≈ 7e4 on a 6-species Poisson site with
+# D ≈ −0.3), and `quadratic_loglik_site` then returned a FINITE wrong value (−2.7e9 at
+# that site, against −15.87 by quadrature) that slipped past the fitter's 1e12
+# sentinel. Fits stopped at such points with `converged = true`, below the linear fit
+# they nest (#1244).
+#
+# Now: the step solves the full curvature C = J'W_obs J + I − 2·diag(D's) when that
+# matrix is positive definite (Newton). Every step is backtracked until the per-site
+# log-posterior does not decrease. `converged` is true only when the full proposed
+# step is below `tol`. At D = 0 the two matrices coincide for a canonical link and the
+# iteration is the linear model's Fisher scoring.
+#
+# Where C is not positive definite the second-order model of the log-posterior has no
+# maximum, and the step comes from the Gauss–Newton matrix J'WJ + I. That is an ascent
+# direction, but its length ignores the negative curvature: near a saddle the search
+# creeps away from it and can use all `maxiter` steps at parameters where a mode
+# exists (two NB2 sites needed 117 and 134 steps). Until 2026-12-23 such a site was
+# left without a value, and a point with zero gradient was certified even when it was
+# a saddle or a local minimum.
+#
+# Now the search has two stages (`_quadratic_mode_search`). The first is the search
+# just described, with one change: a point where C is not positive definite and the
+# step is below `tol` is stationary but is not known to be a maximum. The search
+# first tries to leave it along the eigenvector of the smallest eigenvalue of C, in
+# both senses, and certifies it only if no step along that line gains more than
+# rounding. A site the first stage does not certify gets a second search from z = 0
+# that follows the negative curvature: with C = V·diag(λ)·V' and the gradient
+# γ = V'g in that basis, the step along each eigenvector is γ_i/|λ_i|, the Newton
+# step where λ_i > 0 and the same length uphill where λ_i < 0 (the model rises on
+# that side). Each component is at most `_QUADRATIC_MODE_RADIUS`, because the model
+# says nothing about how far to go where it has no maximum. The same backtracking and
+# the same certificate apply; the Gauss–Newton step remains there only for a C that
+# is not finite. The first stage is kept so that a site it certifies keeps its mode:
+# where a site has several maxima the two steps can end at different ones.
+const _QUADRATIC_MODE_RADIUS = 1.0
+
+function _quadratic_mode_conv(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
         maxiter::Integer = 100, tol::Real = 1e-9)
+    z, ok = _quadratic_mode_search(family, y, n, Λ, D, β, link, false, maxiter, tol)
+    ok && return z, true
+    return _quadratic_mode_search(family, y, n, Λ, D, β, link, true, maxiter, tol)
+end
+
+# One stage of the search. `curved = false`: Gauss–Newton step where C is not positive
+# definite. `curved = true`: the step from the eigen decomposition of C.
+function _quadratic_mode_search(family, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link,
+        curved::Bool, maxiter::Integer, tol::Real)
     K = size(Λ, 2)
     z = zeros(K)
+    canonical = _glm_weight_matches_observed(family, link)
+    r = _QUADRATIC_MODE_RADIUS
     for _ in 1:maxiter
-        η  = _clamp_eta.(β .+ Λ * z .+ D * (z .^ 2))
-        μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+        η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
+        μ  = _quadratic_clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me = mu_eta.(Ref(link), η)
         s  = _glm_score.(Ref(family), μ, n, me, y)
         W  = _glm_weight.(Ref(family), μ, n, me)
         J  = Λ .+ 2 .* D .* z'                        # p×K, J[t,k] = Λ[t,k] + 2 D[t,k] z[k]
-        A  = Symmetric(J' * (W .* J) + I)             # K×K Gauss–Newton (expected-info) Hessian, SPD
-        Δ  = _safe_solve(A, J' * s .- z)
-        (Δ === nothing || !all(isfinite, Δ)) && break  # singular A ⇒ stop at current ẑ
-        z  = z .+ Δ
-        maximum(abs, Δ) < tol && break
+        g  = J' * s .- z                              # gradient of the log-posterior
+        Wo = canonical ? W :
+             [_glm_obs_weight(family, μ[t], n[t], me[t], y[t], link, η[t]) for t in eachindex(y)]
+        C  = Symmetric(J' * (Wo .* J) + I - 2 .* Diagonal(D' * s))   # full curvature
+        finiteC = all(isfinite, C)
+        ch = finiteC ? cholesky(C; check = false) : nothing
+        newton = ch !== nothing && issuccess(ch)
+        indefinite = !newton && finiteC && all(isfinite, g)
+        E  = indefinite && curved ? eigen(C) : nothing
+        Δ  = if newton
+            ch \ g
+        elseif E !== nothing
+            E.vectors * clamp.((E.vectors' * g) ./ max.(abs.(E.values), eps()), -r, r)
+        else
+            _safe_solve(Symmetric(J' * (W .* J) + I), g)             # Gauss–Newton, SPD
+        end
+        (Δ === nothing || !all(isfinite, Δ)) && return z, false
+        stationary = maximum(abs, Δ) < tol
+        stationary && !indefinite && return z .+ Δ, true
+        stationary && E === nothing && (E = eigen(C))
+        q0 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, z)
+        if isfinite(q0)
+            # The slack only absorbs rounding in q once the step is tiny. Leaving a
+            # stationary point must gain more than that.
+            slack = 1e-12 * (1 + abs(q0))
+            v = Δ
+            if stationary
+                v = E.vectors[:, argmin(E.values)]
+                v = (dot(v, g) < 0 ? -r : r) .* v
+            end
+            gain = stationary ? slack : -slack
+            accepted = false
+            for d in (stationary ? (v, -v) : (v,))
+                step = 1.0
+                for _half in 1:40
+                    ztrial = z .+ step .* d
+                    q1 = _quadratic_mode_logpost(family, y, n, Λ, D, β, link, ztrial)
+                    if isfinite(q1) && q1 >= q0 + gain
+                        z = ztrial
+                        accepted = true
+                        break
+                    end
+                    step *= 0.5
+                end
+                accepted && break
+            end
+            # No way up from a stationary point: a maximum as far as rounding can tell.
+            accepted || return (stationary ? (z .+ Δ, true) : (z, false))
+        else
+            z = z .+ Δ
+        end
     end
-    return z
+    return z, false
+end
+
+# The mode alone, for `getLV`/`predict`. Unchanged contract: a plain score, with no
+# convergence flag, even at a site whose search did not converge.
+function _quadratic_mode(family, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
+        maxiter::Integer = 100, tol::Real = 1e-9)
+    return first(_quadratic_mode_conv(family, y, n, Λ, D, β, link;
+                                      maxiter = maxiter, tol = tol))
 end
 
 """
@@ -59,6 +194,10 @@ latent predictor is `η_t(z) = β_t + Σ_k Λ_tk z_k + Σ_k D_tk z_k²`. `Λ`, `
 both p×K (`D` are the per-species quadratic coefficients). Returns
 `ℓ(ẑ) − ½ẑ'ẑ − ½logdet(J'WJ + I)`, with the Jacobian `J[t,k] = Λ_tk + 2 D_tk ẑ_k`
 evaluated at the converged mode `ẑ`. At `D = 0` this equals `laplace_loglik_site`.
+
+The mode is searched from `z = 0`, by up to two searches of at most `maxiter` steps
+each. A site can have several modes; the value is taken at the one the search reaches,
+which need not be the highest. Returns `-Inf` when neither search is certified.
 """
 function quadratic_loglik_site(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, D::AbstractMatrix, β::AbstractVector, link::Link;
@@ -67,9 +206,12 @@ function quadratic_loglik_site(family, y::AbstractVector, n::AbstractVector,
     (hessian === :fisher || hessian === :observed) || throw(ArgumentError(
         "hessian must be :fisher or :observed; got :$hessian"))
     p = size(Λ, 1)
-    z  = _quadratic_mode(family, y, n, Λ, D, β, link; maxiter = maxiter, tol = tol)
-    η  = _clamp_eta.(β .+ Λ * z .+ D * (z .^ 2))
-    μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+    z, ok = _quadratic_mode_conv(family, y, n, Λ, D, β, link; maxiter = maxiter, tol = tol)
+    # No certified mode ⇒ no Laplace value: −Inf, so the fitter's failure sentinel fires
+    # (the rule of the linear kernels, `_laplace_site_off` and `_mixed_loglik_site`).
+    ok || return -Inf
+    η  = _clamp_eta.(Ref(link), β .+ Λ * z .+ D * (z .^ 2))
+    μ  = _quadratic_clamp_mu.(Ref(family), linkinv.(Ref(link), η))
     me = mu_eta.(Ref(link), η)
     # This kernel builds its own J'WJ + I and logdet, so the generic core's
     # selector never reached it. The MODE SEARCH (`_quadratic_mode`) stays on
@@ -127,7 +269,9 @@ Result of [`fit_quadratic_gllvm`](@ref): a quadratic-response GLLVM fit. Fields:
 `family` (the Distributions marker), per-species intercepts `β` (length p), linear
 loadings `Λ` (p×K), quadratic coefficients `D` (p×K), `dispersion` (`r`/`φ`/`α`, or
 `NaN` when the family has none), `link`, the maximised Laplace `loglik`,
-`converged`, and `iterations`.
+`converged`, `iterations`, and `N` (the Binomial trial counts the fit was trained on,
+p×n `Matrix{Int}`; `nothing` for a one-trial or non-Binomial fit). [`getLV`](@ref) and
+[`predict`](@ref) default to the stored `N`.
 """
 struct QuadraticFit
     family::Distribution
@@ -139,7 +283,12 @@ struct QuadraticFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    N::Union{Nothing, Matrix{Int}}   # training Binomial trial counts (p×n); `nothing` = one trial
 end
+
+# Pre-`N` compat tier (9 positional args): no stored trial counts.
+QuadraticFit(family, β, Λ, D, dispersion, link, loglik, converged, iterations) =
+    QuadraticFit(family, β, Λ, D, dispersion, link, loglik, converged, iterations, nothing)
 
 # ---------------------------------------------------------------------------
 # Post-fit ordination: getLV / predict (parallel to the linear families in
@@ -158,41 +307,60 @@ function _nparams(fit::QuadraticFit)
     return p + (p * K - div(K * (K - 1), 2)) + p * K + (isnan(fit.dispersion) ? 0 : 1)
 end
 
+# Trial counts for the post-fit methods: explicit `N` wins, else the stored `N`,
+# else one trial. A stored `N` of another shape than `Y` is an error, not a guess.
+function _quadratic_post_N(fit::QuadraticFit, Y::AbstractMatrix, N)
+    N === nothing || return N
+    fit.N === nothing && return fill(1, size(Y))
+    size(fit.N) == size(Y) || throw(ArgumentError(
+        "N: the fit stored trial counts of size $(size(fit.N)) but Y has size $(size(Y)); pass N = ... with the trial counts for Y"))
+    return fit.N
+end
+
 """
-    getLV(fit::QuadraticFit, Y; rotate=true) -> n×K matrix
+    getLV(fit::QuadraticFit, Y; rotate=true, N=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a quadratic-response fit: the per-site mode
-`ẑₛ` from the quadratic Fisher-scoring solve (`_quadratic_mode`) at the fitted
-`(Λ, D, β)` and dispersion. `Y` is the `p×n` response matrix; `rotate=true`
-applies the canonical [`rotation`](@ref).
+`ẑₛ` from the per-site mode search (`_quadratic_mode`) at the fitted
+`(Λ, D, β)` and dispersion; a site whose search fails gets its last point, without a
+warning. `Y` is the `p×n` response matrix; `rotate=true`
+applies the canonical [`rotation`](@ref). `N` is the `p×n` Binomial trial-count
+matrix; when omitted it defaults to the `N` stored in the fit (one trial if the fit
+had none). If `Y` has a different shape from the stored `N`, pass `N` explicitly.
 """
-function getLV(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+function getLV(fit::QuadraticFit, Y::AbstractMatrix{<:Real};
+               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
     p, n = size(Y)
     K = size(fit.Λ, 2)
     fam = _cov_family(fit.family, fit.dispersion)
-    ones_p = ones(Int, p)
+    Nm = _quadratic_post_N(fit, Y, N)
+    # With neither `N` nor stored counts, `nothing` keeps the advice to pass `N`.
+    _check_postfit_response(fit.family, Y, N === nothing && fit.N === nothing ? nothing : Nm,
+                            "getLV(::QuadraticFit)")
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        Z[:, s] = _quadratic_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.D, fit.β, fit.link)
+        Z[:, s] = _quadratic_mode(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, fit.D, fit.β, fit.link)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::QuadraticFit, Y; type=:response) -> p×n matrix
+    predict(fit::QuadraticFit, Y; type=:response, N=nothing) -> p×n matrix
 
 In-sample fitted values at the quadratic conditional mode `ẑ` (see [`getLV`](@ref)):
 `type=:link` returns the linear predictor `η = β + Λ ẑ + D ẑ²`; `type=:response`
-applies the inverse link to the (clamped) `η`.
+applies the inverse link to the (clamped) `η`. `N` is as in [`getLV`](@ref): it
+defaults to the trial counts stored in the fit.
 """
-function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
+function predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+                 N::Union{Nothing, AbstractMatrix} = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    Z = getLV(fit, Y; rotate = false)                 # n×K
+    Z = getLV(fit, Y; rotate = false, N = N)                 # n×K
     η = fit.β .+ fit.Λ * Z' .+ fit.D * ((Z') .^ 2)    # p×n
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 function Base.show(io::IO, f::QuadraticFit)
@@ -201,6 +369,42 @@ function Base.show(io::IO, f::QuadraticFit)
     isnan(f.dispersion) || print(io, ", disp=", round(f.dispersion; sigdigits = 4))
     print(io, ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
+end
+
+# Decision #1244 A: the quadratic model contains the linear GLLVM (D = 0), so its maximum
+# likelihood is at least that of the linear fit. A quadratic fit that ends below the linear
+# fit has not converged (detection only, no refit). Where the data support no curvature or no
+# latent factor the two maxima are equal, and the fits then differ by rounding and by where each
+# optimiser stopped, so a shortfall within `slack` is a tie.
+function _quadratic_veto_converged_below_nested(loglik::Real, nested_loglik::Real,
+        converged::Bool, slack::Real = 1e-6)
+    converged && isfinite(nested_loglik) && isfinite(loglik) &&
+        loglik < nested_loglik - slack && return false
+    return converged
+end
+
+# Where the likelihood flattens towards a limit (NB2 counts with no overdispersion, r -> Inf) a
+# fit that stops at gradient `g_tol` is still short by about `g_tol` per such direction (up to
+# 7e-6 seen at the default 1e-5). The floor of 1e-6 is for rounding.
+_quadratic_nested_slack(g_tol::Real) = max(1e-6, 10 * g_tol)
+
+function _quadratic_nested_linear_loglik(Y::AbstractMatrix, family, K::Integer, link::Link,
+        N; g_tol::Real, iterations::Integer, newton_maxiter::Integer, newton_tol::Real)
+    kwargs = (; K = K, link = link, g_tol = g_tol, iterations = iterations,
+              newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+    # Beta must use its shared-dispersion fitter: `fit_gllvm` gives Beta one dispersion per
+    # trait, which is not nested here.
+    # The linear fit is silent: its warnings name a model the user did not ask for and advise on
+    # estimates that are never returned. Errors still reach the caller.
+    # Only the binomial fitter takes trial counts, as integers; the quadratic fitter has already
+    # checked that they are whole numbers.
+    nf = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+        family isa Beta ? fit_beta_gllvm(Y; kwargs...) :
+        family isa Binomial && N !== nothing ?
+            fit_gllvm(Y; family = family, N = Matrix{Int}(N), kwargs...) :
+        fit_gllvm(Y; family = family, kwargs...)
+    end
+    return nf.loglik
 end
 
 """
@@ -219,6 +423,18 @@ counts (default all-ones). Finite-difference gradient (the Laplace inner mode-fi
 is not forward-AD-friendly). Warm start: empirical link-scale intercepts `β0`
 (`_cov_zemp` row means), an SVD loadings init `Λ0`, and `D0 = 0` — i.e. the fit
 starts at the linear model and lets the optimiser bend in the quadratic surface.
+
+A parameter value at which the mode search fails at any site has no likelihood value
+(see `GLLVModels.quadratic_loglik_site`) and the optimiser steps back from it. With strong curvature a site can have several modes and the Laplace
+value can be far from the integral, so a higher `loglik` is not proof of a better fit.
+
+A reported `converged = true` also requires the quadratic log-likelihood to be at
+least that of the nested linear fit (`D = 0`, the same family and `K`). A shortfall of
+up to `10 * g_tol` (and never less than 1e-6) is accepted, because the two optimisers
+do not stop at exactly the same point. A quadratic fit that ends further below that
+reference is reported as not converged. The check is
+detection only: the quadratic parameters are not replaced by the linear fit. If the
+linear fit cannot be done, a warning says so and `converged` is left as it was.
 
 ```julia
 fit = fit_quadratic_gllvm(Y; family = Poisson(), K = 2)
@@ -275,5 +491,23 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
-    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, _fit_verdict(res)...)
+    loglik, conv, iters = _fit_verdict(res)
+    if conv
+        nested_ll = try
+            _quadratic_nested_linear_loglik(Y, family, K, lk, N; g_tol = g_tol,
+                                            iterations = iterations,
+                                            newton_maxiter = newton_maxiter,
+                                            newton_tol = newton_tol)
+        catch e
+            e isa InterruptException && rethrow()
+            @warn "fit_quadratic_gllvm: the linear fit (D = 0) that `converged` is checked against could not be done, so that check was skipped." error = sprint(showerror, e)
+            NaN
+        end
+        conv = _quadratic_veto_converged_below_nested(loglik, nested_ll, conv,
+                                                      _quadratic_nested_slack(g_tol))
+    end
+    # Binomial trial counts are kept so `getLV` / `predict` can default to them.
+    Nstore = (N !== nothing && family isa Binomial &&
+              all(x -> x isa Real && isfinite(x) && x == round(x), N)) ? Matrix{Int}(N) : nothing
+    return QuadraticFit(family, β̂, Λ̂, D̂, disp̂, lk, loglik, conv, iters, Nstore)
 end

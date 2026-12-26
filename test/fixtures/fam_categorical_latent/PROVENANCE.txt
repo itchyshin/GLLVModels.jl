@@ -1,0 +1,17 @@
+gllvmTMB 0.9.1
+RemoteSha 79f276a56ed3c2c48fadc38c96e6e0feb514a668
+R 4.3.3
+seed 1206
+n_sites 80
+n_rep 8
+n_cat 3
+beta_truth 0.2 -0.35
+lambda_truth 0.85 -0.45
+convergence converged
+opt_convergence 0
+pdHess TRUE
+estimator ML
+integration Laplace (TMB random effect z_B, ML, TMB::openmp(1))
+formula guild ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE)
+family multinomial() baseline cat1 = category 1
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
