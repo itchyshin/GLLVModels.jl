@@ -1,0 +1,2 @@
+- **NB2 and Poisson AGHQ fits: a run that moved and then failed no longer replaces a converged Laplace fit (refs Q-F8-2).**
+  When the selected AGHQ run moved from its start but stopped on `:adaptation_failed` or `:optimizer_failed` before converging, `fit_nb_gllvm_grouped_aghq` and `fit_poisson_gllvm(...; aghq)` now return the converged Laplace fit with one warning, as the ordinal AGHQ fitter already did. `integration.actual` is `:laplace` and `integration.reason` is the run's stop reason. Binomial, Gaussian, Tweedie and Delta-Gamma AGHQ fits are unchanged.
