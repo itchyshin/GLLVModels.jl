@@ -3,7 +3,7 @@
 
 const _PMV_BRIDGE_OPTION_KEYS = Set((
     "species_id", "mode", "start", "g_tol", "iterations", "ci_method", "ci_level",
-    "phylo_model", "residual_mode",
+    "phylo_model", "residual_mode", "coefficient_names",
 ))
 
 function _bridge_pmv_option_dict(options)
@@ -12,6 +12,8 @@ function _bridge_pmv_option_dict(options)
         "multivariate precision bridge: options must be Dict-like"))
     parsed = Dict{String,Any}()
     for (raw_key, value) in pairs(options)
+        raw_key isa Union{AbstractString,Symbol} || throw(ArgumentError(
+            "multivariate precision bridge: option keys must be strings or symbols"))
         key = String(raw_key)
         key in _PMV_BRIDGE_OPTION_KEYS || throw(ArgumentError(
             "multivariate precision bridge: unsupported option \"$(key)\""))
@@ -22,8 +24,14 @@ function _bridge_pmv_option_dict(options)
     return parsed
 end
 
+function _bridge_pmv_text(value, name)
+    value isa Union{AbstractString,Symbol} || throw(ArgumentError(
+        "multivariate precision bridge: $name must be a string or symbol"))
+    return lowercase(strip(String(value)))
+end
+
 function _bridge_pmv_mode(value)
-    key = lowercase(strip(String(value)))
+    key = _bridge_pmv_text(value, "mode")
     key == "barelowrank" && return :barelowrank
     key == "explicitunique" && return :explicitunique
     throw(ArgumentError(
@@ -31,11 +39,23 @@ function _bridge_pmv_mode(value)
 end
 
 function _bridge_pmv_iterations(value)
-    value isa Real && isfinite(value) && isinteger(value) || throw(ArgumentError(
-        "multivariate precision bridge: iterations must be a finite integer"))
-    Int(value) >= 0 || throw(ArgumentError(
-        "multivariate precision bridge: iterations must be nonnegative"))
+    value isa Real && !(value isa Bool) && isfinite(value) && isinteger(value) &&
+        0 <= value <= typemax(Int) || throw(ArgumentError(
+            "multivariate precision bridge: iterations must be a nonnegative integer in Int range"))
     return Int(value)
+end
+
+function _bridge_pmv_ci_method(value)
+    method = _bridge_pmv_text(value, "ci_method")
+    method in ("none", "wald") || throw(ArgumentError(
+        "multivariate precision bridge: ci_method must be none or wald; profile is not implemented"))
+    return method
+end
+
+function _bridge_pmv_ci_level(value)
+    value isa Real && 0 < Float64(value) < 1 || throw(ArgumentError(
+        "multivariate precision bridge: ci_level must lie in (0,1)"))
+    return Float64(value)
 end
 
 function _bridge_pmv_options(options, m::Integer, n_leaves::Integer)
@@ -46,39 +66,46 @@ function _bridge_pmv_options(options, m::Integer, n_leaves::Integer)
     raw_id = parsed["species_id"]
     raw_id isa AbstractVector || throw(ArgumentError(
         "multivariate precision bridge: species_id must be an integer vector"))
-    all(x -> x isa Integer, raw_id) || throw(ArgumentError(
+    all(x -> x isa Integer && !(x isa Bool), raw_id) || throw(ArgumentError(
         "multivariate precision bridge: species_id must contain integer 1-based tip indices"))
-    species_id = collect(Int, raw_id)
-    length(species_id) == m || throw(ArgumentError(
-        "multivariate precision bridge: species_id length $(length(species_id)) must equal observations $(m)"))
-    all(i -> 1 <= i <= n_leaves, species_id) || throw(ArgumentError(
+    length(raw_id) == m || throw(ArgumentError(
+        "multivariate precision bridge: species_id length $(length(raw_id)) must equal observations $(m)"))
+    all(i -> 1 <= i <= n_leaves, raw_id) || throw(ArgumentError(
         "multivariate precision bridge: species_id must lie in 1:n_leaves"))
+    species_id = collect(Int, raw_id)
     mode = _bridge_pmv_mode(get(parsed, "mode", "barelowrank"))
-    residual_mode = Symbol(lowercase(strip(String(get(parsed, "residual_mode", "trait")))))
+    residual_mode = Symbol(_bridge_pmv_text(get(parsed, "residual_mode", "trait"), "residual_mode"))
     _pmv_residual_mode(residual_mode)
     if haskey(parsed, "phylo_model")
-        lowercase(strip(String(parsed["phylo_model"]))) == "multivariate" ||
+        _bridge_pmv_text(parsed["phylo_model"], "phylo_model") == "multivariate" ||
             throw(ArgumentError(
                 "multivariate precision bridge: phylo_model must be multivariate"))
     end
     start = get(parsed, "start", nothing)
+    if start !== nothing
+        start isa AbstractVector && all(x -> x isa Real && isfinite(Float64(x)), start) ||
+            throw(ArgumentError("multivariate precision bridge: start must be a finite real vector"))
+    end
+    names = get(parsed, "coefficient_names", nothing)
+    if names !== nothing
+        names isa Union{AbstractVector,Tuple} || throw(ArgumentError(
+            "multivariate precision bridge: coefficient_names must be a vector or tuple"))
+        names = _source_coefficient_names(names, length(names))
+    end
     g_tol = get(parsed, "g_tol", 1e-5)
-    g_tol isa Real && isfinite(g_tol) && g_tol > 0 || throw(ArgumentError(
+    g_tol isa Real && !(g_tol isa Bool) && 0 < Float64(g_tol) < Inf || throw(ArgumentError(
         "multivariate precision bridge: g_tol must be finite and positive"))
     iterations = haskey(parsed, "iterations") ? _bridge_pmv_iterations(parsed["iterations"]) : 400
-    ci_method = lowercase(strip(String(get(parsed, "ci_method", "none"))))
-    ci_method in ("none", "wald") || throw(ArgumentError(
-        "multivariate precision bridge: ci_method must be none or wald; profile is not implemented"))
-    ci_level = get(parsed, "ci_level", 0.95)
-    ci_level isa Real && isfinite(ci_level) && 0 < ci_level < 1 || throw(ArgumentError(
-        "multivariate precision bridge: ci_level must lie in (0,1)"))
+    ci_method = _bridge_pmv_ci_method(get(parsed, "ci_method", "none"))
+    ci_level = _bridge_pmv_ci_level(get(parsed, "ci_level", 0.95))
     return (species_id = species_id, mode = mode, residual_mode = residual_mode, start = start,
-        g_tol = Float64(g_tol), iterations = iterations, ci_method = ci_method,
-        ci_level = Float64(ci_level))
+        coefficient_names = names, g_tol = Float64(g_tol), iterations = iterations,
+        ci_method = ci_method, ci_level = ci_level)
 end
 
-function _bridge_pmv_ci_flat(fit::PrecisionMultivariateFit, method::AbstractString,
-        level::Float64)
+function _bridge_pmv_ci_flat(fit::PrecisionMultivariateFit, method, level)
+    method = _bridge_pmv_ci_method(method)
+    level = _bridge_pmv_ci_level(level)
     if method == "none"
         return (status = "not_requested", target_names = String[],
             estimate = Float64[], lower = Float64[], upper = Float64[],
@@ -98,6 +125,42 @@ function _bridge_pmv_ci_flat(fit::PrecisionMultivariateFit, method::AbstractStri
         statuses = [String(x.status) for x in intervals])
 end
 
+function _bridge_pmv_response(y, family, d)
+    family === nothing && throw(ArgumentError(
+        "multivariate precision bridge: family is required"))
+    _bridge_family_key(_bridge_pmv_text(family, "family")) == "gaussian" || throw(ArgumentError(
+        "multivariate precision bridge: only Gaussian family is supported"))
+    y isa AbstractMatrix || throw(ArgumentError(
+        "multivariate precision bridge: y must be a traits-by-observations matrix"))
+    all(x -> x isa Real && isfinite(Float64(x)), y) || throw(ArgumentError(
+        "multivariate precision bridge: y must contain complete finite real values"))
+    Y = Matrix{Float64}(y)
+    n_traits, n_observations = size(Y)
+    n_traits > 0 && n_observations >= 2 || throw(ArgumentError(
+        "multivariate precision bridge: y needs at least one trait and two observations"))
+    d isa Real && !(d isa Bool) && isinteger(d) && 1 <= d <= n_traits || throw(ArgumentError(
+        "multivariate precision bridge: d must be an integer in the range 1:n_traits"))
+    return Y, Int(d)
+end
+
+function _bridge_pmv_fit_kwargs(opt, n_traits, d, X)
+    # The native fitter checks design shape, finiteness and full column rank.
+    if opt.coefficient_names !== nothing
+        q = if X === nothing
+            n_traits
+        elseif X isa AbstractArray && ndims(X) in (2, 3)
+            size(X, ndims(X))
+        else
+            throw(ArgumentError("multivariate precision bridge: X must be a matrix or 3D array"))
+        end
+        length(opt.coefficient_names) == q || throw(ArgumentError(
+            "multivariate precision bridge: expected $q coefficient_names"))
+    end
+    return (rank = d, mode = opt.mode, residual_mode = opt.residual_mode,
+        species_id = opt.species_id, X = X, coefficient_names = opt.coefficient_names,
+        start = opt.start, g_tol = opt.g_tol, iterations = opt.iterations)
+end
+
 """
     _bridge_fit_precision_multivariate(y, phylo; family, d, X=nothing,
                                        options=Dict())
@@ -110,32 +173,22 @@ is required and uses native 1-based tip indices; this prevents any implicit
 observation-to-tip map. Only `ci_method = "none"` or `"wald"` is supported.
 `residual_mode = "trait"` is the default; `"shared"` estimates one common
 observation residual variance using one packed log-SD coordinate.
+For a custom mean design, supply one unique string or symbol per column in
+`options["coefficient_names"]`. Integral R numeric ranks are accepted.
 This helper does not open the R `phylo_rr` public route.
 `fitted_values` is traits-by-observations and includes the fixed mean plus
 the conditional Gaussian random-effect mean at the returned parameters.
 `prediction_kind = "conditional_plugin"` does not imply convergence or
 prediction-interval support; inspect the returned fit diagnostics separately.
 """
-function _bridge_fit_precision_multivariate(y, phylo; family, d::Integer,
+function _bridge_fit_precision_multivariate(y, phylo; family, d,
         X = nothing, options = Dict())
-    family === nothing && throw(ArgumentError(
-        "multivariate precision bridge: family is required"))
-    _bridge_family_key(String(family)) == "gaussian" || throw(ArgumentError(
-        "multivariate precision bridge: only Gaussian family is supported"))
-    y isa AbstractMatrix || throw(ArgumentError(
-        "multivariate precision bridge: y must be a traits-by-observations matrix"))
-    Y = Matrix{Float64}(y)
+    Y, d = _bridge_pmv_response(y, family, d)
     n_traits, n_observations = size(Y)
-    n_traits > 0 && n_observations > 0 || throw(ArgumentError(
-        "multivariate precision bridge: y must have positive dimensions"))
-    1 <= d <= n_traits || throw(ArgumentError(
-        "multivariate precision bridge: d must lie in 1:n_traits"))
     pp = phylo isa PrecisionPhy ? phylo : admit_phylo_precision_payload(phylo)
     opt = _bridge_pmv_options(options, n_observations, pp.n_leaves)
-    fit = fit_precision_multivariate(Y, pp; rank = d, mode = opt.mode,
-        residual_mode = opt.residual_mode,
-        species_id = opt.species_id, X = X, start = opt.start,
-        g_tol = opt.g_tol, iterations = opt.iterations)
+    kwargs = _bridge_pmv_fit_kwargs(opt, n_traits, d, X)
+    fit = fit_precision_multivariate(Y, pp; kwargs...)
     unique = fit.phylo_unique_variance === nothing ? Float64[] :
         copy(fit.phylo_unique_variance)
     phylo_covariance = Matrix(fit.loading * fit.loading' +
