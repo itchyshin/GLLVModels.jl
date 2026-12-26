@@ -108,13 +108,178 @@ function Base.show(io::IO, f::GaussianREMLFit)
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
 
+# ---------------------------------------------------------------------------
+# Analytic Woodbury value & gradient for the non-phylo Gaussian REML fit
+# (issue #2172).
+#
+# With Σ = Λ Λᵀ + σ² I_p (σ = exp(η), σ² = exp(2η)),
+#      M = Σ_i X_iᵀ Σ⁻¹ X_i,  β̂ = M⁻¹ Σ_i X_iᵀ Σ⁻¹ y_i,  r_i = y_i − X_i β̂:
+#
+#   f(Λ, η) = −ℓ_REML = ½ [(np − q) log(2π) + n log|Σ| + log|M| + Σ_i r_iᵀ Σ⁻¹ r_i].
+#
+# By the envelope theorem (∂/∂β [Σ_i r_iᵀ Σ⁻¹ r_i] = 0 at β̂_GLS), the
+# differential with respect to a symmetric dΣ is
+#
+#   df = tr(G_Σ dΣ),   G_Σ = ½ (n Σ⁻¹ − H − U Uᵀ),
+#
+# where U = Σ⁻¹ R (p×n) and H = Σ_i (Σ⁻¹ X_i) M⁻¹ (Σ⁻¹ X_i)ᵀ = Σ_i W_iᵀ W_i
+# with W_i = L_M⁻¹ P_iᵀ (P_i = Σ⁻¹ X_i, M = L_M L_Mᵀ). Chaining through
+# dΣ = (dΛ) Λᵀ + Λ (dΛ)ᵀ + 2 σ² I_p dη gives
+#
+#   G_Λ = 2 G_Σ Λ = n Q − U (Rᵀ Q) − Σ_i W_iᵀ (L_M⁻¹ X_iᵀ Q),   Q = Σ⁻¹ Λ = σ⁻² Λ A_K⁻¹,
+#   g_η = 2 σ² tr(G_Σ) = n ((p − K) + tr(A_K⁻¹)) − σ² (‖W‖_F² + ‖U‖_F²),
+#
+# where A_K = I_K + σ⁻² Λᵀ Λ = U_Aᵀ U_A so tr(A_K⁻¹) = ‖U_A⁻¹‖_F².
+# Every term is evaluated in Woodbury form without forming a p×p Σ or H.
+# ---------------------------------------------------------------------------
+
+function _pack_reml_design(X::AbstractArray{<:Real, 3}, ::Type{T}) where {T <: AbstractFloat}
+    p, n, q = size(X)
+    X_mat = Matrix{T}(undef, p, q * n)
+    @inbounds for i in 1:n
+        offset = (i - 1) * q
+        for k in 1:q, t in 1:p
+            X_mat[t, offset + k] = convert(T, X[t, i, k])
+        end
+    end
+    return X_mat
+end
+
+function _gaussian_reml_fg!(F, G, θ::AbstractVector, y::AbstractMatrix,
+        X_mat::AbstractMatrix, p::Int, K::Int, q::Int)
+    rr = rr_theta_len(p, K)
+    T = float(promote_type(eltype(y), eltype(X_mat), eltype(θ)))
+    n = size(y, 2)
+    η = convert(T, θ[rr + 1])
+    σ² = exp(convert(T, 2) * η)
+    d_inv = exp(convert(T, -2) * η)
+    if !isfinite(η) || !isfinite(σ²) || σ² == zero(T) || !isfinite(d_inv) || d_inv == zero(T)
+        G !== nothing && fill!(G, convert(eltype(G), NaN))
+        return F === nothing ? nothing : convert(T, Inf)
+    end
+
+    θΛ = @view θ[1:rr]
+    Λ = unpack_lambda(eltype(θΛ) === T ? θΛ : Vector{T}(θΛ), p, K)
+    DinvΛ = d_inv .* Λ                                    # p×K
+    A_K = Matrix{T}(I, K, K)
+    mul!(A_K, Λ', DinvΛ, one(T), one(T))                  # K×K
+    if !all(isfinite, A_K)
+        G !== nothing && fill!(G, convert(eltype(G), NaN))
+        return F === nothing ? nothing : convert(T, Inf)
+    end
+    cA = cholesky(Symmetric(A_K); check = false)
+    if !issuccess(cA)
+        G !== nothing && fill!(G, convert(eltype(G), NaN))
+        return F === nothing ? nothing : convert(T, Inf)
+    end
+
+    yT = eltype(y) === T ? y : Matrix{T}(y)
+    XT = eltype(X_mat) === T ? X_mat : Matrix{T}(X_mat)
+
+    if q > 0
+        DinvX = d_inv .* XT                               # p×(q*n)
+        P = DinvX .- DinvΛ * (cA \ (Λ' * DinvX))          # Σ⁻¹ X, p×(q*n)
+        M = zeros(T, q, q)
+        vrhs = zeros(T, q)
+        @inbounds for i in 1:n
+            cols = ((i - 1) * q + 1):(i * q)
+            Xi = @view XT[:, cols]
+            Pi = @view P[:, cols]
+            mul!(M, Xi', Pi, one(T), one(T))
+            mul!(vrhs, Pi', @view(yT[:, i]), one(T), one(T))
+        end
+        if !all(isfinite, M)
+            G !== nothing && fill!(G, convert(eltype(G), NaN))
+            return F === nothing ? nothing : convert(T, Inf)
+        end
+        cM = cholesky(Symmetric(M); check = false)
+        if !issuccess(cM)
+            G !== nothing && fill!(G, convert(eltype(G), NaN))
+            return F === nothing ? nothing : convert(T, Inf)
+        end
+        logdet_M = logdet(cM)
+        β̂ = cM \ vrhs
+        R = copy(yT)
+        @inbounds for i in 1:n
+            cols = ((i - 1) * q + 1):(i * q)
+            mul!(@view(R[:, i]), @view(XT[:, cols]), β̂, -one(T), one(T))
+        end
+    else
+        P = XT
+        cM = nothing
+        logdet_M = zero(T)
+        R = yT
+    end
+
+    DinvR = d_inv .* R                                    # p×n
+    U = DinvR .- DinvΛ * (cA \ (Λ' * DinvR))              # Σ⁻¹ R, p×n
+
+    f = nothing
+    if F !== nothing
+        logdet_Σ = convert(T, 2 * p) * η + logdet(cA)
+        quad = dot(R, U)
+        f = convert(T, 0.5) * (convert(T, n * p - q) * log(convert(T, 2π)) +
+                               convert(T, n) * logdet_Σ + logdet_M + quad)
+    end
+
+    if G !== nothing
+        UA_inv = cA.U \ Matrix{T}(I, K, K)
+        tr_Ainv = sum(abs2, UA_inv)
+        Q = Matrix{T}(transpose(cA \ Matrix{T}(transpose(DinvΛ)))) # Σ⁻¹ Λ, p×K
+
+        GΛ = convert(T, n) .* Q
+        mul!(GΛ, U, R' * Q, -one(T), one(T))
+        tr_UUt = sum(abs2, U)
+
+        tr_H = zero(T)
+        if q > 0
+            W_buf = Matrix{T}(undef, q, p)
+            XtQ = Matrix{T}(undef, q, K)
+            c_buf = Matrix{T}(undef, q, K)
+            @inbounds for i in 1:n
+                cols = ((i - 1) * q + 1):(i * q)
+                Xi = @view XT[:, cols]
+                Pi = @view P[:, cols]
+                transpose!(W_buf, Pi)
+                ldiv!(cM.L, W_buf)
+                tr_H += sum(abs2, W_buf)
+                mul!(XtQ, Xi', Q)
+                copyto!(c_buf, XtQ)
+                ldiv!(cM.L, c_buf)
+                mul!(GΛ, W_buf', c_buf, -one(T), one(T))
+            end
+        end
+
+        g_eta = convert(T, n) * (convert(T, p - K) + tr_Ainv) - σ² * (tr_H + tr_UUt)
+        @inbounds for k in 1:K
+            G[k] = GΛ[k, k]
+        end
+        @inbounds for k in 1:K
+            for i in (k + 1):p
+                G[_lower_index(p, K, i, k)] = GΛ[i, k]
+            end
+        end
+        G[rr + 1] = g_eta
+    end
+
+    return f
+end
+
+function _gaussian_reml_negloglik_and_grad!(G::AbstractVector, y::AbstractMatrix,
+        X::AbstractArray{<:Real, 3}, θ::AbstractVector, p::Integer, K::Integer)
+    T = float(promote_type(eltype(y), eltype(X), eltype(θ)))
+    X_mat = _pack_reml_design(X, T)
+    return _gaussian_reml_fg!(zero(T), G, θ, y, X_mat, Int(p), Int(K), size(X, 3))
+end
+
 """
     fit_gaussian_reml(y, X; K, g_tol=1e-6, iterations=500) -> GaussianREMLFit
 
 Fit a Gaussian GLLVM by REML over `[vec(Λ); log σ_eps]` (the fixed effects `β` are
 profiled out via GLS each step, so they are not optimised parameters). `y` is `p×n`;
 `X` the `p×n×q` fixed-effect design (include an intercept column to REML-adjust for
-trait means). Warm start = OLS `β` → PPCA on the residuals. MoreThuente line search.
+trait means). Warm start = OLS `β` → PPCA on the residuals. MoreThuente line search
+with analytic Woodbury gradient.
 """
 function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing, K::Integer,
         g_tol::Real = 1e-6, iterations::Integer = 500)
@@ -162,9 +327,12 @@ function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask 
     Λ0, σ0 = ppca_init(yres, K)
     θ0 = vcat(pack_lambda(Λ0), log(σ0))
 
-    nll = θ -> -gaussian_reml_loglik(y, X, unpack_lambda(θ[1:rr], p, K), exp(θ[rr + 1]))
+    y_f = y isa Matrix{Float64} ? y : Matrix{Float64}(y)
+    X_mat = _pack_reml_design(X, Float64)
+    fg!(F, G, θ) = _gaussian_reml_fg!(F, G, θ, y_f, X_mat, p, K, q)
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.MoreThuente())
-    res = Optim.optimize(nll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations); autodiff = :forward)
+    res = Optim.optimize(Optim.only_fg!(fg!), θ0, ls,
+                         Optim.Options(g_tol = g_tol, iterations = iterations))
     θ̂ = Optim.minimizer(res)
     Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
     σ̂ = exp(θ̂[rr + 1])
