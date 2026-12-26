@@ -18,8 +18,8 @@
   #1882). Functions that read the flag follow it:
   `fit_studentt_gllvm` sends a fit that loses it to the existing rescaled retry, so that
   fitter can now return the retry's estimates where it returned the stalled ones;
-  `select_lv` chooses `best_k` among converged fits only, so it can choose another rank, or
-  stop with an error when no rank is left; `sanity_multi` reports the fit as not converged;
+  `select_lv` cannot choose a fit that stopped short in this way, so it can choose another
+  rank, or stop with an error when no rank is left; `sanity_multi` reports the fit as not converged;
   `fit_nb_gllvm` and `fit_gamma_gllvm_grouped` with `n_init > 1` still return the start with
   the highest log-likelihood when it stalled, now with `converged = false`, unless a converged
   start is within 1e-3 of it; and

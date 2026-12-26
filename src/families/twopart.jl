@@ -394,6 +394,7 @@ function _nb2_size_flat_verdict(conv::Bool, se_logr::Real, r::Real; caller::Abst
     @warn "$caller: the NB2 size r = $(round(r; sigdigits = 4)) is not identified ($why); " *
           "the likelihood is flat in r there. Reported as not converged; the estimates are " *
           "kept, and `confint` gives no standard error for r."
+    _note_fit_at_limit()       # a finished fit at a limit: `select_lv` can still choose it
     return false
 end
 

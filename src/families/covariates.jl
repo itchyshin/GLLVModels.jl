@@ -389,6 +389,7 @@ function _cov_disp_upper_verdict(conv::Bool, family, disp::Real;
                                  caller::AbstractString = "fit")
     (conv && _cov_nb2_at_poisson_limit(family, disp)) || return conv
     @warn "$caller: the NB2 size r ended at $(disp), above 1e6 (the Poisson limit), where the likelihood is flat in r and r is not identified; converged is false. A Poisson fit describes these data."
+    _note_fit_at_limit()       # a finished fit at a limit: `select_lv` can still choose it
     return false
 end
 

@@ -309,8 +309,9 @@ Each accepted `K` also gets the extra columns gllvmTMB's `select_lv` prints: `ai
 (printed `NA`, "not determined") unless you pass `pd_hessian = true`, which evaluates
 the Wald observed information once per accepted `K` through
 `confint(fit, Y; method = :wald)` and records whether it is usable. A fit that did not
-converge, or a fit type without a Wald route, gets `missing`, never `false`. The exception
-is a Student-t fit with an estimated `ν` above 1e6, which gets `false`.
+converge, or a fit type without a Wald route, gets `missing`, never `false`. The exceptions
+are a Student-t fit with an estimated `ν` above 1e6, which gets `false`, and a fit whose only
+fault is an NB2 size the data cannot estimate, whose other parameters are checked.
 
 The Hessian is not free, and its cost grows roughly with the square of the parameter
 count, which is why it is off by default. Measured on one Mac, sweeping `K = 1:3`:
@@ -323,7 +324,8 @@ about 9 to 10 times the fitting time (+3.5 s at `p = 10`, `n = 100`; +36 s at `p
 A rank whose search did not converge, or whose criterion is non-finite, stays in the table
 but cannot win `best_k`. A finished fit at a limit of the model can win: a trait that keeps no
 residual variance (a Heywood case), a species with only zeros in a ZIP, ZINB or hurdle Poisson
-fit, a Beta-binomial precision when every trial count is one. Such a fit has `converged = false`
+fit, a Beta-binomial precision when every trial count is one, an NB2 size that the data cannot
+estimate (ZINB and hurdle NB2 fits, and fits with row effects). Such a fit has `converged = false`
 and a warning says why; its log-likelihood is still comparable, so leaving it out would change
 the choice of `K`. A fit whose log-likelihood has no upper bound, as with a trait that has the
 same value at every site and its own variance, cannot win. Unlike R, a rank whose Hessian is not positive definite
@@ -504,7 +506,7 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
     crit = criterion === :aic ? aics : criterion === :bic ? bics : bicns
     eligible = findall(i -> finishes[i] && isfinite(crit[i]), eachindex(crit))
     isempty(eligible) && error("select_lv: no accepted K in 1:$Kmax has a finite $criterion " *
-                               "among converged fits; attempts: " *
+                               "among converged fits or finished fits at a limit; attempts: " *
                                join(("K=$(a.K) $(a.status) $(a.message)" for a in attempts), "; "))
     ibest = eligible[argmin(crit[eligible])]
 

@@ -1,8 +1,8 @@
 # A finished fit at a limit of the model says `converged = false`, but its log-likelihood can be
 # compared, so `select_lv` keeps it as a candidate. A failed search, or a limit at which the
 # likelihood has no upper bound, cannot be chosen.
-using GLLVModels, Test, Random, LinearAlgebra, StableRNGs, Logging, Statistics
-using Distributions: Normal, Poisson, Gamma
+using GLLVModels, Test, Random, LinearAlgebra, StableRNGs, Logging, Statistics, TOML
+using Distributions: Normal, Poisson, Gamma, NegativeBinomial
 
 _sl5_quiet(f) = with_logger(f, NullLogger())
 _sl5_message(sel, K) = only(a.message for a in sel.attempts if a.K == K)
@@ -108,6 +108,46 @@ end
     @test note(Y, [2.0, 1e14, 2.0])
     Y[2, :] .= 1.7
     @test !note(Y, [2.0, 1e14, 2.0])
+end
+
+@testset "an NB2 size the data cannot estimate does not stop select_lv" begin
+    # Counts without extra spread: the zero-inflated and hurdle NB2 fits stop where the
+    # likelihood is flat in r and say converged = false. The data are those of
+    # test_zinbr_1215.jl, where each K = 1 fit is flagged.
+    flat = TOML.parsefile(joinpath(@__DIR__, "..", "fixtures", "zinb_flat_size_1215.toml"))
+    for (family, fitter, name) in ((ZINegBin(), fit_zinb_gllvm, "zinb_flat"),
+                                   (HurdleNB(), fit_hurdle_nb_gllvm, "hnb_flat"))
+        Y = reshape(Int.(flat[name]["Y"]), 5, 80)
+        one = _sl5_quiet(() -> select_lv(Y; family = family, Kmax = 1))
+        @test one.best_k == 1
+        @test !one.best.converged && one.best.size_flagged
+        @test occursin("at a limit of the model", _sl5_message(one, 1))
+        sel = _sl5_quiet(() -> select_lv(Y; family = family, Kmax = 2))
+        # the same choice as without the rule
+        plain = _sl5_quiet(() -> select_lv(Y; family = family, Kmax = 2,
+            _fitter = (Y; family, K, kw...) -> fitter(Y; K = K, _flag_flat_size = false, kw...)))
+        @test sel.best_k == plain.best_k
+        @test sel.bic_sites == plain.bic_sites
+    end
+
+    # NB2 with a random row effect on Poisson counts: r runs past 1e6 (the data of
+    # test_nbedge_1215.jl).
+    Random.seed!(2)
+    η = 1.0 .+ 0.2 .* randn(5, 1) .+ 0.4 .* randn(1, 60)
+    Y = [rand(Poisson(exp(η[i, j]))) for i in 1:5, j in 1:60]
+    sel = _sl5_quiet(() -> select_lv(Y; family = NegativeBinomial(), Kmax = 1, row_eff = :random))
+    @test sel.best_k == 1
+    @test sel.best.dispersion > 1e6
+    @test !sel.best.converged && sel.best.size_flagged
+    @test occursin("at a limit of the model", _sl5_message(sel, 1))
+
+    # both rules leave the note, and only when they are the reason
+    for rule in (() -> GLLVModels._nb2_size_flat_verdict(true, 10.0, 50.0; caller = "t"),
+                 () -> GLLVModels._cov_disp_upper_verdict(true, NegativeBinomial(), 2e7; caller = "t"))
+        @test _sl5_quiet(() -> GLLVModels._with_limit_note(rule)) == (false, true)
+    end
+    @test _sl5_quiet(() -> GLLVModels._with_limit_note(
+        () -> GLLVModels._nb2_size_flat_verdict(false, 10.0, 50.0; caller = "t"))) == (false, false)
 end
 
 @testset "the note" begin
