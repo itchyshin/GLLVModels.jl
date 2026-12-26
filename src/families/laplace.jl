@@ -261,6 +261,7 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
             Matrix{T}(undef, p, K), Matrix{T}(undef, K, K), Vector{T}(undef, K)
         end
     restarted = false
+    converged = false
     for _ in 1:maxiter
         mul!(Λz, Λ, z)
         η  .= _clamp_eta.(β .+ off .+ Λz)
@@ -344,7 +345,16 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
                 z = z .+ Δ
             end
         end
-        step_taken * maximum(abs, Δ) < tol && break
+        if step_taken * maximum(abs, Δ) < tol
+            # A halved step can pass this test with the Newton step itself far from zero.
+            converged = maximum(abs, Δ) < tol
+            break
+        end
+    end
+    if !converged && _laplace_mode_should_backtrack(family) && !_laplace_mode_robust(family)
+        z = _laplace_mode_rescue(family, y, n, Λ, β, link, z;
+                                 mask = mask, offset = offset, weights = weights,
+                                 maxiter = maxiter, tol = tol)
     end
     alt_starts || return z
     # The weighted call passes `weights` on, so a family whose alternative-start search
@@ -355,6 +365,95 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
                                         maxiter = maxiter, tol = tol)
     return _laplace_mode_alt_starts(family, z, y, n, Λ, β, link;
                                     mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+end
+
+# Second stage of `_laplace_mode`, entered only when the Fisher-scoring search above ended
+# without a Newton step below `tol`. That search stops off the mode in two ways:
+#   * the iteration cap: where the observed curvature is far below the Fisher weight the
+#     Fisher step is too short and the search crawls (NB2 with a mean far above the count);
+#   * a small-step cycle: steps with norm(Δ) <= 1e-3 (1 + norm(z)) are taken unchecked, and
+#     where the observed curvature is more than twice the Fisher weight (Gamma or Exponential
+#     with y > 2μ, NB2 with r + y > 2(r + μ)) each such step overshoots past the mode by more
+#     than it started with, so the search never gets inside that radius.
+# `laplace_loglik_site` then evaluated the Laplace value at a point that is not the mode.
+# Here: Newton steps with the observed curvature of every cell where that is positive (the
+# Fisher weight elsewhere, so the matrix stays positive definite), every step checked against
+# the log posterior, and the search ends on the Newton step itself. Sites the first stage
+# already solved never reach this, so their modes are unchanged bit for bit. The start is
+# the better of the first stage's end point and z = 0.
+# The first stage can end at a point where the log density itself cannot be evaluated (a
+# Beta shape that underflowed to 0 throws a DomainError), a point it never evaluated. An
+# evaluation that throws counts as -Inf here and a Newton step that cannot be built ends the
+# search, so this stage raises nothing the first stage did not: the worst case is the first
+# stage's own answer.
+function _laplace_mode_rescue(family, y::AbstractVector, n::AbstractVector,
+        Λ::AbstractMatrix, β::AbstractVector, link::Link, z::AbstractVector;
+        mask = nothing, offset = nothing, weights = nothing, maxiter::Integer = 200,
+        tol::Real = 1e-9)
+    p = size(Λ, 1)
+    off = offset === nothing ? false : offset
+    logpost(zz) = try
+        _laplace_mode_logpost(family, y, n, Λ, β, link, zz;
+                              mask = mask, offset = offset, weights = weights)
+    catch err
+        err isa InterruptException && rethrow()
+        -Inf
+    end
+    q0 = logpost(z)
+    z00 = zero(z)
+    q00 = logpost(z00)
+    if isfinite(q00) && !(isfinite(q0) && q0 >= q00)
+        z, q0 = z00, q00
+    end
+    isfinite(q0) || return z
+    function newton_step(zc)
+        η  = _clamp_eta.(β .+ off .+ Λ * zc)
+        μ  = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
+        me = mu_eta.(Ref(link), η)
+        s  = _glm_score.(Ref(family), μ, n, me, y)
+        W  = _glm_weight.(Ref(family), μ, n, me)
+        @inbounds for t in 1:p
+            # a masked or zero-weight cell holds a placeholder response: not read
+            (mask === nothing || mask[t]) || continue
+            (weights === nothing || !iszero(weights[t])) || continue
+            wo = _glm_obs_weight(family, μ[t], n[t], me[t], y[t], link, η[t])
+            (isfinite(wo) && wo > zero(wo)) && (W[t] = wo)
+        end
+        if mask !== nothing
+            s = ifelse.(mask, s, zero(eltype(s)))
+            W = ifelse.(mask, W, zero(eltype(W)))
+        end
+        if weights !== nothing
+            s = ifelse.(iszero.(weights), zero(eltype(s)), weights .* s)
+            W = ifelse.(iszero.(weights), zero(eltype(W)), weights .* W)
+        end
+        return _safe_solve(Symmetric(Λ' * (W .* Λ) + I), Λ' * s .- zc)
+    end
+    for _ in 1:maxiter
+        Δ = try
+            newton_step(z)
+        catch err
+            err isa InterruptException && rethrow()
+            nothing
+        end
+        (Δ === nothing || !all(isfinite, Δ)) && break
+        slack = 1e-12 * (1 + abs(q0))     # rounding must not reject the last polishing steps
+        step = 1.0
+        accepted = false
+        for _half in 1:40
+            ztrial = z .+ step .* Δ
+            q1 = logpost(ztrial)
+            if isfinite(q1) && q1 >= q0 - slack
+                z, q0 = ztrial, q1
+                accepted = true
+                break
+            end
+            step *= 0.5
+        end
+        accepted || break
+        maximum(abs, Δ) < tol && break
+    end
+    return z
 end
 
 # ===========================================================================
