@@ -12,7 +12,7 @@
 @inline function _delta_gamma_logf(y::Float64, ηz, ηc, α)
     y > 0 || return -log1p(exp(ηz))                    # log(1 - pi), pi = logistic(eta_z)
     # from shape 1e3 the stable Gamma density (the expanded form below cancels, refs #1175)
-    α >= _GAMMA_STIRLING_FROM && return -log1p(exp(-ηz)) + _gamma_logpdf(α, exp(ηc), y)
+    α >= _GAMMA_STIRLING_FROM && return -log1p(exp(-ηz)) + _gamma_logpdf_logmean(α, ηc, y)
     return -log1p(exp(-ηz)) + α * log(α) - loggamma(α) - α * ηc +
            (α - 1) * log(y) - α * y * exp(-ηc)         # log pi + Gamma(shape alpha, mean exp(eta_c))
 end
@@ -100,7 +100,8 @@ function aghq_delta_gamma_problem(Y::AbstractMatrix, K; k, predictor::Symbol=:sh
             logjoint=v->joint(v,βz,βc,Λ,α,s)
             gradient=ForwardDiff.gradient(logjoint,z)
             g=maximum(abs,gradient)
-            ok && all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=mode_gradient_tol ||
+            ok && all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) &&
+                (g<=mode_gradient_tol || _aghq_mode_step_negligible(logjoint,z)) ||
                 error("AGHQ Delta-Gamma conditional mode failed at site $s (gradient_max=$g, tolerance=$mode_gradient_tol)")
             H=-ForwardDiff.hessian(logjoint,z)
             all(isfinite,H) && isposdef(Symmetric(H)) ||

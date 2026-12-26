@@ -155,13 +155,15 @@ end
 # ---------------------------------------------------------------------------
 # Information criteria: parameter count and log-likelihood accessors so the
 # generic `aic` / `bic` (src/postfit.jl) work for the SPDE-latent model.
-# Free parameters: β (p) + reduced lower-triangular loadings Λ + (κ, τ) +
+# Free parameters: β (p) + reduced lower-triangular loadings Λ + κ +
 # a dispersion parameter for the dispersion families (Gaussian σ², NB r).
+# τ is not counted: the likelihood is invariant under (Λ, τ) → (cΛ, cτ), so τ is
+# not separately identified from Λ (gllvmTMB maps log_tau_spde off the same way).
 # ---------------------------------------------------------------------------
 function _nparams(fit::SPDELatentFit)
     p, K = size(fit.Λ)
     ndisp = isnan(fit.dispersion) ? 0 : 1
-    return p + rr_theta_len(p, K) + 2 + ndisp
+    return p + rr_theta_len(p, K) + 1 + ndisp
 end
 _loglik(fit::SPDELatentFit) = fit.loglik
 
