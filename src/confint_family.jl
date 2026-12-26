@@ -385,6 +385,43 @@ function _check_ci_objective(fit, ad::_FamilyCI, offset, objective::Symbol, alt)
         "`newton_maxiter` / `newton_tol` differ from the fit's."))
 end
 
+# Trial counts `N` and the design `X` are data a fit does not store, so `confint` takes them
+# again. The adapters below read them inside the objective's `try`, where a mistake cannot
+# surface: an omitted `N` on a Binomial fit made with several trials puts every `y > 1`
+# outside its support, and an `N` or `X` of another size is read out of bounds. Both came
+# back as the failure sentinel, hence all-NaN standard errors and bounds with
+# `pd_hessian = false` and no message. Checked up front instead. These fit types have no
+# mask route (`_ci_refuse_mask`, or a fitter that refuses a mask), so every cell is observed.
+function _ci_check_cov_trials(fit, N, Y::AbstractMatrix)
+    fit.family isa Binomial || return nothing
+    p, n = size(Y)
+    N === nothing || size(N) == (p, n) || throw(ArgumentError(
+        "confint: N must be the $(p)×$(n) matrix of trial counts given to the fitter (the layout of Y); " *
+        "got an array of size $(size(N))."))
+    @inbounds for s in 1:n, t in 1:p
+        y = Y[t, s]; m = N === nothing ? 1 : N[t, s]
+        (y isa Real && m isa Real && y > m) || continue
+        throw(ArgumentError(N === nothing ?
+            "confint: Y[$t, $s] = $y exceeds one trial, the default when `N` is not passed. A " *
+            "Binomial $(nameof(typeof(fit))) does not store its trial counts: pass the `N` given to " *
+            "the fitter, confint(fit, Y; N = N)." :
+            "confint: Y[$t, $s] = $y exceeds N[$t, $s] = $m. `N` must be the trial counts the fit " *
+            "was made with."))
+    end
+    return nothing
+end
+
+function _ci_check_design(fit, X::AbstractArray{<:Real, 3}, Y::AbstractMatrix, p::Integer)
+    size(Y, 1) == p || throw(ArgumentError(
+        "confint: Y has $(size(Y, 1)) rows but this $(nameof(typeof(fit))) has p = $p traits; pass the " *
+        "response the fit was made with."))
+    n = size(Y, 2)
+    (size(X, 1) == p && size(X, 2) == n) || throw(ArgumentError(
+        "confint: X must be the $(p)×$(n)×q design given to the fitter (traits × units × covariates, " *
+        "matching Y); got an array of size $(size(X))."))
+    return nothing
+end
+
 # --- Poisson ---------------------------------------------------------------
 function _family_ci(fit::PoissonFit, Y::AbstractMatrix;
                     offset = nothing,
@@ -1940,6 +1977,7 @@ function _family_ci(fit::RowRandomFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
+    _ci_check_cov_trials(fit, N, Y)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, pack_lambda(fit.Λ), log(fit.σ_row), log(fit.dispersion)) :
                vcat(fit.β, pack_lambda(fit.Λ), log(fit.σ_row))
@@ -2369,6 +2407,7 @@ function _family_ci(fit::QuadraticFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); pK = p * K
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
+    _ci_check_cov_trials(fit, N, Y)
     Nm = N === nothing ? fill(1, p, n) : N
     θ = hasd ? vcat(fit.β, pack_lambda(fit.Λ), vec(fit.D), log(fit.dispersion)) :
                vcat(fit.β, pack_lambda(fit.Λ), vec(fit.D))
@@ -2398,6 +2437,7 @@ function _family_ci(fit::RowEffectFit, Y::AbstractMatrix;
     _ci_refuse_mask(fit, mask, Y)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); nfree = n - 1
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
+    _ci_check_cov_trials(fit, N, Y)
     Nm = N === nothing ? fill(1, p, n) : N
     ρfree0 = fit.ρ[2:end]                       # ρ_1 ≡ 0 reference
     θ = hasd ? vcat(fit.β, ρfree0, pack_lambda(fit.Λ), log(fit.dispersion)) :
@@ -2744,6 +2784,7 @@ function _family_ci(fit::ZIPCovFit, Y::AbstractMatrix;
         "confint on a ZIPCovFit needs the design `X`: confint(fit, Y; method=…, X=X)"))
     p, K = size(fit.Λc); n = size(Y, 2); rr = rr_theta_len(p, K)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
+    _ci_check_design(fit, X, Y, p)
     q = length(γ_free_idx)
     γz_free = fit.γz[γ_free_idx]
     γc_free = fit.γc[γ_free_idx]
@@ -2843,6 +2884,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
         "confint on a ZINBCovFit needs the design `X`: confint(fit, Y; method=…, X=X)"))
     p, K = size(fit.Λc); n = size(Y, 2); rr = rr_theta_len(p, K)
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
+    _ci_check_design(fit, X, Y, p)
     q = length(γ_free_idx)
     γz_free = fit.γz[γ_free_idx]
     γc_free = fit.γc[γ_free_idx]
@@ -3177,6 +3219,7 @@ function _family_ci(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix;
     length(fit.γ_fixed) == q_full || throw(ArgumentError(
         "fit.γ_fixed length ($(length(fit.γ_fixed))) must equal length(fit.γ) = $q_full"))
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
+    _ci_check_design(fit, X, Y, p)
     q = length(γ_free_idx)
     γ_free = fit.γ[γ_free_idx]
     τ_free = _pack_free_tau_pertrait(fit.τ, C)
@@ -3344,6 +3387,8 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
     length(fit.γ_fixed) == q_full || throw(ArgumentError(
         "fit.γ_fixed length ($(length(fit.γ_fixed))) must equal length(fit.γ) = $q_full"))
     Xfit, γ_free_idx = _slice_fixed_X(X, fit.γ_fixed)
+    _ci_check_design(fit, X, Y, p)
+    _ci_check_cov_trials(fit, N, Y)
     q = length(γ_free_idx)
     lk = fit.link; has_disp = !isnan(fit.dispersion)
     Nm = N === nothing ? fill(1, p, n) : N
