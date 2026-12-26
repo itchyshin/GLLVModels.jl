@@ -53,6 +53,9 @@ struct IsdmSources
     observation::Dict{Symbol, Any}
 end
 
+Base.length(s::IsdmSources) = length(s.names)
+Base.keys(s::IsdmSources) = copy(s.names)
+
 Base.show(io::IO, s::IsdmSources) = print(io, "IsdmSources(",
     join(("$(n) = $(_isdm_law_label(s.fid[i], s.lid[i]))" for (i, n) in enumerate(s.names)), ", "),
     ")")
@@ -100,6 +103,7 @@ _isdm_admitted_law_id(family, link) =
     family isa Binomial && link isa CLogLogLink ? (1, 2) : nothing
 
 """
+    isdm_source(family, observation) -> IsdmSource
     isdm_source(family; observation) -> IsdmSource
 
 Declare one iSDM source with a source-specific observation formula, the twin
@@ -128,16 +132,21 @@ function isdm_source(family; observation = nothing)
     return IsdmSource(fl[1], fl[2], Expr(:call, :~, rhs))
 end
 
+isdm_source(family, observation) = isdm_source(family; observation = observation)
+
 # Right-hand side of a one-sided formula expression, or `nothing`. Julia parses
 # `:(~ observer + method)` as `(~observer) + method` (unary `~` binds tightly),
 # so the leading `~` is stripped from the leftmost leaf and the whole
 # expression is taken as the right-hand side.
 function _isdm_one_sided_rhs(ex)
-    ex isa Expr && ex.head === :call || return nothing
+    ex isa Expr && ex.head === :call && length(ex.args) >= 2 || return nothing
     if ex.args[1] === :~
         return length(ex.args) == 2 ? ex.args[2] : nothing
     end
-    length(ex.args) >= 2 || return nothing
+    # Only an infix expression can continue a leading ~. A call such as
+    # f(~x, y) contains a formula but is not itself a formula.
+    length(ex.args) >= 3 && ex.args[1] isa Symbol &&
+        Base.isbinaryoperator(ex.args[1]) || return nothing
     inner = _isdm_one_sided_rhs(ex.args[2])
     inner === nothing && return nothing
     out = copy(ex)
@@ -155,6 +164,8 @@ gives either a bare law (`Poisson()` for a count stream, `(Binomial(),
 CLogLogLink())` or `(Bernoulli(), CLogLogLink())` for a detection/non-detection
 stream) or an [`isdm_source`](@ref) with its observation formula.
 `Bernoulli()` is normalised to `Binomial()` (one trial).
+Named pairs precede keyword sources in `keys(fam)`. Names must be nonempty
+and distinct. As in R's `nzchar` check, whitespace is preserved.
 
 ```julia
 fam = isdm_sources(gbif = Poisson(), survey = (Binomial(), CLogLogLink()))
@@ -185,7 +196,7 @@ function isdm_sources(args...; kwargs...)
     for (k, v) in kwargs
         push!(decls, k => v)
     end
-    (length(decls) < 2 || !named) && throw(ArgumentError(
+    (length(decls) < 2 || !named || any(d -> first(d) === Symbol(""), decls)) && throw(ArgumentError(
         "`isdm_sources()` needs at least two named sources. Each argument is named for a " *
         "source and gives its observation law, e.g. " *
         "isdm_sources(gbif = Poisson(), survey = (Binomial(), CLogLogLink()))."))
