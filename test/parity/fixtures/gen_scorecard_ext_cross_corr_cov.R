@@ -1,0 +1,140 @@
+#!/usr/bin/env Rscript
+## PROVENANCE: numeric oracle for scorecard rows ext_extract_cross_correlations and
+## ext_predict_cross_covariance (refs #1649). Regenerates
+## scorecard_ext_cross_corr_cov.toml (+ optional .json) from the cross_lineage_p1 data/K CSVs (same fit as
+## test/fixtures/gen_cross_lineage_p1.R). Requires gllvmTMB at commit c6a2bce (scorecard pin)
+## unless GLLVM_SCORECARD_RLIB points at an install with build-provenance.dcf.
+##
+## Comparison rule (documented in JSON):
+##   ext_extract_cross_correlations: Julia positional submatrix of tier total correlation
+##     vs R extract_Sigma(..., part = "total", link_residual = "none")$R submatrix
+##     (R extract_cross_correlations() aborts without a multinomial trait).
+##   ext_predict_cross_covariance: pointwise covariance = kernel_value * gamma_shape vs R
+##     predict_cross_covariance(fit, level = "cross", ...).
+##
+## Run (from repo root):
+##   export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+##   Rscript test/parity/fixtures/gen_scorecard_ext_cross_corr_cov.R
+
+args <- commandArgs(trailingOnly = TRUE)
+outdir <- if (length(args) >= 1L) args[1L] else dirname(normalizePath(sys.frame(1)$ofile, winslash = "/"))
+if (!nzchar(outdir) || outdir == ".") outdir <- getwd()
+fixdir <- normalizePath(file.path(outdir, "..", "..", "fixtures"), winslash = "/")
+
+rlib <- Sys.getenv("GLLVM_SCORECARD_RLIB", Sys.getenv("GLLVM_P1_RLIB", "/tmp/rlib-gllvm"))
+if (nzchar(rlib)) .libPaths(c(rlib, .libPaths()))
+Sys.setenv(OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1")
+suppressPackageStartupMessages(library(gllvmTMB))
+library(TMB)
+TMB::openmp(1)
+sha <- Sys.getenv("GLLVM_SCORECARD_GLLVMTMB_SHA", "c6a2bce")
+prov <- Sys.getenv("GLLVM_SCORECARD_PROVENANCE", "")
+if (nzchar(prov) && file.exists(prov)) {
+  p <- read.dcf(prov)
+  sha <- trimws(p[1, "GitSHA"])
+}
+
+sp <- c(paste0("H", 1:8), paste0("P", 1:8))
+tr <- c("h_size", "h_defence", "p_size", "p_attack")
+host_i <- 1:2
+partner_j <- 3:4
+d <- read.csv(file.path(fixdir, "cross_lineage_p1_data.csv"))
+K_csv <- as.matrix(read.csv(file.path(fixdir, "cross_lineage_p1_K.csv"), check.names = FALSE))
+dimnames(K_csv) <- list(sp, sp)
+d$site <- factor(d$site)
+d$trait <- factor(d$trait, levels = tr)
+d$species <- factor(d$species, levels = sp)
+
+ctl <- gllvmTMBcontrol(optArgs = list(control = list(rel.tol = 1e-12, sing.tol = 1e-12,
+                                                       x.tol = 1e-12, eval.max = 4000L,
+                                                       iter.max = 3000L)))
+f <- suppressMessages(gllvmTMB(
+  value ~ 0 + trait + kernel_latent(species, K = K_csv, d = 3, name = "cross", unique = FALSE),
+  data = d, unit = "site", trait = "trait", family = gaussian(), control = ctl))
+stopifnot(f$opt$convergence == 0L, isTRUE(f$sd_report$pdHess))
+
+S <- suppressMessages(extract_Sigma(f, level = "cross", part = "total", link_residual = "none"))
+R_ref <- S$R[host_i, partner_j, drop = FALSE]
+
+row_levels <- c("H1", "H2")
+col_levels <- c("P1", "P2")
+row_traits <- c("h_size", "h_defence")
+col_traits <- c("p_size", "p_attack")
+pred <- predict_cross_covariance(f, level = "cross",
+  row_levels = row_levels, col_levels = col_levels,
+  row_traits = row_traits, col_traits = col_traits)
+
+fmt <- function(x) as.numeric(x)
+oracle <- list(
+  provenance = list(
+    generator = "test/parity/fixtures/gen_scorecard_ext_cross_corr_cov.R",
+    seed_note = "data from cross_lineage_p1_data.csv (set.seed(20261005L) in gen_cross_lineage_p1.R)",
+    gllvmtmb_sha = sha,
+    gllvmtmb_version = as.character(packageVersion("gllvmTMB")),
+    r_version = R.version.string,
+    rule_extract_cross_correlations = paste(
+      "Julia extract_cross_correlations(GaussianSourcesFit) submatrix equals",
+      "R extract_Sigma(level=cross, part=total, link_residual=none)$R submatrix;",
+      "not R extract_cross_correlations() (multinomial-only)."
+    ),
+    rule_predict_cross_covariance = "Julia predict_cross_covariance vs R predict_cross_covariance on the same kernel_latent fit; compare covariance column."
+  ),
+  fit = list(loglik = fmt(logLik(f)), converged = TRUE),
+  extract_cross_correlations = list(
+    level = "cross",
+    traits_i = tr[host_i],
+    traits_j = tr[partner_j],
+    matrix = fmt(R_ref)
+  ),
+  predict_cross_covariance = list(
+    level = "cross",
+    row_levels = row_levels,
+    col_levels = col_levels,
+    row_traits = row_traits,
+    col_traits = col_traits,
+    covariance = fmt(pred$covariance),
+    kernel_value = fmt(pred$kernel_value),
+    gamma_shape = fmt(pred$gamma_shape)
+  )
+)
+
+fmtv <- function(x) paste(vapply(as.numeric(x), function(z) sprintf("%.17g", z), ""), collapse = ", ")
+json_path <- file.path(outdir, "scorecard_ext_cross_corr_cov.json")
+jsonlite::write_json(oracle, json_path, auto_unbox = TRUE, digits = 17, pretty = TRUE)
+toml_path <- file.path(outdir, "scorecard_ext_cross_corr_cov.toml")
+lines <- c(
+  "# PROVENANCE: generated by test/parity/fixtures/gen_scorecard_ext_cross_corr_cov.R",
+  "# (refs #1649). Same cross_lineage_p1 data/K as test/fixtures/gen_cross_lineage_p1.R.",
+  "",
+  "[provenance]",
+  paste0("generator = \"", oracle$provenance$generator, "\""),
+  paste0("seed_note = \"", oracle$provenance$seed_note, "\""),
+  paste0("gllvmtmb_sha = \"", oracle$provenance$gllvmtmb_sha, "\""),
+  paste0("gllvmtmb_version = \"", oracle$provenance$gllvmtmb_version, "\""),
+  paste0("r_version = \"", oracle$provenance$r_version, "\""),
+  paste0("rule_extract_cross_correlations = \"", oracle$provenance$rule_extract_cross_correlations, "\""),
+  paste0("rule_predict_cross_covariance = \"", oracle$provenance$rule_predict_cross_covariance, "\""),
+  "",
+  "[fit]",
+  paste0("loglik = ", oracle$fit$loglik),
+  "converged = true",
+  "",
+  "[extract_cross_correlations]",
+  "level = \"cross\"",
+  paste0("traits_i = [\"", paste(oracle$extract_cross_correlations$traits_i, collapse = "\", \""), "\"]"),
+  paste0("traits_j = [\"", paste(oracle$extract_cross_correlations$traits_j, collapse = "\", \""), "\"]"),
+  paste0("matrix = [", fmtv(oracle$extract_cross_correlations$matrix), "]"),
+  "",
+  "[predict_cross_covariance]",
+  "level = \"cross\"",
+  paste0("row_levels = [\"", paste(oracle$predict_cross_covariance$row_levels, collapse = "\", \""), "\"]"),
+  paste0("col_levels = [\"", paste(oracle$predict_cross_covariance$col_levels, collapse = "\", \""), "\"]"),
+  paste0("row_traits = [\"", paste(oracle$predict_cross_covariance$row_traits, collapse = "\", \""), "\"]"),
+  paste0("col_traits = [\"", paste(oracle$predict_cross_covariance$col_traits, collapse = "\", \""), "\"]"),
+  paste0("covariance = [", fmtv(oracle$predict_cross_covariance$covariance), "]"),
+  paste0("kernel_value = [", fmtv(oracle$predict_cross_covariance$kernel_value), "]"),
+  paste0("gamma_shape = [", fmtv(oracle$predict_cross_covariance$gamma_shape), "]"),
+  ""
+)
+writeLines(lines, toml_path)
+cat("wrote", json_path, "and", toml_path, "\n")

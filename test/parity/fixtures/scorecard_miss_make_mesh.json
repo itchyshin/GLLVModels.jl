@@ -1,0 +1,32 @@
+{
+  "provenance": {
+    "generator": "test/parity/fixtures/gen_scorecard_miss_make_mesh.R",
+    "gllvmtmb_root": "/agent/repos/gllvmTMB",
+    "gllvmtmb_sha": "79f276a",
+    "r_version": "R version 4.3.3 (2024-02-29)",
+    "note": "mesh vertex positions may differ by algorithm; n_vertices, loc_xy, A_st row sums, CRS, and UTM km columns are pinned."
+  },
+  "spatial_cutoff": {
+    "xy_cols": ["x", "y"],
+    "cutoff": 0.25,
+    "n_vertices": 35,
+    "loc_xy": {
+      "x": [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+      "y": [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]
+    },
+    "A_row_sums": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  },
+  "get_crs": {
+    "ll_names": ["longitude", "latitude"],
+    "epsg": 32609
+  },
+  "add_utm_columns": {
+    "ll_names": ["longitude", "latitude"],
+    "units": "km",
+    "epsg": 32609,
+    "longitude": [-130, -131.40000000000001],
+    "latitude": [52.100000000000001, 53.399999999999999],
+    "X": [431.50337959001274, 340.44107787355478],
+    "Y": [5772.6322849319213, 5919.4522579526001]
+  }
+}
