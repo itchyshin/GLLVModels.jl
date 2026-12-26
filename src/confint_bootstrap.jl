@@ -375,6 +375,11 @@ function bootstrap_ci(fit::GllvmFit;
             "X second dim ($(size(X, 2))) must equal n_sites ($n)"))
         size(X, 3) == q || throw(ArgumentError(
             "X third dim ($(size(X, 3))) must equal fitted q ($q)"))
+        # A non-finite X makes every simulated data set non-finite: all refits fail and the
+        # call returned all-NaN bounds after running them.
+        all(isfinite, X) || throw(ArgumentError(
+            "bootstrap_ci: X holds a non-finite value, so the bootstrap cannot simulate from it, " *
+            "even if the fitter accepted it"))
     end
     if has_phy_block && Σ_phy === nothing
         throw(ArgumentError(
@@ -384,6 +389,8 @@ function bootstrap_ci(fit::GllvmFit;
     if Σ_phy !== nothing
         size(Σ_phy, 1) == p && size(Σ_phy, 2) == p || throw(ArgumentError(
             "Σ_phy must be p × p; got $(size(Σ_phy)) for p = $p"))
+        has_phy_block && !all(isfinite, Σ_phy) && throw(ArgumentError(
+            "bootstrap_ci: Σ_phy holds a non-finite value; pass the matrix given to the fitter"))
     end
 
     θ̂ = fit.pars.θ_packed
@@ -403,7 +410,13 @@ function bootstrap_ci(fit::GllvmFit;
     Λ_phy_aug = nothing
     if has_phy_block
         Σ_phy_sym = Symmetric((Σ_phy + Σ_phy') ./ 2)
-        L_phy = cholesky(Σ_phy_sym).L
+        # The phylogenetic effect is simulated through this factor. A Σ_phy that is not
+        # positive definite raised a bare PosDefException here.
+        chol_phy = cholesky(Σ_phy_sym; check = false)
+        issuccess(chol_phy) || throw(ArgumentError(
+            "bootstrap_ci: Σ_phy is singular or not positive definite, so the bootstrap cannot " *
+            "simulate from it, even if the fitter accepted it"))
+        L_phy = chol_phy.L
         # Λ_phy_aug = hcat(Λ_phy, σ_phy) (each present only if its flag is on)
         pieces = AbstractMatrix{Float64}[]
         if K_phy > 0 && fit.pars.Λ_phy !== nothing

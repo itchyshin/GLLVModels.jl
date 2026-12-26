@@ -389,11 +389,27 @@ _cov_dispname(f)                  = "disp"
 # the Binomial trial count (ignored otherwise). Used by predict-side simulation
 # and the bootstrap CI.
 _cov_sample(::Poisson, μ, nt, rng)          = rand(rng, Poisson(max(μ, 1e-12)))
-_cov_sample(f::NegativeBinomial, μ, nt, rng) = (m = max(μ, 1e-12); rand(rng, NegativeBinomial(f.r, f.r / (f.r + m))))
-_cov_sample(f::NB1, μ, nt, rng) = begin
-    m = max(μ, 1e-12)
-    rand(rng, NegativeBinomial(m / f.φ, 1 / (1 + f.φ)))
-end
+# Sampling distribution of an NB2 count with mean `μ` and size `r` (Var = μ + μ²/r), and of
+# an NB1 count with mean `μ` and `φ` (Var = μ(1 + φ)). Both are drawn through
+# `NegativeBinomial(size, p)`, whose sampler uses (1 - p) / p. For NB2, p = r / (r + μ)
+# loses the mean as r grows: 1 - p has relative error eps·r / μ, the drawn mean is 10% off
+# near r = 1e16·μ, and above that p rounds to 1 and every draw is 0. Fits on counts with no
+# overdispersion do stop there (per-species r up to 1e38 has been seen), so a simulated or
+# bootstrap data set from such a fit was all zeros. NB1 does the same as φ falls below 1e-16.
+# The draw is Poisson(μ) once r >= 1e12·max(μ, 1) (NB1: φ <= 1e-12): there the variance exceeds
+# μ by a factor of at most 1 + 1e-12, below what any sample can show. Below that size the call
+# is the one used before, so seeded draws of those fits do not change. For a mean well under 1
+# the old draw loses accuracy earlier (its error grows with r / μ, not r); those cells are left
+# as they were.
+# `_nb_grouped_dist` (families/nb_grouped_postfit.jl) switches at 1e6, not 1e12, because it
+# serves residuals: no seeded draw depends on it.
+_nb2_draw_dist(r::Real, μ::Real) =
+    r >= 1e12 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
+_nb1_draw_dist(φ::Real, μ::Real) =
+    φ <= 1e-12 ? Poisson(μ) : NegativeBinomial(μ / φ, 1 / (1 + φ))
+
+_cov_sample(f::NegativeBinomial, μ, nt, rng) = rand(rng, _nb2_draw_dist(f.r, max(μ, 1e-12)))
+_cov_sample(f::NB1, μ, nt, rng) = rand(rng, _nb1_draw_dist(f.φ, max(μ, 1e-12)))
 _cov_sample(::Binomial, μ, nt, rng)         = rand(rng, Binomial(nt, clamp(μ, 1e-12, 1 - 1e-12)))
 function _cov_sample(f::Beta, μ, nt, rng)
     m = clamp(μ, 1e-6, 1 - 1e-6)
@@ -845,4 +861,45 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
     return GllvmCovFit(family, β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, disp̂,
         lk, loglik, conv, iters, prior_metadata, diagnostics,
         family isa Binomial ? _cov_stored_trials(Nm) : nothing)
+end
+
+# Post-fit response check for the getLV / predict methods of the fit types built on the
+# offset-aware Laplace kernel (row-effect, random-row, species-covariate, fourth-corner,
+# constrained-ordination, quadratic). The latent scores are conditional modes GIVEN `Y`,
+# and the mode search has no error path: a NaN cell makes the first step non-finite and
+# the whole site is returned at z = 0, and a Binomial count above the trial count (what
+# an omitted `N` gives after an `N > 1` fit) yields a finite, wrong mode. Both are
+# refused here, with the fitters' own support table (`_family_support_kind`).
+# `N` may have more columns than `Y` (only the first `size(Y, 2)` are read). A method with a
+# `mask` keyword passes its resolved observation mask as `mask` (`false` cells are not read, so
+# they are not checked) and `takes_mask = true`, which changes the advice in the message.
+function _check_postfit_response(family, Y::AbstractMatrix, N, caller::AbstractString;
+        mask = nothing, takes_mask::Bool = false)
+    p, n = size(Y)
+    N === nothing || (size(N, 1) == p && size(N, 2) >= n) || throw(DimensionMismatch(
+        "$caller: N must have a row for each row and a column for each column of Y, " *
+        "$(size(Y)); got $(size(N))"))
+    kind = _family_support_kind(family)
+    kind === nothing && return nothing
+    for s in 1:n, t in 1:p
+        (mask === nothing || mask[t, s]) || continue
+        y = Y[t, s]
+        nt = N === nothing ? 1 : N[t, s]
+        _in_support(kind, y, nt) && continue
+        trials = kind === :binomial ? " with N[$t, $s] = $nt" : ""
+        hint = if kind === :binomial && N === nothing && isfinite(y) && y > nt
+            " `N` was not given, so one trial per cell is assumed: pass the trial counts the " *
+            "model was fitted with."
+        elseif takes_mask
+            " If this cell was masked or missing in the fit, mark it `missing` in Y or pass " *
+            "the observation mask as `mask` (true = observed)."
+        else
+            " If this cell was masked or missing in the fit, put a valid value there: this " *
+            "method takes no mask, so it uses that value as an observed response."
+        end
+        throw(ArgumentError("$caller: Y[$t, $s] = $y is outside the " *
+            _support_text(kind) * trials * ". The latent scores are conditional modes " *
+            "given Y, so every observed cell must hold a valid response." * hint))
+    end
+    return nothing
 end

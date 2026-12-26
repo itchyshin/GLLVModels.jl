@@ -47,6 +47,17 @@ const _CIFit = Union{_FamilyFit, _TwoPartFit, _GroupedDispersionFit, _GroupedDis
                      GllvmCovFit, ZIPCovFit, ZINBCovFit, OrderedBetaFit, QuadraticFit, RowEffectFit,
                      TruncatedNegBin2PerTraitFit, ZiFit}
 
+# Fit types whose `_family_ci` adapter has no `mask` keyword at all: it arrived in the
+# adapter's `kwargs...` and was dropped, so `confint(fit, Y; mask = M)` returned the intervals
+# of the all-cells objective with no message (a ZIP fit, p = 4, n = 60, five cells masked: the
+# standard errors were equal to the unmasked ones to the last digit). The interval code has no
+# mask route for these types, whether or not a fitter does (`fit_delta_gamma_gllvm_va` takes a
+# mask and returns a `DeltaGammaFit`), so the keyword is refused as for the types that call
+# `_ci_refuse_mask` themselves. A mask with no `false` entry still passes.
+const _NoMaskKeywordCIFit = Union{LognormalFit, StudentTFit, RowRandomFit, DeltaLogNormalFit, DeltaGammaFit,
+                                  BetaHurdleFit, QuadraticFit, HurdlePoissonFit, HurdleNBFit, ZIPFit,
+                                  ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, ZiFit, MultinomialFit}
+
 # ---------------------------------------------------------------------------
 # Per-family adapter. Bundles everything the generic routines need:
 #   θ        — MLE working vector (matches the fitter's negll layout)
@@ -240,7 +251,7 @@ const _OffsetCIFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaF
                            NBGroupedFit, NB1GroupedFit,
                            BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit,
                            TweediePerTraitPowerFit, DeltaLogNormalFit, DeltaGammaFit,
-                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit}
+                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit, LognormalFit}
 
 # Offset column for unit `s` in a simulation (0 when there is no offset).
 _ci_offcol(::Nothing, s::Integer) = 0.0
@@ -282,6 +293,45 @@ function _ci_offset(offset, Y::AbstractMatrix, mask)
             "confint: offset must be finite at every observed cell; got $(O[t, s]) at trait $t, unit $s."))
     end
     return O
+end
+
+# Whether `confint(fit, Y; method = :bootstrap)` has a route for this fit. `QuadraticFit`,
+# `RowEffectFit` and `CensoredPoissonFit` have no simulator, and a Student-t fit with
+# estimated ν is refused in `confint`.
+_ci_has_bootstrap(fit) = !(fit isa Union{QuadraticFit, RowEffectFit, CensoredPoissonFit} ||
+                           (fit isa StudentTFit && fit.estimated_nu))
+
+# The adapter's objective must be computable at the fitted values. Every adapter wraps its
+# marginal in a `try` and returns the barrier 1e12 when the marginal throws or is not finite,
+# which is right inside an optimiser or a profile search but wrong at the estimates themselves:
+# the finite-difference Hessian of a constant is all NaN, so `confint`, `stderror` and `vcov`
+# returned NaN for every term with `pd_hessian = false` and no message. The case that reaches
+# this most often is a fit made from a `Y` with `missing` cells on a fit type whose adapter
+# has no route for unobserved cells (`GllvmCovFit`, `RowEffectFit`, `OrdinalPerTraitCovFit`,
+# `BetaBinomialFit`, `TweedieFit`, `OrderedBetaFit`): the marginal throws on the first
+# `missing`. It is refused here, with the count of `missing` cells when there are any.
+# Wald and profile only: the bootstrap never evaluates the objective on `Y`.
+function _ci_require_objective(fit, ad::_FamilyCI, Y::AbstractMatrix)
+    v = try
+        ad.nll(ad.θ)
+    catch e
+        e isa InterruptException && rethrow()
+        NaN
+    end
+    (isfinite(v) && v != 1e12) && return nothing
+    T = nameof(typeof(fit))
+    nmiss = Missing <: eltype(Y) ? count(ismissing, Y) : 0
+    nmiss > 0 && throw(ArgumentError(
+        "confint: Y has $nmiss `missing` cell(s), and the interval code for $T has no route for " *
+        "unobserved cells, so the log-likelihood of the fit cannot be evaluated and every standard " *
+        "error would be NaN. Wald and profile intervals for a fit made from a Y with missing cells " *
+        "are not available for this fit type." *
+        (_ci_has_bootstrap(fit) ?
+         " method = :bootstrap still works; the data sets it simulates have no missing cells." : "")))
+    throw(ArgumentError(
+        "confint: the log-likelihood of this $T cannot be evaluated at the fitted values on the " *
+        "data given (the marginal threw or was not finite), so every standard error would be NaN. " *
+        "Pass the Y (and N, X, offset, mask) the fit was made from."))
 end
 
 # The objective `ad` rebuilds must be the fit's own. At the fitted values it reproduces the
@@ -513,7 +563,7 @@ function _family_ci(fit::NBFit, Y::AbstractMatrix;
         return isfinite(v) ? v : 1e12
     end
     simulate = rng -> _glm_simulate_counts(rng, fit.β, fit.Λ, link, n, offset,
-                                           (rg, μ) -> (m = max(μ, 1e-12); NegativeBinomial(fit.r, fit.r / (fit.r + m))))
+                                           (rg, μ) -> _nb2_draw_dist(fit.r, max(μ, 1e-12)))
     refit = function (Yb)
         fb = try fit_nb_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
         θb = vcat(fb.β, pack_lambda(fb.Λ), log(fb.r))
@@ -545,7 +595,7 @@ function _family_ci(fit::NB1Fit, Y::AbstractMatrix;
         return isfinite(v) ? v : 1e12
     end
     simulate = rng -> _glm_simulate_counts(rng, fit.β, fit.Λ, link, n, offset,
-                                           (rg, μ) -> (m = max(μ, 1e-12); NegativeBinomial(m / fit.φ, 1 / (1 + fit.φ))))
+                                           (rg, μ) -> _nb1_draw_dist(fit.φ, max(μ, 1e-12)))
     refit = function (Yb)
         fb = try fit_nb1_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ)), converged = fb.converged,
@@ -690,15 +740,22 @@ end
 # One-part lognormal: packing [β; pack(Λ); log σ]; closed-form y-scale NLL
 # (`lognormal_marginal_loglik`). No public docstring — keeps Documenter
 # `:missing_docs` clean (adapters are internal).
-function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
+#
+# `offset` is the fit's offset (p×n, or `nothing`): `log(y) = β + offset + Λz + ε`, so the
+# objective is that of the offset-removed response `y · exp(−offset)`, whose own Jacobian
+# term `Σ(log y − offset)` is brought back to the y scale by subtracting `Σ offset`. The
+# parametric bootstrap draws with the offset and refits with it.
+function _family_ci(fit::LognormalFit, Y::AbstractMatrix; offset = nothing, kwargs...)
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K)
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.σ))
+    Yo = offset === nothing ? Y : Y ./ exp.(offset)
+    sumO = offset === nothing ? 0.0 : sum(offset)
     nll = function (θv)
         β = θv[1:p]
         Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         σ = exp(θv[p + rr + 1])
         v = try
-            -lognormal_marginal_loglik(Y, Λ, β, σ)
+            -(lognormal_marginal_loglik(Yo, Λ, β, σ) - sumO)
         catch
             return 1e12
         end
@@ -708,7 +765,7 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
         Yb = Matrix{Float64}(undef, p, n)
         σ = fit.σ
         @inbounds for s in 1:n
-            η = fit.β .+ fit.Λ * randn(rng, K)
+            η = fit.β .+ fit.Λ * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
                 Yb[t, s] = exp(η[t] + σ * randn(rng))
             end
@@ -716,7 +773,7 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; kwargs...)
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_lognormal_gllvm(Yb; K = K) catch; return nothing end
+        fb = try fit_lognormal_gllvm(Yb; K = K, offset = offset) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.σ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -2011,7 +2068,9 @@ function _rand_ztpois(rng::AbstractRNG, μ)
     return 1
 end
 function _rand_ztnb(rng::AbstractRNG, r, μ)
-    d = NegativeBinomial(r, r / (r + max(μ, 1e-12)))
+    # `_nb2_draw_dist`: at the Poisson limit the plain NB2 sampler returns 0 on every draw, so
+    # this loop ran its 10,000 rejections and returned 1 for every cell.
+    d = _nb2_draw_dist(r, max(μ, 1e-12))
     for _ in 1:10_000
         y = rand(rng, d); y > 0 && return y
     end
@@ -2267,7 +2326,10 @@ function _family_ci(fit::BetaHurdleFit, Y::AbstractMatrix;
                 π = inv(1 + exp(-fit.βz[t]))
                 if rand(rng) < π
                     μ = clamp(inv(1 + exp(-ηc[t])), 1e-6, 1 - 1e-6)
-                    Yb[t, s] = rand(rng, Beta(μ * fit.φ, (1 - μ) * fit.φ))
+                    # A Float64 Beta draw can round to exactly 1 (or 0) at small (1−μ)φ (or μφ).
+                    # The fitter refuses 1 and reads 0 as an absence, so keep it interior.
+                    Yb[t, s] = clamp(rand(rng, Beta(μ * fit.φ, (1 - μ) * fit.φ)),
+                                     nextfloat(0.0), prevfloat(1.0))
                 end
             end
         end
@@ -2602,7 +2664,7 @@ function _family_ci(fit::HurdlePoissonFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_hurdle_poisson_gllvm(Yb; K = K, offset = offset) catch; return nothing end
+        fb = try fit_hurdle_poisson_gllvm(Yb; K = K, offset = offset, _warn_zero_columns = false) catch; return nothing end
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -2650,16 +2712,48 @@ function _family_ci(fit::HurdleNBFit, Y::AbstractMatrix;
 end
 
 # --- Zero-inflated Poisson -------------------------------------------------
+# The Laplace curvature a ZIP fit was made with. For ZIP, `hessian = :observed` (the default
+# of `fit_zip_gllvm`) and `:fisher` are two different objectives (#739), and `ZIPFit` does not
+# record which one the fitter used. It is read off the fit: of the curvatures whose marginal
+# reproduces `fit.loglik` at the fitted values (`_ci_reproduces`), the one that comes closer.
+# On large data both can pass, because the tolerance is relative: with 12 traits and 1500
+# sites the two marginals differed by 0.19 at a `:fisher` fit, inside the tolerance of 0.32.
+# `:observed` wins a tie up to rounding (no loadings, where the two coincide), and is kept
+# when neither passes, so that `_check_ci_objective` still refuses a call whose data are not
+# the fit's (an offset that was not passed, another `Y`). Before this, the adapter always
+# rebuilt the `:observed` objective: a fit made with `hessian = :fisher`, which the fitter's
+# own warning recommends when the observed-curvature surface has no interior maximum, had
+# every interval call refused with a message about an offset, `N`, `X` or a mask, and its
+# bootstrap refits would have been `:observed` fits.
+function _zip_fit_curvature(fit::ZIPFit, Y::AbstractMatrix, offset, maxiter::Integer, tol::Real)
+    ll = fit.loglik
+    isfinite(ll) || return :observed
+    # Distance from the fit's log-likelihood; Inf when it is not reproduced.
+    gap = function (h)
+        v = try
+            zip_marginal_loglik_laplace(Y, fit.Λc, fit.βz, fit.βc; offsetc = offset, hessian = h,
+                                        maxiter = maxiter, tol = tol)
+        catch e
+            e isa InterruptException && rethrow()
+            NaN
+        end
+        return _ci_reproduces(v, ll) ? abs(v - ll) : Inf
+    end
+    return gap(:fisher) < gap(:observed) - 1e-10 * max(1.0, abs(ll)) ? :fisher : :observed
+end
+
 function _family_ci(fit::ZIPFit, Y::AbstractMatrix;
                     offset = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λc); n = size(Y, 2); rr = rr_theta_len(p, K)
     θ = vcat(fit.βz, fit.βc, pack_lambda(fit.Λc))
+    hess = _zip_fit_curvature(fit, Y, offset, newton_maxiter, newton_tol)
     nll = function (θv)
         βz = θv[1:p]; βc = θv[(p + 1):(2p)]
         Λc = unpack_lambda(θv[(2p + 1):(2p + rr)], p, K)
         v = try
-            -zip_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, maxiter = newton_maxiter, tol = newton_tol)
+            -zip_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, hessian = hess,
+                                         maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -2677,7 +2771,7 @@ function _family_ci(fit::ZIPFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_zip_gllvm(Yb; K = K, offset = offset, _warn_zero_columns = false) catch; return nothing end
+        fb = try fit_zip_gllvm(Yb; K = K, offset = offset, hessian = hess, _warn_zero_columns = false) catch; return nothing end
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -2765,7 +2859,7 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
             ηc = fit.βc .+ fit.Λc * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
                 π = inv(1 + exp(-fit.βz[t])); μ = exp(ηc[t])
-                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, NegativeBinomial(fit.r, fit.r / (fit.r + μ)))
+                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_draw_dist(fit.r, μ))
             end
         end
         return Yb
@@ -2822,7 +2916,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
             for t in 1:p
                 π = inv(1 + exp(-(fit.βz[t] + Oz[t, s])))
                 μ = exp(ηc[t])
-                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, NegativeBinomial(fit.r, fit.r / (fit.r + μ)))
+                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_draw_dist(fit.r, μ))
             end
         end
         return Yb
@@ -2920,7 +3014,7 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
                 elseif fit.family === :zi_nbinom2
                     φ = fit.phi[t]
                     μ = exp(ηc[t])
-                    Yb[t, s] = rand(rng, NegativeBinomial(φ, φ / (φ + μ)))
+                    Yb[t, s] = rand(rng, _nb2_draw_dist(φ, μ))
                 else
                     Nt = trials[t, s]
                     μ = inv(1 + exp(-ηc[t]))
@@ -3004,7 +3098,8 @@ function _family_ci(fit::OrdinalFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M, C = C) catch; return nothing end
+        fb = try fit_ordinal_gllvm(Yb; K = K, link = fit.link, mask = M, C = C,
+                                   _warn_empty_categories = false) catch; return nothing end
         fb.C == C || return nothing                 # category-count mismatch ⇒ drop replicate
         return (θ = vcat(pack_lambda(fb.Λ), fb.τ), converged = fb.converged,
                 loglik = fb.loglik)
@@ -3097,7 +3192,8 @@ function _family_ci(fit::OrdinalPerTraitFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M, C = C) catch; return nothing end
+        fb = try fit_ordinal_gllvm_pertrait(Yb; K = K, link = fit.link, mask = M, C = C,
+                                            _warn_empty_categories = false) catch; return nothing end
         fb.C == C || return nothing
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), _pack_free_tau_pertrait(fb.τ, C)),
                 converged = fb.converged, loglik = fb.loglik)
@@ -3967,6 +4063,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         throw(ArgumentError("objective=:va is not routed for masked confidence intervals; use objective=:laplace"))
     end
     objective === :va && _va_check_response("confint(objective = :va)", Y)
+    fit isa _NoMaskKeywordCIFit && _ci_refuse_mask(fit, mask, Y)
     O = nothing
     if offset !== nothing
         fit isa _OffsetCIFit || throw(ArgumentError(
@@ -3995,6 +4092,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         end
         _check_ci_objective(fit, ad, O, objective, alt)
     end
+    method === :bootstrap || _ci_require_objective(fit, ad, Y)
     return ad, is_aghq
 end
 
@@ -4032,7 +4130,10 @@ observed cells, so it cannot bring a `missing` cell back; a Laplace `PoissonFit`
 `ArgumentError` when the `mask` marks a `missing` cell as observed. A mask is refused
 with an `ArgumentError` for the fit types whose adapter has no mask route (`TweedieFit`,
 `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit`,
-`OrdinalPerTraitCovFit`), rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
+`OrdinalPerTraitCovFit`, `LognormalFit`, `StudentTFit`, `RowRandomFit`,
+`DeltaLogNormalFit`, `DeltaGammaFit`, `BetaHurdleFit`, `QuadraticFit`, `HurdlePoissonFit`,
+`HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`, `ZiFit`, `MultinomialFit`),
+rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
 it, combine it with any `missing` cells of `Y`, and pass it to bootstrap refits; an all-`true` mask
 is the unmasked call.
 `StudentTFit` with `ν` pinned at fit time reports Wald intervals for `β`, `Λ`
@@ -4067,7 +4168,7 @@ sits on the positive part only), and an offset error below about `3e-4` per cell
 the bootstrap draws do use the offset at those cells. AGHQ Poisson / binomial fits
 keep their offset and need no keyword. Offsets are accepted for the fit types whose
 fitters take one (`PoissonFit`, `BinomialFit`, `NBFit`, `NB1Fit`, `GP1Fit`, `BetaFit`,
-`GammaFit`, `ExponentialFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
+`GammaFit`, `ExponentialFit`, `LognormalFit`, the NB2 / NB1 / Beta / Gamma / Tweedie grouped-dispersion
 fits without covariates, `TruncatedPoissonFit`, `TruncatedNegBin2Fit` and its per-trait
 form, `CensoredPoissonFit`, and the delta, hurdle and zero-inflated families `DeltaLogNormalFit`,
 `DeltaGammaFit`, `HurdlePoissonFit`, `HurdleNBFit`, `ZIPFit`, `ZINBFit`, `ZIBFit`). Any
@@ -4704,6 +4805,22 @@ function confint_lv_effects(fit::Union{PoissonFit, BinomialFit, NBFit, GammaFit,
     return _lv_effect_wald(nll, fit.theta_packed, p, K, q_lv, level)
 end
 
+# The Gaussian and ordinal `confint_lv_effects` methods rebuilt their objective from `Y` and
+# `X_lv` with no check that these are the fit's data (the GLM method above has had the
+# check since offsets were added). A response or an `X_lv` that is not the fit's gave a
+# Hessian at a point that is not that objective's optimum: finite intervals,
+# `pd_hessian = true`, no message. `rebuilt` is `NaN` when the objective cannot be evaluated
+# at all (a `Y` of another shape), which is refused the same way.
+function _lv_check_fit_data(rebuilt::Real, ll::Real)
+    _ci_reproduces(rebuilt, ll) && return nothing
+    throw(ArgumentError(
+        "confint_lv_effects: the objective rebuilt from Y and X_lv gives log-likelihood " *
+        "$(round(rebuilt; digits = 4)) at the fitted values, but the fit reports " *
+        "$(round(ll; digits = 4)), so intervals computed on it would belong to a different model. " *
+        "Either Y and X_lv are not the data the fit was made with, or the fit was made with a " *
+        "mask or missing cells, which this interval does not support."))
+end
+
 function confint_lv_effects(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractMatrix;
                             N::Union{Nothing, AbstractMatrix} = nothing, level::Real = 0.95,
                             method::Symbol = :wald, n_boot::Integer = 200,
@@ -4728,10 +4845,13 @@ function confint_lv_effects(fit::OrdinalFit, Y::AbstractMatrix, X_lv::AbstractMa
         throw(ArgumentError("method must be :wald, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
+    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N)
+    # Runs for every method: the bootstrap simulates from the fit but its percentiles are
+    # reported as intervals for this (Y, X_lv), so the same data rule applies there.
+    _lv_check_fit_data(_family_catch_or(() -> -float(nll(fit.theta_packed)), NaN), fit.loglik)
     method === :bootstrap &&
         return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
                              bootstrap_iterations = bootstrap_iterations)
-    nll = _lv_packed_nll(fit, Y, X_lv, q_lv, N)
     x = collect(Float64, fit.theta_packed)
     safenll = function (v)
         val = try nll(v) catch; return 1e12 end
@@ -4806,9 +4926,6 @@ function confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatr
         throw(ArgumentError("method must be :wald, :wald_t_unit, :bootstrap, or :profile; got :$method"))
     profile_indices === nothing || method === :profile ||
         throw(ArgumentError("profile_indices is only supported with method=:profile"))
-    method === :bootstrap &&
-        return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
-                             bootstrap_iterations = bootstrap_iterations)
     x = collect(Float64, fit.pars.θ_packed)
     # Model A: carry any phylo block so the observed-information Hessian is built
     # on the SAME augmented objective the fit used. The B_lv extractor is unchanged
@@ -4820,6 +4937,11 @@ function confint_lv_effects(fit::GllvmFit, Y::AbstractMatrix, X_lv::AbstractMatr
     nll = θv -> gaussian_lv_nll_packed(θv, Y, p, K; X_lv = X_lv, q_lv = q_lv,
                                        K_phy = K_phy, has_phy_unique = has_phy_unique,
                                        Σ_phy = Σ_phy)
+    # Runs for every method, the bootstrap included (see the ordinal method).
+    _lv_check_fit_data(_family_catch_or(() -> -float(nll(x)), NaN), fit.logLik)
+    method === :bootstrap &&
+        return _lv_bootstrap(fit, Y, X_lv, N, q_lv, level, n_boot, seed;
+                             bootstrap_iterations = bootstrap_iterations)
     H = try
         ForwardDiff.hessian(nll, x)
     catch
@@ -4905,7 +5027,7 @@ function _lv_boot_fns(fit::OrdinalFit, Y, X_lv, N,
     boot_kwargs = _lv_boot_kwargs(bootstrap_iterations)
     return (rng -> simulate(fit, n; X_lv = X_lv, rng = rng),
             Yb -> (try fit_ordinal_gllvm(Yb; K = K, link = link, X_lv = X_lv,
-                                         boot_kwargs...) catch; nothing end))
+                                         boot_kwargs..., _warn_empty_categories = false) catch; nothing end))
 end
 function _lv_boot_fns(fit::GllvmFit, Y, X_lv, N,
                       bootstrap_iterations::Union{Nothing, Integer})
@@ -4998,4 +5120,28 @@ function bootstrap_ci(fit::Union{ZIPFit, ZINBFit}, Y::AbstractMatrix;
     method === :bootstrap || throw(ArgumentError(
         "bootstrap_ci is the parametric bootstrap; method must be :bootstrap, got $(repr(method))"))
     return confint(fit, Y; parm = parm, kwargs..., method = :bootstrap)
+end
+
+"""
+    bootstrap_ci(fit, args...; kwargs...)
+
+`bootstrap_ci` has a route for a Gaussian [`GllvmFit`](@ref) (`bootstrap_ci(fit; y = Y, …)`)
+and for a [`ZIPFit`](@ref) or [`ZINBFit`](@ref) (`bootstrap_ci(fit, Y; …)`). For every other
+fit type that `confint(fit, Y)` accepts, this method throws an `ArgumentError` that names the
+call to use: `confint(fit, Y; method = :bootstrap)`, or `method = :wald` when that fit has no
+bootstrap intervals.
+"""
+function bootstrap_ci(fit::_CIFit, args...; kwargs...)
+    # Less specific than the ZIP / ZINB method above, so `bootstrap_ci(fit, Y)` still runs
+    # there. Only a call without the matrix `Y` reaches this method for those two.
+    T = nameof(typeof(fit))
+    fit isa Union{ZIPFit, ZINBFit} && throw(ArgumentError(
+        "bootstrap_ci: for a $T pass the response as the second argument: " *
+        "bootstrap_ci(fit, Y; n_boot = ..., seed = ...)"))
+    _ci_has_bootstrap(fit) || throw(ArgumentError(
+        "bootstrap_ci: this $T has no bootstrap intervals; use confint(fit, Y; method = :wald)"))
+    throw(ArgumentError(
+        "bootstrap_ci has no method for a $T; use " *
+        "confint(fit, Y; method = :bootstrap, n_boot = ..., seed = ...), with the N, X, offset " *
+        "or mask of the fit if it had one"))
 end

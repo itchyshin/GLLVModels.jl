@@ -338,6 +338,42 @@ function _beta_binomial_loglik_site(y::AbstractVector, N::AbstractVector,
     return ℓ - 0.5 * dot(z, z) - 0.5 * _laplace_logdet(A)
 end
 
+# Shapes for the beta-binomial marginals and post-fit methods. Their site loops run under
+# `@inbounds` and take the trait count from `Λ`, so nothing downstream checks: fewer `Λ`
+# rows than `Y` rows dropped the extra traits with no message, and an `N`, `mask` or
+# `offset` with fewer columns than `Y` was read past its end.
+function _bb_check_shapes(who::AbstractString, Y::AbstractMatrix, N::AbstractMatrix,
+        Λ::AbstractMatrix, β::AbstractVector, mask, offset)
+    p, n = size(Y)
+    size(Λ, 1) == p || throw(DimensionMismatch(
+        "$who: Λ has $(size(Λ, 1)) rows; Y has $p (traits × units)"))
+    length(β) == p || throw(DimensionMismatch("$who: β has length $(length(β)); Y has $p traits"))
+    size(N) == (p, n) || throw(DimensionMismatch("$who: N is $(size(N)); Y is ($p, $n)"))
+    mask === nothing || size(mask) == (p, n) || throw(DimensionMismatch(
+        "$who: mask is $(size(mask)); Y is ($p, $n)"))
+    offset === nothing || size(offset) == (p, n) || throw(DimensionMismatch(
+        "$who: offset is $(size(offset)); Y is ($p, $n)"))
+    return nothing
+end
+
+# Observed successes must lie in 0:N. A `getLV`/`predict` call that omits `N` on a fit made
+# with trial counts above 1 otherwise reaches `loggamma` of a negative number (a raw
+# `DomainError`) from inside the mode search.
+function _bb_check_trials(who::AbstractString, Y::AbstractMatrix, N::AbstractMatrix, mask,
+        N_given::Bool)
+    for i in axes(Y, 2), t in axes(Y, 1)
+        (mask === nothing || mask[t, i]) || continue
+        y = Y[t, i]
+        (isfinite(y) && 0 <= y <= N[t, i]) && continue
+        throw(ArgumentError("$who: Y[$t, $i] = $y is outside 0:N with N[$t, $i] = $(N[t, i])" *
+            (N_given ? "." : "; `N` was not given and defaults to one trial per cell. " *
+                             "Pass the trial counts the fit was made with as `N`.") *
+            (mask === nothing ? " If this cell was masked or missing in the fit, pass the " *
+                "observation mask as `mask` (true = observed) to getLV or predict." : "")))
+    end
+    return nothing
+end
+
 """
     betabinomial_marginal_loglik_laplace(Y, N, Λ, β, φ; mask=nothing, link=LogitLink(),
                                          offset=nothing, maxiter=100, tol=1e-9) -> Float64
@@ -361,6 +397,7 @@ function betabinomial_marginal_loglik_laplace(Y::AbstractMatrix, N::AbstractMatr
         Λ::AbstractMatrix, β::AbstractVector, φ::Real; mask = nothing, link::Link = LogitLink(),
         offset::Union{Nothing, AbstractMatrix} = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
+    _bb_check_shapes("betabinomial_marginal_loglik_laplace", Y, N, Λ, β, mask, offset)
     acc = 0.0
     @inbounds for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)
@@ -399,6 +436,7 @@ function betabinomial_grouped_marginal_loglik_laplace(Y::AbstractMatrix, N::Abst
         Λ::AbstractMatrix, β::AbstractVector, φvec::AbstractVector; mask = nothing,
         link::Link = LogitLink(), offset::Union{Nothing, AbstractMatrix} = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
+    _bb_check_shapes("betabinomial_grouped_marginal_loglik_laplace", Y, N, Λ, β, mask, offset)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
     acc = 0.0
@@ -619,41 +657,47 @@ function _nparams(fit::BetaBinomialFit)
 end
 
 """
-    getLV(fit::BetaBinomialFit, Y; N=nothing, rotate=true) -> n×K matrix
+    getLV(fit::BetaBinomialFit, Y; N=nothing, rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent-variable scores for a beta-binomial fit: the per-site Laplace
 mode `ẑₛ` (`_beta_binomial_mode`) at the fitted `(Λ, β)`, link, and precision `φ`.
 `Y` is the `p×n` matrix of integer successes; `N` the matching trial counts
 (default all-ones); `rotate=true` applies the canonical SVD rotation of loadings.
+`mask` (p×n Bool, `false` = unobserved) drops cells from the mode search, as in the
+fitter; their values in `Y` and `N` are not read.
 """
 function getLV(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true)
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)
     _check_trait_rows(fit, Y, "getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
+    _bb_check_shapes("getLV", Y, Nm, fit.Λ, fit.β, mask, nothing)
+    _bb_check_trials("getLV", Y, Nm, mask, N !== nothing)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
+        mi = mask === nothing ? nothing : view(mask, :, s)
         Z[:, s] = _beta_binomial_mode(view(Y, :, s), view(Nm, :, s),
-                                      fit.Λ, fit.β, fit.φ; link = fit.link)
+                                      fit.Λ, fit.β, fit.φ; link = fit.link, mask = mi)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::BetaBinomialFit, Y; N=nothing, type=:mean) -> p×n matrix
+    predict(fit::BetaBinomialFit, Y; N=nothing, type=:mean, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode `ẑ` (see `getLV`): `type=:link`
 returns the linear predictor `η = β + Λ ẑ`; `type=:mean` returns the success
 probability `μ = linkinv(link, η)` (η clamped). Note `:mean` is the per-trial
-success probability, not the count mean `E[y] = N·μ`.
+success probability, not the count mean `E[y] = N·μ`. `mask` is passed to `getLV`; a
+masked cell still gets its fitted value.
 """
 function predict(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real};
-        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean)
+        N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean, mask = nothing)
     type in (:link, :mean) ||
         throw(ArgumentError("type must be :link or :mean; got :$type"))
-    Z = getLV(fit, Y; N = N, rotate = false)          # n×K
+    Z = getLV(fit, Y; N = N, rotate = false, mask = mask)   # n×K
     η = fit.β .+ fit.Λ * Z'                            # p×n
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
@@ -821,6 +865,8 @@ function getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix;
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
+    _bb_check_shapes("getLV", Y, Nm, fit.Λ, fit.β, mask, nothing)
+    _bb_check_trials("getLV", Y, Nm, mask, N !== nothing)
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
@@ -999,8 +1045,12 @@ function getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix,
     p, n = size(Y)
     K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
+    (size(X, 1) == p && size(X, 2) == n && size(X, 3) == length(fit.γ)) ||
+        throw(DimensionMismatch("getLV: X must be (p, n, q) = ($p, $n, $(length(fit.γ))); got $(size(X))"))
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     O = _build_offset(X, fit.γ)
+    _bb_check_shapes("getLV", Y, Nm, fit.Λ, fit.β, mask, O)
+    _bb_check_trials("getLV", Y, Nm, mask, N !== nothing)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         mi = mask === nothing ? nothing : view(mask, :, s)

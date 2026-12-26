@@ -1066,7 +1066,10 @@ coevolution fit. `row_traits`/`col_traits` are 1-based positional index
 vectors into `Sigma_shared` selecting the host/partner sub-blocks:
 `Σ_row = Sigma_shared[row_traits, row_traits]`,
 `Σ_col = Sigma_shared[col_traits, col_traits]`,
-`Γ = Sigma_shared[row_traits, col_traits]`.
+`Γ = Sigma_shared[row_traits, col_traits]`. `Sigma_shared` must be square, and
+finite and symmetric over the traits named (an asymmetry up to `1e-5` of the
+largest entry is accepted as rounding); each index vector must be non-empty and
+within `1:size(Sigma_shared, 1)` (`ArgumentError` otherwise).
 
 `Σ_row^(-1/2)`/`Σ_col^(-1/2)` use a symmetric pseudo-inverse-square-root
 (`eps` floors near-zero eigenvalues out of the pseudo-inverse); throws
@@ -1087,6 +1090,25 @@ function extract_coevolution_modules(Sigma_shared::AbstractMatrix;
                                      row_traits::AbstractVector{<:Integer},
                                      col_traits::AbstractVector{<:Integer},
                                      eps::Real = 1e-8)
+    p = size(Sigma_shared, 1)
+    size(Sigma_shared, 2) == p || throw(ArgumentError(
+        "Sigma_shared must be a square matrix; got $(size(Sigma_shared, 1))×$(size(Sigma_shared, 2))."))
+    for (name, idx) in (("row_traits", row_traits), ("col_traits", col_traits))
+        isempty(idx) && throw(ArgumentError("$name must name at least one trait."))
+        all(t -> 1 <= t <= p, idx) || throw(ArgumentError(
+            "$name must index 1:$p (the rows of Sigma_shared); got $(collect(idx))."))
+    end
+    # The blocks Σ_row and Σ_col are symmetrised below but Γ is read as given, so a matrix
+    # that is not symmetric (not a covariance) gave an R with singular values above 1.
+    # Only the rows and columns of the named traits are read, so only they are checked.
+    used = union(row_traits, col_traits)
+    S = Sigma_shared[used, used]
+    all(isfinite, S) || throw(ArgumentError(
+        "Sigma_shared must be finite over the traits in row_traits and col_traits."))
+    asym = maximum(abs, S .- S')
+    asym <= 1e-5 * maximum(abs, S) || throw(ArgumentError(
+        "Sigma_shared must be symmetric (a covariance matrix) over the traits in row_traits " *
+        "and col_traits; largest |Σ[i,j] - Σ[j,i]| is $asym."))
     Σ_row = Sigma_shared[row_traits, row_traits]
     Σ_col = Sigma_shared[col_traits, col_traits]
     Γ = Sigma_shared[row_traits, col_traits]

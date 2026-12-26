@@ -195,6 +195,7 @@ function _phylo_poisson_xlv_marginal_loglik(Y::AbstractMatrix,
     beta_c = Vector{Float64}(beta)
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
+    _check_finite_covariates(X_lv, "_phylo_poisson_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -302,6 +303,7 @@ function _fit_phylo_poisson_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_poisson_xlv"; unit = :site, name = "X_lv")
     _check_response_support(:count, Y, nothing; caller = "_fit_phylo_poisson_xlv")
     theta0 = _phylo_poisson_xlv_theta0(Y, K, X_lv;
                                        beta_init = beta_init,
