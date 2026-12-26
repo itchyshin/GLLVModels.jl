@@ -18,7 +18,7 @@ ready to feed into [`spde_fem`](@ref).
 `points` is a P × 2 matrix of observation coordinates. The bounding box
 `(xmin, xmax, ymin, ymax)` of the points is computed and padded on each side by
 `pad * (max - min)` along that axis (a zero range is padded by `pad` in absolute
-units, so a degenerate point set still yields a non-degenerate box). An
+units). A constant axis requires positive padding. An
 `nx × ny` lattice of nodes is laid over the padded box (`nx` points along x,
 `ny` along y), and each grid cell is split into two triangles.
 
@@ -28,23 +28,23 @@ Node indexing is column-major in the grid sense: `idx(i, j) = (j-1)*nx + i` for
 triangles `[a, b, d]` and `[a, d, c]` are emitted (both counter-clockwise), so
 `tris` is `(2*(nx-1)*(ny-1)) × 3` of `Int`.
 
-Requires `nx ≥ 2`, `ny ≥ 2`, and `size(points, 2) == 2`.
+Requires at least one row of finite real coordinates, finite `pad ≥ 0`,
+`nx ≥ 2`, and `ny ≥ 2`.
 
 Returns `(nodes::Matrix{Float64}, tris::Matrix{Int})`.
 """
 function spde_mesh_grid(points::AbstractMatrix; nx::Integer = 20, ny::Integer = 20,
-                        pad::Real = 0.1)
+                        pad = 0.1)
     size(points, 2) == 2 || throw(ArgumentError("points must be P × 2; got $(size(points))"))
-    nx ≥ 2 || throw(ArgumentError("nx must be ≥ 2; got $nx"))
-    ny ≥ 2 || throw(ArgumentError("ny must be ≥ 2; got $ny"))
+    size(points, 1) ≥ 1 || throw(ArgumentError("points must have at least one row"))
+    pad isa Real && isfinite(pad) && pad ≥ 0 ||
+        throw(ArgumentError("pad must be finite and nonnegative"))
 
-    xmin = minimum(@view points[:, 1]); xmax = maximum(@view points[:, 1])
-    ymin = minimum(@view points[:, 2]); ymax = maximum(@view points[:, 2])
-
-    xrange = xmax - xmin
-    yrange = ymax - ymin
-    xpad = xrange > 0 ? pad * xrange : float(pad)
-    ypad = yrange > 0 ? pad * yrange : float(pad)
+    x, y = eachcol(points)
+    xmin, xmax = extrema(_spde_coordinate, x)
+    ymin, ymax = extrema(_spde_coordinate, y)
+    xpad = Float64(pad) * (xmax == xmin ? 1.0 : xmax - xmin)
+    ypad = Float64(pad) * (ymax == ymin ? 1.0 : ymax - ymin)
 
     return _spde_mesh_box((xmin - xpad, xmax + xpad), (ymin - ypad, ymax + ypad), nx, ny)
 end
@@ -54,22 +54,36 @@ end
 
 Mesh an explicit axis-aligned box `xlim = (xmin, xmax)`, `ylim = (ymin, ymax)`
 with an `nx × ny` lattice, using the same node indexing and triangle splitting as
-the point-set method. No padding is applied (the box is taken as given).
+the point-set method. Each limit must contain two strictly increasing finite
+real values. Both grid dimensions must be at least two. No padding is applied.
 """
 function spde_mesh_grid(xlim::Tuple, ylim::Tuple; nx::Integer = 20, ny::Integer = 20)
-    nx ≥ 2 || throw(ArgumentError("nx must be ≥ 2; got $nx"))
-    ny ≥ 2 || throw(ArgumentError("ny must be ≥ 2; got $ny"))
-    return _spde_mesh_box((float(xlim[1]), float(xlim[2])),
-                          (float(ylim[1]), float(ylim[2])), nx, ny)
+    return _spde_mesh_box(xlim, ylim, nx, ny)
+end
+
+function _spde_coordinate(value)
+    value isa Real && isfinite(Float64(value)) ||
+        throw(ArgumentError("mesh coordinates must be finite real numbers"))
+    return Float64(value)
+end
+
+function _spde_grid_axis(limits, n, name)
+    length(limits) == 2 || throw(ArgumentError("$name must have two endpoints"))
+    lo, hi = map(_spde_coordinate, limits)
+    lo < hi || throw(ArgumentError("$name must be strictly increasing"))
+    axis = range(lo, hi; length = n)
+    # Distinct endpoints can still round adjacent nodes to the same Float64.
+    all(i -> axis[i - 1] < axis[i], 2:n) ||
+        throw(ArgumentError("$name is too narrow for $n distinct grid nodes"))
+    return axis
 end
 
 # Shared lattice + triangle assembly over an explicit padded box.
 function _spde_mesh_box(xlim::Tuple, ylim::Tuple, nx::Integer, ny::Integer)
-    xmin, xmax = xlim
-    ymin, ymax = ylim
-
-    xs = range(xmin, xmax; length = nx)
-    ys = range(ymin, ymax; length = ny)
+    nx ≥ 2 || throw(ArgumentError("nx must be ≥ 2; got $nx"))
+    ny ≥ 2 || throw(ArgumentError("ny must be ≥ 2; got $ny"))
+    xs = _spde_grid_axis(xlim, nx, "xlim")
+    ys = _spde_grid_axis(ylim, ny, "ylim")
 
     nodes = Matrix{Float64}(undef, nx * ny, 2)
     @inbounds for j in 1:ny, i in 1:nx
