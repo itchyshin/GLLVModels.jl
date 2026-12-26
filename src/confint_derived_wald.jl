@@ -206,6 +206,8 @@ end
 function _tw_sigma_from_hessian(fit::GllvmFit, y::AbstractMatrix,
                                 X::Union{Nothing, AbstractArray{<:Real, 3}},
                                 Σ_phy::Union{Nothing, AbstractMatrix})
+    # One gate for every derived-quantity Wald interval (`loading_ci`, `*_wald_ci`).
+    _check_unpenalised_gaussian(fit, "A derived-quantity Wald interval (loading_ci, *_wald_ci)")
     if _has_gaussian_record(fit)
         covariance=_gaussian_record_vcov(fit,y;X=X,Σ_phy=Σ_phy)
         return all(isfinite,covariance) ? (covariance,true) : (nothing,false)

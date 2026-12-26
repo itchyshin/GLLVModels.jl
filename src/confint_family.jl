@@ -182,6 +182,12 @@ end
 # all-observed mask is the unmasked fit (`_ci_mask` returns `nothing`) and passes.
 function _ci_refuse_mask(fit, mask, Y::AbstractMatrix)
     _ci_mask(mask, Y) === nothing && return nothing
+    # Only `_MissingCellsCIFit` reads `missing` cells of `Y`; for the other types that advice
+    # would end in another error.
+    fit isa _MissingCellsCIFit && throw(ArgumentError(
+        "confint: mask is not supported for $(nameof(typeof(fit))): its confidence-interval " *
+        "adapter uses every cell of Y that is not `missing`, so the intervals would not be those of " *
+        "the masked fit. Pass a Y with `missing` in the cells the mask leaves out, without the mask keyword."))
     throw(ArgumentError(
         "confint: mask is not supported for $(nameof(typeof(fit))): its confidence-interval " *
         "adapter uses every cell of Y, so the intervals would not be those of the masked fit. " *
@@ -209,6 +215,69 @@ function _ci_ordinal_missing(Y::AbstractMatrix, mask = nothing)
     Mx === nothing || (M .&= Mx)                 # explicit mask and `missing` cells combine
     any(M) || throw(ArgumentError("confint: every cell of Y is missing or masked"))
     return _sanitize_unobserved(Y, M, 1), M
+end
+
+# The same fault as `_ci_ordinal_missing` describes, in the six adapters that refuse an
+# explicit `mask` (`_ci_refuse_mask`): `TweedieFit`, `BetaBinomialFit`, `OrderedBetaFit`,
+# `RowEffectFit`, `GllvmCovFit` and `OrdinalPerTraitCovFit`. Their fitters read a `missing`
+# cell of `Y` as unobserved and return a fit, but these adapters passed `Y` on as it was. The
+# marginal threw on the first `missing`, the adapter's `catch` returned its 1e12 sentinel at
+# every point, `_fd_hessian` reads that value as a failed evaluation, and `stderror` /
+# `confint` / `vcov` returned NaN for every term with no message. The `missing` cells are
+# resolved here as the fitter resolves them: they are unobserved, and hold `placeholder` (a
+# value inside the family's support, which the masked marginal never reads). The mask goes to
+# the marginal, so to the Wald Hessian and the profile, and to the bootstrap refits, which
+# ignore the simulated values in those cells (`RowEffectFit` has no bootstrap). A refit on
+# complete simulated data would give intervals that are too narrow. A `Y` with no `missing` cell
+# returns `(Y, nothing)`, the arguments of the call as it was, so that call is unchanged. An
+# explicit `mask` is still refused by `_ci_refuse_mask`.
+function _ci_missing_cells(Y::AbstractMatrix, placeholder)
+    (Missing <: eltype(Y) && any(ismissing, Y)) || return Y, nothing
+    M = Matrix{Bool}(observed_mask(Y))
+    any(M) || throw(ArgumentError("confint: every cell of Y is missing"))
+    return _sanitize_unobserved(Y, M, placeholder), M
+end
+
+# The only unobserved cells the six adapters can honour are the `missing` cells of `Y`, and
+# their fits are not in `_OffsetCIFit`, so `_check_ci_objective` never compares the rebuilt
+# objective with `fit.loglik`. A `Y` whose `missing` cells are not the cells the fit left out
+# (a fit made with `mask` on top of `missing` cells, or a `Y` with more cells blanked than the
+# fit saw) would get finite intervals that belong to another model. The same holds for a fit
+# made with `mask` and a complete `Y`, so the comparison runs for every `Y`. It runs for the
+# bootstrap too, whose refits leave out the `missing` cells of `Y`.
+#
+# A complete `Y` of a continuous response is the exception: a mismatch there warns and does not
+# stop. A `Y` rounded after the fit (read back from a file, say) misses `_CI_OBJECTIVE_RTOL` as
+# well, and its intervals are fine. Measured on 20 data sets each of Tweedie, ordered-beta and
+# Beta and Gamma covariate fits (5 x 100), the limit passed 7 of 80 rounded to 3 significant
+# digits and 78 of 80 rounded to 6. Counts, trials and categories have no rounding, so there a
+# mismatch is always other data.
+const _MissingCellsCIFit = Union{TweedieFit, BetaBinomialFit, OrderedBetaFit, RowEffectFit,
+                                 GllvmCovFit, OrdinalPerTraitCovFit}
+
+_ci_whole_response(fit) = true
+_ci_whole_response(::Union{TweedieFit, OrderedBetaFit}) = false
+_ci_whole_response(fit::Union{RowEffectFit, GllvmCovFit}) = !(fit.family isa Union{Beta, Gamma, Exponential})
+
+function _ci_check_missing_cells(fit, ad, Y::AbstractMatrix)
+    fit isa _MissingCellsCIFit || return nothing
+    ll = fit.loglik
+    isfinite(ll) || return nothing
+    rebuilt = -ad.nll(ad.θ)
+    _ci_reproduces(rebuilt, ll) && return nothing
+    if !_ci_whole_response(fit) && !any(ismissing, Y)
+        @warn "confint: Y does not reproduce the fit's log-likelihood ($(round(rebuilt; digits = 4)) " *
+              "against $(round(ll; digits = 4))). A small difference is expected if Y was rounded after " *
+              "the fit. If the fit left cells out with the `mask` keyword, the intervals are wrong: pass " *
+              "a Y with `missing` in those cells."
+        return nothing
+    end
+    throw(ArgumentError(
+        "confint: the objective rebuilt from Y (any `missing` cell read as unobserved) at the fitted " *
+        "values gives log-likelihood $(round(rebuilt; digits = 4)), but the fit reports " *
+        "$(round(ll; digits = 4)), so intervals computed on it would belong to a different " *
+        "model. Pass the Y (and N, X) the fit was made from. If the fit left cells out with the " *
+        "`mask` keyword, pass a Y with `missing` in those cells."))
 end
 
 # ---------------------------------------------------------------------------
@@ -298,12 +367,14 @@ _ci_has_bootstrap(fit) = !(fit isa Union{QuadraticFit, RowEffectFit, CensoredPoi
 # marginal in a `try` and returns the barrier 1e12 when the marginal throws or is not finite,
 # which is right inside an optimiser or a profile search but wrong at the estimates themselves:
 # the finite-difference Hessian of a constant is all NaN, so `confint`, `stderror` and `vcov`
-# returned NaN for every term with `pd_hessian = false` and no message. The case that reaches
-# this most often is a fit made from a `Y` with `missing` cells on a fit type whose adapter
-# has no route for unobserved cells (`GllvmCovFit`, `RowEffectFit`, `OrdinalPerTraitCovFit`,
-# `BetaBinomialFit`, `TweedieFit`, `OrderedBetaFit`): the marginal throws on the first
-# `missing`. It is refused here, with the count of `missing` cells when there are any.
-# Wald and profile only: the bootstrap never evaluates the objective on `Y`.
+# returned NaN for every term with `pd_hessian = false` and no message. One way there is a `Y`
+# with `missing` cells on a fit type whose adapter has no route for unobserved cells: the
+# marginal throws on the first `missing`. (The adapters of `GllvmCovFit`, `RowEffectFit`,
+# `OrdinalPerTraitCovFit`, `BetaBinomialFit`, `TweedieFit` and `OrderedBetaFit` have had that
+# route since `_ci_missing_cells`.) It is refused here, with the count of `missing` cells when
+# there are any.
+# Wald and profile only: the bootstrap does not need the objective on `Y`. (For the six
+# `_MissingCellsCIFit` types `_ci_check_missing_cells` evaluates it for every method.)
 function _ci_require_objective(fit, ad::_FamilyCI, Y::AbstractMatrix)
     v = try
         ad.nll(ad.θ)
@@ -339,6 +410,34 @@ const _CI_OBJECTIVE_RTOL = 1e-5
 # Fit types with a variational fitter (`fit_<family>_gllvm_va`): the ELBO it maximises is
 # what `fit.loglik` holds, and the fitter takes no offset.
 const _VACIFit = Union{PoissonFit, NBFit, BinomialFit, BetaFit, GammaFit, ExponentialFit, DeltaGammaFit}
+
+# Beta-binomial fits: the trial counts `N` are data the fit does not store, and the adapters
+# default them to one trial per cell. These types take no offset, so `_check_ci_objective`
+# does not run for them, and nothing looked at `N`: omitting it on a fit made with `N = 10`
+# put every `y > 1` outside its support, and a matrix of the wrong size was read out of
+# bounds inside the objective's `try`; both came back as the failure sentinel, hence all-NaN
+# standard errors and bounds with `pd_hessian = false` and no message. Checked here, at
+# observed cells only (a masked cell may hold anything).
+const _TrialsCIFit = Union{BetaBinomialFit, BetaBinomialGroupedFit, BetaBinomialGroupedCovFit}
+
+function _ci_check_trials(N, Y::AbstractMatrix, M)
+    p, n = size(Y)
+    N === nothing || size(N) == (p, n) || throw(ArgumentError(
+        "confint: N must be the $(p)×$(n) matrix of trial counts given to the fitter (the layout of Y); " *
+        "got an array of size $(size(N))."))
+    @inbounds for s in 1:n, t in 1:p
+        (M === nothing || M[t, s]) || continue
+        y = Y[t, s]; m = N === nothing ? 1 : N[t, s]
+        (y isa Real && m isa Real && y > m) || continue
+        throw(ArgumentError(N === nothing ?
+            "confint: Y[$t, $s] = $y exceeds one trial, the default when `N` is not passed. A " *
+            "beta-binomial fit does not store its trial counts: pass the `N` given to the fitter, " *
+            "confint(fit, Y; N = N)." :
+            "confint: Y[$t, $s] = $y exceeds N[$t, $s] = $m. `N` must be the trial counts the fit " *
+            "was made with."))
+    end
+    return nothing
+end
 
 _ci_reproduces(rebuilt::Real, ll::Real) =
     isfinite(rebuilt) && abs(rebuilt - ll) <= _CI_OBJECTIVE_RTOL * max(1.0, abs(ll))
@@ -604,7 +703,12 @@ function _family_ci(fit::NBFit, Y::AbstractMatrix;
     end
     names = vcat(_glm_lin_names(p, K), "r")
     kinds = vcat(fill(:linear, length(θ) - 1), :log)
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
+    # Wald Hessian, as for NBGroupedFit. Without the flag the outcome followed the sign of a
+    # finite-difference curvature near zero: NaN with `boundary_terms` when it came out
+    # negative, `pd_hessian = true` and the interval [0, Inf] when it came out positive.
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
 end
 
 # --- Negative binomial type-1 (NB1, linear variance Var = μ(1+φ)) -----------
@@ -635,7 +739,9 @@ function _family_ci(fit::NB1Fit, Y::AbstractMatrix;
     end
     names = vcat(_glm_lin_names(p, K), "phi")
     kinds = vcat(fill(:linear, length(θ) - 1), :log)
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    # T14 F1, as for NB1GroupedFit: phi below 1e-6 is the Poisson limit (see the NB2 adapter).
+    boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.φ]))
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary)
 end
 
 # --- Generalized Poisson type-1 (GP-1, Var = μ(1+α μ)², signed dispersion α) ----
@@ -1723,6 +1829,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
+    Y, M = _ci_missing_cells(Y, 0)   # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
     pw = fit.p
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.φ))
@@ -1730,6 +1837,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K); φ = exp(θv[p + rr + 1])
         v = try
             -tweedie_marginal_loglik_laplace(Y, Λ, β, φ, pw; link = link, hessian = fit.hessian,
+                                             mask = M,
                                              maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -1748,7 +1856,7 @@ function _family_ci(fit::TweedieFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_tweedie_gllvm(Yb; K = K, link = link, mask = M, hessian = fit.hessian) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -1933,13 +2041,14 @@ function _family_ci(fit::BetaBinomialFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
+    Y, M = _ci_missing_cells(Y, 0)   # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); link = fit.link
     Nm = N === nothing ? fill(1, p, n) : Matrix{Int}(N)
     θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.φ))
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K); φ = exp(θv[p + rr + 1])
         v = try
-            -betabinomial_marginal_loglik_laplace(Y, Nm, Λ, β, φ; link = link,
+            -betabinomial_marginal_loglik_laplace(Y, Nm, Λ, β, φ; link = link, mask = M,
                                                   maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -1960,7 +2069,7 @@ function _family_ci(fit::BetaBinomialFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm,
+        fb = try fit_beta_binomial_gllvm(Yb; K = K, link = link, N = Nm, mask = M,
                                          _warn_negative_weights = false) catch; return nothing end
         θb = vcat(fb.β, pack_lambda(fb.Λ), log(fb.φ))
         return (θ = θb, converged = fb.converged, loglik = fb.loglik,
@@ -2351,13 +2460,14 @@ function _family_ci(fit::OrderedBetaFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
+    Y, M = _ci_missing_cells(Y, 0.5)   # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); rr = rr_theta_len(p, K)
     θ = vcat(fit.β, pack_lambda(fit.Λ), fit.c0, fit.c1, log(fit.φ))
     nll = function (θv)
         β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
         c0 = θv[p + rr + 1]; c1 = θv[p + rr + 2]; φ = exp(θv[p + rr + 3])
         v = try
-            -ordered_beta_marginal_loglik_laplace(Y, Λ, β, c0, c1, φ;
+            -ordered_beta_marginal_loglik_laplace(Y, Λ, β, c0, c1, φ; mask = M,
                                                   maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -2392,7 +2502,7 @@ function _family_ci(fit::OrderedBetaFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_ordered_beta_gllvm(Yb; K = K) catch; return nothing end
+        fb = try fit_ordered_beta_gllvm(Yb; K = K, mask = M) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), fb.c0, fb.c1, log(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -2441,6 +2551,13 @@ function _family_ci(fit::RowEffectFit, Y::AbstractMatrix;
                     mask = nothing,
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     _ci_refuse_mask(fit, mask, Y)
+    Y, M = _ci_missing_cells(Y, _cov_placeholder(fit.family))   # `missing` cells are unobserved, as in the fitter
+    # rho[1] = 0 is the reference. With no observed cell in that column, shifting beta by c and
+    # every other rho by -c leaves the likelihood unchanged: the Hessian is singular in that
+    # direction and the finite-difference noise in it gave finite, arbitrary errors for beta.
+    M === nothing || any(view(M, :, 1)) || throw(ArgumentError(
+        "confint: the first column of Y, the reference of the row effects (rho[1] = 0), has no " *
+        "observed cell, so beta and rho are not identified. Drop that column and refit."))
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); nfree = n - 1
     lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
     _ci_check_cov_trials(fit, N, Y)
@@ -2455,7 +2572,7 @@ function _family_ci(fit::RowEffectFit, Y::AbstractMatrix;
         ρ = vcat(zero(eltype(ρfree)), ρfree); O = _build_offset_row(ρ, p)
         v = try
             -_marginal_loglik_offset(_cov_family(fam0, disp), Y, Nm, Λ, β, O, lk;
-                                     maxiter = newton_maxiter, tol = newton_tol)
+                                     mask = M, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -3220,6 +3337,7 @@ function _family_ci(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix;
         "confint on an OrdinalPerTraitCovFit needs the design `X` " *
         "(the same array passed to fit_ordinal_gllvm_pertrait_cov): " *
         "confint(fit, Y; method=…, X=X)"))
+    Y, M = _ci_missing_cells(Y, 1)   # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); q_full = length(fit.γ); rr = rr_theta_len(p, K)
     C = fit.C; ncut = sum(C .- 2)
     length(fit.γ_fixed) == q_full || throw(ArgumentError(
@@ -3240,7 +3358,7 @@ function _family_ci(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix;
         O = _build_offset(Xfit, γ)
         v = try
             -ordinal_marginal_loglik_laplace_pertrait(Y, Λ, β, τ, C;
-                link = fit.link, offset = O, _ordered_cutpoints = false,
+                link = fit.link, mask = M, offset = O, _ordered_cutpoints = false,
                 maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
@@ -3269,7 +3387,7 @@ function _family_ci(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_ordinal_gllvm_pertrait_cov(Yb; X = X, K = K, link = fit.link,
-                                           γ_fixed = fit.γ_fixed, C = C)
+                                           mask = M, γ_fixed = fit.γ_fixed, C = C)
         catch
             return nothing
         end
@@ -3390,6 +3508,7 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
         "confint is not calibrated for prior-penalized GllvmCovFit estimates; refit without priors for ordinary ML intervals"))
     _ci_refuse_mask(fit, mask, Y)
     X === nothing && throw(ArgumentError("confint on a GllvmCovFit needs the design `X` (the same array passed to fit_gllvm_cov): confint(fit, Y; method=…, X=X)"))
+    Y, M = _ci_missing_cells(Y, _cov_placeholder(fit.family))   # `missing` cells are unobserved, as in the fitter
     p, K = size(fit.Λ); n = size(Y, 2); q_full = length(fit.γ); rr = rr_theta_len(p, K)
     length(fit.γ_fixed) == q_full || throw(ArgumentError(
         "fit.γ_fixed length ($(length(fit.γ_fixed))) must equal length(fit.γ) = $q_full"))
@@ -3410,7 +3529,7 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(fit.family, disp)
-            -_marginal_loglik_offset(fam, Y, Nm, Λ, β, O, lk; maxiter = newton_maxiter, tol = newton_tol)
+            -_marginal_loglik_offset(fam, Y, Nm, Λ, β, O, lk; mask = M, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -3432,7 +3551,7 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
         fb = try
             fit_gllvm_cov(Yb; family = fit.family, X = X, K = K, link = lk,
                           N = fit.family isa Binomial ? Nm : nothing,
-                          γ_fixed = fit.γ_fixed)
+                          mask = M, γ_fixed = fit.γ_fixed)
         catch
             return nothing
         end
@@ -4051,6 +4170,17 @@ end
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+# Refuse Wald intervals and `vcov` on a fit whose `converged` flag is false (refs #780).
+function _require_converged_for_wald!(fit, context::AbstractString)
+    # The Student-t fitter sets `converged = false` when an estimated ν reaches its Gaussian
+    # limit. The Wald route conditions such a ν out, so that alone is not a reason to refuse.
+    fit isa StudentTFit && fit.nu_boundary && return nothing
+    hasproperty(fit, :converged) && !fit.converged &&
+        throw(ArgumentError(
+            "$context: the supplied fit did not converge (fit.converged = false); " *
+            "Wald intervals and vcov need a converged maximum"))
+end
+
 # Argument validation and `_FamilyCI` adapter construction shared by
 # `confint(fit::_CIFit, Y)` and `vcov(fit::_CIFit, Y)`.
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
@@ -4084,6 +4214,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
             "use objective = :laplace with the offset"))
         O = _ci_offset(offset, Y, mask === nothing ? nothing : _ci_mask(mask, Y))
     end
+    fit isa _TrialsCIFit && _ci_check_trials(N, Y, mask === nothing ? nothing : _ci_mask(mask, Y))
     ad = _family_ci(fit, Y; N = N, X = X, objective = objective,
                     mask = mask, offset = O,
                     newton_maxiter = newton_maxiter, newton_tol = newton_tol)
@@ -4103,6 +4234,7 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
         _check_ci_objective(fit, ad, O, objective, alt)
     end
     method === :bootstrap || _ci_require_objective(fit, ad, Y)
+    _ci_check_missing_cells(fit, ad, Y)
     return ad, is_aghq
 end
 
@@ -4146,7 +4278,13 @@ with an `ArgumentError` for the fit types whose adapter has no mask route (`Twee
 `HurdleNBFit`, `ZIPFit`, `ZIPCovFit`, `ZINBFit`, `ZINBCovFit`, `ZIBFit`, `ZiFit`, `MultinomialFit`),
 rather than ignored; `OrdinalFit` and `OrdinalPerTraitFit` accept
 it, combine it with any `missing` cells of `Y`, and pass it to bootstrap refits; an all-`true` mask
-is the unmasked call.
+is the unmasked call. The first six types of that list (`TweedieFit` to
+`OrdinalPerTraitCovFit`) do read the `missing` cells of `Y` as unobserved, as their fitters
+do, in the Wald Hessian, the profile and the bootstrap refits. For these six, a `Y` that does
+not reproduce `fit.loglik` is refused with an `ArgumentError`, for example the complete `Y` of
+a fit made with `mask`. A complete `Y` of a continuous response (Tweedie, ordered beta, and Beta,
+Gamma or Exponential row-effect and covariate fits) gets a warning instead, because rounding `Y`
+after the fit has the same effect on a smaller scale.
 `StudentTFit` with `ν` pinned at fit time reports Wald intervals for `β`, `Λ`
 and `σ`. When `ν` was estimated, the same intervals are returned and `ν` itself
 is excluded: a component with `ν > 1e6` is conditioned out of the Hessian (flat
@@ -4200,7 +4338,9 @@ power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled
   - `:wald`      — observed-information Wald intervals. The Hessian of the
                    negative Laplace log-likelihood is formed by central finite
                    differences at the MLE, inverted for the asymptotic
-                   covariance. Returns an extra `pd_hessian::Bool`.
+                   covariance. Returns an extra `pd_hessian::Bool`. Refused
+                   with an `ArgumentError` when `fit.converged` is `false`,
+                   except for a `StudentTFit` with `fit.nu_boundary`.
   - `:profile`   — profile-likelihood intervals: invert `D(c)=2(ℓ̂−ℓ_p(c)) ~ χ²₁`
                    by bracket-then-bisection on each side (a constrained refit
                    per candidate). Returns an extra per-term `status` vector
@@ -4296,6 +4436,7 @@ function confint(fit::_CIFit, Y::AbstractMatrix;
     sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     if method === :wald
+        _require_converged_for_wald!(fit, "confint")
         result=_family_wald(ad,sel,level;hessian=is_aghq ? ForwardDiff.hessian(ad.nll,ad.θ) : nothing)
         return is_aghq ? merge(result,(objective=:aghq,gradient_kind=:frozen_surrogate,)) : result
     elseif method === :profile
@@ -4339,6 +4480,7 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
                                         newton_maxiter = newton_maxiter, newton_tol = newton_tol)
     sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
+    _require_converged_for_wald!(fit, "vcov")
     return _family_wald(ad, sel, level; hessian = is_aghq ? ForwardDiff.hessian(ad.nll, ad.θ) : nothing,
                         covariance = true).covariance
 end
@@ -4365,17 +4507,19 @@ or `locs` that differ from the fit. The check is skipped when an explicit `α` o
 on the positive scale. SEs come from the observed information (finite-difference
 Hessian of the θ-marginal, which rebuilds the Matérn precision each evaluation).
 
-The field enters only through `Lambda * u` with precision scaling `tau`; `Lambda`
-and `tau` are scale-identified as a ratio (`Lambda/tau` is identified). Wald
-intervals for individual `Lambda` entries and for `tau` can therefore be
-numerically misleading even when `kappa` intervals are sensible.
+The field enters only through `Lambda * u` with precision scaling `tau`, so
+`(Lambda, tau)` and `(c * Lambda, c * tau)` have the same likelihood: only the ratio
+`Lambda / tau` is identified. The `Lambda` rows and the `tau` row therefore keep their
+estimates with `NaN` for the standard error and both bounds, and a warning says so. The
+rows for `beta`, `kappa` and the dispersion come from the observed information with `tau`
+held at its estimate; their standard errors do not depend on where `tau` is held.
+`pd_hessian` is the positive-definiteness of that information, without `tau`.
 """
 function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix;
                              level::Real = 0.95, parm = nothing,
                              α::Union{Nothing, Integer} = nothing,
                              N::Union{Nothing, AbstractMatrix} = nothing,
                              newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
-    @warn "confint_spde_latent: Lambda and tau are scale-identified as a ratio; Wald intervals for Lambda rows and tau are not separately interpretable (beta, kappa, and dispersion rows are the usual parameters)." maxlog = 1
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     p, K = size(fit.Λ); rr = rr_theta_len(p, K)
     Cdiag, G = spde_fem(fit.nodes, fit.tris)
@@ -4428,10 +4572,26 @@ function confint_spde_latent(fit::SPDELatentFit, Y::AbstractMatrix, locs::Abstra
     end
     sim   = _ -> error("bootstrap is not supported for SPDE-latent CIs")
     refit = _ -> nothing
-    ad = _FamilyCI(θ, nll, names, kinds, sim, refit)
-    sel = _family_select(parm, ad.names)
+    sel = _family_select(parm, names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
-    return _family_wald(ad, sel, level)
+    # The likelihood is the same at (Λ, τ) and (cΛ, cτ), so the full Hessian is singular in
+    # that direction and rounding alone decided whether it factored (#1228). τ is held at its
+    # estimate and the information is taken in the other parameters. That is a choice of
+    # scale only: the standard errors of β, κ and the dispersion are the same for every τ.
+    iτ = p + rr + 2
+    keep = setdiff(1:length(θ), iτ)
+    full(θr) = vcat(θr[1:(iτ - 1)], θ[iτ], θr[iτ:end])
+    ad = _FamilyCI(θ[keep], θr -> nll(full(θr)), names[keep], kinds[keep], sim, refit)
+    ci = _family_wald(ad, collect(1:length(keep)), level)
+    unidentified = vcat((p + 1):(p + rr), iτ)
+    any(in(unidentified), sel) &&
+        @warn "confint_spde_latent: Lambda and tau are scale-identified as a ratio only, so their rows have NaN standard errors and bounds. The beta, kappa and dispersion rows are not affected." maxlog = 1
+    row(col, i) = i in unidentified ? NaN : col[i < iτ ? i : i - 1]
+    return (term = names[sel],
+            estimate = [kinds[i] === :log ? exp(θ[i]) : θ[i] for i in sel],
+            lower = [row(ci.lower, i) for i in sel], upper = [row(ci.upper, i) for i in sel],
+            se = [row(ci.se, i) for i in sel], method = :wald, pd_hessian = ci.pd_hessian,
+            boundary_terms = ci.boundary_terms)
 end
 
 # ---------------------------------------------------------------------------

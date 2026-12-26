@@ -291,6 +291,9 @@ integration data"). On a retained fit, `Y` of the training size reuses the store
 mask and offset, while new units from a fit made with a non-zero offset need an
 explicit `offset` (`ArgumentError`: "new-data Gaussian prediction requires explicit
 offset"). `X_lv` is refused on such a fit (`ArgumentError`).
+
+A fit without retained data was made on complete data. A `missing` cell in `y` is then
+refused (`ArgumentError`) for any number of axes; leave out the sites that have one.
 """
 function getLV(fit::GllvmFit, y::AbstractMatrix;
                X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
@@ -312,7 +315,18 @@ function getLV(fit::GllvmFit, y::AbstractMatrix;
     if component === :mean
         return rotate ? Zmean * _svd_rotation(Λ) : Zmean
     end
-    R = y .- _fitted_mean(fit, y, X) .- Λ * Zmean'
+    μ = _fitted_mean(fit, y, X)
+    # With two or more axes a `missing` cell ended in a `MethodError` from the solve below; with
+    # one axis it went through and the site's score, prediction and residuals were `missing`.
+    if Missing <: eltype(y) && any(ismissing, y)
+        bad = findall(ismissing, y)
+        throw(ArgumentError("getLV: `y` holds $(length(bad)) missing cell(s), first at " *
+            "(row, column) = ($(bad[1][1]), $(bad[1][2])). This fit was made on complete data and " *
+            "keeps no mask, so it cannot score a site with a gap. Leave those sites out: " *
+            "keep = [!any(ismissing, c) for c in eachcol(y)]; y[:, keep] (and the same sites of " *
+            "X or X_lv). A fit made from a y with missing cells does score such sites."))
+    end
+    R = y .- μ .- Λ * Zmean'
     ΨiΛ = Ψ \ Λ
     M = Symmetric(I + Λ' * ΨiΛ)
     Z = M \ (ΨiΛ' * R)                  # K×n
@@ -716,6 +730,21 @@ end
 
 lv_effects(fit::OrdinalFit; kwargs...) = extract_lv_effects(fit; kwargs...)
 
+# An unobserved cell is not data, so it has no residual: `mask` false, a `missing` cell of `Y`
+# (turned into a mask by the caller) or, on a weighted Poisson fit, a zero-weight cell. Those
+# cells get `NaN` for every residual type, as R returns `NA` and as the AGHQ path does.
+# Dunn-Smyth draws one uniform per cell before this is applied, so observed cells keep the
+# values they had before.
+_unobserved_cell(mask, weights, t::Integer, s::Integer) =
+    (mask !== nothing && !mask[t, s]) || (weights !== nothing && weights[t, s] == 0)
+
+function _nan_unobserved!(R::AbstractMatrix, mask, weights = nothing)
+    for s in axes(R, 2), t in axes(R, 1)
+        _unobserved_cell(mask, weights, t, s) && (R[t, s] = NaN)
+    end
+    return R
+end
+
 """
     residuals(fit::BinomialFit, Y; type=:dunnsmyth, N=nothing, X_lv=nothing,
               rng=Random.default_rng(), mask=nothing, offset=nothing) -> p×n matrix
@@ -727,7 +756,8 @@ reproducibility). `:pearson` returns `(Y − Nμ) / √(Nμ(1−μ))`.
 
 `mask` and `offset` are passed to [`predict`](@ref) and follow the rules in
 [`getLV`](@ref): new units from an offset fit without an `offset` throw an
-`ArgumentError`. On AGHQ fits, unobserved cells come back as `NaN`.
+`ArgumentError`. Unobserved cells (`mask` false or `missing` in `Y`) come back as `NaN` for
+every `type`, as R returns `NA`; the value stored in `Y` there does not enter any residual.
 """
 function residuals(fit::BinomialFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
@@ -753,18 +783,21 @@ function residuals(fit::BinomialFit, Y::AbstractMatrix;
         end
         return result
     end
+    Y, mask = _laplace_count_postfit(Y; mask = mask)
     p, n = size(Y)
     Nm = _binomial_trials(fit, n, N, "residuals")
     μ = predict(fit, Y; type = :response, N = N, X_lv = X_lv,mask=mask,offset=offset)
     if type === :pearson
-        return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))
+        return _nan_unobserved!(Matrix{Float64}((Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))), mask)
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
+        u = rand(rng)
+        _unobserved_cell(mask, nothing, t, s) && continue   # NaN is set below
         d = Binomial(Int(Nm[t, s]), μ[t, s])
-        R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        R[t, s] = _ds_z_discrete(d, Y[t, s], u)
     end
-    return R
+    return _nan_unobserved!(R, mask)
 end
 
 # ---------------------------------------------------------------------------
@@ -1167,7 +1200,8 @@ diagonal equals the squared Wald standard errors. When the Hessian is not
 positive definite (Cholesky fails, including an indefinite Hessian whose
 inverse still has a positive diagonal), `vcov` is all NaN. A positive
 definite Hessian with a non-finite or non-positive variance has NaN rows
-and columns for those entries. Nothing is regularised.
+and columns for those entries. Nothing is regularised. A fit with
+`fit.converged = false` is refused with an `ArgumentError`.
 
 On a Gaussian fit made with `fit_gaussian_gllvm(y; K, lambda_constraint = M)`,
 the pinned loadings are not parameters: the matrix is the inverse of the free
@@ -1194,6 +1228,7 @@ function _gaussian_legacy_vcov(fit::GllvmFit, y::AbstractMatrix;
                                parm::Union{Nothing, AbstractString, Symbol, AbstractVector} = nothing,
                                X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                Σ_phy::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
+    _require_converged_for_wald!(fit, "vcov")
     isempty(kwargs) || throw(ArgumentError("extra inference controls require retained Gaussian integration data"))
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     _, terms, _, V, _, _ = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
@@ -1456,7 +1491,9 @@ randomized quantile residuals — `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]
 
 `mask` and `offset` are passed to [`predict`](@ref) and follow the rules in
 [`getLV`](@ref): new units from an offset fit without an `offset` throw an
-`ArgumentError`. On AGHQ fits, unobserved cells come back as `NaN`.
+`ArgumentError`. Unobserved cells (`mask` false, `missing` in `Y`, or zero weight on a
+weighted fit) come back as `NaN` for every `type`, as R returns `NA`; the value stored in `Y`
+there does not enter any residual.
 """
 function residuals(fit::PoissonFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
@@ -1483,14 +1520,16 @@ function residuals(fit::PoissonFit, Y::AbstractMatrix;
         return result
     end
     if type === :pearson
-        return (Y .- μ) ./ sqrt.(μ)
+        return _nan_unobserved!(Matrix{Float64}((Y .- μ) ./ sqrt.(μ)), mask, fit.weights)
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
+        u = rand(rng)
+        _unobserved_cell(mask, fit.weights, t, s) && continue   # NaN is set below
         d = Poisson(μ[t, s])
-        R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        R[t, s] = _ds_z_discrete(d, Y[t, s], u)
     end
-    return R
+    return _nan_unobserved!(R, mask, fit.weights)
 end
 
 function Base.show(io::IO, ::MIME"text/plain", fit::PoissonFit)
@@ -4216,12 +4255,16 @@ end
 Conditional residuals for a grouped-dispersion Tweedie fit. Species `t` uses dispersion
 `φ[group[t]]` at the shared `power`. The `:dunnsmyth` and `:pearson` definitions match
 [`residuals(::TweedieFit, Y)`](@ref); cells with `mask[t, s] == false` are `NaN`.
+
+`Y` may hold `missing`, as given to the fitter: those cells are unobserved, so the
+residual there is `NaN` (as R returns `NA`).
 """
-function residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+function residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                    type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(),
                    mask = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    Y, mask = _postfit_observed(Y, mask, 1e-6)
     p, n = size(Y)
     pw = fit.power
     φvec = _tweedie_grouped_phivec(fit, p)

@@ -441,9 +441,9 @@ end
 # Gaussian fit (GllvmFit): the three native engines have distinct signatures, so
 # normalise each to a (term, estimate, lower, upper) table.
 #   - wald      → confint(fit; y, level)
-#   - profile   → loop profile_ci(fit, i; y, level) over the packed params,
-#                 borrowing the Wald estimate vector for ci_estimate (raw scale,
-#                 term-aligned by construction).
+#   - profile   → loop profile_ci(fit, i; y, level) over the packed params;
+#                 ci_estimate is the packed estimate on the raw scale, in the same
+#                 order (as `confint(...; method = :profile)` reports it).
 #   - bootstrap → bootstrap_ci(fit; y, n_boot, level, seed)
 # A GllvmFit with an empty packed vector (e.g. the REML synthetic fit) has no
 # observed-information / profile substrate — skip with a note rather than fake.
@@ -463,7 +463,10 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
         ci = bootstrap_ci(fit; y = ydata, n_boot = nboot, level = level, seed = seed, X = X)
         return _bridge_ci_from_native("bootstrap", level, ci)
     else  # profile
-        wald = confint(fit; y = ydata, level = level, X = X)  # term names + estimates
+        # Names and estimates come from the packed layout, not from a Wald table: `confint`
+        # refuses Wald intervals on a non-converged fit, and a profile needs none.
+        terms, kinds = _confint_all_term_names(fit)
+        est = Float64[k === :log_sd ? exp(θ) : θ for (k, θ) in zip(kinds, fit.pars.θ_packed)]
         lo = Float64[]; hi = Float64[]
         for i in 1:length(fit.pars.θ_packed)
             pc = profile_ci(fit, i; y = ydata, level = level, X = X)
@@ -472,8 +475,8 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
         return (
             ci_method      = "profile",
             ci_level       = Float64(level),
-            ci_param_names = Vector{String}(wald.term),
-            ci_estimate    = Vector{Float64}(wald.estimate),
+            ci_param_names = terms,
+            ci_estimate    = est,
             ci_lower       = lo,
             ci_upper       = hi,
             ci_note        = _bridge_ci_all_nan_note("profile", (lower = lo, upper = hi)),

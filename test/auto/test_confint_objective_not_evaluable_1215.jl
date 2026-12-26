@@ -1,8 +1,10 @@
 # confint / stderror / vcov when the fit's log-likelihood cannot be evaluated on the data
 # given. The adapters return the barrier 1e12 when their marginal throws, so at the fitted
 # values the finite-difference Hessian was that of a constant: NaN for every term,
-# `pd_hessian = false`, no message. The usual way there is a fit made from a `Y` with
-# `missing` cells on a fit type whose interval code has no route for unobserved cells.
+# `pd_hessian = false`, no message. The usual way there was a fit made from a `Y` with
+# `missing` cells. The six fit types of the first loop now read those cells as unobserved and
+# get intervals (test_confint_missing_cells_no_mask_types_1223.jl checks the numbers), so the
+# refusal and its count of `missing` cells are checked on hand-made adapters below.
 using Test, GLLVModels, Random, Distributions, Logging
 
 @testset "confint refuses an objective it cannot evaluate" begin
@@ -14,6 +16,10 @@ using Test, GLLVModels, Random, Distributions, Logging
     Yc = [rand(rng, Poisson(exp(e))) for e in eta]
     Ypos = exp.(Yg)
     Yb = [rand(rng, Binomial(5, 1 / (1 + exp(-e)))) for e in eta]
+    # Overdispersed counts for the beta-binomial fit: on the binomial `Yb` its phi runs off to the
+    # binomial limit, that fit is not converged, and Wald is refused (#1608).
+    rbb = MersenneTwister(1608)
+    Ybb = [(m = 1 / (1 + exp(-e)); rand(rbb, Binomial(5, rand(rbb, Beta(2m, 2 * (1 - m)))))) for e in eta]
     Yu = clamp.(1 ./ (1 .+ exp.(-Yg)), 0.01, 0.99)
     Ypz = Ypos .* (rand(rng, p, n) .> 0.3)
     X = randn(rng, p, n, 1)
@@ -28,7 +34,7 @@ using Test, GLLVModels, Random, Distributions, Logging
          (; X = X, N = Ni), GllvmCovFit),
         ("covariate fit, NB2", Yc, Y -> fit_gllvm_cov(Y; X = X, family = NegativeBinomial(), K = 1), (; X = X), GllvmCovFit),
         ("row effect", Yc, Y -> fit_roweffect_gllvm(Y; family = Poisson(), K = 1), (;), RowEffectFit),
-        ("beta-binomial", Yb, Y -> GLLVModels.fit_beta_binomial_gllvm(Y; K = 1, N = Nf), (; N = Nf), BetaBinomialFit),
+        ("beta-binomial", Ybb, Y -> GLLVModels.fit_beta_binomial_gllvm(Y; K = 1, N = Nf), (; N = Nf), BetaBinomialFit),
         ("Tweedie", Ypz, Y -> fit_tweedie_gllvm(Y; K = 1), (;), TweedieFit),
         ("ordered beta", Yu, Y -> fit_ordered_beta_gllvm(Y; K = 1), (;), OrderedBetaFit),
     ]
@@ -38,14 +44,15 @@ using Test, GLLVModels, Random, Distributions, Logging
                 Ym = wm(Y0)
                 fit = fitter(Ym)                      # the fitter reads `missing` as unobserved
                 @test fit isa T && isfinite(fit.loglik)
-                e = try confint(fit, Ym; kw...); nothing catch err; err end
-                @test e isa ArgumentError             # main: every se NaN, pd_hessian = false
+                ci = confint(fit, Ym; kw...)          # was: every se NaN, pd_hessian = false
+                @test all(isfinite, ci.se[startswith.(ci.term, "beta")])
+                @test size(vcov(fit, Ym; kw...)) == (length(ci.term), length(ci.term))
+                # an adapter that cannot read the `missing` cells: refused, with their number
+                bad = GLLVModels._FamilyCI(zeros(2), x -> 1e12, ["a", "b"], fill(:linear, 2),
+                                           r -> zeros(1, 1), y -> zeros(2))
+                e = try GLLVModels._ci_require_objective(fit, bad, Ym); nothing catch err; err end
                 @test e isa ArgumentError && occursin("5 `missing` cell(s)", e.msg) &&
                       occursin(string(nameof(T)), e.msg)
-                # `stderror` has no method for every one of these fit types
-                applicable(stderror, fit, Ym) && @test_throws ArgumentError stderror(fit, Ym; kw...)
-                @test_throws ArgumentError vcov(fit, Ym; kw...)
-                @test_throws ArgumentError confint(fit, Ym; method = :profile, parm = "beta[1]", kw...)
                 # the message offers the bootstrap only where there is one
                 @test e isa ArgumentError && occursin("method = :bootstrap still works", e.msg) == (T !== RowEffectFit)
             end

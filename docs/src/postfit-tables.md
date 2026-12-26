@@ -17,6 +17,8 @@ fixed-effect estimates, and covariance summaries.
 Supply the same response matrix `Y` used for fitting. If you fitted covariate
 effects, also supply the original design array as `X = X`; omitting it can
 produce `NaN` standard errors without an error message.
+On a fit that did not converge (`fit.converged` is `false`), both show the
+estimates with `NaN` standard errors.
 
 `deviance(fit)` is `-2 * loglikelihood(fit)`, the standard model-comparison
 statistic, defined across the full family surface.
@@ -38,13 +40,14 @@ Use `predict_missing(fit, Y; mask = mask, type = :response)` to predict the
 cells marked `false` in a Boolean mask with the same shape as `Y`.
 Rows are traits and columns are sites; the returned `row`, `col`, and `est`
 vectors identify those cells and their predictions. The default `type = :link`
-returns predictions on the link scale. The default `mask = nothing` treats all
-cells as observed, so it selects no missing-cell predictions. Supply the mask
-explicitly; it is not recovered from the fit or inferred from `Y`.
+returns predictions on the link scale. With the default `mask = nothing` the
+cells are the `missing` entries of `Y`, so a complete `Y` selects none. A mask is
+not recovered from the fit: if you fitted with `mask = mask` on a complete `Y`,
+pass the same `mask` again.
 
-The fitted model's `predict` method must accept `mask`. This is supported for
-Gaussian models fitted with adaptive Gaussian quadrature and dense-Laplace
-non-Gaussian models such as Binomial. Expected-category predictions for ordinal
+The fitted model's `predict` method must accept `mask`. Not every family's does,
+and for those the call stops with an error. Gaussian, Poisson and Binomial fits
+are supported. Expected-category predictions for ordinal
 responses and prediction standard errors are not available through this helper.
 
 For a Gaussian full-information fit of a missing site-level predictor
