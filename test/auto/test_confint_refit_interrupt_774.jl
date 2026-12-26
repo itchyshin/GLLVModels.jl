@@ -20,6 +20,10 @@ end
 GLLVModels.linkinv(l::_TickLink, η) = (_tick(); GLLVModels.linkinv(l.link, η))
 GLLVModels.mu_eta(l::_TickLink, η) = (_tick(); GLLVModels.mu_eta(l.link, η))
 GLLVModels.linkfun(l::_TickLink, μ) = (_tick(); GLLVModels.linkfun(l.link, μ))
+# The count fitters refuse an unknown link type before optimising (refs #1161), so let this
+# test double of the log link through that check.
+GLLVModels._check_count_laplace_links(::_TickLink{LogLink}, ::AbstractString,
+    ::AbstractString; kwargs...) = nothing
 
 # Run `f` with the error `err` raised on link call `at`.
 function _with_tick(f, at::Integer, err::Exception = InterruptException())
