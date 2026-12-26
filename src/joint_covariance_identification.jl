@@ -72,11 +72,17 @@ function _jci_validate_inputs(phy::PrecisionPhy, species_id, terms, incidences,
         loading::AbstractMatrix, phylo_unique_variance)
     p, rank = size(loading)
     p > 0 && 1 <= rank <= p || throw(ArgumentError("loading must have p >= rank >= 1"))
-    n = length(species_id)
-    n > 0 || throw(ArgumentError("species_id must be nonempty"))
     species_id isa AbstractVector{<:Integer} || throw(ArgumentError(
         "species_id must be an integer vector"))
+    n = length(species_id)
+    n > 0 || throw(ArgumentError("species_id must be nonempty"))
+    # Boolean vectors select a mask in Julia, not one tip per observation.
+    any(id -> id isa Bool, species_id) && throw(ArgumentError(
+        "species_id must contain integer indices, not Boolean selectors"))
     mapped = collect(Int, phy.species_aug_id[species_id])
+    for node in mapped
+        1 <= node <= phy.n_aug || throw(BoundsError(1:phy.n_aug, node))
+    end
     length(terms) == length(incidences) || throw(DimensionMismatch(
         "one ordinary incidence is required per grouping term"))
     all(term -> term isa GroupingTerm && term.mode === :indep && !term.common, terms) ||
@@ -201,8 +207,13 @@ function _joint_covariance_identification(phy::PrecisionPhy, species_id,
         gram[row, column] = observation_inner(candidates[row], candidates[column]) *
             dot(candidates[row].trait, candidates[column].trait)
     end
-    normalized = gram ./ sqrt.(diagonal * diagonal')
+    # Form norms before scaling: diagonal[i] * diagonal[j] can overflow or
+    # underflow even when both squared norms and their correlation are finite.
+    tangent_norms = sqrt.(diagonal)
+    normalized = (gram ./ tangent_norms) ./ tangent_norms'
     normalized = (normalized + normalized') ./ 2
+    all(isfinite, normalized) || return _jci_invalid(labels;
+        message="normalized covariance tangent Gram matrix is nonfinite")
     spectrum = eigen(Symmetric(normalized))
     scale = isempty(spectrum.values) ? 0.0 : maximum(abs, spectrum.values)
     threshold = dimension * _GROUPED_PROFILE_RANK_EPS * scale
