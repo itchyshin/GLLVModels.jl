@@ -8,7 +8,8 @@
 # (formula v1 rejects FunctionTerm).
 
 """
-    fit_animal_latent_gllvm(Y, A, d; family = Normal(), unique = false,
+    fit_animal_latent_gllvm(Y, A; d = 1, kwargs...)
+    fit_animal_latent_gllvm(Y, A, d; family = Normal(), link = IdentityLink(), unique = false,
                             Σ_animal = nothing, jitter = 1e-6, kwargs...)
 
 Standalone **row-relatedness** Gaussian fit: the `p` rows of `Y` are the
@@ -28,14 +29,17 @@ traits × units and `groups` mapping each unit to its row of `A`.
 false`). `unique = true` (twin `animal_latent(..., unique = TRUE)`) is not yet
 available and raises an error.
 
-This is a **Gaussian matrix** fitter. `@formula` `animal_latent()` syntax is not
-currently available.
+This **Gaussian matrix** fitter accepts `Normal()`, `"gaussian"`, `:gaussian`
+and the alias `normal`. Only the identity link is supported (`IdentityLink()`,
+`"identity"` or `:identity`). Poisson and binomial names raise the same error
+as their distribution objects. Formula syntax is unavailable.
 
-`A` must be square p × p. `Y` is individuals × sites with `size(Y, 1) == size(A, 1)`.
-`d` must satisfy `1 ≤ d ≤ p`.
+`A` must be a finite real p × p matrix. `Y` is individuals × sites with
+`size(Y, 1) == size(A, 1)`. Supply the integer rank `1 ≤ d ≤ p` either
+positionally or by keyword. It defaults to 1.
 
 `K`, `num_lv`, `K_W`, `has_diag`, `K_phy`, and `has_phy_unique` are fail-loud —
-use positional `d` instead of `K_phy`.
+use `d` to set the animal rank.
 
 ```julia
 A = ...  # p × p NRM or GRM
@@ -45,19 +49,39 @@ fit = fit_animal_latent_gllvm(Y, A, 1)
 """
 function fit_animal_latent_gllvm(Y::AbstractMatrix, A::AbstractMatrix, d::Integer;
                                  family = Normal(),
+                                 link = IdentityLink(),
                                  unique::Bool = false,
                                  Σ_animal = nothing,
                                  jitter::Real = 1e-6,
                                  kwargs...)
     p = size(Y, 1)
-    size(A, 1) == p && size(A, 2) == p ||
-        throw(ArgumentError(
-            "fit_animal_latent_gllvm: A must be p × p; got $(size(A)) for p = $p"))
-    (1 <= d <= p) || throw(ArgumentError(
+    haskey(kwargs, :d) && throw(ArgumentError(
+        "fit_animal_latent_gllvm: supply d only once, positionally or by keyword"))
+    (!(d isa Bool) && 1 <= d <= p) || throw(ArgumentError(
         "fit_animal_latent_gllvm: d must satisfy 1 ≤ d ≤ p = $p; got d = $d"))
+    size(A, 1) == size(A, 2) || throw(ArgumentError(
+        "fit_animal_latent_gllvm: A must be square; got $(size(A))"))
+    size(A, 1) == p || throw(ArgumentError(
+        "fit_animal_latent_gllvm: A must be $p × $p to match the rows of Y; got $(size(A))"))
+    all(x -> x isa Real && isfinite(x), A) || throw(ArgumentError(
+        "fit_animal_latent_gllvm: A must contain only finite real values"))
+    if family isa Union{AbstractString, Symbol}
+        family = try
+            _bridge_mixed_family_marker(String(family))
+        catch err
+            err isa ArgumentError || rethrow()
+            throw(ArgumentError(
+                "fit_animal_latent_gllvm: unsupported family $(repr(family)); use gaussian"))
+        end
+    end
     family isa Normal || throw(ArgumentError(
-        "fit_animal_latent_gllvm: this slice is a Gaussian wrapper only; got " *
-        "$(nameof(typeof(family))). No formula animal_latent() sugar."))
+        "fit_animal_latent_gllvm: only the Gaussian family is supported; got $(nameof(typeof(family)))"))
+    if link isa Union{AbstractString, Symbol}
+        _link_name(strip(String(link))) == "identity" || throw(ArgumentError(
+            "fit_animal_latent_gllvm: Gaussian fits require the identity link; got $(repr(link))"))
+        link = IdentityLink()
+    end
+    _peel_gaussian_link((; link); route = "fit_animal_latent_gllvm")
     unique && throw(ArgumentError(
         "fit_animal_latent_gllvm: unique = true (animal × latent with diag(psi) " *
         "on the animal tier) is not available; use unique = false."))
@@ -65,7 +89,7 @@ function fit_animal_latent_gllvm(Y::AbstractMatrix, A::AbstractMatrix, d::Intege
         if haskey(kwargs, sym)
             throw(ArgumentError(
                 "fit_animal_latent_gllvm: `$sym` is not a knob; animal × latent " *
-                "forces K = 1 and K_phy = d = $d (pass rank as the third argument)."))
+                "forces K = 1 and K_phy = d = $d (set the animal rank with d)."))
         end
     end
     if d == p
@@ -81,6 +105,13 @@ function fit_animal_latent_gllvm(Y::AbstractMatrix, A::AbstractMatrix, d::Intege
         Σ_animal
     end
     return fit_gaussian_gllvm(Y; K = 1, K_phy = d, Σ_phy = Σ_phy, kwargs...)
+end
+
+function fit_animal_latent_gllvm(Y::AbstractMatrix, A::Union{AbstractMatrix, AugmentedPhy};
+                                 d = 1, kwargs...)
+    d isa Integer || throw(ArgumentError(
+        "fit_animal_latent_gllvm: d must be an integer; got $(repr(d))"))
+    return fit_animal_latent_gllvm(Y, A, d; kwargs...)
 end
 
 function fit_animal_latent_gllvm(Y::AbstractMatrix, phy::AugmentedPhy, d::Integer; kwargs...)
