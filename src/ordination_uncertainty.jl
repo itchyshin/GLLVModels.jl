@@ -83,6 +83,29 @@ function _resample_at_mean(fit::BinomialFit, μ̂::AbstractMatrix, Nm::AbstractM
     return Y
 end
 
+function _ou_check_response(Y, p, name)
+    Y isa AbstractMatrix || throw(ArgumentError(
+        "ordination_uncertainty: $name must be a traits × sites matrix."))
+    size(Y, 1) == p || throw(ArgumentError(
+        "ordination_uncertainty: $name has $(size(Y, 1)) traits; the fit has p = $p."))
+    size(Y, 2) > 0 || throw(ArgumentError("ordination_uncertainty: $name has no sites."))
+    all(v -> v isa Real && isfinite(v), Y) || throw(ArgumentError(
+        "ordination_uncertainty: $name must contain only finite real responses."))
+end
+
+function _ou_trials(Y, N)
+    if N !== nothing
+        N isa AbstractMatrix && size(N) == size(Y) || throw(ArgumentError(
+            "ordination_uncertainty: N must be a matrix with the same size as Y ($(size(Y)))."))
+        _check_binomial_trials(N, Y, nothing; caller = "ordination_uncertainty")
+        all(v -> v <= typemax(Int), N) || throw(ArgumentError(
+            "ordination_uncertainty: N trial counts must fit in Int."))
+    end
+    _check_response_support(:binomial, Y, nothing; caller = "ordination_uncertainty", N = N)
+    N === nothing && return ones(Int, size(Y))
+    return N isa AbstractMatrix{Int} ? N : Int.(N)
+end
+
 """
     ordination_uncertainty(fit, Y; n_boot=200, level=0.95, rotate=true,
                            rng=Random.default_rng(), N=nothing)
@@ -103,7 +126,8 @@ store the data. `rotate=true` (default) reports the scores and intervals in the
 canonical principal orientation (the same orientation as `getLV(fit, Y)` /
 `ordination(fit, Y).sites`): the one rotation fixed by the fitted loadings is
 applied to every replicate. `rotate=false` keeps the native loading frame.
-`N` supplies Binomial trial counts (default all-ones). Returns a `NamedTuple`:
+`Y` must be finite. For Binomial fits, `N` supplies nonnegative whole trial
+counts with the same shape as `Y` (default all ones). Returns a `NamedTuple`:
 
 - `scores` — `n×K` reference site scores (`getLV(fit, Y; rotate)`).
 - `se`     — `n×K` bootstrap standard error per site/axis.
@@ -122,20 +146,24 @@ u   = ordination_uncertainty(fit, Y; n_boot = 200)
 ```
 """
 function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
-        Y::AbstractMatrix; n_boot::Integer = 200, level::Real = 0.95,
+        Y; n_boot::Integer = 200, level = 0.95,
         rotate::Bool = true, rng::AbstractRNG = default_rng(),
-        N::Union{Nothing, AbstractMatrix} = nothing, kw...)
+        N = nothing, kw...)
     haskey(kw, :seed) && throw(ArgumentError(
         "ordination_uncertainty does not accept `seed`; pass `rng = Random.MersenneTwister(seed)` " *
         "for reproducible bootstrap replicates."))
     isempty(kw) || throw(ArgumentError(
         "ordination_uncertainty does not accept unknown keyword(s) " *
         join(("`" * String(k) * "`" for k in sort(collect(keys(kw)))), ", ")))
-    0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
+    level isa Real && isfinite(level) && 0 < level < 1 || throw(ArgumentError(
+        "level must be in (0, 1) and finite; got $(repr(level))"))
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
 
     isbin = fit isa BinomialFit
-    Nm = isbin ? (N === nothing ? fill(1, size(Y)...) : N) : nothing
+    _ou_check_response(Y, size(fit.Λ, 1), "Y")
+    isbin || N === nothing || throw(ArgumentError(
+        "ordination_uncertainty: N is only used for Binomial fits."))
+    Nm = isbin ? _ou_trials(Y, N) : nothing
 
     # Reference scores (the point cloud) and fitted means (the resampling targets).
     S0 = isbin ? getLV(fit, Y; N = Nm, rotate = rotate) : getLV(fit, Y; rotate = rotate)
@@ -192,9 +220,10 @@ function _gaussian_ou_rotate(rotate)
 end
 
 function _gaussian_ou_level(level)
-    (level === :unit || level == "unit") && return :unit
+    (level === :unit || level === :B ||
+        (level isa AbstractString && level in ("unit", "B"))) && return :unit
     throw(ArgumentError(
-        "ordination_uncertainty(::GllvmFit) supports level = :unit only " *
+        "ordination_uncertainty(::GllvmFit) supports level = :unit (alias :B) only " *
         "(between-unit latent scores); got level = $(repr(level))."))
 end
 
@@ -425,15 +454,16 @@ than R's.
 
 `scores` are the conditional posterior means, identical to
 `getLV(fit, y; X, rotate = false)`. `se[s, k] = sqrt(cov[k, k, s])`.
-`level` is the random-effect tier, `:unit`.
+`level` is the random-effect tier, always returned as `:unit` for both
+`:unit` and its R alias `:B` (also accepted as strings).
 
-`y` is the `p × n` response matrix passed to the fitter (the fit does not
-store it). Pass the same `X` when the fit estimated fixed effects. A
+`y` is the finite `p × n` response matrix passed to the fitter (the fit does not
+store it). Pass the same finite `p × n × length(β)` design `X` for fixed effects. A
 `fit_gllvm(..., family = Normal())` intercept-only fit supplies its own
 intercept design when `X` is omitted.
 
 Throws `ArgumentError` for `K = 0`, `rotate` other than `:none` / `"none"` /
-`false`, `level` other than `:unit` / `"unit"`, a `K_W` tier, a phylogenetic
+`false`, an unsupported `level`, a `K_W` tier, a phylogenetic
 block, a masked/offset/AGHQ Gaussian-record fit, a predictor-informed
 (`X_lv`) fit, or a supplied `n_boot` (this method is not a bootstrap).
 
@@ -443,8 +473,8 @@ u = ordination_uncertainty(fit, Y)
 u.cov[:, :, 1]   # covariance of site 1's score
 ```
 """
-function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
-        X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+function ordination_uncertainty(fit::GllvmFit, y;
+        X = nothing,
         rotate = :none,
         level = :unit,
         parm_uncertainty::Bool = true,
@@ -471,9 +501,15 @@ function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
     _has_lv_predictor(fit) && throw(ArgumentError(
         "ordination_uncertainty is not implemented for predictor-informed (X_lv) Gaussian " *
         "fits; uncertainty in the latent-mean coefficients is not propagated."))
-    size(y, 1) == fit.model.p || throw(ArgumentError(
-        "ordination_uncertainty: y has $(size(y, 1)) traits; the fit has p = $(fit.model.p)."))
-    size(y, 2) > 0 || throw(ArgumentError("ordination_uncertainty: y has no sites."))
+    _ou_check_response(y, fit.model.p, "y")
+    if X !== nothing
+        q = fit.pars.β === nothing ? 0 : length(fit.pars.β)
+        expected = (size(y)..., q)
+        X isa AbstractArray{<:Real, 3} && size(X) == expected || throw(ArgumentError(
+            "ordination_uncertainty: X must be a real design array of size $expected."))
+        all(isfinite, X) || throw(ArgumentError(
+            "ordination_uncertainty: X must contain only finite values."))
+    end
 
     scores = getLV(fit, y; X = X, rotate = false)
     Vcond = _gaussian_ou_conditional_cov(fit.pars.Λ, _gaussian_ou_residual_variances(fit))
