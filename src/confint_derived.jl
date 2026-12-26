@@ -1027,13 +1027,14 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     if θ_free !== nothing
         w = schedule[end]
         nll_pen = θ -> target_nll(θ) + 0.5 * w * (derived_fn_packed(θ) - c_float)^2
-        f_floor = try nll_pen(θ0) catch; NaN end
-        f_free  = try nll_pen(θ_free) catch; NaN end
+        f_floor = try nll_pen(θ0) catch e; e isa InterruptException && rethrow(); NaN end
+        f_free  = try nll_pen(θ_free) catch e; e isa InterruptException && rethrow(); NaN end
         if isfinite(f_floor) && isfinite(f_free) &&
            abs(f_free - f_floor) ≤ 1e-8 * max(1.0, abs(f_floor))
             res = try
                 Optim.optimize(nll_pen, θ_free, method, opts; autodiff = :forward)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 nothing
             end
             if res !== nothing && Optim.minimum(res) < f_floor

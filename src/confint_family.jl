@@ -3090,7 +3090,8 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
             -zi_marginal_loglik_laplace(fam, Y, Λ, β, lz; phi = phi, trials = trials,
                                         eigmin_floor = floor,
                                         maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            _ci_swallowed(e)
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -3128,7 +3129,8 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
             else
                 fit_zi_gllvm(Yb; family = ZiBinomial(), trials = trials, kw...)
             end
-        catch
+        catch e
+            _ci_swallowed(e)
             return nothing
         end
         θb = isnb ? vcat(fb.logit_zi, fb.β, pack_lambda(fb.Λ), log.(fb.phi)) :
