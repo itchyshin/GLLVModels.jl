@@ -123,6 +123,7 @@ decision for the PR that measures it, not something this tool does.
 - `test/fixtures/predict_missing_p1.toml`
 - `test/fixtures/predict_offset_twin_p1.toml`
 - `test/fixtures/repro_namespace_twin_gaps_p1.jl`
+- `test/fixtures/ridge_path_gaussian_y_p1.csv`
 - `test/fixtures/select_lv_p1.toml`
 - `test/fixtures/select_lv_p1_data.csv`
 - `test/fixtures/temporal_p1/generate_temporal_p1.R`
