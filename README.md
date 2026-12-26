@@ -267,6 +267,8 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   unique variances. `gllvm(...; family=Normal(), pervar=true)` exposes the complete
   formula mean design. AGHQ requests retain exact Gaussian/Laplace with explicit
   fallback provenance; bridge and interval parity remain unverified.
+- For ten trials per cell, use `family = Binomial(10)` in `gllvm` or `fit_gllvm`.
+  For varying trials, use `family = Binomial()` with a trials matrix `N` shaped like `Y`.
 - Per-species / grouped dispersion (`disp.group`) for NB2, NB1, Beta, beta-binomial,
   Gamma, and Tweedie via the `_grouped` drivers — per-species is the `fit_gllvm`
   default for NB1, Beta, and beta-binomial (`family = NB1()`,
