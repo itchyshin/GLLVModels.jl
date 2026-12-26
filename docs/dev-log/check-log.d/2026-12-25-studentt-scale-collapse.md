@@ -1,7 +1,38 @@
 # Student-t: scale collapse and link refusal (refs #1864)
 
-- Kohaku, Linux x86_64, Julia 1.13.1 and 1.10.12, `--check-bounds=yes`, one thread, one process per file, all on the final source. The 42 files are the 38 that name the fitter, its family or its fit type, plus `auto/test_news_fragments`, `auto/test_test_file_assignment`, `test_docstring_ref_linebreaks` and `test_quality` (Aqua and JET). All pass on both versions; one assertion in `test_second_order_studentt_ci.jl` was already marked broken. `test_studentt_boundary_honesty.jl` 98, `auto/test_stsigma_1215.jl` 7, `test_core070_link_boundaries.jl` 21, `test_studentt.jl` 42, `test_studentt_disp_group.jl` 42.
+- Kohaku, Linux x86_64, Julia 1.13.1 and 1.10.12, `--check-bounds=yes`, one thread, one process per file, all on the final source. The 42 files are the 38 that name the fitter, its family or its fit type, plus `auto/test_news_fragments`, `auto/test_test_file_assignment`, `test_docstring_ref_linebreaks` and `test_quality` (Aqua and JET). All pass on both versions; one assertion in `test_second_order_studentt_ci.jl` was already marked broken. `test_studentt_boundary_honesty.jl` 127, `auto/test_stsigma_1215.jl` 7, `test_core070_link_boundaries.jl` 21, `test_studentt.jl` 42, `test_studentt_disp_group.jl` 42.
 - `python3 tools/check_reader_surface.py --landing-contract`: pass. Full suite and Documenter build: not run.
+
+## Third version of the check (the one in the source)
+
+A fit that a rule points at is reported only if a new search from `sigma`/sqrt(e) does not come back to its `sigma`. Default call and `K = 1` unless the row says otherwise; Julia 1.13.1. "Converged" is what the optimiser said before the check.
+
+| data | fits | converged | reported |
+| --- | --- | --- | --- |
+| 5-point ratings, 80 sites | 30 | 16 | 0 (4 before) |
+| 7-point ratings, 80 sites | 30 | 16 | 0 |
+| 5-point ratings, 4 traits at 30 sites | 30 | 14 | 0 |
+| rounded to whole numbers, 60 sites | 30 | 28 | 0 (at least 1 before) |
+| 5-point ratings, `K = 0` or 2 | 24 | 4 | 0 |
+| 5-point ratings, `nu = 4`, shared scale or one per trait | 24 | 24 | 1 (a trait with no varying response) |
+| 3-point ratings | 12 | 6 | 5 |
+| ordinary: 12, 30, 100 sites, `K = 2`, `:fisher`, `nu = 4` with a scale per trait, small noise, one decimal | 200 | 187 | 0 |
+| zeros but a bounded likelihood (30 or 45%, or `nu = 4`) | 40 | 39 | 0 |
+| one constant trait, shared scale | 8 | 8 | 0 |
+| one site, six calls | 48 | 48 | 48 |
+| constant matrix, or a constant trait with its own scale | 32 | 28 | 28 |
+| 60 to 90% equal responses in one trait, scale per trait | 64 | 62 | 62 |
+| many zeros and an unbounded likelihood on the path | 163 | 160 | 159 |
+
+- The one fit with many zeros that is not reported (4 traits, 40 sites, 48% zeros, `sigma` 0.38) is one to which the new search returns, about 5% lower; six more searches from nearby points end between 0.33 and 0.39.
+- Three of the five reported 3-point fits have `sigma` below 0.01. The other two have 0.29 and 0.21; searches from nearby points run to 0.002 with 257 and 418 units more.
+- Ratings, seeds 909 and 916: the fit stops beside a jump of the objective (largest gradient 530 and 160). Six searches from nearby points end within 5% of its `sigma`, with a log-likelihood from 2.2 lower to 0.7 higher.
+- The data of the tests with many zeros, ratings and rounding were nudged by 1e-10 in six further copies each. No verdict changed, although the estimates move by up to 14% for the uneven zeros.
+- Remedies in the warning. `nu = 4`: all five data sets tried converge without a report (three of the tests, two 3-point ratings); with `nu = 2`, two of them are still reported. Search stopped too early (outliers of 1e4 or 1e6 with a scale per trait, or noise of 1e-4 or 1e-6): a refit with `β_init` and `Λ_init` of the fit and half its `σ` ended higher for 6 of 7 fits, 5 of them converged after at most three such refits; for the seventh the search fails at its start. With `σ_init` alone (0.3 or 3) the search fails at its start in all of the three outlier cases tried, so the earlier advice "another `σ_init` may help" was wrong.
+
+## Earlier versions of the check
+
+The new search can only take reports away, so the rows below with 0 reported hold for the third version too.
 
 Simulated fits on Julia 1.13.1. "Converged" is what the optimiser said before the check.
 

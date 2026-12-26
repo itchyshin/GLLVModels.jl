@@ -47,7 +47,7 @@ refs #1864. Nothing was pushed, and no issue or pull request was changed.
 ## 8. Rose Audit
 
 - The first case of the rule also reports fits that stopped at a `σ` far too large. With outliers of 1e4 or 1e6 in ordinary data and a scale per trait, 21 of 22 fits that the optimiser called converged are reported, each with a log-likelihood at least 4.5 higher at `σ`/e². The warning says this in words that also fit that case.
-- A reported fit can have an ordinary-looking `σ`: with 45% zeros in 4 traits and `K = 1`, a fit at `σ` = 0.30 is reported, and the search from a smaller `σ` ends at 0.23 with a log-likelihood 3.2 higher. The warning, docstring, docs page and news say that this can happen and name a larger fixed `nu` as the remedy.
+- A reported fit can have an ordinary-looking `σ`: with 45% zeros in 4 traits and `K = 1`, a fit at `σ` = 0.30 is reported, and the search from a smaller `σ` ends at 0.23 with a log-likelihood 3.2 higher. The warning, docstring, docs page and news say that this can happen and name a larger fixed `nu`, which gave a converged fit for all five data sets tried at `nu = 4`.
 - The check costs one more search, only for a fit that a rule points at.
 - A fit that stops beside a jump of the objective can keep `converged = true` with a log-likelihood about one unit below that of a nearby search. That is the same for ordinary data and older than this branch.
 - Link: with a shared scale, a `LogLink()` call could work, and it is refused now. The news says so.
@@ -56,7 +56,8 @@ refs #1864. Nothing was pushed, and no issue or pull request was changed.
 ## 9. What Did Not Go Smoothly
 
 - The first version of the test for ordinary fits drew its t noise with `rand(TDist(4))`, which gives other data on Julia 1.10; one fit then ran to the older `ν` boundary and the test failed there. The noise is now built from `StableRNG` normal draws.
-- The first check of the slope rule used fits with a scale per trait or a fixed `ν` and never the fitter's own default call, so its false alarms were found only in review.
+- The first check of the slope rule used fits with a scale per trait or a fixed `ν` and never the fitter's own default call, so its false alarms were found only in review. The same happened again with the comparison with the unbounded path: its false alarms were counted on data without ties, and review found them on ratings.
+- The warning advised another `σ_init` without a run behind it. With outliers that search fails at its start. The advice is now a refit from the fit's own `β` and `Λ` with half its `σ`, which was run.
 
 ## 10. Known Residuals
 
