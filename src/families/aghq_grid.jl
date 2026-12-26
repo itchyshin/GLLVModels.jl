@@ -46,6 +46,40 @@ function _aghq_gh_normal(k::Integer)
     return (E.values[ord], E.vectors[1, ord] .^ 2)
 end
 
+function _aghq_positive_int(x, name)
+    x isa Integer && !(x isa Bool) && 1 ≤ x ≤ typemax(Int) ||
+        throw(ArgumentError("AGHQ: $name must be a positive integer representable as Int, got $x"))
+    return Int(x)
+end
+
+_aghq_finite(x) = x isa Real && isfinite(x)
+
+function _aghq_check_tol(tol)
+    _aghq_finite(tol) && !(tol isa Bool) && tol > 0 ||
+        throw(ArgumentError("AGHQ: tol must be finite and positive, got $tol"))
+end
+
+# Return zero for invalid metadata or a tensor too large to index safely.
+function _aghq_rows(d::Int, k::Int)
+    d > 0 && k > 0 || return 0
+    limit = typemax(Int) ÷ sizeof(Float64) ÷ d
+    limit > 0 || return 0
+    k == 1 && return 1
+    rows = 1
+    for _ in 1:d
+        rows > limit ÷ k && return 0
+        rows *= k
+    end
+    return rows
+end
+
+function _aghq_grid_valid(grid::AGHQGrid)
+    rows = _aghq_rows(grid.d, grid.k)
+    return rows > 0 && size(grid.nodes) == (rows, grid.d) &&
+        length(grid.logw) == rows && all(isfinite, grid.nodes) &&
+        all(isfinite, grid.logw) && (grid.k != 1 || all(iszero, grid.nodes))
+end
+
 """
     aghq_grid(d, k) -> AGHQGrid
 
@@ -53,12 +87,16 @@ end
 `k` nodes per axis, on the live `.gllvmTMB_aghq_grid` convention. First
 axis varies fastest (R `expand.grid` order).
 """
-function aghq_grid(d::Integer, k::Integer)
-    d ≥ 1 || throw(ArgumentError("aghq_grid: d must be ≥ 1, got $d"))
-    k ≥ 1 || throw(ArgumentError("aghq_grid: k must be ≥ 1, got $k"))
+function aghq_grid(d, k)
+    d = _aghq_positive_int(d, "d")
+    k = _aghq_positive_int(k, "k")
+    ngrid = _aghq_rows(d, k)
+    ngrid > 0 && k ≤ isqrt(typemax(Int) ÷ sizeof(Float64)) ||
+        throw(ArgumentError("aghq_grid: k^d grid or eigensystem too large for d=$d, k=$k"))
+    k == 1 && return AGHQGrid(zeros(1, d), [(d / 2) * log(2π)], d, k)
     nodes1, w1 = _aghq_gh_normal(k)
     logw1 = log.(w1)
-    ngrid = k^d
+    all(isfinite, logw1) || throw(ArgumentError("aghq_grid: nonfinite log weights for k=$k"))
     nodes = Matrix{Float64}(undef, ngrid, d)
     logw = Vector{Float64}(undef, ngrid)
     half_log2π = (d / 2) * log(2π)
@@ -85,10 +123,10 @@ Live-pin sanity check: `Σ_j exp(logw_j) φ_d(u_j) = 1`. For `k > 1` also
 requires the second-moment identity `Σ_j w_j u_j u_j' = I`. The `k = 1`
 rule is the Laplace point (single node at 0) and carries no second moment.
 """
-function aghq_grid_ok(grid::AGHQGrid; tol::Real = 1e-8)
+function aghq_grid_ok(grid::AGHQGrid; tol = 1e-8)
+    _aghq_check_tol(tol)
+    _aghq_grid_valid(grid) || return false
     d = grid.d
-    size(grid.nodes, 2) == d || return false
-    length(grid.logw) == size(grid.nodes, 1) || return false
     log_phi = -0.5 .* sum(abs2, grid.nodes; dims = 2) .- (d / 2) * log(2π)
     w = exp.(grid.logw .+ vec(log_phi))
     abs(sum(w) - 1) ≤ tol || return false
@@ -173,6 +211,39 @@ end
     return m + log(s)
 end
 
+function _aghq_check_layout(y, n, Λ, β, mask, offset)
+    p = size(y, 1)
+    !isempty(y) || throw(ArgumentError("AGHQ: responses must be nonempty"))
+    size(n) == size(y) || throw(ArgumentError("AGHQ: trials must match response dimensions"))
+    size(Λ, 1) == p && size(Λ, 2) > 0 ||
+        throw(ArgumentError("AGHQ: Λ needs $p rows and at least one latent dimension"))
+    length(β) == p || throw(ArgumentError("AGHQ: β must have length $p"))
+    Base.require_one_based_indexing(y, n, Λ, β)
+    if mask !== nothing
+        mask isa AbstractArray{Bool} && size(mask) == size(y) ||
+            throw(ArgumentError("AGHQ: mask must be Boolean and match response dimensions"))
+        Base.require_one_based_indexing(mask)
+    end
+    if offset !== nothing
+        offset isa AbstractArray && size(offset) == size(y) ||
+            throw(ArgumentError("AGHQ: offset must match response dimensions"))
+        Base.require_one_based_indexing(offset)
+    end
+end
+
+# The Newton kernel broadcasts before applying the mask. Supply numeric
+# placeholders there so even a masked missing value cannot enter arithmetic.
+function _aghq_site_values(x, mask, name, placeholder)
+    for t in eachindex(x)
+        mask === nothing || mask[t] || continue
+        _aghq_finite(x[t]) || throw(ArgumentError("AGHQ: $name[$t] must be finite and real"))
+    end
+    mask === nothing && return x
+    T = Base.nonmissingtype(eltype(x))
+    fillvalue = isconcretetype(T) && T <: Real ? convert(T, placeholder) : placeholder
+    return [mask[t] ? x[t] : fillvalue for t in eachindex(x)]
+end
+
 """
     aghq_stage1a_loglik_site(family, y, n, Λ, β, link; k=1, hessian=_default_hessian(family, link), ...) -> Float64
 
@@ -209,24 +280,47 @@ Not a public `aghq=` surface. Not a capability claim.
 """
 function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
-        k::Integer = 1, mask = nothing, offset = nothing,
+        k = 1, mask = nothing, offset = nothing,
         hessian::Symbol = _default_hessian(family, link),
         row_effects = nothing, phylo = nothing, mi = nothing,
         unique_latent = nothing, s_B = nothing,
         use_lv_B = nothing, multinomial = nothing,
-        maxiter::Integer = 100, tol::Real = 1e-9)
-    k ≥ 1 || throw(ArgumentError("AGHQ Stage 1a: k must be ≥ 1, got $k"))
+        maxiter = 100, tol = 1e-9)
+    k = _aghq_positive_int(k, "k")
+    maxiter = _aghq_positive_int(maxiter, "maxiter")
+    _aghq_check_tol(tol)
     (hessian === :fisher || hessian === :observed) || throw(ArgumentError(
         "hessian must be :fisher or :observed; got :$hessian"))
     _aghq_stage1a_reject_extra(family, row_effects, phylo, mi, unique_latent,
                               s_B, use_lv_B, multinomial)
     d = size(Λ, 2)
     _aghq_kd_bound(d, k)
-    grid = aghq_grid(d, k)
+    _aghq_check_layout(y, n, Λ, β, mask, offset)
+    all(_aghq_finite, Λ) || throw(ArgumentError("AGHQ: Λ must be finite and real"))
+    all(_aghq_finite, β) || throw(ArgumentError("AGHQ: β must be finite and real"))
+    y = _aghq_site_values(y, mask, "y", 0)
+    n = _aghq_site_values(n, mask, "n", 1)
+    if offset !== nothing
+        offset = _aghq_site_values(offset, mask, "offset", 0.0)
+    end
     p = size(Λ, 1)
+    # Both count kernels convert to Int in _glm_logpdf, after mode finding.
+    if family isa Union{Poisson, Binomial}
+        for t in 1:p
+            mask === nothing || mask[t] || continue
+            isinteger(y[t]) && 0 ≤ y[t] ≤ typemax(Int) ||
+                throw(ArgumentError("AGHQ: y[$t] must be a nonnegative integer count"))
+            if family isa Binomial
+                isinteger(n[t]) && y[t] ≤ n[t] ≤ typemax(Int) ||
+                    throw(ArgumentError("AGHQ: n[$t] must be an integer trial count ≥ y[$t]"))
+            end
+        end
+    end
+    grid = aghq_grid(d, k)
     off = offset === nothing ? false : offset
     z = _laplace_mode(family, y, n, Λ, β, link;
                       mask = mask, offset = offset, maxiter = maxiter, tol = tol)
+    all(isfinite, z) || throw(ArgumentError("AGHQ: nonfinite site mode"))
     Λz = Λ * z
     η = _clamp_eta.(β .+ off .+ Λz)
     μ = _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
@@ -251,6 +345,7 @@ function aghq_stage1a_loglik_site(family, y::AbstractVector, n::AbstractVector,
     @inbounds for i in 1:d
         Amat[i, i] += 1.0
     end
+    all(isfinite, Amat) || throw(ArgumentError("AGHQ: nonfinite site curvature"))
     A = Symmetric(Amat)
     # PD guard, keyed on the weight's sign — same reasoning as `laplace.jl`:
     # observed curvature is genuinely negative for Beta, Student-t and GP-1,
@@ -289,9 +384,10 @@ Sum of [`aghq_stage1a_loglik_site`](@ref) over sites. Loadings-only `z_B`.
 """
 function aghq_stage1a_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
         Λ::AbstractMatrix, β::AbstractVector, link::Link;
-        k::Integer = 1, mask = nothing, offset = nothing, kwargs...)
+        k = 1, mask = nothing, offset = nothing, kwargs...)
+    _aghq_check_layout(Y, N, Λ, β, mask, offset)
     acc = 0.0
-    @inbounds for i in axes(Y, 2)
+    for i in axes(Y, 2)
         mi = mask === nothing ? nothing : view(mask, :, i)
         oi = offset === nothing ? nothing : view(offset, :, i)
         acc += aghq_stage1a_loglik_site(family, view(Y, :, i), view(N, :, i),
@@ -331,13 +427,18 @@ is left unchanged. Nonfinite inputs fail; no loading penalty is introduced.
 This constructor is outside differentiation of the frozen-node surrogate.
 It neither certifies stationarity nor replaces the outer adaptation algorithm.
 """
-function aghq_adaptation(mode::AbstractVector, observed_hessian::AbstractMatrix)
+function aghq_adaptation(mode, observed_hessian)
+    mode isa AbstractVector || throw(ArgumentError("AGHQ mode must be a vector"))
+    observed_hessian isa AbstractMatrix || throw(ArgumentError("AGHQ observed_hessian must be a matrix"))
     d = length(mode)
     d > 0 || throw(ArgumentError("AGHQ adaptation needs a nonempty latent mode"))
+    size(observed_hessian, 1) == size(observed_hessian, 2) ||
+        throw(ArgumentError("AGHQ observed_hessian must be square"))
     size(observed_hessian) == (d, d) || throw(DimensionMismatch(
         "AGHQ observed Hessian must match the latent mode dimension"))
-    all(isfinite, mode) && all(isfinite, observed_hessian) ||
-        throw(ArgumentError("AGHQ adaptation requires finite mode and Hessian"))
+    all(_aghq_finite, mode) || throw(ArgumentError("AGHQ mode must be finite and real"))
+    all(_aghq_finite, observed_hessian) ||
+        throw(ArgumentError("AGHQ observed_hessian must be finite and real"))
     m = Vector{Float64}(mode)
     H = Matrix{Float64}(observed_hessian)
     H = (H + H') / 2
@@ -350,10 +451,13 @@ function aghq_adaptation(mode::AbstractVector, observed_hessian::AbstractMatrix)
     if repaired
         E = eigen(A)
         A = Symmetric(E.vectors * Diagonal(max.(E.values, 1e-8)) * E.vectors')
-        F = cholesky(A)
+        F = cholesky(A; check=false)
+        issuccess(F) || throw(ArgumentError("AGHQ repaired Hessian is not positive definite"))
     end
     inverse_root = Matrix(F.U \ Matrix{Float64}(I, d, d))
     logjac = -sum(log, diag(F.U))
+    all(isfinite, inverse_root) && isfinite(logjac) && isfinite(minimum_eigenvalue) ||
+        throw(ArgumentError("AGHQ Hessian produced a nonfinite adaptation"))
     return AGHQAdaptation(m, inverse_root, logjac, repaired, minimum_eigenvalue)
 end
 
@@ -370,11 +474,23 @@ must not be reported as the derivative of the re-adapted objective. New node
 vectors leave the supplied cache unchanged. No public estimator is exposed.
 """
 function aghq_frozen_logintegral(logjoint, adaptation::AGHQAdaptation, grid::AGHQGrid)
+    _aghq_grid_valid(grid) ||
+        throw(ArgumentError("AGHQ grid needs k^d finite nodes of dimension d and finite log weights"))
     grid.d == length(adaptation.mode) || throw(DimensionMismatch(
         "AGHQ grid and adaptation dimensions differ"))
-    # Comprehension preserves the callback's scalar type, including ForwardDiff
-    # Dual values; unlike the older adaptive evaluator, no Float64 terms buffer.
-    terms = [grid.logw[j] + logjoint(adaptation.mode +
-        adaptation.inverse_root * view(grid.nodes, j, :)) for j in axes(grid.nodes, 1)]
+    size(adaptation.inverse_root) == (grid.d, grid.d) ||
+        throw(ArgumentError("AGHQ inverse_root must be d × d"))
+    all(isfinite, adaptation.mode) && all(isfinite, adaptation.inverse_root) &&
+        isfinite(adaptation.logjac) && isfinite(adaptation.minimum_eigenvalue) ||
+        throw(ArgumentError("AGHQ adaptation must contain only finite values"))
+    # Preserve Dual values and allow zero density (-Inf) at individual nodes.
+    terms = map(axes(grid.nodes, 1)) do j
+        z = adaptation.mode + adaptation.inverse_root * view(grid.nodes, j, :)
+        all(isfinite, z) || throw(ArgumentError("AGHQ mapped node $j is nonfinite"))
+        value = logjoint(z)
+        value isa Real && (isfinite(value) || value == -Inf) ||
+            throw(ArgumentError("AGHQ logjoint must return a real log density at node $j"))
+        grid.logw[j] + value
+    end
     return adaptation.logjac + _aghq_logsumexp(terms)
 end
