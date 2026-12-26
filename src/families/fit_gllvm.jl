@@ -683,6 +683,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     _check_nonempty_Y(Y, "fit_gllvm")
     priors, response_names, kwargs = _apply_gllvm_tmb_control(
         priors, response_names, kwargs; p=size(Y, 1), family=family)
+    family isa Binomial && _validate_binomial_family_trials(
+        family, Y; N = get(kwargs, :N, nothing), caller = "fit_gllvm")
     if priors !== nothing
         K !== nothing && num_lv !== nothing && K != num_lv && throw(ArgumentError(
             "fit_gllvm: K=$K and num_lv=$num_lv disagree; pass only one"))
@@ -990,7 +992,9 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
 end
 
 _fit_gllvm(::Normal,   Y::AbstractMatrix; kwargs...) = _fit_gaussian_trait_intercepts(Y; kwargs...)
-_fit_gllvm(::Binomial, Y::AbstractMatrix; kwargs...) = fit_binomial_gllvm(Y; kwargs...)
+function _fit_gllvm(family::Binomial, Y::AbstractMatrix; N = nothing, kwargs...)
+    return fit_binomial_gllvm(Y; N = N, kwargs...)
+end
 _fit_gllvm(::Poisson,  Y::AbstractMatrix; kwargs...) = fit_poisson_gllvm(Y; kwargs...)
 _fit_gllvm(::TruncatedPoisson, Y::AbstractMatrix; kwargs...) =
     fit_truncated_poisson_gllvm(Y; kwargs...)
