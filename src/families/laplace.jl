@@ -623,19 +623,28 @@ end
 
 # Integer response matrix and observation mask for Laplace count post-fit (`predict`, `getLV`,
 # `residuals`, `confint`) when `Y` still carries `missing` or has a concrete eltype after fit-time
-# sanitisation (#1409).
-function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::Integer = 0)
+# sanitisation (#1409, #1483).
+function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::Integer = 0,
+        kind::Symbol = :count, N = nothing, caller::AbstractString = "Laplace Poisson post-fit",
+        check_support::Bool = false)
     # An explicit mask must not mark a `missing` cell observed: the cell holds the
     # placeholder below, so its mode, prediction and residual were those of a count of 0.
     # Same refusal, same message, as the fitters (`_resolve_obs_mask_cells`, #763).
-    if mask !== nothing && Missing <: eltype(Y) && size(mask) == size(Y)
-        _resolve_obs_mask_cells(mask, Y)
+    m = _resolve_obs_mask_cells(mask, Y)
+    if check_support
+        if kind === :binomial
+            N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
+                "$caller: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count " *
+                "for each cell of Y."))
+            hint = N === nothing ? " `N` was not given, so one trial per cell is assumed: " *
+                "if the fit was made with trial counts, pass them to `$caller` as `N`." : ""
+            _check_response_support(:binomial, Y, m; caller = caller, N = N, hint = hint)
+            _check_binomial_trials(N, Y, m; caller = caller)
+        else
+            _check_response_support(kind, Y, m; caller = caller)
+        end
     end
-    m = mask
-    if m === nothing && Missing <: eltype(Y) && any(ismissing, Y)
-        m = observed_mask(Y)
-    end
-    _require_int_range(Y, "Laplace Poisson post-fit"; mask = m)
+    _require_int_range(Y, caller; mask = m)
     if m !== nothing
         Yc = Integer.(_sanitize_unobserved(Y, m, placeholder))
         all(m) && (m = nothing)
@@ -644,7 +653,28 @@ function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::
     if any(ismissing, Y)
         Y = _sanitize_missing(Y, placeholder)
     end
-    Missing <: eltype(Y) && return round.(Int, Y), nothing
+    Missing <: eltype(Y) && return Integer.(Y), nothing
+    return Y, nothing
+end
+
+# Real response matrix and observation mask for continuous Laplace post-fit (`predict`, `getLV`)
+# when `Y` carries `missing` or an explicit `mask` (#1483). Validates non-missing observed cells
+# against `kind` (`:positive`, `:beta`, `:nonneg_real`) before replacing unobserved cells with
+# `placeholder` and narrowing `Missing` eltypes to a concrete element type.
+function _laplace_real_postfit(Y::AbstractMatrix, kind::Symbol, placeholder::Real;
+        mask = nothing, caller::AbstractString = "Laplace post-fit")
+    m = _resolve_obs_mask_cells(mask, Y)
+    _check_response_support(kind, Y, m; caller = caller)
+    if m !== nothing
+        Yc = _sanitize_unobserved(Y, m, placeholder)
+        all(m) && (m = nothing)
+        return Yc, m
+    end
+    if Missing <: eltype(Y)
+        T = promote_type(Base.nonmissingtype(eltype(Y)), typeof(placeholder))
+        isconcretetype(T) || (T = float(typeof(placeholder)))
+        return convert(Matrix{T}, map(y -> ismissing(y) ? placeholder : y, Y)), nothing
+    end
     return Y, nothing
 end
 

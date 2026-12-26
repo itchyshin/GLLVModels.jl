@@ -629,9 +629,11 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
 """
-function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBGroupedFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _laplace_count_postfit(Y; mask = mask, caller = "Laplace NB grouped getLV",
+                                     check_support = true)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
@@ -1356,8 +1358,10 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
 """
-function getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::BetaGroupedFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _laplace_real_postfit(Y, :beta, 0.5; mask = mask,
+                                    caller = "Laplace Beta grouped getLV")
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
@@ -1980,8 +1984,10 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
 """
-function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::GammaGroupedFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _laplace_real_postfit(Y, :positive, 1.0; mask = mask,
+                                    caller = "Laplace Gamma grouped getLV")
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
@@ -2534,9 +2540,11 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
 """
-function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1GroupedFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _laplace_count_postfit(Y; mask = mask, caller = "Laplace NB1 grouped getLV",
+                                     check_support = true)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
@@ -3111,8 +3119,10 @@ equations as the grouped likelihood. On a fit made with an `offset` the modes in
 the stored training offset (`fit.offset`) when `Y` has the training size, otherwise the
 `offset` you pass; new units from an offset fit without an `offset` are refused.
 """
-function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::TweedieGroupedFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _laplace_real_postfit(Y, :nonneg_real, 0.0; mask = mask,
+                                    caller = "Laplace Tweedie grouped getLV")
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
