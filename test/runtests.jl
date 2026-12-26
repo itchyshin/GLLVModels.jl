@@ -1415,6 +1415,8 @@ println(_SHARD === nothing ?
     # link_residual on undefined (family, link) pairs throws ArgumentError (refs #1161).
     # Appended last so no existing file changes shard (pinned to shard 4 in the table above).
     _shard_include("test_link_residual_undefined_link.jl")
+    # Laplace inference arity: confint/vcov/coeftable(fit) name missing Y (refs #1585).
+    _shard_include("test_issue_1585_laplace_inference_y.jl")
     _shard_include("test_issue_1480_getresidualcor_poisson.jl")
     # Base.summary matches short show NOT CONVERGED tag on Laplace fits (refs #1582).
     _shard_include("test_issue_1582_summary_converged.jl")
