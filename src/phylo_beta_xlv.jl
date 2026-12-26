@@ -361,14 +361,20 @@ function _fit_phylo_beta_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = Optim.minimizer(res)
     beta_hat, Lambda_hat, alpha_hat, phi_hat, sigma2_hat =
         _phylo_beta_xlv_unpack_packed(theta_hat, p, K, q_lv)
-    loglik, conv0, iters = _fit_verdict(res)
-    gate = _nongauss_phylo_sigma2_convergence(sigma2_hat, loglik, conv0,
+    # #505 class: `Optim.converged` also fires on a zero-length line-search step,
+    # so the raw `_fit_verdict(res)` flag reported `converged = true` at
+    # finite-difference gradients of 1 to 30. Same verdict as the binomial, NB2
+    # and Gamma siblings; the log-likelihood and iteration count are unchanged.
+    verdict = _phylo_xlv_verdict(res, g_tol)
+    gate = _nongauss_phylo_sigma2_convergence(sigma2_hat, verdict.loglik, verdict.converged,
         Optim.g_residual(res); scale = _nongauss_phylo_reference_scale(beta_hat))
+    reason = gate.convergence.status === :boundary ? :boundary : verdict.reason
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), phi = phi_hat,
-            sigma2_phy = sigma2_hat, loglik = loglik,
-            converged = gate.converged, iterations = iters,
-            theta_packed = collect(theta_hat), convergence = gate.convergence)
+            sigma2_phy = sigma2_hat, loglik = verdict.loglik,
+            converged = gate.converged, iterations = verdict.iterations,
+            theta_packed = collect(theta_hat), stop_reason = reason,
+            convergence = gate.convergence)
 end
 
 function _phylo_beta_xlv_profile_indices(indices, nb::Integer)
