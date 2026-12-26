@@ -307,6 +307,16 @@ function _grouped_getLV_mode(fams, y, n, Λ, β, link; mask = nothing, offset = 
     return ok ? z : _grouped_laplace_mode(fams, y, n, Λ, β, link; mask = mask, offset = offset)
 end
 
+# Post-fit calls accept the `Y` with `missing` that the fitter accepted: the mask is derived
+# from `missing` (combined with an explicit `mask`, as `_resolve_obs_mask_cells` does for the
+# fitters), and each `missing` cell is replaced by `placeholder`, a value inside the family's
+# support. Returns `(Y, mask)`; a `Y` without `missing` is returned untouched with `mask` as given.
+function _postfit_observed(Y::AbstractMatrix, mask, placeholder)
+    any(ismissing, Y) || return Y, mask
+    msk = _resolve_obs_mask_cells(mask, Y)
+    return _sanitize_unobserved(Y, msk, placeholder), msk
+end
+
 function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVector,
         link::Link, fams::AbstractVector; N = nothing, rotate::Bool = true,
         mask = nothing, offset = nothing)
@@ -628,10 +638,14 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Union{Missing, Integer}};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _postfit_observed(Y, mask, 0)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
@@ -883,10 +897,14 @@ end
     getLV(fit::NBGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Integer}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
+    Y, mask = _postfit_observed(Y, mask, 0)
     p = size(Y, 1)
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
@@ -1355,9 +1373,13 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _postfit_observed(Y, mask, 0.5)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
@@ -1628,10 +1650,14 @@ end
     getLV(fit::BetaGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait Beta precision.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
+    Y, mask = _postfit_observed(Y, mask, 0.5)
     p = size(Y, 1)
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
@@ -1979,9 +2005,13 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _postfit_observed(Y, mask, 1.0)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
@@ -2174,10 +2204,14 @@ end
     getLV(fit::GammaGroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait Gamma shape.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
+    Y, mask = _postfit_observed(Y, mask, 1.0)
     p = size(Y, 1)
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
@@ -2533,10 +2567,14 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 `offset` you pass (a p×n matrix, a scalar or a length-p vector). New units from an
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Union{Missing, Integer}};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _postfit_observed(Y, mask, 0)
     p = size(Y, 1)
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
@@ -2726,10 +2764,14 @@ end
     getLV(fit::NB1GroupedCovFit, Y, X; rotate=true, mask=nothing) -> n×K matrix
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
+
+`Y` may hold `missing`, as given to the fitter: the mask is derived from it (combined
+with an explicit `mask`), and the `missing` cells do not enter the mode search.
 """
-function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Union{Missing, Integer}},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
+    Y, mask = _postfit_observed(Y, mask, 0)
     p = size(Y, 1)
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
