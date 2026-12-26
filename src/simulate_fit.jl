@@ -833,3 +833,18 @@ function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
     end
     return Y
 end
+
+"""
+    simulate(fit::GllvmCovFit, n::Integer; kwargs...)
+
+Always throws an `ArgumentError`. A covariate fit has no response-only simulator:
+`η = β + Xγ + Λ z` needs a design, so call `simulate(fit, X; N=nothing,
+rng=Random.default_rng())` with `X` of size `(p, n, q)`.
+"""
+function simulate(fit::GllvmCovFit, n::Integer; kwargs...)
+    throw(ArgumentError(
+        "simulate(fit::GllvmCovFit, n::Integer) is not supported: a covariate fit needs " *
+        "the design to simulate from. Pass a covariate array `X` of size (p, n, q) " *
+        "instead, as in `simulate(fit, X; N = nothing, rng = Random.default_rng())`. " *
+        "The number of sites is taken from `size(X, 2)`, so `n = $(n)` alone is not enough."))
+end
