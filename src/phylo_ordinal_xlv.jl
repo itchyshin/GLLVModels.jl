@@ -209,6 +209,7 @@ function _phylo_ordinal_xlv_marginal_loglik(Y::AbstractMatrix,
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
     tau_c = Vector{Float64}(tau)
+    _check_finite_covariates(X_lv, "_phylo_ordinal_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -352,6 +353,7 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_ordinal_xlv"; unit = :site, name = "X_lv")
     theta0, C = _phylo_ordinal_xlv_theta0(Y, K, X_lv;
                                           Lambda_init = Lambda_init,
                                           alpha_lv_init = alpha_lv_init,

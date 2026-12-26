@@ -198,6 +198,7 @@ end
 function _row_random_modes(fit::RowRandomFit, Y::AbstractMatrix{<:Real},
                            N::Union{Nothing, AbstractMatrix})
     p, n = size(Y); K = size(fit.Λ, 2)
+    _check_postfit_response(fit.family, Y, N, "getLV/predict(::RowRandomFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Λ̃ = _augment_lambda(fit.Λ, fit.σ_row)

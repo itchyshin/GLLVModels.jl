@@ -22,8 +22,16 @@
 
 Family marker for the ordered-categorical (proportional-odds cumulative-logit)
 GLLVM. `Distributions` has no ordinal type, so GLLVModels defines its own. Categories
-are coded `1:C`; the number of levels `C` is inferred from the data (`maximum(Y)`)
-by the fitter, and equals `length(τ) + 1` in the marginal.
+are coded `1:C`; by default the number of levels `C` is inferred from the largest observed
+code in each fitter (`maximum(Y)` among observed cells for shared cutpoints; per-trait
+`C_t` from the largest observed level on trait `t` for the per-trait routes), and equals
+`length(τ) + 1` in the marginal. If the top category of the study scale never appears
+(e.g. a 1–5 Likert item with no `5`s), `C` is then set to the largest observed level, the
+fit has one fewer cutpoint than the designed scale, and no warning is issued. The lower
+cutpoints and the loadings keep their meaning; the fit only cannot give a probability
+for the unseen top category. The keyword `C` of the fitters fixes the count instead. An empty category **below** the largest observed code is a
+separate case: [`fit_ordinal_gllvm`](@ref) and [`fit_ordinal_gllvm_pertrait`](@ref) warn
+about it, because the cutpoints around it are not identified.
 """
 struct Ordinal end
 
@@ -121,6 +129,49 @@ function _ordinal_float_to_int(Y::AbstractMatrix{<:AbstractFloat}, mask; caller:
     end
     return Int[(mask === nothing || mask[t, i]) ? Int(Y[t, i]) : 1
                for t in axes(Y, 1), i in axes(Y, 2)]
+end
+
+# Twin of gllvmTMB's fit-time warning (gllvmTMB #1397, R/fit-multi.R). A category between 1 and
+# the largest observed code that has no observed cell leaves the cutpoint(s) around it
+# unidentified: the optimiser sends them to a boundary (and, for a trait with one observed
+# level, the intercept with them) while the gradient test still passes, so the fit came back
+# with `converged = true` and no message. Warn, naming the empty codes. Cells the mask marks
+# unobserved do not count. `C` is the largest observed code, one per trait or one shared, in
+# which case the response is read as a whole. The fitters pass it also when the user fixed a
+# larger count with their `C` keyword: an unobserved TOP category is then intended, and the
+# advice to merge it would undo the request (#1648). Each distinct message is
+# shown once per session. The bootstrap refits of the interval adapters (src/confint_family.jl)
+# pass `_warn_empty_categories = false`: a resampled response can lose a rare category that
+# the user's data has.
+function _warn_ordinal_empty_categories(Y::AbstractMatrix, obs, C::AbstractVector{<:Integer},
+                                        caller::AbstractString)
+    for t in eachindex(C)
+        seen = falses(C[t])
+        for i in axes(Y, 2)
+            obs[t, i] && (seen[Int(Y[t, i])] = true)
+        end
+        all(seen) || _ordinal_empty_warning(caller, "trait $t has", findall(!, seen), C[t])
+    end
+    return nothing
+end
+
+function _warn_ordinal_empty_categories(Y::AbstractMatrix, obs, C::Integer, caller::AbstractString)
+    seen = falses(C)
+    for i in eachindex(Y)
+        obs[i] && (seen[Int(Y[i])] = true)
+    end
+    all(seen) || _ordinal_empty_warning(caller, "the response has", findall(!, seen), C)
+    return nothing
+end
+
+function _ordinal_empty_warning(caller::AbstractString, who::AbstractString, empty, C::Integer)
+    cats = length(empty) == 1 ? "category $(empty[1])" : "categories $(join(empty, ", "))"
+    msg = "$caller: $who no observations in $cats of 1..$C. The cutpoint(s) around an empty " *
+          "category are not identified; the fit can end at a boundary cutpoint and still report " *
+          "converged = true. Merge the empty category into a neighbour and recode to " *
+          "consecutive integers."
+    @warn msg maxlog = 1 _id = Symbol(:ordinal_empty_categories_, hash(msg))
+    return nothing
 end
 
 function _check_ordinal_trait_observed(obs::AbstractMatrix{Bool}, caller::AbstractString)
@@ -241,7 +292,40 @@ function _ord_score_weight(c::Integer, η, τ::AbstractVector, link::Link = Logi
     return score, W
 end
 
-# Per-site Laplace mode ẑ (Fisher-scoring Newton); η = Λ z (no intercept).
+# Penalised site log-posterior ℓ(z) − ‖z‖²/2 of the shared-cutpoint model, used by the
+# damped mode search below (the per-trait twin is `_ordinal_site_logpost_pertrait`).
+function _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
+    η = offset === nothing ? _clamp_eta.(Λ * z) : _clamp_eta.(Λ * z .+ offset)
+    ℓ = 0.0
+    @inbounds for t in eachindex(η)
+        (mask !== nothing && !mask[t]) && continue
+        ℓ += log(max(_ord_prob(Int(y[t]), η[t], τ, link), 1e-12))
+    end
+    return ℓ - 0.5 * dot(z, z)
+end
+
+# Whether some observed cell has a probability at or below the 1e-12 floor used in
+# `_ordinal_site_logpost`. There the log-posterior is flat in that cell, so a step towards
+# the mode can look like a loss.
+function _ordinal_site_floored(y, η, τ, link, mask)
+    @inbounds for t in eachindex(η)
+        (mask !== nothing && !mask[t]) && continue
+        _ord_prob(Int(y[t]), η[t], τ, link) <= 1e-12 && return true
+    end
+    return false
+end
+
+# Per-site Laplace mode ẑ (Newton on the observed curvature); η = Λ z (no intercept).
+# The step is halved until the penalised site log-posterior does not decrease, as in
+# `_ordinal_laplace_mode_pertrait` (#574): the undamped loop overshot at moderate
+# loadings, oscillated to `maxiter` and returned a point that is not a mode (7 of 400
+# random logit sites at loading scale 3, |∂q/∂z| up to 15.6), which the marginal then
+# used as the Laplace centre. A full step that already improves is taken unchanged. Sites
+# the old loop solved give the same z up to about 6e-7 with the logit link and 8e-6 with
+# the probit link (most are identical): a last tiny step can be refused when its gain is
+# below the rounding error of the log-posterior. If no halved step improves, the last
+# accepted z is kept. While a cell sits at the 1e-12 probability floor the full step is
+# taken, as the old loop did (a strong `X_lv` effect with the probit link can start there).
 function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::AbstractVector,
         link::Link = LogitLink(); mask = nothing, offset = nothing,
         maxiter::Integer = 100, tol::Real = 1e-9)
@@ -262,8 +346,23 @@ function _ordinal_laplace_mode(y::AbstractVector, Λ::AbstractMatrix, τ::Abstra
         A = Symmetric(Λ' * (W .* Λ) + I)
         Δ = _safe_solve(A, Λ' * s .- z)
         (Δ === nothing || !all(isfinite, Δ)) && break
-        z = z .+ Δ
-        maximum(abs, Δ) < tol && break
+        q0 = _ordinal_site_logpost(y, Λ, τ, link, z, mask, offset)
+        α = 1.0
+        znew = z .+ Δ
+        accepted = false
+        for _ in 1:30
+            q1 = _ordinal_site_logpost(y, Λ, τ, link, znew, mask, offset)
+            if isfinite(q1) && (q1 >= q0 - 1e-12 ||
+                                 _ordinal_site_floored(y, η, τ, link, mask))
+                accepted = true
+                break
+            end
+            α /= 2
+            znew = z .+ α .* Δ
+        end
+        accepted || break
+        z = znew
+        maximum(abs, α .* Δ) < tol && break
     end
     return z
 end
@@ -641,14 +740,19 @@ Fit a proportional-odds cumulative ordinal GLLVM by L-BFGS over
 `τ₁ = ψ₁, τ_c = τ_{c-1} + exp(ψ_c)` (so ordering holds for free) and the marginal
 is [`ordinal_marginal_loglik_laplace`](@ref). `link` selects the cumulative-link
 CDF (`LogitLink()` default, `ProbitLink()`). `Y` is a p×n matrix of ordinal
-responses coded `1:C`. By default `C = maximum(Y)` over observed cells; the keyword
-`C` (an integer, at least the largest observed code, else `ArgumentError`) fixes the
-count, so a top category that nobody chose still gets a cutpoint (same cutpoints as a
-fit on data that include it). A category with no observation is weakly identified: an
-unobserved top category has its cutpoint estimated at the boundary of the search, and
-the fit may then fail to converge (check `converged`). `converged` is true only
-at an interior optimum, checked by the finite-difference gradient and Hessian of
-the Laplace objective; bound and Heywood fits report `converged = false`. With `X_lv`, the fitted latent-score
+responses coded `1:C`. By default `C` is the largest observed level among observed cells
+(respecting `mask`; `maximum(Y)` for a fully observed matrix). If the highest category
+on the study scale is never observed, `C` then shrinks to that maximum with no warning:
+the lower cutpoints and `Λ` keep their meaning, and the fit only cannot give a
+probability for the unseen top category. The keyword `C` (an integer, at least the
+largest observed code, else `ArgumentError`) fixes the count instead, so a top category
+that nobody chose still gets a cutpoint (same cutpoints as a fit on data that include
+it). A category with no observation is weakly identified: an unobserved top category has
+its cutpoint estimated at the boundary of the search, and the fit may then fail to
+converge (check `converged`). An empty category below the largest observed code gives a
+warning, whatever `C` is. `converged` is true only at an interior optimum, checked by
+the finite-difference gradient and Hessian of the Laplace objective; bound and Heywood
+fits report `converged = false`. With `X_lv`, the fitted latent-score
 mean is `X_lv * alpha_lv`, `alpha_lv_init` can seed that q×K coefficient matrix,
 and [`extract_lv_effects`](@ref) / [`confint_lv_effects`](@ref) target the
 rotation-stable `B_lv = Λ * alpha_lv'` product. Finite-difference gradient; warm
@@ -663,7 +767,8 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         X_lv::Union{Nothing, AbstractMatrix} = nothing,
         alpha_lv_init = nothing, C::Union{Nothing, Integer} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_empty_categories::Bool = true)
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
@@ -678,6 +783,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
     end
     C = _ordinal_resolve_C(C, Cobs, "fit_ordinal_gllvm")
     C ≥ 2 || throw(ArgumentError("ordinal response needs ≥ 2 observed categories; got $C"))
+    _warn_empty_categories && _warn_ordinal_empty_categories(Y, obs, Cobs, "fit_ordinal_gllvm")
     rr = rr_theta_len(p, K)
     q_lv = 0
     X_lv_fit = nothing
@@ -910,13 +1016,17 @@ end
 Fit a cumulative ordinal GLLVM with one ordered cutpoint vector per trait. The
 cutpoint contribution to the degrees of freedom is `sum(C_t - 1)`, matching the
 native `gllvmTMB` ordinal bridge target. By default each `C_t` is the largest observed
-code on trait `t`. The keyword `C` (one integer, or a length-`p` vector of per-trait
-counts; each at least the largest observed code on that trait, else `ArgumentError`)
-fixes the counts, so a rare top category absent from the data still gets cutpoints;
+code on trait `t`. If the top level of the study scale is absent for that trait, `C_t` is
+then smaller than intended with no warning: the trait's lower cutpoints and its loadings
+keep their meaning, and the fit only cannot give a probability for the unseen top
+category. The keyword `C` (one integer, or a length-`p` vector of per-trait counts; each
+at least the largest observed code on that trait, else `ArgumentError`) fixes the counts
+instead, so a rare top category absent from the data still gets cutpoints;
 `confint(...; method = :bootstrap)` passes the fit's own `C` to every replicate for this
 reason. A category with no observation is weakly identified: an unobserved top category
 has its cutpoint estimated at the boundary of the search, and the fit may then fail to
-converge (check `converged`). Only `LogitLink()` and `ProbitLink()`
+converge (check `converged`). An empty category below the largest observed code of a
+trait gives a warning, whatever `C` is. Only `LogitLink()` and `ProbitLink()`
 are supported; other links throw `ArgumentError` before response access. The shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) is preserved for experiments and old tests. `Y` may also be a `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats
 are converted to `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).
@@ -925,7 +1035,8 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
         link::Link = LogitLink(), Λ_init = nothing, mask = nothing,
         C::Union{Nothing, Integer, AbstractVector{<:Integer}} = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _warn_empty_categories::Bool = true)
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
@@ -939,6 +1050,8 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     C = _ordinal_resolve_C(C, Cobs, "fit_ordinal_gllvm_pertrait")
     all(>=(2), C) || throw(ArgumentError(
         "ordinal response needs >= 2 observed categories for every trait; got $C"))
+    _warn_empty_categories &&
+        _warn_ordinal_empty_categories(Y, obs, Cobs, "fit_ordinal_gllvm_pertrait")
     rr = rr_theta_len(p, K)
     Ys = mask === nothing ? Y : [obs[t, i] ? Int(Y[t, i]) : 1 for t in 1:p, i in 1:n]
 
@@ -1031,9 +1144,11 @@ log-spacings; offset `O = Xγ` enters the per-trait Laplace marginal as
 (twin API B; decision 2026-08-03). Keep shared-cutpoint
 [`fit_ordinal_gllvm`](@ref) as an explicit comparator — do not route public X
 through shared cutpoints. The keyword `C` (one integer or a length-`p` vector; default
-`nothing` = largest observed code per trait) fixes the category counts exactly as in
-[`fit_ordinal_gllvm_pertrait`](@ref), which also describes the weak identification of
-an unobserved category. Only `LogitLink()` and `ProbitLink()` are supported;
+`nothing` = largest observed code per trait, with no warning when the top category of the
+study scale is never observed) fixes the category counts exactly as in
+[`fit_ordinal_gllvm_pertrait`](@ref), which also describes what an unobserved category
+means for the fit. This fitter does not warn about an empty lower category either.
+Only `LogitLink()` and `ProbitLink()` are supported;
 other links throw `ArgumentError` before response access. `Y` may also be a
 `Union{Missing, Float64}` matrix (mask from `missing`; whole-valued floats are converted to
 `Int`; a non-whole or non-finite observed cell is an `ArgumentError`).

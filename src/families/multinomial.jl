@@ -96,8 +96,9 @@ function _multinomial_int_y(y::AbstractVector, n_categories)
     yi = Vector{Int}(undef, n)
     ymax = 0
     @inbounds for i in 1:n
-        (y[i] isa Real && isfinite(y[i]) && y[i] == round(y[i])) || throw(ArgumentError(
-            "multinomial requires y ∈ {1, …, K}, integer category codes; found y=$(y[i])"))
+        (y[i] isa Real && isfinite(y[i]) && y[i] == round(y[i]) && abs(y[i]) < 1e15) ||
+            throw(ArgumentError(
+                "multinomial requires y ∈ {1, …, K}, integer category codes; found y=$(y[i])"))
         v = Int(y[i])
         v < 1 && throw(ArgumentError(
             "multinomial requires y ∈ {1, …, K}; found y=$v"))
@@ -326,7 +327,10 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     size(γ0) == (ncat - 1, p) || throw(DimensionMismatch(
         "γ_init size $(size(γ0)) ≠ ((K-1)×p) = ($(ncat - 1), $p)"))
     θ0 = p == 0 ? collect(β0) : vcat(β0, vec(permutedims(γ0)))
-    Ymat = Y isa AbstractMatrix ? Y : reshape(y, 1, n)
+    # The objective works on the parsed 1×n category row, never on `Y` again: an
+    # n×1 column `Y` with n == K would otherwise be re-read as a one-hot candidate
+    # once `n_categories = K` is supplied, fail, and score every evaluation 1e12.
+    Ymat = reshape(y, 1, n)
     function negll(θ)
         v = try
             -multinomial_loglik(Ymat, θ; X = X, n_categories = ncat)
