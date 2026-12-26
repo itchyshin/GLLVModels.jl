@@ -473,17 +473,23 @@ function _ordinal_laplace_mode_pertrait(y::AbstractVector, Λ::AbstractMatrix,
         # site mode, making the marginal jump by tens of logLik units under a 1e-5
         # parameter change (a cliff that stalls L-BFGS with converged = true).
         # Halve the step until the penalised site log-posterior does not decrease.
-        # A full step that already improves it is taken unchanged.
+        # A full step that already improves it is taken unchanged. If all 30
+        # halved trials fail, keep the previous z and stop instead of committing
+        # an untested step (#1750).
         q0 = _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, mask, offset)
         α = 1.0
-        znew = z .+ Δ
+        accepted = false
         for _ in 1:30
-            q1 = _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, znew, mask, offset)
-            (isfinite(q1) && q1 >= q0 - 1e-12) && break
-            α /= 2
             znew = z .+ α .* Δ
+            q1 = _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, znew, mask, offset)
+            if isfinite(q1) && q1 >= q0 - 1e-12
+                z = znew
+                accepted = true
+                break
+            end
+            α /= 2
         end
-        z = znew
+        accepted || break
         maximum(abs, α .* Δ) < tol && break
     end
     return z
