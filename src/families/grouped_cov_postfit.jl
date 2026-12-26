@@ -49,18 +49,20 @@ fitted(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Rea
 In-sample fitted values at the Laplace mode with covariate offset: `type=:link` returns
 `η = β + Xγ + Λẑ`; `type=:response` (= `:mean`) the mean `μ = linkinv(link, η)`.
 """
-function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix,
                  X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, mask = nothing)
     _grouped_cov_check_predict_type(type)
-    Z = getLV(fit, Y, X; rotate = false, mask = mask)
+    _check_predict_response_support(fit, Y, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Z = getLV(fit, Y, X; rotate = false, mask = msk)
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
 end
 
-fitted(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
+fitted(fit::GammaGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
        mask = nothing) = predict(fit, Y, X; type = :response, mask = mask)
 
 # ---------------------------------------------------------------------------

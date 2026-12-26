@@ -629,15 +629,19 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
 """
-function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NBGroupedFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
-    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = msk === nothing ? (eltype(Y) <: Integer ? Y : Integer.(Y)) :
+                           Integer.(_sanitize_unobserved(Y, msk, 0))
+    p = size(Yc, 1)
+    offset = _grouped_prediction_offset(fit, Yc, offset, msk, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
-    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
-                          N = N, rotate = rotate, mask = mask, offset = offset)
+    return _grouped_getLV(Yc, fit.Λ, fit.β, fit.link, fams;
+                          N = N, rotate = rotate, mask = msk, offset = offset)
 end
 
 # Warm start shared by the grouped NB2 / Beta / NB1 fitters: `β_init` and `Λ_init` when
@@ -884,15 +888,19 @@ end
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion.
 """
-function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix,
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = msk === nothing ? (eltype(Y) <: Integer ? Y : Integer.(Y)) :
+                           Integer.(_sanitize_unobserved(Y, msk, 0))
+    p = size(Yc, 1)
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
     O = _build_offset(X, fit.γ)
-    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
-                          rotate = rotate, mask = mask, offset = O)
+    return _grouped_getLV(Yc, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = msk, offset = O)
 end
 
 # −∇θ of `fit_nb_gllvm_grouped_cov`'s objective, θ = [β; γ_free; pack(Λ); log r_1..r_G],
@@ -1980,14 +1988,17 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
 """
-function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::GammaGroupedFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
-    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = _sanitize_unobserved(Y, msk, 1.0)
+    p = size(Yc, 1)
+    offset = _grouped_prediction_offset(fit, Yc, offset, msk, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
-    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
-                          rotate = rotate, mask = mask, offset = offset)
+    return _grouped_getLV(Yc, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = msk, offset = offset)
 end
 
 """
@@ -2165,7 +2176,7 @@ end
 Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
 as in the three-argument `predict(fit, Y, X)`.
 """
-function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix; kwargs...)
     throw(ArgumentError(
         "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
 end
@@ -2175,15 +2186,18 @@ end
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait Gamma shape.
 """
-function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix,
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = _sanitize_unobserved(Y, msk, 1.0)
+    p = size(Yc, 1)
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
     O = _build_offset(X, fit.γ)
-    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
-                          rotate = rotate, mask = mask, offset = O)
+    return _grouped_getLV(Yc, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = msk, offset = O)
 end
 
 """
@@ -2534,15 +2548,19 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 offset fit without an `offset` are refused, as gllvmTMB refuses `newdata` that lacks
 the offset variable.
 """
-function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1GroupedFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
-    offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = msk === nothing ? (eltype(Y) <: Integer ? Y : Integer.(Y)) :
+                           Integer.(_sanitize_unobserved(Y, msk, 0))
+    p = size(Yc, 1)
+    offset = _grouped_prediction_offset(fit, Yc, offset, msk, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
-    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
-                          N = N, rotate = rotate, mask = mask, offset = offset)
+    return _grouped_getLV(Yc, fit.Λ, fit.β, fit.link, fams;
+                          N = N, rotate = rotate, mask = msk, offset = offset)
 end
 
 # NB1 grouped fits can stop on a zero-length line-search step, which Optim counts as
@@ -2727,15 +2745,19 @@ end
 
 Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
 """
-function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer},
+function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix,
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = msk === nothing ? (eltype(Y) <: Integer ? Y : Integer.(Y)) :
+                           Integer.(_sanitize_unobserved(Y, msk, 0))
+    p = size(Yc, 1)
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
     O = _build_offset(X, fit.γ)
-    return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
-                          rotate = rotate, mask = mask, offset = O)
+    return _grouped_getLV(Yc, fit.Λ, fit.β, fit.link, fams;
+                          rotate = rotate, mask = msk, offset = O)
 end
 
 """
