@@ -436,6 +436,11 @@ end
 # the information is zero along the K(K−1)/2 rotation directions of Λ and the
 # quadratic form is taken on their orthogonal complement. All entries at missing
 # sites are NaN when the information there is not positive definite.
+# A residual SD of exactly 0 (D-388, item 24) has no log, and the data then settle
+# Ω = Λ Λᵀ + σ_eps² I only. With Ω positive definite the information is taken at an
+# equal point, with σ_eps > 0 small enough that Ω − σ_eps² I is still positive
+# definite and Λ its p × p factor, and that σ_eps is held: Λ then carries all of Ω.
+# With a singular Ω the entries are NaN.
 function _gaussian_mi_parameter_variance(fit, y::AbstractMatrix, x::AbstractVector,
                                          Z::Union{Nothing, AbstractMatrix})
     p, n = size(y)
@@ -448,8 +453,21 @@ function _gaussian_mi_parameter_variance(fit, y::AbstractMatrix, x::AbstractVect
     xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
     Zf = q == 0 ? nothing : Matrix{Float64}(Z)
     Λ = Matrix{Float64}(fit.Λ)
+    σ_eps = Float64(fit.σ_eps)
+    hold_sd = σ_eps == 0
+    if hold_sd
+        # Through the correlation matrix R of Ω, so that the units of a trait do not matter.
+        Ω = Λ * Λ'
+        sd = sqrt.(diag(Ω))
+        R = Symmetric(Ω ./ (sd * sd'))
+        λmin = all(>(0), sd) ? eigmin(R) : 0.0
+        λmin > 10 * p * eps() || return [isobs[s] ? 0.0 : NaN for s in 1:n]
+        σ_eps = sqrt(λmin / 2) * minimum(sd)
+        Λ = sd .* Matrix(cholesky(Symmetric(R - Diagonal((σ_eps ./ sd) .^ 2))).L)
+        K = p
+    end
     θ = vcat(Vector{Float64}(fit.a), Float64(fit.b_x), Float64(fit.μ_x),
-             Vector{Float64}(fit.γ), log(Float64(fit.σ_x)), log(Float64(fit.σ_eps)), vec(Λ))
+             Vector{Float64}(fit.γ), log(Float64(fit.σ_x)), log(σ_eps), vec(Λ))
     nll(t) = _mi_fiml_nll(t, y0, xobs, isobs, Zf, p, n, K, q, oidx)
 
     # The information is that of the supplied data, so they must be the fitted
@@ -465,17 +483,19 @@ function _gaussian_mi_parameter_variance(fit, y::AbstractMatrix, x::AbstractVect
 
     d = length(θ)
     T = Matrix{Float64}(I, d, d)
-    if K > 1
+    nrot = (K * (K - 1)) ÷ 2
+    if nrot > 0 || hold_sd
         # d/dt of Λ exp(tG) at t = 0 for each elementary skew G: Λ[:, k] into
         # column j and −Λ[:, j] into column k.
-        base = p + 4 + q
-        N = zeros(d, (K * (K - 1)) ÷ 2)
+        base = p + 4 + q          # the position of log σ_eps; Λ follows it
+        N = zeros(d, nrot + hold_sd)
         c = 0
         for j in 1:(K - 1), k in (j + 1):K
             c += 1
             N[(base + (j - 1) * p + 1):(base + j * p), c] .= view(Λ, :, k)
             N[(base + (k - 1) * p + 1):(base + k * p), c] .= .-view(Λ, :, j)
         end
+        hold_sd && (N[base, end] = 1.0)
         T = nullspace(Matrix(N'))
     end
     H = ForwardDiff.hessian(nll, θ)
@@ -1318,6 +1338,9 @@ entries of `sdreport`'s `diag.cov.random`): the square root of
 variance `predict_missing` reports, `g` is the gradient of `E[x_s | y_s, θ]` at
 `θ̂`, and `V` is the inverse observed information of the fitted log-likelihood
 (for two or more latent axes, on the complement of the rotations of `Λ`).
+A fit with `σ_eps` exactly 0 is taken with the residual SD held at 0: the second
+term then covers the other parameters, with `Λ Λᵀ` as the whole residual
+covariance, which must be positive definite (otherwise `:information_not_pd`).
 The second term is the uncertainty in `θ̂`, so `std_error` is larger than
 `predict_missing(...).se` at a missing entry. `std_error` is 0 where `x` is
 observed (gllvmTMB reports `NA` there); `status` is `:observed` or
