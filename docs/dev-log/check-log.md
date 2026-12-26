@@ -23030,3 +23030,13 @@ companion admission passed on Julia 1.10.14 and 1.13.5. See the
 - Tests: `FifthReviewTests` (3). Pinned bytes change in `tools/core070_postcoef_fit_health.py` and `tools/test_postcoef_numerical_admission.py`, so the launcher pins need the planned rebind (branch `claude/postcoef-pin-rebind-20261107` not touched).
 2026-12-14: variance_lrt widens narrow float log-likelihoods (W7G-18). `test/test_boundary_inference.jl` on Julia 1.12.6 with `--check-bounds=yes`: 69 passed, 0 failed. Same test file on `main` 11ff898cf fails (63 passed, 6 failed). Full suite, Totoro, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `JULIA_NUM_THREADS=4`, `GLLVM_TEST_SHARD=k/8` for k = 1..8, `julia --project=. -e 'using Pkg; Pkg.test()'` (bounds checks on, Aqua and JET included): Julia 1.12.6 45340 passed, 0 failed, 0 errored, 115 broken; Julia 1.13.4 45342 passed, 1 failed, 0 errored, 115 broken (the one failure is `test/test_phylo_latent_twin.jl:90`, the known 1.13 baseline). After-task `2026-12-14-w7g-18-variance-lrt-float32-overflow.md`.
 2026-12-23: refs #1649 derived profile intervals, moved onto the queued pull requests (`1f5d4846b`), with a reviewer's patch: a fit that is itself tied is not released. Trillium, Julia 1.13.0 and 1.10.14. `test/auto/test_total_variance_profile_bounds.jl` passed 122 of 122 on both; with the source of `1f5d4846b` 17 or 18 checks fail and 4 stop with an error. Full suite on Julia 1.13.0, 32 shards, at the reviewer's patch: 324,995 checks pass and five fail, in four files. All five fail on main too: `test_package_rename_alias.jl:18` and `:20`, `test_phylo_latent_twin.jl:90`, `test_destination_b_a4_s4_tree_julia_own_optimum.jl:281`, `test_confint_offset.jl:621`. `test_derived_decisions.jl` needed a change for Julia 1.10. See the last section of after-task `2026-12-22-total-variance-profile-bounds.md`.
+
+2026-12-26, first qualified Gaussian API checkpoint (#2127). R 4.5.3,
+gllvmTMB `217a2e6b3408e050da44018af4387ef4a8a3dc96` and Julia 1.13.5
+on the local `0425eade529ba63ace3b0c84670b230961e5eddf` base. The
+focused interval and VP testsets and their matched R-oracle comparisons
+passed 90 Julia checks in all. Both clean-session tutorials ran and
+rendered with `GLLVModels.R.gllvm` in Julia and `gllvmTMB()` in R.
+The ledger check reproduced 192 exports and 92 S3 methods and rejected
+a deleted row of each kind. See
+`after-task/2026-12-26-gllvm-r-gaussian-interfaces.md`.

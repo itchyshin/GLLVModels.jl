@@ -474,4 +474,6 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        PhyloLatentKeyword, GrKeyword,
        ridge_path, GllvmRidgePath
 
+include("r_api.jl")
+
 end # module GLLVModels

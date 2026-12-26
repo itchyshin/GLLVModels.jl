@@ -163,7 +163,7 @@ loadings and diagonal tiers. Each row sums to one over active components.
 
 For the full component vocabulary on multivariate `gllvmTMB` fits, R's
 `VP()` remains the reference; use [`extract_proportions`](@ref) for the
-canonical proportion table on [`GllvmFit`](@ref) / [`TwoLevelFit`](@ref).
+canonical proportion table on Gaussian fits.
 
 **Experimental.**
 """
@@ -180,8 +180,49 @@ function VP(fit::TwoLevelFit)
     return _variance_share_matrix(p, components)
 end
 
+"""
+    VP(fit::GllvmFit) -> Matrix{Float64}
+
+Per-trait variance shares for a single unit-level Gaussian fit. Columns are
+`rr_B` and `residual` when the fit uses a shared residual SD. When
+`has_diag = true`, columns are `rr_B` and `diag_B`, with `diag_B` including
+all diagonal terms. These terms are identified jointly because each column of
+the response represents a single observation of one unit. The latent rank
+must permit the shared and diagonal components to be identified.
+
+Use replicated observations and `VP(::TwoLevelFit)` to estimate separate unit
+and observation tiers. A `GllvmFit` with within-unit axes cannot identify that
+split. Phylogenetic axes and phylogenetic unique terms require their own VP
+method.
+
+**Experimental.**
+"""
+function VP(fit::GllvmFit)
+    m = fit.model
+    m.K_W == 0 || throw(ArgumentError(
+        "VP: unit and within-unit variance shares require replicated observations. Use fit_twolevel_gaussian."))
+    m.K_phy == 0 && !m.has_phy_unique || throw(ArgumentError(
+        "VP: this GllvmFit method requires a single unit tier without phylogenetic terms."))
+    m.K < m.p || throw(ArgumentError(
+        "VP: a full-rank latent block and the residual variance are not separately identified."))
+    (!m.has_diag || _ledermann_pervar_k_admissible(m.p, m.K)) || throw(ArgumentError(
+        "VP: the latent rank is too large to identify the shared and diagonal variance shares."))
+    shared = vec(sum(abs2, fit.pars.Λ; dims = 2))
+    diagonal = fill(abs2(fit.pars.σ_eps), m.p)
+    components = ["rr_B" => shared]
+    if m.has_diag
+        for variances in (fit.pars.σ²_B, fit.pars.σ²_W)
+            isnothing(variances) || (diagonal .+= variances)
+        end
+        push!(components, "diag_B" => diagonal)
+    else
+        push!(components, "residual" => diagonal)
+    end
+    return _variance_share_matrix(m.p, components)
+end
+
 function VP(fit)
     throw(ArgumentError(
-        "VP() is implemented for TwoLevelFit in this slice; got $(typeof(fit)). " *
+        "VP() supports GllvmFit and TwoLevelFit; got $(typeof(fit)). " *
         "Use extract_proportions(fit) for proportion tables on other fit types."))
 end

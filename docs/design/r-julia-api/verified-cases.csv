@@ -1,0 +1,7 @@
+case,r_name,kind,s3_class,julia_name,scope,status,decision,checks
+gaussian-wide,gllvmTMB,export,,GLLVModels.R.gllvm,"One complete Gaussian observation per unit, trait intercepts, one latent axis",accepted difference,D-392,test/auto/test_r_api_vp.jl|docs/design/r-julia-api/gaussian-r.md|docs/design/r-julia-api/gaussian-julia.md
+gaussian-traits,traits,export,,quoted traits(...) in GLLVModels.R.gllvm,Three and four distinct Gaussian trait columns in wide data,tested,,test/auto/test_r_api_vp.jl|docs/design/r-julia-api/gaussian-julia.md
+gaussian-latent,latent,export,,quoted latent(...) in GLLVModels.R.gllvm,"d = 1, unique omitted and explicitly false, one observation per unit",tested,,test/auto/test_r_api_vp.jl|tools/r_oracle/gaussian_vp.R
+gaussian-fixed-intervals,confint,S3,gllvmTMB_multi,GLLVModels.R.confint,"Explicit b_fix[i] selectors, shared residual, profile default and explicit Wald",tested,,tools/r_oracle/gaussian_confint.R|tools/r_oracle/gaussian_confint.jl|test/auto/test_r_api_confint.jl
+gaussian-vp-r,VP,export,,GLLVModels.R.VP,"Four traits, one latent axis, three named columns under the fixed residual convention",tested,,tools/r_oracle/gaussian_vp.R|tools/r_oracle/gaussian_vp.jl|test/auto/test_r_api_vp.jl
+gaussian-vp-native,VP,export,,GLLVModels.VP,"Native GllvmFit, one observation per unit, combined diagonal share",accepted difference,D-392,tools/r_oracle/gaussian_vp.jl|test/auto/test_r_api_vp.jl

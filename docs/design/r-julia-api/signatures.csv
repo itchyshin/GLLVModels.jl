@@ -1,0 +1,522 @@
+name,keywords,source,signature
+fit_animal_dep_gllvm,family|Σ_animal|jitter|kwargs...,src/animal_dep.jl:10,"fit_animal_dep_gllvm(Y::AbstractMatrix, A::AbstractMatrix; family = Normal(), Σ_animal = nothing, jitter::Real = 1.0e-6, kwargs...)"
+fit_animal_dep_gllvm,kwargs...,src/animal_dep.jl:74,"fit_animal_dep_gllvm(Y::AbstractMatrix, phy::AugmentedPhy; kwargs...)"
+fit_animal_latent_gllvm,family|unique|Σ_animal|jitter|kwargs...,src/animal_latent.jl:10,"fit_animal_latent_gllvm(Y::AbstractMatrix, A::AbstractMatrix, d::Integer; family = Normal(), unique::Bool = false, Σ_animal = nothing, jitter::Real = 1.0e-6, kwargs...)"
+fit_animal_latent_gllvm,kwargs...,src/animal_latent.jl:86,"fit_animal_latent_gllvm(Y::AbstractMatrix, phy::AugmentedPhy, d::Integer; kwargs...)"
+chibar2_pvalue,,src/boundary_inference.jl:20,"chibar2_pvalue(LRT::Real, q::Integer)"
+variance_lrt,n_boundary,src/boundary_inference.jl:56,"variance_lrt(ℓ_full::Real, ℓ_reduced::Real; n_boundary::Integer = 1)"
+bridge_fit,y|family|d|N|X|X_lv|mask|offset|trait_names|unit_names|sources|phylo|options,src/bridge.jl:499,"bridge_fit(; y, family = nothing, d::Real = 1, N = nothing, X = nothing, X_lv = nothing, mask = nothing, offset = nothing, trait_names = nothing, unit_names = nothing, sources = nothing, phylo = nothing, options = Dict{String, Any}())"
+column_coef,kwargs...,src/column_coef.jl:176,column_coef(formula::Expr; kwargs...)
+column_coef,,src/column_coef.jl:203,column_coef(fit::GaussianColumnCoefFit)
+phylo_coef,tree|vcv|rho,src/column_coef.jl:205,"phylo_coef(formula::Expr; tree = nothing, vcv = nothing, rho = nothing)"
+animal_coef,pedigree|A|Ainv|rho,src/column_coef.jl:224,"animal_coef(formula::Expr; pedigree = nothing, A = nothing, Ainv = nothing, rho::Union{Real, Nothing} = 1)"
+kernel_coef,name|rho,src/column_coef.jl:244,"kernel_coef(formula::Expr, K::AbstractMatrix; name::AbstractString = ""kernel"", rho = nothing)"
+spatial_coef,rho,src/column_coef.jl:264,"spatial_coef(formula::Expr, mesh; rho::Union{Real, Nothing} = 1)"
+extract_Sigma,level|part,src/column_coef.jl:543,"extract_Sigma(fit::GaussianColumnCoefFit; level::Symbol = :column_coef, part::Symbol = :total)"
+coef,,src/column_coef.jl:571,StatsAPI.coef(fit::GaussianColumnCoefFit)
+nobs,,src/column_coef.jl:573,StatsAPI.nobs(fit::GaussianColumnCoefFit)
+confint,level|parm|y|X|Σ_phy|method|kwargs...,src/confint.jl:375,"confint(fit::GllvmFit; level::Real = 0.95, parm::Union{Nothing, AbstractString, Symbol, AbstractVector} = nothing, y::Union{Nothing, AbstractMatrix} = nothing, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing, method = :wald, kwargs...)"
+confint,level|parm|X|Σ_phy|method|kwargs...,src/confint.jl:521,"confint(fit::GllvmFit, y::AbstractMatrix; level::Real = 0.95, parm::Union{Nothing, AbstractString, Symbol, AbstractVector} = nothing, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing, method = :wald, kwargs...)"
+profile_ci_total_variance,level|y|X|Σ_phy|kwargs...,src/confint_derived.jl:1484,"profile_ci_total_variance(fit::GllvmFit, t::Integer; level::Real = 0.95, y::Union{Nothing, AbstractMatrix} = nothing, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing, kwargs...)"
+profile_ci_phylo_signal,level|y|X|Σ_phy|kwargs...,src/confint_derived.jl:1518,"profile_ci_phylo_signal(fit::GllvmFit, t::Integer; level::Real = 0.95, y::Union{Nothing, AbstractMatrix} = nothing, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing, kwargs...)"
+loading_profile,kwargs...,src/confint_derived.jl:1608,loading_profile(args...; kwargs...)
+loading_ci,level|method|conf_level|loading_scale|X|Σ_phy,src/confint_derived_wald.jl:670,"loading_ci(fit::GllvmFit, y::AbstractMatrix; level::Symbol = :unit, method::Symbol = :wald, conf_level::Real = 0.95, loading_scale::Union{Nothing, Symbol} = nothing, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing)"
+slope_sd_ci,level,src/confint_derived_wald.jl:818,"slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix, grouping::AbstractVector, Z::AbstractMatrix; level::Real = 0.95)"
+standard_errors,X|Σ_phy|level,src/confint_derived_wald.jl:903,"standard_errors(fit::GllvmFit, y::AbstractMatrix; X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing, level::Real = 0.95)"
+bootstrap_Sigma,level|n_boot|conf|seed|y|n_sites|X|Σ_phy|verbose,src/confint_derived_wald.jl:943,"bootstrap_Sigma(fit::GllvmFit; level::Symbol = :unit, n_boot::Integer = 500, conf::Real = 0.95, seed::Integer = 0, y::Union{Nothing, AbstractMatrix} = nothing, n_sites::Union{Nothing, Integer} = nothing, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing, verbose::Bool = false)"
+confint,y|kwargs...,src/confint_family.jl:4057,"confint(fit::_CIFit; y, kwargs...)"
+confint,method|level|parm|N|X|mask|offset|n_boot|seed|parallel|objective|newton_maxiter|newton_tol|profile_iterations|profile_g_tol|profile_max_expand|profile_max_bisect,src/confint_family.jl:4215,"confint(fit::_CIFit, Y::AbstractMatrix; method::Symbol = :wald, level::Real = 0.95, parm = nothing, N::Union{Nothing, AbstractMatrix} = nothing, X::Union{Nothing, AbstractMatrix{<:Real}, AbstractArray{<:Real, 3}} = nothing, mask = nothing, offset = nothing, n_boot::Integer = 200, seed::Integer = 0, parallel::Bool = false, objective::Symbol = :fit, newton_maxiter::Integer = 100, newton_tol::Real = 1.0e-9, profile_iterations::Integer = 200, profile_g_tol::Real = 0.0001, profile_max_expand::Integer = 20, profile_max_bisect::Integer = 30)"
+vcov,method|level|parm|N|X|mask|offset|n_boot|seed|parallel|objective|newton_maxiter|newton_tol|profile_iterations|profile_g_tol|profile_max_expand|profile_max_bisect,src/confint_family.jl:4265,"StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix; method::Symbol = :wald, level::Real = 0.95, parm = nothing, N::Union{Nothing, AbstractMatrix} = nothing, X::Union{Nothing, AbstractMatrix{<:Real}, AbstractArray{<:Real, 3}} = nothing, mask = nothing, offset = nothing, n_boot::Integer = 200, seed::Integer = 0, parallel::Bool = false, objective::Symbol = :fit, newton_maxiter::Integer = 100, newton_tol::Real = 1.0e-9, profile_iterations::Integer = 200, profile_g_tol::Real = 0.0001, profile_max_expand::Integer = 20, profile_max_bisect::Integer = 30)"
+tmbprofile_wrapper,level|grid_extent|max_expand|max_bisect|profile_iterations|profile_g_tol|y|X|Σ_phy,src/confint_profile.jl:789,"tmbprofile_wrapper(fit::GllvmFit, param_index::Integer; level::Real = 0.95, grid_extent::Real = 5, max_expand::Integer = 20, max_bisect::Integer = 30, profile_iterations::Integer = 200, profile_g_tol::Real = 0.0001, y::Union{Nothing, AbstractMatrix} = nothing, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, Σ_phy::Union{Nothing, AbstractMatrix} = nothing)"
+tmbprofile_wrapper,kwargs...,src/confint_profile.jl:850,"tmbprofile_wrapper(fit::GllvmFit, parm::AbstractString; kwargs...)"
+tmbprofile_wrapper,kwargs...,src/confint_profile.jl:861,"tmbprofile_wrapper(fit::GllvmFit, parm::Symbol; kwargs...)"
+profile_phylo_signal,kwargs...,src/confint_profile.jl:917,"profile_phylo_signal(fit::GllvmFit, t::Integer; kwargs...)"
+profile_targets,kwargs...,src/confint_profile.jl:948,profile_targets(args...; kwargs...)
+confirmatory_lambda,loads_on|anchors|axis_labels,src/confirmatory_lambda.jl:45,"confirmatory_lambda(species::AbstractVector{<:AbstractString}, group::AbstractVector, d::Real; loads_on, anchors = missing, axis_labels = nothing)"
+suggest_lambda_constraint,convention|level|threshold|retention_prob|sigma_d2|site|unit,src/confirmatory_lambda.jl:256,"suggest_lambda_constraint(trait_names::AbstractVector{<:AbstractString}, d::Real; convention = :lower_triangular, level = :unit, threshold::Real = 0.3, retention_prob::Real = 0.9, sigma_d2 = nothing, site = nothing, unit = nothing)"
+suggest_lambda_constraint,trait_names|convention|level|threshold|retention_prob|sigma_d2|site|unit|y,src/confirmatory_lambda.jl:383,"suggest_lambda_constraint(fit::GllvmFit; trait_names = nothing, convention = :lower_triangular, level = :unit, threshold::Real = 0.3, retention_prob::Real = 0.9, sigma_d2 = nothing, site = nothing, unit = nothing, y = nothing)"
+suggest_lambda_constraints,methods|kwargs...,src/confirmatory_lambda.jl:515,"suggest_lambda_constraints(trait_names::AbstractVector{<:AbstractString}, d::Real; methods = (""lower_triangular"", ""pin_top_one"", ""none""), kwargs...)"
+suggest_lambda_constraints,methods|kwargs...,src/confirmatory_lambda.jl:551,"suggest_lambda_constraints(fit::GllvmFit; methods = (""varimax_threshold"", ""wald_retention""), kwargs...)"
+suggest_lambda_constraint,trait_names|convention|level|threshold|retention_prob|sigma_d2|site|unit|y|individual,src/confirmatory_lambda.jl:1690,"suggest_lambda_constraint(fit::TwoLevelFit; trait_names = nothing, convention = :lower_triangular, level = :unit, threshold::Real = 0.3, retention_prob::Real = 0.9, sigma_d2 = nothing, site = nothing, unit = nothing, y = nothing, individual = nothing)"
+suggest_lambda_constraints,methods|kwargs...,src/confirmatory_lambda.jl:1727,"suggest_lambda_constraints(fit::TwoLevelFit; methods = (""varimax_threshold"", ""wald_retention""), kwargs...)"
+make_cross_kernel,rho|eps,src/cross_kernel.jl:27,"make_cross_kernel(A_H::AbstractMatrix, A_P::AbstractMatrix, W::AbstractMatrix; rho::Real = 0.5, eps::Real = 1.0e-8)"
+extract_Gamma,level|row_traits|col_traits|trait_names|scale,src/cross_lineage_extract.jl:73,"extract_Gamma(fit::GaussianSourcesFit; level, row_traits, col_traits, trait_names = nothing, scale = :shape)"
+predict_cross_covariance,level|row_levels|col_levels|row_traits|col_traits|trait_names,src/cross_lineage_extract.jl:111,"predict_cross_covariance(fit::GaussianSourcesFit, K::AbstractMatrix; level = nothing, row_levels::AbstractVector{<:Integer}, col_levels::AbstractVector{<:Integer}, row_traits = nothing, col_traits = nothing, trait_names = nothing)"
+extract_cross_correlations,level|traits_i|traits_j|trait_names,src/cross_lineage_extract.jl:197,"extract_cross_correlations(fit::GaussianSourcesFit; level, traits_i::AbstractVector, traits_j::AbstractVector, trait_names = nothing)"
+extract_coevolution_modules,level|row_traits|col_traits|trait_names|scale|n_modules|tol,src/cross_lineage_extract.jl:249,"extract_coevolution_modules(fit::GaussianSourcesFit; level, row_traits, col_traits, trait_names = nothing, scale = :shape, n_modules = nothing, tol::Real = sqrt(eps(Float64)))"
+residuals,type,src/cv.jl:77,StatsAPI.residuals(res::CVResult; type::Symbol = :dunnsmyth)
+predict,,src/cv.jl:78,StatsAPI.predict(res::CVResult)
+fitted,,src/cv.jl:79,StatsAPI.fitted(res::CVResult)
+phylo_latent,d,src/deprecated_aliases.jl:31,phylo_latent(species::Symbol; d::Integer = 1)
+phylo_rr,d,src/deprecated_aliases.jl:40,phylo_rr(species::Symbol; d::Integer = 1)
+gr,cov,src/deprecated_aliases.jl:77,gr(group::Symbol; cov = nothing)
+phylo_indep,common,src/deprecated_aliases.jl:95,phylo_indep(group::Symbol; common::Bool = false)
+spde,,src/deprecated_aliases.jl:124,"spde(coords, trait)"
+VP,,src/deprecated_aliases.jl:157,VP(fit::TwoLevelFit)
+VP,,src/deprecated_aliases.jl:183,VP(fit)
+vcov,,src/destination_b_fixed_effects.jl:62,"StatsAPI.vcov(fit::Union{GroupedGaussianFit, GroupedNonGaussianFit, PrecisionMultivariateFit})"
+predict,kwargs...,src/destination_b_postfit.jl:60,"predict(fit::Union{GroupedGaussianFit, PrecisionMultivariateFit}; kwargs...)"
+predict,kwargs...,src/destination_b_postfit.jl:62,"predict(fit::Union{GroupedGaussianFit, PrecisionMultivariateFit}, design; kwargs...)"
+fitted,,src/destination_b_postfit.jl:65,"StatsAPI.fitted(fit::Union{GroupedGaussianFit, PrecisionMultivariateFit})"
+residuals,,src/destination_b_postfit.jl:68,"StatsAPI.residuals(fit::Union{GroupedGaussianFit, PrecisionMultivariateFit})"
+coef,,src/destination_b_postfit.jl:78,StatsAPI.coef(fit::GroupedGaussianFit)
+nobs,,src/destination_b_postfit.jl:80,StatsAPI.nobs(fit::GroupedGaussianFit)
+extract_Sigma,level|part,src/destination_b_postfit.jl:115,"extract_Sigma(fit::Union{GroupedGaussianFit, PrecisionMultivariateFit}; level::Symbol, part::Symbol = :total)"
+gllvmTMB_check_consistency,n_sim|seed|X|Σ_phy,src/diagnostics.jl:24,"gllvmTMB_check_consistency(fit::GllvmFit, y::AbstractMatrix; n_sim::Integer = 100, seed::Union{Nothing, Integer} = nothing, X = nothing, Σ_phy = nothing)"
+check_auto_residual,,src/diagnostics.jl:142,check_auto_residual(fit)
+sanity_multi,y|X|Σ_phy|grad_tol|gradient_thresh|se_thresh|io,src/diagnostics.jl:182,"sanity_multi(fit; y = nothing, X = nothing, Σ_phy = nothing, grad_tol::Real = 0.001, gradient_thresh::Real = 0.01, se_thresh::Real = 100, io::Union{Nothing, IO} = nothing)"
+gllvmTMB_diagnose,y|X|Σ_phy|var_tol|corr_tol,src/diagnostics.jl:351,"gllvmTMB_diagnose(fit; y = nothing, X = nothing, Σ_phy = nothing, var_tol::Real = 0.0001, corr_tol::Real = 0.995)"
+check_gllvmTMB,y|X|Σ_phy|kwargs...,src/diagnostics.jl:435,"check_gllvmTMB(fit; y = nothing, X = nothing, Σ_phy = nothing, kwargs...)"
+diagnose_kernel_separability,angle_tol,src/diagnostics.jl:549,diagnose_kernel_separability(fit; angle_tol::Real = 0.001)
+diagnose_kernel_separability,names|thresholds|levels,src/diagnostics.jl:875,"diagnose_kernel_separability(K1::AbstractMatrix, K2::AbstractMatrix, rest::AbstractMatrix...; names = nothing, thresholds = (near_orthogonal = 0.25, high = 0.7), levels = nothing)"
+diagnose_kernel_separability,names|thresholds|levels,src/diagnostics.jl:940,"diagnose_kernel_separability(kernels::AbstractVector{<:AbstractMatrix}; names = nothing, thresholds = (near_orthogonal = 0.25, high = 0.7), levels = nothing)"
+diagnose_kernel_separability,thresholds|levels,src/diagnostics.jl:947,"diagnose_kernel_separability(kernels::NamedTuple; thresholds = (near_orthogonal = 0.25, high = 0.7), levels = nothing)"
+diagnose_kernel_separability,names|thresholds|levels,src/diagnostics.jl:966,"diagnose_kernel_separability(K::AbstractMatrix; names = nothing, thresholds = (near_orthogonal = 0.25, high = 0.7), levels = nothing)"
+compare_loadings,,src/diagnostics.jl:1042,"compare_loadings(fit1, fit2)"
+compare_loadings,,src/diagnostics.jl:1073,"compare_loadings(Lambda_a::AbstractMatrix, Lambda_b::AbstractMatrix)"
+predictive_check,nsim|rng|stats|N|mask|X_lv|offset,src/diagnostics.jl:1188,"predictive_check(fit, y::AbstractMatrix; nsim::Integer = 100, rng::AbstractRNG = default_rng(), stats::NamedTuple = (mean = Statistics.mean, sd = Statistics.std), N = nothing, mask = nothing, X_lv = nothing, offset = nothing)"
+confint_inspect,level|parm|X|Σ_phy|disagree_frac,src/diagnostics.jl:1284,"confint_inspect(fit::GllvmFit, y::AbstractMatrix; level::Real = 0.95, parm = nothing, X = nothing, Σ_phy = nothing, disagree_frac::Real = 0.25)"
+diagnostic_table,kwargs...,src/diagnostics.jl:1338,diagnostic_table(args...; kwargs...)
+compare_Sigma_table,kwargs...,src/diagnostics.jl:1346,compare_Sigma_table(args...; kwargs...)
+compare_dep_vs_two_psi,kwargs...,src/diagnostics.jl:1354,compare_dep_vs_two_psi(args...; kwargs...)
+compare_indep_vs_two_psi,kwargs...,src/diagnostics.jl:1362,compare_indep_vs_two_psi(args...; kwargs...)
+extract_cross_correlations,partner_idx|names|is_covariance,src/extract_cross_correlations_block.jl:12,"extract_cross_correlations(R::AbstractMatrix{<:Real}, block_idx::AbstractVector{<:Integer}; partner_idx = nothing, names = nothing, is_covariance::Bool = false)"
+extract_Gamma,row_traits|col_traits,src/extract_gamma.jl:19,"extract_Gamma(fit::GllvmFit; row_traits::AbstractVector{<:Integer}, col_traits::AbstractVector{<:Integer})"
+extract_latent_scores,level|kwargs...,src/extract_latent_scores.jl:81,"extract_latent_scores(fit::AnyGllvmFit, y::AbstractMatrix; level::Symbol = :unit, kwargs...)"
+extract_latent_scores,kwargs...,src/extract_latent_scores.jl:194,"extract_latent_scores(x, args...; kwargs...)"
+extract_Sigma,level|part,src/extractors.jl:102,"extract_Sigma(fit::GllvmFit; level::Symbol = :unit, part::Symbol = :total)"
+extract_Sigma,level|part,src/extractors.jl:199,"extract_Sigma(fit::TwoLevelFit; level::Symbol = :unit, part::Symbol = :total)"
+extract_Sigma_table,level|part,src/extractors.jl:221,"extract_Sigma_table(fit::_GllvmOrTwoLevel; level::Symbol = :unit, part::Symbol = :total)"
+extract_loadings,rotate,src/extractors.jl:254,extract_loadings(fit; rotate::Bool = true)
+extract_communality,level,src/extractors.jl:373,extract_communality(fit::GllvmFit; level::Symbol = :unit)
+extract_communality,level,src/extractors.jl:422,extract_communality(fit::TwoLevelFit; level::Symbol = :unit)
+extract_communality,kwargs...,src/extractors.jl:434,"extract_communality(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit, OrdinalPerTraitFit}, Y::AbstractMatrix; kwargs...)"
+extract_correlations,level,src/extractors.jl:445,extract_correlations(fit::GllvmFit; level::Symbol = :unit)
+extract_correlations,level,src/extractors.jl:475,extract_correlations(fit::TwoLevelFit; level::Symbol = :unit)
+extract_correlations,kwargs...,src/extractors.jl:487,"extract_correlations(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit, OrdinalPerTraitFit}, Y::AbstractMatrix; kwargs...)"
+extract_cross_correlations,level|traits_i|traits_j|block_indices|partner_indices,src/extractors.jl:496,"extract_cross_correlations(fit::GllvmFit; level::Symbol = :unit, traits_i::Union{Nothing, AbstractVector{<:Integer}} = nothing, traits_j::Union{Nothing, AbstractVector{<:Integer}} = nothing, block_indices::Union{Nothing, AbstractVector{<:Integer}} = nothing, partner_indices::Union{Nothing, AbstractVector{<:Integer}} = nothing)"
+extract_cross_correlations,level|traits_i|traits_j|block_indices|partner_indices,src/extractors.jl:565,"extract_cross_correlations(fit::TwoLevelFit; level::Symbol = :unit, traits_i::Union{Nothing, AbstractVector{<:Integer}} = nothing, traits_j::Union{Nothing, AbstractVector{<:Integer}} = nothing, block_indices::Union{Nothing, AbstractVector{<:Integer}} = nothing, partner_indices::Union{Nothing, AbstractVector{<:Integer}} = nothing)"
+extract_residual_cov,level,src/extractors.jl:604,extract_residual_cov(fit::_GllvmOrTwoLevel; level::Symbol = :unit)
+extract_residual_cor,level,src/extractors.jl:618,extract_residual_cor(fit::_GllvmOrTwoLevel; level::Symbol = :unit)
+getResidualCov,level,src/extractors.jl:629,getResidualCov(fit::_GllvmOrTwoLevel; level::Symbol = :unit)
+getResidualCor,level,src/extractors.jl:636,getResidualCor(fit::_GllvmOrTwoLevel; level::Symbol = :unit)
+extract_ordination,rotate|kwargs...,src/extractors.jl:647,"extract_ordination(fit, Y::AbstractMatrix; rotate::Bool = true, kwargs...)"
+extract_cutpoints,,src/extractors.jl:660,extract_cutpoints(fit::OrdinalFit)
+extract_cutpoints,,src/extractors.jl:668,extract_cutpoints(fit::OrdinalPerTraitFit)
+extract_proportions,component|level,src/extractors.jl:682,"extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::Symbol = :unit)"
+extract_proportions,format,src/extractors.jl:741,extract_proportions(fit::TwoLevelFit; format::Symbol = :long)
+extract_residual_split,,src/extractors.jl:783,extract_residual_split(fit::TwoLevelFit)
+extract_phylo_signal,Σ_phy,src/extractors.jl:805,"extract_phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = nothing)"
+extract_repeatability,,src/extractors.jl:819,extract_repeatability(fit::TwoLevelFit)
+extract_ICC_site,,src/extractors.jl:829,extract_ICC_site(fit::GllvmFit)
+extract_ICC_site,,src/extractors.jl:854,extract_ICC_site(fit::TwoLevelFit)
+extract_Omega,level|Σ_phy,src/extractors.jl:894,"extract_Omega(fit::GllvmFit; level::Symbol = :auto, Σ_phy::Union{Nothing, AbstractMatrix} = nothing)"
+simulate,rng|X|offset,src/families/aghq_gaussian_fit.jl:381,"simulate(f::GllvmFit, n::Integer; rng = Random.default_rng(), X = nothing, offset = nothing)"
+fit_beta_gllvm,K|link|mask|offset|gradient|hessian|β_init|Λ_init|φ_init|X_lv|alpha_lv_init|g_tol|iterations|newton_maxiter|newton_tol,src/families/beta.jl:205,"fit_beta_gllvm(Y::AbstractMatrix; K::Integer, link::Link = LogitLink(), mask = nothing, offset = nothing, gradient::Symbol = :analytic, hessian::Symbol = _default_hessian(Beta(1.0, 1.0), link), β_init = nothing, Λ_init = nothing, φ_init = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, alpha_lv_init = nothing, g_tol::Real = 1.0e-5, iterations::Integer = 500, newton_maxiter::Integer = 100, newton_tol::Real = 1.0e-9)"
+BetaBinom,,src/families/beta_binomial.jl:56,BetaBinom()
+getLV,N|rotate|mask,src/families/beta_binomial.jl:512,"getLV(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real}; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)"
+predict,N|type|mask,src/families/beta_binomial.jl:540,"predict(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real}; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean, mask = nothing)"
+getLV,N|rotate|mask,src/families/beta_binomial.jl:704,"getLV(fit::BetaBinomialGroupedFit, Y::AbstractMatrix; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)"
+predict,N|type|mask,src/families/beta_binomial.jl:734,"predict(fit::BetaBinomialGroupedFit, Y::AbstractMatrix; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean, mask = nothing)"
+getLV,N|rotate|mask,src/families/beta_binomial.jl:886,"getLV(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3}; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rotate::Bool = true, mask = nothing)"
+predict,N|type|mask,src/families/beta_binomial.jl:918,"predict(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3}; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :mean, mask = nothing)"
+residuals,N|type|rng,src/families/beta_binomial_postfit.jl:56,"residuals(fit::BetaBinomialFit, Y::AbstractMatrix{<:Real}; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())"
+residuals,N|type|rng|mask,src/families/beta_binomial_postfit.jl:77,"residuals(fit::BetaBinomialGroupedFit, Y::AbstractMatrix{<:Real}; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), mask = nothing)"
+residuals,N|type|rng|mask,src/families/beta_binomial_postfit.jl:97,"residuals(fit::BetaBinomialGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; N::Union{Nothing, AbstractMatrix{<:Real}} = nothing, type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), mask = nothing)"
+getLV,rotate,src/families/beta_hurdle.jl:162,"getLV(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)"
+predict,type,src/families/beta_hurdle.jl:183,"predict(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)"
+residuals,rng,src/families/beta_hurdle.jl:207,"residuals(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng())"
+COMPoisson,,src/families/com_poisson.jl:62,COMPoisson()
+getLV,rotate|mask,src/families/com_poisson.jl:445,"getLV(fit::COMPoissonFit, Y::AbstractMatrix; rotate::Bool = true, mask = nothing)"
+predict,type|mask,src/families/com_poisson.jl:486,"predict(fit::COMPoissonFit, Y::AbstractMatrix; type::Symbol = :rate, mask = nothing)"
+getLV,rotate|N,src/families/constrained_ordination.jl:114,"getLV(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real}; rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)"
+predict,type|N,src/families/constrained_ordination.jl:133,"predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)"
+fitted,N,src/families/constrained_ordination.jl:165,"fitted(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real}; N::Union{Nothing, AbstractMatrix} = nothing)"
+fit_gllvm,family|K|num_lv|row_eff|disp_group|pervar|grouping|unit|unit_obs|cluster|cluster2|phylo|phylo_rank|phylo_mode|species_id|Kmax|weights|priors|response_names|kwargs...,src/families/fit_gllvm.jl:412,"fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing, num_lv = nothing, row_eff::Symbol = :none, disp_group = nothing, pervar::Bool = false, grouping = nothing, unit = nothing, unit_obs = nothing, cluster = nothing, cluster2 = nothing, phylo = nothing, phylo_rank = nothing, phylo_mode = nothing, species_id = nothing, Kmax = nothing, weights = nothing, priors = nothing, response_names = nothing, kwargs...)"
+getLV,rotate|N|mask,src/families/fourthcorner.jl:72,"getLV(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}}, Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real}; rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+predict,type|N|mask,src/families/fourthcorner.jl:103,"predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}}, Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+fitted,N|mask,src/families/fourthcorner.jl:136,"fitted(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}}, Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real}; N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+gengamma,,src/families/gengamma.jl:40,gengamma()
+gengamma,,src/families/gengamma.jl:63,gengamma(link::Link)
+gengamma,,src/families/gengamma.jl:69,gengamma(link::AbstractString)
+predict,type|mask,src/families/grouped_cov_postfit.jl:22,"predict(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; type::Symbol = :response, mask = nothing)"
+fitted,mask,src/families/grouped_cov_postfit.jl:39,"fitted(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; mask = nothing)"
+predict,type|mask,src/families/grouped_cov_postfit.jl:46,"predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; type::Symbol = :response, mask = nothing)"
+fitted,mask,src/families/grouped_cov_postfit.jl:63,"fitted(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; mask = nothing)"
+predict,type|mask,src/families/grouped_cov_postfit.jl:70,"predict(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3}; type::Symbol = :class, mask = nothing)"
+fitted,mask,src/families/grouped_cov_postfit.jl:121,"fitted(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing)"
+getLV,N|rotate|mask|offset,src/families/grouped_dispersion.jl:619,"getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer}; N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, rotate::Bool = true, mask = nothing, offset = nothing)"
+getLV,rotate|mask,src/families/grouped_dispersion.jl:880,"getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer}, X::AbstractArray{<:Real, 3}; rotate::Bool = true, mask = nothing)"
+getLV,rotate|mask|offset,src/families/grouped_dispersion.jl:1342,"getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, mask = nothing, offset = nothing)"
+getLV,rotate|mask,src/families/grouped_dispersion.jl:1623,"getLV(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; rotate::Bool = true, mask = nothing)"
+getLV,rotate|mask|offset,src/families/grouped_dispersion.jl:1966,"getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,kwargs...,src/families/grouped_dispersion.jl:2156,"predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; kwargs...)"
+getLV,rotate|mask,src/families/grouped_dispersion.jl:2167,"getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; rotate::Bool = true, mask = nothing)"
+getLV,N|rotate|mask|offset,src/families/grouped_dispersion.jl:2516,"getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, rotate::Bool = true, mask = nothing, offset = nothing)"
+getLV,rotate|mask,src/families/grouped_dispersion.jl:2715,"getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer}, X::AbstractArray{<:Real, 3}; rotate::Bool = true, mask = nothing)"
+getLV,rotate|mask|offset,src/families/grouped_dispersion.jl:3093,"getLV(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, mask = nothing, offset = nothing)"
+coef,,src/families/isdm_fit.jl:62,coef(f::IsdmFit)
+nobs,,src/families/isdm_fit.jl:63,nobs(f::IsdmFit)
+predict,newdata|type|re_form|se_fit,src/families/isdm_predict.jl:98,"predict(fit::IsdmFit; newdata = nothing, type::Symbol = :link, re_form = :all, se_fit::Bool = false)"
+fitted,type|kwargs...,src/families/isdm_predict.jl:165,"fitted(fit::IsdmFit; type::Symbol = :response, kwargs...)"
+isdm_source,observation,src/families/isdm_sources.jl:82,isdm_source(family; observation = nothing)
+isdm_sources,kwargs...,src/families/isdm_sources.jl:126,isdm_sources(args...; kwargs...)
+getLV,N|rotate|offset,src/families/mixed.jl:759,"getLV(fit::MixedFamilyFit, Y::AbstractMatrix; N::Union{Nothing, AbstractMatrix} = nothing, rotate::Bool = true, offset = nothing)"
+predict,type|N|offset,src/families/mixed.jl:800,"predict(fit::MixedFamilyFit, Y::AbstractMatrix; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, offset = nothing)"
+aic,,src/families/mixed.jl:929,StatsAPI.aic(fit::_IcExtraFit)
+bic,,src/families/mixed.jl:930,"StatsAPI.bic(fit::_IcExtraFit, n::Integer)"
+bic,mask,src/families/mixed.jl:932,"StatsAPI.bic(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing)"
+nobs,mask,src/families/mixed.jl:934,"StatsAPI.nobs(fit::_IcExtraFit, Y::AbstractMatrix; mask = nothing)"
+residuals,type|rng|N|offset,src/families/mixed_residuals.jl:38,"residuals(fit::MixedFamilyFit, Y::AbstractMatrix; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), N::Union{Nothing, AbstractMatrix} = nothing, offset = nothing)"
+predict,type|N|mask|offset|modes,src/families/nb_grouped_postfit.jl:61,"predict(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+predict,type|mask|offset|modes,src/families/nb_grouped_postfit.jl:108,"predict(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+predict,type|mask|offset|modes,src/families/nb_grouped_postfit.jl:123,"predict(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+predict,type|N|mask|offset|modes,src/families/nb_grouped_postfit.jl:133,"predict(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+predict,type|mask|offset|modes,src/families/nb_grouped_postfit.jl:144,"predict(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|rng|N|mask|offset,src/families/nb_grouped_postfit.jl:156,"residuals(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing, offset = nothing)"
+residuals,type|mask|offset,src/families/nb_grouped_postfit.jl:193,"residuals(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, mask = nothing, offset = nothing)"
+residuals,type|mask|offset,src/families/nb_grouped_postfit.jl:214,"residuals(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, mask = nothing, offset = nothing)"
+residuals,type|rng|N|mask|offset,src/families/nb_grouped_postfit.jl:233,"residuals(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing, offset = nothing)"
+predict,type|mask,src/families/nb_grouped_postfit.jl:262,"predict(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer}, X::AbstractArray{<:Real, 3}; type::Symbol = :response, mask = nothing)"
+fitted,mask,src/families/nb_grouped_postfit.jl:282,"fitted(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer}, X::AbstractArray{<:Real, 3}; mask = nothing)"
+residuals,type|rng|mask,src/families/nb_grouped_postfit.jl:289,"residuals(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer}, X::AbstractArray{<:Real, 3}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), mask = nothing)"
+getResidualCor,level,src/families/nb_grouped_postfit.jl:314,"getResidualCor(fit::Union{NBGroupedFit, NBGroupedCovFit}; level::Symbol = :unit)"
+getResidualCor,level,src/families/nb_grouped_postfit.jl:333,"getResidualCor(fit::Union{PoissonFit, NBFit}; level::Symbol = :unit)"
+getResidualCor,mask|level,src/families/nb_grouped_postfit.jl:354,"getResidualCor(fit::Union{PoissonFit, NBFit}, Y::AbstractMatrix; mask = nothing, level::Symbol = :unit)"
+NBFit,,src/families/negbin.jl:82,"NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset)"
+NBFit,,src/families/negbin.jl:85,"NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian)"
+NBFit,,src/families/negbin.jl:92,"NBFit(β, Λ, r, link, loglik, converged, iterations, alpha_lv, theta_packed)"
+NBFit,,src/families/negbin.jl:95,"NBFit(β::Vector{Float64}, Λ::Matrix{Float64}, r::Float64, link::Link, loglik::Float64, converged::Bool, iterations::Int)"
+NB1,,src/families/negbin1.jl:43,NB1()
+getLV,rotate,src/families/ordered_beta.jl:315,"getLV(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)"
+predict,type,src/families/ordered_beta.jl:336,"predict(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :mean)"
+residuals,type,src/families/ordered_beta.jl:372,"StatsAPI.residuals(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :pearson)"
+ordinal_logit,link,src/families/ordinal.jl:219,ordinal_logit(; link::Link = LogitLink())
+OrdinalFit,,src/families/ordinal.jl:599,"OrdinalFit(Λ::Matrix{Float64}, τ::Vector{Float64}, C::Int, link::Link, loglik::Float64, converged::Bool, iterations::Int)"
+getLV,rotate|N,src/families/quadratic.jl:320,"getLV(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)"
+predict,type|N,src/families/quadratic.jl:348,"predict(fit::QuadraticFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)"
+getLV,rotate|N|mask,src/families/row_effects.jl:68,"getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}}; rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+predict,type|N|mask,src/families/row_effects.jl:98,"predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+getLV,rotate|N,src/families/row_random.jl:212,"getLV(fit::RowRandomFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)"
+predict,type|N,src/families/row_random.jl:242,"predict(fit::RowRandomFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)"
+residuals,type|rng|N,src/families/row_residuals.jl:41,"residuals(fit::Union{RowEffectFit, RowRandomFit}, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), N::Union{Nothing, AbstractMatrix} = nothing)"
+getLV,rotate,src/families/rrr.jl:148,"getLV(fit::RRRFit, X::AbstractMatrix{<:Real}; rotate::Bool = true)"
+predict,type,src/families/rrr.jl:163,"predict(fit::RRRFit, X::AbstractMatrix{<:Real}; type::Symbol = :response)"
+getLV,rotate|N|mask,src/families/species_covariates.jl:67,"getLV(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3}; rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+predict,type|N|mask,src/families/species_covariates.jl:97,"predict(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+fitted,N|mask,src/families/species_covariates.jl:129,"fitted(fit::GllvmSpeciesCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3}; N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+TruncatedNegBin2,,src/families/truncated_nbinom2.jl:31,TruncatedNegBin2()
+TweedieFit,,src/families/tweedie.jl:325,"TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations)"
+DeltaLogNormal,,src/families/twopart.jl:481,DeltaLogNormal()
+DeltaGamma,,src/families/twopart.jl:1321,DeltaGamma()
+zi_poisson,link,src/families/zi_twin.jl:81,zi_poisson(; link = LogLink())
+zi_nbinom2,link,src/families/zi_twin.jl:100,zi_nbinom2(; link = LogLink())
+zi_binomial,link,src/families/zi_twin.jl:113,zi_binomial(; link = LogitLink())
+fixed_effect_priors,intercepts|slopes|standardized|intercept_scale|slope_scale|additional_variance,src/fixed_effect_priors.jl:72,"fixed_effect_priors(link::Union{AbstractString, Symbol}, args...; intercepts = nothing, slopes = nothing, standardized = nothing, intercept_scale = nothing, slope_scale = nothing, additional_variance = nothing)"
+gllvmTMBcontrol,fixed_effect_priors|priors|kwargs...,src/fixed_effect_priors.jl:172,"gllvmTMBcontrol(; fixed_effect_priors = nothing, priors = nothing, kwargs...)"
+flag_unreliable_loadings,null_region|level|conf_level,src/flag_unreliable_loadings.jl:10,"flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix; null_region = (-0.1, 0.1), level::Symbol = :unit, conf_level::Real = 0.95)"
+flag_unreliable_loadings,null_region,src/flag_unreliable_loadings.jl:122,"flag_unreliable_loadings(rows::AbstractVector; null_region = (-0.1, 0.1))"
+gllvm,kwargs...,src/formula.jl:210,gllvm(Y::AbstractMatrix; kwargs...)
+gllvm,family|K|sources|grouping|pervar|contrasts|weights|kwargs...,src/formula.jl:226,"gllvm(formula::FormulaTerm, Y::AbstractMatrix, data; family = Normal(), K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET, sources = nothing, grouping = nothing, pervar::Bool = false, contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)"
+gllvm,family|K|species|site|contrasts|kwargs...,src/formula.jl:555,"gllvm(formula::FormulaTerm, long_data; family = Normal(), K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET, species::Symbol = :species, site::Symbol = :site, contrasts::AbstractDict = Dict{Symbol, Any}(), kwargs...)"
+gllvm,kernel_env|kernel_labels|family|return_selection|kwargs...,src/formula.jl:1089,"gllvm(formula::Expr, Y::AbstractMatrix, data; kernel_env = NamedTuple(), kernel_labels, family = Normal(), return_selection::Bool = false, kwargs...)"
+predict,kwargs...,src/grouped_nongaussian_postfit.jl:108,predict(fit::GroupedNonGaussianFit; kwargs...)
+predict,kwargs...,src/grouped_nongaussian_postfit.jl:110,"predict(fit::GroupedNonGaussianFit, design; kwargs...)"
+fitted,,src/grouped_nongaussian_postfit.jl:113,StatsAPI.fitted(fit::GroupedNonGaussianFit)
+residuals,,src/grouped_nongaussian_postfit.jl:115,StatsAPI.residuals(fit::GroupedNonGaussianFit)
+coef,,src/grouped_nongaussian_postfit.jl:116,StatsAPI.coef(fit::GroupedNonGaussianFit)
+nobs,,src/grouped_nongaussian_postfit.jl:118,StatsAPI.nobs(fit::GroupedNonGaussianFit)
+extract_Sigma,level|part,src/grouped_nongaussian_postfit.jl:138,"extract_Sigma(fit::GroupedNonGaussianFit; level::Symbol, part::Symbol = :total)"
+coef,,src/joint_phylo_grouped_fit.jl:358,coef(fit::JointPhyloGroupedGaussianFit)
+nobs,,src/joint_phylo_grouped_fit.jl:360,nobs(fit::JointPhyloGroupedGaussianFit)
+predict,kwargs...,src/joint_phylo_grouped_postfit.jl:33,predict(fit::JointPhyloGroupedGaussianFit; kwargs...)
+predict,kwargs...,src/joint_phylo_grouped_postfit.jl:35,"predict(fit::JointPhyloGroupedGaussianFit, design; kwargs...)"
+fitted,,src/joint_phylo_grouped_postfit.jl:38,StatsAPI.fitted(fit::JointPhyloGroupedGaussianFit)
+residuals,,src/joint_phylo_grouped_postfit.jl:41,StatsAPI.residuals(fit::JointPhyloGroupedGaussianFit)
+vcov,,src/joint_phylo_grouped_postfit.jl:78,StatsAPI.vcov(fit::JointPhyloGroupedGaussianFit)
+extract_Sigma,level|part,src/joint_phylo_grouped_postfit.jl:120,"extract_Sigma(fit::JointPhyloGroupedGaussianFit; level::Symbol, part::Symbol = :total)"
+extract_phylo_signal,species_level|ci,src/joint_phylo_grouped_postfit.jl:170,"extract_phylo_signal(fit::JointPhyloGroupedGaussianFit; species_level = nothing, ci::Bool = false)"
+fit_kernel_dep_gllvm,name|rho|kwargs...,src/kernel_dep.jl:10,"fit_kernel_dep_gllvm(Y::AbstractMatrix, K::AbstractMatrix, groups; name::Union{Symbol, AbstractString} = :kernel, rho = 1, kwargs...)"
+fit_kernel_dep_gllvm,kwargs...,src/kernel_dep.jl:75,"fit_kernel_dep_gllvm(Y::AbstractMatrix, K::AbstractMatrix; kwargs...)"
+fit_kernel_indep_gllvm,name|common|rho|kwargs...,src/kernel_indep.jl:9,"fit_kernel_indep_gllvm(Y::AbstractMatrix, K::AbstractMatrix, groups; name::Union{Symbol, AbstractString} = :kernel, common::Bool = false, rho = 1, kwargs...)"
+fit_kernel_indep_gllvm,kwargs...,src/kernel_indep.jl:71,"fit_kernel_indep_gllvm(Y::AbstractMatrix, K::AbstractMatrix; kwargs...)"
+fit_kernel_latent_gllvm,name|unique|rho|kwargs...,src/kernel_latent.jl:9,"fit_kernel_latent_gllvm(Y::AbstractMatrix, K::AbstractMatrix, groups, d::Integer; name::Union{Symbol, AbstractString} = :kernel, unique::Bool = false, rho = 1, kwargs...)"
+fit_kernel_latent_gllvm,kwargs...,src/kernel_latent.jl:86,"fit_kernel_latent_gllvm(Y::AbstractMatrix, K::AbstractMatrix, groups; kwargs...)"
+fit_kernel_latent_gllvm,kwargs...,src/kernel_latent.jl:91,"fit_kernel_latent_gllvm(Y::AbstractMatrix, K::AbstractMatrix; kwargs...)"
+loading_profile,level|entries|n_grid|grid_extent|conf_level|y,src/loading_profile_confirmatory.jl:14,"loading_profile(fit::GllvmFit; level::Symbol = :unit, entries::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, n_grid::Integer = 11, grid_extent::Real = 6.0, conf_level::Real = 0.95, y::AbstractMatrix)"
+meta_V,type,src/meta_v.jl:43,"meta_V(V; type::AbstractString = ""exact"")"
+meta_known_V,type,src/meta_v.jl:67,"meta_known_V(V; type::AbstractString = ""exact"")"
+block_V,rho_within,src/meta_v.jl:179,"block_V(study_id, sampling_var; rho_within = 0.5)"
+block_V,,src/meta_v.jl:278,"block_V(study_id, sampling_var, rho_within)"
+miss_control,response|predictor|engine|estimator,src/miss_control.jl:27,"miss_control(; response::AbstractString = ""drop"", predictor::AbstractString = ""fail"", engine::AbstractString = ""laplace"", estimator = nothing)"
+impute_model,family,src/miss_control.jl:141,impute_model(formula::StatsModels.FormulaTerm; family = Normal())
+phylo_signal_mi,variable|threshold|warn,src/missing_predictor_phylo.jl:317,"phylo_signal_mi(object; variable = nothing, threshold::Real = 0.1, warn::Bool = false)"
+select_lv,family|Kmax|criterion|warm_start|tol|max_latent_sd|ratio_max|require_converged|binary_ridge|pd_hessian|_fitter|kwargs...,src/model_selection.jl:211,"select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3, criterion::Symbol = :bic_sites, warm_start::Bool = true, tol::Real = 0.001, max_latent_sd::Real = 10.0, ratio_max::Real = 25.0, require_converged::Bool = false, binary_ridge::Real = 2.0, pd_hessian::Bool = false, _fitter = fit_gllvm, kwargs...)"
+fit_dep_gllvm,family|K|num_lv|K_W|has_diag|K_phy|has_phy_unique|Σ_phy|kwargs...,src/none_dep.jl:12,"fit_dep_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing, num_lv = nothing, K_W::Integer = 0, has_diag::Bool = false, K_phy::Integer = 0, has_phy_unique::Bool = false, Σ_phy = nothing, kwargs...)"
+ordiplot,rotate|biplot|site_labels|species_labels|kwargs...,src/ordination.jl:63,"ordiplot(fit, Y; rotate::Bool = true, biplot::Bool = true, site_labels = nothing, species_labels = nothing, kwargs...)"
+ordination_uncertainty,n_boot|level|rotate|rng|N|kw...,src/ordination_uncertainty.jl:86,"ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit}, Y::AbstractMatrix; n_boot::Integer = 200, level::Real = 0.95, rotate::Bool = true, rng::AbstractRNG = default_rng(), N::Union{Nothing, AbstractMatrix} = nothing, kw...)"
+ordination_uncertainty,X|rotate|level|parm_uncertainty|n_boot,src/ordination_uncertainty.jl:379,"ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix; X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, rotate = :none, level = :unit, parm_uncertainty::Bool = true, n_boot::Union{Nothing, Integer} = nothing)"
+pedigree_to_A,,src/pedigree.jl:139,pedigree_to_A(pedigree)
+pedigree_to_Ainv_sparse,,src/pedigree.jl:372,pedigree_to_Ainv_sparse(pedigree)
+extract_phylo_signal,ci,src/phylo_latent_postfit.jl:7,extract_phylo_signal(fit::PrecisionMultivariateFit; ci::Bool = false)
+plot_Sigma_table,level|part|measure|entries|include_diagonal|facet|sort|show_intervals|trait_names,src/plot_data.jl:174,"plot_Sigma_table(x; level = :unit, part = :total, measure = :covariance, entries = :upper, include_diagonal::Bool = false, facet = :level, sort = :estimate, show_intervals = nothing, trait_names = nothing)"
+plot_Sigma_heatmap,level|part|measure|entries|include_diagonal|facet|label_digits|trait_names,src/plot_data.jl:233,"plot_Sigma_heatmap(x; level = :unit, part = :total, measure = :correlation, entries = :all, include_diagonal::Bool = true, facet = :level, label_digits::Integer = 2, trait_names = nothing)"
+plot_correlations,tier|pair|facet|sort|show_intervals|trait_names,src/plot_data.jl:330,"plot_correlations(x; tier = :unit, pair = nothing, facet = :level, sort = :estimate, show_intervals = nothing, trait_names = nothing)"
+nobs,,src/poisson_rank_sources.jl:55,nobs(fit::LaplaceRankSourcesFit)
+getLoadings,rotate,src/postfit.jl:162,getLoadings(fit; rotate::Bool = true)
+getLV,X|X_lv|component|rotate|mask|offset,src/postfit.jl:258,"getLV(fit::GllvmFit, y::AbstractMatrix; X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, component::Symbol = :total, rotate::Bool = true, mask = nothing, offset = nothing)"
+getLV,N|X_lv|component|rotate|mask|offset,src/postfit.jl:320,"getLV(fit::BinomialFit, Y::AbstractMatrix; N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, component::Symbol = :total, rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|X|X_lv|mask|offset,src/postfit.jl:381,"predict(fit::GllvmFit, y::AbstractMatrix; type::Symbol = :response, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing, offset = nothing)"
+predict,type|N|X_lv|mask|offset|modes,src/postfit.jl:412,"predict(fit::BinomialFit, Y::AbstractMatrix; type::Symbol = :response, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+fitted,kwargs...,src/postfit.jl:459,"StatsAPI.fitted(fit::AnyGllvmFit, data; kwargs...)"
+residuals,type|X|X_lv|mask|offset,src/postfit.jl:550,"residuals(fit::GllvmFit, y::AbstractMatrix; type::Symbol = :dunnsmyth, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing, offset = nothing)"
+extract_lv_effects,type,src/postfit.jl:581,extract_lv_effects(fit::GllvmFit; type::Symbol = :trait_effect)
+extract_lv_effects,type,src/postfit.jl:620,extract_lv_effects(fit::BinomialFit; type::Symbol = :trait_effect)
+extract_lv_effects,type,src/postfit.jl:631,extract_lv_effects(fit::PoissonFit; type::Symbol = :trait_effect)
+extract_lv_effects,type,src/postfit.jl:642,extract_lv_effects(fit::NBFit; type::Symbol = :trait_effect)
+extract_lv_effects,type,src/postfit.jl:653,extract_lv_effects(fit::GammaFit; type::Symbol = :trait_effect)
+extract_lv_effects,type,src/postfit.jl:664,extract_lv_effects(fit::BetaFit; type::Symbol = :trait_effect)
+extract_lv_effects,type,src/postfit.jl:675,extract_lv_effects(fit::OrdinalFit; type::Symbol = :trait_effect)
+residuals,type|N|X_lv|rng|mask|offset,src/postfit.jl:686,"residuals(fit::BinomialFit, Y::AbstractMatrix; type::Symbol = :dunnsmyth, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = Random.default_rng(), mask = nothing, offset = nothing)"
+aic,,src/postfit.jl:870,StatsAPI.aic(fit::AnyGllvmFit)
+bic,,src/postfit.jl:878,"StatsAPI.bic(fit::AnyGllvmFit, n::Integer)"
+bic,mask,src/postfit.jl:891,"StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)"
+bic,,src/postfit.jl:894,StatsAPI.bic(fit::PoissonFit)
+bic,,src/postfit.jl:906,StatsAPI.bic(fit::GllvmCovFit)
+nobs,mask,src/postfit.jl:919,"StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)"
+nobs,mask,src/postfit.jl:1002,"StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector; mask = nothing)"
+nobs,,src/postfit.jl:1004,StatsAPI.nobs(fit::TwoLevelFit)
+nobs,,src/postfit.jl:1005,StatsAPI.nobs(fit::GaussianRandomSlopeFit)
+nobs,,src/postfit.jl:1006,StatsAPI.nobs(fit::PoissonRandomSlopeFit)
+nobs,,src/postfit.jl:1007,StatsAPI.nobs(fit::RowEffectFit)
+nobs,,src/postfit.jl:1008,StatsAPI.nobs(fit::SPDEGaussianFit)
+nobs,,src/postfit.jl:1011,StatsAPI.nobs(fit::SPDELatentFit)
+nobs,,src/postfit.jl:1013,StatsAPI.nobs(fit::GllvmFit)
+nobs,,src/postfit.jl:1024,StatsAPI.nobs(fit::AnyGllvmFit)
+aic,,src/postfit.jl:1052,StatsAPI.aic(fit::_IcAghqFit)
+bic,,src/postfit.jl:1053,"StatsAPI.bic(fit::_IcAghqFit, n::Integer)"
+bic,mask,src/postfit.jl:1055,"StatsAPI.bic(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)"
+nobs,mask,src/postfit.jl:1057,"StatsAPI.nobs(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)"
+coef,,src/postfit.jl:1063,StatsAPI.coef(fit::GllvmFit)
+coef,,src/postfit.jl:1069,StatsAPI.coef(fit::GllvmCovFit)
+coef,,src/postfit.jl:1070,StatsAPI.coef(fit::GllvmSpeciesCovFit)
+coef,,src/postfit.jl:1071,StatsAPI.coef(fit::FourthCornerFit)
+coef,,src/postfit.jl:1072,StatsAPI.coef(fit::RRRFit)
+coef,,src/postfit.jl:1073,StatsAPI.coef(fit::ConstrainedOrdinationFit)
+coef,,src/postfit.jl:1074,StatsAPI.coef(fit::GammaGroupedCovFit)
+coef,,src/postfit.jl:1075,StatsAPI.coef(fit::NBGroupedCovFit)
+coef,,src/postfit.jl:1076,StatsAPI.coef(fit::BetaGroupedCovFit)
+coef,,src/postfit.jl:1077,StatsAPI.coef(fit::NB1GroupedCovFit)
+coef,,src/postfit.jl:1078,StatsAPI.coef(fit::BetaBinomialGroupedCovFit)
+coef,,src/postfit.jl:1079,StatsAPI.coef(fit::OrdinalPerTraitCovFit)
+coef,,src/postfit.jl:1080,StatsAPI.coef(fit::ZIPCovFit)
+coef,,src/postfit.jl:1081,StatsAPI.coef(fit::ZINBCovFit)
+coef,,src/postfit.jl:1082,StatsAPI.coef(fit::ZIBCovFit)
+coef,,src/postfit.jl:1083,StatsAPI.coef(fit::DeltaLogNormalFit)
+coef,,src/postfit.jl:1084,StatsAPI.coef(fit::DeltaGammaFit)
+coef,,src/postfit.jl:1085,StatsAPI.coef(fit::HurdlePoissonFit)
+coef,,src/postfit.jl:1086,StatsAPI.coef(fit::HurdleNBFit)
+coef,,src/postfit.jl:1087,StatsAPI.coef(fit::BetaHurdleFit)
+coef,,src/postfit.jl:1088,StatsAPI.coef(fit::ZIPFit)
+coef,,src/postfit.jl:1089,StatsAPI.coef(fit::ZINBFit)
+coef,,src/postfit.jl:1090,StatsAPI.coef(fit::ZIBFit)
+coef,,src/postfit.jl:1091,StatsAPI.coef(fit::OrdinalFit)
+coef,,src/postfit.jl:1092,StatsAPI.coef(fit::PhyloGaussianFit)
+coef,,src/postfit.jl:1093,StatsAPI.coef(fit::SPDEGaussianFit)
+coef,,src/postfit.jl:1094,StatsAPI.coef(fit::TwoLevelFit)
+coef,,src/postfit.jl:1095,StatsAPI.coef(fit::GaussianRandomSlopeFit)
+coef,,src/postfit.jl:1096,StatsAPI.coef(fit::AnyGllvmFit)
+vcov,y|kwargs...,src/postfit.jl:1108,"StatsAPI.vcov(fit::GllvmFit; y = nothing, kwargs...)"
+vcov,kwargs...,src/postfit.jl:1135,"StatsAPI.vcov(fit::GllvmFit, Y::AbstractMatrix; kwargs...)"
+getLV,N|X_lv|component|rotate|mask|offset,src/postfit.jl:1279,"getLV(fit::PoissonFit, Y::AbstractMatrix; N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, component::Symbol = :total, rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|N|X_lv|mask|offset|modes,src/postfit.jl:1348,"predict(fit::PoissonFit, Y::AbstractMatrix; type::Symbol = :response, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|X_lv|rng|mask|offset,src/postfit.jl:1397,"residuals(fit::PoissonFit, Y::AbstractMatrix; type::Symbol = :dunnsmyth, X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = Random.default_rng(), mask = nothing, offset = nothing)"
+getLV,N|X_lv|component|rotate|mask|offset,src/postfit.jl:1474,"getLV(fit::NBFit, Y::AbstractMatrix; N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, component::Symbol = :total, rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|N|X_lv|offset|modes,src/postfit.jl:1521,"predict(fit::NBFit, Y::AbstractMatrix; type::Symbol = :response, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|X_lv|rng|offset,src/postfit.jl:1552,"residuals(fit::NBFit, Y::AbstractMatrix; type::Symbol = :dunnsmyth, X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,N|rotate|mask|offset,src/postfit.jl:1604,"getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer}; N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|N|offset|modes,src/postfit.jl:1636,"predict(fit::NB1Fit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|rng|offset,src/postfit.jl:1665,"residuals(fit::NB1Fit, Y::AbstractMatrix{<:Integer}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,N|rotate|mask|offset,src/postfit.jl:1715,"getLV(fit::GP1Fit, Y::AbstractMatrix{<:Integer}; N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|N|offset|modes,src/postfit.jl:1747,"predict(fit::GP1Fit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|rng|offset,src/postfit.jl:1776,"residuals(fit::GP1Fit, Y::AbstractMatrix{<:Integer}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,X_lv|component|rotate|mask|offset,src/postfit.jl:1836,"getLV(fit::BetaFit, Y::AbstractMatrix{<:Real}; X_lv::Union{Nothing, AbstractMatrix} = nothing, component::Symbol = :total, rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|X_lv|offset|modes,src/postfit.jl:1877,"predict(fit::BetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|X_lv|offset,src/postfit.jl:1906,"residuals(fit::BetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing)"
+predict,type|X,src/postfit.jl:1991,"predict(fit::MultinomialFit, Y::AbstractVecOrMat; type::Symbol = :class, X::Union{Nothing, AbstractMatrix{<:Real}} = nothing)"
+residuals,type|X|rng,src/postfit.jl:2059,"residuals(fit::MultinomialFit, Y::AbstractVecOrMat; type::Symbol = :dunnsmyth, X::Union{Nothing, AbstractMatrix{<:Real}} = nothing, rng::AbstractRNG = Random.default_rng())"
+getLV,X_lv|component|rotate|mask,src/postfit.jl:2139,"getLV(fit::OrdinalFit, Y::AbstractMatrix; X_lv::Union{Nothing, AbstractMatrix} = nothing, component::Symbol = :total, rotate::Bool = true, mask = nothing)"
+getLV,rotate|mask,src/postfit.jl:2172,"getLV(fit::OrdinalPerTraitFit, Y::AbstractMatrix; rotate::Bool = true, mask = nothing)"
+getLV,rotate|mask,src/postfit.jl:2188,"getLV(fit::OrdinalPerTraitCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3}; rotate::Bool = true, mask = nothing)"
+predict,X_lv|type|mask,src/postfit.jl:2213,"predict(fit::OrdinalFit, Y::AbstractMatrix; X_lv::Union{Nothing, AbstractMatrix} = nothing, type::Symbol = :class, mask = nothing)"
+predict,type|mask,src/postfit.jl:2249,"predict(fit::OrdinalPerTraitFit, Y::AbstractMatrix; type::Symbol = :class, mask = nothing)"
+residuals,X_lv|type|rng|mask,src/postfit.jl:2283,"residuals(fit::OrdinalFit, Y::AbstractMatrix; X_lv::Union{Nothing, AbstractMatrix} = nothing, type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), mask = nothing)"
+residuals,type|rng|mask,src/postfit.jl:2322,"residuals(fit::OrdinalPerTraitFit, Y::AbstractMatrix; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), mask = nothing)"
+getLV,X_lv|component|rotate|mask|offset,src/postfit.jl:2382,"getLV(fit::GammaFit, Y::AbstractMatrix{<:Real}; X_lv::Union{Nothing, AbstractMatrix} = nothing, component::Symbol = :total, rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|X_lv|offset|modes,src/postfit.jl:2423,"predict(fit::GammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|X_lv|offset,src/postfit.jl:2451,"residuals(fit::GammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing)"
+getLV,rotate|offset,src/postfit.jl:2483,"getLV(fit::LognormalFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+predict,type|offset|modes,src/postfit.jl:2510,"predict(fit::LognormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing, modes::Symbol = :refit)"
+residuals,type|offset,src/postfit.jl:2531,"residuals(fit::LognormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, offset = nothing)"
+getLV,rotate|offset,src/postfit.jl:2562,"getLV(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+predict,type|offset|modes,src/postfit.jl:2588,"predict(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing, modes::Symbol = :refit)"
+residuals,type|offset,src/postfit.jl:2618,"residuals(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, offset = nothing)"
+getLV,rotate|mask|offset,src/postfit.jl:2730,"getLV(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, mask = nothing, offset = nothing)"
+predict,type|mask|offset|modes,src/postfit.jl:2768,"predict(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, mask = nothing, offset = nothing, modes::Symbol = :refit)"
+residuals,type|rng|mask|offset,src/postfit.jl:2807,"residuals(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), mask = nothing, offset = nothing)"
+getLV,X|rotate|mask,src/postfit.jl:2883,"getLV(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}}; X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, rotate::Bool = true, mask = nothing)"
+predict,type|X|mask,src/postfit.jl:2919,"predict(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}}; type::Symbol = :response, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, mask = nothing)"
+getLV,rotate|offset,src/postfit.jl:2975,"getLV(fit::DeltaLogNormalFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+predict,type|offset,src/postfit.jl:3005,"predict(fit::DeltaLogNormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing)"
+residuals,rng|offset,src/postfit.jl:3034,"residuals(fit::DeltaLogNormalFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,rotate|offset,src/postfit.jl:3116,"getLV(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+predict,type|offset,src/postfit.jl:3131,"predict(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing)"
+residuals,rng|offset,src/postfit.jl:3160,"residuals(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,rotate|offset,src/postfit.jl:3213,"getLV(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+predict,type|offset,src/postfit.jl:3238,"predict(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing)"
+residuals,rng|offset,src/postfit.jl:3266,"residuals(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,rotate|offset,src/postfit.jl:3322,"getLV(fit::DeltaGammaFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+predict,type|offset,src/postfit.jl:3351,"predict(fit::DeltaGammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing)"
+residuals,rng|offset,src/postfit.jl:3379,"residuals(fit::DeltaGammaFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,rotate|offset,src/postfit.jl:3459,"getLV(fit::ZIPFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+getLV,rotate,src/postfit.jl:3484,"getLV(fit::ZIPCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; rotate::Bool = true)"
+getLV,rotate|offset,src/postfit.jl:3506,"getLV(fit::ZINBFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+getLV,rotate,src/postfit.jl:3531,"getLV(fit::ZINBCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; rotate::Bool = true)"
+predict,type|offset,src/postfit.jl:3554,"predict(fit::ZIPFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing)"
+predict,type|offset,src/postfit.jl:3582,"predict(fit::ZINBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing)"
+residuals,rng|offset,src/postfit.jl:3635,"residuals(fit::ZIPFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+residuals,rng|offset,src/postfit.jl:3654,"residuals(fit::ZINBFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+getLV,rotate|offset,src/postfit.jl:3712,"getLV(fit::ZIBFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true, offset = nothing)"
+getLV,rotate,src/postfit.jl:3737,"getLV(fit::ZIBCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; rotate::Bool = true)"
+predict,type|offset,src/postfit.jl:3760,"predict(fit::ZIBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response, offset = nothing)"
+residuals,rng|offset,src/postfit.jl:3788,"residuals(fit::ZIBFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng(), offset = nothing)"
+coef,,src/postfit.jl:3852,StatsAPI.coef(fit::ZiFit)
+getLV,rotate,src/postfit.jl:3854,"getLV(fit::ZiFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)"
+predict,type,src/postfit.jl:3877,"predict(fit::ZiFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)"
+residuals,rng,src/postfit.jl:3909,"residuals(fit::ZiFit, Y::AbstractMatrix{<:Real}; rng::AbstractRNG = Random.default_rng())"
+getLV,rotate,src/postfit.jl:3986,"getLV(fit::StudentTFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)"
+predict,type,src/postfit.jl:4021,"predict(fit::StudentTFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)"
+residuals,type|rng,src/postfit.jl:4033,"residuals(fit::StudentTFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())"
+getLV,rotate,src/postfit.jl:4074,"getLV(fit::TweedieFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)"
+predict,type,src/postfit.jl:4094,"predict(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)"
+residuals,type|rng,src/postfit.jl:4110,"residuals(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng())"
+residuals,type|rng|mask|offset,src/postfit.jl:4157,"residuals(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), mask = nothing, offset = nothing)"
+getLV,rotate|N|mask,src/postfit.jl:4225,"getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3}; rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+predict,kwargs...,src/postfit.jl:4254,"predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}; kwargs...)"
+predict,type|N|mask,src/postfit.jl:4265,"predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3}; type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+fitted,N|mask,src/postfit.jl:4286,"fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3}; N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)"
+predict,type,src/postfit.jl:4295,"predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :response)"
+getLV,X|kwargs...,src/postfit.jl:4313,"getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)"
+predict,X|kwargs...,src/postfit.jl:4320,"predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)"
+fitted,X|kwargs...,src/postfit.jl:4335,"fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)"
+residuals,type|rng|N,src/postfit.jl:4349,"residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3}; type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), N::Union{Nothing, AbstractMatrix} = nothing)"
+residuals,X|type|rng|N,src/postfit.jl:4364,"residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, type::Symbol = :dunnsmyth, rng::AbstractRNG = Random.default_rng(), N::Union{Nothing, AbstractMatrix} = nothing)"
+deviance,,src/postfit_tables.jl:8,StatsAPI.deviance(fit::AnyGllvmFit)
+deviance,,src/postfit_tables.jl:31,"StatsAPI.deviance(fit::AnyGllvmFit, Y::AbstractMatrix)"
+deviance,,src/postfit_tables.jl:35,"StatsAPI.deviance(fit::Union{PhyloGaussianFit, BranchREFit, SPDEGaussianFit, MultinomialFit}, y::AbstractVector)"
+profile_cross_rho_ci,level,src/postfit_tables.jl:81,"profile_cross_rho_ci(rho::AbstractVector{<:Real}, delta_deviance::AbstractVector{<:Real}; level::Real = 0.95)"
+predict_cross_covariance,row_levels|col_levels|row_traits|col_traits,src/postfit_tables.jl:136,"predict_cross_covariance(fit::GllvmFit, K::AbstractMatrix; row_levels::AbstractVector{<:Integer}, col_levels::AbstractVector{<:Integer}, row_traits::AbstractVector{<:Integer}, col_traits::AbstractVector{<:Integer})"
+predict_missing,mask|type,src/postfit_tables.jl:209,"predict_missing(fit, Y::AbstractMatrix; mask::Union{Nothing, AbstractMatrix{Bool}} = nothing, type::Symbol = :link)"
+predict_missing,y|Z|level,src/postfit_tables.jl:389,"predict_missing(fitmi::NamedTuple, x::AbstractVector; y::Union{Nothing, AbstractMatrix} = nothing, Z::Union{Nothing, AbstractMatrix} = nothing, level::Real = 0.95)"
+predict_missing,y|Z|level,src/postfit_tables.jl:426,"predict_missing(fit, x::AbstractVector; y::Union{Nothing, AbstractMatrix} = nothing, Z::Union{Nothing, AbstractMatrix} = nothing, level::Real = 0.95)"
+simulate_unit_trait,n_units|n_obs_per_unit|n_traits|K_B|K_W|alpha|Lambda_B|Lambda_W|psi_B|psi_W|sigma2_eps|r_compat,src/postfit_tables.jl:446,"simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng(); n_units::Integer = 50, n_obs_per_unit::Integer = 3, n_traits::Integer = 5, K_B::Integer = 1, K_W::Integer = 1, alpha::Union{Nothing, AbstractVector{<:Real}} = nothing, Lambda_B::Union{Nothing, AbstractMatrix{<:Real}} = nothing, Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing, psi_B::Union{Nothing, Real, AbstractVector{<:Real}} = nothing, psi_W::Union{Nothing, Real, AbstractVector{<:Real}} = nothing, sigma2_eps::Real = 0.5, r_compat::Bool = false)"
+profile_cross_rho,rho_grid|rho|eps|metrics|keep_fits,src/postfit_tables.jl:616,"profile_cross_rho(A_H, A_P, W, refit; rho_grid::Union{Nothing, AbstractVector{<:Real}} = nothing, rho::Union{Nothing, AbstractVector{<:Real}} = nothing, eps::Real = 1.0e-8, metrics::Union{Nothing, Function} = nothing, keep_fits::Bool = false)"
+profile_cross_rho,eps|metrics|keep_fits,src/postfit_tables.jl:736,"profile_cross_rho(A_H, A_P, W, rho::AbstractVector{<:Real}, refit; eps::Real = 1.0e-8, metrics::Union{Nothing, Function} = nothing, keep_fits::Bool = false)"
+rotate_loadings,X|X_lv|N|mask|level|method|order_axes|sign_anchor|anchor_traits,src/postfit_tables.jl:818,"rotate_loadings(fit::_RotatableFit, Y::AbstractMatrix; X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing, level::Symbol = :unit, method::Symbol = :varimax, order_axes::Bool = true, sign_anchor::Symbol = :auto, anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing)"
+extract_rotated_loadings_table,X|X_lv|N|mask|level|method|order_axes|sign_anchor|anchor_traits|loading_scale,src/postfit_tables.jl:937,"extract_rotated_loadings_table(fit::_RotatableFit, Y::AbstractMatrix; X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing, level::Symbol = :unit, method::Symbol = :varimax, order_axes::Bool = true, sign_anchor::Symbol = :auto, anchor_traits::Union{Nothing, AbstractVector{<:Integer}} = nothing, loading_scale::Symbol = :raw)"
+extract_coevolution_modules,row_traits|col_traits|eps,src/postfit_tables.jl:1054,"extract_coevolution_modules(Sigma_shared::AbstractMatrix; row_traits::AbstractVector{<:Integer}, col_traits::AbstractVector{<:Integer}, eps::Real = 1.0e-8)"
+imputed,y|Z|level,src/postfit_tables.jl:1163,"imputed(fitmi, x::AbstractVector; y::Union{Nothing, AbstractMatrix} = nothing, Z::Union{Nothing, AbstractMatrix} = nothing, level::Real = 0.95)"
+tidy,effects|conf_int|conf_level|X,src/postfit_tables.jl:1271,"tidy(fit::GllvmFit, Y::AbstractMatrix; effects::Union{Symbol, AbstractVector{Symbol}, NTuple{N, Symbol} where N} = (:fixed,), conf_int::Bool = false, conf_level::Real = 0.95, X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)"
+simulate_site_trait,n_sites|n_species|n_traits|mean_species_per_site|n_predictors|alpha|beta|sigma2_eps|Lambda_B|Lambda_W|psi_B|psi_W|sigma2_phy|sigma2_sp|Cphy|spatial_range|sigma2_spa|coords|seed,src/postfit_tables.jl:1464,"simulate_site_trait(rng::Random.AbstractRNG = Random.default_rng(); n_sites::Integer = 50, n_species::Integer = 20, n_traits::Integer = 3, mean_species_per_site::Real = 5, n_predictors::Integer = 2, alpha::Union{Nothing, AbstractVector{<:Real}} = nothing, beta::Union{Nothing, AbstractMatrix{<:Real}} = nothing, sigma2_eps::Real = 0.5, Lambda_B::Union{Nothing, AbstractMatrix{<:Real}} = nothing, Lambda_W::Union{Nothing, AbstractMatrix{<:Real}} = nothing, psi_B = nothing, psi_W = nothing, sigma2_phy = nothing, sigma2_sp = nothing, Cphy::Union{Nothing, AbstractMatrix{<:Real}} = nothing, spatial_range::Union{Nothing, Real} = nothing, sigma2_spa = nothing, coords::Union{Nothing, AbstractMatrix{<:Real}} = nothing, seed::Union{Nothing, Integer} = nothing)"
+coef,,src/precision_multivariate_fit.jl:348,coef(fit::PrecisionMultivariateFit)
+nobs,,src/precision_multivariate_fit.jl:350,nobs(fit::PrecisionMultivariateFit)
+coef,,src/psi_sd_prior.jl:141,coef(f::PenalizedGaussianSourcesFit)
+nobs,,src/psi_sd_prior.jl:143,nobs(f::PenalizedGaussianSourcesFit)
+aic,,src/psi_sd_prior.jl:145,StatsAPI.aic(f::PenalizedGaussianSourcesFit)
+bic,,src/psi_sd_prior.jl:149,StatsAPI.bic(f::PenalizedGaussianSourcesFit)
+getREsd,kwargs...,src/re_sd.jl:350,getREsd(args...; kwargs...)
+ridge_path,K|tau|trait_names|fit_kw...,src/ridge_path.jl:54,"ridge_path(y::AbstractMatrix; K::Integer, tau::AbstractVector{<:Real} = [0.5, 1, 2, 4, 8, Inf], trait_names = nothing, fit_kw...)"
+screen_control,screening_module|rare_warn_n|rare_strong_n|prevalence_warn|prevalence_strong|phi_warn|phi_strong|discordant_warn_n|discordant_strong_n|hamming_rate_warn|separation|separation_tolerance,src/screen.jl:100,"screen_control(; screening_module::AbstractString = ""binomial"", rare_warn_n::Real = 10, rare_strong_n::Real = 5, prevalence_warn = (0.05, 0.95), prevalence_strong = (0.02, 0.98), phi_warn::Real = 0.9, phi_strong::Real = 0.95, discordant_warn_n::Real = 10, discordant_strong_n::Real = 5, hamming_rate_warn::Real = 0.01, separation::AbstractString = ""none"", separation_tolerance::Real = 0.0001)"
+screen_table,,src/screen.jl:1466,"screen_table(x::GllvmTMBScreen, table::Union{Symbol, AbstractString} = :summary)"
+simulate,rng|offset,src/simulate_fit.jl:50,"simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,N|X_lv|rng|offset,src/simulate_fit.jl:87,"simulate(fit::BinomialFit, n::Integer; N::Union{Nothing, AbstractMatrix} = nothing, X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,X_lv|rng|offset,src/simulate_fit.jl:167,"simulate(fit::PoissonFit, n::Integer; X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,X_lv|rng|offset,src/simulate_fit.jl:220,"simulate(fit::NBFit, n::Integer; X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,X_lv|rng|offset,src/simulate_fit.jl:263,"simulate(fit::GammaFit, n::Integer; X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,X_lv|rng|offset,src/simulate_fit.jl:306,"simulate(fit::BetaFit, n::Integer; X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,X_lv|rng,src/simulate_fit.jl:349,"simulate(fit::OrdinalFit, n::Integer; X_lv::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:384,"simulate(fit::OrdinalPerTraitFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:415,"simulate(fit::MultinomialFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:438,"simulate(fit::StudentTFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:475,"simulate(fit::COMPoissonFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng|offset,src/simulate_fit.jl:498,"simulate(fit::LognormalFit, n::Integer; rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,rng,src/simulate_fit.jl:524,"simulate(fit::OrderedBetaFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng|offset,src/simulate_fit.jl:544,"simulate(fit::DeltaLogNormalFit, n::Integer; rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,rng|offset,src/simulate_fit.jl:572,"simulate(fit::DeltaGammaFit, n::Integer; rng::AbstractRNG = default_rng(), offset = nothing)"
+simulate,rng,src/simulate_fit.jl:601,"simulate(fit::ZiFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:635,"simulate(fit::TweedieFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:669,"simulate(fit::HurdleNBFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,N|rng,src/simulate_fit.jl:691,"simulate(fit::BetaBinomialGroupedFit, n::Integer; N::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:721,"simulate(fit::ZIPFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:743,"simulate(fit::ZINBFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:766,"simulate(fit::HurdlePoissonFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,rng,src/simulate_fit.jl:787,"simulate(fit::ZIBFit, n::Integer; rng::AbstractRNG = default_rng())"
+simulate,N|rng,src/simulate_fit.jl:810,"simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; N::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())"
+coef,,src/source_fit.jl:442,coef(f::GaussianSourcesFit)
+nobs,,src/source_fit.jl:446,nobs(f::GaussianSourcesFit)
+spatial_latent,d|unique|rho|kwargs...,src/spatial_latent.jl:59,"spatial_latent(Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; d::Integer = 1, unique::Bool = false, rho::Real = 1, kwargs...)"
+spatial_latent,kwargs...,src/spatial_latent.jl:69,"spatial_latent(term::Expr, Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; kwargs...)"
+spatial_indep,common|rho|family|α|κ_init|τ_init|g_tol|iterations|kwargs...,src/spatial_modes.jl:103,"spatial_indep(Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; common::Bool = false, rho::Real = 1, family = Normal(), α::Integer = 2, κ_init::Real = 1.0, τ_init::Real = 1.0, g_tol::Real = 1.0e-5, iterations::Integer = 500, kwargs...)"
+spatial_indep,kwargs...,src/spatial_modes.jl:120,"spatial_indep(term::Expr, Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; kwargs...)"
+spatial_scalar,kwargs...,src/spatial_modes.jl:157,"spatial_scalar(Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; kwargs...)"
+spatial_scalar,kwargs...,src/spatial_modes.jl:166,"spatial_scalar(term::Expr, Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; kwargs...)"
+spatial_dep,rho|kwargs...,src/spatial_modes.jl:204,"spatial_dep(Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; rho::Real = 1, kwargs...)"
+spatial_dep,kwargs...,src/spatial_modes.jl:219,"spatial_dep(term::Expr, Y::AbstractMatrix, nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix; kwargs...)"
+getLV,α|maxiter|tol|return_nodes,src/spde_latent_postfit.jl:72,"getLV(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix; α::Integer = 2, maxiter::Integer = 50, tol::Real = 1.0e-9, return_nodes::Bool = false)"
+predict,type|α|maxiter|tol,src/spde_latent_postfit.jl:93,"predict(fit::SPDELatentFit, Y::AbstractMatrix, locs::AbstractMatrix; type::Symbol = :response, α::Integer = 2, maxiter::Integer = 50, tol::Real = 1.0e-9)"
+get_crs,,src/spde_mesh_r_api.jl:117,"get_crs(dat, ll_names = (""longitude"", ""latitude""))"
+add_utm_columns,ll_crs|utm_names|utm_crs|units,src/spde_mesh_r_api.jl:151,"add_utm_columns(dat, ll_names = (""longitude"", ""latitude""); ll_crs::Integer = 4326, utm_names = (""X"", ""Y""), utm_crs = nothing, units::Symbol = :km)"
+make_mesh,type|cutoff|n_knots|seed|mesh|convex|concave|id_col,src/spde_mesh_r_api.jl:285,"make_mesh(data, xy_cols; type::Symbol = :cutoff, cutoff = nothing, n_knots = nothing, seed::Integer = 42, mesh = nothing, convex = nothing, concave = nothing, id_col = nothing)"
+coef,,src/structured_binomial_rank.jl:20,coef(fit::BinomialRankSourcesFit)
+nobs,,src/structured_binomial_rank.jl:22,nobs(fit::BinomialRankSourcesFit)
+coef,,src/structured_compoisson_rank.jl:19,coef(fit::_COMPoissonRankSourcesFit)
+nobs,,src/structured_compoisson_rank.jl:21,nobs(fit::_COMPoissonRankSourcesFit)
+aic,,src/structured_compoisson_rank.jl:27,StatsAPI.aic(::_COMPoissonRankSourcesFit)
+bic,,src/structured_compoisson_rank.jl:29,StatsAPI.bic(::_COMPoissonRankSourcesFit)
+nobs,,src/structured_delta_rank.jl:18,nobs(fit::DeltaRankSourcesFit)
+nobs,,src/structured_hurdle_poisson_rank.jl:32,nobs(fit::_HurdleRankSourcesFit)
+coef,,src/structured_ordinal_rank.jl:16,coef(fit::OrdinalRankSourcesFit)
+nobs,,src/structured_ordinal_rank.jl:18,nobs(fit::OrdinalRankSourcesFit)
+coef,,src/structured_rank_selection.jl:416,coef(fit::LognormalSourcesFit)
+nobs,,src/structured_rank_selection.jl:418,nobs(fit::LognormalSourcesFit)
+select_lv,ranks|criterion|max_candidates|site_groups|kwargs...,src/structured_rank_selection.jl:442,"select_lv(Y::AbstractMatrix{<:Union{Missing, Real}}, sources::AbstractVector{<:_RankSourceSpec}; ranks = nothing, criterion::Symbol = :bic, max_candidates = nothing, site_groups = nothing, kwargs...)"
+fit_gllvm,ranks|criterion|return_selection|kwargs...,src/structured_rank_selection.jl:1438,"fit_gllvm(Y::AbstractMatrix{<:Union{Missing, Real}}, sources::AbstractVector{<:_RankSourceSpec}; ranks = nothing, criterion = :bic, return_selection::Bool = false, kwargs...)"
+nobs,,src/structured_tweedie_rank.jl:27,nobs(fit::TweedieRankSourcesFit)
+coef,,src/structured_zip_rank.jl:57,coef(fit::_ZIRankSourcesFit)
+nobs,,src/structured_zip_rank.jl:59,nobs(fit::_ZIRankSourcesFit)
+temporal_indep,structure|replicate,src/temporal.jl:97,"temporal_indep(formula, time; structure = :ar1, replicate = nothing)"
+temporal_dep,structure|replicate,src/temporal.jl:111,"temporal_dep(formula, time; structure = :ar1, replicate = nothing)"
+temporal_latent,d|structure|replicate|unique,src/temporal.jl:121,"temporal_latent(formula, time; d = 1, structure = :ar1, replicate = nothing, unique = false)"
+coef,,src/temporal_fit.jl:281,coef(f::TemporalGaussianFit)
+nobs,,src/temporal_fit.jl:285,nobs(f::TemporalGaussianFit)
+aic,,src/temporal_fit.jl:289,aic(f::TemporalGaussianFit)
+bic,,src/temporal_fit.jl:291,bic(f::TemporalGaussianFit)
+extract_temporal,,src/temporal_methods.jl:6,extract_temporal(fit)
+update,data|formula|temporal|trait|structure|unit|unit_obs|g_tol|iterations,src/temporal_methods.jl:120,"update(f::TemporalGaussianFit; data = f.data, formula = f.formula, temporal = f.term, trait = f.trait, structure = f.spec.composition.terms, unit = f.spec.composition.unit_col, unit_obs = f.spec.composition.unit_obs_col, g_tol = f.g_tol, iterations = f.max_iterations)"
+compare_temporal,fits...,src/temporal_methods.jl:141,compare_temporal(args...; fits...)
+forecast_temporal,se_fit,src/temporal_methods.jl:179,"forecast_temporal(fit, newdata; se_fit = false)"
+simulate,nsim|condition_on_RE|rng,src/temporal_methods.jl:363,"simulate(fit::TemporalGaussianFit; nsim::Integer = 1, condition_on_RE::Bool = false, rng::AbstractRNG = default_rng())"
+predict,newdata,src/temporal_methods.jl:388,predict(fit::TemporalGaussianFit; newdata = nothing)
+predict,,src/temporal_methods.jl:408,"predict(fit::TemporalGaussianFit, newdata)"
+bootstrap_temporal,n_boot|seed,src/temporal_methods.jl:414,"bootstrap_temporal(fit; n_boot = 100, seed = nothing)"
+profile_temporal,level|ystep|ytol|parm_range|h,src/temporal_methods.jl:604,"profile_temporal(fit; level::Real = 0.95, ystep::Real = 0.5, ytol = nothing, parm_range = (-Inf, Inf), h::Real = 0.0001)"
+confint,kwargs...,src/temporal_methods.jl:663,"confint(fit::TemporalGaussianFit, args...; kwargs...)"
+ordination_uncertainty,kwargs...,src/temporal_methods.jl:665,"ordination_uncertainty(fit::TemporalGaussianFit, args...; kwargs...)"
+getLV,,src/temporal_methods.jl:668,getLV(fit::TemporalGaussianFit)
+extract_ordination,level,src/temporal_methods.jl:700,extract_ordination(fit::TemporalGaussianFit; level = :unit)
+coef,,src/unit_latent_unique.jl:574,StatsAPI.coef(fit::UnitLatentUniqueGaussianFit)
+vcov,,src/unit_latent_unique.jl:575,StatsAPI.vcov(fit::UnitLatentUniqueGaussianFit)
+nobs,,src/unit_latent_unique.jl:579,StatsAPI.nobs(fit::UnitLatentUniqueGaussianFit)
+aic,,src/unit_latent_unique.jl:580,StatsAPI.aic(fit::UnitLatentUniqueGaussianFit)
+bic,,src/unit_latent_unique.jl:581,StatsAPI.bic(fit::UnitLatentUniqueGaussianFit)
+confint,level,src/unit_latent_unique.jl:583,confint(fit::UnitLatentUniqueGaussianFit; level::Real = 0.95)

@@ -1,0 +1,100 @@
+# R and Julia API ledger
+
+The starting inventory compares gllvmTMB 0.9.3 at
+`217a2e6b3408e050da44018af4387ef4a8a3dc96` with GLLVModels.jl at
+`0425eade529ba63ace3b0c84670b230961e5eddf`. The inventory has 192 R exports and
+92 distinct S3 methods. The older R reference `9539352f6` is retained for the
+historical name check.
+
+`ledger.csv` records R signatures, candidate Julia names and observed output
+fields from the original Gaussian fixture. Its Julia keyword column comes from
+source signatures across methods. Review each fit class separately before using
+that column to decide whether a call is supported. The disposition and target
+files summarize this inventory. `verified-cases.csv` links tested cases
+and approved differences to their checks. Each case describes its fit and
+arguments. It leaves the wider inventory row open for other cases.
+
+The export check flags 39 missing names against the older R reference and 45
+against the current R reference. Repeating the current-reference check with
+Julia main `850a8cc8d27c0185cde4ee9813ba2988919f8ced` also flags 45. The three
+new Julia exports belong to the multinomial latent fitter. These are name
+counts. A matched name still needs a fitted test for its defaults and output.
+
+The qualified spellings `GLLVModels.gr`, `GLLVModels.spde` and
+`GLLVModels.VP` have an accepted export-visibility difference (#1673,
+`c77ff9057f`). The decision covers where users find the names. The behavior of
+`VP(::GllvmFit)` remains in review under #2127.
+
+## Reproduction
+
+Run from the Julia checkout with the R source repository at the specified path.
+
+```sh
+python3 -B tools/parity_ledger.py --gllvmtmb /path/to/gllvmTMB --ref 217a2e6b3408e050da44018af4387ef4a8a3dc96
+python3 -B tools/r_oracle/test_ledger.py /path/to/gllvmTMB
+```
+
+The inventory test rebuilds the pinned rows and verifies that deleting a
+single export or a single S3 method makes the checker fail. Fitted probes in
+`tools/r_oracle` use a separate local R library and Julia project environment.
+
+## First Gaussian checks
+
+The interval fixture has 60 units, three traits, one latent axis and three
+trait intercepts. R retained all 180 stacked response rows. The ordinary
+Julia matrix fit needed its original response and design for post-fit
+intervals. Julia's zero-offset Gaussian route retained both.
+
+| Quantity | gllvmTMB 0.9.3 | Native GLLVModels.jl |
+| --- | --- | --- |
+| Log likelihood | -214.9776265364866 | -214.9776265343574 |
+| First intercept, 95% profile interval | [0.5885878156, 1.1693941339] | [0.5886114946, 1.1693704726] |
+| First intercept, 95% Wald interval | [0.5932035081, 1.1647932620] | [0.5931961254, 1.1647858419] |
+| Omitted method on this target | Profile | Wald |
+
+The corresponding R method is `confint.gllvmTMB_multi`. Both engines
+refused an unknown method. R labels the selected row `b_fix[1]`; native Julia
+labels it `beta[1]`. R returns a two-column matrix. The new qualified Julia
+route covers explicit `b_fix[i]` labels, including vector selections in
+coefficient order, for the profile and Wald methods. The full S3 method
+row remains open.
+
+The separate VP fixture has 64 units, four traits and one latent axis.
+On the pinned R fit, `VP` returned `rr_B`, `diag_B` and `residual`.
+R fixed the residual SD at 0.0014183116 and reported residual shares from
+1.81e-6 to 3.22e-6. The Julia fit identified the combined diagonal variance.
+The maximum difference between the identified Julia diagonal shares and
+R's `diag_B + residual` shares was 1.60e-6. The R and Julia log likelihoods
+differed by 8.1e-10. Shinichi approved the three named R columns for `GLLVModels.R.VP` and the
+combined diagonal share for the plain Julia method. The qualified wrapper uses
+the existing fixed-residual Gaussian fitter. The review also compared every
+entry of the implied covariance matrix, so the result does not depend on
+choosing the same loading signs in the two engines.
+
+The matched probes can be run from clean processes using an installed build
+of the R pin and a Julia project with this checkout loaded.
+
+```sh
+python3 -B tools/r_oracle/matched_gaussian.py > /tmp/matched-gaussian.csv
+python3 -B tools/r_oracle/matched_vp.py > /tmp/matched-vp.csv
+Rscript --vanilla tools/r_oracle/gaussian_confint.R /tmp/matched-gaussian.csv
+Rscript --vanilla tools/r_oracle/gaussian_vp.R /tmp/matched-vp.csv
+julia --startup-file=no --project=. tools/r_oracle/gaussian_confint.jl /tmp/matched-gaussian.csv
+julia --startup-file=no --project=. tools/r_oracle/gaussian_vp.jl /tmp/matched-vp.csv
+```
+
+## Paired tutorials
+
+The [R tutorial](gaussian-r.md) uses `gllvmTMB()`. The
+[Julia tutorial](gaussian-julia.md) uses `GLLVModels.R.gllvm` and runs
+in Julia. The fitting verb describes the implementation, and the namespace
+signals familiar argument names and outputs. Check the real engine and
+dependencies when adding each qualified fitting example. Both tutorials
+use the same two input files, generated by the commands above.
+The renderer executes the code blocks from clean R and Julia sessions and
+writes the inputs, output logs and HTML copies to the requested directory.
+
+```sh
+python3 -B tools/r_oracle/run_gaussian_tutorials.py \
+  --out /path/to/output --julia-project /path/to/julia-project
+```

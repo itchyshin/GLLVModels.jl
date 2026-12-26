@@ -238,7 +238,48 @@ not establish agreement for its uncertainty or for other family combinations.
 |-----------|:---:|-------|
 | Matrix-level fit API | ✅ | `fit_gllvm(Y; family, K, …)` |
 | `@formula` front-end | ✅ fixed effects (wide + long) · 🔨 rest | `gllvm(@formula(y ~ 1 + x), Y, data; …)` and `gllvm(@formula(y ~ 1 + x), long; species, site, …)`; random slopes, `traits()`/`phylo()`, categoricals deferred |
-| `traits()` / `phylo()` formula terms · random slopes `(1+x\|g)` | 🔨 | these formula terms are not yet supported |
+| Qualified Gaussian `traits(...)` and `latent(...)` | ✅ one row per unit | `GLLVModels.R.gllvm` accepts a quoted Julia expression |
+| Native `traits()` / `phylo()` in `@formula` · random slopes `(1+x\|g)` | 🔨 | see the native formula reference for supported design terms |
+
+### Qualified fixed-effect intervals
+
+For an explicit fixed-effect label on a Gaussian `GllvmFit`, the qualified
+Julia call uses the same profile default as `gllvmTMB`. These calls select
+the first fixed effect on matched Gaussian fits.
+
+```r
+confint(fit, parm = "b_fix[1]")
+```
+
+```julia
+GLLVModels.R.confint(fit; parm = "b_fix[1]")
+```
+
+Fit the Julia example with `GLLVModels.R.gllvm`, one row per unit,
+and `latent(..., unique = false)` for a shared residual SD. The fitted object
+retains its training data. Use `method = "wald"` on either call to request a
+Wald interval. Julia returns a two-column matrix with row labels in
+`rownames` and confidence percentages in `colnames`. Native
+`GLLVModels.confint(fit, Y; X, parm = "beta[1]")` defaults to Wald.
+
+### Qualified variance partitions
+
+For `latent(..., unique = true)` with one row per unit, gllvmTMB fixes a
+small Gaussian observation residual SD and estimates the rest of the
+diagonal variance per trait. The qualified Julia fit uses the same
+convention. `GLLVModels.R.VP(fit)` reports `rr_B`, `diag_B` and `residual`
+in that order, with the trait labels as row names.
+
+For a plain single-tier `GllvmFit` with `has_diag = true`,
+`GLLVModels.VP(fit)` reports `rr_B` and the combined diagonal share
+`diag_B`. Separate within-unit shares require replicated observations.
+
+```@docs
+GLLVModels.R.gllvm
+GLLVModels.R.gaussian
+GLLVModels.R.confint
+GLLVModels.R.VP
+```
 
 ## How much faster are the measured fits?
 

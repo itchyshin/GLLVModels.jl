@@ -1,0 +1,1 @@
+- Add qualified R-style Gaussian fitting, fixed-effect intervals and named variance partitions for one observation per unit. `GLLVModels.VP` on a native Gaussian fit can report the combined diagonal share.
