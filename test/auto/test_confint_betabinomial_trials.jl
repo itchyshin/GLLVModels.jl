@@ -74,8 +74,16 @@ using Distributions: Binomial, Beta
     @testset "a one-trial (Bernoulli) beta-binomial fit needs no N" begin
         Y1 = Int.(Y .> 5)
         f1 = fit_beta_binomial_gllvm(Y1; K = K)
-        ci = confint(f1, Y1)
-        @test all(isfinite, ci.estimate)
-        @test isequal(ci, confint(f1, Y1; N = fill(1, p, n)))
+        # With one trial per cell the precision is not identified, so the fit says
+        # `converged = false` (refs #2016) and Wald intervals are refused (refs #1608),
+        # whether `N` is omitted or given as ones.
+        @test !f1.converged
+        msg(; kw...) = try confint(f1, Y1; kw...); "" catch e; sprint(showerror, e) end
+        @test occursin("did not converge", msg())
+        @test msg(N = fill(1, p, n)) == msg()
+        # :profile is not refused for that reason, and needs no N either
+        pr = confint(f1, Y1; method = :profile, parm = "beta[1]")
+        @test all(isfinite, pr.estimate)
+        @test isequal(pr, confint(f1, Y1; method = :profile, parm = "beta[1]", N = fill(1, p, n)))
     end
 end
