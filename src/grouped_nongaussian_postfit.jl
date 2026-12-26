@@ -31,13 +31,14 @@ function _grouped_nongaussian_prediction_design(fit::GroupedNonGaussianFit, desi
 end
 
 function _grouped_nongaussian_prediction_trials(fit::GroupedNonGaussianFit, N,
-        n::Integer; require_explicit::Bool)
+        n::Integer; require_explicit::Bool, link_only::Bool = false)
     fit.family_kind === :binomial || begin
         N === nothing || throw(ArgumentError(
             "N trials are only used with Binomial grouped non-Gaussian prediction"))
         return nothing
     end
     if N === nothing
+        link_only && return nothing
         require_explicit && throw(ArgumentError(
             "Binomial prediction on a new design requires explicit N trials; training trials are not reused"))
         n == size(fit.trials, 2) || throw(DimensionMismatch(
@@ -80,6 +81,9 @@ grouped random effects set to zero. `:response` and `:mean` are conditional
 link-inverse means, not random-effect-marginal means or BLUP predictions.
 For Binomial new designs, supply an explicit `p × n_new` integer trial matrix
 `N`; stored training trials are used only when `design` is omitted.
+`type = :link` returns the linear predictor, which does not use the trials, so
+it needs no `N` on a new design. An `N` passed with `type = :link` is still
+validated.
 """
 function grouped_nongaussian_zero_effect_predict(fit::GroupedNonGaussianFit,
         design = nothing; type::Symbol = :response, N=nothing)
@@ -94,7 +98,8 @@ function grouped_nongaussian_zero_effect_predict(fit::GroupedNonGaussianFit,
         "mean design rows must be divisible by the trait count"))
     n = div(size(D, 1), p)
     trials = _grouped_nongaussian_prediction_trials(fit, N, n;
-        require_explicit = !retained_design)
+        require_explicit = !retained_design && type !== :link,
+        link_only = type === :link)
     eta = reshape(D * fit.beta, p, n)
     all(isfinite, eta) || throw(ArgumentError(
         "prediction linear predictor is nonfinite; rescale the supplied design"))
