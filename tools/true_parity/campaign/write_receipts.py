@@ -37,8 +37,8 @@ Convergence parity (maintainer ruling 2026-10-05, D-319, N9; applied only to rec
 maintainer chose). When both raw outputs record the gradient max-abs of their own objective at the returned point
 (R `max_abs_gradient`, Julia `max_abs_gradient`), the receipt gets a top-level `convergence_parity` block
 ({gradient_bound 1e-5, compared_point "returned", engines.R / engines.julia max_abs_gradient}) and Julia's gradient in
-its engine block; the checker then binds the row only if both are <= 1e-5. No committed raw Julia output records that
-field yet, so no receipt carries the block (the polished harness of PR #715 is not merged).
+its engine block; the checker then binds the row only if both are <= 1e-5. The ordinal and iSDM receipts carry the block
+(polished run of 2026-12-25), and the checker requires it on those two rows (issue #829).
 
 Newton-polished point (N9 compared_point "newton_polished"; signed stopping rule docs/dev-log/decisions/
 2026-10-21-p1-optimizer-stopping-rule.md). When <raw> also holds <cell>_R_polish.json (run_R.R, CAMPAIGN_POLISH=1) and
