@@ -878,19 +878,34 @@ StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelih
 
 """
     bic(fit, n) -> Float64
-    bic(fit, Y; mask = nothing) -> Float64
+    bic(fit, Y; mask = nothing, weights = nothing) -> Float64
 
 Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
-wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
+wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask, weights)` — R's p·n
 cell-count convention, not the number of sites.
+
+For a weighted Poisson fit, explicitly pass the training weight matrix and mask.
+The score is `dof(fit) * log(n) - 2 * fit.loglik`, where `fit.loglik` is the
+stored weighted objective. The supplied weights determine only the count.
+Compare scores only for the same data and weights. Omitting weights still
+refuses an ordinary likelihood-based BIC for this fit.
 
 A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
 `ArgumentError` that asks for `Y` or `n`.
 """
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
-StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
-    StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+function StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing, weights = nothing)
+    n = StatsAPI.nobs(fit, Y; mask, weights)
+    if weights !== nothing
+        n > 0 || throw(ArgumentError("weighted BIC requires a positive-weight observed cell"))
+        if fit isa PoissonFit && fit.weights !== nothing
+            _warn_ic_not_converged!(fit)
+            return StatsAPI.dof(fit) * log(n) - 2 * fit.loglik
+        end
+    end
+    return StatsAPI.bic(fit, n)
+end
 
 """
     bic(fit::PoissonFit)
@@ -918,13 +933,18 @@ function _training_gaussian_mask(fit::GllvmFit, Y::AbstractMatrix)
 end
 
 """
-    nobs(fit, [Y]; mask = nothing) -> Integer
+    nobs(fit, [Y]; mask = nothing, weights = nothing) -> Integer
 
 Number of observed response cells: R's `p·n` cell-count convention, i.e.
 `length(Y)` minus any missing/masked cells — matching `nobs.gllvmTMB_multi`,
 which counts `is_y_observed == 1` cells rather than the number of sites.
 
-If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
+With explicit `weights`, count each nonmissing cell with positive weight once,
+subject to the observation mask. Supply a finite, nonnegative matrix the size
+of `Y`. This gives the sample size for weighted BIC in gllvmTMB. Its `nobs()`
+includes zero-weight observations, as does this method when weights are omitted.
+
+Without weights, if `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 `count(!ismissing, Y)` when `Y`'s eltype allows `missing`, otherwise
 `length(Y)` (== `p * n`, complete data). `mask` is `p×n` with `true` meaning
 *observed* (the same convention as `fit_*_gllvm(...; mask)`). Most fit structs
@@ -946,7 +966,20 @@ without requiring `Y`. A [`GllvmFit`](@ref) from [`fit_gaussian_gllvm`](@ref)
 stores the training site count on `pars.n_sites` (masked/offset fits use the
 stored training mask when present).
 """
-function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
+function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing, weights = nothing)
+    if weights !== nothing
+        weights isa AbstractMatrix && size(weights) == size(Y) ||
+            throw(DimensionMismatch("weights must be a matrix of size $(size(Y))"))
+        all(w -> w isa Real && isfinite(w) && w >= 0, weights) ||
+            throw(ArgumentError("weights must be finite and nonnegative"))
+        if mask !== nothing
+            _check_mask_size(mask, Y)
+        elseif fit isa GllvmFit && !(Missing <: eltype(Y))
+            mask = _training_gaussian_mask(fit, Y)
+        end
+        return count(i -> weights[i] > 0 && !ismissing(Y[i]) &&
+                          (mask === nothing || mask[i]), 1:length(Y))
+    end
     mask !== nothing && return _count_mask(mask, Y)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     fit isa GllvmFit && begin
@@ -957,10 +990,15 @@ function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
 end
 # observed cells of a mask for the matrix `Y`: the mask has the size of `Y`, or is a vector with
 # one entry per cell (`vec(mask)`), whose count is the same. Any other shape is refused.
-function _count_mask(mask, Y)
+function _check_mask_size(mask, Y)
     size(mask) == size(Y) || (ndims(mask) == 1 && length(mask) == length(Y)) ||
         throw(DimensionMismatch("mask must have the same size as Y, $(size(Y)), or be a vector " *
                                 "of length $(length(Y)); got size $(size(mask)) (#1629)"))
+    return nothing
+end
+
+function _count_mask(mask, Y)
+    _check_mask_size(mask, Y)
     return count(mask)
 end
 
@@ -1123,6 +1161,25 @@ function StatsAPI.coef(fit::AnyGllvmFit)
     end
 end
 
+# QuadraticFit belongs to _CIFit but not AnyGllvmFit. The concrete Gaussian
+# methods below take precedence over these one-argument fallbacks.
+function _missing_wald_response(fit, name)
+    fit isa _CIFit || throw(ArgumentError(
+        "$name is unavailable for $(typeof(fit)). For supported Laplace fits, pass Y " *
+        "as a positional argument to $name(fit, Y)."))
+    if fit isa QuadraticFit && name === :stderror
+        throw(ArgumentError("For QuadraticFit standard errors, pass Y positionally to " *
+                            "vcov(fit, Y) and take the square roots of its diagonal."))
+    end
+    extra = fit isa Union{GllvmCovFit, _GroupedDispersionCovFit, OrdinalPerTraitCovFit,
+                          ZIPCovFit, ZINBCovFit} ? "; X = X" : ""
+    throw(ArgumentError("$name for $(typeof(fit)) requires the response matrix Y " *
+                        "as a positional argument. Use $name(fit, Y$extra)."))
+end
+
+StatsAPI.vcov(fit::Union{AnyGllvmFit, QuadraticFit}) = _missing_wald_response(fit, :vcov)
+StatsAPI.stderror(fit::Union{AnyGllvmFit, QuadraticFit}) = _missing_wald_response(fit, :stderror)
+
 """
     vcov(fit, [Y]; kwargs...) -> Matrix{Float64}
 
@@ -1277,7 +1334,7 @@ Base.show(io::IO, fit::GllvmFit) =
 
 _loadings(fit::PoissonFit) = fit.Λ
 # A weighted fit maximises a weighted objective, not a likelihood: as gllvmTMB's logLik()
-# (which aborts for non-unit weights), loglikelihood / aic / bic refuse it. The objective
+# (which aborts for non-unit weights), loglikelihood / aic / ordinary bic refuse it. The objective
 # itself stays in `fit.loglik`.
 function _loglik(fit::PoissonFit)
     fit.weights === nothing || throw(ArgumentError(
