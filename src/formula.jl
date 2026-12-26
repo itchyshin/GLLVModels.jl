@@ -90,9 +90,23 @@ function _formula_covariate_columns(rhs, cols::NamedTuple; long_route::Union{Not
     return cols
 end
 
+# StatsModels applies a function term such as `temp^2` or `abs2(temp)` to the column as it is
+# stored, so on an `Int8`, `UInt8`, `Int16`, ... column the arithmetic wrapped around with no
+# error (`Int8(12)^2 == -112`) and the fit differed from the same column held as `Int`. The
+# design builders widen such columns to `Int64` first; values, levels and coefficient names
+# are unchanged. `Bool` and the 64-bit and wider integer types are left as they are.
+const _NarrowInteger = Union{Int8, Int16, Int32, UInt8, UInt16, UInt32}
+_widen_narrow_integer_column(c) = c
+function _widen_narrow_integer_column(c::AbstractVector)
+    T = nonmissingtype(eltype(c))
+    (T !== Union{} && T <: _NarrowInteger) || return c
+    return Missing <: eltype(c) ? convert(Vector{Union{Missing, Int64}}, c) : convert(Vector{Int64}, c)
+end
+_widen_narrow_integer_columns(cols::NamedTuple) = map(_widen_narrow_integer_column, cols)
+
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
 function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbol, Any}())
-    cols = Tables.columntable(data)
+    cols = _widen_narrow_integer_columns(Tables.columntable(data))
     ts = rhs isa Tuple ? rhs : (rhs,)
     non_const = [t for t in ts if !(t isa ConstantTerm)]
     if isempty(non_const)
@@ -114,9 +128,22 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
     # `model.matrix`. Stripping intercept constants first made interactions like
     # `x & g` rank-deficient and dropped the first factor level's slope (#1236).
     f = FormulaTerm(ConstantTerm(0), rhs)
-    sch = StatsModels.schema(f, cols, contrasts)
-    applied = StatsModels.apply_schema(f, sch, StatsModels.StatisticalModel)
-    mm = Matrix{Float64}(StatsModels.modelmatrix(applied.rhs, cols))
+    # A function term whose function cannot take the column (e.g. `scale(x)`, which StatsModels
+    # does not define for a scalar) stopped with a raw `MethodError` (#1190).
+    fterms = [t for t in non_const if t isa FunctionTerm]
+    local applied, mm
+    try
+        sch = StatsModels.schema(f, cols, contrasts)
+        applied = StatsModels.apply_schema(f, sch, StatsModels.StatisticalModel)
+        mm = StatsModels.modelmatrix(applied.rhs, cols)
+    catch e
+        e isa MethodError && any(t -> e.f === t.f, fterms) && throw(ArgumentError(
+            "function term `$(first(t for t in fterms if e.f === t.f))` in the formula cannot be " *
+            "evaluated on a column of `data` (no method `$(e.f)` for $(typeof.(e.args))); " *
+            "compute the transformed column first and use its name in the formula"))
+        rethrow()
+    end
+    mm = Matrix{Float64}(mm)
     model_names = StatsModels.coefnames(applied.rhs)
     model_names = model_names isa AbstractVector ? string.(model_names) : [string(model_names)]
     site_idx = findall(!=("(Intercept)"), model_names)
@@ -140,6 +167,7 @@ end
 
 function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
                                 common_intercept::Bool=false)
+    cols = _widen_narrow_integer_columns(cols)   # see `_NarrowInteger`
     intercept = !StatsModels.omitsintercept(rhs)
     site_names = String[]
     terms = rhs isa Tuple ? rhs : (rhs,)
@@ -186,6 +214,22 @@ function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
     return X
 end
 
+function gllvm(Y::AbstractMatrix; kwargs...)
+    throw(ArgumentError(
+        "matrix-first fitting does not use `gllvm`; pass a `@formula` as the first argument " *
+        "(e.g. `gllvm(@formula(y ~ 1), Y, site_data; family, K)`). For a species×sites matrix alone, " *
+        "use `fit_gllvm(Y; family, K)`. `fit_gaussian_gllvm(Y; K)` fits a zero mean, so it is only " *
+        "for centred Normal data."))
+end
+
+# Refuse `data === ()`; otherwise widen site-level `data` to a column table for `gllvm`.
+function _wide_formula_site_data(data)
+    data === () && throw(ArgumentError(
+        "site-level `data` must not be the empty tuple `()`; use `NamedTuple()` when there " *
+        "are no covariate columns, or a tables-compatible site table (e.g. a `NamedTuple` or `DataFrame`)"))
+    return Tables.columntable(data)
+end
+
 """
     gllvm(formula, Y, data; family = Normal(), K, sources = nothing,
           contrasts = Dict(), kwargs...)
@@ -216,8 +260,14 @@ beta-binomial route also threads a binomial-style `N` trial-count kwarg), to
 shared site-X), to [`fit_zip_gllvm_cov`](@ref) for `ZIPoisson()` (separate
 `γz`/`γc`, `Λz=0`; Julia-forward), to [`fit_zinb_gllvm_cov`](@ref) for
 `ZINegBin()` (separate `γz`/`γc`, `Λz=0`, shared scalar `r`; Julia-forward),
-and to [`fit_gllvm_cov`](@ref) for the other non-Gaussian families (shared
-dispersion + X). Returns that fitter's result.
+and to [`fit_gllvm_cov`](@ref) for the other non-Gaussian families with
+covariates (Poisson, Binomial, … — **shared** dispersion + X where applicable).
+With covariates, `Gamma()`, `Beta()`, `NegativeBinomial()`, `NB1()`, and
+beta-binomial **do not** use `fit_gllvm_cov`; they use the grouped covariate
+fitters above (per-trait φ/α/`r` + shared `γ`). A direct matrix call
+`fit_gllvm_cov(Y; family = Gamma(), X = X, …)` keeps one shared Gamma shape and
+is a different estimand — compare `loglik` only within the same route. Returns
+that fitter's result.
 For `Normal()`, `pervar=true` instead selects
 [`fit_gaussian_pervar_gllvm`](@ref). This route constructs the complete mean:
 `y ~ 1 + x` (or `y ~ x`) has trait-specific intercepts and a shared slope;
@@ -230,7 +280,8 @@ The default shared-variance route uses the same design when the formula has
 covariates.
 With no covariates it reduces to the intercept-only fit. Supplied table columns
 must still have one entry per site; an empty table is allowed for an
-intercept-only formula because `Y` supplies the site count.
+intercept-only formula because `Y` supplies the site count. Julia's empty tuple
+`()` is not accepted (use `NamedTuple()` instead).
 With explicit `sources`, only `Normal()` is admitted and `K`, `pervar=true`, and
 an explicit `X` are rejected. The formula then supplies the complete source-model
 mean design: trait-specific intercept columns (when present) and shared
@@ -265,6 +316,12 @@ route refuses them with an `ArgumentError`.
 value at an observed cell throws an `ArgumentError`). With covariates in the formula only
 `family = Normal()` takes an offset; the other covariate routes, explicit `sources` and the
 families `fit_gllvm` lists as taking none refuse it with an `ArgumentError`.
+
+`fixed_effect_priors` and `control = gllvmTMBcontrol(...)` use the same
+experimental prior fields as [`fit_gllvm`](@ref). They are translated into
+the existing `priors` table before the formula is fitted. A Binomial formula
+may name a shared slope (`@formula(y ~ 1 + x)`). A Gaussian prior formula
+remains intercept-only with `K = 0`.
 """
 function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                family = Normal(), K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
@@ -292,7 +349,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         _refuse_weights("gllvm", "explicit grouping or phylo terms")
     weights === nothing || sources === nothing || _refuse_weights("gllvm", "explicit Gaussian sources")
     weights === nothing || !pervar || _refuse_weights("gllvm", "pervar = true")
-    cols = Tables.columntable(data)
+    cols = _wide_formula_site_data(data)
     for (name, column) in pairs(cols)
         length(column) == n || throw(DimensionMismatch(
             "`data` column `$name` has $(length(column)) rows but Y has $n sites (columns)"))
@@ -343,6 +400,37 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     end
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
     q = size(mm, 2)
+    priors_kw = get(kwargs, :priors, nothing)
+    response_names_kw = get(kwargs, :response_names, nothing)
+    priors_kw, response_names_kw, kwargs = _apply_gllvm_tmb_control(
+        priors_kw, response_names_kw, kwargs; p=p, family=family)
+    if response_names_kw !== get(kwargs, :response_names, nothing)
+        kwargs = merge(kwargs, (; response_names=response_names_kw))
+    end
+    if priors_kw !== get(kwargs, :priors, nothing)
+        kwargs = merge(kwargs, (; priors=priors_kw))
+    end
+    prior_controls = nothing
+    if get(kwargs, :priors, nothing) !== nothing
+        if family isa Binomial
+            prior_controls = _gllv_prior_table_controls(kwargs[:priors])
+        elseif family isa Normal
+            prior_controls = _resolve_gaussian_intercept_prior_table(
+                kwargs[:priors], p; response_names=get(kwargs, :response_names, nothing))
+        else
+            throw(ArgumentError(
+                "GLLVModels prior tables currently support Binomial Laplace and intercept-only Gaussian K=0 fits"))
+        end
+    elseif haskey(kwargs, :response_names)
+        throw(ArgumentError("response_names is available only with `priors`"))
+    end
+    if family isa Normal && prior_controls !== nothing &&
+       (q > 0 || K != 0 || StatsModels.omitsintercept(formula.rhs))
+        throw(ArgumentError(
+            "Gaussian prior tables currently require an intercept-only formula with K=0"))
+    end
+    haskey(kwargs, :coefficient_names) && throw(ArgumentError(
+        "gllvm(formula, data) derives coefficient_names from the formula; do not supply them"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing && q > 0 &&
        !(family isa Normal)
         _refuse_optimizer(kwargs[:optimizer], "gllvm", "non-Gaussian covariate formula fits")
@@ -351,8 +439,22 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
     _default_route_no_intercept_error(formula, family)
 
     if q == 0
+        if family isa Normal && prior_controls !== nothing
+            unsupported = filter(k -> !(k in (:priors, :response_names, :g_tol, :iterations, :optimizer)), keys(kwargs))
+            isempty(unsupported) || throw(ArgumentError(
+                "gllvm: the Gaussian intercept-only prior route does not accept: $(join(string.(unsupported), ", "))"))
+            return _fit_gaussian_intercept_prior_table(Y, prior_controls;
+                g_tol=get(kwargs, :g_tol, 1e-6),
+                iterations=get(kwargs, :iterations, 500),
+                optimizer=get(kwargs, :optimizer, nothing))
+        end
         weights === nothing || family isa Poisson ||
             _refuse_weights("gllvm", "family $(nameof(typeof(family)))")
+        if prior_controls !== nothing && !isempty(prior_controls.coefficient_priors)
+            X0 = zeros(Float64, p, n, 0)
+            return fit_gllvm_cov(Y; family = family, X = X0, K = K,
+                coefficient_names = String[], kwargs...)
+        end
         # The Gaussian and zero-inflated fitters below are called directly, not through
         # `fit_gllvm`, so they get the same offset rules here (a scalar broadcasts, a shape
         # that cannot be broadcast or a non-finite value is refused). Every other family goes
@@ -426,8 +528,35 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             "ZIB through @formula is no-X only for now (pass `@formula(y ~ 1)`); " *
             "ZIB+X formula / bridge admission is still OWED"))
     else
-        return fit_gllvm_cov(Y; family = family, X = X, K = K, kwargs...)
+        _check_cov_route_family_and_keywords(family, kwargs)
+        return fit_gllvm_cov(Y; family = family, X = X, K = K,
+                             coefficient_names = cnames, kwargs...)
     end
+end
+
+# The generic covariate route (`fit_gllvm_cov`) takes a family marker with a `_cov_default_link`
+# method and a closed keyword list. A marker without covariate support, a non-family value
+# (String, Symbol, vector) or a keyword the fitter lacks (a typo, or `row_eff`) used to stop
+# with a raw `MethodError` naming an internal function (#1190). Refuse them here, by name.
+function _check_cov_route_family_and_keywords(family, kwargs)
+    hasmethod(_cov_default_link, Tuple{typeof(family)}) || throw(ArgumentError(
+        "gllvm: family `$(family isa Union{AbstractString, Symbol} ? repr(family) : typeof(family))` " *
+        "has no covariate formula route (a formula with covariates such as `y ~ 1 + x`); " *
+        "use `@formula(y ~ 1)` for the no-covariate route where the family allows it, or " *
+        "pass a family instance such as `Poisson()`. The family must be a family object, " *
+        "not a String, Symbol or vector"))
+    accepted = Symbol[]
+    for m in methods(fit_gllvm_cov)
+        append!(accepted, Base.kwarg_decl(m))
+    end
+    accepted = unique(accepted)
+    unknown = [k for k in keys(kwargs) if !(k in accepted)]
+    isempty(unknown) || throw(ArgumentError(
+        "gllvm: keyword(s) $(join(string.("`", unknown, "`"), ", ")) not accepted by the covariate " *
+        "formula route for family $(nameof(typeof(family))); accepted keywords are " *
+        join(string.("`", sort!(setdiff(accepted, [:family, :X, :K])), "`"), ", ") *
+        ". Check the spelling"))
+    return nothing
 end
 
 """
@@ -458,6 +587,14 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
                K::Union{Integer, _FormulaKUnset} = _FORMULA_K_UNSET,
                species::Symbol = :species, site::Symbol = :site,
                contrasts::AbstractDict = Dict{Symbol, Any}(), kwargs...)
+    if long_data isa AbstractMatrix
+        throw(ArgumentError(
+            "a wide species×sites response matrix was passed to the long-format " *
+            "`gllvm(formula, long_data)` entry point; long data must be a table with " *
+            "response, species, and site columns. For a wide matrix `Y`, use " *
+            "`fit_gllvm(Y; ...)` or supply a site table as the third argument, e.g. " *
+            "`gllvm(formula, Y, (site = collect(1:size(Y, 2)),; ...)`."))
+    end
     cols = Tables.columntable(long_data)
     formula.lhs isa Term || throw(ArgumentError(
         "long-format gllvm needs a single response column on the formula LHS; got $(formula.lhs)"))
@@ -515,8 +652,16 @@ function gllvm(formula::FormulaTerm, long_data; family = Normal(),
         NamedTuple{Tuple(syms)}(Tuple(vecs))
     end
 
+    prior_names = haskey(kwargs, :priors) || haskey(kwargs, :fixed_effect_priors) ||
+        haskey(kwargs, :control)
     if K === _FORMULA_K_UNSET
+        if prior_names && !haskey(kwargs, :response_names)
+            kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
+        end
         return gllvm(formula, Y, site_data; family=family, contrasts=contrasts, kwargs...)
+    end
+    if prior_names && !haskey(kwargs, :response_names)
+        kwargs = merge((; kwargs...), (; response_names = String.(splevels)))
     end
     return gllvm(formula, Y, site_data; family=family, K=K,
         contrasts=contrasts, kwargs...)
@@ -564,7 +709,7 @@ struct SourceTermSpec
     unique::Union{Bool,Nothing}
     name::Symbol
     K::Union{Nothing,Expr,Symbol,QuoteNode}
-    d::Union{Nothing,Int}
+    d::Union{Nothing,Int,Symbol}
 end
 
 _is_structured_call(expr) = expr isa Expr && expr.head === :call &&
@@ -661,7 +806,7 @@ function _recognize_source_term(expr::Expr)
     return _build_source_term_spec(kind, group, kwargs)
 end
 
-function _build_source_term_spec(kind::Symbol, group::Symbol, kwargs::AbstractDict)
+function _build_source_term_spec(kind::Symbol, group::Symbol, kwargs::AbstractDict; quoted_rank=false)
     if kind === :dep
         _reject_unknown_kwargs(kwargs, (), kind)
         return SourceTermSpec(:dep, group, nothing, nothing, :source, nothing, nothing)
@@ -679,8 +824,16 @@ function _build_source_term_spec(kind::Symbol, group::Symbol, kwargs::AbstractDi
         name = haskey(kwargs, :name) ? _literal_symbol(kwargs[:name], :name) : :kernel
         if kind === :kernel_latent
             _reject_unknown_kwargs(kwargs, (:K, :d, :name, :unique), kind)
-            d = haskey(kwargs, :d) ? _literal_positive_int(kwargs[:d], :d) : 1
             unique = _read_optional_flag(kwargs, :unique, false)
+            rank = get(kwargs, :d, 1)
+            d = if quoted_rank && rank isa String && rank == "auto"
+                :auto
+            elseif quoted_rank && rank isa Integer && !(rank isa Bool) && rank == 0
+                unique || throw(ArgumentError("rank zero requires unique=true"))
+                0
+            else
+                _literal_positive_int(rank, :d)
+            end
             return SourceTermSpec(:kernel_latent, group, nothing, unique, name, K, d)
         elseif kind === :kernel_indep
             _reject_unknown_kwargs(kwargs, (:K, :name, :common), kind)
@@ -798,8 +951,7 @@ function _source_term_covariance(spec::SourceTermSpec, data; kernel_env=NamedTup
         size(K, 1) == length(levels) || throw(DimensionMismatch(
             "$(spec.kind)(...) K has $(size(K,1)) rows but group `$(spec.group)` has $(length(levels)) levels"))
         if spec.kind === :kernel_latent
-            return SourceCovariance(K; groups=ids, name=spec.name, mode=:latent,
-                rank=spec.d, unique=(spec.unique === true))
+            return _kernel_latent_source(spec, K, ids)
         elseif spec.kind === :kernel_indep
             common = spec.common === nothing ? false : spec.common
             return SourceCovariance(K; groups=ids, name=spec.name, mode=:indep, common=common)
@@ -809,6 +961,15 @@ function _source_term_covariance(spec::SourceTermSpec, data; kernel_env=NamedTup
             return SourceCovariance(K; groups=ids, name=spec.name, mode=:dep)
         end
     end
+end
+
+function _kernel_latent_source(spec::SourceTermSpec, K, groups)
+    automatic = spec.d === :auto
+    unique = spec.unique === true
+    source = spec.d === 0 ?
+        SourceCovariance(K; groups, name=spec.name, mode=:indep) :
+        SourceCovariance(K; groups, name=spec.name, rank=automatic ? 1 : spec.d, unique)
+    return automatic ? auto_rank(source) : source
 end
 
 """
@@ -917,4 +1078,309 @@ function fit_gaussian_structured(Y::AbstractMatrix{<:Real}, data;
     family isa Normal || throw(ArgumentError(
         "fit_gaussian_structured supports family=Normal() only; got $(family)"))
     return _fit_gaussian_structured_sources(Y, data, structure; kernel_env=kernel_env, kwargs...)
+end
+
+function _check_animal_rank_covariance(source, ordinary)
+    projected = source.projection * source.covariance * source.projection'
+    grouping = ordinary.projection * ordinary.projection'
+    # Rescale before taking the Frobenius norm to keep it in range.
+    scale = maximum(abs, projected)
+    scale > 0 || throw(ArgumentError("automatic animal rank selection requires nonzero observed animal covariance"))
+    scaled = projected ./ scale
+    distance = norm(scaled / norm(scaled) - grouping / norm(grouping))
+    distance <= 1e-10 && throw(ArgumentError(
+        "automatic animal rank selection requires distinct animal and ordinary group covariance"))
+    return nothing
+end
+
+"""
+    gllvm(formula::Expr, Y, data; kernel_env, kernel_labels, return_selection=false, kwargs...)
+
+Fit trait intercepts with a quoted R-style formula containing one
+`phylo_latent` or `animal_latent` source and one ordinary `latent` source
+on the same group. Supply a fixed phylogenetic covariance through `vcv = K`
+or a fixed animal relationship matrix through `A = K` in the term, with
+`kernel_env = (K = K,)` and `kernel_labels` in matrix row order.
+With complete Gaussian responses, a quoted formula can also contain a
+single `phylo_indep`, `phylo_dep`, `animal_indep`, or `animal_dep` term.
+Each can pair with ordinary `latent` when the relatedness and ordinary
+covariances can be distinguished. Numeric `d` fixes the ordinary rank,
+and `d = "auto"` selects it. Supply `ranks=(tip=0:1,)` or a one-entry
+positional tuple to restrict that search.
+
+Numeric `d` fixes a rank. The phylogenetic pair also accepts `d = "auto"`.
+For an animal pair, automatic rank selection compares BIC on complete
+Gaussian identity-link responses. Supply a positive fixed `sigma_eps_fixed`
+for one measurement per group. With repeated measurements, omit it to estimate
+a common residual SD. Gaussian–NB2 responses, optionally with Gamma traits,
+support BIC and `criterion=:blocked_cv` with repeated measured Gaussian
+responses, an estimated Gaussian residual SD, and trait-specific variances
+on both terms. For blocked CV, supply `folds` that hold out whole groups.
+Represent unmeasured cells as `missing` in these mixtures. Use
+`0 + trait | group` in both terms.
+The relationship matrix must distinguish the animal and ordinary covariance
+over the observed groups. The animal scale is fixed at `rho=1`.
+Fixed ranks use the same covariance-coordinate limits
+as `select_lv`. The formula supplies the intercept design and covariance
+sources. Gaussian fits with an observation-level diagonal source that
+confounds the residual variance require a positive `sigma_eps_fixed`.
+Complete Gaussian responses at fixed ranks use the direct Gaussian source
+fitter. Other supported responses at fixed ranks use the structured
+selector with a single candidate. Automatic selection uses the same selector.
+
+A quoted Gaussian identity-link formula can also contain two
+`kernel_latent(group, K=K, name="source", d=1, unique=true)` terms on the
+same grouping with distinct names. Resolve both matrices through
+`kernel_env` and give their common row order in `kernel_labels`. Supply a
+positive fixed `sigma_eps_fixed`. Mark terms with `d = "auto"` and pass
+name-keyed `ranks` to select ranks. For blocked CV, supply `folds` in
+measurement order and use `return_selection=true` to inspect the fold
+scores and failures. With one measurement per group, positive candidate
+ranks, and trait-specific variances on both kernels, `gaussian_restarts=true`
+uses the same bounded training restarts as the source selector. A positive
+numeric companion rank can remain fixed while the other term is searched.
+"""
+function gllvm(formula::Expr, Y::AbstractMatrix, data;
+               kernel_env=NamedTuple(), kernel_labels,
+               family=Normal(), return_selection::Bool=false, kwargs...)
+    for keyword in (:sources, :X)
+        haskey(kwargs, keyword) && throw(ArgumentError(
+            "the quoted formula determines $keyword; remove that keyword"))
+    end
+    size(Y, 1) > 0 && size(Y, 2) >= 2 ||
+        throw(ArgumentError("quoted formula fitting needs at least one trait and two units"))
+    Meta.isexpr(formula, :call, 3) && formula.args[1] === :~ &&
+        formula.args[2] isa Symbol ||
+        throw(ArgumentError("use a quoted formula of the form y ~ 1 + structured terms"))
+    rhs = formula.args[3]
+    function additive_terms(expr)
+        Meta.isexpr(expr, :call) && first(expr.args) === :+ ||
+            return [expr]
+        return reduce(vcat, additive_terms.(expr.args[2:end]))
+    end
+    terms = additive_terms(rhs)
+    count(==(1), terms) == 1 ||
+        throw(ArgumentError("the quoted formula requires one explicit intercept"))
+    model_terms = filter(!=(1), terms)
+    kernel_pair = length(model_terms) == 2 &&
+        all(t -> Meta.isexpr(t, :call) && first(t.args) === :kernel_latent, model_terms)
+    if kernel_pair
+        family isa Normal || throw(ArgumentError("quoted kernel_latent pairs require Gaussian responses"))
+        sigma = get(kwargs, :sigma_eps_fixed, nothing)
+        sigma === nothing && throw(ArgumentError("quoted kernel_latent pairs require a positive sigma_eps_fixed"))
+        _source_fixed_sigma(sigma)
+    end
+    cols = Tables.columntable(data)
+    labels = collect(kernel_labels)
+    all(x -> !ismissing(x) && !(x isa AbstractFloat && isnan(x)), labels) &&
+        allunique(labels) || throw(ArgumentError("kernel_labels must be distinct and nonmissing"))
+    label_index = Dict(label => i for (i, label) in enumerate(labels))
+    sources = _RankSourceSpec[]
+    group_name = nothing
+    animal_rho = nothing
+    fixed_covariance_terms = (:animal_indep, :animal_dep, :phylo_indep, :phylo_dep)
+    for term in model_terms
+        Meta.isexpr(term, :call) && length(term.args) >= 2 ||
+            throw(ArgumentError("quoted formulas require a relatedness or latent covariance term"))
+        kind, group = term.args[1:2]
+        (kernel_pair || kind in (:phylo_latent, :animal_latent, :latent, fixed_covariance_terms...)) ||
+            throw(ArgumentError("unsupported quoted formula term: $kind"))
+        if Meta.isexpr(group, :call, 3) && group.args[1] === :|
+            group.args[2] in (1, :(0 + trait)) ||
+                throw(ArgumentError("use 1 or 0 + trait on the left of the group bar"))
+            group = group.args[3]
+        end
+        group isa Symbol && haskey(cols, group) ||
+            throw(ArgumentError("missing grouping column $group"))
+        group_name === nothing && (group_name = group)
+        group == group_name || throw(ArgumentError("both terms must share a grouping column"))
+        observations = getproperty(cols, group)
+        length(observations) == size(Y, 2) ||
+            throw(DimensionMismatch("Y columns must match grouping observations"))
+        all(label -> haskey(label_index, label), observations) ||
+            throw(ArgumentError("kernel_labels must cover every observed group"))
+        groups = [label_index[label] for label in observations]
+        options = _structured_call_kwargs(term.args[3:end])
+        if kernel_pair
+            spec = _build_source_term_spec(kind, group, options; quoted_rank=true)
+            C = _resolve_kernel(spec.K, kernel_env)
+            size(C) == (length(labels), length(labels)) ||
+                throw(DimensionMismatch("kernel_labels must match the structured covariance dimensions"))
+            push!(sources, _kernel_latent_source(spec, C, groups))
+            continue
+        end
+        matrix_key = kind in (:phylo_latent, :phylo_indep, :phylo_dep) ? :vcv :
+                     kind in (:animal_latent, :animal_indep, :animal_dep) ? :A : nothing
+        if kind in fixed_covariance_terms
+            family isa Normal || throw(ArgumentError("fixed covariance formula terms require Gaussian responses"))
+            mode = kind in (:animal_indep, :phylo_indep) ? :indep : :dep
+            allowed = mode === :indep ? (matrix_key, :common) : (matrix_key,)
+            _reject_unknown_kwargs(options, allowed, kind)
+            common = _read_optional_flag(options, :common, false)
+            C = _resolve_kernel(get(options, matrix_key, nothing), kernel_env)
+            size(C) == (length(labels), length(labels)) ||
+                throw(DimensionMismatch("kernel_labels must match the structured covariance dimensions"))
+            name = matrix_key === :A ? :animal : :phy
+            push!(sources, SourceCovariance(C; groups, name, mode, common))
+            continue
+        end
+        ordinary = matrix_key === nothing
+        allowed = ordinary ? (:d, :unique) : (:d, matrix_key, :unique)
+        if kind === :animal_latent
+            allowed = (allowed..., :rho)
+            haskey(options, :rho) && (animal_rho = Some(options[:rho]))
+        end
+        _reject_unknown_kwargs(options, allowed, kind)
+        unique = _read_optional_flag(options, :unique, ordinary)
+        rank = get(options, :d, 1)
+        automatic = rank isa String && rank == "auto"
+        if !automatic
+            rank isa Integer && !(rank isa Bool) && 0 <= rank <= size(Y, 1) ||
+                throw(ArgumentError("d must be a rank from zero through the trait count, or \"auto\""))
+            rank == 0 && !unique &&
+                throw(ArgumentError("rank zero requires unique=true"))
+        end
+        C = ordinary ? Matrix{Float64}(I, length(labels), length(labels)) :
+            _resolve_kernel(get(options, matrix_key, nothing), kernel_env)
+        size(C) == (length(labels), length(labels)) ||
+            throw(DimensionMismatch("kernel_labels must match the structured covariance dimensions"))
+        name = ordinary ? :tip : kind === :phylo_latent ? :phy : :animal
+        source = rank == 0 || automatic && unique ?
+            SourceCovariance(C; groups, name, mode=:indep) :
+            SourceCovariance(C; groups, name, rank=automatic ? 1 : rank, unique)
+        push!(sources, automatic ? auto_rank(source) : source)
+    end
+    base_sources = [s isa _AutoRankSource ? s.source : s for s in sources]
+    names = Set(s.name for s in base_sources)
+    single_fixed = length(sources) == 1 && first(model_terms).args[1] in fixed_covariance_terms
+    kernel_pair && length(names) != 2 &&
+        throw(ArgumentError("the two kernel_latent terms require distinct names"))
+    (kernel_pair || single_fixed || length(sources) == 2 && (names == Set((:phy, :tip)) || names == Set((:animal, :tip)))) ||
+        throw(ArgumentError("provide one fixed relatedness term, or pair one relatedness term with one latent term"))
+    has_fixed_covariance = any(t -> t.args[1] in fixed_covariance_terms, model_terms)
+    if has_fixed_covariance
+        all(y -> y isa Real && isfinite(y), Y) && get(kwargs, :mask, nothing) === nothing ||
+            throw(ArgumentError("fixed relatedness formulas require complete Gaussian responses"))
+        kwargs = Base.structdiff((; kwargs...), NamedTuple{(:mask,)})
+    end
+    if has_fixed_covariance && :tip in names
+        related = only(s for s in base_sources if s.name !== :tip)
+        ordinary = only(s for s in base_sources if s.name === :tip)
+        projected = related.projection * related.covariance * related.projection'
+        grouping = ordinary.projection * ordinary.projection'
+        scale = maximum(abs, projected)
+        scale > 0 || throw(ArgumentError("the relatedness term must have nonzero observed covariance"))
+        scaled = projected ./ scale
+        distance = norm(scaled / norm(scaled) - grouping / norm(grouping))
+        distance > 1e-10 || throw(ArgumentError(
+            "the relatedness and ordinary group covariance must be distinct over the observed groups"))
+    end
+    resolved = SourceCovariance[s for s in sources if s isa SourceCovariance]
+    fixed = Dict(s.name => [s.rank] for s in resolved if s.mode !== :dep)
+    isempty(fixed) || _structured_rank_grid(resolved, fixed, size(Y, 1))
+    automatic = length(resolved) != length(sources)
+    if automatic && has_fixed_covariance
+        choices = get(kwargs, :ranks, nothing)
+        if choices isa Tuple || choices isa AbstractVector
+            length(choices) == 1 || throw(ArgumentError("supply candidates for the ordinary latent term only"))
+            kwargs = merge((; kwargs...), (; ranks=(tip=only(choices),)))
+        elseif choices isa NamedTuple || choices isa AbstractDict
+            Set(keys(choices)) == Set((:tip,)) ||
+                throw(ArgumentError("supply candidates for the ordinary latent term only"))
+        end
+    elseif has_fixed_covariance
+        (return_selection || haskey(kwargs, :criterion)) && throw(ArgumentError(
+            "rank selection options require an automatic latent term in a fixed relatedness formula"))
+        eltype(Y) <: Real || (Y = Matrix{Float64}(Y))
+    end
+    if family isa Normal && haskey(kwargs, :link)
+        kwargs[:link] isa Union{Nothing,IdentityLink} ||
+            throw(ArgumentError("quoted Gaussian formulas require an identity link"))
+        # Gaussian source fitters already use the identity link.
+        kwargs = Base.structdiff((; kwargs...), NamedTuple{(:link,)})
+    end
+    if !kernel_pair && automatic && :animal in names
+        rho = something(animal_rho, 1)
+        rho isa Real && !(rho isa Bool) && rho == 1 ||
+            throw(ArgumentError("automatic animal rank selection requires rho=1"))
+        gaussian = family isa Normal
+        gaussian_nb2 = family isa AbstractVector && length(family) == size(Y, 1) &&
+            all(f -> f isa Union{Normal,Gamma,NegativeBinomial}, family) &&
+            any(f -> f isa Normal, family) && any(f -> f isa NegativeBinomial, family)
+        (gaussian || gaussian_nb2) && eltype(Y) <: Union{Missing,Real} &&
+            all(y -> (y isa Real && isfinite(y)) || (gaussian_nb2 && ismissing(y)), Y) &&
+            get(kwargs, :mask, nothing) === nothing ||
+            throw(ArgumentError("automatic animal rank selection requires complete Gaussian responses or Gaussian–NB2 responses, optionally with Gamma traits, with missing cells represented by missing"))
+        get(kwargs, :link, nothing) === nothing ||
+            throw(ArgumentError("automatic animal rank selection uses Gaussian identity and Gamma/NB2 log links"))
+        all(t -> Meta.isexpr(t.args[2], :call, 3) && t.args[2].args[1] === :| &&
+                 t.args[2].args[2] == :(0 + trait), model_terms) ||
+            throw(ArgumentError("automatic animal rank selection requires 0 + trait | group in both terms"))
+        criterion = get(kwargs, :criterion, :bic)
+        (criterion === :bic || gaussian_nb2 && criterion === :blocked_cv) ||
+            throw(ArgumentError("automatic animal rank selection supports BIC, or blocked CV for Gaussian–NB2 mixtures with optional Gamma traits"))
+        animal = only(s for s in base_sources if s.name === :animal)
+        ordinary = only(s for s in base_sources if s.name === :tip)
+        site_groups = _shared_rank_groups((animal, ordinary))
+        site_groups === nothing &&
+            throw(ArgumentError("automatic animal rank selection requires at least two observed groups"))
+        supplied_groups = get(kwargs, :site_groups, nothing)
+        if supplied_groups !== nothing
+            supplied_groups isa AbstractVector && length(supplied_groups) == length(site_groups) &&
+                all(_valid_structured_group_label, supplied_groups) &&
+                indexin(supplied_groups, unique(supplied_groups)) == site_groups ||
+                throw(ArgumentError("site_groups must match the grouping partition in the formula"))
+        end
+        sigma = get(kwargs, :sigma_eps_fixed, nothing)
+        if gaussian_nb2
+            all(s -> s.mode === :indep || s.unique, (animal, ordinary)) ||
+                throw(ArgumentError("mixed animal rank selection requires trait-specific variances on both terms"))
+            repeated_gaussian = any(i -> family[i] isa Normal &&
+                !allunique(site_groups[.!ismissing.(view(Y, i, :))]), axes(Y, 1))
+            repeated_gaussian && sigma === nothing ||
+                throw(ArgumentError("mixed animal rank selection requires repeated measured Gaussian responses and an estimated Gaussian residual SD"))
+        elseif sigma === nothing
+            allunique(site_groups) &&
+                throw(ArgumentError("supply a positive sigma_eps_fixed when each group has one measurement"))
+        else
+            _source_fixed_sigma(sigma)
+        end
+        _check_animal_rank_covariance(animal, ordinary)
+        kwargs = Base.structdiff((; kwargs...), NamedTuple{(:site_groups,)})
+        return fit_gllvm(Y, sources; family, return_selection, site_groups, kwargs...)
+    end
+    animal_rho === nothing ||
+        throw(ArgumentError("animal_latent(...) does not accept keyword(s) rho with numeric ranks"))
+    kernel_pair && !automatic && get(kwargs, :gaussian_restarts, false) &&
+        throw(ArgumentError("gaussian_restarts requires automatic kernel ranks"))
+    !automatic && haskey(kwargs, :ranks) &&
+        throw(ArgumentError("numeric formula ranks are fixed; omit ranks"))
+    if family isa Normal && get(kwargs, :sigma_eps_fixed, nothing) === nothing
+        ntraits = size(Y, 1)
+        check_sources = resolved
+        if automatic
+            baseline, choices = _normalize_rank_search(sources, get(kwargs, :ranks, nothing),
+                ntraits, something(get(kwargs, :max_candidates, nothing), 100))
+            _structured_rank_grid(baseline, choices, ntraits)
+            # The shared residual alias is monotone in rank for each source.
+            # The largest requested rank therefore checks the entire grid.
+            largest = Dict(name => maximum(ranks) for (name, ranks) in pairs(choices))
+            check_sources = _structured_candidate_sources(baseline, largest)
+        end
+        aliased = findfirst(s -> _source_aliases_shared_residual(s, ntraits), check_sources)
+        aliased === nothing || throw(ArgumentError(
+            "Gaussian residual variance is confounded with source $(check_sources[aliased].name); supply sigma_eps_fixed"))
+    end
+    automatic && return fit_gllvm(Y, sources; family, return_selection, kwargs...)
+    if family isa Normal && eltype(Y) <: Real && !return_selection &&
+            !any(key -> haskey(kwargs, key), (:mask, :criterion))
+        if kernel_pair && get(kwargs, :gaussian_restarts, nothing) === false
+            kwargs = Base.structdiff((; kwargs...), NamedTuple{(:gaussian_restarts,)})
+        end
+        return fit_gaussian_sources(Y; sources=resolved, kwargs...)
+    end
+    any(s -> s.mode === :dep, resolved) && throw(ArgumentError(
+        "fixed dependent formulas require the dense Gaussian fit path"))
+    ranks = Tuple(s.rank for s in resolved)
+    return fit_gllvm(Y, resolved; family, ranks, return_selection, kwargs...)
 end

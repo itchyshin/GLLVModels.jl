@@ -1,0 +1,4 @@
+"level","trait_i","trait_j","estimate","lower","upper","matrix","component","diagonal","triangle",".estimate",".lower",".upper",".has_interval",".draw_interval",".facet",".pair_label",".sign",".row_key",".y",".has_confidence_eye",".has_uncertainty_display"
+"unit","length","wing",-0.08,NA,NA,"Sigma","total",FALSE,"upper",-0.08,NA,NA,FALSE,FALSE,"unit","length - wing","negative","1__length - wing",3,FALSE,FALSE
+"unit","mass","wing",0.15,NA,NA,"Sigma","total",FALSE,"upper",0.15,NA,NA,FALSE,FALSE,"unit","mass - wing","positive","2__mass - wing",2,FALSE,FALSE
+"unit","length","mass",0.22,NA,NA,"Sigma","total",FALSE,"upper",0.22,NA,NA,FALSE,FALSE,"unit","length - mass","positive","3__length - mass",1,FALSE,FALSE
