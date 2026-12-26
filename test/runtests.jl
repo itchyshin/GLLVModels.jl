@@ -227,7 +227,7 @@ _register_shard_table!(4, (
         "test_namespace_numeric_p1_twin.jl", "test_mc_simulate_p1.jl", "test_variance_decomp_p1.jl",
         "test_off_all_count_twin_p1.jl", "test_weights_twins_p1.jl", "test_temporal_lowrank.jl",
         "test_temporal_composed.jl", "test_isdm.jl", "test_zip_observed_laplace.jl",
-        "test_tweedie_speed.jl", "test_clamp_and_replicate_retention_docs.jl", "test_lambda_constraint_wald_794.jl",
+        "test_tweedie_speed.jl", "test_tweedie_series_cap_1177.jl", "test_clamp_and_replicate_retention_docs.jl", "test_lambda_constraint_wald_794.jl",
         "test_comparator_targets.jl", "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl",
         "test_confint_na_y.jl", "test_confint_y_keyword_1524.jl",
         "test_cov_1125x_confint_select.jl", "test_cov_1125x_formula_internal.jl",
@@ -477,6 +477,7 @@ _register_shard_table!(8, (
         "test_cov_1125y_lognormal_misc.jl", "test_cov_1125y_link_residual_misc.jl",
         "test_cov_1125y_re_sd_guards.jl", "test_cov_1125y_relaxed_grouped_show.jl",
         "test_cov_1125y_reml_misc.jl", "test_cov_1125y_zi_fit_show.jl",
+        "test_fix_1161_links_rest.jl",
     ),
     (
         "test_W_and_diag.jl", "test_signed_sigma_phy.jl", "test_precision_multivariate.jl",
@@ -868,6 +869,7 @@ println(_SHARD === nothing ?
     _shard_include("test_gengamma_parity.jl")
     _shard_include("test_multinomial.jl")
     _shard_include("test_multinomial_separation.jl")
+    _shard_include("test_fam_categorical_latent.jl")
     _shard_include("test_zib_x_identity.jl")
     _shard_include("test_ordinal_fit.jl")
     _shard_include("test_ordinal_pertrait.jl")
@@ -1102,6 +1104,7 @@ println(_SHARD === nothing ?
     _shard_include("test_se_machinery.jl")
     _shard_include("test_nobs_pn_convention.jl")
     _shard_include("test_nobs_vector_y_1164.jl")
+    _shard_include("test_nobs_mask_size_1629.jl")
     _shard_include("test_newick_input_messages_1165.jl")
     _shard_include("test_beta_grouped_ci_y_clamp_1155.jl")
     _shard_include("test_beta_speciescov_start_1200.jl")
@@ -1136,6 +1139,7 @@ println(_SHARD === nothing ?
     _shard_include("test_rrr_dispersion_underflow.jl")
     _shard_include("test_quadratic_dispersion_underflow.jl")
     _shard_include("test_coverage_1127cov_w6.jl")
+    _shard_include("test_quadratic_nested_converged_1244.jl")
     _shard_include("test_ordination_uncertainty.jl")
     _shard_include("test_ordination_uncertainty_seed_1484.jl")
     _shard_include("test_structural_confint.jl")
@@ -1310,6 +1314,7 @@ println(_SHARD === nothing ?
     _shard_include("test_robustness_sweep.jl")
     _shard_include("test_derived_ci_sweep.jl")
     _shard_include("test_tweedie_speed.jl")
+    _shard_include("test_tweedie_series_cap_1177.jl")   # #1177 Tweedie series cap at small phi
     _shard_include("test_nb_grouped_postfit.jl")
     _shard_include("test_grouped_cov_predict.jl")
     _shard_include("test_tweedie_grouped_postfit.jl")
@@ -1508,6 +1513,7 @@ println(_SHARD === nothing ?
     _shard_include("test_cov_1125y15_phylo_node.jl")
     _shard_include("test_cov_1125y15_misc_guards.jl")
     _shard_include("test_issue_1473_ordered_beta_postfit.jl")
+    _shard_include("test_fix_1161_links_rest.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
     _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
@@ -1528,7 +1534,6 @@ println(_SHARD === nothing ?
     _shard_include("test_coverage_1127_w4.jl")
     _shard_include("test_structured_postfit_phylo_dep_1164.jl")
     _shard_include("test_communality_denominator_docs_131.jl")
-    _shard_include("test_1486_hurdle_poisson_allzero.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))
