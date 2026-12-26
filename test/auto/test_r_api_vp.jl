@@ -26,6 +26,21 @@ using GLLVModels, LinearAlgebra, Statistics, Test
     @test vp["a", "residual"] == vp[1, 3]
     @test_throws KeyError vp[:, "wrong"]
     @test vec(sum(vp; dims = 2)) ≈ ones(4)
+    unit = GLLVModels.R.extract_Sigma(rfit)
+    latent = GLLVModels.R.extract_Sigma(rfit; part = "shared")
+    distinct = GLLVModels.R.extract_Sigma(rfit; part = "unique")
+    @test keys(unit) == (:Sigma, :R, :level, :part, :note)
+    @test keys(latent) == (:Sigma, :level, :part, :note)
+    @test keys(distinct) == (:s, :level, :part, :note)
+    @test isempty(unit.note)
+    @test unit.Sigma.rownames == vp.rownames
+    @test unit.Sigma["a", "a"] ≈ latent.Sigma["a", "a"] + distinct.s["a"]
+    @test latent.Sigma["a", "c"] ≈ unit.Sigma["a", "c"]
+    @test GLLVModels.R.extract_Sigma(rfit; part = "psi") == distinct
+    @test GLLVModels.R.extract_Sigma(rfit; level = "unit_obs") === nothing
+    @test_throws ArgumentError GLLVModels.R.extract_Sigma(rfit; level = "phy")
+    @test_throws ArgumentError GLLVModels.R.extract_Sigma(rfit; part = "residual")
+
 
     @test !isdefined(GLLVModels.R, :gllvmTMB)
     @test !(:VP in names(GLLVModels))
@@ -61,6 +76,10 @@ using GLLVModels, LinearAlgebra, Statistics, Test
     @test site_fit.fit.logLik == shared.fit.logLik
     @test shared.fit.converged
     @test GLLVModels.R.VP(shared).colnames == ("rr_B", "residual")
+    shared_sigma = @test_logs (:info, r"only the shared loading covariance") GLLVModels.R.extract_Sigma(shared)
+    @test Matrix(shared_sigma.Sigma) ≈ shared.fit.pars.Λ * shared.fit.pars.Λ'
+    @test all(iszero, GLLVModels.R.extract_Sigma(shared; part = "unique").s)
+
     ci = GLLVModels.R.confint(shared, "b_fix[1]")
     reference = GLLVModels.R.confint(shared.fit, "b_fix[1]"; y = Y, X)
     @test ci == reference

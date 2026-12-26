@@ -23040,3 +23040,10 @@ rendered with `GLLVModels.R.gllvm` in Julia and `gllvmTMB()` in R.
 The ledger check reproduced 192 exports and 92 S3 methods and rejected
 a deleted row of each kind. See
 `after-task/2026-12-26-gllvm-r-gaussian-interfaces.md`.
+
+2026-12-26, qualified Gaussian unit covariance. The native interval and
+two-level regressions passed 199 and 142 checks at `19ae739113efe20673e50a4710244f6b34e57ef8`.
+The covariance change passed 47 VP and covariance checks plus 33 oracle
+checks on Julia 1.13.5. The R probe at `217a2e6b3408e050da44018af4387ef4a8a3dc96`
+verified named covariance matrices, the shared and unique components, legacy
+`"B"` and `"psi"` aliases, and the absent observation tier on both fixtures.

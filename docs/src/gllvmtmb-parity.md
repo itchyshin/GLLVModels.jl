@@ -270,6 +270,12 @@ diagonal variance per trait. The qualified Julia fit uses the same
 convention. `GLLVModels.R.VP(fit)` reports `rr_B`, `diag_B` and `residual`
 in that order, with the trait labels as row names.
 
+Use `GLLVModels.R.extract_Sigma(fit)` for the unit-level covariance and
+correlation matrices. Here the unit covariance is the sum of the loading
+covariance and the trait-specific diagonal variance. The fixed observation
+residual appears as its own component in `VP(fit)`. Use `part = "shared"`
+or `part = "unique"` to get either part of the unit covariance.
+
 For a plain single-tier `GllvmFit` with `has_diag = true`,
 `GLLVModels.VP(fit)` reports `rr_B` and the combined diagonal share
 `diag_B`. Separate within-unit shares require replicated observations.
@@ -279,6 +285,7 @@ GLLVModels.R.gllvm
 GLLVModels.R.gaussian
 GLLVModels.R.confint
 GLLVModels.R.VP
+GLLVModels.R.extract_Sigma
 ```
 
 ## How much faster are the measured fits?

@@ -23,7 +23,8 @@ guides and a list of what can be fitted today.
 For one-row-per-unit Gaussian models, `GLLVModels.R.gllvm` accepts
 quoted `traits(...)` and `latent(...)` formulas. Use
 `GLLVModels.R.confint` for R-style fixed-effect labels on a
-`unique = false` fit and `GLLVModels.R.VP` for named variance shares.
+`unique = false` fit. Use `GLLVModels.R.VP` for named variance shares or
+`GLLVModels.R.extract_Sigma` for unit-level covariance.
 See the [R parity guide](docs/src/gllvmtmb-parity.md#qualified-fixed-effect-intervals).
 
 > API may change before v1.0.

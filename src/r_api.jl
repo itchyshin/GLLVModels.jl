@@ -237,4 +237,6 @@ function confint(object::Union{GLLVModels.GllvmFit,GaussianFit}; parm, kwargs...
     return confint(object, parm; kwargs...)
 end
 
+include("r_api_extractors.jl")
+
 end # module R

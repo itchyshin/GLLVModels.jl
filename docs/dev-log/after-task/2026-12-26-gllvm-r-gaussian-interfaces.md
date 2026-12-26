@@ -61,6 +61,13 @@ after the Julia name changed to `gllvm`. The inventory and reader-surface
 checks passed. The full Julia package and documentation site builds are
 later gates for the parity goal.
 
+The existing Julia interval suite passed 199 checks and the two-level suite
+passed 142. The next covariance checkpoint passed 47 Julia checks on the
+combined VP and covariance path and 33 more against the R covariance
+oracle. R returned the same unit covariance decomposition fields in both
+cases. The fixed observation residual appears in VP while the unit
+covariance contains the loading and per-trait diagonal variance.
+
 The commands and exact pins are in [the API checkpoint](../../design/r-julia-api/README.md).
 
 ## 6. Tests of the Tests
