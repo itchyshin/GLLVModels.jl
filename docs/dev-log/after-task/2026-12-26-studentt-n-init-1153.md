@@ -19,7 +19,7 @@ Seed-2 draw of #1153 with the default shared scale, one thread, kohaku:
 The ranges on 1.13.1 are two separate runs of the same branch.
 
 Simulated 8 x 30, `K = 2`, one scale per trait (`MersenneTwister(1003)`, Julia 1.13.1):
--371.278 at `n_init = 1`, -368.818 at `n_init = 2`.
+-371.28 to -371.31 at `n_init = 1`, -368.82 to -368.69 at `n_init = 2` (two runs).
 
 Deterministic alternative starts (nu = 10, winsorised, normal-score, MAD scale) were tried on the
 shared-scale seed-2 draw; none reached the best maximum, so no extra default start was added.
