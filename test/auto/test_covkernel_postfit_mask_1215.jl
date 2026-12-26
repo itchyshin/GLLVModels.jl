@@ -55,7 +55,9 @@ _ckm_maxdiff(a, b) = maximum(abs.(a .- b))
     for binom in (false, true)
         Y0, cases = _ckm_cases(binom)
         Y0 = copy(Y0)
-        Y1 = copy(Y0); Y1[.!M] .+= binom ? 15 : 25          # only the masked placeholders change
+        # Only the masked placeholders change. A Binomial one stays inside 0:30, because the
+        # call without a mask refuses a count above the trials.
+        Y1 = copy(Y0); Y1[.!M] .= binom ? mod.(Y0[.!M] .+ 15, 31) : Y0[.!M] .+ 25
         Ym = Matrix{Union{Missing, Int}}(Y0); Ym[.!M] .= missing
         for (label, fitter, call) in cases
             @testset "$label, $(binom ? "Binomial" : "Poisson")" begin
@@ -71,7 +73,7 @@ _ckm_maxdiff(a, b) = maximum(abs.(a .- b))
                 # ... and it does move the answer without the mask (the old behaviour)
                 Gn0, Pn0, _ = call(fit, Y0, (;))
                 Gn1, Pn1, _ = call(fit, Y1, (;))
-                @info "$label $(binom ? "Binomial" : "Poisson"): placeholder +$(binom ? 15 : 25), no mask" max_dLV = _ckm_maxdiff(Gn1, Gn0) max_dlink = _ckm_maxdiff(Pn1, Pn0)
+                @info "$label $(binom ? "Binomial" : "Poisson"): placeholder shifted by $(binom ? 15 : 25), no mask" max_dLV = _ckm_maxdiff(Gn1, Gn0) max_dlink = _ckm_maxdiff(Pn1, Pn0)
                 @test _ckm_maxdiff(Gn1, Gn0) > 1e-3
                 @test _ckm_maxdiff(Pn1, Pn0) > 1e-3
 

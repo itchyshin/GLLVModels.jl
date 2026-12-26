@@ -712,6 +712,11 @@ depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
 """
 function extract_proportions(fit::GllvmFit; component::Symbol = :shared, level::Symbol = :unit)
     (component !== :shared || level === :total) && return proportions(fit; component = component)
+    # Only the :unit tier-scoped row and the :total composition exist for :shared. Any
+    # other level used to be read as :unit without a word.
+    level in (:unit, :B) || throw(ArgumentError(
+        "extract_proportions(::GllvmFit) with component = :shared supports level = :unit " *
+        "(or legacy :B) and level = :total; got :$level"))
     total = zeros(Float64, fit.model.p)
     _r_tier_present(fit, :unit) && (total .+= diag(_r_tier_total(fit, :unit)))
     _r_tier_present(fit, :unit_obs) && (total .+= diag(_r_tier_total(fit, :unit_obs)))

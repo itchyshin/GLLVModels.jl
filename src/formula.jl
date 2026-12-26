@@ -207,6 +207,14 @@ function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
     return X
 end
 
+function gllvm(Y::AbstractMatrix; kwargs...)
+    throw(ArgumentError(
+        "matrix-first fitting does not use `gllvm`; pass a `@formula` as the first argument " *
+        "(e.g. `gllvm(@formula(y ~ 1), Y, site_data; family, K)`). For a species×sites matrix alone, " *
+        "use `fit_gllvm(Y; family, K)`. `fit_gaussian_gllvm(Y; K)` fits a zero mean, so it is only " *
+        "for centred Normal data."))
+end
+
 # Refuse `data === ()`; otherwise widen site-level `data` to a column table for `gllvm`.
 function _wide_formula_site_data(data)
     data === () && throw(ArgumentError(

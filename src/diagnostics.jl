@@ -646,6 +646,9 @@ function _kernel_pair_similarity(K1::AbstractMatrix{<:Real}, K2::AbstractMatrix{
             y[t] = K2[i, j]
         end
     end
+    # Identical off-diagonal vectors (e.g. level-aligned permutations of the same kernel)
+    # should report cosine 1; naive dot/(‖x‖‖y‖) can round 1 ULP below 1.0 in Float64.
+    x == y && return 1.0
     denom = sqrt(sum(abs2, x) * sum(abs2, y))
     if isfinite(denom) && denom > 0
         return dot(x, y) / denom
