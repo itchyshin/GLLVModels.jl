@@ -49,7 +49,7 @@ The merge of #1794 with main broke `test_derived_decisions.jl` on Julia 1.10 and
 
 ## 10. Known Residuals
 
-- Grouped fits with the identity or inverse link return `loglik = -Inf` here. The refusal is in the branch for item 7 of the same sheet, which should land before or with this one.
+- Grouped fits with the identity or inverse link return `loglik = -Inf` here. The refusal is in the branch for item 7 of the same sheet, which should land before or with this one. On the joined branch `claude/join-items-20261225` these fits stop with an error.
 - `fit_spde_gaussian`, `spatial_indep` and `spatial_scalar` can report `converged = true` on a fit with no spatial field when the response has a very large scale (1,000 to 10,000 times). This is older than the branch and is not repaired.
 - No test fits Poisson data that reach the failed-run rule of #2024; the NB2 example does.
 - The intercept design of the masked bridge fit is p x n x p, so very large tables need more memory.
