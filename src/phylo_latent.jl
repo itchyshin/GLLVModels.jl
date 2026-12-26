@@ -372,7 +372,9 @@ decrement `g' H^-1 g / 2` at most `1000 * eps() * max(1, |nll|)`, and
 `max |gradient| <= 100 * max(g_tol, 1e-5)`) is reported `converged = true` with
 `stopping_reason = :rounding_floor` only when the stored `gradient_norm` is
 already `<= g_tol` (#822). The fitter never reports `converged = true` when
-`gradient_norm > g_tol`. Returns a
+`gradient_norm > g_tol`. A fit whose phylogenetic loading norm is below
+`1e-6 * max(1, rms residual SD)` is a scale-boundary stall: `converged` is
+false and `stopping_reason` is `:boundary`. Returns a
 [`PrecisionMultivariateFit`](@ref) with `residual_mode = :shared`; use
 `extract_Sigma(fit; level = :phy)` and [`extract_phylo_signal`](@ref).
 """
@@ -464,6 +466,7 @@ function fit_phylo_latent_gllvm(Y::AbstractMatrix{<:Real}, species::AbstractVect
     fit = _phylo_latent_newton_polish(run(start), run, g_tol)
     fit = _phylo_latent_accept_rounding_floor(fit, g_tol)
     start === nothing && (fit = _phylo_latent_scale_rescue(fit, Y, run_on, g_tol))
+    fit = _phylo_latent_apply_loading_boundary(fit)
     return _pmv_with_labels(fit, obs_labels, tip_names)
 end
 
@@ -642,6 +645,21 @@ function _phylo_latent_accept_rounding_floor(fit::PrecisionMultivariateFit, g_to
         fit.parameters, fit.loglik, true, fit.gradient_norm, fit.hessian_min_eigenvalue,
         fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
         :rounding_floor, fit.response, fit.mean_design, fit.response_shape,
+        fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
+end
+
+# Relabel an accepted phylo-latent fit whose loadings have collapsed (#1645).
+# The precision-multivariate struct is left unchanged; the status rides on the
+# existing `stopping_reason`. A fit the optimiser did not accept is untouched.
+function _phylo_latent_apply_loading_boundary(fit::PrecisionMultivariateFit)
+    scale = _nongauss_phylo_loading_scale(fit.residual_variance)
+    _nongauss_phylo_loading_at_boundary(fit.loading; scale = scale) || return fit
+    fit.converged || return fit
+    return PrecisionMultivariateFit(fit.beta, fit.loading, fit.phylo_unique_variance,
+        fit.residual_variance, fit.mode, fit.rank, fit.phy, fit.species_id,
+        fit.parameters, fit.loglik, false, fit.gradient_norm, fit.hessian_min_eigenvalue,
+        fit.hessian_positive_definite, fit.hessian_condition_number, fit.iterations,
+        :boundary, fit.response, fit.mean_design, fit.response_shape,
         fit.coefficient_names, fit.residual_mode, fit.parameter_labels)
 end
 

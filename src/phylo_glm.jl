@@ -206,7 +206,10 @@ end
 Result of [`fit_phylo_glm`](@ref): per-species intercepts `β` (length p), the
 phylogenetic variance `σ²_phy`, the estimated `dispersion` (σ² / r for the
 dispersion families, `NaN` otherwise), the `link` and `family`, the maximised
-Laplace `loglik`, the optimiser `converged` flag and `iterations`.
+Laplace `loglik`, the optimiser `converged` flag, `iterations`, and a
+`FitConvergence` record. `converged` is true only for an interior
+optimum. A stall at `σ²_phy ≈ 0` has `converged = false`,
+`convergence.status = :boundary` and `convergence.boundary_params == ["σ²_phy"]`.
 """
 struct PhyloGLMFit
     β::Vector{Float64}
@@ -217,6 +220,15 @@ struct PhyloGLMFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    convergence::FitConvergence
+end
+
+# Eight-argument calls keep their flags. The fitter always passes `convergence`.
+function PhyloGLMFit(β::AbstractVector, σ²_phy::Real, dispersion::Real,
+        link::Link, family, loglik::Real, converged::Bool, iterations::Integer)
+    return PhyloGLMFit(Vector{Float64}(β), Float64(σ²_phy), Float64(dispersion),
+        link, family, Float64(loglik), converged, Int(iterations),
+        _fit_unavailable_convergence(loglik))
 end
 
 function Base.show(io::IO, f::PhyloGLMFit)
@@ -224,7 +236,9 @@ function Base.show(io::IO, f::PhyloGLMFit)
           ", σ²_phy=", round(f.σ²_phy; sigdigits = 4),
           isnan(f.dispersion) ? "" : ", dispersion=$(round(f.dispersion; sigdigits = 4))",
           ", loglik=", round(f.loglik; sigdigits = 7),
-          f.converged ? "" : ", NOT CONVERGED", ")")
+          f.converged ? "" :
+              (f.convergence.status === :boundary ? ", NOT CONVERGED (boundary σ²_phy)" :
+                                                    ", NOT CONVERGED"), ")")
 end
 
 """
@@ -238,6 +252,11 @@ augmented-state Laplace marginal ([`phylo_glm_marginal_loglik`](@ref)). `Y` is p
 `σ²_phy` (on the log scale), and a dispersion parameter for the dispersion families.
 Finite-difference outer gradient (the sparse-Cholesky marginal is not AD-friendly);
 warm start from per-species link-scale means.
+
+`converged` is false when the fit stalls at `σ²_phy ≈ 0`
+(`σ²_phy < 1e-6 * max(1, mean(β²))`). That point is
+`convergence.status = :boundary` with `boundary_params = ["σ²_phy"]`, not an
+interior optimum. Keyword defaults are unchanged.
 """
 function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         family = Poisson(), link::Link = default_link(family),
@@ -275,6 +294,10 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
     β̂ = θ̂[1:p]
     σ²_phŷ = exp(θ̂[p + 1])
     disp = _spde_disp_value(family, θ̂[(pbase + 1):(pbase + nd)])
-    return PhyloGLMFit(β̂, σ²_phŷ, disp, link, family, _fit_verdict(res)...)
+    loglik, conv0, iters = _fit_verdict(res)
+    gate = _nongauss_phylo_sigma2_convergence(σ²_phŷ, loglik, conv0,
+        Optim.g_residual(res); scale = _nongauss_phylo_reference_scale(β̂))
+    return PhyloGLMFit(β̂, σ²_phŷ, disp, link, family, loglik, gate.converged,
+        iters, gate.convergence)
 end
 

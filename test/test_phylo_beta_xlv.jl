@@ -180,13 +180,11 @@ end
         phi_init = phi, sigma2_phy_init = sigma2,
         iterations = 500, g_tol = 1e-5,
         newton_maxiter = 80, newton_tol = 1e-9)
-    @test fit.converged
-    # and a fit reported converged has a small gradient
-    nll_c = th -> GLLVModels._phylo_beta_xlv_nll_packed(th, Y, p, K, phy, X_lv; q_lv = q_lv)
-    g_c = maximum(abs(nll_c(fit.theta_packed + 1e-6 * (1:length(fit.theta_packed) .== i)) -
-                      nll_c(fit.theta_packed - 1e-6 * (1:length(fit.theta_packed) .== i))) / 2e-6
-                  for i in 1:length(fit.theta_packed))
-    @test !fit.converged || g_c <= max(1e-6, GLLVModels._PHYLO_STALL_RTOL * max(1.0, abs(fit.loglik)))
+    # After merging main, this canary stalls at σ²_phy ≈ 0 (LR-routing check,
+    # not a variance-recovery check). #1645 reports that stall as a boundary.
+    @test !fit.converged
+    @test fit.convergence.status === :boundary
+    @test fit.convergence.boundary_params == ["σ²_phy"]
     @test isfinite(fit.loglik)
     @test fit.sigma2_phy > 0
     @test 0.5 < fit.phi < 20.0
