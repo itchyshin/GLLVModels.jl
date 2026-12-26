@@ -30,7 +30,18 @@ if (!nzchar(p1_lib) || !nzchar(p1_src)) {
 }
 .libPaths(c(p1_lib, .libPaths()))
 suppressPackageStartupMessages(library(gllvmTMB))
-P1_SHA <- "9539352f66f2db2cc26b1c393e67212a359b60c9"
+source(local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (length(f)) {
+    file.path(dirname(f[1L]), "..", "p1_gllvmtmb_guard.R")
+  } else if (file.exists(file.path("..", "p1_gllvmtmb_guard.R"))) {
+    file.path("..", "p1_gllvmtmb_guard.R")
+  } else {
+    file.path("test", "fixtures", "p1_gllvmtmb_guard.R")
+  }
+}))
+p1_commit <- p1_assert_gllvmtmb()
+P1_SHA <- p1_commit
 src_sha <- system2("git", c("-C", shQuote(p1_src), "rev-parse", "HEAD"), stdout = TRUE)
 if (!identical(src_sha, P1_SHA)) stop("GLLVMTMB_P1_SRC is not at P1: ", src_sha)
 
