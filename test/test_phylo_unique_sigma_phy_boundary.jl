@@ -43,6 +43,13 @@ _issue1179_quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogge
         @test g.converged
         @test e.logLik > f0.logLik + 1.0
         @test !e.sigma_phy_boundary
+        # The start that frees it (#2067) follows the height of the tree.
+        for h in (1e-4, 1e4)
+            gh = fit_gaussian_gllvm(Y; K = 1, has_phy_unique = true, Σ_phy = h .* S)
+            @test gh.converged
+            @test abs(gh.logLik - g.logLik) < 1e-3
+            @test sqrt(h) .* abs.(gh.pars.σ_phy) ≈ abs.(g.pars.σ_phy) rtol = 1e-2
+        end
     end
 
     @testset "a tiny start alone still ends at zero, and says so" begin

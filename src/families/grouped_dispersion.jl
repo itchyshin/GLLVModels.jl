@@ -454,6 +454,14 @@ function _grouped_runaway_verdict(conv::Bool, caller::AbstractString, name::Abst
     return false
 end
 
+# Verdict of a grouped Gamma fit. A stop on "no change" is tested for a real optimum (refs #505),
+# except when a shape ran past the bound above: that test nearly always refuses such a fit, and
+# would do so without a word, before `_grouped_runaway_verdict` can say why and leave its note for
+# `select_lv`, and in the bootstrap refits, which keep a runaway shape. The runaway rule alone
+# judges those fits (#1451).
+_gamma_grouped_verdict(res, negll, α::AbstractVector{<:Real}) =
+    any(>(_GROUPED_SHAPE_RUNAWAY), α) ? _fit_verdict(res) : _fit_verdict(res, negll)
+
 # Do the traits of the groups that ran away have a likelihood with an upper bound? Yes when the
 # latent variables fit them exactly, no when they have no spread (`_zero_residual_bounded`, on
 # the link scale). `values` holds the fitted shape or precision of each group.
@@ -2148,8 +2156,8 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     any(boundary) && @warn "Gamma grouped-dispersion fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && maximum(α̂g) <= _GROUPED_SHAPE_RUNAWAY && @warn "Gamma grouped-dispersion fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    loglik, conv, iters = _fit_verdict(res, negll)
+    # A stop on "no change" is tested for a real optimum (refs #505), not past the runaway bound.
+    loglik, conv, iters = _gamma_grouped_verdict(res, negll, α̂g)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
     stalled[] = !conv && !any(boundary) &&
         _eta_cap_verdict(_fit_verdict(res)[2], link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
@@ -2332,8 +2340,8 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     any(boundary) && @warn "Gamma grouped-cov fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && maximum(α̂g) <= _GROUPED_SHAPE_RUNAWAY && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    loglik, conv, iters = _fit_verdict(res, negll)
+    # A stop on "no change" is tested for a real optimum (refs #505), not past the runaway bound.
+    loglik, conv, iters = _gamma_grouped_verdict(res, negll, α̂g)
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
     conv = _flag_runaway ? _grouped_runaway_verdict(conv, "fit_gamma_gllvm_grouped_cov", "the shape α", α̂g) : conv

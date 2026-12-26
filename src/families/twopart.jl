@@ -2140,14 +2140,16 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
     γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
     γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    ll, conv, iters = _fit_verdict(res, negll)
+    ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βĉ, _build_offset(X_fit, γc_free);
                             caller = "fit_zip_gllvm_cov")
     conv = _zi_cov_guard_verdict(conv, ZIPoisson(), Y, Λĉ, βẑ, βĉ,
                                  _build_offset(X_fit, γz_free), _build_offset(X_fit, γc_free),
                                  hessian, newton_maxiter, newton_tol; caller = "fit_zip_gllvm_cov")
     conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
+    # A stop on "no change" is tested for a real optimum (refs #505). This comes last: a fit
+    # stalled at the guard fails this test too, and must keep the warning that says why.
+    conv = conv && _fit_verdict(res, negll)[2]
     return ZIPCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ,
                      ll, conv, iters)
 end

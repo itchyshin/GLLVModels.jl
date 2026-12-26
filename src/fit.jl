@@ -1005,22 +1005,6 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 params_hat = Optim.minimizer(res)
             end
         end
-        # Still collapsed: the start above does not know the size of Σ_phy, so on a tall or
-        # short tree it can fall back to zero (#1179). Try once more with a standard deviation
-        # of half the root mean square of `y`, on the scale of Σ_phy; keep it only if it is better.
-        if maximum(abs, params_hat[ρ_range]) < 1e-3
-            params_scl = copy(params_hat)
-            params_scl[ρ_range] .= _scaled_sigma_phy_start(y, Σ_phy) / σ_e₀
-            res_scl = Optim.optimize(nll, params_scl, outer_optimizer, opts;
-                                     autodiff = :forward)
-            accepted_scl = Optim.minimum(res_scl) < Optim.minimum(res) - 1e-8
-            _optimizer_stage!(stages, :phy_scaled_start, outer_optimizer, :forwarddiff,
-                              controls, res_scl; accepted = accepted_scl)
-            if accepted_scl
-                res = res_scl
-                params_hat = Optim.minimizer(res)
-            end
-        end
         # The restart above needs every ρ_phy at ~0 and starts from the raw trait
         # means. It passes by a partial collapse (the PPCA start on the uncentred
         # y - Xβ₀ puts the trait means into Λ_B, and ρ_phy ends small but not
@@ -1033,7 +1017,9 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         # leads to a better optimum although its own NLL is higher (owner ruling,
         # 23 December 2026). An accepted restart is followed by the flips again; a
         # rejected one, or one that meets a covariance that cannot be factorised,
-        # leaves the fit as it was.
+        # leaves the fit as it was. The start is on the scale of the data and of
+        # Σ_phy, so it also frees a ρ_phy that fell to zero on a tall or a short
+        # tree, where the restart above can fall back to zero (#1179).
         # The last stage is the mode search (src/phy_unique_modes.jl). With the
         # site covariance held at the fit, the best ρ_phy and β are searched for
         # in closed-form sign patterns by exact coordinate moves, on p × p

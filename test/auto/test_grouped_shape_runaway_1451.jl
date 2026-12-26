@@ -38,6 +38,30 @@ const _G1451_X = [-0.285272847276066, -0.29428766642912391, -0.09240788799050436
         @test !(@test_logs f(false, "f", "the shape α", [2.0, 1e13]))
     end
 
+    @testset "the test for a real optimum (#505) leaves a runaway shape to this rule" begin
+        # Three constant responses. The search stops on "no change" at a shape above 1e12, where
+        # the test for a real optimum says no; before the two rules were joined that verdict
+        # came first, so the fit had no warning at all.
+        Y = repeat([1.5, 2.5, 0.7], 1, 20)
+        plain = fit_gamma_gllvm_grouped(Y; K = 1, _flag_runaway = false)
+        @test maximum(plain.α) > 1e12
+        @test plain.converged
+        fit = @test_logs (:warn, r"shape α ran past") match_mode = :any fit_gamma_gllvm_grouped(
+            Y; K = 1)
+        @test !fit.converged
+        @test fit.loglik == plain.loglik
+
+        # A stop on "no change" at a point that is not an optimum, below and above the bound.
+        G = GLLVModels
+        f(x) = (x[1] - 1)^2 + 10.0 * x[2]^2
+        res = G.Optim.optimize(f, [30.0, 1.0], G.Optim.LBFGS(),
+                               G.Optim.Options(g_tol = 1e-12, x_abstol = 1e3, iterations = 50))
+        @test G.Optim.converged(res) && !G.Optim.g_converged(res)
+        @test !G._fit_verdict(res, f)[2]
+        @test !G._gamma_grouped_verdict(res, f, [2.0, 1e11])[2]
+        @test G._gamma_grouped_verdict(res, f, [2.0, 1e13])[2]
+    end
+
     @testset "ordinary data" begin
         rng = Xoshiro(1451)
         Yg = [rand(rng, Gamma(2.5, 1 / 2.5)) for _ in 1:4, _ in 1:60]
