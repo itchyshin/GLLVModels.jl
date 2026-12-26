@@ -136,7 +136,7 @@ _register_shard_table!(4, (
         "test_zib_x_identity.jl", "test_ordinal_fit.jl", "test_ordinal_logit_twin.jl",
         "test_issue_749_fit_gllvm_doc.jl", "test_issue_1421_binomial_n_scalar.jl", "test_gaussian_pervar_design.jl", "test_gaussian_fixed_residual.jl",
         "test_issue_1461_derived_wald_ci_doc.jl",
-        "test_formula_pervar.jl", "test_formula_default_x_guard.jl", "test_statsapi.jl",
+        "test_formula_pervar.jl", "test_formula_default_x_guard.jl", "test_formula_x_minus_one_1248.jl", "test_statsapi.jl",
         "test_cursor_1127fx_1569.jl",
         "test_cursor_1127fx_1566.jl",
         "test_postfit_zib_tweedie.jl", "test_extract_latent_scores.jl", "test_select_lv_759.jl",
@@ -519,7 +519,7 @@ _register_shard_table!(8, (
         "test_gamma_grouped_mode_search.jl", "test_betabinomial_x_identity.jl", "test_tweedie_grouped_mode_search_503.jl",
         "test_studentt_retained_precision.jl", "test_multinomial.jl", "test_unified_api.jl",
         "test_gaussian_pervar_heywood_736.jl", "test_statsapi.jl", "test_select_lv_759.jl",
-        "test_binomial_ridge.jl", "test_model_comparison.jl", "test_structured_cov.jl",
+        "test_binomial_ridge.jl", "test_binomial_family_marker_1523.jl", "test_model_comparison.jl", "test_structured_cov.jl",
         "test_destination_b_b1_unit_obs_paired_fit.jl", "test_phylo_latent_paired_p1.jl", "test_destination_b_tree_reference_checker.jl",
         "test_destination_b_a4_s4_tree_julia_own_optimum.jl", "test_destination_b_adapter_consumer.jl", "test_destination_b_pedigree_reference_checker.jl",
         "test_precision_objective_failures.jl", "test_grouped_nongaussian_postfit.jl", "test_destination_b_fixed_effects.jl",
@@ -688,6 +688,7 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_better_optimum.jl")
     _shard_include("test_confint_derived_wald.jl")
     _shard_include("test_derived_ci_index_validation_f803.jl")
+    _shard_include("test_phylo_signal_sigma_phy_f803.jl")
     _shard_include("test_confint_method_routes.jl")
     _shard_include("test_profile_derived_fix.jl")
     _shard_include("test_profile_ci_derived_scale_f803.jl")
@@ -906,6 +907,7 @@ println(_SHARD === nothing ?
     _shard_include("test_ordinal_cutpoint_boundary_1120.jl")   # #1120 ordinal
     _shard_include("test_formula_pervar.jl")
     _shard_include("test_formula_default_x_guard.jl")
+    _shard_include("test_formula_x_minus_one_1248.jl")
     _shard_include("test_aicbic_newfits.jl")
     _shard_include("test_postfit.jl")
     _shard_include("test_issue_1420_predict_float01.jl")
@@ -928,6 +930,7 @@ println(_SHARD === nothing ?
     # select_lv result: the nine fields R prints (AICc, conv, pdHess added).
     _shard_include("test_select_lv_print.jl")
     _shard_include("test_binomial_ridge.jl")
+    _shard_include("test_binomial_family_marker_1523.jl")
     _shard_include("test_model_comparison.jl")
     # #108: tutorial gllvm_anova section (status vocabulary, claim boundary) and the behaviour it states.
     _shard_include("test_issue_108_anova_docs.jl")
@@ -1050,6 +1053,7 @@ println(_SHARD === nothing ?
     _shard_include("test_fix_1107.jl")   # #1107 derive Gaussian mask from missing
     _shard_include("test_issue_1430_docs.jl")   # #1430 docs: allowmissing before missing in Y
     _shard_include("test_issue_1502.jl")   # refs #1502 masked fit_gllvm(Normal()) trait-intercept route
+    _shard_include("test_issue_1501.jl")   # refs #1501 1×1 fit_gllvm(Normal())
     _shard_include("test_confint_na_y.jl")   # #1144 confint / profile_ci / bootstrap_ci refuse missing / NaN in y
     _shard_include("test_confint_sigma_phy_1178.jl")   # #1178
     _shard_include("test_confint_y_keyword_1524.jl")

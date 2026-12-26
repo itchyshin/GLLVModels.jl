@@ -75,7 +75,8 @@ end
 # A draw no fit on the route can evaluate, so each fitter ends on its failure
 # sentinel (`converged = false`, `loglik = -Inf`, finite θ, no throw), with or
 # without bounds checking. Data-driven, not RNG-driven. For ZIP and ZINB one
-# cell holds a half count: the count log-density converts `y` with `Int(y)`, the
+# cell holds 1e300 (a whole number, so it passes the input check, which refuses a half
+# count since #1521): the count log-density converts `y` with `Int(y)`, the
 # `InexactError` is caught by the objective, and every evaluation returns the
 # sentinel. For ZIB one cell exceeds the trial number (log-density -Inf). A
 # negative count is NOT a failing draw: `y > 0` is false, so it is scored as a
@@ -86,7 +87,7 @@ function _zi504_bad(route::Symbol, Y)
         B[1, 1] = _ZI504_NTR + 1
     else
         B = Float64.(Y)
-        B[1, 1] = 0.5
+        B[1, 1] = 1e300
     end
     return B
 end

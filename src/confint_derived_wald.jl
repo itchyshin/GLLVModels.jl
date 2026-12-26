@@ -409,6 +409,7 @@ function _phylo_signal_wald_ci_all(fit::GllvmFit;
         "_phylo_signal_wald_ci_all requires the data matrix `y` " *
         "(the same matrix passed to fit_gaussian_gllvm)"))
     spec = _derived_spec(fit)
+    _derived_check_sigma_phy(Σ_phy, spec.p, "phylo_signal_wald_ci")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     θ̂ = fit.pars.θ_packed
     h2 = phylo_signal(fit; Σ_phy = Σ_phy)
@@ -515,6 +516,7 @@ function phylo_signal_wald_ci(fit::GllvmFit, t::Integer;
                               Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     _derived_check_trait(fit, t, "phylo_signal_wald_ci")
     spec = _derived_spec(fit)
+    _derived_check_sigma_phy(Σ_phy, spec.p, "phylo_signal_wald_ci")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     f = _make_phylo_signal_closure(spec, t; diag_Σphy = diag_Σphy)
     return transformed_wald_ci_derived(fit, f; transform = :logit,

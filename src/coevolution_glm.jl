@@ -288,6 +288,9 @@ on `σ²_phy` and `Λ` only through `σ²_phy · Λ Λᵀ`, so a free `σ²_phy`
 ridge against the overall scale of `Λ` (the same scale-fold the Gaussian Kronecker
 oracle `fit_coevolution_gaussian` uses, which has no `σ²_phy`). The reported
 `σ²_phy` is therefore `1.0`.
+
+`K_star` must be finite, symmetric and positive definite (an `ArgumentError` otherwise),
+because its inverse is the latent prior precision.
 """
 function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         family = Poisson(), link::Link = default_link(family),
@@ -296,10 +299,23 @@ function fit_coevolution_glm(Y::AbstractMatrix, K_star::AbstractMatrix;
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9,
         rng::AbstractRNG = Random.default_rng())
     T, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_coevolution_glm")
     (size(K_star, 1) == n && size(K_star, 2) == n) ||
         throw(ArgumentError("K_star must be n × n = $n × $n; got $(size(K_star))."))
     d ≥ 1 || throw(ArgumentError("d must be ≥ 1."))
     d ≤ T || throw(ArgumentError("d must be ≤ T = $T."))
+    # The latent prior precision is (K*)⁻¹. When K* has no Cholesky factor the marginal is -Inf
+    # at every parameter value, and the fit came back with `loglik = -Inf`, `converged = false`
+    # and the random starting Λ, with no message. The positive-definite test here is the one the
+    # marginal makes, so it refuses no kernel that could be fitted. The symmetry test does: the
+    # marginal reads only the upper triangle, so a kernel stored as that triangle alone used to
+    # fit, while the lower triangle alone was silently read as a diagonal kernel.
+    _coevolution_check_kernel_entries(K_star, "K_star", "fit_coevolution_glm")
+    issuccess(cholesky(Symmetric(Matrix{Float64}(K_star)); check = false)) || throw(ArgumentError(
+        "fit_coevolution_glm: `K_star` must be positive definite. `make_cross_kernel` with " *
+        "|rho| = 1 gives a singular kernel; use |rho| < 1. Two identical species also make " *
+        "it singular."))
 
     mask = _resolve_obs_mask(nothing, Y)                     # nothing if fully observed
     Yc = _sanitize_missing(Y, zero(eltype(skipmissing(Y))))  # placeholder for masked cells

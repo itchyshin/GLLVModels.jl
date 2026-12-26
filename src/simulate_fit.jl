@@ -117,6 +117,8 @@ function simulate(fit::BinomialFit, n::Integer;
     p, K = size(fit.Λ)
     Nm = _binomial_trials(fit, n, N, "simulate")
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this BinomialFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -198,6 +200,8 @@ function simulate(fit::PoissonFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this PoissonFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -240,6 +244,8 @@ function simulate(fit::NBFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this NBFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -283,6 +289,8 @@ function simulate(fit::GammaFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this GammaFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -326,6 +334,8 @@ function simulate(fit::BetaFit, n::Integer;
     fam, link = _sim_family(fit)
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this BetaFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -363,6 +373,8 @@ function simulate(fit::OrdinalFit, n::Integer;
                   rng::AbstractRNG = default_rng())
     p, K = size(fit.Λ)
     Zmean = if fit.alpha_lv === nothing
+        X_lv === nothing || throw(ArgumentError(
+            "this OrdinalFit was not made with X_lv; do not pass X_lv to simulate"))
         zeros(Float64, n, K)
     else
         X_lv === nothing && throw(ArgumentError(
@@ -820,6 +832,10 @@ fixed-effect offset: `η = β + Xγ + Λ z`. `n` is taken from `size(X, 2)`. For
 Binomial fit, `N` defaults to the trial counts stored on the fit (one trial when
 none were stored); an explicit `N` wins. If `X` has a different number of sites
 from the stored `N` and no `N` is given, an `ArgumentError` asks for `N`.
+
+`N` must be `p×n` (else `DimensionMismatch`). For a Binomial fit it must also hold
+finite non-negative integers (else `ArgumentError`); other families do not use
+its values.
 """
 function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
                   N::Union{Nothing, AbstractMatrix} = nothing, rng::AbstractRNG = default_rng())
@@ -827,6 +843,7 @@ function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
     fam = _cov_family(fit.family, fit.dispersion)
     Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+    fit.family isa Binomial && (Nm = _sim_cov_trials(Nm))
     O = _build_offset(X, fit.γ)
     Y = Matrix{_sim_eltype(fit.family)}(undef, p, n)
     @inbounds for s in 1:n
@@ -837,4 +854,13 @@ function simulate(fit::GllvmCovFit, X::AbstractArray{<:Real, 3};
         end
     end
     return Y
+end
+
+# Trial counts for a Binomial covariate simulation: finite non-negative integers
+# (integer-valued floats accepted), returned as Int. The caller has checked the shape.
+function _sim_cov_trials(N::AbstractMatrix)
+    all(v -> v isa Real && isfinite(v) && isinteger(v) && 0 <= v <= 2.0^53, N) ||
+        throw(ArgumentError(
+            "simulate: N must hold finite non-negative integer trial counts"))
+    return Matrix{Int}(N)
 end

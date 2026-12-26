@@ -119,6 +119,63 @@ function _check_binomial_trials(N, Y::AbstractMatrix, mask; caller::AbstractStri
         "Fix the trial counts, or mark the cell unobserved (`missing` / `mask = false`)."))
 end
 
+# Gamma and Beta only: refuse a dispersion group in which every species is constant, that is,
+# has one response value over its observed cells. An intercept then fits every cell exactly,
+# the log density grows like (1/2) log(shape) per cell, and the dispersion has no finite
+# maximum: the fit ran it towards infinity and reported a meaningless log-likelihood (#1143).
+# A species with its own dispersion is a group of one.
+#
+# `offset` is the caller's offset. It moves the mean, so a constant response with an offset
+# that varies over the observed cells is not fitted exactly by an intercept, and it is not
+# refused. A latent variable may still explain such a species and give it a very large
+# dispersion, as for any species, but the log-likelihood then levels off.
+#
+# That holds for ONE constant species. Two whose offsets are equal or proportional (one effort
+# value per site, say) are fitted exactly by one shared latent variable, and are NOT caught
+# here. Measured with K = 1 and 40 sites, Gamma and Beta: the log-likelihood rises by 92 for
+# each factor of 100 in their dispersions, without end, and a fit can stop at 1e11 or more
+# with `converged = true`. With unrelated offsets it is bounded for K = 1.
+#
+# A constant offset is absorbed by the intercept and changes nothing. Covariates do not lift
+# the refusal: with a zero coefficient the mean is constant again, and that coefficient is
+# allowed.
+#
+# Not refused: a constant species that shares its group with one that varies (a varying member
+# does not guarantee a finite dispersion, but that case is outside the ruling), and a species
+# with fewer than two observed cells. `gidx[t]` is the dispersion-group index of species `t`.
+function _check_constant_species(Y::AbstractMatrix, mask, gidx::AbstractVector{<:Integer};
+        caller::AbstractString, offset::Union{Nothing, AbstractMatrix} = nothing)
+    p, n = size(Y)
+    const_val = Vector{Any}(nothing, p)   # the value of a constant species, else `nothing`
+    nobs = zeros(Int, p)
+    for t in 1:p
+        cells = [i for i in 1:n if (mask === nothing || mask[t, i]) && !ismissing(Y[t, i])]
+        nobs[t] = length(cells)
+        nobs[t] >= 2 || continue
+        all(i -> Y[t, i] == Y[t, cells[1]], cells) || continue
+        offset === nothing || all(i -> offset[t, i] == offset[t, cells[1]], cells) || continue
+        const_val[t] = Y[t, cells[1]]
+    end
+    for g in unique(gidx)
+        members = findall(==(g), gidx)
+        all(t -> const_val[t] !== nothing, members) || continue
+        if length(members) == 1
+            t = members[1]
+            throw(ArgumentError(
+                "$caller: species $t (row $t of Y) is constant at $(const_val[t]) over its $(nobs[t]) " *
+                "observed cells and has its own dispersion, whose likelihood has no finite " *
+                "maximum. Drop the species, or put it in a dispersion group with a species that varies."))
+        else
+            throw(ArgumentError(
+                "$caller: species $(join(members, ", ")) (rows of Y) share one dispersion group and " *
+                "every one of them is constant over its observed cells, so the group's dispersion " *
+                "likelihood has no finite maximum. Drop these species, or put one of them in a " *
+                "group with a species that varies."))
+        end
+    end
+    return nothing
+end
+
 # Support kind for the families the model-structure fitters share (`_cov_default_link`
 # lists them); `nothing` for a family this table does not know, which is left unchecked.
 function _family_support_kind(family)

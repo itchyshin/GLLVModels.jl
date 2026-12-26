@@ -314,6 +314,7 @@ function fit_beta_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     _check_response_support(:beta, Y, mask; caller = "fit_beta_gllvm_va")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
+    _va_check_start("fit_beta_gllvm_va", p, K; β_init = β_init, Λ_init = Λ_init)
 
     Zemp = [linkfun(link, clamp(float(Y[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     mask === nothing || _mask_warmstart!(Zemp, mask)
@@ -330,7 +331,7 @@ function fit_beta_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     else
         collect(float.(Λ_init))
     end
-    _check_dispersion_init(φ_init, "φ_init", "fit_beta_gllvm_va")
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_gllvm_va"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)

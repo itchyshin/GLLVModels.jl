@@ -144,6 +144,12 @@ function phylo_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
         "hessian must be :fisher or :observed; got :$hessian"))
     p, n = size(Y)
     p == phy.n_leaves || throw(ArgumentError("size(Y,1)=$p must equal phy.n_leaves=$(phy.n_leaves)"))
+    # The mode search and the log-likelihood loop read N[t, s] and β[t] under
+    # @inbounds, so a short N or β was an out-of-bounds read, not an error.
+    size(N) == size(Y) || throw(ArgumentError(
+        "N must have the same size as Y $(size(Y)); got $(size(N))"))
+    length(β) == p || throw(ArgumentError(
+        "length(β)=$(length(β)) must equal the number of species p=$p"))
     σ²_phy > 0 || return -Inf
     Q_cond, leaf_pos = _phylo_qcond(phy)
     n_block = size(Q_cond, 1)
@@ -267,7 +273,17 @@ function fit_phylo_glm(Y::AbstractMatrix, phy::AugmentedPhy; mask = nothing,
         newton_maxiter::Integer = 50, newton_tol::Real = 1e-9)
     _refuse_mask_route("fit_phylo_glm", mask, Y)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, caller = "fit_phylo_glm")
     p == phy.n_leaves || throw(ArgumentError("size(Y,1)=$p must equal phy.n_leaves=$(phy.n_leaves)"))
+    n >= 1 || throw(ArgumentError("fit_phylo_glm: Y has no site columns"))
+    if N !== nothing
+        (N isa AbstractMatrix && size(N) == size(Y)) || throw(ArgumentError(
+            "fit_phylo_glm: N must be a matrix of the same size as Y $(size(Y)); got " *
+            (N isa AbstractArray ? "size $(size(N))" : "a $(typeof(N))")))
+    end
+    (isfinite(σ²_phy_init) && σ²_phy_init > 0) || throw(ArgumentError(
+        "fit_phylo_glm: σ²_phy_init must be finite and positive; got $(σ²_phy_init)"))
     Ntr = N === nothing ? ones(eltype(Y), p, n) : N
     _refuse_identity_link("fit_phylo_glm", family, link)
     _check_family_response_support(family, Y, nothing; caller = "fit_phylo_glm", N = Ntr)

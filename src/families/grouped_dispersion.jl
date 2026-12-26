@@ -291,6 +291,56 @@ function _grouped_laplace_mode(fams::AbstractVector, y::AbstractVector,
     return z
 end
 
+# Shape contract of the grouped kernels. The per-site loops take `@inbounds` column views of
+# `mask` and `offset`, so a matrix with fewer columns than `Y` was read past its end: the
+# result was a finite value that could differ from one call to the next. A length-1 `β` was
+# broadcast as one shared intercept. Refused here instead, before any site is evaluated.
+function _check_grouped_shapes(caller::AbstractString, Y::AbstractMatrix, Λ::AbstractMatrix,
+                               β::AbstractVector; mask = nothing, offset = nothing)
+    p = size(Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "$caller: Y has $(size(Y, 1)) rows (traits) but Λ has $p"))
+    length(β) == p || throw(DimensionMismatch(
+        "$caller: β has length $(length(β)) but Λ has $p rows (traits)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $(size(Y)). `mask` must have the shape of Y " *
+        "(traits × units, true = observed)."))
+    offset === nothing || size(offset) == size(Y) || throw(DimensionMismatch(
+        "$caller: offset is $(size(offset)); Y is $(size(Y))"))
+    return nothing
+end
+
+# Trait count of a grouped fit, after checking that `Y` has one row per fitted trait (more
+# rows used to be a raw BoundsError on `fit.group`).
+function _grouped_fit_rows(fit, Y::AbstractMatrix, caller::AbstractString)
+    p = size(fit.Λ, 1)
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "$caller: Y has $(size(Y, 1)) rows (traits) but the fit has $p"))
+    return p
+end
+
+# The same check for the design array of a grouped covariate fit: `X` is (p, n, q).
+function _check_grouped_X(caller::AbstractString, Y::AbstractMatrix, X::AbstractArray{<:Real, 3})
+    p, n = size(Y)
+    size(X, 1) == p && size(X, 2) == n ||
+        throw(DimensionMismatch("$caller: X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
+    return nothing
+end
+
+# The dispersion vector of a grouped kernel: one finite, positive entry per trait. An `Inf`
+# gave NaN or -Inf, and a zero, negative or NaN entry was a raw DomainError from the density.
+# The fitters pass `exp(θ)`; a trial point whose exp overflows reaches this check as an
+# ArgumentError, which their objectives catch with the other kernel failures (their `try`
+# blocks return the failure value for any exception).
+function _check_grouped_dispersion(caller::AbstractString, d::AbstractVector, name::AbstractString)
+    @inbounds for t in eachindex(d)
+        x = d[t]
+        (x isa Real && isfinite(x) && x > 0) || throw(ArgumentError(
+            "$caller: $name must be finite and positive at every trait; $name[$t] = $x"))
+    end
+    return nothing
+end
+
 # getLV must return the z at which the fit's Laplace objective was evaluated. Families
 # whose likelihood kernel has its own mode chain (NB2, NB1, Gamma, Beta) reuse it; where
 # that chain fails (the likelihood returned -Inf there) keep the generic kernel's z.
@@ -314,6 +364,7 @@ function _grouped_getLV(Y::AbstractMatrix, Λ::AbstractMatrix, β::AbstractVecto
     length(fams) == p || throw(ArgumentError("length(fams)=$(length(fams)) must equal p=$p"))
     Nm = N === nothing ? ones(Int, p, n) : N
     size(Nm) == (p, n) || throw(ArgumentError("N must have size $(p)×$(n); got $(size(Nm))"))
+    _check_grouped_shapes("getLV", Y, Λ, β; mask = mask, offset = offset)
     K = size(Λ, 2)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
@@ -360,6 +411,8 @@ function nb_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatri
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(rvec) == p || throw(ArgumentError("length(rvec)=$(length(rvec)) must equal p=$p"))
+    _check_grouped_shapes("nb_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("nb_grouped_marginal_loglik_laplace", rvec, "rvec")
     N = ones(Int, size(Y))
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
     acc = 0.0
@@ -683,7 +736,7 @@ the offset variable.
 function getLV(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
@@ -938,9 +991,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB2 dispersion
 function getLV(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     rvec = [fit.r_group[fit.group[t]] for t in 1:p]
     fams = [NegativeBinomial(float(rvec[t]), 0.5) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -1321,6 +1375,8 @@ function beta_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMat
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    _check_grouped_shapes("beta_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("beta_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -1409,7 +1465,7 @@ the offset variable.
 """
 function getLV(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real};
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
@@ -1551,6 +1607,10 @@ set `hessian=:fisher` to retain the expected-information approximation.
 `β_init` (length p) and `Λ_init` (p×K) replace the default warm start when given,
 as in [`fit_nb_gllvm`](@ref); the per-group `φ` still starts at `φ₀ = 10`.
 
+A species that has its own precision and one response value in all its observed cells has no
+finite maximum-likelihood precision, so it is refused with an `ArgumentError`, unless its
+`offset` varies over those cells. A group in which every species is constant is refused too.
+
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
 converged fits, with the same seeding and selection as `n_init` in
@@ -1591,6 +1651,7 @@ function _fit_beta_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:beta, Y, msk; caller = "fit_beta_gllvm_grouped")
     _check_beta_grouped_link(link, "fit_beta_gllvm_grouped")
+    _check_constant_species(Y, msk, gidx; caller = "fit_beta_gllvm_grouped", offset = offset)
     Yc  = _sanitize_unobserved(Y, msk, 0.5)
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)
@@ -1690,9 +1751,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait Beta precision
 function getLV(fit::BetaGroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [Beta(float(φvec[t]), 1.0) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -1711,6 +1773,8 @@ optimizer's gradient criterion, and a run that stops without it gets the same
 restart as [`fit_beta_gllvm_grouped`](@ref) (warm start with `γ = 0` and every
 `φ = 1`, and the returned point; kept only if better by more than `1e-6`). Public / bridge default
 under X for Beta (twin API B). Keep `fit_gllvm_cov` for the shared-`φ` + X opt-in.
+A dispersion group in which every species is constant over its observed cells is refused, as
+in [`fit_beta_gllvm_grouped`](@ref).
 """
 function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Integer} = collect(1:size(Y, 1)),
@@ -1737,6 +1801,7 @@ function fit_beta_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 
     _check_finite_covariates(X, "fit_beta_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:beta, Y, msk; caller = "fit_beta_gllvm_grouped_cov")
     _check_beta_grouped_link(link, "fit_beta_gllvm_grouped_cov")
+    _check_constant_species(Y, msk, gidx; caller = "fit_beta_gllvm_grouped_cov")
     Yc = _sanitize_unobserved(Y, msk, 0.5)
     Zemp = [linkfun(link, clamp(float(Yc[t, i]), 1e-6, 1 - 1e-6)) for t in 1:p, i in 1:n]
     _mask_warmstart!(Zemp, msk)
@@ -1943,6 +2008,8 @@ function gamma_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMa
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(αvec) == p || throw(ArgumentError("length(αvec)=$(length(αvec)) must equal p=$p"))
+    _check_grouped_shapes("gamma_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("gamma_grouped_marginal_loglik_laplace", αvec, "αvec")
     N = ones(Int, size(Y))
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
     acc = 0.0
@@ -2043,7 +2110,7 @@ the offset variable.
 """
 function getLV(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
@@ -2063,6 +2130,10 @@ row-means as intercepts + SVD of row-centred log-Y as loadings + a moderate per-
 `α₀`. With one group and `hessian=:fisher` this matches [`fit_gamma_gllvm`](@ref).
 `hessian=:observed` (the default) is the TMB Laplace curvature — a different
 objective; set `hessian=:fisher` to retain the expected-information approximation.
+
+A species that has its own shape and one response value in all its observed cells has no
+finite maximum-likelihood shape, so it is refused with an `ArgumentError`, unless its
+`offset` varies over those cells. A group in which every species is constant is refused too.
 
 `Λ_init` (p×K) replaces the default warm-start loadings when given, as in
 [`fit_nb_gllvm_grouped`](@ref).
@@ -2108,6 +2179,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
 
     msk = _resolve_obs_mask(mask, Y)
     _check_response_support(:positive, Y, msk; caller = "fit_gamma_gllvm_grouped")
+    _check_constant_species(Y, msk, gidx; caller = "fit_gamma_gllvm_grouped", offset = offset)
     Yc  = _sanitize_unobserved(Y, msk, 1.0)
     Zemp = log.(max.(Yc, 1e-6))
     offset === nothing || (Zemp .-= offset)
@@ -2250,9 +2322,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait Gamma shape.
 function getLV(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     αvec = [fit.α[fit.group[t]] for t in 1:p]
     fams = [Gamma(float(αvec[t]), 1.0) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -2269,7 +2342,8 @@ offset `O = Xγ` is passed into the grouped Laplace marginal. Default
 [`fit_gllvm_cov`](@ref) should force `hessian=:fisher`. Public / bridge default
 under X for Gamma (twin API B; decision 2026-08-03). Keep [`fit_gllvm_cov`](@ref)
 for the shared-`α` + X opt-in. Identity checks against shared cov should use
-`group = ones(Int, p)` (G=1).
+`group = ones(Int, p)` (G=1). A dispersion group in which every species is constant over its
+observed cells is refused, as in [`fit_gamma_gllvm_grouped`](@ref).
 `link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
@@ -2297,6 +2371,7 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     msk = _resolve_obs_mask(mask, Y)
     _check_finite_covariates(X, "fit_gamma_gllvm_grouped_cov"; obs = msk)
     _check_response_support(:positive, Y, msk; caller = "fit_gamma_gllvm_grouped_cov")
+    _check_constant_species(Y, msk, gidx; caller = "fit_gamma_gllvm_grouped_cov")
     Yc = _sanitize_unobserved(Y, msk, 1.0)
     Zemp = log.(max.(Yc, 1e-6))
     _mask_warmstart!(Zemp, msk)
@@ -2523,6 +2598,8 @@ function nb1_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::AbstractMatr
         mask = nothing, offset = nothing, hessian::Symbol = :observed, kwargs...)
     p = size(Λ, 1)
     length(φvec) == p || throw(ArgumentError("length(φvec)=$(length(φvec)) must equal p=$p"))
+    _check_grouped_shapes("nb1_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("nb1_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [NB1(float(φvec[t])) for t in 1:p]
     acc = 0.0
@@ -2612,7 +2689,7 @@ the offset variable.
 function getLV(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     offset = _grouped_prediction_offset(fit, Y, offset, mask, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
@@ -2805,9 +2882,10 @@ Conditional latent scores at `η = β + Xγ + Λz` with per-trait NB1 φ.
 function getLV(fit::NB1GroupedCovFit, Y::AbstractMatrix{<:Integer},
                X::AbstractArray{<:Real, 3};
                rotate::Bool = true, mask = nothing)
-    p = size(Y, 1)
+    p = _grouped_fit_rows(fit, Y, "getLV")
     φvec = [fit.φ[fit.group[t]] for t in 1:p]
     fams = [NB1(float(φvec[t])) for t in 1:p]
+    _check_grouped_X("getLV", Y, X)
     O = _build_offset(X, fit.γ)
     return _grouped_getLV(Y, fit.Λ, fit.β, fit.link, fams;
                           rotate = rotate, mask = mask, offset = O)
@@ -3079,6 +3157,8 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
     # power above 2 a raw DomainError.
     isfinite(power) && 1.0 < power < 2.0 ||
         throw(ArgumentError("the Tweedie power must be finite and strictly between 1 and 2; got $power"))
+    _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("tweedie_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power)) for t in 1:p]
     acc = 0.0
@@ -3103,6 +3183,8 @@ function tweedie_grouped_marginal_loglik_laplace(Y::AbstractMatrix, Λ::Abstract
     length(power) == p || throw(ArgumentError("length(power)=$(length(power)) must equal p=$p"))
     all(x -> isfinite(x) && 1.0 < x < 2.0, power) ||
         throw(ArgumentError("each Tweedie power must be finite and strictly between 1 and 2"))
+    _check_grouped_shapes("tweedie_grouped_marginal_loglik_laplace", Y, Λ, β; mask = mask, offset = offset)
+    _check_grouped_dispersion("tweedie_grouped_marginal_loglik_laplace", φvec, "φvec")
     N = ones(Int, size(Y))
     fams = [TweedieED(float(φvec[t]), float(power[t])) for t in 1:p]
     acc = 0.0

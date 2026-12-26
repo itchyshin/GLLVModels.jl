@@ -176,6 +176,24 @@ function _default_route_no_intercept_error(formula::FormulaTerm, family)
     return nothing
 end
 
+# `can_drop` is false on the routes that always keep species intercepts, so the message does
+# not send the caller to a `0 + x` formula that those routes refuse.
+function _refuse_formula_covariate_minus_one(rhs, family, can_drop::Bool)
+    terms = rhs isa Tuple ? collect(rhs) : [rhs]
+    for term in terms
+        if term isa FunctionTerm && term.f === (-)
+            args = term.args
+            length(args) == 2 && args[2] == ConstantTerm(1) &&
+                throw(ArgumentError(
+                    "formula term `$(term.exorig)` is a covariate shifted by one, not a no-intercept " *
+                    "formula; write `1 + x` to keep species intercepts" *
+                    (can_drop ? ", or `0 + x` or `-1 + x` to drop them" :
+                     " ($(typeof(family)) always keeps them on this route)")))
+        end
+    end
+    return nothing
+end
+
 function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
                                 common_intercept::Bool=false)
     cols = _widen_narrow_integer_columns(cols)   # see `_NarrowInteger`
@@ -288,6 +306,8 @@ For `Normal()`, `pervar=true` instead selects
 [`fit_gaussian_pervar_gllvm`](@ref). This route constructs the complete mean:
 `y ~ 1 + x` (or `y ~ x`) has trait-specific intercepts and a shared slope;
 `y ~ 0 + x` or `y ~ -1 + x` removes those intercepts. `y ~ 0` is zero mean.
+Every `gllvm` formula route refuses `y ~ x - 1`: StatsModels reads it as the covariate `x`
+shifted by one, not as a formula without intercepts.
 `fixed_residual_sd=c` passes an explicit fixed residual scale to this route;
 it does not choose R's data-dependent scale automatically. Categorical contrasts
 follow StatsModels' rank rules. Do not also supply `X` with a formula; every route
@@ -344,6 +364,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
+    # Before any route returns, so `pervar`, `sources` and grouping terms refuse `x - 1` too.
+    _refuse_formula_covariate_minus_one(formula.rhs, family,
+        family isa Normal || grouping !== nothing || get(kwargs, :phylo, nothing) !== nothing)
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "gllvm")
@@ -456,6 +479,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
 
     if q == 0
         if family isa Normal && prior_controls !== nothing
+            # This branch returns before the weights refusal below, so weights (even NaN)
+            # were accepted and dropped. `fit_gllvm` refuses the same call.
+            weights === nothing || _refuse_weights("gllvm", "Gaussian prior tables")
             unsupported = filter(k -> !(k in (:priors, :response_names, :g_tol, :iterations, :optimizer)), keys(kwargs))
             isempty(unsupported) || throw(ArgumentError(
                 "gllvm: the Gaussian intercept-only prior route does not accept: $(join(string.(unsupported), ", "))"))
