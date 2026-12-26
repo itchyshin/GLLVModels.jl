@@ -118,7 +118,7 @@ function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
     O = _build_offset_row(fit.ρ, size(Y, 1))
     η = fit.β .+ O .+ fit.Λ * Z'                       # p×n
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """

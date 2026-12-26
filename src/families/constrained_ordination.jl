@@ -147,7 +147,7 @@ function predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::Ab
     U, O = _constrained_residual_modes(fit, Y, X, Nm)
     η = fit.β .+ O .+ fit.Λ * U
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in

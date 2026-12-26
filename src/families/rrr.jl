@@ -74,7 +74,7 @@ function rrr_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
     acc = 0.0
     @inbounds for s in 1:n
         for t in 1:p
-            μ = _clamp_mu(family, linkinv(link, _clamp_eta(η[t, s])))
+            μ = _clamp_mu(family, linkinv(link, _clamp_eta(link, η[t, s])))
             acc += _glm_logpdf(family, μ, N[t, s], Y[t, s])
         end
     end
@@ -172,7 +172,7 @@ function predict(fit::RRRFit, X::AbstractMatrix{<:Real}; type::Symbol = :respons
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
     η = _rrr_eta(fit.β, fit.Λ, fit.B, X)
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 # Post-fit accessors (mirror the covered covariate analogue GllvmCovFit in
