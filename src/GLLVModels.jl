@@ -165,6 +165,7 @@ include("families/variational_exponential.jl") # VA/ELBO marginal — Exponentia
 include("spde_latent.jl")
 include("spatial_latent.jl")            # spatial_latent(): R formula term → fit_spde_latent_gllvm
 include("spatial_modes.jl")              # spatial_indep / spatial_scalar / spatial_dep
+include("plot_data_anisotropy.jl")       # plot_anisotropy / plot_anisotropy2: isotropic-range geometry of SPDE fits
 include("spde_latent_postfit.jl")
 include("phylo_glm.jl")                   # phylogenetic GLLVM for non-Gaussian families (issue #61, working fit)
 include("phylo_poisson_xlv.jl")           # internal S1 proof: phylo + Poisson + predictor-informed LV
@@ -248,6 +249,7 @@ include("screen.jl")                     # screen_gllvmtmb / screen_control / sc
 include("summary_table.jl")              # coef_table: tidy Wald inference table
 include("postfit_tables.jl")             # final missing-surface cluster (core070 §1): deviance, cross-rho profiles,
                                           # predict_cross_covariance, predict_missing, rotate_loadings, tidy, summary, imputed
+include("plot_data_rotated_loadings.jl") # plot_rotated_loadings: plot data for rotated loading tables (after postfit_tables.jl)
 include("cross_lineage_extract.jl")      # extract_Gamma / extract_coevolution_modules / predict_cross_covariance on a GaussianSourcesFit kernel tier (gllvmTMB P1 orientation)
 include("temporal.jl")                   # temporal source: constructors, pre-pass, unit/unit_obs composition, TemporalContractError (gllvmTMB P1 port)
 include("temporal_likelihood.jl")        # exact Gaussian marginal NLL, K_blockdiag ⊗ Sigma_T (+ unit/unit_obs blocks) + sigma_eps² I
@@ -450,6 +452,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        getLV, getLoadings, rotation, ordination, ordiplot, ordination_uncertainty,
        plot_Sigma_table, plot_Sigma_heatmap, plot_correlations,
        extract_lv_effects, lv_effects, predict_spatial, extract_latent_scores,
+       plot_anisotropy, plot_anisotropy2,
        coef_table, GllvmCoefTable, select_lv, LVSelection,
        column_coef, phylo_coef, animal_coef, kernel_coef, spatial_coef,
        ColumnCoefTerm, ColumnCoefTable, GaussianColumnCoefFit, fit_gaussian_column_coef,
@@ -468,6 +471,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        deviance, profile_cross_rho_ci, predict_cross_covariance, predict_missing,
        simulate_unit_trait, simulate_site_trait, profile_cross_rho, rotate_loadings,
        extract_rotated_loadings_table, extract_coevolution_modules, imputed,
+       plot_rotated_loadings,
        tidy, GllvmSummary,
        temporal_indep, temporal_dep, temporal_latent, TemporalTerm, TemporalContractError,
        fit_temporal_gllvm, TemporalGaussianFit, extract_temporal, forecast_temporal,
