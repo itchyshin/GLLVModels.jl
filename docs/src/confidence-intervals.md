@@ -29,8 +29,8 @@ marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
 intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
-types that do not take a `mask` are listed in [`confint`](@ref); for those, a `Y` with
-`missing` cells gives `NaN` standard errors, so intervals are not available.
+types that do not take a `mask` are listed in [`confint`](@ref); for those, Wald and
+profile intervals on a `Y` with `missing` cells are refused with an `ArgumentError`.
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
@@ -40,8 +40,8 @@ offset, so `confint` checks that the objective it rebuilds reproduces the fit's 
 log-likelihood and refuses (with an `ArgumentError`) when it does not, for example
 when the offset is left out, instead of returning the intervals of an offset-free
 model. The check compares like with like, so offset-free fits from the variational
-fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma and
-truncated NB2 families are not refused. It cannot see a wrong offset at cells that
+fitters (`fit_*_gllvm_va`) and `hessian = :fisher` fits of the delta-gamma,
+truncated NB2 and ZIP (without covariates) families are not refused. It cannot see a wrong offset at cells that
 do not enter the likelihood (masked cells; the `y = 0` cells of hurdle and
 separate-predictor delta fits, where the offset sits on the positive part only), and
 the bootstrap draws do use the offset there. AGHQ Poisson and binomial fits keep
@@ -238,6 +238,33 @@ penalty-based profile CI on an unpinned fit's raw loadings.
 ```julia
 fit = fit_gaussian_gllvm(y; K = 2, lambda_constraint = M)   # M: p × K, NaN = free
 loading_profile(fit; y = y, n_grid = 11)
+```
+
+[`confirmatory_lambda`](@ref) builds that matrix from a group hypothesis
+(`loads_on` names the axes each group may load on; other axes are `0`, and
+free cells are `NaN`). The default applies no `+1` anchor. `anchors = nothing`
+auto-picks a lower-triangle `+1` the way gllvmTMB's `anchors = NULL` does.
+[`suggest_lambda_constraint`](@ref) and
+[`suggest_lambda_constraints`](@ref) build the identification scaffolds
+`:lower_triangular`, `:pin_top_one`, and `:none`. On a Gaussian
+[`GllvmFit`](@ref) and on a repeated-measures [`TwoLevelFit`](@ref), the
+same functions also build `:varimax_threshold`, `:wald_retention`, and
+`:profile_retention`. Pass `y` for the Wald and profile conventions, and
+`individual` as well for a two-level fit. `level = :unit_obs` reads the
+within-unit loadings. Standardisation uses
+`sqrt(diag(Σ_total))` at that level, with the unique diagonal included when
+the tier has one, and without the Gaussian observation residual. A
+within-unit matrix is fitted with
+`fit_twolevel_gaussian(...; lambda_constraint_W = M)`. On a fitted model,
+[`suggest_lambda_constraints`](@ref) defaults to
+`("varimax_threshold", "wald_retention")`, matching gllvmTMB 0.9.1. Pass `y`
+for a Gaussian fit and `y` plus `individual` for a two-level fit. Trait names
+and `d` alone still default to the three scaffolds.
+
+```julia
+M = confirmatory_lambda(species, group, 2; loads_on = (A = 1, B = 2))
+fit = fit_gaussian_gllvm(y; K = 2, lambda_constraint = M)
+scaffold = suggest_lambda_constraint(fit; convention = :lower_triangular)
 ```
 
 **Current scope.** Confirmatory loading profiles are available for the ordinary Gaussian latent-variable model only: no phylogenetic or diagonal terms and no fixed-effect covariates `X`. `lambda_constraint` cannot yet be combined with `aghq`, `mask`, `offset`, or predictor-informed latent scores; such fits are refused with an error. The profile grid spacing follows a Wald-standard-error heuristic rather than R's exact spacing rule, and no cross-package numeric comparison against R's `loading_profile()` output has been published yet.

@@ -52,6 +52,7 @@ include("structured_cov.jl")             # spatial_cov, relatedness_cov builders
 include("meta_v.jl")                     # block_V / meta_V known sampling covariance (experimental)
 include("meta_v_fit.jl")                 # internal Gaussian ML for sigma^2 I + known V (not exported)
 include("meta_v_extra.jl")               # internal Poisson Laplace known-V and exact-pair sigma=0 (not exported)
+include("meta_v_latent.jl")              # internal Gaussian ML for latent(d) + known V (not exported)
 include("pedigree.jl")                   # pedigree_to_A / pedigree_to_Ainv_sparse (gllvmTMB twins)
 include("cross_kernel.jl")               # make_cross_kernel: cross-lineage coevolution kernel K* (PGLLVM two-lineage, C0)
 include("extract_gamma.jl")              # extract_Gamma: cross-lineage coevolution estimand Γ = Λ_phy Λ_phyᵀ block
@@ -104,6 +105,7 @@ include("families/truncated_nbinom2.jl") # Zero-truncated NB2 (twin fid 11; shar
 include("families/negbin.jl")            # Negative-binomial (NB2) family pieces (Phase 3)
 include("families/gp1.jl")               # Generalized-Poisson type-1 (GP-1, signed dispersion) — issue #104
 include("families/negbin1.jl")           # Negative-binomial type-1 (NB1, linear variance)
+include("families/truncated_nbinom1.jl")  # Zero-truncated NB1 (R constructor truncated_nbinom1(); shared-φ slice)
 include("families/beta.jl")              # Beta family pieces (Phase 3)
 include("families/ordinal.jl")           # Ordinal (cumulative-logit) family pieces (Phase 3)
 include("families/gamma.jl")             # Gamma (positive continuous) family pieces (Phase 3)
@@ -117,6 +119,7 @@ include("families/studentt.jl")          # Student-t (heavy-tailed continuous, f
 include("families/lognormal.jl")         # one-part lognormal (twin fid 3)
 include("families/gengamma.jl")          # generalised gamma, Prentice mean parameterisation (experimental)
 include("families/multinomial.jl")       # unordered categorical FE softmax (twin fid 16; v1 no LV)
+include("families/multinomial_latent.jl") # EXPERIMENTAL d=1 Laplace categorical (twin latent())
 include("families/twopart.jl")           # Two-part substrate + Delta-lognormal / Delta-Gamma / Hurdle (Phase 3)
 include("families/aghq_delta_gamma.jl")  # Delta-Gamma (shared latent, per-trait alpha) AGHQ problem + fitter
 include("families/beta_hurdle.jl")       # Beta-hurdle (Bernoulli × Beta) two-part family
@@ -191,6 +194,7 @@ include("ordination_uncertainty.jl")      # per-site latent-score uncertainty (c
 include("confint.jl")                    # Wald
 include("confint_profile.jl")            # profile likelihood
 include("loading_profile_confirmatory_internal.jl")  # D3 confirmatory pins (not exported)
+include("confirmatory_lambda.jl")        # confirmatory_lambda / suggest_lambda_constraint(s)
 include("confint_bootstrap.jl")          # parametric bootstrap
 include("confint_derived.jl")            # derived quantities (Σ_y, communality, ...)
 include("loading_profile_confirmatory.jl") # D3 Stage 1 confirmatory loading_profile export
@@ -317,6 +321,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        icc_wald_ci, phylo_signal_wald_ci,
        standardized_loading_wald_ci, raw_loading_wald_ci, loading_ci, flag_unreliable_loadings,
        loading_profile_exploratory, loading_profile,
+       confirmatory_lambda, suggest_lambda_constraint, suggest_lambda_constraints,
        profile_ci_total_variance, profile_ci_phylo_signal,
        slope_sd_ci, standard_errors,
        latent_score_sd, getREsd, bootstrap_Sigma, bootstrap_Sigma_r, BootstrapSigmaR, tmbprofile_wrapper, profile_targets, profile_curve_targets,
@@ -383,6 +388,8 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        gengamma, GenGamma, GenGammaFit, gengamma_logpdf,
        gengamma_independent_loglik, fit_gengamma_independent,
        Multinomial, MultinomialFit, fit_multinomial_gllvm,
+       MultinomialLatentFit, fit_multinomial_gllvm_latent,
+       multinomial_latent_marginal_loglik,
        Ordinal, ordinal_logit, OrdinalLogit, fit_ordinal_gllvm, OrdinalFit,
        fit_ordinal_gllvm_pertrait, OrdinalPerTraitFit,
        fit_ordinal_gllvm_pertrait_cov, OrdinalPerTraitCovFit,

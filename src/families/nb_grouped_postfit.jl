@@ -251,7 +251,7 @@ function residuals(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
     μ = predict(fit, Y; type = :response, N = N, mask = mask, offset = offset)
     cell = type === :pearson ?
         ((y, m, φ) -> (y - m) / sqrt(m * (1 + φ))) :
-        ((y, m, φ) -> _ds_z_discrete(NegativeBinomial(m / φ, 1 / (1 + φ)), y, rand(rng)))
+        ((y, m, φ) -> _ds_z_discrete(_NB2Mean(m, m / φ), y, rand(rng)))
     return _grouped_glm_residuals(cell, Y, μ, fit.φ[fit.group], mask)
 end
 

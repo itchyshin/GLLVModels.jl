@@ -159,4 +159,28 @@ predict(fitb, Yb)               # fitted probabilities
 residuals(fitb, Yb)             # Dunn–Smyth (set rng to reproduce)
 ```
 
-See also: [Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md).
+## Communality and correlation denominators
+
+This section is about Gaussian fits (`GllvmFit`).
+[`communality`](@ref)`(fit)` divides by the variance of the unit tier only: the
+loadings and that tier's unique variances. This is what R reports with
+`extract_communality(level = "unit")`, and it equals
+`extract_communality(fit; level = :unit)`. The default fit has `has_diag = false`;
+the value is then exactly 1.0 for every trait, because the unit tier holds nothing
+but the loadings.
+
+`communality(fit; denominator = :site)` divides by the per-trait, per-site variance
+[`sigma_y_site`](@ref)`(fit)[t, t]` instead: unit-tier loadings, the optional W-tier,
+the residual `σ_eps²`, and any diagonal terms the fit carries. This is the
+`level = :total` quantity of [`extract_communality`](@ref), and
+[`correlation`](@ref) uses the same variances. `sigma_y_site` leaves out the
+phylogenetic part, so on a phylogenetic fit it is not the full marginal variance of
+a trait. With `has_diag = true` and no W-tier the two denominators are the same.
+
+For a one-part non-Gaussian fit, such as `fitb` above, pass the data:
+`communality(fitb, Yb)`. Its denominator uses [`link_residual`](@ref) in place of
+`σ_eps²`, and `extract_communality` has no method for such a fit.
+
+## See also
+
+[Get started](quickstart.md) · [Response families](response-families.md) · [Reference](api.md)

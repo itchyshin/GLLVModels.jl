@@ -47,6 +47,12 @@ Gaussian models fitted with adaptive Gaussian quadrature and dense-Laplace
 non-Gaussian models such as Binomial. Expected-category predictions for ordinal
 responses and prediction standard errors are not available through this helper.
 
+For a Gaussian full-information fit of a missing site-level predictor
+(`fit_gaussian_mi_fiml`), call `predict_missing(fit, x; y = Y)`. That returns
+one row per site. Observed predictor values are left as recorded, with a
+standard error of zero. Missing sites get the plug-in conditional mean,
+standard error, and normal interval of `x` given the observed responses.
+
 `predict_cross_covariance(fit, K)` returns the pair-level cross-covariance
 `kernel_value * gamma_shape` implied by a supplied kernel matrix `K`. On a
 `GllvmFit` the shape block is the phylo-loading cross block. On a
@@ -54,9 +60,12 @@ responses and prediction standard errors are not available through this helper.
 trait covariance `Λ_row Λ_colᵀ`. The table keeps `gamma_shape` on the shape
 scale. A kernel built by `make_cross_kernel` already carries its fixed `rho`
 inside `K`; retain that multiplier with your analysis.
+
 `imputed(fitmi, x)` returns point estimates for supported Gaussian models fitted
-with full-information maximum likelihood. It does not compute conditional
-standard errors; every row reports `status = :se_not_computed`.
+with full-information maximum likelihood. Without `y`, it does not compute
+conditional standard errors; every row reports `status = :se_not_computed`.
+Pass the response matrix as `y` to fill missing predictor entries with the same
+conditional means and standard errors as `predict_missing(fitmi, x; y)`.
 
 ## Sensitivity: cross-trait correlation profiling
 

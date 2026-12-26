@@ -27,7 +27,10 @@ function _validate_ridge_tau(tau::AbstractVector{<:Real})
     isempty(tau) && throw(ArgumentError(
         "tau must be one or more positive numbers (Inf is allowed)"))
     any(isnan, tau) && throw(ArgumentError("tau must not contain NaN"))
-    all(t -> t > 0 || isinf(t), tau) || throw(ArgumentError(
+    # `Inf > 0` is true, so `t > 0` already admits +Inf. The old `|| isinf(t)`
+    # clause also admitted `-Inf` (`isinf(-Inf)`), which gllvmTMB rejects
+    # (`any(tau <= 0)`). `-Inf` then took the plain-ML branch (`isinf`).
+    all(t -> t > 0, tau) || throw(ArgumentError(
         "tau must be positive (use Inf for plain ML without ridge)"))
     return sort(collect(Float64, tau))
 end

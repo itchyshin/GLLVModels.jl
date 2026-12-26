@@ -104,9 +104,14 @@ end
 # fails, so the inner Newton can stop gracefully. A = Λ'WΛ + I is SPD by
 # construction but can be numerically singular when the Fisher weights blow up
 # (huge μ at the η clamp — e.g. a Poisson rate driven to exp(30)).
+# `InterruptException` (Ctrl-C) is rethrown, not turned into `nothing`. That covers this
+# solve only: the objectives of most family fits (Poisson, NB2, NB1, binomial, Gamma, Beta
+# and others) have their own `catch`, which can still swallow it, so such a fit may keep
+# running.
 _safe_solve(A, b) = try
     A \ b
-catch
+catch e
+    e isa InterruptException && rethrow()
     nothing
 end
 

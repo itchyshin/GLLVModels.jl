@@ -15,7 +15,7 @@ const AnyGllvmFit = Union{
     BinomialFit, NBFit, BetaFit, GammaFit, OrdinalFit, OrdinalPerTraitFit,
     OrdinalPerTraitCovFit, TweedieFit, StudentTFit, ExponentialFit, LognormalFit,
     MultinomialFit, TruncatedPoissonFit, TruncatedNegBin2Fit, TruncatedNegBin2PerTraitFit,
-    CensoredPoissonFit, GP1Fit, NB1Fit, COMPoissonFit, BetaBinomialFit,
+    TruncatedNegBin1Fit, CensoredPoissonFit, GP1Fit, NB1Fit, COMPoissonFit, BetaBinomialFit,
     BetaBinomialGroupedFit, BetaBinomialGroupedCovFit, BetaHurdleFit,
     DeltaLogNormalFit, HurdlePoissonFit, HurdleNBFit, DeltaGammaFit,
     ZIPFit, ZIPCovFit, ZINBFit, ZINBCovFit, ZIBFit, ZIBCovFit, ZiFit,
@@ -88,6 +88,29 @@ end
 # training unit count, so there only the response count p (rows of Λ) is checked.
 _check_prediction_modes(modes::Symbol) = modes in (:refit, :training) ||
     throw(ArgumentError("predict: modes must be :refit or :training; got :$modes"))
+
+# Response support for the Laplace `predict` (hence `fitted` and `residuals`): the observed
+# cells must satisfy the fitter's own rule (#730). The mode search has no such check, so a
+# negative count or more successes than trials gave finite, meaningless fitted values. AGHQ
+# fits do not come here: they validate the response, with their stored mask and trials.
+function _check_predict_response_support(fit::PoissonFit, Y::AbstractMatrix, mask)
+    observed = _resolve_obs_mask_cells(mask, Y)
+    W = fit.weights
+    if W !== nothing && size(W) == size(Y)       # zero weight drops the cell, as in the fitter
+        observed = observed === nothing ? W .> 0 : observed .& (W .> 0)
+    end
+    return _check_response_support(:count, Y, observed; caller = "predict")
+end
+
+function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, mask, N)
+    N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
+        "predict: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
+        "cell of Y."))
+    hint = N === nothing ? " `N` was not given, so one trial per cell is assumed: if the fit " *
+        "was made with trial counts, pass them to `predict` as `N`." : ""
+    return _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y);
+                                   caller = "predict", N = N, hint = hint)
+end
 
 function _prediction_mode_offset(fit, Y::AbstractMatrix, O, modes::Symbol)
     _check_prediction_modes(modes)
@@ -422,6 +445,7 @@ function predict(fit::BinomialFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : _binomial_aghq_probability.(eta,Ref(fit.link))
     end
+    _check_predict_response_support(fit, Y, mask, N)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total,
@@ -786,10 +810,11 @@ _nparams(f::PhyloGaussianFit) = 3
 _nparams(f::PoissonRandomSlopeFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + div(f.q * (f.q + 1), 2))
 _nparams(f::SPDEGaussianFit) = 4
 _nparams(f::StudentTFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + length(f.σ) + (f.estimated_nu ? length(f.ν) : 0))
+_nparams(f::TruncatedNegBin1Fit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + 1)
 _nparams(f::TruncatedNegBin2Fit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + length(f.r))
 _nparams(f::TruncatedNegBin2PerTraitFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)) + length(f.r))
 _nparams(f::TruncatedPoissonFit) = (p = size(f.Λ, 1); K = size(f.Λ, 2); length(f.β) + (p * K - div(K * (K - 1), 2)))
-_nparams(f::TwoLevelFit) = (p = size(f.Λ_B, 1); K_B = size(f.Λ_B, 2); K_W = size(f.Λ_W, 2); p * K_B - div(K_B * (K_B - 1), 2) + p * K_W - div(K_W * (K_W - 1), 2) + length(f.σ²_B) + length(f.σ²_W))
+_nparams(f::TwoLevelFit) = (p = size(f.Λ_B, 1); K_B = size(f.Λ_B, 2); K_W = size(f.Λ_W, 2); p * K_B - div(K_B * (K_B - 1), 2) + p * K_W - div(K_W * (K_W - 1), 2) + length(f.σ²_B) + length(f.σ²_W) - length(_twolevel_pinned_indices(f)))   # pinned loadings are not free
 
 function _nparams(fit)
     k = 0
@@ -859,10 +884,29 @@ Bayesian information criterion `k·log(n) − 2ℓ`. `n` is a directly supplied
 observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
 cell-count convention, not the number of sites.
+
+A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
+`ArgumentError` that asks for `Y` or `n`.
 """
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
+
+"""
+    bic(fit::PoissonFit)
+
+Always an `ArgumentError`: a weighted fit gives the same refusal as [`aic`](@ref), and any
+other fit asks for the observation count, as `bic(fit, n)` or `bic(fit, Y)`.
+"""
+function StatsAPI.bic(fit::PoissonFit)
+    _loglik(fit)                       # weighted fit: same refusal as aic(fit)
+    throw(ArgumentError("bic for PoissonFit needs the number of observations: supply n or Y, " *
+        "as bic(fit, n) or bic(fit, Y)."))
+end
+
+StatsAPI.bic(fit::GllvmCovFit) = throw(ArgumentError(
+    "bic for GllvmCovFit needs the number of observations: use bic(fit, Y), or bic(fit, n) " *
+    "for another observation count."))
 
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
 # `nothing`). Only the size is compared, as for the stored offset in `predict`.
@@ -888,6 +932,8 @@ do not retain the mask they were fitted with, so pass it explicitly here for a
 masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
 the training size whose eltype does not allow `missing` (for example with imputed
 values in the unobserved cells), its training mask is counted.
+A vector mask with one entry per cell, such as `vec(mask)`, gives the same count. A `mask`
+of any other size throws a `DimensionMismatch` (so does `bic(fit, Y; mask)`).
 
 For a fit made from a response vector (`PhyloGaussianFit`, `BranchREFit`, `MultinomialFit`),
 `y` may be that vector: it is counted as one column, by the same rule. There is no
@@ -901,13 +947,21 @@ stores the training site count on `pars.n_sites` (masked/offset fits use the
 stored training mask when present).
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    mask !== nothing && return _count_mask(mask, Y)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     fit isa GllvmFit && begin
         m = _training_gaussian_mask(fit, Y)
         m !== nothing && return count(m)
     end
     return length(Y)
+end
+# observed cells of a mask for the matrix `Y`: the mask has the size of `Y`, or is a vector with
+# one entry per cell (`vec(mask)`), whose count is the same. Any other shape is refused.
+function _count_mask(mask, Y)
+    size(mask) == size(Y) || (ndims(mask) == 1 && length(mask) == length(Y)) ||
+        throw(DimensionMismatch("mask must have the same size as Y, $(size(Y)), or be a vector " *
+                                "of length $(length(Y)); got size $(size(mask)) (#1629)"))
+    return count(mask)
 end
 
 # Number of traits (rows of the training `Y`) a fit was made with, or `nothing` when the fit does
@@ -957,7 +1011,14 @@ end
 # `nobs(fit, Y)`, and a vector `y` has no such method (#1164). Count it as the single column
 # it is; same rule as the matrix method (mask, then `missing`, then `length`).
 StatsAPI.nobs(fit::Union{PhyloGaussianFit, BranchREFit, MultinomialFit}, y::AbstractVector;
-              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = mask)
+              mask = nothing) = StatsAPI.nobs(fit, reshape(y, :, 1); mask = _vector_y_mask(mask, y))
+# a mask for a response vector is a vector or an n-by-1 matrix; same length but another shape is refused
+_vector_y_mask(::Nothing, y) = nothing
+function _vector_y_mask(mask, y)
+    (ndims(mask) == 1 || size(mask) == (length(y), 1)) ||
+        throw(DimensionMismatch("mask for a response vector must be a vector or $(length(y))x1; got size $(size(mask)) (#1629)"))
+    return reshape(mask, :, 1)
+end
 StatsAPI.nobs(fit::TwoLevelFit) = size(fit.Λ_B, 1) * fit.nindiv
 StatsAPI.nobs(fit::GaussianRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
 StatsAPI.nobs(fit::PoissonRandomSlopeFit) = size(fit.Λ, 1) * fit.nlevels
@@ -1012,7 +1073,7 @@ StatsAPI.bic(fit::_IcAghqFit, n::Integer) =
 StatsAPI.bic(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 function StatsAPI.nobs(fit::_IcAghqFit, Y::AbstractMatrix; mask = nothing)
-    mask !== nothing && return count(mask)
+    mask !== nothing && return _count_mask(mask, Y)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     return length(Y)
 end
@@ -1341,6 +1402,7 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : exp.(eta)
     end
+    _check_predict_response_support(fit, Y, mask)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=mask,offset=Omode)
@@ -3243,7 +3305,7 @@ function residuals(fit::HurdleNBFit, Y::AbstractMatrix{<:Real};
             R[t, s] = _ds_z(0.0, 1 - πt, 1.0, πt, rand(rng); lmass = log1p(-πt))
         else
             μ = max(exp(ηc[t, s]), floatmin(Float64))   # as in the hurdle-Poisson method
-            nb = NegativeBinomial(r, r / (r + μ))
+            nb = _NB2Mean(μ, r)                          # as `residuals(::NBFit)`
             R[t, s] = _hurdle_ds_z(πt, nb, exp(-r * log1p(μ / r)), _hurdle_q_nb(μ, r), y, rand(rng))
         end
     end
@@ -4264,6 +4326,116 @@ function predict(fit::GllvmCovFit, X::AbstractArray{<:Real, 3}; type::Symbol = :
     η = fit.β .+ O
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))
+end
+
+function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing,
+               kwargs...)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    getLV(fit, Y, X; kwargs...)
+end
+
+"""
+    predict(fit::GllvmCovFit, Y; X = nothing, kwargs...) -> p×n matrix
+
+Keyword form of [`predict(fit, Y, X)`](@ref). Omitting `X` (or passing
+`X = nothing`) throws the same `ArgumentError` as the two-argument method:
+this fit estimated fixed effects β; provide the same `X` to `getLV`,
+`predict`, `fitted`, or `residuals`. When `X` is supplied, delegates to
+`predict(fit, Y, X; kwargs...)`.
+"""
+function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    return predict(fit, Y, X; kwargs...)
+end
+
+"""
+    fitted(fit::GllvmCovFit, Y; X = nothing, kwargs...) -> p×n matrix
+
+Keyword form of [`fitted(fit, Y, X)`](@ref). Omitting `X` (or passing
+`X = nothing`) throws the same `ArgumentError` as [`fitted(fit, Y)`](@ref) on
+a covariate fit: this fit estimated fixed effects β; provide the same `X` to
+`getLV`, `predict`, `fitted`, or `residuals`.
+"""
+function fitted(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    return predict(fit, Y; X = X, type = :response, kwargs...)
+end
+
+"""
+    residuals(fit::GllvmCovFit, Y; X = nothing, type=:dunnsmyth, rng=..., N=nothing) -> p×n matrix
+
+Conditional residuals for a covariate fit at `η = β + Xγ + Λẑ`. Pass the same
+`(p, n, q)` design `X` as at fit time (positional `residuals(fit, Y, X; …)` or
+keyword `X = X`). Omitting `X` throws `ArgumentError`. For a Binomial fit, `N`
+defaults to the trial counts stored on the fit, matching [`fitted`](@ref).
+"""
+function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
+                   type::Symbol = :dunnsmyth,
+                   rng::AbstractRNG = Random.default_rng(),
+                   N::Union{Nothing, AbstractMatrix} = nothing)
+    residuals(fit, Y; X = X, type = type, rng = rng, N = N)
+end
+
+function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real};
+                   X = nothing,
+                   type::Symbol = :dunnsmyth,
+                   rng::AbstractRNG = Random.default_rng(),
+                   N::Union{Nothing, AbstractMatrix} = nothing)
+    X === nothing && throw(ArgumentError(
+        "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    type in (:dunnsmyth, :pearson) ||
+        throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    p, n = size(Y)
+    Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
+    μ = predict(fit, Y; X = X, type = :response, N = Nm)
+    if type === :pearson
+        if fit.family isa Poisson
+            return (Y .- μ) ./ sqrt.(μ)
+        elseif fit.family isa NegativeBinomial
+            r = fit.dispersion
+            return (Y .- μ) ./ sqrt.(μ .+ μ .^ 2 ./ r)
+        elseif fit.family isa NB1
+            φ = fit.dispersion
+            return (Y .- μ) ./ sqrt.(μ .* (1 .+ φ))
+        elseif fit.family isa Binomial
+            return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))
+        elseif fit.family isa Beta
+            φ = fit.dispersion
+            return (Y .- μ) ./ sqrt.(μ .* (1 .- μ) ./ (1 .+ φ))
+        elseif fit.family isa Gamma
+            α = fit.dispersion
+            return (Y .- μ) ./ sqrt.(μ .^ 2 ./ α)
+        else
+            return (Y .- μ) ./ μ
+        end
+    end
+    R = Matrix{Float64}(undef, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        y, mu = Y[t, s], μ[t, s]
+        if fit.family isa Poisson
+            R[t, s] = _ds_z_discrete(Poisson(mu), y, rand(rng))
+        elseif fit.family isa NegativeBinomial
+            r = fit.dispersion
+            R[t, s] = _ds_z_discrete(NegativeBinomial(r, r / (r + mu)), y, rand(rng))
+        elseif fit.family isa NB1
+            R[t, s] = _ds_z_discrete(NegativeBinomial(mu / fit.dispersion, 1 / (1 + fit.dispersion)), y, rand(rng))
+        elseif fit.family isa Binomial
+            d = Binomial(Nm[t, s], clamp(mu, 1e-12, 1 - 1e-12))
+            R[t, s] = _ds_z_discrete(d, y, rand(rng))
+        elseif fit.family isa Beta
+            φ = fit.dispersion
+            mc = clamp(mu, 1e-6, 1 - 1e-6)
+            R[t, s] = _ds_z_continuous(Beta(mc * φ, (1 - mc) * φ), clamp(y, 1e-6, 1 - 1e-6))
+        elseif fit.family isa Gamma
+            R[t, s] = _ds_z_continuous(Gamma(fit.dispersion, mu / fit.dispersion), max(float(y), 1e-300))
+        else
+            R[t, s] = _ds_z_continuous(Exponential(mu), max(float(y), 1e-300))
+        end
+    end
+    return R
 end
 
 function Base.show(io::IO, ::MIME"text/plain", fit::GllvmCovFit)

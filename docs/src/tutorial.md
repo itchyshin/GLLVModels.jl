@@ -782,7 +782,8 @@ names `σ²_phy`).
 #### R-convention precision (`PrecisionPhy`) and the `correlation` estimand
 
 `AugmentedPhy` (from `augmented_phy`/`make_phy`) is the native-Julia
-representation: leaves-first, root included, raw branch lengths — the
+representation: leaves-first (`make_phy` keeps the node numbers of its edge
+list), root included, raw branch lengths — the
 convention `σ²_phy` fits under by default. R's `gllvmTMB` twin instead ships a
 **precision** already reduced to one canonical form (root dropped,
 internal-first/tips-last, unit root-to-tip height baked in) — the shape
