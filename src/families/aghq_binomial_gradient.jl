@@ -104,7 +104,8 @@ end
 
 # Compare the final value to the existing evaluator and certify the total
 # gradient. Re-evaluate after the optimizer returns its selected parameters.
-function _aghq_logit2_direct(start, problem, controls; free=eachindex(start))
+function _aghq_logit2_direct(start, problem, controls; free=eachindex(start),
+        objective=problem.objective, prior_penalty=nothing)
     theta = copy(start)
     function evaluate(x)
         theta[free] = x
@@ -118,6 +119,11 @@ function _aghq_logit2_direct(start, problem, controls; free=eachindex(start))
         evaluation = _aghq_logit2_value_gradient(problem, theta, caches)
         evaluation === nothing && return nothing
         value, gradient = evaluation
+        if prior_penalty !== nothing
+            packed = collect(Float64, theta)
+            value += prior_penalty(packed)
+            gradient = gradient .+ ForwardDiff.gradient(prior_penalty, packed)
+        end
         return (value=value, gradient=gradient[free], caches=caches)
     end
     initial = evaluate(start[free])
@@ -144,14 +150,14 @@ function _aghq_logit2_direct(start, problem, controls; free=eachindex(start))
     result = evaluate(x)
     result === nothing && return nothing
     g = maximum(abs, result.gradient)
-    value = problem.objective(theta, result.caches)
+    value = objective(theta, result.caches)
     relative = g / max(1, abs(value))
     if !isfinite(value) || abs(result.value - value) > 1e-8 ||
             value > initial.value + 1e-10 ||
             !(g < controls.grad_tol || relative < controls.grad_tol_rel)
         return nothing
     end
-    frozen = _aghq_outer_gradient(t -> problem.objective(t, result.caches), theta)
+    frozen = _aghq_outer_gradient(t -> objective(t, result.caches), theta)
     return (parameters=copy(theta), objective=value, adaptation=result.caches,
         usable=true, converged=true, stop_reason=:converged, error=nothing,
         passes=Optim.iterations(opt), trace=NamedTuple[], frozen_gradient_max=frozen,
@@ -160,12 +166,14 @@ function _aghq_logit2_direct(start, problem, controls; free=eachindex(start))
         curvature_repairs=0)
 end
 
-function _aghq_logit2_multistart(starts, problem, controls)
+function _aghq_logit2_multistart(starts, problem, controls; objective=problem.objective,
+        prior_penalty=nothing)
     # Keep the existing mode and fit fallbacks independently for each start.
     runs = map(starts) do start
-        result = _aghq_logit2_direct(start, problem, controls)
+        result = _aghq_logit2_direct(start, problem, controls;
+            objective=objective, prior_penalty=prior_penalty)
         result === nothing ?
-            aghq_outer_optimize(start, problem.adapt, problem.objective;
+            aghq_outer_optimize(start, problem.adapt, objective;
                 _aghq_outer_controls(controls)...) : result
     end
     winner = _aghq_select_run(runs)
