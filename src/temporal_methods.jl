@@ -173,7 +173,8 @@ end
 # ---------------------------------------------------------------------------
 
 _temporal_bound_formula(f::TemporalGaussianFit) =
-    StatsModels.apply_schema(f.formula, StatsModels.schema(f.formula, f.data),
+    StatsModels.apply_schema(f.formula,
+        StatsModels.schema(f.formula, _temporal_design_columns(f.formula, f.data)),
         StatsModels.StatisticalModel)
 
 """
@@ -260,7 +261,8 @@ function forecast_temporal(fit, newdata; se_fit=false)
             _temporal_fit_abort(fit, "The AR1 forecast lag is too large: a forecast occasion must be less than 2^63 after the first fitted occasion of its series.")
     end
 
-    X_new = StatsModels.modelcols(_temporal_bound_formula(fit).rhs, nd)
+    X_new = StatsModels.modelcols(_temporal_bound_formula(fit).rhs,
+        _temporal_design_columns(fit.formula, nd))
     X_new = X_new isa AbstractVector ? reshape(X_new, :, 1) : X_new
     eta_new = X_new * fit.beta
     residual = fit.y .- fit.X * fit.beta
