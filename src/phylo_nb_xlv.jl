@@ -171,7 +171,20 @@ function _phylo_nb_xlv_mode(Y, beta, Lambda, alpha_lv, r, mean_eta, Q, leaf_pos;
             end
             step *= 0.5
         end
-        accepted || return nothing, nothing, nothing
+        if !accepted
+            # Refused at every length: decided by rounding of q, or a real failure
+            # (`_phylo_xlv_roundoff_step`, refs #1623).
+            rescued = _phylo_xlv_roundoff_step(
+                (z, v) -> _phylo_nb_xlv_logpost(
+                    Y, beta, Lambda, alpha_lv, r, mean_eta, Q, leaf_pos, z, v),
+                (z, v) -> first(_phylo_nb_xlv_grad_hessian(
+                    Y, beta, Lambda, alpha_lv, r, mean_eta, Q, leaf_pos, z, v;
+                    hessian = :step)),
+                eps, u, delta, q0, grad)
+            rescued === nothing && return nothing, nothing, nothing
+            eps, u = rescued
+            step = 1.0
+        end
         if step * max_delta < tol
             mode_found = true
             break
@@ -213,6 +226,7 @@ function _phylo_nb_xlv_marginal_loglik(Y::AbstractMatrix, beta::AbstractVector,
     beta_c = Vector{Float64}(beta)
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
+    _check_finite_covariates(X_lv, "_phylo_nb_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -340,6 +354,7 @@ function _fit_phylo_nb_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_nb_xlv"; unit = :site, name = "X_lv")
     _check_response_support(:count, Y, nothing; caller = "_fit_phylo_nb_xlv")
     theta0 = _phylo_nb_xlv_theta0(Y, K, X_lv;
                                   beta_init = beta_init,

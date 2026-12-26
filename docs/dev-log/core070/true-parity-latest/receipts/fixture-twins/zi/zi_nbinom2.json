@@ -15,7 +15,7 @@
   },
   "source_test": {
     "path": "test/test_zi_twin.jl",
-    "sha256": "168d9684aa117172dbf83695387c0c523fb7c134ceb45f0b0d551690722ef6c2"
+    "sha256": "e5df1a63fa7bc4a741d67a100763e606a86a0af25d253813dd4ee9965f6b33cd"
   },
   "what_this_is_not": "Values are copied from the tracked fixture; the Julia side is the optimum recorded there, not a fresh fit made by this tool.",
   "comparison": {
@@ -30,9 +30,9 @@
         "julia_value": -1351.8308942064405,
         "abs_diff": 1.0435314834467135e-08,
         "tolerance": 1e-06,
-        "tolerance_source": "test/test_zi_twin.jl:195",
+        "tolerance_source": "test/test_zi_twin.jl:234",
         "tolerance_source_line": "@test d_opt < 1e-6",
-        "note": "Test asserts |fit.loglik - R logLik|; the fixture's julia_loglik is the recorded Julia optimum (header of zi_p1.toml), and line 198 asserts a rerun reproduces it to 1e-6."
+        "note": "Test asserts |fit.loglik - R logLik|; the fixture's julia_loglik is the recorded Julia optimum (header of zi_p1.toml), and line 237 asserts a rerun reproduces it to 1e-6."
       },
       {
         "case_id": "P1-FIXTURE-ZI-NBINOM2-CROSS-OBJECTIVE-R-AT-JULIA-OPTIMUM",
@@ -43,7 +43,7 @@
         "julia_value": -1351.8308942064405,
         "abs_diff": 4.0949998947326094e-10,
         "tolerance": 1e-06,
-        "tolerance_source": "test/test_zi_twin.jl:197",
+        "tolerance_source": "test/test_zi_twin.jl:236",
         "tolerance_source_line": "@test d_cross_r < 1e-6",
         "note": "Both sides are stored in the fixture exactly as the test reads them."
       },
@@ -64,7 +64,7 @@
         ],
         "abs_diff": 5.7013511167713915e-06,
         "tolerance": 0.001,
-        "tolerance_source": "test/test_zi_twin.jl:200",
+        "tolerance_source": "test/test_zi_twin.jl:239",
         "tolerance_source_line": "@test d_beta < 1e-3",
         "note": "Test asserts max|fit.beta - R beta|; the fixture's julia_beta is the recorded Julia optimum."
       }

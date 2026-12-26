@@ -87,7 +87,8 @@ function flag_unreliable_loadings(fit::GllvmFit, y::AbstractMatrix;
             C = cholesky(Symmetric((H .+ H') ./ 2); check = false)
             issuccess(C) && (V = inv(C))
         end
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         V = nothing
     end
     pd = V !== nothing
