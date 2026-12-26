@@ -327,6 +327,9 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
     fate = caller == "fit_hurdle_poisson_gllvm" ?
         "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so `converged = true` does not mean either is identified." :
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified."
+    if caller == "fit_poisson_gllvm" && _all_species_all_zero_counts(Y, mask)
+        fate = "under the log link no intercept has a finite maximum-likelihood value (each ends at a large negative number set by where the optimiser stops), so the fit is reported as not converged (`converged = false`)."
+    end
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but $fate$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
     return nothing
 end

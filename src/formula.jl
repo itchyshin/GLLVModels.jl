@@ -296,7 +296,8 @@ For `Normal()`, `pervar=true` instead selects
 `fixed_residual_sd=c` passes an explicit fixed residual scale to this route;
 it does not choose R's data-dependent scale automatically. Categorical contrasts
 follow StatsModels' rank rules. Do not also supply `X` with a formula; every route
-throws an `ArgumentError` if you do.
+throws an `ArgumentError` if you do. After a `pervar=true` fit, `predict(fit, Y)` and
+`getLV(fit, Y)` work on the training data without `X`.
 The default shared-variance route uses the same design when the formula has
 covariates.
 With no covariates it reduces to the intercept-only fit. Supplied table columns
@@ -421,7 +422,8 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         family isa Normal || throw(ArgumentError("pervar=true requires family=Normal()"))
         haskey(kwargs, :X) && throw(ArgumentError("do not supply X with a pervar formula; the formula defines the complete mean"))
         X = _pervar_formula_design(formula.rhs, cols, p, n; contrasts=contrasts)
-        return fit_gllvm(Y; family=family, K=K, pervar=true, X=X, kwargs...)
+        return _with_formula_mean(
+            fit_gllvm(Y; family=family, K=K, pervar=true, X=X, kwargs...), X)
     end
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
     q = size(mm, 2)
