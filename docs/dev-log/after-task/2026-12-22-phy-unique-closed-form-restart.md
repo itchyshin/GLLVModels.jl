@@ -127,3 +127,5 @@ Covered: Gaussian exact fits with `has_phy_unique`, one or two latent factors, w
 ## 13. Addition, 25 December 2026
 
 Shinichi chose the other rule of section 5 (item 4 of the 23 December sheet): the new start is always run and kept only when it is better. `src/fit.jl`, the test and the news now say so. The table in section 5 was measured before the stop rule of #1632 and without the per-site mode search of #2133; it should be measured again if #2133 lands.
+
+Measured again after the join with the mode search (same day, `claude/join-items-20261225`; the design is in `2026-12-25-join-items-4-5-15-23.md`): on 1728 simulated fits the always-run start ended at the same log-likelihood as the conditional one in every fit, because the mode search already reaches those modes, and the fits took 1.5 times as long.
