@@ -1,4 +1,4 @@
-using GLLVModels, Test, LinearAlgebra, Random, Statistics
+using GLLVModels, Test, LinearAlgebra, ForwardDiff, Random, Statistics
 using Distributions: Normal, Poisson, quantile
 using StatsModels: @formula
 
@@ -15,6 +15,32 @@ using StatsModels: @formula
 # sdreport random-effect SE. Observed x is left as recorded, with SE 0.
 
 const _ATOL = 1e-10
+
+# The covariate coefficients at the exact maximum of the likelihood next to a fit, by Newton
+# steps on the function the fitter minimises. The fitter stops when the log-likelihood no
+# longer changes in Float64. Near a maximum that leaves the parameters uncertain by about
+# sqrt(eps * |logLik|), here a few 1e-8, and where it stops depends on the processor. So two
+# fits of one model agree to 1e-8 at the maximum, not at their stopping points. `moved` is
+# the largest parameter change and `gradient` the largest slope left.
+function _mi_optimum(fit, y, x, Z)
+    p, K = size(fit.Λ)
+    n, q = size(Z)
+    seen = [!ismissing(v) for v in y]
+    y0 = [seen[t, s] ? Float64(y[t, s]) : 0.0 for t in 1:p, s in 1:n]
+    rows = [findall(view(seen, :, s)) for s in 1:n]
+    isobs = [!ismissing(v) for v in x]
+    xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
+    nll(θ) = GLLVModels._mi_fiml_nll(θ, y0, xobs, isobs, Z, p, n, K, q, rows)
+    start = vcat(fit.a, fit.b_x, fit.μ_x, fit.γ, log(fit.σ_x), log(fit.σ_eps), vec(fit.Λ))
+    θ = copy(start)
+    for _ in 1:3
+        H = Symmetric(ForwardDiff.hessian(nll, θ))
+        isposdef(H) || error("the fit is not near a maximum of the likelihood")
+        θ -= H \ ForwardDiff.gradient(nll, θ)
+    end
+    return (γ = θ[(p + 3):(p + 2 + q)], moved = norm(θ - start, Inf),
+            gradient = norm(ForwardDiff.gradient(nll, θ), Inf))
+end
 
 function _oracle_conditional(fit, y, x, Z, s)
     p = size(y, 1)
@@ -353,9 +379,20 @@ end
     # the right-hand side together leaves the imputed predictor in place.
     fit_swap = fit_gaussian_mi_fiml(ym, x; K = K, Z = Z[:, [2, 1]],
         missing = ctrl, impute = impute_model(@formula(x ~ w + z)))
-    @test fit_swap.γ ≈ reverse(fit.γ) atol = 1e-8
-    @test fit_swap.eblup_x ≈ fit.eblup_x atol = 1e-8
-    @test imputed(fit_swap, x; y = ym, Z = Z[:, [2, 1]]).estimate ≈ tab.estimate atol = 1e-8
+    # The two fits may stop at different points (see `_mi_optimum`), so each is first
+    # shown to be next to its maximum, and the maxima are then compared.
+    top = _mi_optimum(fit, ym, x, Z)
+    top_swap = _mi_optimum(fit_swap, ym, x, Z[:, [2, 1]])
+    @test max(top.moved, top_swap.moved) < 1e-6
+    @test max(top.gradient, top_swap.gradient) < 1e-9
+    @test top_swap.γ ≈ reverse(top.γ) atol = 1e-8
+    @test fit_swap.logLik ≈ fit.logLik atol = 1e-10
+    tab_swap = imputed(fit_swap, x; y = ym, Z = Z[:, [2, 1]])
+    @test tab_swap.estimate ≈ fit_swap.eblup_x atol = 1e-8
+    # For the same reason the imputed values are compared at one set of parameters: the
+    # first fit, with its two coefficients in the swapped order.
+    fit_re = (; fit..., γ = reverse(fit.γ))
+    @test imputed(fit_re, x; y = ym, Z = Z[:, [2, 1]]).estimate ≈ tab.estimate atol = 1e-12
 
     # fit_gllvm_mi has no conditional mode. The call must be an ArgumentError.
     Yp = [rand(MersenneTwister(3), Poisson(exp(0.2 + 0.1 * y[t, s]))) for t in 1:p, s in 1:n]

@@ -153,6 +153,20 @@ No live RCall. See after-task `2026-12-12-g18-f1-gaussian-cv-mask.md`.
 2026-12-06: miss_fixed_effect_priors follow-up on PR #1679. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl"); include("test/auto/test_prior_table.jl")'`: fixed_effect_priors 80 passed, 0 failed (constructor 27, Gaussian wrap 20, Gaussian fixture 12, binomial K=0 12, shared slope 9); neighbor prior table 85 passed, 0 failed (45 + 40). R extension fixtures from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, TMB 1.9.10, `TMB::openmp(1)`. Comparator holds for binomial logit and probit `K=0` coefficients, unpenalised logLik, and local posterior SEs, and for the shared logit slope. Gaussian latent rank and species-specific `trait:x` slopes are not pinned. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. See after-task `2026-12-06-miss-fixed-effect-priors-ext.md`.
 
 2026-12-06: miss_fixed_effect_priors Gaussian slice. Julia 1.10.14, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`. `julia --project=. --startup-file=no -e 'include("test/auto/test_fixed_effect_priors.jl")'`: 54 passed, 0 failed (constructor 27, Gaussian wrap 17, R fixture 10). Neighbor `test/auto/test_prior_table.jl`: 85 passed, 0 failed (45 + 40). No `API_STABLE` test exists. Full `Pkg.test` / `runtests.jl`, JET, and Aqua were not run. R fixture from gllvmTMB 0.9.1 `79f276a` on R 4.3.3, `TMB::openmp(1)`. Comparator holds: constructor SD max abs 4.44e-15; coef max abs 4.94e-8; logLik abs 2.21e-7; sigma abs 1.27e-8. See after-task `2026-12-06-miss-fixed-effect-priors.md`.
+2026-12-06: fam_categorical_latent, experimental d=1 Laplace categorical response
+with one shared site factor (`fit_multinomial_gllvm_latent`). This is not
+miss_categorical / #1681 (`fit_mi_discrete_gllvm`). Julia 1.10.14,
+`OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=4`,
+`julia --project=. --startup-file=no -e 'include("test/test_fam_categorical_latent.jl"); include("test/test_multinomial.jl"); include("test/test_multinomial_separation.jl"); include("test/test_k_argument_check.jl")'`:
+fam_categorical_latent 18 passed; multinomial family 41 passed; multinomial
+separation 51 passed; K argument check 37 passed; 147 passed, 0 failed,
+0 errored. R fixture: gllvmTMB 0.9.1 (`79f276a56ed3c2c48fadc38c96e6e0feb514a668`),
+R 4.3.3, seed 1206, 80 sites × 8 replicates, K=3. At R's (β, λ), Julia Laplace
+logLik abs diff 3.070e-12. Independent Julia fit: logLik abs 6.276e-11;
+β abs 1.144e-6 and 5.202e-8; sign-aligned λ abs 4.190e-7 and 7.287e-7.
+Scorecard comparator `|a-b| <= 1e-6 + 1e-4*max(|a|,|b|)` holds on all five
+quantities. JET, Aqua, Allocs, Documenter, and `Pkg.test()` were not run.
+See after-task `2026-12-06-fam-categorical-latent.md`.
 
 2026-12-02: Documenter main deploy guard. On main `5af3cdf`, Documenter build run `46783324804` succeeded but its deploy job was skipped after the PR-only `changes` job skipped. Added a deploy condition that tolerates skipped ancestors, requires the docs build to succeed, and blocks canceled workflows. Ruby Psych YAML parsing, an exact condition assertion, and `git diff --check` pass; `actionlint` is unavailable locally. No package tests (workflow-only). The focused PR workflow and main-site deploy on its merged commit remain required.
 
@@ -182,6 +196,9 @@ Isolated run 9/9 pass, ~10 s. Baseline from in-flight
 `Pkg.test(coverage=true)` on `02a4fdfa9`. See
 `docs/dev-log/after-task/2026-11-27-coverage-1127cov-w6.md`.
 2026-11-29: cursor-cloud-1128 coverage lane (`cursor/1128cov-gjl`). New `test/auto/test_coverage_fixed_symmetric_gaussian_1128.jl` only (46 passed on `julia --project=. -e 'include(...)'`). Targets `fixed_coefficients.jl`, `symmetric_admission.jl`, `gaussian_intercept.jl`. No `src/` edits. After-task: `docs/dev-log/after-task/2026-11-29-coverage-1128.md`. Full `Pkg.test()` logged separately when complete.
+2026-12-13: #1610 reader surface and shard repair for the #1244 quadratic converged veto. The #1244 helpers had been inserted between the `fit_quadratic_gllvm` docstring and the function, so Documenter (`warnonly = false`) reported no docs and an unresolved `@ref`. Those helpers now sit above that docstring, and the docstring states the nested-linear veto. Removed the stray `test_k0_refusal_1146.jl` include and 4-way shard-table entry: that file is not in this tree, and it failed `test/auto/test_test_file_assignment.jl` (shard 2/8) and the shard 3/8 include. Julia 1.13.5, `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`. Before: assignment testset 1901 passed, 1 failed (`test_k0_refusal_1146.jl` not on disk). After: assignment testset 1900 passed, 0 failed; auto shard assignment 45 passed, 0 failed. `include("test/test_quadratic_nested_converged_1244.jl")`: 6 passed, 0 failed, 41.0s. `GLLVM_DOCS_DEPLOY=false julia --project=docs docs/make.jl`: exit 0 (ExpandTemplates, CrossReferences, VitePress). `python3 tools/check_reader_surface.py --landing-contract`: LANDING_CONTRACT_PASS, 22 source files. `--rendered docs/build/1`: READER_SURFACE_PASS, 36 pages. Full shards 2/8 and 3/8 were not re-run; CI had already passed every other test in those shards. Shinichi sign-off on the #1244 convergence/estimand veto is still required before merge. After-task: `docs/dev-log/after-task/2026-12-13-pr1610-documenter-shard-repair.md`.
+
+2026-11-28: #1244 A veto `converged` when `fit_quadratic_gllvm` loglik is below nested linear (`fit_gllvm` at D=0; detection only). `julia --project=. --startup-file=no -e 'include("test/test_quadratic_nested_converged_1244.jl")'`: 6 passed, 0 failed, 11.0s. PR note: Shinichi sign-off needed before merge (convergence/estimand).
 
 2026-11-26: #1450 Gamma + X dispersion route docs (docs-only). `julia --project=. --startup-file=no -e 'include("test/test_gamma_cov_dispersion_routes_1450.jl")'`: 14 passed, 0 failed (shared `GllvmCovFit.dispersion` vs per-trait `GammaGroupedCovFit.α` on `@formula` / `fit_gamma_gllvm_grouped_cov`; docstring guards).
 2026-11-26: #1430 docs only — widen `Y` before assigning `missing`. Julia
