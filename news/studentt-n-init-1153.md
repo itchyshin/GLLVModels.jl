@@ -1,0 +1,5 @@
+- **`fit_studentt_gllvm`: new `n_init` keyword for several starts (refs #1153, #2173).** The single
+  default start can end several log-likelihood units below a better maximum while reporting
+  `converged = true`, for example with the default shared scale. `n_init = k` fits from `k` starts
+  and keeps the best; it also passes through `fit_gllvm`. The default stays at `1`, so existing
+  results do not change.

@@ -215,13 +215,17 @@ end
 # lower-triangular draw (the same seeds as the Poisson fitter). Converged fits rank before
 # unconverged ones, then higher `loglik`; ties keep the earlier start, so `n_init = 1` and any
 # case where start 1 wins are exactly the single-start fit. `fitter` is the single-start function.
-function _best_of_starts(fitter, Y, K, n_init, kwargs)
+# `better(a, b)` is the ranking rule and `loading_scale` puts the drawn loadings in the units of
+# an identity-link response (#1153, Student-t; a function is evaluated after start 1); the defaults are the #1022 rule for counts.
+function _best_of_starts(fitter, Y, K, n_init, kwargs;
+        better = (a, b) -> a.converged != b.converged ? a.converged : a.loglik > b.loglik,
+        loading_scale = 1.0)
     best = fitter(Y; K = K, kwargs...)
     n_init == 1 && return best
     p = size(Y, 1)
-    better(a, b) = a.converged != b.converged ? a.converged : a.loglik > b.loglik
+    scale = loading_scale isa Function ? loading_scale() : loading_scale
     for s in 2:n_init
-        L = 0.3 .* randn(Random.Xoshiro(915 + s), p, K)
+        L = (0.3 * scale) .* randn(Random.Xoshiro(915 + s), p, K)
         for k in 1:K, i in 1:min(k - 1, p)
             L[i, k] = 0.0
         end

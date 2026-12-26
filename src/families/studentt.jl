@@ -503,8 +503,38 @@ optimizer retries in response-scaled coordinates and returns the fit in the
 original response units.
 `hessian` selects the Laplace log-det curvature (`:observed` default / `:fisher`).
 `disp_group` selects `:species` (per-trait dispersion) or `:shared`.
+
+`n_init` (default `1`, a single call of the fit described above) fits from `n_init` starts and
+returns the one with the highest log-likelihood. Start 1 is the usual start (or your `Λ_init`);
+starts `2:n_init` use lower-triangular random loadings from fixed seeds, `0.3` times the
+root-mean-square of the row-centred response, so the result is reproducible and the global random
+stream is untouched. Converged fits rank before unconverged ones, except that a fit whose `converged`
+is `false` only because an estimated `ν` reached the Gaussian limit (`nu_boundary`) ranks with the
+converged ones: it can be the highest maximum, and it keeps `converged = false` when returned. The
+likelihood can have several local maxima, and `converged = true` marks a stationary point only; the
+single default start can end several log-likelihood units low (#1153). More starts do not guarantee
+the global maximum. Fit time is roughly `n_init` times the single-start time.
 """
-function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
+function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integer = 1, kwargs...)
+    n_init >= 1 || throw(ArgumentError("fit_studentt_gllvm: n_init must be at least 1; got $n_init"))
+    # Called only after start 1 has validated the inputs (the response is not read before that).
+    function spread()
+        s = norm(Y .- mean(Y; dims = 2)) / sqrt(length(Y))
+        return isfinite(s) && s > 0 ? s : 1.0
+    end
+    return _best_of_starts(_fit_studentt_gllvm_start, Y, K, n_init, kwargs; better = _studentt_better_start,
+                           loading_scale = spread)
+end
+
+# Ranking of `n_init` candidates: a fit flagged only for `ν` at the Gaussian limit counts as
+# converged here, so that the highest maximum is not passed over for a lower interior one.
+function _studentt_better_start(a, b)
+    ua, ub = a.converged || a.nu_boundary, b.converged || b.nu_boundary
+    return ua != ub ? ua : a.loglik > b.loglik
+end
+
+# One Student-t Laplace fit from a single start (the historical `fit_studentt_gllvm` body).
+function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         nu::Union{Nothing, Real, AbstractVector{<:Real}} = nothing,
         link::Link = IdentityLink(),
         hessian::Symbol = _default_hessian(StudentTFamily(4.0, 1.0), link),
