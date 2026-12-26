@@ -2160,14 +2160,17 @@ function _nparams(fit::GammaGroupedCovFit)
 end
 
 """
-    predict(fit::GammaGroupedCovFit, Y; ...) -> p×n matrix
+    predict(fit::GammaGroupedCovFit, Y; X = nothing, kwargs...) -> p×n matrix
 
-Refused when the fit estimated covariates: pass the same `(p, n, q)` design `X`
-as in the three-argument `predict(fit, Y, X)`.
+Keyword form of the three-argument `predict(fit, Y, X)`. Omitting `X` (or
+passing `X = nothing`) throws `ArgumentError`: this fit estimated fixed
+effects β; provide the same `X` to `getLV`, `predict`, `fitted`, or
+`residuals`. When `X` is supplied, delegates to `predict(fit, Y, X; kwargs...)`.
 """
-function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; kwargs...)
-    throw(ArgumentError(
+function predict(fit::GammaGroupedCovFit, Y::AbstractMatrix{<:Real}; X = nothing, kwargs...)
+    X === nothing && throw(ArgumentError(
         "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
+    return predict(fit, Y, X; kwargs...)
 end
 
 """
