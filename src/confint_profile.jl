@@ -209,6 +209,65 @@ function _profile_wald_se(fit::GllvmFit, i::Integer,
     return (isfinite(v) && v > 0) ? sqrt(v) : NaN
 end
 
+# Continue a constrained refit whose Optim stop still has log-likelihood to gain.
+# `f_reltol` and a raw `g_tol` both depend on the units of `y`: the Gaussian NLL
+# grows when `y` is multiplied by a large constant, and the loading gradient
+# shrinks by the same factor, so LBFGS can stop short of the constrained minimum.
+# The deviance is then too large and the profile bound lands too close to the
+# estimate (refs #2115). The predicted gain `g' |H|^{-1} g / 2` is in
+# log-likelihood units, so it does not depend on those units. A stop whose
+# diagonal gain is above `_GAUSSIAN_STOP_GAIN_TOL` is continued in curvature-scaled
+# coordinates, where the gradient test is free of units.
+function _profile_refit_continue_scale_free(nll_red, θ::AbstractVector, nll_val::Real;
+                                            g_tol::Real, iterations::Integer)
+    θ_best = collect(Float64, θ)
+    nll_best = Float64(nll_val)
+    gain, scale, _ = try
+        _gaussian_stop_gain(nll_red, θ_best; dense = false)
+    catch e
+        e isa InterruptException && rethrow()
+        return θ_best, nll_best
+    end
+    (isfinite(gain) && gain <= _GAUSSIAN_STOP_GAIN_TOL) && return θ_best, nll_best
+
+    nθ = length(θ_best)
+    scaled_g_tol = min(Float64(g_tol), sqrt(2 * _GAUSSIAN_STOP_GAIN_TOL / max(nθ, 1)))
+    scaled_opts = Optim.Options(iterations = iterations, g_tol = scaled_g_tol,
+                                x_abstol = 0.0, f_reltol = 0.0, show_trace = false)
+    for _ in 1:_GAUSSIAN_SCALED_POLISH_RESTARTS
+        unit = [u > 0 && isfinite(u) ? Float64(u) : 1.0 for u in scale]
+        z0 = θ_best ./ unit
+        res_s = try
+            Optim.optimize(z -> nll_red(unit .* z), z0, Optim.LBFGS(), scaled_opts;
+                           autodiff = :forward)
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        θ_s = unit .* Optim.minimizer(res_s)
+        nll_s = try
+            Float64(nll_red(θ_s))
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        if isfinite(nll_s) && nll_s <= nll_best
+            θ_best = collect(Float64, θ_s)
+            nll_best = nll_s
+        else
+            break
+        end
+        gain, scale, _ = try
+            _gaussian_stop_gain(nll_red, θ_best; dense = false)
+        catch e
+            e isa InterruptException && rethrow()
+            break
+        end
+        (isfinite(gain) && gain <= _GAUSSIAN_STOP_GAIN_TOL) && break
+    end
+    return θ_best, nll_best
+end
+
 # Constrained refit: re-optimise the NLL over θ_{-i} with θ_i fixed at c.
 # Returns (ll_profile::Float64, success::Bool). On optimisation failure
 # returns (NaN, false).
@@ -219,13 +278,17 @@ end
 #   N-vector by inserting c at index i, then evaluates gaussian_nll_packed
 #   on the full vector. ForwardDiff differentiates through the insertion
 #   because it's just an indexing/concat operation.
+#
+# Stopping: the relative objective test is off by default (`f_tol = 0`), matching
+# `fit_gaussian_gllvm`. A stop that still has log-likelihood to gain is continued
+# by `_profile_refit_continue_scale_free` (refs #2115).
 function _profile_refit_with_fixed(fit::GllvmFit, i::Integer, c::Real,
                                    y::AbstractMatrix,
                                    X::Union{Nothing, AbstractArray{<:Real, 3}},
                                    Σ_phy::Union{Nothing, AbstractMatrix};
                                    θ_red_warm::Union{Nothing, AbstractVector} = nothing,
                                    x_tol::Real = 1e-6,
-                                   f_tol::Real = 1e-8,
+                                   f_tol::Real = 0.0,
                                    g_tol::Real = 1e-4,
                                    iterations::Integer = 200)
     spec = _profile_spec(fit)
@@ -282,7 +345,12 @@ function _profile_refit_with_fixed(fit::GllvmFit, i::Integer, c::Real,
     if !(converged && isfinite(ll_c))
         return (NaN, false, θ_red0)
     end
-    return (ll_c, true, Optim.minimizer(res))
+    θ_red = collect(Float64, Optim.minimizer(res))
+    nll_c = -ll_c
+    θ_red, nll_c = _profile_refit_continue_scale_free(nll_red, θ_red, nll_c;
+                                                      g_tol = g_tol, iterations = iterations)
+    isfinite(nll_c) || return (NaN, false, θ_red0)
+    return (-nll_c, true, θ_red)
 end
 
 # A constrained refit that beats the reported log-likelihood gives D < 0, i.e. the
@@ -443,7 +511,10 @@ end
 # 1e-4. The deviance tolerance stays 1e-3 for cutoffs of 1 or more (levels from
 # 0.683) and scales with the cutoff below that. The constrained refits stop on a
 # step below `x_tol`, absolute as well; it is 1e-2 of the x tolerance, which is
-# the previous 1e-6 at a step of 0.1 or more.
+# the previous 1e-6 at a step of 0.1 or more. The relative objective test is
+# off, and a stop that still has log-likelihood to gain is continued in
+# curvature-scaled coordinates, so the refit does not depend on the units of `y`
+# (refs #2115).
 function _profile_step_init(cutoff::Real, grid_extent::Real, se::Real)
     step = min(sqrt(cutoff), grid_extent) * se
     return (isfinite(step) && step > 0) ? float(step) : 1e-3
@@ -472,6 +543,10 @@ total number of refits at O(log) even at large `grid_extent`.
 `level` is the nominal coverage (default 0.95 → χ²_1 cutoff ≈ 3.841).
 
 `profile_iterations` and `profile_g_tol` control the constrained LBFGS refits.
+A refit that still has log-likelihood to gain after that stop is continued in
+curvature-scaled coordinates, so the interval does not depend on the units of
+`y` (refs #2115).
+
 `profile_max_expand` and `profile_max_bisect` are aliases for the bracketing and
 root-finding caps; when omitted they use the legacy `max_expand` and
 `max_bisect` values.
@@ -616,7 +691,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
     n_expand = max_expand_eff + _PROFILE_FINE_STEPS + max(0, ceil(Int, log2(step_init / h_first)))
     # The bracket is one short step wide, so one interpolation is usually accepted at once,
     # and `tol_D` is then the whole error of the bound (up to 3e-4 SE). Ask for 1e-2 of it,
-    # but not for less than the refits resolve (they stop on a relative change of 1e-8).
+    # but not for less than the refits resolve.
     tol_D = max(1e-2 * tol_D, min(tol_D, 2e-8 * abs(ll_full)))
     lower = _profile_bisect_side(deviance_lower, θ̂_i, -h_first, cutoff;
                                  fine_steps = _PROFILE_FINE_STEPS,

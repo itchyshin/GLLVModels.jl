@@ -126,7 +126,9 @@ likelihood-ratio approximation; it is not an exact or coverage-guaranteed
 interval. Returns a per-term `status` (`:profile` / `:partial` / `:failed`).
 Use `profile_iterations`, `profile_g_tol`, `profile_max_expand`, and
 `profile_max_bisect` to tune the constrained-refit and bracketing budget when a
-profile canary needs tighter or cheaper refits.
+profile canary needs tighter or cheaper refits. On a Gaussian `GllvmFit` the
+constrained refits also continue from a stop that still has log-likelihood to
+gain, so loading intervals do not depend on the units of `y`.
 
 ### Parametric bootstrap — `method = :bootstrap`
 
