@@ -1108,6 +1108,8 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_hurdle_poisson_gllvm")
+    # An all-zero response has no finite MLE for any presence or count intercept (refs #1486, #1422).
+    _all_species_all_zero_counts(Y, nothing) && (conv = false)
     return HurdlePoissonFit(βz, βc, Λc, ll, conv, iters, _stored_offset(offset))
 end
 
