@@ -25,10 +25,23 @@ struct InverseLink  <: Link end
     linkinv(link, η) -> μ
 
 Inverse link `g⁻¹`: map the linear predictor `η` to the mean `μ`.
+Like `linkfun` and `mu_eta`, accept a link object or its lowercase R name
+as a string or symbol (logit, probit, cloglog, identity, log, inverse).
 """
-linkinv(::LogitLink, η)    = inv(one(η) + exp(-η))
+function linkinv(::LogitLink, η)
+    # Avoid overflowing exp(-η) while the probability is still representable.
+    if η isa Real && η < zero(η)
+        e = exp(η)
+        return e / (one(e) + e)
+    end
+    return inv(one(η) + exp(-η))
+end
 linkinv(::ProbitLink, η)   = cdf(Normal(), η)
-linkinv(::CLogLogLink, η)  = -expm1(-exp(η))
+function linkinv(::CLogLogLink, η)
+    e = exp(η)
+    # Avoid multiplying an infinite inner derivative by zero in ForwardDiff.
+    return isinf(e) ? one(e) : -expm1(-e)
+end
 linkinv(::IdentityLink, η) = η
 linkinv(::LogLink, η)      = exp(η)
 linkinv(::InverseLink, η)  = inv(η)
@@ -41,7 +54,11 @@ at large |η|).
 """
 mu_eta(::LogitLink, η)    = (e = exp(-abs(η)); e / (one(η) + e)^2)
 mu_eta(::ProbitLink, η)   = pdf(Normal(), η)
-mu_eta(::CLogLogLink, η)  = exp(η - exp(η))
+function mu_eta(::CLogLogLink, η)
+    # At +Inf the limiting slope is zero. Avoid Inf - Inf and overflow in AD.
+    e = exp(η)
+    return isinf(e) ? zero(e) : exp(η - e)
+end
 mu_eta(::IdentityLink, η) = one(η)
 mu_eta(::LogLink, η)      = exp(η)
 mu_eta(::InverseLink, η)  = -inv(η)^2
@@ -58,6 +75,35 @@ linkfun(::IdentityLink, μ) = μ
 linkfun(::LogLink, μ)      = log(μ)
 linkfun(::InverseLink, μ)  = inv(μ)
 
+# gllvmTMB R/families.R .gllvm_link accepts quoted and bare names.
+# Resolve only the links implemented here. Fitters retain their own allow-lists.
+function _link_from_name(name::Union{AbstractString,Symbol})
+    s = String(name)
+    isempty(s) && throw(ArgumentError("requires one link name"))
+    s == "logit" && return LogitLink()
+    s == "probit" && return ProbitLink()
+    s == "cloglog" && return CLogLogLink()
+    s == "identity" && return IdentityLink()
+    s == "log" && return LogLink()
+    s == "inverse" && return InverseLink()
+    throw(ArgumentError("does not recognise link $(repr(s)). Expected logit, probit, cloglog, identity, log or inverse."))
+end
+
+linkinv(name::Union{AbstractString,Symbol}, η) = linkinv(_link_from_name(name), η)
+mu_eta(name::Union{AbstractString,Symbol}, η) = mu_eta(_link_from_name(name), η)
+
+# Give named calls a useful error outside the real domain. Keep make.link's
+# infinite endpoint values and leave typed callers' error behaviour intact.
+function linkfun(name::Union{AbstractString,Symbol}, μ::Real)
+    link = _link_from_name(name)
+    if link isa Union{LogitLink,ProbitLink,CLogLogLink} && (μ < 0 || μ > 1)
+        throw(ArgumentError("$name link requires 0 ≤ μ ≤ 1, got $μ"))
+    elseif link isa LogLink && μ < 0
+        throw(ArgumentError("log link requires μ ≥ 0, got $μ"))
+    end
+    return linkfun(link, μ)
+end
+
 """
     default_link(family) -> Link
 
@@ -69,6 +115,7 @@ Default link for a response family. Methods in this file:
 - `NegativeBinomial` → `LogLink` (default; not canonical)
 - `Beta` → `LogitLink` (conventional default; not a canonical-link GLM)
 - `Gamma` → `LogLink` (default; not canonical)
+- `Exponential` → `LogLink` (Gamma with shape one)
 """
 default_link(::Normal)   = IdentityLink()
 default_link(::Binomial) = LogitLink()
@@ -76,6 +123,7 @@ default_link(::Poisson)  = LogLink()
 default_link(::NegativeBinomial) = LogLink()
 default_link(::Beta)     = LogitLink()
 default_link(::Gamma)    = LogLink()
+default_link(::Exponential) = LogLink()
 
 # Refuse unsupported links before Laplace optimisation (refs #1161).
 function _check_laplace_log_link_only(link::Link, caller::AbstractString, family_label::AbstractString)
