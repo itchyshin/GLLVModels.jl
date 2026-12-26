@@ -3335,11 +3335,20 @@ function _family_ci(fit::GllvmCovFit, Y::AbstractMatrix;
                     X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                     N::Union{Nothing, AbstractMatrix} = nothing,
                     mask = nothing,
-                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+                    inference::Symbol = :confint, kwargs...)
     fit.prior_metadata === nothing || throw(ArgumentError(
         "confint is not calibrated for prior-penalized GllvmCovFit estimates; refit without priors for ordinary ML intervals"))
     _ci_refuse_mask(fit, mask, Y)
-    X === nothing && throw(ArgumentError("confint on a GllvmCovFit needs the design `X` (the same array passed to fit_gllvm_cov): confint(fit, Y; method=…, X=X)"))
+    if X === nothing
+        if inference === :vcov
+            throw(ArgumentError(
+                "vcov on a GllvmCovFit requires the design `X` (the same array passed to fit_gllvm_cov): vcov(fit, Y; X=X)"))
+        else
+            throw(ArgumentError(
+                "confint on a GllvmCovFit needs the design `X` (the same array passed to fit_gllvm_cov): confint(fit, Y; method=…, X=X)"))
+        end
+    end
     p, K = size(fit.Λ); n = size(Y, 2); q_full = length(fit.γ); rr = rr_theta_len(p, K)
     length(fit.γ_fixed) == q_full || throw(ArgumentError(
         "fit.γ_fixed length ($(length(fit.γ_fixed))) must equal length(fit.γ) = $q_full"))
@@ -4002,7 +4011,7 @@ end
 # Argument validation and `_FamilyCI` adapter construction shared by
 # `confint(fit::_CIFit, Y)` and `vcov(fit::_CIFit, Y)`.
 function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, newton_maxiter, newton_tol,
-                               offset = nothing)
+                               offset = nothing, inference::Symbol = :confint)
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     Y, mask = _ci_missing_as_mask(fit, Y, mask)   # `missing` cells are unobserved, as in the fitter
     is_aghq=_is_aghq_fit(fit)
@@ -4034,14 +4043,16 @@ function _family_confint_setup(fit, Y; method, level, N, X, mask, objective, new
     end
     ad = _family_ci(fit, Y; N = N, X = X, objective = objective,
                     mask = mask, offset = O,
-                    newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                    newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                    inference = inference)
     if !is_aghq
         # Log-likelihood of the variational objective at the fitted values, for the fits that
         # legitimately differ from the adapter's default (see `_check_ci_objective`).
         alt = function (kind::Symbol)
             try
                 a = _family_ci(fit, Y; N = N, X = X, objective = :va, mask = nothing, offset = nothing,
-                               newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                               newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                               inference = inference)
                 return -a.nll(a.θ)
             catch e
                 e isa InterruptException && rethrow()
@@ -4283,7 +4294,8 @@ function StatsAPI.vcov(fit::_CIFit, Y::AbstractMatrix;
     method === :wald || throw(ArgumentError("vcov is the Wald (observed-information) covariance; method must be :wald"))
     ad, is_aghq = _family_confint_setup(fit, Y; method = method, level = level, N = N, X = X,
                                         mask = mask, objective = objective, offset = offset,
-                                        newton_maxiter = newton_maxiter, newton_tol = newton_tol)
+                                        newton_maxiter = newton_maxiter, newton_tol = newton_tol,
+                                        inference = :vcov)
     sel = _studentt_wald_sel(fit, ad.names, _family_select(parm, ad.names))
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return _family_wald(ad, sel, level; hessian = is_aghq ? ForwardDiff.hessian(ad.nll, ad.θ) : nothing,
