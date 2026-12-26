@@ -1528,6 +1528,7 @@ println(_SHARD === nothing ?
     _shard_include("test_coverage_1127_w4.jl")
     _shard_include("test_structured_postfit_phylo_dep_1164.jl")
     _shard_include("test_communality_denominator_docs_131.jl")
+    _shard_include("test_1750_ordinal_laplace_backtrack.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))
