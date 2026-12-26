@@ -52,8 +52,10 @@ end
     Xs = [X[s, k] * (1 + 0.1t) for t in 1:p, s in 1:n, k in 1:1]
     TR = reshape([0.3, -0.5, 0.9, 0.1], p, 1)
     fam = Poisson()
+    # (`size_flagged`, on the row-effect fits: the size is the only fault, as the fitter records it)
     nb(f, r; family = NegativeBinomial()) = typeof(f)((k === :family ? family :
-        k === :dispersion ? r : k === :converged ? !(r > 1e6) : getfield(f, k) for k in fieldnames(typeof(f)))...)
+        k === :dispersion ? r : k === :converged ? !(r > 1e6) : k === :size_flagged ? r > 1e6 :
+        getfield(f, k) for k in fieldnames(typeof(f)))...)
     fc = fit_constrained_gllvm(Y; family = fam, X = X, K = 1)
     fs = fit_gllvm_speciescov(Y; family = fam, X = Xs, K = 1)
     f4 = fit_fourthcorner_gllvm(Y; family = fam, Xenv = X, TR = TR, K = 1)
