@@ -276,13 +276,17 @@ end
 
 # Extra starts. LBFGS can stop at a worse local optimum (often one with a unique variance at
 # the boundary) and still report converged = true. The fit therefore also runs from these
-# three (σ²_B, σ²_W) starting values. The extra runs are made on traits divided by their root
-# mean square, so each value is a share of that trait's mean square and the runs do not
-# depend on the units of any trait; their estimates are mapped back to the data's units. The
-# run from the caller's start is made in the data's units, so it is returned bit for bit
-# unless another run replaces it (`_twolevel_replaces`). No random numbers are used. This is a
-# bounded search, not a proof of a global maximum.
-const _TWOLEVEL_EXTRA_STARTS = ((0.5, 0.5), (0.01, 0.3), (0.3, 0.01))
+# (σ²_B, σ²_W) starting values. The first three recover the hard small-unique-variance
+# designs that a single start misses; the last three cover remaining local optima that those
+# three still miss (issue #2116: two-observation and three-observation designs whose default
+# fit stayed more than 1e-6 below a multi-start search). The extra runs are made on traits
+# divided by their root mean square, so each value is a share of that trait's mean square
+# and the runs do not depend on the units of any trait; their estimates are mapped back to
+# the data's units. The run from the caller's start is made in the data's units, so it is
+# returned bit for bit unless another run replaces it (`_twolevel_replaces`). No random
+# numbers are used. This is a bounded search, not a proof of a global maximum.
+const _TWOLEVEL_EXTRA_STARTS = ((0.5, 0.5), (0.01, 0.3), (0.3, 0.01),
+                                (0.1, 0.1), (0.2, 0.2), (0.05, 0.05))
 const _TWOLEVEL_START_GAIN = 1e-6
 const _TWOLEVEL_ITERATIONS = 1000
 
@@ -362,7 +366,7 @@ A unique variance that collapses to 0 on the log scale is reset and the fit reru
 an interior maximum exists; `iterations` then counts the last run only.
 
 Because one start can stop at a worse local optimum and still report convergence, the
-fit is also run from three fixed starting values, on traits divided by their root mean
+fit is also run from six fixed starting values, on traits divided by their root mean
 square, so these runs do not depend on the units of the traits (`g_tol` applies to them
 on that scale). The run from your start (`σ²_B_init`, `σ²_W_init`) is replaced only by a
 converged run that is higher by more than 1e-6 (or ties it within 1e-6 when yours did
@@ -370,7 +374,7 @@ not converge) or, when neither converged and `iterations` is at least the defaul
 by a higher run. So a converged fit is never traded for an unconverged one, and
 `iterations`, which limits each run, cannot make an unconverged run replace yours when
 set below 1000. `converged` and `iterations` describe the run that is returned. This
-costs up to four runs instead of one and does not prove a global maximum.
+costs up to seven runs instead of one and does not prove a global maximum.
 
 If no individual is observed more than once, Σ_B and Σ_W are not separately
 identified (only their sum is): the fit keeps its numbers, returns
@@ -385,7 +389,7 @@ the result to [`repeatability`](@ref), [`communality_B`](@ref) /
 loading). Omitted, the fit is the unconstrained exploratory model. This is
 the two-level counterpart of `fit_gaussian_gllvm(...; lambda_constraint)` and
 of gllvmTMB's `lambda_constraint = list(unit = M, unit_obs = M_W)`.
-A pinned fit uses the same three further starts and the same rule for which run is
+A pinned fit uses the same six further starts and the same rule for which run is
 returned; pins keep their raw values.
 """
 function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
