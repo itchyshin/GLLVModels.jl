@@ -704,6 +704,7 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
                 replicates[b] = v
             end
         catch e
+            e isa InterruptException && rethrow()
             verbose && @info "bootstrap_ci_derived rep $b failed: $e"
         end
     end
@@ -796,7 +797,8 @@ function _derived_safe_nll(θ::AbstractVector, y::AbstractMatrix,
         else
             gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
         end
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return T(_DERIVED_NLL_BARRIER)
     end
     return isfinite(v) ? v : T(_DERIVED_NLL_BARRIER)
@@ -1003,7 +1005,8 @@ function _derived_refit_with_fixed(fit::GllvmFit,
         end
         res = try
             Optim.optimize(nll_pen, θ0, method, opts; autodiff = :forward)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return (NaN, false, θ0, NaN)
         end
         θ0 = Optim.minimizer(res)
@@ -1024,13 +1027,14 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     if θ_free !== nothing
         w = schedule[end]
         nll_pen = θ -> target_nll(θ) + 0.5 * w * (derived_fn_packed(θ) - c_float)^2
-        f_floor = try nll_pen(θ0) catch; NaN end
-        f_free  = try nll_pen(θ_free) catch; NaN end
+        f_floor = try nll_pen(θ0) catch e; e isa InterruptException && rethrow(); NaN end
+        f_free  = try nll_pen(θ_free) catch e; e isa InterruptException && rethrow(); NaN end
         if isfinite(f_floor) && isfinite(f_free) &&
            abs(f_free - f_floor) ≤ 1e-8 * max(1.0, abs(f_floor))
             res = try
                 Optim.optimize(nll_pen, θ_free, method, opts; autodiff = :forward)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 nothing
             end
             if res !== nothing && Optim.minimum(res) < f_floor
@@ -1053,7 +1057,8 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     end
     g_at_min = try
         derived_fn_packed(θ_min)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return (NaN, false, θ_min, NaN)
     end
     # Constraint-satisfaction gate, mirroring R's `.fix_and_refit_nll()`
