@@ -134,6 +134,9 @@ function _va_site_binomial(y::AbstractVector, N::AbstractVector, Λ::AbstractMat
         Λ2::AbstractMatrix, β::AbstractVector, xs::AbstractVector, ws::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return -_neg_elbo_site_binomial(Float64[], y, N, Λ, Λ2, β, xs, ws; obs = obs)
     φ0 = zeros(2K)   # m = 0, logv = 0 ⇒ v = 1 (the prior)
     f(φ) = _neg_elbo_site_binomial(φ, y, N, Λ, Λ2, β, xs, ws; obs = obs)
     g!(G, φ) = _va_site_binomial_grad!(G, φ, y, N, Λ, Λ2, β, xs, ws; obs = obs)
@@ -151,6 +154,8 @@ function _va_site_binomial_mv(y::AbstractVector, N::AbstractVector,
         xs::AbstractVector, ws::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    K == 0 && return (-_neg_elbo_site_binomial(Float64[], y, N, Λ, Λ2, β, xs, ws; obs = obs),
+                      Float64[], Float64[])                  # see `_va_site_binomial`
     φ0 = zeros(2K)   # m = 0, logv = 0 ⇒ v = 1 (the prior)
     f(φ) = _neg_elbo_site_binomial(φ, y, N, Λ, Λ2, β, xs, ws; obs = obs)
     g!(G, φ) = _va_site_binomial_grad!(G, φ, y, N, Λ, Λ2, β, xs, ws; obs = obs)
@@ -272,6 +277,8 @@ function binomial_marginal_loglik_va(Y::AbstractMatrix, N::AbstractMatrix,
     size(N) == size(Y) ||
         throw(DimensionMismatch("N must match Y size $(size(Y))"))
     _va_check_mask(mask, Y)
+    _va_check_response("binomial_marginal_loglik_va", Y, mask)
+    _check_response_support(:binomial, Y, mask; caller = "binomial_marginal_loglik_va", N = N)
     Λ2 = Λ .^ 2
     xs, ws = _gauss_hermite(gh)
     acc = 0.0
@@ -311,7 +318,7 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
-    _va_check_mask(mask, Y)
+    _va_check_fit_mask(mask, Y)
     _check_response_support(:binomial, Y, mask; caller = "fit_binomial_gllvm_va", N = Nm)
     rr = rr_theta_len(p, K)
 

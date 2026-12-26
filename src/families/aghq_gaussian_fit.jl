@@ -3,6 +3,18 @@
 const _MASKED_GAUSSIAN_POLISH_RESTARTS=5
 _masked_gaussian_g_met(res,g_tol)=(g=Optim.g_residual(res);isfinite(g)&&g<=g_tol)
 
+# `fit_gllvm(Y; family = Normal(), link = …)` and direct `fit_gaussian_gllvm(...; link = …)`
+# used to forward `link` into `_fit_gaussian_gllvm_exact`, which does not admit it (#1631).
+function _peel_gaussian_link(kwargs; route = "fit_gaussian_gllvm")
+    haskey(kwargs, :link) || return kwargs
+    link = kwargs[:link]
+    link === nothing || link isa IdentityLink || throw(ArgumentError(
+        "$route: Gaussian responses use the identity link (IdentityLink()); " *
+        "got $(nameof(typeof(link))). Pass link = IdentityLink() or omit link."))
+    # an explicit `link = nothing` is also dropped: the exact fitter has no `link` keyword
+    return Base.structdiff((; kwargs...), NamedTuple{(:link,)})
+end
+
 """
     fit_gaussian_gllvm(Y; K, aghq=false, aghq_control=(;), mask=nothing,
                        offset=nothing, hessian=:observed,
@@ -33,6 +45,10 @@ random blocks or predictor-informed latent scores retain exact Gaussian/Laplace
 with a warning and recorded reason. `aghq=1` follows exact Gaussian/Laplace.
 No loading ridge is added. Controls follow the unpenalized frozen-surrogate
 outer optimizer used by the Poisson and binomial candidates.
+A finite `loading_ridge` is applied only by the closed-form complete-data fit:
+together with an eligible `aghq` request, a mask (or `missing` responses) with at
+least one unobserved cell, or an `offset`, it raises an `ArgumentError`, because
+those routes maximise an unpenalised objective.
 
 Masks/missing responses and offsets are admitted for the ordinary Gaussian block.
 Omitting `mask` when `Y` contains `missing` derives that mask (`false` where `Y`
@@ -43,7 +59,8 @@ is used for baseline fitting; omitted entries are never included in the target
 likelihood. Structured masked/offset routes remain separate.
 On a masked or offset fit, `converged` is `true` only if the final gradient meets `g_tol`
 (`Optim.g_residual(fit.optim_result) <= g_tol`); an `x_tol` or `f_tol` stop alone does not
-count, and the optimiser continues on the gradient test (up to 5 restarts) before giving up.
+count. The optimiser continues on the gradient test for up to five restarts.
+With the default optimiser, one final BFGS pass can resolve a stalled gradient.
 A masked fit with `X = nothing` is still a zero-mean model; pass a one-hot trait design
 (`X[t, :, t] .= 1`) for per-trait intercepts. [`predict_missing`](@ref) needs the same
 `mask` passed again (`predict_missing(fit, Y; mask = mask)`).
@@ -116,6 +133,7 @@ latter a documented extra, not yet a verified twin).
 """
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,kwargs...)
+    kwargs = _peel_gaussian_link(kwargs)
     requested_optimizer = get(kwargs, :optimizer, nothing)
     _optimizer_method(requested_optimizer, Optim.LBFGS(); route = "fit_gaussian_gllvm")
     lambda_constraint === nothing || _refuse_optimizer(requested_optimizer,
@@ -167,9 +185,19 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         info=AGHQFitInfo(request,:laplace,1,k,1,reason,false,Inf,c,base_controls,nothing,AGHQAdaptation[],nothing,"",NaN)
         return _gaussian_with_integration(base,info)
     end
+    # A finite loading_ridge reaches only the closed-form warm start below: neither the masked/offset
+    # refit nor the AGHQ objective carries the penalty, so the request was dropped without a word.
+    if isfinite(get(kwargs,:loading_ridge,Inf)) &&
+            (reason===:eligible || offset!==nothing || (mask!==nothing && any(v->v===false,mask)))
+        throw(ArgumentError("fit_gaussian_gllvm: a finite loading_ridge is applied only by the closed-form " *
+            "complete-data fit; it is not supported together with " *
+            (reason===:eligible ? "aghq" : "a mask, missing responses or an offset") *
+            ". Omit loading_ridge, or fit complete data with no offset and aghq=false."))
+    end
     X=get(kwargs,:X,nothing);fullX=X===nothing ? zeros(p,n,0) : X
     # Validation uses k=1 so ineligible node requests can retain Laplace.
-    checked=aghq_gaussian_problem(Y,K;k=1,X=fullX,mask=mask,offset=offset,mode_gradient_tol=c.mode_gradient_tol)
+    checked=aghq_gaussian_problem(Y,K;k=1,X=fullX,mask=mask,offset=offset,
+        mode_maxiter=c.mode_maxiter,mode_tol=c.mode_tol,mode_gradient_tol=c.mode_gradient_tol)
     qfull=size(checked.data.design,3)
     fixed=_fixed_zero_mask(get(kwargs,:β_fixed,nothing),qfull,"β_fixed")
     X===nothing && get(kwargs,:β_fixed,nothing)!==nothing && !isempty(get(kwargs,:β_fixed,[])) &&
@@ -225,16 +253,40 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
             better || break
             res=nxt
         end
+        # L-BFGS can stall when improvement is below the NLL's precision (#1051).
+        # Credit the BFGS polish proposed in PR #1382. Keep an explicitly
+        # selected optimiser and require the original gradient test.
+        if requested_optimizer === nothing && !_masked_gaussian_g_met(res, g_tol)
+            bfgs = Optim.BFGS()
+            nxt = try
+                Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            catch err
+                # The objective is +Inf at a non-positive-definite trial point (#716). The
+                # default HagerZhang search asserts a finite value there and aborts the fit.
+                # Repeat the polish with BackTracking, which backs off, as the other stages do.
+                err isa AssertionError || rethrow()
+                bfgs = Optim.BFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+                Optim.optimize(nll, Optim.minimizer(res), bfgs, polish_opts; autodiff = :forward)
+            end
+            total_iters += Optim.iterations(nxt)
+            current_nll = Optim.minimum(res)
+            accepted = _masked_gaussian_g_met(nxt, g_tol) &&
+                Optim.minimum(nxt) <= current_nll + 8eps(current_nll)
+            _optimizer_stage!(stages, :mask_offset_bfgs_polish, bfgs, :forwarddiff,
+                polish_controls, nxt; accepted)
+            accepted && (res = nxt)
+        end
         t=Optim.minimizer(res)
         info=_optimizer_record(requested_optimizer,stages;
             controls=(warmstart=base.optimizer_info===nothing ? (;) : base.optimizer_info.controls,
-                      mask_offset_refit=refit_controls),derivative=:forwarddiff,actual=outer)
+                      mask_offset_refit=refit_controls),derivative=:forwarddiff)
         base=_gaussian_update(base,t,-nll(t),total_iters,
             _fit_verdict(res)[2] && _masked_gaussian_g_met(res,g_tol),res,time()-t0,fixed;
             optimizer_info=info)
     end
     problem=aghq_gaussian_problem(Y,K;k=reason===:eligible ? k : 1,X=Xfree,
-        mask=data.mask,offset=data.offset,mode_gradient_tol=c.mode_gradient_tol)
+        mask=data.mask,offset=data.offset,mode_maxiter=c.mode_maxiter,mode_tol=c.mode_tol,
+        mode_gradient_tol=c.mode_gradient_tol)
     if reason!==:eligible
         reason in (:laplace_rule,:exact_gaussian) || @warn "AGHQ request retained exact Gaussian/Laplace" reason=reason requested=request
         cache=problem.adapt(base.pars.θ_packed)
@@ -256,6 +308,15 @@ function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         return _gaussian_with_integration(base,info)
     end
     sel=result.selected;t=sel.parameters
+    # Unmoved and unconverged: no AGHQ estimate exists; retain Laplace and record the
+    # run's own stop reason (policy and the exact stop reasons: _aghq_unmoved_unconverged).
+    if _aghq_unmoved_unconverged(sel)
+        @warn "AGHQ did not move from its start and did not converge; retained exact Gaussian/Laplace" requested=request reason=sel.stop_reason
+        lap=aghq_gaussian_problem(Y,K;k=1,X=Xfree,mask=data.mask,offset=data.offset)
+        info=AGHQFitInfo(request,:laplace,1,k,1,sel.stop_reason,false,Inf,c,base_controls,result,
+            lap.adapt(base.pars.θ_packed),data,_aghq_data_digest(data),NaN)
+        return _gaussian_with_integration(base,info)
+    end
     info=AGHQFitInfo(request,:aghq,k,k,length(problem.grid.logw),sel.stop_reason,false,Inf,c,base_controls,result,
         deepcopy(sel.adaptation),data,_aghq_data_digest(data),maximum(d.gradient_max for d in problem.mode_diagnostics(t)))
     return _gaussian_with_integration(_gaussian_update(base,t,-sel.objective,sel.passes,sel.converged,result,time()-t0,fixed),info)
@@ -303,6 +364,7 @@ function _gaussian_record_problem(f,Y;X=nothing,mask=nothing,offset=nothing,requ
     !same && offset===nothing && any(!iszero,d.offset) && throw(ArgumentError("new-data Gaussian prediction requires explicit offset"))
     free=findall(!,f.pars.β_fixed)
     q=aghq_gaussian_problem(Y,f.model.K;k=i.k,X=full.data.design[:,:,free],mask=full.data.mask,offset=full.data.offset,
+        mode_maxiter=i.controls.mode_maxiter,mode_tol=i.controls.mode_tol,
         mode_gradient_tol=i.controls.mode_gradient_tol)
     return q,same
 end

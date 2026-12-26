@@ -67,16 +67,72 @@ function _va_site_gamma_grad!(G::AbstractVector, ψ::AbstractVector, y::Abstract
     return G
 end
 
+# Second starting point for the closed-form sites (Gamma, Exponential, delta-Gamma):
+# m = 0 and, per factor, the variance that is stationary at m = 0 when the variance
+# term in the exponent is dropped, v_k = 1 / (1 + α Σ_t Λ_tk² y_t e^{−β_t}), over the
+# observed positive cells. At the prior (v = 1) the exponent −β_t + ½ Σ_k Λ_tk² can be
+# far above zero, so the search starts from an ELBO of order −1e13 or lower; this point
+# has no such term.
+function _va_gamma_alt_start(y::AbstractVector, Λ2::AbstractMatrix, β::AbstractVector,
+        α::Real, obs)
+    p, K = size(Λ2)
+    ψ = zeros(2K)
+    @inbounds for k in 1:K
+        acc = 0.0
+        for t in 1:p
+            (obs !== nothing && !obs[t]) && continue
+            y[t] > 0 || continue
+            acc += Λ2[t, k] * y[t] * exp(min(-β[t], 700.0))
+        end
+        ψ[K + k] = -log1p(min(α * acc, floatmax(Float64)))
+    end
+    return ψ
+end
+
+# Inner solve shared by the closed-form sites. The search from the prior (m = 0, v = 1)
+# is run exactly as before, and its value is returned when it converged. When it stopped
+# at the iteration cap, or the line search threw, the search is run once more from
+# `_va_gamma_alt_start` and the larger of the two values is returned (each is the ELBO at
+# some q, so each is a lower bound and the larger one is the tighter). Before this the
+# first value was returned unchecked: with loadings of about 2 or more it could be the
+# ELBO at an iterate far from the optimum (−380 where the optimum is −6.9; −1e11 on other
+# sites), and a line-search `AssertionError` reached the caller. If both searches throw,
+# the first error is rethrown.
+function _va_site_profile_value(negelbo, g!, K::Integer, altstart; maxiter::Integer, tol::Real)
+    opts = Optim.Options(g_tol = tol, iterations = maxiter)
+    best = -Inf
+    first_err = nothing
+    try
+        res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(), opts)
+        Optim.converged(res) && return -Optim.minimum(res)
+        best = -Optim.minimum(res)
+    catch err
+        err isa InterruptException && rethrow()
+        first_err = err
+    end
+    try
+        res = Optim.optimize(negelbo, g!, altstart(), Optim.LBFGS(), opts)
+        val = -Optim.minimum(res)
+        (first_err !== nothing || (isfinite(val) && !(best >= val))) && (best = val)
+    catch err
+        err isa InterruptException && rethrow()
+        first_err === nothing || throw(first_err)
+    end
+    return best
+end
+
 # Profile (m_s, v_s) for one site by minimising the negative ELBO over [m; logv].
 function _va_site_gamma(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMatrix,
         β::AbstractVector, α::Real; maxiter::Integer = 100, tol::Real = 1e-9,
         obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_gamma_elbo(Float64[], y, Λ, Λ2, β, α; obs = obs)
     negelbo(ψ) = -_va_site_gamma_elbo(ψ, y, Λ, Λ2, β, α; obs = obs)
     g!(G, ψ) = _va_site_gamma_grad!(G, ψ, y, Λ, Λ2, β, α; obs = obs)
-    res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(),
-                         Optim.Options(g_tol = tol, iterations = maxiter))
-    return -Optim.minimum(res)
+    return _va_site_profile_value(negelbo, g!, K, () -> _va_gamma_alt_start(y, Λ2, β, α, obs);
+                                  maxiter = maxiter, tol = tol)
 end
 
 """
@@ -96,6 +152,8 @@ function gamma_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
     size(Λ, 1) == size(Y, 1) == length(β) ||
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
+    _va_check_response("gamma_marginal_loglik_va", Y, mask)
+    _check_response_support(:positive, Y, mask; caller = "gamma_marginal_loglik_va")
     α > 0 || throw(ArgumentError("shape α must be > 0"))
     Λ2 = Λ .^ 2
     acc = 0.0
@@ -127,7 +185,7 @@ function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
     _va_require_canonical_link("fit_gamma_gllvm_va", link, LogLink())
-    _va_check_mask(mask, Y)
+    _va_check_fit_mask(mask, Y)
     _check_response_support(:positive, Y, mask; caller = "fit_gamma_gllvm_va")
     p, n = size(Y)
     rr = rr_theta_len(p, K)

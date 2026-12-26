@@ -116,6 +116,9 @@ function _va_site_negbin(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMat
         β::AbstractVector, r::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_negbin_elbo(Float64[], y, Λ, Λ2, β, r, x, w; obs = obs)
     negelbo(ψ) = -_va_site_negbin_elbo(ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     g!(G, ψ) = _va_site_negbin_grad!(G, ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     ψ0 = zeros(2K)
@@ -132,6 +135,8 @@ function _va_site_negbin_mv(y::AbstractVector, Λ::AbstractMatrix, Λ2::Abstract
         β::AbstractVector, r::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    K == 0 && return (_va_site_negbin_elbo(Float64[], y, Λ, Λ2, β, r, x, w; obs = obs),
+                      Float64[], Float64[])                  # see `_va_site_negbin`
     negelbo(ψ) = -_va_site_negbin_elbo(ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     g!(G, ψ) = _va_site_negbin_grad!(G, ψ, y, Λ, Λ2, β, r, x, w; obs = obs)
     ψ0 = zeros(2K)
@@ -259,7 +264,9 @@ function nb_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
     size(Λ, 1) == size(Y, 1) == length(β) ||
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
-    r > 0 || throw(ArgumentError("dispersion r must be > 0"))
+    _va_check_response("nb_marginal_loglik_va", Y, mask)
+    _check_response_support(:count, Y, mask; caller = "nb_marginal_loglik_va")
+    (isfinite(r) && r > 0) || throw(ArgumentError("dispersion r must be finite and > 0"))
     Λ2 = Λ .^ 2
     x, w = _gauss_hermite(gh)
     acc = 0.0
@@ -283,7 +290,9 @@ intercepts + SVD loadings + a moderate `r₀`) and finite-difference gradient. T
 returned `NBFit`'s `loglik` field holds the maximised ELBO (a lower bound on the
 true log-marginal), so it is directly comparable across VA fits but sits slightly
 below the Laplace `loglik` for the same data. The ELBO is derived for the log link
-only: any other `link` throws `ArgumentError`.
+only: any other `link` throws `ArgumentError`. The dispersion verdict is that of
+[`fit_nb_gllvm`](@ref): a fitted `r` above 1e6 (the Poisson limit) warns once, and `r` below
+1e-6 (not identified) warns once and sets `converged = false`.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
@@ -294,7 +303,7 @@ function fit_nb_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
     _va_require_canonical_link("fit_nb_gllvm_va", link, LogLink())
-    _va_check_mask(mask, Y)
+    _va_check_fit_mask(mask, Y)
     _check_response_support(:count, Y, mask; caller = "fit_nb_gllvm_va")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
@@ -338,7 +347,7 @@ function fit_nb_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     r̂ = exp(θ̂[p + rr + 1])
-    return NBFit(β̂, Λ̂, r̂, link, _fit_verdict(res)...)
+    return NBFit(β̂, Λ̂, r̂, link, _nb_shared_r_verdict(res, r̂)...)
 end
 
 function fit_nb_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

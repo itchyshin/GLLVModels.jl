@@ -13,10 +13,12 @@
 """
     Multinomial()
 
-Marker for unordered categorical (twin `multinomial()`, family_id 16).
+Marker for unordered categorical (twin `multinomial()`, `family_id` 16).
 Not `Categorical` / `categorical()` (missing-predictor imputation) and not
 `Distributions.Multinomial` (count vectors). Support `y ∈ {1, …, K}` with
-`K ≥ 3` (`K = 2` is binomial-logit). v1 is fixed-effects softmax only.
+`K ≥ 3` (`K = 2` is binomial-logit). The fixed-effect fitter has no latent
+variables. One shared site factor is the separate EXPERIMENTAL
+[`fit_multinomial_gllvm_latent`](@ref).
 """
 struct Multinomial end
 
@@ -96,8 +98,9 @@ function _multinomial_int_y(y::AbstractVector, n_categories)
     yi = Vector{Int}(undef, n)
     ymax = 0
     @inbounds for i in 1:n
-        (y[i] isa Real && isfinite(y[i]) && y[i] == round(y[i])) || throw(ArgumentError(
-            "multinomial requires y ∈ {1, …, K}, integer category codes; found y=$(y[i])"))
+        (y[i] isa Real && isfinite(y[i]) && y[i] == round(y[i]) && abs(y[i]) < 1e15) ||
+            throw(ArgumentError(
+                "multinomial requires y ∈ {1, …, K}, integer category codes; found y=$(y[i])"))
         v = Int(y[i])
         v < 1 && throw(ArgumentError(
             "multinomial requires y ∈ {1, …, K}; found y=$v"))
@@ -293,7 +296,8 @@ Fit a one-trait unordered-categorical softmax (twin fid 16) by L-BFGS over
 the packed FE vector `[β_contrast; γ_contrast]` of length `(K−1)(1+p)`.
 `Y` is a `1×n` integer category matrix (or length-`n` vector, or `K×n`
 one-hot). `X` is `n×p` site covariates (no intercept column). `K ≥ 3`;
-`K = 2` redirects to binomial-logit. No latent variables (v1).
+`K = 2` redirects to binomial-logit. This fitter has no latent variables;
+d = 1 Laplace is [`fit_multinomial_gllvm_latent`](@ref).
 """
 function fit_multinomial_gllvm(Y::AbstractVecOrMat;
         X = nothing, n_categories = nothing,
@@ -303,10 +307,12 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
         g_tol::Real = 1e-5, iterations::Integer = 500)
     (K !== nothing && K != 0) && throw(ArgumentError(
         "fit_multinomial_gllvm: v1 is fixed-effects softmax only — no LV " *
-        "(got K=$K). Leave K / num_lv unset."))
+        "(got K=$K). Leave K / num_lv unset. " *
+        "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
     (num_lv !== nothing && num_lv != 0) && throw(ArgumentError(
         "fit_multinomial_gllvm: v1 is fixed-effects softmax only — no LV " *
-        "(got num_lv=$num_lv). Leave K / num_lv unset."))
+        "(got num_lv=$num_lv). Leave K / num_lv unset. " *
+        "d = 1 Laplace with a site id is fit_multinomial_gllvm_latent."))
     link isa LogitLink || throw(ArgumentError(
         "fit_multinomial_gllvm: only LogitLink is supported (twin multinomial)"))
     y, ncat = _multinomial_response(Y; n_categories = n_categories)
@@ -314,6 +320,7 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     p = X === nothing ? 0 : size(X, 2)
     X === nothing || size(X, 1) == n || throw(DimensionMismatch(
         "multinomial X must be n×p = ($n, $p); got $(size(X))"))
+    X === nothing || _check_finite_covariates(X, "fit_multinomial_gllvm")
     β0 = β_init === nothing ? _multinomial_β_init(y, ncat) : collect(float.(β_init))
     length(β0) == ncat - 1 || throw(DimensionMismatch(
         "β_init length $(length(β0)) ≠ K-1 = $(ncat - 1)"))
@@ -325,7 +332,10 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     size(γ0) == (ncat - 1, p) || throw(DimensionMismatch(
         "γ_init size $(size(γ0)) ≠ ((K-1)×p) = ($(ncat - 1), $p)"))
     θ0 = p == 0 ? collect(β0) : vcat(β0, vec(permutedims(γ0)))
-    Ymat = Y isa AbstractMatrix ? Y : reshape(y, 1, n)
+    # The objective works on the parsed 1×n category row, never on `Y` again: an
+    # n×1 column `Y` with n == K would otherwise be re-read as a one-hot candidate
+    # once `n_categories = K` is supplied, fail, and score every evaluation 1e12.
+    Ymat = reshape(y, 1, n)
     function negll(θ)
         v = try
             -multinomial_loglik(Ymat, θ; X = X, n_categories = ncat)

@@ -68,11 +68,14 @@ end
 function _va_site_exponential(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMatrix,
         β::AbstractVector; maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_exponential_elbo(Float64[], y, Λ, Λ2, β; obs = obs)
     negelbo(ψ) = -_va_site_exponential_elbo(ψ, y, Λ, Λ2, β; obs = obs)
     g!(G, ψ) = _va_site_exponential_grad!(G, ψ, y, Λ, Λ2, β; obs = obs)
-    res = Optim.optimize(negelbo, g!, zeros(2K), Optim.LBFGS(),
-                         Optim.Options(g_tol = tol, iterations = maxiter))
-    return -Optim.minimum(res)
+    # Second start and the choice between the two: `_va_site_profile_value` (variational_gamma.jl).
+    return _va_site_profile_value(negelbo, g!, K, () -> _va_gamma_alt_start(y, Λ2, β, 1.0, obs);
+                                  maxiter = maxiter, tol = tol)
 end
 
 """
@@ -91,6 +94,8 @@ function exponential_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
     size(Λ, 1) == size(Y, 1) == length(β) ||
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
+    _va_check_response("exponential_marginal_loglik_va", Y, mask)
+    _check_response_support(:positive, Y, mask; caller = "exponential_marginal_loglik_va")
     Λ2 = Λ .^ 2
     acc = 0.0
     @inbounds for s in axes(Y, 2)
@@ -123,14 +128,16 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
     _va_require_canonical_link("fit_exponential_gllvm_va", link, LogLink())
-    _va_check_mask(mask, Y)
+    _va_check_fit_mask(mask, Y)
     _check_response_support(:positive, Y, mask; caller = "fit_exponential_gllvm_va")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
 
     Zemp = log.(max.(Y, 1e-6))
     mask === nothing || _mask_warmstart!(Zemp, mask)
-    β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n : collect(float.(β_init))
+    # Start values are taken to Float64: `float.(x)` keeps a Float32 start as Float32, and
+    # with no Float64 dispersion entry in θ0 the whole optimisation then ran in Float32.
+    β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n : collect(Float64, β_init)
     Λ0 = if Λ_init === nothing
         Zc = Zemp .- β0
         F = svd(Zc)
@@ -141,7 +148,7 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
         end
         L
     else
-        collect(float.(Λ_init))
+        collect(Float64, Λ_init)
     end
 
     θ0 = vcat(β0, pack_lambda(Λ0))

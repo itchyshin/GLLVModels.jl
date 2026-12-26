@@ -19,10 +19,11 @@ function _tweedie_logA_ad(y::Float64, φ::Real, p::Real)
     logWv(j) = j * av - loggamma(j + 1.0) - loggamma(-j * αv)
     jstar = max(1, round(Int, y^(2.0 - pv) / (φv * (2.0 - pv))))
     W = 1; lo = 1; hi = 1
+    cap = _tweedie_series_cap(jstar)
     while true
         lo = max(1, jstar - W); hi = jstar + W
         terms = Float64[logWv(float(j)) for j in lo:hi]
-        (maximum(terms) - max(terms[1], terms[end])) >= 37.0 || W >= 5000 ? break : (W *= 2)
+        (maximum(terms) - max(terms[1], terms[end])) >= 37.0 || W >= cap ? break : (W *= 2)
     end
     α = (2.0 - p) / (1.0 - p)
     a = -α * log(y) + α * log(p - 1.0) - (1.0 - α) * log(φ) - log(2.0 - p)
@@ -129,7 +130,8 @@ function aghq_tweedie_problem(Y::AbstractMatrix, K; k, group=nothing, power=noth
             logjoint=v->joint(v,beta,loading,phig,pw,A,s)
             gradient=ForwardDiff.gradient(logjoint,z)
             g=maximum(abs,gradient)
-            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=mode_gradient_tol ||
+            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) &&
+                (g<=mode_gradient_tol || _aghq_mode_step_negligible(logjoint,z)) ||
                 error("AGHQ Tweedie conditional mode failed at site $s (gradient_max=$g, tolerance=$mode_gradient_tol)")
             H=-ForwardDiff.hessian(logjoint,z)
             all(isfinite,H) && isposdef(Symmetric(H)) ||
@@ -202,8 +204,8 @@ gllvmTMB `tweedie()` model is `group = 1:p` with `power_group = :species`. Also 
 [`fit_poisson_gllvm`](@ref) (`false` means call `fit_tweedie_gllvm_grouped` directly; `1`
 is Laplace; a node count; `true`/`:auto`) except that `:auto` uses **9 nodes**, the
 starting rung gllvmTMB's node ladder gives Tweedie, and is declined at 20 traits or more.
-Ineligible requests (`K` above 5, non-log link) keep the Laplace fit with a warning and a
-recorded reason. The warm start is the Laplace fit; convergence means the frozen-node
+Ineligible requests (`K` above 5) keep the Laplace fit with a warning and a
+recorded reason. A link other than `LogLink()` is refused. The warm start is the Laplace fit; convergence means the frozen-node
 gradient rule, not re-adapted stationarity, and additionally requires every free power to
 stay off the closed ends of `(1, 2)`. `aghq_control` is as for Poisson. `hessian` must be
 `:observed`.
@@ -251,6 +253,14 @@ function fit_tweedie_gllvm_grouped_aghq(Y::AbstractMatrix;K::Integer,group=nothi
         return _tweedie_grouped_with_integration(base,spec.mode,info)
     end
     selected=result.selected;t=selected.parameters;G=problem.G
+    # Unmoved and unconverged: no AGHQ estimate exists; retain Laplace and record the
+    # run's own stop reason (policy and the exact stop reasons: _aghq_unmoved_unconverged).
+    if _aghq_unmoved_unconverged(selected)
+        @warn "AGHQ did not move from its start and did not converge; retained Laplace" requested=request reason=selected.stop_reason
+        info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
+            AGHQAdaptation[],nothing,"",NaN)
+        return _tweedie_grouped_with_integration(base,spec.mode,info)
+    end
     prediction_offset=copy(problem.data.offset)
     raw_offset=get(kwargs,:offset,nothing)
     if raw_offset!==nothing

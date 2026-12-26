@@ -1,0 +1,16 @@
+row_id: fam_censored_poisson
+quantity: trait-intercept Wald SEs and 95% CI endpoints (Laplace)
+seed: 164
+design: p=5 n=200 K=1 b0=1 right-censor at 4 (scorecard sim_data.R cenpois)
+formula: cbind(value, cens) ~ 0 + trait + latent(0 + trait | site, d = 1, unique = FALSE)
+family: censored_poisson()
+control: gllvmTMBcontrol(n_init = 1)
+threads: TMB::openmp(1); OPENBLAS_NUM_THREADS=1; OMP_NUM_THREADS=1
+R: R version 4.3.3 (2024-02-29)
+gllvmTMB: 0.9.0
+gllvmTMB_sha: c6a2bced70daa1b8cdf2e1fa7679a5ec3fe4d4d9
+TMB: 1.9.25
+logLik: -1542.945175443318
+convergence: 0
+comparator: |a-b| <= 1e-6 + 1e-4*max(|a|,|b|)
+command: Rscript test/fixtures/fam_censored_poisson_se/generate_fam_censored_poisson_se.R
