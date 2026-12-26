@@ -502,6 +502,17 @@ function _temporal_composition(spec::TemporalSpec, structure, cols::NamedTuple,
             W = tier
         end
     end
+    # `_temporal_level_ids` works on `string.(col)`, so a missing or NaN label became the level
+    # "missing" (or "NaN") and the unlabelled rows were pooled into one group. `series`,
+    # `trait` and `replicate` are already checked in `_parse_temporal_term`; these three were not.
+    for (what, name) in (("unit", unit_col), ("unit_obs", unit_obs), ("(1 | g) group", re_int))
+        name === nothing && continue
+        k = findfirst(_temporal_isna, cols[name])
+        k === nothing || throw(ArgumentError(
+            "the $what column `$(name)` has $(count(_temporal_isna, cols[name])) missing or NaN " *
+            "label(s), first at row $k. A row without a label belongs to no group; drop those " *
+            "rows or give them a label."))
+    end
     unit_levels, unit_id = _temporal_level_ids(cols[unit_col])
     uo_levels, uo_id = unit_obs === nothing ? (String[], Int[]) : _temporal_level_ids(cols[unit_obs])
     re_id = re_int === nothing ? Int[] : _temporal_level_ids(cols[re_int])[2]
