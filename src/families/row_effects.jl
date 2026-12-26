@@ -75,7 +75,9 @@ end
 Conditional latent-variable scores for a row-effect fit: the per-site offset-aware
 Laplace mode `ẑₛ` (`_laplace_mode_off`) at `η = β + ρ_s + Λz`, with the row-effect
 offset `O[t,s] = ρ_s`. `Y` is the `p×n` response matrix; `rotate=true` applies the
-canonical [`rotation`](@ref).
+canonical [`rotation`](@ref). `Y` must have the sites the model was fitted to, in the
+same order: each site has its own fitted row effect, so another number of sites is a
+`DimensionMismatch`.
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
@@ -83,6 +85,12 @@ keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` 
 function getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
+    # One fixed row effect per training site. The loop below reads `O[:, s]` under
+    # `@inbounds`, so a `Y` with more sites read past the end of `ρ` (scores that changed
+    # from call to call), and one with fewer sites was scored with the first `n` effects.
+    n == length(fit.ρ) || throw(DimensionMismatch(
+        "Y has $n site columns but RowEffectFit was fit on $(length(fit.ρ)) sites " *
+        "(length(ρ) = $(length(fit.ρ))); getLV requires the same number of sites as training."))
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
