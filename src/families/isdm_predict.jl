@@ -3,16 +3,24 @@
 # predict.gllvmTMB_multi on an isdm_sources() fit at gllvmTMB P1
 # (R/methods-gllvmTMB.R:2786-3220).
 
-# re_form: `:all` is R's `~.` (full random effects); `:zero`, `nothing`, `0`
-# and `missing` are R's `~0`, `NULL`-free zero forms (`~0`, `NA`, `0`).
 function _isdm_re_form_zero(re_form)
     re_form === :all && return false
-    (re_form === :zero || re_form === nothing || re_form === missing ||
-     (re_form isa Real && re_form == 0)) && return true
+    (re_form === :zero || re_form === nothing || re_form === missing) && return true
+    if re_form isa AbstractString
+        re_form in ("all", "~.") && return false
+        re_form in ("zero", "~0", "NA") && return true
+    elseif re_form isa Expr && re_form.head === :call && length(re_form.args) == 2 &&
+            re_form.args[1] === :~
+        # Inspect the literal operand only. Julia cannot parse R's ~. directly.
+        operand = re_form.args[2]
+        operand === Symbol(".") && return false
+        operand === 0 && return true
+    elseif re_form isa Real && !(re_form isa Bool) && iszero(re_form)
+        return true
+    end
     throw(ArgumentError(
-        "re_form = $(repr(re_form)) is not supported: use :all (R's ~.) for the full " *
-        "conditional prediction, or :zero / nothing / 0 / missing (R's ~0, NA, 0) for fixed " *
-        "effects plus offset."))
+        "Unsupported re_form = $(repr(re_form)). Use :all, \"all\" or \"~.\" for conditional " *
+        "predictions, or :zero, \"zero\", \"~0\", \"NA\", nothing, missing or 0 for fixed effects plus offset."))
 end
 
 _isdm_expr_symbols(ex) = ex isa Symbol ? Symbol[ex] :
@@ -104,10 +112,12 @@ Predictions from an integrated species-distribution fit, the twin of gllvmTMB's
 `(unit, trait, isdm_source, est)`, named by the fit's `unit` and `trait` columns,
 with `est` last.
 
-- In-sample (`newdata = nothing`), `re_form = :all`: `est` is the per-row linear
+- `type` accepts `:link`, `"link"`, `:response` or `"response"`.
+- `re_form = :all` also accepts `"all"`, `"~."` or `Expr(:call, :~, Symbol("."))`.
+  In-sample on the link scale, `est` is the per-row linear
   predictor at the latent modes (including the unique effects of a
   `unique = TRUE` fit), exactly `fit.eta`.
-- `re_form = :zero` (also `nothing`, `0`, `missing`, R's `~0` and `NA`): fixed
+- `re_form = :zero` (also `"zero"`, `"~0"`, `:(~0)`, `"NA"`, `nothing`, `0`, `missing`): fixed
   effects plus offset, `X * b_fix + offset`.
 - `newdata`: the fixed design is rebuilt from the fitted basis by column name
   (the response column is not needed), source-observation columns are filled
@@ -124,9 +134,11 @@ with `est` last.
 `se_fit = true` is refused: with `newdata` as in R, and in-sample because the
 fixed-effect-only delta-method standard error is fenced in P1.
 """
-function predict(fit::IsdmFit; newdata = nothing, type::Symbol = :link, re_form = :all,
-        se_fit::Bool = false)
-    type in (:link, :response) || throw(ArgumentError("type must be :link or :response; got :$type"))
+function predict(fit::IsdmFit; newdata = nothing,
+        type::Union{Symbol, AbstractString} = :link, re_form = :all, se_fit::Bool = false)
+    scale = type isa AbstractString ? Symbol(type) : type
+    scale in (:link, :response) || throw(ArgumentError(
+        "type must be :link or :response (or the corresponding string), got $(repr(type))"))
     zero_re = _isdm_re_form_zero(re_form)
     if se_fit
         newdata === nothing || throw(ArgumentError(
@@ -156,7 +168,7 @@ function predict(fit::IsdmFit; newdata = nothing, type::Symbol = :link, re_form 
         end
         fid = tab.sources.fid[srcid]
     end
-    if type === :response
+    if scale === :response
         est = [fid[i] == 2 ? exp(est[i]) : -expm1(-exp(est[i])) for i in eachindex(est)]
     end
     return NamedTuple{(tab.unit, tab.trait, :isdm_source, :est)}((units, traits, srcs, est))
@@ -168,5 +180,5 @@ end
 In-sample predictions, `predict(fit; newdata = nothing, type, kwargs...)`; the
 default scale is the response, as in gllvmTMB.
 """
-fitted(fit::IsdmFit; type::Symbol = :response, kwargs...) =
+fitted(fit::IsdmFit; type::Union{Symbol, AbstractString} = :response, kwargs...) =
     predict(fit; newdata = nothing, type = type, kwargs...)
