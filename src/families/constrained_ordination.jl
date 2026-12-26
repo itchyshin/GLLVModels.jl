@@ -257,5 +257,7 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
     B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K) ./ x_scale
     β̂ = θ̂[1:p] .- Λ̂ * (B̂' * x_centre)
     disp̂ = has_disp ? exp(θ̂[p + rr + qK + 1]) : NaN
-    return ConstrainedOrdinationFit(family, β̂, Λ̂, B̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_constrained_gllvm")
+    return ConstrainedOrdinationFit(family, β̂, Λ̂, B̂, disp̂, lk, ll, conv, iters)
 end
