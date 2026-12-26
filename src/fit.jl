@@ -434,6 +434,55 @@ gllvmTMB terms are `fit_kernel_indep_gllvm` for a standalone `phylo_indep()`
 and `fit_phylo_latent_gllvm(...; unique = true)` for the paired form (the
 latter a documented extra, not yet a verified twin).
 """
+# Least-squares residuals of `y` on `X` via pivoted QR (`A \ yf`), avoiding
+# normal-equation squaring of condition numbers and `SingularException`.
+function _gaussian_ols_resid(y::AbstractMatrix, X::AbstractArray{<:Real, 3}, q::Integer)
+    p, n = size(y)
+    yf = vec(Matrix{Float64}(y))
+    A = reshape(Array{Float64, 3}(X), p * n, Int(q))
+    β = try
+        A \ yf
+    catch
+        return nothing
+    end
+    return reshape(yf .- A * β, p, n)
+end
+
+# Guard the Gaussian profile objective against exact interpolation / rank-deficient
+# residuals where σ²_eps_hat → 0 and log(σ²_eps_hat) → -Inf (causing LineSearches
+# `AssertionError: isfinite(phi_c) && isfinite(dphi_c)` instead of an ArgumentError).
+function _check_gaussian_profile_support(R::AbstractMatrix, y::AbstractMatrix, K::Integer;
+                                         has_X::Bool, has_phy::Bool)
+    p, n = size(R)
+    all(v -> v isa Real && isfinite(v), R) || return nothing
+    all(v -> v isa Real && isfinite(v), y) || return nothing
+    if all(iszero, R)
+        msg = has_X ?
+            "fit_gaussian_gllvm: after subtracting X, the residual matrix is identically zero, " *
+            "leaving zero residual variance and an unbounded Gaussian profile likelihood." :
+            "fit_gaussian_gllvm: response matrix Y is identically zero with no covariates, " *
+            "leaving zero residual variance and an unbounded Gaussian profile likelihood."
+        throw(ArgumentError(msg))
+    end
+    has_phy && return nothing
+    Rf = R isa Matrix{Float64} ? R : Matrix{Float64}(R)
+    yf = y isa Matrix{Float64} ? y : Matrix{Float64}(y)
+    sv = svdvals(Rf)
+    tol = max(p, n) * eps(Float64) * max(sv[1], norm(yf))
+    idx = K < p ? Int(K) + 1 : Int(p)
+    if sv[idx] <= tol
+        msg = has_X ?
+            "fit_gaussian_gllvm: after subtracting X, the residual matrix has rank below " *
+            "$(min(Int(K) + 1, p)) (p = $p, n_sites = $n, K = $K), leaving zero residual " *
+            "variance and an unbounded Gaussian profile likelihood." :
+            "fit_gaussian_gllvm: response matrix Y has rank below $(min(Int(K) + 1, p)) " *
+            "(p = $p, n_sites = $n, K = $K), leaving zero residual variance and an " *
+            "unbounded Gaussian profile likelihood."
+        throw(ArgumentError(msg))
+    end
+    return nothing
+end
+
 function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                             K::Integer,
                             K_W::Integer = 0,
@@ -622,6 +671,9 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
                 end
                 y_resid[t, s] = y[t, s] - μ
             end
+            if isnothing(X_lv_fit) && !isfinite(τ_ridge)
+                _check_gaussian_profile_support(y_resid, y, K; has_X = true, has_phy = has_phy_block)
+            end
             Λ_ppca, σ_ppca = ppca_init(y_resid, K)
             σ_e₀ = σ_ppca
             λ_init = Λ_ppca
@@ -640,9 +692,26 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             # σ_eps_init = 1.0), which was the root cause of a ~1e-7
             # divergence in σ_eps / Λ / predict between the two routes
             # despite matching logLik (2026-08-31, S4a).
+            if isnothing(X_lv_fit) && !isfinite(τ_ridge)
+                _check_gaussian_profile_support(y, y, K; has_X = false, has_phy = has_phy_block)
+            end
             Λ_ppca, σ_ppca = ppca_init(y, K)
             σ_e₀ = σ_ppca
             λ_init = Λ_ppca
+        end
+    elseif isnothing(X_lv_fit) && !isfinite(τ_ridge)
+        # Non-PPCA path (e.g. K == p, such as p = n = K = 1 with explicit X):
+        # still reject zero/rank-deficient residuals before LBFGS hits log(0).
+        if isnothing(λ_init) && (σ_eps_init == 1.0) && (q == 0 || isnothing(β_init))
+            R_check = q == 0 ? y : _gaussian_ols_resid(y, X_fit, q)
+            R_check === nothing ||
+                _check_gaussian_profile_support(R_check, y, K; has_X = (q > 0), has_phy = has_phy_block)
+        elseif q == 0 && all(iszero, y)
+            _check_gaussian_profile_support(y, y, K; has_X = false, has_phy = has_phy_block)
+        elseif q > 0 && p * n <= q
+            R_check = _gaussian_ols_resid(y, X_fit, q)
+            R_check === nothing ||
+                _check_gaussian_profile_support(R_check, y, K; has_X = true, has_phy = has_phy_block)
         end
     end
 
