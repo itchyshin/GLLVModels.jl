@@ -32,6 +32,10 @@ loglikelihood(fit::_HurdleRankSourcesFit) = loglikelihood(_hurdle_positive_fit(f
 nobs(fit::_HurdleRankSourcesFit) = fit.observations
 dof(fit::_HurdleRankSourcesFit) = dof(_hurdle_positive_fit(fit)) + length(fit.occurrence_logits)
 
+# Match the two-part fit coefficient order: occurrence, then positive intercepts.
+coef(fit::_HurdleRankSourcesFit) = vcat(fit.occurrence_logits, _hurdle_positive_fit(fit).beta)
+isconverged(fit::_HurdleRankSourcesFit) = fit.converged
+
 _hurdle_rank_label(::HurdlePoisson) = "hurdle Poisson"
 _hurdle_rank_label(::HurdleNB) = "hurdle NB2"
 _hurdle_rank_label(::BetaHurdle) = "hurdle Beta"
@@ -43,6 +47,17 @@ _hurdle_rank_positive_family(::BetaHurdle) = Beta(12.0, 1.0)
 _hurdle_rank_fit_type(::HurdlePoisson) = HurdlePoissonRankSourcesFit
 _hurdle_rank_fit_type(::HurdleNB) = HurdleNB2RankSourcesFit
 _hurdle_rank_fit_type(::BetaHurdle) = HurdleBetaRankSourcesFit
+
+_hurdle_rank_label(::HurdlePoissonRankSourcesFit) = _hurdle_rank_label(HurdlePoisson())
+_hurdle_rank_label(::HurdleNB2RankSourcesFit) = _hurdle_rank_label(HurdleNB())
+_hurdle_rank_label(::HurdleBetaRankSourcesFit) = _hurdle_rank_label(BetaHurdle())
+
+function Base.show(io::IO, fit::_HurdleRankSourcesFit)
+    amount = fit isa HurdleBetaRankSourcesFit ? "proportions" : "counts"
+    print(io, uppercasefirst(_hurdle_rank_label(fit)), " rank fit (", nobs(fit),
+          " measured cells, ", nobs(_hurdle_positive_fit(fit)), " positive ", amount,
+          ", logLik=", loglikelihood(fit), ", converged=", isconverged(fit), ")")
+end
 
 function _hurdle_rank_logits(hurdle, Y, measured)
     kind = hurdle isa BetaHurdle ? "response" : "count"
@@ -62,6 +77,9 @@ function _hurdle_occurrence_loglik(Y, measured, logits)
 end
 
 function _hurdle_rank_result(hurdle, positive_fit, logits, Y, measured)
+    expected = count(i -> measured[i] && Y[i] > 0, eachindex(measured, Y))
+    nobs(positive_fit) == expected || throw(ArgumentError(
+        "$(_hurdle_rank_label(hurdle)) expected $expected positive cells, fit retained $(nobs(positive_fit))"))
     occurrence = _hurdle_occurrence_loglik(Y, measured, logits)
     Fit = _hurdle_rank_fit_type(hurdle)
     return Fit(positive_fit, logits, occurrence, count(measured), positive_fit.converged)
@@ -148,5 +166,15 @@ function _select_hurdle_ranks(hurdle, Y, measured, sources; ranks, criterion, si
         _select_structured_ranks(refit, sources, ranks;
             ntraits=p, cells=count(measured), sites, criterion, tie_atol, check_fit)
     end
-    return merge(result, (; observation_mask=copy(measured), positive_observations=count(positive)))
+    # Full-data occurrence summary, shared by all ranks. CV uses training logits above.
+    occurrence = map(axes(Y, 1)) do trait
+        total = count(view(measured, trait, :))
+        hits = count(view(positive, trait, :))
+        probability = hits / total
+        loglik = hits * log(probability) + (total - hits) * log1p(-probability)
+        (; trait, measured=total, positive=hits, probability, logit=logits[trait], loglik)
+    end
+    component = beta ? (; positive_observed=positive) : (; count_observed=positive)
+    return merge(result, (; observation_mask=copy(measured), positive_observations=count(positive),
+                           occurrence, n_groups=sites), component)
 end
