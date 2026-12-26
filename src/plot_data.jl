@@ -1,7 +1,7 @@
 # plot_data.jl -- plot-ready DATA for the covariance-table plots of gllvmTMB.
 #
 # R's `plot_Sigma_table()`, `plot_Sigma_heatmap()` and `plot_correlations()`
-# (R/plot-covariance-tables.R, pinned gllvmTMB c6a2bce) return ggplot objects
+# (R/plot-covariance-tables.R, gllvmTMB 217a2e6b) return ggplot objects
 # carrying the data behind the plot in `attr(p, "gllvmTMB_data")` and a small
 # `gllvmTMB_meta` list. GLLVModels.jl has no plotting dependency (see
 # `ordiplot`), so these twins return that data layer, not a figure:
@@ -11,14 +11,15 @@
 # `data` holds the rows R puts in `gllvmTMB_data`, in R's row order. R's
 # dot-prefixed helper columns lose the dot (`.facet` -> `facet`, `.y` -> `y`);
 # `.estimate`/`.lower`/`.upper`, which only copy `estimate`/`lower`/`upper`,
-# are not repeated. Style, eye, title and label-drawing arguments are omitted
-# because they do not change the data.
+# are not repeated.
 
 import Printf
 
 const _PLOT_LEVEL_CANONICAL = Dict("B" => "unit", "B_slope" => "unit_slope", "W" => "unit_obs",
                                    "spde" => "spatial", "total" => "Omega")
-_plot_pretty_level(x) = get(_PLOT_LEVEL_CANONICAL, String(x), String(x))
+const _PlotName = Union{Symbol, AbstractString}
+_plot_pretty_level(x::_PlotName) = get(_PLOT_LEVEL_CANONICAL, String(x), String(x))
+_plot_pretty_level(x) = throw(ArgumentError("plot level or tier must be a Symbol or String"))
 
 function _plot_choice(fname::AbstractString, arg::Symbol, value, choices::Tuple)
     v = value isa AbstractString ? Symbol(value) : value
@@ -32,7 +33,33 @@ function _plot_flag(fname::AbstractString, arg::Symbol, value)
     return value
 end
 
-_plot_num(v) = ismissing(v) || v === nothing ? NaN : Float64(v)
+function _plot_num(v)
+    (ismissing(v) || v === nothing) && return NaN
+    v isa Real || throw(ArgumentError("expected a numeric estimate or interval bound"))
+    return Float64(v)
+end
+
+function _plot_probability(fname, arg, v)
+    v isa Real && isfinite(v) && 0 < v < 1 ||
+        throw(ArgumentError("$fname: `$arg` must be a number between 0 and 1"))
+    return Float64(v)
+end
+
+function _plot_display(fname, label, digits, title, subtitle, caption)
+    _plot_flag(fname, :label, label)
+    digits isa Real && !(digits isa Bool) && isinteger(digits) && 0 <= digits < typemax(Int) ||
+        throw(ArgumentError("$fname: `label_digits` must be a non-negative whole number"))
+    for (key, value) in pairs((; title, subtitle, caption))
+        value === nothing || value isa AbstractString ||
+            throw(ArgumentError("$fname: `$key` must be a string or nothing"))
+    end
+    return (; label, label_digits=Int(digits), title, subtitle, caption)
+end
+
+function _plot_eye_level(fname, eye, rain)
+    return rain === nothing ? _plot_probability(fname, :eye_level, eye) :
+                              _plot_probability(fname, :raindrop_level, rain)
+end
 
 _plot_sign(x::Real) = x < 0 ? "negative" : x > 0 ? "positive" : "zero"
 
@@ -75,12 +102,12 @@ end
 # Shared by plot_Sigma_table and plot_correlations: R's `.gtmb_prepare_pair_plot_rows`
 # plus the per-row columns both functions add before it.
 function _plot_pair_rows(rows::Vector{<:NamedTuple}, est::Vector{Float64}, facet_raw,
-                         label::Vector{String}; facet::Symbol, sort::Symbol, show_intervals)
+                         label::Vector{String}; facet::Symbol, sort::Symbol, show_intervals, eye, correlation)
     n = length(rows)
     lo = Float64[r.lower for r in rows]
     hi = Float64[r.upper for r in rows]
     has_interval = isfinite.(lo) .& isfinite.(hi)
-    draw_line = show_intervals === nothing ? true : show_intervals
+    draw_line = show_intervals === nothing ? !eye : show_intervals
     facets = [_plot_pretty_level(f) for f in facet_raw]
     lab = copy(label)
     nlevels = length(unique(facets))
@@ -91,6 +118,8 @@ function _plot_pair_rows(rows::Vector{<:NamedTuple}, est::Vector{Float64}, facet
     ord = _plot_order(facets, est, lab, sort)
     out = NamedTuple[]
     for (rank, k) in enumerate(ord)
+        has_eye = eye && has_interval[k] && lo[k] < hi[k] && isfinite(est[k]) &&
+                  (!correlation || maximum(abs, (lo[k], hi[k], est[k])) < 1)
         push!(out, merge(rows[k], (
             has_interval = has_interval[k],
             draw_interval = draw_line && has_interval[k],
@@ -99,20 +128,30 @@ function _plot_pair_rows(rows::Vector{<:NamedTuple}, est::Vector{Float64}, facet
             sign = _plot_sign(est[k]),
             row_key = string(rank, "__", lab[k]),
             y = n - rank + 1,
-            has_confidence_eye = false,
-            has_uncertainty_display = draw_line && has_interval[k])))
+            has_confidence_eye = has_eye,
+            has_uncertainty_display = eye ? has_eye : draw_line && has_interval[k])))
     end
     return out
 end
 
 _plot_interval_state(v::AbstractVector{Bool}) = !any(v) ? "none" : all(v) ? "provided" : "partial"
 
-_plot_trait_names(trait_names, p::Int) =
-    trait_names === nothing ? ["trait_$i" for i in 1:p] :
-    (length(trait_names) == p ? collect(String, trait_names) :
-     throw(ArgumentError("`trait_names` must have one name per trait ($p); got $(length(trait_names))")))
+function _plot_trait_names(names, p::Int)
+    names === nothing && return ["trait_$i" for i in 1:p]
+    names isa Union{Tuple, AbstractVector} && length(names) == p && all(x -> x isa _PlotName, names) ||
+        throw(ArgumentError("`trait_names` must have one name per trait ($p)"))
+    return String[String(x) for x in names]
+end
 
-_plot_levels(level) = level isa AbstractVector ? collect(level) : [level]
+function _plot_levels(fit, fname, arg, level)
+    levels = level isa AbstractVector ? level : [level]
+    if length(levels) == 1 && first(levels) isa _PlotName && Symbol(first(levels)) === :all
+        both = fit isa TwoLevelFit || fit.model.K_W > 0 || fit.model.has_diag
+        return both ? [:unit, :unit_obs] : [:unit]
+    end
+    choices = arg === :tier ? (:unit, :unit_obs, :B, :W) : (:unit, :unit_obs, :B, :W, :site)
+    return unique([_canonical_level(_plot_choice(fname, arg, x, choices)) for x in levels])
+end
 
 # Rows of R's extract_Sigma_table() for a Julia fit (R column set, R row order:
 # which(..., arr.ind = TRUE) is column-major).
@@ -121,9 +160,8 @@ function _plot_sigma_rows(fit, fname; level, part::Symbol, measure::Symbol, entr
         "$fname: `measure = :correlation` is only available with `part = :total`; " *
         "use `measure = :covariance` for :shared or :unique"))
     rows = NamedTuple[]
-    for lv in _plot_levels(level)
-        lv isa Union{Symbol, AbstractString} || throw(ArgumentError("$fname: `level` must be a Symbol or String; got $(repr(lv))"))
-        out = _extract_sigma_split(fit; level = Symbol(lv), part = part)
+    for lv in _plot_levels(fit, fname, :level, level)
+        out = _extract_sigma_split(fit; level = lv, part = part)
         lvl_label = String(out.level)
         if part === :unique
             mat = Matrix(diagm(out.s)); mlabel = "Psi"; ents = :diag; scale = "latent"
@@ -136,7 +174,7 @@ function _plot_sigma_rows(fit, fname; level, part::Symbol, measure::Symbol, entr
         tn = _plot_trait_names(trait_names, p)
         suffix = mlabel == "Sigma" && part !== :total ? "_" * String(part) : ""
         for j in 1:p, i in 1:p
-            keep = ents === :unique ? i <= j : ents === :all ? true : ents === :upper ? i < j :
+            keep = ents === :unique ? i <= j : ents === :all ? !isnan(mat[i, j]) : ents === :upper ? i < j :
                    ents === :lower ? i > j : ents === :offdiag ? i != j : i == j
             keep || continue
             push!(rows, (estimand = string(mlabel, "_", lvl_label, suffix, "[", tn[i], ",", tn[j], "]"),
@@ -161,8 +199,8 @@ function _plot_sigma_source(x, fname; level, part, measure, entries, trait_names
     return _plot_input_rows(x, required, fname, (:estimate, :lower, :upper))
 end
 
-_plot_is_correlation(rows) = any(r -> r.matrix == "R", rows) ||
-    (!isempty(rows) && hasproperty(rows[1], :scale) && any(r -> r.scale == "correlation", rows))
+_plot_is_correlation(rows) = any(r -> r.matrix isa _PlotName && String(r.matrix) == "R", rows) ||
+    (!isempty(rows) && hasproperty(rows[1], :scale) && any(r -> r.scale isa _PlotName && String(r.scale) == "correlation", rows))
 
 function _plot_drop_diagonal(rows, include_diagonal::Bool, fname)
     include_diagonal || (rows = filter(r -> r.diagonal !== true, rows))
@@ -173,8 +211,9 @@ end
 
 """
     plot_Sigma_table(x; level = :unit, part = :total, measure = :covariance,
-                     entries = :upper, include_diagonal = false, facet = :level,
-                     sort = :estimate, show_intervals = nothing, trait_names = nothing)
+                     entries = :upper, link_residual = :auto, include_diagonal = false, facet = :level,
+                     sort = :estimate, show_intervals = nothing, style = :interval,
+                          eye_level = 0.95, raindrop_level = nothing, trait_names = nothing)
         -> (data, meta)
 
 Plot-ready DATA twin of `gllvmTMB::plot_Sigma_table()` (the rows R keeps in
@@ -197,43 +236,52 @@ dimnames.
 
 `data` is a `Vector{NamedTuple}`: the input columns, then `has_interval`,
 `draw_interval`, `facet`, `pair_label`, `sign`, `row_key`, `y`,
-`has_confidence_eye` (always `false`, no eye style) and `has_uncertainty_display`
+`has_confidence_eye` and `has_uncertainty_display`
 (R's dot-prefixed columns of the same names), sorted as R sorts them. `meta` mirrors `gllvmTMB_meta`
 (`type`, `source`, `level`, `interval_status`, `rotation_status`, `notes`).
 
-Not carried over: `link_residual` (the Julia `extract_Sigma` has no link
-residual option), `style`/`eye_level`/`raindrop_level` (drawing only, no
-confidence-eye data). Ties in `sort` are broken by byte order of the pair
+`level = :all` selects available unit and observation tiers. Gaussian fits
+have no link residual adjustment, so `:auto` and `:none` agree. The `:eye`
+style (alias `:raindrop`) marks eligible rows without drawing polygons.
+`raindrop_level` overrides `eye_level`. Ties in `sort` are broken by byte order of the pair
 label; R breaks them in the locale collation order. Intervals are never
 computed here: a fit gives point estimates and `NaN` bounds.
 """
 function plot_Sigma_table(x; level = :unit, part = :total, measure = :covariance,
-                          entries = :upper, include_diagonal::Bool = false, facet = :level,
-                          sort = :estimate, show_intervals = nothing, trait_names = nothing)
+                          entries = :upper, link_residual = :auto, include_diagonal = false, facet = :level,
+                          sort = :estimate, show_intervals = nothing, style = :interval,
+                          eye_level = 0.95, raindrop_level = nothing, trait_names = nothing)
     fname = "plot_Sigma_table"
+    _plot_choice(fname, :link_residual, link_residual, (:auto, :none))
+    _plot_flag(fname, :include_diagonal, include_diagonal)
     part = _plot_choice(fname, :part, part, (:total, :shared, :unique))
     measure = _plot_choice(fname, :measure, measure, (:covariance, :correlation))
     entries = _plot_choice(fname, :entries, entries, (:upper, :unique, :all, :offdiag, :lower, :diag))
     facet = _plot_choice(fname, :facet, facet, (:level, :none))
     sort = _plot_choice(fname, :sort, sort, (:estimate, :magnitude, :trait, :level))
     show_intervals === nothing || _plot_flag(fname, :show_intervals, show_intervals)
+    eye = _plot_choice(fname, :style, style, (:interval, :eye, :raindrop)) !== :interval
+    eye_level = _plot_eye_level(fname, eye_level, raindrop_level)
     rows = _plot_sigma_source(x, fname; level = level, part = part, measure = measure,
                               entries = entries, trait_names = trait_names, required = _SIGMA_PLOT_COLUMNS)
     rows = _plot_drop_diagonal(rows, include_diagonal, fname)
     est = Float64[r.estimate for r in rows]
     labels = [r.diagonal === true ? string(r.trait_i, " variance") : string(r.trait_i, " - ", r.trait_j) for r in rows]
+    correlation = _plot_is_correlation(rows)
     data = _plot_pair_rows(rows, est, [r.level for r in rows], labels;
-                           facet = facet, sort = sort, show_intervals = show_intervals)
-    meta = (type = "sigma_table_forest", source = "extract_Sigma_table",
-            level = unique(r.facet for r in data), interval_status = _plot_interval_state([r.draw_interval for r in data]),
-            rotation_status = "rotation_invariant", notes = String[], is_correlation = _plot_is_correlation(rows))
+                           facet = facet, sort = sort, show_intervals = show_intervals, eye = eye, correlation = correlation)
+    meta = (type = eye ? "sigma_table_confidence_eye" : "sigma_table_forest", source = "extract_Sigma_table",
+            level = unique(r.facet for r in data), interval_status = _plot_interval_state(Bool[r.has_uncertainty_display for r in data]),
+            rotation_status = "rotation_invariant", notes = String[], is_correlation = correlation,
+            eye_level = eye ? eye_level : nothing)
     return (data = data, meta = meta)
 end
 
 """
     plot_Sigma_heatmap(x; level = :unit, part = :total, measure = :correlation,
-                       entries = :all, include_diagonal = true, facet = :level,
-                       label_digits = 2, trait_names = nothing) -> (data, meta)
+                       entries = :all, link_residual = :auto, include_diagonal = true, facet = :level,
+                       label = true, label_digits = 2, title = nothing, subtitle = nothing,
+                       caption = nothing, trait_names = nothing) -> (data, meta)
 
 Plot-ready DATA twin of `gllvmTMB::plot_Sigma_heatmap()`, with the same input
 rules, choices and R defaults as [`plot_Sigma_table`](@ref) (here
@@ -248,18 +296,21 @@ decimals, empty if not finite) and `label_colour` (`"light"` or `"dark"`) (R's
 `notes`, plus what R fixes in the figure: `trait_levels` (x order; the y axis
 runs in reverse), `fill_limits`, `fill_name` and `is_correlation`.
 
-Omitted because they only change the drawing: `label`, `title`, `subtitle`,
-`caption`. `link_residual` is not available (see `plot_Sigma_table`).
+`meta` records `label`, `label_digits`, `title`, `subtitle` and `caption`.
+As in R, `label=false` hides labels without removing the formatted strings.
 """
 function plot_Sigma_heatmap(x; level = :unit, part = :total, measure = :correlation,
-                            entries = :all, include_diagonal::Bool = true, facet = :level,
-                            label_digits::Integer = 2, trait_names = nothing)
+                            entries = :all, link_residual = :auto, include_diagonal = true, facet = :level,
+                            label = true, label_digits = 2, title = nothing, subtitle = nothing,
+                            caption = nothing, trait_names = nothing)
     fname = "plot_Sigma_heatmap"
+    _plot_choice(fname, :link_residual, link_residual, (:auto, :none))
+    _plot_flag(fname, :include_diagonal, include_diagonal)
     part = _plot_choice(fname, :part, part, (:total, :shared, :unique))
     measure = _plot_choice(fname, :measure, measure, (:covariance, :correlation))
     entries = _plot_choice(fname, :entries, entries, (:all, :unique, :upper, :lower, :offdiag, :diag))
     facet = _plot_choice(fname, :facet, facet, (:level, :none))
-    label_digits >= 0 || throw(ArgumentError("$fname: `label_digits` must be a non-negative whole number; got $label_digits"))
+    display = _plot_display(fname, label, label_digits, title, subtitle, caption)
     req = (:level, :trait_i, :trait_j, :estimate, :matrix, :component, :diagonal, :triangle)
     rows = _plot_sigma_source(x, fname; level = level, part = part, measure = measure,
                               entries = entries, trait_names = trait_names, required = req)
@@ -280,7 +331,7 @@ function plot_Sigma_heatmap(x; level = :unit, part = :total, measure = :correlat
     finite_fill = filter(isfinite, fillv)
     limit = is_corr ? 1.0 : (isempty(finite_fill) ? 1.0 : maximum(abs, finite_fill))
     (isfinite(limit) && limit > 0) || (limit = 1.0)
-    fmt = Printf.Format("%." * string(label_digits) * "f")
+    fmt = Printf.Format("%." * string(display.label_digits) * "f")
     data = NamedTuple[]
     for (k, r) in enumerate(rows)
         colour = isempty(finite_fill) ? "dark" : (abs(fillv[k]) / limit >= 0.55 ? "light" : "dark")
@@ -299,77 +350,203 @@ function plot_Sigma_heatmap(x; level = :unit, part = :total, measure = :correlat
             level = unique(r.facet for r in data), interval_status = "not_displayed", notes = String[],
             trait_levels = unique(trait), fill_limits = fill_limits,
             fill_name = is_corr ? "Correlation" : "Estimate", is_correlation = is_corr)
-    return (data = data, meta = meta)
+    return (data = data, meta = merge(meta, display, (rotation_status = "rotation_invariant",)))
 end
 
 const _CORR_PLOT_COLUMNS = (:tier, :trait_i, :trait_j, :correlation, :lower, :upper, :method)
 
-function _plot_correlation_rows(fit, fname; tier, pair, trait_names)
+function _plot_pair_indices(pair, names, fname)
+    pair === nothing && return nothing
+    pair isa Union{Tuple, AbstractVector} && length(pair) == 2 ||
+        throw(ArgumentError("$fname: `pair` must contain two trait names or indices"))
+    if all(x -> x isa _PlotName, pair)
+        i, j = map(x -> findfirst(==(String(x)), names), pair)
+        (i === nothing || j === nothing) &&
+            throw(ArgumentError("$fname: `pair` entries not found in trait names"))
+    else
+        all(x -> x isa Real && !(x isa Bool) && isinteger(x) && 1 <= x <= length(names), pair) ||
+            throw(ArgumentError("$fname: `pair` must contain integer indices between 1 and $(length(names))"))
+        i, j = Int.(pair)
+    end
+    i != j || throw(ArgumentError("$fname: `pair` must give two distinct traits"))
+    return minmax(i, j)
+end
+
+function _plot_correlation_rows(fit, fname; tier, pair, trait_names, method, level, n_eff)
+    method in (:profile, :bootstrap) && throw(ArgumentError(
+        "$fname: `method = $method` is unavailable for fits. Supply a table with interval bounds."))
+    if n_eff !== nothing
+        n_eff isa Real && isfinite(n_eff) && n_eff >= 4 ||
+            throw(ArgumentError("$fname: `n_eff` must be at least 4"))
+        n_eff = floor(n_eff)
+    end
+    fisher = method !== :none
+    z = fisher ? quantile(Normal(), (1 + _plot_probability(fname, :level, level)) / 2) : NaN
     rows = NamedTuple[]
-    for t in _plot_levels(tier)
-        t isa Union{Symbol, AbstractString} || throw(ArgumentError("$fname: `tier` must be a Symbol or String; got $(repr(t))"))
-        lvl = _canonical_level(Symbol(t))
-        lvl === :site && throw(ArgumentError("$fname: `tier` must be :unit or :unit_obs; got :site"))
+    for lvl in _plot_levels(fit, fname, :tier, tier)
+        # Only TwoLevelFit stores the number of independent units.
+        n = n_eff === nothing && fit isa TwoLevelFit && lvl === :unit ? fit.nindiv : n_eff
+        available = n !== nothing && n >= 4
+        delta = fisher && available ? z / sqrt(n - 3) : NaN
+        method_label = fisher && !available ? "(unavailable)" : String(method)
         R = extract_correlations(fit; level = lvl)
         p = size(R, 1)
         tn = _plot_trait_names(trait_names, p)
+        selected = _plot_pair_indices(pair, tn, fname)
         for j in 1:p, i in 1:(j - 1)
-            push!(rows, (tier = String(lvl), trait_i = tn[i], trait_j = tn[j], correlation = Float64(R[i, j]),
-                         lower = NaN, upper = NaN, method = "none", interval_status = "none"))
+            selected === nothing || selected == (i, j) || continue
+            rho = Float64(R[i, j])
+            centre = fisher && abs(rho) < 1 ? atanh(rho) : NaN
+            push!(rows, (tier = String(lvl), trait_i = tn[i], trait_j = tn[j], correlation = rho,
+                         lower = tanh(centre - delta), upper = tanh(centre + delta), method = method_label,
+                         interval_status = fisher ? "heuristic_unvalidated" : "none"))
         end
-    end
-    if pair !== nothing
-        (pair isa Union{Tuple, AbstractVector} && length(pair) == 2) || throw(ArgumentError(
-            "$fname: `pair` must be two trait names; got $(repr(pair))"))
-        a, b = String(pair[1]), String(pair[2])
-        rows = filter(r -> (r.trait_i == a && r.trait_j == b) || (r.trait_i == b && r.trait_j == a), rows)
     end
     return rows
 end
 
+# Preserve the input pair direction. Only the matrix coordinates are flipped.
+function _plot_corr_matrix(rows, style, facet, triangle, diagonal, layout, label_type, display)
+    traits = unique(vcat([String(r.trait_i) for r in rows], [String(r.trait_j) for r in rows]))
+    index = Dict(t => k for (k, t) in enumerate(traits))
+    levels = unique(_plot_pretty_level(r.tier) for r in rows)
+    if layout === :levels
+        length(levels) == 2 || throw(ArgumentError("matrix_layout = :levels needs exactly two correlation levels"))
+        levels = union(intersect(["unit", "unit_obs", "phy", "spatial"], levels), levels)
+    elseif facet === :none && length(levels) > 1
+        throw(ArgumentError("facet = :none requires a single correlation level for matrix plots"))
+    end
+    layout === :by_level || (triangle = :full)
+    sides = triangle === :full ? (:upper, :lower) : (triangle,)
+    cells = NamedTuple[]
+    seen = Dict{Tuple{String,Int,Int},NamedTuple}()
+    for side in sides, r in rows
+        lv = _plot_pretty_level(r.tier)
+        layout === :levels && lv != levels[side === :upper ? 1 : 2] && continue
+        panel = layout === :levels || facet === :none ? "All rows" : lv
+        i, j = minmax(index[String(r.trait_i)], index[String(r.trait_j)])
+        side === :lower && ((i, j) = (j, i))
+        key = (panel, i, j)
+        if haskey(seen, key)
+            prev = seen[key]
+            for k in keys(r)
+                k in (:trait_i, :trait_j, :i, :j, :triangle) && continue
+                isequal(prev[k], r[k]) || throw(ArgumentError(
+                    "Conflicting duplicate correlation rows for $(r.trait_i) and $(r.trait_j) at $lv ($k)"))
+            end
+            continue
+        end
+        seen[key] = r
+        i == j && continue
+        push!(cells, merge(r, (tier=String(r.tier), trait_i=String(r.trait_i), trait_j=String(r.trait_j),
+                               method=string(r.method), facet=panel, display_level=layout === :levels ? lv : panel,
+                               row_index=i, col_index=j, triangle=String(side), diagonal=false)))
+    end
+    if diagonal
+        panels = layout === :levels || facet === :none ? ["All rows"] : levels
+        blank = map(_ -> missing, first(rows))
+        for panel in panels, (i, trait) in enumerate(traits)
+            push!(cells, merge(blank, (tier=panel, trait_i=trait, trait_j=trait, correlation=1.0,
+                lower=NaN, upper=NaN, method="fixed", facet=panel, display_level="diagonal",
+                row_index=i, col_index=i, triangle="diagonal", diagonal=true)))
+        end
+    end
+    isempty(cells) && throw(ArgumentError("No correlation matrix cells to plot"))
+    fmt = Printf.Format("%.$(display.label_digits)f")
+    formatted(x) = isfinite(x) ? Printf.format(fmt, x) : ""
+    for (k, r) in enumerate(cells)
+        has = isfinite(r.lower) && isfinite(r.upper)
+        significant = has && r.lower * r.upper > 0
+        kind = label_type === :auto ?
+            (layout === :estimate_ci && r.triangle == "lower" ? :ci : :estimate) : label_type
+        estimate = r.diagonal ? "1" : formatted(r.correlation)
+        ci = has ? "[$(formatted(r.lower)), $(formatted(r.upper))]" : ""
+        label = kind === :none ? "" : kind === :ci ? ci :
+                kind === :estimate_ci && has ? estimate * "\n" * ci : estimate
+        fill = r.diagonal ? NaN : clamp(r.correlation, -1.0, 1.0)
+        colour = r.diagonal ? "#6B6B6B" : abs(fill) >= 0.55 ? "white" : "#2B2B2B"
+        x, y = traits[r.col_index], traits[r.row_index]
+        cells[k] = merge(r, (estimate=r.correlation, has_interval=has, significant=significant,
+            row_trait=y, col_trait=x, trait_x=x, trait_y=y, x_num=r.col_index,
+            y_num=length(traits) + 1 - r.row_index, fill_estimate=fill, label=label,
+            label_colour=colour, cell_border=significant ? "#2B2B2B" : "white", cell_id=k,
+            matrix_layout=String(layout), label_type=String(kind)))
+    end
+    meta = (type="correlations_$(style)", source="extract_correlations", level=unique(r.facet for r in cells),
+            interval_status=_plot_interval_state(Bool[r.has_interval for r in cells]),
+            rotation_status="rotation_invariant", notes=String[], trait_levels=traits,
+            matrix_layout=String(layout), triangle=String(triangle), layout_levels=layout === :levels ? levels : nothing)
+    return (data=cells, meta=merge(meta, display))
+end
+
 """
-    plot_correlations(x; tier = :unit, pair = nothing, facet = :level,
-                      sort = :estimate, show_intervals = nothing, trait_names = nothing)
-        -> (data, meta)
+    plot_correlations(x; tier=:all, pair=nothing, level=0.95, method=:none,
+                      n_eff=nothing, nsim=500, seed=nothing, link_residual=:auto,
+                      facet=:level, sort=:estimate, show_intervals=nothing,
+                      style=:interval, eye_level=level, raindrop_level=nothing,
+                      triangle=:full, include_diagonal=true, label=true, label_type=:auto,
+                      label_digits=2, matrix_layout=:by_level, title=nothing,
+                      subtitle=nothing, caption=nothing, trait_names=nothing) -> (data, meta)
 
-Plot-ready DATA twin of `gllvmTMB::plot_correlations()` for the forest
-(`style = "interval"`) display. `x` is a `GllvmFit`/`TwoLevelFit`, or a
-Tables.jl table with the columns `tier, trait_i, trait_j, correlation, lower,
-upper, method` (R's `extract_correlations()` output; used as given, `tier` and
-`pair` do not filter a table, as in R). From a fit, rows are the upper-triangle
-pairs of [`extract_correlations`](@ref) at each `tier` (`:unit`, `:unit_obs`,
-or a vector of them), with `NaN` bounds and `method = "none"`.
+Prepare correlation rows for a Gaussian fit or a Tables.jl table with columns
+`tier, trait_i, trait_j, correlation, lower, upper, method`. Extraction options
+do not filter or recompute a table. Fits use all available unit and observation
+tiers by default. Select a tier or vector of tiers with `:unit` and `:unit_obs`
+(aliases `:B` and `:W`). A pair of distinct trait names or one-based indices matches either direction.
 
-`pair = ("a", "b")` keeps one trait pair (either order). `facet` and `sort` as
-in [`plot_Sigma_table`](@ref). `data` is the input columns plus `estimate`
-(= `correlation`), `has_interval`, `draw_interval`, `facet`, `pair_label`,
-`sign`, `row_key`, `y`, `has_confidence_eye`, `has_uncertainty_display` (as in
-[`plot_Sigma_table`](@ref)); `meta` mirrors `gllvmTMB_meta`.
+Fits give point estimates by default. For approximate Fisher intervals use
+`method="fisher-z"` (alias `:wald`) with an effective sample size `n_eff >= 4`.
+Only the unit tier of a TwoLevelFit supplies its own count. Bounds are unavailable
+without a count or at an absolute correlation of one. Profile and bootstrap
+fitting are unavailable here. Supply existing bounds as a table instead.
+`nsim` and `seed` are accepted for call compatibility only.
 
-Deviations from R: the default `tier` is `:unit` (R's `"all"` needs R's tier
-discovery), and `level`, `method`, `n_eff`, `nsim`, `seed` (interval
-computation), `style`, `eye_level`, `triangle`, `label*` and the matrix styles
-are not available. Fit input is therefore point-only.
+Forest styles are `:interval` and `:eye` (alias `:raindrop`), as in
+[`plot_Sigma_table`](@ref). Matrix styles are `:heatmap` and `:ellipse`
+(alias `:oval`). Choose `triangle=:full`, `:upper` or `:lower` for the default
+`:by_level` layout. The `:estimate_ci` and `:levels` layouts use both triangles
+for estimates and intervals or for two different tiers. Label types are
+`:auto`, `:estimate`, `:ci`, `:estimate_ci` and `:none`. Returns rows and
+display metadata only, without drawing polygons.
 """
-function plot_correlations(x; tier = :unit, pair = nothing, facet = :level, sort = :estimate,
-                           show_intervals = nothing, trait_names = nothing)
+function plot_correlations(x; tier=:all, pair=nothing, level=0.95, method=:none,
+                           n_eff=nothing, nsim=500, seed=nothing, link_residual=:auto,
+                           facet=:level, sort=:estimate, show_intervals=nothing,
+                           style=:interval, eye_level=level, raindrop_level=nothing,
+                           triangle=:full, include_diagonal=true, label=true, label_type=:auto,
+                           label_digits=2, matrix_layout=:by_level, title=nothing,
+                           subtitle=nothing, caption=nothing, trait_names=nothing)
     fname = "plot_correlations"
     facet = _plot_choice(fname, :facet, facet, (:level, :none))
     sort = _plot_choice(fname, :sort, sort, (:estimate, :magnitude, :trait, :level))
+    _plot_choice(fname, :link_residual, link_residual, (:auto, :none))
+    method = _plot_choice(fname, :method, method, (:none, Symbol("fisher-z"), :profile, :wald, :bootstrap))
+    style = _plot_choice(fname, :style, style, (:interval, :eye, :raindrop, :heatmap, :ellipse, :oval))
+    style === :oval && (style = :ellipse)
+    eye = style in (:eye, :raindrop)
+    eye_level = eye ? _plot_eye_level(fname, eye_level, raindrop_level) : nothing
     show_intervals === nothing || _plot_flag(fname, :show_intervals, show_intervals)
+    _plot_flag(fname, :include_diagonal, include_diagonal)
+    display = _plot_display(fname, label, label_digits, title, subtitle, caption)
+    triangle = _plot_choice(fname, :triangle, triangle, (:full, :lower, :upper))
+    layout = _plot_choice(fname, :matrix_layout, matrix_layout, (:by_level, :estimate_ci, :levels))
+    label_type = _plot_choice(fname, :label_type, label_type, (:auto, :estimate, :ci, :estimate_ci, :none))
     rows = if x isa Union{GllvmFit, TwoLevelFit}
-        _plot_correlation_rows(x, fname; tier = tier, pair = pair, trait_names = trait_names)
+        _plot_correlation_rows(x, fname; tier, pair, trait_names, method, level, n_eff)
     else
         _plot_input_rows(x, _CORR_PLOT_COLUMNS, fname, (:correlation, :lower, :upper))
     end
     isempty(rows) && throw(ArgumentError("$fname: no correlation rows to plot"))
+    if style in (:heatmap, :ellipse)
+        return _plot_corr_matrix(rows, style, facet, triangle, include_diagonal, layout, label_type, display)
+    end
     est = Float64[r.correlation for r in rows]
     labels = [string(r.trait_i, " - ", r.trait_j) for r in rows]
     data = _plot_pair_rows(rows, est, [r.tier for r in rows], labels;
-                           facet = facet, sort = sort, show_intervals = show_intervals)
-    data = [merge(merge((estimate = r.correlation,), r), (estimate = r.correlation,)) for r in data]  # `estimate` is the correlation even if the input table has its own column
-    meta = (type = "correlations_forest", source = "extract_correlations",
-            level = unique(r.facet for r in data), interval_status = _plot_interval_state([r.draw_interval for r in data]),
-            rotation_status = "rotation_invariant", notes = String[])
+                           facet, sort, show_intervals, eye, correlation=true)
+    data = [merge(merge((estimate = r.correlation,), r), (estimate = r.correlation,)) for r in data]
+    meta = (type = eye ? "correlations_confidence_eye" : "correlations_forest", source = "extract_correlations",
+            level = unique(r.facet for r in data), interval_status = _plot_interval_state(Bool[r.has_uncertainty_display for r in data]),
+            rotation_status = "rotation_invariant", notes = String[], eye_level = eye_level)
     return (data = data, meta = meta)
 end
