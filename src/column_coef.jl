@@ -318,6 +318,18 @@ function _column_coef_marginal_loglik(Y::AbstractMatrix, Xf::AbstractMatrix, Z::
     return ll
 end
 
+# L-BFGS from one start. The default HagerZhang search can try a NaN step near the optimum, and then
+# stops with an assertion. Repeat that start with BackTracking, as the other fits do.
+function _column_coef_optimize(nll, θ0, opts)
+    try
+        return optimize(nll, θ0, LBFGS(), opts; autodiff=:forward)
+    catch err
+        err isa AssertionError || rethrow()
+        return optimize(nll, θ0, LBFGS(linesearch=Optim.LineSearches.BackTracking(order=3)), opts;
+                        autodiff=:forward)
+    end
+end
+
 function _column_coef_factor(theta_chol::AbstractVector, q::Integer, correlated::Bool)
     if correlated
         _, L = _unpack_chol_cov(theta_chol, q)
@@ -484,7 +496,7 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         θ0 = Vector{Float64}(undef, k + 1 + qchol)
         θ0[1:k] = β0
         θ0[k + 1] = log(σ0)
-        chol = θ0[(k + 2):end]
+        chol = @view θ0[(k + 2):end]
         fill!(chol, 0)
         if term.correlated
             idx = 1
@@ -495,9 +507,8 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         else
             chol .= log(sd0)
         end
-        res = optimize(nll, θ0, LBFGS(),
-                       Optim.Options(; g_tol=Float64(g_tol), iterations=Int(iterations));
-                       autodiff=:forward)
+        res = _column_coef_optimize(nll, θ0,
+            Optim.Options(; g_tol=Float64(g_tol), iterations=Int(iterations)))
         val = Optim.minimum(res)
         if isfinite(val) && val < best_val
             best_val = val
