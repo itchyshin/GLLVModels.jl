@@ -89,6 +89,56 @@ end
 _check_prediction_modes(modes::Symbol) = modes in (:refit, :training) ||
     throw(ArgumentError("predict: modes must be :refit or :training; got :$modes"))
 
+# Training site count for post-fit Y shape checks (see `_check_trait_rows`).
+function _fitted_n_sites(fit)
+    T = typeof(fit)
+    if hasfield(T, :n_sites)
+        ns = getfield(fit, :n_sites)
+        ns !== nothing && return ns
+    end
+    if hasfield(T, :offset)
+        off = getfield(fit, :offset)
+        off !== nothing && return size(off, 2)
+    end
+    if hasfield(T, :weights)
+        w = getfield(fit, :weights)
+        w !== nothing && return size(w, 2)
+    end
+    if hasfield(T, :trials)
+        tr = getfield(fit, :trials)
+        tr !== nothing && return size(tr, 2)
+    end
+    if hasfield(T, :N)
+        Nt = getfield(fit, :N)
+        Nt isa AbstractMatrix && !isempty(Nt) && return size(Nt, 2)
+    end
+    if fit isa GllvmFit && fit.integration !== nothing
+        d = fit.integration.data
+        d !== nothing && hasproperty(d, :responses) && return size(d.responses, 2)
+    end
+    if fit isa Union{PoissonFit,BinomialFit} && fit.integration !== nothing
+        d = fit.integration.data
+        d !== nothing && hasproperty(d, :responses) && return size(d.responses, 2)
+    end
+    return nothing
+end
+
+function _resolve_binomial_trials(fit::BinomialFit, Y::AbstractMatrix,
+        N::Union{Nothing,AbstractMatrix{<:Integer}}, caller::AbstractString)
+    p, n = size(Y)
+    if N !== nothing
+        size(N) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
+        return N
+    end
+    tr = fit.trials
+    if tr !== nothing
+        size(tr) == (p, n) || throw(DimensionMismatch(
+            "$caller: stored trial counts are $(size(tr,1))×$(size(tr,2)) but Y is $(p)×$(n)"))
+        return tr
+    end
+    return fill(1, p, n)
+end
+
 # Response support for the Laplace `predict` (hence `fitted` and `residuals`): the observed
 # cells must satisfy the fitter's own rule (#730). The mode search has no such check, so a
 # negative count or more successes than trials gave finite, meaningless fitted values. AGHQ
@@ -103,13 +153,12 @@ function _check_predict_response_support(fit::PoissonFit, Y::AbstractMatrix, mas
 end
 
 function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, mask, N)
-    N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
-        "predict: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
-        "cell of Y."))
-    hint = N === nothing ? " `N` was not given, so one trial per cell is assumed: if the fit " *
-        "was made with trial counts, pass them to `predict` as `N`." : ""
+    Nm = _resolve_binomial_trials(fit, Y, N, "predict")
+    hint = N === nothing && fit.trials === nothing ?
+        " `N` was not given, so one trial per cell is assumed: if the fit was made with " *
+        "trial counts, pass them to `predict` as `N`." : ""
     return _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y);
-                                   caller = "predict", N = N, hint = hint)
+                                   caller = "predict", N = Nm, hint = hint)
 end
 
 function _prediction_mode_offset(fit, Y::AbstractMatrix, O, modes::Symbol)
@@ -293,6 +342,7 @@ function getLV(fit::GllvmFit, y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true,mask=nothing,offset=nothing)
+    _check_trait_rows(fit, y, "getLV")
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     if _has_gaussian_record(fit)
@@ -323,7 +373,8 @@ end
 
 Conditional latent-variable scores: the per-site Laplace mode `ẑₛ` (the inner
 Fisher-scoring solve of the marginal). `Y` is the p×n integer response matrix;
-`N` the trial counts (default all-ones, i.e. Bernoulli).
+`N` the trial counts — when omitted, stored training trials are reused for
+non-Bernoulli fits; Bernoulli (all-ones) fits default to unit trials.
 
 For fits with `X_lv`, `component` chooses which latent-score layer to return:
 `:mean` is `X_lv * alpha_lv`, `:innovation` is the zero-mean Laplace mode, and
@@ -346,6 +397,7 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing,offset=nothing)
+    _check_trait_rows(fit, Y, "getLV"; allow_new_sites = offset !== nothing || N !== nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     if _is_binomial_aghq(fit)
@@ -359,7 +411,7 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
     _require_integer_responses(Y, "Laplace binomial getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = _resolve_binomial_trials(fit, Y, N, "getLV")
     K = size(fit.Λ, 2)
     Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
     if component === :mean
@@ -721,7 +773,7 @@ function residuals(fit::BinomialFit, Y::AbstractMatrix;
         return result
     end
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = _resolve_binomial_trials(fit, Y, N, "residuals")
     μ = predict(fit, Y; type = :response, N = N, X_lv = X_lv,mask=mask,offset=offset)
     if type === :pearson
         return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))
@@ -1320,7 +1372,14 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
-               rotate::Bool = true, mask = nothing, offset=nothing)
+               rotate::Bool = true, mask = nothing, offset=nothing,
+               training_subset::Bool = false)
+    Wt = fit.weights
+    allow_new = offset !== nothing || training_subset
+    Wt !== nothing && size(Y) != size(Wt) &&
+        throw(DimensionMismatch(
+            "getLV: this Poisson fit was weighted; Y must match training size $(size(Wt))"))
+    _check_trait_rows(fit, Y, "getLV"; allow_new_sites = allow_new)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
     if _is_poisson_aghq(fit)
@@ -1334,12 +1393,6 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
     Y, mask = _laplace_count_postfit(Y; mask = mask)
     _require_integer_responses(Y, "Laplace Poisson getLV")
     p, n = size(Y)
-    # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
-    # defined for the training cells only.
-    Wt = fit.weights
-    Wt === nothing || size(Y) == size(Wt) || throw(ArgumentError(
-        "getLV: this Poisson fit was weighted; its latent modes are defined on the training " *
-        "data ($(size(Wt, 1))×$(size(Wt, 2))) only, got Y of size $(size(Y, 1))×$(size(Y, 2))"))
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
@@ -1405,7 +1458,8 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
     _check_predict_response_support(fit, Y, mask)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=mask,offset=Omode)
+    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false, mask = mask,
+              offset = Omode, training_subset = modes === :training)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -2148,9 +2202,18 @@ end
 # A Y whose row count differs from the fit's trait count used to reach an `@inbounds`
 # per-site mode search and read past the end of the column (garbage indices, then a
 # BoundsError with a meaningless index). Refuse it up front, as a DimensionMismatch.
-function _check_trait_rows(fit, Y::AbstractMatrix, who::AbstractString)
-    size(Y, 1) == size(fit.Λ, 1) || throw(DimensionMismatch(
-        "$who: Y has $(size(Y, 1)) rows but the fit has $(size(fit.Λ, 1)) traits"))
+function _check_trait_rows(fit, Y::AbstractMatrix, who::AbstractString;
+                           allow_new_sites::Bool = false)
+    pfit = hasfield(typeof(fit), :Λ) ? size(fit.Λ, 1) :
+           hasfield(typeof(fit), :Λc) ? size(fit.Λc, 1) :
+           size(fit.pars.Λ, 1)
+    size(Y, 1) == pfit || throw(DimensionMismatch(
+        "$who: Y has $(size(Y, 1)) rows but the fit has $pfit traits"))
+    nfit = _fitted_n_sites(fit)
+    if nfit !== nothing && !allow_new_sites
+        size(Y, 2) == nfit || throw(DimensionMismatch(
+            "$who: Y has $(size(Y, 2)) columns (sites) but the fit was made with $nfit sites"))
+    end
     return nothing
 end
 
