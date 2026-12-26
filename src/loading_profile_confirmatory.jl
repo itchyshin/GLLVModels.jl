@@ -12,11 +12,12 @@
 # but this keeps the narrative order (shim, then Stage 1 mirror) legible.
 
 """
-    loading_profile(fit::GllvmFit; level::Symbol = :unit,
+    loading_profile(fit::GllvmFit; level::Union{Symbol, AbstractString} = :unit,
                      entries::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                      n_grid::Integer = 11, grid_extent::Real = 6.0,
                      conf_level::Real = 0.95, y::AbstractMatrix)
         -> NamedTuple
+    loading_profile(fit::GllvmFit, y::AbstractMatrix; kwargs...) -> NamedTuple
 
 **Confirmatory profile-likelihood grid** for the free entries of a **pinned**
 `Λ` (`level = :unit`, the shared/between tier), mirroring R gllvmTMB's
@@ -28,9 +29,8 @@ for the same reason: distinct estimands need distinct fit metadata). Use
 single raw `Λ` entry of an ordinary (unpinned) fit.
 
 # Keywords
-- `level`: `:unit` (equivalently `:B`) is the only tier currently supported —
-  the shared/between-tier `Λ`. `:unit_obs`/`:W` are not yet supported (no
-  within-tier block exists on the ordinary fits this function admits).
+- `level`: `:unit`, `"unit"`, `:B` and `"B"` select the shared tier and return
+  `:unit`. The within-unit tier (`:unit_obs` or `:W`) is unsupported.
 - `entries`: an `n × 2` integer matrix of `(trait, axis)` pairs to profile: one
   row per requested entry. `nothing` (default) profiles every free entry.
 - `n_grid`: number of grid points per profiled entry (must be `≥ 3`).
@@ -39,8 +39,8 @@ single raw `Λ` entry of an ordinary (unpinned) fit.
   non-finite, matching the fallback in `loading_profile_exploratory`).
 - `conf_level`: confidence level recorded alongside each row (not itself used
   to trim the grid — grid width is controlled by `n_grid` / `grid_extent`).
-- `y`: the response matrix used to fit `fit` (required — same convention as
-  `loading_profile_exploratory`).
+- `y`: the response matrix used to fit `fit`. Supply it as the second argument
+  or as a required keyword.
 
 # Return
 A `NamedTuple` `(table, level, n_grid, grid_extent, conf_level, entries)`.
@@ -63,23 +63,29 @@ grid-spacing rule, and no cross-package numeric comparison against R's
 `loading_profile()` output has been published yet.
 """
 function loading_profile(fit::GllvmFit;
-                          level::Symbol = :unit,
+                          level::Union{Symbol, AbstractString} = :unit,
                           entries::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                           n_grid::Integer = 11,
                           grid_extent::Real = 6.0,
                           conf_level::Real = 0.95,
                           y::AbstractMatrix)
-    level === :unit || level === :B ||
+    if level in (:unit_obs, "unit_obs", :W, "W")
         throw(ArgumentError(
-            "loading_profile Stage 1 supports level = :unit (component = :B) only; got $(level)"))
+            "loading_profile does not support within-unit level $(repr(level))"))
+    elseif !(level in (:unit, "unit", :B, "B"))
+        throw(ArgumentError(
+            "invalid level $(repr(level)) for loading_profile, expected :unit or :B as a symbol or string"))
+    end
     haskey(fit.pars, :lambda_constraint) ||
         throw(ArgumentError(
             "loading_profile requires a confirmatory fit: refit with " *
             "fit_gaussian_gllvm(y; K, lambda_constraint = M) before profiling"))
-    n_grid isa Integer && n_grid >= 3 ||
+    !(n_grid isa Bool) && n_grid >= 3 ||
         throw(ArgumentError("n_grid must be an integer ≥ 3"))
-    0.0 < conf_level < 1.0 || throw(ArgumentError("conf_level must lie in (0, 1)"))
-    grid_extent > 0 || throw(ArgumentError("grid_extent must be positive"))
+    !(conf_level isa Bool) && isfinite(conf_level) && 0.0 < conf_level < 1.0 ||
+        throw(ArgumentError("conf_level must be finite and lie in (0, 1)"))
+    !(grid_extent isa Bool) && isfinite(grid_extent) && grid_extent > 0 ||
+        throw(ArgumentError("grid_extent must be a finite positive number, excluding Bool"))
 
     p, K = fit.model.p, fit.model.K
     M_user = fit.pars.lambda_constraint
@@ -109,4 +115,13 @@ function loading_profile(fit::GllvmFit;
     end
     return (table = rows, level = :unit, n_grid = n_grid, grid_extent = grid_extent,
             conf_level = conf_level, entries = free)
+end
+
+function loading_profile(fit::GllvmFit, y::AbstractMatrix;
+                          level::Union{Symbol, AbstractString} = :unit,
+                          entries::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                          n_grid::Integer = 11,
+                          grid_extent::Real = 6.0,
+                          conf_level::Real = 0.95)
+    return loading_profile(fit; y, level, entries, n_grid, grid_extent, conf_level)
 end
