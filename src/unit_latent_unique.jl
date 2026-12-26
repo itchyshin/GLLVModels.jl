@@ -436,7 +436,7 @@ function Base.show(io::IO, fit::UnitLatentUniqueGaussianFit)
 end
 
 """
-    fit_latent_unique_unit_gaussian(Y, unit; K = 1, X = nothing,
+    fit_latent_unique_unit_gaussian(Y, unit; K = nothing, num_lv = nothing, X = nothing,
                                     g_tol = 1e-8, iterations = 1000)
         -> UnitLatentUniqueGaussianFit
 
@@ -444,6 +444,9 @@ Maximum likelihood for the replicated Gaussian model
 `latent(unit, d = K, unique = TRUE)`.
 
 `Y` is `p × n_obs`. `unit` (length `n_obs`) assigns each column to a unit.
+Specify rank with `K` or `num_lv`. The default is one. If supplied together,
+the two ranks must agree. `g_tol` must be finite and positive and `iterations`
+must be a positive integer.
 `K` satisfies `1 ≤ K < p` and the Ledermann bound `(p - K)² ≥ p + K` (`p = 3` or
 `4` allows `K = 1`, `p = 5` allows `K ≤ 2`). Past that bound `Λ_B` and `d_B` are
 not separately identified. Optional `X` is an `n_obs × q` covariate matrix
@@ -471,17 +474,28 @@ two distinct units are present, or every unit has a single observation (then
 only `Σ_B + σ_eps² I` is identified).
 """
 function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector;
-        K::Integer = 1, X = nothing, g_tol::Real = 1e-8, iterations::Integer = 1000)
+        K = nothing, num_lv = nothing, X = nothing, g_tol = 1e-8, iterations = 1000)
     caller = "fit_latent_unique_unit_gaussian"
-    K isa Bool && throw(ArgumentError("$caller: K must be an integer rank, not a Bool."))
-    isfinite(g_tol) && g_tol > 0 || throw(ArgumentError("$caller: g_tol must be positive and finite."))
-    iterations >= 1 || throw(ArgumentError("$caller: iterations must be ≥ 1."))
+    for (name, value) in ((:K, K), (:num_lv, num_lv))
+        value === nothing && continue
+        value isa Integer && !(value isa Bool) || throw(ArgumentError(
+            "$caller: $name must be an integer rank, not $(typeof(value))."))
+    end
+    if K !== nothing && num_lv !== nothing && K != num_lv
+        throw(ArgumentError("$caller: K = $K and num_lv = $num_lv disagree."))
+    end
+    K = something(K, num_lv, 1)
+    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 ||
+        throw(ArgumentError("$caller: g_tol must be positive and finite."))
+    iterations isa Integer && !(iterations isa Bool) && 1 <= iterations <= typemax(Int) ||
+        throw(ArgumentError("$caller: iterations must be a positive integer representable as Int."))
     _refuse_na_response(caller, Y; nan = true)
     p, n = size(Y)
     p >= 2 && n >= 2 || throw(ArgumentError(
         "$caller: Y must be p × n_obs with p ≥ 2 and n_obs ≥ 2 (got $p × $n)."))
     1 <= K < p || throw(ArgumentError(
-        "$caller: K must satisfy 1 ≤ K < p (got K = $K, p = $p)."))
+        "$caller: K (num_lv) must satisfy 1 ≤ K < p (got K = $K, p = $p)."))
+    K = Int(K)
     _ledermann_pervar_k_admissible(p, K) || throw(ArgumentError(
         "$caller: Λ_B and d_B are not separately identified unless " *
         "(p - K)^2 >= p + K (got K = $K, p = $p)."))
@@ -489,7 +503,9 @@ function fit_latent_unique_unit_gaussian(Y::AbstractMatrix, unit::AbstractVector
     q, Xraw = _ulu_check_X(caller, X, n)
     Yf = Matrix{Float64}(Y)
     Xf = q == 0 ? nothing : Matrix{Float64}(Xraw)
+    all(isfinite, Yf) || throw(ArgumentError("$caller: Y must be finite in Float64."))
     if q > 0
+        all(isfinite, Xf) || throw(ArgumentError("$caller: X must be finite in Float64."))
         q + 1 <= n || throw(ArgumentError(
             "$caller: X has $q columns plus an intercept, which needs at least $(q + 1) observations (got $n)."))
         # Centred, unit-scale columns, so that the rank does not depend on the units of X.
@@ -580,9 +596,15 @@ StatsAPI.nobs(fit::UnitLatentUniqueGaussianFit) = fit.n_obs * length(fit.interce
 StatsAPI.aic(fit::UnitLatentUniqueGaussianFit) = fit.aic
 StatsAPI.bic(fit::UnitLatentUniqueGaussianFit) = fit.bic
 
+# StatsAPI 1.8 has no isconverged generic. Use its binding if available.
+@static if isdefined(StatsAPI, :isconverged)
+    import .StatsAPI: isconverged
+end
+isconverged(fit::UnitLatentUniqueGaussianFit) = fit.converged
+
 function confint(fit::UnitLatentUniqueGaussianFit; level::Real = 0.95)
-    0 < level < 1 || throw(ArgumentError(
-        "level must lie in (0, 1); got $level."))
+    isfinite(level) && 0 < level < 1 || throw(ArgumentError(
+        "level must be finite and lie in (0, 1); got $level."))
     z = quantile(Normal(), 0.5 + level / 2)
     est = fit.theta
     se = fit.se
