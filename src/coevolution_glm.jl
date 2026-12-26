@@ -39,10 +39,35 @@
 
 using LinearAlgebra
 
+# Joint log-posterior of the latent factor matrix (up to a constant): the data
+# log-likelihood at Z minus the prior quadratic ½ vec(Z)ᵀ P vec(Z). The mode search
+# below maximises this, and uses it to decide whether a Newton step is kept.
+function _coevolution_glm_logpost(family, Y, N, β, Λ, link, P, mask, Z, T, n)
+    z = vec(Z)
+    q = -0.5 * dot(z, P * z)
+    @inbounds for j in 1:n, t in 1:T
+        (mask === nothing || mask[t, j]) || continue
+        ηtj = _clamp_eta(β[t] + dot(view(Λ, t, :), view(Z, j, :)))
+        μtj = _clamp_mu(family, linkinv(link, ηtj))
+        q += _glm_logpdf(family, μtj, N[t, j], Y[t, j])
+    end
+    return q
+end
+
 # Joint Laplace mode of the latent factor matrix Z (n×d), given the dense prior
 # precision Pspec = (σ²_phy K*)⁻¹ (n×n, shared across the d iid axes). Returns
 # (Ẑ, cholH, P) with P = I_d ⊗ Pspec (the nd×nd column-stacked precision) and
-# cholH the Cholesky of H = P + J, or (nothing, …) on a non-SPD step.
+# cholH the Cholesky of H = P + J, or (nothing, …) on a non-SPD step, when no
+# step along the Newton direction raises the log-posterior, or when the search
+# has not converged after `maxiter` steps.
+#
+# The Newton step is halved until it does not lower the log-posterior. A full
+# step from Z = 0 can overshoot by orders of magnitude when the loadings are
+# large (η is then clamped at ±30 and the next steps crawl back by about one unit
+# each); the undamped search used to stop at `maxiter` there and hand back that
+# point as if it were the mode, so the "Laplace" value was not at a mode at all.
+# A polishing step (small relative to Z) is taken in full, as before, so a search
+# that was already converging takes the same steps.
 function _coevolution_glm_mode(family, Y, N, β, Λ, link, Pspec, mask, T, n, d;
                                maxiter::Integer = 50, tol::Real = 1e-9)
     nd = n * d
@@ -51,6 +76,7 @@ function _coevolution_glm_mode(family, Y, N, β, Λ, link, Pspec, mask, T, n, d;
     local cholH
     g = zeros(nd)
     H = zeros(nd, nd)
+    converged = false
     for _ in 1:maxiter
         z = vec(Z)
         g .= .-(P * z)
@@ -87,9 +113,31 @@ function _coevolution_glm_mode(family, Y, N, β, Λ, link, Pspec, mask, T, n, d;
         end
         Δ = cholH \ g
         all(isfinite, Δ) || return nothing, nothing, P
-        Z .+= reshape(Δ, n, d)
-        maximum(abs, Δ) < tol && break
+        ΔZ = reshape(Δ, n, d)
+        if maximum(abs, Δ) <= 1e-3 * (1 + maximum(abs, Z))
+            Z .+= ΔZ
+        else
+            q0 = _coevolution_glm_logpost(family, Y, N, β, Λ, link, P, mask, Z, T, n)
+            step = 1.0
+            accepted = false
+            for _half in 1:40
+                Ztrial = Z .+ step .* ΔZ
+                q1 = _coevolution_glm_logpost(family, Y, N, β, Λ, link, P, mask, Ztrial, T, n)
+                if isfinite(q1) && (q1 >= q0 || !isfinite(q0))
+                    Z = Ztrial
+                    accepted = true
+                    break
+                end
+                step *= 0.5
+            end
+            accepted || return nothing, nothing, P
+        end
+        if maximum(abs, Δ) < tol
+            converged = true
+            break
+        end
     end
+    converged || return nothing, nothing, P
     return Z, cholH, P
 end
 
@@ -106,8 +154,10 @@ phylogenetic variance scaling the kernel, `K_star` the `n × n` species cross-ke
 over the observed entries.
 
 Returns `ℓ(Ẑ) − ½ vec(Ẑ)ᵀ P vec(Ẑ) + ½ logdet P − ½ logdet H` with
-`P = (σ²_phy K*)⁻¹ ⊗ I_d` and the joint latent mode `Ẑ`; `-Inf` on a non-SPD step
-or `σ²_phy ≤ 0`.
+`P = (σ²_phy K*)⁻¹ ⊗ I_d` and the joint latent mode `Ẑ`; `-Inf` on a non-SPD step,
+when `σ²_phy ≤ 0`, or when the mode search (a Newton search whose step is halved until
+it does not lower the joint log-posterior) has not converged to `tol` within `maxiter`
+steps. A value is only returned at a converged mode.
 """
 function coevolution_glm_marginal_loglik(family, Y::AbstractMatrix, N::AbstractMatrix,
         β::AbstractVector, Λ::AbstractMatrix, σ²_phy::Real, K_star::AbstractMatrix;
