@@ -1,0 +1,11 @@
+gaussian_identity,0
+binomial_logit,3.289868133696453
+binomial_probit,1
+binomial_cloglog,1.644934066848226
+poisson_log,0.336472236621213
+gamma_log,0.7932328301639984
+nbinom2_log,2.2994741375017
+beta_logit,1.695709367616837
+ordinal_probit,1
+ordinal_logit,3.289868133696453
+student_identity,2.4

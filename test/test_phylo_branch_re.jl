@@ -286,3 +286,40 @@ end
     end
 
 end
+
+# σ² is a rate per unit branch length. The boundary test compared that raw rate
+# with `1e-8 * var(y)`, so the same tree written in a finer time unit (branch
+# lengths × 1e9, σ² ÷ 1e9, identical likelihood) flipped an interior optimum to
+# `sigma2_boundary = true`, `converged = false`.
+@testset "branch-RE boundary flag does not depend on the branch-length unit" begin
+    p = 64
+    Random.seed!(20261214)
+    phy1 = _balanced_edge_phy(p; bl = 0.3)
+    c1 = branch_re_cache(phy1)
+    z = sqrt(0.8) .* sqrt.(c1.ℓ) .* randn(length(c1.ℓ))
+    y = 1.0 .+ c1.Z * z .+ sqrt(0.3) .* randn(p)
+    base = fit_branch_re(phy1, y)
+    @test base.converged
+    @test !base.sigma2_boundary
+    for scale in (1e-9, 1e9, 1e12)
+        phys = _balanced_edge_phy(p; bl = 0.3 * scale)
+        # Start at the same point of the likelihood surface, so only the flag is under test.
+        f = fit_branch_re(phys, y; σ²_init = base.σ² / scale, σ²_eps_init = base.σ²_eps)
+        @test isapprox(f.negll, base.negll; atol = 1e-6)
+        @test isapprox(f.σ² * scale, base.σ²; rtol = 1e-3)
+        @test f.sigma2_boundary == base.sigma2_boundary
+        @test f.converged == base.converged
+        fd = GLLVModels.fit_branch_re_dense(phys, y; σ²_init = base.σ² / scale,
+                                            σ²_eps_init = base.σ²_eps)
+        @test fd.sigma2_boundary == base.sigma2_boundary
+    end
+    # The flag is still the stated relation, now on the data scale: tip variance
+    # (rate × mean root-to-tip length) or residual variance at or below 1e-8 var(y).
+    Random.seed!(3)
+    yn = randn(p)
+    noise = fit_branch_re(phy1, yn)
+    tipvar = noise.σ² * mean(c1.Z * c1.ℓ)
+    floor = GLLVModels._BRANCH_RE_VARIANCE_BOUNDARY_TOL * var(yn; corrected = false)
+    @test noise.sigma2_boundary == (tipvar <= floor || noise.σ²_eps <= floor)
+    noise.sigma2_boundary && @test !noise.converged
+end

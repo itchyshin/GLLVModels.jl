@@ -1,0 +1,3 @@
+case,convention,link,residual_variance,additional_variance,intercept_scale,slope_scale,continuous_predictor_sd,predictors_rescaled
+logit,latent_variance_reference_normal,logit,3.28986813369645,0,2,0.5,0.5,FALSE
+probit,latent_variance_reference_normal,probit,1,3,1,1,0.5,FALSE

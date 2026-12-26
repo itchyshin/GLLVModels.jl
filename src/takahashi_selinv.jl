@@ -31,7 +31,7 @@
 # * Identifying the leaf marginal variances anywhere else.
 #
 # Where Takahashi does NOT help:
-# * Dense leaf-leaf blocks (`leaf_block_inv`, `_Cinv_leaf_block`, etc.). Those
+# * Dense leaf-leaf blocks (`leaf_block_inv`, `_Sigma_phy_leaf`, etc.). Those
 #   cover entries outside the `L + Lᵀ` pattern and stay on the batched solve.
 #
 # THE MATH (column-oriented recursion)
@@ -88,6 +88,18 @@ using LinearAlgebra
     return -1
 end
 
+# A factor from `cholesky(Q; check = false)` of a matrix that is not positive
+# definite is returned by CHOLMOD with `issuccess(ch) == false`. Its `L` is
+# only partly filled, and the recursion below then returned NaN for every
+# entry without an error.
+function _takahashi_check_factor(ch::SparseArrays.CHOLMOD.Factor)
+    issuccess(ch) ||
+        throw(ArgumentError("Takahashi selected inverse needs a successful Cholesky " *
+                            "factorisation; this factor failed (the matrix is not " *
+                            "positive definite), so its inverse entries are undefined"))
+    return nothing
+end
+
 """
     takahashi_selinv(ch::SparseArrays.CHOLMOD.Factor) -> SparseMatrixCSC
 
@@ -107,6 +119,7 @@ function takahashi_selinv(ch::SparseArrays.CHOLMOD.Factor{Float64})
     # `sparse(::FactorComponent)` infers as a Union (Symmetric | CSC); the L
     # factor is always the lower-triangular CSC, so assert it to resolve the
     # barrier call to a static dispatch.
+    _takahashi_check_factor(ch)
     return _takahashi_selinv(sparse(ch.L)::SparseMatrixCSC{Float64}, ch.p)
 end
 
@@ -207,6 +220,7 @@ only the diagonal is needed, as in the EM E-step's per-trait variance).
 function takahashi_diag(ch::SparseArrays.CHOLMOD.Factor{Float64})
     # Function barrier (see `takahashi_selinv`): `ch.L` / `ch.p` are
     # type-unstable getproperty accesses; the typed kernel below is stable.
+    _takahashi_check_factor(ch)
     return _takahashi_diag(sparse(ch.L)::SparseMatrixCSC{Float64}, ch.p)
 end
 

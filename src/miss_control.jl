@@ -168,11 +168,9 @@ function impute_model(formula::StatsModels.FormulaTerm; family = Normal())
     return ImputeModel(lhs.sym, terms, intercept, _impute_family(family))
 end
 
-"""
-    _standardize_impute(impute) -> Union{Nothing,ImputeModel}
-
-gllvmTMB's bare-formula sugar: a formula becomes a Gaussian [`impute_model`](@ref).
-"""
+# _standardize_impute(impute) -> Union{Nothing,ImputeModel}
+#
+# gllvmTMB's bare-formula sugar: a formula becomes a Gaussian impute_model.
 function _standardize_impute(impute)
     impute === nothing && return nothing
     impute isa ImputeModel && return impute
@@ -181,13 +179,29 @@ function _standardize_impute(impute)
         "impute must be an impute_model() value or a formula such as @formula(x ~ z)."))
 end
 
-"""
-    _check_mi_front_end(ctrl, imp, x, Z)
+# Value checks on a predictor `x` for the missing-predictor fitters. `label(s)` names entry s in a
+# message. A predictor with a single observed value has no spread to start σ_x from (the start was
+# the std of one number, NaN; three fitters returned logLik = -Inf with no message and
+# fit_gaussian_mi_phylo raised a PosDefException), and an Inf entry is neither observed nor missing
+# (missing and NaN mark a missing value).
+function _check_mi_x_values(caller::AbstractString, x, label::Function)
+    isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
+    for s in findall(isobs)
+        isfinite(x[s]) || throw(ArgumentError(
+            "$caller: $(label(s)) = $(x[s]) is not finite; mark a missing predictor value as " *
+            "`missing` or NaN."))
+    end
+    count(isobs) == 1 && throw(ArgumentError(
+        "$caller: the predictor has a single observed value ($(label(findfirst(isobs)))); " *
+        "at least two are needed to start its standard deviation."))
+    return nothing
+end
 
-Apply a [`miss_control`](@ref) / [`impute_model`](@ref) pair before
-[`fit_gaussian_mi_fiml`](@ref). Both `nothing` leaves the historical fitter
-unchanged. A formula-only `impute` must already have been standardized.
-"""
+# _check_mi_front_end(ctrl, imp, x, Z)
+#
+# Apply a miss_control / impute_model pair before fit_gaussian_mi_fiml. Both
+# nothing leaves the historical fitter unchanged. A formula-only impute must
+# already have been standardized.
 function _check_mi_front_end(ctrl, imp, x, Z)
     ctrl === nothing && imp === nothing && return nothing
     if imp !== nothing && ctrl === nothing
