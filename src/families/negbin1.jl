@@ -288,6 +288,8 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     Y = _ordinary_response(Y; caller = "fit_nb1_gllvm")
     _check_response_support(:count, Y, _resolve_obs_mask(mask, Y); caller = "fit_nb1_gllvm")
+    _check_count_laplace_links(link, "fit_nb1_gllvm", "NB1";
+        allow_identity = true, allow_inverse = true)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_nb1_gllvm")
