@@ -18,4 +18,6 @@
   A zero-inflated fit from `fit_zi_gllvm` that stops at the limit where its Laplace value is no
   longer usable is reported as not converged, so it is refused too. This is common in small data sets.
   Results for a converged fit do not change. A Student-t fit with an estimated `ν` above 1e6
-  (`fit.nu_boundary`) is not refused, although its `converged` flag is `false`.
+  (`fit.nu_boundary`) is not refused, although its `converged` flag is `false`. Nor is a
+  zero-inflated NB2, hurdle NB2 or row-effect fit whose only fault is an NB2 size the data cannot
+  estimate (`fit.size_flagged`): only `r` has no standard error (refs #2020, #2046).

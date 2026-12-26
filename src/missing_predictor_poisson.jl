@@ -162,15 +162,16 @@ _mi_isposdef(H) = all(isfinite, H) && issuccess(cholesky(Symmetric(H); check = f
 # step is an ascent direction. Every step is halved until the log-posterior does not fall.
 # Only a point with a positive definite Hessian ends the search:
 # near a stationary point that is no maximum, the step follows the direction of negative
-# curvature instead. The mode found is a local one, as in the first search.
+# curvature instead. The mode found is a local one, as in the first search. The search starts
+# at the prior mean `m`; `_mi_beta_restarts` passes other starts as `u0`.
 function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
                          m::AbstractVector, P::AbstractMatrix;
-                         maxiter::Integer = 200, tol::Real = 1e-9)
+                         maxiter::Integer = 200, tol::Real = 1e-9, u0::AbstractVector = m)
     logpost(u) = begin
         μ = first(_xs_glm(family, link, _clamp_eta.(η0 .+ D * u), n, y))
         _xs_logker_sum(family, μ, n, y) - 0.5 * dot(u .- m, P * (u .- m))
     end
-    u = m
+    u = u0
     q0 = logpost(u)
     isfinite(q0) || return u
     for _ in 1:maxiter
@@ -205,9 +206,60 @@ function _mi_mode_rescue(family, y, n, D::AbstractMatrix, η0::AbstractVector, l
     return u
 end
 
-# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values).
+# Further searches on a Beta site where the first one met a negative observed weight (refs
+# #2103). The log-posterior of such a site can have two modes, and the one the first search ends
+# at can be the lower. `u` is the first result. The starts are ±2 prior standard deviations along
+# each coordinate of u = (z, x_missing), for a mode that differs mainly in one of them, and the
+# two opposite corners, for a mode where all of them move together. They go straight to the damped
+# search above, because plain Newton steps can cycle where a weight is negative.
+# A new point is kept only when it is a proper mode with a log-posterior higher by more than
+# rounding, so a site with one mode keeps `u` to the last bit.
+# A line-search step of the fit can reach a predictor variance so small or so large that `P` is not
+# finite or not positive definite. `u` is then returned as it is, and so is a `u` whose
+# log-posterior is not finite: the site value is not finite there and the optimiser steps back.
+function _mi_beta_restarts(family, y, n, D::AbstractMatrix, η0::AbstractVector, link,
+                           m::AbstractVector, P::AbstractMatrix, u::AbstractVector)
+    function logpost_and_pd(v)
+        μ, _, Wobs, _ = _xs_glm(family, link, _clamp_eta.(η0 .+ D * v), n, y)
+        lp = _xs_logker_sum(family, μ, n, y) - 0.5 * dot(v .- m, P * (v .- m))
+        return lp, isfinite(lp) && _mi_isposdef(D' * (Wobs .* D) .+ P)
+    end
+    _mi_isposdef(P) || return u
+    q, pd = logpost_and_pd(u)
+    sd = sqrt.(diag(inv(cholesky(Symmetric(P)))))
+    (isfinite(q) && all(isfinite, sd)) || return u
+    d = length(m)
+    starts = [m .+ s .* sd .* (1:d .== i) for i in 1:d for s in (-2, 2)]
+    d > 1 && push!(starts, m .- 2 .* sd, m .+ 2 .* sd)
+    for u0 in starts
+        v = _mi_mode_rescue(family, y, n, D, η0, link, m, P; u0 = u0)
+        qv, pdv = logpost_and_pd(v)
+        if pdv && (!pd || qv > q + 1e-10 * (1 + abs(q)))
+            u, q, pd = v, qv, true
+        end
+    end
+    return u
+end
+
+# Primal augmented (z, x) Newton mode (Float64; called on primal parameter values). A Beta site
+# where this search meets a negative observed weight is searched again from other starts
+# (`_mi_beta_restarts`). With weights that stay positive a site costs one search, and a second
+# mode is not looked for.
 function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
                   maxiter::Integer = 100, tol::Real = 1e-9)
+    z, x, negative = _mode_xs_first(family, y, n, Λ, β, link, b_x, μ_x, σ_x2;
+                                    maxiter = maxiter, tol = tol)
+    (family isa Beta && negative) || return z, x
+    K = size(Λ, 2)
+    u = _mi_beta_restarts(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
+                          vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))), vcat(z, x))
+    return u[1:K], u[K + 1]
+end
+
+# The search from the prior mean. Returns `(z, x, negative)`; `negative` says that a negative
+# observed weight was met on the way.
+function _mode_xs_first(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real;
+                        maxiter::Integer = 100, tol::Real = 1e-9)
     K = size(Λ, 2)
     z = zeros(K)
     x = float(μ_x)
@@ -235,14 +287,14 @@ function _mode_xs(family, y, n, Λ, β, link, b_x::Real, μ_x::Real, σ_x2::Real
         z = z .+ step .* Δz
         x = x + step * Δx
         if maximum(abs, Δ) < tol
-            (!negative || _mi_isposdef(H)) && return z, x
+            (!negative || _mi_isposdef(H)) && return z, x, negative
             break                                            # a stationary point, not a mode
         end
     end
-    negative || return z, x
+    negative || return z, x, false
     u = _mi_mode_rescue(family, y, n, hcat(Λ, fill(b_x, length(β))), β, link,
                         vcat(zeros(K), μ_x), Matrix(Diagonal(vcat(ones(K), 1 / σ_x2))))
-    return u[1:K], u[K + 1]
+    return u[1:K], u[K + 1], true
 end
 
 # Safe linear solve for the differentiable (possibly Dual) augmented system: returns a

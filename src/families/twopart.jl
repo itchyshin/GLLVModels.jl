@@ -350,6 +350,53 @@ _tp_observed_Wc_z(family, y, ηz, ηc, Wc) = _tp_observed_Wc(family, y, ηc, Wc)
 _tp_eigmin_floor(::Any) = 0.0
 _tp_eigmin_floor(fams::AbstractVector) = isempty(fams) ? 0.0 : maximum(_tp_eigmin_floor, fams)
 
+# A shared NB2 size `r` can stop in the flat region of the likelihood below the Poisson limit
+# (r = 212 to 802 on zero-inflated Poisson counts) with `converged = true`: the value rule
+# (`r > 1e6`) does not see it, but the Wald standard error of `log r` there is 5 to 18, i.e. the
+# 95% interval for r spans many orders of magnitude. This flags the size by its curvature,
+# whatever its value; above 1e6 (the Poisson limit) the value alone decides, as in the covariate
+# fitters (`_cov_disp_upper_verdict`). The fit keeps its numbers; only `converged` and one
+# warning change. `confint` applies the same rule and gives `r` no standard error.
+#
+# Two functions, because the fitters' `negll` closures ASSIGN `βz`, `βc`, `Λc` and `r`, which the
+# fitters also assign after the closure is defined, so they are one captured variable: calling
+# `negll` after those lines overwrites the fit's own `βz`, `βc`, `Λc` and `r` with the last point
+# evaluated. `_nb2_size_logse` must therefore run BEFORE the fitter unpacks `θ̂`; the verdict
+# itself evaluates nothing.
+#
+# The fitters' internal keyword `_flag_flat_size = false` turns the check off. The bootstrap refits
+# use it: a refit with a flat size is still a valid draw for every other parameter, so the interval
+# code tests the size itself and leaves out `r` only (`upper_boundary`, `confint_family.jl`).
+const NB2_SIZE_LOGSE_FLAT = 5.0
+
+# Wald standard error of `log r` (the LAST entry of the packed `θ̂`) from a finite-difference
+# Hessian of the fit's objective `negll`. `Inf` above `r = 1e6`, where the size is at the Poisson
+# limit whatever the Hessian says (it is rounding error there). `NaN` when the Hessian cannot be
+# computed (non-finite or not positive definite): that is no evidence either way.
+function _nb2_size_logse(negll, θ̂::AbstractVector)
+    θ = collect(Float64, θ̂)
+    exp(θ[end]) > 1e6 && return Inf
+    H = _fd_hessian(negll, θ)
+    all(isfinite, H) || return NaN
+    F = cholesky(Symmetric((H .+ H') ./ 2); check = false)
+    issuccess(F) || return NaN
+    e = zeros(length(θ)); e[end] = 1.0
+    v = (F \ e)[end]
+    return (isfinite(v) && v > 0) ? sqrt(v) : NaN
+end
+
+function _nb2_size_flat_verdict(conv::Bool, se_logr::Real, r::Real; caller::AbstractString)
+    conv || return conv
+    se_logr > NB2_SIZE_LOGSE_FLAT || return conv          # `NaN` compares false
+    why = isfinite(se_logr) ?
+        "Wald standard error of log r = $(round(se_logr; sigdigits = 3)), above $(NB2_SIZE_LOGSE_FLAT)" :
+        "above 1e6, the Poisson limit"
+    @warn "$caller: the NB2 size r = $(round(r; sigdigits = 4)) is not identified ($why); " *
+          "the likelihood is flat in r there. Reported as not converged; the estimates are " *
+          "kept, and `confint` gives no standard error for r."
+    return false
+end
+
 """
     twopart_loglik_site(family, y, Λz, Λc, βz, βc; offsetz=nothing, offsetc=nothing,
                         maxiter=100, tol=1e-9) -> Float64
@@ -1215,10 +1262,13 @@ struct HurdleNBFit
     converged::Bool
     iterations::Int
     offset::Union{Nothing,Matrix{Float64}}   # training count offset (p×n); `nothing` = none
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
 # Pre-offset compat tier: no stored training offset.
 HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations) =
     HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations, nothing)
+HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations, offset) =
+    HurdleNBFit(βz, βc, Λc, r, loglik, converged, iterations, offset, false)
 
 function Base.show(io::IO, f::HurdleNBFit)
     p, K = size(f.Λc)
@@ -1237,13 +1287,20 @@ Fit a Hurdle-NB two-part GLLVM by L-BFGS over `[βz; βc; vec(Λc); log r]` (Λz
 count-part weight is implemented yet, so both selectors give the identical
 Fisher-weight objective, which differs from TMB's.
 
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only.
+
 A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         offset = nothing,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
+        _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_hurdle_nb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -1289,13 +1346,17 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     r = exp(θ̂[2p + rr + 1])
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_hurdle_nb_gllvm")
-    return HurdleNBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset))
+    converged_before_size = conv
+    conv = _nb2_size_flat_verdict(conv, se_logr, r; caller = "fit_hurdle_nb_gllvm")
+    return HurdleNBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset),
+                       converged_before_size && !conv)
 end
 
 # ---------------------------------------------------------------------------
@@ -2257,10 +2318,13 @@ struct ZINBFit
     converged::Bool
     iterations::Int
     offset::Union{Nothing,Matrix{Float64}}   # training count offset (p×n); `nothing` = none
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
 # Pre-offset compat tier: no stored training offset.
 ZINBFit(βz, βc, Λc, r, loglik, converged, iterations) =
     ZINBFit(βz, βc, Λc, r, loglik, converged, iterations, nothing)
+ZINBFit(βz, βc, Λc, r, loglik, converged, iterations, offset) =
+    ZINBFit(βz, βc, Λc, r, loglik, converged, iterations, offset, false)
 
 function Base.show(io::IO, f::ZINBFit)
     p, K = size(f.Λc)
@@ -2287,6 +2351,13 @@ smallest eigenvalue is below `ZI_LAPLACE_EIGMIN_FLOOR` is a failed evaluation (a
 A species with no non-zero count has no finite intercept estimate: the fit keeps its
 numbers, warns, and is reported `converged = false` (#1464).
 
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only. `confint` always uses the `:observed` objective; after a
+`hessian = :fisher` fit its standard error of `log r` can therefore fall on the other side of 5.
+
 A `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers is narrowed to its concrete type first; a cell that is not a number (a `String`, `nothing`, `missing`) is an `ArgumentError` naming the cell.
 """
 function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
@@ -2294,7 +2365,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        _warn_zero_columns::Bool = true)
+        _warn_zero_columns::Bool = true, _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_zinb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -2328,6 +2399,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         θn = vcat(fill(_ZI_NESTED_BETAZ, p), nb.β, pack_lambda(nb.Λ), log(nb.r))
         res = _zi_nested_guard(negll, res, nb.loglik, θn, g_tol, iterations)
     end
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
@@ -2350,7 +2422,10 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         end
     end
     conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
-    return ZINBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset))
+    converged_before_size = conv
+    conv = _nb2_size_flat_verdict(conv, se_logr, r; caller = "fit_zinb_gllvm")
+    return ZINBFit(βz, βc, Λc, r, ll, conv, iters, _stored_offset(offset),
+                   converged_before_size && !conv)
 end
 
 """
@@ -2383,11 +2458,16 @@ struct ZINBCovFit
     iterations::Int
     coefficient_names::Vector{String}   # names from `gllvm(@formula...)`; empty otherwise (#1189)
     species_names::Vector{String}       # species labels of a long-table formula fit; empty otherwise
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
 # Compat tier without the formula names (#1189).
 ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations) =
     ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, String[],
                String[])
+ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, coefficient_names,
+           species_names) =
+    ZINBCovFit(βz, γz, βc, γc, γ_fixed, Λc, r, loglik, converged, iterations, coefficient_names,
+               species_names, false)
 
 function Base.show(io::IO, f::ZINBCovFit)
     p, K = size(f.Λc); q = length(f.γc)
@@ -2435,12 +2515,19 @@ with a warning.
 
 A species with no non-zero count has no finite intercept estimate: the fit keeps its
 numbers, warns, and is reported `converged = false` (#1464).
+
+The shared NB2 size `r` is checked after the fit: when `r` is above 1e6, or the Wald standard error of
+`log r` (from a finite-difference Hessian of the fit's objective) is above 5, the data show no
+overdispersion that `r` could measure and the likelihood is flat in `r`. The fit is then reported with
+`converged = false` and one warning, every estimate is kept, and `confint` returns `NaN` for the
+standard error and Wald limits of `r` only. `confint` always uses the `:observed` objective; after a
+`hessian = :fisher` fit its standard error of `log r` can therefore fall on the other side of 5.
 """
 function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::AbstractArray{<:Real, 3},
         K::Integer, γ_fixed = nothing, θ_init = nothing, hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
-        _warn_zero_columns::Bool = true)
+        _warn_zero_columns::Bool = true, _flag_flat_size::Bool = true)
     _refuse_mask_route("fit_zinb_gllvm_cov", mask)
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_zinb_gllvm_cov: hessian must be :observed or :fisher; got :$hessian"))
@@ -2519,12 +2606,13 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
             ff = fit_zinb_gllvm_cov(Y; X = X, K = K, γ_fixed = γ_fixed, θ_init = θ_init,
                 hessian = :fisher, g_tol = g_tol, iterations = iterations,
                 newton_maxiter = newton_maxiter, newton_tol = newton_tol,
-                _warn_zero_columns = false)
+                _warn_zero_columns = false, _flag_flat_size = false)
             vcat(ff.βz, ff.γz[.!γ_fixed_mask], ff.βc, ff.γc[.!γ_fixed_mask],
                  pack_lambda(ff.Λc), log(ff.r))
         end
         res = _zi_cov_fisher_restart(negll, res, clear, fisher_start, ls, opts)
     end
+    se_logr = _flag_flat_size && Optim.converged(res) ? _nb2_size_logse(negll, Optim.minimizer(res)) : NaN
     θ̂ = Optim.minimizer(res)
     βẑ = θ̂[1:p]
     γz_free = θ̂[(p + 1):(p + q)]
@@ -2541,8 +2629,10 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
                                  _build_offset(X_fit, γz_free), _build_offset(X_fit, γc_free),
                                  hessian, newton_maxiter, newton_tol; caller = "fit_zinb_gllvm_cov")
     conv = _converged_veto_all_zero_columns(conv, Y, nothing, _warn_zero_columns)
+    converged_before_size = conv
+    conv = _nb2_size_flat_verdict(conv, se_logr, r̂; caller = "fit_zinb_gllvm_cov")
     return ZINBCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ, r̂,
-                      ll, conv, iters)
+                      ll, conv, iters, String[], String[], converged_before_size && !conv)
 end
 
 # ---------------------------------------------------------------------------

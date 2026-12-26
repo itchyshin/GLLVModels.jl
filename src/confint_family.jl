@@ -75,6 +75,9 @@ const _NoMaskKeywordCIFit = Union{LognormalFit, StudentTFit, RowRandomFit, Delta
 #              When set, the Wald Hessian is the central difference of this
 #              gradient (2m gradient calls) instead of the O(m²)-call
 #              `_fd_hessian` of `nll` (#552). `nothing` by default.
+#   flat_size — per-parameter flag: true for a `log r` that the fitter also tests by its
+#              curvature (ZINB, ZINB with covariates, hurdle NB). When its Wald SE is above
+#              `NB2_SIZE_LOGSE_FLAT` the entry is treated as `boundary`. All-`false` by default.
 # ---------------------------------------------------------------------------
 struct _FamilyCI
     θ::Vector{Float64}
@@ -85,12 +88,15 @@ struct _FamilyCI
     refit::Function
     boundary::Vector{Bool}
     grad::Union{Nothing, Function}
+    flat_size::Vector{Bool}
 end
 
 _FamilyCI(θ, nll, names, kinds, simulate, refit) =
     _FamilyCI(θ, nll, names, kinds, simulate, refit, falses(length(θ)))
 _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary) =
     _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, nothing)
+_FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad) =
+    _FamilyCI(θ, nll, names, kinds, simulate, refit, boundary, grad, falses(length(θ)))
 
 # Bare `catch` swallows InterruptException (Ctrl-C) and turns a deliberate
 # "not supported" error into a silent NaN interval (#774 leftover).
@@ -679,6 +685,17 @@ end
 # converged by the grouped fitters and is simply left out.
 _nb_r_upper_boundary(θ::AbstractVector, nr::Integer) =
     [i > length(θ) - nr && exp(θ[i]) > 1e6 for i in eachindex(θ)]
+
+# The same flags for a ZINB or hurdle NB refit, whose size `r` (the last entry) is tested by its
+# curvature as well (`_nb2_size_logse`): `nll` is the objective on the data of that refit.
+_nb2_flat_size_boundary(nll, θ::AbstractVector) =
+    vcat(falses(length(θ) - 1), _nb2_size_logse(nll, θ) > NB2_SIZE_LOGSE_FLAT)
+
+# Wald boundary flags for the covariate-route fits with one shared dispersion as the last
+# parameter: true for an NB2 size at the Poisson limit, the case in which these fitters report
+# `converged = false` (`_cov_disp_upper_verdict`). The other families are never flagged.
+_cov_disp_boundary(fit, m::Integer) =
+    vcat(falses(m - 1), _cov_nb2_at_poisson_limit(fit.family, fit.dispersion))
 
 function _family_ci(fit::NBFit, Y::AbstractMatrix;
                     offset = nothing,
@@ -2140,20 +2157,21 @@ function _family_ci(fit::RowRandomFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_row_random_gllvm(Yb; family = fam0, K = K, link = lk,
-                                 N = fam0 isa Binomial ? Nm : nothing)
+                                 N = fam0 isa Binomial ? Nm : nothing, _flag_flat_size = false)
         catch
             return nothing
         end
         θb = hasd ? vcat(fb.β, pack_lambda(fb.Λ), log(fb.σ_row), log(fb.dispersion)) :
                     vcat(fb.β, pack_lambda(fb.Λ), log(fb.σ_row))
-        return (θ = θb, converged = fb.converged, loglik = fb.loglik)
+        return (θ = θb, converged = fb.converged, loglik = fb.loglik,
+                upper_boundary = _nb_r_upper_boundary(θb, fam0 isa NegativeBinomial ? 1 : 0))
     end
     names = vcat(_glm_lin_names(p, K), "sigma_row")
     kinds = vcat(fill(:linear, p + rr), :log)
     if hasd
         push!(names, _cov_dispname(fam0)); push!(kinds, :log)
     end
-    return _FamilyCI(θ, nll, names, kinds, simulate, refit)
+    return _FamilyCI(θ, nll, names, kinds, simulate, refit, _cov_disp_boundary(fit, length(θ)))
 end
 
 # Count-family simulation (Poisson / NB share the loop; `make` builds the
@@ -2599,7 +2617,8 @@ function _family_ci(fit::RowEffectFit, Y::AbstractMatrix;
     kinds = fill(:linear, p + nfree + rr)
     hasd && (push!(names, "dispersion"); push!(kinds, :log))
     return _FamilyCI(θ, nll, names, kinds,
-                     _ -> error("bootstrap not supported for row-effect CIs"), _ -> nothing)
+                     _ -> error("bootstrap not supported for row-effect CIs"), _ -> nothing,
+                     _cov_disp_boundary(fit, length(θ)))
 end
 
 # The covariate structural models need their design matrix (not stored in the fit),
@@ -2627,6 +2646,8 @@ _structural_ci_design(fn::AbstractString, what::AbstractString, got, need) =
     confint_speciescov(fit::GllvmSpeciesCovFit, Y, X; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
 Wald CIs for the species-specific-covariate GLLVM. `X` is the p×n×q design used in the fit.
+An NB2 size above 1e6 (the Poisson limit) has `NaN` for its standard error and limits; the other
+terms are computed with the size held at its estimate.
 """
 function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real,3};
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing,
@@ -2655,7 +2676,8 @@ function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::Abstr
                  _confint_lambda_term_names("Lambda", p, K))
     kinds = fill(:linear, p + pq + rr)
     hasd && (push!(names, "dispersion"); push!(kinds, :log))
-    ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing)
+    ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing,
+                   _cov_disp_boundary(fit, length(θ)))
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return _family_wald(ad, sel, level)
@@ -2665,6 +2687,8 @@ end
     confint_fourthcorner(fit::FourthCornerFit, Y, Xenv, TR; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
 Wald CIs for the fourth-corner trait–environment GLLVM (`Xenv` n×q, `TR` p×r).
+An NB2 size above 1e6 (the Poisson limit) has `NaN` for its standard error and limits; the other
+terms are computed with the size held at its estimate.
 """
 function confint_fourthcorner(fit::FourthCornerFit, Y::AbstractMatrix,
         Xenv::AbstractMatrix, TR::AbstractMatrix;
@@ -2696,7 +2720,8 @@ function confint_fourthcorner(fit::FourthCornerFit, Y::AbstractMatrix,
                  _confint_lambda_term_names("Lambda", p, K))
     kinds = fill(:linear, p + qr + rr)
     hasd && (push!(names, "dispersion"); push!(kinds, :log))
-    ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing)
+    ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing,
+                   _cov_disp_boundary(fit, length(θ)))
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return _family_wald(ad, sel, level)
@@ -2740,6 +2765,8 @@ end
     confint_constrained(fit::ConstrainedOrdinationFit, Y, X; level=0.95, parm=nothing, N=nothing) -> NamedTuple
 
 Wald CIs for the concurrent / constrained ordination (`X` n×q).
+An NB2 size above 1e6 (the Poisson limit) has `NaN` for its standard error and limits; the other
+terms are computed with the size held at its estimate.
 """
 function confint_constrained(fit::ConstrainedOrdinationFit, Y::AbstractMatrix, X::AbstractMatrix;
         level::Real = 0.95, parm = nothing, N::Union{Nothing,AbstractMatrix} = nothing,
@@ -2767,7 +2794,8 @@ function confint_constrained(fit::ConstrainedOrdinationFit, Y::AbstractMatrix, X
     names = vcat(_glm_lin_names(p, K), ["B[$i,$k]" for k in 1:K for i in 1:q])
     kinds = fill(:linear, p + rr + qK)
     hasd && (push!(names, "dispersion"); push!(kinds, :log))
-    ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing)
+    ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing,
+                   _cov_disp_boundary(fit, length(θ)))
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))
     return _family_wald(ad, sel, level)
@@ -2814,11 +2842,11 @@ function _family_ci(fit::HurdleNBFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λc); n = size(Y, 2); rr = rr_theta_len(p, K)
     θ = vcat(fit.βz, fit.βc, pack_lambda(fit.Λc), log(fit.r))
-    nll = function (θv)
+    nll = function (θv, Yd = Y)       # `Yd`: a bootstrap refit passes its own data
         βz = θv[1:p]; βc = θv[(p + 1):(2p)]
         Λc = unpack_lambda(θv[(2p + 1):(2p + rr)], p, K); r = exp(θv[2p + rr + 1])
         v = try
-            -hurdle_nb_marginal_loglik_laplace(Y, Λc, βz, βc, r; offsetc = offset, maxiter = newton_maxiter, tol = newton_tol)
+            -hurdle_nb_marginal_loglik_laplace(Yd, Λc, βz, βc, r; offsetc = offset, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -2836,16 +2864,22 @@ function _family_ci(fit::HurdleNBFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_hurdle_nb_gllvm(Yb; K = K, offset = offset) catch; return nothing end
-        return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc), log(fb.r)), converged = fb.converged,
-                loglik = fb.loglik)
+        fb = try
+            fit_hurdle_nb_gllvm(Yb; K = K, offset = offset, _flag_flat_size = false)
+        catch
+            return nothing
+        end
+        θb = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc), log(fb.r))
+        return (θ = θb, converged = fb.converged, loglik = fb.loglik,
+                upper_boundary = fb.converged ? _nb2_flat_size_boundary(θv -> nll(θv, Yb), θb) : nothing)
     end
     names = vcat(_twopart_lin_names(p, K), "r")
     # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
     # Wald Hessian, as for NBGroupedFit and the truncated NB2 fits. Without the flag the
     # flat direction passed the PD test and r got a finite SE of tens of log units.
     boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary, nothing,
+                     vcat(falses(length(θ) - 1), true))
 end
 
 # --- Zero-inflated Poisson -------------------------------------------------
@@ -2981,11 +3015,11 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
                     newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
     p, K = size(fit.Λc); n = size(Y, 2); rr = rr_theta_len(p, K)
     θ = vcat(fit.βz, fit.βc, pack_lambda(fit.Λc), log(fit.r))
-    nll = function (θv)
+    nll = function (θv, Yd = Y)       # `Yd`: a bootstrap refit passes its own data
         βz = θv[1:p]; βc = θv[(p + 1):(2p)]
         Λc = unpack_lambda(θv[(2p + 1):(2p + rr)], p, K); r = exp(θv[2p + rr + 1])
         v = try
-            -zinb_marginal_loglik_laplace(Y, Λc, βz, βc, r; offsetc = offset, maxiter = newton_maxiter, tol = newton_tol)
+            -zinb_marginal_loglik_laplace(Yd, Λc, βz, βc, r; offsetc = offset, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -3003,16 +3037,23 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_zinb_gllvm(Yb; K = K, offset = offset, _warn_zero_columns = false) catch; return nothing end
-        return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc), log(fb.r)), converged = fb.converged,
-                loglik = fb.loglik)
+        fb = try
+            fit_zinb_gllvm(Yb; K = K, offset = offset, _warn_zero_columns = false,
+                           _flag_flat_size = false)
+        catch
+            return nothing
+        end
+        θb = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc), log(fb.r))
+        return (θ = θb, converged = fb.converged, loglik = fb.loglik,
+                upper_boundary = fb.converged ? _nb2_flat_size_boundary(θv -> nll(θv, Yb), θb) : nothing)
     end
     names = vcat(_twopart_lin_names(p, K), "r")
     # T14 F1: an r at the Poisson limit (or the opposite end) is conditioned out of the
     # Wald Hessian, as for NBGroupedFit and the truncated NB2 fits. Without the flag the
     # flat direction passed the PD test and r got a finite SE of tens of log units.
     boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary, nothing,
+                     vcat(falses(length(θ) - 1), true))
 end
 
 # --- Zero-inflated NB + shared site-X (dual γz/γc; Λz=0; shared scalar r) ---
@@ -3028,7 +3069,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
     γz_free = fit.γz[γ_free_idx]
     γc_free = fit.γc[γ_free_idx]
     θ = vcat(fit.βz, γz_free, fit.βc, γc_free, pack_lambda(fit.Λc), log(fit.r))
-    nll = function (θv)
+    nll = function (θv, Yd = Y)       # `Yd`: a bootstrap refit passes its own data
         βz = θv[1:p]
         γz = θv[(p + 1):(p + q)]
         βc = θv[(p + q + 1):(2p + q)]
@@ -3038,7 +3079,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
         Oz = _build_offset(Xfit, γz)
         Oc = _build_offset(Xfit, γc)
         v = try
-            -zinb_marginal_loglik_laplace(Y, Λc, βz, βc, r;
+            -zinb_marginal_loglik_laplace(Yd, Λc, βz, βc, r;
                                          offsetz = Oz, offsetc = Oc,
                                          maxiter = newton_maxiter, tol = newton_tol)
         catch
@@ -3062,13 +3103,14 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_zinb_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed, _warn_zero_columns = false)
+            fit_zinb_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed, _warn_zero_columns = false,
+                               _flag_flat_size = false)
         catch
             return nothing
         end
-        return (θ = vcat(fb.βz, fb.γz[γ_free_idx], fb.βc, fb.γc[γ_free_idx],
-                         pack_lambda(fb.Λc), log(fb.r)),
-                converged = fb.converged, loglik = fb.loglik)
+        θb = vcat(fb.βz, fb.γz[γ_free_idx], fb.βc, fb.γc[γ_free_idx], pack_lambda(fb.Λc), log(fb.r))
+        return (θ = θb, converged = fb.converged, loglik = fb.loglik,
+                upper_boundary = fb.converged ? _nb2_flat_size_boundary(θv -> nll(θv, Yb), θb) : nothing)
     end
     names = vcat(["betaz[$t]" for t in 1:p],
                  ["gammaz[$k]" for k in γ_free_idx],
@@ -3077,7 +3119,8 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
                  _confint_lambda_term_names("Lambda", p, K),
                  "r")
     boundary = vcat(falses(length(θ) - 1), _dispersion_group_boundary([fit.r]))   # T14 F1
-    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary)
+    return _FamilyCI(θ, nll, names, vcat(fill(:linear, length(θ) - 1), :log), sim, refit, boundary, nothing,
+                     vcat(falses(length(θ) - 1), true))
 end
 
 # --- Zero-inflated binomial ------------------------------------------------
@@ -3808,6 +3851,7 @@ function _family_wald(ad::_FamilyCI, sel::Vector{Int}, level::Real; hessian=noth
     size(H)==(m,m) || throw(DimensionMismatch("Wald Hessian dimension mismatch"))
     se=fill(NaN,m);pd=false
     V=fill(NaN,m,m)
+    boundary = copy(ad.boundary)
     boundary_terms = String[]
     if all(isfinite,H)
         Hsym = Symmetric((H .+ H') ./ 2)
@@ -3823,6 +3867,9 @@ function _family_wald(ad::_FamilyCI, sel::Vector{Int}, level::Real; hessian=noth
             pd=all(v->isfinite(v) && v>0,variances)
             pd && (se .= sqrt.(variances); V .= Σfull)
         end
+        # A size `r` in the flat region below 1e6 is a boundary too, by the rule its fitter
+        # uses for `converged` (`_nb2_size_flat_verdict`): no standard error for `r`.
+        pd && (boundary .|= ad.flat_size .& (se .> NB2_SIZE_LOGSE_FLAT))
         # T14 F1 (2026-09-03): a parameter the FIT flags as at a boundary
         # (`dispersion_boundary`) is conditioned out even when the joint
         # Hessian happens to be barely positive definite — otherwise a
@@ -3830,7 +3877,7 @@ function _family_wald(ad::_FamilyCI, sel::Vector{Int}, level::Real; hessian=noth
         # `Inf` bound, and the outcome flips with the optimizer's stopping
         # point (the seed-523 regime A/B knife edge). `pd_hessian` is `false`
         # whenever any term is conditioned out; R's sdreport NaNs that block.
-        if pd && any(ad.boundary)
+        if pd && any(boundary)
             pd = false
             se .= NaN
         end
@@ -3839,22 +3886,28 @@ function _family_wald(ad::_FamilyCI, sel::Vector{Int}, level::Real; hessian=noth
             # FULL joint Hessian's Cholesky succeeded with all-positive
             # variances) — this branch only fills in what it can on top of the
             # NaN default, it never flips `pd` back to true.
-            bidx = _wald_boundary_indices(Hsym, findall(ad.boundary))
-            rem = setdiff(1:m, bidx)
-            V .= NaN
-            if !isempty(rem)
-                Hsub = Symmetric((H[rem, rem] .+ H[rem, rem]') ./ 2)
-                if isposdef(Hsub)
-                    Σsub = inv(Hsub)
-                    V[rem, rem] .= Σsub
-                    dΣ = diag(Σsub)
-                    for (k, i) in enumerate(rem)
-                        v = dΣ[k]
-                        (isfinite(v) && v > 0) && (se[i] = sqrt(v))
+            for _ in 1:2      # the second pass only when a flat size `r` shows up in the first
+                bidx = _wald_boundary_indices(Hsym, findall(boundary))
+                rem = setdiff(1:m, bidx)
+                se .= NaN
+                V .= NaN
+                if !isempty(rem)
+                    Hsub = Symmetric((H[rem, rem] .+ H[rem, rem]') ./ 2)
+                    if isposdef(Hsub)
+                        Σsub = inv(Hsub)
+                        V[rem, rem] .= Σsub
+                        dΣ = diag(Σsub)
+                        for (k, i) in enumerate(rem)
+                            v = dΣ[k]
+                            (isfinite(v) && v > 0) && (se[i] = sqrt(v))
+                        end
                     end
                 end
+                boundary_terms = ad.names[bidx]
+                flat = ad.flat_size .& (se .> NB2_SIZE_LOGSE_FLAT)
+                any(flat) || break
+                boundary .|= flat
             end
-            boundary_terms = ad.names[bidx]
         end
     end
     z = quantile(Normal(), 0.5 + level / 2)
@@ -4191,6 +4244,9 @@ function _require_converged_for_wald!(fit, context::AbstractString)
     # The Student-t fitter sets `converged = false` when an estimated ν reaches its Gaussian
     # limit. The Wald route conditions such a ν out, so that alone is not a reason to refuse.
     fit isa StudentTFit && fit.nu_boundary && return nothing
+    # The same for an NB2 size the data cannot estimate (ZINB, hurdle NB2, row effects): when it
+    # is the only fault, only `r` loses its standard error and limits (#2020, #2046).
+    hasproperty(fit, :size_flagged) && fit.size_flagged && return nothing
     hasproperty(fit, :converged) && !fit.converged &&
         throw(ArgumentError(
             "$context: the supplied fit did not converge (fit.converged = false); " *
@@ -4356,9 +4412,15 @@ power `p ∈ (1,2)` is held fixed at its fitted value, so only `phi` is profiled
   - `:wald`      — observed-information Wald intervals. The Hessian of the
                    negative Laplace log-likelihood is formed by central finite
                    differences at the MLE, inverted for the asymptotic
-                   covariance. Returns an extra `pd_hessian::Bool`. Refused
-                   with an `ArgumentError` when `fit.converged` is `false`,
-                   except for a `StudentTFit` with `fit.nu_boundary`.
+                   covariance. Returns an extra `pd_hessian::Bool`, and
+                   `boundary_terms`: the terms held at their estimates because
+                   they sit at a boundary, such as an NB2 size `r` that the data
+                   cannot estimate. Those terms have `NaN` for `se`, `lower` and
+                   `upper`, the others keep theirs, and `pd_hessian` is `false`.
+                   Refused with an `ArgumentError` when `fit.converged` is
+                   `false`, except for a `StudentTFit` with `fit.nu_boundary`
+                   and a zero-inflated, hurdle NB2 or row-effect fit whose only
+                   fault is a flagged NB2 size (`fit.size_flagged`).
   - `:profile`   — profile-likelihood intervals: invert `D(c)=2(ℓ̂−ℓ_p(c)) ~ χ²₁`
                    by bracket-then-bisection on each side (a constrained refit
                    per candidate). Returns an extra per-term `status` vector

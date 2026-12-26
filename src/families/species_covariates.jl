@@ -155,6 +155,10 @@ where present, is jointly estimated). `X` is the `(p, n, q)` covariate array (sa
 contract as the Gaussian engine); `Y` is `p × n`; `N` supplies Binomial trial counts
 (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson abundance with one site covariate, species-specific responses:
 X = reshape(repeat(temp', p), p, n, 1)            # X[t,s,1] = temp[s]
@@ -233,5 +237,7 @@ function fit_gllvm_speciescov(Y::AbstractMatrix; family, X::AbstractArray{<:Real
     β̂ = θ̂[1:p] .- vec(sum(x_centre .* B̂; dims = 2))
     Λ̂ = unpack_lambda(θ̂[(p + p * q + 1):(p + p * q + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + p * q + rr + 1]) : NaN
-    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_gllvm_speciescov")
+    return GllvmSpeciesCovFit(family, β̂, B̂, Λ̂, disp̂, lk, ll, conv, iters)
 end

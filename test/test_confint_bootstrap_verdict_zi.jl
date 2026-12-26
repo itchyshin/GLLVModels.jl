@@ -5,9 +5,8 @@
 # on the fitter's failure sentinel (θ is the finite warm start) was counted as a
 # good replicate. They now report `(θ = ..., converged = ..., loglik = ...)`.
 #
-# No `upper_boundary` flag (the #542 option-3 field) is set: this slice only
-# reports the refit's verdict. Whether the ZINB size `r` needs such a flag (as
-# NB2 `r` does) is left open and is not tested here.
+# The ZINB refits also carry the `upper_boundary` flag (the #542 option-3 field) for
+# the size `r`; `test/auto/test_zinbr_1215.jl` tests it, not this file.
 #
 # Assertions are relations (adapter against a direct refit, new contract against
 # the old bare-vector one, counts), so the seeded draw differing across Julia
@@ -108,7 +107,9 @@ end
         @test raw.converged == fb.converged
         @test raw.loglik == fb.loglik
         @test raw.θ == pack(fb)
-        @test !haskey(raw, :upper_boundary)   # deliberately not flagged (see header)
+        # only the ZINB routes have the flag (see header), and this ordinary `r` is not marked
+        @test haskey(raw, :upper_boundary) == (route in (:zinb, :zinb_cov))
+        @test !any(get(raw, :upper_boundary, false))
     end
 
     @testset "a failed refit is rejected ($route)" for (route, fit, Y, ad, direct, pack) in routes

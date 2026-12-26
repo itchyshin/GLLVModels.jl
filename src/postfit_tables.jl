@@ -317,9 +317,9 @@ function _gaussian_mi_conditional(fit, y::AbstractMatrix, x::AbstractVector,
     end
     params_ok = all(isfinite, fit.a) && isfinite(fit.b_x) && isfinite(fit.μ_x) &&
                 all(isfinite, fit.γ) && isfinite(fit.σ_x) && fit.σ_x >= 0 &&
-                isfinite(fit.σ_eps) && fit.σ_eps > 0 && all(isfinite, fit.Λ)
+                isfinite(fit.σ_eps) && fit.σ_eps >= 0 && all(isfinite, fit.Λ)
     params_ok || throw(ArgumentError(
-        "fit parameters must be finite, with σ_x ≥ 0 and σ_eps > 0."))
+        "fit parameters must be finite, with σ_x ≥ 0 and σ_eps ≥ 0."))
 
     b = Float64(fit.b_x)
     σx2 = Float64(fit.σ_x)^2
@@ -367,6 +367,15 @@ function _gaussian_mi_conditional(fit, y::AbstractMatrix, x::AbstractVector,
             r[k] = Float64(y[t, s]) - (a[t] + b * m)
         end
         SymS = Symmetric(S)
+        # σ_eps = 0 is a valid answer of a fit with as many factors as traits. A Λ of lower rank
+        # can make Σ_oo singular there, which the solve below can miss through rounding. Each squared
+        # pivot is compared with its own variance, so the units of a trait do not matter.
+        if σe2 == 0
+            C = cholesky(SymS; check = false)
+            (issuccess(C) && all(k -> abs2(C.U[k, k]) > 10 * no * eps() * S[k, k], 1:no)) ||
+                throw(ArgumentError(
+                    "conditional covariance of y at site $s is not positive definite."))
+        end
         w = try
             SymS \ r
         catch e
@@ -514,6 +523,12 @@ The fit stores no data, so `x`, `y` and `Z` must be the ones it was run on, at
 the retained sites (`fit.kept_sites`). An `ArgumentError` is raised when they do
 not give back `fit.eblup_x`. A changed `y` or `Z` at a site where `x` is observed
 is not detected here, because it changes none of the returned values.
+
+A residual SD `σ_eps` of exactly 0 is accepted when the covariance of the observed
+responses of each site is still positive definite, as it can be with as many factors
+as traits (`K = p`). With `K = p` the data settle only the sum
+`Λ Λᵀ + σ_eps² I`, not how it splits between the loadings and `σ_eps`; the law of
+`x` uses that sum, so it does not depend on the split.
 
 Returns `(index, estimate, se, lower, upper, variance, observed)` with one
 entry per site, in input order. `observed` is `true` where `x` was recorded.

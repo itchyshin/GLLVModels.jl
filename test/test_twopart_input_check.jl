@@ -68,7 +68,10 @@ end
 
     @testset "$label: valid data still fits" for (label, fit, Y, bad) in entries
         f = fit(Y)
-        @test f.converged == true
+        # `Ycount` shows no overdispersion, so the three NB2 fits end with a size `r` that the
+        # data cannot estimate and say so (refs #2046); every other fit converges.
+        flat_size = label in ("fit_hurdle_nb_gllvm", "fit_zinb_gllvm", "fit_zinb_gllvm_cov")
+        @test f.converged == !flat_size
         @test isfinite(f.loglik)
     end
 

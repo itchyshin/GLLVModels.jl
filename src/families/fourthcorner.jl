@@ -164,6 +164,10 @@ costs only `q·r` interaction parameters, in contrast to the `p·q` free slopes 
 where present, is jointly estimated). `Y` is `p × n`; `N` supplies Binomial trial
 counts (default all-ones). Finite-difference gradient.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 # Poisson abundance, fourth-corner trait–environment interaction:
 fit = fit_fourthcorner_gllvm(Y; family = Poisson(), Xenv = Xenv, TR = TR, K = 2)
@@ -248,5 +252,7 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     Λ̂ = unpack_lambda(θ̂[(p + q * r + 1):(p + q * r + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + q * r + rr + 1]) : NaN
     # A stop on "no change" is tested for a real optimum (refs #505).
-    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, _fit_verdict(res, negll)...)
+    ll, conv, iters = _fit_verdict(res, negll)
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_fourthcorner_gllvm")
+    return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, ll, conv, iters)
 end
