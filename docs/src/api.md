@@ -56,6 +56,14 @@ whole-group blocked CV with repeated measured Gaussian responses and an
 estimated Gaussian observation SD. Use `missing` for unmeasured cells.
 See the [paired R and Julia examples](rank-selection.md).
 
+`gllvm_tmb_wide` is an experimental wide-matrix entry for R's
+`gllvmTMB_wide` layout (rows are units, columns are traits). This slice is
+the complete-data Gaussian default: per-trait intercepts, `latent(d)` with
+its default unique variances, and the residual SD fixed by gllvmTMB's Q7
+rule. It is not the `traits()` formula left-hand side, and it is not
+[`gllvm`](@ref). `gllvmTMB_wide` is the R-spelling alias of
+`gllvm_tmb_wide`.
+
 `fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
 `phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
 a separate function, so the Gaussian signature is unchanged. Log link only, tree source
@@ -66,6 +74,8 @@ and the rotation-free `Sigma_phy = Lambda * Lambda'`.
 ```@docs
 fit_gllvm
 gllvm
+gllvm_tmb_wide
+gllvmTMB_wide
 fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
