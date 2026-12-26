@@ -2853,6 +2853,159 @@ function residuals(fit::_ZTCountFit, Y::AbstractMatrix{<:Real}; type::Symbol = :
     return R
 end
 
+# --- Right-censored Poisson post-fit (CensoredPoissonFit; refs #1534) ---
+# gllvmTMB `censored_poisson()` reports the uncensored Poisson mean `exp(η)` from
+# `fitted()` / `predict(type = "response")`. Residuals use the Poisson CDF on
+# uncensored cells and `Uniform(F(C−1), 1)` on right-censored cells. The fit
+# stores the training design in `Yc` / `Nc`; a `Y` of that size reuses `Nc`
+# unless the caller passes `N` or `censored`.
+
+function _censpois_resolve_N(fit::CensoredPoissonFit, Y::AbstractMatrix;
+        N = nothing, censored = nothing, caller::AbstractString = "getLV")
+    p, n = size(Y)
+    N !== nothing && censored !== nothing && throw(ArgumentError(
+        "$caller: pass either N or censored, not both"))
+    Nm = if N !== nothing
+        size(N) == (p, n) || throw(DimensionMismatch(
+            "$caller: N must be $(p)×$(n); got $(size(N))"))
+        Matrix{Int}(N)
+    elseif censored !== nothing
+        size(censored) == (p, n) || throw(DimensionMismatch(
+            "$caller: censored must be $(p)×$(n); got $(size(censored))"))
+        out = Matrix{Int}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            if censored[t, s]
+                C = Int(Y[t, s])
+                C < 1 && throw(ArgumentError(
+                    "$caller: right-censored C ≥ 1 required; got C=$C at ($t,$s)"))
+                out[t, s] = C
+            else
+                out[t, s] = 0
+            end
+        end
+        out
+    elseif size(fit.Nc) == (p, n)
+        fit.Nc
+    else
+        zeros(Int, p, n)
+    end
+    @inbounds for s in 1:n, t in 1:p
+        ni = Nm[t, s]
+        (ni == 0 || ni ≥ 1) || throw(ArgumentError(
+            "$caller: N must be 0 (uncensored) or C ≥ 1 (right-censored); got $ni at ($t,$s)"))
+    end
+    return Nm
+end
+
+# Dunn–Smyth z for a right-censored cell: the observed event is Y ≥ C, so the
+# CDF interval is [F(C−1), 1] under Poisson(μ).
+function _ds_z_rightcens(μ, C::Integer, v)
+    d = Poisson(μ)
+    lo = C ≤ 1 ? 0.0 : cdf(d, C - 1)
+    clo = C ≤ 1 ? 1.0 : ccdf(d, C - 1)
+    return _ds_z(lo, 1.0, clo, 0.0, v; lmass = _censored_poisson_logS(μ, C))
+end
+
+"""
+    getLV(fit::CensoredPoissonFit, Y; rotate=true, mask=nothing, offset=nothing,
+          N=nothing, censored=nothing) -> n×K matrix
+
+Conditional latent-variable scores for a right-censored Poisson fit: the
+per-site Laplace mode `ẑₛ` under the censored Poisson likelihood. `rotate=true`
+applies the canonical [`rotation`](@ref).
+
+When `Y` has the training size, the stored censor design (`fit.Nc`) is used
+unless `N` or `censored` is passed. A `Y` of another size is treated as
+uncensored unless `N` or `censored` is given. `N[t,s] == 0` marks an
+uncensored count; `N[t,s] == C ≥ 1` marks a right-censored cell at limit `C`.
+
+`mask` marks observed cells. `offset` is an optional additive term in `η`;
+this fit type does not store a training offset, so pass the same `offset`
+used at fit time.
+"""
+function getLV(fit::CensoredPoissonFit, Y::AbstractMatrix; rotate::Bool = true,
+               mask = nothing, offset = nothing, N = nothing, censored = nothing)
+    _check_trait_rows(fit, Y, "getLV")
+    Y, mask = _laplace_count_postfit(Y; mask = mask)
+    _require_integer_responses(Y, "Laplace censored Poisson getLV")
+    p, n = size(Y)
+    K = size(fit.Λ, 2)
+    Nm = _censpois_resolve_N(fit, Y; N = N, censored = censored, caller = "getLV")
+    O = offset === nothing ? nothing :
+        Matrix{Float64}(_normalize_offset(offset, p, n; Y = Y, mask = mask, caller = "getLV"))
+    Z = Matrix{Float64}(undef, K, n)
+    @inbounds for s in 1:n
+        mi = mask === nothing ? nothing : view(mask, :, s)
+        oi = O === nothing ? nothing : view(O, :, s)
+        Z[:, s] = _laplace_mode(CensoredPoisson(), view(Y, :, s), view(Nm, :, s),
+                                fit.Λ, fit.β, fit.link; mask = mi, offset = oi)
+    end
+    Zt = permutedims(Z)
+    return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
+end
+
+"""
+    predict(fit::CensoredPoissonFit, Y; type=:response, mask=nothing, offset=nothing,
+            N=nothing, censored=nothing) -> p×n matrix
+
+In-sample fitted values at the Laplace mode. `type=:link` returns `η = β + Λ ẑ`;
+`type=:response` (default) returns `exp(η)`, the mean of the underlying
+uncensored Poisson process. That is gllvmTMB's `predict(type = "response")` /
+`fitted()` rule for `censored_poisson()`: the detection limit belongs to the
+observation mechanism, not to the population mean.
+
+Censor design, `mask`, and `offset` follow [`getLV`](@ref).
+"""
+function predict(fit::CensoredPoissonFit, Y::AbstractMatrix; type::Symbol = :response,
+                 mask = nothing, offset = nothing, N = nothing, censored = nothing)
+    type in (:link, :response) ||
+        throw(ArgumentError("type must be :link or :response; got :$type"))
+    O = offset === nothing ? nothing :
+        Matrix{Float64}(_normalize_offset(offset, size(Y, 1), size(Y, 2);
+                                          Y = Y, mask = mask, caller = "predict"))
+    Z = getLV(fit, Y; rotate = false, mask = mask, offset = O, N = N, censored = censored)
+    η = fit.β .+ fit.Λ * Z'
+    O === nothing || (η .+= O)
+    type === :link && return η
+    return linkinv.(Ref(fit.link), η)
+end
+
+"""
+    residuals(fit::CensoredPoissonFit, Y; type=:dunnsmyth, rng=Random.default_rng(),
+              mask=nothing, offset=nothing, N=nothing, censored=nothing) -> p×n matrix
+
+Conditional residuals for a right-censored Poisson fit. `:dunnsmyth` returns
+Dunn–Smyth randomized quantile residuals: uncensored cells use the Poisson
+interval `[F(y−1), F(y)]`; right-censored cells use `[F(C−1), 1]`, matching
+gllvmTMB. `:pearson` returns `(y − μ) / √μ` with `μ = exp(η)` and `y` the
+recorded count or limit.
+
+`mask`, `offset`, `N`, and `censored` follow [`predict`](@ref). Unobserved
+cells come back as `NaN`.
+"""
+function residuals(fit::CensoredPoissonFit, Y::AbstractMatrix; type::Symbol = :dunnsmyth,
+                   rng::AbstractRNG = Random.default_rng(), mask = nothing,
+                   offset = nothing, N = nothing, censored = nothing)
+    type in (:dunnsmyth, :pearson) ||
+        throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
+    Y, mask = _laplace_count_postfit(Y; mask = mask)
+    p, n = size(Y)
+    Nm = _censpois_resolve_N(fit, Y; N = N, censored = censored, caller = "residuals")
+    μ = predict(fit, Y; type = :response, mask = mask, offset = offset, N = Nm)
+    R = fill(NaN, p, n)
+    @inbounds for s in 1:n, t in 1:p
+        (mask === nothing || mask[t, s]) || continue
+        if type === :pearson
+            R[t, s] = (Y[t, s] - μ[t, s]) / sqrt(μ[t, s])
+        elseif Nm[t, s] ≥ 1
+            R[t, s] = _ds_z_rightcens(μ[t, s], Nm[t, s], rand(rng))
+        else
+            R[t, s] = _ds_z_discrete(Poisson(μ[t, s]), Y[t, s], rand(rng))
+        end
+    end
+    return R
+end
+
 function Base.show(io::IO, ::MIME"text/plain", fit::ExponentialFit)
     p, K = size(fit.Λ)
     println(io, "Exponential GLLVM fit")

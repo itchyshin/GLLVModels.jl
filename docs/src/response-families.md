@@ -283,13 +283,20 @@ limits agree to a relative difference of 1e-4. That is agreement on one data
 set, not a study of interval coverage. There is no R-bridge route for this
 family in GLLVModels.jl.
 
-`CensoredPoissonFit` supports Wald and profile intervals through
+`CensoredPoissonFit` supports [`predict`](@ref), [`fitted`](@ref),
+[`residuals`](@ref), [`simulate`](@ref), and Wald and profile intervals through
 [`confint`](@ref). The fit keeps its censoring design (`Yc` / `Nc`), so
-`confint(fit, Y)` does not need the censoring design again. A fit made with
-missing cells takes that same `Y`, and a fit made with an offset needs the same
-`offset`. `method = :bootstrap` throws an
-`ArgumentError`: the censoring limits of the uncensored cells are not known, so
-censored data cannot be simulated from the fit.
+in-sample `predict` / `fitted` / `residuals` and `confint(fit, Y)` do not need
+the censoring design again. `predict` / `fitted` return `exp(η)`, the mean of
+the underlying uncensored Poisson process, matching gllvmTMB
+`censored_poisson()`. Dunn–Smyth residuals use the Poisson CDF on uncensored
+cells and the interval `[F(C−1), 1]` on right-censored cells. `simulate(fit, n)`
+draws latent Poisson counts and, at the training site count, re-applies the
+stored censoring limits. A fit made with missing cells takes that same `Y`,
+and a fit made with an offset needs the same `offset`. `method = :bootstrap`
+throws an `ArgumentError`: the censoring limits of the uncensored cells are
+not known, so a bootstrap replicate cannot be censored the way the observed
+data were.
 
 ### Negative Binomial — `NegativeBinomial()`
 
