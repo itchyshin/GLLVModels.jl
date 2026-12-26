@@ -93,7 +93,9 @@ end
     direct = fit_gaussian_pervar_gllvm(Y; K = 1, fixed_residual_sd = c)
     wrapped = gllvm_tmb_wide(wide; d = 1)
     @test wrapped isa GaussianPerVarFit
-    @test wrapped.converged && direct.converged
+    # The latent variable explains trait 1 completely (a Heywood case), so its unique
+    # variance ends at zero and both routes say not converged (refs #736).
+    @test !wrapped.converged && !direct.converged
     @test wrapped.fixed_residual_sd == c
     @test wrapped.loglik == direct.loglik
     @test wrapped.β == direct.β

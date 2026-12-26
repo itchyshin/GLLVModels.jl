@@ -89,10 +89,13 @@ using LinearAlgebra
     @test_throws ArgumentError confint(f0, 3 .* Y)
     @test confint(lost, Y; offset = O) == ci
     @test_throws ArgumentError confint(fn, Y; offset = O)          # made without one
-    # `missing` cells: Wald is refused by name, the bootstrap still works
+    # `missing` cells are unobserved for Wald (refs #2006) and the bootstrap, with the offset
     Ym = Matrix{Union{Missing, Float64}}(Y); Ym[2, 3] = missing
     fm = fit_gllvm(Ym; family = fam, K = 1, offset = O)
-    @test_throws "`missing` cell(s)" confint(fm, Ym)
+    cm = confint(fm, Ym)
+    @test cm.pd_hessian
+    @test all(isfinite, cm.se)
+    @test confint(fm, Ym; offset = O) == cm
     @test confint(fm, Ym; method = :bootstrap, n_boot = 4, parm = "beta").n_converged >= 1
     # profile and bootstrap use the offset as well: shifting the offset by c and the intercepts by
     # -c is the same model, so the draws and the refits agree.
