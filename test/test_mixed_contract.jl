@@ -130,3 +130,50 @@ end
         @test_throws ArgumentError fit_gllvm(Y; family = fams, K = 1, link = LogLink())
     end
 end
+
+# Normal traits use the identity link, so η is the mean itself. The mixed kernels
+# called the link-blind `_clamp_eta(η)`, which caps η at ±30 for every link: any cell of a
+# Normal trait whose mean lay outside [-30, 30] was fitted against a mean pinned at ±30, and
+# `fit_mixed_gllvm` returned wrong β/σ with `converged = true`. They now call the
+# link-aware `_clamp_eta(link, η)` (#1154), which leaves identity-link η alone.
+@testset "mixed-family: identity-link η is not clamped at ±30" begin
+    G = GLLVModels
+    rng = MersenneTwister(2)
+    p, n = 4, 60
+    z = randn(rng, n)
+    Y = zeros(p, n)
+    Y[1, :] = 100 .+ 0.8 .* z .+ 0.5 .* randn(rng, n)
+    Y[2, :] = -50 .- 0.6 .* z .+ 0.5 .* randn(rng, n)
+    Y[3, :] = rand.(rng, Poisson.(exp.(1.0 .+ 0.4 .* z)))
+    Y[4, :] = rand.(rng, Poisson.(exp.(0.5 .- 0.3 .* z)))
+
+    # (a) All-Normal marginal has a closed form: y_s ~ N(β, ΛΛ' + σ²I). The Laplace
+    # value is exact there, whatever the size of β.
+    Yn = Y[1:2, :]
+    Λ = reshape([0.8, -0.6], 2, 1)
+    β = [100.0, -50.0]
+    fam_t = Any[Normal(0.0, 0.5), Normal(0.0, 0.5)]
+    links = G.Link[G.IdentityLink(), G.IdentityLink()]
+    Σ = Symmetric(Λ * Λ' + 0.25 * I)
+    exact = sum(logpdf(MvNormal(β, Σ), Yn[:, s]) for s in 1:n)
+    lap = G.mixed_marginal_loglik_laplace(fam_t, links, Yn, ones(Int, 2, n), Λ, β)
+    @test isfinite(lap)
+    @test lap ≈ exact atol = 1e-8
+    # shifting data and intercept together leaves the marginal unchanged
+    lap0 = G.mixed_marginal_loglik_laplace(fam_t, links, Yn .- β, ones(Int, 2, n), Λ, zeros(2))
+    @test lap ≈ lap0 atol = 1e-8
+
+    # (b) The fit is location-equivariant in the Normal traits: the same data with
+    # those two rows centred near zero must give the same log-likelihood and σ, and
+    # intercepts that differ by exactly the shift.
+    fams = Any[Normal(), Normal(), Poisson(), Poisson()]
+    shift = [100.0, -50.0, 0.0, 0.0]
+    far = fit_mixed_gllvm(Y; families = fams, K = 1)
+    near = fit_mixed_gllvm(Y .- shift; families = fams, K = 1)
+    @test far.converged && near.converged
+    @test far.loglik ≈ near.loglik atol = 1e-3
+    @test far.β ≈ near.β .+ shift atol = 1e-2
+    @test far.dispersion[1] ≈ near.dispersion[1] rtol = 1e-2
+    @test all(far.dispersion[1:2] .< 1.0)          # true σ = 0.5; the clamped fit gave 78.6 and 20.2
+    @test abs(far.β[1] - 100) < 0.5 && abs(far.β[2] + 50) < 0.5
+end

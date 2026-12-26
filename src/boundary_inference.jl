@@ -38,12 +38,20 @@ function chibar2_pvalue(LRT::Real, q::Integer)
     q ≥ 1 || throw(ArgumentError("q (number of boundary variances) must be ≥ 1; got $q"))
     isnan(LRT) && throw(ArgumentError("LRT must be a single, non-missing numeric value; got NaN"))
     LRT > 0 || return 1.0
+    # Work in `Int`: for an unsigned `q` the negation in `2.0^(-q)` wraps (`-UInt8(1)`
+    # is 255, a weight of 2^255 rather than 1/2), and a narrow `q` overflows `binomial`.
+    qi = Int(q)
     p = 0.0
-    @inbounds for j in 1:q
-        p += binomial(q, j) * 2.0^(-q) * ccdf(Chisq(j), float(LRT))
+    @inbounds for j in 1:qi
+        p += binomial(qi, j) * 2.0^(-qi) * ccdf(Chisq(j), float(LRT))
     end
     return p
 end
+
+# A log-likelihood as `Float64` or wider. `float(::Float32)` stays `Float32`, where
+# `2 * (ℓ_full - ℓ_reduced)` can overflow to `Inf` although both inputs and their
+# difference are finite; R's `2 * (ll_full - ll_reduced)` is always double precision.
+_loglik_float(x::Real) = convert(promote_type(Float64, typeof(float(x))), x)
 
 """
     variance_lrt(ℓ_full, ℓ_reduced; n_boundary=1) -> NamedTuple
@@ -55,12 +63,15 @@ maximised log-likelihoods (full model vs the reduced model with those variances 
 evidence's conservatism (be too large) — the boundary correction halves (q=1) it. Throws
 `ArgumentError` if `ℓ_full` or `ℓ_reduced` is `NaN` — mirroring gllvmTMB's `R/chibar.R`,
 which refuses a missing/non-numeric log-likelihood rather than silently reporting "no
-evidence" for it.
+evidence" for it. Both log-likelihoods are widened to at least `Float64` before the
+subtraction (wider types such as `BigFloat` are kept), so finite `Float32` or `Float16`
+inputs cannot overflow the doubled difference to `Inf`; gllvmTMB computes the same
+statistic in double precision.
 """
 function variance_lrt(ℓ_full::Real, ℓ_reduced::Real; n_boundary::Integer = 1)
     (isnan(ℓ_full) || isnan(ℓ_reduced)) &&
         throw(ArgumentError("ℓ_full and ℓ_reduced must each be a single, non-missing numeric value; got NaN"))
-    LRT = 2 * (float(ℓ_full) - float(ℓ_reduced))
+    LRT = 2 * (_loglik_float(ℓ_full) - _loglik_float(ℓ_reduced))
     return (LRT = LRT, pvalue = chibar2_pvalue(LRT, n_boundary), n_boundary = n_boundary)
 end
 
@@ -95,6 +106,7 @@ Returns `(lower, upper, level, at_boundary)`.
 function profile_ci_variance(refit_at::Function, v̂::Real, ℓ_max::Real;
         level::Real = 0.95, lower::Real = 0.0, upper_factor::Real = 50.0,
         tol::Real = 1e-4, maxit::Integer = 80)
+    0 < level < 1 || throw(ArgumentError("profile_ci_variance: level must be in (0, 1); got $level"))
     thr = quantile(Chisq(1), level) / 2
     target = ℓ_max - thr
     g = v -> refit_at(v) - target                 # > 0 inside the CI, < 0 outside

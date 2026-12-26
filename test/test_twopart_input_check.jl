@@ -115,3 +115,46 @@ end
         @test !f.converged
     end
 end
+
+# A response whose row count differs from the loadings' was read out of bounds
+# (2026-12-14). The site kernels index `y[t]` for t in 1:size(Λc, 1) under `@inbounds`,
+# so `Y` one row short returned a finite log-likelihood built from the next column's
+# first entry, and `Y` one row long read past the linear predictor (a garbage value,
+# or `-Inf`). Both are now a DimensionMismatch, for every two-part marginal and for
+# the per-site kernel.
+@testset "two-part marginals refuse a Y whose rows do not match the loadings" begin
+    Random.seed!(12)
+    p, n, K = 4, 12, 1
+    Λ = 0.3 .* randn(p, K); bz = zeros(p); bc = fill(0.2, p)
+    Yc = Float64.(rand(0:3, p + 1, n))                       # counts, p + 1 rows
+    Yp = [rand() < 0.7 ? exp(0.2 * randn()) : 0.0 for _ in 1:(p + 1), _ in 1:n]
+    Yu = [rand() < 0.7 ? clamp(0.4 + 0.1 * randn(), 0.05, 0.95) : 0.0 for _ in 1:(p + 1), _ in 1:n]
+    marginals = [
+        ("hurdle_poisson", Y -> GM.hurdle_poisson_marginal_loglik_laplace(Y, Λ, bz, bc), Yc),
+        ("hurdle_nb", Y -> GM.hurdle_nb_marginal_loglik_laplace(Y, Λ, bz, bc, 3.0), Yc),
+        ("zip", Y -> GM.zip_marginal_loglik_laplace(Y, Λ, bz, bc), Yc),
+        ("zinb", Y -> GM.zinb_marginal_loglik_laplace(Y, Λ, bz, bc, 3.0), Yc),
+        ("zib", Y -> GM.zib_marginal_loglik_laplace(Y, Λ, bz, bc, 3), Yc),
+        ("delta_lognormal", Y -> GM.delta_lognormal_marginal_loglik_laplace(Y, Λ, bz, bc, 0.5), Yp),
+        ("delta_lognormal per-trait", Y -> GM.delta_lognormal_marginal_loglik_laplace(Y, Λ, bz, bc, fill(0.5, p)), Yp),
+        ("delta_gamma", Y -> GM.delta_gamma_marginal_loglik_laplace(Y, Λ, bz, bc, 2.0), Yp),
+        ("delta_gamma per-trait", Y -> GM.delta_gamma_marginal_loglik_laplace(Y, Λ, bz, bc, fill(2.0, p)), Yp),
+        ("beta_hurdle", Y -> GM.beta_hurdle_marginal_loglik_laplace(Y, Λ, bz, bc, 6.0), Yu),
+    ]
+    @testset "$label" for (label, ll, Y) in marginals
+        @test isfinite(ll(Y[1:p, :]))                         # matching rows: unchanged
+        @test_throws DimensionMismatch ll(Y[1:(p - 1), :])    # one row short
+        @test_throws DimensionMismatch ll(Y)                  # one row long
+    end
+    # The per-site kernel and the mode search used by getLV.
+    y = Yc[:, 1]; Λz = zeros(p, K)
+    @test_throws DimensionMismatch GM.twopart_loglik_site(GM.HurdlePoisson(), y[1:(p - 1)], Λz, Λ, bz, bc)
+    @test_throws DimensionMismatch GM.twopart_loglik_site(GM.HurdlePoisson(), y, Λz, Λ, bz, bc)
+    @test_throws DimensionMismatch GM._twopart_mode(GM.HurdlePoisson(), y, Λz, Λ, bz, bc)
+    # A per-species family vector of the wrong length is refused too.
+    @test_throws DimensionMismatch GM.twopart_marginal_loglik_laplace(
+        GM.DeltaGamma.(fill(2.0, p - 1)), Yp[1:p, :], Λz, Λ, bz, bc)
+    # An empty Y (no sites) with the wrong row count is still refused.
+    @test_throws DimensionMismatch GM.hurdle_poisson_marginal_loglik_laplace(zeros(p + 1, 0), Λ, bz, bc)
+    @test GM.hurdle_poisson_marginal_loglik_laplace(zeros(p, 0), Λ, bz, bc) == 0.0
+end
