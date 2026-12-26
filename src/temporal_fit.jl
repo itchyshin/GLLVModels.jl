@@ -62,6 +62,28 @@ struct TemporalGaussianFit <: StatsAPI.StatisticalModel
     max_iterations::Int
 end
 
+# Narrow a numeric `Union{Missing, T}` column that has no actual `missing` values to a
+# concrete non-missing numeric vector so StatsModels treats it as continuous rather than
+# categorical (refs #1283). Columns holding an actual `missing` (e.g. inside `coalesce` or
+# outside the formula) or whose non-missing element type is non-numeric are returned as-is.
+_temporal_narrow_numeric_column(v) = v
+function _temporal_narrow_numeric_column(v::AbstractVector)
+    E = eltype(v)
+    Missing <: E || return v
+    T = nonmissingtype(E)
+    (T !== Union{} && T <: Real) || return v
+    any(ismissing, v) && return v
+    return convert(Vector{isconcretetype(T) ? T : Float64}, v)
+end
+
+function _temporal_design_columns(formula::StatsModels.FormulaTerm, cols::NamedTuple)
+    syms = Set{Symbol}(_extract_formula_symbols(formula.rhs))
+    formula.lhs isa StatsModels.Term && push!(syms, formula.lhs.sym)
+    ks = keys(cols)
+    vs = map(k -> k in syms ? _temporal_narrow_numeric_column(getfield(cols, k)) : getfield(cols, k), ks)
+    return NamedTuple{ks}(vs)
+end
+
 function _temporal_design(formula, cols::NamedTuple)
     formula isa StatsModels.FormulaTerm ||
         throw(ArgumentError("formula must be a StatsModels formula such as @formula(value ~ 0 + trait)"))
@@ -69,9 +91,11 @@ function _temporal_design(formula, cols::NamedTuple)
     lhs isa StatsModels.Term ||
         throw(ArgumentError("the temporal fit needs one response column on the left-hand side"))
     response = lhs.sym
-    sch = StatsModels.schema(formula, cols)
+    _formula_covariate_columns(formula.rhs, cols; long_route = "fit_temporal_gllvm")  # a `missing` covariate is a named ArgumentError (refs #1283)
+    design_cols = _temporal_design_columns(formula, cols)
+    sch = StatsModels.schema(formula, design_cols)
     applied = StatsModels.apply_schema(formula, sch, StatsModels.StatisticalModel)
-    _, X = StatsModels.modelcols(applied, cols)
+    _, X = StatsModels.modelcols(applied, design_cols)
     names = StatsModels.coefnames(applied.rhs)
     names = names isa AbstractString ? [String(names)] : String.(collect(names))
     return response, Matrix{Float64}(X isa AbstractVector ? reshape(X, :, 1) : X), names
@@ -167,7 +191,6 @@ function fit_temporal_gllvm(long_data; formula, temporal, trait::Symbol=:trait,
     y = Float64.(cols[formula.lhs.sym])
     spec = _temporal_with_composition(spec,
         _temporal_composition(spec, structure, cols, y; unit=unit, unit_obs=unit_obs))
-    _formula_covariate_columns(formula.rhs, cols; long_route = "fit_temporal_gllvm")  # a `missing` covariate is a named ArgumentError (refs #1283)
     response, X, coef_names = _temporal_design(formula, cols)
     L = TemporalLayout(size(X, 2), spec)
     theta0 = if start === nothing
