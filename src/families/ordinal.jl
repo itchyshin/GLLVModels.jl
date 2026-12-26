@@ -515,10 +515,14 @@ end
     return view(τ, t, 1:(C[t] - 1))
 end
 
+# Per-site mode ẑ with per-trait cutpoints. If no halved step improves the site
+# log-posterior, the last accepted z is kept (#1750). `failed[]` is then set to `true`, unless
+# the refused step was so small that z is the mode up to rounding.
 function _ordinal_laplace_mode_pertrait(y::AbstractVector, Λ::AbstractMatrix,
         β::AbstractVector, τ::AbstractMatrix, C::AbstractVector{<:Integer},
         link::Link = LogitLink();
-        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9,
+        failed::Base.RefValue{Bool} = Ref(false))
     p, K = size(Λ)
     length(β) == p || throw(ArgumentError("ordinal intercept length must equal p"))
     z = zeros(K)
@@ -549,16 +553,43 @@ function _ordinal_laplace_mode_pertrait(y::AbstractVector, Λ::AbstractMatrix,
         q0 = _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, mask, offset)
         α = 1.0
         znew = z .+ Δ
+        accepted = false
         for _ in 1:30
             q1 = _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, znew, mask, offset)
-            (isfinite(q1) && q1 >= q0 - 1e-12) && break
+            accepted = isfinite(q1) && q1 >= q0 - 1e-12
+            accepted && break
             α /= 2
             znew = z .+ α .* Δ
+        end
+        if !accepted
+            failed[] = maximum(abs, Δ) > 1e-6 * (1 + maximum(abs, z))
+            break
         end
         z = znew
         maximum(abs, α .* Δ) < tol && break
     end
     return z
+end
+
+# Sites at which the mode search failed at the fitted values. The Laplace log-likelihood is then
+# not taken at a mode there, so the fit is not reported as converged (#1750).
+function _ordinal_mode_verdict(conv::Bool, caller::AbstractString, Y, Λ, β, τ, C, link;
+        mask = nothing, offset = nothing, maxiter::Integer = 100, tol::Real = 1e-9)
+    conv || return conv
+    n_failed = count(axes(Y, 2)) do s
+        failed = Ref(false)
+        _ordinal_laplace_mode_pertrait(view(Y, :, s), Λ, β, τ, C, link;
+            mask = mask === nothing ? nothing : view(mask, :, s),
+            offset = offset === nothing ? nothing : view(offset, :, s),
+            maxiter = maxiter, tol = tol, failed = failed)
+        failed[]
+    end
+    n_failed == 0 && return conv
+    @warn string(caller, ": the search for the latent scores failed at ", n_failed, " of ",
+        size(Y, 2), " sites, so the log-likelihood is not reliable there. The estimates are ",
+        "kept and the fit is reported as not converged. Very large loadings are the usual ",
+        "cause.")
+    return false
 end
 
 # Penalised site log-posterior ℓ(z) − ‖z‖²/2 used by the damped mode search (#574).
@@ -1066,6 +1097,8 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     # require the gradient test too, as scalar NB1 does (#505, `_nb1_grouped_g_met`).
     ll, conv, iters = _fit_verdict(Optim.minimum(res),
         Optim.converged(res) && _nb1_grouped_g_met(res, g_tol), Optim.iterations(res))
+    conv = _ordinal_mode_verdict(conv, "fit_ordinal_gllvm_pertrait", Y, Λ̂, β̂, τ̂, C, link;
+                                 mask = mask, maxiter = newton_maxiter, tol = newton_tol)
     return OrdinalPerTraitFit(Λ̂, β̂, τ̂, C, link, ll, conv, iters)
 end
 
@@ -1204,8 +1237,65 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     Λ̂ = unpack_lambda(@view(θ̂[(p + q + 1):(p + q + rr)]), p, K)
     τ̂ = _unpack_cutpoints_pertrait(@view(θ̂[(p + q + rr + 1):(p + q + rr + ncut)]), C)
     _warn_runaway_loadings(Λ̂, "Ordinal")
+    ll, conv, iters = _fit_verdict(res)
+    conv = _ordinal_mode_verdict(conv, "fit_ordinal_gllvm_pertrait_cov", Y, Λ̂,
+        θ̂[1:p], τ̂, C, link; mask = mask, offset = _build_offset(X_std, @view(θ̂[(p + 1):(p + q)])),
+        maxiter = newton_maxiter, tol = newton_tol)
     return OrdinalPerTraitCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, τ̂, C, link,
-                                 _fit_verdict(res)...)
+                                 ll, conv, iters)
+end
+
+# ---- Coinciding cutpoints: a limit of the ordinal models (#1120) ----
+# The cutpoints are τ₁ and then τ_c = τ_{c-1} + exp(ψ_c). When exp(ψ_c) is almost zero, two
+# neighbouring cutpoints coincide, as they do when the category between them was never observed.
+# The Hessian can still look positive definite there, with a very large standard error. The
+# cut-off is gllvmTMB's: a gap below 1e-4, the same as for its standard deviations.
+const _ORDINAL_LOG_INCREMENT_FLOOR = log(1e-4)
+
+# True when any finite adjacent cutpoint gap has log below the floor. A zero or negative gap
+# (log -Inf or NaN) counts as collapsed; NaN padding in per-trait matrices is skipped.
+function _ordinal_collapsed_rows(τ::AbstractMatrix)
+    rows = Int[]
+    for t in axes(τ, 1)
+        r = filter(isfinite, τ[t, :])
+        any(c -> !(r[c] > r[c-1]) || log(r[c] - r[c-1]) < _ORDINAL_LOG_INCREMENT_FLOOR,
+            2:length(r)) && push!(rows, t)
+    end
+    return rows
+end
+
+_ordinal_boundary_params(τ::AbstractVector) =
+    isempty(_ordinal_collapsed_rows(reshape(τ, 1, :))) ? NamedTuple{(:name, :kind),Tuple{String,Symbol}}[] :
+    [(name = "ordinal cutpoints", kind = :ordinal_cutpoint)]
+_ordinal_boundary_params(τ::AbstractMatrix) =
+    [(name = string("trait ", t, " ordinal cutpoints"), kind = :ordinal_cutpoint)
+     for t in _ordinal_collapsed_rows(τ)]
+
+const _OrdinalAnyFit = Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit}
+
+"""
+    boundary_params(fit::Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit})
+
+Cutpoints of an ordinal fit that coincide (neighbours less than 1e-4 apart, or out of order):
+one `(name, kind = :ordinal_cutpoint)` for a fit with shared cutpoints, or one for each trait
+that has them. Empty when there is none.
+"""
+boundary_params(fit::_OrdinalAnyFit) = _ordinal_boundary_params(fit.τ)
+
+"""
+    convergence_status(fit::Union{OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit}) -> Symbol
+
+`:not_converged` when `fit.converged` is `false` or the log-likelihood is not finite, then
+`:boundary` when two cutpoints coincide ([`boundary_params`](@ref) names them), else
+`:converged`. The curvature is not checked for these fits.
+
+`fit.converged` itself does not look at the cutpoints, so it can be `true` in a fit whose
+status is `:boundary`. The fitters warn about an empty category, the usual cause.
+"""
+function convergence_status(fit::_OrdinalAnyFit)
+    (fit.converged && isfinite(fit.loglik)) || return :not_converged
+    isempty(boundary_params(fit)) || return :boundary
+    return :converged
 end
 
 # `Union{Missing,Integer}` matrices (e.g. from CSV reads) and `missing` in Y: derive a mask and

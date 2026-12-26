@@ -61,6 +61,7 @@ _register_shard_table!(4, (
         "test_nb2_precision.jl", "test_negbin_laplace.jl", "test_beta_laplace.jl",
         "test_binomial_fit.jl", "test_poisson_fit.jl", "test_poisson_runaway_warning_1285.jl",
         "test_nb_n_init.jl", "test_zero_column_warning.jl",
+        "test_issue_1464_zip_zinb_converged.jl",
         "test_issue_783_curvature_docs.jl", "test_chibar2_variance_lrt_p1_twin.jl", "test_poisson_grad_perf.jl",
         "test_latte_kernel_identity.jl", "test_grouped_analytic_grad.jl", "test_destination_b_joint_nb2_replication.jl",
         "test_destination_b_quadrature.jl", "test_laplace_alloc_equiv.jl", "test_grouped_dispersion.jl",
@@ -182,6 +183,7 @@ _register_shard_table!(4, (
         "test_profile_rootfind.jl", "test_em_louis.jl", "test_em_sparse_estep_default.jl",
         "test_node_gradient.jl", "test_families.jl", "test_binomial_laplace.jl",
         "test_aghq_adapt.jl", "test_aghq_poisson.jl", "test_aghq_binomial.jl", "test_aghq_simulate_n_size.jl",
+        "test_laplace_audit_warn.jl",
         "test_censored_poisson.jl", "test_truncnb2_laplace_breakdown.jl", "test_gamma_laplace.jl",
         "test_gamma_curvature_cross_kernel.jl", "test_phylo_beta_xlv.jl", "test_phylo_binomial_xlv.jl",
         "test_boundary_inference.jl", "test_grouped_laplace_identity.jl", "test_grouped_identification_diagnostics.jl",
@@ -223,6 +225,7 @@ _register_shard_table!(4, (
         "test_bridge_integer_counts.jl", "test_lv_ci.jl", "test_lv_profile_pd_hessian.jl",
         "test_bridge_gaussian_offset.jl", "test_confint_hessian_consistency.jl", "test_curvature_census.jl",
         "test_phylo_contrasts_struct.jl", "test_parity_trial_inputs.jl", "test_em_phylo_sigma_eps_floor.jl",
+        "test_phylo_unique_sigma_phy_boundary.jl",
         "test_nparams_em_branch_re.jl", "test_spatial_cov.jl", "test_cv.jl", "test_cv_species_binomial_trials.jl",
         "test_namespace_numeric_p1_twin.jl", "test_mc_simulate_p1.jl", "test_variance_decomp_p1.jl",
         "test_off_all_count_twin_p1.jl", "test_weights_twins_p1.jl", "test_temporal_lowrank.jl",
@@ -627,6 +630,7 @@ println(_SHARD === nothing ?
     _shard_include("test_packing.jl")
     _shard_include("test_none_dep.jl")
     _shard_include("test_phylo_dep.jl")
+    _shard_include("test_phylo_dep_verdict_1163.jl")
     _shard_include("test_animal_dep.jl")
     _shard_include("test_docstring_animal_dep_twin.jl")
     _shard_include("test_animal_latent.jl")
@@ -713,6 +717,7 @@ println(_SHARD === nothing ?
     _shard_include("test_profile_failure_bounds.jl")
     _shard_include("test_aghq_binomial.jl")
     _shard_include("test_aghq_simulate_n_size.jl")
+    _shard_include("test_laplace_audit_warn.jl")
     # P1 numeric twins of the aghq policy rows vs gllvmTMB (Poisson / binomial / Gaussian fits).
     _shard_include("test_aghq_p1_twin.jl")
     _shard_include("test_aghq_public_binomial.jl")
@@ -896,6 +901,9 @@ println(_SHARD === nothing ?
     _shard_include("test_gaussian_fixed_residual.jl")
     _shard_include("test_gaussian_pervar_fallback.jl")
     _shard_include("test_gaussian_pervar_heywood_736.jl")   # #736
+    _shard_include("test_gaussian_heywood_status_1284.jl")   # #1284
+    _shard_include("test_gaussian_convergence_rule_1120.jl")   # #1120
+    _shard_include("test_ordinal_cutpoint_boundary_1120.jl")   # #1120 ordinal
     _shard_include("test_formula_pervar.jl")
     _shard_include("test_formula_default_x_guard.jl")
     _shard_include("test_aicbic_newfits.jl")
@@ -1209,6 +1217,7 @@ println(_SHARD === nothing ?
     _shard_include("test_parity_trial_inputs.jl")
     _shard_include("test_em_phylo.jl")
     _shard_include("test_em_phylo_sigma_eps_floor.jl")
+    _shard_include("test_phylo_unique_sigma_phy_boundary.jl")
     _shard_include("test_nparams_em_branch_re.jl")
     _shard_include("test_sparse_phy_identities.jl")
     _shard_include("test_em_squarem.jl")
@@ -1305,6 +1314,7 @@ println(_SHARD === nothing ?
     _shard_include("test_zip_observed_laplace.jl")
     # #926: ZIP betaz-hat matches the exact-likelihood betaz (Wald centre), not the Fisher-Laplace one.
     _shard_include("test_zip_betaz_wald_926.jl")
+    _shard_include("test_zip_observed_wall_1006.jl")
     _shard_include("test_zinb_observed_laplace.jl")
     _shard_include("test_zerostep_verdict_sweep.jl")
     # w2-structured: spde_fem refuses a vertex that belongs to no triangle (duplicate input point).
@@ -1396,6 +1406,7 @@ println(_SHARD === nothing ?
     _shard_include("parity/test_scorecard_miss_make_mesh.jl")
     # All-zero count column warning on the Poisson and ZIP fitters (shard 1, with test_poisson_fit.jl).
     _shard_include("test_zero_column_warning.jl")
+    _shard_include("test_issue_1464_zip_zinb_converged.jl")
     # Formula covariate columns typed Union{Missing,T} (refs #1190).
     _shard_include("test_formula_missing_covariate.jl")
     _shard_include("test_formula_unsupported_refusals.jl")

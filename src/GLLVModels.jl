@@ -38,6 +38,7 @@ include("prior_table.jl")                # explicit adapter for supported coeffi
 include("fixed_effect_priors.jl")        # fixed_effect_priors + gllvmTMBcontrol prior fields
 include("phy_unique_modes.jl")           # mode search for the has_phy_unique scales (used by fit)
 include("fit.jl")
+include("gaussian_fit_verdict.jl")       # Gaussian fits at a limit: verdict and accessors (#1163, #1284)
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
 include("random_effects.jl")             # RE foundation — grouping-factor coding
@@ -327,7 +328,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        slope_sd_ci, standard_errors,
        latent_score_sd, getREsd, bootstrap_Sigma, bootstrap_Sigma_r, BootstrapSigmaR, tmbprofile_wrapper, profile_targets, profile_curve_targets,
        profile_phylo_signal,
-       ppca_init, em_fa,
+       ppca_init, em_fa, convergence_status, boundary_params, heywood_traits,
        sigma_y_site, communality, correlation, phylo_signal, link_residual,
        extract_Sigma, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
        extract_communality, extract_correlations, extract_cross_correlations,

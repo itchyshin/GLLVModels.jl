@@ -242,7 +242,7 @@ function _bsig_setup(fit::GllvmFit, n_boot::Int, y, n_sites, X, _refit; sufficie
     μ̂ = Xm === nothing ? zeros(Float64, p, n) : _derived_mean_from_X(fit, Xm)
     A = _derived_site_cov(fit)
     L_site = cholesky(Symmetric((A + A') ./ 2)).L
-    refit_fn = _refit === nothing ? fit_gaussian_gllvm : _refit
+    refit_fn = _refit === nothing ? _gaussian_bootstrap_refit : _refit
     simulate = function (rng)
         Ys = Vector{Matrix{Float64}}(undef, n_boot)
         for b in 1:n_boot

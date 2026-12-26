@@ -439,7 +439,7 @@ function _family_ci(fit::PoissonFit, Y::AbstractMatrix;
         # Refits are silent about all-zero columns: the user's own fit already warned, and simulated
         # data can grow new all-zero columns, which would each print a message per replicate.
         fb = try fit_poisson_gllvm(Yb; K = K, link = link, mask = M, offset = offset, hessian = fit.hessian,
-                                   _warn_zero_columns = false) catch; return nothing end
+                                   _warn_zero_columns = false, _laplace_audit = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
@@ -515,7 +515,7 @@ function _family_ci(fit::BinomialFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_binomial_gllvm(Yb; K = K, link = link, N = Nm, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_binomial_gllvm(Yb; K = K, link = link, N = Nm, mask = M, offset = offset, hessian = fit.hessian, _laplace_audit = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ)), converged = fb.converged, loglik = fb.loglik)
     end
     return _FamilyCI(θ, nll, _glm_lin_names(p, K), fill(:linear, length(θ)), simulate, refit)
@@ -766,7 +766,7 @@ function _family_ci(fit::LognormalFit, Y::AbstractMatrix; offset = nothing, kwar
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_lognormal_gllvm(Yb; K = K, offset = offset) catch; return nothing end
+        fb = try fit_lognormal_gllvm(Yb; K = K, offset = offset, _flag_limits = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log(fb.σ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -1217,7 +1217,7 @@ function _family_ci(fit::BetaGroupedFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_beta_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_beta_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian, _flag_runaway = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log.(fb.φ)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -1403,7 +1403,8 @@ function _family_ci(fit::BetaGroupedCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_beta_gllvm_grouped_cov(Yb; X = X, K = K, group = group, link = link,
-                                       mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian)
+                                       mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian,
+                                       _flag_runaway = false)
         catch
             return nothing
         end
@@ -1582,7 +1583,7 @@ function _family_ci(fit::GammaGroupedFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_gamma_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian) catch; return nothing end
+        fb = try fit_gamma_gllvm_grouped(Yb; K = K, group = group, link = link, mask = M, offset = offset, hessian = fit.hessian, _flag_runaway = false) catch; return nothing end
         return (θ = vcat(fb.β, pack_lambda(fb.Λ), log.(fb.α)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -1640,7 +1641,8 @@ function _family_ci(fit::GammaGroupedCovFit, Y::AbstractMatrix;
     refit = function (Yb)
         fb = try
             fit_gamma_gllvm_grouped_cov(Yb; X = X, K = K, group = group, link = link,
-                                        mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian)
+                                        mask = M, γ_fixed = fit.γ_fixed, hessian = fit.hessian,
+                                        _flag_runaway = false)
         catch
             return nothing
         end
@@ -2782,7 +2784,7 @@ function _family_ci(fit::ZIPCovFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_zip_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed)
+            fit_zip_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed, _warn_zero_columns = false)
         catch
             return nothing
         end
@@ -2825,7 +2827,7 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
         return Yb
     end
     refit = function (Yb)
-        fb = try fit_zinb_gllvm(Yb; K = K, offset = offset) catch; return nothing end
+        fb = try fit_zinb_gllvm(Yb; K = K, offset = offset, _warn_zero_columns = false) catch; return nothing end
         return (θ = vcat(fb.βz, fb.βc, pack_lambda(fb.Λc), log(fb.r)), converged = fb.converged,
                 loglik = fb.loglik)
     end
@@ -2883,7 +2885,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_zinb_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed)
+            fit_zinb_gllvm_cov(Yb; X = X, K = K, γ_fixed = fit.γ_fixed, _warn_zero_columns = false)
         catch
             return nothing
         end
@@ -3316,7 +3318,8 @@ function _family_ci(fit::MultinomialFit, Y::AbstractMatrix;
     end
     refit = function (Yb)
         fb = try
-            fit_multinomial_gllvm(Yb; X = X, n_categories = K, link = fit.link)
+            fit_multinomial_gllvm(Yb; X = X, n_categories = K, link = fit.link,
+                                  _flag_empty = false)
         catch
             return nothing
         end
@@ -5013,7 +5016,7 @@ function _lv_boot_fns(fit::GllvmFit, Y, X_lv, N,
         φ = L_phy === nothing ? zeros(p) : L_phy * randn(rng, p)
         Λ * (Zmean .+ randn(rng, n, K))' .+ φ .+ σ .* randn(rng, p, n)
     end
-    refitfn = Yb -> (try fit_gaussian_gllvm(Yb; K = K, X_lv = X_lv, K_phy = K_phy,
+    refitfn = Yb -> (try _gaussian_bootstrap_refit(Yb; K = K, X_lv = X_lv, K_phy = K_phy,
                                             has_phy_unique = has_phy_unique, Σ_phy = Σ_phy,
                                             boot_kwargs...)
                      catch; nothing end)

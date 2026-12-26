@@ -165,6 +165,27 @@ function gamma_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
     return acc
 end
 
+# `fit_gamma_gllvm_va` and `fit_delta_gamma_gllvm_va` keep the shape inside [1e-3, 1e3] by
+# clamping `log α` INSIDE the objective. Outside that range the objective does not depend
+# on `log α` at all, so its derivative there is exactly zero and the gradient test passes
+# however much the ELBO would still gain from a larger (or smaller) shape: the fit came
+# back with the shape at the bound and `converged = true`. A shape that ends at a bound
+# (within 0.1 percent on the log scale counts, since a finite-difference step straddles
+# it) is reported as not converged, with a warning that says so.
+function _va_shape_bound_verdict(conv::Bool, logα::Real, logαlo::Real, logαhi::Real;
+        caller::AbstractString)
+    at_hi = logα >= logαhi - 1e-3
+    at_lo = logα <= logαlo + 1e-3
+    (conv && (at_hi || at_lo)) || return conv
+    lo = round(exp(logαlo); sigdigits = 6)
+    hi = round(exp(logαhi); sigdigits = 6)
+    @warn "$caller: the shape ended at its $(at_hi ? "upper" : "lower") bound ($(at_hi ? hi : lo)); " *
+          "the variational objective is flat in the shape beyond the bound, so this is not " *
+          "an optimum and converged is false. The data ask for a shape outside " *
+          "[$lo, $hi]; the Laplace fitter has no such bound."
+    return false
+end
+
 """
     fit_gamma_gllvm_va(Y; K, link=LogLink(), …) -> GammaFit
 
@@ -175,6 +196,10 @@ maximises the Laplace marginal). Same warm start (log row-mean intercepts + SVD
 loadings + `α₀=2`) and finite-difference gradient. The returned `GammaFit`'s
 `loglik` field holds the maximised ELBO (a lower bound on the true log-marginal).
 The ELBO is derived for the log link only: any other `link` throws `ArgumentError`.
+
+The shape is confined to `[1e-3, 1e3]`. A fit whose shape ends at either bound is
+returned with `converged = false` and a warning, because the objective is flat in the
+shape beyond the bound.
 
 A `Y` that contains `missing` is fitted, not rejected: the observation mask is
 derived from those cells (a one-time `@info`) and unobserved cells are dropped
@@ -226,7 +251,10 @@ function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     α̂ = exp(clamp(θ̂[p + rr + 1], logαlo, logαhi))
-    return GammaFit(β̂, Λ̂, α̂, link, _fit_verdict(res)...)
+    loglik, conv, its = _fit_verdict(res)
+    conv = _va_shape_bound_verdict(conv, θ̂[p + rr + 1], logαlo, logαhi;
+                                   caller = "fit_gamma_gllvm_va")
+    return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, its)
 end
 
 function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

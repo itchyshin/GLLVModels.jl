@@ -602,3 +602,78 @@ function _fit_verdict(res, objective; eta::Real = _STATIONARITY_ETA,
     stationary = _fit_stationarity(objective, x; eta = eta, kappa = kappa).stationary
     return (loglik, stationary, iterations)
 end
+
+# Finished at a limit, or not finished? Both give `converged = false`, and most result types
+# do not say which it was. `select_lv` has to know: a finished fit at a limit of the model has a
+# log-likelihood that can be compared, a failed search has not. The rules that judge a limit
+# call `_note_fit_at_limit` when they turn a good verdict into `false`; `_with_limit_note` runs
+# a fit and returns it with that note. A limit at which the likelihood itself has no upper bound
+# (constant responses) leaves no note.
+const _LIMIT_NOTE_KEY = :GLLVModels_fit_at_limit
+
+function _note_fit_at_limit()
+    note = get(task_local_storage(), _LIMIT_NOTE_KEY, nothing)
+    note === nothing || (note[] = true)
+    return nothing
+end
+
+function _with_limit_note(run_fit)
+    note = Ref(false)
+    fit = task_local_storage(run_fit, _LIMIT_NOTE_KEY, note)
+    return fit, note[]
+end
+
+# Whether a likelihood with no residual variance left for the traits in the rows of `R` still has
+# an upper bound. `R` holds their responses minus the fitted mean, on the scale of the linear
+# predictor. It has one when no row is constant and no row is a combination of the others: the
+# latent variables then carry all the variance of these traits. Otherwise the fitted covariance
+# is singular and the likelihood grows without limit. Unobserved cells are zero in `R`.
+# `size_y` is the size of each trait's own values, against which a constant row is judged.
+function _zero_residual_bounded(R::AbstractMatrix, size_y::AbstractVector)
+    all(isfinite, R) || return false
+    len = vec(sqrt.(sum(abs2, R; dims = 2)))
+    any(len .<= 1e-10 .* max.(size_y, floatmin(Float64))) && return false
+    return rank(R ./ len; rtol = 1e-8) == size(R, 1)
+end
+
+# Dispersion-bound honesty. Responses with no or almost no spread (constant, or one site) leave a
+# dispersion parameter nothing to describe: the likelihood rises without bound as a Gamma
+# shape, a Beta precision or a lognormal log-scale sigma runs to its edge, and the
+# optimiser's zero-length last step reads as converged. `value` is the estimate on its own
+# scale; `runaway` says whether it has passed `bound`. The estimate and the log-likelihood
+# are returned as they are; only the verdict changes, with one warning naming the parameter.
+function _disp_bound_verdict(conv::Bool, caller::AbstractString, name::AbstractString,
+                             value::Real, bound::Real, runaway::Bool)
+    conv && runaway || return conv
+    @warn "$caller: the dispersion estimate $name = $(value) ran past the bound $(bound) (the responses show no or almost no spread for it to describe, for example constant responses), so the likelihood has no maximum and the reported loglik is not one. The fit is reported as not converged."
+    return false
+end
+
+# A phylogenetic variance that ended at zero (#1645). The species effects of a non-Gaussian fit
+# are on the link scale, so their standard deviation at the tips, sqrt(σ² × tree height), is
+# read as it is; below 1e-3 the effect counts as zero. For a Normal response it is compared
+# with the residual standard deviation instead (`reference` is the residual variance).
+const _PHYLO_ZERO_VARIANCE = 1e-6
+
+function _phylo_variance_at_zero(σ²_phy::Real, phy; reference::Real = 1.0)
+    isfinite(σ²_phy) && σ²_phy >= 0 || return false
+    height = mean(_phylo_root_to_tip_heights(phy)[phy.leaf_indices])
+    return σ²_phy * height < _PHYLO_ZERO_VARIANCE * reference
+end
+
+# Verdict of a phylogenetic fit with one variance `σ²_phy`. `converged` is the fitter's own
+# verdict on the stop. When that is good but the variance ended at zero, the numbers are kept,
+# `converged` becomes false and one warning says so. Curvature is not measured here.
+function _phylo_zero_variance_verdict(caller::AbstractString, σ²_phy::Real, phy, loglik::Real,
+        converged::Bool, gres::Real; reference::Real = 1.0)
+    at_zero = converged && _phylo_variance_at_zero(σ²_phy, phy; reference = reference)
+    at_zero && @warn string(caller, ": the phylogenetic variance ended at zero (σ²_phy = ",
+        round(σ²_phy; sigdigits = 3), "), so this is the model without the phylogenetic ",
+        "effect. The estimates are kept and the fit is reported as not converged ",
+        "(convergence.status = :boundary).")
+    status = at_zero ? :boundary : converged ? :converged : :not_converged
+    rel = isfinite(gres) && isfinite(loglik) ? abs(gres) / max(1.0, abs(loglik)) : Inf
+    record = FitConvergence(status, converged, rel, rel, false, false, Float64(loglik),
+        Float64(loglik), 0.0, false, String[], :ml, true, at_zero ? ["σ²_phy"] : String[])
+    return (converged = status === :converged, convergence = record)
+end

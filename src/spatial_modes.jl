@@ -300,7 +300,7 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
     τ̂ = common ? fill(exp(logτ̂[1]), p) : exp.(logτ̂)
     κ̂ = exp(θ̂[p + nτ + 1])
     σ2̂ = exp(θ̂[p + nτ + 2])
-    ll, conv, it = _spde_fit_verdict(res, θ0)
+    ll, conv, it = _spde_kappa_ridge_verdict(res, θ0, κ̂, nodes, tris, "spatial_indep / spatial_scalar")
     if conv && _spde_no_field_at_start(θ̂, θ0, (p + 1):(p + nτ + 1), ll,
                                        _spde_iid_loglik(Yv .- β̂, σ2̂))
         conv = false                       # no τ and no κ left the no-field plateau
