@@ -465,6 +465,8 @@ measurement-error term, so `σ²_eps` is folded into `ψ_W`, matching R's own
 
 `Lambda_B`/`Lambda_W` default to `0.7 .* randn(rng, n_traits, K_B)` /
 `0.5 .* randn(rng, n_traits, K_W)` when not supplied.
+`psi_B` and `psi_W` are variances: an entry that is negative or not finite throws
+an `ArgumentError`.
 
 Output uses a matrix and `NamedTuple` rather than R's long-format
 `(data, truth)` data frame:
@@ -523,6 +525,10 @@ function simulate_unit_trait(rng::Random.AbstractRNG = Random.default_rng();
     length(psi_B) == n_traits && length(psi_W) == n_traits ||
         throw(ArgumentError("psi_B and psi_W must have length n_traits = $n_traits."))
     sigma2_eps >= 0 || throw(ArgumentError("sigma2_eps must be ≥ 0."))
+    # A negative variance was drawn as 0 (the square-root factor clamps it) while `truth`
+    # reported the negative value, so the data did not have the covariance `truth` gave.
+    all(v -> isfinite(v) && v >= 0, psi_B) && all(v -> isfinite(v) && v >= 0, psi_W) ||
+        throw(ArgumentError("psi_B and psi_W are variances: every entry must be finite and ≥ 0."))
 
     ΛB = Lambda_B === nothing ? 0.7 .* randn(rng, n_traits, K_B) : Matrix{Float64}(Lambda_B)
     ΛW = Lambda_W === nothing ? 0.5 .* randn(rng, n_traits, K_W) : Matrix{Float64}(Lambda_W)
