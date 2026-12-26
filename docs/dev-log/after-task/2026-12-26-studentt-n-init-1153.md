@@ -13,8 +13,10 @@ Seed-2 draw of #1153 with the default shared scale, one thread, kohaku:
 
 | n_init | Julia 1.13.1 | Julia 1.10.12 |
 |---|---|---|
-| 1 | -234.357 | -235.241 |
-| 6 | -229.207 | -229.510 |
+| 1 | -234.357 to -234.923 | -235.241 |
+| 6 | -228.846 to -229.207 | -229.510 |
+
+The ranges on 1.13.1 are two separate runs of the same branch.
 
 Simulated 8 x 30, `K = 2`, one scale per trait (`MersenneTwister(1003)`, Julia 1.13.1):
 -371.278 at `n_init = 1`, -368.818 at `n_init = 2`.

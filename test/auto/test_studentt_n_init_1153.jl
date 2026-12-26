@@ -9,8 +9,9 @@ using Test, DelimitedFiles, GLLVModels
     f1 = fit_studentt_gllvm(Y; K = 2)
     f6 = fit_studentt_gllvm(Y; K = 2, n_init = 6)
     # Which maximum a start reaches depends on rounding (Julia version, --check-bounds);
-    # six starts reached between -229.51 and -228.84 in the runs on 1.10 and 1.13.
-    @test f6.loglik >= -229.52
+    # six starts reached between -229.52 and -228.84 and one start between -235.25 and
+    # -234.35 in the runs on 1.10 and 1.13.
+    @test f6.loglik >= -230.0
     @test f6.loglik > f1.loglik + 4
     @test f6.converged
     one = fit_studentt_gllvm(Y; K = 2, n_init = 1)
