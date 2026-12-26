@@ -26,23 +26,33 @@ end
 function _validate_ridge_tau(tau::AbstractVector{<:Real})
     isempty(tau) && throw(ArgumentError(
         "tau must be one or more positive numbers (Inf is allowed)"))
+    any(t -> t isa Bool, tau) && throw(ArgumentError("tau must be numeric"))
     any(isnan, tau) && throw(ArgumentError("tau must not contain NaN"))
     # `Inf > 0` is true, so `t > 0` already admits +Inf. The old `|| isinf(t)`
     # clause also admitted `-Inf` (`isinf(-Inf)`), which gllvmTMB rejects
     # (`any(tau <= 0)`). `-Inf` then took the plain-ML branch (`isinf`).
     all(t -> t > 0, tau) || throw(ArgumentError(
         "tau must be positive (use Inf for plain ML without ridge)"))
-    return sort(collect(Float64, tau))
+    grid = collect(Float64, tau)
+    all(i -> grid[i] > 0 && (isfinite(grid[i]) || isinf(tau[i])), eachindex(grid)) ||
+        throw(ArgumentError("finite tau must remain positive and finite in Float64"))
+    return sort!(grid)
 end
 
 function _ridge_trait_names(y::AbstractMatrix, trait_names)
     p = size(y, 1)
+    p > 0 || throw(ArgumentError("no traits were found in y"))
     if trait_names === nothing
         return ["t$i" for i in 1:p]
     end
+    trait_names isa Union{AbstractVector,Tuple} ||
+        throw(ArgumentError("trait_names must be a vector or tuple"))
     length(trait_names) == p ||
         throw(ArgumentError("trait_names length ($(length(trait_names))) must equal p ($p)"))
-    return collect(string.(trait_names))
+    any(ismissing, trait_names) && throw(ArgumentError("trait_names must not contain missing"))
+    names = collect(string.(trait_names))
+    allunique(names) || throw(ArgumentError("trait_names must be unique"))
+    return names
 end
 
 """Largest `|Λ[t,k]|` per trait row (unit-tier loadings only)."""
@@ -71,6 +81,8 @@ not gllvmTMB's MAP.
 function ridge_path(y::AbstractMatrix; K::Integer,
         tau::AbstractVector{<:Real} = [0.5, 1, 2, 4, 8, Inf],
         trait_names = nothing, fit_kw...)
+    haskey(fit_kw, :loading_ridge) &&
+        throw(ArgumentError("set the loading ridge through tau only"))
     τ_sorted = _validate_ridge_tau(tau)
     traits = _ridge_trait_names(y, trait_names)
     p = size(y, 1)
@@ -125,4 +137,124 @@ function ridge_path(y::AbstractMatrix; K::Integer,
         end
     end
     return GllvmRidgePath(out_tau, out_trait, out_ml, out_comm, out_ll, out_conv, out_err)
+end
+
+# Port of gllvmTMB R/ridge-path.R (.ridge_path_verdict and print.gllvmTMB_ridge_path).
+import Printf
+
+function _ridge_thresholds(elasticity_thresh, boundary_rel_thresh)
+    for (name, x) in (("elasticity_thresh", elasticity_thresh),
+                      ("boundary_rel_thresh", boundary_rel_thresh))
+        x isa Real && !(x isa Bool) && isfinite(x) && x > 0 ||
+            throw(ArgumentError("$name must be a finite positive scalar"))
+    end
+end
+
+function _ridge_path_verdict(tau, max_loading; convergence = nothing,
+        elasticity_thresh = 0.10, boundary_rel_thresh = 0.10)
+    _ridge_thresholds(elasticity_thresh, boundary_rel_thresh)
+    length(max_loading) == length(tau) ||
+        throw(ArgumentError("max_loading must have one value per tau"))
+    isnothing(convergence) || length(convergence) == length(tau) ||
+        throw(ArgumentError("convergence must have one value per tau"))
+
+    finite = Int[]
+    boundary = nothing
+    inf_unconverged = false
+    for i in eachindex(tau)
+        t, v = tau[i], max_loading[i]
+        (ismissing(t) || ismissing(v) || isnan(t) || isnan(v)) && continue
+        # R #1590 applies the convergence filter only to the unpenalised refit.
+        if isfinite(t)
+            push!(finite, i)
+        elseif !isnothing(convergence) && !isequal(convergence[i], 0)
+            inf_unconverged = true
+        elseif isnothing(boundary)
+            boundary = i
+        end
+    end
+    insufficient = (; verdict = "insufficient", mode = "none", inf_unconverged)
+    isempty(finite) && return insufficient
+    sort!(finite; by = i -> tau[i])
+    if isnothing(boundary)
+        length(finite) >= 2 || return insufficient
+        i, j = finite[end-1], finite[end]
+    else
+        i, j = last(finite), boundary
+    end
+    tau1, tau2 = Float64(tau[i]), Float64(tau[j])
+    v1, v2 = Float64(max_loading[i]), Float64(max_loading[j])
+    if isnothing(boundary)
+        tau1 > 0 || return insufficient
+        span = log(tau2) - log(tau1)
+        isfinite(span) && span > 0 || return insufficient
+        statistic = (log(max(v2, eps())) - log(max(v1, eps()))) / span
+        mode, threshold = "elasticity", elasticity_thresh
+    else
+        statistic = (v2 - v1) / max(abs(v1), eps())
+        mode, threshold = "boundary", boundary_rel_thresh
+    end
+    verdict = isfinite(statistic) && statistic > threshold ? "penalty-determined" : "interior"
+    return (; verdict, mode, tau1, tau2, v1, v2, statistic, inf_unconverged)
+end
+
+"""
+    GLLVModels.ridge_path_verdict(path::GllvmRidgePath;
+        elasticity_thresh=0.10, boundary_rel_thresh=0.10)
+
+Return one named tuple per trait in first appearance order. A converged
+unpenalised refit gives the signed relative change from the largest finite
+scale. Otherwise use the log-log slope at the last two finite scales.
+As in gllvmTMB, finite rows with available loadings are retained regardless
+of convergence code. Only a finite statistic strictly above its threshold
+is classified as penalty-determined. Insufficient rows omit the statistic
+and endpoints.
+"""
+function ridge_path_verdict(path::GllvmRidgePath;
+        elasticity_thresh = 0.10, boundary_rel_thresh = 0.10)
+    _ridge_thresholds(elasticity_thresh, boundary_rel_thresh)
+    groups = Dict{String,Vector{Int}}()
+    for (i, trait) in enumerate(path.trait)
+        push!(get!(Vector{Int}, groups, trait), i)
+    end
+    return map(unique(path.trait)) do trait
+        rows = groups[trait]
+        result = _ridge_path_verdict(path.tau[rows], path.max_loading[rows];
+            convergence = path.convergence[rows], elasticity_thresh, boundary_rel_thresh)
+        (; trait, result...)
+    end
+end
+
+_ridge_cell(x) = string(x)
+_ridge_cell(::Missing) = "NA"
+_ridge_cell(x::AbstractFloat) = Printf.@sprintf("%.7g", x)
+
+function Base.show(io::IO, ::MIME"text/plain", path::GllvmRidgePath)
+    println(io, "gllvmTMB ridge-path sensitivity table")
+    columns = map(fieldnames(GllvmRidgePath)) do name
+        cells = [string(name); _ridge_cell.(getfield(path, name))]
+        lpad.(cells, maximum(textwidth, cells))
+    end
+    for row in zip(columns...)
+        println(io, join(row, " "))
+    end
+    print(io, "\nPer-trait classification (see ?ridge_path for the boundary/elasticity rule):")
+    for v in ridge_path_verdict(path)
+        print(io, "\n  ", v.trait, ": ")
+        if v.verdict == "insufficient"
+            print(io, "insufficient finite-tau evidence to classify.")
+        else
+            print(io, v.verdict == "penalty-determined" ?
+                "penalty-determined (moves toward boundary)" :
+                "interior (stabilises as penalty weakens)")
+            print(io, " [tau ", _ridge_cell(v.tau1), " -> ", _ridge_cell(v.tau2))
+            Printf.@printf(io, ": max|loading| %.3f -> %.3f, ", v.v1, v.v2)
+            if v.mode == "boundary"
+                Printf.@printf(io, "relative change to Inf %.1f%%]", 100 * v.statistic)
+            else
+                Printf.@printf(io, "log-log elasticity %.3f]", v.statistic)
+            end
+        end
+        v.inf_unconverged && print(io, " The tau = Inf refit did not converge.")
+    end
 end
