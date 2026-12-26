@@ -110,7 +110,10 @@ using GLLVModels, Test, Random, Distributions, Statistics
         @test f.disp_group == :species
         @test f.σ isa Vector{Float64}
         @test length(f.σ) == p
-        @test f.converged
+        # Moved on purpose (decision Q-F27-6): this :fisher fit stops with sigma[1] = 0.015
+        # (:observed gives 0.512) where the surrogate is not finite next to the estimate,
+        # so it is now reported as not converged. The numbers are still returned.
+        @test !f.converged
         @test isfinite(f.loglik)
     end
 

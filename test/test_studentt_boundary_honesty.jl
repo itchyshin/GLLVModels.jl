@@ -49,3 +49,50 @@ end
     @test f.loglik > -1430.10
     @test 10 < f.ν[1] < 30
 end
+
+# Scale collapse. With one site and a free intercept per trait, or with a trait that is
+# constant and has its own σ, there is no residual for σ to describe: the likelihood
+# rises without bound as σ → 0. The optimiser's line search then ends on a zero-length
+# step, which Optim reports as converged, and the fit used to come back with
+# `converged = true`, σ of 1e-7 to 1e-162 and a log-likelihood in the hundreds or
+# thousands. Such a fit now reports `converged = false` and warns; fits with an
+# interior optimum are unchanged.
+@testset "Student-t scale collapse is not reported as converged" begin
+    collapse_warning = r"scale σ ran towards zero"
+    Y1 = randn(MersenneTwister(27), 5, 1)                 # one site
+    for (K, disp) in ((0, :shared), (1, :shared), (0, :species))
+        f = @test_logs (:warn, collapse_warning) match_mode = :any fit_studentt_gllvm(
+            Y1; K = K, nu = 4.0, disp_group = disp)
+        @test !f.converged
+        @test minimum(f.σ) < 1e-6
+    end
+    # ν estimated, and through the unified entry point.
+    f = @test_logs (:warn, collapse_warning) match_mode = :any fit_gllvm(
+        Y1; family = StudentTFamily(), K = 0)
+    @test !f.converged
+    # A constant response matrix (shared σ).
+    f = @test_logs (:warn, collapse_warning) match_mode = :any fit_studentt_gllvm(
+        fill(0.7, 4, 30); K = 1, nu = 4.0)
+    @test !f.converged
+    # One constant trait with its own σ: only that trait's scale collapses.
+    Yc = randn(MersenneTwister(1), 4, 30)
+    Yc[2, :] .= 0.7
+    f = @test_logs (:warn, collapse_warning) match_mode = :any fit_studentt_gllvm(
+        Yc; K = 1, nu = 4.0, disp_group = :species)
+    @test !f.converged
+    @test f.σ[2] < 1e-4 && all(>(0.1), f.σ[[1, 3, 4]])
+
+    # Not collapsed: the same constant trait under a shared σ, an ordinary fit with a
+    # shared and with a per-trait σ, and two sites (two distinct points per trait bound
+    # the Student-t likelihood for ν > 1). No warning, converged, interior σ.
+    Yo = randn(MersenneTwister(2), 4, 40)
+    for fit in (() -> fit_studentt_gllvm(Yc; K = 1, nu = 4.0),
+                () -> fit_studentt_gllvm(Yo; K = 1, nu = 4.0),
+                () -> fit_studentt_gllvm(Yo; K = 1, nu = 4.0, disp_group = :species),
+                () -> fit_studentt_gllvm(randn(MersenneTwister(5), 4, 2); K = 0, nu = 4.0,
+                                         disp_group = :species))
+        g = @test_logs fit()
+        @test g.converged
+        @test isfinite(g.loglik) && minimum(g.σ) > 0.05
+    end
+end
