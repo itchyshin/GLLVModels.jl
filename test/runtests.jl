@@ -81,7 +81,8 @@ _register_shard_table!(4, (
         "test_beta_binomial_grouped_verdict_515.jl", "test_zi_twin.jl", "test_postfit_zi_twin_1547.jl",
         "test_zi_recovery.jl",
         "test_missing_predictor_phylo.jl", "test_confint_offset.jl", "test_predict_offset_shared.jl",
-        "test_predict_modes_training.jl", "test_confint_bootstrap_verdict_nb1.jl", "test_confint_bootstrap_verdict_zi.jl",
+        "test_predict_modes_training.jl", "test_predict_training_n_units_826.jl",
+        "test_confint_bootstrap_verdict_nb1.jl", "test_confint_bootstrap_verdict_zi.jl",
         "test_bootstrap_ci_zip_1549.jl",
         "test_confint_bootstrap_verdict_bhob.jl", "test_confint_bootstrap_verdict_nb.jl", "test_second_order_delta_followup.jl",
         "test_second_order_lognormal_ci.jl", "test_covariates.jl", "test_fit_gllvm_cov_family_guard_1449.jl",
@@ -319,6 +320,7 @@ _register_shard_table!(8, (
         "test_coevolution_kronecker.jl", "test_spde_latent_mode_flag_747.jl", "test_phylo_poisson_xlv.jl",
         "test_xlv_refit_converged.jl", "test_twopart_alloc_equiv.jl", "test_missing_data.jl",
         "test_fd_hessian.jl", "test_predict_offset_shared.jl", "test_predict_modes_training.jl",
+        "test_predict_training_n_units_826.jl",
         "test_confint_bootstrap_verdict_zi.jl", "test_confint_bootstrap_verdict_nb.jl", "test_second_order_tweedie_grouped_ci.jl",
         "test_second_order_betabinomial_shared_ci.jl", "test_species_covariates.jl", "test_constrained_ordination.jl",
         "test_structural_confint.jl", "test_variational_gamma.jl", "test_bridge_lognormal.jl",
@@ -1068,6 +1070,7 @@ println(_SHARD === nothing ?
     _shard_include("test_truncated_postfit_788.jl")
     _shard_include("test_predict_offset_shared.jl")
     _shard_include("test_predict_modes_training.jl")
+    _shard_include("test_predict_training_n_units_826.jl")
     _shard_include("test_family_profile_open_lower.jl")
     _shard_include("test_confint_bootstrap_verdict_poisson.jl")
     _shard_include("test_confint_bootstrap_verdict_binomial.jl")
