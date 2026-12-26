@@ -55,6 +55,19 @@ function _nb1_trigamma_rise(r, y::Integer)
            5 * pw(11) / 66 - 691 * pw(13) / 2730
 end
 
+# Σ_{k<y} 1/(r+k) = ψ(r+y) − ψ(r) for r ≥ 20, without subtracting nearly equal digammas:
+# the asymptotic series ψ(x) = log x − 1/(2x) − 1/(12x²) + 1/(120x⁴) − 1/(252x⁶) + 1/(240x⁸)
+# − 1/(132x¹⁰) + 691/(32760x¹²) − …, differenced term by term with u = 1/r, v = 1/(r+y)
+# and u^m − v^m = (u − v)·Σ u^j v^(m−1−j) (the same device as `_nb1_trigamma_rise`). The
+# leading terms log1p(y/r) + (u − v)/2 are positive and carry the sum; the first omitted
+# term is below 1/(12·20¹⁴) ≈ 5e-20.
+function _nb1_digamma_rise(r, y::Integer)
+    u = inv(r); v = inv(r + y); d = y * u * v    # u − v, formed without cancellation
+    pw(m) = (s = zero(u); for j in 0:(m - 1); s += u^j * v^(m - 1 - j); end; d * s)
+    return log1p(y * u) + d / 2 + pw(2) / 12 - pw(4) / 120 + pw(6) / 252 - pw(8) / 240 +
+           pw(10) / 132 - 691 * pw(12) / 32760
+end
+
 function _nb1_trigamma_rise_loop(r, y::Integer)
     S = zero(float(r))
     @inbounds for k in 0:(y - 1)
@@ -133,11 +146,18 @@ _nb1_stirling_tail(x) = (u = inv(x); u * (1 / 12 - u^2 * (1 / 360 - u^2 / 1260))
 # k = 0..y−1 (Σ 1/(r+k) and −Σ 1/(r+k)²). With r = μ/φ these must stay accurate
 # toward the Poisson limit φ → 0, where r is huge and differencing digamma or trigamma
 # cancels the result away: at φ = 1e-6 the old d logpdf / d log φ was 40 times too
-# large, and by φ = 1e-10 it had the wrong size entirely (#615 NB1 follow-up). Very
-# large y falls back to the closed forms, where the difference is no longer tiny.
+# large, and by φ = 1e-10 it had the wrong size entirely (#615 NB1 follow-up). Above
+# y = 10 000 the O(y) loop is replaced by closed forms. The plain differences are used
+# only for r < 20, where y/r > 500 and nothing cancels. For r ≥ 20 they are the
+# Stirling-series differences `_nb1_digamma_rise` / `_nb1_trigamma_rise`: with r = μ/φ
+# far above y, `digamma(y + r) - digamma(r)` is about y/r while each digamma is about
+# log r, so the plain difference kept only eps·log(r)·r/y relative accuracy. Measured
+# at y = 20 200, μ = 2e4: the NB1 score was 0.35% off at φ = 1e-10 and 10% off at
+# φ = 1e-12, and at y = μ = 3e4, φ = 1e-8 it was 2.6e-3 where the exact score is 5e-9.
 function _nb1_rise_diffs(r, y::Integer)
     if y > 10_000
-        return (digamma(y + r) - digamma(r), trigamma(y + r) - trigamma(r))
+        r < 20 && return (digamma(y + r) - digamma(r), trigamma(y + r) - trigamma(r))
+        return (_nb1_digamma_rise(r, y), -_nb1_trigamma_rise(r, y))
     end
     d1 = zero(float(r)); d2 = zero(float(r))
     @inbounds for k in 0:(y - 1)
