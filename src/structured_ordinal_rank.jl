@@ -18,6 +18,28 @@ loglikelihood(fit::OrdinalRankSourcesFit) = fit.loglik
 nobs(fit::OrdinalRankSourcesFit) = fit.observations
 dof(fit::OrdinalRankSourcesFit) = length(fit.parameters)
 
+StatsAPI.coefnames(fit::OrdinalRankSourcesFit) = ["beta[$j]" for j in eachindex(fit.beta)]
+isconverged(fit::OrdinalRankSourcesFit) = fit.converged
+
+function Base.show(io::IO, fit::OrdinalRankSourcesFit)
+    print(io, "OrdinalRankSourcesFit(link=", nameof(typeof(fit.link)),
+          ", traits=", length(fit.beta), ", sources=", length(fit.trait_covariances),
+          ", nobs=", nobs(fit), ", dof=", dof(fit), ", logLik=", loglikelihood(fit),
+          ", converged=", isconverged(fit), ")")
+end
+
+Base.show(io::IO, ::MIME"text/plain", fit::OrdinalRankSourcesFit) = show(io, fit)
+
+# Match OrdinalPerTraitFit, including the fixed zero and NaN padding.
+function extract_cutpoints(fit::OrdinalRankSourcesFit)
+    counts = length.(fit.cutpoints)
+    τ = fill(NaN, length(counts), maximum(counts; init=0))
+    for (j, cuts) in enumerate(fit.cutpoints)
+        τ[j, 1:length(cuts)] .= cuts
+    end
+    return (; τ, C=counts .+ 1)
+end
+
 _ordinal_rank_logcdf(x, ::LogitLink) = min(x, 0.0) - log1p(exp(-abs(x)))
 _ordinal_rank_logcdf(x, ::ProbitLink) = logcdf(Normal(), x)
 _ordinal_rank_logccdf(x, link) = _ordinal_rank_logcdf(-x, link)
@@ -70,6 +92,8 @@ function _ordinal_rank_cell(lower, upper, link::LogitLink)
 end
 
 function _ordinal_rank_cell(lower, upper, link::ProbitLink)
+    # An unrestricted interval has unit mass and no endpoint derivatives.
+    lower == -Inf && upper == Inf && return _ORDINAL_RANK_UNMEASURED
     (; logmass, clipped, right_tail, leading) = _ordinal_rank_interval(lower, upper, link)
     lower < upper && logmass < _ORDINAL_RANK_LOG_FLOOR && return _ORDINAL_RANK_SATURATED
     density_logmass = logmass
@@ -230,10 +254,16 @@ function _ordinal_rank_fg!(F, gradient, theta, Y, levels, projected, sources, p;
 end
 
 function _ordinal_rank_levels(Y; mask=nothing, caller="structured ordinal rank selection")
+    Y isa AbstractMatrix && !isempty(Y) ||
+        throw(ArgumentError("$caller requires a nonempty trait-by-unit matrix"))
+    mask === nothing || (mask isa AbstractMatrix{Bool} && axes(mask) == axes(Y)) ||
+        throw(ArgumentError("$caller requires a Boolean mask matching the response matrix"))
     _check_ordinal_levels(Y, mask; caller)
     return map(axes(Y, 1)) do j
         row = view(Y, j, :)
         measured = mask === nothing ? row : row[view(mask, j, :)]
+        any(ismissing, measured) &&
+            throw(ArgumentError("$caller found a missing measured response in trait row $j. Mark it unobserved in mask."))
         K = length(unique(measured))
         K >= 2 && minimum(measured) == 1 && maximum(measured) == K ||
             throw(ArgumentError("$caller requires contiguous levels starting at 1 and at least two measured levels in trait row $j"))
@@ -268,13 +298,29 @@ function _ordinal_rank_start(Y, levels, sources, link)
     return [beta; logspacings]
 end
 
+function _ordinal_rank_controls(g_tol, iterations, optimizer)
+    g_tol isa Real && !(g_tol isa Bool) && isfinite(g_tol) && g_tol > 0 ||
+        throw(ArgumentError("structured ordinal g_tol must be finite and positive"))
+    iterations isa Real && !(iterations isa Bool) && isinteger(iterations) &&
+        0 <= iterations <= typemax(Int) ||
+        throw(ArgumentError("structured ordinal iterations must be a nonnegative integer"))
+    if optimizer isa Union{Symbol,AbstractString}
+        name = lowercase(String(optimizer))
+        name in ("lbfgs", "bfgs") ||
+            throw(ArgumentError("structured ordinal optimizer must be lbfgs or bfgs"))
+        optimizer = Symbol(name)
+    end
+    optimizer === nothing || optimizer isa Union{Symbol,Optim.LBFGS,Optim.BFGS} ||
+        throw(ArgumentError("structured ordinal optimizer must be nothing, lbfgs, bfgs or an Optim LBFGS or BFGS instance"))
+    return Int(iterations), optimizer
+end
+
 function _fit_ordinal_rank_sources(Y, levels, sources, link; g_tol, iterations, optimizer)
     p, n = size(Y)
     isempty(sources) && throw(ArgumentError("supply at least one fitted covariance source"))
     all(s -> s.mode === :indep || s.mode === :latent && s.unique, sources) ||
         throw(ArgumentError("structured ordinal rank selection requires trait-specific or common source uniqueness"))
-    g_tol > 0 && isfinite(g_tol) && iterations >= 0 ||
-        throw(ArgumentError("invalid optimizer tolerance or iteration limit"))
+    iterations, optimizer = _ordinal_rank_controls(g_tol, iterations, optimizer)
     projected = [s.projection * s.covariance * s.projection' for s in sources]
     observed = Y .!= 0
     complete = all(observed)
@@ -364,7 +410,36 @@ function _ordinal_rank_cv_point(Y, sources, fit)
     return point
 end
 
+# The final parameters are trait-ordered log spacings, excluding each zero anchor.
+function _check_ordinal_rank_cutpoints(fit, levels)
+    length.(fit.cutpoints) == levels .- 1 ||
+        throw(ArgumentError("ordinal training cutpoints do not match the training category map"))
+    free = sum(K -> K - 2, levels)
+    offset = length(fit.parameters) - free
+    offset >= length(levels) ||
+        throw(ArgumentError("ordinal training fit is missing cutpoint parameters"))
+    rebuilt = _ordinal_rank_cutpoints(view(fit.parameters, offset+1:length(fit.parameters)), levels)
+    for (j, cuts) in enumerate(fit.cutpoints)
+        iszero(first(cuts)) && all(isfinite, cuts) && all(>(0), diff(cuts)) &&
+            all(isfinite, rebuilt[j]) && all(>(0), diff(rebuilt[j])) &&
+            all(isapprox.(cuts, rebuilt[j]; rtol=1e-12, atol=0)) ||
+            throw(ArgumentError("ordinal training cutpoints for trait $j must start at zero, increase strictly and match the fitted log spacings"))
+    end
+end
+
 function _structured_ordinal_cv_point(Y, training, sources, fit_candidate; mask=nothing)
+    Y isa AbstractMatrix || throw(ArgumentError("ordinal fold requires a trait-by-unit matrix"))
+    training isa AbstractVector || throw(ArgumentError("ordinal training columns must be a vector"))
+    if training isa AbstractVector{Bool}
+        length(training) == size(Y, 2) || throw(ArgumentError("ordinal training mask must match the measurement columns"))
+        training = findall(training)
+    end
+    !isempty(training) && allunique(training) &&
+        all(i -> i isa Integer && !(i isa Bool) && i in axes(Y, 2), training) ||
+        throw(ArgumentError("ordinal training columns must be distinct, nonempty and in range"))
+    length(training) < size(Y, 2) || throw(ArgumentError("ordinal fold requires held measurement columns"))
+    mask === nothing || (mask isa AbstractMatrix{Bool} && axes(mask) == axes(Y)) ||
+        throw(ArgumentError("ordinal fold requires a Boolean mask matching the response matrix"))
     training_data = Y[:, training]
     train_mask = mask === nothing ? nothing : mask[:, training]
     levels = _ordinal_rank_levels(training_data; mask=train_mask, caller="structured ordinal training fold")
@@ -384,7 +459,7 @@ function _structured_ordinal_cv_point(Y, training, sources, fit_candidate; mask=
     fit = fit_candidate(codes, levels, training_sources)
     fit.converged || error("ordinal training fit did not converge: gradient $(fit.gradient_norm)")
     nobs(fit) == count(!iszero, codes) || error("ordinal training fit returned the wrong observation count")
-    length.(fit.cutpoints) == levels .- 1 || error("ordinal training cutpoints do not match the training category map")
+    _check_ordinal_rank_cutpoints(fit, levels)
     train = _ordinal_rank_cv_point(codes, training_sources, fit)
     isapprox(train.value, loglikelihood(fit); atol=1e-7, rtol=0) ||
         error("ordinal training fit and joint predictive model have different likelihoods")
@@ -401,6 +476,7 @@ _structured_ordinal_cv_score(Y, training, sources, fit_candidate; mask=nothing) 
 function _select_ordinal_ranks(Y, mask, sources, link; ranks, criterion, folds, site_groups, sites,
                               tie_atol, g_tol, iterations, optimizer)
     p, n = size(Y)
+    iterations, optimizer = _ordinal_rank_controls(g_tol, iterations, optimizer)
     fit_candidate(data, levels, candidate) =
         _fit_ordinal_rank_sources(data, levels, candidate, link; g_tol, iterations, optimizer)
     refit(candidate) = fit_candidate(_ordinal_rank_codes(Y, mask), _ordinal_rank_levels(Y; mask), candidate)
