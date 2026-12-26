@@ -1996,7 +1996,7 @@ function _glm_simulate_counts(rng::AbstractRNG, β::AbstractVector, Λ::Abstract
     @inbounds for s in 1:n
         η = β .+ Λ * randn(rng, K) .+ _ci_offcol(offset, s)
         for t in 1:p
-            μ = linkinv(link, _clamp_eta(η[t]))
+            μ = linkinv(link, _clamp_eta(link, η[t]))
             Yb[t, s] = rand(rng, make(rng, μ))
         end
     end
