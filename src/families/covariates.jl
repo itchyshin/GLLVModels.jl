@@ -400,6 +400,8 @@ _cov_sample(::Poisson, μ, nt, rng)          = rand(rng, Poisson(max(μ, 1e-12))
 # as they were.
 # `_nb_grouped_dist` (families/nb_grouped_postfit.jl) switches at 1e6, not 1e12, because it
 # serves residuals: no seeded draw depends on it.
+# The zero-inflated NB2 fits draw through `_nb2_sampler` (families/twopart.jl), which switches
+# at 1e8·max(μ, 1), where the mean of the NB2 draw is still right to about 1e-8.
 _nb2_draw_dist(r::Real, μ::Real) =
     r >= 1e12 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
 _nb1_draw_dist(φ::Real, μ::Real) =

@@ -491,7 +491,8 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
-    loglik, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    loglik, conv, iters = _fit_verdict(res, negll)
     if conv
         nested_ll = try
             _quadratic_nested_linear_loglik(Y, family, K, lk, N; g_tol = g_tol,

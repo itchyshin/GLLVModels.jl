@@ -282,5 +282,6 @@ function fit_rrr_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family = Poiss
     B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K) ./ x_scale
     β̂ = θ̂[1:p] .- Λ̂ * (B̂' * x_centre)
     disp̂ = has_disp ? exp(θ̂[p + rr + qK + 1]) : NaN
-    return RRRFit(family, β̂, Λ̂, B̂, disp̂, lk, _fit_verdict(res)...)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    return RRRFit(family, β̂, Λ̂, B̂, disp̂, lk, _fit_verdict(res, negll)...)
 end

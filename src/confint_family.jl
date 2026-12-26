@@ -2817,7 +2817,7 @@ function _family_ci(fit::ZINBFit, Y::AbstractMatrix;
             ηc = fit.βc .+ fit.Λc * randn(rng, K) .+ _ci_offcol(offset, s)
             for t in 1:p
                 π = inv(1 + exp(-fit.βz[t])); μ = exp(ηc[t])
-                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_draw_dist(fit.r, μ))
+                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_sampler(μ, fit.r))
             end
         end
         return Yb
@@ -2874,7 +2874,7 @@ function _family_ci(fit::ZINBCovFit, Y::AbstractMatrix;
             for t in 1:p
                 π = inv(1 + exp(-(fit.βz[t] + Oz[t, s])))
                 μ = exp(ηc[t])
-                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_draw_dist(fit.r, μ))
+                Yb[t, s] = rand(rng) < π ? 0 : rand(rng, _nb2_sampler(μ, fit.r))
             end
         end
         return Yb
@@ -2972,7 +2972,7 @@ function _family_ci(fit::ZiFit, Y::AbstractMatrix;
                 elseif fit.family === :zi_nbinom2
                     φ = fit.phi[t]
                     μ = exp(ηc[t])
-                    Yb[t, s] = rand(rng, _nb2_draw_dist(φ, μ))
+                    Yb[t, s] = rand(rng, _nb2_sampler(μ, φ))
                 else
                     Nt = trials[t, s]
                     μ = inv(1 + exp(-ηc[t]))

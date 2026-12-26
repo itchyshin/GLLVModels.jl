@@ -1631,9 +1631,56 @@ function _zi_Icc_pois(π, μ)
     return max(Icc, 1e-12)
 end
 
+# A fitted size can run to 1e300 on counts with no overdispersion. The NB2 law is the
+# Poisson law to every digit long before that, while r^2 and r * μ overflow (NaN curvature,
+# every SE lost), so the kernel reads a larger size as this one.
+const _ZINB_R_CAP = 1e100
+# The other end: a size of exactly 0 (exp of a log size below about -745) made log P(0) = -r log1p(μ/r)
+# a 0 * Inf = NaN, and below about 1e-150 the square of μ/r overflows in the second derivative.
+# At 1e-100 log P(0) is already 0 to every digit, so the kernel reads a smaller size as this one.
+const _ZINB_R_FLOOR = 1e-100
+_zinb_kernel_size(r) = clamp(r, _ZINB_R_FLOOR, _ZINB_R_CAP)
+
+# Mean-size NB2 log P(Y = 0) = -r log1p(μ/r). Writing that as -μ log1p(x)/x
+# with x = μ/r tends to -μ as r → ∞ (the Poisson atom). Forming r/(r+μ) rounds
+# to 1 once μ is below an ulp of r, and (r/(r+μ))^r is then 1: a point mass at
+# zero, with log P0 = 0 instead of -μ. The series for a small x also keeps nested
+# forward-mode AD finite (the `zi_nbinom2()` curvature): the derivatives of log1p(x)/x
+# divide by x^2 and x^3, which underflow. x = Inf is a size that μ/r overflows.
+function _nb2_mean_log_p0(μ, r)
+    x = μ / r
+    x < 1e-8 && return -μ * (1 - x * (1 / 2 - x / 3))
+    isinf(x) && return -r * (log(μ) - log(r))
+    return -r * log1p(x)
+end
+
+# NB2(mean μ, size r) as a sampler. `NegativeBinomial(r, r / (r + μ))` keeps only the rounded
+# p, and its mean r (1 − p) / p is then off by about r / μ ulps: measured worst case 1.5e-8 of
+# max(μ, 1) for r just below 1e8 max(μ, 1), 1.5e-6 below 1e10, 1.5e-4 below 1e12, and every
+# draw is 0 once r is about 1e16 μ. The Poisson law differs from NB2 by about μ / r, which is
+# 1e-8 at r = 1e8 max(μ, 1), so that is where the two errors meet and the Poisson takes over;
+# below it the draws are the same as before.
+_nb2_sampler(μ, r) = r >= 1e8 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
+
+# log NB2(y; mean μ, size r). The y > 0 terms match `_nb2_logpdf_mean`, with this
+# log P0 so the zero atom and the positive masses share one r → ∞ limit.
+function _nb2_mean_log_pmf(μ, r, y::Int)
+    logp0 = _nb2_mean_log_p0(μ, r)
+    y < 0 && return oftype(logp0, -Inf)
+    y == 0 && return logp0
+    x = μ / r
+    q = isinf(x) ? log(μ) - log(r) : log1p(x)
+    rise, admissible = _truncnb2_logrise_series(r, y)
+    if admissible
+        return rise + y * log(μ) - loggamma(float(y) + 1) + logp0 - y * q
+    end
+    return logp0 + y * (log(μ) - log(r) - q) -
+           log(r + y) - logbeta(r, float(y) + 1)
+end
+
 # Count-part expected information for the zero-inflated NB2 (dispersion r).
 function _zi_Icc_nb(π, μ, r)
-    p0 = (r / (r + μ))^r
+    p0 = exp(_nb2_mean_log_p0(μ, r))
     P0 = π + (one(π) - π) * p0
     Inb = μ * r / (r + μ)                    # = μ / (1 + μ/r), the NB2 info
     c = (r * μ / (r + μ))^2
@@ -2027,7 +2074,8 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
     Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
     γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
     γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))
-    ll, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    ll, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, LogLink(), βĉ, _build_offset(X_fit, γc_free);
                             caller = "fit_zip_gllvm_cov")
     return ZIPCovFit(βẑ, γẑ, βĉ, γĉ, collect(Bool, γ_fixed_mask), Λĉ,
@@ -2050,15 +2098,15 @@ end
 
 function _tp_pieces(f::ZINB, y, ηz, ηc)
     π = inv(one(ηz) + exp(-ηz))
-    μ = exp(ηc); r = f.r
+    μ = exp(ηc); r = _zinb_kernel_size(f.r)
     Wz = π * (one(π) - π)
     Wcc = _zi_Icc_nb(π, μ, r)
     if y > 0
         sc = r * (y - μ) / (r + μ)
-        logf = log1p(-π) + logpdf(NegativeBinomial(r, r / (r + μ)), Int(y))
+        logf = log1p(-π) + _nb2_mean_log_pmf(μ, r, Int(y))
         return (-π, sc, Wz, Wcc, logf)
     else
-        p0 = (r / (r + μ))^r
+        p0 = exp(_nb2_mean_log_p0(μ, r))
         P0 = π + (one(π) - π) * p0
         g = (one(π) - π) * p0 / P0
         sz = π * (one(π) - π) * (one(π) - p0) / P0
@@ -2072,10 +2120,10 @@ end
 # share of count-process zeros, ∂g/∂η^c = -g(1-g)u, so the curvature is g(u' - (1-g)u²): negative
 # for moderate μ, hence the eigenvalue floor. As r → ∞ it is the ZIP weight gμ(1 - μ(1-g)).
 function _tp_observed_Wc_z(f::ZINB, y, ηz, ηc, Wc)
-    μ = exp(ηc); r = f.r
+    μ = exp(ηc); r = _zinb_kernel_size(f.r)
     y > 0 && return r * μ * (r + y) / (r + μ)^2
     π = inv(one(ηz) + exp(-ηz))
-    p0 = (r / (r + μ))^r
+    p0 = exp(_nb2_mean_log_p0(μ, r))
     g = (one(π) - π) * p0 / (π + (one(π) - π) * p0)
     u = r * μ / (r + μ)
     du = r^2 * μ / (r + μ)^2
@@ -2181,7 +2229,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     θ̂ = Optim.minimizer(res)
     βz = θ̂[1:p]; βc = θ̂[(p + 1):(2p)]
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
-    r = exp(θ̂[2p + rr + 1])
+    r = min(exp(θ̂[2p + rr + 1]), _ZINB_R_CAP)   # past the cap log r is flat and can reach Inf
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_zinb_gllvm")
     # #932: as for ZIP (#739), an optimum at the Laplace breakdown guard is not a usable
@@ -2332,7 +2380,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
         βĉ = θ̂[(p + q + 1):(2p + q)]
         γc_free = θ̂[(2p + q + 1):(2p + 2q)]
         Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
-        r̂ = exp(θ̂[2p + 2q + rr + 1])
+        r̂ = min(exp(θ̂[2p + 2q + rr + 1]), _ZINB_R_CAP)
         γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
         γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))
         ll, conv, iters = _fit_verdict(nll0, false, 0)
@@ -2350,7 +2398,7 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
     βĉ = θ̂[(p + q + 1):(2p + q)]
     γc_free = θ̂[(2p + q + 1):(2p + 2q)]
     Λĉ = unpack_lambda(θ̂[(2p + 2q + 1):(2p + 2q + rr)], p, K)
-    r̂ = exp(θ̂[2p + 2q + rr + 1])
+    r̂ = min(exp(θ̂[2p + 2q + rr + 1]), _ZINB_R_CAP)
     γẑ = collect(Float64, _expand_fixed_zero(γz_free, γ_fixed_mask))
     γĉ = collect(Float64, _expand_fixed_zero(γc_free, γ_fixed_mask))
     ll, conv, iters = _fit_verdict(res)

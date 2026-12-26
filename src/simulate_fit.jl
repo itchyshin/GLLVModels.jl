@@ -621,7 +621,7 @@ function simulate(fit::ZiFit, n::Integer; rng::AbstractRNG = default_rng())
             elseif fit.family === :zi_nbinom2
                 φ = fit.phi[t]
                 μ = exp(ηc[t])
-                Y[t, s] = rand(rng, _nb2_draw_dist(φ, μ))
+                Y[t, s] = rand(rng, _nb2_sampler(μ, φ))
             else
                 Nt = fit.trials[t, col]
                 μ = inv(1 + exp(-ηc[t]))
@@ -757,7 +757,7 @@ function simulate(fit::ZINBFit, n::Integer; rng::AbstractRNG = default_rng())
             π = inv(1 + exp(-fit.βz[t]))
             μ = exp(ηc[t])
             Y[t, s] = rand(rng) < π ? 0 :
-                      rand(rng, _nb2_draw_dist(r, μ))
+                      rand(rng, _nb2_sampler(μ, r))
         end
     end
     return Y

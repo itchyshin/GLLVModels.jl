@@ -36,6 +36,7 @@ include("profile.jl")                    # σ_eps profile-out (used by fit)
 include("fixed_coefficients.jl")         # zero masks for fixed-effect coefficients
 include("prior_table.jl")                # explicit adapter for supported coefficient/loading prior rows
 include("fixed_effect_priors.jl")        # fixed_effect_priors + gllvmTMBcontrol prior fields
+include("phy_unique_modes.jl")           # mode search for the has_phy_unique scales (used by fit)
 include("fit.jl")
 include("ridge_path.jl")
 include("reml.jl")                       # REML for the Gaussian path (restricted ML)
