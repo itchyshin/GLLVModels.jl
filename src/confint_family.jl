@@ -45,7 +45,8 @@ const _GroupedDispersionCovFit = Union{NBGroupedCovFit, NB1GroupedCovFit, BetaGr
 const _CIFit = Union{_FamilyFit, _TwoPartFit, _GroupedDispersionFit, _GroupedDispersionCovFit,
                      OrdinalFit, OrdinalPerTraitFit, OrdinalPerTraitCovFit, MultinomialFit,
                      GllvmCovFit, ZIPCovFit, ZINBCovFit, OrderedBetaFit, QuadraticFit, RowEffectFit,
-                     TruncatedNegBin2PerTraitFit, ZiFit}
+                     TruncatedNegBin2PerTraitFit, ZiFit,
+                     MixedFamilyFit, COMPoissonFit, GaussianPerVarFit}
 
 # Fit types whose `_family_ci` adapter has no `mask` keyword at all: it arrived in the
 # adapter's `kwargs...` and was dropped, so `confint(fit, Y; mask = M)` returned the intervals
@@ -244,7 +245,8 @@ const _OffsetCIFit = Union{PoissonFit, BinomialFit, NBFit, NB1Fit, GP1Fit, BetaF
                            NBGroupedFit, NB1GroupedFit,
                            BetaGroupedFit, GammaGroupedFit, TweedieGroupedFit,
                            TweediePerTraitPowerFit, DeltaLogNormalFit, DeltaGammaFit,
-                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit, LognormalFit}
+                           HurdlePoissonFit, HurdleNBFit, ZIPFit, ZINBFit, ZIBFit,
+                           LognormalFit, MixedFamilyFit}
 
 # Offset column for unit `s` in a simulation (0 when there is no offset).
 _ci_offcol(::Nothing, s::Integer) = 0.0
@@ -2389,6 +2391,116 @@ function _family_ci(fit::QuadraticFit, Y::AbstractMatrix;
     hasd && (push!(names, "dispersion"); push!(kinds, :log))
     return _FamilyCI(θ, nll, names, kinds,
                      _ -> error("bootstrap not supported for quadratic CIs"), _ -> nothing)
+end
+
+# Mixed-family Wald / profile: packed θ = [β; pack(Λ); log-dispersion slots].
+function _family_ci(fit::MixedFamilyFit, Y::AbstractMatrix;
+                    N::Union{Nothing, AbstractMatrix} = nothing,
+                    offset = nothing,
+                    mask = nothing,
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+    _ci_refuse_mask(fit, mask, Y)
+    p, K = size(fit.Λ); rr = rr_theta_len(p, K)
+    Nm = _mixed_resolve_N(fit, N, Y, "confint")
+    O = offset === nothing ? fit.offset : offset
+    logdisp = zeros(Float64, fit.n_disp)
+    @inbounds for t in 1:p
+        fit.disp_index[t] > 0 && (logdisp[fit.disp_index[t]] = log(fit.dispersion[t]))
+    end
+    θ = vcat(fit.β, pack_lambda(fit.Λ), logdisp)
+    nll = function (θv)
+        v = try
+            -_mixed_marginal_loglik_packed(θv, Y, Nm, p, K, fit.families, fit.links,
+                                           fit.disp_index; offset = O,
+                                           maxiter = newton_maxiter, tol = newton_tol)
+        catch
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    disp_names = String[]
+    disp_kinds = Symbol[]
+    @inbounds for t in 1:p
+        if fit.disp_index[t] > 0
+            push!(disp_names, "dispersion[$t]")
+            push!(disp_kinds, :log)
+        end
+    end
+    names = vcat(_glm_lin_names(p, K), disp_names)
+    kinds = vcat(fill(:linear, p + rr), disp_kinds)
+    return _FamilyCI(θ, nll, names, kinds,
+                     _ -> error("bootstrap not supported for mixed-family CIs"), _ -> nothing)
+end
+
+# Conway–Maxwell–Poisson: [β; pack(Λ); log ν]
+function _family_ci(fit::COMPoissonFit, Y::AbstractMatrix;
+                    mask = nothing,
+                    newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, kwargs...)
+    p, K = size(fit.Λ); rr = rr_theta_len(p, K)
+    msk = mask
+    Yc = Y
+    if mask !== nothing || (Missing <: eltype(Y) && any(ismissing, Y))
+        msk = mask === nothing ? observed_mask(Y) : mask
+        Yc = Integer.(_sanitize_unobserved(Y, msk, 0))
+    else
+        Yc = Integer.(Y)
+    end
+    θ = vcat(fit.β, pack_lambda(fit.Λ), log(fit.ν))
+    nll = function (θv)
+        β = θv[1:p]; Λ = unpack_lambda(θv[(p + 1):(p + rr)], p, K)
+        ν = exp(θv[p + rr + 1])
+        v = try
+            -compoisson_marginal_loglik_laplace(Yc, Λ, β, ν; mask = msk, link = fit.link,
+                                                maxiter = newton_maxiter, tol = newton_tol)
+        catch
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    names = vcat(_glm_lin_names(p, K), "nu")
+    kinds = vcat(fill(:linear, p + rr), :log)
+    return _FamilyCI(θ, nll, names, kinds,
+                     _ -> error("bootstrap not supported for COM-Poisson CIs"), _ -> nothing)
+end
+
+# Per-species Gaussian: [β; pack(Λ); log ψ²]. `X` is required when the fit used one.
+function _family_ci(fit::GaussianPerVarFit, Y::AbstractMatrix;
+                    X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
+                    mask = nothing, kwargs...)
+    fit.has_X && X === nothing && throw(ArgumentError(
+        "confint(::GaussianPerVarFit) needs the design `X` used at fit time: confint(fit, Y; X = X)"))
+    p, K = size(fit.Λ); rr = rr_theta_len(p, K)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yf = Matrix{Float64}(undef, size(Y))
+    @inbounds for i in eachindex(Y)
+        Yf[i] = ismissing(Y[i]) ? NaN : Float64(Y[i])
+    end
+    c² = fit.fixed_residual_sd^2
+    nb = length(fit.β)
+    θ = vcat(fit.β, pack_lambda(fit.Λ), log.(max.(fit.ψ², eps())))
+    nll = function (θv)
+        β = θv[1:nb]
+        Λ = unpack_lambda(θv[(nb + 1):(nb + rr)], p, K)
+        ψ² = exp.(θv[(nb + rr + 1):end])
+        φ² = ψ² .+ c²
+        v = try
+            if X === nothing
+                Yc = Yf .- reshape(β, p, 1)
+                -gaussian_pervar_marginal_loglik(Yc, Λ, φ²; mask = msk)
+            else
+                -gaussian_pervar_marginal_loglik(Yf, Λ, φ²; X = X, β = β, mask = msk)
+            end
+        catch
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    names = vcat(["beta[$t]" for t in 1:length(fit.β)],
+                 _confint_lambda_term_names("Lambda", p, K),
+                 ["psi2[$t]" for t in 1:p])
+    kinds = vcat(fill(:linear, length(fit.β) + rr), fill(:log, p))
+    return _FamilyCI(θ, nll, names, kinds,
+                     _ -> error("bootstrap not supported for GaussianPerVar CIs"), _ -> nothing)
 end
 
 function _family_ci(fit::RowEffectFit, Y::AbstractMatrix;
