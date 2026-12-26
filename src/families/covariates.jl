@@ -574,7 +574,8 @@ the same `Y` and `X`. Use the grouped covariate fitter when you want the
 per-trait route. `X` is the `(p, n, q)` covariate array
 (same contract as the Gaussian engine); `γ` (length q) are coefficients shared
 across species (encode species-specific responses by block-expanding `X`). `Y` is
-`p × n`; `N` supplies Binomial trial counts (default all-ones). Exact gradient
+`p × n`; `N` supplies Binomial trial counts (default all-ones).
+For constant trials, use `Binomial(n)` with `n > 1` and omit `N`. Exact gradient
 (ForwardDiff through the implicit one-Newton-step construction of
 `src/laplace_grad.jl`), with a central finite difference at any θ where it is not
 available; NB1 keeps the finite-difference gradient. `γ_fixed` optionally fixes selected covariate coefficients to zero;
@@ -622,6 +623,9 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_fit_gllvm_cov_family(family)
+    if family isa Binomial && family.n > 1
+        N = _binomial_family_trials(family, Y, N)
+    end
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))

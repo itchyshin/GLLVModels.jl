@@ -567,6 +567,8 @@ accepted there. Weights are supported on the Poisson Laplace route only
 (`family = Poisson()`, `K` given, no `row_eff`, `disp_group`, `pervar`, `grouping`, `phylo`,
 `X_lv` or `aghq`); every other route throws an `ArgumentError` naming what blocks it. For
 `Binomial()` gllvmTMB reads `weights` as trial counts; pass those as `N` instead.
+For a constant number of trials, `Binomial(n)` with `n > 1` supplies
+`N = fill(n, size(Y))`. Use `Binomial()` when passing `N` explicitly.
 
 # Per-column families
 
@@ -728,6 +730,12 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
             "fit_gllvm: prior tables currently support Binomial Laplace and intercept-only Gaussian K=0 fits"))
     elseif response_names !== nothing
         throw(ArgumentError("response_names is available only with `priors`"))
+    end
+    if family isa Binomial && family.n > 1
+        trials = _binomial_family_trials(family, Y, get(kwargs, :N, nothing))
+        # select_lv calls fit_gllvm again. Forward only one source of trials.
+        family = Binomial()
+        kwargs = (; kwargs..., N = trials)
     end
     if family isa AbstractVector
         return _fit_gllvm_per_column(Y, family; K = K, num_lv = num_lv, row_eff = row_eff,
@@ -984,6 +992,13 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
     end
     K === nothing ? _fit_gllvm(family, Y; kwargs...) :
                     _fit_gllvm(family, Y; K = K, kwargs...)
+end
+
+function _binomial_family_trials(family::Binomial, Y, N)
+    N === nothing || throw(ArgumentError(
+        "Use either family = Binomial($(family.n)) for constant trials or " *
+        "family = Binomial() with N = trials, not both."))
+    return fill(family.n, size(Y))
 end
 
 _fit_gllvm(::Normal,   Y::AbstractMatrix; kwargs...) = _fit_gaussian_trait_intercepts(Y; kwargs...)
