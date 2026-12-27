@@ -436,6 +436,48 @@ _dispersion_group_lower_boundary(dvec::AbstractVector{<:Real}) =
 const _GAMMA_SHAPE_UPPER_WARN = 1e5
 _gamma_shape_upper(α::AbstractVector{<:Real}) = Bool[a > _GAMMA_SHAPE_UPPER_WARN for a in α]
 
+# refs #1451. On ordinary Gamma + X data the grouped covariate fit can drive one or
+# more shapes onto an interpolation ridge (α ~ 1e8 to 1e14). The outer gradient is
+# then tiny, so Optim reports converged = true, while the Laplace log-likelihood is
+# a few hundredths above the identified basin. A large α is still identified when
+# the data really are near-deterministic: the log-shape curvature stays O(10–100).
+# On the ridge that curvature is ~1e-5. Keep the higher log-likelihood (the ridge
+# value) and report converged = false when any group with α > 1e5 has log-shape
+# curvature below this cut. The 1e5 warn-only flag itself still does not change
+# converged (gamma_huge_cov stays converged).
+const _GAMMA_SHAPE_FLAT_CURVATURE = 1e-2
+const _GAMMA_SHAPE_CURVATURE_STEP = 1e-3
+
+function _gamma_logshape_curvature(negll, θ::AbstractVector{<:Real}, idx::Integer)
+    h = _GAMMA_SHAPE_CURVATURE_STEP
+    θp = collect(Float64, θ); θm = copy(θp)
+    θp[idx] += h; θm[idx] -= h
+    fp = try Float64(negll(θp)) catch _e
+        _e isa InterruptException && rethrow(); NaN
+    end
+    f0 = try Float64(negll(θ)) catch _e
+        _e isa InterruptException && rethrow(); NaN
+    end
+    fm = try Float64(negll(θm)) catch _e
+        _e isa InterruptException && rethrow(); NaN
+    end
+    (isfinite(fp) && isfinite(f0) && isfinite(fm)) || return NaN
+    return (fp - 2 * f0 + fm) / h^2
+end
+
+function _gamma_cov_unidentified_upper(negll, θ::AbstractVector{<:Real},
+        α::AbstractVector{<:Real})
+    G = length(α)
+    length(θ) >= G || return falses(G)
+    flags = falses(G)
+    for g in 1:G
+        α[g] > _GAMMA_SHAPE_UPPER_WARN || continue
+        curv = _gamma_logshape_curvature(negll, θ, length(θ) - G + g)
+        flags[g] = !(isfinite(curv) && curv >= _GAMMA_SHAPE_FLAT_CURVATURE)
+    end
+    return flags
+end
+
 # `_clamp_eta` caps η at ±_ETA_CLAMP, so once β_t (plus offset) is above the cap the
 # objective is exactly flat in β_t: its gradient is zero and the optimiser's gradient test
 # fires on that plateau (#553). On mvabund::spider (K = 0, per-species r) L-BFGS stepped one
@@ -2209,7 +2251,11 @@ shape `α[group[t]]` (`Var = μ²/α`). `dispersion_boundary` (length G, T14 F1,
 2026-09-29); `converged` is forced `false` whenever any group is flagged.
 `dispersion_upper` (length G, #864) is informational only: it marks groups whose fitted
 `α[g]` is above `1e5`, where the likelihood can be flat in the shape. It comes with a
-warning, does not change `dispersion_boundary`, and never changes `converged`.
+warning and does not change `dispersion_boundary`. A large shape that is still
+identified (near-deterministic data) leaves `converged` as the optimizer verdict.
+When a group with `α > 1e5` has near-zero curvature in `log α`, the shape is
+unidentified: the fit keeps the maximised log-likelihood and reports
+`converged = false` (refs #1451).
 """
 struct GammaGroupedCovFit
     β::Vector{Float64}
@@ -2301,6 +2347,9 @@ under X for Gamma (twin API B; decision 2026-08-03). Keep [`fit_gllvm_cov`](@ref
 for the shared-`α` + X opt-in. Identity checks against shared cov should use
 `group = ones(Int, p)` (G=1).
 `link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
+A fitted shape above `1e5` still warns. If that large shape is unidentified
+(near-zero curvature in `log α`), the returned fit keeps its log-likelihood and
+reports `converged = false` (refs #1451).
 """
 function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real, 3},
         K::Integer, group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
@@ -2372,12 +2421,15 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     any(boundary) && @warn "Gamma grouped-cov fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
+    unidentified = _gamma_cov_unidentified_upper(negll, θ̂, α̂g)
+    any(unidentified) && @warn "Gamma grouped-cov fit has unidentified shape α for group(s) $(findall(unidentified)): α is above 1e5 and the Laplace log-likelihood is nearly flat in log α, so the shape is not a sharp estimate. The maximised log-likelihood is kept, and converged is false (refs #1451)." maxlog=1
     # A stop on "no change" is tested for a real optimum (refs #505).
     loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
     return GammaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, α̂g, gidx, link,
-                              loglik, conv && !any(boundary), iters, hessian, boundary, upper)
+                              loglik, conv && !any(boundary) && !any(unidentified),
+                              iters, hessian, boundary, upper)
 end
 
 # ===========================================================================
