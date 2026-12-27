@@ -1,11 +1,14 @@
-using GLLVModels, Test, Random, QuadGK
+using GLLVModels, Test, Random, QuadGK, Distributions
 
-# Direct coverage of `tweedie_cdf` (src/families/tweedie.jl): the exact atom at 0 plus a
-# 200-point composite Simpson integral of the positive density. Part of #767.
+# Direct coverage of `tweedie_cdf` (src/families/tweedie.jl): the exact atom at 0 plus the
+# positive-part mass from the compound Poisson-Gamma series. Part of #767.
 #
-# `BROKEN` marks the cases where the measured error exceeds the tolerance asserted for
-# the case; each is `@test_broken` with its measured error in the comment, so a fix in
-# src/ turns it into an "Unexpected Pass" and forces the marker to be dropped.
+# `BROKEN_*` mark cases whose measured error exceeds the tolerance asserted for the case;
+# each is `@test_broken`, so a fix in src/ turns it into an "Unexpected Pass" and forces
+# the marker to be dropped. All are empty now: the markers recorded the defects of the
+# former 200-point Simpson rule (a non-monotone upper tail for (1,1,1.5) and (0.2,0.5,1.2),
+# F = 1 for every y > 0 at (5,2,1.8), and the mean and Monte Carlo checks that followed
+# from those), and the series removes them.
 
 # Independent reference: atom + adaptive Gauss-Kronrod of the positive density.
 _ref_cdf(y, μ, φ, p) = exp(tweedie_logpdf(0.0, μ, φ, p)) +
@@ -23,21 +26,22 @@ function _check(ok::Bool, broken::Bool)
     end
 end
 
-# Measured on main (Julia 1.13.2), (μ, φ, p) cases keyed:
-#  - MONO: F decreases on the upper-tail grid: (1,1,1.5) min step -6.2e-5, (0.2,0.5,1.2)
-#    min step -4.6e-5 (the 200-point grid is too coarse once y >> the density's support).
-#  - REF: (5,2,1.8) returns 1.0 for every y > 0 (reference e.g. 0.034 at y = 1e-6, 0.296
-#    at y = 1): p > 1.5 makes the density unbounded at 0 (Gamma shape (2-p)/(p-1) < 1),
-#    and the Simpson endpoint f(1e-12 y) is huge, so the integral blows up and is clamped.
-#  - MEAN: ∫(1-F) is 1.024 for μ = 1 (err 2.4e-2), 0.2023 for μ = 0.2 (err 2.3e-3),
-#    0.0 for μ = 5 (err 5.0, F is 1 everywhere on y > 0).
-#  - MC: for (5,2,1.8) the CDF is 1.0 where the empirical CDF is 0.33, 0.65, 0.84, 0.97
-#    at q = 0.25μ, μ, 2μ, 4μ.
-const BROKEN_MONO = Set([(1.0, 1.0, 1.5), (0.2, 0.5, 1.2)])
+const BROKEN_MONO = Set{Tuple}()
 const BROKEN_TAIL = Set{Tuple}()
-const BROKEN_REF = Set([(5.0, 2.0, 1.8)])
-const BROKEN_MEAN = Set([(1.0, 1.0, 1.5), (0.2, 0.5, 1.2), (5.0, 2.0, 1.8)])
-const BROKEN_MC = Set([(5.0, 2.0, 1.8)])
+const BROKEN_REF = Set{Tuple}()
+const BROKEN_MEAN = Set{Tuple}()
+const BROKEN_MC = Set{Tuple}()
+
+# Second independent reference, with no Tweedie density at all: the compound Poisson-Gamma
+# mixture summed directly over every N up to far beyond the Poisson mass.
+function _ref_cdf_mixture(y, μ, φ, p)
+    λ = μ^(2 - p) / (φ * (2 - p)); a = (2 - p) / (p - 1); γ = φ * (p - 1) * μ^(p - 1)
+    s = exp(-λ)
+    for N in 1:(ceil(Int, λ + 40 * sqrt(λ)) + 200)
+        s += pdf(Poisson(λ), N) * cdf(Gamma(N * a, γ), y)
+    end
+    return s
+end
 
 @testset "tweedie_cdf" begin
     cases = [(1.0, 1.0, 1.5), (0.2, 0.5, 1.2), (5.0, 2.0, 1.8)]
@@ -106,4 +110,25 @@ const BROKEN_MC = Set([(5.0, 2.0, 1.8)])
             end
         end
     end
+
+    # Regression: each case below was wrong under the 200-point Simpson rule (value on
+    # main in the comment). The reference is the direct mixture sum, which never
+    # evaluates the Tweedie density.
+    @testset "narrow or unbounded density against the mixture reference" begin
+        for (y, μ, φ, p) in [(1000.0, 1.0, 0.1, 1.5),    # main: 1.376e-6, exact 1 - 3e-15
+                             (300.0, 3.0, 0.05, 1.2),    # main: 0.9315,   exact 1
+                             (20.0, 0.05, 0.5, 1.3),     # main: 0.99876,  exact 1
+                             (0.02, 3.0, 1.0, 1.6),      # main: 0.0929,   exact 0.02715
+                             (1.0, 5.0, 2.0, 1.8),       # main: 1.0,      exact 0.296
+                             (5.0, 2.0, 0.5, 1.5),       # main: correct to 3e-9
+                             (2.5e3, 2.0e3, 0.3, 1.4)]   # large Poisson rate (λ about 531)
+            @test tweedie_cdf(y, μ, φ, p) ≈ _ref_cdf_mixture(y, μ, φ, p) atol = 1e-12
+        end
+        @test tweedie_cdf(0.02, 3.0, 1.0, 1.6) ≈ 0.027150248008848958 atol = 1e-12
+        @test tweedie_cdf(1000.0, 1.0, 0.1, 1.5) > 1 - 1e-12
+        # far lower tail: no mass, and no NaN
+        @test 0.0 <= tweedie_cdf(1e-300, 2.0e3, 0.3, 1.4) <= 1e-200
+        @test tweedie_cdf(Inf, 1.0, 1.0, 1.5) ≈ 1.0 atol = 1e-12
+    end
+
 end

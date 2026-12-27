@@ -96,3 +96,24 @@ using GLLVModels, Test, Random, Statistics, LinearAlgebra
         @test f_em.iterations ≥ 1
     end
 end
+
+# `K < 1` and a one-site `Y` used to stop on an `@assert`: a raw `AssertionError`, and no
+# check at all if assertions are compiled out.
+@testset "fit_gaussian_pervar_gllvm argument errors: K and number of sites" begin
+    Y = randn(MersenneTwister(4), 6, 30)
+    for K in (0, -1)
+        err = try fit_gaussian_pervar_gllvm(Y; K = K); nothing catch e; e end
+        @test err isa ArgumentError
+        @test occursin("K must be at least 1", err.msg)
+    end
+    @test_throws ArgumentError fit_gllvm(Y; family = GLLVModels.Normal(), pervar = true, K = 0)
+    err = try fit_gaussian_pervar_gllvm(Y[:, 1:1]; K = 1); nothing catch e; e end
+    @test err isa ArgumentError
+    @test occursin("at least 2 sites", err.msg)
+    @test_throws ArgumentError fit_gllvm(Y[:, 1:1]; family = GLLVModels.Normal(),
+                                         pervar = true, K = 1)
+    # Still accepted: two sites, and K = 1.
+    @test fit_gaussian_pervar_gllvm(Y[:, 1:2]; K = 1) isa GaussianPerVarFit
+    fit = fit_gaussian_pervar_gllvm(Y; K = 1)
+    @test fit.converged && isfinite(fit.loglik)
+end
