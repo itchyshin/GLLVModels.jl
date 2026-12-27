@@ -498,3 +498,37 @@ end
 end
 
 end
+
+# `isdm_table` turned a missing trait or unit label into a level literally named
+# "missing" (`string(missing)`), so those rows shared a made-up unit with its own
+# latent score, and it let a missing, NaN or Inf covariate through to the fitter.
+@testset "isdm_table refuses missing labels and non-finite covariates" begin
+    d = merge(_isdm_door_fixture(), (env = [0.1, -0.2, 0.3, 0.4, -0.5, 0.6, -0.7, 0.8],))
+    fam = isdm_sources(gbif = Poisson(), survey = _CL)
+    f = :(value ~ 0 + trait + trait & env + trait & isdm_gbif + offset(log_support) +
+          latent(0 + trait | cell_id, d = 1, unique = FALSE))
+    n = length(d.value)
+    @test isdm_table(f, d; family = fam) isa GLLVModels.IsdmTable      # the clean table is admitted
+    withmiss(col, i) = Union{Missing, eltype(col)}[j == i ? missing : v for (j, v) in enumerate(col)]
+    msg(ex) = try ex(); "(no error thrown)" catch e; e isa ArgumentError ? e.msg : sprint(showerror, e) end
+
+    m = msg(() -> isdm_table(f, merge(d, (cell_id = withmiss(d.cell_id, 3),)); family = fam))
+    @test startswith(m, "column `cell_id` has 1 missing value(s)")
+    m = msg(() -> isdm_table(f, merge(d, (trait = withmiss(d.trait, 3),)); family = fam))
+    @test startswith(m, "column `trait` has 1 missing value(s)")
+    m = msg(() -> isdm_table(f, merge(d, (env = withmiss(d.env, 3),)); family = fam))
+    @test startswith(m, "column `env` of the fixed formula has missing values")
+    for bad in (NaN, Inf, -Inf)
+        env = Float64.(d.env); env[3] = bad
+        m = msg(() -> isdm_table(f, merge(d, (env = env,)); family = fam))
+        @test occursin("has non-finite values", m)
+    end
+
+    # A row whose response is missing is still dropped first, as before, so a missing
+    # label on that row is not an error.
+    v = withmiss(Float64.(d.value), 3)
+    tab = @test_logs (:warn,) match_mode = :any isdm_table(
+        f, merge(d, (value = v, cell_id = withmiss(d.cell_id, 3))); family = fam)
+    @test length(tab.y) == n - 1
+    @test !("missing" in tab.unit_levels)
+end

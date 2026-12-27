@@ -167,7 +167,14 @@ function _isdm_eval_expr(ex, cols, n::Int)
     elseif ex isa Expr && ex.head === :call && ex.args[1] in _ISDM_OFFSET_FUNS
         fn = getfield(Base, ex.args[1])
         args = (_isdm_eval_expr(a, cols, n) for a in ex.args[2:end])
-        return Float64.(broadcast(fn, args...))
+        try
+            return Float64.(broadcast(fn, args...))
+        catch e
+            e isa DomainError || rethrow()
+            throw(ArgumentError(
+                "`offset()` has a non-finite value: `$ex` is outside its domain " *
+                "($(sprint(showerror, e))). A log of effort needs every effort to be positive."))
+        end
     end
     throw(ArgumentError("`offset()` could not evaluate `$ex`."))
 end

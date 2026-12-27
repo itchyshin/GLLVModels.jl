@@ -92,9 +92,15 @@ function _phylo_beta_xlv_grad_hessian(Y, beta, Lambda, alpha_lv, phi,
         # was — the mode search wants expected information (W ≥ 0, so the step is
         # always well-defined). Only the FINAL assembly, at the converged mode,
         # asks for `:observed`, which is what the log-det needs to match TMB.
-        weight_ts = hessian === :fisher ?
-            _glm_weight(fam, mu_ts, 1, me_ts) :
+        # `:step` (mode search only) is max(observed, Fisher), as in the NB2 route (#1125).
+        weight_ts = if hessian === :fisher
+            _glm_weight(fam, mu_ts, 1, me_ts)
+        elseif hessian === :step
+            max(_glm_obs_weight(fam, mu_ts, 1, me_ts, Y[t, s], LogitLink(), eta_c),
+                _glm_weight(fam, mu_ts, 1, me_ts))
+        else
             _glm_obs_weight(fam, mu_ts, 1, me_ts, Y[t, s], LogitLink(), eta_c)
+        end
         uidx = n_z + leaf_pos[t]
 
         grad[uidx] += score_ts
@@ -126,7 +132,8 @@ function _phylo_beta_xlv_mode(Y, beta, Lambda, alpha_lv, phi,
 
     for _ in 1:maxiter
         grad, H = _phylo_beta_xlv_grad_hessian(
-            Y, beta, Lambda, alpha_lv, phi, mean_eta, Q, leaf_pos, eps, u)
+            Y, beta, Lambda, alpha_lv, phi, mean_eta, Q, leaf_pos, eps, u;
+            hessian = :step)
         cholH = try
             cholesky(Symmetric(H))
         catch
@@ -160,7 +167,20 @@ function _phylo_beta_xlv_mode(Y, beta, Lambda, alpha_lv, phi,
             end
             step *= 0.5
         end
-        accepted || return nothing, nothing, nothing
+        if !accepted
+            # Refused at every length: decided by rounding of q, or a real failure
+            # (`_phylo_xlv_roundoff_step`, refs #1623).
+            rescued = _phylo_xlv_roundoff_step(
+                (z, v) -> _phylo_beta_xlv_logpost(
+                    Y, beta, Lambda, alpha_lv, phi, mean_eta, Q, leaf_pos, z, v),
+                (z, v) -> first(_phylo_beta_xlv_grad_hessian(
+                    Y, beta, Lambda, alpha_lv, phi, mean_eta, Q, leaf_pos, z, v;
+                    hessian = :step)),
+                eps, u, delta, q0, grad)
+            rescued === nothing && return nothing, nothing, nothing
+            eps, u = rescued
+            step = 1.0
+        end
         if step * max_delta < tol
             mode_found = true
             break
@@ -201,6 +221,7 @@ function _phylo_beta_xlv_marginal_loglik(Y::AbstractMatrix,
     beta_c = Vector{Float64}(beta)
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
+    _check_finite_covariates(X_lv, "_phylo_beta_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -314,6 +335,7 @@ function _fit_phylo_beta_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_beta_xlv"; unit = :site, name = "X_lv")
     _check_response_support(:beta, Y, nothing; caller = "_fit_phylo_beta_xlv")
     theta0 = _phylo_beta_xlv_theta0(Y, K, X_lv;
                                      beta_init = beta_init,
@@ -339,10 +361,15 @@ function _fit_phylo_beta_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     theta_hat = Optim.minimizer(res)
     beta_hat, Lambda_hat, alpha_hat, phi_hat, sigma2_hat =
         _phylo_beta_xlv_unpack_packed(theta_hat, p, K, q_lv)
+    # #505 class: `Optim.converged` also fires on a zero-length line-search step,
+    # so the raw `_fit_verdict(res)` flag reported `converged = true` at
+    # finite-difference gradients of 1 to 30. Same verdict as the binomial, NB2
+    # and Gamma siblings; the log-likelihood and iteration count are unchanged.
+    verdict = _phylo_xlv_verdict(res, g_tol)
     return (beta = collect(beta_hat), Lambda = Matrix(Lambda_hat),
             alpha_lv = Matrix(alpha_hat), phi = phi_hat,
-            sigma2_phy = sigma2_hat, loglik = _fit_verdict(res)[1],
-            converged = _fit_verdict(res)[2], iterations = _fit_verdict(res)[3],
+            sigma2_phy = sigma2_hat, loglik = verdict.loglik,
+            converged = verdict.converged, iterations = verdict.iterations,
             theta_packed = collect(theta_hat))
 end
 

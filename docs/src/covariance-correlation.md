@@ -37,13 +37,13 @@ Y = Λtrue * randn(K, n) .+ 0.5 .* randn(p, n)   # p × n responses
 fit = fit_gaussian_gllvm(Y; K = K)
 
 Σ  = sigma_y_site(fit)    # p×p covariance, including observation noise
-c² = communality(fit)     # per-response shared fraction (ΛΛᵀ)ₜₜ / Σₜₜ ∈ [0,1]
+c² = communality(fit; denominator = :site)  # per-response shared fraction (ΛΛᵀ)ₜₜ / Σₜₜ ∈ [0,1]
 R  = correlation(fit)     # p×p cross-response correlation derived from Σ_y
 ```
 
 ## Reading the results
 
-- **`communality(fit)`** — for each response, the fraction of its variance
+- **`communality(fit; denominator = :site)`** — for each response, the fraction of its variance
   assigned to the shared latent factors. With `c² ≈ 0.8`, the fitted factors
   account for about 80% of that response's site-specific variance; with
   `c² ≈ 0.1`, they account for about 10%. This describes a variance split,
@@ -67,29 +67,28 @@ and an appropriate study design.
 
 If some responses carry their own variance component beyond the shared factors
 (the gllvmTMB `unique()` case), that variance enters the diagonal of `Σ_y`
-in addition to observation noise, and `communality` reports the smaller
-shared fraction.
+in addition to observation noise, and `communality(fit; denominator = :site)`
+reports the smaller shared fraction.
 
-Do not confuse this with `extract_communality(fit)`, whose default is the
-selected source alone. Without a diagonal variance within that source, it
-returns `1.0` for responses with positive source variance, even when
-observation noise remains. Use `communality(fit)` or
+Do not confuse this with plain `communality(fit)` or `extract_communality(fit)`,
+whose default is the selected source alone. Without a diagonal variance within
+that source, they return `1.0` for responses with positive source variance, even
+when observation noise remains. Use `communality(fit; denominator = :site)` or
 `extract_communality(fit; level = :total)` for the fraction including that
 noise. [Post-fit extractors](postfit-extractors.md) explains the denominators.
 
-!!! note "Denominator differs from R's `profile_ci_communality()`"
-    `communality(fit)` divides `(Λ_B Λ_B')[t,t]` by the *full* per-site variance
-    `Σ_y_site[t,t]`, which includes the residual `σ²_eps`, the diagonal
-    components `σ²_B`, `σ²_W` and the W-tier block `Λ_W Λ_W'`. gllvmTMB's
-    `profile_ci_communality()` instead uses a *tier-local* denominator
-    (shared part plus that tier's unique variance only), the same convention as
-    its `extract_communality()` at a single tier. With non-trivial `σ²_eps` or an
-    active W tier the two values (and intervals built around them) therefore
-    differ, with R's larger. The same split applies to `correlation(fit)`, which
-    normalises by `Σ_y_site`, against R's tier-local `Σ`. This is a documented
-    convention difference, not a bug; for the R-style tier-local fraction use
-    `extract_communality(fit)`. Which convention both packages should adopt is
-    an open design question.
+!!! note "Two denominators for communality"
+    `communality(fit)` uses R's *tier-local* denominator: the shared part plus
+    that tier's unique variance only, as gllvmTMB's `extract_communality()` and
+    `profile_ci_communality()` do. `communality(fit; denominator = :site)`
+    divides `(Λ_B Λ_B')[t,t]` by the *full* per-site variance `Σ_y_site[t,t]`,
+    which includes the residual `σ²_eps`, the diagonal components `σ²_B`, `σ²_W`
+    and the W-tier block `Λ_W Λ_W'`. With non-trivial `σ²_eps` or an active W
+    tier the two values differ, and the tier-local one is larger. Confidence
+    intervals for communality use the `:site` denominator, so they are intervals
+    for `communality(fit; denominator = :site)`, not for `communality(fit)`.
+    `correlation(fit)` normalises by `Σ_y_site`, against R's tier-local `Σ`; for
+    the R-style value use `extract_correlations(fit)`.
 
 ## Uncertainty on derived quantities
 
