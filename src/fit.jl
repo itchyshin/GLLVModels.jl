@@ -813,14 +813,14 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             ok, st, pdh = _gaussian_gllvm_convergence_verdict(model_lv, pars_lv, y, X, Σ_phy, res, g_tol; nll_lv = nll)
             (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik_lv, res, pars_lv))
         else
-            (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik_lv))
+            (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)[2], _fit_unavailable_convergence(loglik_lv))
         end
 
         return GllvmFit(
             model_lv,
             pars_lv,
             loglik_lv,
-            Optim.iterations(res),
+            n_iter_lv,
             conv_lv,
             res,
             t1 - t0,
@@ -1098,14 +1098,14 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         ok, st, pdh = _gaussian_gllvm_convergence_verdict(model, pars_out, y, X, Σ_phy, res, g_tol)
         (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik, res, pars_out))
     else
-        (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik))
+        (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2], _fit_unavailable_convergence(loglik))
     end
 
     return GllvmFit(
         model,
         pars_out,
         loglik,
-        Optim.iterations(res),
+        n_iter_total,
         conv,
         res,
         t1 - t0,
