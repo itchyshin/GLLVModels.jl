@@ -794,31 +794,40 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         # admitted.
         θ_packed_lv = collect(Float64, params_hat)
 
+        model_lv = GllvmModel(Int(p), Int(K), 0, false, Int(K_phy), has_phy_unique)
+        pars_lv = (σ_eps = σ_eps_hat,
+                   Λ = Λ_hat,
+                   β = β_full,
+                   β_fixed = collect(Bool, β_fixed_mask),
+                   alpha_lv = alpha_hat,
+                   Λ_W = nothing,
+                   σ²_B = nothing,
+                   σ²_W = nothing,
+                   Λ_phy = Λ_phy_hat,
+                   σ_phy = σ_phy_hat,
+                   Σ_phy = Σ_phy,
+                   θ_packed = θ_packed_lv,
+                   n_sites = n)
+        loglik_lv = _fit_verdict(res)[1]
+        conv_lv, convergence_lv = if K_phy > 0
+            ok, st, pdh = _gaussian_gllvm_convergence_verdict(model_lv, pars_lv, y, X, Σ_phy, res, g_tol; nll_lv = nll)
+            (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik_lv, res, pars_lv))
+        else
+            (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik_lv))
+        end
+
         return GllvmFit(
-            GllvmModel(Int(p), Int(K), 0, false, Int(K_phy), has_phy_unique),
-            (σ_eps = σ_eps_hat,
-             Λ = Λ_hat,
-             β = β_full,
-             β_fixed = collect(Bool, β_fixed_mask),
-             alpha_lv = alpha_hat,
-             Λ_W = nothing,
-             σ²_B = nothing,
-             σ²_W = nothing,
-             Λ_phy = Λ_phy_hat,
-             σ_phy = σ_phy_hat,
-             Σ_phy = Σ_phy,
-             θ_packed = θ_packed_lv,
-             n_sites = n),
-            # screened verdict (2026-08-28): a run stranded on the PosDef
-            # sentinel plateau must not report converged=true.
-            _fit_verdict(res)[1],
-            n_iter_lv,
-            _fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)[2],
+            model_lv,
+            pars_lv,
+            loglik_lv,
+            Optim.iterations(res),
+            conv_lv,
             res,
             t1 - t0,
             nothing,
             _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                               actual = outer_optimizer),
+            convergence_lv,
         )
     end
 
@@ -1071,32 +1080,38 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     end
     θ_packed_legacy = reduce(vcat, legacy_pieces)
 
+    model = GllvmModel(Int(p), Int(K), Int(K_W), has_diag, Int(K_phy), has_phy_unique)
+    pars_out = (σ_eps = rec.σ_eps,
+                Λ = rec.Λ_B,
+                β = β_full,
+                β_fixed = collect(Bool, β_fixed_mask),
+                alpha_lv = nothing,
+                Λ_W = rec.Λ_W,
+                σ²_B = rec.σ²_B,
+                σ²_W = rec.σ²_W,
+                Λ_phy = rec.Λ_phy,
+                σ_phy = rec.σ_phy,
+                θ_packed = θ_packed_legacy,
+                n_sites = n)
+    loglik = rec.logLik
+    conv, convergence = if K_phy > 0 && isfinite(loglik)
+        ok, st, pdh = _gaussian_gllvm_convergence_verdict(model, pars_out, y, X, Σ_phy, res, g_tol)
+        (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik, res, pars_out))
+    else
+        (_fit_verdict(res)[2], _fit_unavailable_convergence(loglik))
+    end
+
     return GllvmFit(
-        GllvmModel(Int(p), Int(K), Int(K_W), has_diag,
-                   Int(K_phy), has_phy_unique),
-        (σ_eps = rec.σ_eps,
-         Λ = rec.Λ_B,
-         β = β_full,
-         β_fixed = collect(Bool, β_fixed_mask),
-         alpha_lv = nothing,
-         Λ_W = rec.Λ_W,
-         σ²_B = rec.σ²_B,
-         σ²_W = rec.σ²_W,
-         Λ_phy = rec.Λ_phy,
-         σ_phy = rec.σ_phy,
-         θ_packed = θ_packed_legacy,
-         n_sites = n),
-        rec.logLik,
-        n_iter_total,
-        # screened (2026-08-28), defensively: this legacy path's objective
-        # (gaussian_profile_nll) has no catch/sentinel return today, so the
-        # screen only guards against a future one; logLik stays the
-        # recomputed closed-form value.
-        (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2]),
+        model,
+        pars_out,
+        loglik,
+        Optim.iterations(res),
+        conv,
         res,
         t1 - t0,
         nothing,
         _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                           actual = outer_optimizer),
+        convergence,
     )
 end
