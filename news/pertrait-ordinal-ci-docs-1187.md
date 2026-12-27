@@ -1,0 +1,1 @@
+- **Per-trait ordinal Wald/bootstrap CIs are documented as available on the native `confint` route (refs #1187).** Parity tables, the CI guide and roadmap no longer list them as unavailable; the R bridge refusal is unchanged.

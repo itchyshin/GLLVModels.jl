@@ -101,6 +101,26 @@ end
 # Fit driver.
 # ---------------------------------------------------------------------------
 
+# A response whose variance is far above the field variance implied by the start
+# (1 / (4π κ² τ²) ≈ 0.08 at the default κ_init = τ_init = 1) puts the start on the
+# "no field" plateau: the log-likelihood does not depend on (κ, τ) there, the gradient in
+# those two coordinates is below `g_tol`, and the optimiser fits the mean and the nugget,
+# leaves (κ, τ) where they started and stops. That fit was reported `converged = true`
+# although the Matérn parameters were never estimated (a response with a standard
+# deviation in the thousands ended tens of log-likelihood units below the optimum).
+# `_spde_no_field_at_start` is true only when both hold: every Matérn coordinate
+# (log scale, positions `matern` of θ) is within 1e-4 of its start, and the fitted field
+# changes the log-likelihood by less than 1e-3 against the i.i.d. Gaussian law with the
+# fitted mean and nugget (`ll_iid`). A fit that moved, and a fit restarted at an optimum
+# with a real field, keep their verdict. It changes nothing but the `converged` flag.
+_spde_iid_loglik(r, σ2::Real) = -0.5 * (length(r) * log(2π * σ2) + sum(abs2, r) / σ2)
+
+function _spde_no_field_at_start(θ̂::AbstractVector, θ0::AbstractVector, matern,
+        ll::Real, ll_iid::Real)
+    all(i -> abs(θ̂[i] - θ0[i]) <= 1e-4, matern) || return false
+    return isfinite(ll) && isfinite(ll_iid) && abs(ll - ll_iid) <= 1e-3
+end
+
 # Narrow "the optimiser ended at its start" test shared by the SPDE fitters. True only when
 # Optim accepted no iteration, or returned a parameter vector exactly equal to the start
 # vector. It changes nothing but the `converged` flag (see `_spde_fit_verdict`).
@@ -113,6 +133,16 @@ function _spde_fit_verdict(res, θ0)
     return (ll, conv && !_spde_ended_at_start(res, θ0), it)
 end
 
+# The start values of the Matérn scales go on the log line. A start of 0, Inf or NaN
+# put a non-finite coordinate in the start vector: the objective was infeasible there,
+# the optimiser never moved, and the fitters returned a fit object with loglik = -Inf
+# and no error. A negative start stopped inside `log` with a raw DomainError.
+function _spde_check_start_scale(caller::AbstractString, name::AbstractString, value::Real)
+    (isfinite(value) && value > 0) || throw(ArgumentError(
+        "$caller: $name must be finite and positive; got $value"))
+    return nothing
+end
+
 """
     SPDEGaussianFit
 
@@ -120,6 +150,10 @@ Result of [`fit_spde_gaussian`](@ref): the estimated Matérn inverse-range `κ` 
 precision-scale `τ`, the observation variance `σ2`, the mean `μ`, the maximised
 marginal `loglik`, the optimiser `converged` flag and `iterations`, and the mesh
 (`nodes`, `tris`) the model was fit on.
+
+`converged` is `false` when the optimiser reported success but `κ` and `τ` stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `y`, or
+pass `τ_init = 1 / std(y)`, and refit before reading `κ` or `τ`.
 """
 struct SPDEGaussianFit
     κ::Float64
@@ -161,6 +195,11 @@ The parameter vector is `θ = [log κ, log τ, log σ², μ]` (the three positiv
 on the log line, `μ` free). Optimisation is L-BFGS with a BackTracking line search
 and a finite-difference gradient (`autodiff = :finite`). Warm start: `κ`, `τ` from
 `κ_init`, `τ_init`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`.
+
+Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
+their start and the fitted field did not change the log-likelihood. Rescale `y` to a
+standard deviation near 1 and refit. If the rescaled fit still reports no field, the
+data may contain no detectable spatial field.
 """
 function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
         tris::AbstractMatrix{<:Integer}, locs::AbstractMatrix;
@@ -175,9 +214,13 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
                             "$(findall(!isfinite, yv)); this fitter takes complete finite responses"))
     end
 
+    _spde_check_start_scale("fit_spde_gaussian", "κ_init", κ_init)
+    _spde_check_start_scale("fit_spde_gaussian", "τ_init", τ_init)
+
     # Precompute the mesh-dependent pieces once.
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
+    _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "fit_spde_gaussian")
 
     # Warm start on θ = [log κ, log τ, log σ², μ].
     σ20 = 0.5 * var(yv)
@@ -212,6 +255,9 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
     σ2̂ = exp(θ̂[3])
     μ̂ = θ̂[4]
 
-    return SPDEGaussianFit(κ̂, τ̂, σ2̂, μ̂, _spde_fit_verdict(res, θ0)...,
-                           nodes, tris)
+    ll, conv, it = _spde_fit_verdict(res, θ0)
+    if conv && _spde_no_field_at_start(θ̂, θ0, 1:2, ll, _spde_iid_loglik(yv .- μ̂, σ2̂))
+        conv = false                       # (κ, τ) never left the no-field plateau
+    end
+    return SPDEGaussianFit(κ̂, τ̂, σ2̂, μ̂, ll, conv, it, nodes, tris)
 end

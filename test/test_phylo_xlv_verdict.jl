@@ -1,5 +1,5 @@
 using GLLVModels, Test, Random, LinearAlgebra
-using Distributions: Binomial, NegativeBinomial, Gamma
+using Distributions: Binomial, NegativeBinomial, Gamma, Beta
 import Optim
 
 # #505 (the #485 class) for the phylogenetic xlv point fitters (binomial, NB2, Gamma).
@@ -197,4 +197,38 @@ end
                                              iterations = 20)
     @test isfinite(fit.loglik)
     @test length(fit.beta) == phy.n_leaves
+end
+
+# Same relation for the Beta fitter, which still returned the raw `_fit_verdict(res)`
+# flag after binomial, NB2 and Gamma moved to `_phylo_xlv_verdict`. On main 5 to 6 of
+# these 12 fits report `converged = true` at finite-difference gradients of 1.5 to 28
+# (two of them from the default `sigma2_phy_init = 0.5`).
+@testset "phylo xlv Beta fitter: converged implies a small gradient" begin
+    phy = GLLVModels.augmented_phy(_XLV_V_TREE)
+    p, n = phy.n_leaves, 20
+    n_checked = 0
+    n_converged = 0
+    for seed in 1:6, s2 in (0.5, 1e8)
+        rng = MersenneTwister(1000 * seed)
+        X = reshape(collect(range(-1.0, 1.0; length = n)), n, 1)
+        beta = 0.3 .* randn(rng, p)
+        Lam = reshape(0.4 .* randn(rng, p), p, 1)
+        Z = X * [0.5] .+ 0.4 .* randn(rng, n)
+        mu = 1 ./ (1 .+ exp.(-(beta .+ Lam * Z')))
+        Y = [clamp(rand(rng, Beta(4 * mu[t, s], 4 * (1 - mu[t, s]))), 1e-3, 1 - 1e-3)
+             for t in 1:p, s in 1:n]
+        fit = GLLVModels._fit_phylo_beta_xlv(Y, phy; K = 1, X_lv = X, beta_init = beta,
+                                             sigma2_phy_init = s2)
+        nll = th -> GLLVModels._phylo_beta_xlv_nll_packed(th, Y, p, 1, phy, X; q_lv = 1)
+        g = _xlv_v_gnorm(nll, fit.theta_packed)
+        n_checked += 1
+        n_converged += fit.converged
+        fit.converged && @test _xlv_v_ok(g, -fit.loglik)
+        # The verdict changes the flag only: the log-likelihood is still the objective
+        # at the returned parameters.
+        isfinite(fit.loglik) && @test isapprox(-fit.loglik, nll(fit.theta_packed); rtol = 1e-10)
+    end
+    @test n_checked == 12
+    # The stall rule must not turn every fit into a failure.
+    @test n_converged >= 1
 end

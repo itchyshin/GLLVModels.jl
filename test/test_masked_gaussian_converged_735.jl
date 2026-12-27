@@ -25,6 +25,10 @@ using GLLVModels, Test, Random, Distributions, Optim, StableRNGs
     for f in (ref, loose)
         @test f.converged
         @test Optim.g_residual(f.optim_result) <= g_tol
+        info = optimizer_info(f)
+        retained = last(filter(stage -> stage.accepted, info.stages))
+        @test retained.result === f.optim_result
+        @test retained.method isa info.actual
     end
     @test isapprox(loose.logLik, ref.logLik; atol = 1e-6)
 end

@@ -19,9 +19,10 @@
 #         (Λ'W b_m)'   b_m'(Σ_t W_t) b_m + P_m ],
 # i.e. A = Λ'WΛ + I (K×K), C = Λ'W b_m' broadcast = (Λ' (W .* 1)) outer b_m, and the
 # missing-block curvature B_mm + P_m where B_mm = b_m b_m' Σ_t W_t (family curvature
-# of η wrt x_m via ∂η_t/∂x_{m,j} = b_{m,j}). Built with the OBSERVED weight W_obs for
-# the (u)-mode + implicit step and with the Fisher weight W_F for the marginal's
-# log-det — exactly the split in src/missing_predictor_poisson.jl / laplace_grad.jl.
+# of η wrt x_m via ∂η_t/∂x_{m,j} = b_{m,j}). Every block — mode, implicit step, and
+# both the observed-predictor and missing-predictor log-dets — uses the OBSERVED
+# weight W_obs = −∂²ℓ/∂η², so H is TMB's observed joint Hessian. A negative weight
+# is not clamped; a non-PD precision gives a site log-likelihood of −Inf (`_xs_half_logdet`).
 #
 # Limits to the scalar path when q = 1 (Gate 1), and to a brute-force Gaussian FIML
 # when family = Normal (Gate 2; closed form, no Laplace). AD-clean via the implicit
@@ -120,6 +121,7 @@ function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Rea
     qm = length(b_m)
     z = zeros(K)
     x = copy(float.(m_cond))
+    negative = false      # a negative observed weight was met
     for _ in 1:maxiter
         η = _clamp_eta.(β .+ (off_pred + dot(b_m, x)) .+ Λ * z)
         μ, s, Wobs, _ = _xs_glm(family, link, η, n, y)
@@ -131,14 +133,30 @@ function _mode_mi(family, y, n, Λ, β, link, b_m::AbstractVector, off_pred::Rea
         D = (b_m * b_m') .* sumW .+ Pm            # qm×qm
         H = [A C; C' D]
         rhs = vcat(gz, gx)
+        negative = negative || any(w -> w < 0, Wobs)
         (all(isfinite, H) && all(isfinite, rhs)) || break
         Δ = _safe_solve(H, rhs)
         (Δ === nothing || !all(isfinite, Δ)) && break
-        z = z .+ Δ[1:K]
-        x = x .+ Δ[(K + 1):(K + qm)]
-        maximum(abs, Δ) < tol && break
+        Δz = Δ[1:K]; Δx = Δ[(K + 1):(K + qm)]
+        # step control shared with the scalar path (`_mi_newton_step`, missing_predictor_poisson.jl)
+        step = _mi_newton_step(β .+ (off_pred + dot(b_m, x)) .+ Λ * z, dot(b_m, Δx) .+ Λ * Δz, t -> begin
+            zt = z .+ t .* Δz; xt = x .+ t .* Δx
+            μt = first(_xs_glm(family, link, _clamp_eta.(β .+ (off_pred + dot(b_m, xt)) .+ Λ * zt), n, y))
+            dxt = xt .- m_cond
+            _xs_logker_sum(family, μt, n, y) - 0.5 * dot(zt, zt) - 0.5 * dot(dxt, Pm * dxt)
+        end)
+        z = z .+ step .* Δz
+        x = x .+ step .* Δx
+        if maximum(abs, Δ) < tol
+            (!negative || _mi_isposdef(H)) && return z, x
+            break                                            # a stationary point, not a mode
+        end
     end
-    return z, x
+    negative || return z, x
+    P = [Matrix(I, K, K) zeros(K, qm); zeros(qm, K) Pm]
+    u = _mi_mode_rescue(family, y, n, hcat(Λ, repeat(b_m', length(β))), β .+ off_pred, link,
+                        vcat(zeros(K), m_cond), P)
+    return u[1:K], u[(K + 1):(K + qm)]
 end
 
 # --- Differentiable per-site marginal -----------------------------------------
@@ -164,10 +182,11 @@ function _site_mi_diffable(family, y, n, Λ, β, link, Σx, μ, b, xvals,
         A = Λ' * (Wobs .* Λ) + I
         z = ẑ .+ _safe_solve_xs(A, Λ' * s .- ẑ)
         ηz = _clamp_eta.(β .+ off_pred .+ Λ * z)
-        μz, _, _, WFz = _xs_glm(family, link, ηz, n, y)
-        Az = Λ' * (WFz .* Λ) + I
+        μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+        Wobsz = _xs_observed_logdet_weight(family, link, ηz, n, y, Wobsz)
+        Az = Λ' * (Wobsz .* Λ) + I
         ℓ = _xs_logker_sum(family, μz, n, y)
-        return ℓ - 0.5 * dot(z, z) - 0.5 * _safe_logdet_xs(Az) + lp_obs
+        return ℓ - 0.5 * dot(z, z) - _xs_half_logdet(Az, Wobsz) + lp_obs
     end
 
     qm = length(mis)
@@ -192,18 +211,19 @@ function _site_mi_diffable(family, y, n, Λ, β, link, Σx, μ, b, xvals,
     z = ẑ .+ Δ[1:K]
     x = x̂ .+ Δ[(K + 1):(K + qm)]
 
-    # Marginal value with the Fisher weight in the log-det.
+    # Marginal value. Every block of Hz uses the observed weight at this mode.
     ηz = _clamp_eta.(β .+ (off_pred + dot(b_m, x)) .+ Λ * z)
-    μz, _, _, WFz = _xs_glm(family, link, ηz, n, y)
-    sumWF = sum(WFz)
-    Az = Λ' * (WFz .* Λ) + I
-    Cz = (Λ' * WFz) * b_m'
-    Dz = (b_m * b_m') .* sumWF .+ Pm
+    μz, _, Wobsz, _ = _xs_glm(family, link, ηz, n, y)
+    Wobsz = _xs_observed_logdet_weight(family, link, ηz, n, y, Wobsz)
+    sumW = sum(Wobsz)
+    Az = Λ' * (Wobsz .* Λ) + I
+    Cz = (Λ' * Wobsz) * b_m'
+    Dz = (b_m * b_m') .* sumW .+ Pm
     Hz = [Az Cz; Cz' Dz]
     ℓ = _xs_logker_sum(family, μz, n, y)
     dxm = x .- m_cond
     return ℓ - 0.5 * dot(z, z) - 0.5 * dot(dxm, Pm * dxm) +
-           0.5 * _safe_logdet_xs(Pm) - 0.5 * _safe_logdet_xs(Hz) + lp_obs
+           0.5 * _safe_logdet_xs(Pm) - _xs_half_logdet(Hz, Wobsz) + lp_obs
 end
 
 """
@@ -351,6 +371,10 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
     p, n = size(Y)
     size(X, 1) == n || throw(ArgumentError("size(X, 1) = $(size(X, 1)) must equal n = $n."))
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1."))
+    # The warm start takes the K leading eigenvectors of a p × p matrix, and a p × K
+    # loading matrix has rank at most p: K > p used to end in a raw `BoundsError`.
+    K ≤ p || throw(ArgumentError(
+        "fit_gllvm_mi_multi: K must be at most the number of traits p (got K = $K, p = $p)."))
     q = size(X, 2)
     q ≥ 1 || throw(ArgumentError("X must have ≥ 1 column."))
     _xs_supported(family, link) || throw(ArgumentError(
@@ -363,6 +387,9 @@ function fit_gllvm_mi_multi(family, Y::AbstractMatrix, X::AbstractMatrix; K::Int
     isobs = [!(ismissing(X[s, j]) || (X[s, j] isa Real && isnan(X[s, j])))
              for s in 1:n, j in 1:q]
     any(isobs) || throw(ArgumentError("X has no observed values."))
+    for j in 1:q
+        _check_mi_x_values("fit_gllvm_mi_multi", view(X, :, j), s -> "X[$s, $j]")
+    end
     μ0 = Vector{Float64}(undef, q)
     for j in 1:q
         col = Float64[Float64(X[s, j]) for s in 1:n if isobs[s, j]]

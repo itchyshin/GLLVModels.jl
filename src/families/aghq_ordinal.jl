@@ -163,6 +163,12 @@ function Base.show(io::IO, f::OrdinalPerTraitAGHQFit)
 end
 _loadings(fit::OrdinalPerTraitAGHQFit) = fit.Λ
 _loglik(fit::OrdinalPerTraitAGHQFit)   = fit.loglik
+# Intercepts, free loadings and the free cutpoint increments, as `_nparams(::OrdinalPerTraitFit)`.
+# Without this method the generic fallback counted β and Λ only.
+function _nparams(fit::OrdinalPerTraitAGHQFit)
+    p, K = size(fit.Λ)
+    return p + (p * K - div(K * (K - 1), 2)) + sum(fit.C .- 2)
+end
 
 """
     fit_ordinal_gllvm_pertrait_aghq(Y; K, link=LogitLink(), aghq=:auto, aghq_control=(;), kwargs...)
