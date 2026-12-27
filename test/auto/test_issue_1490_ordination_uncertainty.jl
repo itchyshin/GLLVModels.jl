@@ -95,6 +95,41 @@ end
     @test_throws ArgumentError ordination_uncertainty(fit, y[1:p-1, :]; n_boot = 8)
 end
 
+@testset "#1490 GllvmFit bootstrap explicit rotate=:none and level=:unit" begin
+    fit = i1490_fit_issue_gaussian()
+    rng = MersenneTwister(14902)
+    u_def = ordination_uncertainty(fit, I1490_Y; n_boot = 12, rng = rng)
+    @test u_def.level == 0.95
+    @test u_def.scores ≈ getLV(fit, I1490_Y; rotate = true) atol = 1e-10
+
+    u_none = ordination_uncertainty(fit, I1490_Y; n_boot = 12, rng = rng,
+                                    rotate = :none)
+    @test u_none.scores ≈ getLV(fit, I1490_Y; rotate = false) atol = 1e-10
+
+    u_unit = ordination_uncertainty(fit, I1490_Y; n_boot = 12, rng = rng,
+                                    level = :unit)
+    @test u_unit.level === :unit
+
+    rng2 = MersenneTwister(1490)
+    y2 = i1490_simulate_gaussian(rng2, 5, 24, 2)
+    fit2 = fit_gaussian_gllvm(y2; K = 2)
+    rng_b = MersenneTwister(14903)
+    u_rot = ordination_uncertainty(fit2, y2; n_boot = 14, rng = rng_b)
+    u_nat = ordination_uncertainty(fit2, y2; n_boot = 14, rng = rng_b,
+                                   rotate = :none)
+    @test u_nat.scores ≈ getLV(fit2, y2; rotate = false) atol = 1e-10
+    @test u_rot.scores ≈ getLV(fit2, y2; rotate = true) atol = 1e-10
+    @test u_nat.scores ≉ u_rot.scores
+
+    u90 = ordination_uncertainty(fit, I1490_Y; n_boot = 12, level = 0.90,
+                                 rotate = false, rng = MersenneTwister(7))
+    u_unit90 = ordination_uncertainty(fit, I1490_Y; n_boot = 12, level = :unit,
+                                      rotate = :none, rng = MersenneTwister(7))
+    @test u_unit90.level === :unit
+    @test u_unit90.scores ≈ getLV(fit, I1490_Y; rotate = false) atol = 1e-10
+    @test mean(u90.upper .- u90.lower) < mean(u_unit90.upper .- u_unit90.lower) + 1e-12
+end
+
 @testset "#1490 GllvmFit bootstrap with X and has_diag" begin
     rng = MersenneTwister(14901)
     p, n, K = 5, 20, 1

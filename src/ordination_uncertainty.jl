@@ -393,8 +393,8 @@ function _gaussian_ou_parm_cov(fit::GllvmFit, y::AbstractMatrix,
 end
 
 """
-    ordination_uncertainty(fit::GllvmFit, y; X=nothing, rotate=:none,
-                           level=:unit, parm_uncertainty=true, n_boot=nothing)
+    ordination_uncertainty(fit::GllvmFit, y; X=nothing, rotate=nothing,
+                           level=nothing, parm_uncertainty=true, n_boot=nothing)
         -> NamedTuple
 
 Conditional (posterior) uncertainty of the per-site latent scores of a
@@ -472,8 +472,8 @@ ub.lower         # n×K bootstrap lower score interval
 """
 function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
         X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
-        rotate = :none,
-        level = :unit,
+        rotate = nothing,
+        level = nothing,
         parm_uncertainty::Bool = true,
         n_boot::Union{Nothing, Integer} = nothing,
         rng::Union{Nothing, AbstractRNG} = nothing,
@@ -509,13 +509,17 @@ function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
 
     want_boot = n_boot !== nothing || rng !== nothing
     if want_boot
-        return _gaussian_ou_bootstrap(fit, y; X = X, rotate = rotate, level = level,
+        rotate_b = rotate === nothing ? true : rotate
+        level_b = level === nothing ? 0.95 : level
+        return _gaussian_ou_bootstrap(fit, y; X = X, rotate = rotate_b, level = level_b,
                                       n_boot = n_boot === nothing ? 200 : n_boot,
                                       rng = rng === nothing ? default_rng() : rng)
     end
 
-    _gaussian_ou_rotate(rotate)
-    level_out = _gaussian_ou_level(level)
+    rotate_cf = rotate === nothing ? :none : rotate
+    level_cf = level === nothing ? :unit : level
+    _gaussian_ou_rotate(rotate_cf)
+    level_out = _gaussian_ou_level(level_cf)
 
     scores = getLV(fit, y; X = X, rotate = false)
     Vcond = _gaussian_ou_conditional_cov(fit.pars.Λ, _gaussian_ou_residual_variances(fit))
@@ -535,28 +539,30 @@ end
 function _gaussian_ou_boot_rotate(rotate)
     rotate === true && return true
     rotate === false && return false
-    (rotate === :none || rotate == "none") && return true
+    (rotate === :none || rotate == "none") && return false
     throw(ArgumentError(
         "ordination_uncertainty(::GllvmFit) bootstrap rotate must be true, false, " *
         ":none, or \"none\"; got rotate = $(repr(rotate))."))
 end
 
+# (coverage probability for quantiles, value returned in the named tuple)
 function _gaussian_ou_boot_level(level)
     if level isa Real && !(level isa Bool)
         0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
-        return float(level)
+        l = float(level)
+        return (l, l)
     end
-    (level === :unit || level == "unit") && return 0.95
+    (level === :unit || level == "unit") && return (0.95, :unit)
     throw(ArgumentError(
         "ordination_uncertainty(::GllvmFit) bootstrap level must be a coverage " *
-        "probability in (0, 1); got level = $(repr(level))."))
+        "probability in (0, 1) or :unit / \"unit\"; got level = $(repr(level))."))
 end
 
 function _gaussian_ou_bootstrap(fit::GllvmFit, y::AbstractMatrix;
         X, rotate, level, n_boot::Integer, rng::AbstractRNG)
     n_boot ≥ 2 || throw(ArgumentError("n_boot must be ≥ 2; got $n_boot"))
     rotate_b = _gaussian_ou_boot_rotate(rotate)
-    level_b = _gaussian_ou_boot_level(level)
+    level_prob, level_out = _gaussian_ou_boot_level(level)
 
     S0 = getLV(fit, y; X = X, rotate = rotate_b)
     μ̂ = predict(fit, y; X = X, type = :response)
@@ -581,7 +587,7 @@ function _gaussian_ou_bootstrap(fit::GllvmFit, y::AbstractMatrix;
     se    = Matrix{Float64}(undef, n, K)
     lower = Matrix{Float64}(undef, n, K)
     upper = Matrix{Float64}(undef, n, K)
-    αlo = (1 - level_b) / 2
+    αlo = (1 - level_prob) / 2
     αhi = 1 - αlo
     @inbounds for k in 1:K, s in 1:n
         col = @view boots[s, k, 1:nok]
@@ -591,5 +597,5 @@ function _gaussian_ou_bootstrap(fit::GllvmFit, y::AbstractMatrix;
     end
 
     return (scores = S0, se = se, lower = lower, upper = upper,
-            level = level_b, n_boot = nok)
+            level = level_out, n_boot = nok)
 end
