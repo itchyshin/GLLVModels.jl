@@ -40,7 +40,15 @@ fit = fit_gllvm(Y; family = Poisson(), K = 2)   # counts, log link, Laplace marg
 
 `fit_gllvm` dispatches `Normal()`, `Poisson()`, `Binomial()`,
 `NegativeBinomial()`, `Beta()`, `Gamma()`, `Exponential()`, and `Ordinal()`.
-Each is equivalently reachable through its **family-specific driver**, which is
+
+For binary responses, use `Binomial()`. If each count comes from ten trials,
+`fit_gllvm(Y; family = Binomial(10), K = 1)` supplies ten trials per cell.
+The same rule applies to `gllvm` formulas with or without covariates.
+For varying trial counts, pass `family = Binomial(), N = trials`, where
+`trials` has the same shape as `Y`. Supplying both `Binomial(10)` and
+`N` raises an error.
+
+Each family also has a **family-specific driver**, which is
 where the family-specific keyword arguments live:
 
 ```julia
