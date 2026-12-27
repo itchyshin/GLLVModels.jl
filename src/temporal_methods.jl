@@ -252,6 +252,13 @@ function forecast_temporal(fit, newdata; se_fit=false)
         _temporal_abort("Temporal forecast occasions must be strictly after each series' fitted occasions.";
             kind=:gllvmTMB_temporal_forecast_not_future,
             action="Use `predict()` for fitted rows; this route forecasts future occasions only.")
+    # A forecast lag beyond the Int64 range stopped with a raw InexactError. The largest
+    # lag of a series runs from its first fitted occasion.
+    if spec.structure === :ar1
+        first_time = Dict(s => minimum(spec.row_time[spec.row_series .== s]) for s in keys(latest))
+        any(i -> times[i] - first_time[series[i]] >= _TEMPORAL_AR1_GAP_LIMIT, eachindex(times)) &&
+            _temporal_fit_abort(fit, "The AR1 forecast lag is too large: a forecast occasion must be less than 2^63 after the first fitted occasion of its series.")
+    end
 
     X_new = StatsModels.modelcols(_temporal_bound_formula(fit).rhs, nd)
     X_new = X_new isa AbstractVector ? reshape(X_new, :, 1) : X_new
@@ -620,6 +627,15 @@ function profile_temporal(fit; level::Real=0.95, ystep::Real=0.5, ytol=nothing,
     isempty(_temporal_other_tiers(fit)) ||
         _temporal_fit_abort(fit, "`profile_temporal()` currently requires the temporal source by itself.")
     0 < level < 1 || throw(ArgumentError("`level` must be a single value in (0, 1); got $level."))
+    # The walk takes `ceil(5 ytol / ystep)` steps of first size `h`. `ystep = 0` or
+    # NaN stopped with a raw InexactError; a negative `ystep` or `ytol`, or `h = 0`,
+    # took no step and returned `missing` bounds as if the profile had failed.
+    isfinite(ystep) && ystep > 0 ||
+        throw(ArgumentError("`ystep` must be finite and positive; got $ystep."))
+    ytol === nothing || (ytol isa Real && isfinite(ytol) && ytol > 0) ||
+        throw(ArgumentError("`ytol` must be finite and positive, or `nothing`; got $ytol."))
+    isfinite(h) && h != 0 ||
+        throw(ArgumentError("`h` must be finite and non-zero; got $h."))
     crit = quantile(Chisq(1), level) / 2
     tol = ytol === nothing ? crit + 1 : Float64(ytol)
     transform(x) = fit.spec.structure === :ar1 ? _temporal_phi(x) : exp(x)

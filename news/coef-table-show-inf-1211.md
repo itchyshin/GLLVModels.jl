@@ -1,0 +1,1 @@
+- **`coef_table`: the printed table shows an infinite value as `Inf` / `-Inf`, not `NaN` (audit, no issue).** A non-finite standard error and the unbounded Wald interval ends it produces were all printed as `NaN`, the same text as an undefined z or p-value. The stored numbers are unchanged; only the `show` formatter is fixed.

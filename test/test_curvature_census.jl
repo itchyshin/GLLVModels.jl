@@ -200,6 +200,7 @@ const DEFERRED_BY_DECISION = Dict{Symbol,String}(
         (:CensoredPoisson,  :LogLink),    # trait: hand-derived observed
         (:Poisson,          :LogLink),    # trait: canonical log
         (:Binomial,         :LogitLink),  # trait: canonical logit
+        (:TruncatedNegBin1, :LogLink),    # _default_hessian = :observed (fam_truncated_nbinom1)
         (:TruncatedNegBin2, :LogLink),    # _default_hessian = :observed
         (:Gamma,            :LogLink),    # _default_hessian = :observed
         (:NegativeBinomial, :LogLink),    # _default_hessian = :observed (2026-08-27 campaign)

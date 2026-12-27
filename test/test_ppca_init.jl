@@ -78,4 +78,30 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         @test fit_warm.n_iter ≤ fit_default.n_iter
         @info "PPCA warm-start iterations: default=$(fit_default.n_iter), warm=$(fit_warm.n_iter)"
     end
+
+    @testset "integer responses: moments are not taken in the integer type" begin
+        # `y * y'` on an integer matrix is evaluated in eltype(y) and wraps around
+        # without an error (Int8(100) * Int8(100) == 16). The start values, and the
+        # fit that begins from them, must not depend on the integer width.
+        Random.seed!(5)
+        p, n, K = 5, 48, 1
+        Λ_gen = reshape([3.0, -2, 4, 1, 2], p, 1)
+        Yi = clamp.(round.(Int, 10 .* (Λ_gen * randn(n)') .+ 8 .* randn(p, n)), -120, 120)
+        Λ_ref, σ_ref = GLLVModels.ppca_init(Float64.(Yi), K)
+        fit_ref = fit_gaussian_gllvm(Float64.(Yi); K = K)
+        @test fit_ref.converged
+        for T in (Int64, Int32, Int16, Int8)
+            Λ_T, σ_T = GLLVModels.ppca_init(T.(Yi), K)
+            @test σ_T ≈ σ_ref rtol = 1e-12
+            @test Λ_T ≈ Λ_ref rtol = 1e-12
+            fit_T = fit_gaussian_gllvm(T.(Yi); K = K)
+            @test fit_T.logLik ≈ fit_ref.logLik rtol = 1e-10
+        end
+        # Int32 (the type of an R integer matrix): squares above 2^31 wrap too.
+        Yb = Int32.(500 .* Yi)
+        Λ_b, σ_b = GLLVModels.ppca_init(Yb, K)
+        Λ_bf, σ_bf = GLLVModels.ppca_init(Float64.(Yb), K)
+        @test σ_b ≈ σ_bf rtol = 1e-12
+        @test Λ_b ≈ Λ_bf rtol = 1e-12
+    end
 end
