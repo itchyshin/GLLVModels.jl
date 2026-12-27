@@ -214,6 +214,13 @@ end
 # the way `getLV` does for those fits — see src/postfit.jl).
 # ---------------------------------------------------------------------------
 
+# The offset the per-site mode and curvature use: an explicit `offset`, else the fit's stored
+# training offset, by the same rule as `getLV` (`_laplace_prediction_offset`, src/postfit.jl).
+# Without it an offset fit's SDs were computed at η = β + Λz, not at the fitted
+# η = β + offset + Λz, so they did not belong to the modes `getLV(fit, Y)` returns.
+_latent_score_sd_offset(fit, Y::AbstractMatrix, offset, mask) =
+    _laplace_prediction_offset(fit.offset, Y, offset, mask, "latent_score_sd")
+
 """
     latent_score_sd(fit::BinomialFit, Y; N=nothing, mask=nothing, offset=nothing) -> Matrix{Float64}
 
@@ -223,6 +230,10 @@ per-cell curvature `laplace_loglik_site` (src/families/laplace.jl) uses for
 its log-det term at this fit's own `fit.hessian` (Fisher or observed).
 Returns an `n_sites × K` matrix. Conditional on θ̂ — see the module
 docstring in src/re_sd.jl.
+
+`offset` follows [`getLV`](@ref): with `offset = nothing` a fit made with an offset uses
+its stored training offset when `Y` has the training size, and refuses a `Y` of another
+size (pass the offset for those units).
 """
 function latent_score_sd(fit::BinomialFit, Y::AbstractMatrix;
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
@@ -237,7 +248,8 @@ function latent_score_sd(fit::BinomialFit, Y::AbstractMatrix;
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     return _laplace_re_sd(Binomial(), Y, Nm, fit.Λ, fit.β, fit.link;
-                          mask = mask, offset = offset, hessian = fit.hessian)
+                          mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
+                          hessian = fit.hessian)
 end
 
 """
@@ -261,7 +273,8 @@ function latent_score_sd(fit::PoissonFit, Y::AbstractMatrix;
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     return _laplace_re_sd(Poisson(), Y, Nm, fit.Λ, fit.β, fit.link;
-                          mask = mask, offset = offset, hessian = fit.hessian)
+                          mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
+                          hessian = fit.hessian)
 end
 
 """
@@ -280,7 +293,8 @@ function latent_score_sd(fit::NBFit, Y::AbstractMatrix{<:Integer};
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
     return _laplace_re_sd(NegativeBinomial(fit.r, 0.5), Y, Nm, fit.Λ, fit.β, fit.link;
-                          mask = mask, offset = offset, hessian = fit.hessian)
+                          mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
+                          hessian = fit.hessian)
 end
 
 """
@@ -302,7 +316,8 @@ function latent_score_sd(fit::GammaFit, Y::AbstractMatrix{<:Real};
     p, n = size(Y)
     N1 = ones(Int, p, n)
     return _laplace_re_sd(Gamma(fit.α, 1.0), Y, N1, fit.Λ, fit.β, fit.link;
-                          mask = mask, offset = offset, hessian = fit.hessian)
+                          mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
+                          hessian = fit.hessian)
 end
 
 """
@@ -320,7 +335,8 @@ function latent_score_sd(fit::BetaFit, Y::AbstractMatrix{<:Real};
     p, n = size(Y)
     N1 = ones(Int, p, n)
     return _laplace_re_sd(Beta(fit.φ, 1.0), Y, N1, fit.Λ, fit.β, fit.link;
-                          mask = mask, offset = offset, hessian = fit.hessian)
+                          mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
+                          hessian = fit.hessian)
 end
 
 # ---------------------------------------------------------------------------

@@ -94,7 +94,7 @@ using GLLVModels,Test,Random,LinearAlgebra,Distributions
         fx=fit_gaussian_gllvm(Yx;K=K,aghq=3,X=X,β_fixed=[false,true],offset=off)
         @test fx.pars.β[2]==0 && length(fx.pars.θ_packed)==5
         @test length(coef(fx))==2
-        @test GLLVModels._communality_packed(fx.pars.θ_packed,GLLVModels._derived_spec(fx),1)≈communality(fx)[1]
+        @test GLLVModels._communality_packed(fx.pars.θ_packed,GLLVModels._derived_spec(fx),1)≈communality(fx;denominator=:site)[1]
         @test size(predict(fx,Yx))==size(Y)
         @test size(simulate(fx,n;rng=MersenneTwister(2)))==size(Y)
         @test_throws ArgumentError simulate(fx,n+1)

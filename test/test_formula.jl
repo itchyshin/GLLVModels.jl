@@ -116,6 +116,18 @@ using GLLVModels, Test, Random, Distributions, Statistics, StatsModels
     end
 
     @testset "long-format validation errors" begin
+        # refs #1438: two-arg call must not fall through to Tables.columntable on a wide matrix
+        Random.seed!(1438)
+        Ywide = [Float64(rand(Poisson(2))) for _ in 1:6, _ in 1:10]
+        err = try
+            gllvm(@formula(y ~ 1), Ywide; family = Poisson(), K = 1, iterations = 5)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("fit_gllvm(Y;", err.msg)
+        @test occursin("site = collect(1:size(Y, 2))", err.msg)
         # incomplete species×site grid (missing the (2,2) cell)
         long_bad = (y = [1.0, 2.0, 3.0], species = [1, 2, 1], site = [1, 1, 2])
         @test_throws ArgumentError gllvm(@formula(y ~ 1), long_bad; family = Normal(), K = 1)
@@ -148,6 +160,37 @@ using GLLVModels, Test, Random, Distributions, Statistics, StatsModels
         @test f0.loglik ≈ direct.loglik atol = 1e-8
         @test_throws ArgumentError gllvm(@formula(y ~ 1 + temp), Y, site;
                                          family = ZIB(Ntr), K = K, iterations = 20)
+    end
+
+    @testset "GllvmCovFit predict(fit, Y) requires X (refs #1416)" begin
+        msg = "this fit estimated fixed effects β; provide the same X"
+        Random.seed!(2001)
+        p, K, n = 4, 1, 60
+        x = randn(n)
+        Yp = reshape([rand(Poisson(2)) for _ in 1:(p * n)], p, n)
+        fit_p = gllvm(@formula(y ~ 1 + x), Yp, (x = x,); family = Poisson(), K = K, iterations = 80)
+        @test fit_p isa GllvmCovFit
+        err = try
+            predict(fit_p, Yp)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin(msg, sprint(showerror, err))
+
+        Yg = abs.(randn(p, n)) .+ 0.1
+        fit_g = gllvm(@formula(y ~ 1 + x), Yg, (x = x,); family = Gamma(), K = K, iterations = 80)
+        err_g = try
+            predict(fit_g, Yg)
+            nothing
+        catch e
+            e
+        end
+        @test err_g isa ArgumentError
+        @test occursin(msg, sprint(showerror, err_g))
+
+        @test fit_g isa GammaGroupedCovFit
     end
 
 end

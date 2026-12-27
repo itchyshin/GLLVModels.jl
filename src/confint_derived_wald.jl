@@ -166,12 +166,12 @@ function _make_icc_closure(spec::NamedTuple, t::Integer)
 end
 
 # `proportions(fit; component)[t]` from the packed θ. The `:shared` share is the
-# communality, so it reuses `_communality_packed` (identical value, bit for bit).
+# site-denominator communality, so it reuses `_communality_packed(; denominator = :site)`.
 # AD-friendly. Callers check that the component is defined for the fit (a block
 # the fit does not have makes the share identically zero).
 function _proportion_packed(θ::AbstractVector, spec::NamedTuple, t::Integer,
                             component::Symbol)
-    component === :shared && return _communality_packed(θ, spec, t)
+    component === :shared && return _communality_packed(θ, spec, t; denominator = :site)
     u = _derived_unpack(θ, spec)
     Σ = _sigma_y_site_from_unpacked(u, spec)
     num = if component === :unique_W
@@ -275,7 +275,7 @@ test of that block. Because `back` maps ℝ into the open natural range, the
 returned bounds are *guaranteed* to lie inside `(−1, 1)` (resp. `(0, 1)`).
 
 The point `estimate` is `g(θ̂)` — the raw derived quantity, identical to
-the public accessor (`correlation(fit)[i,j]`, `communality(fit)[t]`, …).
+the public accessor (`correlation(fit)[i,j]`, `communality(fit; denominator = :site)[t]`, …).
 
 `derived_fn_packed` must accept a packed-parameter vector and return a
 scalar; use the closure helpers in this file / confint_derived.jl:
@@ -434,15 +434,17 @@ Fisher-z transformed-Wald CI for the cross-trait correlation `ρ[i, j]`.
 Bounds are guaranteed to lie in `[−1, 1]`. See
 [`transformed_wald_ci_derived`](@ref).
 
-Also reached as `confint(fit, y; parm = "rho[i,j]", method = :wald)`, which also
-offers `method = :profile` and `method = :bootstrap` for the same quantity; see
-[`confint`](@ref).
+Also reached as `confint(fit, y; parm = "rho[i,j]", method = :wald)` (and
+`method = :bootstrap` for the same quantity). `method = :profile` is refused,
+matching gllvmTMB's withdrawn nonlinear profile route; see [`confint`](@ref).
 """
 function correlation_wald_ci(fit::GllvmFit, i::Integer, j::Integer;
                              level::Real = 0.95,
                              y::Union{Nothing, AbstractMatrix} = nothing,
                              X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                              Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+    _derived_check_trait(fit, i, "correlation_wald_ci")
+    _derived_check_trait(fit, j, "correlation_wald_ci")
     spec = _derived_spec(fit)
     f = _make_correlation_closure(spec, i, j)
     return transformed_wald_ci_derived(fit, f; transform = :fisher_z,
@@ -455,15 +457,16 @@ end
 Logit transformed-Wald CI for the per-trait communality `c²[t]`. Bounds
 are guaranteed to lie in `[0, 1]`. See [`transformed_wald_ci_derived`](@ref).
 
-Also reached as `confint(fit, y; parm = "communality[t]", method = :wald)`, which
-also offers `method = :profile` and `method = :bootstrap` for the same quantity;
-see [`confint`](@ref).
+Also reached as `confint(fit, y; parm = "communality[t]", method = :wald)` (and
+`method = :bootstrap` for the same quantity). `method = :profile` is refused,
+matching gllvmTMB's withdrawn nonlinear profile route; see [`confint`](@ref).
 """
 function communality_wald_ci(fit::GllvmFit, t::Integer;
                              level::Real = 0.95,
                              y::Union{Nothing, AbstractMatrix} = nothing,
                              X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                              Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+    _derived_check_trait(fit, t, "communality_wald_ci")
     spec = _derived_spec(fit)
     f = _make_communality_closure(spec, t)
     return transformed_wald_ci_derived(fit, f; transform = :logit,
@@ -510,6 +513,7 @@ function phylo_signal_wald_ci(fit::GllvmFit, t::Integer;
                               y::Union{Nothing, AbstractMatrix} = nothing,
                               X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                               Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
+    _derived_check_trait(fit, t, "phylo_signal_wald_ci")
     spec = _derived_spec(fit)
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     f = _make_phylo_signal_closure(spec, t; diag_Σphy = diag_Σphy)
@@ -580,6 +584,7 @@ function standardized_loading_wald_ci(fit::GllvmFit, t::Integer, k::Integer;
                                       X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                                       Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                                       component::Symbol = :B)
+    _derived_check_loading_entry(fit, t, k, component, "standardized_loading_wald_ci")
     spec = _derived_spec(fit)
     f = _make_standardized_loading_closure(spec, t, k; component = component)
     return transformed_wald_ci_derived(fit, f; transform = :fisher_z,
@@ -647,6 +652,7 @@ function raw_loading_wald_ci(fit::GllvmFit, t::Integer, k::Integer;
                              X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                              Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
                              component::Symbol = :B)
+    _derived_check_loading_entry(fit, t, k, component, "raw_loading_wald_ci")
     if _raw_loading_fixed(fit, t, k, component)
         0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
         y === nothing && throw(ArgumentError(
@@ -840,9 +846,28 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     p, K = size(fit.Λ)
     q = fit.q
+    n = size(y, 2)
+    size(y, 1) == p || throw(ArgumentError(
+        "slope_sd_ci: size(y, 1) = $(size(y, 1)) must equal size(fit.Λ, 1) = $p"))
+    length(grouping) == n || throw(ArgumentError(
+        "slope_sd_ci: length(grouping) = $(length(grouping)) must equal size(y, 2) = $n"))
+    size(Z, 1) == n || throw(ArgumentError(
+        "slope_sd_ci: size(Z, 1) = $(size(Z, 1)) must equal size(y, 2) = $n"))
+    size(Z, 2) == q || throw(ArgumentError(
+        "slope_sd_ci: size(Z, 2) = $(size(Z, 2)) must equal fit.q = $q"))
     yf = Matrix{Float64}(y); Zf = Matrix{Float64}(Z)
     codes, _ = _code_grouping(grouping)
     L = maximum(codes)
+    L == fit.nlevels || throw(ArgumentError(
+        "slope_sd_ci: grouping has $L groups but fit.nlevels = $(fit.nlevels)"))
+    # A singular / non-PD Σ_b (variance on its boundary) has no log-Cholesky
+    # packing: return failed rows rather than throwing from the packing step.
+    if !isposdef(Symmetric(Matrix{Float64}(fit.Σ_b)))
+        return NamedTuple[(; estimate = sqrt(max(Float64(fit.Σ_b[k, k]), 0.0)),
+                           lower = NaN, upper = NaN, se_transformed = NaN,
+                           transform = :log, pd_hessian = false,
+                           method = :failed) for k in 1:q]
+    end
     group_idx = [findall(==(g), codes) for g in 1:L]
     rr = rr_theta_len(p, K)
     nc = _chol_cov_npar(q)
@@ -861,15 +886,7 @@ function slope_sd_ci(fit::GaussianRandomSlopeFit, y::AbstractMatrix,
     catch
         nothing
     end
-    Σcov, pd = if H !== nothing && all(isfinite, H)
-        try
-            (inv((H .+ H') ./ 2), true)
-        catch
-            (nothing, false)
-        end
-    else
-        (nothing, false)
-    end
+    Σcov, pd = H === nothing ? (nothing, false) : _tw_sigma_from_hessian_matrix(H)
 
     out = Vector{NamedTuple}(undef, q)
     for k in 1:q
@@ -957,7 +974,7 @@ R's `bootstrap_Sigma()` also bootstraps `R` (correlation), `communality`, `ICC`,
 and `cross_corr` in the SAME call, over multiple covariance tiers. This
 driver covers only the `Sigma` entries at the single `:unit` tier GLLVModels.jl
 has. The other summaries are already independently reachable via
-`bootstrap_ci_derived(fit, fb -> communality(fb)[t]; ...)` /
+`bootstrap_ci_derived(fit, fb -> communality(fb; denominator = :site)[t]; ...)` /
 `bootstrap_ci_derived(fit, fb -> correlation(fb)[i,j]; ...)`; a unified
 multi-summary table matching R's return shape is not yet available.
 """
