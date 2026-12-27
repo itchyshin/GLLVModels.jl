@@ -43,6 +43,7 @@ function em_fa(y::AbstractMatrix, K::Integer;
                rng::AbstractRNG = MersenneTwister(0))
     _refuse_na_response("em_fa", y; nan = true)
     Missing <: eltype(y) && (y = Matrix{nonmissingtype(eltype(y))}(y))   # concrete eltype: BLAS path on Julia 1.10
+    y = _float_moment_input(y)          # integer y: y * y' would wrap around (see ppca_init.jl)
     p, n = size(y)
     @assert K ≥ 1 && K < p
 

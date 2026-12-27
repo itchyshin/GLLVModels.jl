@@ -321,6 +321,19 @@ _cov_default_link(::Beta)             = LogitLink()
 _cov_default_link(::Gamma)            = LogLink()
 _cov_default_link(::Exponential)      = LogLink()
 
+function _refuse_fit_gllvm_cov_family(family)
+    alt = if family isa Ordinal
+        "use `fit_ordinal_gllvm_pertrait_cov` or `gllvm(@formula(...), Y, data; family = Ordinal(), ...)`"
+    elseif family isa ZIPoisson
+        "use `fit_zip_gllvm_cov` or `gllvm(@formula(...), Y, data; family = ZIPoisson(), ...)`"
+    elseif family isa ZINegBin
+        "use `fit_zinb_gllvm_cov` or `gllvm(@formula(...), Y, data; family = ZINegBin(), ...)`"
+    else
+        return nothing
+    end
+    throw(ArgumentError("fit_gllvm_cov does not support family $(nameof(typeof(family)))(); " * alt))
+end
+
 _cov_has_disp(::Poisson)          = false
 _cov_has_disp(::Binomial)         = false
 _cov_has_disp(::Exponential)      = false
@@ -373,11 +386,27 @@ _cov_dispname(f)                  = "disp"
 # the Binomial trial count (ignored otherwise). Used by predict-side simulation
 # and the bootstrap CI.
 _cov_sample(::Poisson, μ, nt, rng)          = rand(rng, Poisson(max(μ, 1e-12)))
-_cov_sample(f::NegativeBinomial, μ, nt, rng) = (m = max(μ, 1e-12); rand(rng, NegativeBinomial(f.r, f.r / (f.r + m))))
-_cov_sample(f::NB1, μ, nt, rng) = begin
-    m = max(μ, 1e-12)
-    rand(rng, NegativeBinomial(m / f.φ, 1 / (1 + f.φ)))
-end
+# Sampling distribution of an NB2 count with mean `μ` and size `r` (Var = μ + μ²/r), and of
+# an NB1 count with mean `μ` and `φ` (Var = μ(1 + φ)). Both are drawn through
+# `NegativeBinomial(size, p)`, whose sampler uses (1 - p) / p. For NB2, p = r / (r + μ)
+# loses the mean as r grows: 1 - p has relative error eps·r / μ, the drawn mean is 10% off
+# near r = 1e16·μ, and above that p rounds to 1 and every draw is 0. Fits on counts with no
+# overdispersion do stop there (per-species r up to 1e38 has been seen), so a simulated or
+# bootstrap data set from such a fit was all zeros. NB1 does the same as φ falls below 1e-16.
+# The draw is Poisson(μ) once r >= 1e12·max(μ, 1) (NB1: φ <= 1e-12): there the variance exceeds
+# μ by a factor of at most 1 + 1e-12, below what any sample can show. Below that size the call
+# is the one used before, so seeded draws of those fits do not change. For a mean well under 1
+# the old draw loses accuracy earlier (its error grows with r / μ, not r); those cells are left
+# as they were.
+# `_nb_grouped_dist` (families/nb_grouped_postfit.jl) switches at 1e6, not 1e12, because it
+# serves residuals: no seeded draw depends on it.
+_nb2_draw_dist(r::Real, μ::Real) =
+    r >= 1e12 * max(μ, 1.0) ? Poisson(μ) : NegativeBinomial(r, r / (r + μ))
+_nb1_draw_dist(φ::Real, μ::Real) =
+    φ <= 1e-12 ? Poisson(μ) : NegativeBinomial(μ / φ, 1 / (1 + φ))
+
+_cov_sample(f::NegativeBinomial, μ, nt, rng) = rand(rng, _nb2_draw_dist(f.r, max(μ, 1e-12)))
+_cov_sample(f::NB1, μ, nt, rng) = rand(rng, _nb1_draw_dist(f.φ, max(μ, 1e-12)))
 _cov_sample(::Binomial, μ, nt, rng)         = rand(rng, Binomial(nt, clamp(μ, 1e-12, 1 - 1e-12)))
 function _cov_sample(f::Beta, μ, nt, rng)
     m = clamp(μ, 1e-6, 1 - 1e-6)
@@ -391,6 +420,17 @@ _cov_sample(::Exponential, μ, nt, rng)      = rand(rng, Exponential(max(μ, 1e-
 # broadcast in-domain (the values there are computed then zeroed).
 _cov_placeholder(::Beta) = 0.5                       # in (0,1)
 _cov_placeholder(f)      = 0.0                        # counts / Gamma (Zemp uses max(·,ε))
+
+# Post-fit `Y` / `mask` for the covariate-kernel fits (GllvmCovFit, RowEffectFit,
+# GllvmSpeciesCovFit, FourthCornerFit): the mask is derived from `missing` cells of `Y` and
+# combined with an explicit `mask` as the fitters do (`_resolve_obs_mask_cells`); `missing`
+# cells are replaced by the fitters' placeholder so the typed methods run (the mask keeps
+# those cells out of the mode search). Complete `Y`, `mask = nothing`: `(Y, nothing)`.
+function _cov_postfit_Y_mask(fam, Y::AbstractMatrix, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Missing <: eltype(Y) && (Y = map(y -> ismissing(y) ? _cov_placeholder(fam) : y, Y))
+    return Y, msk
+end
 
 # Link-scale latent proxy for the warm start (per family).
 function _cov_zemp(family, Y::AbstractMatrix, N::AbstractMatrix, link::Link)
@@ -417,7 +457,10 @@ covariate coefficients `γ` (length q, including fixed-zero entries), `γ_fixed`
 `loglik`, `converged`, and `iterations`. `prior_metadata` is `nothing` without priors; with
 priors it records the input table, resolved targets, separate penalties, and the combined
 penalized objective. `convergence` records the objective, gradient, boundary, and Hessian
-checks used for the final status.
+checks used for the final status. `N` is the p×n training trial matrix of a Binomial fit
+(`nothing` for other families, and for a fit built with the older constructor);
+[`simulate`](@ref), [`getLV`](@ref), [`predict`](@ref) and [`fitted`](@ref) use it
+when no `N` is passed.
 """
 struct GllvmCovFit
     # Distributions markers (Poisson, NB2, …) plus custom NB1(φ) for the
@@ -434,6 +477,29 @@ struct GllvmCovFit
     iterations::Int
     prior_metadata::Any
     convergence::FitConvergence
+    N::Union{Nothing, Matrix{Int}}   # Binomial training trials (p×n); `nothing` = none
+end
+# Pre-N compat tier (12 positional args): no stored trials.
+GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+            prior_metadata, convergence) =
+    GllvmCovFit(family, β, γ, γ_fixed, Λ, dispersion, link, loglik, converged, iterations,
+                prior_metadata, convergence, nothing)
+
+# Trials to keep on the fit: an Int copy when every count is a finite whole number, else
+# `nothing` (a fit on fractional or non-finite counts keeps its old outcome: no stored N).
+_cov_stored_trials(Nm::AbstractMatrix) =
+    all(x -> x isa Real && isfinite(x) && x == round(x), Nm) ? Matrix{Int}(Nm) : nothing
+
+# Trial matrix for a covariate-fit post-fit call that was given no `N`: the stored
+# training trials when they fit the `n` sites, one trial when none were stored or all are
+# one, and an error when multi-trial training counts cannot be reused at a new `n`.
+function _cov_default_trials(fit::GllvmCovFit, p::Integer, n::Integer)
+    stored = fit.N
+    (stored === nothing || all(==(1), stored)) && return fill(1, p, n)
+    size(stored) == (p, n) && return stored
+    throw(ArgumentError(
+        "this Binomial fit was made with trial counts N of size $(size(stored)); the call has " *
+        "$n sites, so pass N (p×n) explicitly"))
 end
 
 function Base.getproperty(f::GllvmCovFit, name::Symbol)
@@ -555,6 +621,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         loading_ridge = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _refuse_fit_gllvm_cov_family(family)
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -789,5 +856,47 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
             log_prior, objective=loglik + log_prior))
     end
     return GllvmCovFit(family, β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, disp̂,
-        lk, loglik, conv, iters, prior_metadata, diagnostics)
+        lk, loglik, conv, iters, prior_metadata, diagnostics,
+        family isa Binomial ? _cov_stored_trials(Nm) : nothing)
+end
+
+# Post-fit response check for the getLV / predict methods of the fit types built on the
+# offset-aware Laplace kernel (row-effect, random-row, species-covariate, fourth-corner,
+# constrained-ordination, quadratic). The latent scores are conditional modes GIVEN `Y`,
+# and the mode search has no error path: a NaN cell makes the first step non-finite and
+# the whole site is returned at z = 0, and a Binomial count above the trial count (what
+# an omitted `N` gives after an `N > 1` fit) yields a finite, wrong mode. Both are
+# refused here, with the fitters' own support table (`_family_support_kind`).
+# `N` may have more columns than `Y` (only the first `size(Y, 2)` are read). A method with a
+# `mask` keyword passes its resolved observation mask as `mask` (`false` cells are not read, so
+# they are not checked) and `takes_mask = true`, which changes the advice in the message.
+function _check_postfit_response(family, Y::AbstractMatrix, N, caller::AbstractString;
+        mask = nothing, takes_mask::Bool = false)
+    p, n = size(Y)
+    N === nothing || (size(N, 1) == p && size(N, 2) >= n) || throw(DimensionMismatch(
+        "$caller: N must have a row for each row and a column for each column of Y, " *
+        "$(size(Y)); got $(size(N))"))
+    kind = _family_support_kind(family)
+    kind === nothing && return nothing
+    for s in 1:n, t in 1:p
+        (mask === nothing || mask[t, s]) || continue
+        y = Y[t, s]
+        nt = N === nothing ? 1 : N[t, s]
+        _in_support(kind, y, nt) && continue
+        trials = kind === :binomial ? " with N[$t, $s] = $nt" : ""
+        hint = if kind === :binomial && N === nothing && isfinite(y) && y > nt
+            " `N` was not given, so one trial per cell is assumed: pass the trial counts the " *
+            "model was fitted with."
+        elseif takes_mask
+            " If this cell was masked or missing in the fit, mark it `missing` in Y or pass " *
+            "the observation mask as `mask` (true = observed)."
+        else
+            " If this cell was masked or missing in the fit, put a valid value there: this " *
+            "method takes no mask, so it uses that value as an observed response."
+        end
+        throw(ArgumentError("$caller: Y[$t, $s] = $y is outside the " *
+            _support_text(kind) * trials * ". The latent scores are conditional modes " *
+            "given Y, so every observed cell must hold a valid response." * hint))
+    end
+    return nothing
 end
