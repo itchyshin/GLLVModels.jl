@@ -115,6 +115,9 @@ end
 # variance trials (σ² → 0 / Inf / NaN).
 const _PHYLO_PENALTY = 1e12
 
+# `exp(log σ²_eps)` can underflow to 0 or overflow to Inf; `build_node_perspecies` refuses 0.
+_phylo_eps_ok(σ²_eps::Real) = isfinite(σ²_eps) && σ²_eps > 0
+
 # Half-width of the admitted log-variance window, measured from log(var(y)).
 const _PHYLO_LOGVAR_HALFWIDTH = 50.0
 
@@ -222,6 +225,7 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
             (all(isfinite, θ) && abs(θ[1] - lv) < _PHYLO_LOGVAR_HALFWIDTH &&
                 abs(θ[2] - lv) < _PHYLO_LOGVAR_HALFWIDTH) || return _PHYLO_PENALTY
             σ²_phy = exp(θ[1]); σ²_eps = exp(θ[2])
+            _phylo_eps_ok(σ²_eps) || return _PHYLO_PENALTY
             st = build_state(fill(sqrt(σ²_phy), p), σ²_eps)
             v = _phylo_negll(st, yf, _phylo_profile_mu(st, yf))
             return isfinite(v) ? v : _PHYLO_PENALTY
@@ -230,8 +234,9 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
                              autodiff = :finite)
         θ̂ = Optim.minimizer(res)
         σ²_phy = exp(θ̂[1]); σ²_eps = exp(θ̂[2])
-        st = build_state(fill(sqrt(σ²_phy), p), σ²_eps)
-        μ̂ = _phylo_profile_mu(st, yf)
+        # A constant y starts, and stays, at log σ² = -Inf: no state to build, μ̂ is NaN.
+        μ̂ = _phylo_eps_ok(σ²_eps) ?
+            _phylo_profile_mu(build_state(fill(sqrt(σ²_phy), p), σ²_eps), yf) : NaN
         conv, nll = _phylo_verdict(Optim.converged(res) && _phylo_g_met(res, g_tol), Optim.minimum(res))
         return PhyloGaussianFit(μ̂, σ²_phy, σ²_eps, nll, conv, Optim.iterations(res))
     else
@@ -245,6 +250,7 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
             (all(isfinite, θ) && abs(θ[2] - lv) < _PHYLO_LOGVAR_HALFWIDTH &&
                 abs(θ[3] - lv) < _PHYLO_LOGVAR_HALFWIDTH) || return _PHYLO_PENALTY
             μ = my + sy * θ[1]; σ²_phy = exp(θ[2]); σ²_eps = exp(θ[3])
+            _phylo_eps_ok(σ²_eps) || return _PHYLO_PENALTY
             st = build_state(fill(sqrt(σ²_phy), p), σ²_eps)
             v = _phylo_negll(st, yf, μ)
             return isfinite(v) ? v : _PHYLO_PENALTY
