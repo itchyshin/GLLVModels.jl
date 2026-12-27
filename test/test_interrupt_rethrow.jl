@@ -146,7 +146,8 @@ end
         @test log.n == 2
         @test occursin("first", log.first) && !occursin("second", log.first)
         # No recorder installed: swallowing is a silent no-op, an interrupt still escapes.
-        @test GLLVModels._CI_ERRLOG[] === nothing
+        @test GLLVModels._ci_errlog() === nothing
+        @test !haskey(task_local_storage(), GLLVModels._CI_ERRLOG_KEY)
         @test (try; error("x"); catch e; GLLVModels._ci_swallowed(e); end) === nothing
         @test_throws InterruptException (try
             throw(InterruptException())
@@ -155,13 +156,75 @@ end
         end)
         # The log is restored after an exception, and nested counts reach the outer log.
         @test_throws ErrorException GLLVModels._ci_collect(() -> error("boom"))
-        @test GLLVModels._CI_ERRLOG[] === nothing
+        @test GLLVModels._ci_errlog() === nothing
+        @test !haskey(task_local_storage(), GLLVModels._CI_ERRLOG_KEY)
         _, outer = GLLVModels._ci_collect() do
             GLLVModels._ci_collect() do
                 try; error("inner"); catch e; GLLVModels._ci_swallowed(e); end
             end
         end
         @test outer.n == 1 && occursin("inner", outer.first)
+        # Read / write / clear helpers go through task_local_storage.
+        helper_log = GLLVModels._CIErrorLog(nothing, 0)
+        GLLVModels._ci_errlog!(helper_log)
+        @test GLLVModels._ci_errlog() === helper_log
+        @test task_local_storage(GLLVModels._CI_ERRLOG_KEY) === helper_log
+        GLLVModels._ci_clear_errlog!()
+        @test GLLVModels._ci_errlog() === nothing
+        @test !haskey(task_local_storage(), GLLVModels._CI_ERRLOG_KEY)
+        src = read(joinpath(pkgdir(GLLVModels), "src", "confint_family.jl"), String)
+        @test occursin("task_local_storage", src)
+        @test !occursin("_CI_ERRLOG = Ref", src)
+    end
+
+    @testset "error log is task-local under concurrent tasks" begin
+        # Two overlapping `_ci_collect` calls must not share a module-level log.
+        ready = Channel{Symbol}(1)
+        go = Channel{Symbol}(1)
+        t1 = Threads.@spawn GLLVModels._ci_collect() do
+            put!(ready, :t1)
+            take!(go)
+            try
+                error("task-one")
+            catch e
+                GLLVModels._ci_swallowed(e)
+            end
+            GLLVModels._ci_errlog()
+        end
+        t2 = Threads.@spawn GLLVModels._ci_collect() do
+            take!(ready)
+            put!(go, :t2)
+            try
+                error("task-two")
+            catch e
+                GLLVModels._ci_swallowed(e)
+            end
+            GLLVModels._ci_errlog()
+        end
+        seen1, log1 = fetch(t1)
+        seen2, log2 = fetch(t2)
+        @test log1.n == 1 && occursin("task-one", log1.first)
+        @test log2.n == 1 && occursin("task-two", log2.first)
+        @test seen1 === log1 && seen2 === log2
+        @test GLLVModels._ci_errlog() === nothing
+    end
+
+    @testset "parallel workers record into the parent task log" begin
+        _, log = GLLVModels._ci_collect() do
+            parent = GLLVModels._ci_errlog()
+            Threads.@threads for i in 1:4
+                GLLVModels._ci_with_errlog(parent) do
+                    try
+                        error("worker-$i")
+                    catch e
+                        GLLVModels._ci_swallowed(e)
+                    end
+                end
+            end
+        end
+        @test log.n == 4
+        @test log.first isa String && occursin("worker-", log.first)
+        @test GLLVModels._ci_errlog() === nothing
     end
 
     @testset "family confint: clean fit has first_error = nothing and no warning" begin
