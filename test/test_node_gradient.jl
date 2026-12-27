@@ -221,3 +221,42 @@ end
         @info "node BLUP max-rel ($shape, p=$p)" rel = relmax(û, û_ref)
     end
 end
+
+# K_B = 0 is the phylogeny-only model (no unit-tier loadings). The value worked
+# but the gradient threw "reducing over an empty collection" from `_CinvM`.
+@testset "sparse_phy_grad with no unit-tier loadings (K_B = 0)" begin
+    Random.seed!(20261214)
+    p, n = 6, 5
+    phy = GLLVModels.random_balanced_tree(p; branch_length = 0.3)
+    y = randn(p, n)
+    Λ0 = zeros(p, 0)
+    σ_eps, σ²_phy = 0.7, 0.8
+    h = 1e-6
+    relerr(a, b) = abs(a - b) / max(1.0, abs(b))
+
+    @testset "$(route)" for route in (:phylo_unique, :phylo_latent)
+        λ = 0.4 .+ rand(p)
+        # phylo_unique takes the node-frame route, phylo_latent the leaf-block route.
+        kw(v) = route === :phylo_unique ? (; σ_phy = v) : (; Λ_phy = reshape(v, p, 1))
+        val(se, s2, v) = GLLVModels.sparse_phy_value(
+            GLLVModels.build_sparse_phy_state(y, Λ0, se; phy = phy, σ²_phy = s2, kw(v)...))
+        st = GLLVModels.build_sparse_phy_state(y, Λ0, σ_eps; phy = phy, σ²_phy = σ²_phy, kw(λ)...)
+        g = GLLVModels.sparse_phy_grad(st)
+
+        @test size(g.dΛ_B) == (p, 0)
+        @test val(σ_eps, σ²_phy, λ) ≈
+              GLLVModels.gaussian_marginal_loglik(y, Λ0, σ_eps; σ_phy = λ,
+                  Σ_phy = σ²_phy .* GLLVModels.sigma_phy_dense(phy)) rtol = 1e-10
+        fd_phy = (val(σ_eps, σ²_phy + h, λ) - val(σ_eps, σ²_phy - h, λ)) / (2h)
+        @test relerr(g.dσ²_phy, fd_phy) < 1e-6
+        s2e = σ_eps^2
+        fd_eps = (val(sqrt(s2e + h), σ²_phy, λ) - val(sqrt(s2e - h), σ²_phy, λ)) / (2h)
+        @test relerr(g.dσ²_eps, fd_eps) < 1e-6
+        gλ = route === :phylo_unique ? g.dσ_phy : vec(g.dΛ_phy)
+        for t in 1:p
+            e = zeros(p); e[t] = h
+            fd_t = (val(σ_eps, σ²_phy, λ .+ e) - val(σ_eps, σ²_phy, λ .- e)) / (2h)
+            @test relerr(gλ[t], fd_t) < 1e-6
+        end
+    end
+end

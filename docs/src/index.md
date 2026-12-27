@@ -131,7 +131,7 @@ fit = fit_gaussian_gllvm(Y; K = K)
 
 fit.converged
 R = correlation(fit)          # model-implied trait correlations
-shared = communality(fit)     # shared fraction for each trait, from 0 to 1
+shared = communality(fit; denominator = :site)  # shared fraction for each trait, from 0 to 1
 ```
 
 ![Model-implied cross-response correlations from a simulated two-factor GLLVM fit](assets/correlation_heatmap.png)
@@ -156,7 +156,7 @@ Gaussian models after you have completed this first fit.
 For this shared-residual Gaussian fit, the usual report-ready quantities are:
 
 - `sigma_y_site(fit)` for the among-response covariance `Σ_y`;
-- `communality(fit)` for the shared-variance fraction per response;
+- `communality(fit; denominator = :site)` for the shared-variance fraction per response;
 - `correlation(fit)` for model-implied cross-response correlations;
 - `getLV(fit, Y)` and `getLoadings(fit)` for ordination scores and loadings.
 

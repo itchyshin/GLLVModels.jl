@@ -143,6 +143,20 @@ using GLLVModels: StatsAPI, coef, vcov, nobs, dof, loglikelihood, aic, bic, stde
         @test StatsAPI.loglikelihood(fit_cov) ≈ fit_cov.loglik
         @test length(StatsAPI.coef(fit_cov)) == length(fit_cov.γ)
         @test StatsAPI.nobs(fit_cov, Y_pois) == pn
+        se_γ = StatsAPI.stderror(fit_cov, Y_pois; X = X_3d)
+        @test length(se_γ) == length(StatsAPI.coef(fit_cov))
+        @test se_γ == GLLVModels.confint(fit_cov, Y_pois; method = :wald, X = X_3d, parm = "gamma").se
+        # A coefficient held at 0 by `γ_fixed` keeps its place, with standard error 0.
+        fit_fix = fit_gllvm_cov(Y_pois; X = X_3d, K = K, family = Poisson(),
+                                γ_fixed = [false, true])
+        se_fix = StatsAPI.stderror(fit_fix, Y_pois; X = X_3d)
+        @test length(se_fix) == length(StatsAPI.coef(fit_fix)) == 2
+        @test se_fix[2] == 0 && StatsAPI.coef(fit_fix)[2] == 0
+        @test isequal(se_fix[1:1], GLLVModels.confint(fit_fix, Y_pois; method = :wald, X = X_3d,
+                                                      parm = "gamma[1]").se)
+        fit_all = fit_gllvm_cov(Y_pois; X = X_3d, K = K, family = Poisson(),
+                                γ_fixed = [true, true])
+        @test StatsAPI.stderror(fit_all, Y_pois; X = X_3d) == [0.0, 0.0]
         s = summary(fit_cov)
         @test occursin("GLLVM Covariates fit", s)
     end
@@ -176,6 +190,23 @@ using GLLVModels: StatsAPI, coef, vcov, nobs, dof, loglikelihood, aic, bic, stde
         @test StatsAPI.nobs(fit_tw, Y_tw) == pn
         s = summary(fit_tw)
         @test occursin("Tweedie GLLVM fit", s)
+    end
+
+    @testset "IC accessors warn when not converged (#1465)" begin
+        Random.seed!(7)
+        Y_nc = rand(Poisson(2), 4, 10)
+        fit_nc = fit_poisson_gllvm(Y_nc; K = 2, iterations = 2)
+        @test !fit_nc.converged
+        ll = fit_nc.loglik
+        ll_out, aic_out, bic_out = @test_logs (:warn, r"converged == false") begin
+            loglikelihood(fit_nc)
+            loglikelihood(fit_nc)
+            a = aic(fit_nc)
+            b = bic(fit_nc, Y_nc)
+            (loglikelihood(fit_nc), a, b)
+        end
+        @test isfinite(ll_out) && isfinite(aic_out) && isfinite(bic_out)
+        @test ll_out ≈ ll
     end
 
     # 10. Re-exported symbols check
