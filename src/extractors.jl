@@ -576,9 +576,9 @@ end
     extract_communality(fit, Y::AbstractMatrix; kwargs...) -> Vector
 
 Non-Gaussian twin: forwards to `communality(fit, Y; kwargs...)`
-(src/link_residual.jl) for `PoissonFit`, `NBFit`, `BetaFit`, `GammaFit`,
-`BinomialFit`, `OrdinalFit`, `OrdinalPerTraitFit`, `StudentTFit` and the
-grouped-dispersion fits `NBGroupedFit`, `GammaGroupedFit` and `BetaGroupedFit`.
+(src/link_residual.jl) for `PoissonFit`, `NBFit`, `NBGroupedFit`, `BetaFit`, `GammaFit`,
+`BinomialFit`, `OrdinalFit`, `OrdinalPerTraitFit`, `StudentTFit` and the other
+grouped-dispersion fits `GammaGroupedFit` and `BetaGroupedFit`.
 """
 extract_communality(fit::Union{_NonGaussianLatentFit, BinomialFit, OrdinalFit,
                                 OrdinalPerTraitFit, _GroupedLatentFit},
