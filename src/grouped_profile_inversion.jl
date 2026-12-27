@@ -1,13 +1,19 @@
 # Callback-only LR inversion. Model construction and nuisance optimisation are
 # separate: every numerical point must arrive with an accepted refit receipt.
 
+function _profile_variance_float(v::Real)
+    value = Float64(v)
+    isfinite(value) && v >= 0 && (iszero(v) || value > 0) ||
+        throw(ArgumentError("profile variance must be finite and nonnegative without underflow to zero"))
+    return value
+end
+
 function _profile_lr_refit(baseline_nll::Real, fixed_variance::Real, refit;
         tol_D::Real=1e-4, tol_neg=nothing, stage::Symbol=:evaluate)
     baseline = Float64(baseline_nll)
-    v = Float64(fixed_variance)
+    v = _profile_variance_float(fixed_variance)
     isfinite(baseline) && !_fd_failed(baseline) ||
         throw(ArgumentError("profile baseline must be a finite valid objective"))
-    isfinite(v) && v >= 0 || throw(ArgumentError("profile variance must be finite and nonnegative"))
     isfinite(tol_D) && tol_D > 0 || throw(ArgumentError("tol_D must be positive and finite"))
     tol_neg === nothing || (tol_neg isa Real && isfinite(tol_neg) && tol_neg >= 0) ||
         throw(ArgumentError("tol_neg must be nothing or finite and nonnegative"))
@@ -15,8 +21,10 @@ function _profile_lr_refit(baseline_nll::Real, fixed_variance::Real, refit;
     all(name -> hasproperty(receipt, name), (:accepted, :objective_nll, :status, :provenance)) ||
         throw(ArgumentError("profile refit callback returned an incomplete receipt"))
     receipt.accepted isa Bool || throw(ArgumentError("refit accepted must be Boolean"))
+    receipt.objective_nll isa Real || throw(ArgumentError("refit objective must be real"))
     for metadata in (receipt, receipt.provenance)
-        !hasproperty(metadata, :fixed_variance) || metadata.fixed_variance == v ||
+        !hasproperty(metadata, :fixed_variance) ||
+            (metadata.fixed_variance isa Real && metadata.fixed_variance == v) ||
             throw(ArgumentError("refit receipt is bound to a different variance"))
     end
     value = Float64(receipt.objective_nll)
@@ -51,21 +59,26 @@ function _profile_provenance_identity(provenance)
 end
 
 function _profile_trace_reenters(points, origin, side, cutoff, tolerance)
-    accepted = filter(points) do point
-        hasproperty(point, :fixed_variance) && hasproperty(point, :lr) || return false
+    # Compare variances directly. Distances from a large center can round to
+    # the same number, and contradictory refits at one variance must fail in
+    # either evaluation order.
+    lower = side === :lower
+    first_outside = lower ? -Inf : Inf
+    last_inside = lower ? Inf : -Inf
+    for point in points
+        hasproperty(point, :fixed_variance) && hasproperty(point, :lr) || continue
         ok = hasproperty(point, :refit_accepted) ? point.refit_accepted :
             hasproperty(point, :accepted) && point.accepted
         v = point.fixed_variance
-        return ok && isfinite(v) && isfinite(point.lr) &&
-            (side === :lower ? 0 <= v <= origin : v >= origin)
+        ok && isfinite(v) && isfinite(point.lr) &&
+            (lower ? 0 <= v <= origin : v >= origin) || continue
+        if point.lr > cutoff && point.lr - cutoff > tolerance
+            first_outside = lower ? max(first_outside, v) : min(first_outside, v)
+        elseif point.lr < cutoff && cutoff - point.lr > tolerance
+            last_inside = lower ? min(last_inside, v) : max(last_inside, v)
+        end
     end
-    ordered = sort(accepted; by=point -> abs(point.fixed_variance-origin))
-    outside_seen = false
-    for point in ordered
-        point.lr > cutoff + tolerance && (outside_seen = true)
-        outside_seen && point.lr < cutoff - tolerance && return true
-    end
-    return false
+    return lower ? last_inside <= first_outside : last_inside >= first_outside
 end
 
 """
@@ -78,6 +91,8 @@ callback `refit(v, stage)` supplies accepted objective values and provenance;
 failed refits are never outside-bracket evidence. Retain raw LR values, verify
 the final endpoint by refitting, and refuse observed outward re-entry. This
 helper neither expands a bracket nor proves global optimality or coverage.
+`maxiter` limits midpoint evaluations. An existing bracket root still requires
+a verification refit even when no midpoint evaluations are allowed.
 `center_v` is the fitted variance: supply it explicitly when `inside_v` is a
 later bracket point. Historical points require complete objective/provenance
 receipts and are revalidated; the entire observed path from the center counts.
@@ -91,13 +106,10 @@ function _profile_invert_callback(baseline_nll::Real, refit; side::Symbol,
     isfinite(tol_D) && 0 < tol_D < cutoff ||
         throw(ArgumentError("tol_D must be positive, finite, and smaller than cutoff"))
     maxiter >= 0 || throw(ArgumentError("maxiter must be nonnegative"))
-    origin, edge = Float64(inside_v), Float64(outside_v)
-    isfinite(origin) && isfinite(edge) && min(origin, edge) >= 0 ||
-        throw(ArgumentError("bracket variances must be finite and nonnegative"))
+    origin, edge = _profile_variance_float(inside_v), _profile_variance_float(outside_v)
     (side === :lower ? edge < origin : edge > origin) ||
         throw(ArgumentError("outside_v must lie outward from inside_v"))
-    center = Float64(center_v)
-    isfinite(center) && center >= 0 || throw(ArgumentError("center_v must be finite and nonnegative"))
+    center = _profile_variance_float(center_v)
     (side === :lower ? origin <= center : origin >= center) ||
         throw(ArgumentError("inside_v must lie on the requested side of center_v"))
     points = Any[]
@@ -135,12 +147,15 @@ function _profile_invert_callback(baseline_nll::Real, refit; side::Symbol,
         receipt = hasproperty(prior, :refit_receipt) ? prior.refit_receipt :
             (accepted=prior.refit_accepted, objective_nll=prior.objective_nll,
              status=prior.status, provenance=prior.provenance)
-        isequal(receipt.objective_nll, prior.objective_nll) &&
-            isequal(receipt.provenance, prior.provenance) &&
-            receipt.accepted == prior.refit_accepted ||
-            throw(ArgumentError("observed profile point disagrees with its retained receipt"))
         point = _profile_lr_refit(baseline_nll, prior.fixed_variance,
             (v, stage) -> receipt; tol_D=tol_D, tol_neg=tol_neg, stage=:observed_verify)
+        # A retained receipt preserves its original numeric type. A point made
+        # by _profile_lr_refit stores the converted Float64 objective.
+        (isequal(receipt.objective_nll, prior.objective_nll) ||
+            (prior.objective_nll isa Float64 && isequal(point.objective_nll, prior.objective_nll))) &&
+            isequal(receipt.provenance, prior.provenance) &&
+            receipt.accepted === prior.refit_accepted ||
+            throw(ArgumentError("observed profile point disagrees with its retained receipt"))
         push!(points, point)
         _profile_point_usable(point) || return finish(refusal(point))
         prior.status in (:accepted, :roundoff_adjusted) || return finish(refusal(prior))
@@ -156,23 +171,30 @@ function _profile_invert_callback(baseline_nll::Real, refit; side::Symbol,
     outside = evaluate(edge, :bracket_outside)
     _profile_point_usable(outside) || return finish(refusal(outside))
     reentry() && return finish(:nonmonotone_profile)
-    if side === :lower && iszero(edge) && outside.lr <= cutoff + tol_D
-        status = abs(outside.lr-cutoff) <= tol_D ? :boundary_crossing : :boundary_inside
+    # Adding the tolerance to the cutoff can round outward by an ulp.
+    residual = outside.lr - cutoff
+    if side === :lower && iszero(edge) && residual <= tol_D
+        status = abs(residual) <= tol_D ? :boundary_crossing : :boundary_inside
         return finish(status; endpoint=0.0, at_boundary=true, endpoint_check=outside)
     end
     outside.lr >= cutoff || return finish(:invalid_bracket)
+    function verify(trial)
+        final = evaluate(trial.fixed_variance, :endpoint_verify)
+        _profile_point_usable(final) || return finish(refusal(final); endpoint_check=final)
+        reentry() && return finish(:nonmonotone_profile; endpoint_check=final)
+        abs(final.lr-cutoff) <= tol_D || return finish(:root_not_verified; endpoint_check=final)
+        return finish(:root_verified; endpoint=final.fixed_variance, endpoint_check=final)
+    end
+    residual <= tol_D && return verify(outside)
+    inside.lr == cutoff && return verify(inside)
     for _ in 1:maxiter
-        trial = abs(outside.lr-cutoff) <= tol_D ? outside :
-            evaluate(inside.fixed_variance/2 + outside.fixed_variance/2, :root_iteration)
+        lo, hi = minmax(inside.fixed_variance, outside.fixed_variance)
+        mid = lo + (hi - lo) / 2
+        lo < mid < hi || break
+        trial = evaluate(mid, :root_iteration)
         _profile_point_usable(trial) || return finish(refusal(trial))
         reentry() && return finish(:nonmonotone_profile)
-        if abs(trial.lr-cutoff) <= tol_D
-            final = evaluate(trial.fixed_variance, :endpoint_verify)
-            _profile_point_usable(final) || return finish(refusal(final); endpoint_check=final)
-            reentry() && return finish(:nonmonotone_profile; endpoint_check=final)
-            abs(final.lr-cutoff) <= tol_D || return finish(:root_not_verified; endpoint_check=final)
-            return finish(:root_verified; endpoint=final.fixed_variance, endpoint_check=final)
-        end
+        abs(trial.lr-cutoff) <= tol_D && return verify(trial)
         if trial.lr < cutoff
             inside = trial
         else
