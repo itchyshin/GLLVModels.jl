@@ -18,6 +18,13 @@
 
 using LinearAlgebra
 
+# Second moments (`y * y'`, `y .^ 2`) of an integer matrix are evaluated in
+# `eltype(y)`, so a narrow integer type wraps around without an error:
+# `Int8(100) * Int8(100) == 16`. Integer responses are therefore widened to
+# Float64 before any moment is taken. Other element types pass through unchanged.
+_float_moment_input(y::AbstractMatrix) = y
+_float_moment_input(y::AbstractMatrix{<:Integer}) = Matrix{Float64}(y)
+
 """
     ppca_init(y::AbstractMatrix, K::Integer; lower_tri::Bool = true) -> (Λ, σ_eps)
 
@@ -48,6 +55,7 @@ function ppca_init(y::AbstractMatrix, K::Integer; lower_tri::Bool = true)
     p, n = size(y)
     K ≥ 1 || throw(ArgumentError("K must be ≥ 1"))
     K < p || throw(ArgumentError("PPCA requires K < p; got K=$K, p=$p"))
+    y = _float_moment_input(y)
 
     # Sample covariance (ML estimator uses n, not n - 1)
     S = (y * y') ./ n              # p × p

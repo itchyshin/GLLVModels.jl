@@ -36,6 +36,11 @@ returned unrotated.
 The rotation is orthogonal, so the fit is preserved exactly: the linear-predictor
 contribution `sites * species' == S * L'` for any `R` with `R'R = I`.
 
+This principal site-score rotation differs from the loading SVD used by
+[`getLV`](@ref), [`getLoadings`](@ref), and [`rotation`](@ref) at default
+`rotate=true`. For biplots, pair `sites` with `species` from this call—not with
+[`getLoadings`](@ref).
+
 `Y` (the `p×n` response matrix) must match what was passed to the fitting call — the
 fit does not store the data. Any other keyword (`X`, `N`, `X_lv`, `mask`, ...) is
 forwarded to `getLV`, so pass the same design the fit used: a `GllvmFit` with fixed
@@ -51,7 +56,10 @@ function ordination(fit, Y; rotate::Bool = true, kwargs...)
         return (sites = S, species = L, rotation = Matrix{Float64}(I, K, K))
     end
     Sc = S .- mean(S; dims = 1)
-    R = Matrix(svd(Sc).V)                   # K×K right singular vectors (principal axes)
+    # With fewer sites than axes (n < K) the thin SVD returns a K×n V, which would drop
+    # K - n axes and break `sites * species' == S * L'`, so take the full SVD there. For
+    # n >= K the thin V is already K×K, and the full SVD would also build an n×n matrix.
+    R = Matrix(svd(Sc; full = size(Sc, 1) < K).V)   # K×K right singular vectors (principal axes)
     return (sites = S * R, species = L * R, rotation = R)
 end
 
@@ -127,6 +135,9 @@ function ordiplot(fit, Y; rotate::Bool = true, biplot::Bool = true,
     # centred site scores (the "% variance per axis" shown on ordination plots).
     Sc = S .- mean(S; dims = 1)
     s = svd(Sc).S
+    # With fewer sites than axes (n < K) the SVD has only n singular values; the
+    # remaining K - n axes carry no site variance, so pad with zeros to length K.
+    s = vcat(s, zeros(K - length(s)))
     tot = sum(abs2, s)
     axis_prop = tot > 0 ? (s .^ 2) ./ tot : fill(1.0 / K, K)
 

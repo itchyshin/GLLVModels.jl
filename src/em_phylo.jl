@@ -811,6 +811,66 @@ end
 # the signature rather than the signature itself.
 const EM_DEFAULT_TOL = 1e-9
 
+# `em_fit_phylo(...; phy = phy)` fits the tree's own tip covariance
+# `S Q_cond⁻¹ S'` (= `sigma_phy_dense(phy)`), not the Σ_phy argument. Compare
+# the two through three fixed probe vectors: O(p²) for the dense products on a
+# matrix the caller already holds, O(p) for the tree side, so the sparse path
+# keeps its cost. A relative gap above `_EM_PHYLO_SIGMA_MATCH_RTOL` refuses. The
+# limit is loose on purpose: a Σ_phy rounded to 4 decimals, one with 1e-6 added to
+# the diagonal, and the tree's own `sigma_phy_dense(phy)` when tip branches are near
+# 1e-9 (a badly conditioned dense inverse) are all still that tree's covariance.
+const _EM_PHYLO_SIGMA_MATCH_RTOL = 1e-3
+
+function _em_phylo_check_sigma_matches_tree(Σ_phy::AbstractMatrix,
+                                            phy::GLLVModels.AugmentedPhy{Float64})
+    p = phy.n_leaves
+    Q_cond, leaf_pos = _phylo_qcond(phy)
+    chol_Qcond = cholesky(Symmetric(Q_cond))
+    rhs = zeros(Float64, size(Q_cond, 1))
+    probes = (ones(Float64, p),
+              Float64[cos(t) for t in 1:p],
+              Float64[(isodd(t) ? 1.0 : -1.0) * t / p for t in 1:p])
+    for v in probes
+        fill!(rhs, 0.0)
+        @inbounds for t in 1:p
+            rhs[leaf_pos[t]] = v[t]
+        end
+        sol = chol_Qcond \ rhs
+        tree_v = Float64[sol[leaf_pos[t]] for t in 1:p]
+        given_v = Σ_phy * v
+        gap = norm(given_v .- tree_v)
+        scale = max(norm(tree_v), norm(given_v))
+        (isfinite(gap) && gap <= _EM_PHYLO_SIGMA_MATCH_RTOL * scale) ||
+            throw(ArgumentError(
+                "em_fit_phylo: Σ_phy is not the tip covariance of `phy` (relative " *
+                "difference $(round(gap / scale; sigdigits = 3))). With `phy` supplied the " *
+                "E-step and the log-likelihood use the tree and Σ_phy would be ignored. " *
+                "Pass Σ_phy = sigma_phy_dense(phy), or set force_dense_estep = true " *
+                "(or drop `phy`) to fit with the Σ_phy given."))
+    end
+    return nothing
+end
+
+# Check a caller's `σ_phy_init` (shared with `em_fit_phylo_squarem`). σ_phy = 0 is an
+# exact fixed point of the EM map (the phylogenetic E-step moments and the M-step
+# right-hand side are all zero there), so the fit stopped at once with converged = true
+# on the model without a phylogenetic term. The same holds inside each group of tips
+# that `Σ_phy` links (a daughter clade of the root, for a tree): if the whole group
+# starts at zero it stays there. That start is admitted, with a warning.
+function _em_phylo_check_sigma_phy_init(fname::AbstractString, σ_phy::AbstractVector)
+    all(isfinite, σ_phy) || throw(ArgumentError(
+        "$fname: σ_phy_init must be finite; got $(σ_phy)"))
+    all(iszero, σ_phy) && throw(ArgumentError(
+        "$fname: σ_phy_init must not be all zeros: σ_phy = 0 is a fixed point " *
+        "of the EM map, so the phylogenetic term could never enter the fit. " *
+        "Leave σ_phy_init unset for the data-scaled default."))
+    any(iszero, σ_phy) && @warn(
+        "$fname: σ_phy_init has zero entries. If all tips of a clade below the root start " *
+        "at zero they stay at zero, and the fit can stop at a lower log-likelihood with " *
+        "converged = true. Use non-zero starts, or leave σ_phy_init unset.")
+    return nothing
+end
+
 """
     em_fit_phylo(y, K_B, Σ_phy;
                  λ_init=nothing, σ_eps_init=nothing, σ_phy_init=nothing,
@@ -832,6 +892,9 @@ floor so rescaling `y` cannot flip the flags.
 
 When `assert_monotone` (default), a log-lik DECREASE beyond `1e-7` triggers an
 error — a monotone non-decrease is an EM invariant, so a decrease is a bug.
+The check stops once an M-step has clamped `σ_eps²` to the floor: a clamped
+step is not the M-step maximiser, so the invariant no longer applies and the
+fit is returned with `sigma_eps_boundary = true` instead.
 
 E-STEP PATH. The phylo block's per-trait posterior variance `diag(V_φ)` is the
 only O(p³) ingredient of the E-step. When the tree (`phy::AugmentedPhy`) is
@@ -845,7 +908,12 @@ cost differs. Set `force_dense_estep = true` to use the dense E-step even when
 `phy` is supplied (the dense path's BLAS is competitive at small p, and it is
 the only option when `phy` is omitted, since an `AugmentedPhy` cannot be
 recovered from the dense `Σ_phy` alone). When `phy === nothing` the dense path
-is always used regardless of `force_dense_estep`.
+is always used regardless of `force_dense_estep`. On the sparse path the
+covariance is read from `phy`, so `Σ_phy` must be that tree's tip covariance
+(`sigma_phy_dense(phy)`); a `Σ_phy` that differs by more than a relative 1e-3
+raises an `ArgumentError` rather than being ignored. A smaller difference, such as
+rounding to 4 decimals, is accepted, and the tree's own covariance is used.
+`λ_init` must be `p × K_B`.
 
 Note on `σ_phy` (#136; see the gllvmTMB parity page): here `σ_phy` is the
 signed row-model parameter of `fit_gaussian_gllvm` with no `Λ_phy` columns,
@@ -880,12 +948,27 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
         phy.n_leaves == p ||
             throw(ArgumentError("phy.n_leaves ($(phy.n_leaves)) must equal p ($p)"))
     end
+    # A start with the wrong number of columns used to replace K_B silently
+    # (the fit came back with size(Λ_B, 2) != K_B).
+    if λ_init !== nothing
+        size(λ_init) == (p, K_B) || throw(ArgumentError(
+            "λ_init must be p × K_B = $p × $K_B; got size $(size(λ_init))"))
+    end
+    if σ_eps_init !== nothing
+        (σ_eps_init isa Real && isfinite(σ_eps_init) && σ_eps_init != 0) ||
+            throw(ArgumentError(
+                "σ_eps_init must be a finite, non-zero number; got $(σ_eps_init)"))
+    end
 
     yf = Matrix{Float64}(y)
     # Sparse Takahashi E-step is the DEFAULT whenever the tree is available;
     # fall back to the dense E-step when `phy` is omitted (no AugmentedPhy to
     # build from the dense Σ_phy) or when `force_dense_estep` is requested.
     use_sparse = phy !== nothing && !force_dense_estep
+    # The sparse E-step and its log-lik read the covariance from `phy` and never
+    # look at Σ_phy, so a Σ_phy that is not the tree's covariance was ignored
+    # without a word. Refuse the mismatch instead of fitting a different model.
+    use_sparse && _em_phylo_check_sigma_matches_tree(Σ_phy, phy)
     # S7 item 4: ONE cache, shared across every E-step call of this fit, so
     # `chol_Q_eff`'s CHOLMOD symbolic analysis is done once (iteration 1) and
     # reused via `cholesky!` thereafter — the sparsity pattern is fit-invariant
@@ -915,7 +998,14 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     if λ_init === nothing || σ_eps_init === nothing
         Λ0, σ0 = GLLVModels.ppca_init(yf, K_B)
         Λ_B   = λ_init === nothing ? Matrix{Float64}(Λ0) : Matrix{Float64}(λ_init)
-        σ_eps = σ_eps_init === nothing ? float(σ0) : float(σ_eps_init)
+        # On exactly rank-K_B data PPCA returns a residual SD at rounding level
+        # (about 1e-8 of the data scale), far below the M-step's own floor, and
+        # the first log-lik Cholesky then fails with a raw PosDefException. Start
+        # the PPCA default from that same data-relative floor instead; a start
+        # the caller supplied is left alone.
+        σ_eps = σ_eps_init === nothing ?
+            max(float(σ0), sqrt(max(_sigma_eps2_data_floor(yf), float(eps())))) :
+            float(σ_eps_init)
     else
         Λ_B   = Matrix{Float64}(λ_init)
         σ_eps = float(σ_eps_init)
@@ -926,6 +1016,7 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     else
         Vector{Float64}(σ_phy_init)
     end
+    σ_phy_init === nothing || _em_phylo_check_sigma_phy_init("em_fit_phylo", σ_phy)
 
     loglik_trace = Float64[]
     loglik_prev  = -Inf
@@ -946,7 +1037,12 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
 
         if iter > 1
             inc = ll - loglik_prev
-            if assert_monotone && inc < -1e-7
+            # Once an M-step has clamped σ_eps² to the floor, that step was not
+            # the maximiser of the Q-function, so the EM guarantee no longer
+            # holds and a decrease is expected, not a bug. The fit is already
+            # marked `sigma_eps_boundary` / `converged = false`; raising here
+            # turned the documented boundary result into a crash.
+            if assert_monotone && !sigma_eps_boundary && inc < -1e-7
                 error("EM log-lik decreased by $(abs(inc)) at iter $iter " *
                       "(was $loglik_prev, now $ll) — EM monotonicity violated.")
             end
