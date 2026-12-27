@@ -113,7 +113,7 @@ Julia keyword. Only `"binomial"` is accepted. `separation = "fixed"` is
 stored but [`screen_gllvmtmb`](@ref) does not yet run that certificate.
 """
 function screen_control(;
-    screening_module::AbstractString = "binomial",
+    screening_module::Union{AbstractString,Symbol} = "binomial",
     rare_warn_n::Real = 10,
     rare_strong_n::Real = 5,
     prevalence_warn = (0.05, 0.95),
@@ -123,10 +123,11 @@ function screen_control(;
     discordant_warn_n::Real = 10,
     discordant_strong_n::Real = 5,
     hamming_rate_warn::Real = 0.01,
-    separation::AbstractString = "none",
+    separation::Union{AbstractString,Symbol} = "none",
     separation_tolerance::Real = 1e-4,
 )
-    screening_module == "binomial" ||
+    mod = String(screening_module)
+    mod == "binomial" ||
         throw(ArgumentError("screening_module must be \"binomial\"."))
     sep = String(separation)
     sep in ("none", "fixed") ||
@@ -135,7 +136,7 @@ function screen_control(;
     (isfinite(tol) && tol > 0) ||
         throw(ArgumentError("separation_tolerance must be one positive finite number."))
     return ScreenControl(
-        String(screening_module),
+        mod,
         _assert_count(rare_warn_n, "rare_warn_n"),
         _assert_count(rare_strong_n, "rare_strong_n"),
         _assert_probability_pair(prevalence_warn, "prevalence_warn"),
@@ -155,19 +156,22 @@ _link_name(::ProbitLink) = "probit"
 _link_name(::CLogLogLink) = "cloglog"
 _link_name(::IdentityLink) = "identity"
 _link_name(x::AbstractString) = lowercase(String(x))
+_link_name(x::Symbol) = lowercase(String(x))
 _link_name(::Any) = "unknown"
 
 _is_binomial_family(::Binomial) = true
 _is_binomial_family(::Bernoulli) = true
 _is_binomial_family(x::AbstractString) = lowercase(String(x)) == "binomial"
+_is_binomial_family(x::Symbol) = lowercase(String(x)) == "binomial"
 _is_binomial_family(::Any) = false
 
 function _family_info(family, link)
-    if family isa AbstractString
-        if lowercase(String(family)) == "binomial"
+    if family isa AbstractString || family isa Symbol
+        fname = lowercase(String(family))
+        if fname == "binomial"
             return _binomial_family_info(link)
         end
-        return (supported = false, family = lowercase(String(family)), link = missing,
+        return (supported = false, family = fname, link = missing,
                 reason = "only R family objects are screened in v1")
     end
     if _is_binomial_family(family)
@@ -1261,7 +1265,7 @@ end
 
 """
     screen_gllvmtmb(Y::AbstractMatrix; family=Binomial(), link=LogitLink(),
-                    unit=nothing, trait_names=nothing, weights=nothing,
+                    unit=1:size(Y, 2), trait_names=nothing, weights=nothing,
                     failure=nothing, control=screen_control(),
                     latent_rank=nothing, intercept=true, X=nothing,
                     known_groups=nothing, Xcoef_fixed=nothing)
@@ -1280,8 +1284,9 @@ R's long formula `y ~ 1` is the vector method. The matrix method's default
 `intercept=true` is gllvmTMB's wide expansion of `traits(...) ~ 1`, which
 is a separate intercept for each trait (`0 + trait`), not one shared intercept.
 
-`unit` is a length-`n` vector of unit labels (matrix method) or a label per
-long row (vector method). `latent_rank` records the requested latent
+`unit` defaults to `1:size(Y, 2)` on the matrix method (pass `unit=nothing`
+to disable unit-level pairwise and affine screening) and `nothing` on the
+vector method (where it is a label per long row). `latent_rank` records the requested latent
 dimension `d` from `latent(1 | unit, d = ...)` and does not fit that model.
 `X` is a unit-level covariate matrix (`n × k`) on the matrix method, expanded
 as trait-specific slopes `(0 + trait):X`, or an observation-level matrix on
@@ -1309,7 +1314,7 @@ screen_table(scr, "traits")
 function screen_gllvmtmb(Y::AbstractMatrix;
     family = Binomial(),
     link = LogitLink(),
-    unit = nothing,
+    unit = 1:size(Y, 2),
     trait_names = nothing,
     weights = nothing,
     failure = nothing,
