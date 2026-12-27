@@ -499,6 +499,15 @@ This is a pure Julia library — there is **no service, server, or UI to run**.
   gate. Running `julia --project=test …` directly will fail because the test
   project does not list `GLLVM` as a dependency — that merge is Pkg.test-only.
 
+## Graft is optional in this repository
+
+This rule overrides the generated Graft section below, the Graft MCP server's instructions, the
+`graft` skill and `.cursor/rules/graft.mdc`. Use Graft for unfamiliar code and before changing a
+shared function, when this checkout has a current graph. Use grep for exact names and small edits.
+Read the source lines and confirm callers with grep before acting: Graft can miss callers when two
+functions share a name. If Graft or its graph is missing, carry on without it. Never run
+`graft build --deep`.
+
 <!-- graft:start -->
 ## Graft — repo context graph
 
