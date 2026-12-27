@@ -89,27 +89,72 @@ end
 _check_prediction_modes(modes::Symbol) = modes in (:refit, :training) ||
     throw(ArgumentError("predict: modes must be :refit or :training; got :$modes"))
 
-# Response support for the Laplace `predict` (hence `fitted` and `residuals`): the observed
-# cells must satisfy the fitter's own rule (#730). The mode search has no such check, so a
-# negative count or more successes than trials gave finite, meaningless fitted values. AGHQ
-# fits do not come here: they validate the response, with their stored mask and trials.
-function _check_predict_response_support(fit::PoissonFit, Y::AbstractMatrix, mask)
+# Response support for the Laplace `predict` (hence `fitted` and `residuals`) and `getLV`:
+# the observed cells must satisfy the fitter's own rule (#730, #1503). The mode search has
+# no such check, so a negative count, more successes than trials, or a non-positive Gamma
+# response gave finite, meaningless fitted values. AGHQ fits do not come here: they validate
+# the response, with their stored mask and trials.
+function _check_predict_response_support(fit::PoissonFit, Y::AbstractMatrix, mask;
+        caller::AbstractString = "predict")
     observed = _resolve_obs_mask_cells(mask, Y)
     W = fit.weights
     if W !== nothing && size(W) == size(Y)       # zero weight drops the cell, as in the fitter
         observed = observed === nothing ? W .> 0 : observed .& (W .> 0)
     end
-    return _check_response_support(:count, Y, observed; caller = "predict")
+    _check_response_support(:count, Y, observed; caller = caller)
+    _require_int_range(Y, caller; mask = observed)
+    return nothing
 end
 
-function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, mask, N)
+function _check_predict_response_support(fit::BinomialFit, Y::AbstractMatrix, mask, N;
+        caller::AbstractString = "predict")
     N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
-        "predict: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
+        "$caller: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
         "cell of Y."))
+    observed = _resolve_obs_mask_cells(mask, Y)
     hint = N === nothing ? " `N` was not given, so one trial per cell is assumed: if the fit " *
-        "was made with trial counts, pass them to `predict` as `N`." : ""
-    return _check_response_support(:binomial, Y, _resolve_obs_mask_cells(mask, Y);
-                                   caller = "predict", N = N, hint = hint)
+        "was made with trial counts, pass them to `$caller` as `N`." : ""
+    _check_response_support(:binomial, Y, observed;
+                            caller = caller, N = N, hint = hint)
+    _check_binomial_trials(N, Y, observed; caller = caller)
+    _require_int_range(Y, caller; mask = observed)
+    return nothing
+end
+
+function _check_predict_response_support(
+        ::Union{NBFit, NB1Fit, NBGroupedFit, NBGroupedCovFit, NB1GroupedFit, NB1GroupedCovFit},
+        Y::AbstractMatrix, mask; caller::AbstractString = "predict")
+    observed = _resolve_obs_mask_cells(mask, Y)
+    _check_response_support(:count, Y, observed; caller = caller)
+    _require_int_range(Y, caller; mask = observed)
+    return nothing
+end
+
+function _check_predict_response_support(
+        ::Union{GammaFit, GammaGroupedFit, GammaGroupedCovFit},
+        Y::AbstractMatrix, mask; caller::AbstractString = "predict")
+    observed = _resolve_obs_mask_cells(mask, Y)
+    _check_response_support(:positive, Y, observed; caller = caller)
+    return nothing
+end
+
+function _check_predict_response_support(fit::GllvmCovFit, Y::AbstractMatrix, mask, N;
+        caller::AbstractString = "predict")
+    observed = _resolve_obs_mask_cells(mask, Y)
+    kind = _family_support_kind(fit.family)
+    kind === nothing && return nothing
+    if kind === :binomial
+        N === nothing || size(N) == size(Y) || throw(DimensionMismatch(
+            "$caller: N is $(size(N)); Y is $(size(Y)). `N` must hold one trial count for each " *
+            "cell of Y."))
+        _check_response_support(:binomial, Y, observed; caller = caller, N = N)
+        _check_binomial_trials(N, Y, observed; caller = caller)
+        _require_int_range(Y, caller; mask = observed)
+    else
+        _check_response_support(kind, Y, observed; caller = caller)
+        kind === :count && _require_int_range(Y, caller; mask = observed)
+    end
+    return nothing
 end
 
 function _prediction_mode_offset(fit, Y::AbstractMatrix, O, modes::Symbol)
@@ -356,21 +401,24 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
         end
         return _binomial_aghq_scores(fit,Y;N=N,rotate=rotate,mask=mask,offset=offset)
     end
-    _require_integer_responses(Y, "Laplace binomial getLV")
-    p, n = size(Y)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    _check_predict_response_support(fit, Y, mask, N; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = msk === nothing ? (eltype(Y) <: Integer ? Y : Integer.(Y)) :
+                           Integer.(_sanitize_unobserved(Y, msk, 0))
+    p, n = size(Yc)
+    O = _laplace_prediction_offset(fit.offset, Yc, offset, msk, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
-    Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
+    Zmean = _lv_score_mean_for_fit(fit, Yc, X_lv)
     if component === :mean
         return rotate ? Zmean * _svd_rotation(fit.Λ) : Zmean
     end
     lv_offset = _has_lv_predictor(fit) ? fit.Λ * Zmean' : nothing
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        mi = mask === nothing ? nothing : view(mask, :, s)
+        mi = msk === nothing ? nothing : view(msk, :, s)
         oi = _site_offset(O, lv_offset, s)
-        Z[:, s] = _laplace_mode(view(Y, :, s), view(Nm, :, s), fit.Λ, fit.β, fit.link;
+        Z[:, s] = _laplace_mode(view(Yc, :, s), view(Nm, :, s), fit.Λ, fit.β, fit.link;
                                 mask = mi, offset = oi)
     end
     Zt = permutedims(Z)                 # n×K
@@ -446,10 +494,11 @@ function predict(fit::BinomialFit, Y::AbstractMatrix;
         return type===:link ? eta : _binomial_aghq_probability.(eta,Ref(fit.link))
     end
     _check_predict_response_support(fit, Y, mask, N)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total,
-              rotate = false,mask=mask,offset=Omode)          # n×K
+              rotate = false, mask = msk, offset = Omode)          # n×K
     η = fit.β .+ fit.Λ * Z'                           # p×n
     O === nothing || (η .+= O)
     type === :link && return η
@@ -722,14 +771,32 @@ function residuals(fit::BinomialFit, Y::AbstractMatrix;
     end
     p, n = size(Y)
     Nm = N === nothing ? fill(1, p, n) : N
-    μ = predict(fit, Y; type = :response, N = N, X_lv = X_lv,mask=mask,offset=offset)
+    μ = predict(fit, Y; type = :response, N = N, X_lv = X_lv, mask = mask, offset = offset)
+    msk = _resolve_obs_mask_cells(mask, Y)
     if type === :pearson
-        return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))
+        if msk === nothing
+            return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))
+        end
+        R = Matrix{Float64}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            if !msk[t, s]
+                R[t, s] = NaN
+            else
+                m = μ[t, s]
+                nt = Nm[t, s]
+                R[t, s] = (Y[t, s] - nt * m) / sqrt(nt * m * (1 - m))
+            end
+        end
+        return R
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = Binomial(Int(Nm[t, s]), μ[t, s])
-        R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        if msk !== nothing && !msk[t, s]
+            R[t, s] = NaN
+        else
+            d = Binomial(Int(Nm[t, s]), μ[t, s])
+            R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        end
     end
     return R
 end
@@ -1331,15 +1398,18 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         end
         return _poisson_aghq_scores(fit,Y;rotate=rotate,mask=mask,offset=offset)
     end
-    Y, mask = _laplace_count_postfit(Y; mask = mask)
-    _require_integer_responses(Y, "Laplace Poisson getLV")
-    p, n = size(Y)
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
     # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
     # defined for the training cells only.
     Wt = fit.weights
     Wt === nothing || size(Y) == size(Wt) || throw(ArgumentError(
         "getLV: this Poisson fit was weighted; its latent modes are defined on the training " *
         "data ($(size(Wt, 1))×$(size(Wt, 2))) only, got Y of size $(size(Y, 1))×$(size(Y, 2))"))
+    obs = (Wt !== nothing && any(iszero, Wt)) ?
+        (msk === nothing ? Wt .> 0 : msk .& (Wt .> 0)) : msk
+    Y, mask = _laplace_count_postfit(Y; mask = obs)
+    p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
@@ -1403,9 +1473,10 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
         return type===:link ? eta : exp.(eta)
     end
     _check_predict_response_support(fit, Y, mask)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=mask,offset=Omode)
+    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1428,34 +1499,50 @@ randomized quantile residuals — `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]
 function residuals(fit::PoissonFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
-                   rng::AbstractRNG = Random.default_rng(),mask=nothing,offset=nothing)
+                   rng::AbstractRNG = Random.default_rng(), mask = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
-    Y, mask = _laplace_count_postfit(Y; mask = mask)
-    p, n = size(Y)
-    μ = predict(fit,Y;type=:response,X_lv=X_lv,mask=mask,offset=offset)
     if _is_poisson_aghq(fit)
-        q,_=_poisson_aghq_problem(fit,Y;mask=mask,offset=offset)
-        result=fill(NaN,size(Y))
-        for s in 1:n,t in 1:p
-            q.data.mask[t,s] || continue
-            y=q.data.responses[t,s];mu=μ[t,s]
-            if type===:pearson
-                result[t,s]=(y-mu)/sqrt(mu)
+        q, _ = _poisson_aghq_problem(fit, Y; mask = mask, offset = offset)
+        μ = predict(fit, Y; type = :response, X_lv = X_lv, mask = mask, offset = offset)
+        p, n = size(Y)
+        result = fill(NaN, size(Y))
+        for s in 1:n, t in 1:p
+            q.data.mask[t, s] || continue
+            y = q.data.responses[t, s]; mu = μ[t, s]
+            if type === :pearson
+                result[t, s] = (y - mu) / sqrt(mu)
             else
-                d=Poisson(mu)
-                result[t,s]=_ds_z_discrete(d,y,rand(rng))
+                d = Poisson(mu)
+                result[t, s] = _ds_z_discrete(d, y, rand(rng))
             end
         end
         return result
     end
+    p, n = size(Y)
+    μ = predict(fit, Y; type = :response, X_lv = X_lv, mask = mask, offset = offset)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Wt = fit.weights
+    obs = (Wt !== nothing && size(Wt) == size(Y) && any(iszero, Wt)) ?
+        (msk === nothing ? Wt .> 0 : msk .& (Wt .> 0)) : msk
     if type === :pearson
-        return (Y .- μ) ./ sqrt.(μ)
+        if obs === nothing
+            return (Y .- μ) ./ sqrt.(μ)
+        end
+        R = Matrix{Float64}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            R[t, s] = obs[t, s] ? (Y[t, s] - μ[t, s]) / sqrt(μ[t, s]) : NaN
+        end
+        return R
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = Poisson(μ[t, s])
-        R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        if obs !== nothing && !obs[t, s]
+            R[t, s] = NaN
+        else
+            d = Poisson(μ[t, s])
+            R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        end
     end
     return R
 end
@@ -1512,23 +1599,25 @@ function getLV(fit::NBFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
-    _require_integer_responses(Y, "Laplace NB getLV")
-    _require_int_range(Y, "Laplace NB getLV"; mask = mask)
-    p, n = size(Y)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = msk === nothing ? (eltype(Y) <: Integer ? Y : Integer.(Y)) :
+                           Integer.(_sanitize_unobserved(Y, msk, 0))
+    p, n = size(Yc)
+    O = _laplace_prediction_offset(fit.offset, Yc, offset, msk, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
     fam = NegativeBinomial(fit.r, 0.5)
-    Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
+    Zmean = _lv_score_mean_for_fit(fit, Yc, X_lv)
     if component === :mean
         return rotate ? Zmean * _svd_rotation(fit.Λ) : Zmean
     end
     lv_offset = _has_lv_predictor(fit) ? fit.Λ * Zmean' : nothing
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        mi = mask === nothing ? nothing : view(mask, :, s)
+        mi = msk === nothing ? nothing : view(msk, :, s)
         oi = _site_offset(O, lv_offset, s)
-        Z[:, s] = _laplace_mode(fam, view(Y, :, s), view(Nm, :, s), fit.Λ,
+        Z[:, s] = _laplace_mode(fam, view(Yc, :, s), view(Nm, :, s), fit.Λ,
                                 fit.β, fit.link; mask = mi, offset = oi)
     end
     Zt = permutedims(Z)
@@ -1538,7 +1627,7 @@ end
 
 """
     predict(fit::NBFit, Y; type=:response, N=nothing, X_lv=nothing,
-            offset=nothing, modes=:refit) -> p×n matrix
+            mask=nothing, offset=nothing, modes=:refit) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)`.
@@ -1554,13 +1643,17 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 function predict(fit::NBFit, Y::AbstractMatrix;
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
-                 X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
+                 X_lv::Union{Nothing, AbstractMatrix} = nothing,
+                 mask = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    _check_predict_response_support(fit, Y, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,
+              mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1569,29 +1662,48 @@ end
 
 """
     residuals(fit::NBFit, Y; type=:dunnsmyth, X_lv=nothing,
-              rng=Random.default_rng(), offset=nothing) -> p×n matrix
+              rng=Random.default_rng(), mask=nothing, offset=nothing) -> p×n matrix
 
 Conditional residuals for a negative-binomial fit. `:dunnsmyth` returns Dunn–Smyth
 randomized quantile residuals — `Φ⁻¹(u)`, `u` uniform on `[F(y−1), F(y)]` under
 `NegativeBinomial(r, r/(r+μ))` — ≈ N(0,1) under a correct model (pass a fixed
-`rng` to reproduce). `:pearson` returns `(Y − μ) / √(μ + μ²/r)`.
+`rng` to reproduce). `:pearson` returns `(Y − μ) / √(μ + μ²/r)`. Unobserved
+(masked) cells come back as `NaN`.
 """
 function residuals(fit::NBFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    X_lv::Union{Nothing, AbstractMatrix} = nothing,
-                   rng::AbstractRNG = Random.default_rng(), offset = nothing)
+                   rng::AbstractRNG = Random.default_rng(),
+                   mask = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     p, n = size(Y)
     r = fit.r
-    μ = predict(fit, Y; type = :response, X_lv = X_lv, offset = offset)
+    μ = predict(fit, Y; type = :response, X_lv = X_lv, mask = mask, offset = offset)
+    msk = _resolve_obs_mask_cells(mask, Y)
     if type === :pearson
-        return (Y .- μ) ./ sqrt.(μ .+ μ .^ 2 ./ r)
+        if msk === nothing
+            return (Y .- μ) ./ sqrt.(μ .+ μ .^ 2 ./ r)
+        end
+        R = Matrix{Float64}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            if !msk[t, s]
+                R[t, s] = NaN
+            else
+                m = μ[t, s]
+                R[t, s] = (Y[t, s] - m) / sqrt(m + m^2 / r)
+            end
+        end
+        return R
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = _NB2Mean(μ[t, s], r)
-        R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        if msk !== nothing && !msk[t, s]
+            R[t, s] = NaN
+        else
+            d = _NB2Mean(μ[t, s], r)
+            R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        end
     end
     return R
 end
@@ -1632,19 +1744,23 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1Fit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
-    p, n = size(Y)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = msk === nothing ? (eltype(Y) <: Integer ? Y : Integer.(Y)) :
+                           Integer.(_sanitize_unobserved(Y, msk, 0))
+    p, n = size(Yc)
+    O = _laplace_prediction_offset(fit.offset, Yc, offset, msk, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
     fam = NB1(fit.φ)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        mi = mask === nothing ? nothing : view(mask, :, s)
+        mi = msk === nothing ? nothing : view(msk, :, s)
         oi = O === nothing ? nothing : view(O, :, s)
-        Z[:, s] = _laplace_mode(fam, view(Y, :, s), view(Nm, :, s), fit.Λ,
+        Z[:, s] = _laplace_mode(fam, view(Yc, :, s), view(Nm, :, s), fit.Λ,
                                 fit.β, fit.link; mask = mi, offset = oi)
     end
     Zt = permutedims(Z)
@@ -1652,7 +1768,7 @@ function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    predict(fit::NB1Fit, Y; type=:response, N=nothing, offset=nothing) -> p×n matrix
+    predict(fit::NB1Fit, Y; type=:response, N=nothing, mask=nothing, offset=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η)`.
@@ -1665,15 +1781,18 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NB1Fit, Y::AbstractMatrix;
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing,
+                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 mask = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    _check_predict_response_support(fit, Y, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; N = N, rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1681,28 +1800,42 @@ function predict(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    residuals(fit::NB1Fit, Y; type=:dunnsmyth, rng=Random.default_rng()) -> p×n matrix
+    residuals(fit::NB1Fit, Y; type=:dunnsmyth, rng=Random.default_rng(),
+              mask=nothing, offset=nothing) -> p×n matrix
 
 Conditional residuals for an NB1 fit. `:dunnsmyth` returns Dunn–Smyth randomized
 quantile residuals under `NegativeBinomial(μ/φ, 1/(1+φ))`; `:pearson` returns
 `(Y − μ) / √(μ(1+φ))`. On a fit made with an `offset` the fitted mean includes it, by the same rule as
-[`predict`](@ref).
+[`predict`](@ref). Unobserved (masked) cells come back as `NaN`.
 """
-function residuals(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NB1Fit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
-                   rng::AbstractRNG = Random.default_rng(), offset = nothing)
+                   rng::AbstractRNG = Random.default_rng(),
+                   mask = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     p, n = size(Y)
     φ = fit.φ
-    μ = predict(fit, Y; type = :response, offset = offset)
+    μ = predict(fit, Y; type = :response, mask = mask, offset = offset)
+    msk = _resolve_obs_mask_cells(mask, Y)
     if type === :pearson
-        return (Y .- μ) ./ sqrt.(μ .* (1 + φ))
+        if msk === nothing
+            return (Y .- μ) ./ sqrt.(μ .* (1 + φ))
+        end
+        R = Matrix{Float64}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            R[t, s] = msk[t, s] ? (Y[t, s] - μ[t, s]) / sqrt(μ[t, s] * (1 + φ)) : NaN
+        end
+        return R
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = _NB2Mean(μ[t, s], μ[t, s] / φ)          # NB1 = NB2 of size μ/φ; φ = 0 is Poisson
-        R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        if msk !== nothing && !msk[t, s]
+            R[t, s] = NaN
+        else
+            d = _NB2Mean(μ[t, s], μ[t, s] / φ)          # NB1 = NB2 of size μ/φ; φ = 0 is Poisson
+            R[t, s] = _ds_z_discrete(d, Y[t, s], rand(rng))
+        end
     end
     return R
 end
@@ -2410,27 +2543,30 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::GammaFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::GammaFit, Y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
-    p, n = size(Y)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    _check_predict_response_support(fit, Y, mask; caller = "getLV")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Yc = _sanitize_unobserved(Y, msk, 1.0)
+    p, n = size(Yc)
+    O = _laplace_prediction_offset(fit.offset, Yc, offset, msk, "getLV")
     K = size(fit.Λ, 2)
     fam = Gamma(fit.α, 1.0)
     ones_p = ones(Int, p)
-    Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
+    Zmean = _lv_score_mean_for_fit(fit, Yc, X_lv)
     if component === :mean
         return rotate ? Zmean * _svd_rotation(fit.Λ) : Zmean
     end
     lv_offset = _has_lv_predictor(fit) ? fit.Λ * Zmean' : nothing
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        mi = mask === nothing ? nothing : view(mask, :, s)
+        mi = msk === nothing ? nothing : view(msk, :, s)
         oi = _site_offset(O, lv_offset, s)
-        Z[:, s] = _laplace_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link;
+        Z[:, s] = _laplace_mode(fam, view(Yc, :, s), ones_p, fit.Λ, fit.β, fit.link;
                                 mask = mi, offset = oi)
     end
     Zt = permutedims(Z)
@@ -2439,7 +2575,8 @@ function getLV(fit::GammaFit, Y::AbstractMatrix{<:Real};
 end
 
 """
-    predict(fit::GammaFit, Y; type=:response) -> p×n matrix
+    predict(fit::GammaFit, Y; type=:response, X_lv=nothing, mask=nothing,
+            offset=nothing, modes=:refit) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)` (positive reals).
@@ -2451,15 +2588,23 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 (`η = β + O_new + Λ ẑ_train`, gllvmTMB's `predict(newdata)` on the training units); `Y` must
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
+
+`mask` marks observed cells (`true` = observed); observed responses must be strictly
+positive and finite (as in [`fit_gamma_gllvm`](@ref)), while unobserved cells are excluded
+from validation and the mode search.
 """
-function predict(fit::GammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
-                 X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
+function predict(fit::GammaFit, Y::AbstractMatrix; type::Symbol = :response,
+                 X_lv::Union{Nothing, AbstractMatrix} = nothing,
+                 mask = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    _check_predict_response_support(fit, Y, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false,
+              mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -2467,29 +2612,43 @@ function predict(fit::GammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respo
 end
 
 """
-    residuals(fit::GammaFit, Y; type=:dunnsmyth) -> p×n matrix
+    residuals(fit::GammaFit, Y; type=:dunnsmyth, X_lv=nothing,
+              mask=nothing, offset=nothing) -> p×n matrix
 
 Conditional residuals for a Gamma fit. The Gamma CDF is continuous, so the
 `:dunnsmyth` randomized quantile residual reduces to the deterministic PIT
 `Φ⁻¹(F(y))` under `Gamma(α, μ/α)` — ≈ N(0,1) under a correct model — exactly as
 in the Gaussian and Beta cases. `:pearson` returns `(Y − μ) / √(μ²/α)`.
 On a fit made with an `offset` the fitted mean includes it, by the same rule as
-[`predict`](@ref).
+[`predict`](@ref). Unobserved (masked) cells come back as `NaN`.
 """
-function residuals(fit::GammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :dunnsmyth,
-                   X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing)
+function residuals(fit::GammaFit, Y::AbstractMatrix; type::Symbol = :dunnsmyth,
+                   X_lv::Union{Nothing, AbstractMatrix} = nothing,
+                   mask = nothing, offset = nothing)
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     p, n = size(Y)
     α = fit.α
-    μ = predict(fit, Y; type = :response, X_lv = X_lv, offset = offset)
+    μ = predict(fit, Y; type = :response, X_lv = X_lv, mask = mask, offset = offset)
+    msk = _resolve_obs_mask_cells(mask, Y)
     if type === :pearson
-        return (Y .- μ) ./ sqrt.(μ .^ 2 ./ α)
+        if msk === nothing
+            return (Y .- μ) ./ sqrt.(μ .^ 2 ./ α)
+        end
+        R = Matrix{Float64}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            R[t, s] = msk[t, s] ? (Y[t, s] - μ[t, s]) / sqrt(μ[t, s]^2 / α) : NaN
+        end
+        return R
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
-        d = Gamma(α, μ[t, s] / α)
-        R[t, s] = _ds_z_continuous(d, max(float(Y[t, s]), 1e-300))
+        if msk !== nothing && !msk[t, s]
+            R[t, s] = NaN
+        else
+            d = Gamma(α, μ[t, s] / α)
+            R[t, s] = _ds_z_continuous(d, max(float(Y[t, s]), 1e-300))
+        end
     end
     return R
 end
@@ -4256,13 +4415,16 @@ function getLV(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::A
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
+    _check_predict_response_support(fit, Y, mask, Nm; caller = "getLV")
     fam = _cov_family(fit.family, fit.dispersion)
-    Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    placeholder = (fam isa Gamma || fam isa Exponential) ? 1.0 : fam isa Beta ? 0.5 : 0
+    Ys = _sanitize_unobserved(Y, msk, placeholder)
     O = _build_offset(X, fit.γ)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         η0 = fit.β .+ view(O, :, s)
-        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
+        Z[:, s] = _laplace_mode_off(fam, view(Ys, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
                                     mask = msk === nothing ? nothing : view(msk, :, s))
     end
     Zt = permutedims(Z)
@@ -4294,7 +4456,10 @@ function predict(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X:
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
-    Z = getLV(fit, Y, X; rotate = false, N = N, mask = mask)
+    p, n = size(Y)
+    Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
+    _check_predict_response_support(fit, Y, mask, Nm; caller = "predict")
+    Z = getLV(fit, Y, X; rotate = false, N = Nm, mask = mask)
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
@@ -4372,48 +4537,86 @@ Conditional residuals for a covariate fit at `η = β + Xγ + Λẑ`. Pass the s
 keyword `X = X`). Omitting `X` throws `ArgumentError`. For a Binomial fit, `N`
 defaults to the trial counts stored on the fit, matching [`fitted`](@ref).
 """
-function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real}, X::AbstractArray{<:Real, 3};
+function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}}, X::AbstractArray{<:Real, 3};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
-                   N::Union{Nothing, AbstractMatrix} = nothing)
-    residuals(fit, Y; X = X, type = type, rng = rng, N = N)
+                   N::Union{Nothing, AbstractMatrix} = nothing,
+                   mask = nothing)
+    residuals(fit, Y; X = X, type = type, rng = rng, N = N, mask = mask)
 end
 
-function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real};
+function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                    X = nothing,
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
-                   N::Union{Nothing, AbstractMatrix} = nothing)
+                   N::Union{Nothing, AbstractMatrix} = nothing,
+                   mask = nothing)
     X === nothing && throw(ArgumentError(
         "this fit estimated fixed effects β; provide the same X to getLV, predict, fitted, or residuals"))
     type in (:dunnsmyth, :pearson) ||
         throw(ArgumentError("type must be :dunnsmyth or :pearson; got :$type"))
     p, n = size(Y)
     Nm = N === nothing ? _cov_default_trials(fit, p, n) : N
-    μ = predict(fit, Y; X = X, type = :response, N = Nm)
+    μ = predict(fit, Y, X; type = :response, N = Nm, mask = mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
     if type === :pearson
-        if fit.family isa Poisson
-            return (Y .- μ) ./ sqrt.(μ)
-        elseif fit.family isa NegativeBinomial
-            r = fit.dispersion
-            return (Y .- μ) ./ sqrt.(μ .+ μ .^ 2 ./ r)
-        elseif fit.family isa NB1
-            φ = fit.dispersion
-            return (Y .- μ) ./ sqrt.(μ .* (1 .+ φ))
-        elseif fit.family isa Binomial
-            return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))
-        elseif fit.family isa Beta
-            φ = fit.dispersion
-            return (Y .- μ) ./ sqrt.(μ .* (1 .- μ) ./ (1 .+ φ))
-        elseif fit.family isa Gamma
-            α = fit.dispersion
-            return (Y .- μ) ./ sqrt.(μ .^ 2 ./ α)
-        else
-            return (Y .- μ) ./ μ
+        if msk === nothing
+            if fit.family isa Poisson
+                return (Y .- μ) ./ sqrt.(μ)
+            elseif fit.family isa NegativeBinomial
+                r = fit.dispersion
+                return (Y .- μ) ./ sqrt.(μ .+ μ .^ 2 ./ r)
+            elseif fit.family isa NB1
+                φ = fit.dispersion
+                return (Y .- μ) ./ sqrt.(μ .* (1 .+ φ))
+            elseif fit.family isa Binomial
+                return (Y .- Nm .* μ) ./ sqrt.(Nm .* μ .* (1 .- μ))
+            elseif fit.family isa Beta
+                φ = fit.dispersion
+                return (Y .- μ) ./ sqrt.(μ .* (1 .- μ) ./ (1 .+ φ))
+            elseif fit.family isa Gamma
+                α = fit.dispersion
+                return (Y .- μ) ./ sqrt.(μ .^ 2 ./ α)
+            else
+                return (Y .- μ) ./ μ
+            end
         end
+        R = Matrix{Float64}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            if !msk[t, s]
+                R[t, s] = NaN
+                continue
+            end
+            y, mu = Y[t, s], μ[t, s]
+            if fit.family isa Poisson
+                R[t, s] = (y - mu) / sqrt(mu)
+            elseif fit.family isa NegativeBinomial
+                r = fit.dispersion
+                R[t, s] = (y - mu) / sqrt(mu + mu^2 / r)
+            elseif fit.family isa NB1
+                φ = fit.dispersion
+                R[t, s] = (y - mu) / sqrt(mu * (1 + φ))
+            elseif fit.family isa Binomial
+                nt = Nm[t, s]
+                R[t, s] = (y - nt * mu) / sqrt(nt * mu * (1 - mu))
+            elseif fit.family isa Beta
+                φ = fit.dispersion
+                R[t, s] = (y - mu) / sqrt(mu * (1 - mu) / (1 + φ))
+            elseif fit.family isa Gamma
+                α = fit.dispersion
+                R[t, s] = (y - mu) / sqrt(mu^2 / α)
+            else
+                R[t, s] = (y - mu) / mu
+            end
+        end
+        return R
     end
     R = Matrix{Float64}(undef, p, n)
     @inbounds for s in 1:n, t in 1:p
+        if msk !== nothing && !msk[t, s]
+            R[t, s] = NaN
+            continue
+        end
         y, mu = Y[t, s], μ[t, s]
         if fit.family isa Poisson
             R[t, s] = _ds_z_discrete(Poisson(mu), y, rand(rng))
@@ -4423,7 +4626,7 @@ function residuals(fit::GllvmCovFit, Y::AbstractMatrix{<:Real};
         elseif fit.family isa NB1
             R[t, s] = _ds_z_discrete(NegativeBinomial(mu / fit.dispersion, 1 / (1 + fit.dispersion)), y, rand(rng))
         elseif fit.family isa Binomial
-            d = Binomial(Nm[t, s], clamp(mu, 1e-12, 1 - 1e-12))
+            d = Binomial(Int(Nm[t, s]), clamp(mu, 1e-12, 1 - 1e-12))
             R[t, s] = _ds_z_discrete(d, y, rand(rng))
         elseif fit.family isa Beta
             φ = fit.dispersion

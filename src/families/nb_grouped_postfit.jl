@@ -73,14 +73,16 @@ offset (`fit.offset`) when `Y` has the training size, otherwise the `offset` you
 p×n matrix, a scalar or a length-p vector). New units from an offset fit without an
 `offset` are refused, as gllvmTMB refuses `newdata` that lacks the offset variable.
 """
-function predict(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NBGroupedFit, Y::AbstractMatrix;
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  mask = nothing, offset = nothing, modes::Symbol = :refit)
     _nb_grouped_check_type(type)
-    O = _grouped_prediction_offset(fit, Y, offset, mask, "predict")
+    _check_predict_response_support(fit, Y, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _grouped_prediction_offset(fit, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, rotate = false, mask = mask, offset = Omode)
+    Z = getLV(fit, Y; N = N, rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η = η .+ O)
     type === :link && return η
@@ -96,9 +98,10 @@ function _grouped_glm_predict(fit, Y::AbstractMatrix, type::Symbol, mask, offset
                               modes::Symbol, getlv_kwargs)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _grouped_prediction_offset(fit, Y, offset, mask, "predict")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _grouped_prediction_offset(fit, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; getlv_kwargs..., rotate = false, mask = mask, offset = Omode)
+    Z = getLV(fit, Y; getlv_kwargs..., rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η = η .+ O)
     type === :link && return η
@@ -126,9 +129,13 @@ predict(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response
 
 As [`predict(::BetaGroupedFit, Y)`](@ref) for a grouped-dispersion Gamma fit.
 """
-predict(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
-        mask = nothing, offset = nothing, modes::Symbol = :refit) =
-    _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
+function predict(fit::GammaGroupedFit, Y::AbstractMatrix; type::Symbol = :response,
+        mask = nothing, offset = nothing, modes::Symbol = :refit)
+    type in (:link, :response) ||
+        throw(ArgumentError("type must be :link or :response; got :$type"))
+    _check_predict_response_support(fit, Y, mask)
+    return _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
+end
 
 """
     predict(fit::NB1GroupedFit, Y; type=:response, N=nothing, mask=nothing, offset=nothing,
@@ -136,10 +143,14 @@ predict(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respons
 
 As [`predict(::BetaGroupedFit, Y)`](@ref) for a grouped-dispersion NB1 fit.
 """
-predict(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response,
+function predict(fit::NB1GroupedFit, Y::AbstractMatrix; type::Symbol = :response,
         N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
-        mask = nothing, offset = nothing, modes::Symbol = :refit) =
-    _grouped_glm_predict(fit, Y, type, mask, offset, modes, (; N = N))
+        mask = nothing, offset = nothing, modes::Symbol = :refit)
+    type in (:link, :response) ||
+        throw(ArgumentError("type must be :link or :response; got :$type"))
+    _check_predict_response_support(fit, Y, mask)
+    return _grouped_glm_predict(fit, Y, type, mask, offset, modes, (; N = N))
+end
 
 """
     predict(fit::TweedieGroupedFit, Y; type=:response, mask=nothing, offset=nothing,
@@ -165,14 +176,15 @@ A group whose fitted `r` is at the Poisson limit uses the Poisson CDF. `:pearson
 returns `(Y − μ) / √(μ + μ²/r)`. Cells with `mask[t, s] == false` are `NaN`. The fitted
 means `μ` include the fit's offset by the rule of [`predict`](@ref).
 """
-function residuals(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NBGroupedFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
                    N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                    mask = nothing, offset = nothing)
     _nb_grouped_check_residual_type(type)
     μ = predict(fit, Y; type = :response, N = N, mask = mask, offset = offset)
-    return _nb_grouped_residuals(Y, μ, _nb_grouped_rvec(fit), type, rng, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    return _nb_grouped_residuals(Y, μ, _nb_grouped_rvec(fit), type, rng, msk)
 end
 
 # residuals for the other grouped-dispersion fits (BetaGroupedFit, GammaGroupedFit,
@@ -220,14 +232,15 @@ continuous CDF, as in the Beta case); `:pearson` returns `(Y − μ) / √(μ²/
 `mask[t, s] == false` are `NaN`. The fitted means `μ` are those of [`predict`](@ref) and
 include the fit's offset by the same rule.
 """
-function residuals(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real};
+function residuals(fit::GammaGroupedFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth, mask = nothing, offset = nothing)
     _nb_grouped_check_residual_type(type)
     μ = predict(fit, Y; type = :response, mask = mask, offset = offset)
+    msk = _resolve_obs_mask_cells(mask, Y)
     cell = type === :pearson ?
         ((y, m, α) -> (y - m) / sqrt(m^2 / α)) :
         ((y, m, α) -> _ds_z_continuous(Gamma(α, m / α), max(float(y), 1e-300)))
-    return _grouped_glm_residuals(cell, Y, μ, fit.α[fit.group], mask)
+    return _grouped_glm_residuals(cell, Y, μ, fit.α[fit.group], msk)
 end
 
 """
@@ -242,17 +255,18 @@ quantile residuals, `Φ⁻¹(u)` with `u` uniform on `[F(y−1), F(y)]` under
 `mask[t, s] == false` are `NaN`. The fitted means `μ` include the fit's offset by the rule
 of [`predict`](@ref).
 """
-function residuals(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer};
+function residuals(fit::NB1GroupedFit, Y::AbstractMatrix;
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
                    N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                    mask = nothing, offset = nothing)
     _nb_grouped_check_residual_type(type)
     μ = predict(fit, Y; type = :response, N = N, mask = mask, offset = offset)
+    msk = _resolve_obs_mask_cells(mask, Y)
     cell = type === :pearson ?
         ((y, m, φ) -> (y - m) / sqrt(m * (1 + φ))) :
         ((y, m, φ) -> _ds_z_discrete(_NB2Mean(m, m / φ), y, rand(rng)))
-    return _grouped_glm_residuals(cell, Y, μ, fit.φ[fit.group], mask)
+    return _grouped_glm_residuals(cell, Y, μ, fit.φ[fit.group], msk)
 end
 
 # ---------------------------------------------------------------------------
@@ -268,11 +282,13 @@ mode `ẑ` (see [`getLV`](@ref)): `type=:link` returns `η = β + Xγ + Λẑ`; 
 [`fit_nb_gllvm_grouped_cov`](@ref) (a coefficient fixed at zero in `γ` ignores its
 covariate).
 """
-function predict(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function predict(fit::NBGroupedCovFit, Y::AbstractMatrix,
                  X::AbstractArray{<:Real, 3};
                  type::Symbol = :response, mask = nothing)
     _nb_grouped_check_type(type)
-    Z = getLV(fit, Y, X; rotate = false, mask = mask)
+    _check_predict_response_support(fit, Y, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    Z = getLV(fit, Y, X; rotate = false, mask = msk)
     O = _build_offset(X, fit.γ)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
@@ -282,7 +298,7 @@ end
 """
     fitted(fit::NBGroupedCovFit, Y, X; mask=nothing) -> p×n matrix of fitted means.
 """
-fitted(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer}, X::AbstractArray{<:Real, 3};
+fitted(fit::NBGroupedCovFit, Y::AbstractMatrix, X::AbstractArray{<:Real, 3};
        mask = nothing) =
     predict(fit, Y, X; type = :response, mask = mask)
 
@@ -297,14 +313,15 @@ model; pass a fixed `rng` to reproduce), `:pearson` returns `(Y − μ) / √(μ
 A group whose fitted `r` is at the Poisson limit uses the Poisson CDF. Cells with
 `mask[t, s] == false` are `NaN`.
 """
-function residuals(fit::NBGroupedCovFit, Y::AbstractMatrix{<:Integer},
+function residuals(fit::NBGroupedCovFit, Y::AbstractMatrix,
                    X::AbstractArray{<:Real, 3};
                    type::Symbol = :dunnsmyth,
                    rng::AbstractRNG = Random.default_rng(),
                    mask = nothing)
     _nb_grouped_check_residual_type(type)
     μ = predict(fit, Y, X; type = :response, mask = mask)
-    return _nb_grouped_residuals(Y, μ, _nb_grouped_rvec(fit), type, rng, mask)
+    msk = _resolve_obs_mask_cells(mask, Y)
+    return _nb_grouped_residuals(Y, μ, _nb_grouped_rvec(fit), type, rng, msk)
 end
 
 # ---------------------------------------------------------------------------
