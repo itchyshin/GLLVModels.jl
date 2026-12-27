@@ -347,7 +347,7 @@ function fit_nb_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     r̂ = exp(θ̂[p + rr + 1])
-    return NBFit(β̂, Λ̂, r̂, link, _nb_shared_r_verdict(res, r̂)...)
+    return _with_n_sites(NBFit(β̂, Λ̂, r̂, link, _nb_shared_r_verdict(res, r̂)...), n)
 end
 
 function fit_nb_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

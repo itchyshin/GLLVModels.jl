@@ -118,7 +118,12 @@ struct GammaFit
     theta_packed::Vector{Float64}
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (11 positional args).
+GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
+    GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 GammaFit(β, Λ, α, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
@@ -371,15 +376,15 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         conv = _eta_cap_verdict(conv, link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
                                 mask = msk, caller = "fit_gamma_gllvm")
-        return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
-                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
+        return _with_n_sites(GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters,
+                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), n)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         α̂ = exp(θ̂[p + rr + 1])
         loglik, conv, iters = _fit_verdict(res)
         conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm")
-        return GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
-                        _stored_offset(offset))
+        return _with_n_sites(GammaFit(β̂, Λ̂, α̂, link, loglik, conv, iters, nothing, Float64[], hessian,
+                        _stored_offset(offset)), n)
     end
 end

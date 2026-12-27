@@ -65,7 +65,14 @@ struct PoissonFit
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     weights::Union{Nothing,Matrix{Float64}}  # observation weights (p×n); `nothing` = unweighted
     optimizer_info::Union{Nothing,OptimizerRecord}
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (13 positional args).
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
+           integration, offset, weights, optimizer_info) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
+               hessian, integration, offset, weights, optimizer_info, nothing)
 
 # Preserve the most recent full positional constructor (12 arguments).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,

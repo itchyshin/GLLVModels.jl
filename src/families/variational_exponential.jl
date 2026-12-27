@@ -169,7 +169,7 @@ function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return ExponentialFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    return _with_n_sites(ExponentialFit(β̂, Λ̂, link, _fit_verdict(res)...), n)
 end
 
 function fit_exponential_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

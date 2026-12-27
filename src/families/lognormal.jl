@@ -73,7 +73,12 @@ struct LognormalFit
     iterations::Int
     theta_packed::Vector{Float64}
     offset::Union{Nothing, Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (9 positional args).
+LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed, offset) =
+    LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed, offset, nothing)
 
 # Pre-offset compat tier (8 positional args): no stored training offset.
 LognormalFit(β, Λ, σ, link, loglik, converged, iterations, theta_packed) =
@@ -187,7 +192,7 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     σ̂ = Float64(gfit.pars.σ_eps)
     ll = Float64(gfit.logLik - sum(Z))
     θ = vcat(collect(float.(β̂)), pack_lambda(Λ̂), log(σ̂))
-    return LognormalFit(collect(float.(β̂)), Λ̂, σ̂, LogLink(), ll,
+    return _with_n_sites(LognormalFit(collect(float.(β̂)), Λ̂, σ̂, LogLink(), ll,
                         gfit.converged, gfit.n_iter, θ,
-                        offset === nothing ? nothing : Matrix{Float64}(offset))
+                        offset === nothing ? nothing : Matrix{Float64}(offset)), size(Y, 2))
 end

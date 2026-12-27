@@ -322,7 +322,12 @@ struct TweedieFit
     converged::Bool
     iterations::Int
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (9 positional args).
+TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian::Symbol) =
+    TweedieFit(β, Λ, φ, p, link, loglik, converged, iterations, hessian, nothing)
 
 # Positional compatibility constructor (2026-08-28): every pre-existing
 # construction site builds a default-curvature fit; the `hessian` field
@@ -467,5 +472,5 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
                (p̂ = $(p̂), φ̂ = $(φ̂)); the fit is flagged as not converged."
     end
     conv = _eta_cap_verdict(conv, link, β̂, nothing; mask = msk, caller = "fit_tweedie_gllvm")
-    return TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian)
+    return _with_n_sites(TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian), size(Y, 2))
 end

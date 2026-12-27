@@ -129,7 +129,8 @@ A normal quantile–quantile plot of `r` is the usual goodness-of-fit check.
 
 ```julia
 aic(fit)            # 2k − 2·logLik
-bic(fit, n)         # k·log(n_sites) − 2·logLik   (n_sites passed explicitly)
+bic(fit)            # k·log(nobs(fit)) − 2·logLik  (p·n observed cells)
+bic(fit, Y)         # same count, inferred from Y
 ```
 
 `k` is the free-parameter count (loadings counted modulo the `K(K−1)/2` rotational

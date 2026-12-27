@@ -360,7 +360,7 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...)
+    return _with_n_sites(BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...), n)
 end
 
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

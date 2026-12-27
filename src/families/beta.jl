@@ -120,7 +120,12 @@ struct BetaFit
     theta_packed::Vector{Float64}
     hessian::Symbol   # the Laplace log-det curvature this fit's objective used
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (11 positional args).
+BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset) =
+    BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, offset, nothing)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 BetaFit(β, Λ, φ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian) =
@@ -362,13 +367,13 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         Λ̂ = unpack_lambda(@view(θ̂[(cursor + 1):(cursor + rr)]), p, K)
         cursor += rr
         φ̂ = exp(θ̂[cursor + 1])
-        return BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)...,
-                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset))
+        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)...,
+                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), n)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         φ̂ = exp(θ̂[p + rr + 1])
-        return BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)..., nothing, Float64[], hessian,
-                       _stored_offset(offset))
+        return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)..., nothing, Float64[], hessian,
+                       _stored_offset(offset)), n)
     end
 end

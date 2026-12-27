@@ -877,6 +877,7 @@ Akaike information criterion `2k − 2ℓ`: `k` the free-parameter count (`dof(f
 StatsAPI.aic(fit::AnyGllvmFit) = 2 * StatsAPI.dof(fit) - 2 * StatsAPI.loglikelihood(fit)
 
 """
+    bic(fit) -> Float64
     bic(fit, n) -> Float64
     bic(fit, Y; mask = nothing) -> Float64
 
@@ -885,28 +886,42 @@ observation count (pass [`nobs`](@ref) explicitly if a non-default count is
 wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
 cell-count convention, not the number of sites.
 
+`bic(fit)` uses `nobs(fit)` when the fit records its training observation
+count (Gaussian `GllvmFit`, and Laplace scalar-μ fits that store `n_sites`).
 A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
-`ArgumentError` that asks for `Y` or `n`.
+`ArgumentError` that asks for `Y` or `n`. Weighted Poisson fits refuse `bic(fit)`
+with the same `ArgumentError` as [`aic`](@ref).
 """
 StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * StatsAPI.loglikelihood(fit)
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
-"""
-    bic(fit::PoissonFit)
-
-Always an `ArgumentError`: a weighted fit gives the same refusal as [`aic`](@ref), and any
-other fit asks for the observation count, as `bic(fit, n)` or `bic(fit, Y)`.
-"""
-function StatsAPI.bic(fit::PoissonFit)
-    _loglik(fit)                       # weighted fit: same refusal as aic(fit)
-    throw(ArgumentError("bic for PoissonFit needs the number of observations: supply n or Y, " *
-        "as bic(fit, n) or bic(fit, Y)."))
+function StatsAPI.bic(fit::AnyGllvmFit)
+    n = try
+        StatsAPI.nobs(fit)
+    catch err
+        err isa ArgumentError || rethrow()
+        throw(ArgumentError("bic for $(nameof(typeof(fit))) needs the number of observations: supply n or Y, " *
+            "as bic(fit, n) or bic(fit, Y)."))
+    end
+    return StatsAPI.bic(fit, n)
 end
 
 StatsAPI.bic(fit::GllvmCovFit) = throw(ArgumentError(
     "bic for GllvmCovFit needs the number of observations: use bic(fit, Y), or bic(fit, n) " *
     "for another observation count."))
+
+# Record the training site count on a Laplace fit so `nobs(fit)` / `bic(fit)` work
+# without the response matrix. Types that do not carry `n_sites` are returned unchanged.
+function _with_n_sites(fit, n::Integer)
+    T = typeof(fit)
+    hasfield(T, :n_sites) || return fit
+    ns = Int(n)
+    getfield(fit, :n_sites) === ns && return fit
+    idx = Base.fieldindex(T, :n_sites)
+    vals = ntuple(i -> i == idx ? ns : getfield(fit, i), Base.fieldcount(T))
+    return T(vals...)
+end
 
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
 # `nothing`). Only the size is compared, as for the stored offset in `predict`.
@@ -944,7 +959,10 @@ matrix (e.g. two-level, random-slope, SPDE), `nobs(fit)` returns the
 cell-count analogue (`p` times the stored unit count) so the convention holds
 without requiring `Y`. A [`GllvmFit`](@ref) from [`fit_gaussian_gllvm`](@ref)
 stores the training site count on `pars.n_sites` (masked/offset fits use the
-stored training mask when present).
+stored training mask when present). Laplace scalar-μ fits store the training
+site count on `n_sites`, so `nobs(fit)` is `p * n_sites` for a complete-data
+fit. A masked Laplace fit still needs `nobs(fit, Y; mask)` (or a `missing`-
+carrying `Y`) to drop unobserved cells.
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return _count_mask(mask, Y)
@@ -978,7 +996,11 @@ function _training_n(fit::AnyGllvmFit)
     T = typeof(fit)
     if fit isa GllvmFit && hasproperty(fit.pars, :n_sites)
         return fit.pars.n_sites
-    elseif hasfield(T, :offset) && fit.offset !== nothing && ndims(fit.offset) == 2
+    elseif hasfield(T, :n_sites)
+        ns = getfield(fit, :n_sites)
+        ns isa Integer && return Int(ns)
+    end
+    if hasfield(T, :offset) && fit.offset !== nothing && ndims(fit.offset) == 2
         return size(fit.offset, 2)
     elseif hasfield(T, :weights) && fit.weights !== nothing
         return size(fit.weights, 2)
@@ -1040,7 +1062,15 @@ function StatsAPI.nobs(fit::GllvmFit)
                         "or nobs(fit, y) when the fit was made from a vector y"))
 end
 function StatsAPI.nobs(fit::AnyGllvmFit)
-    if hasfield(typeof(fit), :nindiv)
+    p = try
+        _training_p(fit)
+    catch
+        nothing
+    end
+    n = _training_n(fit)
+    if p isa Integer && n isa Integer
+        return Int(p) * Int(n)
+    elseif hasfield(typeof(fit), :nindiv)
         return fit.nindiv
     elseif hasfield(typeof(fit), :nlevels)
         return fit.nlevels

@@ -594,7 +594,12 @@ struct OrdinalFit
     iterations::Int
     alpha_lv::Union{Nothing, Matrix{Float64}}
     theta_packed::Vector{Float64}
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (9 positional args).
+OrdinalFit(Λ, τ, C, link, loglik, converged, iterations, alpha_lv, theta_packed) =
+    OrdinalFit(Λ, τ, C, link, loglik, converged, iterations, alpha_lv, theta_packed, nothing)
 
 OrdinalFit(Λ::Matrix{Float64}, τ::Vector{Float64}, C::Int, link::Link,
            loglik::Float64, converged::Bool, iterations::Int) =
@@ -617,7 +622,12 @@ struct OrdinalPerTraitFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
+
+# Pre-n_sites compat tier (8 positional args).
+OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations) =
+    OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations, nothing)
 
 function Base.show(io::IO, f::OrdinalFit)
     p, K = size(f.Λ)
@@ -892,13 +902,13 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         cursor += rr
         τ̂ = _unpack_cutpoints(@view(θ̂[(cursor + 1):(cursor + C - 1)]))
         _warn_runaway_loadings(Λ̂, "Ordinal")
-        return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...,
-                          alpha_hat, collect(Float64, θ̂))
+        return _with_n_sites(OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...,
+                          alpha_hat, collect(Float64, θ̂)), size(Y, 2))
     else
         Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
         τ̂ = _unpack_cutpoints(θ̂[(rr + 1):(rr + C - 1)])
         _warn_runaway_loadings(Λ̂, "Ordinal")
-        return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...)
+        return _with_n_sites(OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...), size(Y, 2))
     end
 end
 
@@ -994,7 +1004,7 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     # require the gradient test too, as scalar NB1 does (#505, `_nb1_grouped_g_met`).
     ll, conv, iters = _fit_verdict(Optim.minimum(res),
         Optim.converged(res) && _nb1_grouped_g_met(res, g_tol), Optim.iterations(res))
-    return OrdinalPerTraitFit(Λ̂, β̂, τ̂, C, link, ll, conv, iters)
+    return _with_n_sites(OrdinalPerTraitFit(Λ̂, β̂, τ̂, C, link, ll, conv, iters), size(Y, 2))
 end
 
 """
