@@ -2877,13 +2877,33 @@ end
 # Gaussian per-species variance post-fit (heteroscedastic Gaussian; identity link).
 # ---------------------------------------------------------------------------
 
+function _gaussian_pervar_resolve_X(fit::GaussianPerVarFit, y::AbstractMatrix,
+        X::Union{Nothing, AbstractArray{<:Real, 3}})
+    p, n = size(y)
+    size(fit.Λ, 1) == p || throw(DimensionMismatch(
+        "y has $p rows but the fit has $(size(fit.Λ, 1)) species"))
+    if X !== nothing
+        size(X, 1) == p && size(X, 2) == n || throw(DimensionMismatch(
+            "X must have shape (p=$p, n=$n, q); got $(size(X))"))
+        return X
+    end
+    fit.has_X || return nothing
+    stored_n = fit.n > 0 ? fit.n : (fit.X === nothing ? 0 : size(fit.X, 2))
+    if fit.X !== nothing && n == stored_n
+        return fit.X
+    end
+    throw(ArgumentError(
+        "this GaussianPerVarFit used a design X; pass the same X used at fit time" *
+        (stored_n > 0 && n != stored_n ?
+            " (Y has $n sites; the training design has $stored_n)" : "")))
+end
+
 function _gaussian_pervar_fitted_mean(fit::GaussianPerVarFit, y::AbstractMatrix,
         X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing)
     p, n = size(y)
     β = fit.β
+    X = _gaussian_pervar_resolve_X(fit, y, X)
     if X === nothing
-        fit.has_X && throw(ArgumentError(
-            "this GaussianPerVarFit used a design X; pass the same X used at fit time"))
         length(β) == p || throw(DimensionMismatch(
             "y has $p rows but the fit has $(length(β)) species"))
         return repeat(reshape(β, p, 1), 1, n)
@@ -2903,7 +2923,8 @@ end
 
 Conditional latent-variable scores for a per-species-variance Gaussian fit: the
 posterior mean `mₛ = (I + Λᵀ Ψ⁻¹ Λ)⁻¹ Λᵀ Ψ⁻¹ (yₛ − μₛ)` with `Ψ = diag(φ²)`.
-When the fit used a design `X`, pass the same `(p, n, q)` array.
+When the fit used a design `X`, training-size `Y` reuses the stored design if
+`X` is omitted; new sites need an explicit `(p, n, q)` array.
 
 Cells that are `missing` in `Y`, or `false` in `mask` (p×n, `true` = observed), are
 left out: the score of a site then uses its observed species only. Pass the `mask`
@@ -2935,18 +2956,37 @@ function getLV(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}}
 end
 
 """
-    predict(fit::GaussianPerVarFit, Y; type=:response, X=nothing, mask=nothing) -> p×n matrix
+    predict(fit::GaussianPerVarFit, Y; type=:response, X=nothing, mask=nothing,
+            modes=:refit) -> p×n matrix
 
-In-sample fitted values at the conditional latent scores. For the identity-link
-Gaussian family, `:link` and `:response` both return `η = μ + Λ ẑ` (the conditional
-mean). `X`, `mask` and `missing` cells are treated as in [`getLV`](@ref); an unobserved
-cell gets its predicted value.
+Fitted values at the conditional latent scores. For the identity-link Gaussian
+family, `:link` and `:response` both return `η = μ + Λ ẑ` (the conditional mean).
+Training-size `Y` may omit `X`: the fit reuses the stored training design. New
+sites need `X` when the fit used a design. `mask` and `missing` cells follow
+[`getLV`](@ref); an unobserved cell still gets its predicted value.
+
+`modes = :refit` (default) recomputes the scores from `Y`. `modes = :training`
+keeps the same Gaussian scores on training-size `Y` (this family stores no
+offset). Other `modes` values throw an `ArgumentError`.
 """
 function predict(fit::GaussianPerVarFit, y::AbstractMatrix{<:Union{Missing, Real}};
                  type::Symbol = :response,
-                 X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, mask = nothing)
+                 X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing, mask = nothing,
+                 modes::Symbol = :refit,
+                 X_lv = nothing, offset = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
+    X_lv === nothing || throw(ArgumentError(
+        "predict: GaussianPerVarFit does not use X_lv"))
+    offset === nothing || throw(ArgumentError(
+        "predict: GaussianPerVarFit does not use offset"))
+    _check_prediction_modes(modes)
+    if modes === :training
+        train_n = fit.n > 0 ? fit.n : (fit.X === nothing ? 0 : size(fit.X, 2))
+        train_n > 0 && size(y, 2) != train_n && throw(ArgumentError(
+            "predict: modes = :training keeps the training units' latent modes, so Y must be the " *
+            "training data ($(size(fit.Λ, 1))×$train_n); got $(size(y, 1))×$(size(y, 2))."))
+    end
     Z = getLV(fit, y; X = X, rotate = false, mask = mask)
     return _gaussian_pervar_fitted_mean(fit, y, X) .+ fit.Λ * Z'
 end

@@ -234,6 +234,10 @@ Fields:
 - `integration` — requested/actual AGHQ fallback information, or `nothing` by default.
 - `has_X` — whether the fit used a design `X`, so `β` holds its coefficients and not
   the per-species intercepts (the two have the same length when `q == p`).
+- `X` — the training design `(p, n, q)`, or `nothing` when the fit used trait
+  intercepts only. Training-size [`predict`](@ref) / [`getLV`](@ref) reuse it
+  when `X` is omitted.
+- `n` — training site count. `0` means a legacy constructor that did not record it.
 """
 struct GaussianPerVarFit
     β::Vector{Float64}
@@ -246,6 +250,8 @@ struct GaussianPerVarFit
     fixed_residual_sd::Float64
     integration::Union{Nothing,AbstractIntegrationInfo}
     has_X::Bool
+    X::Union{Nothing,Array{Float64,3}}
+    n::Int
 end
 
 # Preserve construction of the original unconstrained per-variance result.
@@ -256,6 +262,13 @@ GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_resid
 GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration) =
     GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
                       length(β) != size(Λ, 1))
+GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
+                  has_X) =
+    GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
+                      has_X, nothing, 0)
+
+_pervar_store_X(::Nothing) = nothing
+_pervar_store_X(X::AbstractArray{<:Real, 3}) = Array{Float64, 3}(X)
 
 function Base.show(io::IO, fit::GaussianPerVarFit)
     p, K = size(fit.Λ)
@@ -287,7 +300,7 @@ function _pervar_with_fallback(fit, request, controls)
     info = AGHQFitInfo(request, :laplace, 1, k, 1, reason, false, Inf, controls,
         (fixed_residual_sd=fit.fixed_residual_sd,), nothing, AGHQAdaptation[], nothing, "", NaN)
     return GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, fit.converged,
-        fit.iterations, fit.ψ², fit.fixed_residual_sd, info, fit.has_X)
+        fit.iterations, fit.ψ², fit.fixed_residual_sd, info, fit.has_X, fit.X, fit.n)
 end
 
 _loadings(fit::GaussianPerVarFit) = fit.Λ
@@ -467,6 +480,12 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
             Float64(ll_em),
             conv_em,
             nit_em,
+            collect(Float64, φ²_em),
+            0.0,
+            nothing,
+            false,
+            nothing,
+            n,
         )
         conv_em && return _pervar_with_fallback(fit, request, integration_controls)
         # EM converges only linearly as a unique variance tends to 0 (a Heywood
@@ -558,6 +577,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         c,
         nothing,
         X !== nothing,
+        _pervar_store_X(X),
+        n,
     )
     return _pervar_with_fallback(fit, request, integration_controls)
 end
@@ -666,6 +687,8 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         c,
         nothing,
         X !== nothing,
+        _pervar_store_X(X),
+        size(Y, 2),
     )
     return _pervar_with_fallback(fit, request, integration_controls)
 end
