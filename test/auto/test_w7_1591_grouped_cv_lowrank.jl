@@ -27,7 +27,7 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
 
     @testset "grouped non-Gaussian validation and init branches" begin
         @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(Gamma())
-        @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(Beta(NaN, 1.0))
+        @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(Beta(Inf, 1.0))
         @test_throws ArgumentError GLLVModels._grouped_nongaussian_kind(
             NegativeBinomial(1.0, 0.3))
         @test_throws ArgumentError GLLVModels._grouped_nongaussian_dispersion_mode(:poisson, :bad)
@@ -93,8 +93,11 @@ using GLLVModels, Test, Random, LinearAlgebra, Distributions
         @test size(sub.weights, 1) == 1
         @test sub.disp_group == [1]
 
-        Y = [1.0 2.0 missing; 0.5 1.5 3.0]
-        mask = BitMatrix([true true false; true true true])
+        # Enough observed cells that a 2-fold random split cannot empty a trait.
+        Y = [1.0 2.0 missing 1.5 2.5 0.5 1.2 0.8;
+             0.5 1.5 3.0     2.0 1.0 2.5 1.1 1.7]
+        mask = BitMatrix([true true false true true true true true;
+                          true true true  true true true true true])
         rng = Random.MersenneTwister(1127)
         res = cv_gllvm(Y; family = Normal(), K = 1, k_folds = 2, split = :random,
                        mask = mask, rng = rng, iterations = 20)
