@@ -428,7 +428,11 @@ _cov_placeholder(f)      = 0.0                        # counts / Gamma (Zemp use
 # those cells out of the mode search). Complete `Y`, `mask = nothing`: `(Y, nothing)`.
 function _cov_postfit_Y_mask(fam, Y::AbstractMatrix, mask)
     msk = _resolve_obs_mask_cells(mask, Y)
-    Missing <: eltype(Y) && (Y = map(y -> ismissing(y) ? _cov_placeholder(fam) : y, Y))
+    if msk !== nothing
+        Y = _sanitize_unobserved(Y, msk, _cov_placeholder(fam))
+    elseif Missing <: eltype(Y)
+        Y = map(y -> ismissing(y) ? _cov_placeholder(fam) : y, Y)
+    end
     return Y, msk
 end
 
