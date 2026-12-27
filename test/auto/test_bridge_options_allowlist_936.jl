@@ -2,6 +2,20 @@ using GLLVModels, Test, Random, LinearAlgebra
 
 # Refs #936: each bridge_fit route rejects unknown options keys with a route tag.
 
+function _boa936_argerror_msg(thrown)
+    ex = thrown isa ArgumentError ? thrown :
+         (hasproperty(thrown, :value) ? thrown.value : thrown)
+    ex isa ArgumentError || rethrow()
+    return sprint(showerror, ex)
+end
+
+function _boa936_gaussian_ord_source(n::Integer)
+    C = Matrix{Float64}(I, n, n)
+    return Dict{String, Any}(
+        "name" => "ord", "covariance" => C, "groups" => collect(1:n),
+        "mode" => "latent", "rank" => 1, "unique" => false, "common" => false)
+end
+
 @testset "bridge_fit per-route options allow-list (#936)" begin
     Random.seed!(936)
     Y = randn(4, 24)
@@ -14,11 +28,11 @@ using GLLVModels, Test, Random, LinearAlgebra
         err = @test_throws ArgumentError bridge_fit(; y = Float64.(Yc),
             family = "poisson", d = 1,
             options = Dict("ci_method" => "none", "row_eff" => "fixed"))
-        @test occursin("one-part poisson", sprint(showerror, err.value))
-        @test occursin("row_eff", sprint(showerror, err.value))
+        @test occursin("one-part poisson", _boa936_argerror_msg(err.value))
+        @test occursin("row_eff", _boa936_argerror_msg(err.value))
         err2 = @test_throws ArgumentError bridge_fit(; y = Float64.(Yc),
             family = "poisson", d = 1, options = Dict("reml" => true))
-        @test occursin("reml", sprint(showerror, err2.value))
+        @test occursin("reml", _boa936_argerror_msg(err2.value))
     end
 
     @testset "one-part gaussian REML route keeps reml" begin
@@ -45,10 +59,7 @@ using GLLVModels, Test, Random, LinearAlgebra
 
     @testset "gaussian sources rejects unknown keys" begin
         n = size(Y, 2)
-        C = Matrix{Float64}(I, n, n)
-        spec = Dict{String, Any}(
-            "name" => "ord", "covariance" => C, "groups" => collect(1:n),
-            "mode" => "latent", "rank" => 1, "unique" => false, "common" => false)
+        spec = _boa936_gaussian_ord_source(n)
         br = bridge_fit(; y = Y, family = "gaussian", d = 1, sources = [spec],
             options = Dict("ci_method" => "none", "iterations" => 200))
         @test isfinite(br.loglik)
