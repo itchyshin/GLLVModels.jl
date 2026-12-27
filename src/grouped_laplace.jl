@@ -224,7 +224,8 @@ function _joint_grouped_data_status(family, y::Vector{Float64}, n::Vector{Float6
         all(i -> y[i] >= 0 && isinteger(y[i]) && y[i] <= n[i], eachindex(y)) ||
             return :invalid_data
     elseif family isa Beta
-        all(v -> 0 < v < 1, y) || return :invalid_data
+        # Match the inclusive Beta response limits in gllvmTMB's R/fit-multi.R.
+        all(v -> 1e-12 <= v <= 1 - 1e-12, y) || return :invalid_data
         (isfinite(family.α) && family.α > 0 && family.β == 1.0) || return :invalid_family
     else
         return :unsupported_family
