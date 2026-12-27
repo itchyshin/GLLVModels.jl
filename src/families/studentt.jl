@@ -508,9 +508,10 @@ original response units.
 returns the one with the highest log-likelihood. Start 1 is the usual start (or your `Λ_init`);
 starts `2:n_init` use lower-triangular random loadings from fixed seeds, `0.3` times the
 root-mean-square of the row-centred response, so the result is reproducible and the global random
-stream is untouched. Converged fits rank before unconverged ones, except that a fit whose `converged`
-is `false` only because an estimated `ν` reached the Gaussian limit (`nu_boundary`) ranks with the
-converged ones: it can be the highest maximum, and it keeps `converged = false` when returned. The
+stream is untouched. Converged fits rank before unconverged ones, except that a fit with an estimated
+`ν` at the Gaussian limit (`nu_boundary`, which always sets `converged = false`, whatever the optimiser
+reported) ranks with the converged ones: it can be the highest maximum, and it keeps
+`converged = false` when returned. The
 likelihood can have several local maxima, and `converged = true` marks a stationary point only; the
 single default start can end several log-likelihood units low (#1153). More starts do not guarantee
 the global maximum. Fit time is roughly `n_init` times the single-start time.
@@ -526,7 +527,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integ
                            loading_scale = spread)
 end
 
-# Ranking of `n_init` candidates: a fit flagged only for `ν` at the Gaussian limit counts as
+# Ranking of `n_init` candidates: a fit with `ν` at the Gaussian limit counts as
 # converged here, so that the highest maximum is not passed over for a lower interior one.
 function _studentt_better_start(a, b)
     ua, ub = a.converged || a.nu_boundary, b.converged || b.nu_boundary
