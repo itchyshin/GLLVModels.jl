@@ -202,9 +202,9 @@ end
                 Diagonal(fit.pars.σ²_B .+ fit.pars.σ²_W .+ fit.pars.σ_eps^2)
         @test sigma_y_site(fitq) ≈ Σ_hat atol = 1e-10
         @test correlation(fitq) ≈ Σ_hat ./ sqrt.(diag(Σ_hat) * diag(Σ_hat)') atol = 1e-10
-        @test communality(fitq) ≈ diag(Uf[:, 1:1] * Uf[:, 1:1]') ./ diag(Σ_hat) atol = 1e-10
-        @test communality(fit) ≈ diag(fit.pars.Λ * fit.pars.Λ') ./ diag(Σ_hat) atol = 1e-10
-        @test maximum(abs, communality(fitq) - communality(fit)) > 1e-3
+        @test communality(fitq; denominator = :site) ≈ diag(Uf[:, 1:1] * Uf[:, 1:1]') ./ diag(Σ_hat) atol = 1e-10
+        @test communality(fit; denominator = :site) ≈ diag(fit.pars.Λ * fit.pars.Λ') ./ diag(Σ_hat) atol = 1e-10
+        @test maximum(abs, communality(fitq; denominator = :site) - communality(fit; denominator = :site)) > 1e-3
     end
 
     @testset "models without a W-tier rr term are unchanged (pinned before the fix)" begin

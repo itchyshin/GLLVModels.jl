@@ -343,12 +343,66 @@ the (0,1) interior*, not the unconditional `E[y]` over the full zero/interior/on
 mixture (which would weight by the point-mass probabilities).
 """
 function predict(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :mean)
+    type === :response && return predict(fit, Y; type = :mean)
     type in (:link, :mean) ||
-        throw(ArgumentError("type must be :link or :mean; got :$type"))
+        throw(ArgumentError("type must be :link, :mean, or :response; got :$type"))
     Z = getLV(fit, Y; rotate = false)                 # n×K
     η = fit.β .+ fit.Λ * Z'                            # p×n
     type === :link && return η
     return _ob_logistic.(_clamp_eta.(η))
+end
+
+# Unconditional moments of the ordered-beta mixture at one linear predictor.
+# p_mid = σ(η−c0) − σ(η−c1) via the same stable log-difference as
+# `ordered_beta_logp`; E[Y] = p_mid·μ + p1 with μ = σ(η) and p1 = σ(η−c1);
+# E[Y²] = p_mid·(μ² + μ(1−μ)/(1+φ)) + p1, since the interior Beta variance is
+# μ(1−μ)/(1+φ) and the point masses contribute 0² and 1².
+function _ob_mixture_mean_var(η, c0, c1, φ)
+    ηc = _clamp_eta(η)
+    μ = clamp(_ob_logistic(ηc), _OB_MU_LO, _OB_MU_HI)
+    p1 = _ob_logistic(ηc - c1)
+    loga = _ob_logsigmoid(ηc - c0)
+    logb = _ob_logsigmoid(ηc - c1)
+    p_mid = exp(loga + _ob_log1mexp(logb - loga))
+    ey = p_mid * μ + p1
+    ey2 = p_mid * (μ^2 + μ * (1 - μ) / (1 + φ)) + p1
+    return ey, max(ey2 - ey * ey, 0.0)
+end
+
+"""
+    residuals(fit::OrderedBetaFit, Y; type=:pearson) -> p×n matrix
+
+Pearson residuals `(Y − E[Y]) / √Var(Y)` for the ordered-beta mixture at the
+in-sample linear predictor `η` from [`predict`](@ref) (`type = :link`). With
+interior mean `μ = logistic(η)`, cutpoints `c0 < c1`, and precision `φ`,
+
+    p0 = σ(c0 − η),  p1 = σ(η − c1),  p_mid = σ(η − c0) − σ(η − c1),
+    E[Y] = p_mid·μ + p1,
+    E[Y²] = p_mid·(μ² + μ(1−μ)/(1+φ)) + p1,
+    Var(Y) = E[Y²] − E[Y]².
+
+`predict` and `fitted` (`type = :mean` or `:response`) return the interior mean `μ`.
+"""
+function StatsAPI.residuals(fit::OrderedBetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :pearson)
+    type === :pearson || throw(ArgumentError("type must be :pearson; got :$type"))
+    η = predict(fit, Y; type = :link)
+    c0, c1, φ = fit.c0, fit.c1, fit.φ
+    R = Matrix{Float64}(undef, size(Y))
+    @inbounds for s in axes(Y, 2), t in axes(Y, 1)
+        ey, v = _ob_mixture_mean_var(η[t, s], c0, c1, φ)
+        R[t, s] = (Y[t, s] - ey) / sqrt(max(v, 1e-12))
+    end
+    return R
+end
+
+function _ob_sample(y, η, c0, c1, φ, rng::Random.AbstractRNG)
+    u = rand(rng)
+    π0 = _ob_logistic(c0 - η)
+    u < π0 && return zero(y)
+    π1 = _ob_logistic(η - c1)
+    u < π0 + π1 && return one(y)
+    μ = clamp(_ob_logistic(η), _OB_MU_LO, _OB_MU_HI)
+    return rand(rng, Beta(μ * φ, (1 - μ) * φ))
 end
 
 function Base.show(io::IO, f::OrderedBetaFit)
@@ -360,6 +414,50 @@ function Base.show(io::IO, f::OrderedBetaFit)
           ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
 end
+
+# Observed interior cells (0 < y < 1); masked / missing cells are skipped.
+function _ordered_beta_interior_observed(Y::AbstractMatrix, mask)
+    p, n = size(Y)
+    vals = Float64[]
+    sizehint!(vals, p * n ÷ 2)
+    @inbounds for t in 1:p, i in 1:n
+        (mask === nothing || mask[t, i]) || continue
+        y = Y[t, i]
+        ismissing(y) && continue
+        yf = float(y)
+        (yf > 0 && yf < 1) || continue
+        push!(vals, yf)
+    end
+    return vals
+end
+
+function _ordered_beta_constant_interior(Y::AbstractMatrix, mask)
+    vals = _ordered_beta_interior_observed(Y, mask)
+    isempty(vals) && return false
+    v0 = vals[1]
+    return all(==(v0), vals)
+end
+
+function _ordered_beta_check_constant_interior(Y::AbstractMatrix, mask; caller::AbstractString)
+    vals = _ordered_beta_interior_observed(Y, mask)
+    isempty(vals) && return nothing
+    v0 = vals[1]
+    all(==(v0), vals) || return nothing
+    throw(ArgumentError("$caller: all observed interior responses (0 < y < 1) are " *
+        "identical (y = $v0; $(length(vals)) cell(s)). There is no interior variation to " *
+        "identify cutpoints and Beta precision on these data."))
+end
+
+# Convergence veto (B): never report `converged = true` on constant-interior data.
+function _ordered_beta_convergence_veto(Y::AbstractMatrix, mask, converged::Bool)
+    converged || return false
+    return !_ordered_beta_constant_interior(Y, mask)
+end
+
+# Precision above which an ordered-beta fit is treated as a runaway (see the end of
+# `fit_ordered_beta_gllvm`). Well above any identified precision: the grouped Beta
+# fits recover φ = 1e8 data (grouped_dispersion.jl).
+const _OB_PHI_MAX = 1e12
 
 """
     fit_ordered_beta_gllvm(Y; K, c0_init=-1.0, c1_init=1.0, φ_init=nothing, …) -> OrderedBetaFit
@@ -376,6 +474,12 @@ Missing data: pass a `mask` (p×n Bool, `false` = unobserved) or simply include
 `missing` entries in `Y` — either way the masked cells are dropped from the
 marginal *and* from the warm start, so the fit depends only on the observed cells
 (it is invariant to whatever sits in the masked positions).
+
+When every observed interior cell carries the same value (`0 < y < 1`), the fitter
+refuses with an `ArgumentError`. A completed fit on such data is also reported as
+not converged (`converged = false`), even if the optimiser accepted the step.
+Nearly constant interior data are not refused, but a fitted `φ` above `1e12` (or
+non-finite) is reported as `converged = false` with `loglik = -Inf`.
 """
 function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
         c0_init::Real = -1.0, c1_init::Real = 1.0, mask = nothing,
@@ -385,10 +489,17 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     _check_response_support(:unit_closed, Y, _resolve_obs_mask(mask, Y); caller = "fit_ordered_beta_gllvm")
     p, n = size(Y)
     rr = rr_theta_len(p, K)
+    # Starting values are packed by position: check them before they are (see
+    # `_bb_check_init_shapes` in families/beta_binomial.jl).
+    _bb_check_init_shapes(β_init, Λ_init, p, K, "fit_ordered_beta_gllvm")
+    (isfinite(c0_init) && isfinite(c1_init)) || throw(ArgumentError(
+        "fit_ordered_beta_gllvm: c0_init and c1_init must be finite; got c0_init = " *
+        "$c0_init, c1_init = $c1_init."))
 
     # NA handling: derive the observation mask (explicit `mask`, else from `missing`)
     # and a sanitized response matrix with an in-(0,1) placeholder in masked cells.
     msk = _resolve_obs_mask(mask, Y)
+    _ordered_beta_check_constant_interior(Y, msk; caller = "fit_ordered_beta_gllvm")
     Yc = _sanitize_unobserved(Y, msk, 0.5)
 
     # warm start: empirical logit-mean over interior values (fall back to clamp).
@@ -408,6 +519,7 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_ordered_beta_gllvm"; scalar = true)
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
     c0_0  = float(c0_init)
     Δ0    = log(max(float(c1_init) - c0_0, 1e-3))      # c1 = c0 + exp(Δ)
@@ -436,5 +548,16 @@ function fit_ordered_beta_gllvm(Y::AbstractMatrix; K::Integer,
     c0̂ = θ̂[p + rr + 1]
     c1̂ = c0̂ + exp(θ̂[p + rr + 2])
     φ̂  = exp(θ̂[p + rr + 3])
-    return OrderedBetaFit(β̂, Λ̂, c0̂, c1̂, φ̂, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    conv = _ordered_beta_convergence_veto(Yc, msk, conv)
+    # Nearly constant interior data pass the exact-equality check above, but φ still runs
+    # off (φ ~ 1e13 to 1e15 for 0.5 plus noise of 1e-9) and Optim reports it as converged.
+    # Beta's float64 density loses its accuracy near φ ≈ 1e12 (see the note in beta.jl), so a
+    # precision past that is a runaway, not an estimate. Fail closed as `_fit_verdict`
+    # does: loglik = -Inf, converged = false. Large c1 / very negative c0 are NOT tested:
+    # interior-only data legitimately leave a cutpoint unidentified and huge.
+    if !(φ̂ <= _OB_PHI_MAX)
+        ll, conv = -Inf, false
+    end
+    return OrderedBetaFit(β̂, Λ̂, c0̂, c1̂, φ̂, ll, conv, iters)
 end

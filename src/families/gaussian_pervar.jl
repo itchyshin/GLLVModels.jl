@@ -60,7 +60,8 @@ function gaussian_pervar_marginal_loglik(y::AbstractMatrix, Λ::AbstractMatrix,
     K    = size(Λ, 2)
     length(φ²vec) == p ||
         throw(ArgumentError("φ²vec length ($(length(φ²vec))) must equal p ($p)"))
-    T = promote_type(eltype(y), eltype(Λ), eltype(φ²vec))
+    # float(...): all-integer arguments must not make T an Int (InexactError below).
+    T = float(promote_type(eltype(y), eltype(Λ), eltype(φ²vec)))
 
     # Residual ε = y - X β if fixed effects supplied (mirrors likelihood.jl).
     if X === nothing && β === nothing
@@ -231,6 +232,8 @@ Fields:
 - `converged`    — Optim convergence flag.
 - `iterations`   — Optim iteration count.
 - `integration` — requested/actual AGHQ fallback information, or `nothing` by default.
+- `has_X` — whether the fit used a design `X`, so `β` holds its coefficients and not
+  the per-species intercepts (the two have the same length when `q == p`).
 """
 struct GaussianPerVarFit
     β::Vector{Float64}
@@ -242,6 +245,7 @@ struct GaussianPerVarFit
     ψ²::Vector{Float64}
     fixed_residual_sd::Float64
     integration::Union{Nothing,AbstractIntegrationInfo}
+    has_X::Bool
 end
 
 # Preserve construction of the original unconstrained per-variance result.
@@ -249,6 +253,9 @@ GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations) =
     GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, copy(φ²), 0.0)
 GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd) =
     GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, nothing)
+GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration) =
+    GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
+                      length(β) != size(Λ, 1))
 
 function Base.show(io::IO, fit::GaussianPerVarFit)
     p, K = size(fit.Λ)
@@ -280,7 +287,7 @@ function _pervar_with_fallback(fit, request, controls)
     info = AGHQFitInfo(request, :laplace, 1, k, 1, reason, false, Inf, controls,
         (fixed_residual_sd=fit.fixed_residual_sd,), nothing, AGHQAdaptation[], nothing, "", NaN)
     return GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, fit.converged,
-        fit.iterations, fit.ψ², fit.fixed_residual_sd, info)
+        fit.iterations, fit.ψ², fit.fixed_residual_sd, info, fit.has_X)
 end
 
 _loadings(fit::GaussianPerVarFit) = fit.Λ
@@ -369,12 +376,16 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
                                    em_tol::Real = 1e-8,
                                    iterations::Integer = 1000)
     p, n = size(Y)
-    @assert K ≥ 1
+    K >= 1 || throw(ArgumentError(
+        "fit_gaussian_pervar_gllvm: K must be at least 1 (got K = $K); this fitter has " *
+        "no model without a latent variable."))
     _ledermann_pervar_k_admissible(p, K) || throw(ArgumentError(
         "fit_gaussian_pervar_gllvm: per-species residual variances require the " *
         "Ledermann bound (p - K)^2 >= p + K for identifiable Λ and ψ; got p=$p, " *
         "K=$K. The shared-σ fitter fit_gaussian_gllvm uses a different condition."))
-    @assert n ≥ 2 "Need n_sites ≥ 2 for per-species variances"
+    n >= 2 || throw(ArgumentError(
+        "fit_gaussian_pervar_gllvm: per-species variances need at least 2 sites " *
+        "(got n_sites = $n): one response per species leaves nothing to estimate a variance from."))
     method in (:em, :lbfgs) || throw(ArgumentError("method must be :em or :lbfgs"))
     c = Float64(fixed_residual_sd)
     c² = c^2
@@ -545,6 +556,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         iters,
         collect(Float64, ψ²_hat),
         c,
+        nothing,
+        X !== nothing,
     )
     return _pervar_with_fallback(fit, request, integration_controls)
 end
@@ -651,6 +664,8 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         iters,
         collect(Float64, ψ²_hat),
         c,
+        nothing,
+        X !== nothing,
     )
     return _pervar_with_fallback(fit, request, integration_controls)
 end

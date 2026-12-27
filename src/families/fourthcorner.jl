@@ -70,41 +70,51 @@ function Base.show(io::IO, f::FourthCornerFit)
 end
 
 """
-    getLV(fit::FourthCornerFit, Y, Xenv, TR; rotate=true, N=nothing) -> n×K matrix
+    getLV(fit::FourthCornerFit, Y, Xenv, TR; rotate=true, N=nothing, mask=nothing) -> n×K matrix
 
 Conditional latent scores for a fourth-corner fit: the per-site offset-aware
 Laplace mode `ẑₛ` at `η = β + (TR Cᵀ Xenvᵀ) + Λz`, with the trait–environment
 offset `O = _build_offset_fourthcorner(Xenv, TR, C)`. `rotate=true` applies the
 canonical [`rotation`](@ref).
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
 """
-function getLV(fit::FourthCornerFit, Y::AbstractMatrix{<:Real},
+function getLV(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};
-               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
+               rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
+    Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
+    _check_postfit_response(fit.family, Y, N, "getLV(::FourthCornerFit)";
+                            mask = msk, takes_mask = true)
     O = _build_offset_fourthcorner(Xenv, TR, fit.C)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
         η0 = fit.β .+ view(O, :, s)
-        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link)
+        Z[:, s] = _laplace_mode_off(fam, view(Y, :, s), view(Nm, :, s), fit.Λ, η0, fit.link;
+                                    mask = msk === nothing ? nothing : view(msk, :, s))
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::FourthCornerFit, Y, Xenv, TR; type=:response, N=nothing) -> p×n matrix
+    predict(fit::FourthCornerFit, Y, Xenv, TR; type=:response, N=nothing, mask=nothing) -> p×n matrix
 
 `:link` = the linear predictor `η = β + (TR Cᵀ Xenvᵀ) + Λẑ`; `:response`
 (= `:mean`) = the mean `μ = linkinv(link, η)`.
+`mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
+keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
+`missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
 """
-function predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Real},
+function predict(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
                  Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};
-                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing)
+                 type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
-    Z = getLV(fit, Y, Xenv, TR; rotate = false, N = N)
+    Z = getLV(fit, Y, Xenv, TR; rotate = false, N = N, mask = mask)
     O = _build_offset_fourthcorner(Xenv, TR, fit.C)
     η = fit.β .+ O .+ fit.Λ * Z'
     type === :link && return η
@@ -124,12 +134,14 @@ function _nparams(fit::FourthCornerFit)
 end
 
 """
-    fitted(fit::FourthCornerFit, Y, Xenv, TR; N=nothing) -> p×n matrix of fitted means.
+    fitted(fit::FourthCornerFit, Y, Xenv, TR; N=nothing, mask=nothing) -> p×n matrix of fitted means.
+
+`mask` and `missing` cells of `Y` follow [`predict`](@ref).
 """
-fitted(fit::FourthCornerFit, Y::AbstractMatrix{<:Real},
+fitted(fit::FourthCornerFit, Y::AbstractMatrix{<:Union{Missing, Real}},
        Xenv::AbstractMatrix{<:Real}, TR::AbstractMatrix{<:Real};
-       N::Union{Nothing, AbstractMatrix} = nothing) =
-    predict(fit, Y, Xenv, TR; type = :response, N = N)
+       N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing) =
+    predict(fit, Y, Xenv, TR; type = :response, N = N, mask = mask)
 
 """
     fit_fourthcorner_gllvm(Y; family, Xenv, TR, K, link=nothing, N=nothing, …) -> FourthCornerFit
@@ -197,6 +209,11 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
 
+    # Search on the centred and scaled site covariates and the scaled species traits
+    # (see `_standardise_site_design`). The traits are scaled only: there are no trait
+    # main effects to absorb a shift.
+    X_std, x_centre, x_scale = _standardise_site_design(Xenv)
+    TR_std, _, tr_scale = _standardise_site_design(TR; centre = false)
     θ0 = has_disp ? vcat(β0, zeros(q * r), pack_lambda(Λ0), log(_cov_disp_init(family))) :
                     vcat(β0, zeros(q * r), pack_lambda(Λ0))
     function negll(θ)
@@ -204,7 +221,7 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
         C = reshape(θ[(p + 1):(p + q * r)], q, r)
         Λ = unpack_lambda(θ[(p + q * r + 1):(p + q * r + rr)], p, K)
         disp = has_disp ? exp(θ[p + q * r + rr + 1]) : NaN
-        O = _build_offset_fourthcorner(Xenv, TR, C)
+        O = _build_offset_fourthcorner(X_std, TR_std, C)
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(family, disp)
@@ -220,8 +237,9 @@ function fit_fourthcorner_gllvm(Y::AbstractMatrix; family,
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
-    Ĉ = reshape(θ̂[(p + 1):(p + q * r)], q, r)
+    # Back to the scale of `Xenv` and `TR` as supplied.
+    Ĉ = reshape(θ̂[(p + 1):(p + q * r)], q, r) ./ (x_scale * tr_scale')
+    β̂ = θ̂[1:p] .- TR * (Ĉ' * x_centre)
     Λ̂ = unpack_lambda(θ̂[(p + q * r + 1):(p + q * r + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + q * r + rr + 1]) : NaN
     return FourthCornerFit(family, β̂, Ĉ, Λ̂, disp̂, lk, _fit_verdict(res)...)
