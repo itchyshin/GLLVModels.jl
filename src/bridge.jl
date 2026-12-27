@@ -441,9 +441,7 @@ end
 # Gaussian fit (GllvmFit): the three native engines have distinct signatures, so
 # normalise each to a (term, estimate, lower, upper) table.
 #   - wald      → confint(fit; y, level)
-#   - profile   → loop profile_ci(fit, i; y, level) over the packed params,
-#                 borrowing the Wald estimate vector for ci_estimate (raw scale,
-#                 term-aligned by construction).
+#   - profile   → confint(fit; y, level, method = :profile)
 #   - bootstrap → bootstrap_ci(fit; y, n_boot, level, seed)
 # A GllvmFit with an empty packed vector (e.g. the REML synthetic fit) has no
 # observed-information / profile substrate — skip with a note rather than fake.
@@ -463,21 +461,8 @@ function _bridge_compute_ci_gaussian(fit::GllvmFit, ydata, method::AbstractStrin
         ci = bootstrap_ci(fit; y = ydata, n_boot = nboot, level = level, seed = seed, X = X)
         return _bridge_ci_from_native("bootstrap", level, ci)
     else  # profile
-        wald = confint(fit; y = ydata, level = level, X = X)  # term names + estimates
-        lo = Float64[]; hi = Float64[]
-        for i in 1:length(fit.pars.θ_packed)
-            pc = profile_ci(fit, i; y = ydata, level = level, X = X)
-            push!(lo, pc.lower); push!(hi, pc.upper)
-        end
-        return (
-            ci_method      = "profile",
-            ci_level       = Float64(level),
-            ci_param_names = Vector{String}(wald.term),
-            ci_estimate    = Vector{Float64}(wald.estimate),
-            ci_lower       = lo,
-            ci_upper       = hi,
-            ci_note        = _bridge_ci_all_nan_note("profile", (lower = lo, upper = hi)),
-        )
+        ci = confint(fit; y = ydata, level = level, X = X, method = :profile)
+        return _bridge_ci_from_native("profile", level, ci)
     end
 end
 
