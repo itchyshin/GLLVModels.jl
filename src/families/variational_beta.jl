@@ -123,6 +123,9 @@ function _va_site_beta(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMatri
         β::AbstractVector, φ::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    # K = 0: there is no variational parameter, and Optim's L-BFGS indexes its
+    # zero-length start (a BoundsError). The ELBO is the conditional log-density at β.
+    K == 0 && return _va_site_beta_elbo(Float64[], y, Λ, Λ2, β, φ, x, w; obs = obs)
     negelbo(ψ) = -_va_site_beta_elbo(ψ, y, Λ, Λ2, β, φ, x, w; obs = obs)
     g!(G, ψ) = _va_site_beta_grad!(G, ψ, y, Λ, Λ2, β, φ, x, w; obs = obs)
     ψ0 = zeros(2K)
@@ -139,6 +142,8 @@ function _va_site_beta_mv(y::AbstractVector, Λ::AbstractMatrix, Λ2::AbstractMa
         β::AbstractVector, φ::Real, x::AbstractVector, w::AbstractVector;
         maxiter::Integer = 100, tol::Real = 1e-9, obs = nothing)
     K = size(Λ, 2)
+    K == 0 && return (_va_site_beta_elbo(Float64[], y, Λ, Λ2, β, φ, x, w; obs = obs),
+                      Float64[], Float64[])                  # see `_va_site_beta`
     negelbo(ψ) = -_va_site_beta_elbo(ψ, y, Λ, Λ2, β, φ, x, w; obs = obs)
     g!(G, ψ) = _va_site_beta_grad!(G, ψ, y, Λ, Λ2, β, φ, x, w; obs = obs)
     ψ0 = zeros(2K)
@@ -267,7 +272,8 @@ function beta_marginal_loglik_va(Y::AbstractMatrix, Λ::AbstractMatrix,
         throw(DimensionMismatch("Λ, Y, β must share p = $(size(Y,1)) rows"))
     _va_check_mask(mask, Y)
     _va_check_response("beta_marginal_loglik_va", Y, mask)
-    φ > 0 || throw(ArgumentError("precision φ must be > 0"))
+    _check_response_support(:beta, Y, mask; caller = "beta_marginal_loglik_va")
+    (isfinite(φ) && φ > 0) || throw(ArgumentError("precision φ must be finite and > 0"))
     Λ2 = Λ .^ 2
     x, w = _gauss_hermite(gh)
     acc = 0.0
@@ -324,6 +330,7 @@ function fit_beta_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_gllvm_va")
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0)

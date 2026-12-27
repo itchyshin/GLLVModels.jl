@@ -123,6 +123,7 @@ applies the canonical [`rotation`](@ref) of `Λ`.
 function getLV(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing)
     p, n = size(Y)
+    _check_postfit_response(fit.family, Y, N, "getLV(::ConstrainedOrdinationFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     U, _ = _constrained_residual_modes(fit, Y, X, Nm)
     Zt = (fit.B' * X')' .+ permutedims(U)        # n×K full latent score z_s = B'x_s + u_s
@@ -141,6 +142,7 @@ function predict(fit::ConstrainedOrdinationFit, Y::AbstractMatrix{<:Real}, X::Ab
     type in (:response, :mean, :link) ||
         throw(ArgumentError("type must be :response, :mean, or :link; got :$type"))
     p, n = size(Y)
+    _check_postfit_response(fit.family, Y, N, "predict(::ConstrainedOrdinationFit)")
     Nm = N === nothing ? fill(1, p, n) : N
     U, O = _constrained_residual_modes(fit, Y, X, Nm)
     η = fit.β .+ O .+ fit.Λ * U
@@ -224,6 +226,8 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
         Λ0[:, j] = F.U[:, j] .* (F.S[j] / sqrt(n))
     end
     B0 = zeros(q, K)
+    # Search on the centred and scaled design (see `_standardise_site_design`).
+    X_std, x_centre, x_scale = _standardise_site_design(X)
 
     θ0 = has_disp ? vcat(β0, pack_lambda(Λ0), vec(B0), log(_cov_disp_init(family))) :
                     vcat(β0, pack_lambda(Λ0), vec(B0))
@@ -233,7 +237,7 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
         B = reshape(θ[(p + rr + 1):(p + rr + qK)], q, K)
         disp = has_disp ? exp(θ[p + rr + qK + 1]) : NaN
-        O = _build_offset_constrained(Λ, B, X)
+        O = _build_offset_constrained(Λ, B, X_std)
         v = try
             # Inside the `try`: exp(log-dispersion) can underflow to 0.0 (see fit_gllvm_cov).
             fam = _cov_family(family, disp)
@@ -248,9 +252,10 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     θ̂ = Optim.minimizer(res)
-    β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K)
+    # Back to the scale of `X` as supplied.
+    B̂ = reshape(θ̂[(p + rr + 1):(p + rr + qK)], q, K) ./ x_scale
+    β̂ = θ̂[1:p] .- Λ̂ * (B̂' * x_centre)
     disp̂ = has_disp ? exp(θ̂[p + rr + qK + 1]) : NaN
     return ConstrainedOrdinationFit(family, β̂, Λ̂, B̂, disp̂, lk, _fit_verdict(res)...)
 end
