@@ -211,7 +211,7 @@ time. A start that throws is skipped; if all of starts `2:n_init` fail, the firs
 """
 function fit_nb_gllvm(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_nb_gllvm: n_init must be at least 1; got $n_init"))
-    return _with_n_sites(_best_of_starts(_fit_nb_gllvm_start, Y, K, n_init, kwargs), size(Y, 2))
+    return _with_n_sites(_best_of_starts(_fit_nb_gllvm_start, Y, K, n_init, kwargs), Y; mask=get(kwargs,:mask,nothing))
 end
 
 # Best of `n_init` Laplace fits (#1022), mirroring `fit_poisson_gllvm`'s `n_init` (#915 / #1012).

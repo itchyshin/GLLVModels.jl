@@ -194,5 +194,5 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     θ = vcat(collect(float.(β̂)), pack_lambda(Λ̂), log(σ̂))
     return _with_n_sites(LognormalFit(collect(float.(β̂)), Λ̂, σ̂, LogLink(), ll,
                         gfit.converged, gfit.n_iter, θ,
-                        offset === nothing ? nothing : Matrix{Float64}(offset)), size(Y, 2))
+                        offset === nothing ? nothing : Matrix{Float64}(offset)), Y)
 end

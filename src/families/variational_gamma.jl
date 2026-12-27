@@ -226,7 +226,7 @@ function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     α̂ = exp(clamp(θ̂[p + rr + 1], logαlo, logαhi))
-    return _with_n_sites(GammaFit(β̂, Λ̂, α̂, link, _fit_verdict(res)...), n)
+    return _with_n_sites(GammaFit(β̂, Λ̂, α̂, link, _fit_verdict(res)...), Y; mask=mask)
 end
 
 function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Real}};

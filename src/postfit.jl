@@ -887,7 +887,9 @@ wanted); the `bic(fit, Y)` form infers it as `nobs(fit, Y; mask)` — R's p·n
 cell-count convention, not the number of sites.
 
 `bic(fit)` uses `nobs(fit)` when the fit records its training observation
-count (Gaussian `GllvmFit`, and Laplace scalar-μ fits that store `n_sites`).
+count (Gaussian `GllvmFit`, and complete-data Laplace scalar-μ fits that store
+`n_sites`). Masked, `missing`, or non-finite Laplace fits leave `n_sites` unset,
+so `bic(fit)` asks for `Y` or `n` rather than counting unobserved cells.
 A `GllvmCovFit` does not store its observation count, so `bic(fit)` on one is an
 `ArgumentError` that asks for `Y` or `n`. Weighted Poisson fits refuse `bic(fit)`
 with the same `ArgumentError` as [`aic`](@ref).
@@ -911,6 +913,21 @@ StatsAPI.bic(fit::GllvmCovFit) = throw(ArgumentError(
     "bic for GllvmCovFit needs the number of observations: use bic(fit, Y), or bic(fit, n) " *
     "for another observation count."))
 
+# True when every cell of `Y` is observed and finite, and no mask was supplied.
+# Masked, `missing`, or non-finite responses must not record `n_sites = size(Y, 2)`,
+# because `nobs(fit)` / `bic(fit)` would then count unobserved cells. Those fits
+# leave `n_sites === nothing` so fit-only `nobs`/`bic` ask for `Y` (or `n`).
+# Poisson training-mask retention for `nobs(fit, Y)` stays with #1488.
+function _complete_for_n_sites(Y::AbstractMatrix; mask = nothing)
+    mask === nothing || return false
+    @inbounds for y in Y
+        y === missing && return false
+        y isa Number || return false
+        isfinite(y) || return false
+    end
+    return true
+end
+
 # Record the training site count on a Laplace fit so `nobs(fit)` / `bic(fit)` work
 # without the response matrix. Types that do not carry `n_sites` are returned unchanged.
 function _with_n_sites(fit, n::Integer)
@@ -921,6 +938,10 @@ function _with_n_sites(fit, n::Integer)
     idx = Base.fieldindex(T, :n_sites)
     vals = ntuple(i -> i == idx ? ns : getfield(fit, i), Base.fieldcount(T))
     return T(vals...)
+end
+function _with_n_sites(fit, Y::AbstractMatrix; mask = nothing)
+    _complete_for_n_sites(Y; mask) || return fit
+    return _with_n_sites(fit, size(Y, 2))
 end
 
 # Retained training mask for `GllvmFit` when `Y` has the size of the stored responses (else
@@ -960,9 +981,12 @@ cell-count analogue (`p` times the stored unit count) so the convention holds
 without requiring `Y`. A [`GllvmFit`](@ref) from [`fit_gaussian_gllvm`](@ref)
 stores the training site count on `pars.n_sites` (masked/offset fits use the
 stored training mask when present). Laplace scalar-μ fits store the training
-site count on `n_sites`, so `nobs(fit)` is `p * n_sites` for a complete-data
-fit. A masked Laplace fit still needs `nobs(fit, Y; mask)` (or a `missing`-
-carrying `Y`) to drop unobserved cells.
+site count on `n_sites` only for a complete response (no `mask`, no `missing`,
+and every cell finite), so `nobs(fit)` is `p * n_sites` for that complete-data
+fit. A masked, `missing`, or non-finite Laplace fit leaves `n_sites === nothing`,
+so `nobs(fit)` and `bic(fit)` ask for `Y` (or `n`) rather than counting
+unobserved cells as observed. Use `nobs(fit, Y; mask)` (or a `missing`-carrying
+`Y`) to drop those cells.
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return _count_mask(mask, Y)
@@ -1061,13 +1085,45 @@ function StatsAPI.nobs(fit::GllvmFit)
     throw(ArgumentError("nobs for GllvmFit requires the response: nobs(fit, Y), " *
                         "or nobs(fit, y) when the fit was made from a vector y"))
 end
-function StatsAPI.nobs(fit::AnyGllvmFit)
-    p = try
-        _training_p(fit)
-    catch
-        nothing
+# Trait count for fit-only `nobs`, read from stored fields. No `try`/`catch`:
+# a missing loadings field is `nothing`, and fatal errors such as
+# `InterruptException` are never swallowed.
+function _nobs_training_p(fit::AnyGllvmFit)
+    T = typeof(fit)
+    if hasfield(T, :Λ)
+        Λ = getfield(fit, :Λ)
+        Λ isa AbstractMatrix && return size(Λ, 1)
     end
-    n = _training_n(fit)
+    if hasfield(T, :Λc)
+        Λc = getfield(fit, :Λc)
+        Λc isa AbstractMatrix && return size(Λc, 1)
+    end
+    if hasfield(T, :Λ_B)
+        ΛB = getfield(fit, :Λ_B)
+        ΛB isa AbstractMatrix && return size(ΛB, 1)
+    end
+    fit isa GllvmFit && return fit.model.p
+    fit isa PhyloGLMFit && return length(fit.β)
+    return nothing
+end
+
+# Site count recorded for a complete-data Laplace/`GllvmFit` fit. Offset, weights,
+# and stored responses are full-matrix dimensions, so they are not used here:
+# a masked fit would otherwise report `p * n` as if every cell were observed.
+function _nobs_training_n_sites(fit::AnyGllvmFit)
+    if fit isa GllvmFit && hasproperty(fit.pars, :n_sites)
+        ns = fit.pars.n_sites
+        return ns isa Integer ? Int(ns) : nothing
+    end
+    T = typeof(fit)
+    hasfield(T, :n_sites) || return nothing
+    ns = getfield(fit, :n_sites)
+    return ns isa Integer ? Int(ns) : nothing
+end
+
+function StatsAPI.nobs(fit::AnyGllvmFit)
+    p = _nobs_training_p(fit)
+    n = _nobs_training_n_sites(fit)
     if p isa Integer && n isa Integer
         return Int(p) * Int(n)
     elseif hasfield(typeof(fit), :nindiv)

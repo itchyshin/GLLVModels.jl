@@ -1,6 +1,8 @@
 # refs #1479: Laplace scalar-μ fits support fit-only bic(fit), matching aic(fit).
 # nobs(fit) uses the package p·n cell-count convention, so bic(fit) == bic(fit, Y)
 # on complete data. bic(fit, n) and bic(fit, Y) stay unchanged.
+# Masked, missing, or non-finite fits leave n_sites unset, so nobs(fit)/bic(fit)
+# ask for Y rather than counting unobserved cells as observed.
 
 using Test, Random, Distributions
 using GLLVModels
@@ -114,5 +116,79 @@ end
         @test err_bic isa ArgumentError
         @test occursin("supply n or Y, as bic(fit, n) or bic(fit, Y)", err_bic.msg)
         @test isfinite(bic(dummy, n))
+    end
+
+    @testset "complete-data response records n_sites" begin
+        @test GLLVModels._complete_for_n_sites(Y_pois)
+        @test fit_pois.n_sites == n
+        @test nobs(fit_pois) == p * n
+        @test bic(fit_pois) ≈ bic(fit_pois, Y_pois)
+    end
+
+    @testset "masked fit does not overcount nobs/bic" begin
+        M = trues(p, n)
+        M[1, 1] = false
+        M[2, 2] = false
+        n_obs = count(M)
+        fit_mask = fit_poisson_gllvm(Y_pois; K = K, mask = M, iterations = 80)
+        @test !GLLVModels._complete_for_n_sites(Y_pois; mask = M)
+        @test fit_mask.n_sites === nothing
+        err_nobs = try
+            nobs(fit_mask)
+            nothing
+        catch e
+            e
+        end
+        @test err_nobs isa ArgumentError
+        err_bic = try
+            bic(fit_mask)
+            nothing
+        catch e
+            e
+        end
+        @test err_bic isa ArgumentError
+        @test nobs(fit_mask, Y_pois; mask = M) == n_obs
+        @test nobs(fit_mask, Y_pois; mask = M) != p * n
+        @test bic(fit_mask, Y_pois; mask = M) ≈ bic(fit_mask, n_obs)
+        @test !isapprox(bic(fit_mask, Y_pois; mask = M),
+                        StatsAPI.dof(fit_mask) * log(p * n) - 2 * StatsAPI.loglikelihood(fit_mask);
+                        rtol = 1e-10)
+    end
+
+    @testset "missing response does not overcount nobs/bic" begin
+        Y_miss = Matrix{Union{Missing, Int}}(Y_pois)
+        Y_miss[1, 1] = missing
+        Y_miss[3, 4] = missing
+        n_obs = count(!ismissing, Y_miss)
+        fit_miss = fit_poisson_gllvm(Y_miss; K = K, iterations = 80)
+        @test !GLLVModels._complete_for_n_sites(Y_miss)
+        @test fit_miss.n_sites === nothing
+        err_nobs = try
+            nobs(fit_miss)
+            nothing
+        catch e
+            e
+        end
+        @test err_nobs isa ArgumentError
+        err_bic = try
+            bic(fit_miss)
+            nothing
+        catch e
+            e
+        end
+        @test err_bic isa ArgumentError
+        @test nobs(fit_miss, Y_miss) == n_obs
+        @test nobs(fit_miss, Y_miss) != p * n
+        @test bic(fit_miss, Y_miss) ≈ bic(fit_miss, n_obs)
+    end
+
+    @testset "non-finite cells are incomplete for n_sites" begin
+        Y_nan = Float64.(Y_gam)
+        Y_nan[1, 1] = NaN
+        @test !GLLVModels._complete_for_n_sites(Y_nan)
+        Y_inf = Float64.(Y_gam)
+        Y_inf[2, 2] = Inf
+        @test !GLLVModels._complete_for_n_sites(Y_inf)
+        @test GLLVModels._complete_for_n_sites(Y_gam)
     end
 end

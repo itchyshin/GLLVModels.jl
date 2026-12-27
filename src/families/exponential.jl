@@ -230,5 +230,5 @@ function fit_exponential_gllvm(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     loglik, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_exponential_gllvm")
-    return _with_n_sites(ExponentialFit(β̂, Λ̂, link, loglik, conv, iters, hessian, _stored_offset(offset)), n)
+    return _with_n_sites(ExponentialFit(β̂, Λ̂, link, loglik, conv, iters, hessian, _stored_offset(offset)), Y; mask=mask)
 end

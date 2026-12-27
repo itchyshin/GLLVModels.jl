@@ -528,8 +528,9 @@ likelihoods are not comparable across fixed effects), and an unknown `test`.
       a hint that the larger model may be needed, not as a calibrated test.
 
 Information criteria do not need `gllvm_anova`: `aic(fit)` and `bic(fit)` work on
-each fit, and `select_lv` tabulates them across `K`. `bic(fit, Y)` remains
-available when the observation count should be taken from the response matrix.
+each complete-data fit, and `select_lv` tabulates them across `K`. `bic(fit, Y)`
+remains available when the observation count should be taken from the response
+matrix, including masked or `missing` responses.
 
 Finally, `simulate` draws a fresh response matrix from scalar-mean GLM-style,
 Tweedie, and covariate fits (useful for posterior-predictive checks):

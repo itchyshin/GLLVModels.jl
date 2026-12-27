@@ -360,5 +360,5 @@ function fit_nb1_gllvm(Y::AbstractMatrix; K::Integer,
     ll, conv, iters = _fit_verdict(Optim.minimum(res),
         Optim.converged(res) && _nb1_grouped_g_met(res, g_tol), Optim.iterations(res))
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_nb1_gllvm")
-    return _with_n_sites(NB1Fit(β̂, Λ̂, φ̂, link, ll, conv, iters, hessian, _stored_offset(offset)), size(Y, 2))
+    return _with_n_sites(NB1Fit(β̂, Λ̂, φ̂, link, ll, conv, iters, hessian, _stored_offset(offset)), Y; mask=mask)
 end

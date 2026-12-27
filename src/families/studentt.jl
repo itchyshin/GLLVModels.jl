@@ -682,5 +682,5 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Intege
     # diagnostics.jl edit needed, and no existing gate is weakened, only tightened.
     conv = conv && !boundary
     return _with_n_sites(StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
-                       disp_group, estimated, boundary), n)
+                       disp_group, estimated, boundary), Y; mask=mask)
 end

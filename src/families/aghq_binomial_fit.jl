@@ -25,7 +25,7 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     if request!==:off && isfinite(get(kwargs,:loading_ridge,Inf))
         throw(ArgumentError("fit_binomial_gllvm: loading_ridge is not supported together with aghq (aghq != false)"))
     end
-    request===:off && return _with_n_sites(_fit_binomial_gllvm_laplace(Y;K=K,kwargs...), size(Y, 2))
+    request===:off && return _with_n_sites(_fit_binomial_gllvm_laplace(Y;K=K,kwargs...), Y; mask=get(kwargs,:mask,nothing))
     c=_aghq_controls(merge(c,(mode_maxiter=get(kwargs,:newton_maxiter,c.mode_maxiter),mode_tol=get(kwargs,:newton_tol,c.mode_tol))))
     base_controls=deepcopy((;kwargs...))
     p,n=size(Y);k=request===:auto ? 5 : request
@@ -39,7 +39,7 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         reason===:laplace_rule || @warn "AGHQ request retained Laplace" reason=reason requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,reason,false,Inf,c,base_controls,nothing,
             AGHQAdaptation[],nothing,"",NaN)
-        return _with_n_sites(_binomial_with_integration(base,info), size(Y, 2))
+        return _with_n_sites(_binomial_with_integration(base,info), Y; mask=get(kwargs,:mask,nothing))
     end
     get(kwargs,:hessian,:observed)===:observed || throw(ArgumentError("AGHQ uses observed curvature; omit hessian or set hessian=:observed"))
     problem=aghq_binomial_problem(Y,K;k=k,N=get(kwargs,:N,nothing),link=link,mask=get(kwargs,:mask,nothing),offset=get(kwargs,:offset,nothing),
@@ -72,7 +72,7 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         @warn "AGHQ failed; retained Laplace" requested=request
         info=AGHQFitInfo(request,:laplace,1,k,1,:adaptation_failed,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
-        return _with_n_sites(_binomial_with_integration(base,info), size(Y, 2))
+        return _with_n_sites(_binomial_with_integration(base,info), Y; mask=get(kwargs,:mask,nothing))
     end
     selected=result.selected;t=selected.parameters
     # Unmoved and unconverged: no AGHQ estimate exists; retain Laplace and record the
@@ -81,7 +81,7 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
         @warn "AGHQ did not move from its start and did not converge; retained Laplace" requested=request reason=selected.stop_reason
         info=AGHQFitInfo(request,:laplace,1,k,1,selected.stop_reason,false,Inf,c,base_controls,result,
             AGHQAdaptation[],nothing,"",NaN)
-        return _with_n_sites(_binomial_with_integration(base,info), size(Y, 2))
+        return _with_n_sites(_binomial_with_integration(base,info), Y; mask=get(kwargs,:mask,nothing))
     end
     prediction_offset=copy(problem.data.offset)
     raw_offset=get(kwargs,:offset,nothing)
@@ -105,7 +105,7 @@ function fit_binomial_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control
     # Keep the training offset on the fit, as the Laplace fit does (see fit_poisson_gllvm).
     return _with_n_sites(BinomialFit(copy(t[1:p]),unpack_lambda(t[p+1:end],p,K),link,-selected.objective,
         selected.converged,selected.passes,nothing,copy(t),:observed,nothing,info,Inf,
-        raw_offset===nothing ? nothing : copy(prediction_offset)), size(Y, 2))
+        raw_offset===nothing ? nothing : copy(prediction_offset)), Y; mask=get(kwargs,:mask,nothing))
 end
 _binomial_with_integration(f::BinomialFit,i)=BinomialFit(f.β,f.Λ,f.link,f.loglik,f.converged,
     f.iterations,f.alpha_lv,f.theta_packed,f.hessian,f.saturation,i,f.loading_ridge,f.offset)

@@ -368,12 +368,12 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         cursor += rr
         φ̂ = exp(θ̂[cursor + 1])
         return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)...,
-                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), n)
+                       alpha_hat, collect(Float64, θ̂), hessian, _stored_offset(offset)), Y; mask=mask)
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         φ̂ = exp(θ̂[p + rr + 1])
         return _with_n_sites(BetaFit(β̂, Λ̂, φ̂, link, _fit_verdict(res)..., nothing, Float64[], hessian,
-                       _stored_offset(offset)), n)
+                       _stored_offset(offset)), Y; mask=mask)
     end
 end

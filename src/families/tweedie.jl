@@ -472,5 +472,5 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
                (p̂ = $(p̂), φ̂ = $(φ̂)); the fit is flagged as not converged."
     end
     conv = _eta_cap_verdict(conv, link, β̂, nothing; mask = msk, caller = "fit_tweedie_gllvm")
-    return _with_n_sites(TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian), size(Y, 2))
+    return _with_n_sites(TweedieFit(β̂, Λ̂, φ̂, p̂, link, loglik, conv, Optim.iterations(res), hessian), Y; mask=mask)
 end
