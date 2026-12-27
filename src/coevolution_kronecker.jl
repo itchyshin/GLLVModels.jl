@@ -81,7 +81,7 @@ only; block-NA and replication are deferred.
 function fit_coevolution_gaussian(Y::AbstractMatrix, K_star::AbstractMatrix;
                                   d::Integer, g_tol::Real = 1e-8,
                                   iterations::Integer = 1000)
-    _refuse_na_response("fit_coevolution_gaussian", Y)
+    _refuse_na_response("fit_coevolution_gaussian", Y; nan = true)
     Missing <: eltype(Y) && (Y = Matrix{nonmissingtype(eltype(Y))}(Y))   # concrete eltype: BLAS path on Julia 1.10
     T, n = size(Y)
     (size(K_star, 1) == n && size(K_star, 2) == n) ||

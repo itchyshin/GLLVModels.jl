@@ -397,6 +397,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     # #1107: derive a mask from `missing` before the Float64 copy. An all-true
     # mask (or none) stays on the complete-data path below.
     msk = _derive_obs_mask(mask, Y; caller = "fit_gaussian_pervar_gllvm")
+    # Observed NaN/Inf is refused by cell. `missing` stays the mask route (#1107, #1147).
+    _check_response_support(:finite, Y, msk; caller = "fit_gaussian_pervar_gllvm")
     if msk !== nothing && any(iszero, msk)
         return _fit_gaussian_pervar_masked(Y, msk; K = K, X = X, c = c, c² = c²,
             request = request, integration_controls = integration_controls,
