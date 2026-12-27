@@ -87,15 +87,15 @@ ZI_TEST = "test/test_zi_twin.jl"
 # (case suffix, quantity, R field, Julia field, test line, text that line must contain, note)
 ZI_CASES = [
     ("LOGLIK-OPTIMUM", "logLik at the optimum", "r_reference.loglik", "r_at_julia.julia_loglik",
-     195, "d_opt < 1e-6",
+     234, "d_opt < 1e-6",
      "Test asserts |fit.loglik - R logLik|; the fixture's julia_loglik is the recorded Julia "
-     "optimum (header of zi_p1.toml), and line 198 asserts a rerun reproduces it to 1e-6."),
+     "optimum (header of zi_p1.toml), and line 237 asserts a rerun reproduces it to 1e-6."),
     ("CROSS-OBJECTIVE-R-AT-JULIA-OPTIMUM", "R objective at the Julia optimum vs Julia logLik there",
      "r_at_julia.r_objective_at_julia_optimum", "r_at_julia.julia_loglik",
-     197, "d_cross_r < 1e-6",
+     236, "d_cross_r < 1e-6",
      "Both sides are stored in the fixture exactly as the test reads them."),
     ("BETA", "per-trait fixed intercept beta", "r_reference.beta", "r_at_julia.julia_beta",
-     200, "d_beta < 1e-3",
+     239, "d_beta < 1e-3",
      "Test asserts max|fit.beta - R beta|; the fixture's julia_beta is the recorded Julia optimum."),
 ]
 ZI_ROWS = {  # row source_id -> (fixture table, receipt file stem, case id prefix)

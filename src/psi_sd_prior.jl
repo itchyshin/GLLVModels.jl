@@ -170,8 +170,9 @@ function _psi_sd_diagnostics(;optimizer_finished,logLik,log_prior,gradient,
             e isa PosDefException || rethrow()
             return (false,fill(NaN,length(theta)))
         end
-        se=sqrt.(diag(inv(factor)))
-        return (true,se)
+        # Not named `se`: a closure shares its enclosing locals, so assigning `se` here
+        # let the second call (unpenalised Hessian) overwrite the penalised errors below.
+        return (true,sqrt.(diag(inv(factor))))
     end
     pd,se=curvature(hessian)
     pd0,_=curvature(hessian_unpenalised)

@@ -287,6 +287,7 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(φ_init, "φ_init", "fit_beta_gllvm")
     logφ0 = φ_init === nothing ? log(10.0) : log(float(φ_init))
 
     # alpha_lv warm start: least-squares regression of the initial PPCA scores on X_lv.

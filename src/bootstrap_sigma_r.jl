@@ -269,9 +269,13 @@ function _bsig_setup(fit::GllvmFit, n_boot::Int, y, n_sites, X, _refit; sufficie
     # (`gaussian_profile_nll(...; suff)`); the reported logLik is still the stock form. Same function to
     # rounding, but L-BFGS then follows a rounding-level different path, so draws move by about 1e-6.
     suff_opts = (_refit === nothing && sufficient_stat) ? (_sufficient_stat = true,) : NamedTuple()
+    # Coefficients the fit held at zero stay fixed in every refit, as in `bootstrap_ci`. Without
+    # the mask each refit estimated them freely, so the draws came from a different model.
+    β_fixed = _pars_fixed_mask(fit.pars, :β_fixed, q)
+    fixed_opts = any(β_fixed) ? (β_fixed = β_fixed,) : NamedTuple()
     refit = Y -> refit_fn(Y; K = m.K, K_W = m.K_W, has_diag = m.has_diag,
                           K_phy = m.K_phy, has_phy_unique = m.has_phy_unique,
-                          Σ_phy = nothing, X = Xm, refit_opts..., suff_opts...)
+                          Σ_phy = nothing, X = Xm, refit_opts..., suff_opts..., fixed_opts...)
     return simulate, refit
 end
 
@@ -304,7 +308,8 @@ function _bsig_setup(fit::TwoLevelFit, n_boot::Int, individual, center::Bool, _r
         end
         return Ys
     end
-    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center)
+    pins = _twolevel_refit_pins(fit)          # a constrained fit is refitted with its pins
+    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center, pins...)
     return simulate, refit
 end
 

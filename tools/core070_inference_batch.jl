@@ -211,7 +211,7 @@ push!(cases, Case("CI-ROUTE-023", "CORE070-INFERENCE-COMMUNALITY-CI-METHOD-ROUTE
 push!(cases, Case("CI-ROUTE-024", "CORE070-INFERENCE-COMMUNALITY-CI-METHOD-ROUTE",
     () -> communality_wald_ci(fitS, 1; y = YS, Σ_phy = Σ_phy), :wald_derived))
 push!(cases, Case("CI-ROUTE-025", "CORE070-INFERENCE-COMMUNALITY-CI-METHOD-ROUTE",
-    () -> GLLVModels.bootstrap_ci_derived(fitS, f -> communality(f)[1]; y = YS, Σ_phy = Σ_phy, n_boot = 6, seed = 9), :bootstrap))
+    () -> GLLVModels.bootstrap_ci_derived(fitS, f -> communality(f; denominator = :site)[1]; y = YS, Σ_phy = Σ_phy, n_boot = 6, seed = 9), :bootstrap))
 
 # --- rho (fixture S, pair 1,2) ----------------------------------------------
 push!(cases, Case("CI-ROUTE-029", "CORE070-INFERENCE-RHO-CI-METHOD-ROUTE",
@@ -235,7 +235,7 @@ push!(cases, Case("CI-ROUTE-018", "CORE070-INFERENCE-PHYLO-SIGNAL-CI-METHOD-ROUT
 
 # --- proportion:shared_unit (fixture S, trait 1, via icc_wald_ci reuse) -----
 # proportions(fit; component=:shared) is mathematically identical to
-# communality(fit) (see src/confint_derived.jl docstring); reusing the same
+# communality(fit; denominator = :site) (see src/confint_derived.jl docstring); reusing the same
 # packed closure this way is what the manifest's own julia_surface note asks
 # for ("icc_wald_ci's docstring is explicitly generic over
 # intraclass-correlation-style proportion quantities") -- verified equal to

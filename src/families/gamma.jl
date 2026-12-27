@@ -26,6 +26,22 @@ function _gamma_logpdf(a, μ, y)
     return 0.5 * log(a / (2π)) - stirling - log(y) - a * (u - log1p(u))
 end
 
+# Same density with the mean given on the log scale, μ = exp(η), for shape `a >= _GAMMA_STIRLING_FROM`
+# (the delta-Gamma AGHQ cell). `_gamma_logpdf(a, exp(η), y)` loses the value when exp(η) overflows or
+# underflows (NaN) and when y/μ < 1e-16 (u rounds to -1, `log1p(u) = -Inf`), though the density is
+# finite. Where μ is a normal float and 1e-3 < y/μ < 1e300 it calls `_gamma_logpdf` unchanged
+# (bit-identical); elsewhere it works from log r = log(y) - η, with a (1 + log r - r) = -a (u - log1p(u)).
+function _gamma_logpdf_logmean(a, η, y)
+    μ = exp(η)
+    if isfinite(μ) && μ > floatmin(typeof(float(η))) && 1e-3 < y / μ < 1e300
+        return _gamma_logpdf(a, μ, y)
+    end
+    lr = log(y) - η
+    t = abs(lr) < 0.5 ? expm1(lr) - lr : exp(lr) - 1 - lr        # u - log1p(u), r = y/μ
+    stirling = inv(12a) - inv(360 * a^3) + inv(1260 * a^5)
+    return 0.5 * log(a / (2π)) - stirling - log(y) - a * t
+end
+
 # ---------------------------------------------------------------------------
 # Log-det curvature default for Gamma/log (2026-08-25). PER-FAMILY, deliberately
 # not a global flip.
@@ -199,6 +215,8 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         alpha_lv_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    _check_count_laplace_links(link, "fit_gamma_gllvm", "Gamma";
+        allow_identity = true, allow_inverse = true)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_gamma_gllvm")
@@ -239,8 +257,22 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
     _check_response_support(:positive, Y, msk; caller = "fit_gamma_gllvm")
     Yc  = _sanitize_unobserved(Y, msk, 1.0)           # positive placeholder
 
-    # link-scale warm start (η = g(y)); for the default log link this is exactly `log.(max.(Yc, 1e-6))`
-    Zemp = [linkfun(link, max(Yc[t, i], 1e-6)) for t in 1:p, i in 1:n]
+    # Warm-start floor per trait. The floor used to be an absolute 1e-6: a trait whose responses
+    # are all below it (small units) got a constant start, and when that held for every trait
+    # the start was Λ = 0, a stationary point, so the fit came back at the K = 0 solution with
+    # `converged = true`. The floor is now 1e-6 times the trait's mean observed response when
+    # that mean is below 1 (unchanged otherwise).
+    ylo = map(1:p) do t
+        s = 0.0; c = 0
+        for i in 1:n
+            (msk === nothing || msk[t, i]) || continue
+            s += float(Yc[t, i]); c += 1
+        end
+        m = c > 0 ? s / c : 1.0
+        (isfinite(m) && 0 < m < 1) ? 1e-6 * m : 1e-6
+    end
+    # link-scale warm start (η = g(y)); for the default log link this is `log(max(y, floor))`
+    Zemp = [linkfun(link, max(Yc[t, i], ylo[t])) for t in 1:p, i in 1:n]
     offset === nothing || (Zemp .-= offset)           # offset (η = β + offset + Λz)
     _mask_warmstart!(Zemp, msk)
     β0 = β_init === nothing ? vec(sum(Zemp; dims = 2)) ./ n :
@@ -258,6 +290,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(α_init, "α_init", "fit_gamma_gllvm")
     logα0 = α_init === nothing ? log(2.0) : log(float(α_init))
 
     # alpha_lv warm start: least-squares regression of the initial PPCA scores on X_lv.

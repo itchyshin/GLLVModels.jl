@@ -59,6 +59,8 @@ function _mesh_extract_xy(cols, xy_cols::Vector{String})
 end
 
 # WGS84 UTM forward transform (EPSG 326## north / 327## south). Matches sf::st_transform for tests.
+# Kruger n-series to sixth order (Karney 2011), the transverse Mercator PROJ uses for UTM,
+# so it agrees with R's add_utm_columns() at any distance from the central meridian.
 function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     zone = epsg % 100
     northern = 32600 ≤ epsg < 32700
@@ -67,30 +69,31 @@ function _utm_forward_wgs84(lon::Real, lat::Real, epsg::Integer; units::Symbol)
     φ = deg2rad(float(lat))
     a = 6378137.0
     f = 1 / 298.257223563
-    e2 = 2f - f^2
-    e4 = e2 * e2
-    e6 = e4 * e2
-    ep2 = e2 / (1 - e2)
     k0 = 0.9996
     lon0 = deg2rad(-183.0 + 6.0 * zone)
+    n = f / (2 - f)
+    n2 = n * n; n3 = n2 * n; n4 = n3 * n; n5 = n4 * n; n6 = n5 * n
+    Â = a / (1 + n) * (1 + n2 / 4 + n4 / 64 + n6 / 256)
+    α = (n / 2 - 2n2 / 3 + 5n3 / 16 + 41n4 / 180 - 127n5 / 288 + 7891n6 / 37800,
+         13n2 / 48 - 3n3 / 5 + 557n4 / 1440 + 281n5 / 630 - 1983433n6 / 1935360,
+         61n3 / 240 - 103n4 / 140 + 15061n5 / 26880 + 167603n6 / 181440,
+         49561n4 / 161280 - 179n5 / 168 + 6601661n6 / 7257600,
+         34729n5 / 80640 - 3418889n6 / 1995840,
+         212378941n6 / 319334400)
+    Δλ = λ - lon0
+    c = 2 * sqrt(n) / (1 + n)
     sinφ = sin(φ)
-    cosφ = cos(φ)
-    tanφ = tan(φ)
-    N = a / sqrt(1 - e2 * sinφ^2)
-    T = tanφ^2
-    C = ep2 * cosφ^2
-    A = (λ - lon0) * cosφ
-    ee2 = e2 * e2
-    ee3 = ee2 * e2
-    M = a * (
-        (1 - e2 / 4 - 3ee2 / 64 - 5ee3 / 256) * φ -
-        (3 * e2 / 8 + 3ee2 / 32 + 45ee3 / 1024) * sin(2φ) +
-        (15ee2 / 256 + 45ee3 / 1024) * sin(4φ) -
-        (35ee3 / 3072) * sin(6φ)
-    )
-    x = k0 * N * (A + (1 - T + C) * A^3 / 6 + (5 - 18T + T^2 + 72C - 58ep2) * A^5 / 120) + 500000.0
-    y = k0 * (M + N * tanφ * (A^2 / 2 + (5 - T + 9C + 4C^2) * A^4 / 24 +
-                              (61 - 58T + T^2 + 600C - 330ep2) * A^6 / 720))
+    t = sinh(atanh(sinφ) - c * atanh(c * sinφ))
+    ξ = atan(t, cos(Δλ))
+    η = atanh(sin(Δλ) / sqrt(1 + t^2))
+    sx = η
+    sy = ξ
+    for j in 1:6
+        sx += α[j] * cos(2j * ξ) * sinh(2j * η)
+        sy += α[j] * sin(2j * ξ) * cosh(2j * η)
+    end
+    x = k0 * Â * sx + 500000.0
+    y = k0 * Â * sy
     if !northern
         y += 1.0e7
     end
@@ -231,16 +234,26 @@ function _kmeans_centres(loc_xy::Matrix{Float64}, k::Int, seed::Integer)
     return centres
 end
 
-function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
+# Regular lattices grow as 1/cutoff². `cutoff_search` starts at `span * 1e-6`,
+# which on a unit square asks for ~10^12 nodes and OOMs. Cap the lattice.
+const _LATTICE_MESH_MAX_NODES = 1_000_000
+
+function _cutoff_lattice_dims(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
     cutoff > 0 || throw(ArgumentError("cutoff must be positive"))
+    isfinite(float(cutoff)) || throw(ArgumentError("cutoff must be finite"))
     xmin, xmax = extrema(@view loc_xy[:, 1])
     ymin, ymax = extrema(@view loc_xy[:, 2])
     xspan, yspan = xmax - xmin, ymax - ymin
     xpad = xspan > 0 ? pad * xspan : float(pad)
     ypad = yspan > 0 ? pad * yspan : float(pad)
     Lx, Ly = xspan + 2xpad, yspan + 2ypad
-    base_nx = max(2, Int(floor(Lx / cutoff)) + 1)
-    base_ny = max(2, Int(floor(Ly / cutoff)) + 1)
+    rx = Lx / float(cutoff)
+    ry = Ly / float(cutoff)
+    if !isfinite(rx) || !isfinite(ry) || rx >= typemax(Int) - 8 || ry >= typemax(Int) - 8
+        throw(ArgumentError("cutoff is too small; the implied lattice mesh would exceed $(_LATTICE_MESH_MAX_NODES) nodes"))
+    end
+    base_nx = max(2, Int(floor(rx)) + 1)
+    base_ny = max(2, Int(floor(ry)) + 1)
     best_nx, best_ny, best_score = 2, 2, Inf
     for dn in -4:4, dm in -4:4
         nx = max(2, base_nx + dn)
@@ -253,7 +266,15 @@ function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real 
             best_nx, best_ny = nx, ny
         end
     end
-    return spde_mesh_grid(loc_xy; nx = best_nx, ny = best_ny, pad)
+    n_nodes = Int128(best_nx) * Int128(best_ny)
+    n_nodes > _LATTICE_MESH_MAX_NODES &&
+        throw(ArgumentError("cutoff is too small; the implied lattice mesh would exceed $(_LATTICE_MESH_MAX_NODES) nodes"))
+    return best_nx, best_ny
+end
+
+function _grid_mesh_for_cutoff(loc_xy::Matrix{Float64}, cutoff::Real; pad::Real = 0.1)
+    nx, ny = _cutoff_lattice_dims(loc_xy, cutoff; pad)
+    return spde_mesh_grid(loc_xy; nx = nx, ny = ny, pad)
 end
 
 function _wrap_mesh(loc_xy::Matrix{Float64}, xy_cols::Vector{String},
@@ -270,7 +291,7 @@ end
 Build a triangular SPDE mesh over coordinate columns (R `make_mesh()`).
 
 Supported `type` values: `:cutoff` (regular lattice via [`spde_mesh_grid`](@ref)),
-`:kmeans` (k-means centres + lattice), `:cutoff_search` (search lattice dimensions toward `n_knots`).
+`:kmeans` (k-means centres + a 15 x 15 lattice over the bounding box of the data and the centres, so every observation is inside the mesh), `:cutoff_search` (search lattice dimensions toward `n_knots`).
 Pass a pre-built `(nodes, tris)` pair as `mesh = (nodes, tris)` to mirror the R `mesh =` argument.
 """
 function make_mesh(
@@ -307,7 +328,9 @@ function make_mesh(
         k = Int(n_knots)
         k ≥ 1 || throw(ArgumentError("n_knots must be a positive integer"))
         centres = _kmeans_centres(loc_xy, min(k, size(loc_xy, 1) - 1), seed)
-        nodes, tris = spde_mesh_grid(centres; nx = 15, ny = 15, pad = 0.2)
+        # Lattice over the data and the centres together (R bounds the mesh by the data),
+        # so every observation is inside the mesh whatever n_knots is.
+        nodes, tris = spde_mesh_grid(vcat(loc_xy, centres); nx = 15, ny = 15, pad = 0.2)
         return _wrap_mesh(loc_xy, xy_vec, nodes, tris; loc_centers = centres)
     elseif type === :cutoff_search
         n_knots === nothing && throw(ArgumentError("n_knots is required for type = :cutoff_search"))
@@ -318,7 +341,16 @@ function make_mesh(
         ymin, ymax = extrema(@view loc_xy[:, 2])
         span = max(xmax - xmin, ymax - ymin)
         span > 0 || throw(ArgumentError("cutoff_search needs coordinates spanning two dimensions"))
-        for c in exp.(range(log(span * 1e-6), log(span * 2); length = 40))
+        # Coarse-to-fine so a feasible lattice is found before any oversized candidate.
+        for c in reverse(exp.(range(log(span * 1e-6), log(span * 2); length = 40)))
+            feasible = try
+                _cutoff_lattice_dims(loc_xy, c)
+                true
+            catch err
+                err isa ArgumentError || rethrow()
+                false
+            end
+            feasible || continue
             nodes, tris = _grid_mesh_for_cutoff(loc_xy, c)
             n = size(nodes, 1)
             dist = abs(n - target)

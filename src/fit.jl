@@ -107,6 +107,178 @@ end
 
 _reset_unidentified_warnings!() = (lock(() -> empty!(_UNIDENTIFIED_WARNED), _UNIDENTIFIED_LOCK); nothing)
 
+# Log-likelihood still to gain at a stopping point `x` of the objective `nll`, as the
+# local quadratic model predicts it: g' |H|^-1 g / 2 (the Newton decrement when H is
+# positive definite). Unlike a gradient norm it is in log-likelihood units whatever the
+# units of the response, of a covariate or of a parameter: every coordinate is first scaled
+# by its own curvature, 1 / sqrt|H_ii|, so rescaling a parameter changes nothing.
+#
+# Two forms, because the dense Hessian costs about as much as the fit itself:
+#   - diagonal: sum(g_i^2 / |H_ii|) / 2, from one second derivative per parameter (a few
+#     gradients' worth of work). It ignores the correlation between parameters, so along a
+#     narrow valley the true gain can be many times larger.
+#   - dense: the eigen-decomposition of the scaled Hessian. Directions of negative or zero
+#     curvature (a variance at its boundary, an unidentified split) enter with |eigenvalue|,
+#     floored relative to the largest one; the gradient along them is what counts, so a
+#     flat direction with no slope adds nothing.
+# `_gaussian_stop_gain` returns (gain, scale, dense): the diagonal gain when that is at
+# most `_GAUSSIAN_STOP_GAIN_FAST` (almost every fit at its optimum, which then pays no
+# Hessian) or when there are more than `_GAUSSIAN_STOP_GAIN_DENSE_MAX` parameters; the
+# dense gain otherwise. `Inf` when the derivatives are not finite. Both read the slope
+# only: a saddle with a zero gradient predicts no gain.
+#
+# The verdict (`_gaussian_stop_ok`): a dense gain of at most `_GAUSSIAN_STOP_GAIN_TOL`, or
+# a diagonal gain of at most `_GAUSSIAN_STOP_GAIN_FAST`, the factor between the two being
+# the allowance for the correlation the diagonal form cannot see. One exception: where a
+# stop is not continued (the `X_lv` route) and no Hessian is taken, the diagonal gain is held
+# to `_GAUSSIAN_STOP_GAIN_TOL` (see `_gaussian_stop_ok`).
+#
+# That allowance (1e6) is not enough for regression coefficients: a covariate with a large
+# offset (a year, a Julian day, a UTM northing) is collinear with the intercepts to about
+# (spread / offset)^2, so the diagonal gain of a slope stopped short was up to 2e12 times too
+# small and passed with no Hessian taken, and the dense gain met its eigenvalue floor
+# (measured on 48 such stops, 23 Dec 2026: all 48 passed on the diagonal, 22 to 23 would
+# also have passed the floored dense form). Stops are therefore judged, and continued, in
+# coordinates where each block of regression coefficients is expressed on an orthonormal
+# basis of its design (`_gaussian_design_triangle`, `_gaussian_judging_coords`): there the
+# collinearity is gone, whatever the offset or the scale of a column.
+const _GAUSSIAN_STOP_GAIN_TOL = 1e-6
+const _GAUSSIAN_STOP_GAIN_FAST = 1e-12
+const _GAUSSIAN_STOP_GAIN_DENSE_MAX = 100
+const _GAUSSIAN_SCALED_POLISH_RESTARTS = 2
+
+function _gaussian_stop_curvature(nll, x::AbstractVector)
+    x0 = Float64.(x)
+    e = zeros(length(x0))
+    return map(eachindex(x0)) do i
+        e[i] = 1.0
+        h = try
+            ForwardDiff.derivative(t -> ForwardDiff.derivative(u -> nll(x0 .+ u .* e), t), 0.0)
+        catch
+            NaN
+        end
+        e[i] = 0.0
+        h
+    end
+end
+
+function _gaussian_stop_gain(nll, x::AbstractVector;
+                             dense::Bool = length(x) <= _GAUSSIAN_STOP_GAIN_DENSE_MAX)
+    g = _fit_objective_gradient(nll, x)
+    h = _gaussian_stop_curvature(nll, x)
+    (all(isfinite, g) && all(isfinite, h)) || return Inf, ones(length(x)), false
+    s = [v > 0 ? inv(sqrt(v)) : 1.0 for v in abs.(h)]
+    gain = sum(abs2, s .* g; init = 0.0) / 2
+    (dense && gain > _GAUSSIAN_STOP_GAIN_FAST) || return gain, s, false
+    H = _fit_objective_hessian(nll, x)
+    all(isfinite, H) || return Inf, s, true
+    E = eigen(Symmetric(s .* H .* s'))
+    c = E.vectors' * (s .* g)
+    lam = abs.(E.values)
+    lam_floor = sqrt(eps(Float64)) * max(maximum(lam; init = 0.0), floatmin(Float64))
+    return sum(abs2.(c) ./ max.(lam, lam_floor); init = 0.0) / 2, s, true
+end
+
+# `diagonal_tol` is the limit for the diagonal gain. A caller that cannot continue a stop
+# passes `_GAUSSIAN_STOP_GAIN_TOL`: above `_GAUSSIAN_STOP_GAIN_DENSE_MAX` parameters a fit at
+# its optimum can sit just above the stricter limit, and nothing would bring it below.
+function _gaussian_stop_ok(nll, x::AbstractVector;
+                           diagonal_tol::Real = _GAUSSIAN_STOP_GAIN_FAST)
+    gain, scale, dense = _gaussian_stop_gain(nll, x)
+    return gain <= (dense ? _GAUSSIAN_STOP_GAIN_TOL : diagonal_tol), scale
+end
+
+# Upper-triangular `R` with `D = Q R`, `Q` having orthonormal columns, for a design `D`
+# (one row per observation, one column per coefficient). `nothing` when there are more
+# columns than rows, or when a column is zero, not finite, or within `sqrt(eps)` of a
+# combination of the columns before it (an offset of about 1e8 times the spread of a
+# covariate): half the digits of the fitted values are then lost to rounding, and the
+# log-likelihood itself is no longer known to `_GAUSSIAN_STOP_GAIN_TOL` (measured: about
+# 1e-7 off at 1e8, 1e-5 at 1e10, 1e-3 at 1e12).
+function _gaussian_design_triangle(D::AbstractMatrix)
+    A = Matrix{Float64}(D)
+    size(A, 1) >= size(A, 2) || return nothing
+    all(isfinite, A) || return nothing
+    w = [norm(c) for c in eachcol(A)]
+    all(>(0), w) || return nothing
+    R = qr(A ./ w').R
+    # with unit columns |R_jj| is the sine of the angle between column j and those before it
+    minimum(abs, diag(R); init = 1.0) > sqrt(eps(Float64)) || return nothing
+    return R .* w'
+end
+
+# Judging coordinates `z` of a fit vector `x`: on each listed range, `z = R x`. `blocks`
+# holds `(range, R, inv(R))`; with none the two coincide.
+_gaussian_judging_coords(x::AbstractVector, blocks) =
+    (z = collect(float.(x)); for (r, R, _) in blocks; z[r] = R * x[r]; end; z)
+_gaussian_fit_coords(z::AbstractVector, blocks) =
+    (x = collect(z); for (r, _, Rinv) in blocks; x[r] = Rinv * z[r]; end; x)
+
+# Verdict on the stop `res` of the objective `nll`, and continuation of a stop that does not
+# pass (#1632); see the call in `_fit_gaussian_gllvm_exact` for the sequence. `blocks` are
+# the coefficient blocks of `_gaussian_judging_coords`, or `nothing` when a design is
+# rank-deficient at working precision: such a stop cannot be judged and is not converged.
+# With `continue_stop = false` a stop that does not pass is left where it is.
+# Returns the accepted result, its minimizer, the verdict and the iterations of all solves.
+function _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
+                               g_tol, iterations, continue_stop::Bool = true)
+    params_hat = Optim.minimizer(res)
+    n_iter_total = Optim.iterations(res)
+    (Optim.converged(res) && blocks !== nothing) ||
+        return res, params_hat, false, n_iter_total
+    nll_z = isempty(blocks) ? nll : (z -> nll(_gaussian_fit_coords(z, blocks)))
+    stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks);
+                                       diagonal_tol = continue_stop ? _GAUSSIAN_STOP_GAIN_FAST :
+                                                      _GAUSSIAN_STOP_GAIN_TOL)
+    (stop_ok || !continue_stop) && return res, params_hat, stop_ok, n_iter_total
+    polish_opts = Optim.Options(iterations = iterations, g_tol = g_tol,
+                                x_abstol = 0.0, f_reltol = 0.0, show_trace = false)
+    polish_controls = merge(controls, (x_abstol = 0.0, f_reltol = 0.0,
+                                       optim_options = polish_opts))
+    polished = false
+    for _ in 1:_MASKED_GAUSSIAN_POLISH_RESTARTS
+        _masked_gaussian_g_met(res, g_tol) && break
+        nxt = Optim.optimize(nll, Optim.minimizer(res), outer_optimizer, polish_opts;
+                             autodiff = :forward)
+        better = Optim.minimum(nxt) <= Optim.minimum(res)
+        _optimizer_stage!(stages, :gradient_polish, outer_optimizer, :forwarddiff,
+                          polish_controls, nxt; accepted = better)
+        n_iter_total += Optim.iterations(nxt)
+        better || break
+        res = nxt
+        params_hat = Optim.minimizer(res)
+        polished = true
+    end
+    polished && ((stop_ok, scale) =
+        _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks)))
+    # In scaled coordinates a gradient of at most sqrt(2 FAST / n) in every parameter puts
+    # the diagonal gain at or below `_GAUSSIAN_STOP_GAIN_FAST`.
+    scaled_g_tol = min(g_tol, sqrt(2 * _GAUSSIAN_STOP_GAIN_FAST / max(length(params_hat), 1)))
+    scaled_opts = Optim.Options(iterations = iterations, g_tol = scaled_g_tol,
+                                x_abstol = 0.0, f_reltol = 0.0, show_trace = false)
+    scaled_controls = merge(polish_controls, (g_tol = scaled_g_tol,
+                                              optim_options = scaled_opts))
+    point_opts = Optim.Options(iterations = 0, g_tol = g_tol, x_abstol = 0.0,
+                               f_reltol = 0.0, show_trace = false)
+    for _ in 1:_GAUSSIAN_SCALED_POLISH_RESTARTS
+        stop_ok && break
+        unit = scale
+        nxt = Optim.optimize(z -> nll_z(unit .* z),
+                             _gaussian_judging_coords(params_hat, blocks) ./ unit,
+                             outer_optimizer, scaled_opts; autodiff = :forward)
+        better = Optim.minimum(nxt) < Optim.minimum(res)
+        _optimizer_stage!(stages, :scaled_polish, outer_optimizer, :forwarddiff,
+                          scaled_controls, nxt; accepted = better)
+        n_iter_total += Optim.iterations(nxt)
+        better || break
+        params_hat = _gaussian_fit_coords(unit .* Optim.minimizer(nxt), blocks)
+        res = Optim.optimize(nll, params_hat, outer_optimizer, point_opts;
+                             autodiff = :forward)
+        stop_ok, scale = _gaussian_stop_ok(nll_z, _gaussian_judging_coords(params_hat, blocks))
+    end
+    return res, params_hat, stop_ok, n_iter_total
+end
+
 """
     fit_gaussian_gllvm(y; K, K_W=0, has_diag=false, K_phy=0,
                        has_phy_unique=false, Σ_phy=nothing, X=nothing,
@@ -130,6 +302,48 @@ the relative objective-change test is off by default (`f_tol = 0.0`, Optim's
 own default). A relative `f_tol = 1e-10` stopped iterative fits (phylo-unique,
 covariates) with gradients near 3e-3 and Wald SEs up to 0.25% off. Closed-form
 single-variance fits take no L-BFGS steps and are unaffected.
+
+A stop of the optimizer is not taken on trust (#1632). On the profile route and on the
+`X_lv` route a finished stop is judged by the log-likelihood still to gain there,
+predicted from the gradient and the curvature (`g' |H|^-1 g / 2`): the fit is `converged`
+only if that is at most `1e-6`. A gradient depends on the units of the response and of
+the covariates, so `g_tol` alone called short fits converged and fits at their optimum
+not converged. The predicted gain is in log-likelihood units, and it is computed with
+the regression coefficients (`β`, and each column of `alpha_lv`) expressed on an
+orthonormal basis of their design. Neither the scale of a covariate column nor an offset
+in it then changes the verdict; an offset (a year, a Julian day, a UTM coordinate) makes
+a slope nearly collinear with the intercepts, which hides a slope stopped short from a
+gain computed in the fit's own coordinates. To keep the check cheap the curvature of
+each parameter on its own is tried first (a few gradient evaluations): a predicted gain
+of at most `1e-12` on that basis passes, the margin being the allowance for correlation
+between parameters. Otherwise the full Hessian decides, for up to 100 optimised
+parameters; above that the cheap value decides alone, and has to be at most `1e-12` on the
+profile route and at most `1e-6` on the `X_lv` route, where a stop is not continued. In so
+large an `X_lv` fit a stop short along correlated parameters can therefore still pass.
+On the profile route a stop with more to gain is continued from where it stopped: first
+on the gradient test alone while that is unmet, then in the coordinates of the verdict
+scaled by the curvature of each parameter. `iterations` bounds each of these solves, not
+their sum: there can be up to eight (the first, five on the gradient test, two scaled),
+and `n_iter` counts the iterations of all of them. A fit whose first stop passes takes no
+extra solve. On the `X_lv` route a stop with more to gain is reported as not converged
+and left where it is: the same continuation was tried there and did not prove safe (it
+ended in a line-search error or at an absurd log-likelihood in 5 of 720 trial fits).
+
+Not continued and not converged: a run that ends on the iteration cap; a run that the
+optimizer abandons without meeting any of its stopping tests; and a fit whose design
+columns cannot be told apart to half of working precision (for example an offset of about
+`1e8` times the spread of a covariate, or a duplicated column of `X_lv`), because rounding
+then leaves the log-likelihood itself uncertain by more than `1e-6` and the stop cannot be
+judged. Centre such a covariate. A column of `X` that is zero, repeats another or is a sum
+of others either stops the fit with a `SingularException` at the starting values or, when
+rounding hides the exact singularity, gives `converged = false`. More columns in `X` than
+observations give `converged = false`.
+
+Not covered by the verdict: a fit with a finite `loading_ridge` keeps the optimizer's
+own flag; a fit resting on a saddle or another local optimum, where the gradient is near
+zero, predicts no gain and passes; and with `X_lv`, an offset in a latent covariate
+acts on the trait means only through the loadings, so its near-collinearity with trait
+intercepts in `X` is not removed by the change of coordinates.
 
 Under the hood the optimisation runs on the profile NLL (σ²_eps and
 optionally β profiled out analytically, MixedModels.jl-style). The
@@ -184,7 +398,8 @@ Optional predictor-informed latent-score mean (C1, ordinary Gaussian unit tier):
   derivation lands.
 
 The fit's `pars` NamedTuple always contains
-`(σ_eps, Λ, β, β_fixed, alpha_lv, Λ_W, σ²_B, σ²_W, Λ_phy, σ_phy, θ_packed)` where
+`(σ_eps, Λ, β, β_fixed, alpha_lv, Λ_W, σ²_B, σ²_W, Λ_phy, σ_phy, θ_packed, n_sites)` where
+`n_sites` is the training site count `n` (number of columns of `Y`),
 `β_fixed` is a Bool vector, `β` is expanded to the full coefficient length
 with fixed entries set to zero, `alpha_lv` is a `q_lv × K` matrix or `nothing`,
 and `Λ_W`, `σ²_B`, `σ²_W`, `Λ_phy`, `σ_phy` are `nothing` when the
@@ -331,6 +546,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             throw(ArgumentError("X_lv first dim ($(size(X_lv, 1))) must equal n_sites ($n)"))
         q_lv = size(X_lv, 2)
         q_lv > 0 || throw(ArgumentError("X_lv must have at least one predictor column"))
+        _check_finite_covariates(X_lv, "fit_gaussian_gllvm"; unit = :site, name = "X_lv")
         X_lv_fit = Matrix{Float64}(X_lv)
         if alpha_lv_init !== nothing
             size(alpha_lv_init, 1) == q_lv ||
@@ -521,8 +737,26 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         t0 = time()
         res = Optim.optimize(nll, params₀, outer_optimizer, opts; autodiff = :forward)
         _optimizer_stage!(stages, :primary, outer_optimizer, :forwarddiff, controls, res)
+        # The same verdict as on the profile route below (#1632). Judging coordinates: β on
+        # an orthonormal basis of the stacked design, each column of alpha_lv on one of
+        # X_lv. A stop that does not pass is not continued here. Tried on 360 fits per Julia
+        # version (23 Dec 2026): with the response multiplied by 1e-4 and X_lv by 1e4 the
+        # continuation solves of this explicit-σ objective ended in a line-search error in
+        # 3 fits (1.13.5) and at a log-likelihood of 1e117 and 1e164 in 2 (1.10.12).
+        R_X = q > 0 ? _gaussian_design_triangle(reshape(X_fit, p * n, q)) : nothing
+        R_lv = _gaussian_design_triangle(X_lv_fit)
+        blocks = if (q > 0 && R_X === nothing) || R_lv === nothing
+            nothing
+        else
+            b = Any[((q + (k - 1) * q_lv + 1):(q + k * q_lv), R_lv, inv(R_lv)) for k in 1:K]
+            q > 0 && pushfirst!(b, (1:q, R_X, inv(R_X)))
+            b
+        end
+        res, params_hat, stop_ok, n_iter_lv =
+            _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
+                                  g_tol = g_tol, iterations = iterations,
+                                  continue_stop = false)
         t1 = time()
-        params_hat = Optim.minimizer(res)
 
         cursor = 0
         β_hat_free = if q > 0
@@ -573,12 +807,13 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
              Λ_phy = Λ_phy_hat,
              σ_phy = σ_phy_hat,
              Σ_phy = Σ_phy,
-             θ_packed = θ_packed_lv),
+             θ_packed = θ_packed_lv,
+             n_sites = n),
             # screened verdict (2026-08-28): a run stranded on the PosDef
             # sentinel plateau must not report converged=true.
             _fit_verdict(res)[1],
-            Optim.iterations(res),
-            _fit_verdict(res)[2],
+            n_iter_lv,
+            _fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)[2],
             res,
             t1 - t0,
             nothing,
@@ -615,7 +850,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
             GllvmModel(Int(p), Int(K), 0, false, 0, false),
             (σ_eps = σ_eps_hat, Λ = Λ_hat, β = Float64[], β_fixed = Bool[],
              alpha_lv = nothing, Λ_W = nothing, σ²_B = nothing, σ²_W = nothing,
-             Λ_phy = nothing, σ_phy = nothing, θ_packed = θ_packed),
+             Λ_phy = nothing, σ_phy = nothing, θ_packed = θ_packed, n_sites = n),
             logLik, n_iter, converged, res, t1 - t0, nothing,
             _optimizer_record(optimizer, stages; controls = controls,
                 derivative = :forwarddiff, actual = outer_optimizer),
@@ -690,6 +925,32 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         diag_count = has_diag ? 2 * p : 0
         offset_pre_ρ = q_in_params + diag_count + rr_B + rr_W
         ρ_range = (offset_pre_ρ + 1):(offset_pre_ρ + p)
+        # If the primary run collapsed ρ_phy to ~0, negating 0 in the sign-flip
+        # loop below cannot escape the saddle. Try one restart with signed ρ_phy
+        # seeded from the trait means and dampened Λ_B, keeping it only if it
+        # strictly lowers the NLL.
+        if maximum(abs, params_hat[ρ_range]) < 1e-3
+            params_esc = copy(params₀)
+            if rr_B > 0
+                b_start = q_in_params + diag_count + 1
+                params_esc[b_start:(b_start + rr_B - 1)] .*= 0.1
+            end
+            y_means = vec(mean(y, dims = 2))
+            denom = max(σ_e₀, 1e-3)
+            for t in 1:p
+                sgn = y_means[t] < 0 ? -1.0 : 1.0
+                params_esc[ρ_range[t]] = sgn * max(abs(y_means[t]) / denom, 0.5)
+            end
+            res_esc = Optim.optimize(nll, params_esc, outer_optimizer, opts;
+                                     autodiff = :forward)
+            accepted_esc = Optim.minimum(res_esc) < Optim.minimum(res) - 1e-8
+            _optimizer_stage!(stages, :phy_saddle_escape, outer_optimizer, :forwarddiff,
+                              controls, res_esc; accepted = accepted_esc)
+            if accepted_esc
+                res = res_esc
+                params_hat = Optim.minimizer(res)
+            end
+        end
         max_flip_iters = p + 2  # safety cap
         for _ in 1:max_flip_iters
             nll_current = nll(params_hat)
@@ -722,6 +983,36 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         end
         t1 = time()  # account for sign-exploration time in cputime
     end
+
+    # A finished stop is not taken on trust (#1632). It is judged by the log-likelihood still
+    # to gain there (`_gaussian_stop_ok`), which has no units; the fixed gradient limit
+    # `g_tol` has: the gradient of a slope grows with the scale of its column, so `g_tol`
+    # can be met at the start values (response in large units, covariate in small units) and
+    # missed at an optimum reached to rounding (covariate in large units).
+    # A stop that does not pass is continued from where it is:
+    #   1. on the gradient test alone, while that test is unmet, restarting the selected
+    #      outer optimizer (the masked route does the same, #735). A covariate column on a
+    #      large scale makes the first LBFGS step tiny in x, so the run stopped on `x_tol`
+    #      after two iterations and was reported as converged.
+    #   2. if it still does not pass, in coordinates scaled by the curvature of each
+    #      parameter, where the gradient test is free of units. The point reached is then
+    #      re-expressed as a zero-iteration solve in the fit's own coordinates, so that
+    #      `optim_result` describes the reported estimate.
+    # Each solve is its own optimizer stage; one that does not lower the objective is
+    # recorded with accepted = false and discarded. A stop that passes takes no extra solve,
+    # and a run that ended on the iteration cap is reported as it is: not converged, not
+    # continued.
+    # The stop is judged, and continued, with β on an orthonormal basis of the stacked
+    # design (`_gaussian_judging_coords`): a covariate with a large offset is nearly collinear
+    # with the intercepts, which hid a slope stopped short from the gain in the fit's own
+    # coordinates. A design that is rank-deficient at working precision cannot be judged: not
+    # converged, not continued.
+    R_X = β_in_params ? _gaussian_design_triangle(reshape(X_fit, p * n, q)) : nothing
+    blocks = !β_in_params ? () : R_X === nothing ? nothing : ((1:q, R_X, inv(R_X)),)
+    res, params_hat, stop_ok, n_iter_total =
+        _gaussian_judge_stop!(stages, nll, res, blocks, outer_optimizer, controls;
+                              g_tol = g_tol, iterations = iterations)
+    t1 = time()
 
     # Recover user-facing parameters
     rec = profile_recover(params_hat, y;
@@ -793,14 +1084,15 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
          σ²_W = rec.σ²_W,
          Λ_phy = rec.Λ_phy,
          σ_phy = rec.σ_phy,
-         θ_packed = θ_packed_legacy),
+         θ_packed = θ_packed_legacy,
+         n_sites = n),
         rec.logLik,
-        Optim.iterations(res),
+        n_iter_total,
         # screened (2026-08-28), defensively: this legacy path's objective
         # (gaussian_profile_nll) has no catch/sentinel return today, so the
         # screen only guards against a future one; logLik stays the
         # recomputed closed-form value.
-        (_fit_verdict(res)[2]),
+        (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2]),
         res,
         t1 - t0,
         nothing,
