@@ -1,0 +1,9 @@
+# fixed-effect / opt parameter names, in order
+b_fix	  0.30948456589390916
+b_fix	 -0.40459085579830234
+b_fix	  0.48362694544719875
+log_sigma_eps	 -0.86630113502585604
+log_kappa_spde	  2.29914052038290517
+theta_rr_spde_lv	 32.81886155564865959
+theta_rr_spde_lv	-22.05301742174273727
+theta_rr_spde_lv	  5.11966104054104942
