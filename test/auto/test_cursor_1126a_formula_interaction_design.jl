@@ -1,4 +1,20 @@
+# Formula interaction rank matches R (#1236); lane cursor/1126a. Auto-discovered via test/auto/.
 using GLLVModels, Test, Random, Distributions, StatsModels
+
+function _c1126a_site_mm(rhs, data)
+    GLLVModels._build_site_modelmatrix(rhs, data)
+end
+
+function _c1126a_rhs_reference_mm(formula, data)
+    ref = FormulaTerm(ConstantTerm(0), formula.rhs)
+    sch = schema(ref, data)
+    applied = apply_schema(ref, sch, StatisticalModel)
+    mm_ref = Matrix{Float64}(modelmatrix(applied.rhs, data))
+    names_ref = coefnames(applied.rhs)
+    names_ref = names_ref isa AbstractVector ? string.(names_ref) : [string(names_ref)]
+    keep = findall(!=("(Intercept)"), names_ref)
+    return mm_ref[:, keep], names_ref[keep]
+end
 
 @testset "formula interaction design matches R rank rules (#1236)" begin
     @testset "_build_site_modelmatrix: x & g without x main" begin
@@ -7,20 +23,14 @@ using GLLVModels, Test, Random, Distributions, StatsModels
         x = randn(rng, n)
         g = shuffle(rng, repeat(["a", "b", "c"], div(n, 3)))
         data = (x = x, g = g)
-        mm_and, _ = GLLVModels._build_site_modelmatrix(
-            (@formula(y ~ 1 + g + x & g)).rhs, data)
-        mm_star, _ = GLLVModels._build_site_modelmatrix(
-            (@formula(y ~ 1 + x * g)).rhs, data)
+        f_and = @formula(y ~ 1 + g + x & g)
+        f_star = @formula(y ~ 1 + x * g)
+        mm_and, _ = _c1126a_site_mm(f_and.rhs, data)
+        mm_star, _ = _c1126a_site_mm(f_star.rhs, data)
         @test size(mm_and, 2) == size(mm_star, 2)
-        ref = FormulaTerm(ConstantTerm(0), (@formula(y ~ 1 + g + x & g)).rhs)
-        sch = schema(ref, data)
-        applied = apply_schema(ref, sch, StatisticalModel)
-        mm_ref = Matrix{Float64}(modelmatrix(applied.rhs, data))
-        names_ref = coefnames(applied.rhs)
-        names_ref = names_ref isa AbstractVector ? string.(names_ref) : [string(names_ref)]
-        keep = findall(!=("(Intercept)"), names_ref)
-        @test size(mm_and, 2) == length(keep)
-        @test mm_and ≈ mm_ref[:, keep]
+        mm_ref, _ = _c1126a_rhs_reference_mm(f_and, data)
+        @test size(mm_and, 2) == size(mm_ref, 2)
+        @test mm_and ≈ mm_ref
     end
 
     @testset "Poisson: g + x&g and x&g span the same model as x * g" begin
@@ -46,8 +56,8 @@ using GLLVModels, Test, Random, Distributions, StatsModels
         g = shuffle(rng, repeat(["high", "low", "mid"], div(n, 3) + 1))[1:n]
         Y = rand(rng, Poisson(3), p, n)
         D = (x1 = x1, x2 = x2, g = g)
-        mm, cnames = GLLVModels._build_site_modelmatrix(
-            (@formula(y ~ 1 + x1 + g + g & x2)).rhs, D)
+        f_rhs = (@formula(y ~ 1 + x1 + g + g & x2)).rhs
+        mm, cnames = _c1126a_site_mm(f_rhs, D)
         @test size(mm, 2) == 6
         @test count(nm -> contains(nm, "& x2"), cnames) == 3
         f_mixed = gllvm(@formula(y ~ 1 + x1 + g + g & x2), Y, D; family = Poisson(), K = 1)
