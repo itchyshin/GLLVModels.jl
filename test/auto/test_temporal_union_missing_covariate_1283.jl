@@ -1,8 +1,7 @@
 # refs #1283: temporal formula covariates with Union{Missing,Number} and missing values.
 using Test, GLLVModels, StatsModels, Random
 
-@testset "fit_temporal_gllvm Union{Missing} covariates (refs #1283)" begin
-    rng = MersenneTwister(1)
+function _tumc1283_fixture(rng = MersenneTwister(1))
     rows = [(s, t, j) for s in 1:6 for t in 1:8 for j in 1:3]
     N = length(rows)
     xv = randn(rng, N)
@@ -14,6 +13,21 @@ using Test, GLLVModels, StatsModels, Random
     )
     tt = temporal_indep(:(0 + trait | series), :occasion; structure = :ar1)
     f = @formula(value ~ 0 + trait + x)
+    return (; base, xv, tt, f)
+end
+
+function _tumc1283_caught(f)
+    try
+        f()
+        return nothing
+    catch e
+        return e
+    end
+end
+
+@testset "fit_temporal_gllvm Union{Missing} covariates (refs #1283)" begin
+    fx = _tumc1283_fixture()
+    base, xv, tt, f = fx.base, fx.xv, fx.tt, fx.f
 
     fit_f = fit_temporal_gllvm(merge(base, (x = xv,)); formula = f, temporal = tt)
     fit_u = fit_temporal_gllvm(merge(base, (x = Vector{Union{Missing, Float64}}(xv),));
@@ -24,12 +38,7 @@ using Test, GLLVModels, StatsModels, Random
 
     xm = Vector{Union{Missing, Float64}}(xv)
     xm[5] = missing
-    err = try
-        fit_temporal_gllvm(merge(base, (x = xm,)); formula = f, temporal = tt)
-        nothing
-    catch e
-        e
-    end
+    err = _tumc1283_caught(() -> fit_temporal_gllvm(merge(base, (x = xm,)); formula = f, temporal = tt))
     @test err isa ArgumentError
     @test occursin("`x`", err.msg)
     @test occursin("missing", err.msg)
