@@ -164,7 +164,8 @@ end
 function _fit_hessian_from_gradient(gradient, θ::AbstractVector; fd_step::Float64 = 1e-4)
     H = try
         ForwardDiff.jacobian(gradient, Float64.(θ))
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         nothing
     end
     if H === nothing || size(H) != (length(θ), length(θ)) || !all(isfinite, H)
@@ -178,7 +179,8 @@ end
 function _fit_objective_gradient(objective, θ::AbstractVector)
     g = try
         ForwardDiff.gradient(objective, Float64.(θ))
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         nothing
     end
     if g === nothing || length(g) != length(θ) || !all(isfinite, g)
@@ -219,7 +221,8 @@ end
 function _fit_objective_hessian(objective, θ::AbstractVector)
     H = try
         ForwardDiff.hessian(objective, Float64.(θ))
-    catch
+    catch _e
+        _e isa InterruptException && rethrow()
         nothing
     end
     if H !== nothing && size(H) == (length(θ), length(θ)) && all(isfinite, H) &&
@@ -245,9 +248,9 @@ function _fit_convergence(; optimizer_finished::Bool, objective::Real, logLik::R
         relative_gradient_tol::Real = 1e-5)
     isfinite(relative_gradient_tol) && relative_gradient_tol > 0 ||
         throw(ArgumentError("relative_gradient_tol must be positive and finite"))
-    grad = try Float64.(gradient) catch; Float64[] end
+    grad = try Float64.(gradient) catch _e; _e isa InterruptException && rethrow(); Float64[] end
     projected = projected_gradient === nothing ? grad :
-        try Float64.(projected_gradient) catch; Float64[] end
+        try Float64.(projected_gradient) catch _e; _e isa InterruptException && rethrow(); Float64[] end
     finite = isfinite(objective) && isfinite(logLik) && isfinite(log_prior) &&
         !isempty(grad) && all(isfinite, grad) && length(projected) == length(grad) &&
         all(isfinite, projected)
@@ -311,7 +314,7 @@ end
 function _fit_objective_diagnostics(θ̂::AbstractVector, optimizer_finished::Bool,
         iterations::Integer, objective; boundary_params = String[],
         boundary_check_available::Bool = false, relative_gradient_tol::Real = 1e-5)
-    nll = try objective(θ̂) catch; Inf end
+    nll = try objective(θ̂) catch _e; _e isa InterruptException && rethrow(); Inf end
     failed = !(nll isa Real) || _nll_failed(nll)
     gradient = failed ? fill(NaN, length(θ̂)) : _fit_objective_gradient(objective, θ̂)
     hessian = failed ? fill(NaN, length(θ̂), length(θ̂)) :

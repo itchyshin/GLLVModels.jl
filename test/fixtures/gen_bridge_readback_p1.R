@@ -82,7 +82,7 @@ JuliaCall::julia_command(paste0(
   "  \"resid_pearson\" => GLLVModels.residuals(f, Yc; type = :pearson),",
   "  \"Sigma\" => Matrix{Float64}(GLLVModels.sigma_y_site(f)),",
   "  \"correlation\" => Matrix{Float64}(GLLVModels.correlation(f)),",
-  "  \"communality\" => Vector{Float64}(GLLVModels.communality(f)),",
+  "  \"communality\" => Vector{Float64}(GLLVModels.communality(f; denominator = :site)),",
   "  \"sigma_eps\" => f.pars.σ_eps); nothing; end"))
 JD <- JuliaCall::julia_eval("JD")
 stopifnot(isTRUE(JD$converged))

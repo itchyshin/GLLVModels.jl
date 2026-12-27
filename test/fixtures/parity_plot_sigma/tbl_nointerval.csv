@@ -1,0 +1,13 @@
+"level","trait_i","trait_j","i","j","estimate","lower","upper","matrix","component","diagonal","triangle","scale",".estimate",".lower",".upper",".has_interval",".draw_interval",".facet",".pair_label",".sign",".row_key",".y",".has_confidence_eye",".has_uncertainty_display"
+"unit","b","d",2,4,-0.55,-0.65,-0.45,"Sigma","total",FALSE,"upper","latent",-0.55,-0.65,-0.45,TRUE,FALSE,"unit","b - d","negative","1__b - d",12,FALSE,FALSE
+"unit","a","c",1,3,-0.42,-0.52,-0.32,"Sigma","total",FALSE,"upper","latent",-0.42,-0.52,-0.32,TRUE,FALSE,"unit","a - c","negative","2__a - c",11,FALSE,FALSE
+"unit","a","d",1,4,0.07,-0.03,0.17,"Sigma","total",FALSE,"upper","latent",0.07,-0.03,0.17,TRUE,FALSE,"unit","a - d","positive","3__a - d",10,FALSE,FALSE
+"unit","b","c",2,3,0.18,0.08,0.28,"Sigma","total",FALSE,"upper","latent",0.18,0.08,0.28,TRUE,FALSE,"unit","b - c","positive","4__b - c",9,FALSE,FALSE
+"unit","c","d",3,4,0.26,0.16,0.36,"Sigma","total",FALSE,"upper","latent",0.26,0.16,0.36,TRUE,FALSE,"unit","c - d","positive","5__c - d",8,FALSE,FALSE
+"unit","a","b",1,2,0.31,NA,0.41,"Sigma","total",FALSE,"upper","latent",0.31,NA,0.41,FALSE,FALSE,"unit","a - b","positive","6__a - b",7,FALSE,FALSE
+"unit_obs","a","d",1,4,-0.61,-0.71,-0.51,"Sigma","total",FALSE,"upper","latent",-0.61,-0.71,-0.51,TRUE,FALSE,"unit_obs","a - d","negative","7__a - d",6,FALSE,FALSE
+"unit_obs","c","d",3,4,-0.3,-0.4,-0.2,"Sigma","total",FALSE,"upper","latent",-0.3,-0.4,-0.2,TRUE,FALSE,"unit_obs","c - d","negative","8__c - d",5,FALSE,FALSE
+"unit_obs","a","b",1,2,-0.12,-0.22,-0.02,"Sigma","total",FALSE,"upper","latent",-0.12,-0.22,-0.02,TRUE,FALSE,"unit_obs","a - b","negative","9__a - b",4,FALSE,FALSE
+"unit_obs","b","c",2,3,0.09,-0.01,0.19,"Sigma","total",FALSE,"upper","latent",0.09,-0.01,0.19,TRUE,FALSE,"unit_obs","b - c","positive","10__b - c",3,FALSE,FALSE
+"unit_obs","b","d",2,4,0.23,0.13,0.33,"Sigma","total",FALSE,"upper","latent",0.23,0.13,0.33,TRUE,FALSE,"unit_obs","b - d","positive","11__b - d",2,FALSE,FALSE
+"unit_obs","a","c",1,3,0.44,NA,0.54,"Sigma","total",FALSE,"upper","latent",0.44,NA,0.54,FALSE,FALSE,"unit_obs","a - c","positive","12__a - c",1,FALSE,FALSE

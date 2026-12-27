@@ -264,4 +264,90 @@ end
         @test size(fit.Λ) == (p, K)
         @test length(fit.theta_packed) == p + GLLVModels.rr_theta_len(p, K)
     end
+
+    @testset "confint Wald SEs (parity scorecard fam_censored_poisson)" begin
+        Random.seed!(164)
+        p, n, K = 5, 80, 1
+        β = fill(1.0, p)
+        Λ = reshape(0.35 .* randn(p), p, K)
+        Y = Matrix{Int}(undef, p, n)
+        cens = falses(p, n)
+        for s in 1:n
+            z = randn(K)
+            for t in 1:p
+                μ = exp(β[t] + (Λ * z)[t])
+                y = rand(Poisson(μ))
+                if y ≥ 4 && rand() < 0.25
+                    Y[t, s] = 4
+                    cens[t, s] = true
+                else
+                    Y[t, s] = y
+                end
+            end
+        end
+        fit = GLLVModels.fit_censored_poisson_gllvm(Y; K = K, censored = cens, iterations = 120)
+        @test fit.converged
+        @test size(fit.Yc) == size(Y)
+        @test size(fit.Nc) == size(Y)
+        tab = GLLVModels.confint(fit, Y; method = :wald)
+        @test tab.method == :wald
+        @test all(isfinite.(tab.se))
+        @test all(tab.se .> 0)
+        @test isfinite(tab.pd_hessian)
+        ad = GLLVModels._family_ci(fit, Y)
+        @test isapprox(ad.nll(ad.θ), -fit.loglik; atol = 1e-8)
+    end
+
+    # Scorecard row fam_censored_poisson (seed 164, Laplace). R values are
+    # test/fixtures/fam_censored_poisson_se/se.csv, written by
+    # generate_fam_censored_poisson_se.R. Comparator is the scorecard rule.
+    @testset "fam_censored_poisson Wald SE parity vs gllvmTMB" begin
+        dir = joinpath(@__DIR__, "fixtures", "fam_censored_poisson_se")
+        function read_csv_rows(path)
+            lines = filter(!isempty, readlines(path))
+            hdr = [strip(h, '"') for h in split(lines[1], ',')]
+            rows = [[strip(c, '"') for c in split(l, ',')] for l in lines[2:end]]
+            return hdr, rows
+        end
+        hdr, rows = read_csv_rows(joinpath(dir, "cenpois.csv"))
+        col = Dict(h => j for (j, h) in enumerate(hdr))
+        n = length(rows)
+        p = 5
+        Y = Matrix{Int}(undef, p, n)
+        C = falses(p, n)
+        for (s, row) in enumerate(rows)
+            for j in 1:p
+                Y[j, s] = parse(Int, row[col["y$j"]])
+                C[j, s] = parse(Int, row[col["c$j"]]) == 1
+            end
+        end
+        fit = GLLVModels.fit_censored_poisson_gllvm(Y; K = 1, censored = C)
+        @test fit.converged
+        # R logLik from the generating script (PROVENANCE.txt), same Laplace fit.
+        r_loglik = -1542.945175443318
+        @test abs(fit.loglik - r_loglik) <= 1e-6 + 1e-4 * max(abs(fit.loglik), abs(r_loglik))
+        tab = GLLVModels.confint(fit, Y; method = :wald, level = 0.95)
+        @test tab.method == :wald
+        @test tab.pd_hessian
+        _, se_rows = read_csv_rows(joinpath(dir, "se.csv"))
+        within(a, b) = abs(a - b) <= 1e-6 + 1e-4 * max(abs(a), abs(b))
+        max_abs = Dict("estimate" => 0.0, "se" => 0.0, "lower" => 0.0, "upper" => 0.0)
+        for row in se_rows
+            term = row[2]
+            j = findfirst(==(term), tab.term)
+            @test j !== nothing
+            j === nothing && continue
+            paired = (
+                estimate = (tab.estimate[j], parse(Float64, row[3])),
+                se = (tab.se[j], parse(Float64, row[4])),
+                lower = (tab.lower[j], parse(Float64, row[5])),
+                upper = (tab.upper[j], parse(Float64, row[6])),
+            )
+            for (name, (a, b)) in pairs(paired)
+                max_abs[String(name)] = max(max_abs[String(name)], abs(a - b))
+                @test within(a, b)
+            end
+        end
+        @info "fam_censored_poisson Wald max abs diff" max_abs loglik = fit.loglik
+    end
 end
