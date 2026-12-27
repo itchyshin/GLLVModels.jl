@@ -106,3 +106,21 @@ end
         @info "out-of-pattern dense |Q⁻¹| present (Takahashi correctly skips)" worst = worst_out_of_pattern
     end
 end
+
+# `cholesky(Q; check = false)` returns a failed factor (`issuccess == false`)
+# when `Q` is not positive definite. Its `L` is only partly filled, and both
+# entry points used to return NaN for every entry instead of raising an error.
+@testset "Takahashi rejects a failed (not PD) factor" begin
+    Qbad = sparse([1.0 2.0 0.0; 2.0 1.0 0.0; 0.0 0.0 1.0])      # eigenvalues -1, 1, 3
+    fbad = cholesky(Symmetric(Qbad); check = false)
+    @test !issuccess(fbad)
+    @test_throws ArgumentError GLLVModels.takahashi_diag(fbad)
+    @test_throws ArgumentError GLLVModels.takahashi_selinv(fbad)
+
+    # A successful factor obtained with `check = false` is still accepted.
+    Qok = sparse([2.0 -1.0 0.0; -1.0 2.0 -1.0; 0.0 -1.0 2.0])
+    fok = cholesky(Symmetric(Qok); check = false)
+    @test issuccess(fok)
+    @test GLLVModels.takahashi_diag(fok) ≈ diag(inv(Matrix(Qok))) rtol = 1e-12
+    @test diag(GLLVModels.takahashi_selinv(fok)) ≈ diag(inv(Matrix(Qok))) rtol = 1e-12
+end

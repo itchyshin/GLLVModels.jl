@@ -1,0 +1,1 @@
+- **`getLV` and `predict` on Poisson, Binomial and covariate fits refuse wrong-size `mask`, trial count `N` or design `X` (refs #1219).** A too-short argument used to be read past its end under `@inbounds`; these routes now throw `DimensionMismatch` naming both sizes.

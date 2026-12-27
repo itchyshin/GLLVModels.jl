@@ -12,8 +12,12 @@
 # docs/design/isdm-port-spec.md (sections 1.1, 2.1, 3.2).
 #
 # Julia spellings of a law: `Poisson()` (log link implied), `(Binomial(),
-# CLogLogLink())`, or `Binomial() => CLogLogLink()`. A bare `Binomial()` means
-# the logit link and is refused, exactly as R refuses `binomial()`.
+# CLogLogLink())`, `Binomial() => CLogLogLink()`, or the same detection law
+# written with `Bernoulli()` (N = 1), which is normalised to `Binomial()`
+# before the admission check. A bare `Binomial()` or `Bernoulli()` means the
+# logit link and is refused, exactly as R refuses `binomial()`. A distribution
+# with no `default_link` method is refused with `ArgumentError`, not
+# `MethodError`.
 
 """
     IsdmSource
@@ -56,15 +60,31 @@ Base.show(io::IO, s::IsdmSources) = print(io, "IsdmSources(",
 _isdm_law_label(fid, lid) = (fid, lid) == (2, 0) ? "poisson(log)" :
                             (fid, lid) == (1, 2) ? "binomial(cloglog)" : "fid=$fid,lid=$lid"
 
+# Bernoulli is the N = 1 binomial. The detection law is that distribution with
+# the cloglog link; a bare Bernoulli() is the logit link, same as a bare
+# Binomial(), and is refused later by isdm_sources.
+_isdm_as_binomial(f::Bernoulli) = Binomial()
+_isdm_as_binomial(f) = f
+
+function _isdm_default_link(x::Distribution)
+    x isa Bernoulli && return LogitLink()
+    applicable(default_link, x) || return nothing
+    return default_link(x)
+end
+
 # Normalise a law spelling to (family, link); `nothing` if it is not a family
-# marker at all (the R check `inherits(family, "family")`).
+# marker at all (the R check `inherits(family, "family")`) or if the
+# distribution has no default link (so the caller throws ArgumentError rather
+# than MethodError).
 function _isdm_family_link(x)
     if x isa Distribution
-        return (x, default_link(x))
+        link = _isdm_default_link(x)
+        link === nothing && return nothing
+        return (_isdm_as_binomial(x), link)
     elseif x isa Tuple && length(x) == 2 && x[1] isa Distribution && x[2] isa Link
-        return (x[1], x[2])
+        return (_isdm_as_binomial(x[1]), x[2])
     elseif x isa Pair && x.first isa Distribution && x.second isa Link
-        return (x.first, x.second)
+        return (_isdm_as_binomial(x.first), x.second)
     end
     return nothing
 end
@@ -84,10 +104,12 @@ _isdm_admitted_law_id(family, link) =
 
 Declare one iSDM source with a source-specific observation formula, the twin
 of R's `isdm_source(family, observation)`. `family` is a family marker
-(`Poisson()`, `(Binomial(), CLogLogLink())`, ...); whether the law is admitted
-is checked later by [`isdm_sources`](@ref), as in R. `observation` is a
-one-sided formula written as a quoted expression, e.g. `:(~ access + popdens)`
-or `:(~ observer + method)`. Its columns enter the fixed design only on rows
+(`Poisson()`, `(Binomial(), CLogLogLink())`, `(Bernoulli(), CLogLogLink())`,
+...); whether the law is admitted is checked later by [`isdm_sources`](@ref),
+as in R. `Bernoulli()` is the N = 1 binomial and is stored as `Binomial()`.
+`observation` is a one-sided formula written as a quoted expression, e.g.
+`:(~ access + popdens)` or `:(~ observer + method)`. Its columns enter the
+fixed design only on rows
 of this source, prefixed `isdm_source:<source>:`.
 
 Refusals (first line of R's message): a non-family `family` throws
@@ -130,8 +152,9 @@ end
 Declare the sources of an integrated species-distribution model, the twin of
 R's `isdm_sources(...)` (gllvmTMB P1). Each argument is named for a source and
 gives either a bare law (`Poisson()` for a count stream, `(Binomial(),
-CLogLogLink())` for a detection/non-detection stream) or an
-[`isdm_source`](@ref) with its observation formula.
+CLogLogLink())` or `(Bernoulli(), CLogLogLink())` for a detection/non-detection
+stream) or an [`isdm_source`](@ref) with its observation formula.
+`Bernoulli()` is normalised to `Binomial()` (one trial).
 
 ```julia
 fam = isdm_sources(gbif = Poisson(), survey = (Binomial(), CLogLogLink()))

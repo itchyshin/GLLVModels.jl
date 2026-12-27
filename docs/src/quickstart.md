@@ -54,7 +54,7 @@ Calculate the quantities you can interpret directly:
 
 ```julia
 Sigma_hat = sigma_y_site(fit)
-shared = communality(fit)
+shared = communality(fit; denominator = :site)
 R_hat = correlation(fit)
 ```
 

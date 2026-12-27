@@ -10,7 +10,7 @@
 # through to `confint`, so subsetting and covariate/Binomial designs work
 # unchanged.
 
-using Distributions: Normal, cdf
+using Distributions: Normal, cdf, ccdf
 using Printf: @sprintf
 
 """
@@ -95,7 +95,8 @@ function _coef_table_from_ci(ci)
         if isfinite(se[i]) && se[i] > 0
             zi = est[i] / se[i]
             z[i]  = zi
-            pv[i] = 2 * (1 - cdf(nd, abs(zi)))
+            # Upper tail directly: 1 - cdf(|z|) cancels to exactly 0 once |z| > 8.3.
+            pv[i] = 2 * ccdf(nd, abs(zi))
         else
             z[i]  = NaN
             pv[i] = NaN
@@ -105,8 +106,9 @@ function _coef_table_from_ci(ci)
                           collect(Float64, ci.lower), collect(Float64, ci.upper))
 end
 
-# Compact field formatter: fixed 4 significant digits, "NaN" passed through.
-_ct_num(x::Real) = isfinite(x) ? @sprintf("%.4g", x) : "NaN"
+# Compact field formatter: fixed 4 significant digits; NaN prints as "NaN" and an
+# infinite value (e.g. an unbounded interval end) as "Inf" / "-Inf", not "NaN".
+_ct_num(x::Real) = isfinite(x) ? @sprintf("%.4g", x) : isnan(x) ? "NaN" : (x > 0 ? "Inf" : "-Inf")
 # p-values get a small-value floor so they don't print as a bare "0".
 _ct_pval(x::Real) = !isfinite(x) ? "NaN" : (x < 1e-4 ? "<1e-4" : @sprintf("%.4f", x))
 

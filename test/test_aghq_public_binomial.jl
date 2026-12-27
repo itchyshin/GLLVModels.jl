@@ -88,3 +88,22 @@ using GLLVModels,Test,Random,LinearAlgebra,Distributions
         @test generic.loglik==formula.loglik
     end
 end
+
+@testset "Public rank-two Bernoulli fit certifies the re-adapted gradient" begin
+    G = GLLVModels
+    rng = MersenneTwister(304)
+    beta = [-0.65, -0.5, 0.25, -0.1, 0.4, -1.3]
+    loading = [1.1 0.; 0.3 1.3; 0.8 -0.9; -0.9 0.7; 0.9 0.6; -0.4 -1.0]
+    offset = 0.1 .* randn(rng, 6, 120)
+    eta = beta .+ loading * randn(rng, 2, 120) + offset
+    Y = Float64.(rand(rng, 6, 120) .< G.linkinv.(Ref(LogitLink()), eta))
+    fit = fit_binomial_gllvm(Y; K=2, aghq=5, offset, β_init=beta, Λ_init=loading,
+        iterations=2, aghq_control=(multistart=false,))
+    run = fit.integration.result.selected
+    @test fit.integration.actual === :aghq
+    @test fit.converged
+    @test run.gradient_kind === :readapted
+    @test run.total_gradient_max < 1e-4 || run.relative_gradient < 1e-6
+    q = G.aghq_binomial_problem(Y, 2; k=5, offset)
+    @test abs(q.objective(fit.theta_packed, q.adapt(fit.theta_packed)) + fit.loglik) < 1e-8
+end
