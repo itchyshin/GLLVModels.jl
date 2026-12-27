@@ -1,0 +1,14 @@
+PROVENANCE latent gengamma (K = 1, K = 2), Laplace marginal, Wald SEs, NB2 separated mixture
+generator: test/parity/fixtures/gengamma/generate_gengamma_latent.R
+R: R version 4.3.3 (2024-02-29)
+BLAS: /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0
+LAPACK: /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0
+command: OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript test/parity/fixtures/gengamma/generate_gengamma_latent.R
+seeds: 20261213 dataset A (K=1, p=6, n=80), 20261214 dataset B (K=2, p=6, n=100), 20261215 NB2 separated mixture (n=400)
+label: REFERENCE-FORMULA
+gllvmTMB: not called. main 79f276a56ed3c2c48fadc38c96e6e0feb514a668 has no template case for gengamma or the mixture constructors (FAM-19, constructor-only).
+laplace: R evaluates the analytic eta-derivatives, a vectorised damped Newton mode search over sites, and log|I + L' D L|. Julia uses the same closed forms. The Julia derivative check is against central differences in the test.
+gh: probabilists' Gauss-Hermite from the Jacobi matrix, tensor product for K = 2 (15 nodes per dimension). Not comparable with the Laplace value.
+fits: stats::optim BFGS, maxit 500, reltol 1e-14, ndeps 1e-6. Fixed-Q fits pin Q at the simulation values. The free-Q K=1 fit has a flat (sigma, Q) ridge: Q is not asserted.
+ses: Richardson-extrapolated central-difference Hessian (h = 1e-3 and 5e-4) of the negative log-likelihood, SE = sqrt(diag(solve(H))), on the optimiser's parameter scale (log sigma, identity Q, identity beta and Lambda). The K=0 SEs in Julia use ForwardDiff on the exact loglik.
+signs: each latent column is fixed by a non-negative diagonal loading; Lambda is lower triangular.

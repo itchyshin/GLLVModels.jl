@@ -107,6 +107,11 @@ jobs:
   deploy:
     name: Documenter deploy
     needs: Documenter
+    # Push/tag builds also depend transitively on the PR-only changes job.
+    # When that job is skipped, GitHub's implicit success() can skip this
+    # deploy even though Documenter completed successfully. Ignore skipped
+    # ancestors, but never deploy after workflow cancellation or a failed build.
+    if: ${{ !cancelled() && needs.Documenter.result == 'success' }}
     runs-on: ubuntu-latest
     # Every deploy pushes the dev site or a PR preview to the shared gh-pages
     # branch. One repo-wide concurrency group cannot serialise them: GitHub keeps

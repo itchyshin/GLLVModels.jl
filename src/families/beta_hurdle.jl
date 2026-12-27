@@ -146,6 +146,19 @@ function _nparams(fit::BetaHurdleFit)
     return 2p + (p * K - div(K * (K - 1), 2)) + 1   # βz + βc + Λc + φ
 end
 
+# Post-fit Y check (2026-12-14). `getLV`, `predict` and `residuals` re-find each site's
+# mode from `Y`, and the Beta-hurdle density branches on `y > 0` and clamps a positive
+# value into (0,1). Without this check a NaN or negative entry was scored as an observed
+# absence and a value >= 1 as 1 - 1e-6, and all three returned finite numbers for data
+# `fit_beta_hurdle_gllvm` itself refuses. Same support rule and message as the fitter.
+function _beta_hurdle_check_Y(fit::BetaHurdleFit, Y::AbstractMatrix, who::AbstractString)
+    size(Y, 1) == size(fit.Λc, 1) || throw(DimensionMismatch(
+        "$who: Y has $(size(Y, 1)) rows (traits) but the fit has $(size(fit.Λc, 1))."))
+    _check_twopart_support(who, Y, _tp_unit_ok,
+                           "0 (absence) or a value in the open interval (0,1)")
+    return nothing
+end
+
 """
     getLV(fit::BetaHurdleFit, Y; rotate=true) -> n×K matrix
 
@@ -155,6 +168,7 @@ p×n with `0` for absences and values in `(0,1)` for the positive part;
 `rotate=true` applies the canonical [`rotation`](@ref).
 """
 function getLV(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+    _beta_hurdle_check_Y(fit, Y, "getLV(::BetaHurdleFit)")
     p, n = size(Y); K = size(fit.Λc, 2)
     fam = BetaHurdle(fit.φ)
     Λz  = zeros(p, K)
@@ -178,6 +192,7 @@ function predict(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real}; type::Symbol = :
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError(
             "type must be :response, :occurrence, :positive, or :link; got :$type"))
+    _beta_hurdle_check_Y(fit, Y, "predict(::BetaHurdleFit)")
     p, n = size(Y)
     Z  = getLV(fit, Y; rotate = false)
     ηc = fit.βc .+ fit.Λc * Z'                    # p×n
@@ -200,6 +215,7 @@ randomization is only needed for the point mass at zero.
 """
 function residuals(fit::BetaHurdleFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng())
+    _beta_hurdle_check_Y(fit, Y, "residuals(::BetaHurdleFit)")
     p, n = size(Y); φ = fit.φ
     Z  = getLV(fit, Y; rotate = false)
     ηc = fit.βc .+ fit.Λc * Z'

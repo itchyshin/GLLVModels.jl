@@ -61,16 +61,17 @@ end
 # when it is no worse by 1e-6 and either converged or strictly better. A converged run,
 # or one on the failure sentinel, is returned unchanged. `run(alg, θ)` re-runs the
 # caller's objective. Returns `(θ, nll, converged, iterations)`.
-function _bfgs_continuation(run, res; stage_callback = nothing)
+function _bfgs_continuation(run, res; stage_callback = nothing,
+                            conv_test = Optim.converged)
     θ = Optim.minimizer(res)
     f0 = Optim.minimum(res)
-    conv = Optim.converged(res)
+    conv = conv_test(res)
     iters = Optim.iterations(res)
     (conv || _nll_failed(f0)) && return (θ, f0, conv, iters)
     method = _COV_BFGS()
     trial = run(method, copy(θ))
     f1 = Optim.minimum(trial)
-    c1 = Optim.converged(trial)
+    c1 = conv_test(trial)
     accepted = f1 <= f0 + 1e-6 && (c1 || f1 < f0)
     stage_callback === nothing || stage_callback(:legacy_bfgs_continuation, method, trial; accepted = accepted)
     if accepted
@@ -483,6 +484,7 @@ function _beta_site_diffable(y::AbstractVector, Λ::AbstractMatrix, β::Abstract
     φ = exp(logφ)
     Λv = ForwardDiff.value.(Λ); βv = ForwardDiff.value.(β); φv = ForwardDiff.value(φ)
     ẑ = _laplace_mode(Beta(φv, 1.0), y, ones(Int, p), Λv, βv, LogitLink(); mask = mask)
+    y = _clamp_y.(Ref(Beta(φv, 1.0)), y)          # the objective's own y clamp (beta.jl), so this gradient follows it
 
     # Concrete observed-Hessian weights via AD-derivative of the scalar score.
     ηc = _clamp_eta.(βv .+ Λv * ẑ)

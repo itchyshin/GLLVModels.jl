@@ -167,12 +167,25 @@ latent scores from `getLV`, and the angle from
 the thousands. With `has_diag = true`, the same caution applies to anything
 that separates `σ²_B`, `σ²_W` and `σ²_eps`: `proportions` with
 `component = :unique_B`, `:unique_Wd` or `:residual`, and `extract_Sigma` and
-the tier-scoped extractors at `level = :unit` or `:unit_obs`. The
-log-likelihood, `sigma_y_site`, `correlation` and
+the tier-scoped extractors at `level = :unit` or `:unit_obs`. When also
+`K_W == 0`, `extract_Sigma` at `level = :unit` is the exception: it returns the
+identified total, `sigma_y_site`. The log-likelihood, `sigma_y_site`, `correlation` and
 `extract_Sigma(fit; level = :site)` use only the identified total and are
 safe to report. To separate between-unit from within-unit variation, the
 data need repeated observations of each unit: use `fit_twolevel_gaussian`,
 which takes an `individual` grouping vector.
+
+Repeated observations of the same unit also identify the one-tier Gaussian
+structure `latent(unit, d = K, unique = TRUE)`: unit effects
+`u_g ~ N(0, Σ_B)` with `Σ_B = Λ_B Λ_B' + diag(d_B²)`, plus an isotropic
+observation residual `σ_eps² I`. The marginal likelihood has a closed form (a
+Helmert within–between split). `fit_latent_unique_unit_gaussian` maximises it
+numerically and returns observed-Hessian standard errors. When a unique SD in `d_B` is
+estimated at zero, the fit warns and returns `converged = false`. That SD then
+has no standard error, and the other standard errors hold it at zero. A design
+with one observation per unit leaves only `Σ_B + σ_eps² I` identified, and the
+fitter rejects it. It also rejects a rank with `(p - K)² < p + K`, for which
+`Λ_B` and `d_B` cannot be separated.
 
 Whether the structured variance can be separated from other components
 depends on the design and the covariance patterns they imply. In this
