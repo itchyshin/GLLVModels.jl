@@ -30,7 +30,7 @@ end
         ("num_lv=true", (; num_lv = true)),
         ("num_lv=false", (; num_lv = false)),
     )
-        @testset label begin
+        @testset "$label" begin
             err = _pbk1291_catch(() -> fit_gllvm(Y; family = fams, kw...))
             @test err isa ArgumentError
             msg = sprint(showerror, err)
