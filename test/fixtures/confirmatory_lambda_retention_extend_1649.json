@@ -138,7 +138,7 @@
     ],
     "profile_lr": [
       [
-        null
+        20.963938563696
       ],
       [
         12.876205365243095
@@ -150,8 +150,8 @@
         6.7409656399399864
       ]
     ],
-    "profile_n_tested": 3,
-    "profile_n_skipped": 1,
+    "profile_n_tested": 4,
+    "profile_n_skipped": 0,
     "varimax_threshold": {
       "convention": "varimax_threshold",
       "d": 1,
@@ -196,7 +196,7 @@
       "convention": "profile_retention",
       "d": 1,
       "n_pins": 0,
-      "note": "profile_retention: per-entry LRT against H0:Lambda = 0 (retention_prob = 0.90 => alpha = 0.10, chi^2_1 critical = 2.706). Tested 3 entries; 1 skipped (non-converged or non-PD test refit, kept free for safety); pinned 0 entries where the data did not reject the null. Lower-triangular parameterisation (not varimax-rotated). Robust to non-PD Hessians in baseline and test refits.",
+      "note": "profile_retention: per-entry LRT against H0:Lambda = 0 (retention_prob = 0.90 => alpha = 0.10, chi^2_1 critical = 2.706). Tested 4 entries; 0 skipped (non-converged or non-PD test refit, kept free for safety); pinned 0 entries where the data did not reject the null. Lower-triangular parameterisation (not varimax-rotated). Robust to non-PD Hessians in baseline and test refits.",
       "constraint": [
         [
           null

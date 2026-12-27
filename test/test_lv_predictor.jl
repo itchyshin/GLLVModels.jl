@@ -68,4 +68,44 @@ using GLLVModels, Test, Random, LinearAlgebra, ForwardDiff
         @test phy.pars.Λ_phy !== nothing
         @test size(extract_lv_effects(phy)) == (4, 1)
     end
+
+    # #1638: NaN or Inf in X_lv is refused by name before any fitting. The six single-family
+    # fitters are covered in test_covariate_nonfinite.jl; these are the Gaussian fitter and
+    # the phylogenetic predictor-informed routes.
+    @testset "non-finite X_lv is refused on the Gaussian and phylogenetic routes (#1638)" begin
+        G = GLLVModels
+        rng = MersenneTwister(7304)
+        p, K, n = 4, 1, 30
+        X_lv = randn(rng, n, 2)
+        phy = G.augmented_phy("((sp1:0.4,sp2:0.4):0.3,(sp3:0.5,sp4:0.5):0.2);")
+        yg = randn(rng, p, n); yc = rand(rng, 0:5, p, n); yb = rand(rng, 0:1, p, n)
+        yu = clamp.(rand(rng, p, n), 0.05, 0.95); yp = 0.5 .+ rand(rng, p, n)
+        yo = [mod(t + s, 3) + 1 for t in 1:p, s in 1:n]
+        N1 = ones(Int, p, n); b = zeros(p); L = fill(0.3, p, K); a = fill(0.2, 2, K)
+        routes = [
+            ("fit_gaussian_gllvm", X -> fit_gaussian_gllvm(yg; K = K, X_lv = X, iterations = 5)),
+            ("_fit_phylo_poisson_xlv", X -> G._fit_phylo_poisson_xlv(yc, phy; K = K, X_lv = X, iterations = 1)),
+            ("_fit_phylo_binomial_xlv", X -> G._fit_phylo_binomial_xlv(yb, N1, phy; K = K, X_lv = X, iterations = 1)),
+            ("_fit_phylo_nb_xlv", X -> G._fit_phylo_nb_xlv(yc, phy; K = K, X_lv = X, iterations = 1)),
+            ("_fit_phylo_gamma_xlv", X -> G._fit_phylo_gamma_xlv(yp, phy; K = K, X_lv = X, iterations = 1)),
+            ("_fit_phylo_beta_xlv", X -> G._fit_phylo_beta_xlv(yu, phy; K = K, X_lv = X, iterations = 1)),
+            ("_fit_phylo_ordinal_xlv", X -> G._fit_phylo_ordinal_xlv(yo, phy; K = K, X_lv = X, iterations = 1)),
+            ("_phylo_poisson_xlv_marginal_loglik", X -> G._phylo_poisson_xlv_marginal_loglik(yc, b, L, a, 0.4, phy, X)),
+            ("_phylo_binomial_xlv_marginal_loglik", X -> G._phylo_binomial_xlv_marginal_loglik(yb, N1, b, L, a, 0.4, phy, X)),
+            ("_phylo_nb_xlv_marginal_loglik", X -> G._phylo_nb_xlv_marginal_loglik(yc, b, L, a, 2.0, 0.4, phy, X)),
+            ("_phylo_gamma_xlv_marginal_loglik", X -> G._phylo_gamma_xlv_marginal_loglik(yp, b, L, a, 2.0, 0.4, phy, X)),
+            ("_phylo_beta_xlv_marginal_loglik", X -> G._phylo_beta_xlv_marginal_loglik(yu, b, L, a, 2.0, 0.4, phy, X)),
+            ("_phylo_ordinal_xlv_marginal_loglik", X -> G._phylo_ordinal_xlv_marginal_loglik(yo, L, a, [-0.5, 0.5], 0.4, phy, X)),
+        ]
+        for (name, f) in routes, bad in (NaN, Inf)
+            X = copy(X_lv); X[3, 2] = bad
+            err = try; f(X); nothing; catch e; e; end
+            @test err isa ArgumentError
+            @test err isa ArgumentError && startswith(err.msg, "$name: X_lv[3, 2] = $bad is not a finite number")
+        end
+        for (name, f) in routes                 # a finite X_lv still runs
+            r = f(X_lv)
+            @test r isa Real ? isfinite(r) : r !== nothing
+        end
+    end
 end

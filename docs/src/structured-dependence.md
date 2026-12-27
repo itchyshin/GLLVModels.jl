@@ -93,9 +93,13 @@ equivalence to a multivariate phylogenetic model with separate grouping levels.
 ## 2. Animal model (pedigree / genomic relatedness)
 
 The animal model (Henderson 1984) uses a relatedness or genomic relationship
-matrix (GRM / NRM) as `Σ_phy`. Compute `A` from your pedigree or markers
-using external tools (e.g. `kinship2`, `nadiv`, `rrBLUP`, PLINK `--make-grm`,
-`AGHmatrix`), then pass it through `relatedness_cov` for validation.
+matrix (GRM / NRM) as `Σ_phy`. Build the dense numerator relationship matrix
+from a three-column pedigree (`id`, `sire`, `dam`) with [`pedigree_to_A`](@ref),
+or compute a genomic relationship matrix with an external marker tool (for
+example `rrBLUP`, PLINK `--make-grm`, or `AGHmatrix`).
+[`pedigree_to_Ainv_sparse`](@ref) returns the sparse Henderson/Quaas inverse.
+Both constructors are experimental. Pass the dense matrix through
+`relatedness_cov` before fitting.
 
 ```julia
 using GLLVModels
@@ -114,8 +118,9 @@ fit = fit_gaussian_gllvm(y;
     Σ_phy          = Σ_rel)
 ```
 
-`relatedness_cov` does NOT parse pedigrees or compute GRMs from raw markers.
-Supply a precomputed matrix.
+`relatedness_cov` validates a precomputed relatedness matrix. A pedigree table
+goes through [`pedigree_to_A`](@ref) first; marker genotypes stay with an
+external GRM tool.
 
 ### Retrieving the structured variance fraction
 
@@ -171,7 +176,21 @@ positive-definiteness when two locations are identical or very close.
 
 ## Function reference
 
-See [`spatial_cov`](@ref) and [`relatedness_cov`](@ref) for the full signatures.
+See [`spatial_cov`](@ref), [`relatedness_cov`](@ref), [`pedigree_to_A`](@ref),
+and [`pedigree_to_Ainv_sparse`](@ref) for the full signatures.
+
+## Known sampling covariance (experimental)
+
+[`block_V`](@ref) builds the same block-diagonal sampling matrix as
+gllvmTMB's `block_V`: within a study the block is compound symmetric in
+the sampling standard deviations, and different studies are independent.
+[`meta_V`](@ref) is the marker for that matrix (`meta_known_V` is the
+deprecated alias). gllvmTMB passes the matrix as `known_V` and adds it to
+the Gaussian marginal (`equalto`). This package builds `V` and the marker.
+Unexported ML fits cover the Gaussian marginal, the Poisson log-link
+Laplace model (`V` on the linear predictor), and the paired-kernel
+Gaussian marginal with the observation SD fixed at 0. There is no
+`@formula` route.
 
 ---
 
@@ -180,7 +199,7 @@ See [`spatial_cov`](@ref) and [`relatedness_cov`](@ref) for the full signatures.
 | Use case                                           | `Σ_phy` source                             |
 |----------------------------------------------------|---------------------------------------------|
 | Species traits with shared evolutionary history    | Phylogenetic VCV from tree (`vcv`)          |
-| Individual-level data with known pedigree          | NRM from pedigree tools (`kinship2`, `nadiv`) |
+| Individual-level data with known pedigree          | [`pedigree_to_A`](@ref), or an NRM from another pedigree tool |
 | Individual-level genomic data                      | GRM from marker tools (`rrBLUP`, PLINK)    |
 | Spatially structured community or landscape data   | `spatial_cov(coords; ...)`                 |
 
@@ -372,6 +391,30 @@ prediction or confidence intervals. For a
 new analysis, first decide whether the covariance belongs to rows or source
 groups, then start with a small fixed, complete Gaussian example and inspect
 the convergence and gradient diagnostics before extending the model.
+
+### Post-fit (`fit_phylo_dep_gllvm` pilot)
+
+[`fit_phylo_dep_gllvm`](@ref) returns a [`GllvmFit`](@ref) with a row-phylogeny
+block. For tips × sites Gaussian data, `predict`, `fitted`, `residuals`, `getLV`,
+`loglikelihood`, `aic`, and `coef` follow the ordinary `GllvmFit` call patterns.
+Public [`simulate`](@ref) refuses fits with an active phylogenetic loading block.
+
+`predict`, `fitted`, `residuals`, and `getLV` use only the fixed effects and the
+unit-tier factor. They leave out the phylogenetic row effect, which all sites share,
+so the residuals of a tip need not be centred at zero, even when the model is right.
+`coef` returns the fixed effects, and is empty for a fit made without `X`.
+
+The fit does not store `Σ_phy`, so pass it again to `confint`, `vcov`, and
+`stderror`. Without it, each of them raises an `ArgumentError`. If you did not
+supply `Σ_phy` to the fit, rebuild the default from the tree:
+
+```julia
+Σ_phy = sigma_phy_dense(phy; σ²_phy = 1.0)   # the fitter's default
+confint(fit, Y; Σ_phy = Σ_phy)
+```
+
+The results can still be `NaN` when the Hessian is not positive definite; check
+`pd_hessian` in the `confint` result.
 
 ```@docs
 SourceCovariance

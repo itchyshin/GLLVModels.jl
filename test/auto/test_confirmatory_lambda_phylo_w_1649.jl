@@ -184,7 +184,12 @@ function _cp_fit_pinned(nll, θ0::AbstractVector, fixed::Dict{Int, Float64})
         F = cholesky(Symmetric(H); check = false)
         issuccess(F) || break
         cand = x .- (F \ g)
-        f(cand) <= f(x) + 1e-12 || break
+        # Accept the step on the gradient, which is what is asserted below. Near the
+        # optimum the objective changes by less than its own rounding (about 1e-12 at
+        # |f| = 284), so an acceptance test on f is decided by that rounding.
+        gc = zeros(length(x))
+        GLLVModels._pmv_fd_gradient!(gc, f, cand)
+        maximum(abs, gc) < maximum(abs, g) || break
         x = cand
     end
     g = zeros(length(x))

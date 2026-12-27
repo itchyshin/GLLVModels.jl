@@ -39,7 +39,7 @@ const _CLX_DIR = joinpath(@__DIR__, "..", "fixtures")
     @test fit_d.converged
     sug_d = suggest_lambda_constraint(fit_d; convention = :varimax_threshold, threshold = 0.30)
     Td = GLLVModels._slc_ordered_varimax(fit_d.pars.Λ)[2]
-    den_d = sqrt.(diag(extract_Sigma(fit_d; level = :unit, part = :total).Sigma))
+    den_d = sqrt.(diag(extract_residual_cov(fit_d; level = :unit)))
     rho_d = (fit_d.pars.Λ * Td) ./ den_d
     @test all(isfinite, den_d)
     @test all((abs(rho_d[i, k]) < 0.30) == (sug_d.constraint[i, k] == 0.0)
@@ -73,11 +73,24 @@ const _CLX_DIR = joinpath(@__DIR__, "..", "fixtures")
          0.3 .* randn(3, n_obs)
     fit2 = fit_twolevel_gaussian(Y2, individual; K_B = 1, K_W = 2)
     @test fit2.converged
-    # This draw's Hessian is not positive definite, so the fit-method default
-    # (varimax_threshold, wald_retention) throws. The scaffolds are requested
-    # by name. The default call is pinned on the gllvmTMB fixtures.
-    @test_throws ArgumentError suggest_lambda_constraints(
-        fit2; y = Y2, individual = individual)
+    # Whether this draw's Hessian is positive definite flips with the BLAS
+    # (a smallest eigenvalue around 1e-9 to 1e-15). A non-PD Hessian returns
+    # NaN entries and hessian_pd = false instead of throwing. A PD Hessian
+    # returns the usual Wald suggestion. The scaffolds are requested by name.
+    cmp2 = suggest_lambda_constraints(fit2; y = Y2, individual = individual)
+    wald2 = cmp2.suggestions["wald_retention"]
+    if hasproperty(wald2, :hessian_pd) && wald2.hessian_pd === false
+        @test all(isnan, wald2.constraint)
+        @test wald2.n_pins == 0
+        @test occursin("hessian_pd = false", wald2.note)
+    else
+        @test wald2.n_pins == count(x -> x == 0.0, wald2.constraint)
+    end
+    blank = @test_logs (:warn, GLLVModels._SLC_WALD_NONPD_NOTE) GLLVModels._slc_wald_nonpd(
+        fill(NaN, 2, 1), 1, :unit)
+    @test blank.hessian_pd === false
+    @test blank.n_pins == 0 && all(isnan, blank.constraint)
+    @test blank.note == GLLVModels._SLC_WALD_NONPD_NOTE
     scaffolds = suggest_lambda_constraints(fit2;
         methods = ("lower_triangular", "pin_top_one", "none"))
     @test [row.method for row in scaffolds.summary] ==
@@ -93,8 +106,8 @@ const _CLX_DIR = joinpath(@__DIR__, "..", "fixtures")
     @test occursin("lambda_constraint_W", sug2.usage_hint)
     v1 = suggest_lambda_constraint(fit2; level = :unit, convention = :varimax_threshold)
     @test v1.n_pins == 0 && all(isnan, v1.constraint)
-    # Wald on a repeated-measures fit needs a positive-definite Hessian.
-    # This draw is only a formula check; the gllvmTMB fixture is the PD case.
+    # The gllvmTMB fixture is the positive-definite Wald case. This draw is
+    # only a formula check for the within-unit pin.
     pinned = fit_twolevel_gaussian(Y2, individual; K_B = 1, K_W = 2,
                                    lambda_constraint_W = sug2.constraint)
     @test pinned.converged
