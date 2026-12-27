@@ -20,8 +20,21 @@ function _pick_pedigree_column(names::AbstractVector{<:AbstractString}, synonyms
     return nothing
 end
 
+# One label per individual, whatever numeric type carries it. gllvmTMB compares
+# `as.character()` labels, and R prints a whole number the same way from an integer or a
+# double column ("1"). `string(1.0)` is "1.0", so integer ids with Float64 parents (the usual
+# result when the parent columns hold missing values and came through a numeric conversion)
+# matched nothing: `pedigree_to_A` returned the identity with one warning. Whole-number
+# floats and rationals therefore take the integer spelling; strings are never rewritten.
+_pedigree_label(x) = string(x)
+_pedigree_label(x::AbstractString) = String(x)
+function _pedigree_label(x::Union{AbstractFloat,Rational})
+    (isfinite(x) && isinteger(x) && abs(x) <= maxintfloat(Float64)) || return string(x)
+    return string(BigInt(x))
+end
+
 function _normalize_pedigree_parent(x)
-    s = string(x)
+    s = _pedigree_label(x)
     (ismissing(x) || x === missing || s == "0" || s == "") && return missing
     return s
 end
@@ -57,7 +70,8 @@ function _pedigree_column_vectors(pedigree; require_ids::Bool = false)
     raw_ids = Tables.getcolumn(columns, cnames[id_col])
     require_ids && any(ismissing, raw_ids) && throw(ArgumentError(
         "pedigree id values must be non-missing labels"))
-    ids = [string(x) for x in raw_ids]
+    # Spell the ids as the parents are spelt (`_pedigree_label`), so 3 and 3.0 are one animal.
+    ids = String[_pedigree_label(x) for x in raw_ids]
     sires = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[sire_col])]
     dams = [_normalize_pedigree_parent(x) for x in Tables.getcolumn(columns, cnames[dam_col])]
     length(ids) == length(sires) == length(dams) || throw(ArgumentError("pedigree columns must have equal length"))
@@ -151,13 +165,24 @@ function pedigree_to_A(pedigree)
     for i in 1:n
         si = s_idx[i]
         di = d_idx[i]
-        if si !== missing && !ismissing(si) && si >= i
+        # A parent must appear strictly before the offspring. `si == i` is a
+        # self-parent cycle: the old `si > i` check missed it, treated the
+        # individual as a founder, and returned a fabricated A.
+        if si !== missing && !ismissing(si) && si == i
             throw(ArgumentError(
-                "Pedigree is not in topological order at row $i (id $(ids[i]): sire $(sires[i]) appears at or after offspring)"))
+                "pedigree must not contain parent-offspring cycles; individual $(ids[i]) is its own sire"))
         end
-        if di !== missing && !ismissing(di) && di >= i
+        if di !== missing && !ismissing(di) && di == i
             throw(ArgumentError(
-                "Pedigree is not in topological order at row $i (id $(ids[i]): dam $(dams[i]) appears at or after offspring)"))
+                "pedigree must not contain parent-offspring cycles; individual $(ids[i]) is its own dam"))
+        end
+        if si !== missing && !ismissing(si) && si > i
+            throw(ArgumentError(
+                "Pedigree is not in topological order at row $i (id $(ids[i]): sire $(sires[i]) appears after offspring)"))
+        end
+        if di !== missing && !ismissing(di) && di > i
+            throw(ArgumentError(
+                "Pedigree is not in topological order at row $i (id $(ids[i]): dam $(dams[i]) appears after offspring)"))
         end
     end
 

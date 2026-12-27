@@ -150,4 +150,34 @@ end
         @test_throws ArgumentError fit_truncated_nbinom2_gllvm_pertrait(Y; K = 1, iterations = 5)
         @test_throws ArgumentError fit_truncated_nbinom2_gllvm(Y; K = 1, iterations = 5)
     end
+
+    # Regression: the per-trait fitter skipped the response-support check and sanitised only
+    # `missing`, so a non-integer / NaN / Inf cell gave a bare InexactError, and a NaN under
+    # `mask = false` crashed a fit that the shared-r fitter accepts.
+    @testset "Arc1b: out-of-support and masked cells" begin
+        Random.seed!(4117)
+        p, n = 3, 40
+        Yi = rand(1:6, p, n)
+        for bad in (2.5, NaN, Inf, -1.0)
+            Yb = Float64.(Yi); Yb[1, 1] = bad
+            @test_throws ArgumentError fit_truncated_nbinom2_gllvm_pertrait(Yb; K = 1, iterations = 5)
+            @test_throws ArgumentError fit_truncated_nbinom2_gllvm(Yb; K = 1, iterations = 5)
+        end
+        # A masked cell is never read: NaN, 0, 2.5 or a valid count there give the same fit.
+        M = trues(p, n); M[1, 1] = false; M[3, 7] = false
+        ref = fit_truncated_nbinom2_gllvm_pertrait(Yi; K = 1, mask = M)
+        @test isfinite(ref.loglik)
+        for junk in (NaN, 0.0, 2.5, Inf)
+            Yj = Float64.(Yi); Yj[1, 1] = junk; Yj[3, 7] = junk
+            f = fit_truncated_nbinom2_gllvm_pertrait(Yj; K = 1, mask = M)
+            @test f.loglik == ref.loglik
+            @test f.β == ref.β
+            @test f.r == ref.r
+        end
+        # `missing` in Y and an explicit mask agree
+        Ym = convert(Matrix{Union{Missing, Int}}, Yi); Ym[1, 1] = missing; Ym[3, 7] = missing
+        fm = fit_truncated_nbinom2_gllvm_pertrait(Ym; K = 1)
+        @test fm.loglik == ref.loglik
+    end
+
 end

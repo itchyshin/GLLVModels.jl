@@ -1,0 +1,2 @@
+ Named num [1:4] -0.116 0.451 0.936 -0.528
+ - attr(*, "names")= chr [1:4] "b_fix" "b_fix" "b_fix" "log_sigma_eps"
