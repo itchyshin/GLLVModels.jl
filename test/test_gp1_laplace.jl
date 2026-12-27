@@ -104,6 +104,61 @@ using GLLVModels, Test, Random, Distributions, Statistics, LinearAlgebra, Forwar
         @test cor(fit.β, β) > 0.8
     end
 
+    # Regression: the Brent bracket around the best profile grid point stopped AT the last
+    # grid value when that point was the best one, so α̂ could not pass 1.5 whatever
+    # `α_bound` was. On main both fits below return α̂ = 1.408, loglik -562.56,
+    # converged = true; the optimum is at 2.35 with loglik -559.48.
+    @testset "α̂ is not held at the top profile grid point" begin
+        Random.seed!(1061)
+        p, K, n, αtrue = 3, 1, 120, 3.0
+        β = 0.2 .* randn(p) .+ 1.0
+        Y = [rand_gp1(αtrue, exp(β[t])) for t in 1:p, _ in 1:n]
+        fit10 = GLLVModels.fit_gp1_gllvm(Y; K = K, α_bound = 10.0, iterations = 100)
+        @test fit10.α > 2.0                                     # main: 1.408
+        @test isapprox(fit10.α, αtrue; atol = 1.0)
+        # default bound: the estimate runs on to the documented cap 0.99·α_bound
+        fit2 = GLLVModels.fit_gp1_gllvm(Y; K = K, iterations = 100)
+        @test 1.5 < fit2.α <= 0.99 * 2.0
+        # At fixed α this data set has two optima in (β, Λ), so the profile has two peaks. A
+        # profile written outside the package, from many starts: loglik -562.511 at α = 1.432
+        # (where Brent over the whole stretch stopped), -562.439 at 1.5, -562.487 at 1.6, then
+        # rising to -560.515 at 1.978. The exact marginal also prefers 1.978 to 1.432
+        # (-556.990 against -557.316), but its own peak is near 1.7 (-556.594).
+        @test fit2.α > 1.9
+        @test isapprox(fit2.loglik, -560.51; atol = 0.05)
+        fit18 = GLLVModels.fit_gp1_gllvm(Y; K = K, α_bound = 1.8, iterations = 100)
+        @test fit18.α > 1.7                                     # one Brent search: 1.432
+        @test fit10.loglik > fit2.loglik
+        for bad in (0.0, -1.0, NaN, Inf)
+            @test_throws ArgumentError GLLVModels.fit_gp1_gllvm(Y; K = K, α_bound = bad)
+        end
+    end
+
+    # The lower end. α may pass the first grid value −0.1, but not into the region where the
+    # truncated pmf stops summing to 1. Reference values come from the pmf written out for
+    # independent cells, outside the package.
+    @testset "α̂ stops where the pmf stops summing to 1" begin
+        edge = GLLVModels._gp1_lower_edge
+        @test GLLVModels._gp1_mass(-0.999, 0.3) ≈ 1.07976 atol = 1e-4
+        @test edge([0.3], -0.1, -(1 - 1e-6)) ≈ -0.47 atol = 1e-8
+        @test edge([1.5], -0.1, -(1 - 1e-6) / 2) ≈ -0.26 atol = 1e-8
+        @test edge([0.3, 1.5], -0.1, -(1 - 1e-6) / 2) ≈ -0.26 atol = 1e-8
+        @test edge([0.3], -0.1, -0.2) == -0.2                   # the bound still applies
+        @test edge([9.0], -0.1, -0.5) == -0.1                   # mass already off at −0.1
+
+        # 0/1 counts, 30% ones, one species: the profile rises all the way to −1. No
+        # probability model for independent 0/1 cells beats the saturated Bernoulli value.
+        Y01 = reshape(repeat([1, 0, 0, 1, 0, 0, 0, 1, 0, 0], 20), 1, :)
+        fit01 = GLLVModels.fit_gp1_gllvm(Y01; K = 1)
+        @test -0.5 < fit01.α < -0.1
+        @test fit01.loglik < 200 * (0.3 * log(0.3) + 0.7 * log(0.7))
+
+        # Counts of 1 and 2 only (variance 0.25, mean 1.5) do call for α below −0.1.
+        fit12 = GLLVModels.fit_gp1_gllvm(reshape(repeat([1, 2], 60), 1, :); K = 1)
+        @test -0.3 < fit12.α < -0.2
+        @test abs(GLLVModels._gp1_mass(fit12.α, exp(fit12.β[1])) - 1) < 5e-3
+    end
+
     @testset "fit + post-fit API on data with a latent factor" begin
         # n=300: K=2 loadings recovery is power-limited at small n (the Poisson
         # baseline also only reaches Gram cor ≈0.2 at n=150 for this seed); GP-1
