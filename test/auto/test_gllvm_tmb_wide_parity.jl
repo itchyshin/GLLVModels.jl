@@ -31,10 +31,10 @@ using TOML
 using SHA
 using Statistics: std
 
-const _WIDE_DIR = joinpath(@__DIR__, "fixtures")
+const _WTWP_DIR = joinpath(@__DIR__, "..", "fixtures")
 
 # R's write.csv long data (unit, trait, value) -> traits × units matrix.
-function _wide_load_long(path::AbstractString, trait_names::Vector{String}, n::Integer)
+function _wtwp_load_long(path::AbstractString, trait_names::Vector{String}, n::Integer)
     Y = fill(NaN, length(trait_names), n)
     open(path) do io
         readline(io) == "\"unit\",\"trait\",\"value\"" || error("unexpected header in $path")
@@ -50,11 +50,11 @@ function _wide_load_long(path::AbstractString, trait_names::Vector{String}, n::I
 end
 
 # Row-major vector, as written by the R generator's rowmajor(), back to a matrix.
-_wide_rowmajor(v, nrow, ncol) = permutedims(reshape(Float64.(v), ncol, nrow))
+_wtwp_rowmajor(v, nrow, ncol) = permutedims(reshape(Float64.(v), ncol, nrow))
 
-_wide_tol(a, b) = abs(a - b) <= 1e-6 + 1e-4 * max(abs(a), abs(b))
+_wtwp_tol(a, b) = abs(a - b) <= 1e-6 + 1e-4 * max(abs(a), abs(b))
 
-function _wide_rel(a, b)
+function _wtwp_rel(a, b)
     den = max(abs(a), abs(b))
     return den == 0 ? 0.0 : abs(a - b) / den
 end
@@ -102,13 +102,13 @@ end
 end
 
 @testset "gllvm_tmb_wide vs gllvmTMB_wide (Gaussian, d = 2)" begin
-    fxp = joinpath(_WIDE_DIR, "ns_gauss_w1_p1.toml")
+    fxp = joinpath(_WTWP_DIR, "ns_gauss_w1_p1.toml")
     fx = TOML.parsefile(fxp)
     @test fx["gllvmtmb_commit"] == "9539352f66f2db2cc26b1c393e67212a359b60c9"
-    dp = joinpath(_WIDE_DIR, fx["data_file"])
+    dp = joinpath(_WTWP_DIR, fx["data_file"])
     @test bytes2hex(sha256(read(dp))) == fx["data_sha256"]
     p, n = Int(fx["p"]), Int(fx["n"])
-    Y_traits_units = _wide_load_long(dp, String.(fx["trait_names"]), n)
+    Y_traits_units = _wtwp_load_long(dp, String.(fx["trait_names"]), n)
     @test all(isfinite, Y_traits_units)
     wide = permutedims(Y_traits_units)          # units × traits, the matrix R fitted
     @test size(wide) == (n, p)
@@ -117,7 +117,7 @@ end
     @test w["call"] == "gllvmTMB_wide(Y, d = 2)"
     @test w["converged"] && w["pd_hessian"]
     r_beta = Float64.(w["beta"])
-    r_L = _wide_rowmajor(w["Lambda"], p, 2)
+    r_L = _wtwp_rowmajor(w["Lambda"], p, 2)
     r_sdB = Float64.(w["sd_B"])
     r_ll = Float64(w["loglik"])
     r_c = Float64(w["sigma_eps_fixed"])
@@ -147,7 +147,7 @@ end
     worst = ""
     for (name, a, b) in pairs
         da = abs(a - b)
-        dr = _wide_rel(a, b)
+        dr = _wtwp_rel(a, b)
         if da > max_abs
             max_abs = da
         end
@@ -155,12 +155,12 @@ end
             max_rel = dr
             worst = name
         end
-        @test _wide_tol(a, b)
+        @test _wtwp_tol(a, b)
     end
     function _group(prefix)
         sub = [p for p in pairs if startswith(p[1], prefix)]
         ga = maximum(abs(a - b) for (_, a, b) in sub)
-        gr = maximum(_wide_rel(a, b) for (_, a, b) in sub)
+        gr = maximum(_wtwp_rel(a, b) for (_, a, b) in sub)
         return ga, gr
     end
     parts = ["loglik", "sigma_eps", "beta", "sd_B", "LL"]
@@ -170,7 +170,7 @@ end
 
 # Long CSV (unit, trait, value[, x]) -> traits × units matrix, and the unit covariate
 # when the file has an x column. x is constant within a unit.
-function _wide_load_series(path::AbstractString, trait_names::Vector{String})
+function _wtwp_load_series(path::AbstractString, trait_names::Vector{String})
     header = open(readline, path)
     has_x = header == "\"unit\",\"trait\",\"value\",\"x\""
     header in ("\"unit\",\"trait\",\"value\"", "\"unit\",\"trait\",\"value\",\"x\"") ||
@@ -207,7 +207,7 @@ end
 
 # Trait intercepts in columns 1:p and trait-specific slopes on `x` in columns p+1:2p.
 # This is the complete-mean design for `0 + trait + (0 + trait):x`.
-function _wide_intercept_slope_design(x::AbstractVector, p::Integer)
+function _wtwp_intercept_slope_design(x::AbstractVector, p::Integer)
     n = length(x)
     X = zeros(p, n, 2p)
     for t in 1:p
@@ -217,26 +217,26 @@ function _wide_intercept_slope_design(x::AbstractVector, p::Integer)
     return X
 end
 
-function _wide_assert(label::AbstractString, pairs)
+function _wtwp_assert(label::AbstractString, pairs)
     max_abs = 0.0
     max_rel = 0.0
     worst = ""
     for (name, a, b) in pairs
         da = abs(a - b)
-        dr = _wide_rel(a, b)
+        dr = _wtwp_rel(a, b)
         da > max_abs && (max_abs = da)
         if dr >= max_rel
             max_rel = dr
             worst = name
         end
-        @test _wide_tol(a, b)
+        @test _wtwp_tol(a, b)
     end
     groups = String[]
     for prefix in ("loglik", "sigma_eps", "beta", "slope", "sd_B", "LL")
         sub = [p for p in pairs if p[1] == prefix || startswith(p[1], prefix * "[")]
         isempty(sub) && continue
         ga = maximum(abs(a - b) for (_, a, b) in sub)
-        gr = maximum(_wide_rel(a, b) for (_, a, b) in sub)
+        gr = maximum(_wtwp_rel(a, b) for (_, a, b) in sub)
         push!(groups, "$prefix abs=$ga rel=$gr")
     end
     detail = join(groups, " | ")
@@ -244,10 +244,10 @@ function _wide_assert(label::AbstractString, pairs)
     return max_abs, max_rel, worst
 end
 
-function _wide_gauss_pairs(fit, sec)
+function _wtwp_gauss_pairs(fit, sec)
     p = length(sec["trait_names"])
     d = Int(sec["d"])
-    rL = _wide_rowmajor(sec["Lambda"], p, d)
+    rL = _wtwp_rowmajor(sec["Lambda"], p, d)
     LL = fit.Λ * fit.Λ'
     rLL = rL * rL'
     rβ = Float64.(sec["beta"])
@@ -269,10 +269,10 @@ function _wide_gauss_pairs(fit, sec)
     return pairs
 end
 
-function _wide_count_pairs(β, Λ, loglik, sec; slope = nothing)
+function _wtwp_count_pairs(β, Λ, loglik, sec; slope = nothing)
     p = length(sec["trait_names"])
     d = Int(sec["d"])
-    rL = _wide_rowmajor(sec["Lambda"], p, d)
+    rL = _wtwp_rowmajor(sec["Lambda"], p, d)
     LL = Λ * Λ'
     rLL = rL * rL'
     rβ = Float64.(sec["beta"])
@@ -298,7 +298,7 @@ end
 # model (unique = FALSE): Julia's fitters do not carry latent()'s default
 # unique variance, and gllvm_tmb_wide still refuses those arguments.
 @testset "gllvmTMB main: wide, traits(), covariates, Poisson, binomial" begin
-    fxp = joinpath(_WIDE_DIR, "gllvm_tmb_wide_main.toml")
+    fxp = joinpath(_WTWP_DIR, "gllvm_tmb_wide_main.toml")
     fx = TOML.parsefile(fxp)
     @test fx["gllvmtmb_commit"] == "79f276a56ed3c2c48fadc38c96e6e0feb514a668"
     @test fx["gllvmtmb_version"] == "0.9.1"
@@ -306,34 +306,34 @@ end
     gw = fx["gaussian_wide"]
     gt = fx["gaussian_traits"]
     @test gw["data_sha256"] == gt["data_sha256"]
-    Y6 = _wide_load_long(joinpath(_WIDE_DIR, gw["data_file"]), String.(gw["trait_names"]), 200)
+    Y6 = _wtwp_load_long(joinpath(_WTWP_DIR, gw["data_file"]), String.(gw["trait_names"]), 200)
     wide6 = permutedims(Y6)
     c6 = max(1e-3 * std(vec(wide6)), 1e-6)
     @test isapprox(c6, Float64(gw["sigma_eps_fixed"]); atol = 1e-15, rtol = 0)
     @test isapprox(c6, Float64(gt["sigma_eps_fixed"]); atol = 1e-15, rtol = 0)
     fit6 = gllvm_tmb_wide(wide6; d = 2)
     @test fit6.converged
-    _wide_assert("gaussian_wide", _wide_gauss_pairs(fit6, gw))
-    _wide_assert("gaussian_traits", _wide_gauss_pairs(fit6, gt))
+    _wtwp_assert("gaussian_wide", _wtwp_gauss_pairs(fit6, gw))
+    _wtwp_assert("gaussian_traits", _wtwp_gauss_pairs(fit6, gt))
 
     gcw = fx["gaussian_cov_wide"]
     gct = fx["gaussian_cov_traits"]
-    @test bytes2hex(sha256(read(joinpath(_WIDE_DIR, gcw["data_file"])))) == gcw["data_sha256"]
-    Yg, xg = _wide_load_series(joinpath(_WIDE_DIR, gcw["data_file"]), String.(gcw["trait_names"]))
+    @test bytes2hex(sha256(read(joinpath(_WTWP_DIR, gcw["data_file"])))) == gcw["data_sha256"]
+    Yg, xg = _wtwp_load_series(joinpath(_WTWP_DIR, gcw["data_file"]), String.(gcw["trait_names"]))
     p = size(Yg, 1)
     cg = max(1e-3 * std(vec(Yg)), 1e-6)
     @test isapprox(cg, Float64(gcw["sigma_eps_fixed"]); atol = 1e-15, rtol = 0)
     @test isapprox(cg, Float64(gct["sigma_eps_fixed"]); atol = 1e-15, rtol = 0)
-    fitg = fit_gaussian_pervar_gllvm(Yg; K = 1, X = _wide_intercept_slope_design(xg, p),
+    fitg = fit_gaussian_pervar_gllvm(Yg; K = 1, X = _wtwp_intercept_slope_design(xg, p),
                                      fixed_residual_sd = cg)
     @test fitg.converged
-    _wide_assert("gaussian_cov_wide", _wide_gauss_pairs(fitg, gcw))
-    _wide_assert("gaussian_cov_traits", _wide_gauss_pairs(fitg, gct))
+    _wtwp_assert("gaussian_cov_wide", _wtwp_gauss_pairs(fitg, gcw))
+    _wtwp_assert("gaussian_cov_traits", _wtwp_gauss_pairs(fitg, gct))
 
     function _counts(sec)
-        path = joinpath(_WIDE_DIR, sec["data_file"])
+        path = joinpath(_WTWP_DIR, sec["data_file"])
         @test bytes2hex(sha256(read(path))) == sec["data_sha256"]
-        Y, x = _wide_load_series(path, String.(sec["trait_names"]))
+        Y, x = _wtwp_load_series(path, String.(sec["trait_names"]))
         all(y -> y == trunc(y) && y >= 0, Y) || error("count series $(sec["call"]) is not nonnegative integers")
         return Int.(Y), x
     end
@@ -341,26 +341,26 @@ end
     Yp, _ = _counts(fx["poisson"])
     fitp = fit_poisson_gllvm(Yp; K = 1)
     @test fitp.converged
-    _wide_assert("poisson", _wide_count_pairs(fitp.β, fitp.Λ, fitp.loglik, fx["poisson"]))
+    _wtwp_assert("poisson", _wtwp_count_pairs(fitp.β, fitp.Λ, fitp.loglik, fx["poisson"]))
 
     Ypx, xpx = _counts(fx["poisson_cov"])
     Xp = reshape(repeat(xpx', size(Ypx, 1)), size(Ypx, 1), length(xpx), 1)
     fitpx = fit_gllvm_speciescov(Ypx; family = Poisson(), X = Xp, K = 1)
     @test fitpx.converged
-    _wide_assert("poisson_cov", _wide_count_pairs(fitpx.β, fitpx.Λ, fitpx.loglik, fx["poisson_cov"];
+    _wtwp_assert("poisson_cov", _wtwp_count_pairs(fitpx.β, fitpx.Λ, fitpx.loglik, fx["poisson_cov"];
                                                   slope = vec(fitpx.B)))
 
     Yb, _ = _counts(fx["binomial"])
     all(y -> y == 0 || y == 1, Yb) || error("binomial series is not 0/1")
     fitb = fit_binomial_gllvm(Yb; K = 1)
     @test fitb.converged
-    _wide_assert("binomial", _wide_count_pairs(fitb.β, fitb.Λ, fitb.loglik, fx["binomial"]))
+    _wtwp_assert("binomial", _wtwp_count_pairs(fitb.β, fitb.Λ, fitb.loglik, fx["binomial"]))
 
     Ybx, xbx = _counts(fx["binomial_cov"])
     all(y -> y == 0 || y == 1, Ybx) || error("binomial covariate series is not 0/1")
     Xb = reshape(repeat(xbx', size(Ybx, 1)), size(Ybx, 1), length(xbx), 1)
     fitbx = fit_gllvm_speciescov(Ybx; family = Binomial(), X = Xb, K = 1)
     @test fitbx.converged
-    _wide_assert("binomial_cov", _wide_count_pairs(fitbx.β, fitbx.Λ, fitbx.loglik, fx["binomial_cov"];
+    _wtwp_assert("binomial_cov", _wtwp_count_pairs(fitbx.β, fitbx.Λ, fitbx.loglik, fx["binomial_cov"];
                                                    slope = vec(fitbx.B)))
 end
