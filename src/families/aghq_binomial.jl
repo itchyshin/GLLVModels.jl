@@ -102,7 +102,8 @@ function aghq_binomial_problem(Y::AbstractMatrix, K; k, N=nothing, link=LogitLin
                     Optim.Options(iterations=mode_maxiter,g_tol=mode_gradient_tol/10))
                 z=Optim.minimizer(opt);g=maximum(abs,ForwardDiff.gradient(logjoint,z));refined=true
             end
-            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=mode_gradient_tol ||
+            all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) &&
+                (g<=mode_gradient_tol || _aghq_mode_step_negligible(logjoint,z)) ||
                 error("AGHQ Binomial conditional mode failed at site $s (gradient_max=$g, tolerance=$mode_gradient_tol)")
             H=-ForwardDiff.hessian(logjoint,z)
             all(isfinite,H) ||

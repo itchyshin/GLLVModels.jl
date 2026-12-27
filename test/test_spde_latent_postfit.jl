@@ -137,7 +137,7 @@ end
     end
 
     @testset "aic / bic wired for SPDELatentFit" begin
-        k = p + GLLVModels.rr_theta_len(p, K) + 2     # Poisson ⇒ no dispersion param
+        k = p + GLLVModels.rr_theta_len(p, K) + 1     # β + Λ + κ (τ not counted); Poisson ⇒ no dispersion param
         @test GLLVModels._nparams(fit) == k
         @test aic(fit) ≈ 2k - 2 * fit.loglik
         @test bic(fit, M) ≈ k * log(M) - 2 * fit.loglik

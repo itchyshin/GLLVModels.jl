@@ -1,7 +1,7 @@
 # All-zero count column warning on the Poisson and ZIP fitters.
 # A species whose observed cells are all zero has no finite maximum-likelihood intercept; the
 # fit used to report `converged = true` with no message. The warning is the only Poisson change;
-# ZIP (and ZINB in test_issue_1464) also set `converged = false`. Estimates stay unchanged.
+# ZIP (and ZINB in test/auto/test_1464_e3a1_zip_zinb_converged.jl) also set `converged = false`. Estimates stay unchanged.
 # Sparse columns (one or a few non-zero cells) stay silent.
 using Test, GLLVModels, Distributions, Random, SparseArrays, Logging
 
