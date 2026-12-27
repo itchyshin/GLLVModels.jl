@@ -190,6 +190,12 @@ function fit_gaussian_mi_fiml(y::AbstractMatrix, x::AbstractVector; K::Integer,
 
     isobs = [!(ismissing(xi) || (xi isa Real && isnan(xi))) for xi in x]
     any(isobs) || throw(ArgumentError("x has no observed values."))
+    _check_mi_x_values("fit_gaussian_mi_fiml", x, s -> "x[$(kept_sites[s])]")
+    if Z !== nothing
+        bad = findfirst(!isfinite, Zf)
+        bad === nothing || throw(ArgumentError(
+            "fit_gaussian_mi_fiml: Z[$(kept_sites[bad[1]]), $(bad[2])] = $(Zf[bad]) is not finite."))
+    end
     xobs = [isobs[s] ? Float64(x[s]) : 0.0 for s in 1:n]
     n_missing = count(!, isobs)
 

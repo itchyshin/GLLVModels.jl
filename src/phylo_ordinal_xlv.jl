@@ -157,7 +157,19 @@ function _phylo_ordinal_xlv_mode(Y, Lambda, alpha_lv, tau,
             end
             step *= 0.5
         end
-        accepted || return nothing, nothing, nothing
+        if !accepted
+            # Refused at every length: decided by rounding of q, or a real failure
+            # (`_phylo_xlv_roundoff_step`, refs #1623).
+            rescued = _phylo_xlv_roundoff_step(
+                (z, v) -> _phylo_ordinal_xlv_logpost(
+                    Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, z, v, link),
+                (z, v) -> first(_phylo_ordinal_xlv_grad_hessian(
+                    Y, Lambda, alpha_lv, tau, mean_eta, Q, leaf_pos, z, v, link)),
+                eps, u, delta, q0, grad)
+            rescued === nothing && return nothing, nothing, nothing
+            eps, u = rescued
+            step = 1.0
+        end
         if step * max_delta < tol
             mode_found = true
             break
@@ -197,6 +209,7 @@ function _phylo_ordinal_xlv_marginal_loglik(Y::AbstractMatrix,
     Lambda_c = Matrix{Float64}(Lambda)
     alpha_c = Matrix{Float64}(alpha_lv)
     tau_c = Vector{Float64}(tau)
+    _check_finite_covariates(X_lv, "_phylo_ordinal_xlv_marginal_loglik"; unit = :site, name = "X_lv")
     X_c = Matrix{Float64}(X_lv)
     mean_eta = _lv_mean_eta(Lambda_c, X_c, alpha_c)
 
@@ -337,6 +350,7 @@ function _fit_phylo_ordinal_xlv(Y::AbstractMatrix, phy::AugmentedPhy;
     size(X_lv, 1) == n ||
         throw(ArgumentError("X_lv rows ($(size(X_lv, 1))) must equal size(Y,2)=$n"))
     q_lv = size(X_lv, 2)
+    _check_finite_covariates(X_lv, "_fit_phylo_ordinal_xlv"; unit = :site, name = "X_lv")
     theta0, C = _phylo_ordinal_xlv_theta0(Y, K, X_lv;
                                           Lambda_init = Lambda_init,
                                           alpha_lv_init = alpha_lv_init,

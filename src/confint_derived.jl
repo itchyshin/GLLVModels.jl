@@ -791,11 +791,145 @@ function _derived_safe_nll(θ::AbstractVector, y::AbstractMatrix,
                            Σ_phy::Union{Nothing, AbstractMatrix})
     T = eltype(θ)
     v = try
-        gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
+        if _derived_woodbury_unsafe(θ, spec)
+            _derived_dense_nll(θ, y, spec, X)
+        else
+            gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
+        end
     catch
         return T(_DERIVED_NLL_BARRIER)
     end
     return isfinite(v) ? v : T(_DERIVED_NLL_BARRIER)
+end
+
+# ---------------------------------------------------------------------------
+# Where the Woodbury form of the Gaussian likelihood stops being a number.
+#
+# Without a phylogenetic block `gaussian_marginal_loglik` evaluates
+#   Σ⁻¹ r = D⁻¹ r − D⁻¹ Λ (I + Λ' D⁻¹ Λ)⁻¹ Λ' D⁻¹ r,   D = diag(d),
+# with d[t] = σ²_B[t] + σ²_W[t] + σ²_eps. For trait t both terms are of size
+# r[t] / d[t] while their difference is of size r[t] / Σ[t, t], so the
+# subtraction loses about log10(κ_t) digits, κ_t = ‖Λ[t, :]‖² / d[t]. Once κ_t
+# passes 1 / eps the result has no correct digit: it is finite, it can be far
+# BELOW the true value (a negative log-likelihood of -1.75e13 was measured at
+# κ = 1e32), and a line search accepts it as a large decrease. The likelihood
+# itself is harmless there: Σ = Λ Λ' + D stays positive definite as d[t] → 0
+# with Λ[t, :] ≠ 0, and its log-determinant and quadratic form have finite
+# limits. The log-scale parameters only reach d[t] = 0 at −∞, where
+# ∂ℓ/∂log σ = 2 σ² ∂ℓ/∂d[t] → 0, so that edge is approached smoothly.
+#
+# The constrained refit can be sent there: the first trial point of each
+# penalty stage is the full steepest-descent step, whose length is the
+# gradient norm (120 to 145 in the traced refits at weights 1e4 and 1e5),
+# which moves three log SDs of the profiled trait by −30 or more at once.
+#
+# Past `_DERIVED_WOODBURY_KAPPA` the same likelihood is therefore evaluated
+# from a Cholesky factor of Σ itself, which is accurate whenever Σ is well
+# conditioned. Below the threshold nothing changes, so a refit that never
+# leaves the ordinary region follows exactly the path it followed before.
+# At the threshold the two forms differ by rounding only (relative size
+# about κ · eps = 2e-10).
+# ---------------------------------------------------------------------------
+const _DERIVED_WOODBURY_KAPPA = 1e6
+
+function _derived_woodbury_unsafe(θ::AbstractVector, spec::NamedTuple)
+    K_phy          = hasproperty(spec, :K_phy)          ? spec.K_phy          : 0
+    has_phy_unique = hasproperty(spec, :has_phy_unique) ? spec.has_phy_unique : false
+    # The phylogenetic path already factorises Σ directly.
+    (K_phy > 0 || has_phy_unique) && return false
+    u = _derived_unpack(θ, spec)
+    σ² = u.σ_eps^2
+    @inbounds for t in 1:spec.p
+        d = σ²
+        u.σ²_B === nothing || (d += u.σ²_B[t])
+        u.σ²_W === nothing || (d += u.σ²_W[t])
+        s = sum(abs2, @view u.Λ_B[t, :])
+        u.Λ_W === nothing || (s += sum(abs2, @view u.Λ_W[t, :]))
+        # Written as `s <= κ d` so that a NaN on either side is unsafe too.
+        s <= _DERIVED_WOODBURY_KAPPA * d || return true
+    end
+    return false
+end
+
+# The non-phylogenetic Gaussian negative log-likelihood from a Cholesky factor
+# of Σ = Λ_B Λ_B' + Λ_W Λ_W' + diag(d). Same value as `gaussian_nll_packed`
+# wherever that is accurate; throws `PosDefException` when Σ is not positive
+# definite (the caller turns that into the barrier).
+function _derived_dense_nll(θ::AbstractVector, y::AbstractMatrix, spec::NamedTuple,
+                            X::Union{Nothing, AbstractArray{<:Real, 3}})
+    p, n = size(y)
+    u = _derived_unpack(θ, spec)
+    A = _sigma_y_site_from_unpacked(u, spec)
+    C = cholesky(Symmetric((A + A') ./ 2))
+    resid = if X === nothing || u.β === nothing
+        y
+    else
+        R = Matrix{promote_type(eltype(y), eltype(X), eltype(u.β))}(undef, p, n)
+        @inbounds for s in 1:n, t in 1:p
+            μ = zero(eltype(R))
+            for k in eachindex(u.β)
+                μ += X[t, s, k] * u.β[k]
+            end
+            R[t, s] = y[t, s] - μ
+        end
+        R
+    end
+    quad = sum(abs2, C.L \ resid)
+    return (n * p * log(2π) + n * logdet(C) + quad) / 2
+end
+
+# ---------------------------------------------------------------------------
+# The floor of a unique variance.
+#
+# With `has_diag` the unique variance of trait t is the sum of three terms,
+#   d[t] = σ²_eps + σ²_B[t] + σ²_W[t],
+# each stored as a log SD, and σ²_eps is shared by all traits. The Gaussian
+# likelihood of one row per unit sees only d[t], so the split is not
+# identified and the optimiser may leave it anywhere. Two facts follow.
+#   1. d[t] ≥ σ²_eps: the trait with the smallest unique variance usually sits
+#      on this floor, σ²_B[t] = σ²_W[t] = 0.
+#   2. ∂f/∂log σ_B[t] = 2 σ²_B[t] ∂f/∂d[t], which is zero on the floor
+#      whatever the sign of ∂f/∂d[t]. A trait on the floor is stationary in the
+#      log coordinates even when the optimum has d[t] > σ²_eps.
+# One trait on the floor costs nothing: σ²_eps is free and plays the part of
+# that trait's unique variance. Two traits on the floor are tied to each
+# other, d[s] = d[t], which is one equation the model does not have. A
+# constrained refit reaches this state when the profiled trait's unique
+# variance is pushed down to the floor where another trait already sits; from
+# there LBFGS moves the tied pair apart only at a rate proportional to σ²_B,
+# and stops on its tolerances first (measured: 0.10 to 0.15 above the
+# constrained optimum, a bound 0.6% to 0.9% short).
+#
+# The repair uses the freedom of the split: set σ²_eps to half the smallest
+# d[t] and give the rest of each d[t] to σ²_B[t] and σ²_W[t] in equal parts.
+# Σ is unchanged, so the likelihood and every function of Σ are unchanged, and
+# no trait is on the floor. Returns `nothing` unless at least two traits are
+# on the floor (own variance at most `_DERIVED_FLOOR_RATIO` times σ²_eps), so
+# a refit that is not tied is left exactly as it was.
+# ---------------------------------------------------------------------------
+const _DERIVED_FLOOR_RATIO = 1e-3
+
+function _derived_rebalance_unique(θ::AbstractVector{<:Real}, spec::NamedTuple)
+    spec.has_diag || return nothing
+    K_phy          = hasproperty(spec, :K_phy)          ? spec.K_phy          : 0
+    has_phy_unique = hasproperty(spec, :has_phy_unique) ? spec.has_phy_unique : false
+    (K_phy > 0 || has_phy_unique) && return nothing
+    q, p = spec.q, spec.p
+    i_eps = q + 1
+    i_B = (q + 2):(q + 1 + p)
+    i_W = (q + 2 + p):(q + 1 + 2p)
+    σ² = exp(2 * θ[i_eps])
+    own = exp.(2 .* θ[i_B]) .+ exp.(2 .* θ[i_W])
+    count(≤(_DERIVED_FLOOR_RATIO * σ²), own) ≥ 2 || return nothing
+    d = σ² .+ own
+    shared = minimum(d) / 2
+    (all(isfinite, d) && shared > 0) || return nothing
+    θ_new = collect(Float64, θ)
+    θ_new[i_eps] = log(shared) / 2
+    half = log.((d .- shared) ./ 2) ./ 2
+    θ_new[i_B] .= half
+    θ_new[i_W] .= half
+    return θ_new
 end
 
 # Absolute tolerance on |g(θ_refit) − c| (R: `.fix_and_refit_constraint_tol`).
@@ -873,6 +1007,36 @@ function _derived_refit_with_fixed(fit::GllvmFit,
             return (NaN, false, θ0, NaN)
         end
         θ0 = Optim.minimizer(res)
+    end
+
+    # Floor release (see `_derived_rebalance_unique`). When two or more traits
+    # end with their own unique variances at zero, their unique variances are
+    # tied to σ²_eps and to each other, and the log-scale gradient that would
+    # untie them is zero whether or not the tie is optimal. Move the split of
+    # the unique variances off the floor, which changes neither the likelihood
+    # nor the profiled quantity, and run the last stage again from there. The
+    # result is kept only when it is a lower value of the same objective.
+    # A fit that is itself tied is left alone: `fit.logLik` is then the maximum
+    # of the tied model, and a released refit measured against it gives a
+    # deviance that is too small and an interval that is too wide.
+    θ_free = _derived_rebalance_unique(θ̂, spec) === nothing ?
+        _derived_rebalance_unique(θ0, spec) : nothing
+    if θ_free !== nothing
+        w = schedule[end]
+        nll_pen = θ -> target_nll(θ) + 0.5 * w * (derived_fn_packed(θ) - c_float)^2
+        f_floor = try nll_pen(θ0) catch; NaN end
+        f_free  = try nll_pen(θ_free) catch; NaN end
+        if isfinite(f_floor) && isfinite(f_free) &&
+           abs(f_free - f_floor) ≤ 1e-8 * max(1.0, abs(f_floor))
+            res = try
+                Optim.optimize(nll_pen, θ_free, method, opts; autodiff = :forward)
+            catch
+                nothing
+            end
+            if res !== nothing && Optim.minimum(res) < f_floor
+                θ0 = Optim.minimizer(res)
+            end
+        end
     end
 
     θ_min = θ0
@@ -989,6 +1153,17 @@ function _derived_bisect_side(D::Function, x0::Real, step_init::Real,
             break
         end
     end
+    # A bound is the crossing of the cutoff, so it needs a deviance at or above
+    # the cutoff on its outer side. When the outer end of the final bracket is
+    # a failed refit, all that is known is that refits stop working there: the
+    # deviance just inside is still below the cutoff and the crossing was not
+    # located. Returning the midpoint would report the edge of where the
+    # optimiser works as a confidence bound (measured: lower bounds 1.8% to 10%
+    # too high, with method = :profile). Return NaN, as for any side whose
+    # crossing was not found and as `_profile_root_falsepos` does for the
+    # parameter profile; a caller that knows the natural support then tests
+    # the edge of the support (`_derived_bound_side`).
+    isfinite(D_hi) || return NaN
     return (lo + hi) / 2
 end
 
@@ -1110,10 +1285,33 @@ contain the estimate, so every finite result satisfies
 `lower ≤ estimate ≤ upper`. With `bounds = nothing` no check is made, and a
 bound may lie outside the support or be `NaN` on a flat profile.
 
+A bound is reported only when the search ends with a deviance below the cutoff
+on its inner side and a deviance at or above the cutoff on its outer side, both
+from refits that succeeded. If the refits start to fail before the deviance
+reaches the cutoff, that side is `NaN` and `method` is `:partial` or `:failed`:
+a failed refit is not counted as a deviance above the cutoff. With `bounds`
+given, such a side is then tested at the edge of the support as above.
+
+Accuracy of a reported bound: the search stops at a bracket `1e-4` wide (in the
+units of the quantity), and each refit meets its target only to about
+`|dNLL/dc| / penalty_weight`, which widens the interval by that much on each
+side. On 1,780 simulated total-variance bounds from 153 fits at the likelihood
+maximum (3 to 8 traits, 50 to 1000 units, `K` = 1 and 2, unique variances down
+to 0.002) the median relative difference from the exact profile bound was 3e-5,
+99% were within 8e-4 and the largest was 2.3e-3 (a variance near 0.15 with 1000
+units, where the second term is largest). Both terms are absolute, so the
+relative error grows as the quantity gets smaller: on 100 bounds between 0.013
+and 0.3 the median was 1.1e-2 and the largest 0.18.
+
+The interval is measured from the reported fit. If that fit is not the
+likelihood maximum, the interval can be wrong. The call warns when a refit
+reaches a higher likelihood than the fit, but a fit below the maximum does not
+always give that warning.
+
 Returns a NamedTuple with fields:
   - `estimate::Float64` — `g(θ̂)` at the original MLE
-  - `lower::Float64`    — lower CI bound (NaN if bracket failed)
-  - `upper::Float64`    — upper CI bound (NaN if bracket failed)
+  - `lower::Float64`    — lower CI bound (NaN if the crossing was not found)
+  - `upper::Float64`    — upper CI bound (NaN if the crossing was not found)
   - `method::Symbol`    — `:profile` (both bounds), `:partial`
                           (one side NaN), or `:failed` (both NaN)
   - `boundary::Bool`    — only when `bounds` is given: `true` when a bound

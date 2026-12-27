@@ -135,6 +135,7 @@ function build_sparse_phy_state(y::AbstractMatrix,
                                 σ_phy::Union{Nothing,AbstractVector} = nothing,
                                 phy::AugmentedPhy,
                                 σ²_phy::Real = 1.0)
+    _sparse_phy_reject_dual("build_sparse_phy_state", y, Λ_B, σ_eps, Λ_phy, σ_phy, σ²_phy)
     p, n = size(y)
     K_B = size(Λ_B, 2)
     p == phy.n_leaves ||

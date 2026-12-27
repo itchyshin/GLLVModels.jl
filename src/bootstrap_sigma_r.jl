@@ -308,7 +308,8 @@ function _bsig_setup(fit::TwoLevelFit, n_boot::Int, individual, center::Bool, _r
         end
         return Ys
     end
-    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center)
+    pins = _twolevel_refit_pins(fit)          # a constrained fit is refitted with its pins
+    refit = Y -> refit_fn(Y, individual; K_B = K_B, K_W = K_W, center = center, pins...)
     return simulate, refit
 end
 

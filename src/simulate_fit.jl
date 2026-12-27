@@ -621,7 +621,7 @@ function simulate(fit::ZiFit, n::Integer; rng::AbstractRNG = default_rng())
             elseif fit.family === :zi_nbinom2
                 φ = fit.phi[t]
                 μ = exp(ηc[t])
-                Y[t, s] = rand(rng, NegativeBinomial(φ, φ / (φ + μ)))
+                Y[t, s] = rand(rng, _nb2_draw_dist(φ, μ))
             else
                 Nt = fit.trials[t, col]
                 μ = inv(1 + exp(-ηc[t]))
@@ -744,7 +744,7 @@ end
     simulate(fit::ZINBFit, n; rng=Random.default_rng()) -> p×n matrix
 
 Zero-inflated NB2 simulation. As [`simulate(::ZIPFit, …)`](@ref), with count draws
-`NegativeBinomial(r, r/(r+μ))` at `μ = exp(η^c_t)`.
+`NegativeBinomial(r, r/(r+μ))` at `μ = exp(η^c_t)` (`Poisson(μ)` at the Poisson limit of `r`).
 """
 function simulate(fit::ZINBFit, n::Integer; rng::AbstractRNG = default_rng())
     offset = _twopart_sim_offset(fit, n)
@@ -757,7 +757,7 @@ function simulate(fit::ZINBFit, n::Integer; rng::AbstractRNG = default_rng())
             π = inv(1 + exp(-fit.βz[t]))
             μ = exp(ηc[t])
             Y[t, s] = rand(rng) < π ? 0 :
-                      rand(rng, NegativeBinomial(r, r / (r + μ)))
+                      rand(rng, _nb2_draw_dist(r, μ))
         end
     end
     return Y

@@ -529,7 +529,7 @@ function _zib_rank_block_diagnostic(logmasses)
 end
 
 function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family::_ZIRankFamily=ZiPoisson(),
-                               trials=nothing, mask=nothing)
+                               trials=nothing, mask=nothing, loading=nothing, iteration_limit=nothing)
     p, n = size(Y)
     label = _zip_rank_name(family)
     zinb2 = family isa ZiNbinom2
@@ -588,6 +588,9 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         append!(initial, logit0)
         zinb2 && append!(initial, logsize0)
     end
+    if loading !== nothing
+        initial[p .+ (1:p)] .= loading
+    end
     start_point = point(initial)
     start_point.message === nothing || throw(ArgumentError(start_point.message))
 
@@ -599,7 +602,16 @@ function _fit_zip_rank_sources(Y, sources; g_tol, iterations, optimizer, family:
         last_failure[] = nothing
         engine = string(nameof(typeof(method)))
         try
-            result = Optim.optimize(Optim.only_fg!(fg!), start, method, controls)
+            result = if iteration_limit === nothing
+                Optim.optimize(Optim.only_fg!(fg!), start, method, controls)
+            else
+                iteration_limit[] > 0 || error("count restart iteration budget exhausted")
+                cap = iteration_limit[]
+                iteration_limit[] = 0
+                candidate = Optim.optimize(Optim.only_fg!(fg!), start, method, Optim.Options(; g_tol, iterations=cap))
+                iteration_limit[] = cap - Optim.iterations(candidate)
+                candidate
+            end
             theta = Optim.minimizer(result)
             gradient = similar(theta)
             value = fg!(true, gradient, theta)

@@ -10,11 +10,16 @@
 # Writes only files prefixed bink1_, binridge_, binsp_, gk1_, gsp_, aghq_ and
 # refusal.csv. Earlier fixtures are not rewritten.
 
-for (lib in c(Sys.getenv("GLLVM_PARITY_R_LIBS", unset = ""),
-              Sys.getenv("R_LIBS_USER", unset = ""))) {
+# Each path is prepended in turn, so the last one wins: GLLVM_PARITY_R_LIBS goes
+# last. R sets R_LIBS_USER itself when it is unset, so an old gllvmTMB in the
+# user library would otherwise be loaded.
+for (lib in c(Sys.getenv("R_LIBS_USER", unset = ""),
+              Sys.getenv("GLLVM_PARITY_R_LIBS", unset = ""))) {
   if (nzchar(lib)) .libPaths(c(lib, .libPaths()))
 }
 suppressPackageStartupMessages(library(gllvmTMB))
+# gllvmTMB 0.7.x ignores the fixed_effect_priors control with only a warning.
+stopifnot(utils::packageVersion("gllvmTMB") >= "0.9.0")
 TMB::openmp(1)
 options(digits = 17, scipen = 999)
 

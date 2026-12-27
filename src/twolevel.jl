@@ -185,6 +185,45 @@ function _twolevel_unpack(θ::AbstractVector, p::Integer, K_B::Integer, K_W::Int
 end
 _twolevel_npar(p, K_B, K_W) = rr_theta_len(p, K_B) + p + rr_theta_len(p, K_W) + p
 
+# Packed index of Λ[i, k] inside one tier's `pack_lambda` block, or `nothing`
+# when (i, k) is a structural upper-triangle zero (not a parameter).
+function _twolevel_loading_index(p::Integer, K::Integer, i::Integer, k::Integer)
+    k > i && return nothing
+    return i == k ? Int(k) : _lower_index(p, K, i, k)
+end
+
+# Numeric pins on the between (`M_B`) and within (`M_W`) loadings, as
+# `(θ_index, value)` pairs in the two-level packed layout. `NaN` is free.
+# A structural upper-triangle `0` is already held by the packing; a nonzero
+# pin there is an error.
+function _twolevel_pin_pairs(p::Integer, K_B::Integer, K_W::Integer, M_B, M_W)
+    pins = Tuple{Int, Float64}[]
+    function add!(M, K::Integer, offset::Integer, which::AbstractString)
+        M === nothing && return nothing
+        M isa AbstractMatrix{<:Real} || throw(ArgumentError(
+            "lambda_constraint$(which) must be a $(p) × $(K) matrix (NaN = free, finite = pin)"))
+        size(M) == (p, K) || throw(ArgumentError(
+            "lambda_constraint$(which) must be $(p)×$(K); got $(size(M))"))
+        for k in 1:K, i in 1:p
+            v = M[i, k]
+            v isa Real && isnan(v) && continue
+            isfinite(v) || throw(ArgumentError(
+                "lambda_constraint$(which)[$i, $k] must be NaN or finite; got $v"))
+            idx = _twolevel_loading_index(p, K, i, k)
+            if idx === nothing
+                v == 0 || throw(ArgumentError(
+                    "lambda_constraint$(which)[$i, $k] = $v is in the strict upper triangle, which the packing already holds at 0"))
+                continue
+            end
+            push!(pins, (offset + idx, Float64(v)))
+        end
+        return nothing
+    end
+    add!(M_B, K_B, 0, "")
+    add!(M_W, K_W, rr_theta_len(p, K_B) + p, "_W")
+    return pins
+end
+
 """
     TwoLevelFit
 
@@ -192,7 +231,11 @@ Result of [`fit_twolevel_gaussian`](@ref): between-individual loadings `Λ_B`
 (p×K_B) and per-trait between variances `σ²_B`; within-individual loadings `Λ_W`
 (p×K_W) and per-trait within variances `σ²_W`; the assembled per-level covariances
 `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; number of
-individuals `nindiv`; maximised `loglik`; `converged`; `iterations`.
+individuals `nindiv`; maximised `loglik`; `converged`; `iterations`; and the pin
+matrices `lambda_constraint` (between) and `lambda_constraint_W` (within) the fit was
+made with, each `nothing` when that level had none. Pinned loadings are not parameters:
+`aic`/`bic` do not count them, the Wald routes leave them out of the information matrix,
+and the bootstrap routes refit with the same pins.
 """
 struct TwoLevelFit
     Λ_B::Matrix{Float64}
@@ -205,7 +248,23 @@ struct TwoLevelFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    lambda_constraint::Union{Nothing, Matrix{Float64}}
+    lambda_constraint_W::Union{Nothing, Matrix{Float64}}
 end
+
+# A fit without pins.
+TwoLevelFit(Λ_B, σ²_B, Λ_W, σ²_W, Σ_B, Σ_W, nindiv, loglik, converged, iterations) =
+    TwoLevelFit(Λ_B, σ²_B, Λ_W, σ²_W, Σ_B, Σ_W, nindiv, loglik, converged, iterations,
+                nothing, nothing)
+
+# Packed-θ indices of the loadings the fit held fixed (empty without pins; a 0 above the
+# diagonal is structural, not a pin).
+_twolevel_pinned_indices(f::TwoLevelFit) = Int[first(q) for q in _twolevel_pin_pairs(
+    size(f.Λ_B, 1), size(f.Λ_B, 2), size(f.Λ_W, 2), f.lambda_constraint, f.lambda_constraint_W)]
+
+# Keywords that make a refit the same model as `f`: its pins, or nothing at all.
+_twolevel_refit_pins(f::TwoLevelFit) = isempty(_twolevel_pinned_indices(f)) ? (;) :
+    (; lambda_constraint = f.lambda_constraint, lambda_constraint_W = f.lambda_constraint_W)
 
 function Base.show(io::IO, f::TwoLevelFit)
     p, K_B = size(f.Λ_B)
@@ -213,6 +272,44 @@ function Base.show(io::IO, f::TwoLevelFit)
     print(io, "TwoLevelFit(p=", p, ", K_B=", K_B, ", K_W=", K_W,
           ", nindiv=", f.nindiv, ", loglik=", round(f.loglik; sigdigits = 7),
           f.converged ? "" : ", NOT CONVERGED", ")")
+end
+
+# Extra starts. LBFGS can stop at a worse local optimum (often one with a unique variance at
+# the boundary) and still report converged = true. The fit therefore also runs from these
+# three (σ²_B, σ²_W) starting values. The extra runs are made on traits divided by their root
+# mean square, so each value is a share of that trait's mean square and the runs do not
+# depend on the units of any trait; their estimates are mapped back to the data's units. The
+# run from the caller's start is made in the data's units, so it is returned bit for bit
+# unless another run replaces it (`_twolevel_replaces`). No random numbers are used. This is a
+# bounded search, not a proof of a global maximum.
+const _TWOLEVEL_EXTRA_STARTS = ((0.5, 0.5), (0.01, 0.3), (0.3, 0.01))
+const _TWOLEVEL_START_GAIN = 1e-6
+const _TWOLEVEL_ITERATIONS = 1000
+
+# Does the run `new = (loglik, converged)` replace the run `old`?
+function _twolevel_replaces(new, old, iterations)
+    gain = new[1] - old[1]
+    if new[2]
+        return gain > _TWOLEVEL_START_GAIN || (!old[2] && gain >= -_TWOLEVEL_START_GAIN)
+    end
+    return !old[2] && iterations >= _TWOLEVEL_ITERATIONS && gain > _TWOLEVEL_START_GAIN
+end
+
+# Packed start: loadings from PPCA on the full data (total variance split roughly between
+# the two levels) and one value per tier for the unique variances. The PPCA loadings give a
+# sane scale; the optimiser refines the between/within split.
+_twolevel_start(Λ0, vB, vW, p, K_B, K_W) =
+    vcat(pack_lambda(Λ0[:, 1:K_B] ./ sqrt(2)), fill(log(float(vB)), p),
+         pack_lambda(Λ0[:, 1:K_W] ./ sqrt(2)), fill(log(float(vW)), p))
+
+# Root mean square of each trait (1 for a trait that is all zero).
+_twolevel_rms(y) = [m > 0 ? sqrt(m) : 1.0 for m in vec(sum(abs2, y; dims = 2)) ./ size(y, 2)]
+
+# Packed θ of a fit to the traits divided by `s` -> packed θ in the data's units.
+function _twolevel_rescale(θ, s, p, K_B, K_W)
+    Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
+    return vcat(pack_lambda(s .* Λ_B), log.(σ²_B) .+ 2 .* log.(s),
+                pack_lambda(s .* Λ_W), log.(σ²_W) .+ 2 .* log.(s))
 end
 
 # Boundary restart. The unique variances are optimised on the log scale, so a variance that
@@ -223,10 +320,11 @@ end
 # below 1e-6 times its trait's mean square is reset to 5% of that mean square and the fit is
 # rerun from there; the rerun is kept only if its log-likelihood is higher, for at most
 # three rounds. So the result is never worse than the first run, and a fit with no collapsed
-# variance is returned unchanged.
-function _twolevel_boundary_restart(nll, res, ls, yf, p, rrB, rrW, g_tol, iterations)
+# variance is returned unchanged. `var_idx` gives the positions of log σ²_B then log σ²_W in
+# the optimised vector; a pinned fit optimises a shorter vector and passes its own.
+function _twolevel_boundary_restart(nll, res, ls, yf, p, rrB, rrW, g_tol, iterations;
+        var_idx = vcat(rrB .+ (1:p), (rrB + p + rrW) .+ (1:p)))
     ms = vec(sum(abs2, yf; dims = 2)) ./ size(yf, 2)
-    var_idx = vcat(rrB .+ (1:p), (rrB + p + rrW) .+ (1:p))
     for _ in 1:3
         th = copy(Optim.minimizer(res))
         hit = false
@@ -263,6 +361,17 @@ A unique variance that collapses to 0 on the log scale is reset and the fit reru
 (kept only if the log-likelihood rises), so a fit is not left at that boundary when
 an interior maximum exists; `iterations` then counts the last run only.
 
+Because one start can stop at a worse local optimum and still report convergence, the
+fit is also run from three fixed starting values, on traits divided by their root mean
+square, so these runs do not depend on the units of the traits (`g_tol` applies to them
+on that scale). The run from your start (`σ²_B_init`, `σ²_W_init`) is replaced only by a
+converged run that is higher by more than 1e-6 (or ties it within 1e-6 when yours did
+not converge) or, when neither converged and `iterations` is at least the default 1000,
+by a higher run. So a converged fit is never traded for an unconverged one, and
+`iterations`, which limits each run, cannot make an unconverged run replace yours when
+set below 1000. `converged` and `iterations` describe the run that is returned. This
+costs up to four runs instead of one and does not prove a global maximum.
+
 If no individual is observed more than once, Σ_B and Σ_W are not separately
 identified (only their sum is): the fit keeps its numbers, returns
 `converged = false` and warns once.
@@ -270,11 +379,20 @@ identified (only their sum is): the fit keeps its numbers, returns
 Recovers `Σ_B = Λ_B Λ_Bᵀ + diag(σ²_B)` and `Σ_W = Λ_W Λ_Wᵀ + diag(σ²_W)`; pass
 the result to [`repeatability`](@ref), [`communality_B`](@ref) /
 [`communality_W`](@ref), and [`correlation_B`](@ref) / [`correlation_W`](@ref).
+
+`lambda_constraint` and `lambda_constraint_W` are optional `p × K_B` and
+`p × K_W` pin matrices (`NaN` = free, a finite number = held at that raw
+loading). Omitted, the fit is the unconstrained exploratory model. This is
+the two-level counterpart of `fit_gaussian_gllvm(...; lambda_constraint)` and
+of gllvmTMB's `lambda_constraint = list(unit = M, unit_obs = M_W)`.
+A pinned fit uses the same three further starts and the same rule for which run is
+returned; pins keep their raw values.
 """
 function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         K_B::Integer, K_W::Integer, center::Bool = true,
         σ²_B_init::Real = 0.5, σ²_W_init::Real = 0.5,
-        g_tol::Real = 1e-8, iterations::Integer = 1000)
+        g_tol::Real = 1e-8, iterations::Integer = _TWOLEVEL_ITERATIONS,
+        lambda_constraint = nothing, lambda_constraint_W = nothing)
     _refuse_na_response("fit_twolevel_gaussian", y)
     p, ntot = size(y)
     length(individual) == ntot ||
@@ -301,18 +419,104 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
     rrB = rr_theta_len(p, K_B)
     rrW = rr_theta_len(p, K_W)
 
-    # Warm-start the loadings from PPCA on the full y (split the total variance
-    # roughly between the two levels via the diag inits). The PPCA loadings give a
-    # sane scale; the optimiser refines the between/within split.
-    Λ0, _ = ppca_init(yf, max(K_B, K_W))
-    θ0 = vcat(pack_lambda(Λ0[:, 1:K_B] ./ sqrt(2)),
-              fill(log(float(σ²_B_init)), p),
-              pack_lambda(Λ0[:, 1:K_W] ./ sqrt(2)),
-              fill(log(float(σ²_W_init)), p))
+    pin_pairs = _twolevel_pin_pairs(p, K_B, K_W, lambda_constraint, lambda_constraint_W)
+    if !isempty(pin_pairs)
+        return _twolevel_optimize_pinned(yf, ind_idx, p, K_B, K_W, L, pin_pairs;
+            σ²_B_init = σ²_B_init, σ²_W_init = σ²_W_init,
+            g_tol = g_tol, iterations = iterations, center = center,
+            identified = !unidentified_split,
+            lambda_constraint = lambda_constraint, lambda_constraint_W = lambda_constraint_W)
+    end
 
-    nll = θ -> begin
+    negloglik(z) = θ -> begin
         v = try
             Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(θ, p, K_B, K_W)
+            -_twolevel_loglik(z, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
+                              profile_mean = center)
+        catch
+            return 1e12
+        end
+        return isfinite(v) ? v : 1e12
+    end
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
+
+    function run_from(z, f, Λ0, vB, vW)
+        θ0 = _twolevel_start(Λ0, vB, vW, p, K_B, K_W)
+        res = Optim.optimize(f, θ0, ls,
+                             Optim.Options(g_tol = g_tol, iterations = iterations);
+                             autodiff = :forward)
+        return _twolevel_boundary_restart(f, res, ls, z, p, rrB, rrW, g_tol, iterations)
+    end
+
+    nll = negloglik(yf)
+    res = run_from(yf, nll, first(ppca_init(yf, max(K_B, K_W))), σ²_B_init, σ²_W_init)
+    th = Optim.minimizer(res)
+    ll_hat, conv_hat, iters_hat = _fit_verdict(res)
+
+    # Extra runs on unit-free traits (see `_TWOLEVEL_EXTRA_STARTS`). Not made when the
+    # split is not identified.
+    if !unidentified_split
+        s = _twolevel_rms(yf)
+        z = yf ./ s
+        nllz = negloglik(z)
+        Λz = first(ppca_init(z, max(K_B, K_W)))
+        for (vB, vW) in _TWOLEVEL_EXTRA_STARTS
+            θ, conv, iters = try
+                r = run_from(z, nllz, Λz, vB, vW)
+                (_twolevel_rescale(Optim.minimizer(r), s, p, K_B, K_W),
+                 _fit_verdict(r)[2], Optim.iterations(r))
+            catch e
+                e isa InterruptException && rethrow()
+                continue
+            end
+            # the log-likelihood in the data's units, evaluated there
+            new = _fit_verdict(nll(θ), conv, iters)
+            if _twolevel_replaces(new, (ll_hat, conv_hat), iterations)
+                th = θ
+                ll_hat, conv_hat, iters_hat = new
+            end
+        end
+    end
+    Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(th, p, K_B, K_W)
+    Λ_Bf = Matrix{Float64}(Λ_B); σ²_Bf = Vector{Float64}(σ²_B)
+    Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W)
+    Σ_B = Matrix{Float64}(_dense_sigma(Λ_Bf, σ²_Bf))
+    Σ_W = Matrix{Float64}(_dense_sigma(Λ_Wf, σ²_Wf))
+    return TwoLevelFit(Λ_Bf, σ²_Bf, Λ_Wf, σ²_Wf, Σ_B, Σ_W, L,
+                       ll_hat, conv_hat && !unidentified_split, iters_hat)
+end
+
+# Same marginal as `fit_twolevel_gaussian`, with the listed packed entries held
+# fixed. The free block is the only thing L-BFGS moves. The starts and the rule for which
+# run is returned are those of the unconstrained fit (`_TWOLEVEL_EXTRA_STARTS`,
+# `_twolevel_replaces`), with the pins written in: the caller's start in the data's units,
+# then the extra starts on traits divided by their root mean square.
+function _twolevel_optimize_pinned(yf, ind_idx, p, K_B, K_W, L, pins;
+        σ²_B_init::Real, σ²_W_init::Real, g_tol::Real, iterations::Integer, center::Bool, identified::Bool,
+        lambda_constraint, lambda_constraint_W)
+    θ0 = _twolevel_start(first(ppca_init(yf, max(K_B, K_W))), σ²_B_init, σ²_W_init, p, K_B, K_W)
+    N = length(θ0)
+    fixed = Dict{Int, Float64}()
+    for (idx, v) in pins
+        1 <= idx <= N || throw(ArgumentError("pin index $idx is outside 1:$N"))
+        fixed[idx] = v
+    end
+    free_idx = [j for j in 1:N if !haskey(fixed, j)]
+    θ_red0 = θ0[free_idx]
+    function full_from_red(θ_red)
+        T = eltype(θ_red)
+        θ = Vector{T}(undef, N)
+        for (idx, v) in pins
+            θ[idx] = convert(T, v)
+        end
+        for (r, j) in enumerate(free_idx)
+            θ[j] = θ_red[r]
+        end
+        return θ
+    end
+    nll = θ_red -> begin
+        v = try
+            Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(full_from_red(θ_red), p, K_B, K_W)
             -_twolevel_loglik(yf, ind_idx, Λ_B, σ²_B, Λ_W, σ²_W;
                               profile_mean = center)
         catch
@@ -320,21 +524,66 @@ function fit_twolevel_gaussian(y::AbstractMatrix, individual::AbstractVector;
         end
         return isfinite(v) ? v : 1e12
     end
-
     ls = Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3))
-    res = Optim.optimize(nll, θ0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations);
-                         autodiff = :forward)
-    res = _twolevel_boundary_restart(nll, res, ls, yf, p, rrB, rrW, g_tol, iterations)
-    th = Optim.minimizer(res)
+    # The free fit's boundary restart, on the reduced vector (only loadings are ever pinned,
+    # so every log-variance is in `free_idx`, which is sorted).
+    rrB = rr_theta_len(p, K_B); rrW = rr_theta_len(p, K_W)
+    var_idx = [searchsortedfirst(free_idx, j)
+               for j in vcat(rrB .+ (1:p), (rrB + p + rrW) .+ (1:p))]
+    run_start(θ_red) = _twolevel_boundary_restart(
+        nll, Optim.optimize(nll, θ_red, ls,
+                            Optim.Options(g_tol = g_tol, iterations = iterations);
+                            autodiff = :forward),
+        ls, yf, p, rrB, rrW, g_tol, iterations; var_idx = var_idx)
+    res = run_start(θ_red0)
+    θ_red_hat = Optim.minimizer(res)
+    verdict = _fit_verdict(res)
+    if identified
+        # Standardised coordinates x = θ_red .* mul .+ add: a loading of trait t over s_t,
+        # a log variance of trait t minus 2 log s_t.
+        s = _twolevel_rms(yf)
+        mul_full = ones(N); add_full = zeros(N)
+        for (K, off) in ((K_B, 0), (K_W, rrB + p)), k in 1:K, i in k:p
+            mul_full[off + _twolevel_loading_index(p, K, i, k)] = 1 / s[i]
+        end
+        for off in (rrB, rrB + p + rrW), t in 1:p
+            add_full[off + t] = -2 * log(s[t])
+        end
+        mul = mul_full[free_idx]; add = add_full[free_idx]
+        from_std(x) = (x .- add) ./ mul
+        nll_std = x -> nll(from_std(x))
+        z = yf ./ s
+        Λz = first(ppca_init(z, max(K_B, K_W)))
+        for (vB, vW) in _TWOLEVEL_EXTRA_STARTS
+            x0 = _twolevel_start(Λz, vB, vW, p, K_B, K_W)[free_idx]
+            new, θ_new = try
+                r = _twolevel_boundary_restart(
+                    nll_std, Optim.optimize(nll_std, x0, ls,
+                                            Optim.Options(g_tol = g_tol, iterations = iterations);
+                                            autodiff = :forward),
+                    ls, z, p, rrB, rrW, g_tol, iterations; var_idx = var_idx)
+                (_fit_verdict(r), from_std(Optim.minimizer(r)))
+            catch e
+                e isa InterruptException && rethrow()
+                continue
+            end
+            if _twolevel_replaces(new, verdict, iterations)
+                verdict = new
+                θ_red_hat = θ_new
+            end
+        end
+    end
+    th = full_from_red(θ_red_hat)
     Λ_B, σ²_B, Λ_W, σ²_W = _twolevel_unpack(th, p, K_B, K_W)
     Λ_Bf = Matrix{Float64}(Λ_B); σ²_Bf = Vector{Float64}(σ²_B)
     Λ_Wf = Matrix{Float64}(Λ_W); σ²_Wf = Vector{Float64}(σ²_W)
     Σ_B = Matrix{Float64}(_dense_sigma(Λ_Bf, σ²_Bf))
     Σ_W = Matrix{Float64}(_dense_sigma(Λ_Wf, σ²_Wf))
-    ll_hat, conv_hat, iters_hat = _fit_verdict(res)
+    ll_hat, conv_hat, iters_hat = verdict
+    keep(M) = M === nothing ? nothing : Matrix{Float64}(M)
     return TwoLevelFit(Λ_Bf, σ²_Bf, Λ_Wf, σ²_Wf, Σ_B, Σ_W, L,
-                       ll_hat, conv_hat && !unidentified_split, iters_hat)
+                       ll_hat, conv_hat && identified, iters_hat,
+                       keep(lambda_constraint), keep(lambda_constraint_W))
 end
 
 # ---------------------------------------------------------------------------
@@ -517,7 +766,8 @@ function repeatability_wald_ci(fit::TwoLevelFit, y::AbstractMatrix,
     end
     Σcov, pd = if H !== nothing && all(isfinite, H)
         try
-            (inv((H .+ H') ./ 2), true)
+            # pinned loadings are not parameters: invert the free block only
+            (_inv_free_block((H .+ H') ./ 2, _twolevel_pinned_indices(fit)), true)
         catch
             (nothing, false)
         end
@@ -646,7 +896,7 @@ function repeatability_bootstrap_ci(fit::TwoLevelFit, individual::AbstractVector
         end
         rep = try
             fit_twolevel_gaussian(y_sim, individual; K_B = K_B, K_W = K_W,
-                                  center = center)
+                                  center = center, _twolevel_refit_pins(fit)...)
         catch
             nothing
         end

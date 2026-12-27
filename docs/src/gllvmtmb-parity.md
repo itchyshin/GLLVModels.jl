@@ -218,6 +218,20 @@ not establish agreement for its uncertainty or for other family combinations.
 | Confidence intervals (Wald / profile / bootstrap) | ✅ scalar/grouped dispersion · 🔨 per-trait ordinal | Gaussian, scalar-dispersion GLM families, grouped-dispersion NB2/NB1/Beta/Gamma, the two-part families, and shared-cutpoint ordinal via `confint(fit, Y; method=…)`; per-trait ordinal-cutpoint CI endpoints are follow-ups; bootstrap is thread-parallel |
 | Ordination biplot | ✅ | |
 
+!!! note "Structured dependence fits (pilot: `fit_phylo_dep_gllvm`)"
+    The rows above describe the standard trait × site GLLVM routes and scalar GLM
+    families. Fits that carry an explicit tree, kernel, or mesh use overlapping but
+    not identical post-fit surfaces. As a documented pilot, `fit_phylo_dep_gllvm`
+    (tips × sites Gaussian row-phylogeny) supports `predict`, `fitted`, `residuals`,
+    `getLV`, `loglikelihood`, `aic`, and `coef` on the same call patterns as
+    [`GllvmFit`](@ref). `predict`, `fitted`, `residuals`, and `getLV` leave out the
+    phylogenetic row effect, so the residuals of a tip need not be centred at zero.
+    `confint`, `vcov`, and `stderror` need the `Σ_phy` of the fit
+    again, as in `confint(fit, Y; Σ_phy = Σ_phy)`; without it they raise an
+    `ArgumentError`. Public `simulate` is refused while a phylogenetic loading
+    block is active. Kernel, SPDE, phylogenetic-GLM, and remaining tree fit types
+    are not yet catalogued here.
+
 ## Interface
 
 | Capability | GLLVModels.jl | Notes |

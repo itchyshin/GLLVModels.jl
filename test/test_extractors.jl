@@ -207,10 +207,27 @@ using GLLVModels, Test, Random, LinearAlgebra, Statistics
         @test all(extract_proportions(fit) .< 1)
         @test extract_proportions(fit; level = :total) ≈
               GLLVModels.proportions(fit; component = :shared)
+        # For :shared, `level` is checked: :unit (legacy :B) or :total. Any other value
+        # used to be read as :unit without a word, so level = :unit_obs or a misspelt
+        # :total returned the :unit shares.
+        @test extract_proportions(fit; level = :B) == extract_proportions(fit)
+        @test_throws ArgumentError extract_proportions(fit; level = :unit_obs)
+        @test_throws ArgumentError extract_proportions(fit; level = :W)
+        @test_throws ArgumentError extract_proportions(fit; level = :site)
+        @test_throws ArgumentError extract_proportions(fit; level = :totl)
+        # The message names the levels this function takes, for a misspelt level too.
+        for level in (:unit_obs, :totl)
+            err = try extract_proportions(fit; level = level); nothing catch e; e end
+            @test err isa ArgumentError && occursin("level = :total; got :$level", err.msg)
+        end
         # Any non-:shared component forwards unchanged regardless of level
         # (not part of this alignment slice).
         @test extract_proportions(fit; component = :residual) ≈
               GLLVModels.proportions(fit; component = :residual)
+        for component in (:residual, :unique_W), level in (:unit_obs, :W)
+            @test isequal(extract_proportions(fit; component = component, level = level),
+                          GLLVModels.proportions(fit; component = component))
+        end
 
         # No phylo block on this fit: phylo signal is all-NaN.
         hs = extract_phylo_signal(fit)

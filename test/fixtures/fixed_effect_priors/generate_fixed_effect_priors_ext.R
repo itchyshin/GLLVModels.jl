@@ -6,15 +6,21 @@
 #
 # Does not rewrite the original Gaussian coef / logLik / sigma files.
 
-args_lib <- Sys.getenv("GLLVM_PARITY_R_LIBS", unset = "")
-if (nzchar(args_lib)) {
-  .libPaths(c(args_lib, .libPaths()))
-}
 user_lib <- Sys.getenv("R_LIBS_USER", unset = "")
 if (nzchar(user_lib)) {
   .libPaths(c(user_lib, .libPaths()))
 }
+# GLLVM_PARITY_R_LIBS goes in last so it wins over R_LIBS_USER. R sets
+# R_LIBS_USER itself when it is unset, so a runner whose user library holds an
+# old gllvmTMB would otherwise load that copy.
+args_lib <- Sys.getenv("GLLVM_PARITY_R_LIBS", unset = "")
+if (nzchar(args_lib)) {
+  .libPaths(c(args_lib, .libPaths()))
+}
 suppressPackageStartupMessages(library(gllvmTMB))
+# Old gllvmTMB (0.7.x) ignores the fixed_effect_priors control with only a
+# warning, which would write unpenalised fits as if they were penalised.
+stopifnot(utils::packageVersion("gllvmTMB") >= "0.9.0")
 TMB::openmp(1)
 options(digits = 17, scipen = 999)
 

@@ -1045,10 +1045,13 @@ function _bridge_fit_onepart(y, key::AbstractString, K::Integer, N,
             # predictor whose mean is not 0, which is not the ML fit (and not what
             # gllvmTMB fits: it estimates the intercepts jointly). With X_lv
             # columns of mean 0 this is the previous computation. A constant
-            # column is left as supplied: centring it would zero it out.
+            # column is left as supplied: centring it would zero it out. So is a
+            # column holding NaN or Inf, whose mean would spread the bad value over
+            # every row and make the fitter's refusal name the wrong cell.
             xbar = vec(Statistics.mean(Xlv; dims = 1))
             for j in eachindex(xbar)
-                all(==(Xlv[1, j]), @view Xlv[:, j]) && (xbar[j] = 0.0)
+                col = @view Xlv[:, j]
+                (all(==(Xlv[1, j]), col) || !all(isfinite, col)) && (xbar[j] = 0.0)
             end
             Xc = Xlv .- xbar'
             ybar = vec(Statistics.mean(Yf; dims = 2))

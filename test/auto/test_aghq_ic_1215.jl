@@ -37,6 +37,14 @@ const G = GLLVModels
             @test aic(f) ≈ 2k - 2ll
             @test nobs(f, Y) == length(Y)
             @test nobs(f, Y; mask = trues(size(Y)...)) == length(Y)
+            # this method checks the mask size as the other matrix methods do (#1629)
+            part = trues(p, n); part[1, 1] = false; part[3, 7] = false
+            @test nobs(f, Y; mask = part) == nobs(f, Y; mask = vec(part)) == length(Y) - 2
+            @test bic(f, Y; mask = part) == bic(f, length(Y) - 2)
+            for bad in (trues(p, n + 1), trues(n, p), trues(p * n - 1))
+                @test_throws DimensionMismatch nobs(f, Y; mask = bad)
+                @test_throws DimensionMismatch bic(f, Y; mask = bad)
+            end
             @test bic(f, Y) ≈ k * log(length(Y)) - 2ll
             @test bic(f, 17) ≈ k * log(17) - 2ll
         end

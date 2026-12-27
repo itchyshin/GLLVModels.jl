@@ -100,6 +100,17 @@ function _normalize_rank_search(raw_sources, ranks, ntraits, max_candidates)
     return sources, ranks
 end
 
+function _check_structured_rank_coordinates(source, rank, ntraits)
+    if source.mode === :indep || source.unique
+        diagonals = source.common ? 1 : ntraits
+        covariance_entries = ntraits * (ntraits + 1) ÷ 2
+        loadings = ntraits * rank - rank * (rank - 1) ÷ 2
+        loadings + diagonals <= covariance_entries ||
+            throw(ArgumentError("rank $rank for $(source.name) has more free coordinates than covariance entries"))
+    end
+    return nothing
+end
+
 function _structured_rank_grid(sources, ranks, ntraits)
     names = [source.name for source in sources]
     length(unique(names)) == length(names) ||
@@ -119,14 +130,8 @@ function _structured_rank_grid(sources, ranks, ntraits)
             throw(ArgumentError("rank search requires an independent or latent source: $name"))
         0 in values && source.mode === :latent && !source.unique &&
             throw(ArgumentError("rank zero for $name requires trait-specific variances"))
-        if source.mode === :indep || source.unique
-            diagonals = source.common ? 1 : ntraits
-            covariance_entries = ntraits * (ntraits + 1) ÷ 2
-            for rank in values
-                loadings = ntraits * rank - rank * (rank - 1) ÷ 2
-                loadings + diagonals <= covariance_entries ||
-                    throw(ArgumentError("rank $rank for $name has more free coordinates than covariance entries"))
-            end
+        for rank in values
+            _check_structured_rank_coordinates(source, rank, ntraits)
         end
         choices[name] = sort!(Int.(values))
     end
@@ -452,6 +457,42 @@ specification. Distinct names label the sources. Check that their projected
 covariances permit the individual variance components to be estimated. If a
 Gaussian identity kernel with free trait variances is confounded with the
 observation SD, supply a justified finite positive `sigma_eps_fixed`.
+
+For a Gaussian `:blocked_cv` grid, `gaussian_restarts=true` enables a
+bounded restart policy for two positive-rank fixed kernel sources with
+trait-specific variances, trait intercepts, one column per shared group
+and fixed observation SD. Each source may have positive candidates or a
+fixed positive rank. Use the default optimizer and iteration cap.
+Each of the up to three attempts gets the full cap of 500 iterations, the
+same as an ordinary fit, so the three together may use up to 1500. A
+different `iterations` value is refused, because the three attempts have no
+shared total to split. The result includes `restart_attempts` with fold
+labels, optimizer budgets and fit diagnostics.
+
+For masked `:blocked_cv` with two named kernels sharing repeated site groups,
+`count_restarts=true` tries training-only starts at rank (1, 1) for NB1 and
+at rank (1, 0) for zero-inflated NB2. For zero-inflated NB2, pass the relatedness
+kernel first and the identity kernel second. Supply explicit zero/one candidates,
+folds and `site_groups`. The `iterations` budget is split across the available
+starts and includes optimizer retries. Inspect `restart_attempts` for the
+fold diagnostics. If no start qualifies for a required fold, the selector
+withholds its winner.
+`nb1_restarts=true` is the NB1-only form of `count_restarts=true`; supply only
+one of the two.
+
+For a masked `DeltaGamma` `:blocked_cv` grid, `delta_restarts=true` adds one
+training-only restart to the rank (1, 0) candidate (`phy` rank one, `tip` rank
+zero), where the default fit can stop short of its optimum. Pass the
+relatedness kernel first and the identity kernel second, ranks zero or one for
+both, explicit `folds`, at least one missing response cell, the default
+optimizer and at least 500 iterations. In each training fold the default fit
+competes with two fits started from the rank (0, 0) and rank (0, 1) training
+fits. The fit with the highest eligible training likelihood is kept, and a
+restart must improve it by more than `1e-8`. The full-data refit is not
+restarted. The result includes `restart_attempts`, one row per fold and start
+(`:native`, `Symbol("transferred_0.7")` and `:transferred_1`) with the budget,
+iterations, log likelihood and status. The default is `false`, which leaves
+every score unchanged.
 
 Use `:aic`, `:bic` (measured cells), or `:bic_sites`. By default the
 sample size for `:bic_sites` is the number of columns in `Y`. Supply
@@ -870,18 +911,56 @@ function select_lv(Y::AbstractMatrix{<:Union{Missing,Real}}, sources::AbstractVe
     return (; selection..., source_terms, bic_site_basis)
 end
 
+struct _DefaultStructuredRankIterations end
+
 function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=nothing, folds=nothing,
                              site_groups=nothing, tie_atol=1e-8, mask=nothing,
                              X=nothing, coefficient_names=nothing, sigma_eps_fixed=nothing,
                              g_tol=family isa COMPoisson ? 2e-6 : 1e-6,
-                             iterations=family isa COMPoisson ? 110 : 500,
+                             iterations=_DefaultStructuredRankIterations(),
                              optimizer=nothing, link=nothing, predictor=nothing,
-                             power=nothing, power_group=nothing)
+                             power=nothing, power_group=nothing, gaussian_restarts::Bool=false,
+                             nb1_restarts::Bool=false, count_restarts::Bool=false,
+                             delta_restarts::Bool=false)
+    default_iterations = iterations isa _DefaultStructuredRankIterations
+    default_iterations && (iterations = family isa COMPoisson ? 110 : 500)
     size(Y, 1) > 0 && size(Y, 2) >= 2 ||
         throw(ArgumentError("structured rank selection requires traits and at least two sites"))
     isfinite(tie_atol) && tie_atol >= 0 ||
         throw(ArgumentError("tie_atol must be finite and nonnegative"))
     p, n = size(Y)
+    if gaussian_restarts
+        family isa Normal && criterion === :blocked_cv && optimizer === nothing &&
+            iterations == 500 && X === nothing && sigma_eps_fixed !== nothing ||
+            throw(ArgumentError("Gaussian kernel restarts require blocked CV with trait intercepts, fixed residual SD and default optimizer controls"))
+        folds isa AbstractVector && !any(isnothing, folds) ||
+            throw(ArgumentError("Gaussian kernel restarts require explicit non-nothing fold labels"))
+        groups = _shared_rank_groups(sources)
+        length(sources) == 2 && groups !== nothing && allunique(groups) &&
+            (site_groups === nothing || allunique(site_groups)) &&
+            all(s -> s.mode === :latent && s.unique && !s.common &&
+                     (haskey(ranks, s.name) ? all(>(0), ranks[s.name]) : s.rank > 0),
+                sources) ||
+            throw(ArgumentError("Gaussian kernel restarts require two positive-rank latent sources with one measurement per shared group"))
+        for source in sources
+            haskey(ranks, source.name) && continue
+            source.rank <= p || throw(ArgumentError("fixed rank for $(source.name) must be at most $p"))
+            _check_structured_rank_coordinates(source, source.rank, p)
+        end
+    end
+    delta_restarts && (nb1_restarts || count_restarts || gaussian_restarts) &&
+        throw(ArgumentError("supply only one of delta_restarts and the other restart options"))
+    if delta_restarts
+        family isa DeltaGamma ||
+            throw(ArgumentError("delta_restarts requires the DeltaGamma response family"))
+        _check_delta_gamma_restarts(sources, ranks, criterion, mask, Y, optimizer, iterations, folds, site_groups)
+    end
+    nb1_restarts && count_restarts && throw(ArgumentError("supply either count_restarts or nb1_restarts, not both"))
+    nb1_restarts && !(family isa NB1) && throw(ArgumentError("nb1_restarts requires the NB1 response family"))
+    count_restarts && !(family isa Union{NB1,ZiNbinom2}) &&
+        throw(ArgumentError("count_restarts requires the NB1 or zero-inflated NB2 response family"))
+    nb1_restarts = nb1_restarts || (count_restarts && family isa NB1)
+    zinb2_restarts = count_restarts && family isa ZiNbinom2
     if family isa COMPoisson
         return _select_compoisson_ranks(Y, sources; ranks, criterion, site_groups, folds, mask, tie_atol,
             X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
@@ -897,7 +976,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     if family isa _DeltaRankFamily
         return _select_delta_ranks(Y, sources, family; ranks, criterion, site_groups, tie_atol,
             mask, X, coefficient_names, N, sigma_eps_fixed, g_tol, iterations, optimizer, link,
-            predictor, folds)
+            predictor, folds, delta_restarts)
     end
     predictor === nothing ||
         throw(ArgumentError("predictor is available for structured Delta rank selection"))
@@ -952,6 +1031,25 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
         _derive_obs_mask(mask, Y; caller="structured rank selection")
     end
     masked = resolved_mask !== nothing && !all(resolved_mask)
+    if nb1_restarts || zinb2_restarts
+        count_label = zinb2_restarts ? "Zero-inflated NB2" : "NB1"
+        criterion === :blocked_cv && masked && X === nothing &&
+            optimizer === nothing && iterations >= 3 && folds isa AbstractVector &&
+            !any(isnothing, folds) || throw(ArgumentError(
+                "$count_label restarts require masked blocked CV, explicit folds, trait intercepts and a default optimizer"))
+        partition = _count_site_partition(sources)
+        p >= 2 && length(sources) == 2 && partition !== nothing && length(unique(partition)) < n &&
+            site_groups isa AbstractVector && length(site_groups) == n &&
+            length(Set(zip(partition, site_groups))) == length(unique(partition)) == length(unique(site_groups)) &&
+            all(s -> (s.mode === :indep || s.mode === :latent && s.unique) && !s.common &&
+                     haskey(ranks, s.name) && all(in((0, 1)), ranks[s.name]), sources) ||
+            throw(ArgumentError("$count_label restarts require two rank-zero/one kernels sharing repeated site groups"))
+        if zinb2_restarts
+            (!isdiag(sources[1].covariance) && isdiag(sources[2].covariance) &&
+             all(isone, diag(sources[2].covariance))) ||
+                throw(ArgumentError("Zero-inflated NB2 restarts require the relatedness source first and the identity source second"))
+        end
+    end
     repeated_gaussian = family isa Normal && site_groups isa AbstractVector && !allunique(site_groups)
     masked_gaussian_cv = (masked || repeated_gaussian) && family isa Normal && criterion === :blocked_cv
     observed_units = masked ? vec(any(resolved_mask; dims=1)) : trues(n)
@@ -1018,7 +1116,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
             measured = masked ? resolved_mask : trues(size(Y))
             return _select_masked_canonical_ranks(family, Y, measured, sources; ranks, criterion,
                 site_groups, sites, tie_atol, folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
-                optimizer, binomial_link)
+                optimizer, binomial_link, nb1_restarts)
         end
         (family isa Normal || lognormal) ||
             throw(ArgumentError("structured observation masks are unavailable for this response family"))
@@ -1037,10 +1135,27 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
         end
         if masked_gaussian_cv
             return _select_masked_gaussian_cv(Y, measured, sources, ranks, folds, site_groups, tie_atol;
-                X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+                X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer, gaussian_restarts)
         end
-        fit_observed(candidate) = _fit_masked_gaussian_rank(Y, measured, candidate;
-            X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer, analytic_gradient=repeated_gaussian)
+        function fit_observed(candidate)
+            fit = _fit_masked_gaussian_rank(Y, measured, candidate;
+                X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer, analytic_gradient=repeated_gaussian)
+            if masked && !repeated_gaussian && default_iterations && optimizer === nothing &&
+               fit.stopping_reason === :iteration_limit
+                retry = try
+                    _fit_masked_gaussian_rank(Y, measured, candidate;
+                        X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
+                        optimizer=Optim.BFGS(linesearch=Optim.LineSearches.BackTracking()))
+                catch err
+                    err isa Union{PosDefException,SingularException,DomainError} || rethrow()
+                    nothing
+                end
+                if retry !== nothing && retry.converged && retry.loglik >= fit.loglik - 1e-8
+                    return retry
+                end
+            end
+            return fit
+        end
         result = _select_structured_ranks(fit_observed, sources, ranks;
                                           ntraits=p, cells=count(measured), sites, criterion, tie_atol)
         return merge(result, (; observation_mask=copy(measured)))
@@ -1065,7 +1180,25 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
         fit_zip(data, candidate, fit_trials=nothing, fit_mask=nothing) =
             _fit_zip_rank_sources(data, candidate; g_tol, iterations, optimizer, family,
                                   trials=fit_trials, mask=fit_mask)
-        refit_zip(candidate) = fit_zip(Y, candidate, trials, zip_mask)
+        zip_restart_attempts = zinb2_restarts ? NamedTuple[] : nothing
+        restart_cell(candidate) = zinb2_restarts && Tuple(s.rank for s in candidate) == (1, 0)
+        function fit_zip_selected(data, candidate, fit_trials, fit_mask, fold)
+            restart_cell(candidate) || return fit_zip(data, candidate, fit_trials, fit_mask)
+            starts = _count_training_pc_loadings(data, fit_mask, candidate)
+            fit_start(loading, budget, remaining) = _fit_zip_rank_sources(data, candidate;
+                g_tol, iterations=budget, optimizer, family, trials=fit_trials, mask=fit_mask,
+                loading, iteration_limit=remaining)
+            function check_fit(fit)
+                fit.converged || return "zero-inflated NB2 training fit did not converge: gradient $(fit.gradient_norm)"
+                nobs(fit) == count(fit_mask) && dof(fit) == _zip_rank_nparams(family, candidate, p) ||
+                    return "zero-inflated NB2 restart returned an invalid observation or parameter count"
+                return _zinb2_rank_diagnostic(fit, candidate)
+            end
+            return _choose_count_restart(fit_start, check_fit, starts, (:pc1, :pc2),
+                iterations, zip_restart_attempts, fold, "zero-inflated NB2")
+        end
+        refit_zip(candidate) = zinb2_restarts ? fit_zip_selected(Y, candidate, trials, zip_mask, :refit) :
+            fit_zip(Y, candidate, trials, zip_mask)
         diagnostic = zib ? _zib_rank_diagnostic :
             family isa ZiNbinom2 ? _zinb2_rank_diagnostic : _zip_rank_diagnostic
         result = if criterion === :blocked_cv
@@ -1084,7 +1217,14 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
                 groups_train = masked ? counts_zip(training).groups_train : length(unique(site_groups[training]))
                 groups_train >= 2 ||
                     error("each $(_zip_rank_name(family)) training fold requires at least two observed groups")
-                return _structured_zip_cv_score(Y, training, candidate, fit_zip; family, trials, mask=zip_mask)
+                callback = if restart_cell(candidate)
+                    fold = folds[first(setdiff(eachindex(folds), training))]
+                    (data, sources, fit_trials, fit_mask) ->
+                        fit_zip_selected(data, sources, fit_trials, fit_mask, fold)
+                else
+                    fit_zip
+                end
+                return _structured_zip_cv_score(Y, training, candidate, callback; family, trials, mask=zip_mask)
             end
             _structured_blocked_grid(evaluate_zip, refit_zip, sources, ranks, folds, p, n, tie_atol;
                 groups=site_groups, check_refit=diagnostic, fold_counts=masked ? counts_zip : Returns((;)))
@@ -1096,6 +1236,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
         end
         masked || return result
         result = merge(result, (; observation_mask=copy(zip_mask)))
+        zinb2_restarts && return merge(result, (; restart_attempts=zip_restart_attempts))
         zib || return result
         return merge(result, (; observed_trials=sum(Int128, measured.trials),
                               observed_successes=sum(Int128, measured.y)))
@@ -1126,7 +1267,7 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
         bernoulli = binomial && all(isone, N)
         nb2_predictive = nb2 && criterion === :blocked_cv
         beta_predictive = (beta || betabinomial) && criterion === :blocked_cv
-        roundoff_psd = criterion === :blocked_cv || family isa Union{CensoredPoisson,TruncatedPoisson,Exponential} || bernoulli
+        roundoff_psd = criterion === :blocked_cv || family isa Union{Poisson,CensoredPoisson,TruncatedPoisson,Exponential} || bernoulli
         fit_laplace(candidate) =
             _fit_laplace_rank_sources(Y; sources=candidate, family, N, X, g_tol, iterations, optimizer, nb2_predictive,
                                       allow_roundoff_psd=roundoff_psd, beta_predictive, binomial_link)
@@ -1235,7 +1376,12 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
     else
         Y
     end
-    function fit_candidate(data, candidate, design, method=optimizer)
+    restart_attempts = gaussian_restarts ? NamedTuple[] : nothing
+    function fit_candidate(data, candidate, design, method=optimizer; fold=nothing)
+        if gaussian_restarts
+            return _rank_gaussian_restart_fit!(restart_attempts, data, nothing, candidate;
+                                               coefficient_names, sigma_eps_fixed, g_tol, fold, iterations)
+        end
         if lognormal && sigma_eps_fixed === nothing
             aliased = findfirst(source -> _source_aliases_shared_residual(source, p), candidate)
             aliased === nothing || throw(ArgumentError(
@@ -1272,10 +1418,16 @@ function _select_lv_resolved(Y, sources; ranks, criterion, family=Normal(), N=no
             end
             return first
         end
-        evaluate(candidate, training) =
-            _structured_cv_score(model_data, design, training, candidate, fit_training; lognormal)
-        return _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
-                                        groups=site_groups, check_refit=(fit, _) -> check_fit(fit))
+        function evaluate(candidate, training)
+            gaussian_restarts || return _structured_cv_score(
+                model_data, design, training, candidate, fit_training; lognormal)
+            fold = first(folds[setdiff(eachindex(folds), training)])
+            fit_fold(data, sources, X) = fit_candidate(data, sources, X; fold)
+            return _structured_cv_score(model_data, design, training, candidate, fit_fold; lognormal)
+        end
+        result = _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
+                                          groups=site_groups, check_refit=(fit, _) -> check_fit(fit))
+        return gaussian_restarts ? (; result..., restart_attempts) : result
     end
     folds === nothing || throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     return _select_structured_ranks(refit, sources, ranks;
@@ -1391,7 +1543,8 @@ function _structured_cv_covariance(sources, covariances, nobs; residual_variance
 end
 
 function _select_masked_gaussian_cv(Y, mask, sources, ranks, folds, site_groups, tie_atol;
-                                    X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer)
+                                    X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer,
+                                    gaussian_restarts=false)
     p, n = size(Y)
     groups = site_groups === nothing ? (1:n) : site_groups
     repeated = !allunique(groups)
@@ -1415,7 +1568,12 @@ function _select_masked_gaussian_cv(Y, mask, sources, ranks, folds, site_groups,
         return (; n_train, n_held=count(mask)-n_train,
                 groups_train, groups_held=total_groups-groups_train)
     end
-    function fit_candidate(data, cells, candidate, X, method)
+    restart_attempts = gaussian_restarts ? NamedTuple[] : nothing
+    function fit_candidate(data, cells, candidate, X, method; fold=nothing)
+        if gaussian_restarts
+            return _rank_gaussian_restart_fit!(restart_attempts, data, cells, candidate;
+                                               coefficient_names, sigma_eps_fixed, g_tol, fold, iterations)
+        end
         return _fit_masked_gaussian_rank(data, cells, candidate;
             X, coefficient_names, sigma_eps_fixed, g_tol, iterations, optimizer=method,
             analytic_gradient=repeated)
@@ -1429,12 +1587,17 @@ function _select_masked_gaussian_cv(Y, mask, sources, ranks, folds, site_groups,
     end
     function evaluate(candidate, training)
         counts(training).groups_train >= 2 || error("masked Gaussian training fold requires at least two observed units")
-        return _structured_masked_gaussian_cv_point(Y, mask, design, training, candidate, fit_training).held_score
+        gaussian_restarts || return _structured_masked_gaussian_cv_point(
+            Y, mask, design, training, candidate, fit_training).held_score
+        fold = first(folds[setdiff(eachindex(folds), training)])
+        fit_fold(data, cells, sources, X) = fit_candidate(data, cells, sources, X, optimizer; fold)
+        return _structured_masked_gaussian_cv_point(Y, mask, design, training, candidate, fit_fold).held_score
     end
     refit(candidate) = fit_candidate(Y, mask, candidate, design, optimizer)
     result = _structured_blocked_grid(evaluate, refit, sources, ranks, folds, p, n, tie_atol;
                                       groups=site_groups, fold_counts=counts)
-    return merge(result, (; observation_mask=copy(mask)))
+    return gaussian_restarts ? (; result..., observation_mask=copy(mask), restart_attempts) :
+           (; result..., observation_mask=copy(mask))
 end
 
 function _select_masked_lognormal(Y, mask, sources, ranks, criterion, folds, groups, sites, tie_atol;
@@ -1709,9 +1872,89 @@ function _masked_poisson_cv_point(Y, mask, observed, design, training, sources, 
     return _masked_canonical_cv_point(Poisson(), Y, nothing, mask, observed, design, training, sources, fit_poisson)
 end
 
+function _count_site_partition(sources)
+    all(s -> all(row -> count(!iszero, row) == 1 && isone(sum(row)), eachrow(s.projection)), sources) ||
+        return nothing
+    return _shared_rank_groups(sources)
+end
+
+function _count_training_pc_loadings(Y, mask, sources)
+    p = size(Y, 1)
+    groups = _count_site_partition(sources)
+    groups === nothing && return nothing
+    levels = unique(groups)
+    length(levels) >= 3 || return nothing
+    means = Matrix{Float64}(undef, p, length(levels))
+    for (i, group) in enumerate(levels), trait in 1:p
+        indices = findall((groups .== group) .& mask[trait, :])
+        isempty(indices) && return nothing
+        means[trait, i] = mean(log.(Float64.(Y[trait, indices]) .+ 0.5))
+    end
+    components = eigen(Symmetric(cov(means; dims=2)))
+    threshold = 64 * eps(Float64) * max(1.0, abs(last(components.values)))
+    leading = components.values[max(1, p-2):p]
+    (components.values[end-1] > threshold && all(>(threshold), diff(leading))) || return nothing
+    loadings = map(1:2) do direction
+        loading = 0.55 .* components.vectors[:, end-direction+1]
+        sign_index = findfirst(x -> abs(x) > threshold, loading)
+        sign_index === nothing && return nothing
+        loading[sign_index] < 0 && (loading .*= -1)
+        pack_lambda(reshape(loading, p, 1))
+    end
+    any(isnothing, loadings) && return nothing
+    return Tuple(loadings)
+end
+
+function _nb1_training_pc_starts(Y, mask, sources, design)
+    loadings = _count_training_pc_loadings(Y, mask, sources)
+    loadings === nothing && return nothing
+    p = size(Y, 1)
+    cells = findall(vec(mask))
+    beta = design[cells, :] \ log.(Float64.(vec(Y)[cells]) .+ 0.5)
+    sd = fill(log(0.4), p)
+    dispersion = fill(log(_rank_initial_dispersion(NB1())), p)
+    return (vcat(beta, loadings[1], sd, loadings[2], sd, dispersion),
+            vcat(beta, loadings[2], sd, loadings[1], sd, dispersion))
+end
+
+function _choose_count_restart(fit_start, check_start, starts, labels, iterations, receipts, fold, family_label; fit_bfgs=nothing)
+    if starts === nothing
+        for start in labels
+            push!(receipts, (; fold, start, budget=0, iterations=0, loglik=missing,
+                status=:skipped, message="training traits and groups do not support two PCA directions"))
+        end
+    end
+    proposals = starts === nothing ? ((:native, nothing),) :
+        ((:native, nothing), (labels[1], starts[1]), (labels[2], starts[2]))
+    if starts !== nothing && fit_bfgs !== nothing && iterations >= 4
+        proposals = (proposals..., (:bfgs, nothing))
+    end
+    nstarts = length(proposals)
+    best = nothing
+    for (index, (start, coordinates)) in enumerate(proposals)
+        budget = div(iterations, nstarts) + (index <= rem(iterations, nstarts))
+        remaining = Ref(budget)
+        fit, diagnostic = try
+            fit = start === :bfgs ? fit_bfgs(budget, remaining) :
+                fit_start(coordinates, budget, remaining)
+            diagnostic = isfinite(fit.loglik) ? check_start(fit) : "training likelihood is nonfinite"
+            (fit, diagnostic)
+        catch err
+            err isa InterruptException && rethrow()
+            (nothing, sprint(showerror, err))
+        end
+        push!(receipts, (; fold, start, budget, iterations=budget-remaining[],
+            loglik=fit === nothing ? missing : fit.loglik,
+            status=diagnostic === nothing ? :eligible : :failed, message=diagnostic))
+        diagnostic === nothing && (best === nothing || fit.loglik > best.loglik + 1e-8) && (best = fit)
+    end
+    best === nothing && error("no eligible $family_label training restart")
+    return best
+end
+
 function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criterion, site_groups, sites, tie_atol,
                                         folds, N, X, coefficient_names, sigma_eps_fixed, g_tol, iterations,
-                                        optimizer, binomial_link=nothing)
+                                        optimizer, binomial_link=nothing, nb1_restarts=false)
     criterion === :blocked_cv || folds === nothing ||
         throw(ArgumentError("fold assignments require criterion=:blocked_cv"))
     coefficient_names === nothing || throw(ArgumentError("coefficient names are unavailable for these non-Gaussian fits"))
@@ -1736,7 +1979,34 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
         _fit_laplace_rank_sources(data; sources=candidate, X=mean_design, mask=obs_mask, N=trials,
             family, g_tol, iterations, optimizer, warm_optimizer=warm, allow_roundoff_psd=true,
             beta_predictive=family isa Union{Beta,BetaBinom}, binomial_link)
-    refit(candidate) = fit_observed(Y, N, mask, candidate, design)
+    restart_attempts = nb1_restarts ? NamedTuple[] : nothing
+    function fit_for_rank(data, trials, obs_mask, candidate, mean_design, fold)
+        (!nb1_restarts || !all(s -> s.rank == 1, candidate)) &&
+            return fit_observed(data, trials, obs_mask, candidate, mean_design)
+        starts = _nb1_training_pc_starts(data, obs_mask, candidate, mean_design)
+        observed_fit = _masked_canonical_rank_data(family, data, obs_mask, trials)
+        fit_start(coordinates, budget, remaining) = _fit_laplace_rank_sources(data;
+            sources=candidate, X=mean_design, mask=obs_mask, N=trials, family, g_tol,
+            iterations=budget, warm_optimizer=warm, allow_roundoff_psd=true,
+            nb1_start=coordinates, nb1_iteration_limit=remaining)
+        fit_bfgs(budget, remaining) = _fit_laplace_rank_sources(data;
+            sources=candidate, X=mean_design, mask=obs_mask, N=trials, family, g_tol,
+            iterations=budget, optimizer=warm, warm_optimizer=warm, allow_roundoff_psd=true,
+            nb1_iteration_limit=remaining)
+        function check_start(fit)
+            diagnostic = _masked_canonical_rank_diagnostic(fit, family, data, observed_fit,
+                candidate, mean_design; predictive=true)
+            diagnostic === nothing || return diagnostic
+            expected = size(mean_design, 2) + sum(s -> _source_nparams(s, p), candidate) + p
+            nobs(fit) == length(observed_fit.cells) && dof(fit) == expected ||
+                return "NB1 restart returned an invalid observation or parameter count"
+            return nothing
+        end
+        return _choose_count_restart(fit_start, check_start, starts, (:pc12, :pc21),
+            iterations, restart_attempts, fold, "NB1"; fit_bfgs)
+    end
+    refit(candidate) = nb1_restarts ? fit_for_rank(Y, N, mask, candidate, design, :refit) :
+        fit_observed(Y, N, mask, candidate, design)
     check_fit(fit, candidate) = _masked_canonical_rank_diagnostic(fit, family, Y, observed, candidate, design;
                                                                  predictive=criterion === :blocked_cv)
     result = if criterion === :blocked_cv
@@ -1763,8 +2033,16 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
                         error("$label training fold requires at least two observed groups for trait row $trait")
                 end
             end
+            callback = if nb1_restarts && all(s -> s.rank == 1, candidate)
+                held = first(setdiff(eachindex(folds), training))
+                fold_label = folds[held]
+                (data, trials, obs_mask, candidate, mean_design) ->
+                    fit_for_rank(data, trials, obs_mask, candidate, mean_design, fold_label)
+            else
+                fit_observed
+            end
             point = _masked_canonical_cv_point(family, Y, N, mask, observed, design, training, candidate,
-                                                fit_observed; binomial_link)
+                                                callback; binomial_link)
             return point.held_score
         end
         function refit_cv(candidate)
@@ -1780,6 +2058,7 @@ function _select_masked_canonical_ranks(family, Y, mask, sources; ranks, criteri
                                   ntraits=p, cells=length(observed.cells), sites, criterion, tie_atol, check_fit)
     end
     result = merge(result, (; observation_mask=copy(mask)))
+    nb1_restarts && return merge(result, (; restart_attempts))
     family isa Union{Binomial,BetaBinom} || return result
     return merge(result, (; observed_trials=sum(Int128, observed.trials), observed_successes=sum(Int128, observed.y)))
 end
