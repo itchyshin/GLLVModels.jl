@@ -42,6 +42,17 @@ function _prior_table_number(text::AbstractString, name::AbstractString)
     return value
 end
 
+# A selector column (`dpar`, `group`, `scale`, `trait`, `kernel`) holds a name. A number
+# there (say `trait = 2` for the second trait) used to reach `String(::Int64)` and surface
+# as a `MethodError` with no row or column in it.
+function _prior_table_selector(row, name::Symbol, default::AbstractString, i::Integer)
+    value = _prior_table_value(row, name, default)
+    value isa Union{Symbol,AbstractString} || throw(ArgumentError(
+        "prior_table row $i: `$name` must be a string or Symbol naming the target; " *
+        "got `$value` ($(typeof(value)))"))
+    return String(value)
+end
+
 function _parse_gllvm_prior_rows(table)
     Tables.istable(typeof(table)) || throw(ArgumentError(
         "priors must be a Tables.jl table with `prior`, `class`, and `coef` columns"))
@@ -116,13 +127,13 @@ function _parse_gllvm_prior_rows(table)
         isempty(coef) && class !== :unique_variance && throw(ArgumentError(
             "prior_table row $i: `coef` cannot be empty for `$class`; use `all` explicitly"))
         dpar_default = class === :residual_sd ? "sigma" : class === :unique_variance ? "" : "mu"
-        dpar = String(_prior_table_value(row, :dpar, dpar_default))
-        group = String(_prior_table_value(row, :group, ""))
+        dpar = _prior_table_selector(row, :dpar, dpar_default, i)
+        group = _prior_table_selector(row, :group, "", i)
         scale_default = class === :fixef ? "link" : class === :loading ? "loading_coef" :
             class === :unique_variance ? "natural_sd" : ""
-        scale = String(_prior_table_value(row, :scale, scale_default))
-        trait = String(_prior_table_value(row, :trait, ""))
-        kernel = String(_prior_table_value(row, :kernel, ""))
+        scale = _prior_table_selector(row, :scale, scale_default, i)
+        trait = _prior_table_selector(row, :trait, "", i)
+        kernel = _prior_table_selector(row, :kernel, "", i)
         push!(parsed, GLLVMPriorRow(kind, class, coef, dpar, group, scale, trait, kernel, args))
     end
     return parsed
@@ -414,9 +425,17 @@ function _gllvm_gaussian_intercept_prior_objective(theta, data::AbstractMatrix,
     sigma = exp(theta[p + 1])
     isfinite(sigma) && sigma > 0 || return convert(eltype(theta), _NLL_SENTINEL)
     residual = data .- reshape(beta, p, 1)
-    return length(data) * (log(sigma) + 0.5log(2π)) +
+    value = length(data) * (log(sigma) + 0.5log(2π)) +
         0.5sum(abs2, residual) / sigma^2 +
         _gllvm_gaussian_intercept_prior_nll(resolution, beta, sigma)
+    # With a steep prior the first line-search trial lands hundreds of units away in
+    # log sigma. There sigma is still positive and finite, but the objective is astronomically
+    # large (1e123 and more) with a NaN or infinite derivative, and the Hager-Zhang search
+    # asserts on a non-finite trial derivative (a raw AssertionError out of the fit). Such a
+    # point is a failed evaluation: return the same sentinel as a non-positive sigma, which
+    # also keeps the sentinel plateau above every value the objective can return.
+    (isfinite(value) && value < _NLL_SENTINEL) || return convert(eltype(theta), _NLL_SENTINEL)
+    return value
 end
 
 function _gllvm_prior_gradient!(gradient, resolution::GLLVMPriorResolution, beta, loadings, p::Int, rr::Int)

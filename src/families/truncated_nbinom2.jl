@@ -235,6 +235,8 @@ shared dispersion `r` (`Var = μ + μ²/r` ≡ twin `φ`), link, loglik, converg
 (`GLLVModels.TRUNCNB2_LAPLACE_EIGMIN_FLOOR` = 0.1) is reported with `converged = false`.
 `hessian` is the Laplace curvature the fit was made with (`:observed` or `:fisher`);
 `confint` rebuilds the same objective from it.
+`offset` is the p×n training offset the fit was made with (`nothing` when none was given);
+`getLV`, `predict` and `residuals` use it by default.
 """
 struct TruncatedNegBin2Fit
     β::Vector{Float64}
@@ -247,7 +249,12 @@ struct TruncatedNegBin2Fit
     theta_packed::Vector{Float64}
     min_site_eigen::Float64
     hessian::Symbol   # the Laplace curvature this fit's objective used
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (10 positional args): no stored training offset.
+TruncatedNegBin2Fit(β, Λ, r, link, loglik, converged, iterations, theta_packed, min_site_eigen, hessian) =
+    TruncatedNegBin2Fit(β, Λ, r, link, loglik, converged, iterations, theta_packed, min_site_eigen, hessian, nothing)
 
 # Positional-compat constructor: a fit built without the curvature is a default-curvature fit.
 TruncatedNegBin2Fit(β, Λ, r, link, loglik, converged, iterations, theta_packed, min_site_eigen) =
@@ -355,6 +362,7 @@ function fit_truncated_nbinom2_gllvm(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_truncated_nbinom2_gllvm")
     logr0 = r_init === nothing ? log(10.0) : log(float(r_init))
 
     function negll(θ)
@@ -430,7 +438,7 @@ function fit_truncated_nbinom2_gllvm(Y::AbstractMatrix; K::Integer,
     converged = _eta_cap_verdict(converged, link, f.β, offset; mask = msk,
                                  caller = "fit_truncated_nbinom2_gllvm")
     return TruncatedNegBin2Fit(f.β, f.Λ, f.r, link, f.loglik, converged, f.iters,
-                               f.θ, f.mineig, hessian)
+                               f.θ, f.mineig, hessian, _stored_offset(offset))
 end
 
 # log of a shared-r start for the breakdown retry: the geometric mean over traits of a
@@ -529,6 +537,16 @@ function truncated_nbinom2_pertrait_marginal_loglik_laplace(Y::AbstractMatrix,
     p = size(Λ, 1)
     length(rvec) == p || throw(ArgumentError(
         "length(rvec)=$(length(rvec)) must equal p=$p"))
+    # The site loop below is `@inbounds`: a mask or offset with too few columns was read past
+    # its end and a finite value (or NaN) came back.
+    size(Y, 1) == p || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: Y has $(size(Y, 1)) rows but Λ has $p (traits)"))
+    length(β) == p || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: β length ($(length(β))) must equal p ($p)"))
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: mask size $(size(mask)) must equal size(Y) $(size(Y))"))
+    offset === nothing || size(offset) == size(Y) || throw(DimensionMismatch(
+        "truncated_nbinom2_pertrait_marginal_loglik_laplace: offset size $(size(offset)) must equal size(Y) $(size(Y))"))
     N1 = ones(Int, size(Y))
     fams = TruncatedNegBin2.(float.(rvec))
     acc = 0.0
@@ -548,6 +566,8 @@ Result of [`fit_truncated_nbinom2_gllvm_pertrait`](@ref): intercepts `β`,
 loadings `Λ`, per-trait dispersion `r` (length p; `Var_t = μ_t + μ_t²/r_t`
 ≡ twin `φ_t`), link, loglik, convergence. `hessian` is the Laplace curvature the fit was
 made with (`:observed` or `:fisher`); `confint` rebuilds the same objective from it.
+`offset` is the p×n training offset the fit was made with (`nothing` when none was given);
+`getLV`, `predict` and `residuals` use it by default.
 """
 struct TruncatedNegBin2PerTraitFit
     β::Vector{Float64}
@@ -559,7 +579,12 @@ struct TruncatedNegBin2PerTraitFit
     iterations::Int
     theta_packed::Vector{Float64}
     hessian::Symbol   # the Laplace curvature this fit's objective used
+    offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
 end
+
+# Pre-offset compat tier (9 positional args): no stored training offset.
+TruncatedNegBin2PerTraitFit(β, Λ, r, link, loglik, converged, iterations, theta_packed, hessian) =
+    TruncatedNegBin2PerTraitFit(β, Λ, r, link, loglik, converged, iterations, theta_packed, hessian, nothing)
 
 # Positional-compat constructor: a fit built without the curvature is a default-curvature fit.
 TruncatedNegBin2PerTraitFit(β, Λ, r, link, loglik, converged, iterations, theta_packed) =
@@ -587,6 +612,11 @@ Throws if any observed cell is `< 1`. If any `r_t` ends below 1e-6 (the dispersi
 boundary: extreme overdispersion), the fit is reported with `converged = false` and a
 warning; an `r_t` above 1e6 (the Poisson limit, not identified) only warns.
 
+`eigmin_floor` sets the Laplace breakdown guard as in [`fit_truncated_nbinom2_gllvm`](@ref)
+(`GLLVModels.TRUNCNB2_LAPLACE_EIGMIN_FLOOR` = 0.1; `-Inf` disables it). A fit whose smallest
+site precision eigenvalue ends within 10% of the floor is reported with `converged = false`
+and a warning. Unlike the shared-`r` fitter there is no moment-start retry.
+
 `hessian=:observed` (the default) uses the exact conditional truncated-NB2/log
 curvature that TMB's Laplace objective uses; `hessian=:fisher` retains the
 expected-information approximation.
@@ -604,6 +634,7 @@ expected-information approximation.
 function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed,
+        eigmin_floor::Real = TRUNCNB2_LAPLACE_EIGMIN_FLOOR,
         β_init = nothing, Λ_init = nothing, r_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
@@ -614,12 +645,19 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
     # silently return a garbage fit instead of failing loudly.
     hessian in (:observed, :fisher) || throw(ArgumentError(
         "fit_truncated_nbinom2_gllvm_pertrait: hessian must be :observed or :fisher; got :$hessian"))
+    # As in `fit_truncated_nbinom2_gllvm`: y = 0 is rejected by the dedicated zero check below;
+    # this one catches negative, non-integer and non-finite observed cells before the Integer
+    # conversion, which otherwise threw a bare InexactError.
+    _check_response_support(:count, Y, _resolve_obs_mask(mask, Y);
+                            caller = "fit_truncated_nbinom2_gllvm_pertrait")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_truncated_nbinom2_gllvm_pertrait")
     rr = rr_theta_len(p, K)
     msk = _resolve_obs_mask(mask, Y)
-    Yc = Integer.(_sanitize_missing(Y, 1))
+    # Masked cells take the placeholder too (not only `missing` ones): a NaN or any other
+    # out-of-support value under `mask = false` must not reach the Integer conversion.
+    Yc = Integer.(_sanitize_unobserved(Y, msk, 1))   # placeholder 1 for masked (never enters ℓ)
     @inbounds for t in 1:p, s in 1:n
         (msk !== nothing && !msk[t, s]) && continue
         Yc[t, s] < 1 && throw(ArgumentError(
@@ -653,6 +691,7 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
     else
         collect(float.(Λ_init))
     end
+    _check_dispersion_init(r_init, "r_init", "fit_truncated_nbinom2_gllvm_pertrait")
     logr0 = if r_init === nothing
         fill(log(10.0), p)
     elseif r_init isa AbstractVector
@@ -674,7 +713,7 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
         v = try
             -truncated_nbinom2_pertrait_marginal_loglik_laplace(Yc, Λ, β, rvec;
                     link = link, mask = msk, offset = offset, hessian = hessian,
-                    maxiter = newton_maxiter, tol = newton_tol)
+                    eigmin_floor = eigmin_floor, maxiter = newton_maxiter, tol = newton_tol)
         catch
             return 1e12
         end
@@ -696,11 +735,27 @@ function fit_truncated_nbinom2_gllvm_pertrait(Y::AbstractMatrix; K::Integer,
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     r̂ = exp.(θ̂[(p + rr + 1):(p + rr + p)])
     loglik, converged, iters = _fit_verdict(nll, conv0, iters0)
+    # Laplace breakdown guard: the same "within 10% of the floor is not converged" rule as
+    # `fit_truncated_nbinom2_gllvm`, which is load-bearing there for the same reason (Optim
+    # reports converged = true for a fit stalled at the 1e12 wall).
+    if converged && isfinite(eigmin_floor)
+        mineig = _truncnb2_min_site_eigen(Yc, Λ̂, β̂, r̂; link = link, mask = msk,
+                     offset = offset, hessian = hessian,
+                     maxiter = newton_maxiter, tol = newton_tol)
+        if mineig < 1.1 * eigmin_floor
+            converged = false
+            @warn "fit_truncated_nbinom2_gllvm_pertrait: the optimum sits at the Laplace " *
+                  "breakdown guard (smallest site precision eigenvalue " *
+                  "$(round(mineig; sigdigits = 3)), floor $(eigmin_floor)). The Laplace " *
+                  "approximation is not reliable here and the fit is reported as not converged."
+        end
+    end
     # Dispersion boundary (2026-09-29): see `fit_truncated_nbinom2_gllvm`.
     converged = _truncnb2_dispersion_verdict(converged, r̂,
                                              "fit_truncated_nbinom2_gllvm_pertrait")
     converged = _eta_cap_verdict(converged, link, β̂, offset; mask = msk,
                                  caller = "fit_truncated_nbinom2_gllvm_pertrait")
     return TruncatedNegBin2PerTraitFit(β̂, Λ̂, r̂, link, loglik, converged, iters,
-                                       collect(Float64, θ̂), hessian)
+                                       collect(Float64, θ̂), hessian,
+                                       _stored_offset(offset))
 end
