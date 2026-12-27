@@ -373,6 +373,7 @@ function _fit_gllvm_per_column(Y, family::AbstractVector; K, num_lv, row_eff, di
         K = num_lv
     end
     K === nothing && throw(ArgumentError("fit_gllvm: K (or num_lv) is required"))
+    _check_K_argument(K, "fit_gllvm")
     kw = NamedTuple(kwargs)
     # `offset = nothing` means no offset, as on the single-family routes.
     haskey(kw, :offset) && kw.offset === nothing &&
