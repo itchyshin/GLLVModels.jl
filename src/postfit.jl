@@ -356,6 +356,8 @@ function getLV(fit::BinomialFit, Y::AbstractMatrix;
         end
         return _binomial_aghq_scores(fit,Y;N=N,rotate=rotate,mask=mask,offset=offset)
     end
+    Y, mask = _laplace_count_postfit(Y; mask = mask, kind = :binomial, N = N,
+                                     caller = "Laplace binomial getLV", check_support = true)
     _require_integer_responses(Y, "Laplace binomial getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
@@ -445,11 +447,12 @@ function predict(fit::BinomialFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : _binomial_aghq_probability.(eta,Ref(fit.link))
     end
-    _check_predict_response_support(fit, Y, mask, N)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    _check_predict_response_support(fit, Y, msk, N)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
     Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total,
-              rotate = false,mask=mask,offset=Omode)          # n×K
+              rotate = false,mask=msk,offset=Omode)          # n×K
     η = fit.β .+ fit.Λ * Z'                           # p×n
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1331,16 +1334,17 @@ function getLV(fit::PoissonFit, Y::AbstractMatrix;
         end
         return _poisson_aghq_scores(fit,Y;rotate=rotate,mask=mask,offset=offset)
     end
-    Y, mask = _laplace_count_postfit(Y; mask = mask)
-    _require_integer_responses(Y, "Laplace Poisson getLV")
-    p, n = size(Y)
-    # A weighted fit's modes are those of the weighted joint (as gllvmTMB's), which are
-    # defined for the training cells only.
+    msk = _resolve_obs_mask_cells(mask, Y)
     Wt = fit.weights
     Wt === nothing || size(Y) == size(Wt) || throw(ArgumentError(
         "getLV: this Poisson fit was weighted; its latent modes are defined on the training " *
         "data ($(size(Wt, 1))×$(size(Wt, 2))) only, got Y of size $(size(Y, 1))×$(size(Y, 2))"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
+    support_mask = Wt === nothing ? msk : (msk === nothing ? (Wt .> 0) : (msk .& (Wt .> 0)))
+    _check_response_support(:count, Y, support_mask; caller = "Laplace Poisson getLV")
+    Y, mask = _laplace_count_postfit(Y; mask = support_mask, caller = "Laplace Poisson getLV")
+    _require_integer_responses(Y, "Laplace Poisson getLV")
+    p, n = size(Y)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
     K = size(fit.Λ, 2)
     Zmean = _lv_score_mean_for_fit(fit, Y, X_lv)
@@ -1402,10 +1406,11 @@ function predict(fit::PoissonFit, Y::AbstractMatrix;
         eta=fit.β .+ fit.Λ*z' .+ _aghq_prediction_offset(fit,Y,offset)
         return type===:link ? eta : exp.(eta)
     end
-    _check_predict_response_support(fit, Y, mask)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "predict")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    _check_predict_response_support(fit, Y, msk)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=mask,offset=Omode)
+    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,mask=msk,offset=Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1512,6 +1517,8 @@ function getLV(fit::NBFit, Y::AbstractMatrix;
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    Y, mask = _laplace_count_postfit(Y; mask = mask, caller = "Laplace NB getLV",
+                                     check_support = true)
     _require_integer_responses(Y, "Laplace NB getLV")
     _require_int_range(Y, "Laplace NB getLV"; mask = mask)
     p, n = size(Y)
@@ -1538,7 +1545,7 @@ end
 
 """
     predict(fit::NBFit, Y; type=:response, N=nothing, X_lv=nothing,
-            offset=nothing, modes=:refit) -> p×n matrix
+            mask=nothing, offset=nothing, modes=:refit) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)`.
@@ -1554,13 +1561,15 @@ be the training response. The default `modes = :refit` re-solves the modes (see 
 function predict(fit::NBFit, Y::AbstractMatrix;
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
-                 X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
+                 X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Y, msk = _laplace_count_postfit(Y; mask = mask, caller = "predict", check_support = true)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; N = N, X_lv = X_lv, component = :total, rotate = false,
+              mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1632,9 +1641,11 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::NB1Fit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _laplace_count_postfit(Y; mask = mask, caller = "Laplace NB1 getLV",
+                                     check_support = true)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -1652,7 +1663,7 @@ function getLV(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    predict(fit::NB1Fit, Y; type=:response, N=nothing, offset=nothing) -> p×n matrix
+    predict(fit::NB1Fit, Y; type=:response, N=nothing, mask=nothing, offset=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η)`.
@@ -1665,15 +1676,16 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::NB1Fit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NB1Fit, Y::AbstractMatrix;
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing,
-                 modes::Symbol = :refit)
+                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 mask = nothing, offset = nothing, modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Y, msk = _laplace_count_postfit(Y; mask = mask, caller = "predict", check_support = true)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; N = N, rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1743,9 +1755,11 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::GP1Fit, Y::AbstractMatrix{<:Integer};
+function getLV(fit::GP1Fit, Y::AbstractMatrix;
                N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                rotate::Bool = true, mask = nothing, offset = nothing)
+    Y, mask = _laplace_count_postfit(Y; mask = mask, caller = "Laplace GP1 getLV",
+                                     check_support = true)
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     Nm = N === nothing ? fill(1, p, n) : N
@@ -1763,7 +1777,7 @@ function getLV(fit::GP1Fit, Y::AbstractMatrix{<:Integer};
 end
 
 """
-    predict(fit::GP1Fit, Y; type=:response, N=nothing, offset=nothing) -> p×n matrix
+    predict(fit::GP1Fit, Y; type=:response, N=nothing, mask=nothing, offset=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η)`.
@@ -1776,15 +1790,16 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::GP1Fit, Y::AbstractMatrix{<:Integer};
+function predict(fit::GP1Fit, Y::AbstractMatrix;
                  type::Symbol = :response,
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, offset = nothing,
-                 modes::Symbol = :refit)
+                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 mask = nothing, offset = nothing, modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Y, msk = _laplace_count_postfit(Y; mask = mask, caller = "predict", check_support = true)
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; N = N, rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -1864,12 +1879,13 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::BetaFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::BetaFit, Y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    Y, mask = _laplace_real_postfit(Y, :beta, 0.5; mask = mask, caller = "Laplace Beta getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     K = size(fit.Λ, 2)
@@ -1893,7 +1909,7 @@ function getLV(fit::BetaFit, Y::AbstractMatrix{<:Real};
 end
 
 """
-    predict(fit::BetaFit, Y; type=:response) -> p×n matrix
+    predict(fit::BetaFit, Y; type=:response, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = logistic(η)`
@@ -1907,14 +1923,16 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::BetaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
-                 X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
+function predict(fit::BetaFit, Y::AbstractMatrix; type::Symbol = :response,
+                 X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Y, msk = _laplace_real_postfit(Y, :beta, 0.5; mask = mask, caller = "predict")
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false,
+              mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -2410,12 +2428,13 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::GammaFit, Y::AbstractMatrix{<:Real};
+function getLV(fit::GammaFit, Y::AbstractMatrix;
                X_lv::Union{Nothing, AbstractMatrix} = nothing,
                component::Symbol = :total,
                rotate::Bool = true, mask = nothing, offset = nothing)
     component in (:total, :innovation, :mean) ||
         throw(ArgumentError("component must be :total, :innovation, or :mean; got :$component"))
+    Y, mask = _laplace_real_postfit(Y, :positive, 1.0; mask = mask, caller = "Laplace Gamma getLV")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     K = size(fit.Λ, 2)
@@ -2439,7 +2458,7 @@ function getLV(fit::GammaFit, Y::AbstractMatrix{<:Real};
 end
 
 """
-    predict(fit::GammaFit, Y; type=:response) -> p×n matrix
+    predict(fit::GammaFit, Y; type=:response, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)` (positive reals).
@@ -2452,14 +2471,16 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::GammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
-                 X_lv::Union{Nothing, AbstractMatrix} = nothing, offset = nothing,
+function predict(fit::GammaFit, Y::AbstractMatrix; type::Symbol = :response,
+                 X_lv::Union{Nothing, AbstractMatrix} = nothing, mask = nothing, offset = nothing,
                  modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Y, msk = _laplace_real_postfit(Y, :positive, 1.0; mask = mask, caller = "predict")
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false, offset = Omode)
+    Z = getLV(fit, Y; X_lv = X_lv, component = :total, rotate = false,
+              mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -2578,7 +2599,7 @@ _loglik(fit::ExponentialFit)   = fit.loglik
 _nparams(fit::ExponentialFit)  = (p = size(fit.Λ, 1); K = size(fit.Λ, 2); p + (p * K - div(K * (K - 1), 2)))
 
 """
-    getLV(fit::ExponentialFit, Y; rotate=true, offset=nothing) -> n×K matrix
+    getLV(fit::ExponentialFit, Y; rotate=true, mask=nothing, offset=nothing) -> n×K matrix
 
 Conditional latent-variable scores for an Exponential fit: the per-site Laplace mode
 `ẑₛ`. `rotate=true` applies the canonical [`rotation`](@ref).
@@ -2589,22 +2610,26 @@ stored training offset (`fit.offset`) when `Y` has the training size, otherwise 
 New units from an offset fit without an `offset` are refused, as gllvmTMB refuses
 `newdata` that lacks the offset variable.
 """
-function getLV(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true,
-               offset = nothing)
+function getLV(fit::ExponentialFit, Y::AbstractMatrix; rotate::Bool = true,
+               mask = nothing, offset = nothing)
+    Y, mask = _laplace_real_postfit(Y, :positive, 1.0; mask = mask,
+                                    caller = "Laplace Exponential getLV")
     p, n = size(Y); K = size(fit.Λ, 2)
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "getLV")
+    O = _laplace_prediction_offset(fit.offset, Y, offset, mask, "getLV")
     fam = Exponential(1.0); ones_p = ones(Int, p)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
+        mi = mask === nothing ? nothing : view(mask, :, s)
         oi = O === nothing ? nothing : view(O, :, s)
-        Z[:, s] = _laplace_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link; offset = oi)
+        Z[:, s] = _laplace_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link;
+                                mask = mi, offset = oi)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::ExponentialFit, Y; type=:response, offset=nothing) -> p×n matrix
+    predict(fit::ExponentialFit, Y; type=:response, mask=nothing, offset=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η)`.
@@ -2617,13 +2642,14 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 be the training response. The default `modes = :refit` re-solves the modes (see the
 `PoissonFit` method).
 """
-function predict(fit::ExponentialFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
-                 offset = nothing, modes::Symbol = :refit)
+function predict(fit::ExponentialFit, Y::AbstractMatrix; type::Symbol = :response,
+                 mask = nothing, offset = nothing, modes::Symbol = :refit)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "predict")
+    Y, msk = _laplace_real_postfit(Y, :positive, 1.0; mask = mask, caller = "predict")
+    O = _laplace_prediction_offset(fit.offset, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; rotate = false, offset = Omode)
+    Z = getLV(fit, Y; rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η .+= O)
     type === :link && return η
@@ -4096,30 +4122,34 @@ Conditional latent-variable scores for a Tweedie fit: the per-site Laplace mode
 `ẑₛ` (computed at the fitted dispersion `φ` and power `p`). `Y` is the p×n matrix
 of non-negative reals; `rotate=true` applies the canonical [`rotation`](@ref).
 """
-function getLV(fit::TweedieFit, Y::AbstractMatrix{<:Real}; rotate::Bool = true)
+function getLV(fit::TweedieFit, Y::AbstractMatrix; rotate::Bool = true, mask = nothing)
+    Y, mask = _laplace_real_postfit(Y, :nonneg_real, 0.0; mask = mask,
+                                    caller = "Laplace Tweedie getLV")
     p, n = size(Y)
     K = size(fit.Λ, 2)
     fam = TweedieED(fit.φ, fit.p)
     ones_p = ones(Int, p)
     Z = Matrix{Float64}(undef, K, n)
     @inbounds for s in 1:n
-        Z[:, s] = _laplace_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link)
+        mi = mask === nothing ? nothing : view(mask, :, s)
+        Z[:, s] = _laplace_mode(fam, view(Y, :, s), ones_p, fit.Λ, fit.β, fit.link; mask = mi)
     end
     Zt = permutedims(Z)
     return rotate ? Zt * _svd_rotation(fit.Λ) : Zt
 end
 
 """
-    predict(fit::TweedieFit, Y; type=:response) -> p×n matrix
+    predict(fit::TweedieFit, Y; type=:response, mask=nothing) -> p×n matrix
 
 In-sample fitted values at the Laplace mode: `type=:link` returns `η = β + Λ ẑ`;
 `type=:response` the inverse-link fitted means `linkinv(link, η) = exp(η)`
 (non-negative reals).
 """
-function predict(fit::TweedieFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response)
+function predict(fit::TweedieFit, Y::AbstractMatrix; type::Symbol = :response, mask = nothing)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    Z = getLV(fit, Y; rotate = false)
+    Y, msk = _laplace_real_postfit(Y, :nonneg_real, 0.0; mask = mask, caller = "predict")
+    Z = getLV(fit, Y; rotate = false, mask = msk)
     η = fit.β .+ fit.Λ * Z'
     type === :link && return η
     return linkinv.(Ref(fit.link), _clamp_eta.(η))

@@ -73,14 +73,15 @@ offset (`fit.offset`) when `Y` has the training size, otherwise the `offset` you
 p×n matrix, a scalar or a length-p vector). New units from an offset fit without an
 `offset` are refused, as gllvmTMB refuses `newdata` that lacks the offset variable.
 """
-function predict(fit::NBGroupedFit, Y::AbstractMatrix{<:Integer};
+function predict(fit::NBGroupedFit, Y::AbstractMatrix;
                  type::Symbol = :response,
                  N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
                  mask = nothing, offset = nothing, modes::Symbol = :refit)
     _nb_grouped_check_type(type)
-    O = _grouped_prediction_offset(fit, Y, offset, mask, "predict")
+    Y, msk = _laplace_count_postfit(Y; mask = mask, caller = "predict", check_support = true)
+    O = _grouped_prediction_offset(fit, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; N = N, rotate = false, mask = mask, offset = Omode)
+    Z = getLV(fit, Y; N = N, rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η = η .+ O)
     type === :link && return η
@@ -96,9 +97,10 @@ function _grouped_glm_predict(fit, Y::AbstractMatrix, type::Symbol, mask, offset
                               modes::Symbol, getlv_kwargs)
     type in (:link, :response) ||
         throw(ArgumentError("type must be :link or :response; got :$type"))
-    O = _grouped_prediction_offset(fit, Y, offset, mask, "predict")
+    msk = _resolve_obs_mask_cells(mask, Y)
+    O = _grouped_prediction_offset(fit, Y, offset, msk, "predict")
     Omode = _prediction_mode_offset(fit, Y, O, modes)
-    Z = getLV(fit, Y; getlv_kwargs..., rotate = false, mask = mask, offset = Omode)
+    Z = getLV(fit, Y; getlv_kwargs..., rotate = false, mask = msk, offset = Omode)
     η = fit.β .+ fit.Λ * Z'
     O === nothing || (η = η .+ O)
     type === :link && return η
@@ -116,7 +118,7 @@ returns `η = β + offset + Λẑ`, `type=:response` the inverse-link mean. On a
 without an `offset` are refused. `modes = :training` keeps the training units' modes and swaps
 in the new `offset` (see `predict(::BetaFit)`); `Y` must then be the training response.
 """
-predict(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+predict(fit::BetaGroupedFit, Y::AbstractMatrix; type::Symbol = :response,
         mask = nothing, offset = nothing, modes::Symbol = :refit) =
     _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
 
@@ -126,7 +128,7 @@ predict(fit::BetaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response
 
 As [`predict(::BetaGroupedFit, Y)`](@ref) for a grouped-dispersion Gamma fit.
 """
-predict(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+predict(fit::GammaGroupedFit, Y::AbstractMatrix; type::Symbol = :response,
         mask = nothing, offset = nothing, modes::Symbol = :refit) =
     _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
 
@@ -136,7 +138,7 @@ predict(fit::GammaGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :respons
 
 As [`predict(::BetaGroupedFit, Y)`](@ref) for a grouped-dispersion NB1 fit.
 """
-predict(fit::NB1GroupedFit, Y::AbstractMatrix{<:Integer}; type::Symbol = :response,
+predict(fit::NB1GroupedFit, Y::AbstractMatrix; type::Symbol = :response,
         N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
         mask = nothing, offset = nothing, modes::Symbol = :refit) =
     _grouped_glm_predict(fit, Y, type, mask, offset, modes, (; N = N))
@@ -149,7 +151,7 @@ In-sample fitted values of a grouped-dispersion Tweedie fit at the Laplace mode:
 `type=:link` returns `η = β + offset + Λẑ`; `type=:response` the inverse-link mean.
 The `offset` and `modes` rules are those of `predict(::BetaGroupedFit)`.
 """
-predict(fit::TweedieGroupedFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
+predict(fit::TweedieGroupedFit, Y::AbstractMatrix; type::Symbol = :response,
         mask = nothing, offset = nothing, modes::Symbol = :refit) =
     _grouped_glm_predict(fit, Y, type, mask, offset, modes, (;))
 
