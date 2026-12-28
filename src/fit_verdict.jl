@@ -337,6 +337,15 @@ function _fit_objective_verdict(θ̂::AbstractVector, optimizer_finished::Bool,
     return diagnostics.logLik, diagnostics.status === :converged, Int(iterations)
 end
 
+# Largest absolute gradient of the optimiser's objective at the returned optimum
+# (`Optim.g_residual`), stored as `gradient_norm` on fit types. `Inf` when it is not finite or the
+# search ended on the failure sentinel, whose flat plateau has gradient 0 and would look like a
+# perfect optimum; the fit types use `NaN` for "not recorded". It never feeds `converged`.
+function _fit_gradient_norm(res)
+    g = Float64(Optim.g_residual(res))
+    return isfinite(g) && !_nll_failed(Optim.minimum(res)) ? g : Inf
+end
+
 function _fit_verdict(nll::Real, converged::Bool, iterations::Integer)
     _nll_failed(nll) && return (-Inf, false, Int(iterations))
     return (-Float64(nll), converged, Int(iterations))

@@ -191,7 +191,8 @@ function _profile_wald_se(fit::GllvmFit, i::Integer,
     nll = θ -> gaussian_nll_packed(θ, y; spec = spec, X = X_free, Σ_phy = Σ_phy)
     H = try
         ForwardDiff.hessian(nll, θ̂)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return NaN
     end
     if !all(isfinite, H)
@@ -201,7 +202,8 @@ function _profile_wald_se(fit::GllvmFit, i::Integer,
     Σ_inv = try
         Hsym = (H .+ H') ./ 2
         isempty(pins) ? inv(Hsym) : _inv_free_block(Hsym, pins)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return NaN
     end
     insorted(i, pins) && return 0.0
@@ -269,7 +271,8 @@ function _profile_refit_with_fixed(fit::GllvmFit, i::Integer, c::Real,
 
     res = try
         Optim.optimize(nll_red, θ_red0, Optim.LBFGS(), opts; autodiff = :forward)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return (NaN, false, θ_red0)
     end
 
@@ -464,7 +467,7 @@ _profile_tolerances(cutoff::Real, step_init::Real) =
 Profile-likelihood CI for the parameter at packed position `param_index`
 in `fit.pars.θ_packed`.
 
-`grid_extent` controls how far (in Wald SEs from θ̂_i, geometrically
+`grid_extent` controls how far (in Wald SEs from `θ̂_i`, geometrically
 expanding) the initial bracket walks before bisection. Larger values
 help for asymmetric likelihoods; the geometric expansion keeps the
 total number of refits at O(log) even at large `grid_extent`.
@@ -482,7 +485,7 @@ be supplied so this function can reconstruct the NLL closure. `X` and
 
 Returns a NamedTuple with fields:
   - `lower::Float64` — lower CI bound on the raw scale for SD-style
-    parameters (σ_eps, σ_B, σ_W, σ_phy), native scale for β / Λ.
+    parameters (`σ_eps`, `σ_B`, `σ_W`, `σ_phy`), native scale for β / Λ.
     `σ_phy` is a signed parameter (#136), so this interval can cross zero.
     When `K_phy = 0`, the sign of each group of rows that `Σ_phy` links can
     flip on its own (for a tree-derived `Σ_phy`, each daughter clade of the
@@ -547,7 +550,7 @@ function profile_ci(fit::GllvmFit, param_index::Integer;
     y === nothing && throw(ArgumentError(
         "profile_ci requires the data matrix `y` (the same matrix passed to fit_gaussian_gllvm)"))
     _has_gaussian_record(fit) || _require_complete_y("profile_ci", y)
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "profile_ci")
 
     if _has_gaussian_record(fit)
         terms,_=_confint_all_term_names(fit)
@@ -838,7 +841,7 @@ function tmbprofile_wrapper(fit::GllvmFit, param_index::Integer;
     # family = Normal(), K)`) needs that design in every refit of the trace, as
     # `profile_ci` supplies it for the bounds. Without it each refit threw and was
     # swallowed, and the trace came back as the single point θ̂.
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "tmbprofile_wrapper")
     return _tmbprofile_curve(fit, param_index;
                              level = level, grid_extent = grid_extent,
                              max_expand = max_expand, max_bisect = max_bisect,

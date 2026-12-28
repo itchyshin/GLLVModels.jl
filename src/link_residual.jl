@@ -267,7 +267,7 @@ _fit_family(::OrdinalPerTraitFit) = Ordinal()
 """
     link_residual(family, link, μ̂, dispersion) -> Float64
 
-Per-trait link-implicit residual variance σ²_d on the latent (link) scale for a
+Per-trait link-implicit residual variance `σ²_d` on the latent (link) scale for a
 single trait, given the response `family` marker, the `link`, the trait's mean
 fitted mean `μ̂` (response scale), and the family's scalar `dispersion` (the NB2
 dispersion `r`, the Gamma shape `α`, or the Beta precision `φ`; pass `nothing`
@@ -299,7 +299,8 @@ link_residual(family, link::Link, μ̂::Real, dispersion) =
 
 Per-trait link-implicit residual variance σ²_d (length `p`) for a fitted
 non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `NBGroupedFit`, `BetaFit`,
-`GammaFit`, or `OrdinalFit`). `Y` is the response matrix the fit was computed on (the fits do
+`GammaFit`, or `OrdinalFit`). The grouped-dispersion fits `NBGroupedFit`, `GammaGroupedFit` and
+`BetaGroupedFit` use each trait's own group dispersion. `Y` is the response matrix the fit was computed on (the fits do
 not store the data); `N` (Binomial only) the trial counts.
 
 Each entry uses the fit's own link, scalar dispersion, and per-trait mean fitted
@@ -469,7 +470,7 @@ construction is rotation-invariant and family-agnostic (matches gllvmTMB
 `N` (Binomial only) the trial counts.
 
 This is the non-Gaussian twin of [`correlation(::GllvmFit)`](@ref); for the
-Gaussian family the response and latent scales coincide (σ²_d = 0, the residual
+Gaussian family the response and latent scales coincide (`σ²_d` = 0, the residual
 is the Gaussian σ²_eps), so no `Y` argument is needed there.
 """
 function correlation(fit::_NonGaussianLatentFit, Y::AbstractMatrix; mask = nothing)

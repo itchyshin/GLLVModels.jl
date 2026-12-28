@@ -116,7 +116,7 @@ model. Parameter layout:
 
 The conditional latent variable is the zero-mean innovation. The predictor mean
 enters the Laplace core as the parameter-dependent offset
-`Λ * alpha_lv' * X_lv[s, :]` (the same offset trick as the binomial X_lv route).
+`Λ * alpha_lv' * X_lv[s, :]` (the same offset trick as the binomial `X_lv` route).
 """
 function poisson_lv_nll_packed(params::AbstractVector, Y::AbstractMatrix,
         p::Integer, K::Integer, link::Link;
@@ -401,7 +401,8 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             -marginal_loglik_laplace(Poisson(), Yc, N1, Λ, β, link; mask = msk, offset = offset,
                                      weights = weights, hessian = hessian, zs = zs,
                                      maxiter = newton_maxiter, tol = newton_tol, ws = ws_negll)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -440,7 +441,8 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                       X_lv = X_lv_fit, q_lv = q_lv,
                                       mask = msk, offset = offset,
                                       maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -474,7 +476,8 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             _proto_ẑs = [zeros(K) for _ in 1:n]
             _proto_marg = PoissonMargClosure(Yc, p, rr, K, _proto_ẑs, msk, Ref{Any}(nothing))
             ForwardDiff.GradientConfig(_proto_marg, θ0, ForwardDiff.Chunk{_grad_chunk}())
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             nothing
         end
         function fg!(F, G, θ)
@@ -501,13 +504,15 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                     shared_ẑs = try
                         _poisson_hoist_zhats(Yc, Λv, float.(β); mask = msk,
                                              maxiter = newton_maxiter, tol = newton_tol)
-                    catch
+                    catch e
+                        e isa InterruptException && rethrow()
                         nothing
                     end
                 end
                 gg = try
                     poisson_laplace_grad(Yc, Λ, β; mask = msk, gcfg = _grad_gcfg, ẑs = shared_ẑs)
-                catch
+                catch e
+                    e isa InterruptException && rethrow()
                     nothing
                 end
                 if gg === nothing || !all(isfinite, gg)

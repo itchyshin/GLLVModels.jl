@@ -356,7 +356,7 @@ Port of R's `gllvmTMB_diagnose()` (`diagnose.R:2005-2213`), the
 holistic fit-health summary that wraps `check_gllvmTMB()`'s boundary
 scan. This port composes [`sanity_multi`](@ref) with a boundary-flag
 scan over the implied `Σ_y`: for a `GllvmFit`, [`sigma_y_site`](@ref)
-(all non-phylo tiers — Λ_B, Λ_W, σ²_B, σ²_W, σ_eps); for any other fit
+(all non-phylo tiers — `Λ_B`, `Λ_W`, `σ²_B`, `σ²_W`, `σ_eps`); for any other fit
 type, `ΛΛᵀ + diag(σ_eps²)` (the only tier those fit types carry), except a
 `GaussianPerVarFit`, which uses `ΛΛᵀ + diag(φ²)` with
 `φ² = ψ² + fixed_residual_sd²`, its full fitted diagonal:

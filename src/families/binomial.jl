@@ -149,7 +149,10 @@ raw latent-axis coefficients for the predictor-informed score mean; use
 [`extract_lv_effects`](@ref) for the rotation-stable trait-scale product
 `Λ * alpha_lv'`. `loading_ridge` records the `loading_ridge` fit kwarg (`Inf`
 when the loading ridge was off); `loglik` is always the UNPENALISED Laplace
-marginal, evaluated at the (possibly ridge-penalised) optimum. `offset` is the p×n
+marginal, evaluated at the (possibly ridge-penalised) optimum. `gradient_norm` is the
+largest absolute gradient of the optimiser's objective at the returned estimate (near 0 at
+an optimum, `Inf` when the search failed, `NaN` when not recorded, as for AGHQ fits); it is
+for information and does not enter `converged`. `offset` is the p×n
 training offset a Laplace fit was made with (`nothing` when the fit had none);
 [`predict`](@ref) and [`getLV`](@ref) use it by default. An AGHQ fit leaves
 `offset === nothing`: its offset is kept in `integration.data.offset`, which the AGHQ
@@ -169,7 +172,11 @@ struct BinomialFit
     integration::Union{Nothing,AGHQFitInfo}
     loading_ridge::Float64   # the fit's `loading_ridge` kwarg; `Inf` = ridge off
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
 end
+# Pre-gradient_norm compat tier (13 positional args): `gradient_norm` defaults to `NaN`.
+BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset)=
+    BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,offset,NaN)
 # Pre-offset compat tier (12 positional args): no stored training offset.
 BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge)=
     BinomialFit(β,Λ,link,loglik,converged,iterations,alpha_lv,theta_packed,hessian,saturation,integration,loading_ridge,nothing)
@@ -376,10 +383,12 @@ end
 Fit a Binomial GLLVM by L-BFGS on the Laplace marginal log-likelihood
 (`binomial_marginal_loglik_laplace`). `Y` is a p×n integer response
 matrix (responses × sites); `N` the matching trial counts (default all-ones,
-i.e. Bernoulli / binary). `K` is the latent dimension. Optimises the intercepts
+i.e. Bernoulli / binary).
+`N` may hold whole-valued reals, and anything at unobserved cells, as in
+[`fit_binomial_gllvm`](@ref). `K` is the latent dimension. Optimises the intercepts
 `β` and loadings `Λ`.
 
-`X_lv` (n×q_lv) activates the predictor-informed latent-score mean
+`X_lv` (n×`q_lv`) activates the predictor-informed latent-score mean
 `z_total[s, :] = X_lv[s, :] * alpha_lv + z_s`; this point-estimate route
 estimates `alpha_lv` jointly with `β` and `Λ`. `LogitLink`, `ProbitLink`, and
 `CLogLogLink` are all supported through the same Laplace core. Confidence
@@ -418,7 +427,7 @@ requested).
 """
 function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         link::Link = LogitLink(),
-        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, mask = nothing,
+        N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
         offset = nothing, gradient::Symbol = :analytic,
         hessian::Symbol = _default_hessian(Binomial(), link),
         β_init = nothing, Λ_init = nothing,
@@ -439,7 +448,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         throw(ArgumentError("fit_binomial_gllvm: a non-default hessian is not yet supported " *
                             "together with X_lv"))
     end
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? fill(1, p, n) : _whole_trials(N, Y, mask; caller = "fit_binomial_gllvm")
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     rr = rr_theta_len(p, K)
 
@@ -512,7 +521,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
             -binomial_marginal_loglik_laplace(Yc, Nm, Λ, β, link; mask = msk, offset = offset,
                                               hessian = hessian,
                                               maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         isfinite(v) || return 1e12
@@ -530,7 +540,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                        mask = msk, offset = offset,
                                        loading_ridge = loading_ridge,
                                        maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -557,7 +568,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                     g[(p + 1):(p + rr)] .+= pack_lambda(Λ) ./ ridge_τ2
                 end
                 g
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 nothing
             end
         end
@@ -584,7 +596,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                         X_lv = X_lv_fit, q_lv = q_lv,
                                         mask = msk, offset = offset, loading_ridge = Inf,
                                         maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 -Inf
             end
         end
@@ -598,7 +611,7 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         _warn_runaway_loadings(Λ̂)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters,
                            alpha_hat, collect(Float64, θ̂), hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset))
+                           _stored_offset(offset), _fit_gradient_norm(res))
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -609,7 +622,8 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                 binomial_marginal_loglik_laplace(Yc, Nm, Λ̂, β̂, link; mask = msk, offset = offset,
                                                  hessian = hessian,
                                                  maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 -Inf
             end
         end
@@ -618,6 +632,6 @@ function _fit_binomial_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                                                         mask = msk, offset = offset), link, Λ̂) : nothing
         _warn_runaway_loadings(Λ̂)
         return BinomialFit(β̂, Λ̂, link, ll, conv, iters, nothing, Float64[], hessian, sat, nothing, loading_ridge,
-                           _stored_offset(offset))
+                           _stored_offset(offset), _fit_gradient_norm(res))
     end
 end

@@ -339,7 +339,8 @@ function fit_multinomial_gllvm(Y::AbstractVecOrMat;
     function negll(θ)
         v = try
             -multinomial_loglik(Ymat, θ; X = X, n_categories = ncat)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
