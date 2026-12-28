@@ -1,0 +1,1 @@
+- **`gllvm(@formula(y ~ x - 1), ...)` is refused.** StatsModels parses `x - 1` as a covariate shifted by one, not as a no-intercept formula; the route now throws an `ArgumentError` pointing to `0 + x` or `-1 + x` (refs #1248).

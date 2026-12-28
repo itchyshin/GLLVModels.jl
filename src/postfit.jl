@@ -942,6 +942,19 @@ StatsAPI.bic(fit::AnyGllvmFit, n::Integer) = StatsAPI.dof(fit) * log(n) - 2 * St
 StatsAPI.bic(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing) =
     StatsAPI.bic(fit, StatsAPI.nobs(fit, Y; mask = mask))
 
+function _fit_stored_obs_mask(fit)
+    hasproperty(fit, :obs_mask) && fit.obs_mask !== nothing && return fit.obs_mask
+    if hasproperty(fit, :integration) && fit.integration !== nothing &&
+       hasproperty(fit.integration, :data)
+        d = fit.integration.data
+        if hasproperty(d, :mask)
+            m = d.mask
+            m !== nothing && !all(m) && return m
+        end
+    end
+    return nothing
+end
+
 """
     bic(fit::PoissonFit)
 
@@ -977,11 +990,12 @@ which counts `is_y_observed == 1` cells rather than the number of sites.
 If `Y` is provided, returns `count(mask)` when `mask` is given, otherwise
 `count(!ismissing, Y)` when `Y`'s eltype allows `missing`, otherwise
 `length(Y)` (== `p * n`, complete data). `mask` is `p×n` with `true` meaning
-*observed* (the same convention as `fit_*_gllvm(...; mask)`). Most fit structs
-do not retain the mask they were fitted with, so pass it explicitly here for a
-masked fit. A Gaussian `GllvmFit` that keeps its training data does: for a `Y` of
-the training size whose eltype does not allow `missing` (for example with imputed
-values in the unobserved cells), its training mask is counted.
+*observed* (the same convention as `fit_*_gllvm(...; mask)`). When `mask` is
+omitted, masked Poisson fits use the training mask retained on the fit. A Gaussian
+`GllvmFit` that keeps its training data uses its training mask for a `Y` of the
+training size whose eltype does not allow `missing` (for example with imputed
+values in the unobserved cells). Other masked routes may still require an explicit
+`mask`.
 A vector mask with one entry per cell, such as `vec(mask)`, gives the same count. A `mask`
 of any other size throws a `DimensionMismatch` (so does `bic(fit, Y; mask)`).
 
@@ -998,6 +1012,8 @@ stored training mask when present).
 """
 function StatsAPI.nobs(fit::AnyGllvmFit, Y::AbstractMatrix; mask = nothing)
     mask !== nothing && return _count_mask(mask, Y)
+    stored = _fit_stored_obs_mask(fit)
+    stored !== nothing && return count(stored)
     Missing <: eltype(Y) && return count(!ismissing, Y)
     fit isa GllvmFit && begin
         m = _training_gaussian_mask(fit, Y)
@@ -3230,6 +3246,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 """
 function predict(fit::DeltaLogNormalFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  offset = nothing)
+    _check_twopart_support("predict", Y, _tp_positive_ok, "0 or a finite positive real")
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError("type must be :response, :occurrence, :positive, or :link; got :$type"))
     p, n = size(Y)
@@ -3257,6 +3274,7 @@ rule as [`predict`](@ref).
 """
 function residuals(fit::DeltaLogNormalFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
+    _check_twopart_support("residuals", Y, _tp_positive_ok, "0 or a finite positive real")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -3355,6 +3373,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 """
 function predict(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  offset = nothing)
+    _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError("type must be :response, :occurrence, :positive, or :link; got :$type"))
     p, n = size(Y)
@@ -3383,6 +3402,7 @@ otherwise the `offset` you pass.
 """
 function residuals(fit::HurdlePoissonFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
+    _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
     p, n = size(Y)
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -3461,6 +3481,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 """
 function predict(fit::HurdleNBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  offset = nothing)
+    _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError("type must be :response, :occurrence, :positive, or :link; got :$type"))
     p, n = size(Y)
@@ -3488,6 +3509,7 @@ rule as [`predict`](@ref).
 """
 function residuals(fit::HurdleNBFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
+    _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
     p, n = size(Y); r = fit.r
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -3575,6 +3597,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 """
 function predict(fit::DeltaGammaFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  offset = nothing)
+    _check_twopart_support("predict", Y, _tp_positive_ok, "0 or a finite positive real")
     type in (:response, :occurrence, :positive, :link) ||
         throw(ArgumentError("type must be :response, :occurrence, :positive, or :link; got :$type"))
     p, n = size(Y)
@@ -3602,6 +3625,7 @@ rule as [`predict`](@ref).
 """
 function residuals(fit::DeltaGammaFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
+    _check_twopart_support("residuals", Y, _tp_positive_ok, "0 or a finite positive real")
     p, n = size(Y); α = fit.α
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
@@ -3778,6 +3802,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 """
 function predict(fit::ZIPFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  offset = nothing)
+    _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :zeroinfl, :mean, :link) ||
         throw(ArgumentError("type must be :response, :zeroinfl, :mean, or :link; got :$type"))
     p, n = size(Y)
@@ -3805,6 +3830,7 @@ New units from an offset fit without an `offset` are refused (see [`getLV`](@ref
 """
 function predict(fit::ZINBFit, Y::AbstractMatrix{<:Real}; type::Symbol = :response,
                  offset = nothing)
+    _check_twopart_support("predict", Y, _tp_count_ok, "non-negative integer counts")
     type in (:response, :zeroinfl, :mean, :link) ||
         throw(ArgumentError("type must be :response, :zeroinfl, :mean, or :link; got :$type"))
     p, n = size(Y)
@@ -3857,6 +3883,7 @@ rule as [`predict`](@ref).
 """
 function residuals(fit::ZIPFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
+    _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
     ηc = fit.βc .+ fit.Λc * Z'
@@ -3875,6 +3902,7 @@ rule as [`predict`](@ref).
 """
 function residuals(fit::ZINBFit, Y::AbstractMatrix{<:Real};
                    rng::AbstractRNG = Random.default_rng(), offset = nothing)
+    _check_twopart_support("residuals", Y, _tp_count_ok, "non-negative integer counts")
     O = _laplace_prediction_offset(fit.offset, Y, offset, nothing, "residuals"; maskable = false)
     Z = getLV(fit, Y; rotate = false, offset = O)
     ηc = fit.βc .+ fit.Λc * Z'
