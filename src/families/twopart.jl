@@ -893,7 +893,8 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
             v = try
                 -delta_lognormal_marginal_loglik_laplace(Y, Λc, βz, βc, σ; offsetc = offset, hessian = hessian,
                                                          maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -910,7 +911,8 @@ function fit_delta_lognormal_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K:
                 -delta_lognormal_marginal_loglik_laplace(Y, Λ, β, β, σ; Λz = Λ,
                         offsetz = offset, offsetc = offset, hessian = hessian,
                         maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -1057,6 +1059,7 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         _warn_zero_columns::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_hurdle_poisson_gllvm")
     _refuse_mask_route("fit_hurdle_poisson_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -1095,7 +1098,8 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
         v = try
             -hurdle_poisson_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, hessian = hessian,
                                                     maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1229,6 +1233,7 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_hurdle_nb_gllvm")
     _refuse_mask_route("fit_hurdle_nb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -1266,7 +1271,8 @@ function fit_hurdle_nb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integ
         v = try
             -hurdle_nb_marginal_loglik_laplace(Y, Λc, βz, βc, r; offsetc = offset, hessian = hessian,
                                                maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1557,7 +1563,8 @@ function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
                 -delta_gamma_marginal_loglik_laplace(Y, Λc, βz, βc, α; offsetc = offset,
                                                      hessian = hessian,
                                                      maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -1574,7 +1581,8 @@ function fit_delta_gamma_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
                 -delta_gamma_marginal_loglik_laplace(Y, Λ, β, β, α; Λz = Λ,
                         offsetz = offset, offsetc = offset, hessian = hessian,
                         maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 1e12
             end
             isfinite(v) ? v : 1e12
@@ -1836,6 +1844,7 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         _warn_zero_columns::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_zip_gllvm")
     _refuse_mask_route("fit_zip_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -1854,7 +1863,8 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         v = try
             -zip_marginal_loglik_laplace(Y, Λc, βz, βc; offsetc = offset, hessian = hessian,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -1878,7 +1888,7 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         Optim.minimum(res2) < Optim.minimum(res) && (res = res2)
     end
     # #573: never end below the nested Poisson fit (see `_zi_nested_guard`).
-    pf = try fit_poisson_gllvm(Y; K = K, offset = offset, _warn_zero_columns = false) catch; nothing end
+    pf = try fit_poisson_gllvm(Y; K = K, offset = offset, _warn_zero_columns = false) catch e; e isa InterruptException && rethrow(); nothing end
     if pf !== nothing
         θn = vcat(fill(_ZI_NESTED_BETAZ, p), pf.β, pack_lambda(pf.Λ))
         res = _zi_nested_guard(negll, res, pf.loglik, θn, g_tol, iterations)
@@ -1918,7 +1928,7 @@ function _zi_min_site_eigen(fam, Y, Λc, βz, βc, offset, maxiter, tol)
                                      offsetc = oc, maxiter = maxiter, tol = tol)
         ok || return -Inf
         ηc = _clamp_eta.(βc .+ (oc === nothing ? 0.0 : oc) .+ Λc * ẑ)
-        W = [_tp_observed_Wc_z(fam, y[t], βz[t], ηc[t], NaN) for t in 1:p]
+        W = [_tp_observed_Wc_z(fam, y[t], _clamp_eta(βz[t]), ηc[t], NaN) for t in 1:p]
         m = min(m, eigmin(Symmetric(Λc' * (W .* Λc) + I)))
     end
     return m
@@ -2011,7 +2021,8 @@ function fit_zip_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
             -zip_marginal_loglik_laplace(Y, Λc, βz, βc;
                                          offsetz = Oz, offsetc = Oc, hessian = hessian,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2146,6 +2157,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_zinb_gllvm")
     _refuse_mask_route("fit_zinb_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -2164,7 +2176,8 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
         v = try
             -zinb_marginal_loglik_laplace(Y, Λc, βz, βc, r; offsetc = offset, hessian = hessian,
                                           maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2173,7 +2186,7 @@ function fit_zinb_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
     res = Optim.optimize(negll, θ0, ls, Optim.Options(g_tol = g_tol, iterations = iterations);
                          autodiff = :finite)
     # #573: never end below the nested shared-r NB2 fit (see `_zi_nested_guard`).
-    nb = try fit_nb_gllvm(Y; K = K, offset = offset) catch; nothing end
+    nb = try fit_nb_gllvm(Y; K = K, offset = offset) catch e; e isa InterruptException && rethrow(); nothing end
     if nb !== nothing
         θn = vcat(fill(_ZI_NESTED_BETAZ, p), nb.β, pack_lambda(nb.Λ), log(nb.r))
         res = _zi_nested_guard(negll, res, nb.loglik, θn, g_tol, iterations)
@@ -2316,7 +2329,8 @@ function fit_zinb_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstra
             -zinb_marginal_loglik_laplace(Y, Λc, βz, βc, r; hessian = hessian,
                                          offsetz = Oz, offsetc = Oc,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2505,6 +2519,7 @@ function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N:
         hessian::Symbol = :observed,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_zib_gllvm")
     _refuse_mask_route("fit_zib_gllvm", mask)
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = nothing,
@@ -2521,7 +2536,8 @@ function fit_zib_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer, N:
         v = try
             -zib_marginal_loglik_laplace(Y, Λc, βz, βc, N; offsetc = offset, hessian = hessian,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -2624,7 +2640,8 @@ function fit_zib_gllvm_cov(Y::AbstractMatrix{<:Real}; mask = nothing, X::Abstrac
             -zib_marginal_loglik_laplace(Y, Λc, βz, βc, N; hessian = hessian,
                                          offsetz = Oz, offsetc = Oc,
                                          maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

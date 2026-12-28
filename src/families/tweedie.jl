@@ -398,6 +398,7 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
         β_init = nothing, Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_tweedie_gllvm")
     _check_response_support(:nonneg_real, Y, _resolve_obs_mask(mask, Y); caller = "fit_tweedie_gllvm")
     _check_count_laplace_links(link, "fit_tweedie_gllvm", "Tweedie";
         allow_identity = true, allow_inverse = true)
@@ -430,8 +431,11 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
     end
     _check_dispersion_init(φ_init, "φ_init", "fit_tweedie_gllvm")
     _check_dispersion_init(p_init, "p_init", "fit_tweedie_gllvm"; lo = 1.0, hi = 2.0)
-    logφ0 = log(float(φ_init))
-    ξ0 = log((float(p_init) - 1.0) / (2.0 - float(p_init)))   # logit(p_init - 1)
+    # Float64 start: a BigFloat or BigInt `φ_init` / `p_init` made the whole parameter vector
+    # BigFloat, every objective call then failed into the penalty, and the fit came back
+    # `converged = true` at the penalty value.
+    logφ0 = Float64(log(float(φ_init)))
+    ξ0 = Float64(log((float(p_init) - 1.0) / (2.0 - float(p_init))))   # logit(p_init - 1)
 
     θ0 = vcat(β0, pack_lambda(Λ0), logφ0, ξ0)
     function negll(θ)
@@ -447,7 +451,8 @@ function fit_tweedie_gllvm(Y::AbstractMatrix; K::Integer,
                                              hessian = hessian,
                                              mask = msk, link = link,
                                              maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return _TWEEDIE_FAIL_PENALTY
         end
         return isfinite(v) ? v : _TWEEDIE_FAIL_PENALTY

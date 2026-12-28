@@ -136,6 +136,7 @@ The training offset is stored in the fit (`fit.offset`, `nothing` without one), 
 """
 function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
         link::Link = LogLink(), offset = nothing, kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_lognormal_gllvm")
     link isa LogLink || throw(ArgumentError(
         "fit_lognormal_gllvm: only LogLink is supported (twin lognormal)"))
     # `mask` would reach the Gaussian fit of the centred log-responses but not the trait means

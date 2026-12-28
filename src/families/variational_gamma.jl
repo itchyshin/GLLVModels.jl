@@ -214,7 +214,8 @@ function fit_gamma_gllvm_va(Y::AbstractMatrix{<:Real}; K::Integer,
         v = try
             -gamma_marginal_loglik_va(Y, Λ, β, α; maxiter = maxiter, tol = tol,
                                       mask = mask)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

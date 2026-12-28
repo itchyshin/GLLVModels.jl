@@ -337,7 +337,8 @@ function fit_poisson_gllvm_va(Y::AbstractMatrix{<:Integer}; K::Integer,
         Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K)
         v = try
             -poisson_marginal_loglik_va(Y, Λ, β; maxiter = maxiter, tol = tol, mask = mask)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

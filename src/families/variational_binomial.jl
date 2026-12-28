@@ -297,7 +297,9 @@ Fit a Binomial GLLVM by maximising the **variational** lower bound
 ([`binomial_marginal_loglik_va`](@ref)) over `[β; vec(Λ)]` with L-BFGS — the VA
 counterpart of [`fit_binomial_gllvm`](@ref) (which maximises the Laplace
 marginal). `Y` is a p×n integer response matrix; `N` the matching trial counts
-(default all-ones, i.e. Bernoulli / binary). Same warm start as the Laplace
+(default all-ones, i.e. Bernoulli / binary).
+`N` may hold whole-valued reals, and anything at unobserved cells, as in
+[`fit_binomial_gllvm`](@ref). Same warm start as the Laplace
 driver (empirical link-scale intercepts + SVD loadings); the outer optimiser is
 driven by an exact envelope-theorem analytic gradient (one inner-solve pass per
 evaluation). The returned `BinomialFit`'s `loglik` field holds the maximised ELBO (a
@@ -310,13 +312,13 @@ derived from those cells (a one-time `@info`) and unobserved cells are dropped
 from the ELBO. Pass `mask` to drop additional cells.
 """
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
-        N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing, K::Integer,
+        N::Union{Nothing, AbstractMatrix} = nothing, K::Integer,
         link::Link = LogitLink(),
         g_tol::Real = 1e-5, iterations::Integer = 500,
         maxiter::Integer = 100, tol::Real = 1e-9, mask = nothing)
     _va_require_canonical_link("fit_binomial_gllvm_va", link, LogitLink())
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? fill(1, p, n) : _whole_trials(N, Y, mask; caller = "fit_binomial_gllvm_va")
     size(Nm) == (p, n) || throw(DimensionMismatch("N must be $(p)×$(n)"))
     _va_check_fit_mask(mask, Y)
     _check_response_support(:binomial, Y, mask; caller = "fit_binomial_gllvm_va", N = Nm)
@@ -360,7 +362,9 @@ function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Integer};
     θ̂ = Optim.minimizer(res)
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
-    return _with_n_sites(BinomialFit(β̂, Λ̂, link, _fit_verdict(res)...), Y; mask=mask)
+    return _with_n_sites(BinomialFit(β̂, Λ̂, link, _fit_verdict(res)..., nothing, Float64[],
+                       _default_hessian(Binomial(), link), nothing, nothing, Inf, nothing,
+                       _fit_gradient_norm(res)), Y; mask=mask)
 end
 
 function fit_binomial_gllvm_va(Y::AbstractMatrix{<:Union{Missing,Integer}};

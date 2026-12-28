@@ -220,6 +220,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         alpha_lv_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_gamma_gllvm")
     _check_count_laplace_links(link, "fit_gamma_gllvm", "Gamma";
         allow_identity = true, allow_inverse = true)
     p, n = size(Y)
@@ -323,7 +324,8 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
             -gamma_marginal_loglik_laplace(Yc, Λ, β, α; link = link, mask = msk,
                                            offset = offset, hessian = hessian,
                                            maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -344,7 +346,8 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
                                     X_lv = X_lv_fit, q_lv = q_lv,
                                     mask = msk, offset = offset,
                                     maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -356,7 +359,7 @@ function fit_gamma_gllvm(Y::AbstractMatrix; K::Integer,
         # :finite path below, which differentiates the actual objective.
         ag = θ -> begin
             β = θ[1:p]; Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K); av = exp(θ[p + rr + 1])
-            try -gamma_laplace_grad(Yc, Λ, β, av; mask = msk) catch; nothing end
+            try -gamma_laplace_grad(Yc, Λ, β, av; mask = msk) catch e; e isa InterruptException && rethrow(); nothing end
         end
         _optimize_with_analytic(negll, ag, θ0, ls, opts)
     else

@@ -233,6 +233,7 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         alpha_lv_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+    Y = _ordinary_response(Y; caller = "fit_beta_gllvm")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_beta_gllvm")
@@ -319,7 +320,8 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
             -beta_marginal_loglik_laplace(Yc, Λ, β, φ; link = link, mask = msk,
                                           offset = offset, hessian = hessian,
                                           maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -334,7 +336,8 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
                                    X_lv = X_lv_fit, q_lv = q_lv,
                                    mask = msk, offset = offset,
                                    maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -351,7 +354,7 @@ function fit_beta_gllvm(Y::AbstractMatrix; K::Integer,
         # takes the :finite path.
         ag = θ -> begin
             β = θ[1:p]; Λ = unpack_lambda(θ[(p + 1):(p + rr)], p, K); fv = exp(θ[p + rr + 1])
-            try -beta_laplace_grad(Yc, Λ, β, fv; mask = msk) catch; nothing end
+            try -beta_laplace_grad(Yc, Λ, β, fv; mask = msk) catch e; e isa InterruptException && rethrow(); nothing end
         end
         _optimize_with_analytic(negll, ag, θ0, ls, opts)
     else

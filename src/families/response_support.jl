@@ -5,6 +5,39 @@
 # an `InexactError` that does not mention the data. Only observed cells are checked, so
 # `missing` entries and `mask = false` cells (the documented NA route) are untouched.
 
+# Big-number responses. Every fit object stores `Float64` (or `Int`), so a `BigFloat` /
+# `BigInt` response matrix (also `Union{Missing, BigFloat}` / `Union{Missing, BigInt}`) is
+# converted once at the top of a public fitter: `BigInt` to `Int`, `BigFloat` (or a mix) to
+# `Float64`, `missing` kept. Any other `Y` comes back as the same object, with no copy, so
+# an ordinary `Float64` / `Int` response takes exactly the path it always took. A `BigInt`
+# beyond `Int` or a finite `BigFloat` too large for `Float64` is a named `ArgumentError`. A
+# `NaN` or `Inf` is passed on as `Float64`, so the fitter treats it as it does in a `Float64`
+# response: a placeholder where the cell is masked, an error where it is observed.
+function _ordinary_response(Y::AbstractMatrix; caller::AbstractString = "fitter")
+    T = Base.nonmissingtype(eltype(Y))
+    (T !== Union{} && T <: Union{BigFloat, BigInt}) || return Y
+    target = T <: BigInt ? Int : Float64
+    out = similar(Y, Missing <: eltype(Y) ? Union{Missing, target} : target)
+    for I in eachindex(Y)
+        v = Y[I]
+        if ismissing(v)
+            out[I] = missing
+        elseif v isa BigInt
+            typemin(Int) <= v <= typemax(Int) || throw(ArgumentError(
+                "$caller: Y[$(join(Tuple(CartesianIndices(Y)[I]), ", "))] = $v is a BigInt " *
+                "too large for Int; pass an ordinary Int or Float64 response"))
+            out[I] = Int(v)
+        else
+            x = Float64(v)
+            isfinite(x) || !isfinite(v) || throw(ArgumentError(
+                "$caller: Y[$(join(Tuple(CartesianIndices(Y)[I]), ", "))] = $v is too " *
+                "large for Float64; pass an ordinary Float64 response"))
+            out[I] = x
+        end
+    end
+    return out
+end
+
 # Does the response `y` lie in the support named by `kind`?
 # True when every entry of `Y` is a finite integer count (Integral eltype or
 # Float64 0.0 / 1.0 style promotion after fit).
@@ -28,6 +61,8 @@ end
 # convert counts with `Int(y)`, which would stop with an `InexactError` that does not name the
 # cell. `mask` marks the observed cells (`nothing` = all); `missing` cells are skipped.
 function _require_int_range(Y::AbstractMatrix, caller::AbstractString; mask = nothing)
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $(size(Y))"))
     @inbounds for i in axes(Y, 2), t in axes(Y, 1)
         (mask === nothing || mask[t, i]) || continue
         v = Y[t, i]

@@ -243,7 +243,8 @@ function fit_constrained_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family
             fam = _cov_family(family, disp)
             -_marginal_loglik_offset(fam, Y, Nm, Λ, β, O, lk;
                                      maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
