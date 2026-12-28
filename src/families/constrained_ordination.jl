@@ -101,6 +101,8 @@ function _constrained_residual_modes(fit::ConstrainedOrdinationFit,
         Y::AbstractMatrix{<:Real}, X::AbstractMatrix{<:Real},
         Nm::AbstractMatrix)
     p, n = size(Y); K = size(fit.Λ, 2)
+    size(X, 1) == n ||
+        throw(DimensionMismatch("X has $(size(X, 1)) rows; Y has $n sites"))
     fam = _cov_family(fit.family, fit.dispersion)
     O = _build_offset_constrained(fit.Λ, fit.B, X)
     U = Matrix{Float64}(undef, K, n)
