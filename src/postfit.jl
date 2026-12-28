@@ -338,7 +338,7 @@ end
 
 """
     getLV(fit::GllvmFit, y; X=nothing, X_lv=nothing,
-          component=:total, rotate=true, mask=nothing, offset=nothing) -> n×K matrix
+          component=:total, rotate=true, level=:unit, mask=nothing, offset=nothing) -> n×K matrix
 
 Conditional latent-variable scores (site ordination): the Gaussian posterior
 mean `mₛ = (I + Λᵀ Ψ⁻¹ Λ)⁻¹ Λᵀ Ψ⁻¹ (yₛ − μₛ)`, with residual covariance
