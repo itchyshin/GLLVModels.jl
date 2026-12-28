@@ -547,6 +547,31 @@ function _nb_poisson_ridge_polish(negll, res, ls, opts, first_log_r::Integer;
     return (θ, f0, conv, iters)
 end
 
+# Second start for `fit_nb_gllvm_grouped` (#784). Finite-difference L-BFGS from the default
+# start can stop at a clearly worse local maximum of the grouped NB2 Laplace objective
+# (ade4::mollusc, 15 taxa x 163 sites, K = 2: -3129.5314, with `converged = true`; the exact-
+# gradient dense-BFGS route of `fit_nb_gllvm_grouped_cov` reaches -3121.1644 from the same
+# start, which is gllvmTMB's optimum). Neither route dominates (a 15 x 81 subsample of the
+# same data ends 1.99 higher on the finite-difference route), so the caller runs both and
+# keeps the better. This is the same route, boundary restart and ridge polish as the
+# covariate fitter's `_fit_from`, with no covariates (q = 0, so θ is `[β; pack(Λ); log r]`).
+# `Yc` is the integer response, `msk` the observation mask, `θ0` the default start.
+# Returns `(θ, nll, converged, iterations)`.
+# `stage_callback` (optional) receives each outer attempt for the fit's optimizer record.
+function _nb_grouped_exact_route(negll, Yc, θ0, p, K, rr, G, gidx, link, msk, hessian,
+                                 newton_maxiter, newton_tol, opts; stage_callback = nothing)
+    X0 = zeros(p, size(Yc, 2), 0)
+    grad = θ -> _nb_grouped_cov_negll_grad(Yc, X0, θ, p, 0, K, rr, G, gidx, link, msk,
+                                           hessian, newton_maxiter, newton_tol)
+    alg = _COV_BFGS()
+    r = _optimize_with_analytic(negll, grad, copy(θ0), alg, opts)
+    stage_callback === nothing || stage_callback(:initial, alg, r; accepted = true)
+    r = _nb_boundary_restart(negll, r, alg, opts, p + rr + 1; grad = grad,
+                             stage_callback = stage_callback)
+    return _nb_poisson_ridge_polish(negll, r, alg, opts, p + rr + 1; grad = grad,
+                                    stage_callback = stage_callback)
+end
+
 """
     NBGroupedFit
 
@@ -683,7 +708,7 @@ end
 """
     fit_nb_gllvm_grouped(Y; K, group=1:p, n_init=1, link=LogLink(), mask=nothing, offset=nothing,
                          hessian=:observed, β_init=nothing, Λ_init=nothing,
-                         optimizer=nothing, …) -> NBGroupedFit
+                         routes=:both, optimizer=nothing, …) -> NBGroupedFit
 
 Fit a negative-binomial GLLVM with grouped / species-specific dispersion (gllvm's
 `disp.group`): species `t` shares dispersion `r_group[group[t]]`. `group` is a
@@ -697,9 +722,21 @@ point with the boundary groups at `r = 1` (together, and each on its own when th
 are several) and keeps the best restart only if its log-likelihood is higher by
 more than `1e-6`; otherwise the boundary fit stands and is flagged in
 `dispersion_boundary` (which flags both ends; only `r < 1e-6` also makes `converged`
-false, `r > 1e6` warns). `iterations` then counts the kept run only. On small data the
-likelihood can have several maxima, so this improves the local search but does not
-guarantee the global maximum. The per-site mode search is damped and falls back to
+false, `r > 1e6` warns). `iterations` then counts the kept run only. `routes` picks the
+optimiser route. With the default `:both`, for the log link without an `offset`, the fit
+also runs a second start from the same initial point on the exact-gradient dense-BFGS route
+that [`fit_nb_gllvm_grouped_cov`](@ref) uses (with its own boundary restart and polish), and
+keeps whichever of the two ends higher by more than `1e-6`; a tie keeps the L-BFGS fit
+(#784: on `ade4::mollusc`, 15 taxa × 163 sites, K = 2, L-BFGS alone stopped 8.37 below
+gllvmTMB's optimum). `:lbfgs` runs only the L-BFGS route (exact gradient on the log link,
+finite-difference otherwise) and `:exact` only the dense-BFGS exact-gradient route
+(log link, no `offset`; a different local search). `:both` costs the L-BFGS fit plus the
+exact-route fit and keeps the better; a tie keeps L-BFGS. With another link or an
+`offset`, `:both` is the L-BFGS route alone and `:exact` raises an `ArgumentError`. An explicit
+`optimizer` also makes `:both` run only the selected method (no second start), and `:exact`
+with an explicit `optimizer` raises an `ArgumentError`.
+On small data the likelihood can have several maxima, so this improves the local search
+but does not guarantee the global maximum. The per-site mode search is damped and falls back to
 an exact observed-curvature Newton search where Fisher scoring does not converge; a
 site that still fails makes the objective return its failure sentinel. With one group this
 matches [`fit_nb_gllvm`](@ref) when `hessian=:fisher`. `hessian=:observed` (the
@@ -734,12 +771,20 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         group::AbstractVector{<:Real} = collect(1:size(Y, 1)),
         link::Link = LogLink(), mask = nothing, offset = nothing,
         hessian::Symbol = :observed, β_init = nothing, Λ_init = nothing,
-        optimizer = nothing, g_tol::Real = 1e-5, iterations::Integer = 500,
+        routes::Symbol = :both, optimizer = nothing,
+        g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _check_laplace_log_link_only(link, "fit_nb_gllvm_grouped", "NB2 grouped-dispersion")
+    routes in (:both, :lbfgs, :exact) ||
+        throw(ArgumentError("routes must be :both, :lbfgs or :exact; got :$routes"))
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
                                caller = "fit_nb_gllvm_grouped")
+    exact_ok = link isa LogLink && offset === nothing   # the exact gradient needs both
+    routes === :exact && !exact_ok && throw(ArgumentError(
+        "routes = :exact needs the log link and no offset"))
+    routes === :exact && optimizer !== nothing && throw(ArgumentError(
+        "routes = :exact runs its own dense-BFGS route and cannot take an explicit optimizer"))
     length(group) == p || throw(ArgumentError("length(group)=$(length(group)) must equal p=$p"))
     _check_grouped_hessian(hessian, "fit_nb_gllvm_grouped")
     group = _whole_ids(group, "group")
@@ -785,34 +830,71 @@ function _fit_nb_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     derivative = link isa LogLink ? :analytic : :finite_difference
     callback(name, method, result; accepted = false) =
         _optimizer_stage!(stages, name, method, derivative, stage_controls, result; accepted)
-    # Exact gradient under LogLink: the covariate fitter's (`_nb_grouped_cov_negll_grad`)
-    # with no covariates (q = 0) and this fit's offset; θ has the same layout. The
-    # finite-difference gradient cost 2·(p + rr + G) Laplace passes per step and made
-    # per-species fits take minutes at p = 30 (#552: 494 s against tmb's 7 s). Only the
-    # gradient changes: the optimisers stay as they were (L-BFGS, then the restart and
-    # the BFGS ridge polish). Dense BFGS from the start, as the covariate fitter uses,
-    # picks a different local maximum on test/fixtures/nb2_restart_seed52.toml
-    # (-833.6085 against -833.1814). Other links keep the finite-difference gradient.
-    X0 = zeros(p, n, 0)
-    grad = link isa LogLink ?
-        (θ -> _nb_grouped_cov_negll_grad(Yc, X0, θ, p, 0, K, rr, G, gidx, link, msk,
-                                         hessian, newton_maxiter, newton_tol;
-                                         offset = offset)) : nothing
-    res = grad === nothing ? Optim.optimize(negll, θ0, ls, opts; autodiff = :finite) :
-                             _optimize_with_analytic(negll, grad, θ0, ls, opts)
-    callback(:initial, ls, res; accepted = true)
-    res = _nb_boundary_restart(negll, res, ls, opts, p + rr + 1; grad = grad,
-                               stage_callback = callback)
-    explicit = optimizer !== nothing
-    if !explicit || ls isa Optim.BFGS
-        θ̂, nll, conv0, iters0 = _nb_poisson_ridge_polish(negll, res, ls, opts, p + rr + 1;
-            grad = grad, alg = explicit ? ls : Optim.BFGS(linesearch = Optim.LineSearches.BackTracking(order = 3)),
-            stage_callback = callback)
+    # The exact-gradient dense-BFGS route (#784) always has the analytic gradient. Its stages
+    # carry an `exact_` prefix in the optimizer record.
+    function exact_callback(into)
+        return (name, method, result; accepted = false) ->
+            _optimizer_stage!(into, Symbol(:exact_, name), method, :analytic, stage_controls,
+                              result; accepted)
+    end
+    if routes === :exact
+        θ̂, nll, conv0, iters0 = _nb_grouped_exact_route(negll, Yc, θ0, p, K, rr, G, gidx, link,
+                                                        msk, hessian, newton_maxiter,
+                                                        newton_tol, opts;
+                                                        stage_callback = exact_callback(stages))
     else
-        θ̂ = Optim.minimizer(res)
-        nll = Optim.minimum(res)
-        conv0 = Optim.converged(res)
-        iters0 = Optim.iterations(res)
+        # Exact gradient under LogLink: the covariate fitter's (`_nb_grouped_cov_negll_grad`)
+        # with no covariates (q = 0) and this fit's offset; θ has the same layout. The
+        # finite-difference gradient cost 2·(p + rr + G) Laplace passes per step and made
+        # per-species fits take minutes at p = 30 (#552: 494 s against tmb's 7 s). Only the
+        # gradient changes: the optimisers stay as they were (L-BFGS, then the restart and
+        # the BFGS ridge polish). Dense BFGS from the start (the #784 `:exact` route) is a
+        # different local search and is the second start under `:both`. Other links keep the
+        # finite-difference gradient.
+        X0 = zeros(p, n, 0)
+        grad = link isa LogLink ?
+            (θ -> _nb_grouped_cov_negll_grad(Yc, X0, θ, p, 0, K, rr, G, gidx, link, msk,
+                                             hessian, newton_maxiter, newton_tol;
+                                             offset = offset)) : nothing
+        res = grad === nothing ? Optim.optimize(negll, θ0, ls, opts; autodiff = :finite) :
+                                 _optimize_with_analytic(negll, grad, θ0, ls, opts)
+        callback(:initial, ls, res; accepted = true)
+        res = _nb_boundary_restart(negll, res, ls, opts, p + rr + 1; grad = grad,
+                                   stage_callback = callback)
+        explicit = optimizer !== nothing
+        if !explicit || ls isa Optim.BFGS
+            θ̂, nll, conv0, iters0 = _nb_poisson_ridge_polish(negll, res, ls, opts, p + rr + 1;
+                grad = grad, alg = explicit ? ls : Optim.BFGS(linesearch = Optim.LineSearches.BackTracking(order = 3)),
+                stage_callback = callback)
+        else
+            θ̂ = Optim.minimizer(res)
+            nll = Optim.minimum(res)
+            conv0 = Optim.converged(res)
+            iters0 = Optim.iterations(res)
+        end
+        if routes === :both && exact_ok && !explicit
+            # #784: second start on the dense-BFGS exact-gradient route; keep it only if
+            # better by more than 1e-6 (a tie keeps the L-BFGS fit above). Skipped under an
+            # explicit `optimizer`: the caller chose the one method to run.
+            stages2 = OptimizerStage[]
+            θ̂2, nll2, conv2, iters2 = _nb_grouped_exact_route(negll, Yc, θ0, p, K, rr, G, gidx,
+                                                              link, msk, hessian,
+                                                              newton_maxiter, newton_tol, opts;
+                                                              stage_callback = exact_callback(stages2))
+            r̂g1 = exp.(θ̂[(p + rr + 1):(p + rr + G)])
+            r̂g2 = exp.(θ̂2[(p + rr + 1):(p + rr + G)])
+            first_bad = _nll_failed(nll) || !all(isfinite, r̂g1) || any(_dispersion_group_lower_boundary(r̂g1))
+            second_bad = _nll_failed(nll2) || !all(isfinite, r̂g2) || any(_dispersion_group_lower_boundary(r̂g2))
+            second_wins = !second_bad && (first_bad || nll2 < nll - 1e-6)
+            # Every attempt stays in the record; only a winning second start keeps accepted stages.
+            for s in stages2
+                push!(stages, OptimizerStage(s.name, s.method, s.derivative, s.controls,
+                                             s.result, second_wins && s.accepted))
+            end
+            if second_wins
+                θ̂, nll, conv0, iters0 = θ̂2, nll2, conv2, iters2
+            end
+        end
     end
     β̂ = θ̂[1:p]
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
@@ -2022,14 +2104,14 @@ objective; set `hessian=:fisher` to retain the expected-information approximatio
 `n_init` (default `1`, a single start; the call is then exactly the fit without the keyword)
 fits from `n_init` starts and returns the one with the highest log-likelihood, preferring
 converged fits, with the same seeding and selection as `n_init` in
-[`fit_nb_gllvm_grouped`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
+[`fit_nb_gllvm`](@ref) (start 1 is the usual warm start or your `Λ_init`; starts
 `2:n_init` use seeded lower-triangular `0.3 * randn` loadings). Fit time is roughly `n_init`
 times the single-start time. On small data with strong overdispersion use `n_init = 5`.
 `link` must be `LogLink()`; any other link gives an `ArgumentError` (refs #1161).
 """
 function fit_gamma_gllvm_grouped(Y::AbstractMatrix; K::Integer, n_init::Integer = 1, kwargs...)
     n_init >= 1 || throw(ArgumentError("fit_gamma_gllvm_grouped: n_init must be at least 1; got $n_init"))
-    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs)
+    return _best_of_starts(_fit_gamma_gllvm_grouped_start, Y, K, n_init, kwargs; reports_stall = true)
 end
 
 # One Laplace grouped fit from a single start (the historical `fit_gamma_gllvm_grouped` body).
@@ -2039,7 +2121,7 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
         hessian::Symbol = :observed,
         Λ_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, stalled = Ref(false))
     _check_laplace_log_link_only(link, "fit_gamma_gllvm_grouped", "Gamma grouped-dispersion")
     p, n = size(Y)
     offset = _normalize_offset(offset, p, n; Y = Y, mask = mask,
@@ -2105,8 +2187,11 @@ function _fit_gamma_gllvm_grouped_start(Y::AbstractMatrix; K::Integer,
     any(boundary) && @warn "Gamma grouped-dispersion fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && @warn "Gamma grouped-dispersion fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
-    loglik, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
+    stalled[] = !conv && !any(boundary) &&
+        _eta_cap_verdict(_fit_verdict(res)[2], link, β̂, offset; mask = msk, caller = "fit_gamma_gllvm_grouped")
     return GammaGroupedFit(β̂, Λ̂, α̂g, gidx, link, loglik, conv && !any(boundary), iters, hessian,
                            boundary, _stored_offset(offset), upper)
 end
@@ -2290,7 +2375,8 @@ function fit_gamma_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray{<:Real,
     any(boundary) && @warn "Gamma grouped-cov fit reached the per-group lower boundary (α below 1e-6) for group(s) $(findall(boundary)); those groups' shape is at the extreme-overdispersion limit on this data, and optimizer convergence flags are unreliable for them." maxlog=1
     upper = _gamma_shape_upper(α̂g)
     any(upper) && @warn "Gamma grouped-cov fit has shape α above 1e5 for group(s) $(findall(upper)) (largest $(round(maximum(α̂g); sigdigits = 3))); the likelihood can be nearly flat in a large shape, so these values may be an upper-boundary stop rather than a sharp estimate. The fit's other estimates are unaffected, and converged is not affected by this (see fit.dispersion_upper)." maxlog=1
-    loglik, conv, iters = _fit_verdict(res)
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    loglik, conv, iters = _fit_verdict(res, negll)
     conv = _eta_cap_verdict(conv, link, β̂, _build_offset(X_fit, γ̂_free); mask = msk,
                             caller = "fit_gamma_gllvm_grouped_cov")
     return GammaGroupedCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, α̂g, gidx, link,
