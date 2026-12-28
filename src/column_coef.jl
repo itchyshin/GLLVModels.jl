@@ -320,7 +320,7 @@ end
 
 # L-BFGS from one start. The default HagerZhang search can try a NaN step near the optimum, and then
 # stops with an assertion. Repeat that start with BackTracking. The fit uses this only when the
-# default search gave a result from no start.
+# default search gave a result from no start, and only if it ends at a stationary point.
 function _column_coef_optimize(nll, θ0, opts)
     try
         return optimize(nll, θ0, LBFGS(), opts; autodiff=:forward)
@@ -543,15 +543,18 @@ function fit_gaussian_column_coef(Y::AbstractMatrix, predictors::AbstractVecOrMa
         end
     end
     # No start gave a result: repeat the dropped starts with BackTracking. There is no fit for
-    # these to replace, and they are never reported as converged.
+    # these to replace. A repeat is used only if it ends at a stationary point: on tables with
+    # almost no residual variation it can stop far from one, at a rounding artefact.
     if best_θ === nothing
         for θ0 in dropped
             res = _column_coef_optimize(nll, θ0, opts)
             val = Optim.minimum(res)
-            if isfinite(val) && val < best_val
+            if isfinite(val) && val < best_val && Optim.converged(res) &&
+               maximum(abs, ForwardDiff.gradient(nll, Optim.minimizer(res))) <= g_tol
                 best_val = val
                 best_θ = Optim.minimizer(res)
                 best_iter = Optim.iterations(res)
+                best_conv = true
             end
         end
     end
