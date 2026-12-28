@@ -249,6 +249,12 @@ function _g5()
                 m = fit_gaussian_reml(randn(r2, p, n), randn(r2, p, n, q); K = K, algorithm = :ai_reml)
                 @test !m.converged || m.σ_eps > 1e-4
             end
+            # The likelihood levels off as σ → 0: a flat end, not a maximum.
+            for (seed, n, q) in ((1, 2, 2), (11, 3, 3), (14, 3, 3), (15, 3, 4))
+                r2 = MersenneTwister(seed)
+                m = fit_gaussian_reml(randn(r2, 2, n), randn(r2, 2, n, q); K = 1, algorithm = :ai_reml)
+                @test !m.converged
+            end
         end
         @testset "first diagonal loading zero" begin
             y1 = copy(y)

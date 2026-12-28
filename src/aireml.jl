@@ -202,11 +202,16 @@ function _aireml_verdict(st::_AIREMLState, d::_AIREMLProblem, inf = _aireml_info
     cE = _aireml_damped_cholesky(E, 1e-8)
     issuccess(cE) || return :not_yet, st.θ
     0.5 * dot(inf.g, cE \ inf.g) <= _aireml_tol(st.f) || return :not_yet, st.θ
-    if st.σ² <= 1e-6            # σ → 0 with a likelihood that never turns down: no maximum
-        lower = _aireml_state(vcat(st.θ[1:(end - 1)], st.θ[end] - log(10)), d)
-        lower !== nothing && lower.f <= st.f + _aireml_tol(st.f) && return :not_yet, st.θ
-    end
     sv = svd(st.Λ)
+    if st.σ² <= 1e-6
+        # Is σ determined at all? Cut it tenfold with Σ unchanged along the latent axes. With ν
+        # residual contrasts left for σ, a maximum loses about 47ν log-likelihood units; when
+        # the likelihood only levels off as σ → 0 there is no maximum and it loses almost none.
+        Λlow = sv.U .* sqrt.(sv.S .^ 2 .+ 0.99 * st.σ²)'
+        θlow = vcat(pack_lambda(_lower_triangular_loadings(Λlow * sv.Vt)), st.θ[end] - log(10))
+        low = _aireml_state(θlow, d)
+        low !== nothing && low.f <= st.f + 1 && return :not_yet, st.θ
+    end
     lost = findall(sv.S .^ 2 .<= 1e-8 * st.σ²)
     if !isempty(lost)
         # The gradient of a zero column is zero whatever the data say; G_Σ decides. Here
