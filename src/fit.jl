@@ -434,15 +434,19 @@ gllvmTMB terms are `fit_kernel_indep_gllvm` for a standalone `phylo_indep()`
 and `fit_phylo_latent_gllvm(...; unique = true)` for the paired form (the
 latter a documented extra, not yet a verified twin).
 """
-# Least-squares residuals of `y` on `X` via pivoted QR (`A \ yf`), avoiding
-# normal-equation squaring of condition numbers and `SingularException`.
+# Least-squares residuals of `y` on `X` via `A \ yf` (pivoted QR for rectangular
+# designs, LU for square designs), avoiding normal-equation squaring of condition numbers.
 function _gaussian_ols_resid(y::AbstractMatrix, X::AbstractArray{<:Real, 3}, q::Integer)
     p, n = size(y)
     yf = vec(Matrix{Float64}(y))
     A = reshape(Array{Float64, 3}(X), p * n, Int(q))
     β = try
         A \ yf
-    catch
+    catch err
+        err isa Union{LinearAlgebra.LAPACKException,
+                      LinearAlgebra.SingularException,
+                      DimensionMismatch,
+                      DomainError} || rethrow()
         return nothing
     end
     return reshape(yf .- A * β, p, n)

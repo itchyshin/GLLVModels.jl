@@ -67,6 +67,8 @@ _mean_X(fit::GllvmFit, X, n) =
 # constant/collinear rows leaving rank(R) ≤ K for K < p or rank(R) < p for K = p).
 function _check_gaussian_intercept_variance(Y::AbstractMatrix, K::Integer, common::Bool)
     p, n = size(Y)
+    # Out-of-range K and n < p (including n = 1, p > 1) delegate to fit_gaussian_gllvm's
+    # canonical K / n_sites ≥ p ArgumentErrors rather than suggesting a zero-mean fit.
     (1 <= K <= p && n >= p) || return nothing
     all(v -> v isa Real && isfinite(v), Y) || return nothing
     if n < 2

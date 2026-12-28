@@ -124,4 +124,53 @@ using Test, GLLVModels, Distributions
         @test f2.converged
         @test isfinite(f2.logLik)
     end
+
+    @testset "n = 1, p > 1 matrices (n_sites < p)" begin
+        for Y in (ones(2, 1), reshape([1.0, 2.0], 2, 1),
+                  reshape([1.0, 2.0, 3.0], 3, 1), fill(1, 2, 1))
+            for f in (() -> fit_gllvm(Y; family = Normal(), K = 1),
+                      () -> fit_gaussian_gllvm(Y; K = 1))
+                e = err_of(f)
+                @test e isa ArgumentError
+                @test !(e isa AssertionError)
+                @test occursin("n_sites", e.msg)
+            end
+        end
+
+        for Y in (reshape([1.0, 2.0], 2, 1), reshape([1.0, 2.0, 3.0], 3, 1))
+            for f in (() -> fit_gllvm(Y; family = Normal(), K = 2),
+                      () -> fit_gaussian_gllvm(Y; K = 2))
+                e = err_of(f)
+                @test e isa ArgumentError
+                @test !(e isa AssertionError)
+                @test occursin("n_sites", e.msg)
+            end
+        end
+
+        # Masked and common-intercept phylo routes on 2x1 also fail cleanly with ArgumentError
+        Y21 = reshape([1.0, 2.0], 2, 1)
+        e_mask = err_of(() -> fit_gllvm(Y21; family = Normal(), K = 1, mask = trues(2, 1)))
+        @test e_mask isa ArgumentError
+        @test !(e_mask isa AssertionError)
+        @test occursin("n_sites", e_mask.msg)
+
+        e_phy = err_of(() -> fit_gllvm(Y21; family = Normal(), K = 1,
+            Σ_phy = [1.0 0.3; 0.3 1.0], has_phy_unique = true))
+        @test e_phy isa ArgumentError
+        @test !(e_phy isa AssertionError)
+        @test occursin("n_sites", e_phy.msg)
+    end
+
+    @testset "_gaussian_ols_resid solve failure handling" begin
+        y = [1.0 2.0]
+        X_sing = zeros(1, 2, 2)
+        X_sing[1, 1, :] .= 1.0
+        X_sing[1, 2, :] .= 2.0
+        @test GLLVModels._gaussian_ols_resid(y, X_sing, 2) === nothing
+
+        X_ok = zeros(1, 2, 2)
+        X_ok[1, 1, 1] = 1.0
+        X_ok[1, 2, 2] = 1.0
+        @test GLLVModels._gaussian_ols_resid(y, X_ok, 2) == zeros(1, 2)
+    end
 end
