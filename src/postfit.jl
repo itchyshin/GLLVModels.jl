@@ -109,15 +109,6 @@ function _postfit_Y_mask(Y::AbstractMatrix, mask, placeholder)
     return Y, nothing
 end
 
-# `NaN` at the unobserved cells of a residual matrix (the R `NA` rule).
-function _nan_unobserved!(R::AbstractMatrix, mask)
-    mask === nothing && return R
-    @inbounds for I in eachindex(R)
-        mask[I] || (R[I] = NaN)
-    end
-    return R
-end
-
 # Offset for the latent-mode search of a Laplace `predict` (DATA-OFF-PREDICT, maintainer ruling
 # 2026-10-05, vault D-319, option (b)). `modes = :refit` (the default) re-solves the modes at the
 # prediction offset `O`, as before. `modes = :training` keeps the training units' modes, searched at
