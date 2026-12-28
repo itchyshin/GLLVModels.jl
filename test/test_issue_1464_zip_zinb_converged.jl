@@ -19,8 +19,10 @@ using Test, GLLVModels, Distributions, Random, Logging
         @test !fit.converged
         @test isfinite(fit.loglik)
         # the switch that bootstrap refits use: no warning, no flag, the same numbers
+        # bootstrap refits also switch off the flat-NB2-size flag (refs #2046)
+        size_off = fitter === fit_zinb_gllvm ? (; _flag_flat_size = false) : (;)
         @test isempty(warns(() -> (quiet = fitter(copy(Y); K = 1, iterations = 150,
-                                                  _warn_zero_columns = false))))
+                                                  _warn_zero_columns = false, size_off...))))
         @test quiet.converged
         @test quiet.loglik == fit.loglik && quiet.βc == fit.βc && quiet.βz == fit.βz && quiet.Λc == fit.Λc
         @test isempty(warns(() -> GLLVModels._family_ci(fit, Y).refit(Y)))
@@ -46,7 +48,8 @@ end
         @test occursin("the fit is reported as not converged", only(w))
         @test !fit.converged
         @test isfinite(fit.loglik)
-        @test isempty(warns(() -> (quiet = fitter(Y; X = X, K = 1, _warn_zero_columns = false))))
+        size_off = fitter === fit_zinb_gllvm_cov ? (; _flag_flat_size = false) : (;)
+        @test isempty(warns(() -> (quiet = fitter(Y; X = X, K = 1, _warn_zero_columns = false, size_off...))))
         @test quiet.converged
         @test quiet.loglik == fit.loglik && quiet.βc == fit.βc && quiet.γc == fit.γc && quiet.Λc == fit.Λc
         # a bootstrap refit is not flagged

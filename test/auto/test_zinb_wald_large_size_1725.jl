@@ -51,7 +51,8 @@ end
 
     Y = _zls1725_data(StableRNG(1), 5, 80)
     fit = fit_zinb_gllvm(Y; K = 1)
-    @test fit.converged
+    # no overdispersion for `r` to measure: a boundary, reported as not converged (refs #2046)
+    @test !fit.converged && fit.size_flagged
     @test fit.r > 1e6                       # counts with no overdispersion: the size runs off
     ref = confint(_zls1725_pin(fit, Y, 1e7), Y)
     nlin = length(ref.term) - 1

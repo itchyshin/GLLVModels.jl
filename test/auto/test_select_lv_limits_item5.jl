@@ -23,8 +23,9 @@ end
                              (HurdlePoisson(), fit_hurdle_poisson_gllvm))
         sel = _sl5_quiet(() -> select_lv(Y; family = family, Kmax = 2))
         # the same choice as without the rule
+        size_off = fitter === fit_zinb_gllvm ? (; _flag_flat_size = false) : (;)   # the other NB2 rule (refs #2046)
         plain = _sl5_quiet(() -> select_lv(Y; family = family, Kmax = 2,
-            _fitter = (Y; family, K, kw...) -> fitter(Y; K = K, _warn_zero_columns = false, kw...)))
+            _fitter = (Y; family, K, kw...) -> fitter(Y; K = K, _warn_zero_columns = false, size_off..., kw...)))
         @test sel.best_k == plain.best_k
         @test sel.bic_sites == plain.bic_sites
         @test plain.best.converged

@@ -287,7 +287,7 @@ end
     phy = GLLVModels.augmented_phy(_XLV_V_TREE)
     p, n = phy.n_leaves, 20
     n_checked = 0
-    n_converged = 0
+    n_settled = 0
     for seed in 1:6, s2 in (0.5, 1e8)
         rng = MersenneTwister(1000 * seed)
         X = reshape(collect(range(-1.0, 1.0; length = n)), n, 1)
@@ -302,7 +302,7 @@ end
         nll = th -> GLLVModels._phylo_beta_xlv_nll_packed(th, Y, p, 1, phy, X; q_lv = 1)
         g = _xlv_v_gnorm(nll, fit.theta_packed)
         n_checked += 1
-        n_converged += fit.converged
+        n_settled += fit.stop_reason in (:converged, :boundary)
         fit.converged && @test g <= 0.05
         fit.converged && @test _xlv_v_left(nll, fit.theta_packed) <= 1e-4
         @test fit.converged == (fit.stop_reason === :converged)
@@ -311,6 +311,8 @@ end
         isfinite(fit.loglik) && @test isapprox(-fit.loglik, nll(fit.theta_packed); rtol = 1e-10)
     end
     @test n_checked == 12
-    # The stall rule must not turn every fit into a failure.
-    @test n_converged >= 1
+    # The stall rule must not turn every fit into a failure. These data carry no phylogenetic
+    # effect, so sigma2_phy ends at zero, which is reported as `:boundary` and not converged
+    # (refs #1749); such a fit has finished its search.
+    @test n_settled >= 1
 end
