@@ -197,8 +197,9 @@ function fit_lognormal_gllvm(Y::AbstractMatrix{<:Real}; K::Integer,
     # σ̂ is on the log scale: below 1e-12 of that scale (at least 1) the responses leave no
     # residual and the likelihood has no maximum.
     σ_floor = 1e-12 * max(sqrt(sum(abs2, R) / length(R)), 1.0)
-    conv = _disp_bound_verdict(gfit.converged, "fit_lognormal_gllvm", "log-scale σ", σ̂, σ_floor,
-                               σ̂ < σ_floor)
+    # Name a σ̂ past its bound even when the Gaussian search already reports no convergence.
+    conv = _disp_bound_verdict(true, "fit_lognormal_gllvm", "log-scale σ", σ̂, σ_floor,
+                               σ̂ < σ_floor) && gfit.converged
     # A Heywood case, by the rule of `fit_gaussian_gllvm`.
     heywood = conv && _flag_limits ? heywood_traits(gfit) : Int[]
     if !isempty(heywood)
