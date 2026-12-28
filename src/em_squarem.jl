@@ -256,14 +256,16 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
                 if _phylo_in_domain(θ′, p, K_B)
                     mapped = try
                         _em_map_phylo(θ′, yf, Σ_phy, p, K_B)
-                    catch
+                    catch e
+                        e isa InterruptException && rethrow()
                         nothing
                     end
                     if mapped !== nothing
                         θ_new, hit_new = mapped
                         ll_new = try
                             _loglik_phylo(θ_new, yf, Σ_phy, p, K_B)
-                        catch
+                        catch e
+                            e isa InterruptException && rethrow()
                             -Inf
                         end
                         if isfinite(ll_new) && ll_new ≥ ll2 - 1e-9
@@ -354,28 +356,26 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
                               λ_init = Λ_B_warm, σ_eps_init = σ_eps_warm,
                               σ_phy_init = σ_phy_init === nothing ? nothing : σ_phy_warm,
                               tol = tol, max_iter = max_iter,
-                              assert_monotone = assert_monotone, _warn_zero = false)
+                              assert_monotone = assert_monotone)
             if isfinite(fb.logLik) && fb.logLik > ll_sq + safety_tol
-                fb.sigma_phy_boundary && _warn_em_phylo_at_zero("em_fit_phylo_squarem")
                 return EMPhyloFit(fb.Λ_B, fb.σ_eps, fb.σ_phy, fb.logLik,
                                   fb.n_iter, fb.converged, fb.loglik_trace,
                                   fb.blup_phy, fb.blup_phi, true,
-                                  fb.sigma_eps_boundary, fb.sigma_phy_boundary)
+                                  fb.sigma_eps_boundary)
             end
         elseif needs_fallback
             fb = em_fit_phylo(yf, K_B, Σ_phy;
                               λ_init = Λ_B_warm, σ_eps_init = σ_eps_warm,
                               σ_phy_init = σ_phy_init === nothing ? nothing : σ_phy_warm,
                               tol = tol, max_iter = max_iter,
-                              assert_monotone = assert_monotone, _warn_zero = false)
+                              assert_monotone = assert_monotone)
             # The polish proved θ_sq is not a maximum; return the best of
             # {θ_polish, plain-EM-from-warm-start}, never the known-worse θ_sq (#146).
             if isfinite(fb.logLik) && fb.logLik > ll_polish
-                fb.sigma_phy_boundary && _warn_em_phylo_at_zero("em_fit_phylo_squarem")
                 return EMPhyloFit(fb.Λ_B, fb.σ_eps, fb.σ_phy, fb.logLik,
                                   fb.n_iter, fb.converged, fb.loglik_trace,
                                   fb.blup_phy, fb.blup_phi, true,
-                                  fb.sigma_eps_boundary, fb.sigma_phy_boundary)
+                                  fb.sigma_eps_boundary)
             end
             # θ_polish is the best candidate: fall through to the common tail,
             # which recomputes BLUPs and log-lik at θ.
@@ -410,15 +410,10 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
     if σ_eps^2 <= _sigma_eps2_data_floor(yf)
         sigma_eps_boundary = true
     end
-    # Unlike `em_fit_phylo`, this only reports a phylogenetic effect that ended at zero. With
-    # `safety_warmstart` the plain-EM run above has already tried again from a larger start.
-    sigma_phy_boundary = !sigma_eps_boundary && _em_phylo_at_zero(Λ_B, σ_eps, σ_phy, Σ_phy)
-    sigma_phy_boundary && _warn_em_phylo_at_zero("em_fit_phylo_squarem")
-    converged = converged && !sigma_eps_boundary && !sigma_phy_boundary
+    converged = converged && !sigma_eps_boundary
     return EMPhyloFit(Matrix{Float64}(Λ_B), σ_eps, Vector{Float64}(σ_phy),
                       ll_final, cycles_run, converged, loglik_trace,
-                      blup_phy, blup_phi, fallback_used, sigma_eps_boundary,
-                      sigma_phy_boundary)
+                      blup_phy, blup_phi, fallback_used, sigma_eps_boundary)
 end
 
 """

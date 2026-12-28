@@ -165,8 +165,8 @@ end
     build_AnB_sparse(Λ_B, σ_eps, σ_phy, phy, n; σ²_phy=1.0, chol_cache=nothing) -> AnBSparseSolver
 
 Factorise the augmented-state representation of `(A + n B)` for the
-phylo_unique model. `phy::AugmentedPhy` supplies the sparse Σ_phy precision;
-`σ²_phy` scales it (Σ_phy = σ²_phy · S Q_cond⁻¹ S').
+`phylo_unique` model. `phy::AugmentedPhy` supplies the sparse `Σ_phy` precision;
+`σ²_phy` scales it (`Σ_phy` = `σ²_phy` · S `Q_cond⁻¹` S').
 
 `chol_cache`, when a `Base.RefValue` (see `_em_phylo_cached_cholesky!` above),
 lets `chol_Q_eff` reuse a prior call's CHOLMOD symbolic analysis when the
@@ -275,7 +275,7 @@ end
 
 Ancestral-state BLUP of the phylo random effect on the data scale,
 `μ_z = n B (A + n B)⁻¹ m` with `m = mean_s(y_s)`, computed via the sparse
-augmented-state solve (no dense Σ_phy). `B v = Λ_φ Σ_phy Λ_φ v` is applied
+augmented-state solve (no dense `Σ_phy`). `B v = Λ_φ Σ_phy Λ_φ v` is applied
 through the same augmented machinery.
 """
 function blup_phylo_sparse(y::AbstractMatrix, Λ_B::AbstractMatrix, σ_eps::Real,
@@ -776,9 +776,6 @@ Result of `em_fit_phylo`. Fields:
 * `sigma_eps_boundary` – `true` iff an M-step replaced `σ_eps²` with the
                  data-relative floor `1e-8 * mean(y.^2)` (rank-K or
                  over-specified `K_B` data). `converged` is then false.
-* `sigma_phy_boundary` – `true` iff the whole phylogenetic effect ended at
-                 zero, next to the loadings and the residual SD, so that this
-                 is the model without it (#1179). `converged` is then false.
 """
 struct EMPhyloFit
     Λ_B::Matrix{Float64}
@@ -792,16 +789,13 @@ struct EMPhyloFit
     blup_phi::Vector{Float64}
     fallback_used::Bool
     sigma_eps_boundary::Bool
-    sigma_phy_boundary::Bool
-    # Defaults keep existing positional constructions with 9 to 11 arguments
+    # Defaults keep existing 9- and 10-argument positional constructions
     # (this file, em_squarem.jl, and the tests) unchanged.
     function EMPhyloFit(Λ_B, σ_eps, σ_phy, logLik, n_iter, converged,
                         loglik_trace, blup_phy, blup_phi,
-                        fallback_used = false, sigma_eps_boundary = false,
-                        sigma_phy_boundary = false)
+                        fallback_used = false, sigma_eps_boundary = false)
         new(Λ_B, σ_eps, σ_phy, logLik, n_iter, converged,
-            loglik_trace, blup_phy, blup_phi, fallback_used, sigma_eps_boundary,
-            sigma_phy_boundary)
+            loglik_trace, blup_phy, blup_phi, fallback_used, sigma_eps_boundary)
     end
 end
 
@@ -884,11 +878,11 @@ end
                  phy=nothing, force_dense_estep=false) -> EMPhyloFit
 
 Gradient-free EM fit of the Gaussian phylogenetic row-model GLLVM (signed
-σ_phy): `K_B` site latent factors plus one per-trait phylogenetic random
+`σ_phy`): `K_B` site latent factors plus one per-trait phylogenetic random
 effect with covariance `(σ_phy σ_phy') ∘ Σ_phy`. Matches
 `fit_gaussian_gllvm(y; K = K_B, has_phy_unique = true, Σ_phy = Σ_phy)`.
 
-`y` is (p, n_sites). `Σ_phy` is the fixed (p × p) tree-derived species
+`y` is (p, `n_sites`). `Σ_phy` is the fixed (p × p) tree-derived species
 covariance. Warm-started from PPCA (`ppca_init`) unless `λ_init`/`σ_eps_init`
 are supplied. Returns an `EMPhyloFit` including the ancestral-state BLUPs
 from the final E-step. If an M-step clamps `σ_eps²` to
@@ -901,11 +895,6 @@ error — a monotone non-decrease is an EM invariant, so a decrease is a bug.
 The check stops once an M-step has clamped `σ_eps²` to the floor: a clamped
 step is not the M-step maximiser, so the invariant no longer applies and the
 fit is returned with `sigma_eps_boundary = true` instead.
-
-If the whole phylogenetic effect ends at zero, the fit is tried once more from
-a larger start, on the scale of the data and of `Σ_phy`, and the better of the
-two is returned. When zero remains the best, `sigma_phy_boundary` is true,
-`converged` is false and a warning says so; the estimates are kept.
 
 E-STEP PATH. The phylo block's per-trait posterior variance `diag(V_φ)` is the
 only O(p³) ingredient of the E-step. When the tree (`phy::AugmentedPhy`) is
@@ -948,8 +937,7 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
                       σ_phy_init = nothing,
                       tol = EM_DEFAULT_TOL, max_iter = 1000, assert_monotone = true,
                       phy::Union{Nothing,GLLVModels.AugmentedPhy{Float64}} = nothing,
-                      force_dense_estep::Bool = false,
-                      _restart_zero::Bool = true, _warn_zero::Bool = true)
+                      force_dense_estep::Bool = false)
     _refuse_na_response("em_fit_phylo", y)
     p, n = size(y)
     K_B ≥ 1 || throw(ArgumentError("K_B must be ≥ 1"))
@@ -1103,31 +1091,10 @@ function em_fit_phylo(y::AbstractMatrix, K_B::Integer, Σ_phy::AbstractMatrix;
     if σ_eps^2 <= _sigma_eps2_data_floor(yf)
         sigma_eps_boundary = true
     end
-    # σ_phy = 0 is a fixed point of the EM map, so a start on the wrong scale can end there
-    # although a better optimum exists (#1179). Try once more from a start on the scale of the
-    # data and of Σ_phy, and keep the better fit.
-    sigma_phy_boundary = !sigma_eps_boundary && _em_phylo_at_zero(Λ_B, σ_eps, σ_phy, Σ_phy)
-    if sigma_phy_boundary && _restart_zero
-        alt = em_fit_phylo(yf, K_B, Σ_phy; λ_init = Λ_B, σ_eps_init = σ_eps,
-                           σ_phy_init = fill(_scaled_sigma_phy_start(yf, Σ_phy), p),
-                           tol, max_iter, assert_monotone, phy, force_dense_estep,
-                           _restart_zero = false, _warn_zero = false)
-        alt.logLik > ll_final && !alt.sigma_phy_boundary && return alt
-    end
-    sigma_phy_boundary && _warn_zero && _warn_em_phylo_at_zero("em_fit_phylo")
-    converged = converged && !sigma_eps_boundary && !sigma_phy_boundary
+    converged = converged && !sigma_eps_boundary
     return EMPhyloFit(Λ_B, σ_eps, σ_phy, ll_final, iters_run, converged,
-                      loglik_trace, blup_phy, blup_phi, false, sigma_eps_boundary,
-                      sigma_phy_boundary)
+                      loglik_trace, blup_phy, blup_phi, false, sigma_eps_boundary)
 end
-
-# Has the whole phylogenetic effect ended at zero? Same test as `fit_gaussian_gllvm`.
-_em_phylo_at_zero(Λ_B, σ_eps, σ_phy, Σ_phy) = _gaussian_phy_at_boundary(
-    (Λ = Λ_B, σ_eps = σ_eps, Λ_phy = nothing, σ_phy = σ_phy), Σ_phy)
-
-_warn_em_phylo_at_zero(caller::AbstractString) = @warn string(caller, ": the phylogenetic ",
-    "effect ended at zero (σ_phy), so this is the model without it. The estimates are kept ",
-    "and the fit is reported as not converged (sigma_phy_boundary = true).")
 
 # Internal PD check for SEM I_obs (comment only; a docstring would trip missing_docs).
 function _observed_information_is_pd(I_obs::AbstractMatrix{<:Real})
@@ -1159,8 +1126,8 @@ For `K_B = 1` this matches the strict-lower-triangular packing that
 `gaussian_nll_packed` / `confint` uses, so the standard errors returned
 here are directly comparable to `confint(fit; y = …)`.
 
-CURRENTLY RESTRICTED TO K_B = 1. For K_B > 1 the strict-upper triangle of
-Λ_B is not enforced by EM (the M-step is rotation-equivariant); SEM on the
+CURRENTLY RESTRICTED TO `K_B` = 1. For `K_B` > 1 the strict-upper triangle of
+`Λ_B` is not enforced by EM (the M-step is rotation-equivariant); SEM on the
 raw `vec(Λ_B)` parameterisation gives a singular `I_obs` along the
 rotation directions. A QR-rotation onto the lower-triangular orbit before
 packing would generalise this; postponed.
