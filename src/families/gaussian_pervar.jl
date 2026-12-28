@@ -562,6 +562,31 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     return _pervar_with_fallback(fit, request, integration_controls)
 end
 
+# Coefficients and convergence verdict at the point where the masked search ended.
+# Which point that is depends on rounding, so the two end states handled here are kept
+# apart from the search and tested on their own (test/test_fix_1107.jl).
+function _pervar_masked_endpoint(Λ, ψ², c², Yf, design, msk, obs_by_site, conv, rescued)
+    φ² = ψ² .+ c²
+    β = try
+        _pervar_profile_beta(Λ, φ², Yf, design, obs_by_site)
+    catch err
+        err isa PosDefException || rethrow()
+        ncell = [count(@view msk[t, :]) for t in axes(msk, 1)]
+        throw(ArgumentError(
+            "fit_gaussian_pervar_gllvm: the search ended at a covariance that cannot be " *
+            "factorised. Trait $(argmin(ncell)) is observed at only $(minimum(ncell)) site(s); " *
+            "drop such a trait, use a smaller K, or pass `fixed_residual_sd`"))
+    end
+    # A rescued search has been where a unique variance underflows. If it ended with one that is
+    # zero to working precision, it is at a boundary, not at a maximum it can vouch for. With a
+    # fixed residual ψ² = 0 is an ordinary value.
+    if rescued && c² == 0 && any(ψ² .< 1e-8 .* (vec(sum(abs2, Λ; dims = 2)) .+ ψ²))
+        conv = false
+        @warn "fit_gaussian_pervar_gllvm: a unique variance ψ² ran to zero (smallest ψ² = $(minimum(ψ²))). A trait seen at very few sites may leave no residual for its variance to describe. The fit is reported as not converged."
+    end
+    return β, conv
+end
+
 # Incomplete responses: L-BFGS on the observed-subvector marginal. EM (`em_fa`)
 # needs a complete scatter, so `method=:em` uses this path too. Placeholders in
 # `Yf` sit only where `msk` is false and are never read.
@@ -663,26 +688,10 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
     Λ_hat = unpack_lambda(θ_Λ_hat, p, K)
     ψ²_hat = exp.(logφ²_hat)
     φ²_hat = ψ²_hat .+ c²
-    β_hat = try
-        _pervar_profile_beta(Λ_hat, φ²_hat, Yf, design, obs_by_site)
-    catch err
-        err isa PosDefException || rethrow()
-        ncell = [count(@view msk[t, :]) for t in 1:p]
-        throw(ArgumentError(
-            "fit_gaussian_pervar_gllvm: the search ended at a covariance that cannot be " *
-            "factorised. Trait $(argmin(ncell)) is observed at only $(minimum(ncell)) site(s); " *
-            "drop such a trait, use a smaller K, or pass `fixed_residual_sd`"))
-    end
     _, conv, iters = _fit_verdict(res)
     ll = -nll(params_hat)
-    conv = conv && isfinite(ll)
-    # A rescued search has been where a unique variance underflows. If it ended with one that is
-    # zero to working precision, it is at a boundary, not at a maximum it can vouch for. With a
-    # fixed residual ψ² = 0 is an ordinary value.
-    if rescued && c² == 0 && any(ψ²_hat .< 1e-8 .* (vec(sum(abs2, Λ_hat; dims = 2)) .+ ψ²_hat))
-        conv = false
-        @warn "fit_gaussian_pervar_gllvm: a unique variance ψ² ran to zero (smallest ψ² = $(minimum(ψ²_hat))). A trait seen at very few sites may leave no residual for its variance to describe. The fit is reported as not converged."
-    end
+    β_hat, conv = _pervar_masked_endpoint(Λ_hat, ψ²_hat, c², Yf, design, msk,
+                                          obs_by_site, conv && isfinite(ll), rescued)
     if rejected_covariances[] > 0
         @warn "Rejected numerically unfactorizable covariance evaluations; no ridge was added" count=rejected_covariances[]
     end
