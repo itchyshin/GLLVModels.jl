@@ -60,21 +60,3 @@ using GLLVModels: nobs, dof, loglikelihood
         end
     end
 end
-
-@testset "select_lv with 0/1 weights uses the same counts (#1598)" begin
-    rng = MersenneTwister(15981)
-    p, n = 4, 40
-    Y = [rand(rng, Poisson(2.0)) for _ in 1:p, _ in 1:n]
-    W = ones(p, n)
-    W[:, 1:3] .= 0
-    f = fit_gllvm(Y; family = Poisson(), K = 1, weights = W)
-    sel = select_lv(Y; family = Poisson(), Kmax = 1, criterion = :bic, weights = W)
-    @test sel.bic[1] ≈ bic(f, Y) rtol = 1e-6
-    @test sel.aic[1] ≈ aic(f) rtol = 1e-6
-    # Three of the 40 sites have only weight-0 cells, so they are not counted as sites.
-    sites = select_lv(Y; family = Poisson(), Kmax = 1, criterion = :bic_sites, weights = W)
-    @test sites.bic_sites[1] ≈ bic(f, n - 3) rtol = 1e-6
-    # Other weights: no log-likelihood to compare, so the sweep stops with the refusal.
-    W[1, 10] = 2.0
-    @test_throws ArgumentError select_lv(Y; family = Poisson(), Kmax = 1, weights = W)
-end

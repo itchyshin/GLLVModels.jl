@@ -39,8 +39,9 @@ using Distributions: Poisson, Exponential
         m = msg(f)
         @test occursin(name, m) && occursin("IdentityLink", m)
     end
-    # A route that is repaired still fits, and the log link is untouched.
-    @test fit_roweffect_gllvm(Y; family = Poisson(), K = 1, link = idl, iterations = 5).link isa G.IdentityLink
+    # The fixed row-effect route refuses every identity link (refs #2044); the log link is untouched.
+    m = msg(() -> fit_roweffect_gllvm(Y; family = Poisson(), K = 1, link = idl))
+    @test occursin("fit_roweffect_gllvm", m) && occursin("IdentityLink", m)
     @test isfinite(fit_exponential_gllvm(E; K = 1, iterations = 5).loglik)
     @test isfinite(fit_quadratic_gllvm(Y; family = Poisson(), K = 1, iterations = 5).loglik)
     @test fit_quadratic_gllvm(Y; family = Poisson(), K = 1, link = idl, iterations = 5).link isa G.IdentityLink

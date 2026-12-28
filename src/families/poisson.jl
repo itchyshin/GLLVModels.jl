@@ -338,6 +338,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
     # NA handling: derive the observation mask (explicit `mask`, else from `missing`)
     # and a sanitized count matrix with a safe placeholder in the masked cells.
     msk = _resolve_obs_mask(mask, Y)
+    msk_obs = msk      # mask and `missing` only: a weight-0 cell stays observed for `nobs` (#1598)
     # Observation weights (p×n, 0 at unobserved cells) multiply each cell's conditional
     # log-density, as gllvmTMB's `weights` do. Not threaded through the X_lv objective.
     if weights !== nothing
@@ -623,7 +624,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
                               derivative = derivative_route, actual = actual_optimizer),
-                          _stored_obs_mask(msk),
+                          _stored_obs_mask(msk_obs),
                           μ̂_trait)
     else
         β̂ = θ̂[1:p]
@@ -642,7 +643,7 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,
                               derivative = derivative_route, actual = actual_optimizer),
-                          _stored_obs_mask(msk),
+                          _stored_obs_mask(msk_obs),
                           μ̂_trait)
     end
 end

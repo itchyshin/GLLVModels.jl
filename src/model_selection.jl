@@ -298,9 +298,8 @@ still report convergence. Healthy sweeps never trigger a refit, so their
 results are unchanged. An interrupt is never swallowed.
 
 The information criteria are read straight off the fits via [`aic`](@ref) and
-[`bic`](@ref) (BIC uses `nobs(fit, Y)`, R's p·n observed-cell count; with Poisson
-`weights` that are all 0 or 1 it counts the weight-1 cells only, while `aicc` keeps
-`nobs`; other weights stop with an error), so the
+[`bic`](@ref) (BIC uses `nobs(fit, Y)`, R's p·n observed-cell count; `weights` are
+refused at entry), so the
 parameter counting matches the single-fit accessors exactly.
 
 Each accepted `K` also gets the extra columns gllvmTMB's `select_lv` prints: `aicc`
@@ -381,13 +380,8 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
     criterion in (:aic, :bic, :bic_sites) ||
         throw(ArgumentError("criterion must be :aic, :bic or :bic_sites; got :$criterion"))
     mask = get(kwargs, :mask, nothing)
-    # A site whose cells all have weight 0 is not in the likelihood, so it is not counted. Only
-    # 0/1 weights get past the first fit: `_loglik` refuses any others.
-    W = _normalize_weights(get(kwargs, :weights, nothing), size(Y)...; Y = Y, mask = mask,
-                           caller = "select_lv")
     observed(i, j) = (mask === nothing || mask[i, j]) &&
-                     !(Y[i, j] isa Missing) && !(Y[i, j] isa AbstractFloat && isnan(Y[i, j])) &&
-                     (W === nothing || W[i, j] > 0)
+                     !(Y[i, j] isa Missing) && !(Y[i, j] isa AbstractFloat && isnan(Y[i, j]))
     nsites = count(j -> any(i -> observed(i, j), axes(Y, 1)), axes(Y, 2))
     Kmax >= 1 || throw(ArgumentError("Kmax must be ≥ 1; got $Kmax"))
 

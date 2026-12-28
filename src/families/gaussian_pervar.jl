@@ -303,7 +303,8 @@ function _pervar_finish(fit::GaussianPerVarFit, request, controls, Y, X, msk)
         @warn string("fit_gaussian_pervar_gllvm: the unique variance ended at zero for ",
             join((string("trait ", t) for t in traits), ", "), ". The estimates are kept and ",
             "the fit is reported as not converged. A trait with the same value everywhere ",
-            "does this, and its log-likelihood then has no upper limit; so does a trait that ",
+            "does this", fit.fixed_residual_sd > 0 ? "" :
+            ", and its log-likelihood then has no upper limit", "; so does a trait that ",
             "the latent variables explain completely (a Heywood case; try a smaller K).")
         (fit.fixed_residual_sd > 0 || _pervar_zero_bounded(fit, traits, Y, X, msk)) &&
             _note_fit_at_limit()
@@ -1054,6 +1055,7 @@ function _fit_gaussian_pervar_weighted(Y, W; K, X, mask, c, c², request,
         c,
         nothing,
         X !== nothing,
+        nothing,
         Matrix{Float64}(W),
     )
     return _pervar_finish(fit, request, integration_controls, Yf, Xf, W .> 0)
