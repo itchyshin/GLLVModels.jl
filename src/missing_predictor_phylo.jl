@@ -30,8 +30,13 @@ using LinearAlgebra
 function _mi_phylo_precompute(A::AbstractMatrix, obs::AbstractVector{<:Integer},
                              mis::AbstractVector{<:Integer})
     Aoo = A[obs, obs]
-    AooInv = inv(Aoo)
-    logdetAoo = logdet(Aoo)
+    # Cholesky solves, not a raw inv(Aoo): on an ill-conditioned phylogenetic A the
+    # explicit inverse loses positive semi-definiteness of the conditional Acond.
+    cholAoo = cholesky(Symmetric(Aoo); check = false)
+    issuccess(cholAoo) || throw(ArgumentError(
+        "fit_gaussian_mi_phylo: the observed-species block of A is not positive definite."))
+    AooInv = Matrix(Symmetric(cholAoo \ Matrix{Float64}(I, length(obs), length(obs))))
+    logdetAoo = logdet(cholAoo)
     if isempty(mis)
         Creg = zeros(0, length(obs))
         Acond = zeros(0, 0)
@@ -39,8 +44,13 @@ function _mi_phylo_precompute(A::AbstractMatrix, obs::AbstractVector{<:Integer},
         Amo = A[mis, obs]
         Aom = A[obs, mis]
         Amm = A[mis, mis]
-        Creg = Amo * AooInv
+        Creg = Matrix(transpose(cholAoo \ Aom))   # Amo * Aoo⁻¹ (A symmetric)
         Acond = Matrix(Symmetric(Amm - Creg * Aom))
+        # Clamp tiny negative rounding eigenvalues to 0 so Acond is positive semi-definite.
+        E = eigen(Symmetric(Acond))
+        if minimum(E.values) < 0
+            Acond = Matrix(Symmetric(E.vectors * Diagonal(max.(E.values, 0.0)) * E.vectors'))
+        end
     end
     return (AooInv = AooInv, logdetAoo = logdetAoo, Creg = Creg, Acond = Acond)
 end
@@ -73,8 +83,12 @@ function _mi_phylo_nll(params, y, xo, obs, mis, pc, p::Int, n::Int, K::Int)
     Σ_R = Λ * Λ' + (σe2 + 1e-8) * I   # tiny floor guards cholesky if σ_eps underflows
     R = y .- mean_s
     rbar = vec(sum(R, dims = 2)) ./ n
-    cholA = cholesky(Symmetric(Σ_R))
-    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B))
+    # check = false: a non-PD trial point returns +Inf so the line search backs off,
+    # not a raw PosDefException out of the fit.
+    cholA = cholesky(Symmetric(Σ_R); check = false)
+    issuccess(cholA) || return convert(T, Inf)
+    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B); check = false)
+    issuccess(cholAnB) || return convert(T, Inf)
     logdetC = (n - 1) * logdet(cholA) + logdet(cholAnB)
 
     quad = zero(T)
@@ -85,6 +99,14 @@ function _mi_phylo_nll(params, y, xo, obs, mis, pc, p::Int, n::Int, K::Int)
     quad += -n * dot(rbar, cholA \ rbar) + n * dot(rbar, cholAnB \ rbar)
     lpY = -0.5 * (p * n * log(2π) + logdetC + quad)
     return -(lpxo + lpY)
+end
+
+# Posterior mean of x_m given Y and x_o: (Vmo⁻¹ + H)⁻¹ (Vmo⁻¹ m + g) rewritten as
+# (I + Vmo H)⁻¹ (m + Vmo g), so a singular (clamped) conditional Vmo is not inverted.
+function _mi_phylo_eblup_missing(Vmo, m_mo, Σ_Rinv, Su, mis, n::Int, b_x)
+    H = n * b_x^2 .* Σ_Rinv[mis, mis]
+    g = b_x .* (Σ_Rinv * Su)[mis]
+    return (I + Vmo * H) \ (m_mo .+ Vmo * g)
 end
 
 """
@@ -196,9 +218,7 @@ function fit_gaussian_mi_phylo(y::AbstractMatrix, x::AbstractVector,
         Su = vec(sum(U, dims = 2))
         Vmo = σ_x^2 .* pc.Acond
         m_mo = α .+ pc.Creg * (xo .- α)
-        prec = inv(Vmo) + n * b_x^2 .* Σ_Rinv[mis, mis]
-        rhs = (Vmo \ m_mo) .+ b_x .* (Σ_Rinv * Su)[mis]
-        eblup[mis] = prec \ rhs
+        eblup[mis] = _mi_phylo_eblup_missing(Vmo, m_mo, Σ_Rinv, Su, mis, n, b_x)
     end
 
     return (b_x = b_x, a = a, α = α, σ_x = σ_x, σ_eps = σ_eps, Λ = Λ,
@@ -219,7 +239,9 @@ end
 # Conditional pieces of x_m given x_o under x ~ N(α1, V).
 function _mi_phylo_cond(V::AbstractMatrix, obs::AbstractVector{<:Integer},
                         mis::AbstractVector{<:Integer})
-    cholVoo = cholesky(Symmetric(V[obs, obs]))
+    cholVoo = cholesky(Symmetric(V[obs, obs]); check = false)
+    # non-PD V (a trial point in the line search): callers return +Inf
+    issuccess(cholVoo) || return cholVoo, nothing, nothing
     if isempty(mis)
         T = eltype(V)
         return cholVoo, zeros(T, 0, length(obs)), zeros(T, 0, 0)
@@ -242,6 +264,7 @@ function _mi_phylo_nugget_nll(params, y, xo, obs, mis, A, p::Int, n::Int, K::Int
     σm2 = exp(2 * params[6 + p * K])
     V = sdx2 .* A .+ σm2 .* Matrix{Float64}(I, p, p)
     cholVoo, Creg, Vcond = _mi_phylo_cond(V, obs, mis)
+    Creg === nothing && return convert(T, Inf)
 
     rxo = xo .- α
     po = length(obs)
@@ -259,8 +282,10 @@ function _mi_phylo_nugget_nll(params, y, xo, obs, mis, A, p::Int, n::Int, K::Int
     Σ_R = Λ * Λ' + (σe2 + 1e-8) * I
     R = y .- mean_s
     rbar = vec(sum(R, dims = 2)) ./ n
-    cholA = cholesky(Symmetric(Σ_R))
-    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B))
+    cholA = cholesky(Symmetric(Σ_R); check = false)
+    issuccess(cholA) || return convert(T, Inf)
+    cholAnB = cholesky(Symmetric(Σ_R .+ n .* B); check = false)
+    issuccess(cholAnB) || return convert(T, Inf)
     logdetC = (n - 1) * logdet(cholA) + logdet(cholAnB)
 
     quad = zero(T)
@@ -303,9 +328,7 @@ function _fit_gaussian_mi_phylo_nugget(y, xo, obs, mis, A, p, n, K, a0, b_x0, α
         U = y .- (a .+ b_x .* xtil_o)
         Su = vec(sum(U, dims = 2))
         m_mo = α .+ Creg * (xo .- α)
-        prec = inv(Vmo) + n * b_x^2 .* Σ_Rinv[mis, mis]
-        rhs = (Vmo \ m_mo) .+ b_x .* (Σ_Rinv * Su)[mis]
-        eblup[mis] = prec \ rhs
+        eblup[mis] = _mi_phylo_eblup_missing(Vmo, m_mo, Σ_Rinv, Su, mis, n, b_x)
     end
 
     ll, conv = _fit_verdict(res)
