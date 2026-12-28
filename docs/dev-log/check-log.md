@@ -214,7 +214,6 @@ Julia 1.13.4, 1 thread, `julia --project=. --startup-file=no -e 'include(...)'`.
 `test/test_docs_snippets_734_738.jl`: 18 passed, 0 failed (incl. #1192 wording).
 Full `Pkg.test()` not run (time budget). Draft PR; refs #1192.
 2026-12-26: mixed-family NB2 Poisson-limit warning (refs #1023). `test/auto/test_mixed_nb_poisson_limit_warn_1023.jl`, fails before and passes after on kohaku; see after-task `2026-12-26-mixed-nb2-poisson-limit-warn.md`.
-2026-12-26: bare `catch` blocks rethrow `InterruptException` (refs #1049), 80 sites in 22 files of `src/` (the rest is in separate open work). Parsed-source and behaviour test `test/auto/test_bare_catch_interrupt_1049.jl`; see after-task `2026-12-26-bare-catch-rethrow-1049.md`.
 2026-12-26: bare `catch` blocks rethrow `InterruptException` (refs #1049), 81 sites in 23 files of `src/` (the rest is in separate open work). Parsed-source and behaviour test `test/auto/test_bare_catch_interrupt_1049.jl`; see after-task `2026-12-26-bare-catch-rethrow-1049.md`.
 2026-12-26: `n_init` for `fit_studentt_gllvm` (refs #1153, #2173). kohaku, Julia 1.13.1 and 1.10.12, one thread, `--check-bounds=yes`, each file in its own process. `test/auto/test_studentt_n_init_1153.jl` passes on both. Student-t, NB and Poisson `n_init` files pass; full suite not run. See after-task `2026-12-26-studentt-n-init-1153.md`.
 
