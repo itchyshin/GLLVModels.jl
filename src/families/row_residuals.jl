@@ -24,6 +24,11 @@ function _row_residual_cell(::NegativeBinomial, y, μ, N, d, type::Symbol, rng)
     return _ds_z_discrete(_NB2Mean(μ, d), y, rand(rng))   # as `residuals(::NBFit)`
 end
 
+function _row_residual_cell(::NB1, y, μ, N, d, type::Symbol, rng)
+    type === :pearson && return (y - μ) / sqrt(μ * (1 + d))
+    return _ds_z_discrete(_NB2Mean(μ, μ / d), y, rand(rng))   # as `residuals(::NB1Fit)`
+end
+
 function _row_residual_cell(::Gamma, y, μ, N, d, type::Symbol, rng)
     type === :pearson && return (y - μ) / sqrt(μ^2 / d)
     return _ds_z_continuous(Gamma(d, μ / d), max(float(y), 1e-300))
@@ -36,7 +41,7 @@ end
 
 _row_residual_cell(family, y, μ, N, d, type::Symbol, rng) = throw(ArgumentError(
     "residuals for a row-effect fit are available for the Poisson, Binomial, " *
-    "NegativeBinomial, Gamma and Beta families; got $(nameof(typeof(family)))"))
+    "NegativeBinomial, NB1, Gamma and Beta families; got $(nameof(typeof(family)))"))
 
 """
     residuals(fit::RowEffectFit, Y; type=:dunnsmyth, rng=Random.default_rng(), N=nothing) -> p×n matrix
@@ -44,9 +49,9 @@ _row_residual_cell(family, y, μ, N, d, type::Symbol, rng) = throw(ArgumentError
 
 Conditional residuals for a fit with a community row effect, fixed (`RowEffectFit`) or
 random (`RowRandomFit`). `:dunnsmyth` returns randomized quantile residuals `Φ⁻¹(u)`: for
-a Poisson, NegativeBinomial or Binomial fit `u` is uniform on `[F(y−1), F(y)]` (pass a fixed
-`rng` to reproduce); for a Gamma or Beta fit the CDF is continuous and `u = F(y)` with no
-draw. They are approximately N(0,1) under a correct model. `:pearson` returns
+a Poisson, NegativeBinomial, NB1 or Binomial fit `u` is uniform on `[F(y−1), F(y)]` (pass
+a fixed `rng` to reproduce); for a Gamma or Beta fit the CDF is continuous and `u = F(y)`
+with no draw. They are approximately N(0,1) under a correct model. `:pearson` returns
 `(y − E[y]) / √Var[y]`.
 
 The fitted means are those of [`predict`](@ref): `η = β + ρ_s + Λẑ` at the Laplace mode of

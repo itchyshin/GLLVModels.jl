@@ -41,6 +41,7 @@ struct NB1
 end
 
 NB1() = NB1(1.0)
+default_link(::NB1) = LogLink()
 
 # Σ_{k<y} 1/(r+k)² = ψ'(r) − ψ'(r+y), without subtracting nearly equal trigammas when r is
 # large: Stirling series for the difference, every term a positive sum (u^m − v^m with
