@@ -88,6 +88,10 @@ _link_residual_one(::Binomial, link::Link, μ̂::Real, dispersion) =
 _link_residual_one(::NegativeBinomial, ::LogLink, μ̂::Real, dispersion::Real) =
     trigamma(max(dispersion, 1e-12))
 
+# Scalar dispersion is reused for every trait; a per-trait vector is indexed.
+_fit_dispersion_at(disp, ::Integer) = disp
+_fit_dispersion_at(disp::AbstractVector, t::Integer) = disp[t]
+
 # Gamma-log: trigamma(shape). extract-sigma.R 182–183 (nu_hat = 1/σ², the shape).
 # GLLVModels.jl carries the shape α directly (Var = μ²/α), so dispersion == α.
 _link_residual_one(::Gamma, ::LogLink, μ̂::Real, dispersion::Real) =
@@ -190,6 +194,14 @@ function _trait_mean_fitted(fit::NBFit, Y::AbstractMatrix; mask = nothing)
     μ = linkinv.(Ref(fit.link), η)
     return _masked_trait_mean(μ, mask)
 end
+function _trait_mean_fitted(fit::NBGroupedFit, Y::AbstractMatrix; mask = nothing)
+    Z = getLV(fit, Y; rotate = false, mask = mask)
+    η = fit.β .+ fit.Λ * Z'
+    O = _laplace_prediction_offset(fit.offset, Y, nothing, mask, "link_residual")
+    O === nothing || (η .+= O)
+    μ = linkinv.(Ref(fit.link), η)
+    return _masked_trait_mean(μ, mask)
+end
 function _trait_mean_fitted(fit::GammaFit, Y::AbstractMatrix; mask = nothing)
     if _has_lv_predictor(fit)
         # X_lv fit: per-site scores need X_lv (absent here); the marginal per-trait
@@ -230,6 +242,7 @@ end
 _fit_dispersion(::PoissonFit)  = nothing
 _fit_dispersion(::BinomialFit) = nothing
 _fit_dispersion(fit::NBFit)    = fit.r
+_fit_dispersion(fit::NBGroupedFit) = fit.r_group[fit.group]
 _fit_dispersion(fit::GammaFit) = fit.α
 _fit_dispersion(fit::BetaFit)  = fit.φ
 _fit_dispersion(fit::StudentTFit) = fit.σ
@@ -240,6 +253,7 @@ _fit_dispersion(::OrdinalPerTraitFit) = nothing
 _fit_family(::PoissonFit)  = Poisson()
 _fit_family(::BinomialFit) = Binomial()
 _fit_family(fit::NBFit)    = NegativeBinomial(fit.r, 0.5)
+_fit_family(::NBGroupedFit) = NegativeBinomial(1.0, 0.5)
 _fit_family(fit::GammaFit) = Gamma(fit.α, 1.0)
 _fit_family(fit::BetaFit)  = Beta(fit.φ, 1.0)
 _fit_family(fit::StudentTFit) = StudentTFamily(fit.ν isa Vector ? fit.ν[1] : fit.ν, fit.σ isa Vector ? fit.σ[1] : fit.σ)
@@ -284,8 +298,8 @@ link_residual(family, link::Link, μ̂::Real, dispersion) =
     link_residual(fit, Y; N=nothing) -> Vector{Float64}
 
 Per-trait link-implicit residual variance σ²_d (length `p`) for a fitted
-non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `BetaFit`, `GammaFit`,
-or `OrdinalFit`). The grouped-dispersion fits `NBGroupedFit`, `GammaGroupedFit` and
+non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `NBGroupedFit`, `BetaFit`,
+`GammaFit`, or `OrdinalFit`). The grouped-dispersion fits `NBGroupedFit`, `GammaGroupedFit` and
 `BetaGroupedFit` use each trait's own group dispersion. `Y` is the response matrix the fit was computed on (the fits do
 not store the data); `N` (Binomial only) the trial counts.
 
@@ -295,13 +309,13 @@ Returns the vector added to `diag(ΛΛᵀ)` to form the latent-scale
 `Σ_latent = ΛΛᵀ + diag(σ²_d)` (see [`sigma_y_site`](@ref)). Rotation-invariant
 and family-agnostic on the latent scale (matches gllvmTMB `link_residual="auto"`).
 """
-function link_residual(fit::Union{PoissonFit, NBFit, BetaFit, GammaFit}, Y::AbstractMatrix;
+function link_residual(fit::Union{PoissonFit, NBFit, NBGroupedFit, BetaFit, GammaFit}, Y::AbstractMatrix;
                        mask = nothing)
     link = fit.link
     fam  = _fit_family(fit)
     disp = _fit_dispersion(fit)
     μ̂    = _trait_mean_fitted(fit, Y; mask = mask)
-    return [Float64(_link_residual_one(fam, link, μ̂[t], disp)) for t in eachindex(μ̂)]
+    return [Float64(_link_residual_one(fam, link, μ̂[t], _fit_dispersion_at(disp, t))) for t in eachindex(μ̂)]
 end
 
 function link_residual(fit::BinomialFit, Y::AbstractMatrix;
@@ -352,7 +366,7 @@ end
 # Union of the one-part non-Gaussian fit types that share the ΛΛᵀ + diag(σ²_d)
 # latent-scale construction. (Ordinal and Binomial are listed in their own method
 # signatures below because they take/forward different keyword args.)
-const _NonGaussianLatentFit = Union{PoissonFit, NBFit, BetaFit, GammaFit}
+const _NonGaussianLatentFit = Union{PoissonFit, NBFit, NBGroupedFit, BetaFit, GammaFit}
 
 # Assemble the symmetric latent-scale Σ = ΛΛᵀ + diag(σ²_d) from a loadings matrix
 # and a per-trait residual vector.
@@ -387,7 +401,7 @@ end
     sigma_y_site(fit, Y; N=nothing) -> Matrix
 
 Latent-scale trait covariance `Σ_latent = Λ Λᵀ + diag(σ²_d)` for a fitted
-non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `BetaFit`, `GammaFit`,
+non-Gaussian GLLVM (`PoissonFit`, `BinomialFit`, `NBFit`, `NBGroupedFit`, `BetaFit`, `GammaFit`,
 `OrdinalFit`). The loadings `Λ Λᵀ` are on the LINK scale; the per-trait
 link-implicit residual `σ²_d` (see [`link_residual`](@ref)) puts all traits on a
 common latent scale. `Y` is the response matrix the fit was computed on; `N`
@@ -484,20 +498,19 @@ function link_residual(fit::StudentTFit, Y::AbstractMatrix; mask = nothing)
 end
 
 # ---------------------------------------------------------------------------
-# Grouped-dispersion NB2 / Gamma / Beta fits and Student-t: latent-scale extractors
-# (#1690; NB2 #1497).
+# Grouped-dispersion Gamma / Beta fits and Student-t: latent-scale extractors (#1690).
 #
-# `NBGroupedFit` / `GammaGroupedFit` / `BetaGroupedFit` carry one size / shape / precision per
-# dispersion group; trait t uses `r_group[group[t]]` / `α[group[t]]` / `φ[group[t]]`. They keep their training offset in
+# `GammaGroupedFit` / `BetaGroupedFit` carry one shape / precision per dispersion group;
+# trait t uses `α[group[t]]` / `φ[group[t]]`. They keep their training offset in
 # `fit.offset` and have no X_lv predictor, so the per-trait fitted mean is the same
 # construction as the ungrouped `_trait_mean_fitted` with that offset. `StudentTFit`'s
 # σ²_d = σ²ν/(ν-2) is μ̂-free (link_residual above), so only the Σ / communality /
 # correlation wrappers are missing; `mask` is accepted for signature parity and unused.
 # ---------------------------------------------------------------------------
 
-const _GroupedDispersionLatentFit = Union{NBGroupedFit, GammaGroupedFit, BetaGroupedFit}
+const _GroupedGammaBetaFit = Union{GammaGroupedFit, BetaGroupedFit}
 
-function _trait_mean_fitted(fit::_GroupedDispersionLatentFit, Y::AbstractMatrix; mask = nothing)
+function _trait_mean_fitted(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = nothing)
     Z = getLV(fit, Y; rotate = false, mask = mask)
     η = fit.β .+ fit.Λ * Z'
     O = _laplace_prediction_offset(fit.offset, Y, nothing, mask, "link_residual")
@@ -505,21 +518,19 @@ function _trait_mean_fitted(fit::_GroupedDispersionLatentFit, Y::AbstractMatrix;
     μ = linkinv.(Ref(fit.link), η)
     return _masked_trait_mean(μ, mask)
 end
-_trait_dispersion(fit::NBGroupedFit)    = [fit.r_group[g] for g in fit.group]
 _trait_dispersion(fit::GammaGroupedFit) = [fit.α[g] for g in fit.group]
 _trait_dispersion(fit::BetaGroupedFit)  = [fit.φ[g] for g in fit.group]
-_fit_family(::NBGroupedFit)    = NegativeBinomial(1.0, 0.5)   # marker only, as below
 _fit_family(::GammaGroupedFit) = Gamma(1.0, 1.0)   # marker only; dispatch is on the type
 _fit_family(::BetaGroupedFit)  = Beta(1.0, 1.0)
 
-function link_residual(fit::_GroupedDispersionLatentFit, Y::AbstractMatrix; mask = nothing)
+function link_residual(fit::_GroupedGammaBetaFit, Y::AbstractMatrix; mask = nothing)
     fam  = _fit_family(fit)
     disp = _trait_dispersion(fit)
     μ̂    = _trait_mean_fitted(fit, Y; mask = mask)
     return [Float64(_link_residual_one(fam, fit.link, μ̂[t], disp[t])) for t in eachindex(μ̂)]
 end
 
-const _GroupedLatentFit = Union{_GroupedDispersionLatentFit, StudentTFit}
+const _GroupedLatentFit = Union{GammaGroupedFit, BetaGroupedFit, StudentTFit}
 
 sigma_y_site(fit::_GroupedLatentFit, Y::AbstractMatrix; mask = nothing) =
     _latent_sigma(fit.Λ, link_residual(fit, Y; mask = mask))

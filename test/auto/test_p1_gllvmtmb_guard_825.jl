@@ -158,6 +158,10 @@ using TOML
         record = read(joinpath(repo_root, split(recorded_scripts[rel], '/')...), String)
         @test occursin(script_sha, record)
     end
+    # The default simulate receipt stores the same fingerprint as the unit-trait one.
+    @test occursin(bytes2hex(sha256(read(joinpath(fixtures_dir, "gen_mc_simulate_p1.R")))),
+                   read(joinpath(repo_root, split(receipts, '/')..., "julia-twins",
+                                 "postfit-twins", "simulate_default.json"), String))
 
     expected_extra = [
         "test/parity/fixtures/generate_chibar2_p1_fixture.R",
