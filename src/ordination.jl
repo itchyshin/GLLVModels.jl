@@ -15,6 +15,20 @@
 
 # Loadings accessor is defined in src/postfit.jl
 
+# Only the directions and relative singular values of the centered scores
+# matter. Rescale before summing if a column mean could overflow.
+function _ordination_centered_scores(S)
+    isempty(S) && return copy(S)
+    scale = maximum(abs, S)
+    scores = scale > floatmax(Float64) / (2 * size(S, 1)) ? S ./ scale : S
+    centered = scores .- mean(scores; dims=1)
+    # A rounded mean of repeated values can leave a spurious nonzero axis.
+    for j in axes(scores, 2)
+        all(==(scores[1,j]), view(scores, :, j)) && fill!(view(centered, :, j), 0)
+    end
+    return centered
+end
+
 """
     ordination(fit, Y; rotate=true, kwargs...) -> (sites, species, rotation)
 
@@ -55,7 +69,7 @@ function ordination(fit, Y; rotate::Bool = true, kwargs...)
     if !rotate
         return (sites = S, species = L, rotation = Matrix{Float64}(I, K, K))
     end
-    Sc = S .- mean(S; dims = 1)
+    Sc = _ordination_centered_scores(S)
     # With fewer sites than axes (n < K) the thin SVD returns a K×n V, which would drop
     # K - n axes and break `sites * species' == S * L'`, so take the full SVD there. For
     # n >= K the thin V is already K×K, and the full SVD would also build an n×n matrix.
@@ -133,13 +147,18 @@ function ordiplot(fit, Y; rotate::Bool = true, biplot::Bool = true,
 
     # Proportion of latent variance per ordination axis, from the SVD of the
     # centred site scores (the "% variance per axis" shown on ordination plots).
-    Sc = S .- mean(S; dims = 1)
-    s = svd(Sc).S
+    s = svdvals(_ordination_centered_scores(S))
     # With fewer sites than axes (n < K) the SVD has only n singular values; the
     # remaining K - n axes carry no site variance, so pad with zeros to length K.
     s = vcat(s, zeros(K - length(s)))
-    tot = sum(abs2, s)
-    axis_prop = tot > 0 ? (s .^ 2) ./ tot : fill(1.0 / K, K)
+    # Normalize before squaring. Even finite singular values can overflow
+    # or underflow when squared in the original units.
+    if !isempty(s) && first(s) > 0
+        s ./= first(s)
+        axis_prop = abs2.(s) ./ sum(abs2, s)
+    else
+        axis_prop = fill(1.0 / K, K)
+    end
 
     return (sites = S, species = species,
             site_labels = slabels, species_labels = splabels,

@@ -51,8 +51,10 @@ end
 
 function _grouped_indep_profile_design_svd(D::AbstractMatrix)
     size(D, 2) > 0 || throw(ArgumentError("profile mean design must have at least one column"))
-    all(isfinite, D) || throw(ArgumentError("profile mean design must be finite"))
-    values = svdvals(Matrix{Float64}(D))
+    design = convert(Matrix{Float64}, D)
+    all(isfinite, design) || throw(ArgumentError("profile mean design must be finite in Float64"))
+    values = svdvals(design)
+    all(isfinite, values) || throw(ArgumentError("profile mean design singular values exceed Float64 range"))
     sigma_max = isempty(values) ? 0.0 : maximum(values)
     threshold = max(size(D)...) * _GROUPED_PROFILE_RANK_EPS * sigma_max
     numerical_rank = count(value -> value > threshold, values)
@@ -83,19 +85,22 @@ function _grouped_indep_variance_basis_gram(D::AbstractMatrix, terms, incidences
         push!(labels, "$(term.name).variance[$trait]")
     end
     push!(labels, "residual.variance")
-    for right_source in eachindex(incidences), right_trait in 1:p,
-            left_source in eachindex(incidences), left_trait in 1:p
-        row = (left_source - 1) * p + left_trait
-        column = (right_source - 1) * p + right_trait
-        if left_trait == right_trait
-            gram[row, column] = norm(incidences[left_source]' * incidences[right_source])^2
+    # Each cross-tabulation is shared by all traits. Sum squared counts
+    # directly so an unnecessary square root cannot perturb a zero eigenvalue.
+    for right in eachindex(incidences)
+        for left in 1:right
+            counts = incidences[left]' * incidences[right]
+            overlap = sum(abs2, nonzeros(counts))
+            for trait in 1:p
+                row = (left - 1) * p + trait
+                column = (right - 1) * p + trait
+                gram[row, column] = gram[column, row] = overlap
+            end
         end
     end
-    for source in eachindex(incidences), trait in 1:p
-        index = (source - 1) * p + trait
-        gram[index, end] = norm(incidences[source])^2
-        gram[end, index] = gram[index, end]
-    end
+    # Validated one-hot incidences have exactly n unit entries.
+    gram[1:end-1, end] .= n
+    gram[end, 1:end-1] .= n
     gram[end, end] = n * p
     diagonal = diag(gram)
     all(isfinite, diagonal) && all(>(0.0), diagonal) ||
@@ -117,19 +122,24 @@ function _grouped_indep_variance_basis_gram(D::AbstractMatrix, terms, incidences
             designSVD.rank == size(D, 2))
 end
 
+function _grouped_profile_selection(selected, terms, p)
+    selected isa Tuple && length(selected) == 2 ||
+        throw(ArgumentError("selected must be a (term_index, trait_index) tuple"))
+    selected_term, selected_trait = selected
+    all(i -> i isa Integer && !(i isa Bool), selected) ||
+        throw(ArgumentError("selected term and trait indices must be integers"))
+    1 <= selected_term <= length(terms) || throw(ArgumentError("selected term index is out of range"))
+    1 <= selected_trait <= p || throw(ArgumentError("selected trait index is out of range"))
+    return Int(selected_term), Int(selected_trait)
+end
+
 function _grouped_indep_profile_layout(data::AbstractMatrix, D::AbstractMatrix,
         terms, incidences, selected, fixed_variance, evaluator_placeholder)
     p, n = size(data)
     size(D, 1) == p * n || throw(DimensionMismatch("profile mean design rows must equal p*n"))
     all(size(incidence, 1) == n for incidence in incidences) ||
         throw(DimensionMismatch("profile incidence rows must equal size(data, 2)"))
-    selected isa Tuple && length(selected) == 2 ||
-        throw(ArgumentError("selected must be a (term_index, trait_index) tuple"))
-    selected_term, selected_trait = selected
-    selected_term isa Integer && selected_trait isa Integer ||
-        throw(ArgumentError("selected term and trait indices must be integers"))
-    1 <= selected_term <= length(terms) || throw(ArgumentError("selected term index is out of range"))
-    1 <= selected_trait <= p || throw(ArgumentError("selected trait index is out of range"))
+    selected_term, selected_trait = _grouped_profile_selection(selected, terms, p)
     fixed_variance isa Real && isfinite(fixed_variance) && fixed_variance >= 0 ||
         throw(ArgumentError("fixed_variance must be finite and non-negative on the natural scale"))
     evaluator_placeholder isa Real && isfinite(evaluator_placeholder) ||
@@ -170,8 +180,8 @@ function _grouped_indep_profile_layout(data::AbstractMatrix, D::AbstractMatrix,
     full_length = q + source_coordinates + 1
     coefficient_names = Union{String,Symbol}["coefficient[$j]" for j in 1:q]
     packed_labels = _grouped_parameter_labels(coefficient_names, p, termcopy)
-    return (p=p, n=n, q=q, selected_term=Int(selected_term),
-        selected_trait=Int(selected_trait), fixed_variance=natural_variance,
+    return (p=p, n=n, q=q, selected_term=selected_term,
+        selected_trait=selected_trait, fixed_variance=natural_variance,
         evaluator_placeholder=placeholder, D=design, terms=termcopy,
         incidences=incidencecopy,
         selected_full_index=selected_full_index, selected_label=packed_labels[selected_full_index],
@@ -219,6 +229,9 @@ function _grouped_indep_variance_profile_objective(data::AbstractMatrix,
         full === nothing && return _NLL_SENTINEL
         try
             gamma = view(full, 1:layout.q)
+            # The selected value is supplied on the variance scale. Never
+            # exponentiate its arbitrary (possibly very large) placeholder.
+            full[layout.selected_full_index] = 0.0
             source = view(full, layout.q + 1:layout.q + length(layout.terms) * layout.p)
             loads, uniques, _, used = _grouped_term_unpack(source, layout.p, layout.terms)
             used == length(source) || return _NLL_SENTINEL

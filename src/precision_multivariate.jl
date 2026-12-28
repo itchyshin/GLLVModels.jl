@@ -43,6 +43,55 @@ function multivariate_phylo_precision_loglik(
         species_id=species_id)
 end
 
+# A short terminal edge contributes w*(z_tip - z_parent)^2. Adding
+# observation information to diagonals of size w can erase that information
+# before Cholesky even starts. Write z = T*u, with u_tip the increment.
+# T has determinant one, so the supplied prior log determinant still applies.
+function _multivariate_precision_basis(Q, counts, max_information)
+    all(isfinite, nonzeros(Q)) ||
+        throw(ArgumentError("GJL-GATE-PHYLO-MV-NONFINITE: Q must be finite"))
+    if !issymmetric(Q)
+        _symmetric_sparse_admit(Q, "GJL-GATE-PHYLO-MV-SYMMETRY: Q")
+        Q = 0.5 * Q + 0.5 * Q'
+    end
+    n = size(Q, 1)
+    diagonal = diag(Q)
+    tips, parents, signs = Int[], Int[], Float64[]
+    for i in 1:n
+        # When observations dominate, a sum of two increments is itself
+        # poorly conditioned. Keep that tip in its original coordinates.
+        counts[i,i] * max_information > diagonal[i] && continue
+        neighbor = 0
+        for ptr in nzrange(Q, i)
+            j = rowvals(Q)[ptr]
+            (i == j || iszero(nonzeros(Q)[ptr])) && continue
+            if neighbor != 0
+                neighbor = 0
+                break
+            end
+            neighbor = j
+        end
+        neighbor == 0 && continue
+        edge = Q[neighbor, i]
+        abs(edge) ≈ diagonal[i] || continue
+        # In an isolated pair only one endpoint can be an increment.
+        (diagonal[i], i) < (diagonal[neighbor], neighbor) || continue
+        push!(tips, i)
+        push!(parents, neighbor)
+        push!(signs, -sign(edge))
+    end
+    T = nothing
+    if !isempty(tips)
+        T = spdiagm(0 => ones(n)) + sparse(tips, parents, signs, n, n)
+        Q = dropzeros!(T' * (Q * T))
+    end
+    # A singular prior may become positive definite after adding data.
+    # Validate it separately, without replacing the shipped log determinant.
+    issuccess(cholesky(Symmetric(Q); check=false)) ||
+        throw(ArgumentError("GJL-GATE-PHYLO-MV-PD: Q must be positive definite"))
+    return Q, T
+end
+
 # Optional conditional mean reuses the exact marginal system and validation.
 # The likelihood-only path does not allocate a fitted-response matrix.
 function _multivariate_phylo_precision_evaluate(
@@ -69,17 +118,8 @@ function _multivariate_phylo_precision_evaluate(
         throw(ArgumentError("GJL-GATE-PHYLO-MV-SCALE: scale must be positive and finite"))
     isfinite(phy.log_det) ||
         throw(ArgumentError("GJL-GATE-PHYLO-MV-LOGDET: shipped log_det must be finite"))
-    isfinite(sigma2_phy) && sigma2_phy > 0 ||
-        throw(ArgumentError("GJL-GATE-PHYLO-MV-SIGMA2: sigma2_phy must be positive and finite"))
-    all(isfinite, psi) && all(>(0), psi) ||
-        throw(ArgumentError("GJL-GATE-PHYLO-MV-RESIDUAL: psi must be positive and finite"))
-    all(isfinite, y) && all(isfinite, loading) ||
-        throw(ArgumentError("GJL-GATE-PHYLO-MV-NONFINITE: y and loading must be finite"))
     phylo_unique_variance === nothing || length(phylo_unique_variance) == n_traits ||
         throw(ArgumentError("GJL-GATE-PHYLO-MV-DIM: phylo_unique_variance length must equal y columns"))
-    phylo_unique_variance === nothing ||
-        (all(isfinite, phylo_unique_variance) && all(>=(0), phylo_unique_variance)) ||
-        throw(ArgumentError("GJL-GATE-PHYLO-MV-UNIQUE: phylo_unique_variance must be nonnegative and finite"))
     length(phy.species_aug_id) == phy.n_leaves ||
         throw(ArgumentError("GJL-GATE-PHYLO-MV-MAP: species_aug_id length must equal n_leaves"))
     all(i -> 1 <= i <= phy.n_aug, phy.species_aug_id) &&
@@ -98,6 +138,18 @@ function _multivariate_phylo_precision_evaluate(
         Vector{Float64}(phylo_unique_variance)
     sigma2 = Float64(sigma2_phy)
     n_aug = phy.n_aug
+    isfinite(sigma2) && sigma2 > 0 ||
+        throw(ArgumentError("GJL-GATE-PHYLO-MV-SIGMA2: sigma2_phy must be positive and finite"))
+    all(isfinite, psi64) && all(>(0), psi64) ||
+        throw(ArgumentError("GJL-GATE-PHYLO-MV-RESIDUAL: psi must be positive and finite"))
+    all(isfinite, y64) && all(isfinite, l64) ||
+        throw(ArgumentError("GJL-GATE-PHYLO-MV-NONFINITE: y and loading must be finite"))
+    if phylo_unique_variance !== nothing
+        for (raw, variance) in zip(phylo_unique_variance, unique64)
+            isfinite(variance) && (iszero(raw) || variance > 0) ||
+                throw(ArgumentError("GJL-GATE-PHYLO-MV-UNIQUE: phylo_unique_variance must be nonnegative and representable"))
+        end
+    end
 
     # The R `phylo_diag` companion is a separate set of trait-specific
     # augmented fields. It shares Q with the low-rank fields and is therefore
@@ -114,8 +166,11 @@ function _multivariate_phylo_precision_evaluate(
     # matrix in structured sparse blocks, not as a dense d x (rank + n_unique)
     # factor or a dense F' Diagonal(psi)^-1 F product.
     unit_fields = spdiagm(0 => ones(Float64, n_fields))
-    prior_precision = kron(unit_fields, phy.Q / sigma2)
-    lowrank_information = l64' * (l64 ./ reshape(psi64, :, 1))
+    # Whiten each trait before products to avoid overflowing y^2 or L/psi.
+    sd = sqrt.(psi64)
+    whitened = l64 ./ sd
+    unique_weight = sqrt.(unique64) ./ sd
+    lowrank_information = whitened' * whitened
     info_i = Int[]
     info_j = Int[]
     info_v = Float64[]
@@ -130,36 +185,42 @@ function _multivariate_phylo_precision_evaluate(
     @inbounds for unique_field in 1:n_unique
         trait = active_unique[unique_field]
         field = rank + unique_field
-        sqrt_unique = sqrt(unique64[trait])
+        weight = unique_weight[trait]
         for lowrank_field in 1:rank
-            value = sqrt_unique * l64[trait, lowrank_field] / psi64[trait]
+            value = weight * whitened[trait, lowrank_field]
             value == 0.0 && continue
             push!(info_i, field); push!(info_j, lowrank_field); push!(info_v, value)
             push!(info_i, lowrank_field); push!(info_j, field); push!(info_v, value)
         end
-        push!(info_i, field); push!(info_j, field); push!(info_v, unique64[trait] / psi64[trait])
+        push!(info_i, field); push!(info_j, field); push!(info_v, weight^2)
     end
     leaf_information = sparse(info_i, info_j, info_v, n_fields, n_fields)
     mapped_nodes = phy.species_aug_id[species_id]
     selector_diag = sparse(mapped_nodes, mapped_nodes, ones(Float64, n_obs),
                            n_aug, n_aug)
-    joint_precision = prior_precision + kron(sparse(leaf_information), selector_diag)
+    Q, T = _multivariate_precision_basis(convert(SparseMatrixCSC{Float64,Int}, phy.Q),
+        selector_diag, sigma2 * maximum(diag(leaf_information)))
+    prior_precision = kron(unit_fields, Q / sigma2)
+    selector = T === nothing ? selector_diag : T' * selector_diag * T
+    joint_precision = prior_precision + kron(leaf_information, selector)
+    all(isfinite, nonzeros(joint_precision)) ||
+        throw(ArgumentError("GJL-GATE-PHYLO-MV-NONFINITE: joint precision exceeds Float64 range"))
     joint_chol = cholesky(Symmetric(joint_precision))
 
     # b = A' R^-1 vec(y), accumulated at each observed augmented node.  The
     # trait-major block layout agrees with vec(y)'s column-major ordering.
     b = zeros(Float64, n_fields * n_aug)
     @inbounds for obs in 1:n_obs
-        weighted_y = view(y64, obs, :) ./ psi64
+        weighted_y = view(y64, obs, :) ./ sd
         node = mapped_nodes[obs]
-        lowrank_score = l64' * weighted_y
+        lowrank_score = whitened' * weighted_y
         for factor in 1:rank
             b[(factor - 1) * n_aug + node] += lowrank_score[factor]
         end
         for unique_field in 1:n_unique
             trait = active_unique[unique_field]
             factor = rank + unique_field
-            b[(factor - 1) * n_aug + node] += sqrt(unique64[trait]) * weighted_y[trait]
+            b[(factor - 1) * n_aug + node] += unique_weight[trait] * weighted_y[trait]
         end
     end
 
@@ -169,9 +230,11 @@ function _multivariate_phylo_precision_evaluate(
     # precision quadratic plus the mode's prior precision quadratic. The
     # latter form avoids catastrophic subtraction when psi is tiny relative
     # to a large phylogenetic signal.
-    posterior_mode = joint_chol \ b
+    rhs = T === nothing ? b : vec(T' * reshape(b, n_aug, n_fields))
+    mode = joint_chol \ rhs
+    integrated_quadratic = dot(mode, prior_precision * mode)
+    posterior_mode = T === nothing ? mode : vec(T * reshape(mode, n_aug, n_fields))
     conditional_mean = return_fitted ? zeros(Float64,n_obs,n_traits) : nothing
-    integrated_quadratic = dot(posterior_mode, prior_precision * posterior_mode)
     @inbounds for obs in 1:n_obs
         node = mapped_nodes[obs]
         for trait in 1:n_traits
@@ -187,10 +250,10 @@ function _multivariate_phylo_precision_evaluate(
             end
             residual = y64[obs, trait] - fitted
             return_fitted && (conditional_mean[obs,trait] = fitted)
-            integrated_quadratic += residual^2 / psi64[trait]
+            integrated_quadratic += abs2(residual / sd[trait])
         end
     end
     normalizer = n_obs * n_traits * log(2pi) + n_obs * sum(log, psi64)
-    loglik = -0.5 * (normalizer - logdet_prior + logdet_joint + integrated_quadratic)
+    loglik = -0.5 * (normalizer + (logdet_joint - logdet_prior) + integrated_quadratic)
     return return_fitted ? (loglik=loglik,fitted=conditional_mean) : loglik
 end
