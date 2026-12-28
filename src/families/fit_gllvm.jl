@@ -322,7 +322,8 @@ end
 _refuse_weights(caller::AbstractString, what::AbstractString) = throw(ArgumentError(
     "$caller: weights are not supported for $what; remove the weights keyword. " *
     "Observation weights are available on the Poisson Laplace route " *
-    "(fit_gllvm(Y; family = Poisson(), K, weights)) only."))
+    "(fit_gllvm(Y; family = Poisson(), K, weights)) and in fit_gaussian_pervar_gllvm(Y; K, " *
+    "fixed_residual_sd, weights) only."))
 
 # The one route that takes weights is the default Poisson Laplace fit. Everything else is
 # refused here, naming what blocks it, so no route silently ignores weights and none hits a
@@ -496,7 +497,9 @@ Nested and other family routes reject explicit selection.
 `K` is the latent dimension; the gllvm-style alias `num_lv` is accepted as a synonym
 for `K` (gllvm uses `num.lv`). On the default family route you may omit `K`: the
 dispatcher then sweeps `K = 1:Kmax` through [`select_lv`](@ref) (failed, unconverged,
-and runaway fits are skipped) and returns the chosen fit. `Kmax` defaults to
+and runaway fits are skipped) and returns the chosen fit. A finished fit at a limit of the
+model, for example with a species that has only zeros, can be chosen; it then has
+`converged = false`. `Kmax` defaults to
 `min(5, p - 1)` when omitted; it cannot be combined with an explicit `K`. Estimating
 `K` is unavailable with `row_eff` or `pervar` (pass `K` or call `select_lv` directly).
 Family-specific keyword arguments (`link`, `N`, `Σ_phy`, …) pass through to the
@@ -514,7 +517,17 @@ experimental twin of those two R control fields. `priors` is forwarded to the
 table above. `fixed_effect_priors` (see [`fixed_effect_priors`](@ref))
 converts each finite-SD row into that table. `family = Normal()` still
 requires `K = 0` and no covariates. `family = Binomial()` uses the Binomial
-Laplace prior route, including `K = 0`. A coefficient that is not a response
+Laplace prior route, including `K = 0`. The same binomial intercept priors also
+run under an eligible loadings-only `aghq` node count (for example `aghq = 9`).
+This AGHQ route is EXPERIMENTAL. The penalty is added outside the quadrature, and
+`loglik` is then the unpenalised AGHQ marginal at that point, compared only with the
+same node count. It was checked against one gllvmTMB fit (three traits, `K = 1`, logit):
+the log-likelihood, the penalised objective, the loadings, the standard errors and two of
+the three intercepts agree within 1e-4 relative. The third intercept, near zero (-0.02),
+differs by 5.4e-6, more than the 3.0e-6 the check allows there, and is not compared. A request that would retain Laplace (`aghq = 1`, `K = 0`, an
+unsupported link, or a declined automatic rule) throws; omit `aghq` for the
+Laplace prior route. Other families still refuse priors together with AGHQ.
+A coefficient that is not a response
 intercept is resolved only when the design names it, which for a shared slope
 is the formula path [`gllvm`](@ref) (`@formula(y ~ 1 + x)`); this dispatcher
 still rejects `X` on a prior-table fit. `loglik` is still the unpenalized
@@ -565,9 +578,10 @@ every weight by a constant `c` scales the fit's `loglik` by `c`. With `K ≥ 1` 
 multiplies the conditional log-density inside the integral over `z`, so integer weights are
 **not** frequency weights (one weighted site is not the same as stacking that unit `w`
 times), and a constant weight does **not** scale `loglik` by that constant. The fit then
-maximises this weighted objective; the fit's `loglik` field holds it, and `loglikelihood`
-/ `aic` / `bic` / `confint` refuse a weighted fit, as gllvmTMB's `logLik()` does for
-non-unit weights. Accepted:
+maximises this weighted objective; the fit's `loglik` field holds it. `loglikelihood`, `aic` and `bic` refuse a fit with weights other than 0 and 1, because that
+objective is not a log-likelihood. With weights that are all exactly 0 or 1 they return
+values, and `bic(fit, Y)` counts the weight-1 cells only. `confint` and `latent_score_sd`
+refuse every weighted fit. Accepted:
 
 - `nothing` (the default): unweighted, bit-identical to a call without the keyword;
 - a real scalar, applied to every cell;
@@ -686,6 +700,8 @@ fit_gllvm(Y; family = DeltaLogNormal(), K = 2)                    # two-part: oc
 fit_gllvm(Y; family = DeltaGamma(), K = 2)                        # two-part: occurrence × Gamma
 fit_gllvm(Y; family = Normal(), K = 2, pervar = true)             # per-species variance
 ```
+
+With `family = Normal()`, a `Y` with an abstract element type (`Matrix{Any}`, `Matrix{Real}`) that holds real numbers (and `missing`) is narrowed to its concrete type; a cell that is not a number is an `ArgumentError` naming the cell.
 """
 function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    num_lv = nothing, row_eff::Symbol = :none,
@@ -697,8 +713,11 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
                    priors=nothing, response_names=nothing, kwargs...)
     Y = _ordinary_response(Y; caller = "fit_gllvm")
     _check_nonempty_Y(Y, "fit_gllvm")
+    family isa Normal && (Y = _narrow_loose_response(Y, "fit_gllvm"; allow_missing = true))
     priors, response_names, kwargs = _apply_gllvm_tmb_control(
         priors, response_names, kwargs; p=size(Y, 1), family=family)
+    family isa Binomial && _validate_binomial_family_trials(
+        family, Y; N = get(kwargs, :N, nothing), mask = get(kwargs, :mask, nothing), caller = "fit_gllvm")
     if priors !== nothing
         K !== nothing && num_lv !== nothing && K != num_lv && throw(ArgumentError(
             "fit_gllvm: K=$K and num_lv=$num_lv disagree; pass only one"))
@@ -716,10 +735,18 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
         (haskey(kwargs, :X) || haskey(kwargs, :X_lv) || haskey(kwargs, :offset) ||
          haskey(kwargs, :mask)) && throw(ArgumentError(
             "fit_gllvm prior tables require complete intercept-only responses without X, X_lv, offset, or mask"))
-        _aghq_request(get(kwargs, :aghq, false)) === :off || throw(ArgumentError(
-            "fit_gllvm prior tables are not supported with AGHQ"))
         response_names === nothing || length(response_names) == size(Y, 1) || throw(ArgumentError(
             "response_names must contain one name for each response row"))
+        if _aghq_request(get(kwargs, :aghq, false)) !== :off
+            (family isa Binomial && selected_k >= 1) || throw(ArgumentError(
+                "fit_gllvm prior tables are not supported with AGHQ"))
+            allowed = (:link, :iterations, :newton_maxiter, :newton_tol, :g_tol,
+                       :aghq, :aghq_control)
+            unsupported = filter(k -> !(k in allowed), keys(kwargs))
+            isempty(unsupported) || throw(ArgumentError(
+                "fit_gllvm: the Binomial prior-table route does not accept: $(join(string.(unsupported), ", "))"))
+            return _fit_binomial_gllvm_aghq_priors(Y, priors, response_names, selected_k, kwargs)
+        end
         if family isa Binomial
             allowed = (:link, :iterations, :newton_maxiter, :newton_tol, :g_tol)
             unsupported = filter(k -> !(k in allowed), keys(kwargs))
@@ -865,7 +892,8 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
 
     # --- K omitted: estimate it (lane auto-d-20260926; docs/design/74). -------
     # Sweep K = 1:Kmax through `select_lv` (guarded: failed, unconverged,
-    # non-monotone and runaway fits are never chosen) and return the chosen fit.
+    # non-monotone and runaway fits are never chosen; a finished fit at a limit of the model
+    # can be, #1464) and return the chosen fit.
     # Multinomial v1 has no latent variables, so it keeps its own K-free route.
     Kmax === nothing || K === nothing || throw(ArgumentError(
         "fit_gllvm: Kmax is used only when K is omitted (K is estimated); got K=$K and Kmax=$Kmax"))
@@ -1006,7 +1034,9 @@ function fit_gllvm(Y::AbstractMatrix; family = Normal(), K = nothing,
 end
 
 _fit_gllvm(::Normal,   Y::AbstractMatrix; kwargs...) = _fit_gaussian_trait_intercepts(Y; kwargs...)
-_fit_gllvm(::Binomial, Y::AbstractMatrix; kwargs...) = fit_binomial_gllvm(Y; kwargs...)
+function _fit_gllvm(family::Binomial, Y::AbstractMatrix; N = nothing, kwargs...)
+    return fit_binomial_gllvm(Y; N = N, kwargs...)
+end
 _fit_gllvm(::Poisson,  Y::AbstractMatrix; kwargs...) = fit_poisson_gllvm(Y; kwargs...)
 _fit_gllvm(::TruncatedPoisson, Y::AbstractMatrix; kwargs...) =
     fit_truncated_poisson_gllvm(Y; kwargs...)

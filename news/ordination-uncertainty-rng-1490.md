@@ -1,0 +1,1 @@
+- **`ordination_uncertainty` of a Gaussian fit accepts `rng` (refs #1490).** The result is a formula and nothing is drawn, so `rng` has no effect. It is there so that one call works for every family. `n_boot` is still refused for a Gaussian fit, with a clear error.

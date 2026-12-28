@@ -28,9 +28,15 @@ marginal likelihood. The call returns a `NamedTuple` with `term`, `estimate`,
 
 If you fitted a `Y` with `missing` cells and the fit type takes a `mask` here, pass that
 same `Y`. The `missing` cells are treated as unobserved, as in the fitter, and the
-intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. The fit
-types that do not take a `mask` are listed in [`confint`](@ref); for those, Wald and
-profile intervals on a `Y` with `missing` cells are refused with an `ArgumentError`.
+intervals are the same as with a completed `Y` and `mask = observed_mask(Y)`. Six
+fit types take no `mask` here but do read the `missing` cells of `Y` in the same way:
+`TweedieFit`, `BetaBinomialFit`, `OrderedBetaFit`, `RowEffectFit`, `GllvmCovFit` and
+`OrdinalPerTraitCovFit`. If you gave their fitter a `mask`, put `missing` in the cells it left
+out and pass that `Y`. The bootstrap refits leave the same cells out. For these six, `confint`
+and `vcov` refuse a `Y` that does not reproduce the fit's log-likelihood, for example a complete
+`Y` with a fit made with `mask`. When `Y` is complete and the response is continuous you get a
+warning instead, because a `Y` that was rounded after the fit also differs a little.
+The other fit types without a `mask` are listed in [`confint`](@ref).
 
 A fit made with an `offset` (the known additive term in `η = β + offset + Λz`, such
 as log-exposure or effort) is inferred on that offset: pass the same one,
@@ -91,7 +97,13 @@ friendly, matching how the fitters themselves are optimised), then inverted for
 the asymptotic covariance; `lower/upper = θ̂ ± z·SE`. Returns an extra
 `pd_hessian::Bool` flagging whether the FULL joint observed information was
 positive definite. Cheapest method; assumes approximate normality on the
-working scale.
+working scale. For the model parameters, `confint(fit, Y; method = :wald)` and
+`vcov(fit, Y)` throw an `ArgumentError` when `fit.converged` is `false`. The exception is a
+Student-t fit with an estimated `ν` above 1e6 (`fit.nu_boundary` is `true`). That limit
+always sets `converged = false`, and the Wald route conditions such a `ν` out. The flag then
+does not show whether the optimiser also failed for another reason. A second exception is a
+zero-inflated NB2, hurdle NB2 or row-effect fit whose only fault is a flagged NB2 size
+(`fit.size_flagged`): only `r` loses its standard error (see below).
 
 **Per-parameter degradation at a boundary (T14 F1, 2026-09-02).** If the fit flags a
 grouped NB2/NB1/Beta/Gamma dispersion parameter at its `dispersion_boundary` (the
@@ -105,7 +117,15 @@ positive-definiteness check) are conditioned out; the rest of the parameters
 Hessian's inverse. The extra `boundary_terms::Vector{String}` names exactly
 which terms were conditioned out (empty when `pd_hessian == true`). This
 mirrors R's `sdreport()`, which NaNs only the degenerate block rather than the
-whole covariance matrix. Note this boundary conditioning applies to the
+whole covariance matrix. The same holds for an NB2 size `r` that the data cannot
+estimate, which these fits also report as `converged = false`: the zero-inflated and
+hurdle NB2 fits, and the constrained, species-covariate, fourth-corner and row-effect
+fits. For the zero-inflated, hurdle and row-effect fits, the Wald call is still made when
+that flagged size is the only fault of the fit; otherwise it is refused, as for any
+unconverged fit. At another limit that sets `fit.converged = false` (NB2 `r`, Beta `phi` or
+Gamma `alpha` below 1e-6, NB1 `phi` above 1e6) it is refused too. `confint_constrained`,
+`confint_speciescov` and `confint_fourthcorner` do not check `converged`: they always make
+the call, and only leave a flagged size without a standard error. Note this boundary conditioning applies to the
 family/grouped-dispersion route (`confint(fit::_CIFit, Y; ...)`,
 `src/confint_family.jl`). The Gaussian path (`confint(fit::GllvmFit; ...)`,
 `src/confint.jl`) does not condition out boundary terms. It reports every

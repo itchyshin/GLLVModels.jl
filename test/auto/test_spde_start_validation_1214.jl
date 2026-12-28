@@ -53,7 +53,8 @@ using Random
 
     # Valid starts are untouched: the same fit as the default, and a finite loglik.
     f0 = fit_spde_gaussian(y, nodes, tris, locs)
-    f1 = fit_spde_gaussian(y, nodes, tris, locs; κ_init = 1, τ_init = 1)
+    κ0, τ0 = GLLVModels._spde_default_start(nodes, locs, 2, nothing, nothing)
+    f1 = fit_spde_gaussian(y, nodes, tris, locs; κ_init = κ0, τ_init = τ0)
     @test isfinite(f0.loglik) && f1.loglik == f0.loglik
     g = fit_spde_latent_gllvm(Y, nodes, tris, locs; κ_init = 2.0, τ_init = 0.5, iterations = 5)
     @test isfinite(g.loglik)

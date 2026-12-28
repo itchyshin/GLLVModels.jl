@@ -162,7 +162,7 @@ function _confint_select_indices_one(selector::String, terms::Vector{String})
 
     throw(ArgumentError(
         "Could not resolve parm selector \"$selector\" against term names. " *
-        "Use one of the names returned by confint(fit).term."))
+        "Use one of the names returned by confint(fit, y).term."))
 end
 
 function _confint_select_indices(parm, terms::Vector{String})
@@ -175,7 +175,14 @@ function _confint_select_indices(parm, terms::Vector{String})
     elseif parm isa AbstractVector
         idxs = Int[]
         for p in parm
-            append!(idxs, _confint_select_indices_one(String(p), terms))
+            p isa Union{AbstractString, Symbol} || throw(ArgumentError(
+                "`parm` entries must be term names (String or Symbol); got $(repr(p)) " *
+                "($(typeof(p))). Use the names returned by confint(fit, y).term."))
+            r = _confint_select_indices_one(String(p), terms)
+            isempty(r) && throw(ArgumentError(
+                "`parm` entry \"$(String(p))\" matches no term of this fit " *
+                "(for example a group the fit does not have). Use the names returned by confint(fit, y).term."))
+            append!(idxs, r)
         end
         return idxs
     else
@@ -231,6 +238,22 @@ end
 # SE is NaN and pd = false. Rows and columns of those entries are NaN,
 # off-diagonals are symmetrised (`inv` is symmetric only up to rounding), and
 # the diagonal is `se_all.^2` so `diag(vcov)` matches the squared Wald SEs.
+#
+# The Cholesky can succeed on a singular H by rounding alone: `[2 1; 1 0.5]`
+# has determinant exactly 0 and still factors, because `sqrt(2)` is inexact.
+# Such an H is not positive definite, so two further cases return the all-NaN,
+# pd = false result: `inv` throws (its LU meets an exact zero pivot), or H is
+# singular to working precision once every parameter is measured in its own
+# unit. A Gaussian fit with one trait and one factor gives such an H:
+# `sigma_eps` and the loading enter the likelihood only through
+# `Lambda^2 + sigma_eps^2`.
+#
+# The own-unit form is `H[i, j] / sqrt(H[i, i] * H[j, j])`, with ones on the
+# diagonal, and the test is its 1-norm reciprocal condition number against
+# `n_par * eps(Float64)`, the size of the rounding in a matrix of that order.
+# The condition number of H itself follows the units of `y` and `X` (a
+# covariate in units of 1e9 is enough to pass any fixed limit), and healthy
+# standard errors would be lost with it.
 function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
     se_all = fill(NaN, n_par)
     V = fill(NaN, n_par, n_par)
@@ -244,7 +267,16 @@ function _gaussian_wald_covariance_from_hessian(H, n_par::Integer)
         nothing
     end
     factor === nothing && return V, se_all, false
-    Σ = inv(Hsym)
+    Σ = try
+        inv(Hsym)
+    catch e
+        e isa SingularException || rethrow()
+        nothing
+    end
+    Σ === nothing && return V, se_all, false
+    d = sqrt.(diag(Hsym))                       # positive: the Cholesky succeeded
+    rcond = 1 / (opnorm(Hsym ./ d ./ d', 1) * opnorm(Σ .* d .* d', 1))
+    rcond >= n_par * eps(Float64) || return V, se_all, false
     diagΣ = diag(Σ)
     pd = true
     for i in 1:n_par
@@ -327,6 +359,7 @@ function _confint_gaussian_wald_covariance(fit::GllvmFit, y,
 
     θ̂ = fit.pars.θ_packed
     n_par = length(θ̂)
+    _check_unpenalised_gaussian(fit, "The observed-information covariance (confint, vcov)")
 
     terms, kinds = _confint_all_term_names(fit)
     length(terms) == n_par || error(
@@ -440,7 +473,12 @@ stable.
 either runs that method or throws an `ArgumentError` that names the methods
 available for the fit and `parm`. It never returns a Wald interval for a profile
 or bootstrap request, and a keyword the route does not use is refused by name
-rather than ignored.
+rather than ignored. For the model parameters, `method = :wald` is also refused, with
+an `ArgumentError` that says the fit did not converge, when `fit.converged` is
+`false`; `:profile` and `:bootstrap` are not refused for that reason.
+
+`r_defaults = true` makes `:profile` the default, as in gllvmTMB's `confint()`; a
+`method` that is given still decides.
 
 | `method`     | route                                           | extra fields |
 |--------------|-------------------------------------------------|--------------|
@@ -458,6 +496,10 @@ accepted and ignored, as in the non-Gaussian `confint`. `mask`, `offset`, `N`,
 accepted on a fit without a record only at their "not used" value. A fit made
 with `lambda_constraint` pins takes `:wald` only, because the profile and
 bootstrap refits would drop the pins.
+A fit made with a finite `loading_ridge` (recorded in `fit.pars.loading_ridge`) is a
+penalised estimate, and every method, `profile_ci`, `tmbprofile_wrapper`, `bootstrap_ci`,
+their derived-quantity forms, `loading_ci`, the `*_wald_ci` functions, `loading_profile`,
+`flag_unreliable_loadings` and `vcov` throw an `ArgumentError` for it.
 
 # Derived quantities
 
@@ -514,9 +556,11 @@ function confint(fit::GllvmFit;
                  y::Union{Nothing, AbstractMatrix} = nothing,
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                 method = :wald,
+                 method = nothing,
+                 r_defaults::Bool = false,
                  kwargs...)
-    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, method, kwargs)
+    eff_method = method === nothing ? (r_defaults ? :profile : :wald) : method
+    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, eff_method, kwargs)
 end
 
 function confint(fit::GllvmFit, y::AbstractMatrix;
@@ -524,9 +568,11 @@ function confint(fit::GllvmFit, y::AbstractMatrix;
                  parm::Union{Nothing, AbstractString, Symbol, AbstractVector} = nothing,
                  X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
                  Σ_phy::Union{Nothing, AbstractMatrix} = nothing,
-                 method = :wald,
+                 method = nothing,
+                 r_defaults::Bool = false,
                  kwargs...)
-    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, method, kwargs)
+    eff_method = method === nothing ? (r_defaults ? :profile : :wald) : method
+    return _confint_gaussian(fit, y, level, parm, X, Σ_phy, eff_method, kwargs)
 end
 
 # ---------------------------------------------------------------------------
@@ -602,11 +648,27 @@ function _confint_check_unpinned(fit::GllvmFit, method::Symbol, label::AbstractS
         "(profile and bootstrap refits would drop the pins and fit a different model)"))
 end
 
+# A fit made with a finite `loading_ridge` is a penalised (MAP) estimate; the fit records the
+# ridge in `pars.loading_ridge` (absent or `Inf` means no ridge). The intervals here use the
+# unpenalised likelihood, which is not maximised at that estimate, and a bootstrap or profile
+# refit drops the ridge, so they would describe a different estimator. Refuse, as
+# `_binomial_ridge_ci_guard` does for `BinomialFit`.
+function _check_unpenalised_gaussian(fit::GllvmFit, fname::AbstractString)
+    ridge = get(fit.pars, :loading_ridge, Inf)
+    (isfinite(ridge) && ridge > 0) || return nothing
+    throw(ArgumentError(
+        "$fname is not available for a fit with a finite loading_ridge " *
+        "(loading_ridge = $ridge): intervals of a penalised fit are not available, " *
+        "because this fit is a penalised estimate. The point estimates stand; for intervals, " *
+        "refit with loading_ridge = Inf and check that the fit is not a runaway."))
+end
+
 # The same refusal for the direct entry points (`profile_ci`, `tmbprofile_wrapper`,
 # `bootstrap_ci`, `bootstrap_ci_derived`, `profile_ci_derived`), which are public and
 # would otherwise refit a pinned fit without its pins (refs #794).
 function _check_unpinned_refit(fit::GllvmFit, fname::AbstractString)
     _check_optimizer_refit(fit, fname)
+    _check_unpenalised_gaussian(fit, fname)
     isempty(_lambda_constraint_pinned_theta_indices(fit)) && return nothing
     throw(ArgumentError(
         "$fname is not available for a fit with lambda_constraint pins: its refits " *
@@ -621,6 +683,7 @@ function _confint_gaussian(fit::GllvmFit, y, level::Real, parm, X, Σ_phy,
         "confint: method must be a Symbol, one of $(_confint_list(_CONFINT_METHODS)); " *
         "got $(repr(method))"))
     kw = (; kwargs...)
+    _check_unpenalised_gaussian(fit, "confint")
     _has_gaussian_record(fit) || _require_complete_y("confint", y)
     targets = _confint_derived_targets(fit, parm)
     targets === nothing || return _confint_derived(fit, targets, y, level, X, Σ_phy,
@@ -641,6 +704,7 @@ end
 
 # Wald on the packed θ: the observed-information interval, unchanged.
 function _confint_plain_wald(fit::GllvmFit, y, level::Real, parm, X, Σ_phy)
+    _require_converged_for_wald!(fit, "confint")
     0 < level < 1 || throw(ArgumentError("level must be in (0, 1); got $level"))
     θ̂, terms, kinds, _, se_all, pd = _confint_gaussian_wald_covariance(fit, y, X, Σ_phy)
 

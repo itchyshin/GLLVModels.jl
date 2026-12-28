@@ -103,7 +103,7 @@ store the data. `rotate=true` (default) reports the scores and intervals in the
 canonical principal orientation (the same orientation as `getLV(fit, Y)` /
 `ordination(fit, Y).sites`): the one rotation fixed by the fitted loadings is
 applied to every replicate. `rotate=false` keeps the native loading frame.
-`N` supplies Binomial trial counts (default all-ones). Returns a `NamedTuple`:
+`N` supplies Binomial trial counts (default: those of the fit, see [`getLV`](@ref)). Returns a `NamedTuple`:
 
 - `scores` — `n×K` reference site scores (`getLV(fit, Y; rotate)`).
 - `se`     — `n×K` bootstrap standard error per site/axis.
@@ -143,7 +143,7 @@ function ordination_uncertainty(fit::Union{_ScalarMuFit, BinomialFit},
         "$(nameof(typeof(fit))) does not take"))
 
     isbin = fit isa BinomialFit
-    Nm = isbin ? (N === nothing ? fill(1, size(Y)...) : N) : nothing
+    Nm = isbin ? _binomial_trials(fit, size(Y, 2), N, "ordination_uncertainty") : nothing
 
     # Reference scores (the point cloud) and fitted means (the resampling targets).
     S0 = isbin ? getLV(fit, Y; N = Nm, rotate = rotate) : getLV(fit, Y; rotate = rotate)
@@ -386,8 +386,8 @@ end
 
 """
     ordination_uncertainty(fit::GllvmFit, y; X=nothing, rotate=:none,
-                           level=:unit, parm_uncertainty=true, n_boot=nothing)
-        -> NamedTuple
+                           level=:unit, parm_uncertainty=true, n_boot=nothing,
+                           rng=nothing) -> NamedTuple
 
 Conditional (posterior) uncertainty of the per-site latent scores of a
 Gaussian [`GllvmFit`](@ref), in the native `rotate = :none` orientation.
@@ -420,9 +420,8 @@ warning. A fit that did not converge gets no message here either, so check
 `fit.converged`. In a `has_diag` fit only the sum
 ``\\sigma^2_\\varepsilon + \\sigma^2_B + \\sigma^2_W`` is identified, so the
 information is taken in the mean coefficients, the log of that sum and the
-loadings. A fit made with a finite `loading_ridge` does not record the
-ridge, so the information leaves the ridge out and the standard errors do not
-match gllvmTMB's for such a fit. This is not a bootstrap and it does not
+loadings. A fit made with a finite `loading_ridge` is a penalised estimate, and
+the parameter-uncertainty part throws an `ArgumentError` for it. This is not a bootstrap and it does not
 rebuild a TMB joint-precision factorisation.
 
 `parm_uncertainty = false` holds the fitted parameters fixed and returns the
@@ -445,6 +444,10 @@ Throws `ArgumentError` for `K = 0`, `rotate` other than `:none` / `"none"` /
 block, a masked/offset/AGHQ Gaussian-record fit, a predictor-informed
 (`X_lv`) fit, or a supplied `n_boot` (this method is not a bootstrap).
 
+`rng` is accepted so that a call written for the bootstrap method of the other families
+also runs here. It is not used: the result is a formula and nothing is drawn, so it is the
+same for every `rng`.
+
 ```julia
 fit = fit_gaussian_gllvm(Y; K = 2)
 u = ordination_uncertainty(fit, Y)
@@ -456,7 +459,8 @@ function ordination_uncertainty(fit::GllvmFit, y::AbstractMatrix;
         rotate = :none,
         level = :unit,
         parm_uncertainty::Bool = true,
-        n_boot::Union{Nothing, Integer} = nothing)
+        n_boot::Union{Nothing, Integer} = nothing,
+        rng::Union{Nothing, AbstractRNG} = nothing)   # accepted, not used (refs #1490)
     _gaussian_ou_rotate(rotate)
     level_out = _gaussian_ou_level(level)
     n_boot === nothing || throw(ArgumentError(

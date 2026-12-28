@@ -47,7 +47,11 @@ struct RowEffectFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    size_flagged::Bool   # `converged` is false only because the NB2 size is flagged (#2020, #2046)
 end
+# Before the `size_flagged` field.
+RowEffectFit(family, β, ρ, Λ, dispersion, link, loglik, converged, iterations) =
+    RowEffectFit(family, β, ρ, Λ, dispersion, link, loglik, converged, iterations, false)
 
 # ---------------------------------------------------------------------------
 # Post-fit ordination: getLV / predict (parallel to GllvmCovFit in src/postfit.jl,
@@ -71,7 +75,9 @@ end
 Conditional latent-variable scores for a row-effect fit: the per-site offset-aware
 Laplace mode `ẑₛ` (`_laplace_mode_off`) at `η = β + ρ_s + Λz`, with the row-effect
 offset `O[t,s] = ρ_s`. `Y` is the `p×n` response matrix; `rotate=true` applies the
-canonical [`rotation`](@ref).
+canonical [`rotation`](@ref). `Y` must have the sites the model was fitted to, in the
+same order: each site has its own fitted row effect, so another number of sites is a
+`DimensionMismatch`.
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes.
@@ -79,6 +85,12 @@ keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` 
 function getLV(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                rotate::Bool = true, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
     p, n = size(Y); K = size(fit.Λ, 2)
+    # One fixed row effect per training site. The loop below reads `O[:, s]` under
+    # `@inbounds`, so a `Y` with more sites read past the end of `ρ` (scores that changed
+    # from call to call), and one with fewer sites was scored with the first `n` effects.
+    n == length(fit.ρ) || throw(DimensionMismatch(
+        "Y has $n site columns but RowEffectFit was fit on $(length(fit.ρ)) sites " *
+        "(length(ρ) = $(length(fit.ρ))); getLV requires the same number of sites as training."))
     Nm = N === nothing ? fill(1, p, n) : N
     fam = _cov_family(fit.family, fit.dispersion)
     Y, msk = _cov_postfit_Y_mask(fam, Y, mask)
@@ -104,6 +116,8 @@ inverse link to the (clamped) `η`.
 `mask` (a p×n Bool matrix, `true` = observed; default derived from `missing` cells of `Y`)
 keeps unobserved cells out of the per-site mode search, as the fitter does; `Y` may hold
 `missing` (read as unobserved). With a complete `Y` and no `mask` nothing changes. A value is returned at every cell.
+
+For links other than the identity link, the response-scale value is computed from `η` clamped to [-30, 30]; gllvmTMB returns the unclamped inverse link, so the two differ only when |η| > 30.
 """
 function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
                  type::Symbol = :response, N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing)
@@ -118,7 +132,7 @@ function predict(fit::RowEffectFit, Y::AbstractMatrix{<:Union{Missing, Real}};
     O = _build_offset_row(fit.ρ, size(Y, 1))
     η = fit.β .+ O .+ fit.Λ * Z'                       # p×n
     type === :link && return η
-    return linkinv.(Ref(fit.link), _clamp_eta.(η))
+    return linkinv.(Ref(fit.link), _clamp_eta.(Ref(fit.link), η))
 end
 
 """
@@ -153,6 +167,23 @@ function _refuse_row_route_family(family, caller::AbstractString)
         "Gamma(); got $(typeof(family))"))
 end
 
+# Every site (column of the p x n response) needs at least one observed cell on the
+# fixed row-effect route: site s has its own parameter rho_s, which no cell informs when
+# the whole column is `missing` or masked out. The fit used to keep that rho_s at its start
+# value, report convergence and count it in `dof` (AIC 2 too high per empty site); with the
+# reference site (column 1, rho_1 = 0) empty, beta and the other rho were confounded by a
+# constant shift, so the returned intercepts were arbitrary. Same rule as the per-trait check
+# (`_check_every_trait_observed`). `msk === nothing` means fully observed.
+function _check_every_site_observed(msk; caller::AbstractString)
+    msk === nothing && return nothing
+    empty = [s for s in axes(msk, 2) if !any(view(msk, :, s))]
+    isempty(empty) && return nothing
+    throw(ArgumentError("$caller: site $(empty[1]) (column $(empty[1]) of `Y`) has no observed " *
+        "cell" * (length(empty) > 1 ? " ($(length(empty)) such sites: $(join(empty, ", ")))" : "") *
+        ": every cell is `missing` or masked out, so its row effect is not identified. " *
+        "Drop the empty site(s) from `Y` (and from `mask` and `N`)."))
+end
+
 """
     fit_roweffect_gllvm(Y; family, K, link=nothing, N=nothing, …) -> RowEffectFit
 
@@ -172,6 +203,10 @@ counts (default all-ones). Finite-difference gradient. Warm start: per-species
 empirical link-scale means for `β`, zeros for the free row effects, and an SVD
 (PPCA-style) loadings init.
 
+An NB2 size `r` above 1e6 is at the Poisson limit: the data show no overdispersion and the likelihood
+is flat in `r`. The fit then warns and returns `converged = false`; every estimate is kept, and the
+Wald standard error of `r` is `NaN`.
+
 ```julia
 fit = fit_roweffect_gllvm(Y; family = Poisson(), K = 2)
 fit.ρ            # estimated per-site intercepts (ρ[1] == 0 reference)
@@ -190,6 +225,8 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_identity_link(link, "fit_roweffect_gllvm", family)
     p, n = size(Y)
+    family isa Binomial &&
+        _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_roweffect_gllvm")
     n >= 1 || throw(ArgumentError("Y must have at least one site (column)"))
     rr = rr_theta_len(p, K)
     nfree = n - 1                       # ρ_2..ρ_n (ρ_1 ≡ 0 reference)
@@ -202,6 +239,8 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
     # Support first: an out-of-support cell must still name Y[t, i] (#730).
     # NB1 and other families outside the row-route set are refused after that,
     # before any fit (#1238).
+    _refuse_identity_link("fit_roweffect_gllvm", family, link)
+    _check_every_site_observed(msk; caller = "fit_roweffect_gllvm")
     _check_family_response_support(family, Y, msk; caller = "fit_roweffect_gllvm", N = N)
     _refuse_row_route_family(family, "fit_roweffect_gllvm")
     Yc = _sanitize_missing(Y, _cov_placeholder(family))
@@ -245,5 +284,9 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
     ρ̂ = vcat(0.0, θ̂[(p + 1):(p + nfree)])
     Λ̂ = unpack_lambda(θ̂[(p + nfree + 1):(p + nfree + rr)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + nfree + rr + 1]) : NaN
-    return RowEffectFit(family, β̂, ρ̂, Λ̂, disp̂, lk, _fit_verdict(res)...)
+    ll, conv, iters = _fit_verdict(res)
+    converged_before_size = conv
+    conv = _cov_disp_upper_verdict(conv, family, disp̂; caller = "fit_roweffect_gllvm")
+    return RowEffectFit(family, β̂, ρ̂, Λ̂, disp̂, lk, ll, conv, iters,
+                        converged_before_size && !conv)
 end

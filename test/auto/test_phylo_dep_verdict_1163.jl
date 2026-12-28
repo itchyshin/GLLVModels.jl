@@ -13,9 +13,9 @@ const _NW_1163 = "((((t11:1.2854931105799,((t12:0.3252299389332,t5:0.32522993893
     ds = 3
     Y = 0.8 .* (cholesky(Symmetric(Σ)).L * randn(MersenneTwister(ds), p)) .+
         0.5 .* randn(MersenneTwister(ds + 10), p, 20)
-    f = fit_phylo_dep_gllvm(Y, phy)
+    f = @test_logs (:warn, r"phylogenetic effect ended at zero \(Λ_phy\)") match_mode = :any fit_phylo_dep_gllvm(Y, phy)
     f0 = fit_gaussian_gllvm(Y; K = 1)
-    @test GLLVModels._gaussian_lambda_phy_at_boundary(f.pars)
+    @test GLLVModels._gaussian_phy_at_boundary(f.pars, Σ)
     @test f.logLik ≈ f0.logLik atol = 1e-8
     @test !f.converged
     @test f.convergence.status === :boundary
@@ -49,3 +49,29 @@ end
     @test f.convergence.status in (:not_converged, :degenerate)
 end
 
+
+# The curvature check takes a full Hessian, about as costly as the fit. Above
+# `_GAUSSIAN_STOP_GAIN_DENSE_MAX` parameters it is skipped, and the stop alone decides.
+@testset "phylogenetic loadings: no full Hessian above the parameter limit" begin
+    model = GLLVModels.GllvmModel(60, 1, 0, false, 1, false)
+    pars = (Λ = ones(60, 1), Λ_W = nothing, σ_eps = 1.0, Λ_phy = ones(60, 1), σ_phy = nothing)
+    Σ = Matrix(1.0I, 60, 60)
+    res = GLLVModels.Optim.optimize(x -> sum(abs2, x), [1.0], GLLVModels.Optim.LBFGS())
+    calls = Ref(0)
+    nll(x) = (calls[] += 1; sum(abs2, x))
+    flat(x) = (calls[] += 1; 0.0 * sum(x))
+    conv, record = GLLVModels._gaussian_limit_verdict(model, pars, -1.0, res, true, Σ, flat,
+                                                      zeros(121), ())
+    @test conv
+    @test record.status === :converged
+    @test !record.pd_hessian        # not measured, so not claimed
+    @test calls[] == 0
+    conv, record = @test_logs (:warn, r"not positive") GLLVModels._gaussian_limit_verdict(
+        model, pars, -1.0, res, true, Σ, flat, zeros(3), ())
+    @test !conv
+    @test record.status === :degenerate
+    conv, record = GLLVModels._gaussian_limit_verdict(model, pars, -1.0, res, true, Σ, nll,
+                                                      zeros(3), ())
+    @test conv
+    @test record.pd_hessian
+end
