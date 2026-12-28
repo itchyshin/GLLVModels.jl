@@ -62,12 +62,37 @@ function _formula_bare_symbols(term)
     return Symbol[s for t in parts for s in _formula_bare_symbols(t)]
 end
 
+# A `Union{Missing,T}` column with no `missing` value is passed to StatsModels as `T` when
+# `T <: Number`, so a complete numeric column is read as continuous rather than categorical.
+function _narrow_union_missing_numeric(v)
+    T = eltype(v)
+    Missing <: T || return v
+    U = Base.nonmissingtype(T)
+    U <: Number || return v
+    # A real `missing` cannot be stored in `Vector{U}`. Leave it: a bare term is
+    # refused by `_formula_covariate_columns`, and a term used only inside a
+    # function (e.g. `coalesce(x, 0.0)`) must still see the missing values.
+    any(ismissing, v) && return v
+    return convert(AbstractVector{U}, v)
+end
+
+function _formula_narrow_union_cols(rhs, cols::NamedTuple)
+    need = Set(unique(_extract_formula_symbols(rhs)))
+    newvals = ntuple(i -> begin
+            k = keys(cols)[i]
+            v = cols[k]
+            k in need ? _narrow_union_missing_numeric(v) : v
+        end, length(cols))
+    return NamedTuple{keys(cols)}(newvals)
+end
+
 # Covariate columns used as bare terms in the formula RHS. A bare column holding a `missing`
 # stopped with `KeyError: key missing not found` inside StatsModels; `gllvm` does not drop or
 # impute sites, so it refuses such a column with a message that names it. A column used only
-# inside a function term (e.g. `coalesce(x, 0.0)`) is left to that function. A column whose
-# type allows `Missing` but holds none is passed through unchanged (how it is read is a
-# separate, undecided question), and columns the formula does not use are not looked at.
+# inside a function term (e.g. `coalesce(x, 0.0)`) is left to that function. A complete
+# numeric `Union{Missing,T}` column is narrowed later by `_formula_narrow_union_cols` so
+# StatsModels reads it as continuous; this check itself leaves a complete column unchanged.
+# Columns the formula does not use are not looked at.
 # `long_route` names a long-data fitter (one data row per observation); its message speaks of
 # rows of the data instead of `gllvm`, `Y` and sites.
 function _formula_covariate_columns(rhs, cols::NamedTuple; long_route::Union{Nothing, String} = nothing)
@@ -143,6 +168,7 @@ end
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
 function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbol, Any}())
     cols = _widen_narrow_integer_columns(Tables.columntable(data))
+    cols = _formula_narrow_union_cols(rhs, cols)
     ts = rhs isa Tuple ? rhs : (rhs,)
     non_const = [t for t in ts if !(t isa ConstantTerm)]
     if isempty(non_const)
@@ -184,9 +210,24 @@ function _default_route_no_intercept_error(formula::FormulaTerm, family)
     return nothing
 end
 
+function _refuse_formula_covariate_minus_one(rhs)
+    terms = rhs isa Tuple ? collect(rhs) : [rhs]
+    for term in terms
+        if term isa FunctionTerm && term.f === (-)
+            args = term.args
+            length(args) == 2 && args[2] == ConstantTerm(1) &&
+                throw(ArgumentError(
+                    "formula term `$term` is a covariate shifted by one, not a no-intercept " *
+                    "formula; use `0 + x` or `-1 + x` to drop species intercepts"))
+        end
+    end
+    return nothing
+end
+
 function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
                                 common_intercept::Bool=false)
     cols = _widen_narrow_integer_columns(cols)   # see `_NarrowInteger`
+    cols = _formula_narrow_union_cols(rhs, cols)
     intercept = !StatsModels.omitsintercept(rhs)
     site_names = String[]
     terms = rhs isa Tuple ? rhs : (rhs,)
@@ -380,6 +421,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             "`data` column `$name` has $(length(column)) rows but Y has $n sites (columns)"))
     end
     _formula_covariate_columns(formula.rhs, cols)
+    cols = _formula_narrow_union_cols(formula.rhs, cols)
     if grouping !== nothing || get(kwargs, :phylo, nothing) !== nothing
         sources === nothing || throw(ArgumentError("do not combine grouping with explicit sources"))
         K === _FORMULA_K_UNSET || throw(ArgumentError("grouping terms own their ranks; do not supply K"))
@@ -423,6 +465,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         X = _pervar_formula_design(formula.rhs, cols, p, n; contrasts=contrasts)
         return fit_gllvm(Y; family=family, K=K, pervar=true, X=X, kwargs...)
     end
+    _refuse_formula_covariate_minus_one(formula.rhs)
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
     q = size(mm, 2)
     priors_kw = get(kwargs, :priors, nothing)

@@ -65,24 +65,31 @@ struct PoissonFit
     offset::Union{Nothing,Matrix{Float64}}   # training offset (p×n); `nothing` = none
     weights::Union{Nothing,Matrix{Float64}}  # observation weights (p×n); `nothing` = unweighted
     optimizer_info::Union{Nothing,OptimizerRecord}
+    obs_mask::Union{Nothing,Matrix{Bool}}    # training mask; `nothing` = complete response
     n_sites::Union{Nothing,Int}              # training site count; `nothing` = not recorded
 end
 
-# Pre-n_sites compat tier (13 positional args).
+# Pre-n_sites compat tier (14 positional args).
+PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
+           integration, offset, weights, optimizer_info, obs_mask) =
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
+               hessian, integration, offset, weights, optimizer_info, obs_mask, nothing)
+
+# Preserve the most recent full positional constructor (13 arguments).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights, optimizer_info) =
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
-               hessian, integration, offset, weights, optimizer_info, nothing)
+               hessian, integration, offset, weights, optimizer_info, nothing, nothing)
 
-# Preserve the most recent full positional constructor (12 arguments).
+# Pre-obs_mask compat tier (12 positional args).
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian,
            integration, offset, weights) =
     PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed,
-               hessian, integration, offset, weights, nothing)
+               hessian, integration, offset, weights, nothing, nothing, nothing)
 
 # Pre-weights compat tier (11 positional args): an unweighted fit.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset) =
-    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing)
+    PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration, offset, nothing, nothing, nothing)
 
 # Pre-offset compat tier (10 positional args): no stored training offset.
 PoissonFit(β, Λ, link, loglik, converged, iterations, alpha_lv, theta_packed, hessian, integration) =
@@ -571,29 +578,35 @@ function _fit_poisson_gllvm_laplace(Y::AbstractMatrix; K::Integer,
         lv_hat = _lv_mean_eta(Λ̂, X_lv_fit, alpha_hat)
         obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _poisson_degenerate_converged(
-                       _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
-                                        mask = msk, caller = "fit_poisson_gllvm"),
-                       Y, obs),
+                   _zero_lambda_init_verdict(
+                       _poisson_degenerate_converged(
+                           _eta_cap_verdict(verdict[2], link, β̂, offset === nothing ? lv_hat : offset .+ lv_hat;
+                                            mask = msk, caller = "fit_poisson_gllvm"),
+                           Y, obs),
+                       Λ_init, Λ̂; caller = "fit_poisson_gllvm"),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict...,
                           alpha_hat, collect(Float64, θ̂), hessian, nothing, _stored_offset(offset), nothing,
                           _optimizer_record(optimizer, stages; controls = controls,
-                              derivative = derivative_route, actual = actual_optimizer))
+                              derivative = derivative_route, actual = actual_optimizer),
+                          _stored_obs_mask(msk))
     else
         β̂ = θ̂[1:p]
         Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
         obs = weights === nothing ? msk : weights .> 0
         verdict = (verdict[1],
-                   _poisson_degenerate_converged(
-                       _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
-                       Y, obs),
+                   _zero_lambda_init_verdict(
+                       _poisson_degenerate_converged(
+                           _eta_cap_verdict(verdict[2], link, β̂, offset; mask = msk, caller = "fit_poisson_gllvm"),
+                           Y, obs),
+                       Λ_init, Λ̂; caller = "fit_poisson_gllvm"),
                    verdict[3])
         _warn_runaway_loadings(Λ̂, "Poisson")
         return PoissonFit(β̂, Λ̂, link, verdict..., nothing, Float64[], hessian,
                           nothing, _stored_offset(offset), weights,
                           _optimizer_record(optimizer, stages; controls = controls,
-                              derivative = derivative_route, actual = actual_optimizer))
+                              derivative = derivative_route, actual = actual_optimizer),
+                          _stored_obs_mask(msk))
     end
 end
