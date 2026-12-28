@@ -512,6 +512,8 @@ stream is untouched. Converged fits rank before unconverged ones, except that a 
 `ν` at the Gaussian limit (`nu_boundary`, which always sets `converged = false`, whatever the optimiser
 reported) ranks with the converged ones: it can be the highest maximum, and it keeps
 `converged = false` when returned. A start
+whose search finished but failed the stationarity test is kept, with `converged = false`, when it
+is more than 0.001 above every converged start. A start
 that did not converge and has a σ below 0.001 of the response spread (a scale running to zero,
 where the log-likelihood can rise without limit) ranks below all others. The
 likelihood can have several local maxima, and `converged = true` marks a stationary point only; the
@@ -525,7 +527,7 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integ
         s = norm(Y .- mean(Y; dims = 2)) / sqrt(length(Y))
         return isfinite(s) && s > 0 ? s : 1.0
     end
-    return _best_of_starts(_fit_studentt_gllvm_start, Y, K, n_init, kwargs;
+    return _best_of_starts(_fit_studentt_gllvm_start, Y, K, n_init, kwargs; reports_stall = true,
                            better = (a, b) -> _studentt_better_start(a, b, Y), loading_scale = spread)
 end
 
@@ -562,7 +564,7 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
         disp_group::Symbol = :shared,
         β_init = nothing, Λ_init = nothing, σ_init = nothing, nu_init = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
-        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
+        newton_maxiter::Integer = 100, newton_tol::Real = 1e-9, stalled = Ref(false))
     Y = _ordinary_response(Y; caller = "fit_studentt_gllvm")
     _refuse_mask_route("fit_studentt_gllvm", mask)
     p, n = size(Y)
@@ -684,6 +686,7 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     # A stop on "no change" is tested for a real optimum (refs #505); one that fails goes
     # to the rescaled retry below like any other fit that did not converge.
     loglik, conv, iters = _fit_verdict(res, negll)
+    settled = _fit_verdict(res)[2]     # what the optimiser itself reported, for `stalled`
     if !conv && σ_init === nothing && link isa IdentityLink && iterations > 0
         scale = norm(Zemp .- mean(Zemp; dims = 2)) / sqrt(length(Y))
         if isfinite(scale) && scale > 0
@@ -704,6 +707,7 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
                 original_nll = Optim.minimum(res)
                 if !_nll_failed(retry_nll) && retry_nll <= original_nll + 8eps(original_nll)
                     θ̂ = original
+                    settled = true
                     # The retry's estimates are kept as before; its flag gets the same test.
                     loglik, conv, iters = _fit_verdict(retry_nll,
                         _fit_verdict(retry, scaled_negll)[2], Optim.iterations(retry))
@@ -731,6 +735,10 @@ function _fit_studentt_gllvm_start(Y::AbstractMatrix{<:Real}; mask = nothing, K:
     # (diagnostics.jl), which reads `fit.converged` and nothing family-specific: no
     # diagnostics.jl edit needed, and no existing gate is weakened, only tightened.
     conv = conv && !boundary
-    return StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
-                       disp_group, estimated, boundary)
+    fit = StudentTFit(β̂, Λ̂, ν̂, σ̂, link, loglik, conv, iters, hessian,
+                      disp_group, estimated, boundary)
+    # For `n_init`: the search finished and only the stationarity test (or ν at its limit)
+    # keeps `converged` false, so the log-likelihood is ranked with the converged starts.
+    stalled[] = !conv && (settled || boundary) && !_studentt_runaway(fit, Y)
+    return fit
 end

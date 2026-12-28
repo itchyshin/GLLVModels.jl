@@ -13,7 +13,12 @@ using Test, DelimitedFiles, GLLVModels
     # -234.35 in the runs on 1.10 and 1.13.
     @test f6.loglik >= -230.0
     @test f6.loglik > f1.loglik + 4
-    @test f6.converged
+    # f6.converged is not asserted: since the stationarity test (refs #505) every one of the
+    # six starts is refused on 1.13, each with a higher point nearby (by 0.003 to 0.6).
+    # A start refused that way is still ranked by its log-likelihood.
+    stalled = Ref(false)
+    s1 = GLLVModels._fit_studentt_gllvm_start(Y; K = 2, stalled = stalled)
+    @test s1.converged != stalled[]
     one = fit_studentt_gllvm(Y; K = 2, n_init = 1)
     @test one.loglik == f1.loglik && one.Λ == f1.Λ
     # the front door (one scale per trait there) passes the keyword on
