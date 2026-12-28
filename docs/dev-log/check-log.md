@@ -23305,3 +23305,8 @@ co-evolution and missing-predictor files; they were not changed. `confint` of a 
 unobserved cell is still an error (`InexactError`, `MethodError`), now stated in the news.
 The added documentation of #1129 is about `fit_phylo_glm`, the random intercept with a free intercept per
 species, not about the models with latent-variable predictors, as the merge title says.
+
+## 2026-12-28 AI-REML search for the Gaussian REML fit (#2172)
+
+`fit_gaussian_reml(...; algorithm = :ai_reml)`, opt-in. 256 new assertions pass and five deliberate faults fail them.
+Totoro, bounds checks on, one thread, eight parts: On `cc500ada0`, Julia 1.10.14 passes seven of eight parts and Julia 1.13.5 six of eight. Two failures on 1.13.5 (`test_cross_kernel_fit.jl:51`, `test_phylo_latent_twin.jl:93`) also occur on `main` at `abe309698`. The one on 1.10.14 was a new test in this PR that compared a random perturbation with a tolerance at its edge. The test was corrected and the new test file then passes on both versions; the full suite was not repeated after that test-only change. See [the after-task report](after-task/2026-12-28-aireml-2172.md).

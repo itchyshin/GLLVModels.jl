@@ -164,7 +164,8 @@ function _g4()
             X[t, :, 2t - 1] .= 1.0
             X[t, :, 2t] .= z
         end
-        X[3, :, 6] .= 1e-10 .* randn(rng, n)
+        e = randn(rng, n)
+        X[3, :, 6] .= (0.5e-10 * sqrt(n) / norm(e)) .* e      # half the span tolerance
         y = 0.6 .* randn(rng, p, 1) * randn(rng, 1, n) .+ randn(rng, p, n) .+ [t == 3 for t in 1:p] .* z'
         @test _AI._common_site_design_rank(X) == 2
         m = fit_gaussian_reml(y, X; K = 1, algorithm = :ai_reml)
