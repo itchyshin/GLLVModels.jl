@@ -1145,7 +1145,15 @@ function fit_gaussian_structured(Y::AbstractMatrix{<:Real}, data;
         kernel_env=NamedTuple(), kwargs...)
     family isa Normal || throw(ArgumentError(
         "fit_gaussian_structured supports family=Normal() only; got $(family)"))
+    _refuse_na_response("fit_gaussian_structured", Y; nan = true)
     return _fit_gaussian_structured_sources(Y, data, structure; kernel_env=kernel_env, kwargs...)
+end
+
+# `AbstractMatrix{<:Real}` does not accept `Union{Missing,T}`. Missing/NaN is refused;
+# a Union eltype with nothing missing is converted and passed to the Real method (#1147).
+function fit_gaussian_structured(Y::AbstractMatrix{<:Union{Missing,Real}}, data;
+        kwargs...)
+    return fit_gaussian_structured(_complete_response("fit_gaussian_structured", Y), data; kwargs...)
 end
 
 function _check_animal_rank_covariance(source, ordinary)

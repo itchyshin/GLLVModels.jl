@@ -204,7 +204,9 @@ end
 for _f in (:fit_precision_multivariate, :fit_joint_phylo_grouped_gaussian)
     @eval function $_f(Y::AbstractMatrix{<:Union{Missing, Real}}, phy::PrecisionPhy; kwargs...)
         _refuse_mask_route($(string(_f)), nothing, Y)
-        return $_f(convert(Matrix{nonmissingtype(eltype(Y))}, Y), phy; kwargs...)
+        Yc = convert(Matrix{nonmissingtype(eltype(Y))}, Y)
+        _refuse_na_response($(string(_f)), Yc; nan = true)
+        return $_f(Yc, phy; kwargs...)
     end
 end
 
@@ -214,6 +216,9 @@ end
 # with a `mask` still ends in the fitter's own `MethodError`.
 function fit_precision_multivariate(Y::Matrix{<:Real}, phy::PrecisionPhy; mask = nothing, kwargs...)
     _refuse_mask_route("fit_precision_multivariate", mask)
+    # The pinned Real method only says "Y must be finite and complete". Name the cell here
+    # without editing `precision_multivariate_fit.jl` (#1147).
+    _refuse_na_response("fit_precision_multivariate", Y; nan = true)
     return invoke(fit_precision_multivariate, Tuple{AbstractMatrix{<:Real}, PrecisionPhy},
                   Y, phy; kwargs...)
 end
