@@ -193,6 +193,8 @@ include("ordination_uncertainty.jl")      # per-site latent-score uncertainty (c
 # Confidence intervals
 include("confint.jl")                    # Wald
 include("confint_profile.jl")            # profile likelihood
+include("calibrated_set.jl")              # experimental fixed-rank Gaussian set
+export calibrated_confset
 include("loading_profile_confirmatory_internal.jl")  # D3 confirmatory pins (not exported)
 include("confirmatory_lambda.jl")        # confirmatory_lambda / suggest_lambda_constraint(s)
 include("confint_bootstrap.jl")          # parametric bootstrap
