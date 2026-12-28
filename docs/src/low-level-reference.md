@@ -299,6 +299,7 @@ GLLVModels._fit_projected_gradient
 GLLVModels._fit_fd_gradient
 GLLVModels._fit_natural_positive_score
 GLLVModels._fit_objective_verdict
+GLLVModels._fit_stationarity
 ```
 
 ## Ridge-path helper
