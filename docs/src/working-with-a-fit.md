@@ -106,10 +106,36 @@ bootstrap method above is unchanged.
 
 For the Gaussian family the link is the identity, so `:link` and `:response`
 coincide. For a binary fit `:response` returns fitted probabilities in `[0, 1]`.
-Plain latent fits predict in-sample because the latent score is conditional on
-the observed response matrix. Covariate fits also support population-level
-new-site prediction from a supplied `X` design, with the latent at its prior
-mean, and spatial latent fits use `predict_spatial` for new locations.
+
+**In-sample (conditional) predictions** use `predict(fit, Y; …)` or, for most
+fits with fixed covariates, `predict(fit, Y, X; …)`. A Gaussian `GllvmFit` takes
+its design as a keyword, `predict(fit, Y; X = X)`. The latent score is
+solved at each site from `Y` (Laplace mode), so these values are not defined for
+unseen sites without the response matrix.
+
+**Population-level (new-site) predictions** from a design alone — latent held at
+its prior mean (`z = 0`) or otherwise not estimated — are implemented only for:
+
+- `GllvmCovFit`: `predict(fit, X; type = :link)` with trait-major design `X`
+  `(p, n, q)` (`fit_gllvm_cov`, Poisson / Binomial / Gamma routes);
+- `RRRFit`: `predict(fit, X)` with an `n×q` site-covariate matrix
+  (`fit_rrr_gllvm`; axes are deterministic in `X`);
+- Destination-B grouped records: `GroupedGaussianFit`, `PrecisionMultivariateFit`,
+  `GroupedNonGaussianFit`, and `JointPhyloGroupedGaussianFit` via
+  `predict(fit[, design])` (population mean with random effects at zero).
+
+These fit types do **not** implement `predict(fit, design)`. They raise an
+`ArgumentError` that names the supported types and, where one exists, the call for
+conditional in-sample predictions:
+
+- NB2, Beta, Gamma and beta-binomial grouped dispersion with `X`, per-trait ordinal
+  with `X`, species-specific `XB`, and constrained ordination: `predict(fit, Y, X)`;
+- Gaussian `GllvmFit` and `GaussianPerVarFit`: `predict(fit, Y; X = X)`;
+- `FourthCornerFit`: `predict(fit, Y, Xenv, TR)`;
+- ZIP, ZINB and ZIB with covariates, and NB1 grouped dispersion with `X`: these have
+  no conditional `predict` method either.
+
+Spatial latent fits use `predict_spatial` for new locations.
 
 ## Residual diagnostics
 
@@ -125,6 +151,13 @@ rp = residuals(fit, Y; type = :pearson)
 
 A normal quantile–quantile plot of `r` is the usual goodness-of-fit check.
 
+For a Gaussian fit with missing cells, `fit_gaussian_gllvm` derives a mask from
+`missing` in `Y`. **By design**, [`fitted`](@ref) and [`predict`](@ref) still return
+finite conditional means at masked cells (the same in-sample predictor as at observed
+cells), while [`residuals`](@ref) with `type = :pearson` or Dunn–Smyth returns `NaN`
+there because no residual is defined without an observation. Pass the same `mask` when
+you need masked post-fit behaviour on integration routes.
+
 ## Model comparison
 
 ```julia
@@ -134,10 +167,25 @@ bic(fit, n)         # k·log(n_sites) − 2·logLik   (n_sites passed explicitly
 
 `k` is the free-parameter count (loadings counted modulo the `K(K−1)/2` rotational
 identifiability). Lower is better — compare fits with different `K` (or different
-families) to choose a model. For non-Gaussian fits with `K ≥ 2`, make sure each
-candidate is the best of several starts first; a fit stuck at a local optimum
-(still `converged = true`) distorts the comparison. Displaying the fit shows family, dimensions, the
-log-likelihood, AIC, and convergence:
+families) to choose a model.
+
+### Gaussian: zero-mean direct fit vs `fit_gllvm(Normal())`
+
+[`fit_gaussian_gllvm`](@ref) with no covariate design (`X = nothing`) is a **zero-mean**
+factor model: per-trait intercepts are not estimated, and `dof` / `aic` / `bic` omit
+those `p` parameters. That differs from gllvmTMB's default `value ~ 0 + trait + latent(...)`
+and from [`fit_gllvm`](@ref) with `family = Normal()` (which estimates one intercept per
+trait and counts them in `k`). At matched log-likelihood, AIC on the zero-mean route is
+exactly `2p` below the trait-intercept route. Use `fit_gllvm(Y; family = Normal(), K)`,
+a trait one-hot `X`, or `@formula(y ~ 1)` when you want intercepts and twin-comparable
+model comparison. The direct fitter **does not centre** `Y`; if trait means are large
+relative to within-trait SD, you may see a once-per-session warning — prefer the
+`Normal()` route for strongly offset data.
+
+For non-Gaussian fits with `K ≥ 2`, make sure each candidate is the best of several
+starts first; a fit stuck at a local optimum (still `converged = true`) distorts the
+comparison. Displaying the fit shows family, dimensions, the log-likelihood, AIC, and
+convergence:
 
 ```julia
 fit        # rich summary in the REPL

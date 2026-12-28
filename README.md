@@ -63,7 +63,11 @@ This is the matrix-first companion to the ordinary R
 `traits(...) + latent(...)` also implies
 `Sigma = Lambda * Lambda' + Psi`, with one diagonal residual variance per
 response. Julia stores responses in rows (`p x n`), whereas the R wide table
-stores units in rows. The simpler `fit_gaussian_gllvm` route uses one shared
+stores units in rows. `gllvm_tmb_wide(Y; d = 2)` is an experimental entry
+for that R layout. It fits the Gaussian default of `gllvmTMB_wide`:
+per-trait intercepts, `latent(d)` with the default unique variances, and
+the residual SD fixed by gllvmTMB's Q7 rule. The `traits()` formula
+left-hand side is not this function. The simpler `fit_gaussian_gllvm` route uses one shared
 residual SD, so it is a restricted model and is **not** identical to this
 per-response-residual teaching fit. The two packages have partial parity, not
 a drop-in equivalence; use R for the richer formula-first documentation and
@@ -324,8 +328,9 @@ with sparse random-effect design matrices. `GLLVModels.jl` solves a
   measurements, Poisson counts and Gamma amounts, and Gaussian or Poisson
   paired with NB2 count traits.
 - Wald / profile / bootstrap CI routes across scalar-dispersion GLM, grouped
-  NB2/NB1/Beta/Gamma, and two-part families; grouped Tweedie, per-trait
-  ordinal, and bridge-only edge rows remain status-gated before promotion
+  NB2/NB1/Beta/Gamma/Tweedie, per-trait ordinal, and two-part families;
+  bridge-only edge rows remain status-gated before promotion, and the R bridge
+  still refuses intervals for per-trait ordinal fits
 - Predictor-informed latent-score effect CIs target `B_lv = Lambda * alpha_lv'`
   for admitted ordinary Gaussian, Poisson, NB2, Binomial, Beta, Gamma, and
   shared-cutpoint Ordinal fits; profile-likelihood calls can be limited to

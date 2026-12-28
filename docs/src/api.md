@@ -29,8 +29,8 @@ historical default fit for those interval methods.
 ### Unified & General Fitters
 
 The explicit Gaussian `phylo=PrecisionPhy` route supports precision-only
-`residual_mode=:trait` (default) or `:shared`. Joint ordinary grouping retains
-trait-specific residuals. See the [developer guide](precision-bridge-development.md)
+`residual_mode=:trait` (default) or `:shared`, and so does the joint route with
+ordinary grouping terms. See the [developer guide](precision-bridge-development.md)
 for the Julia-side interface, interval diagnostics, and the fact that this model
 is not currently available through the public R bridge.
 
@@ -56,6 +56,14 @@ whole-group blocked CV with repeated measured Gaussian responses and an
 estimated Gaussian observation SD. Use `missing` for unmeasured cells.
 See the [paired R and Julia examples](rank-selection.md).
 
+`gllvm_tmb_wide` is an experimental wide-matrix entry for R's
+`gllvmTMB_wide` layout (rows are units, columns are traits). This slice is
+the complete-data Gaussian default: per-trait intercepts, `latent(d)` with
+its default unique variances, and the residual SD fixed by gllvmTMB's Q7
+rule. It is not the `traits()` formula left-hand side, and it is not
+[`gllvm`](@ref). `gllvmTMB_wide` is the R-spelling alias of
+`gllvm_tmb_wide`.
+
 `fit_phylo_latent_poisson_gllvm` is the Poisson counterpart (gllvmTMB
 `phylo_latent(species, d = K, tree = tree, unique = FALSE)` with `family = poisson()`):
 a separate function, so the Gaussian signature is unchanged. Log link only, tree source
@@ -66,6 +74,8 @@ and the rotation-free `Sigma_phy = Lambda * Lambda'`.
 ```@docs
 fit_gllvm
 gllvm
+gllvm_tmb_wide
+gllvmTMB_wide
 fit_gllvm_cov
 fit_dep_gllvm
 fit_phylo_dep_gllvm
@@ -823,7 +833,7 @@ distinguishes it from the fallback after a run with no usable result (reason
 `:adaptation_failed`). `fit.converged` then refers to the returned Laplace fit, and can
 be `true` while `fit.integration.result.selected.converged` is `false`. The ordinal fitter
 additionally keeps a converged Laplace fit when its run moved but stopped on
-:adaptation_failed or :optimizer_failed; the other fitters keep the moved point in that
+`:adaptation_failed` or `:optimizer_failed`; the other fitters keep the moved point in that
 case. The unmoved rule is exact: a move of exactly zero is discarded, a small nonzero
 move is kept. A request that only evaluates AGHQ at the Laplace estimate
 (`aghq_control=(n_adapt=1,)`) therefore returns the Laplace log-likelihood.

@@ -63,7 +63,7 @@ warm-start from the previous grid point), matching `gllvmTMB::ridge_path()`.
 unpenalised marginal log-likelihood at the penalised (MAP) point.
 
 Only the closed-form Gaussian J1 route (`fit_gaussian_gllvm` with default
-`aghq=false`, no mask/offset/lambda_constraint, no `X`, no `X_lv`, no
+`aghq=false`, no `mask`, `offset`, `lambda_constraint`, `X` or `X_lv`, no
 phylogenetic block, `K_W = 0`, `has_diag = false`) is supported. A finite
 `tau` on any other route throws `ArgumentError`: the profiled-σ penalty is
 not gllvmTMB's MAP.

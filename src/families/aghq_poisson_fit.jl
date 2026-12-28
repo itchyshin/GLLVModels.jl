@@ -44,6 +44,7 @@ This function covers Poisson; the separate binomial candidate does not establish
 the full family or structured-model Stage1a contract.
 """
 function fit_poisson_gllvm(Y::AbstractMatrix;K::Integer,n_init::Integer=1,aghq=false,aghq_control=(;),kwargs...)
+    Y = _ordinary_response(Y; caller = "fit_poisson_gllvm")
     n_init>=1 || throw(ArgumentError("fit_poisson_gllvm: n_init must be at least 1; got $n_init"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing &&
        _aghq_request(aghq) !== :off
@@ -141,7 +142,7 @@ function _poisson_best_of_starts(Y,K,n_init,kwargs)
     return best
 end
 _poisson_with_integration(f::PoissonFit,i)=PoissonFit(f.β,f.Λ,f.link,f.loglik,f.converged,
-    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights)
+    f.iterations,f.alpha_lv,f.theta_packed,f.hessian,i,f.offset,f.weights,f.optimizer_info,f.obs_mask)
 _is_poisson_aghq(f)=f isa PoissonFit && f.integration!==nothing && f.integration.actual===:aghq
 
 function _poisson_aghq_problem(fit::PoissonFit,Y;mask=nothing,offset=nothing,require_identity=false)

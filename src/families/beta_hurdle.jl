@@ -99,6 +99,7 @@ function beta_hurdle_marginal_loglik_laplace(Y::AbstractMatrix, Λc::AbstractMat
         βz::AbstractVector, βc::AbstractVector, φ::Real;
         Λz::Union{Nothing, AbstractMatrix} = nothing, kwargs...)
     p, K = size(Λc)
+    _check_twopart_marginal_support(Y, "beta_hurdle_marginal_loglik_laplace")
     Λz_ = Λz === nothing ? zeros(p, K) : Λz
     return twopart_marginal_loglik_laplace(BetaHurdle(float(φ)), Y, Λz_, Λc, βz, βc; kwargs...)
 end
@@ -342,7 +343,8 @@ function fit_beta_hurdle_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Int
             -beta_hurdle_marginal_loglik_laplace(Y, Λc, βz, βc, φ; hessian = hessian,
                                                  maxiter = newton_maxiter,
                                                  tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

@@ -192,6 +192,7 @@ include("ordination_uncertainty.jl")      # per-site latent-score uncertainty (c
 
 # Confidence intervals
 include("confint.jl")                    # Wald
+include("gaussian_fit_verdict.jl")       # K_phy > 0 convergence / boundary gate (#1163)
 include("confint_profile.jl")            # profile likelihood
 include("loading_profile_confirmatory_internal.jl")  # D3 confirmatory pins (not exported)
 include("confirmatory_lambda.jl")        # confirmatory_lambda / suggest_lambda_constraint(s)
@@ -242,6 +243,7 @@ include("joint_phylo_grouped_gaussian.jl") # one joint Gaussian marginal, evalua
 include("joint_covariance_identification.jl") # actual covariance tangent aliases
 include("joint_phylo_grouped_fit.jl") # private joint optimizer and marginal intervals
 include("joint_phylo_grouped_postfit.jl") # explicit population mean and source-labelled extraction
+include("population_predict_gate.jl")    # ArgumentError when predict(fit, design) is unsupported
 include("bootstrap_sigma_r.jl")        # bootstrap_Sigma_r: pinned-R bootstrap_Sigma behaviour driver. AFTER extractors.jl, confint_derived.jl, twolevel.jl, precision_multivariate_fit.jl + destination_b_postfit.jl (PrecisionMultivariateFit tier :phy) and joint_phylo_grouped_fit.jl + joint_phylo_grouped_postfit.jl + joint_covariance_identification.jl (JointPhyloGroupedGaussianFit tier :phy).
 include("diagnostics.jl")                # check_gllvmTMB / gllvmTMB_diagnose / predictive_check / sanity_multi / compare_* / confint_inspect (core070 diagnostics/compare cluster)
 include("screen.jl")                     # screen_gllvmtmb / screen_control / screen_table (pre-fit binomial screen)
@@ -255,6 +257,7 @@ include("temporal_fit.jl")               # fit_temporal_gllvm / TemporalGaussian
 include("temporal_methods.jl")           # extract_temporal and the temporal helper routes
 include("formula.jl")                    # @formula front-end (v1: fixed effects → engine)
 include("column_coef.jl")                # column_coef / phylo_coef / animal_coef / kernel_coef / spatial_coef
+include("gllvm_tmb_wide.jl")             # gllvm_tmb_wide: Gaussian default of R's gllvmTMB_wide
 include("bridge.jl")                      # R→Julia bridge_fit (JuliaCall flat contract); LAST
 include("bridge_precision_multivariate.jl") # explicit multivariate precision bridge candidate
 
@@ -328,7 +331,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        profile_phylo_signal,
        ppca_init, em_fa,
        sigma_y_site, communality, correlation, phylo_signal, link_residual,
-       extract_Sigma, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
+       extract_Sigma, extract_Sigma_B, extract_Sigma_W, extract_Sigma_table, extract_loadings, extract_rotated_loadings,
        extract_communality, extract_correlations, extract_cross_correlations,
        extract_residual_cov, extract_residual_cor, getResidualCov, getResidualCor,
        extract_ordination, extract_cutpoints, extract_proportions, extract_residual_split, extract_phylo_signal,
@@ -426,7 +429,7 @@ export OptimizerStage, OptimizerRecord, optimizer_info,
        fit_kernel_indep_gllvm,
        fit_kernel_dep_gllvm,
        fit_kernel_latent_gllvm,
-       fit_gllvm_cov, GllvmCovFit, gllvm, @formula,
+       fit_gllvm_cov, GllvmCovFit, gllvm, gllvm_tmb_wide, gllvmTMB_wide, @formula,
        fit_gllvm_speciescov, GllvmSpeciesCovFit,
        fit_fourthcorner_gllvm, FourthCornerFit,
        fit_roweffect_gllvm, RowEffectFit,

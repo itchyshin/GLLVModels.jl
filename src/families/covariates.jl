@@ -300,7 +300,8 @@ function _cov_negll_grad(family, Yc, Nm, X_fit, θ, p, q, K, rr, has_disp, lk, m
         g = -ForwardDiff.gradient(marg, θ)
         prior_nll === nothing || (g .+= ForwardDiff.gradient(prior_nll, θ))
         return all(isfinite, g) ? g : nothing
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return nothing
     end
 end
@@ -622,6 +623,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_fit_gllvm_cov_family(family)
+    Y = _ordinary_response(Y; caller = "fit_gllvm_cov")
     p, n = size(Y)
     size(X, 1) == p && size(X, 2) == n ||
         throw(DimensionMismatch("X must be (p, n, q) = ($p, $n, q); got $(size(X))"))
@@ -756,7 +758,8 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
             fam = _cov_family(family, disp)
             -_marginal_loglik_offset(fam, Yc, Nm, Λ, β, O, lk;
                                      mask = msk, maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

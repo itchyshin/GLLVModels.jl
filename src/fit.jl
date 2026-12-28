@@ -19,7 +19,7 @@
 """
     GllvmModel(p, K; K_W=0, has_diag=false, K_phy=0, has_phy_unique=false)
 
-Immutable spec describing a Gaussian GLLVM. `p` traits, `K` (= K_B)
+Immutable spec describing a Gaussian GLLVM. `p` traits, `K` (= `K_B`)
 unit-tier latent factors, plus optional W tier (`K_W`), per-trait
 diagonal random effects (`has_diag`), and phylogenetic block
 (`K_phy` axes of `Λ_phy` and/or per-trait `σ_phy` when
@@ -107,6 +107,48 @@ end
 
 _reset_unidentified_warnings!() = (lock(() -> empty!(_UNIDENTIFIED_WARNED), _UNIDENTIFIED_LOCK); nothing)
 
+# Zero-mean route (`X = nothing`): warn when per-trait means are large relative to
+# within-trait SD so users know to use `fit_gllvm(Normal())` or an intercept design.
+const _ZERO_MEAN_MEAN_SD_RATIO = 3.0
+
+function _warn_zero_mean_large_trait_means!(y::AbstractMatrix)
+    p, n = size(y)
+    max_ratio = 0.0
+    worst = 0
+    @inbounds for t in 1:p
+        μ = 0.0
+        m2 = 0.0
+        cnt = 0
+        for s in 1:n
+            v = y[t, s]
+            (v isa Real && isfinite(v)) || continue
+            cnt += 1
+            δ = v - μ
+            μ += δ / cnt
+            m2 += δ * (v - μ)
+        end
+        cnt < 2 && continue
+        σ = sqrt(m2 / (cnt - 1))
+        σ = max(σ, eps(Float64))
+        r = abs(μ) / σ
+        if r > max_ratio
+            max_ratio = r
+            worst = t
+        end
+    end
+    max_ratio > _ZERO_MEAN_MEAN_SD_RATIO || return nothing
+    _warn_unidentified_once(:zero_mean_large_trait_mean,
+        "fit_gaussian_gllvm with X = nothing fits a zero-mean Gaussian GLLVM: per-trait " *
+        "intercepts are not estimated, and dof/aic/bic omit those p parameters (unlike " *
+        "fit_gllvm(Y; family = Normal(), K), which matches gllvmTMB's 0 + trait latent block). " *
+        "Large trait means relative to within-trait SD (largest |mean|/sd ≈ " *
+        "$(round(max_ratio, sigdigits = 4)) on trait $worst) can make the optimiser stop at a " *
+        "spurious optimum while converged = true; the fitter does not centre Y. For per-trait " *
+        "intercepts and comparable model comparison to gllvmTMB, use fit_gllvm(Y; family = " *
+        "Normal(), K) or pass an explicit trait-intercept X design. Issued once per Julia session.")
+    return nothing
+end
+
 # Log-likelihood still to gain at a stopping point `x` of the objective `nll`, as the
 # local quadratic model predicts it: g' |H|^-1 g / 2 (the Newton decrement when H is
 # positive definite). Unlike a gradient norm it is in log-likelihood units whatever the
@@ -154,7 +196,8 @@ function _gaussian_stop_curvature(nll, x::AbstractVector)
         e[i] = 1.0
         h = try
             ForwardDiff.derivative(t -> ForwardDiff.derivative(u -> nll(x0 .+ u .* e), t), 0.0)
-        catch
+        catch err
+            err isa InterruptException && rethrow()
             NaN
         end
         e[i] = 0.0
@@ -353,9 +396,20 @@ J1 behaviour (`K_W = 0`, `has_diag = false`, `X = nothing`,
 `K_phy = 0`, `has_phy_unique = false`, `Σ_phy = nothing`) is preserved
 unchanged.
 
+Zero-mean contract (`X = nothing`): this route estimates a **zero-mean**
+Gaussian GLLVM — per-trait intercepts are not in the likelihood and
+[`dof`](@ref) / [`aic`](@ref) / [`bic`](@ref) omit the `p` intercept
+parameters that [`fit_gllvm`](@ref) with `family = Normal()` includes
+(gllvmTMB's default `value ~ 0 + trait + latent(...)` unless you use
+`y ~ 0` or supply fixed effects). Do not compare AIC/BIC to that route or
+to gllvmTMB without accounting for the `p`-parameter gap. When any trait's
+`|mean|/sd` exceeds $(_ZERO_MEAN_MEAN_SD_RATIO) the fitter warns once per
+session (large means can hurt numerics on this path; Y is never centred
+automatically). For estimated intercepts use `fit_gllvm(Y; family = Normal(), K)`.
+
 Optional extensions:
 - J2-A-WD: `K_W::Integer = 0` (W-tier rank), `has_diag::Bool = false`
-  (per-trait diagonal RE σ²_B, σ²_W). The W-tier scores are shared by all
+  (per-trait diagonal RE `σ²_B`, `σ²_W`). The W-tier scores are shared by all
   traits of a unit, so `Λ_W` adds the full `Λ_W Λ_Wᵀ` block to the per-unit
   covariance, as in gllvmTMB. With one unit per column of `y`, only
   `Λ Λᵀ + Λ_W Λ_Wᵀ` is identified, not the split between the two tiers
@@ -369,8 +423,8 @@ Optional extensions:
   the same session is silent). To separate between-unit from
   within-unit variation, use `fit_twolevel_gaussian` on repeated
   observations per unit.
-- J3 phylogenetic: `K_phy::Integer = 0` (Λ_phy rank),
-  `has_phy_unique::Bool = false` (per-trait σ_phy), and
+- J3 phylogenetic: `K_phy::Integer = 0` (`Λ_phy` rank),
+  `has_phy_unique::Bool = false` (per-trait `σ_phy`), and
   `Σ_phy::AbstractMatrix` (p × p species covariance, required when
   `K_phy > 0` or `has_phy_unique`).
 
@@ -426,7 +480,7 @@ sign pattern that is not the best one. gllvmTMB's `phylo_unique` term (now
 spelled `phylo_indep()` on its own, or `phylo_latent(..., unique = TRUE)`
 when paired with a latent term) is a different model term: an independent
 phylogenetic field for each trait with its own scale
-(`exp(log_sd_phy_diag[t])` in the phylo_diag block of gllvmTMB's
+(`exp(log_sd_phy_diag[t])` in the `phylo_diag` block of gllvmTMB's
 `src/gllvmTMB.cpp`, for the paired form). Compare the fitted models
 (log-likelihood, implied covariance), not these parameters, and do not expect
 them to agree, even in absolute value. The Julia counterparts of those
@@ -528,6 +582,7 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         if !(β_fixed === nothing || (β_fixed isa AbstractVector && isempty(β_fixed)))
             throw(ArgumentError("β_fixed requires X"))
         end
+        _warn_zero_mean_large_trait_means!(y)
     end
 
     q_lv = 0
@@ -794,31 +849,40 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
         # admitted.
         θ_packed_lv = collect(Float64, params_hat)
 
+        model_lv = GllvmModel(Int(p), Int(K), 0, false, Int(K_phy), has_phy_unique)
+        pars_lv = (σ_eps = σ_eps_hat,
+                   Λ = Λ_hat,
+                   β = β_full,
+                   β_fixed = collect(Bool, β_fixed_mask),
+                   alpha_lv = alpha_hat,
+                   Λ_W = nothing,
+                   σ²_B = nothing,
+                   σ²_W = nothing,
+                   Λ_phy = Λ_phy_hat,
+                   σ_phy = σ_phy_hat,
+                   Σ_phy = Σ_phy,
+                   θ_packed = θ_packed_lv,
+                   n_sites = n)
+        loglik_lv = _fit_verdict(res)[1]
+        conv_lv, convergence_lv = if K_phy > 0
+            ok, st, pdh = _gaussian_gllvm_convergence_verdict(model_lv, pars_lv, y, X, Σ_phy, res, g_tol; nll_lv = nll)
+            (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik_lv, res, pars_lv))
+        else
+            (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)[2], _fit_unavailable_convergence(loglik_lv))
+        end
+
         return GllvmFit(
-            GllvmModel(Int(p), Int(K), 0, false, Int(K_phy), has_phy_unique),
-            (σ_eps = σ_eps_hat,
-             Λ = Λ_hat,
-             β = β_full,
-             β_fixed = collect(Bool, β_fixed_mask),
-             alpha_lv = alpha_hat,
-             Λ_W = nothing,
-             σ²_B = nothing,
-             σ²_W = nothing,
-             Λ_phy = Λ_phy_hat,
-             σ_phy = σ_phy_hat,
-             Σ_phy = Σ_phy,
-             θ_packed = θ_packed_lv,
-             n_sites = n),
-            # screened verdict (2026-08-28): a run stranded on the PosDef
-            # sentinel plateau must not report converged=true.
-            _fit_verdict(res)[1],
+            model_lv,
+            pars_lv,
+            loglik_lv,
             n_iter_lv,
-            _fit_verdict(Optim.minimum(res), stop_ok, n_iter_lv)[2],
+            conv_lv,
             res,
             t1 - t0,
             nothing,
             _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                               actual = outer_optimizer),
+            convergence_lv,
         )
     end
 
@@ -1071,32 +1135,38 @@ function _fit_gaussian_gllvm_exact(y::AbstractMatrix;
     end
     θ_packed_legacy = reduce(vcat, legacy_pieces)
 
+    model = GllvmModel(Int(p), Int(K), Int(K_W), has_diag, Int(K_phy), has_phy_unique)
+    pars_out = (σ_eps = rec.σ_eps,
+                Λ = rec.Λ_B,
+                β = β_full,
+                β_fixed = collect(Bool, β_fixed_mask),
+                alpha_lv = nothing,
+                Λ_W = rec.Λ_W,
+                σ²_B = rec.σ²_B,
+                σ²_W = rec.σ²_W,
+                Λ_phy = rec.Λ_phy,
+                σ_phy = rec.σ_phy,
+                θ_packed = θ_packed_legacy,
+                n_sites = n)
+    loglik = rec.logLik
+    conv, convergence = if K_phy > 0 && isfinite(loglik)
+        ok, st, pdh = _gaussian_gllvm_convergence_verdict(model, pars_out, y, X, Σ_phy, res, g_tol)
+        (ok, _gaussian_phylo_fit_convergence(st, pdh, loglik, res, pars_out))
+    else
+        (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2], _fit_unavailable_convergence(loglik))
+    end
+
     return GllvmFit(
-        GllvmModel(Int(p), Int(K), Int(K_W), has_diag,
-                   Int(K_phy), has_phy_unique),
-        (σ_eps = rec.σ_eps,
-         Λ = rec.Λ_B,
-         β = β_full,
-         β_fixed = collect(Bool, β_fixed_mask),
-         alpha_lv = nothing,
-         Λ_W = rec.Λ_W,
-         σ²_B = rec.σ²_B,
-         σ²_W = rec.σ²_W,
-         Λ_phy = rec.Λ_phy,
-         σ_phy = rec.σ_phy,
-         θ_packed = θ_packed_legacy,
-         n_sites = n),
-        rec.logLik,
+        model,
+        pars_out,
+        loglik,
         n_iter_total,
-        # screened (2026-08-28), defensively: this legacy path's objective
-        # (gaussian_profile_nll) has no catch/sentinel return today, so the
-        # screen only guards against a future one; logLik stays the
-        # recomputed closed-form value.
-        (_fit_verdict(Optim.minimum(res), stop_ok, n_iter_total)[2]),
+        conv,
         res,
         t1 - t0,
         nothing,
         _optimizer_record(optimizer, stages; controls = controls, derivative = :forwarddiff,
                           actual = outer_optimizer),
+        convergence,
     )
 end

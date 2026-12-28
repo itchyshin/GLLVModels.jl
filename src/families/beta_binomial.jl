@@ -466,7 +466,7 @@ result then goes through [`_beta_binomial_verdict`](@ref) at the largest group
 precision `maximum(φg)`. One group at `φ ≥ _BB_PHI_STABLE` is enough: that
 group's Beta has collapsed to a point mass and its `φ` is not identifiable.
 Measured on origin/main 52ed4281b (Julia 1.10.12): a per-species grouped fit
-of genuine beta-binomial data (φ_true = 12, fixture `healthy_seed_9003`)
+of genuine beta-binomial data (`φ_true` = 12, fixture `healthy_seed_9003`)
 reported `converged = true` with one species at `φ ≈ 7.6e15`. Returns the
 triple in `_fit_verdict`'s order, ready for the result constructors.
 """
@@ -630,7 +630,8 @@ function fit_beta_binomial_gllvm(Y::AbstractMatrix; K::Integer,
         v = try
             -betabinomial_marginal_loglik_laplace(Yc, Nm, Λ, β, φ; mask = msk, link = link,
                                                   maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -812,7 +813,8 @@ function fit_beta_binomial_gllvm_grouped(Y::AbstractMatrix; K::Integer,
             -betabinomial_grouped_marginal_loglik_laplace(Yc, Nm, Λ, β, φvec; link = link,
                                                            mask = msk, maxiter = newton_maxiter,
                                                            tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12
@@ -950,7 +952,7 @@ names the cell.
 Working vector `[β; γ_free; pack(Λ); log φ_1 … log φ_G]`; offset `O = Xγ` is
 passed into `betabinomial_grouped_marginal_loglik_laplace`.
 Finite-difference outer L-BFGS gradient (G0 lock; no `hessian=:observed`
-knob yet — unlike the NB1/Beta/Gamma grouped_cov siblings, this file's Laplace
+knob yet — unlike the NB1/Beta/Gamma `grouped_cov` siblings, this file's Laplace
 core has no analytic-Hessian variant). Keep `fit_beta_binomial_gllvm`
 for the shared-`φ`, no-X opt-in. Identity checks against a constant `φvec` +
 offset should use `group = ones(Int, p)`.
@@ -1007,7 +1009,8 @@ function fit_beta_binomial_gllvm_grouped_cov(Y::AbstractMatrix; X::AbstractArray
                                                            mask = msk, offset = O,
                                                            maxiter = newton_maxiter,
                                                            tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

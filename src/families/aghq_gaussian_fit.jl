@@ -26,6 +26,10 @@ means **zero mean**; a complete `X[p,n,q]` defines all fixed effects. `β_fixed`
 retains the existing fixed-zero coefficient convention. The public route
 `fit_gllvm(Y; family = Normal(), K)` without `X` instead estimates one intercept
 per trait (stored in `pars.β`, and applied by post-fit helpers without `X`).
+On the zero-mean path, `dof`/`aic`/`bic` omit those `p` intercepts; do not
+compare them to `fit_gllvm(Normal())` or gllvmTMB without that gap. When
+`|mean|/sd` exceeds 3 for any trait, the fitter warns once per session (Y is
+never centred automatically).
 
 **W tier (`K_W`, `has_diag`; #135):** `K_W > 0` adds a second loading block
 `Λ_W` whose scores are shared by all traits of a unit, so it contributes the
@@ -123,7 +127,7 @@ sign pattern that is not the best one. gllvmTMB's `phylo_unique` term (now
 spelled `phylo_indep()` on its own, or `phylo_latent(..., unique = TRUE)`
 when paired with a latent term) is a different model term: an independent
 phylogenetic field for each trait with its own scale
-(`exp(log_sd_phy_diag[t])` in the phylo_diag block of gllvmTMB's
+(`exp(log_sd_phy_diag[t])` in the `phylo_diag` block of gllvmTMB's
 `src/gllvmTMB.cpp`, for the paired form). Compare the fitted models
 (log-likelihood, implied covariance), not these parameters, and do not expect
 them to agree, even in absolute value. The Julia counterparts of those
@@ -134,6 +138,7 @@ latter a documented extra, not yet a verified twin).
 function fit_gaussian_gllvm(Y::AbstractMatrix;K::Integer,aghq=false,aghq_control=(;),
         mask=nothing,offset=nothing,hessian=:observed,lambda_constraint=nothing,kwargs...)
     kwargs = _peel_gaussian_link(kwargs)
+    Y = _ordinary_response(Y; caller = "fit_gaussian_gllvm")
     requested_optimizer = get(kwargs, :optimizer, nothing)
     _optimizer_method(requested_optimizer, Optim.LBFGS(); route = "fit_gaussian_gllvm")
     lambda_constraint === nothing || _refuse_optimizer(requested_optimizer,

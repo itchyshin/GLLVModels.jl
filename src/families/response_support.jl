@@ -5,6 +5,39 @@
 # an `InexactError` that does not mention the data. Only observed cells are checked, so
 # `missing` entries and `mask = false` cells (the documented NA route) are untouched.
 
+# Big-number responses. Every fit object stores `Float64` (or `Int`), so a `BigFloat` /
+# `BigInt` response matrix (also `Union{Missing, BigFloat}` / `Union{Missing, BigInt}`) is
+# converted once at the top of a public fitter: `BigInt` to `Int`, `BigFloat` (or a mix) to
+# `Float64`, `missing` kept. Any other `Y` comes back as the same object, with no copy, so
+# an ordinary `Float64` / `Int` response takes exactly the path it always took. A `BigInt`
+# beyond `Int` or a finite `BigFloat` too large for `Float64` is a named `ArgumentError`. A
+# `NaN` or `Inf` is passed on as `Float64`, so the fitter treats it as it does in a `Float64`
+# response: a placeholder where the cell is masked, an error where it is observed.
+function _ordinary_response(Y::AbstractMatrix; caller::AbstractString = "fitter")
+    T = Base.nonmissingtype(eltype(Y))
+    (T !== Union{} && T <: Union{BigFloat, BigInt}) || return Y
+    target = T <: BigInt ? Int : Float64
+    out = similar(Y, Missing <: eltype(Y) ? Union{Missing, target} : target)
+    for I in eachindex(Y)
+        v = Y[I]
+        if ismissing(v)
+            out[I] = missing
+        elseif v isa BigInt
+            typemin(Int) <= v <= typemax(Int) || throw(ArgumentError(
+                "$caller: Y[$(join(Tuple(CartesianIndices(Y)[I]), ", "))] = $v is a BigInt " *
+                "too large for Int; pass an ordinary Int or Float64 response"))
+            out[I] = Int(v)
+        else
+            x = Float64(v)
+            isfinite(x) || !isfinite(v) || throw(ArgumentError(
+                "$caller: Y[$(join(Tuple(CartesianIndices(Y)[I]), ", "))] = $v is too " *
+                "large for Float64; pass an ordinary Float64 response"))
+            out[I] = x
+        end
+    end
+    return out
+end
+
 # Does the response `y` lie in the support named by `kind`?
 # True when every entry of `Y` is a finite integer count (Integral eltype or
 # Float64 0.0 / 1.0 style promotion after fit).
@@ -28,6 +61,8 @@ end
 # convert counts with `Int(y)`, which would stop with an `InexactError` that does not name the
 # cell. `mask` marks the observed cells (`nothing` = all); `missing` cells are skipped.
 function _require_int_range(Y::AbstractMatrix, caller::AbstractString; mask = nothing)
+    mask === nothing || size(mask) == size(Y) || throw(DimensionMismatch(
+        "$caller: mask is $(size(mask)); Y is $(size(Y))"))
     @inbounds for i in axes(Y, 2), t in axes(Y, 1)
         (mask === nothing || mask[t, i]) || continue
         v = Y[t, i]
@@ -270,11 +305,16 @@ function _all_species_all_zero_counts(Y::AbstractMatrix, mask)
     return seen
 end
 
+_converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask) =
+    conv && !isempty(_all_zero_count_column_indices(Y, mask)) ? false : conv
+
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
 # large negative value and still reports `converged = true` (except a Poisson fit in which every
 # species is all zero, which reports `false`: `_poisson_degenerate_converged`). The Poisson, ZIP and
-# hurdle-Poisson fitters call this once per public call; it only warns (no number changes). A column with even one non-zero
+# hurdle-Poisson fitters call this once per public call; it only warns (no number changes).
+# `fit_hurdle_poisson_gllvm` also calls `_converged_veto_all_zero_columns` and reports
+# `converged = false` when any species column is all zero (#1466). A column with even one non-zero
 # observed cell, a column with no observed cell at all, and sparse inputs are left alone.
 # `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
 # `_id`, which here is the fitter name and the exact column list written out (a Symbol made
@@ -290,7 +330,7 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
     # Hurdle: only the presence intercept runs off. The count part sees positive cells only, so the count
     # intercept of such a species does not enter the likelihood and stays at its start value.
     fate = caller == "fit_hurdle_poisson_gllvm" ?
-        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so `converged = true` does not mean either is identified." :
+        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value; `converged` is set to `false` on such fits." :
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified."
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but $fate$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
     return nothing
@@ -318,3 +358,59 @@ function _check_dispersion_init(x, name::AbstractString, caller::AbstractString;
     end
     return nothing
 end
+
+# Gamma and Beta only: a dispersion group whose members are ALL constant (every member has
+# zero variance over its observed cells) has no finite maximum in its dispersion (the log
+# density of a constant column grows like (1/2) log(shape) per cell), so the fit runs the
+# dispersion off to infinity and reports a meaningless log-likelihood (P82 CONST-COLUMN,
+# issue #1143). A species with its own dispersion is a group of one. Refused with the
+# species named. A constant species that shares its group with at least one species that
+# varies is NOT refused: that case is outside the ruling (CONST-COLUMN-SCOPE) and the
+# varying member does not guarantee a bounded dispersion (the latent variable can absorb
+# it; the existing large-shape warning is the only guard there). A species with fewer than
+# two observed cells does not count as constant. `gidx[t]` is the dispersion-group index
+# of species `t`.
+function _check_constant_species(Y::AbstractMatrix, mask, gidx::AbstractVector{<:Integer};
+        caller::AbstractString)
+    p, n = size(Y)
+    const_val = Vector{Any}(nothing, p)   # the constant value of a constant species, else nothing
+    nobs_t = zeros(Int, p)
+    for t in 1:p
+        first_y = nothing
+        nobs = 0
+        constant = true
+        for i in 1:n
+            (mask === nothing || mask[t, i]) || continue
+            y = Y[t, i]
+            ismissing(y) && continue
+            nobs += 1
+            if first_y === nothing
+                first_y = y
+            elseif y != first_y
+                constant = false
+                break
+            end
+        end
+        nobs_t[t] = nobs
+        (constant && nobs >= 2) && (const_val[t] = first_y)
+    end
+    for g in unique(gidx)
+        members = findall(==(g), gidx)
+        all(t -> const_val[t] !== nothing, members) || continue
+        if length(members) == 1
+            t = members[1]
+            throw(ArgumentError(
+                "$caller: species $t (row $t of Y) is constant at $(const_val[t]) over its $(nobs_t[t]) " *
+                "observed cells and has its own dispersion, whose likelihood has no finite " *
+                "maximum. Drop the species, or put it in a dispersion group with a species that varies."))
+        else
+            throw(ArgumentError(
+                "$caller: species $(join(members, ", ")) (rows of Y) share one dispersion group and " *
+                "every one of them is constant over its observed cells, so the group's dispersion " *
+                "likelihood has no finite maximum. Drop these species, or put one of them in a " *
+                "group with a species that varies."))
+        end
+    end
+    return nothing
+end
+

@@ -137,7 +137,10 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
     lk = link === nothing ? _cov_default_link(family) : link
     Nm = N === nothing ? fill(1, p, n) : N
     has_disp = _cov_has_disp(family)
+    # Support first so a bad cell still names Y[t, i] (#730); then refuse NB1
+    # and the other families this route does not fit (#1238).
     _check_family_response_support(family, Y, nothing; caller = "fit_row_random_gllvm", N = N)
+    _refuse_row_route_family(family, "fit_row_random_gllvm")
 
     # warm start: per-species link-scale row means for β, SVD for Λ, σ_row_init for σ_row.
     Zemp = _cov_zemp(family, Y, Nm, lk)
@@ -162,7 +165,8 @@ function fit_row_random_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family 
         v = try
             -row_random_marginal_loglik_laplace(fam, Y, Nm, Λ, β, σ_row; link = lk,
                                                 maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

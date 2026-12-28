@@ -578,7 +578,8 @@ function fit_compoisson_gllvm(Y::AbstractMatrix; K::Integer,
         v = try
             -compoisson_marginal_loglik_laplace(Yc, Λ, β, ν; mask = msk, link = link,
                                                 maxiter = newton_maxiter, tol = newton_tol)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return 1e12
         end
         return isfinite(v) ? v : 1e12

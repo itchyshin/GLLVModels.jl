@@ -328,7 +328,7 @@ Cross-trait correlation derived from `Σ_y_site`:
 `ρ[i, j] = Σ_y_site[i, j] / sqrt(Σ_y_site[i, i] · Σ_y_site[j, j])`.
 
 Diagonal entries are exactly 1.0. The off-diagonals are the *site-level*
-correlations driven by the loadings Λ_B and, when present, Λ_W. They depend
+correlations driven by the loadings `Λ_B` and, when present, `Λ_W`. They depend
 only on the identified total `Σ_y_site`, so they do not depend on how a
 `K_W > 0` fit splits the covariance between the two tiers.
 
@@ -358,6 +358,20 @@ function correlation(fit::GllvmFit)
     return R
 end
 
+# `Σ_phy` enters the phylogenetic-signal quantities through its diagonal, read by
+# trait index, so it must be the p × p matrix the fit was made with. A larger
+# matrix was read by its first p diagonal entries with no message, a smaller one
+# was a raw `BoundsError`, and the Wald route returned `:failed` with
+# `pd_hessian = false` although the Hessian was never the problem.
+function _derived_check_sigma_phy(Σ_phy::Union{Nothing, AbstractMatrix}, p::Integer,
+                                  caller::AbstractString)
+    Σ_phy === nothing && return nothing
+    size(Σ_phy) == (p, p) || throw(ArgumentError(
+        "$caller: `Σ_phy` must be $p × $p, the matrix the fit was made with (one row " *
+        "per trait); got $(size(Σ_phy, 1)) × $(size(Σ_phy, 2))"))
+    return nothing
+end
+
 """
     phylo_signal(fit::GllvmFit; Σ_phy = nothing) -> Vector
 
@@ -376,7 +390,8 @@ phylogenetic block (`K_phy == 0` and `has_phy_unique == false`).
 == 1 per trait), so the diagonal entries reduce to
 `H²[t] = (Λ_phy_aug Λ_phy_aug')[t, t] / ((Λ_phy_aug Λ_phy_aug')[t, t] +
 Σ_y_site[t, t])`. Supply the fitted phylogenetic VCV explicitly when the
-diagonal is not unit.
+diagonal is not unit. It must be `p × p`, the matrix the fit was made with; any
+other size is an `ArgumentError`.
 """
 function phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = nothing)
     spec = _derived_spec(fit)
@@ -385,6 +400,7 @@ function phylo_signal(fit::GllvmFit; Σ_phy::Union{Nothing, AbstractMatrix} = no
     if !has_phy
         return fill(NaN, p)
     end
+    _derived_check_sigma_phy(Σ_phy, p, "phylo_signal")
     Λ_phy_aug = if fit.pars.Λ_phy !== nothing && fit.pars.σ_phy !== nothing
         hcat(fit.pars.Λ_phy, reshape(collect(Float64, fit.pars.σ_phy), p, 1))
     elseif fit.pars.Λ_phy !== nothing
@@ -545,7 +561,7 @@ end
 
 Parametric bootstrap percentile CI for a scalar-valued *derived
 quantity* of a fitted Gaussian GLLVM. Wraps the parametric bootstrap
-in src/confint_bootstrap.jl: simulate y_b ~ N(μ̂, Σ̂_y) for b = 1..n_boot,
+in `src/confint_bootstrap.jl`: simulate `y_b` ~ N(μ̂, `Σ̂_y`) for b = 1..`n_boot`,
 refit, evaluate `derived_fn` on each replicate, return percentile CIs.
 
 `derived_fn` is called as `derived_fn(fit_b)` first and, if that errors
@@ -704,6 +720,7 @@ function bootstrap_ci_derived(fit::GllvmFit, derived_fn::Function;
                 replicates[b] = v
             end
         catch e
+            e isa InterruptException && rethrow()   # Ctrl-C stops the bootstrap
             verbose && @info "bootstrap_ci_derived rep $b failed: $e"
         end
     end
@@ -796,7 +813,8 @@ function _derived_safe_nll(θ::AbstractVector, y::AbstractMatrix,
         else
             gaussian_nll_packed(θ, y; spec = spec, X = X, Σ_phy = Σ_phy)
         end
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return T(_DERIVED_NLL_BARRIER)
     end
     return isfinite(v) ? v : T(_DERIVED_NLL_BARRIER)
@@ -1003,7 +1021,8 @@ function _derived_refit_with_fixed(fit::GllvmFit,
         end
         res = try
             Optim.optimize(nll_pen, θ0, method, opts; autodiff = :forward)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             return (NaN, false, θ0, NaN)
         end
         θ0 = Optim.minimizer(res)
@@ -1024,13 +1043,14 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     if θ_free !== nothing
         w = schedule[end]
         nll_pen = θ -> target_nll(θ) + 0.5 * w * (derived_fn_packed(θ) - c_float)^2
-        f_floor = try nll_pen(θ0) catch; NaN end
-        f_free  = try nll_pen(θ_free) catch; NaN end
+        f_floor = try nll_pen(θ0) catch e; e isa InterruptException && rethrow(); NaN end
+        f_free  = try nll_pen(θ_free) catch e; e isa InterruptException && rethrow(); NaN end
         if isfinite(f_floor) && isfinite(f_free) &&
            abs(f_free - f_floor) ≤ 1e-8 * max(1.0, abs(f_floor))
             res = try
                 Optim.optimize(nll_pen, θ_free, method, opts; autodiff = :forward)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 nothing
             end
             if res !== nothing && Optim.minimum(res) < f_floor
@@ -1053,7 +1073,8 @@ function _derived_refit_with_fixed(fit::GllvmFit,
     end
     g_at_min = try
         derived_fn_packed(θ_min)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return (NaN, false, θ_min, NaN)
     end
     # Constraint-satisfaction gate, mirroring R's `.fix_and_refit_nll()`
@@ -1248,7 +1269,7 @@ f_ρ12 = GLLVModels._make_correlation_closure(spec, 1, 2)
 ci    = GLLVModels.profile_ci_derived(fit, f_ρ12; y = y, bounds = (-1, 1))
 ```
 
-Or, for σ²_eps (sanity check vs the parameter profile CI on σ_eps):
+Or, for `σ²_eps` (sanity check vs the parameter profile CI on `σ_eps`):
 
 ```julia
 f_s2 = θ -> exp(2 * θ[1])    # log_σ_eps is at index 1 when q = 0
@@ -1340,7 +1361,7 @@ function profile_ci_derived(fit::GllvmFit, derived_fn::Function;
     _check_unpinned_refit(fit, "profile_ci_derived")
     y === nothing && throw(ArgumentError(
         "profile_ci_derived requires the data matrix `y`"))
-    X = _mean_X(fit, X, size(y, 2))
+    X = _confint_mean_X(fit, X, size(y, 2), "profile_ci_derived")
 
     θ̂ = fit.pars.θ_packed
     g_hat = Float64(derived_fn(θ̂))
@@ -1545,6 +1566,7 @@ function profile_ci_phylo_signal(fit::GllvmFit, t::Integer;
                                  kwargs...)
     _derived_check_trait(fit, t, "profile_ci_phylo_signal")
     spec = _derived_spec(fit)
+    _derived_check_sigma_phy(Σ_phy, spec.p, "profile_ci_phylo_signal")
     diag_Σphy = Σ_phy === nothing ? nothing : diag(Σ_phy)
     f = _make_phylo_signal_closure(spec, t; diag_Σphy = diag_Σphy)
     return profile_ci_derived(fit, f; level = level, y = y, X = X, Σ_phy = Σ_phy,

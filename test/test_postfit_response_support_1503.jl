@@ -2,8 +2,8 @@ using GLLVModels, Test, Random, Distributions
 using GLLVModels: predict, fitted, residuals
 
 # predict / fitted / residuals of a Laplace Binomial or Poisson fit apply the fitters' own
-# response-support rule (#730) to the observed cells. Gamma is not covered: its predict takes
-# no mask, so a masked fit's placeholder cells could not be excluded.
+# response-support rule (#730) to the observed cells. Gamma has no such check: its predict took
+# no mask when the check was added (it does now, refs #1483 and #1971).
 @testset "post-fit response support matches fitters (#1503)" begin
     Random.seed!(27001)
     errof(f) = try

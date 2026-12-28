@@ -269,6 +269,56 @@ _ord_f(x) = _ord_f(x, LogitLink())
     return Fhi - Flo
 end
 
+# Log P(y = c). The default is the direct difference with the 1e-12 floor used throughout.
+# For the probit link, where P is below that floor the difference of two CDFs has lost
+# every digit (both CDFs round to 1, or the true tail is 1e-30), so the floor replaced a
+# decaying log probability with a constant and the mode search saw no gradient. There the
+# log probability, score and curvature come from tail log-CDFs (below). Where P >= 1e-12
+# the original expressions are used unchanged.
+_ord_logprob(c::Integer, η, τ::AbstractVector, link::Link = LogitLink()) =
+    log(max(_ord_prob(c, η, τ, link), 1e-12))
+
+_ord_nlogpdf(x) = -0.5 * x * x - 0.9189385332046727
+_ord_nlogcdf(x) = logcdf(Normal(), x)
+
+# log P(y = c), and the log pdf at both ends, from tail log-CDFs. a = upper, b = lower
+# argument of Φ (±Inf at the end categories). When b >= 0 both CDFs are near 1, so the
+# difference is taken between the complements Φ(-b) > Φ(-a).
+function _ord_probit_tail(c::Integer, η, τ::AbstractVector)
+    C = length(τ) + 1
+    a = c == C ? oftype(η, Inf) : τ[c] - η
+    b = c == 1 ? oftype(η, -Inf) : τ[c - 1] - η
+    if b >= 0
+        lΦb = _ord_nlogcdf(-b); lΦa = isinf(a) ? oftype(η, -Inf) : _ord_nlogcdf(-a)
+        logP = lΦb + log1p(-exp(lΦa - lΦb))
+    else
+        lΦa = isinf(a) ? zero(η) : _ord_nlogcdf(a); lΦb = isinf(b) ? oftype(η, -Inf) : _ord_nlogcdf(b)
+        logP = lΦa + log1p(-exp(lΦb - lΦa))
+    end
+    lφa = isinf(a) ? oftype(η, -Inf) : _ord_nlogpdf(a)
+    lφb = isinf(b) ? oftype(η, -Inf) : _ord_nlogpdf(b)
+    return logP, lφa, lφb, a, b
+end
+
+function _ord_logprob(c::Integer, η, τ::AbstractVector, link::ProbitLink)
+    P = _ord_prob(c, η, τ, link)
+    P >= 1e-12 && return log(P)
+    logP = _ord_probit_tail(c, η, τ)[1]
+    return isfinite(logP) ? logP : log(1e-12)
+end
+
+# Score and observed curvature from the tail form: dP/P and (dP² - P·ddP)/P² with
+# dP = φ(b) - φ(a), ddP = bφ(b) - aφ(a), every ratio taken on the log scale.
+function _ord_score_weight_probit_tail(c::Integer, η, τ::AbstractVector)
+    logP, lφa, lφb, a, b = _ord_probit_tail(c, η, τ)
+    isfinite(logP) || return nothing
+    ra = isinf(a) ? zero(η) : exp(lφa - logP)
+    rb = isinf(b) ? zero(η) : exp(lφb - logP)
+    score = rb - ra
+    ddP_over_P = (isinf(b) ? zero(η) : b * rb) - (isinf(a) ? zero(η) : a * ra)
+    return score, max(score^2 - ddP_over_P, zero(η))
+end
+
 # Derivative of the link density f = F' with respect to its argument.
 _ord_fp(x, ::LogitLink) = begin
     Fx = _ord_F(x, LogitLink())
@@ -279,6 +329,10 @@ _ord_fp(x, ::ProbitLink) = -_clamp_eta(x) * _ord_f(x, ProbitLink())
 
 # Score ∂logP(y=c)/∂η and observed curvature −∂²logP(y=c)/∂η² at η.
 function _ord_score_weight(c::Integer, η, τ::AbstractVector, link::Link = LogitLink())
+    if link isa ProbitLink && _ord_prob(c, η, τ, link) < 1e-12
+        tail = _ord_score_weight_probit_tail(c, η, τ)
+        tail === nothing || return tail
+    end
     C = length(τ) + 1
     fhi = c == C ? zero(η) : _ord_f(τ[c] - η, link)
     flo = c == 1 ? zero(η) : _ord_f(τ[c - 1] - η, link)
@@ -388,7 +442,7 @@ function ordinal_loglik_site(y::AbstractVector, Λ::AbstractMatrix, τ::Abstract
         if mask !== nothing && !mask[t]
             W[t] = 0.0                          # masked ⇒ dropped from logdet, no logpdf
         else
-            ℓ += log(max(_ord_prob(Int(y[t]), η[t], τ, link), 1e-12))
+            ℓ += _ord_logprob(Int(y[t]), η[t], τ, link)
             _, wt = _ord_score_weight(Int(y[t]), η[t], τ, link)
             W[t] = wt
         end
@@ -496,7 +550,7 @@ function _ordinal_site_logpost_pertrait(y, Λ, β, τ, C, link, z, mask, offset)
     ℓ = 0.0
     @inbounds for t in eachindex(η)
         (mask !== nothing && !mask[t]) && continue
-        ℓ += log(max(_ord_prob(Int(y[t]), η[t], _trait_cutpoints(τ, C, t), link), 1e-12))
+        ℓ += _ord_logprob(Int(y[t]), η[t], _trait_cutpoints(τ, C, t), link)
     end
     return ℓ - 0.5 * dot(z, z)
 end
@@ -521,7 +575,7 @@ function ordinal_loglik_site_pertrait(y::AbstractVector, Λ::AbstractMatrix,
             c = Int(y[t])
             1 <= c <= C[t] || throw(ArgumentError(
                 "ordinal response category $c is outside 1:$(C[t]) for trait $t"))
-            ℓ += log(max(_ord_prob(c, η[t], τt, link), 1e-12))
+            ℓ += _ord_logprob(c, η[t], τt, link)
             _, wt = _ord_score_weight(c, η[t], τt, link)
             W[t] = wt
         end
@@ -583,6 +637,10 @@ cutpoints `τ`, the number of categories `C`, the `link`, the maximised Laplace
 also retain `alpha_lv`, the raw latent-axis coefficients for the
 predictor-informed score mean. There is no species intercept; the common
 cutpoints carry the category levels.
+
+`gradient_norm` is the largest absolute gradient of the optimiser's objective at the
+returned estimate: near 0 at an optimum, `Inf` when the search failed, `NaN` when not
+recorded. It is for information and does not enter `converged`.
 """
 struct OrdinalFit
     Λ::Matrix{Float64}
@@ -594,8 +652,14 @@ struct OrdinalFit
     iterations::Int
     alpha_lv::Union{Nothing, Matrix{Float64}}
     theta_packed::Vector{Float64}
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
 end
 
+# Pre-gradient_norm compat tier (9 positional args): `gradient_norm` defaults to `NaN`.
+OrdinalFit(Λ::Matrix{Float64}, τ::Vector{Float64}, C::Int, link::Link,
+           loglik::Float64, converged::Bool, iterations::Int,
+           alpha_lv::Union{Nothing, Matrix{Float64}}, theta_packed::Vector{Float64}) =
+    OrdinalFit(Λ, τ, C, link, loglik, converged, iterations, alpha_lv, theta_packed, NaN)
 OrdinalFit(Λ::Matrix{Float64}, τ::Vector{Float64}, C::Int, link::Link,
            loglik::Float64, converged::Bool, iterations::Int) =
     OrdinalFit(Λ, τ, C, link, loglik, converged, iterations, nothing, Float64[])
@@ -607,6 +671,7 @@ Ordinal GLLVM fit with trait-specific ordered cutpoints. `τ` is a
 `p × max(C_t - 1)` matrix padded with `NaN` after each trait's last cutpoint, and
 `C` is the per-trait category count. This is the native `gllvmTMB` parity shape
 used by the R bridge; [`OrdinalFit`](@ref) remains the shared-cutpoint shape.
+`gradient_norm` is described at [`OrdinalFit`](@ref).
 """
 struct OrdinalPerTraitFit
     Λ::Matrix{Float64}
@@ -617,7 +682,11 @@ struct OrdinalPerTraitFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
 end
+# Before `gradient_norm` (8 positional arguments): not recorded.
+OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations) =
+    OrdinalPerTraitFit(Λ, β, τ, C, link, loglik, converged, iterations, NaN)
 
 function Base.show(io::IO, f::OrdinalFit)
     p, K = size(f.Λ)
@@ -767,6 +836,7 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9,
         _warn_empty_categories::Bool = true)
+    Y = _ordinary_response(Y; caller = "fit_ordinal_gllvm")
     _check_ordinal_link(link)
     mask = _resolve_obs_mask(mask, Y)   # shared resolver, as the other families
     p, n = size(Y)
@@ -893,12 +963,13 @@ function fit_ordinal_gllvm(Y::AbstractMatrix{<:Integer}; K::Integer,
         τ̂ = _unpack_cutpoints(@view(θ̂[(cursor + 1):(cursor + C - 1)]))
         _warn_runaway_loadings(Λ̂, "Ordinal")
         return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...,
-                          alpha_hat, collect(Float64, θ̂))
+                          alpha_hat, collect(Float64, θ̂), _fit_gradient_norm(res))
     else
         Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
         τ̂ = _unpack_cutpoints(θ̂[(rr + 1):(rr + C - 1)])
         _warn_runaway_loadings(Λ̂, "Ordinal")
-        return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)...)
+        return OrdinalFit(Λ̂, τ̂, C, link, _ordinal_shared_verdict(res, g_tol)..., nothing, Float64[],
+                          _fit_gradient_norm(res))
     end
 end
 
@@ -992,9 +1063,10 @@ function fit_ordinal_gllvm_pertrait(Y::AbstractMatrix{<:Integer}; K::Integer,
     _warn_runaway_loadings(Λ̂, "Ordinal")
     # `Optim.converged` also fires on a zero-length step far from a stationary point;
     # require the gradient test too, as scalar NB1 does (#505, `_nb1_grouped_g_met`).
+    # `gradient_norm` is recorded beside that verdict and does not enter it (refs #1050).
     ll, conv, iters = _fit_verdict(Optim.minimum(res),
         Optim.converged(res) && _nb1_grouped_g_met(res, g_tol), Optim.iterations(res))
-    return OrdinalPerTraitFit(Λ̂, β̂, τ̂, C, link, ll, conv, iters)
+    return OrdinalPerTraitFit(Λ̂, β̂, τ̂, C, link, ll, conv, iters, _fit_gradient_norm(res))
 end
 
 """
@@ -1006,7 +1078,9 @@ per-trait ordered cutpoints `τ` (`p × max(C_t−1)`, τ₁=0 fixed), per-trait
 category counts `C`, `link`, maximised Laplace `loglik`, `converged`, and
 `iterations`. Linear predictor `η = β + Xγ + Λz` with twin cutpoint packing
 (τ₁=0 / K−2 free log-spacings). Shared-cutpoint [`OrdinalFit`](@ref) remains
-the Julia-side comparator and is **not** the public X default.
+the Julia-side comparator and is **not** the public X default. `gradient_norm` is described at
+[`OrdinalFit`](@ref); here it refers to the centred and scaled covariates the optimiser
+works on.
 """
 struct OrdinalPerTraitCovFit
     β::Vector{Float64}
@@ -1019,7 +1093,11 @@ struct OrdinalPerTraitCovFit
     loglik::Float64
     converged::Bool
     iterations::Int
+    gradient_norm::Float64   # max |gradient| of the optimiser objective at the optimum; `NaN` = not recorded
 end
+# Before `gradient_norm` (10 positional arguments): not recorded.
+OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations) =
+    OrdinalPerTraitCovFit(β, γ, γ_fixed, Λ, τ, C, link, loglik, converged, iterations, NaN)
 
 function Base.show(io::IO, f::OrdinalPerTraitCovFit)
     p, K = size(f.Λ); q = length(f.γ)
@@ -1133,7 +1211,7 @@ function fit_ordinal_gllvm_pertrait_cov(Y::AbstractMatrix{<:Integer};
     τ̂ = _unpack_cutpoints_pertrait(@view(θ̂[(p + q + rr + 1):(p + q + rr + ncut)]), C)
     _warn_runaway_loadings(Λ̂, "Ordinal")
     return OrdinalPerTraitCovFit(β̂, γ̂, collect(Bool, γ_fixed_mask), Λ̂, τ̂, C, link,
-                                 _fit_verdict(res)...)
+                                 _fit_verdict(res)..., _fit_gradient_norm(res))
 end
 
 # `Union{Missing,Integer}` matrices (e.g. from CSV reads) and `missing` in Y: derive a mask and

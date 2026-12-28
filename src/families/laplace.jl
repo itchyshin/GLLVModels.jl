@@ -104,10 +104,7 @@ end
 # fails, so the inner Newton can stop gracefully. A = Λ'WΛ + I is SPD by
 # construction but can be numerically singular when the Fisher weights blow up
 # (huge μ at the η clamp — e.g. a Poisson rate driven to exp(30)).
-# `InterruptException` (Ctrl-C) is rethrown, not turned into `nothing`. That covers this
-# solve only: the objectives of most family fits (Poisson, NB2, NB1, binomial, Gamma, Beta
-# and others) have their own `catch`, which can still swallow it, so such a fit may keep
-# running.
+# `InterruptException` (Ctrl-C) is rethrown, not turned into a graceful stop.
 _safe_solve(A, b) = try
     A \ b
 catch e
@@ -129,6 +126,17 @@ _laplace_mode_should_backtrack(family::Union{
 # the expensive part and is constant in μ. Default: the full log-density, so
 # every other family's search is bit-identical.
 _laplace_mode_merit_term(family, μ, n, y) = _glm_logpdf(family, μ, n, y)
+
+# Link-aware hooks for the mode search only. They default to the μ-based pieces above and
+# below, so every family that does not opt in is bit-identical. Binomial with a probit or
+# cloglog link opts in (families/binomial.jl): once μ is pinned at the `_clamp_mu` bound the
+# μ-based score and log-density are flat or wrong (1 - μ rounds to 0 while the exact tail
+# probability is still 1e-19 and smaller), which stalled the mode search far from the mode.
+_laplace_mode_merit_term_eta(family, μ, n, y, link, η) = _laplace_mode_merit_term(family, μ, n, y)
+_glm_score_eta(family, μ, n, me, y, link, η) = _glm_score(family, μ, n, me, y)
+# The log-density summed into the final Laplace value, link-aware for the same reason. Default:
+# the μ-based `_glm_logpdf`, so every family that does not opt in is bit-identical.
+_glm_logpdf_eta(family, μ, n, y, link, η) = _glm_logpdf(family, μ, n, y)
 
 # Robust step control, for families whose log joint in z need not be concave
 # (StudentTFamily, #623). Two changes, both only for families that opt in:
@@ -169,7 +177,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
     if weights === nothing
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
-            q += _laplace_mode_merit_term(family, μ[t], n[t], y[t])
+            q += _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     else
         # Observation weights (see `_laplace_mode`): each cell's term scaled by its weight; a
@@ -177,7 +185,7 @@ function _laplace_mode_logpost(family, y::AbstractVector, n::AbstractVector,
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
             iszero(weights[t]) && continue
-            q += weights[t] * _laplace_mode_merit_term(family, μ[t], n[t], y[t])
+            q += weights[t] * _laplace_mode_merit_term_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     end
     return q
@@ -266,7 +274,7 @@ function _laplace_mode(family, y::AbstractVector, n::AbstractVector,
         η  .= _clamp_eta.(β .+ off .+ Λz)
         μ  .= _clamp_mu.(Ref(family), linkinv.(Ref(link), η))
         me .= mu_eta.(Ref(link), η)
-        s  .= _glm_score.(Ref(family), μ, n, me, y)
+        s  .= _glm_score_eta.(Ref(family), μ, n, me, y, Ref(link), η)
         W  .= _laplace_mode_step_weight.(Ref(family), μ, n, me, y, Ref(link), η)
         if mask !== nothing
             s .= ifelse.(mask, s, zero(T))        # masked ⇒ no contribution (NaN safe)
@@ -513,13 +521,13 @@ function laplace_loglik_site(family, y::AbstractVector, n::AbstractVector,
     if weights === nothing
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
-            ℓ += _glm_logpdf(family, μ[t], n[t], y[t])
+            ℓ += _glm_logpdf_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     else
         @inbounds for t in 1:p
             (mask === nothing || mask[t]) || continue
             iszero(weights[t]) && continue
-            ℓ += weights[t] * _glm_logpdf(family, μ[t], n[t], y[t])
+            ℓ += weights[t] * _glm_logpdf_eta(family, μ[t], n[t], y[t], link, η[t])
         end
     end
     # PD guard, keyed on the WEIGHT'S SIGN — not on the selector and not on the
@@ -625,12 +633,11 @@ end
 # `residuals`, `confint`) when `Y` still carries `missing` or has a concrete eltype after fit-time
 # sanitisation (#1409).
 function _laplace_count_postfit(Y::AbstractMatrix; mask = nothing, placeholder::Integer = 0)
-    # An explicit mask must not mark a `missing` cell observed: the cell holds the
-    # placeholder below, so its mode, prediction and residual were those of a count of 0.
-    # Same refusal, same message, as the fitters (`_resolve_obs_mask_cells`, #763).
-    if mask !== nothing && Missing <: eltype(Y) && size(mask) == size(Y)
-        _resolve_obs_mask_cells(mask, Y)
-    end
+    # An explicit mask must have the shape of Y (checked before anything indexes it) and must
+    # not mark a `missing` cell observed: the cell holds the placeholder below, so its mode,
+    # prediction and residual were those of a count of 0. Same refusals, same messages, as the
+    # fitters (`_resolve_obs_mask_cells`, #763).
+    mask === nothing || _resolve_obs_mask_cells(mask, Y)
     m = mask
     if m === nothing && Missing <: eltype(Y) && any(ismissing, Y)
         m = observed_mask(Y)
@@ -658,6 +665,9 @@ function _resolve_obs_mask(mask, Y)
     _check_every_trait_observed(msk, Y)
     return msk
 end
+
+# Retain a training mask on the fit for post-fit `nobs` / `bic`; `nothing` when fully observed.
+_stored_obs_mask(msk) = msk === nothing ? nothing : Matrix{Bool}(msk)
 
 # Every trait (row of the p x n response) needs at least one observed cell: its
 # intercept is not identified otherwise, and the fit used to keep the start value
@@ -690,6 +700,41 @@ function _resolve_obs_mask_cells(mask, Y)
                         "first at (row, column) = ($(bad[1][1]), $(bad[1][2])). A `missing` cell " *
                         "cannot be observed: set `mask` to false there, or pass `mask = observed_mask(Y)` " *
                         "(or omit `mask`) to derive it from `missing`."))
+end
+
+# Trial counts `N` given as a real matrix (R sends doubles unless the user wrote `6L`), or with
+# `missing` / `NaN` at unobserved cells, as data read from a table usually are. Returns a fresh
+# Int matrix: an observed cell must pass `_check_binomial_trials` (a finite whole number >= 0);
+# an unobserved cell (`mask` false, or `missing` in `Y`) is ignored whatever it holds and filled
+# with 1. `nothing` and an Integer matrix come back untouched, so existing fits are
+# bit-identical. Shared by the Binomial fitters and post-fit methods.
+function _whole_trials(N, Y::AbstractMatrix, mask; caller::AbstractString = "fit")
+    (N === nothing || N isa AbstractMatrix{<:Integer}) && return N
+    size(N) == size(Y) || throw(DimensionMismatch("N must be $(size(Y, 1))×$(size(Y, 2))"))
+    obs = _resolve_obs_mask_cells(mask, Y)
+    _check_binomial_trials(N, Y, obs; caller = caller)
+    out = ones(Int, size(N))
+    for I in CartesianIndices(N)
+        (obs === nothing || obs[I]) || continue
+        N[I] < 2.0^62 || throw(ArgumentError(
+            "$caller: N[$(I[1]), $(I[2])] = $(N[I]) is too large for a trial count."))
+        out[I] = Int(N[I])
+    end
+    return out
+end
+
+# Group ids given as whole-valued reals (`[1.0, 1.0, 2.0]`): returns an Int vector. A fractional or
+# non-finite id is an `ArgumentError` naming the argument, the position and the value. An Integer
+# vector comes back untouched.
+function _whole_ids(g::AbstractVector, name::AbstractString)
+    g isa AbstractVector{<:Integer} && return g
+    out = Vector{Int}(undef, length(g))
+    for (j, v) in pairs(g)
+        (v isa Real && isfinite(v) && v == round(v) && abs(v) < 2.0^62) ||
+            throw(ArgumentError("`$name` must hold whole-number ids; $name[$j] = $v"))
+        out[j] = Int(v)
+    end
+    return out
 end
 
 # Mask-respecting warm start: overwrite the masked cells of a link-scale empirical

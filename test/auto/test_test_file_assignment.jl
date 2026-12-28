@@ -8,8 +8,6 @@ include(joinpath(@__DIR__, "..", "shard_util.jl"))
 const _TESTDIR = joinpath(@__DIR__, "..")
 const _UNWIRED_ON_PURPOSE = Set([
     "test_binomial_case_contract.jl",     # stale SHA pins
-    "test_phylo_gamma_xlv.jl",            # optimiser-sensitive canary
-    "test_phylo_ordinal_xlv.jl",          # optimiser-sensitive canary
 ])
 const _RUN_BY_OTHER_FILE = Set([
     "test_quality.jl", "test_quality_jet.jl", "test_readme_quickstart.jl",

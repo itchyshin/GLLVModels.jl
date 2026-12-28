@@ -370,7 +370,8 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
                                          hessian = hessian,
                                          mask = msk, offset = offset,
                                          maxiter = newton_maxiter, tol = newton_tol)
-            catch
+            catch e
+                e isa InterruptException && rethrow()
                 return 1e12
             end
             return isfinite(v) ? v : 1e12
@@ -479,6 +480,7 @@ function fit_gp1_gllvm(Y::AbstractMatrix; K::Integer,
 
     conv = _eta_cap_verdict(fit_star.converged, link, fit_star.β, offset; mask = msk,
                             caller = "fit_gp1_gllvm")   # #869
+    conv = _zero_lambda_init_verdict(conv, Λ_init, fit_star.Λ; caller = "fit_gp1_gllvm")
     return GP1Fit(fit_star.β, fit_star.Λ, fit_star.α, link, -fit_star.nll,
                   conv, fit_star.iters, hessian, _stored_offset(offset))
 end
