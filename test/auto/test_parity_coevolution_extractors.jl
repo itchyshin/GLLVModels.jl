@@ -250,6 +250,20 @@ end
         @test abs(only(mos.col_axes.loading)) ≈ 1 atol = 1e-8
         @test only(mos.modules.singular_value) ≈ 1 atol = 1e-8
 
+        # rank 3 with two traits per side: the two trait planes share one line in the
+        # three-axis latent space, so the first singular value is 1 and the second is the
+        # cosine of the angle between the planes. The shares are then clearly ordered.
+        Λ3 = [1.0 0.15 0.0; 0.2 0.9 0.0; 0.7 -0.25 0.6; 0.1 0.8 0.3]
+        fit3 = _sources_from_loadings(Λ3, K4)
+        mo3 = _check_sources_modules(fit3, Λ3 * transpose(Λ3), 1:2, 3:4)
+        normal_r = cross(Λ3[1, :], Λ3[2, :])
+        normal_c = cross(Λ3[3, :], Λ3[4, :])
+        cosine = abs(dot(normal_r, normal_c)) / (norm(normal_r) * norm(normal_c))
+        @test 0.6 < cosine < 0.8
+        @test mo3.modules.singular_value ≈ [1, cosine] atol = 1e-8
+        @test mo3.modules.squared_share ≈ [1, cosine^2] ./ (1 + cosine^2) atol = 1e-8
+        @test mo3.modules.squared_share[1] > mo3.modules.squared_share[2]
+
         # indefinite within-lineage block
         bad = Matrix{Float64}(I, 4, 4)
         bad[1, 2] = bad[2, 1] = 2.0
