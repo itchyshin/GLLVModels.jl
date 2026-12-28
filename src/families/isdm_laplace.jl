@@ -4,8 +4,8 @@
 # For long row o with trait t(o), unit (cell) s(o):
 #     eta(o) = [X b](o) + offset(o) + Lambda[t(o), :] . z_s,   z_s ~ N(0, I_K)
 # count rows (R fid 2):     y ~ Poisson(exp(eta))
-# detection rows (fid 1):   y ~ Bernoulli(1 - exp(-exp(eta))), evaluated with a
-#                           copy of R's gll_dbinom_cloglog (src/gllvmTMB_cloglog.h)
+# detection rows (fid 1):   y ~ Bernoulli(1 - exp(-exp(eta))), matching the law of
+#                           R's gll_dbinom_cloglog (src/gllvmTMB_cloglog.h)
 # With latent(..., unique = TRUE) (R's default) eta(o) also carries
 # s_B(t(o), s) ~ N(0, exp(theta_diag_B[t])^2); the kernel takes it through the
 # augmented loadings [Lambda diag(exp(theta_diag_B))] (see `_isdm_augment`).
@@ -17,56 +17,36 @@
 #
 # This kernel is a long-table sibling of src/families/mixed.jl: one cell has
 # several rows per trait, so the p x n matrix substrate of laplace.jl / mixed.jl
-# does not fit. The mode search COPIES (does not share or call) the damped
-# Fisher-scoring rule of `_mixed_laplace_mode` (step halving
-# on a decrease of the cell log-posterior, the Newton-decrement convergence
-# test, the floating-point-floor acceptance and the stalled-step acceptance);
-# the shared `_laplace_mode` is neither edited nor called. With K = 0 (no
-# latent() term) there is no random effect and a cell's value is the plain
-# GLM log-likelihood of its rows.
+# does not fit. The damped Newton search, implicit derivative and
+# log-determinant all use the observed curvature. With K = 0 (no latent()
+# term) the cell value is the plain GLM log-likelihood of its rows.
 
-# ---------------------------------------------------------------------------
-# The detection-row density: a Dual-safe copy of gll_dbinom_cloglog.
-# ---------------------------------------------------------------------------
-
-# log(1 - exp(-exp(eta))), branch for branch as gll_log_cloglog_p
-# (src/gllvmTMB_cloglog.h:14-41 at P1). CppAD::CondExp evaluates both branches
-# and selects one; `ifelse` does the same and selects the whole Dual, so the
-# unselected branch's partials never leak. Every branch evaluates at an argument
-# clamped to where its arithmetic stays finite.
+# As in gllvmTMB_cloglog.h, factor λ out of 1-exp(-λ) in the left
+# tail. Taking log(-expm1(-λ)) there gives an accurate value but its
+# second derivative subtracts two nearly equal terms. The series for
+# log(sinh(λ/2)/(λ/2)) keeps the first three derivatives accurate too.
 function _isdm_log_cloglog_p(eta)
-    T = typeof(eta)
-    left_cut = T(-20.0)
-    right_cut = T(700.0)
-    eta_left = ifelse(eta > left_cut, left_cut, eta)
-    lambda_left = exp(eta_left)
-    left_series = one(T) - lambda_left / T(2.0) +
-        lambda_left * lambda_left / T(6.0) -
-        lambda_left * lambda_left * lambda_left / T(24.0)
-    left = eta_left + log(left_series)
-    eta_mid = ifelse(eta < left_cut, left_cut, eta)
-    eta_mid = ifelse(eta_mid > right_cut, right_cut, eta_mid)
-    lambda_mid = exp(eta_mid)
-    middle = log(one(T) - exp(-lambda_mid))
-    not_left = ifelse(eta <= left_cut, left, middle)
-    return ifelse(eta >= right_cut, zero(T), not_left)
+    eta >= 700 && return zero(eta)
+    λ = exp(eta)
+    if eta <= -5
+        u = λ * λ
+        return eta - λ/2 + u * (1/24 - u * (1/2880 - u/181440))
+    end
+    return λ <= log(2) ? log(-expm1(-λ)) : log1p(-exp(-λ))
 end
 
 """
     _isdm_dbinom_cloglog(y, eta, n = 1)
 
-Binomial(n)-cloglog log-density evaluated on the log scale in both tails, a copy
-of R's `gll_dbinom_cloglog` (`src/gllvmTMB_cloglog.h:45-57` at gllvmTMB P1):
-`lchoose(n, y) + y * log(1 - exp(-exp(eta))) - (n - y) * exp(min(eta, 700))`,
-with a series expansion below `eta = -20`. Written with `ifelse` so ForwardDiff
-differentiates it (any order).
+Binomial(n)-cloglog log-density on the log scale, with the same failure
+tail cap as R's `gll_dbinom_cloglog` in `src/gllvmTMB_cloglog.h`.
 """
 function _isdm_dbinom_cloglog(y, eta, n = 1)
-    T = typeof(eta)
-    right_cut = T(700.0)
-    eta_q = ifelse(eta > right_cut, right_cut, eta)
+    y == n && return y * _isdm_log_cloglog_p(eta)
+    λ = exp(min(eta, oftype(eta, 700)))
+    iszero(y) && return -n * λ
     log_choose = loggamma(n + 1.0) - loggamma(y + 1.0) - loggamma(n - y + 1.0)
-    return log_choose + y * _isdm_log_cloglog_p(eta) - (n - y) * exp(eta_q)
+    return log_choose + y * _isdm_log_cloglog_p(eta) - (n - y) * λ
 end
 
 """
@@ -86,17 +66,17 @@ of the density actually summed.
 _isdm_cloglog_obs_weight(y, eta) =
     -ForwardDiff.derivative(e -> ForwardDiff.derivative(x -> _isdm_dbinom_cloglog(y, x), e), eta)
 
-# Fisher weight of a Bernoulli-cloglog row, used only to build the step matrix
-# of the mode search (never the log-determinant): me^2 / (mu (1 - mu)).
+# E[-ℓ′′] = λ²/(exp(λ)-1). Avoid both the rounded probability at
+# saturation and overflow of exp(λ) in the right tail.
 function _isdm_cloglog_fisher(eta)
-    link = CLogLogLink()
-    mu = _clamp_mu(Binomial(), linkinv(link, eta))
-    return _glm_weight(Binomial(), mu, 1, mu_eta(link, eta))
+    λ = exp(eta)
+    iszero(λ) && return λ
+    return λ < 1 ? λ * (λ / expm1(λ)) : exp(2eta - λ) / (-expm1(-λ))
 end
 
 # Per-row log-density, score and observed weight, dispatched on R's family id.
 _isdm_row_logpdf(fid::Integer, y, eta) =
-    fid == 2 ? _pois_logpmf(exp(eta), y) : _isdm_dbinom_cloglog(y, eta)
+    fid == 2 ? _poisson_logmass_eta(y, eta) : _isdm_dbinom_cloglog(y, eta)
 _isdm_row_score(fid::Integer, y, eta) =
     fid == 2 ? y - exp(eta) : _isdm_cloglog_score(y, eta)
 _isdm_row_obs_weight(fid::Integer, y, eta) =
@@ -122,20 +102,46 @@ function _isdm_cell_logpost(y, fid, tr, eta0, Λ, z)
     return q
 end
 
+# The mode and the differentiable implicit step must solve the same
+# positive-definite system, including the identity from the score prior.
+function _isdm_newton_step!(A, g, y, fid, tr, eta0, Λ, z)
+    fill!(A, zero(eltype(A)))
+    for k in eachindex(z)
+        g[k] = -z[k]
+        A[k, k] = one(eltype(A))
+    end
+    @inbounds for o in eachindex(y)
+        t = tr[o]
+        η = _isdm_eta(eta0[o], Λ, t, z)
+        s = _isdm_row_score(fid[o], y[o], η)
+        W = _isdm_row_obs_weight(fid[o], y[o], η)
+        for k in eachindex(z)
+            g[k] += s * Λ[t, k]
+            for j in 1:k
+                A[j, k] += W * Λ[t, j] * Λ[t, k]
+            end
+        end
+    end
+    all(isfinite, A) && all(isfinite, g) || return nothing
+    C = cholesky!(Symmetric(A); check = false)
+    issuccess(C) && return C \ g
+    # At a saturated starting value even one missed detection can
+    # overwhelm the identity prior along a shared + unique loading.
+    η = [_isdm_eta(eta0[o], Λ, tr[o], z) for o in eachindex(y)]
+    W = _isdm_row_obs_weight.(fid, y, η)
+    all(>=(0), W) || return nothing
+    return _weighted_mode_qr_step(Λ[tr, :], _isdm_row_score.(fid, y, η), W, z)
+end
+
 """
     _isdm_cell_mode(y, fid, tr, eta0, Λ; maxiter = 100, tol = 1e-9, grad_tol = 1e-6,
                     nd_tol = 1e-12, z_init = nothing) -> (z, converged)
 
-Damped Fisher-scoring search for the conditional mode of one cell's latent
-score. Each row contributes its score `s_o` and Fisher weight `W_o` to its
-trait's loading row: `g = sum_o s_o lambda_t(o) - z`, `A = sum_o W_o lambda
-lambda' + I_K`, step `A \\ g`. The convergence rule is a copy of
-`_mixed_laplace_mode` in src/families/mixed.jl: converged
-when both the step and the Newton decrement `g'Δ` are small, accepted at the
-floating-point floor or when a stalled line search leaves a decrement below
-`nd_tol`; a step that lowers the cell log-posterior is halved, except once the
-decrement is below `nd_tol`, where the full step is taken (the log-posterior
-comparison is at rounding level there).
+Damped Newton search for the conditional mode of one cell. Use observed
+curvature even for the proposal. A missed detection at large positive eta
+has weight exp(eta) while its expected information is nearly zero. Require
+a small undamped step and decrement, then take the final correction to keep
+the Laplace log-determinant accurate under parameter perturbations.
 """
 function _isdm_cell_mode(y::AbstractVector, fid::AbstractVector, tr::AbstractVector,
         eta0::AbstractVector, Λ::AbstractMatrix;
@@ -144,79 +150,57 @@ function _isdm_cell_mode(y::AbstractVector, fid::AbstractVector, tr::AbstractVec
     K = size(Λ, 2)
     T = promote_type(eltype(Λ), eltype(eta0))
     z = z_init === nothing ? zeros(T, K) : collect(T, z_init)
+    length(z) == K || throw(DimensionMismatch("initial score must have length $K"))
+    K == 0 && return z, isfinite(_isdm_cell_logpost(y, fid, tr, eta0, Λ, z))
     g = Vector{T}(undef, K)
     A = Matrix{T}(undef, K, K)
-    linesearch_only = false   # set once a full step has been rejected
-    prev_dmax = Inf           # previous max|Δ|: has the step stopped shrinking?
     for _ in 1:maxiter
-        @. g = -z
-        fill!(A, zero(T))
-        @inbounds for k in 1:K
-            A[k, k] = one(T)
-        end
-        @inbounds for o in eachindex(y)
-            t = tr[o]
-            η = _isdm_eta(eta0[o], Λ, t, z)
-            s = _isdm_row_score(fid[o], y[o], η)
-            W = _isdm_row_fisher(fid[o], η)
-            for k in 1:K
-                g[k] += s * Λ[t, k]
-                for j in 1:K
-                    A[j, k] += W * Λ[t, j] * Λ[t, k]
-                end
-            end
-        end
-        Δ = _safe_solve(Symmetric(A), g)
+        Δ = _isdm_newton_step!(A, g, y, fid, tr, eta0, Λ, z)
         (Δ === nothing || !all(isfinite, Δ)) && return z, false
-        decrement = abs(dot(g, Δ))
-        maximum(abs, Δ) < tol && decrement < grad_tol && return z .+ Δ, true
-        dmax = maximum(abs, Δ)
-        at_floor = dmax <= sqrt(eps(Float64)) * (1 + norm(z))
-        at_floor && dmax >= prev_dmax && decrement < nd_tol && return z .+ Δ, true
-        prev_dmax = dmax
-        # Below `nd_tol` the log-posterior gain of the step is at rounding level, so the
-        # line search's `q1 >= q0` is decided by rounding: a rejected step used to end
-        # the search up to ~5e-8 short of the mode, and the Laplace value (linear in
-        # that gap through the log-determinant) jumped by ~1e-8, a CPU/BLAS-dependent
-        # spike the outer optimiser could stop on. Take the full step there instead.
-        if ((!linesearch_only || at_floor) && norm(Δ) <= 1e-3 * (1 + norm(z))) ||
-                decrement < nd_tol
-            z = z .+ Δ
-        else
-            q0 = _isdm_cell_logpost(y, fid, tr, eta0, Λ, z)
-            if isfinite(q0)
-                zprev = z
-                accepted = false
-                step = 1.0
-                for _half in 1:30
-                    ztrial = z .+ step .* Δ
-                    q1 = _isdm_cell_logpost(y, fid, tr, eta0, Λ, ztrial)
-                    if isfinite(q1) && q1 >= q0
-                        z = ztrial
-                        accepted = true
-                        break
-                    end
-                    step *= 0.5
-                    linesearch_only = true   # a full-size step was just rejected
-                end
-                (!accepted || z == zprev) && decrement < nd_tol && return z, true
-                accepted || return z, false
-            else
-                z = z .+ Δ
-            end
+        decrement = dot(g, Δ)
+        isfinite(decrement) && decrement >= 0 || return z, false
+        # Only traits actually observed in this cell constrain the step.
+        shift = maximum(t -> abs(dot(view(Λ, t, :), Δ)), tr; init = zero(T))
+        if max(norm(Δ, Inf), shift) < tol && decrement < grad_tol
+            z .+= Δ
+            return z, isfinite(_isdm_cell_logpost(y, fid, tr, eta0, Λ, z))
         end
+        # At rounding level comparing log-posteriors can reject the
+        # correction. A tiny parameter step can still move a predictor
+        # substantially, so check its scale before skipping backtracking.
+        if decrement < nd_tol && shift < 1e-3
+            z .+= Δ
+            continue
+        end
+        q0 = _isdm_cell_logpost(y, fid, tr, eta0, Λ, z)
+        isfinite(q0) || return z, false
+        step = 1.0
+        accepted = false
+        for _half in 1:60
+            trial = z .+ step .* Δ
+            q1 = _isdm_cell_logpost(y, fid, tr, eta0, Λ, trial)
+            if isfinite(q1) && q1 >= q0 && trial != z
+                z = trial
+                accepted = true
+                break
+            end
+            step *= 0.5
+        end
+        accepted || return z, false
     end
     return z, false
 end
 
-# Mode with the larger-budget retry of `_mixed_loglik_site` (20x `maxiter`,
-# from the same start) for a cell whose default budget ran out.
+# Keep the 20x iteration budget on retry. A warm start that overflows
+# the joint cannot improve on a second attempt, so restart it at zero.
 function _isdm_cell_mode_retry(y, fid, tr, eta0, Λ; maxiter::Integer = 100,
         tol::Real = 1e-9, z_init = nothing)
     z, ok = _isdm_cell_mode(y, fid, tr, eta0, Λ; maxiter = maxiter, tol = tol, z_init = z_init)
-    ok || ((z, ok) = _isdm_cell_mode(y, fid, tr, eta0, Λ; maxiter = 20 * maxiter,
-                                     tol = tol, z_init = z_init))
-    return z, ok
+    ok && return z, true
+    if z_init !== nothing && !isfinite(_isdm_cell_logpost(y, fid, tr, eta0, Λ, z_init))
+        z_init = nothing
+    end
+    return _isdm_cell_mode(y, fid, tr, eta0, Λ; maxiter = 20 * maxiter, tol = tol, z_init = z_init)
 end
 
 # Laplace value of one cell at a given z (no search): sum_o l_o(z) - z'z/2 -
@@ -241,6 +225,7 @@ function _isdm_cell_value_at(y, fid, tr, eta0, Λ, z)
         end
     end
     K == 0 && return ℓ
+    isfinite(ℓ) && all(isfinite, A) || return T(-Inf)
     C = cholesky(Symmetric(A); check = false)
     issuccess(C) || return T(-Inf)
     return ℓ - 0.5 * dot(z, z) - 0.5 * logdet(C)
@@ -258,11 +243,14 @@ function _isdm_cell_loglik(y, fid, tr, eta0, Λ; maxiter::Integer = 100, tol::Re
     K = size(Λ, 2)
     T = promote_type(eltype(Λ), eltype(eta0))
     if K == 0
-        return _isdm_cell_value_at(y, fid, tr, eta0, Λ, zeros(T, 0)), zeros(T, 0), true
+        z = zeros(T, 0)
+        v = _isdm_cell_value_at(y, fid, tr, eta0, Λ, z)
+        return v, z, isfinite(v)
     end
     z, ok = _isdm_cell_mode_retry(y, fid, tr, eta0, Λ; maxiter = maxiter, tol = tol, z_init = z_init)
     ok || return T(-Inf), z, false
-    return _isdm_cell_value_at(y, fid, tr, eta0, Λ, z), z, true
+    v = _isdm_cell_value_at(y, fid, tr, eta0, Λ, z)
+    return v, z, isfinite(v)
 end
 
 # The augmented loading matrix of a `unique = TRUE` fit (R's theta_diag_B):
