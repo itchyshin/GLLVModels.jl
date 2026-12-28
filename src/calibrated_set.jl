@@ -45,14 +45,20 @@ Either structured variance at zero leaves correlation undefined.
 The default target is `:communality`. Fraction grids include 0 and 1, and
 correlation grids include -1 and 1. For the three new targets, `draws` takes
 one column-major response panel per candidate with `nsim` columns per panel.
+Communality also takes its leading unrestricted panel. Target names can be
+symbols or strings.
 
-Components are numerical approximations on the supplied grid. The decision
-table reports unresolved candidates. Continuous interval coverage and coverage
+Results expose `status`, `components`, `estimate`, `fitted_total`, `tests`,
+`fit_status`, `grid_resolution`, `target`, `experimental` and
+`upper_tail_unresolved`. Each candidate row exposes `candidate`, `lr`,
+`status`, `lower`, `upper`, `fit_status`, `failed` and `skipped`.
+Components are numerical approximations on the supplied grid. Continuous interval coverage and coverage
 after rank selection require separate validation.
 """
 function calibrated_confset(Y, X, K, noise, trait::Integer; ranks,
                             grid=nothing, level=.95, nsim=399, seed=1,
                             draws=nothing,target=:communality,other_trait=nothing)
+    target = target isa AbstractString ? Symbol(target) : target
     target in (:communality,:variance,:repeatability,:correlation) || throw(ArgumentError("Unsupported calibrated target"))
     if isnothing(grid)
         target==:variance && throw(ArgumentError("Supply a finite variance grid beginning at zero"))
@@ -70,24 +76,27 @@ function calibrated_confset(Y, X, K, noise, trait::Integer; ranks,
             return (;status=:unresolved_fit,estimate=NaN,fitted_total=NaN,
                     components=_calibrated_empty(),tests=nothing,
                     fit_status=Symbol(replace(e.msg,"Unqualified baseline: "=>"",count=1)),
-                    grid_resolution=maximum(diff(grid)),experimental=true)
+                    grid_resolution=maximum(diff(grid)),experimental=true,target,
+                    upper_tail_unresolved=false)
         end
         rethrow()
     end
     total = fit.observed.free.W[size(X,2)+ranks[1]+1,trait] +
             sum(abs2,@view fit.observed.free.W[size(X,2)+1:size(X,2)+ranks[1],trait])
     status = _calibrated_fit_status(total,fit.fraction_status)
+    tests = map(fit.tests) do t
+        retain = t.status == :retain ? true : t.status == :reject ? false : missing
+        (;t...,retain)
+    end
     result = if isnothing(status)
-        keep = map(fit.tests) do t
-            t.status == :retain ? true : t.status == :reject ? false : missing
-        end
-        _calibrated_components(grid,keep)
+        _calibrated_components(grid,getproperty.(tests,:retain))
     else
         (;status,components=_calibrated_empty())
     end
     (;result...,estimate=isnothing(status) ? fit.estimate : NaN,
-      fitted_total=total,tests=fit.tests,fit_status=fit.fraction_status,
-      grid_resolution=maximum(diff(grid)),experimental=true)
+      fitted_total=total,tests,fit_status=fit.fraction_status,
+      grid_resolution=maximum(diff(grid)),experimental=true,target,
+      upper_tail_unresolved=false)
 end
 
 
