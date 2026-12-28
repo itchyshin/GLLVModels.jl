@@ -2578,15 +2578,22 @@ function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::Abstr
     p, K = size(fit.Λ); n = size(Y, 2); rr = rr_theta_len(p, K); q = size(X, 3); pq = p * q
     _structural_ci_check("confint_speciescov", level, Y, p, N)
     _structural_ci_design("confint_speciescov", "X", size(X), (p, n, size(fit.B, 2)))
-    lk = fit.link; fam0 = fit.family; hasd = _cov_has_disp(fam0)
+    lk = fit.link; fam0 = fit.family; gaussian = fam0 isa Normal
+    hasd = gaussian || _cov_has_disp(fam0)
     Nm = N === nothing ? fill(1, p, n) : N
-    θ = hasd ? vcat(fit.β, vec(fit.B), pack_lambda(fit.Λ), log(fit.dispersion)) :
+    perspecies = fit.dispersion isa AbstractVector   # Normal(), pervar = true
+    θ = hasd ? vcat(fit.β, vec(fit.B), pack_lambda(fit.Λ), log.(fit.dispersion)) :
                vcat(fit.β, vec(fit.B), pack_lambda(fit.Λ))
     nll = function (θv)
         β = θv[1:p]; B = reshape(θv[(p + 1):(p + pq)], p, q)
         Λ = unpack_lambda(θv[(p + pq + 1):(p + pq + rr)], p, K)
-        disp = hasd ? exp(θv[p + pq + rr + 1]) : NaN
+        disp = !hasd ? NaN : perspecies ? exp.(θv[(p + pq + rr + 1):end]) :
+                                          exp(θv[p + pq + rr + 1])
         v = try
+            gaussian ?
+            -sum(last(_gaussian_site(Λ, disp, view(Y, :, s) .- β .-
+                                     view(_build_offset_species(X, B), :, s), nothing))
+                 for s in 1:n) :
             -_marginal_loglik_offset(_cov_family(fam0, disp), Y, Nm, Λ, β,
                                      _build_offset_species(X, B), lk;
                                      maxiter = newton_maxiter, tol = newton_tol)
@@ -2599,7 +2606,10 @@ function confint_speciescov(fit::GllvmSpeciesCovFit, Y::AbstractMatrix, X::Abstr
     names = vcat(["beta[$t]" for t in 1:p], ["B[$t,$j]" for j in 1:q for t in 1:p],
                  _confint_lambda_term_names("Lambda", p, K))
     kinds = fill(:linear, p + pq + rr)
-    hasd && (push!(names, "dispersion"); push!(kinds, :log))
+    if hasd
+        append!(names, perspecies ? ["dispersion[$t]" for t in 1:p] : ["dispersion"])
+        append!(kinds, fill(:log, length(fit.dispersion)))
+    end
     ad = _FamilyCI(θ, nll, names, kinds, _ -> error("bootstrap unsupported"), _ -> nothing)
     sel = _family_select(parm, ad.names)
     isempty(sel) && throw(ArgumentError("parm selector matched no parameters"))

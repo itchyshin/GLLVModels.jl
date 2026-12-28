@@ -323,6 +323,10 @@ _cov_default_link(::Gamma)            = LogLink()
 _cov_default_link(::Exponential)      = LogLink()
 
 function _refuse_fit_gllvm_cov_family(family)
+    family isa Normal && throw(ArgumentError(
+        "fit_gllvm_cov does not support family Normal(); use " *
+        "`gllvm(@formula(...), Y, data; family = Normal(), ...)` for slopes shared by all " *
+        "traits, or `fit_gllvm_speciescov` for a slope per trait"))
     alt = if family isa Ordinal
         "use `fit_ordinal_gllvm_pertrait_cov` or `gllvm(@formula(...), Y, data; family = Ordinal(), ...)`"
     elseif family isa ZIPoisson
