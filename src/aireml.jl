@@ -195,13 +195,17 @@ end
 _aireml_tol(f::Real) = max(1e-9, 1e-14 * abs(f))
 _aireml_not_worse(fnew::Real, f::Real) = fnew <= f + 1e-12 * (1 + abs(f))
 
-# Is this point a maximum of the restricted likelihood? The same test for every search.
+# Is this point a (local) maximum of the restricted likelihood? The same test for every search.
 # Returns (status, θ): :ok, :not_yet, or :escape with a better point to restart from.
 function _aireml_verdict(st::_AIREMLState, d::_AIREMLProblem, inf = _aireml_information(st, d))
     E = _aireml_expected(st, inf.H, d)
     cE = _aireml_damped_cholesky(E, 1e-8)
     issuccess(cE) || return :not_yet, st.θ
     0.5 * dot(inf.g, cE \ inf.g) <= _aireml_tol(st.f) || return :not_yet, st.θ
+    if st.σ² <= 1e-6            # σ → 0 with a likelihood that never turns down: no maximum
+        lower = _aireml_state(vcat(st.θ[1:(end - 1)], st.θ[end] - log(10)), d)
+        lower !== nothing && lower.f <= st.f + _aireml_tol(st.f) && return :not_yet, st.θ
+    end
     sv = svd(st.Λ)
     lost = findall(sv.S .^ 2 .<= 1e-8 * st.σ²)
     if !isempty(lost)
@@ -328,9 +332,16 @@ function _aireml_fit(y::Matrix{Float64}, X::AbstractArray{<:Real, 3}, X_mat::Mat
     # HagerZhang: MoreThuente's unscaled first step can jump away, return to the start
     # and be reported as converged.
     fg!(F, G, θ) = _gaussian_reml_fg!(F, G, θ, y, X_mat, p, K, q)
-    res = Optim.optimize(Optim.only_fg!(fg!), a.θ,
-        Optim.LBFGS(linesearch = Optim.LineSearches.HagerZhang()),
-        Optim.Options(g_tol = g_tol, iterations = iterations))
+    res = try
+        Optim.optimize(Optim.only_fg!(fg!), a.θ,
+            Optim.LBFGS(linesearch = Optim.LineSearches.HagerZhang()),
+            Optim.Options(g_tol = g_tol, iterations = max(iterations - a.steps, 0)))
+    catch e
+        # The line search asserts finite values, which an unbounded likelihood breaks.
+        e isa InterruptException && rethrow()
+        return (; a.θ, a.f, a.steps, algorithm = :ai_reml, fallback_used = true,
+                converged = false)
+    end
     θ = Optim.minimizer(res)
     st = _aireml_state(θ, d)
     ok = st !== nothing && _aireml_verdict(st, d)[1] === :ok

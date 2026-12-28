@@ -118,6 +118,10 @@ function _g3()
             @test m.algorithm === :ai_reml && !m.fallback_used && m.converged
             @test m.iterations >= 1
             @test m.reml_loglik >= ref.reml_loglik - 1e-6
+            d = _T.problem(y, X, K)
+            st = _AI._aireml_state(vcat(_AI.pack_lambda(m.Λ), log(m.σ_eps)), d)
+            inf = _AI._aireml_information(st, d)
+            @test dot(inf.g, _AI._aireml_expected(st, inf.H, d) \ inf.g) / 2 <= 2e-9
             @test m.Λ * m.Λ' ≈ ref.Λ * ref.Λ' rtol = 1e-3
             @test m.σ_eps ≈ ref.σ_eps rtol = 1e-4
             @test m.β ≈ ref.β rtol = 1e-3
@@ -151,6 +155,20 @@ function _g4()
             X2[2, :, r + 1] .*= -3.0
             @test _AI._common_site_design_rank(X2) == r
         end
+        # Nearly a common design: the span check accepts it, the gradient check must not.
+        rng = MersenneTwister(8)
+        p, n = 6, 40
+        X = zeros(p, n, 2p)
+        z = randn(rng, n)
+        for t in 1:p
+            X[t, :, 2t - 1] .= 1.0
+            X[t, :, 2t] .= z
+        end
+        X[3, :, 6] .= 1e-10 .* randn(rng, n)
+        y = 0.6 .* randn(rng, p, 1) * randn(rng, 1, n) .+ randn(rng, p, n) .+ [t == 3 for t in 1:p] .* z'
+        @test _AI._common_site_design_rank(X) == 2
+        m = fit_gaussian_reml(y, X; K = 1, algorithm = :ai_reml)
+        @test m.algorithm !== :closed_form
         rng = MersenneTwister(9)
         p, n = 5, 20
         X = zeros(p, n, p)
@@ -198,6 +216,39 @@ function _g5()
             @test a.converged && !a.fallback_used && iszero(a.θ[1:p])
             up = maximum(gaussian_reml_loglik(yc, Xc, 0.3 .* randn(rng, p, 1), 1.0) for _ in 1:50)
             @test up < -a.f
+        end
+        @testset "saddle with full-rank loadings" begin
+            # PPCA stationary points built on eigenvectors other than the top K.
+            p, n = 6, 60
+            Xc = zeros(p, n, p)
+            for t in 1:p
+                Xc[t, :, t] .= 1.0
+            end
+            for keep in ([2, 3], [1, 3], [2, 4]), seed in 1:3
+                r2 = MersenneTwister(70 + seed)
+                yc = randn(r2, p, 3) * randn(r2, 3, n) .+ 0.5 .* randn(r2, p, n)
+                top = fit_gaussian_reml(yc, Xc; K = 2, algorithm = :ai_reml)
+                R = yc .- sum(yc; dims = 2) ./ n
+                e = eigen(Symmetric(R * R' ./ (n - 1)); sortby = -)
+                rest = setdiff(1:p, keep)
+                s2 = sum(e.values[rest]) / length(rest)
+                keep2 = [k for k in keep if e.values[k] > s2]
+                length(keep2) == 2 || continue
+                L = e.vectors[:, keep2] .* sqrt.(e.values[keep2] .- s2)'
+                θ = vcat(_AI.pack_lambda(_AI._lower_triangular_loadings(L)), log(s2) / 2)
+                d = _T.problem(yc, Xc, 2)
+                @test norm(_AI._aireml_information(_AI._aireml_state(θ, d), d).g) <= 1e-6
+                a = _T.from_start(yc, Xc, 2, θ; closed_form = false)
+                @test a.converged
+                @test -a.f ≈ top.reml_loglik atol = 1e-6
+            end
+        end
+        @testset "no maximum: honest failure, no exception" begin
+            for seed in 1:10, (p, n, q, K) in ((6, 2, 3, 5), (6, 4, 5, 5), (4, 3, 5, 3))
+                r2 = MersenneTwister(seed)
+                m = fit_gaussian_reml(randn(r2, p, n), randn(r2, p, n, q); K = K, algorithm = :ai_reml)
+                @test !m.converged || m.σ_eps > 1e-4
+            end
         end
         @testset "first diagonal loading zero" begin
             y1 = copy(y)
