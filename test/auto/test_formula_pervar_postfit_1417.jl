@@ -1,6 +1,6 @@
 # refs #1417: `predict` and `getLV` on the training data after `gllvm(formula, ...; pervar = true)`.
-# The formula builds the design itself, so the fit keeps the fitted fixed-effect mean of the
-# training sites. The matrix route is unchanged: the caller has `X` and passes it
+# The formula builds the design itself, so the fit keeps the training design and reuses it for a
+# `Y` of the training size. A fit made with a matrix `X` does the same
 # (test/auto/test_postfit_1417.jl).
 using GLLVModels, Test, Random, Distributions, StatsModels
 
@@ -87,18 +87,18 @@ end
         for f in (predict, getLV)
             err = try f(fit, Y[:, 1:10]); nothing catch e; e end
             @test err isa ArgumentError
-            @test occursin("$n sites", sprint(showerror, err))
-            @test occursin("pass `X`", sprint(showerror, err))
+            @test occursin("training design has $n", sprint(showerror, err))
+            @test occursin("pass the same X", sprint(showerror, err))
         end
         @test predict(fit, Y[:, 1:10]; X = X[:, 1:10, :]) ≈ predict(fit, Y)[:, 1:10] atol = 1e-10
         # An X of the wrong size is refused; it used to be read outside its bounds.
         @test_throws DimensionMismatch predict(fit, Y; X = X[:, 1:10, :])
-        # An explicit X wins over the kept mean.
+        # An explicit X wins over the kept design.
         @test predict(fit, Y; X = _f1417_design(p, x .+ 1)) != predict(fit, Y)
-        # The matrix route keeps no mean and asks for X, as before.
+        # The matrix route keeps its design too.
         fm = fit_gllvm(Y; family = Normal(), K = K, pervar = true, X = X)
-        @test_throws ArgumentError predict(fm, Y)
-        @test_throws ArgumentError getLV(fm, Y)
+        @test predict(fm, Y) ≈ predict(fit, Y) atol = 1e-10
+        @test getLV(fm, Y) ≈ getLV(fit, Y) atol = 1e-10
         @test fm.β ≈ fit.β && fm.Λ ≈ fit.Λ && fm.loglik ≈ fit.loglik
     end
 end

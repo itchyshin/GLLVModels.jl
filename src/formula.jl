@@ -464,8 +464,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
         family isa Normal || throw(ArgumentError("pervar=true requires family=Normal()"))
         haskey(kwargs, :X) && throw(ArgumentError("do not supply X with a pervar formula; the formula defines the complete mean"))
         X = _pervar_formula_design(formula.rhs, cols, p, n; contrasts=contrasts)
-        return _with_formula_mean(
-            fit_gllvm(Y; family=family, K=K, pervar=true, X=X, kwargs...), X)
+        return fit_gllvm(Y; family=family, K=K, pervar=true, X=X, kwargs...)
     end
     _refuse_formula_covariate_minus_one(formula.rhs)
     mm, cnames = _build_site_modelmatrix(formula.rhs, cols; contrasts = contrasts)
