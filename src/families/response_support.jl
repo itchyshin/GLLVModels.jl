@@ -305,11 +305,16 @@ function _all_species_all_zero_counts(Y::AbstractMatrix, mask)
     return seen
 end
 
+_converged_veto_all_zero_columns(conv::Bool, Y::AbstractMatrix, mask) =
+    conv && !isempty(_all_zero_count_column_indices(Y, mask)) ? false : conv
+
 # All-zero count columns (ruling on constant columns, second sentence). A species whose
 # observed cells are all zero has no finite maximum-likelihood intercept: the fit runs to a
 # large negative value and still reports `converged = true` (except a Poisson fit in which every
 # species is all zero, which reports `false`: `_poisson_degenerate_converged`). The Poisson, ZIP and
-# hurdle-Poisson fitters call this once per public call; it only warns (no number changes). A column with even one non-zero
+# hurdle-Poisson fitters call this once per public call; it only warns (no number changes).
+# `fit_hurdle_poisson_gllvm` also calls `_converged_veto_all_zero_columns` and reports
+# `converged = false` when any species column is all zero (#1466). A column with even one non-zero
 # observed cell, a column with no observed cell at all, and sparse inputs are left alone.
 # `maxlog = 1` as the NB2 Poisson-limit warning, but the logger's repeat counter is keyed by
 # `_id`, which here is the fitter name and the exact column list written out (a Symbol made
@@ -325,7 +330,7 @@ function _warn_all_zero_count_columns(Y::AbstractMatrix, mask; caller::AbstractS
     # Hurdle: only the presence intercept runs off. The count part sees positive cells only, so the count
     # intercept of such a species does not enter the likelihood and stays at its start value.
     fate = caller == "fit_hurdle_poisson_gllvm" ?
-        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value, so `converged = true` does not mean either is identified." :
+        "the presence intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops) and its count intercept stays at its start value; `converged` is set to `false` on such fits." :
         "the intercept of such a species has no finite maximum-likelihood value (it ends at a large negative number set by where the optimiser stops), so `converged = true` does not mean it is identified."
     @warn "$caller: species column(s) $cols have no non-zero count in any observed cell. The fit still runs, but $fate$zinote Drop the column or treat its estimates as not identified." maxlog=1 _id=Symbol("all_zero_count_columns:", caller, ":", join(cols, ","))
     return nothing

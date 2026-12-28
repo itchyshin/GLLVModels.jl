@@ -1112,6 +1112,7 @@ function fit_hurdle_poisson_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::
     Λc = unpack_lambda(θ̂[(2p + 1):(2p + rr)], p, K)
     ll, conv, iters = _fit_verdict(res)
     conv = _eta_cap_verdict(conv, LogLink(), βc, offset; caller = "fit_hurdle_poisson_gllvm")
+    conv = _converged_veto_all_zero_columns(conv, Y, nothing)
     return HurdlePoissonFit(βz, βc, Λc, ll, conv, iters, _stored_offset(offset))
 end
 
