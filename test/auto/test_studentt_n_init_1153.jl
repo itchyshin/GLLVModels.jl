@@ -30,3 +30,35 @@ using Test, DelimitedFiles, GLLVModels
     @test !better(cand(-234.0, true, false), cand(-228.0, false, true))
     @test !better(cand(-228.0, false, false), cand(-234.0, true, false))
 end
+
+# A scale running to zero lifts the log-likelihood without limit, so such a start must not be
+# kept over one that describes the data.
+@testset "Student-t n_init ranks a run-away start last" begin
+    Y = [1.0 2.0 4.0 3.0; 10.0 30.0 20.0 40.0]
+    cand(ll, converged, σ; nu_boundary = false) = (; loglik = ll, converged, nu_boundary, σ)
+    better(a, b) = GLLVModels._studentt_better_start(a, b, Y)
+    proper = cand(-20.0, true, 0.5)
+    for runaway in (cand(95.0, false, 1e-5),
+                    cand(95.0, false, 1e-5; nu_boundary = true),   # ν at the limit too
+                    cand(95.0, false, [0.5, 1e-4]))                # one trait's σ
+        @test better(proper, runaway)
+        @test !better(runaway, proper)
+        @test better(cand(-30.0, false, 0.5), runaway)             # also over an unconverged fit
+    end
+    # A converged fit with a small σ (nearly noise-free data) is ranked as before.
+    @test better(cand(95.0, true, 1e-5), proper)
+    # Two run-away fits are ranked as before.
+    @test better(cand(95.0, false, 1e-5), cand(90.0, false, 1e-5))
+    # Each trait's σ is compared with that trait's own spread, not the pooled one.
+    @test !GLLVModels._studentt_runaway(cand(0.0, false, [2e-3, 2e-2]), Y)
+    @test GLLVModels._studentt_runaway(cand(0.0, false, [5e-4, 2e-2]), Y)
+
+    # A response with 60% zeros. Some starts run σ to about 1e-6 of the spread and end with the
+    # highest log-likelihood (about 43.6); others stay away from zero.
+    Z = [0.0 0.0 3.12 0.75 -0.04 1.5 0.0 -1.8 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.98
+         0.0 -1.15 0.0 0.0 -0.6 0.0 0.0 0.0 0.0 0.0 0.22 -0.79 0.0 0.88 0.0 1.81
+         -1.14 0.54 -1.23 1.15 0.0 -0.35 0.0 -1.54 -0.54 -0.9 -0.14 0.0 0.0 0.0 1.16 0.0
+         0.0 0.02 0.0 0.0 0.0 -0.58 0.35 0.0 0.21 0.0 0.37 0.51 0.0 0.0 0.0 0.24]
+    fit = fit_studentt_gllvm(Z; K = 1, n_init = 6)
+    @test !GLLVModels._studentt_runaway(fit, Z)
+end

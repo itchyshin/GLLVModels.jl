@@ -511,7 +511,9 @@ root-mean-square of the row-centred response, so the result is reproducible and 
 stream is untouched. Converged fits rank before unconverged ones, except that a fit with an estimated
 `ν` at the Gaussian limit (`nu_boundary`, which always sets `converged = false`, whatever the optimiser
 reported) ranks with the converged ones: it can be the highest maximum, and it keeps
-`converged = false` when returned. The
+`converged = false` when returned. A start
+that did not converge and has a σ below 0.001 of the response spread (a scale running to zero,
+where the log-likelihood can rise without limit) ranks below all others. The
 likelihood can have several local maxima, and `converged = true` marks a stationary point only; the
 single default start can end several log-likelihood units low (#1153). More starts do not guarantee
 the global maximum. Fit time is roughly `n_init` times the single-start time.
@@ -523,8 +525,26 @@ function fit_studentt_gllvm(Y::AbstractMatrix{<:Real}; K::Integer, n_init::Integ
         s = norm(Y .- mean(Y; dims = 2)) / sqrt(length(Y))
         return isfinite(s) && s > 0 ? s : 1.0
     end
-    return _best_of_starts(_fit_studentt_gllvm_start, Y, K, n_init, kwargs; better = _studentt_better_start,
-                           loading_scale = spread)
+    return _best_of_starts(_fit_studentt_gllvm_start, Y, K, n_init, kwargs;
+                           better = (a, b) -> _studentt_better_start(a, b, Y), loading_scale = spread)
+end
+
+# The same, after putting a run-away start below every other: it can have the highest
+# log-likelihood.
+function _studentt_better_start(a, b, Y)
+    ra, rb = _studentt_runaway(a, Y), _studentt_runaway(b, Y)
+    return ra != rb ? rb : _studentt_better_start(a, b)
+end
+
+# A run-away start: not converged, with a scale below 0.001 of the response spread it describes
+# (the root-mean-square of the row-centred response, per trait when each trait has its own σ).
+# The log-likelihood can rise without limit as σ goes to zero, so such a value says nothing
+# about the fit. A converged fit is never counted: nearly noise-free data has a small σ too.
+function _studentt_runaway(fit, Y)
+    fit.converged && return false
+    r = abs2.(Y .- mean(Y; dims = 2))
+    s = fit.σ isa AbstractVector ? sqrt.(vec(mean(r; dims = 2))) : sqrt(mean(r))
+    return any(fit.σ .< 1e-3 .* s)
 end
 
 # Ranking of `n_init` candidates: a fit with `ν` at the Gaussian limit counts as

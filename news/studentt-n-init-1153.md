@@ -2,4 +2,6 @@
   default start can end several log-likelihood units below a better maximum while reporting
   `converged = true`, for example with the default shared scale. `n_init = k` fits from `k` starts
   and keeps the best; it also passes through `fit_gllvm`. The default stays at `1`, so existing
-  results do not change.
+  results do not change. A start that did not converge and has a σ below 0.001 of the
+  response spread (a scale running to zero) ranks below all others, so that its large log-likelihood
+  does not win.
