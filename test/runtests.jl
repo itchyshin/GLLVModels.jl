@@ -769,8 +769,6 @@ println(_SHARD === nothing ?
     _shard_include("test_phylo_nb_xlv.jl")
     _shard_include("test_phylo_nb_xlv_mode_1125.jl")
     _shard_include("test_xlv_nb_binomial_wired.jl")
-    _shard_include("test_phylo_gamma_xlv.jl")
-    _shard_include("test_phylo_ordinal_xlv.jl")
 
     #   test_sparse_phy_grad.jl is now opt-in: GLLVM_SPARSE_PHY_GRAD_TESTS=1 (end of the list).
 

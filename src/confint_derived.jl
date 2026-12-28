@@ -1173,7 +1173,12 @@ function _derived_refit_with_fixed(fit::GllvmFit,
                 e isa InterruptException && rethrow()
                 nothing
             end
-            f_rel = θ_rel === nothing ? NaN : (try nll_pen(θ_rel) catch; NaN end)
+            f_rel = θ_rel === nothing ? NaN : try
+                nll_pen(θ_rel)
+            catch e
+                e isa InterruptException && rethrow()
+                NaN
+            end
             if f_rel < f_floor
                 θ0 = θ_rel
             end
