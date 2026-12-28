@@ -92,9 +92,17 @@ u0 = ordination_uncertainty(fit, Y; parm_uncertainty = false)
 does not match R: its standard errors are smaller than the ones gllvmTMB
 reports.
 
-`K = 0`, a within-unit tier, a phylogenetic block, and post-hoc rotations
-(`rotate = true`, `:varimax`, `:promax`) throw an `ArgumentError`. The
-bootstrap method above is unchanged.
+`K = 0`, a within-unit tier, and a phylogenetic block throw an `ArgumentError`.
+On the default closed-form route, post-hoc rotations (`rotate = true`,
+`:varimax`, `:promax`) also throw. Passing `n_boot` or `rng` uses the same
+conditional bootstrap as the non-Gaussian families and returns `lower` /
+`upper` score intervals:
+
+```julia
+ub = ordination_uncertainty(fit, Y; n_boot = 200, rng = MersenneTwister(11))
+ub.lower
+ub.upper
+```
 
 ## Predictions and fitted values
 
