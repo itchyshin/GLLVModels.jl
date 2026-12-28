@@ -89,9 +89,10 @@ end
 # Covariate columns used as bare terms in the formula RHS. A bare column holding a `missing`
 # stopped with `KeyError: key missing not found` inside StatsModels; `gllvm` does not drop or
 # impute sites, so it refuses such a column with a message that names it. A column used only
-# inside a function term (e.g. `coalesce(x, 0.0)`) is left to that function. A column whose
-# type allows `Missing` but holds none is passed through unchanged (how it is read is a
-# separate, undecided question), and columns the formula does not use are not looked at.
+# inside a function term (e.g. `coalesce(x, 0.0)`) is left to that function. A complete
+# numeric `Union{Missing,T}` column is narrowed later by `_formula_narrow_union_cols` so
+# StatsModels reads it as continuous; this check itself leaves a complete column unchanged.
+# Columns the formula does not use are not looked at.
 # `long_route` names a long-data fitter (one data row per observation); its message speaks of
 # rows of the data instead of `gllvm`, `Y` and sites.
 function _formula_covariate_columns(rhs, cols::NamedTuple; long_route::Union{Nothing, String} = nothing)
@@ -167,6 +168,7 @@ end
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
 function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbol, Any}())
     cols = _widen_narrow_integer_columns(Tables.columntable(data))
+    cols = _formula_narrow_union_cols(rhs, cols)
     ts = rhs isa Tuple ? rhs : (rhs,)
     non_const = [t for t in ts if !(t isa ConstantTerm)]
     if isempty(non_const)
@@ -211,6 +213,7 @@ end
 function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
                                 common_intercept::Bool=false)
     cols = _widen_narrow_integer_columns(cols)   # see `_NarrowInteger`
+    cols = _formula_narrow_union_cols(rhs, cols)
     intercept = !StatsModels.omitsintercept(rhs)
     site_names = String[]
     terms = rhs isa Tuple ? rhs : (rhs,)
@@ -404,6 +407,7 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
             "`data` column `$name` has $(length(column)) rows but Y has $n sites (columns)"))
     end
     _formula_covariate_columns(formula.rhs, cols)
+    cols = _formula_narrow_union_cols(formula.rhs, cols)
     if grouping !== nothing || get(kwargs, :phylo, nothing) !== nothing
         sources === nothing || throw(ArgumentError("do not combine grouping with explicit sources"))
         K === _FORMULA_K_UNSET || throw(ArgumentError("grouping terms own their ranks; do not supply K"))
