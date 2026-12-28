@@ -104,6 +104,42 @@ function _widen_narrow_integer_column(c::AbstractVector)
 end
 _widen_narrow_integer_columns(cols::NamedTuple) = map(_widen_narrow_integer_column, cols)
 
+# Function terms on the RHS, including those inside an interaction (`scale(x1) & x2`) or
+# inside another function term (`log(scale(x1))`).
+_formula_function_terms(term::FunctionTerm) =
+    append!(FunctionTerm[term], _formula_function_terms(term.args))
+_formula_function_terms(term::InteractionTerm) = _formula_function_terms(term.terms)
+_formula_function_terms(terms::Union{Tuple, AbstractVector}) =
+    FunctionTerm[f for t in terms for f in _formula_function_terms(t)]
+_formula_function_terms(term) = FunctionTerm[]
+
+# An `offset(x)` term has its coefficient held at 1. A function of that name in the caller
+# would otherwise be fitted as an ordinary covariate with an estimated slope (#1190).
+function _refuse_offset_term(rhs)
+    any(t -> t.f isa Function && nameof(t.f) === :offset, _formula_function_terms(rhs)) &&
+        throw(ArgumentError("gllvm: `offset()` is not supported as a formula term; pass " *
+                            "`offset = ...` as a keyword instead"))
+    return nothing
+end
+
+# Evaluate a formula design. A function term whose function cannot take the column (e.g.
+# `scale(x)`, which StatsModels does not define for a scalar) stopped with a raw
+# `MethodError` (#1190); name the term instead.
+function _with_function_term_error(design, rhs)
+    try
+        return design()
+    catch e
+        e isa MethodError || rethrow()
+        fterms = _formula_function_terms(rhs)
+        i = findfirst(t -> e.f === t.f, fterms)
+        i === nothing && rethrow()
+        throw(ArgumentError(
+            "function term `$(fterms[i])` in the formula cannot be " *
+            "evaluated on a column of `data` (no method `$(e.f)` for $(typeof.(e.args))); " *
+            "compute the transformed column first and use its name in the formula"))
+    end
+end
+
 # Extract site-level model matrix mm (n × q) and coefficient names from formula RHS.
 function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbol, Any}())
     cols = _widen_narrow_integer_columns(Tables.columntable(data))
@@ -125,20 +161,10 @@ function _build_site_modelmatrix(rhs, data; contrasts::AbstractDict = Dict{Symbo
 
     rhs_term = length(non_const) == 1 ? non_const[1] : Tuple(non_const)
     f_cov = FormulaTerm(ConstantTerm(0), rhs_term)
-    # A function term whose function cannot take the column (e.g. `scale(x)`, which StatsModels
-    # does not define for a scalar) stopped with a raw `MethodError` (#1190).
-    fterms = [t for t in non_const if t isa FunctionTerm]
-    local applied, mm
-    try
+    applied, mm = _with_function_term_error(non_const) do
         sch = StatsModels.schema(f_cov, cols, contrasts)
-        applied = StatsModels.apply_schema(f_cov, sch)
-        mm = StatsModels.modelmatrix(applied.rhs, cols)
-    catch e
-        e isa MethodError && any(t -> e.f === t.f, fterms) && throw(ArgumentError(
-            "function term `$(first(t for t in fterms if e.f === t.f))` in the formula cannot be " *
-            "evaluated on a column of `data` (no method `$(e.f)` for $(typeof.(e.args))); " *
-            "compute the transformed column first and use its name in the formula"))
-        rethrow()
+        a = StatsModels.apply_schema(f_cov, sch)
+        a, StatsModels.modelmatrix(a.rhs, cols)
     end
     cnames = StatsModels.coefnames(applied.rhs)
     cnames_vec = cnames isa AbstractVector ? string.(cnames) : [string(cnames)]
@@ -172,9 +198,11 @@ function _pervar_formula_design(rhs, cols, p, n; contrasts, names::Bool=false,
         # before schema makes DummyCoding drop the base level and re-add an
         # intercept, so `0 + habitat` collapsed to one column.
         f = FormulaTerm(ConstantTerm(0), rhs)
-        sch = StatsModels.schema(f, cols, contrasts)
-        applied = StatsModels.apply_schema(f, sch, StatsModels.StatisticalModel)
-        mm = Matrix{Float64}(StatsModels.modelmatrix(applied.rhs, cols))
+        applied, mm = _with_function_term_error(non_const) do
+            sch = StatsModels.schema(f, cols, contrasts)
+            a = StatsModels.apply_schema(f, sch, StatsModels.StatisticalModel)
+            a, Matrix{Float64}(StatsModels.modelmatrix(a.rhs, cols))
+        end
         model_names = StatsModels.coefnames(applied.rhs)
         model_names = model_names isa AbstractVector ? string.(model_names) : [string(model_names)]
         site_idx = findall(!=("(Intercept)"), model_names)
@@ -308,7 +336,8 @@ route refuses them with an `ArgumentError`.
 `1×n` or `p×1` matrix or a length-`p` vector is accepted; an unusable shape or a non-finite
 value at an observed cell throws an `ArgumentError`). With covariates in the formula only
 `family = Normal()` takes an offset; the other covariate routes, explicit `sources` and the
-families `fit_gllvm` lists as taking none refuse it with an `ArgumentError`.
+families `fit_gllvm` lists as taking none refuse it with an `ArgumentError`. An `offset()`
+formula term is refused too.
 
 `fixed_effect_priors` and `control = gllvmTMBcontrol(...)` use the same
 experimental prior fields as [`fit_gllvm`](@ref). They are translated into
@@ -321,6 +350,9 @@ function gllvm(formula::FormulaTerm, Y::AbstractMatrix, data;
                sources = nothing, grouping=nothing,
                pervar::Bool = false,
                contrasts::AbstractDict = Dict{Symbol, Any}(), weights = nothing, kwargs...)
+    _refuse_offset_term(formula.rhs)
+    haskey(kwargs, :numlv) && throw(ArgumentError(
+        "gllvm: keyword `numlv` is not accepted; use `K` for the number of latent variables"))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "gllvm")
@@ -914,7 +946,7 @@ end
     _source_term_covariance(spec::SourceTermSpec, data; kernel_env=NamedTuple())
         -> SourceCovariance
 
-Materialize a [`SourceCovariance`](@ref) (src/source_fit.jl) from a recognized
+Materialize a [`SourceCovariance`](@ref) (`src/source_fit.jl`) from a recognized
 [`SourceTermSpec`](@ref). `data` supplies the grouping column named by
 `spec.group`; its levels (sorted, matching `SourceCovariance(C; groups=...)`'s
 one-based convention) define an identity/kernel covariance over the group

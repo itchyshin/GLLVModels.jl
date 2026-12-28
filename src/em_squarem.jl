@@ -256,14 +256,16 @@ function em_fit_phylo_squarem(y::AbstractMatrix, K_B::Integer,
                 if _phylo_in_domain(θ′, p, K_B)
                     mapped = try
                         _em_map_phylo(θ′, yf, Σ_phy, p, K_B)
-                    catch
+                    catch e
+                        e isa InterruptException && rethrow()
                         nothing
                     end
                     if mapped !== nothing
                         θ_new, hit_new = mapped
                         ll_new = try
                             _loglik_phylo(θ_new, yf, Σ_phy, p, K_B)
-                        catch
+                        catch e
+                            e isa InterruptException && rethrow()
                             -Inf
                         end
                         if isfinite(ll_new) && ll_new ≥ ll2 - 1e-9

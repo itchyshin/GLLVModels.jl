@@ -147,8 +147,8 @@ fixed_effect_summary = summary(joint, Y)
 
 The joint fit uses **one** marginal likelihood for shared phylogenetic and
 ordinary effects. This initial joint route requires independent, non-common
-trait variances for every ordinary term and trait-specific observation
-residual variances. Covariance extraction keeps the phylogenetic, ordinary
+trait variances for every ordinary term. Observation residual variances are
+trait-specific by default. Covariance extraction keeps the phylogenetic, ordinary
 and observation sources separate; the phylogenetic trait covariance is the
 multiplier of the supplied group covariance, not a rescaled tip covariance.
 `predict` returns the Gaussian population mean (also its marginal mean), not
@@ -162,7 +162,8 @@ uses one log-SD coordinate for all traits. Its per-trait reported residual
 variances and interval targets then refer to the same estimated quantity,
 not separate variance components. This residual layout matches the simplest
 frozen-R phylogenetic model; paired-R qualification remains outstanding.
-The joint grouping route still uses trait-specific residuals only.
+The joint grouping route accepts the same keyword with the same default; its
+agreement with R under `:shared` has not been measured either.
 
 Every fitting route validates the supplied precision matrix itself for
 symmetry, positive definiteness and its determinant checksum, then retains

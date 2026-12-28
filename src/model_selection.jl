@@ -335,6 +335,9 @@ function select_lv(Y::AbstractMatrix; family = Normal(), Kmax::Integer = 3,
         throw(ArgumentError("select_lv: method for pervar = true, family = Normal() must be " *
                             ":em or :lbfgs; got $(repr(kwargs[:method])) (use `criterion` to pick the information criterion)"))
     end
+    get(kwargs, :weights, nothing) === nothing || throw(ArgumentError(
+        "select_lv: weights are not supported for an estimated K; supply K " *
+        "(fit_gllvm(Y; family = Poisson(), K, weights)) instead, or remove the weights keyword."))
     if haskey(kwargs, :optimizer) && kwargs[:optimizer] !== nothing
         requested = kwargs[:optimizer]
         _optimizer_method(requested, Optim.LBFGS(); route = "select_lv")

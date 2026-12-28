@@ -236,7 +236,7 @@ its stored training offset when `Y` has the training size, and refuses a `Y` of 
 size (pass the offset for those units).
 """
 function latent_score_sd(fit::BinomialFit, Y::AbstractMatrix;
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing,
                  mask = nothing, offset = nothing)
     _is_binomial_aghq(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for AGHQ-integrated binomial fits"))
@@ -246,7 +246,7 @@ function latent_score_sd(fit::BinomialFit, Y::AbstractMatrix;
         "Λ·(X_lv·α_lv)' threaded through, which this method does not do"))
     eltype(Y) <: Integer || throw(ArgumentError("latent_score_sd requires integer responses"))
     p, n = size(Y)
-    Nm = N === nothing ? fill(1, p, n) : N
+    Nm = N === nothing ? fill(1, p, n) : _whole_trials(N, Y, mask; caller = "latent_score_sd")
     return _laplace_re_sd(Binomial(), Y, Nm, fit.Λ, fit.β, fit.link;
                           mask = mask, offset = _latent_score_sd_offset(fit, Y, offset, mask),
                           hessian = fit.hessian)
@@ -259,7 +259,7 @@ Laplace-approximate conditional SDs of the per-site latent scores; see
 [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref).
 """
 function latent_score_sd(fit::PoissonFit, Y::AbstractMatrix;
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing,
                  mask = nothing, offset = nothing)
     _is_poisson_aghq(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for AGHQ-integrated Poisson fits"))
@@ -284,7 +284,7 @@ Laplace-approximate conditional SDs of the per-site latent scores at the
 fitted dispersion `r`; see [`latent_score_sd(::BinomialFit, ::AbstractMatrix)`](@ref).
 """
 function latent_score_sd(fit::NBFit, Y::AbstractMatrix{<:Integer};
-                 N::Union{Nothing, AbstractMatrix{<:Integer}} = nothing,
+                 N::Union{Nothing, AbstractMatrix} = nothing,
                  mask = nothing, offset = nothing)
     _has_lv_predictor(fit) && throw(ArgumentError(
         "latent_score_sd is not implemented for predictor-informed (X_lv) fits: " *

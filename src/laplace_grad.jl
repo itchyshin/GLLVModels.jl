@@ -296,7 +296,8 @@ function poisson_laplace_grad(Y::AbstractMatrix, Λ::AbstractMatrix, β::Abstrac
     if gcfg !== nothing
         g = try
             ForwardDiff.gradient(marg, θ̂, gcfg)
-        catch
+        catch e
+            e isa InterruptException && rethrow()
             ForwardDiff.gradient(marg, θ̂)
         end
         return g

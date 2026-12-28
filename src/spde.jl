@@ -33,6 +33,21 @@ using LinearAlgebra
 using SparseArrays
 using SpecialFunctions: besselk, gamma
 
+# The projector loops below index `nodes` with the entries of `tris` under `@inbounds`.
+# A vertex index outside `1:N` (a 0-based mesh, or `tris` of another mesh) was read
+# without a check. Refuse it before any loop runs. `spde_fem` has its own check.
+function _spde_check_tris(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer},
+                          caller::AbstractString)
+    size(nodes, 2) == 2 || throw(ArgumentError("nodes must be N × 2; got $(size(nodes))"))
+    size(tris, 2) == 3 || throw(ArgumentError("tris must be T × 3; got $(size(tris))"))
+    N = size(nodes, 1)
+    bad = findfirst(t -> !(1 ≤ t ≤ N), tris)
+    bad === nothing || throw(ArgumentError(
+        "$caller: tris[$(bad[1]), $(bad[2])] = $(tris[bad]) is not a node index in 1:$N; " *
+        "the entries of tris are 1-based row numbers of nodes"))
+    return nothing
+end
+
 """
     spde_fem(nodes, tris) -> (Cdiag::Vector, G::SparseMatrixCSC)
 
@@ -172,6 +187,8 @@ end
 # Maximum edge length on a triangular mesh (for outside snap tolerance).
 # Comment only; a docstring would trip missing_docs.
 function _spde_max_edge_length(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer})
+    # Runs as the default of `outside_tol`, before the body of `spde_projector`.
+    _spde_check_tris(nodes, tris, "spde_projector")
     maxlen = 0.0
     @inbounds for k in 1:size(tris, 1)
         g1 = tris[k, 1]; g2 = tris[k, 2]; g3 = tris[k, 3]
@@ -214,6 +231,7 @@ function spde_projector(nodes::AbstractMatrix, tris::AbstractMatrix{<:Integer},
     M = size(locs, 1)
     size(locs, 2) == 2 || throw(ArgumentError("locs must be M × 2; got $(size(locs))"))
     outside_tol ≥ 0 || throw(ArgumentError("outside_tol must be non-negative; got $outside_tol"))
+    _spde_check_tris(nodes, tris, "spde_projector")
 
     tol = 1e-9
     snap_count = 0

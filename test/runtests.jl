@@ -563,10 +563,10 @@ _auto_in_shard(f::AbstractString) = _SHARD === nothing || _auto_shard_of(f, _SHA
 #   GLLVM_SPARSE_PHY_GRAD_TESTS=1 : test_sparse_phy_grad.jl (about 900-1100 s alone; opt-in,
 #                        a dedicated variable so it does not also switch on the other
 #                        slow-gated tests that read GLLVM_SLOW_TESTS).
-#   Julia 1.10.x only  : test_destination_b_a4_s4_fixed_coordinate_evaluator.jl
-#                        (asserts the Julia runner matches ^1\.10\.; fails on 1.13).
+# test_destination_b_a4_s4_fixed_coordinate_evaluator.jl sits here only to keep its
+# position: it runs on every Julia version (it once asserted ^1\.10\.; it now compares
+# the recorded runner version with string(VERSION)).
 _RUN_SPARSE_PHY_GRAD = get(ENV, "GLLVM_SPARSE_PHY_GRAD_TESTS", "") == "1"
-_IS_JULIA_110 = VERSION.major == 1 && VERSION.minor == 10
 
 function _shard_include(path::AbstractString)
     _shard_pos[] += 1
@@ -749,10 +749,8 @@ println(_SHARD === nothing ?
     # (src/phylo_*_xlv.jl) ARE shipped, included at src/GLLVModels.jl:103-107. That
     # is untested shipped code. All five pass; each was run individually first.
     #
-    # test_phylo_gamma_xlv.jl is deliberately NOT wired in yet: its :123
-    # assertion compares against a reference implementation inside the test file
-    # that still computes the Fisher log-det, and updating that oracle should
-    # not be done by whoever changed the code it judges.
+    # test_phylo_gamma_xlv.jl and test_phylo_ordinal_xlv.jl are included at the end
+    # of this list (refs #1048).
     _shard_include("test_phylo_xlv.jl")
     _shard_include("test_phylo_beta_xlv.jl")
 
@@ -762,14 +760,12 @@ println(_SHARD === nothing ?
     # snapshot too). Likelihood identities, likelihood ArgumentError
     # guards, and the cheap profile ArgumentError guards run in CI.
     # The NB sparse-vs-dense-leaf identity is `@test_broken` (1.3e-2
-    # gap at equal parameters; do not widen atol). test_phylo_ordinal_xlv
-    # stays unwired (same flake class; not in #948).
+    # gap at equal parameters; do not widen atol).
     _shard_include("test_phylo_binomial_xlv.jl")
     _shard_include("test_phylo_nb_xlv.jl")
     _shard_include("test_phylo_nb_xlv_mode_1125.jl")
     _shard_include("test_xlv_nb_binomial_wired.jl")
 
-    #   include("test_phylo_ordinal_xlv.jl")
     #   test_sparse_phy_grad.jl is now opt-in: GLLVM_SPARSE_PHY_GRAD_TESTS=1 (end of the list).
 
 
@@ -1371,10 +1367,8 @@ println(_SHARD === nothing ?
     # core070 covariance registries (self-contained modules), A4/S4 receipts,
     # kernel-latent unique bridge, #770 predictive_check binomial trials, #1022 NB mite regressions.
     # Gated at the end of this list (see _shard_include_if): test_sparse_phy_grad
-    # (912 s, opt-in) and test_destination_b_a4_s4_fixed_coordinate_evaluator (Julia 1.10.x only).
-    # Still unwired on purpose: test_phylo_ordinal_xlv and
-    # test_phylo_gamma_xlv (optimiser-sensitive canaries), test_binomial_case_contract
-    # (stale SHA pins).
+    # (912 s, opt-in) and test_destination_b_a4_s4_fixed_coordinate_evaluator (runs everywhere).
+    # Still unwired on purpose: test_binomial_case_contract (stale SHA pins).
     _shard_include("test_core070_covariance_registry.jl")
     _shard_include("test_core070_covariance_formula_registry.jl")
     _shard_include("test_destination_b_a4_s4_receipts.jl")
@@ -1516,7 +1510,7 @@ println(_SHARD === nothing ?
     _shard_include("test_fix_1161_links_rest.jl")
     # Gated (see `_shard_include_if`); keep last so no other position shifts.
     _shard_include_if(_RUN_SPARSE_PHY_GRAD, "test_sparse_phy_grad.jl")
-    _shard_include_if(_IS_JULIA_110, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
+    _shard_include_if(true, "test_destination_b_a4_s4_fixed_coordinate_evaluator.jl")
     # Coverage round 8 (cursor-cloud-1125y8): profile, confint, laplace grad, grouped profile, MI, source, wald, em_squarem.
     _shard_include("test_cov_1125y8_profile_internals.jl")
     _shard_include("test_cov_1125y8_confint_profile_names.jl")
@@ -1534,6 +1528,9 @@ println(_SHARD === nothing ?
     _shard_include("test_coverage_1127_w4.jl")
     _shard_include("test_structured_postfit_phylo_dep_1164.jl")
     _shard_include("test_communality_denominator_docs_131.jl")
+    # #1048: Gamma and ordinal phylo xLV canaries (a phylogenetic effect is drawn).
+    _shard_include("test_phylo_gamma_xlv.jl")
+    _shard_include("test_phylo_ordinal_xlv.jl")
     # New test files go in test/auto/ and are picked up here; no line to add.
     for _f in _AUTO_FILES
         _auto_in_shard(_f) && include(joinpath("auto", _f))
