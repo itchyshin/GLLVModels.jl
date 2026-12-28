@@ -204,6 +204,11 @@ function _fit_phylo_gaussian_lbfgs(p::Integer, yf::Vector{Float64}, build_state;
         throw(ArgumentError("fit_phylo_gaussian: y contains non-finite values at indices " *
                             "$(findall(!isfinite, yf)); this fitter takes complete finite responses"))
     end
+    # A constant y has no maximum-likelihood variances: the fit came back with mu = NaN,
+    # both variances 0 and negll = Inf, not converged. Refuse like `fit_branch_re` does.
+    if isempty(yf) || all(==(first(yf)), yf)
+        throw(ArgumentError("fit_phylo_gaussian: y is constant (zero variance)"))
+    end
     # Both variances are in y² units, so the trial guard below is centred on the
     # data's own log-variance. It used to be `abs(log σ²) < 50` in absolute terms:
     # y on a 1e12 or 1e-13 scale then started outside the guard, every evaluation
