@@ -226,11 +226,12 @@ each optimiser evaluation rebuilds only the sparse precision
 
 The parameter vector is `θ = [log κ, log τ, log σ², μ]` (the three positive scales
 on the log line, `μ` free). Optimisation is L-BFGS with a BackTracking line search
-and a finite-difference gradient (`autodiff = :finite`). Warm start: `κ`, `τ` from
-`κ_init`, `τ_init`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`. When not given, `κ` starts at
-`1 / extent` and `τ` at `extent^(α - 1)`, where `extent` is the largest side of the
-box around the mesh nodes and `locs`, so the fit does not depend on the unit of the
-coordinates.
+and a finite-difference gradient (`autodiff = :finite`). Warm start: `κ` from
+`κ_init`; `τ` from `τ_init`; `σ²₀ = 0.5·var(y)`; `μ₀ = mean(y)`. When `κ_init` is not given,
+`κ` starts at `1 / extent`, where `extent` is the largest side of the box around the mesh nodes
+and `locs`, so the start does not depend on the unit of the coordinates. When `τ_init` is not
+given, `τ` starts where the field variance is `0.5·var(y)` (`τ₀ = 1 / (κ₀·sqrt(2π·var(y)))`), so
+the start also follows the units of `y`. An explicit value is taken as it is.
 
 Check `fit.converged` before reading `κ` or `τ`. It is `false` when both stayed at
 their start and the fitted field did not change the log-likelihood. Rescale `y` to a
@@ -252,18 +253,19 @@ function fit_spde_gaussian(y::AbstractVector, nodes::AbstractMatrix,
     end
 
     _spde_check_start_scale("fit_spde_gaussian", "κ_init", κ_init)
-    _spde_check_start_scale("fit_spde_gaussian", "τ_init", τ_init)
+    τ_init !== nothing && _spde_check_start_scale("fit_spde_gaussian", "τ_init", τ_init)
 
     # Precompute the mesh-dependent pieces once.
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
     _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "fit_spde_gaussian")
-    κ0, τ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)
+    κ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)[1]
 
     # Warm start on θ = [log κ, log τ, log σ², μ].
     σ20 = 0.5 * var(yv)
     σ20 = σ20 > 0 ? σ20 : 1.0
     μ0 = mean(yv)
+    τ0 = _spde_tau_start(τ_init, κ0, var(yv))
     θ0 = [log(κ0), log(τ0), log(σ20), μ0]
 
     function negll(θ)

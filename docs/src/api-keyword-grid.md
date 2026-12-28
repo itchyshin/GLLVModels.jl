@@ -51,7 +51,9 @@ log-likelihood of the rescaled fit. If a rescaled fit still reports no
 field, the data may contain no detectable spatial field.
 
 The example below simulates 60 sites, multiplies the response by 10,000,
-and fits the same model before and after rescaling.
+and fits the same model before and after rescaling. The first fit sets
+`τ_init = 1.0`, an absolute start that is far off for this response. Without
+`τ_init`, the start follows the variance of the response.
 
 ```julia
 using GLLVModels, LinearAlgebra, Random, Statistics
@@ -66,7 +68,7 @@ Q = spde_precision(Cdiag, G, 3.0, 0.3)
 u = cholesky(Symmetric(Matrix(Q))).U \ randn(rng, size(nodes, 1))
 y = 10_000 .* (1.0 .+ A * u .+ 0.2 .* randn(rng, M))   # a badly scaled response
 
-bad = fit_spde_gaussian(y, nodes, tris, locs)
+bad = fit_spde_gaussian(y, nodes, tris, locs; τ_init = 1.0)
 bad.converged
 
 s = std(y)

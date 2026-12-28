@@ -35,6 +35,10 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
         g = fit_spde_gaussian(s .* y, nodes, tris, locs; τ_init = 1 / s)
         @test g.converged
         @test isapprox(g.loglik + M * log(s), base.loglik; atol = 0.1)
+        # The default start follows var(y), so it reaches the optimum without `τ_init`.
+        d = fit_spde_gaussian(s .* y, nodes, tris, locs)
+        @test d.converged
+        @test isapprox(d.loglik + M * log(s), base.loglik; atol = 0.1)
     end
 
     @testset "restart at the optimum keeps converged = true" begin
@@ -52,6 +56,9 @@ using GLLVModels, Test, Random, LinearAlgebra, SparseArrays, Statistics
             @test isapprox(f.κ, 1.0; rtol = 1e-4) && all(t -> isapprox(t, 1.0; rtol = 1e-4), f.τ)
             @test !f.converged                                   # true on main
             @test isfinite(f.loglik)
+            d = fit(1e4 .* Y, nodes, tris, locs)                 # default start: scaled
+            @test d.converged
+            @test isapprox(d.loglik + 2M * log(1e4), fit(Y, nodes, tris, locs).loglik; atol = 0.1)
         end
         g = spatial_indep(1e4 .* Y, nodes, tris, locs; τ_init = 1e-4)
         @test g.converged

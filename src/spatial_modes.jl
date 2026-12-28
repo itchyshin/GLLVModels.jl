@@ -248,7 +248,10 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
     τ_init === nothing || τ_init > 0 || throw(ArgumentError(
         "spatial_indep τ_init must be positive; got $τ_init"))
     _spde_check_start_scale("spatial_indep", "κ_init", κ_init)      # Inf passes `> 0`
-    _spde_check_start_scale("spatial_indep", "τ_init", τ_init)
+    if τ_init !== nothing
+        τ_init > 0 || throw(ArgumentError("spatial_indep τ_init must be positive; got $τ_init"))
+        _spde_check_start_scale("spatial_indep", "τ_init", τ_init)
+    end
     Yv = Matrix{Float64}(Y)
     if !all(isfinite, Yv)
         throw(ArgumentError(
@@ -259,13 +262,14 @@ function _fit_spatial_indep_gaussian(Y::AbstractMatrix, nodes::AbstractMatrix,
     Cdiag, G = spde_fem(nodes, tris)
     A = spde_projector(nodes, tris, locs)
     _spde_warn_absolute_kappa_tau(nodes, locs, κ_init, τ_init, "spatial_indep")
-    κ0, τ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)
+    κ0 = _spde_default_start(nodes, locs, α, κ_init, τ_init)[1]
 
     nτ = common ? 1 : p
     β0 = vec(mean(Yv; dims = 2))
     σ20 = mean([var(@view Yv[t, :]) for t in 1:p])
     σ20 = σ20 > 0 ? float(σ20) : 1.0
-    θ0 = vcat(β0, fill(log(τ0), nτ), log(κ0), log(σ20))
+    τ0 = [_spde_tau_start(τ_init, κ0, common ? σ20 : var(@view Yv[t, :])) for t in 1:nτ]
+    θ0 = vcat(β0, log.(τ0), log(κ0), log(σ20))
 
     function negll(θ)
         β = @view θ[1:p]
