@@ -13,7 +13,8 @@ using GLLVModels, Test, Random, Distributions
     f = @test_logs (:warn, w) fit_beta_gllvm(fill(0.4, 5, 60); K = 1)
     @test !f.converged
     @test f.φ > 1e12
-    f = @test_logs (:warn, w) fit_lognormal_gllvm(fill(5.0, 5, 60); K = 1)
+    # the Gaussian fit inside also warns about the constant rows (refs #1568), so match any
+    f = @test_logs (:warn, w) match_mode = :any fit_lognormal_gllvm(fill(5.0, 5, 60); K = 1)
     @test !f.converged
     @test f.σ < 1e-12
 
