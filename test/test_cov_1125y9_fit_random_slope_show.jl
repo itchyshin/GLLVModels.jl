@@ -12,7 +12,7 @@ const G = GLLVModels
 
     @testset "dimension and K guards" begin
         @test_throws DimensionMismatch fit_gaussian_random_slope(Y, grouping[1:(n - 1)], Z; K = 1)
-        @test_throws ArgumentError fit_gaussian_random_slope(Y, grouping, Z; K = 0)
+        @test_throws ArgumentError fit_gaussian_random_slope(Y, grouping, Z; K = -1)
     end
 
     @testset "GaussianRandomSlopeFit show" begin

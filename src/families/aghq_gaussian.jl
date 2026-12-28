@@ -18,13 +18,17 @@ the other internal adapters. With Gaussian observations,
 one node is exact in value at its own adaptation but generally not in frozen
 parameter derivatives; gradient agreement requires at least two nodes per axis,
 and Hessian agreement at least three. This adapter constructs no public fit.
+
+`K = 0` (no latent axis, #1146) is admitted with `k = 1` only: there is nothing to
+integrate, and the objective is the exact log-likelihood of the observed cells.
 """
 function aghq_gaussian_problem(Y::AbstractMatrix,K;k,X=nothing,mask=nothing,offset=nothing,
         mode_maxiter=100,mode_tol=1e-9,mode_gradient_tol=1e-7)
     p,n=size(Y)
     p>0 && n>0 || throw(ArgumentError("AGHQ Gaussian requires nonempty responses"))
-    K isa Integer && !(K isa Bool) && 1<=K<=p || throw(ArgumentError("AGHQ Gaussian K must be an integer in 1:p"))
+    K isa Integer && !(K isa Bool) && 0<=K<=p || throw(ArgumentError("AGHQ Gaussian K must be an integer in 0:p"))
     k isa Integer && !(k isa Bool) && k>0 || throw(ArgumentError("AGHQ Gaussian k must be a positive integer"))
+    K>0 || k==1 || throw(ArgumentError("AGHQ Gaussian K = 0 has no latent axis to integrate; k must be 1"))
     _aghq_kd_bound(K,k)
     for (name,value) in ((:mode_tol,mode_tol),(:mode_gradient_tol,mode_gradient_tol))
         value isa Real && !(value isa Bool) && isfinite(value) && value>0 ||
@@ -55,7 +59,8 @@ function aghq_gaussian_problem(Y::AbstractMatrix,K;k,X=nothing,mask=nothing,offs
         observed[t,s]=true;responses[t,s]=y;off[t,s]=o
     end
     rows=[findall(view(observed,:,s)) for s in 1:n]
-    grid=aghq_grid(K,k);nparams=q+1+rr_theta_len(p,K)
+    # K = 0: one node without coordinates and weight one.
+    grid=K==0 ? AGHQGrid(zeros(1,0),[0.0],0,1) : aghq_grid(K,k);nparams=q+1+rr_theta_len(p,K)
     function unpack(theta)
         length(theta)==nparams || throw(DimensionMismatch("Gaussian AGHQ parameter length must be $nparams"))
         all(isfinite,theta) || throw(ArgumentError("Gaussian AGHQ parameters must be finite"))
@@ -101,7 +106,7 @@ function aghq_gaussian_problem(Y::AbstractMatrix,K;k,X=nothing,mask=nothing,offs
             end
             all(isfinite,z) && isfinite(logjoint(z)) && isfinite(g) && g<=limit ||
                 error("Gaussian AGHQ mode check failed at site $s (gradient_max=$g, scale=$scale, tolerance=$limit)")
-            cache=aghq_adaptation(z,H)
+            cache=K==0 ? AGHQAdaptation(Float64[],zeros(0,0),0.0,false,Inf) : aghq_adaptation(z,H)
             push!(caches,cache)
             push!(diagnostics,(site=s,gradient_max=g,gradient_scale=scale,
                 minimum_eigenvalue=cache.minimum_eigenvalue,

@@ -5,5 +5,5 @@ using GLLVModels, Test, Random
     p, n = 3, 5
     Y = randn(p, n)
     K = p + 1
-    @test_throws ArgumentError("K must lie in 1:p (got K = $K, p = $p)") fit_gaussian_gllvm(Y; K = K)
+    @test_throws ArgumentError("K must lie in 0:p (got K = $K, p = $p)") fit_gaussian_gllvm(Y; K = K)
 end

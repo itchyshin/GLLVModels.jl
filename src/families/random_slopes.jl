@@ -134,7 +134,8 @@ per group). `η_{ts} = β_t + (Λ z_s)_t + Z[s,:]·b_{g(s)}`; `Y` is `p×n` (spe
 integer counts; `Z` the `n×q` site design (col 1 conventionally all-ones for the random
 intercept, further cols covariates). Optimises `[β; pack_lambda(Λ); logCholesky(Σ_b)]`
 by L-BFGS (finite-difference gradient) on the per-group Laplace super-site marginal
-([`random_slope_marginal_loglik_laplace`](@ref)); groups are iid.
+([`random_slope_marginal_loglik_laplace`](@ref)); groups are iid. `K = 0` fits the
+random effects without a latent factor (`Λ` is `p × 0`).
 
 Supports `q = 1` (random intercept) and `q ≥ 2` (intercept + correlated slopes). At
 `q = 1`, `Z = ones`, the model is a grouped Poisson random intercept. Random-SLOPE
@@ -151,7 +152,7 @@ function fit_poisson_random_slope(Y::AbstractMatrix{<:Real}, grouping::AbstractV
     q = size(Z, 2)
     (length(grouping) == n && size(Z, 1) == n) ||
         throw(DimensionMismatch("grouping and Z rows must be n=$n"))
-    K ≥ 1 || throw(ArgumentError("K must be ≥ 1; got $K"))
+    _check_K_argument(K, "fit_poisson_random_slope")
     σ_b_init > 0 || throw(ArgumentError("σ_b_init must be positive (Σ_b is fit on the log-Cholesky scale)"))
     # A NaN, Inf or fractional count stopped at `Integer.(Y)` with an `InexactError` that does
     # not name the data; a negative count, or a NaN / Inf in `Z`, made the objective the 1e12
