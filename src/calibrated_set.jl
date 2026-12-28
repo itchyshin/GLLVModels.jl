@@ -1,4 +1,6 @@
 include("calibrated_gaussian_engine.jl")
+include("calibrated_targets.jl")
+using Random, LinearAlgebra
 
 _calibrated_empty() = zeros(Float64, 0, 2)
 
@@ -27,19 +29,39 @@ function _calibrated_components(grid, keep)
 end
 
 """
-    calibrated_confset(Y, X, K, noise, trait; ranks, grid, level=.95, nsim=399, seed=1, draws=nothing)
+    calibrated_confset(Y, X, K, noise, trait; ranks, grid=nothing, level=.95,
+                       nsim=399, seed=1, draws=nothing, target=:communality,
+                       other_trait=nothing)
 
-Experimental confidence set for the fraction of structured variance shared
-by one trait in a complete Gaussian model with known unit kernel `K`, known
-positive observation variances and supplied latent ranks. The returned
-components approximate test inversion on the given grid, including disconnected
-components. A partial result exposes only the resolved components. Calibration
-after rank selection and numerical coverage between grid points require their
-own validation. Supply shared response panels through `draws` for parity checks.
+Experimental bootstrap likelihood-ratio inversion in a complete Gaussian model
+with known kernel `K`, known nonnegative observation variances and supplied ranks.
+If `P` is the structured trait covariance and `Q` is the independent covariance
+including observation noise, `:variance` targets `P[j,j]`. Supply a finite
+variance grid beginning at zero. Its upper tail remains untested.
+`:repeatability` targets `P[j,j]/(P[j,j]+Q[j,j])` per unit kernel diagonal.
+A zero denominator is undefined and positive known noise rules out one.
+`:correlation` targets `P[j,k]/sqrt(P[j,j]*P[k,k])` with `k=other_trait`.
+Either structured variance at zero leaves correlation undefined.
+The default target is `:communality`. Fraction grids include 0 and 1, and
+correlation grids include -1 and 1. For the three new targets, `draws` takes
+one column-major response panel per candidate with `nsim` columns per panel.
+
+Components are numerical approximations on the supplied grid. The decision
+table reports unresolved candidates. Continuous interval coverage and coverage
+after rank selection require separate validation.
 """
 function calibrated_confset(Y, X, K, noise, trait::Integer; ranks,
-                            grid=collect(range(0.,1.;length=41)), level=.95, nsim=399, seed=1,
-                            draws=nothing)
+                            grid=nothing, level=.95, nsim=399, seed=1,
+                            draws=nothing,target=:communality,other_trait=nothing)
+    target in (:communality,:variance,:repeatability,:correlation) || throw(ArgumentError("Unsupported calibrated target"))
+    if isnothing(grid)
+        target==:variance && throw(ArgumentError("Supply a finite variance grid beginning at zero"))
+        grid=collect(range(target==:correlation ? -1. : 0.,1.;length=41))
+    end
+    if target!=:communality
+        other=target==:correlation ? other_trait : trait
+        return _calibrated_target(Y,X,K,noise,trait,other,target,grid,ranks,level,nsim,seed,draws)
+    end
     _calibrated_check_grid(grid)
     fit = try
         GaussianQuartet.inference(Y,X,K,noise,trait,grid; B=nsim,level,seed,ranks,draws)
