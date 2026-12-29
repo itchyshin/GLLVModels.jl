@@ -278,7 +278,7 @@ end
 Fit a Gaussian GLLVM by REML over `[vec(Λ); log σ_eps]` (the fixed effects `β` are
 profiled out via GLS each step, so they are not optimised parameters). `y` is `p×n`;
 `X` the `p×n×q` fixed-effect design (include an intercept column to REML-adjust for
-trait means). Warm start = OLS `β` → PPCA on the residuals. MoreThuente line search
+trait means). Warm start = OLS `β` → PPCA on the residuals. HagerZhang line search
 with analytic Woodbury gradient.
 """
 function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask = nothing, K::Integer,
@@ -330,12 +330,21 @@ function fit_gaussian_reml(y::AbstractMatrix, X::AbstractArray{<:Real, 3}; mask 
     y_f = y isa Matrix{Float64} ? y : Matrix{Float64}(y)
     X_mat = _pack_reml_design(X, Float64)
     fg!(F, G, θ) = _gaussian_reml_fg!(F, G, θ, y_f, X_mat, p, K, q)
-    ls = Optim.LBFGS(linesearch = Optim.LineSearches.MoreThuente())
-    res = Optim.optimize(Optim.only_fg!(fg!), θ0, ls,
-                         Optim.Options(g_tol = g_tol, iterations = iterations))
-    θ̂ = Optim.minimizer(res)
+    # HagerZhang: MoreThuente's unscaled first step can leave the region where the criterion
+    # is finite; it then returned to the start, and "no change" was reported as converged.
+    ls = Optim.LBFGS(linesearch = Optim.LineSearches.HagerZhang())
+    nll(θ) = fg!(0.0, nothing, θ)
+    θ̂, verdict = try
+        res = Optim.optimize(Optim.only_fg!(fg!), θ0, ls,
+                             Optim.Options(g_tol = g_tol, iterations = iterations))
+        Optim.minimizer(res), _fit_verdict(res, nll)
+    catch e
+        # The line search asserts finite values, which an unbounded criterion breaks.
+        e isa InterruptException && rethrow()
+        θ0, _fit_verdict(nll(θ0), false, 0)
+    end
     Λ̂ = unpack_lambda(θ̂[1:rr], p, K)
     σ̂ = exp(θ̂[rr + 1])
     β̂, _ = _gaussian_gls(y, X, Λ̂, σ̂)
-    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, _fit_verdict(res)...)
+    return GaussianREMLFit(collect(Float64, β̂), Λ̂, σ̂, verdict...)
 end
