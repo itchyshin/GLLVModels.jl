@@ -191,6 +191,7 @@ function fit_joint_phylo_grouped_gaussian(Y::AbstractMatrix{<:Real}, phy::Precis
         X = nothing, coefficient_names = nothing, start = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 200, residual_mode::Symbol = :trait)
     _refuse_mask_route("fit_joint_phylo_grouped_gaussian", mask)
+    _refuse_na_response("fit_joint_phylo_grouped_gaussian", Y; nan = true)
     _pmv_residual_mode(residual_mode)
     phy = _validate_precision_fit_input(phy)
     p, n = size(Y)

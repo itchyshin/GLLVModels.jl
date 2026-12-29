@@ -497,8 +497,9 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
     Λ̂ = unpack_lambda(θ̂[(p + 1):(p + rr)], p, K)
     D̂ = reshape(θ̂[(p + rr + 1):(p + rr + pK)], p, K)
     disp̂ = has_disp ? exp(θ̂[p + rr + pK + 1]) : NaN
-    # A stop on "no change" is tested for a real optimum (refs #505).
-    loglik, conv, iters = _fit_verdict(res, negll)
+    # The linear check goes first: a stop that the stationarity rule refuses is still checked,
+    # and a check that cannot be done is still reported (refs #1244).
+    loglik, conv, iters = _fit_verdict(res)
     if conv
         nested_ll = try
             _quadratic_nested_linear_loglik(Y, family, K, lk, N; g_tol = g_tol,
@@ -513,6 +514,8 @@ function fit_quadratic_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, family =
         conv = _quadratic_veto_converged_below_nested(loglik, nested_ll, conv,
                                                       _quadratic_nested_slack(g_tol))
     end
+    # A stop on "no change" is tested for a real optimum (refs #505).
+    conv && (conv = _fit_verdict(res, negll)[2])
     # Binomial trial counts are kept so `getLV` / `predict` can default to them.
     Nstore = (N !== nothing && family isa Binomial &&
               all(x -> x isa Real && isfinite(x) && x == round(x), N)) ? Matrix{Int}(N) : nothing

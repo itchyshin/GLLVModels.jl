@@ -147,6 +147,8 @@ function fit_coevolution_blockna(Y_HH::AbstractMatrix, Y_PP::AbstractMatrix,
                                  A_H::AbstractMatrix, A_P::AbstractMatrix,
                                  K_HP::AbstractMatrix; d::Integer,
                                  g_tol::Real = 1e-8, iterations::Integer = 1000)
+    _refuse_na_response("fit_coevolution_blockna", Y_HH; nan = true)
+    _refuse_na_response("fit_coevolution_blockna", Y_PP; nan = true)
     Y_HH = _coevolution_blockna_response(Y_HH, "Y_HH")
     Y_PP = _coevolution_blockna_response(Y_PP, "Y_PP")
     T_H, n_H = size(Y_HH)

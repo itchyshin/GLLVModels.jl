@@ -235,9 +235,10 @@ Fields:
 - `integration` — requested/actual AGHQ fallback information, or `nothing` by default.
 - `has_X` — whether the fit used a design `X`, so `β` holds its coefficients and not
   the per-species intercepts (the two have the same length when `q == p`).
-- `formula_mean` — for a fit from a formula, the fitted fixed-effect mean of the training
-  sites (`p × n`), which [`predict`](@ref) and [`getLV`](@ref) use when `X` is not passed;
-  `nothing` for a fit from a matrix `X` or without covariates.
+- `X` — the training design `(p, n, q)`, or `nothing` when the fit used trait
+  intercepts only. Training-size [`predict`](@ref) / [`getLV`](@ref) reuse it
+  when `X` is omitted.
+- `n` — training site count. `0` means a legacy constructor that did not record it.
 - `weights` — the `p × n` observation weights of a weighted fit, else `nothing`. With
   weights, `loglik` is the weighted objective and not a log-likelihood, so
   `loglikelihood`, `aic` and `bic` refuse the fit.
@@ -253,7 +254,8 @@ struct GaussianPerVarFit
     fixed_residual_sd::Float64
     integration::Union{Nothing,AbstractIntegrationInfo}
     has_X::Bool
-    formula_mean::Union{Nothing,Matrix{Float64}}
+    X::Union{Nothing,Array{Float64,3}}
+    n::Int
     weights::Union{Nothing,Matrix{Float64}}
 end
 
@@ -268,7 +270,14 @@ GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_resid
 GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
                   has_X) =
     GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
-                      has_X, nothing, nothing)
+                      has_X, nothing, 0)
+GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
+                  has_X, X, n) =
+    GaussianPerVarFit(β, Λ, φ², loglik, converged, iterations, ψ², fixed_residual_sd, integration,
+                      has_X, X, n, nothing)
+
+_pervar_store_X(::Nothing) = nothing
+_pervar_store_X(X::AbstractArray{<:Real, 3}) = Array{Float64, 3}(X)
 
 function Base.show(io::IO, fit::GaussianPerVarFit)
     p, K = size(fit.Λ)
@@ -309,7 +318,7 @@ function _pervar_finish(fit::GaussianPerVarFit, request, controls, Y, X, msk)
         (fit.fixed_residual_sd > 0 || _pervar_zero_bounded(fit, traits, Y, X, msk)) &&
             _note_fit_at_limit()
         fit = GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, false, fit.iterations,
-            fit.ψ², fit.fixed_residual_sd, fit.integration, fit.has_X, fit.formula_mean, fit.weights)
+            fit.ψ², fit.fixed_residual_sd, fit.integration, fit.has_X, fit.X, fit.n, fit.weights)
     end
     return _pervar_with_fallback(fit, request, controls)
 end
@@ -338,7 +347,7 @@ function _pervar_with_fallback(fit, request, controls)
     info = AGHQFitInfo(request, :laplace, 1, k, 1, reason, false, Inf, controls,
         (fixed_residual_sd=fit.fixed_residual_sd,), nothing, AGHQAdaptation[], nothing, "", NaN)
     return GaussianPerVarFit(fit.β, fit.Λ, fit.φ², fit.loglik, fit.converged,
-        fit.iterations, fit.ψ², fit.fixed_residual_sd, info, fit.has_X, fit.formula_mean, fit.weights)
+        fit.iterations, fit.ψ², fit.fixed_residual_sd, info, fit.has_X, fit.X, fit.n, fit.weights)
 end
 
 _loadings(fit::GaussianPerVarFit) = fit.Λ
@@ -360,24 +369,6 @@ end
 function _nparams(fit::GaussianPerVarFit)
     p, K = size(fit.Λ)
     return length(fit.β) + rr_theta_len(p, K) + p
-end
-
-# Fixed-effect mean `X β` of every cell (`p × n`).
-function _pervar_design_mean(X, β)
-    p, n, q = size(X)
-    μ = zeros(Float64, p, n)
-    @inbounds for k in 1:q, s in 1:n, t in 1:p
-        μ[t, s] += X[t, s, k] * β[k]
-    end
-    return μ
-end
-
-# The formula route builds `X` itself, so its caller has no `X` to pass to `predict` and `getLV`
-# (#1417). Keep the fitted mean of the training sites, which is much smaller than `X`.
-function _with_formula_mean(fit::GaussianPerVarFit, X)
-    μ = _pervar_design_mean(X, fit.β)
-    return GaussianPerVarFit((f === :formula_mean ? μ : getfield(fit, f)
-                              for f in fieldnames(GaussianPerVarFit))...)
 end
 
 """
@@ -511,6 +502,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
     # #1107: derive a mask from `missing` before the Float64 copy. An all-true
     # mask (or none) stays on the complete-data path below.
     msk = _derive_obs_mask(mask, Y; caller = "fit_gaussian_pervar_gllvm")
+    # Observed NaN/Inf is refused by cell. `missing` stays the mask route (#1107, #1147).
+    _check_response_support(:finite, Y, msk; caller = "fit_gaussian_pervar_gllvm")
     _warn_constant_traits!(:pervar_constant_trait, Y, msk, nothing; caller = "fit_gaussian_pervar_gllvm",
         consequence = "They show nothing about how the traits vary together." * (c > 0 ? "" :
             " When the value is 0, or each trait has an intercept (the default), their own residual variance " *
@@ -586,6 +579,12 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
             Float64(ll_em),
             conv_em,
             nit_em,
+            collect(Float64, φ²_em),
+            0.0,
+            nothing,
+            false,
+            nothing,
+            n,
         )
         conv_em && return _pervar_finish(fit, request, integration_controls, Yf, Xf, nothing)
         # EM converges only linearly as a unique variance tends to 0 (a Heywood
@@ -677,6 +676,8 @@ function fit_gaussian_pervar_gllvm(Y::AbstractMatrix;
         c,
         nothing,
         X !== nothing,
+        _pervar_store_X(X),
+        n,
     )
     return _pervar_finish(fit, request, integration_controls, Yf, Xf, nothing)
 end
@@ -825,6 +826,8 @@ function _fit_gaussian_pervar_masked(Y, msk; K, X, c, c², request,
         c,
         nothing,
         X !== nothing,
+        _pervar_store_X(X),
+        size(Y, 2),
     )
     return _pervar_finish(fit, request, integration_controls, Yf, Xf, msk)
 end
@@ -1055,7 +1058,8 @@ function _fit_gaussian_pervar_weighted(Y, W; K, X, mask, c, c², request,
         c,
         nothing,
         X !== nothing,
-        nothing,
+        _pervar_store_X(X),
+        size(Y, 2),
         Matrix{Float64}(W),
     )
     return _pervar_finish(fit, request, integration_controls, Yf, Xf, W .> 0)

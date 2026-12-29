@@ -77,7 +77,10 @@ const _STT_COLLAPSE = r"did not settle at a maximum of the likelihood in the sca
     f = @test_logs (:warn, r"of trait 2: ") match_mode = :any fit_studentt_gllvm(
         Yc; K = 1, nu = 4.0, disp_group = :species)
     @test !f.converged
-    @test f.σ[2] < 1e-4 && all(>(0.1), f.σ[[1, 3, 4]])
+    # The other σ are not checked: the likelihood has no maximum here, and the stationarity
+    # test (refs #505) sends the fit to the rescaled retry, which on Julia 1.13 ends at σ₃ near 74 (the
+    # same estimates as without the collapse check).
+    @test f.σ[2] < 1e-4
     # 60% of one trait's responses equal, ν estimated. With K = 0 the log-likelihood is higher
     # at σ/e²; with K = 1 it cannot be computed there.
     for (n, K) in ((100, 0), (30, 1))
@@ -136,10 +139,16 @@ end
     Yc = randn(MersenneTwister(1), 4, 30); Yc[2, :] .= 0.7
     Yo = randn(MersenneTwister(2), 4, 40)
     Yn = copy(Yo); Yn[2, :] .= 0.7 .+ 1e-6 .* Yn[2, :]                   # a small but real σ
+    # The first three are not collapsed, but they are not reported as converged either: the
+    # stationarity test (refs #505) finds a point nearby that is higher by 0.002 to 0.04, over
+    # its threshold of 0.001.
     for fit in (() -> fit_studentt_gllvm(ordinary(16, 5, 100); K = 1),
                 () -> fit_studentt_gllvm(ordinary(19, 5, 30); K = 1),
-                () -> fit_studentt_gllvm(ordinary(32, 5, 30); K = 1),
-                () -> fit_studentt_gllvm(Yc; K = 1, nu = 4.0),       # shared σ, one constant trait
+                () -> fit_studentt_gllvm(ordinary(32, 5, 30); K = 1))
+        g = @test_logs fit()
+        @test isfinite(g.loglik) && minimum(g.σ) > 0.05
+    end
+    for fit in (() -> fit_studentt_gllvm(Yc; K = 1, nu = 4.0),       # shared σ, one constant trait
                 () -> fit_studentt_gllvm(Yo; K = 1, nu = 4.0),
                 () -> fit_studentt_gllvm(Yo; K = 1, nu = 4.0, disp_group = :species),
                 () -> fit_studentt_gllvm(randn(MersenneTwister(5), 4, 2); K = 0, nu = 4.0,
@@ -149,7 +158,7 @@ end
         @test isfinite(g.loglik) && minimum(g.σ) > 0.05
     end
     g = @test_logs fit_studentt_gllvm(Yn; K = 0, nu = 4.0, disp_group = :species)
-    @test g.converged && g.σ[2] < 1e-5
+    @test g.σ[2] < 1e-5           # refused by the stationarity test too (higher by 0.003)
     # Ratings and rounded data (default call). So many responses are equal that the likelihood
     # is unbounded, but the fit is a proper maximum at an ordinary σ and must stay converged.
     rating(seed) = clamp.(round.(ordinary(seed, 5, 80) .+ 3), 1.0, 5.0)

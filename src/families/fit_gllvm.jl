@@ -204,7 +204,9 @@ end
 for _f in (:fit_precision_multivariate, :fit_joint_phylo_grouped_gaussian)
     @eval function $_f(Y::AbstractMatrix{<:Union{Missing, Real}}, phy::PrecisionPhy; kwargs...)
         _refuse_mask_route($(string(_f)), nothing, Y)
-        return $_f(convert(Matrix{nonmissingtype(eltype(Y))}, Y), phy; kwargs...)
+        Yc = convert(Matrix{nonmissingtype(eltype(Y))}, Y)
+        _refuse_na_response($(string(_f)), Yc; nan = true)
+        return $_f(Yc, phy; kwargs...)
     end
 end
 

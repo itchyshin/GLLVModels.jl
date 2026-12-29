@@ -1165,6 +1165,10 @@ because Julia formulas read it as the covariate minus one. Omitting the intercep
 `pervar=true` and by the default shared-variance route. Complete long tables and
 categorical contrast choices use the same per-variance route.
 
+`predict(fit, Y)` returns the conditional Gaussian mean. On training-size `Y`
+the fit reuses the stored design, so a formula fit does not need `X` again.
+New sites need the matching `(p, n, q)` design when the model used one.
+
 ```@example pervar_design
 fit_formula = gllvm(@formula(y ~ 1 + site_x), Y, (site_x=site_x,);
     family=GLLVModels.Normal(), K=1, pervar=true, fixed_residual_sd=0.2)
