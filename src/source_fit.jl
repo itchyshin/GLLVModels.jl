@@ -108,8 +108,57 @@ function _source_fixed_sigma(value)
     return sigma
 end
 
-function _gaussian_sources_nll(Y,sources,theta; projected=nothing,sigma_eps_fixed=nothing,
-        X=nothing)
+function _source_projection(sources, n)
+    if !isempty(sources)
+        rows = hcat((s.projection for s in sources)...)
+        by_row = Dict{Vector{Float64}, Vector{Int}}()
+        groups = Vector{Int}[]
+        for i in 1:n
+            row = rows[i, :]
+            row .+= 0.0  # Treat both signed zeros as the same projection.
+            group = get!(by_row, row) do
+                push!(groups, Int[])
+                return last(groups)
+            end
+            push!(group, i)
+        end
+        if length(groups) < n
+            # Source projections on the normalized group means.
+            first_rows = first.(groups)
+            scales = sqrt.(length.(groups))
+            projected = map(sources) do s
+                P = scales .* s.projection[first_rows, :]
+                return P * s.covariance * P'
+            end
+            return (; projected, groups)
+        end
+    end
+    projected = [s.projection * s.covariance * s.projection' for s in sources]
+    return (; projected, groups = nothing)
+end
+
+# Repeated projection rows have no source variation in their within-group
+# contrasts. Use running centered sums to evaluate that independent noise
+# directly, without adding its variance to a much larger source covariance.
+function _source_replicate_residuals(residual, groups, sigma)
+    T = promote_type(eltype(residual), typeof(sigma))
+    between = Matrix{T}(undef, size(residual, 1), length(groups))
+    within = zero(T)
+    for (g, units) in enumerate(groups), t in axes(residual, 1)
+        origin = convert(T, residual[t, first(units)])
+        mean_shift = zero(T)
+        for j in 2:length(units)
+            delta = (residual[t, units[j]] - origin) - mean_shift
+            mean_shift += delta / j
+            within += abs2(delta / sigma) * ((j - 1) / j)
+        end
+        between[t, g] = sqrt(length(units)) * (origin + mean_shift)
+    end
+    return between, within
+end
+
+function _gaussian_sources_nll(Y,sources,theta; projection=_source_projection(sources,size(Y,2)),
+        sigma_eps_fixed=nothing,X=nothing)
     p,n=size(Y);m=p*n
     q=X===nothing ? p : size(X,2)
     source_coordinates=sum(s->_source_nparams(s,p),sources;init=0)
@@ -119,13 +168,22 @@ function _gaussian_sources_nll(Y,sources,theta; projected=nothing,sigma_eps_fixe
     theta_zero=isempty(theta) ? 0.0 : zero(theta[1])
     infinity=oftype(theta_zero,Inf)
     all(isfinite,theta) || return infinity
-    # Keep the internal likelihood parameterization in logSD coordinates while
-    # differentiating only the user-visible free coordinates.
-    full_theta=residual_fixed ? [theta;oftype(theta_zero,log(sigma_eps_fixed))] : theta
-    B=_source_trait_covariances(sources,p,view(full_theta,q+1:q+source_coordinates))
-    S=projected===nothing ? [s.projection*s.covariance*s.projection' for s in sources] : projected
-    V=exp(2full_theta[end])*Matrix{eltype(full_theta)}(I,m,m)
-    for r in eachindex(sources);V+=kron(S[r],B[r]);end
+    log_sigma = residual_fixed ? oftype(theta_zero, log(sigma_eps_fixed)) : theta[end]
+    variance = exp(2log_sigma)
+    isfinite(variance) && variance > 0 || return infinity
+    B=_source_trait_covariances(sources,p,view(theta,q+1:q+source_coordinates))
+    groups = projection.groups
+    residual = X === nothing ? Y .- view(theta, 1:p) : reshape(vec(Y) - X * view(theta, 1:q), p, n)
+    within_quad = zero(theta_zero)
+    within_logdet = zero(theta_zero)
+    if groups !== nothing
+        sigma = residual_fixed ? sigma_eps_fixed : exp(log_sigma)
+        residual, within_quad = _source_replicate_residuals(residual, groups, sigma)
+        within_logdet = 2 * (m - length(residual)) * log_sigma
+    end
+    between_size = length(residual)
+    V = variance * Matrix{eltype(theta)}(I, between_size, between_size)
+    for r in eachindex(sources);V+=kron(projection.projected[r],B[r]);end
     all(isfinite,V) || return infinity
     factor=try
         cholesky(Symmetric(V))
@@ -133,8 +191,8 @@ function _gaussian_sources_nll(Y,sources,theta; projected=nothing,sigma_eps_fixe
         e isa PosDefException || rethrow()
         return infinity
     end
-    residual=X===nothing ? vec(Y.-view(full_theta,1:p)) : vec(Y)-X*view(full_theta,1:q)
-    return (m*log(2pi)+logdet(factor)+dot(residual,factor\residual))/2
+    between_quad = sum(abs2, factor.L \ vec(residual))
+    return (m * log(2π) + logdet(factor) + within_logdet + between_quad + within_quad) / 2
 end
 
 function _trait_mean_design(p::Integer,n::Integer)
@@ -314,7 +372,9 @@ combined in one call.
 
 This development interface is limited to fixed Gaussian source matrices. Its
 dense covariance has quadratic memory and cubic factorization cost in the
-number of observed cells. Fixed slopes and explicit-source Gaussian formula
+number of observed cells. Units with identical rows in every source projection
+contribute normalized group means and independent within-group residual contrasts.
+Fixed slopes and explicit-source Gaussian formula
 models use this complete mean-design route. It does not implement random source
 slopes, R source-term grammar, the R/Julia bridge, tree/pedigree/mesh parsing,
 estimated source kernels, missing responses, loading masks, non-Gaussian
@@ -390,8 +450,8 @@ function fit_gaussian_sources(Y::AbstractMatrix{<:Real}; sources, X=nothing,
         all(x->x isa Real && isfinite(x),start) || throw(ArgumentError("start must be finite and real"))
         theta=Float64.(start)
     end
-    S=[s.projection*s.covariance*s.projection' for s in ss]
-    likelihood(t)=_gaussian_sources_nll(data,ss,t;projected=S,sigma_eps_fixed=fixed_sigma,
+    projection = _source_projection(ss, n)
+    likelihood(t)=_gaussian_sources_nll(data,ss,t;projection,sigma_eps_fixed=fixed_sigma,
         X=default_means ? nothing : D)
     # Keep the old closure and all result fields on the absent/empty-prior path.
     objective = isempty(resolved_priors) ? likelihood :
