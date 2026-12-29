@@ -62,6 +62,6 @@ for (label in names(families)) for (layout in c("wide","long")) for (policy in c
     r$fitted_mean <- means
     write.table(r,paste0(prefix,".tsv"),sep="\t",row.names=FALSE,quote=FALSE)
     write.table(points,paste0(prefix,".qq"),sep="\t",row.names=FALSE,quote=FALSE)
-    cat(label,layout,policy,"selected",length(rows),"masked",sum(!ok), 
+    cat(label,layout,policy,"selected",length(rows),"masked",sum(!ok),
         "sentinels",paste(unique(r$observed[!ok]),collapse=","),"\n")
 }

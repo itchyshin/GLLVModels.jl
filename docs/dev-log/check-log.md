@@ -23626,3 +23626,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Gaussian coefficient profiles and standard errors now show both wide and retained-long fit calls. The second intercept, residual SD, response-mean contrast and three fixed-effect standard errors agree with pinned R within 2.77e-7. All 10 Julia assertions, both R executions and the standalone render check passed. See after-task `2026-12-29-gaussian-profile-reader-layouts.md`.
 
 2026-12-29: The final parity runbook now compares code displayed on six Julia and 13 R pages with the frozen sources. The verifier passed 652 retained blocks and detected all five controls, including the old Julia render against the current guide. See after-task `2026-12-29-parity-rendered-code-audit.md`.
+
+2026-12-29: Updated the local Julia parity review ref and captured the R naming review ref. Git archive inputs match the working copies. The inventory still lists 1,395 cases on 275 of 284 pinned keys. The R source and installed runtime match the recorded pin. See after-task `2026-12-29-review-candidate-refresh.md`.
