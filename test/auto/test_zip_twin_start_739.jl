@@ -24,4 +24,12 @@ const _ZIP_739_ROWS = [
     @test a.converged
     @test a.loglik >= b.loglik - 1e-3
     @test a.loglik ≈ GLLVModels.zip_marginal_loglik_laplace(Y, a.Λc, a.βz, a.βc)
+
+    # A zero or constant offset is the same model: βc absorbs it.
+    for c in (0.0, 0.5, -1.0)
+        o = fit_zip_gllvm(Y; K = 1, offset = fill(c, size(Y)))
+        @test o.converged
+        @test o.loglik ≈ a.loglik atol = 1e-3
+        @test o.βc .+ c ≈ a.βc atol = 1e-2
+    end
 end
