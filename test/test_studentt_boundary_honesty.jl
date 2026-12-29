@@ -78,7 +78,7 @@ const _STT_COLLAPSE = r"did not settle at a maximum of the likelihood in the sca
         Yc; K = 1, nu = 4.0, disp_group = :species)
     @test !f.converged
     # The other σ are not checked: the likelihood has no maximum here, and the stationarity
-    # test (refs #505) sends the fit to the rescaled retry, which ends at σ₃ near 74 (the
+    # test (refs #505) sends the fit to the rescaled retry, which on Julia 1.13 ends at σ₃ near 74 (the
     # same estimates as without the collapse check).
     @test f.σ[2] < 1e-4
     # 60% of one trait's responses equal, ν estimated. With K = 0 the log-likelihood is higher
