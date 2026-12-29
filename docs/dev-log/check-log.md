@@ -23630,3 +23630,5 @@ The final strict Julia site passed the five source hashes and reader audit of 39
 2026-12-29: Updated the local Julia parity review ref and captured the R naming review ref. Git archive inputs match the working copies. The inventory still lists 1,395 cases on 275 of 284 pinned keys. The R source and installed runtime match the recorded pin. See after-task `2026-12-29-review-candidate-refresh.md`.
 
 2026-12-29: Direct residual split and communality now support complete retained long Gaussian unit-diagonal fits. Pinned R and the naming build replay both report tables byte for byte. All 24 focused and 46 neighboring Julia assertions passed. The documented long `pervar` rank-zero refusal is preserved. See after-task `2026-12-29-gaussian-variance-reader-layouts.md`.
+
+2026-12-29: The named Gaussian rank-two kernel covariance and signal examples now show both layouts. Both R builds reproduce the report tables. All 17 Julia assertions passed, including the provider projection after swapping two labelled nodes. See after-task `2026-12-29-gaussian-kernel-reader-layouts.md`.

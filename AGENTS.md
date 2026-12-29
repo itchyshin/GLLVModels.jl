@@ -93,6 +93,8 @@ Full responsibility detail lives in §2 of the reference plan.
 
 ## Phase state snapshot
 
+- **Named Gaussian kernel report layouts (2026-12-29, local API parity lane).** The paired guide shows direct long and wide formulas for rank-two kernel covariance and signal. All 17 Julia assertions and both R runs passed. See docs/dev-log/after-task/2026-12-29-gaussian-kernel-reader-layouts.md.
+
 - **Long Gaussian variance reports (2026-12-29, local API parity lane).** Retained complete long Gaussian unit-diagonal fits now supply their fitted response labels to residual split and communality. The public guide shows both layouts. All 24 focused and 46 neighboring Julia assertions passed. See docs/dev-log/after-task/2026-12-29-gaussian-variance-reader-layouts.md.
 
 - **Local parity review revisions (2026-12-29, local API parity lane).** Separate Julia and R review refs now contain the current work with verified archive inputs and the original pinned R runtime. The final integrated revision still depends on the nine assigned keys. See docs/dev-log/after-task/2026-12-29-review-candidate-refresh.md.

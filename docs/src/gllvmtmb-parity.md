@@ -4344,10 +4344,12 @@ including rows with missing responses.
 
 ### [Report covariance from a named Gaussian kernel](@id paired-structured-omega)
 
-Use a complete wide table `wide` with responses `a`, `b`, `c`, `d`,
-a common predictor `x`, a row identifier `unit`, and a kernel grouping
-column `cluster`. The matrix `K` follows `kernel_labels`, the labels
-of its rows and columns.
+The [example response table](assets/phylo-indep-responses.csv) has
+responses `a`, `b`, `c`, `d`, a common predictor `x`, a row identifier
+`unit`, and a grouping column `cluster`. Read it as `wide`.
+For the example kernel, order the cluster labels from `g01` to `g16`
+and set entry `(i, j)` of `K` to `exp(-0.4 * abs(i - j))`.
+Supply the labels on both matrix axes in R and as `kernel_labels` in Julia.
 
 ```r
 fit <- gllvmTMB(
@@ -4366,6 +4368,43 @@ fit = gllvm(
 )
 omega = extract_Omega(fit; rule = :gllvmtmb, tiers = "cross",
                       response_names = ["a", "b", "c", "d"])
+```
+
+In long data, each response row carries the same unit, predictor
+and kernel grouping label as its wide source row. The response
+terms give separate intercepts, and the main effect of `x` gives
+one slope shared by all responses.
+
+```r
+labels <- c("a", "b", "c", "d")
+stacked <- stack(wide[labels])
+long_data <- data.frame(
+  unit = rep(wide$unit, times = length(labels)),
+  cluster = rep(wide$cluster, times = length(labels)),
+  x = rep(wide$x, times = length(labels)),
+  response = stacked$ind, value = stacked$values
+)
+fit_long <- gllvmTMB(
+  value ~ 0 + response + x + kernel_latent(cluster, K = K, d = 2, name = "cross"),
+  data = long_data, response = "response", unit = "unit"
+)
+omega_long <- extract_Omega(fit_long, tiers = "cross")
+```
+
+```julia
+labels = ["a", "b", "c", "d"]
+long_data = (
+    unit = repeat(wide.unit, length(labels)),
+    cluster = repeat(wide.cluster, length(labels)),
+    x = repeat(wide.x, length(labels)),
+    response = repeat(labels; inner = length(wide.unit)),
+    value = vcat(wide.a, wide.b, wide.c, wide.d),
+)
+fit_long = gllvm(
+    :(value ~ 0 + response + x + kernel_latent(cluster, K, d = 2, name = "cross")),
+    long_data; response = :response, unit = :unit, kernel_env = (; K), kernel_labels,
+)
+omega_long = extract_Omega(fit_long; rule = :gllvmtmb, tiers = "cross", response_names = labels)
 ```
 
 For one kernel, automatic selection reports the tier as `"phy"`.
@@ -4396,6 +4435,17 @@ signal <- extract_phylo_signal(fit, link_residual = "auto")
 ```julia
 signal = extract_phylo_signal(fit; rule = :gllvmtmb, link_residual = "auto",
                              response_names = ["a", "b", "c", "d"])
+```
+
+The same report works on the long fit from that example.
+
+```r
+signal_long <- extract_phylo_signal(fit_long, link_residual = "auto")
+```
+
+```julia
+signal_long = extract_phylo_signal(fit_long; rule = :gllvmtmb, link_residual = "auto",
+                                  response_names = labels)
 ```
 
 The auto option adds a `link_residual` share column. It is zero here
