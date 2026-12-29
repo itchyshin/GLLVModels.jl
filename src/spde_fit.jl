@@ -130,8 +130,21 @@ _spde_ended_at_start(res, θ0) = Optim.iterations(res) == 0 || Optim.minimizer(r
 # left its start has not shown that the start is a stationary point of the likelihood.
 function _spde_fit_verdict(res, θ0)
     ll, conv, it = _fit_verdict(res)
-    return (ll, conv && !_spde_ended_at_start(res, θ0), it)
+    conv = conv && !_spde_ended_at_start(res, θ0)
+    if conv && _spde_stopped_at_cliff(res)
+        conv = false
+        @warn "SPDE fit: the optimiser stopped beside a region where the marginal likelihood " *
+              "cannot be evaluated, so it is reported as not converged. Rescale the " *
+              "coordinates to an extent near 1, or change `κ_init` / `τ_init`, and refit."
+    end
+    return (ll, conv, it)
 end
+
+# #1220: a finite-difference gradient that straddles the failure value of the objective
+# (1e12) has a size of about 1e16. No line search can use it, so Optim stops on the step
+# and objective tests and `Optim.converged` is true. No real gradient is that large.
+_spde_stopped_at_cliff(res) =
+    !Optim.g_converged(res) && !(Optim.g_residual(res) < _NLL_FAIL_THRESHOLD)
 
 # The start values of the Matérn scales go on the log line. A start of 0, Inf or NaN
 # put a non-finite coordinate in the start vector: the objective was infeasible there,

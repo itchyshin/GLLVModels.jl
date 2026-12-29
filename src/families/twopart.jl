@@ -1902,6 +1902,23 @@ function fit_zip_gllvm(Y::AbstractMatrix{<:Real}; mask = nothing, K::Integer,
                               autodiff = :finite)
         Optim.minimum(res2) < Optim.minimum(res) && (res = res2)
     end
+    # #739: `_zi_warmstart` can also lead to a lower interior optimum, reported converged.
+    # Start once more from the warm start of the `zi_poisson()` route (same likelihood) and
+    # keep it only if it ends higher and off the breakdown guard. That warm start takes no
+    # offset, so a fit with one is left as it was.
+    if hessian === :observed && offset === nothing && K >= 1
+        βw, lzw, Λw, _ = _zi_twin_warmstart(ZiPoisson(), Matrix{Float64}(Y), ones(Int, p, n), K)
+        res3 = Optim.optimize(negll, vcat(lzw, βw, pack_lambda(Λw)), ls,
+                              Optim.Options(g_tol = g_tol, iterations = iterations);
+                              autodiff = :finite)
+        θ3 = Optim.minimizer(res3)
+        if Optim.minimum(res3) < Optim.minimum(res) - 1e-4 && !_nll_failed(Optim.minimum(res3)) &&
+           _zip_min_site_eigen(Y, unpack_lambda(θ3[(2p + 1):(2p + rr)], p, K), θ3[1:p],
+                               θ3[(p + 1):(2p)], offset, newton_maxiter,
+                               newton_tol) >= 1.1 * ZI_LAPLACE_EIGMIN_FLOOR
+            res = res3
+        end
+    end
     # #573: never end below the nested Poisson fit (see `_zi_nested_guard`).
     pf = try fit_poisson_gllvm(Y; K = K, offset = offset, _warn_zero_columns = false) catch e; e isa InterruptException && rethrow(); nothing end
     if pf !== nothing
