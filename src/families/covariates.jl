@@ -316,7 +316,7 @@ end
 # The shared-dispersion covariate and row-effect routes do not support an identity link yet:
 # such calls returned loglik = -Inf and converged = false with no message. Refuse up front
 # (refs #2044). The grouped-dispersion fitters have their own check in links.jl.
-function _refuse_identity_link(link, caller::AbstractString, family)
+function _refuse_identity_route(link, caller::AbstractString, family)
     link isa IdentityLink && throw(ArgumentError(
         "$caller: $(nameof(typeof(family))) with link = IdentityLink() is not supported on this " *
         "route yet; omit `link` to use the family's default (LogitLink for Binomial and Beta, " *
@@ -662,7 +662,7 @@ function fit_gllvm_cov(Y::AbstractMatrix; family, X::AbstractArray{<:Real, 3},
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
     _refuse_fit_gllvm_cov_family(family)
-    _refuse_identity_link(link, "fit_gllvm_cov", family)
+    _refuse_identity_route(link, "fit_gllvm_cov", family)
     Y = _ordinary_response(Y; caller = "fit_gllvm_cov")
     p, n = size(Y)
     family isa Binomial && _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_gllvm_cov")

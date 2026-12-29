@@ -95,7 +95,7 @@ the same at every training site (so a fit with one trial per cell draws 0s and 1
 any `n`). When the counts differ between sites and `n` is not the training number, `N`
 is needed (`ArgumentError`). An AGHQ fit reuses the trials in its integration data at
 the training `n`; at another `n` it needs `N` unless every count is one.
-For fits that used `X_lv`, pass the matching n×q_lv predictor matrix; the
+For fits that used `X_lv`, pass the matching `n×q_lv` predictor matrix; the
 simulator draws `z_total = X_lv * alpha_lv + z` with `z ~ N(0, I_K)`.
 
 `offset` is a known additive term in `η` (p×n). On a Laplace fit it replaces the stored

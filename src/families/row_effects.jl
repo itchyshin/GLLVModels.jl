@@ -223,7 +223,7 @@ function fit_roweffect_gllvm(Y::AbstractMatrix; family,
         N::Union{Nothing, AbstractMatrix} = nothing, mask = nothing,
         g_tol::Real = 1e-5, iterations::Integer = 500,
         newton_maxiter::Integer = 100, newton_tol::Real = 1e-9)
-    _refuse_identity_link(link, "fit_roweffect_gllvm", family)
+    _refuse_identity_route(link, "fit_roweffect_gllvm", family)
     p, n = size(Y)
     family isa Binomial &&
         _validate_binomial_family_trials(family, Y; N = N, mask = mask, caller = "fit_roweffect_gllvm")
