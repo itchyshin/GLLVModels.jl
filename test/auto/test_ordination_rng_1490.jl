@@ -1,19 +1,6 @@
-# refs #1490 (D-388, item 12): `rng` is accepted by the closed-form Gaussian method, which draws
-# nothing. `n_boot` is still refused there. Also refs #1476: another number of sites is accepted.
+# refs #1476: another number of sites is accepted. (`rng` on a Gaussian fit is now main's
+# bootstrap route, refs #1490, and is tested with it.)
 using GLLVModels, Test, Random, Distributions
-
-@testset "ordination_uncertainty of a Gaussian fit takes rng and ignores it (#1490)" begin
-    Y = randn(MersenneTwister(1490), 5, 40)
-    fit = fit_gaussian_gllvm(Y; K = 1)
-    u0 = ordination_uncertainty(fit, Y)
-    state = MersenneTwister(1)
-    u1 = ordination_uncertainty(fit, Y; rng = state)
-    @test keys(u0) == keys(u1)
-    @test all(isequal(u0[k], u1[k]) for k in keys(u0))
-    @test rand(state) == rand(MersenneTwister(1))          # nothing was drawn
-    err = @test_throws ArgumentError ordination_uncertainty(fit, Y; n_boot = 10, rng = MersenneTwister(1))
-    @test occursin("n_boot", err.value.msg)
-end
 
 @testset "ordination scores the sites it is given (#1476)" begin
     rng = MersenneTwister(1476)
