@@ -66,6 +66,13 @@ training site count; any other `n` on an offset fit throws an `ArgumentError` as
 `offset`. The `simulate` methods of those types document the same keyword.
 
 The `ExponentialFit` method takes `offset` as the other Laplace methods do (see below).
+
+Returns a `p×n` matrix (`p` traits, `n` sites). Differs from gllvmTMB: `n` is the
+number of sites (columns); gllvmTMB's `simulate(object, nsim = 1)` draws `nsim`
+replicate responses with replicates as columns at the training layout.
+
+The [`simulate(::GllvmFit, n)`](@ref) method documents the same `n` convention for
+ordinary Gaussian fits.
 """
 function simulate(fit::_ScalarMuFit, n::Integer; rng::AbstractRNG = default_rng(),
                   offset = nothing)

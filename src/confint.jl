@@ -571,8 +571,14 @@ stable.
 `method` is `:wald` (the default), `:profile` or `:bootstrap`, and the call
 either runs that method or throws an `ArgumentError` that names the methods
 available for the fit and `parm`. It never returns a Wald interval for a profile
-or bootstrap request, and a keyword the route does not use is refused by name
-rather than ignored.
+or bootstrap request. Keywords for another method (for example `n_boot` on a
+default `:wald` call) are accepted and ignored; unknown keywords and inert
+keywords at a non-default value are refused by name.
+
+Differs from gllvmTMB: the default is `method = :wald`; gllvmTMB defaults to
+profile likelihood for most parameters. Parametric bootstrap replicate count
+defaults to `n_boot = 200` here versus `nsim = 500` in gllvmTMB (see
+`docs/src/gllvmtmb-parity.md`).
 
 | `method`     | route                                           | extra fields |
 |--------------|-------------------------------------------------|--------------|

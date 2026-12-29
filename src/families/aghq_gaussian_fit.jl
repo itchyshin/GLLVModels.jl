@@ -390,6 +390,10 @@ Draw ordinary Gaussian observations with the fitted covariance. For fits retaini
 integration data, use the original design and offsets at the original site count;
 otherwise supply those inputs explicitly. Structured Gaussian simulation uses the
 separate model-specific simulation interfaces.
+
+Returns a `p×n` matrix (`p` traits, `n` sites). Differs from gllvmTMB:
+`n` is the number of sites (columns); gllvmTMB's `simulate(object, nsim = 1)`
+draws `nsim` replicate matrices with replicates as columns at the training layout.
 """
 function simulate(f::GllvmFit,n::Integer;rng=Random.default_rng(),X=nothing,offset=nothing)
     n>0 || throw(ArgumentError("n must be positive"))

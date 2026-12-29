@@ -402,6 +402,10 @@ Forwards to [`getLoadings`](@ref) (`gllvm`-style spelling), mirroring
 Deviation from R: no `level` tier argument (GLLVModels.jl's `_loadings` reads
 the single loadings matrix each fit type carries; there is no Julia-bridge
 rotation gate to special-case).
+
+Differs from gllvmTMB: the default is `rotate = true` (loading SVD, via
+[`getLoadings`](@ref)); gllvmTMB's `extract_loadings` defaults to
+`rotate = "none"`. Pass `rotate = false` for the unrotated R default.
 """
 extract_loadings(fit; rotate::Bool = true) = getLoadings(fit; rotate = rotate)
 
@@ -607,6 +611,11 @@ is identified, its split is not), so it equals [`correlation`](@ref) (#701).
 With `K_W > 0`, a `GllvmFit` does not identify the split between the `:unit`
 and `:unit_obs` tiers (one unit per column of `y`), so the tier-scoped value
 depends on the starting values; see [`extract_Sigma(::GllvmFit)`](@ref).
+
+Differs from gllvmTMB: the default is `level = :unit` and returns one `p×p`
+matrix for that tier. gllvmTMB defaults to `tier = "all"` and returns a table
+of every tier present. In R, `level` names the confidence level for intervals,
+not the tier scope; use `level = :unit` or `:unit_obs` here to pick a tier.
 """
 function extract_correlations(fit::GllvmFit; level::Symbol = :unit)
     lvl = _validate_communality_level(level)
@@ -791,6 +800,10 @@ getResidualCor(fit::_GllvmOrTwoLevel; level::Symbol = :unit) = extract_residual_
 
 Canonical `snake_case` accessor forwarding to [`ordination`](@ref), mirroring
 `gllvmTMB::extract_ordination()`. Other keywords (`X`, `N`, ...) are forwarded too.
+
+Differs from gllvmTMB: the default is `rotate = true` (principal rotation via
+[`ordination`](@ref)); gllvmTMB's `extract_ordination` defaults to
+`rotate = "none"`. Pass `rotate = false` for the unrotated R default.
 """
 extract_ordination(fit, Y::AbstractMatrix; rotate::Bool = true, kwargs...) =
     ordination(fit, Y; rotate = rotate, kwargs...)

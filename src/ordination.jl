@@ -47,6 +47,12 @@ forwarded to `getLV`, so pass the same design the fit used: a `GllvmFit` with fi
 effects needs `X = X`, a binomial fit with trials needs `N = N`. A `GllvmFit` that
 estimated `β` but does not retain its design throws when `X` is omitted, rather
 than returning scores computed at a zero mean.
+
+Differs from gllvmTMB: the default is `rotate = true` (principal rotation of
+centred site scores); gllvmTMB's `extract_ordination` / `ordiplot` default to
+`rotate = "none"`. Pass `rotate = false` for the unrotated R default. For the
+loading SVD used by [`getLV`](@ref) / [`getLoadings`](@ref) at default
+`rotate = true`, see those docstrings.
 """
 function ordination(fit, Y; rotate::Bool = true, kwargs...)
     S = getLV(fit, Y; rotate = false, kwargs...)      # n×K site scores

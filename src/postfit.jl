@@ -196,6 +196,9 @@ Loading-based canonical rotation `R` (sign-fixed SVD of the loadings Λ):
 Pair [`getLV`](@ref) with [`getLoadings`](@ref) for biplots. [`ordination`](@ref)
 uses a different default rotation (principal axes of centred site scores); use
 `ordination(...).sites` with `ordination(...).species` there.
+
+Differs from gllvmTMB: [`getLoadings`](@ref) and [`getLV`](@ref) default to
+`rotate = true` (loading SVD); gllvmTMB defaults to `rotate = "none"`.
 """
 rotation(fit) = _svd_rotation(_loadings(fit))
 
@@ -209,6 +212,11 @@ SVD rotation from [`rotation`](@ref) (columns ordered by decreasing variance in
 
 Use with [`getLV`](@ref) for biplots. [`ordination`](@ref) applies a different
 default rotation to both sites and species.
+
+Differs from gllvmTMB: the default is `rotate = true` (loading SVD here;
+principal axes in [`ordination`](@ref)). gllvmTMB's `getLoadings` and
+`getLV` default to `rotate = "none"`. Pass `rotate = false` for the unrotated
+R default.
 """
 function getLoadings(fit; rotate::Bool = true)
     Λ = _loadings(fit)
@@ -327,6 +335,10 @@ integration data"). On a retained fit, `Y` of the training size reuses the store
 mask and offset, while new units from a fit made with a non-zero offset need an
 explicit `offset` (`ArgumentError`: "new-data Gaussian prediction requires explicit
 offset"). `X_lv` is refused on such a fit (`ArgumentError`).
+
+Differs from gllvmTMB: the default is `rotate = true` (loading SVD); gllvmTMB's
+`getLV` defaults to `rotate = "none"`. Pass `rotate = false` for the unrotated
+R default ([`ordination`](@ref) uses principal rotation instead).
 """
 function getLV(fit::GllvmFit, y::AbstractMatrix;
                X::Union{Nothing, AbstractArray{<:Real, 3}} = nothing,
@@ -437,6 +449,10 @@ link (identity for the Gaussian family, so both types coincide). No `newdata` �
 that retained their integration data accept them, and any other `GllvmFit` throws an
 `ArgumentError`; new units from a fit made with a non-zero offset need an explicit
 `offset`.
+
+Differs from gllvmTMB: the default is `type = :response` (response scale; for
+Gaussian fits this is the same as `:link`). gllvmTMB defaults to `type = "link"`.
+Pass `type = :link` for the R default.
 """
 function predict(fit::GllvmFit, y::AbstractMatrix;
                  type::Symbol = :response,
@@ -475,6 +491,10 @@ cells (a `missing` cell of `Y` is unobserved whether or not `mask` is given), an
 `offset` is required for new units from an offset fit (`ArgumentError` otherwise).
 `modes` other than `:refit` or `:training` throws an `ArgumentError`, and
 `modes = :training` is refused on AGHQ fits.
+
+Differs from gllvmTMB: the default is `type = :response` (probabilities);
+gllvmTMB defaults to `type = "link"` (linear predictors). Pass `type = :link`
+for the R default.
 """
 function predict(fit::BinomialFit, Y::AbstractMatrix;
                  type::Symbol = :response,
@@ -1478,6 +1498,10 @@ prediction offset (unchanged behaviour); without a new `offset` the two agree.
 cells, and an `offset` is required for new units from an offset fit (`ArgumentError`
 otherwise). `modes` other than `:refit` or `:training` throws an `ArgumentError`, and
 `modes = :training` is refused on AGHQ fits.
+
+Differs from gllvmTMB: the default is `type = :response` (rates `exp(η)`);
+gllvmTMB defaults to `type = "link"` (linear predictors). Pass `type = :link`
+for the R default.
 """
 function predict(fit::PoissonFit, Y::AbstractMatrix;
                  type::Symbol = :response,
