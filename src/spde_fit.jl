@@ -133,18 +133,21 @@ function _spde_fit_verdict(res, θ0)
     conv = conv && !_spde_ended_at_start(res, θ0)
     if conv && _spde_stopped_at_cliff(res)
         conv = false
-        @warn "SPDE fit: the optimiser stopped beside a region where the marginal likelihood " *
-              "cannot be evaluated, so it is reported as not converged. Rescale the " *
-              "coordinates to an extent near 1, or change `κ_init` / `τ_init`, and refit."
+        @warn "SPDE fit: the optimiser stopped with a large gradient, far from a stationary " *
+              "point, so it is reported as not converged. Rescale the coordinates to an " *
+              "extent near 1, or change `κ_init` / `τ_init`, and refit."
     end
     return (ll, conv, it)
 end
 
-# #1220: a finite-difference gradient that straddles the failure value of the objective
-# (1e12) has a size of about 1e16. No line search can use it, so Optim stops on the step
-# and objective tests and `Optim.converged` is true. No real gradient is that large.
+# #1220: Optim also reports success when only the step or the objective stopped changing.
+# Beside the region where the objective is the failure value (1e12) that happens far from a
+# stationary point: the finite-difference gradient was 1.3e5 or 8e16 in the two cases
+# measured. Flag a stop that did not meet the gradient test and whose gradient is larger
+# than the negative log-likelihood itself (and than 1), so ordinary step stops are kept.
 _spde_stopped_at_cliff(res) =
-    !Optim.g_converged(res) && !(Optim.g_residual(res) < _NLL_FAIL_THRESHOLD)
+    !Optim.g_converged(res) &&
+    !(Optim.g_residual(res) <= max(1.0, abs(Optim.minimum(res))))
 
 # The start values of the Matérn scales go on the log line. A start of 0, Inf or NaN
 # put a non-finite coordinate in the start vector: the objective was infeasible there,

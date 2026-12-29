@@ -1,6 +1,6 @@
 # refs #1220: with coordinates on a 1e-3 scale the absolute start κ = τ = 1 lies beside a
-# region where the marginal is -Inf. The finite-difference gradient straddled the failure
-# value (size about 1e16), no step was possible, and the fit was `converged = true`.
+# region where the marginal is -Inf. No step was possible, Optim stopped on an unchanged
+# step with a gradient above 1e4, and the fit was `converged = true`.
 using GLLVModels, Test, Random
 
 @testset "SPDE latent: a stop beside the failure region is not converged (refs #1220)" begin
